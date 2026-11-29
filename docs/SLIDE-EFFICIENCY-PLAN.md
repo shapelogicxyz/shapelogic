@@ -206,7 +206,7 @@ From AGENTS.md, CLAUDE.md and the user's standing instructions.
 - [x] Stage 4: carry a saved full search on in window mode (Opus 5.5 High)
 - [x] Stage 5: the cell model and its 64-bit rank (Fable 5.2 High; done by Opus 5.5 High)
 - [x] Stage 6: ranked keys in the level search (Opus 5.5 High)
-- [ ] Stage 7: relaxed mode: moves both ways (Fable 5.2 High)
+- [x] Stage 7: relaxed mode: moves both ways (Fable 5.2 High)
 - [ ] Stage 8: replaying a relaxed path (Opus 5.5 High)
 - [ ] Checkpoint B: review of stages 5 to 8 (Fable 5.2 High)
 - [ ] Stage 9: levels made in parts (Fable 5.2 High)
@@ -1225,6 +1225,191 @@ the search meets.
 boards visited against the same run without it.
 
 **Commit message.** `Sliding efficiency 7: relaxed mode for cell boards, its moves made both ways`
+
+Done (2026-11-29): `relaxed` (off by default) is a member of `SlideSettings`,
+so `SlideSearch::relaxed` as the stage names it, and the session's searches
+get it through `slideSearchFor` (stage 10). A relaxed search is always keyed
+by the relaxed rank (`CellModel::make`'s `relaxed`: the rank without the
+digits of the empty cells, `relaxedBits`, 61 bits on Board 1), whether or
+not `ranked` is set: the relaxation then costs nothing in the emit path,
+since the rank of the pieces' positions after a move is the relaxed
+arrangement whatever stops the small pieces are at. `SlideSpace::build`
+takes `relax`: the tables are made with loose stops (`buildLoose`), `unrank`
+gives a small piece in an empty cell its loose position there (or its only
+stop) and in a block's cell the pocket's stop, `rank` takes it at any
+position of its cell, `singleGoal` reads the stops alone (the goal is
+relaxed by its rank), and `loose` stays off (no key has a field for a loose
+position), so `dropCovered`, `placeChain`, `concretes` and `covers` are
+never run: nothing is left for them to do. The relaxed model proves two more things from the tables (else no
+relaxed search, with why): a small piece with two stops or more in a cell
+has its loose position there, and those stops are joined by steps that stay
+inside the cell (one move apart with nothing else in it); and the ways to
+place the small pieces of the empty cells stay within 1024
+(`kMaxRelaxedPlaces`). The moves are `SlideMover::relaxedAt`, forwards
+(`moves`) and backwards (`movesBack`), on positions: a loose piece counts
+for the cells all its stops cover; a piece or a group whose way never comes
+near a loose piece's other cells is worked out once, one that does for each
+way of placing the loose pieces it comes near (`fillFrom`, `setDependent`,
+`blockAt`, `floodOver`: expandLoose's own helpers), each arrangement told
+once (a small piece's stops in a cell are one). Backwards as decision 0033:
+a piece alone as forwards, a group as its outer piece slid away with each
+part of what it holds, counted where that part is all it holds there.
+One-way: never a piece alone (its move back is a move of an arrangement the
+relaxed one stands for), a group forwards when it closed round a piece
+(`undoable`, the loose pieces where they were for the move), backwards when
+the part is not everything held; reasoned in `relaxedAt`'s comment and
+checked exactly (below: none told two-way wrongly, none one-way needlessly).
+`expandLoose` itself is not changed and not used: it works on key fields
+and tells arrangements with pieces in place; relaxed, it gives the same
+moves on every board checked (the check's third opinion), which answers the
+stage's question. The search is from both ends only: no relaxed search with
+`oneEnd`, without nested slides, with partial nesting or a piece that could
+hold too many, or with a goal of more than one arrangement; such a search,
+and one of a board without the relaxed model, runs as without the option,
+and `SlideSearch::unrelaxedWhy` and an Info line say why
+(`relaxedSearch` says it ran). A relaxed puzzle whose start is its goal
+(they differ by stops in empty cells alone) is Found with no moves, the path
+the start. The name mixes `kRelaxedFormat` and whether the search is
+relaxed whenever it is asked for and `oneEnd` is not (`SlideNaming::relaxed`,
+row "the relaxed puzzle", `kSlideNameValues` 15), so no search takes up
+another's. `eachKey` takes `relax` (`triesRelaxed`): the relaxed puzzle
+first, then ranked keys, then the keys as ever; `TableForm::relaxed`.
+With a window the halves are relaxed too (the meeting told with loose
+pieces at the first stop of their class, which the halves start from and
+end at). `windowFromSaved`: a relaxed window search is made from a saved
+relaxed search that keeps every level (linked); never from one that tells
+every stop apart (its levels are other arrangements: refused as no saved
+search). The path of a relaxed search is the relaxed puzzle's
+(`chainToPath`): the start as it is, then each arrangement with a small
+piece alone in a cell at the first of its stops there (at the last, at a
+stop that fills its goal), each copy followed (`emitted`,
+`CellModel::settle`); its steps are not all moves of the board, which stage
+8's replay mends. CLI `--slide-relaxed` (in `-h sliding`, refused on other
+puzzle kinds): `--slide-trace`'s key line says ", relaxed"; a solution of
+the relaxed puzzle is told by a line `relaxed: ...` before it and `--json`
+`relaxed` (how many). The guide's command-line page has the option row, the
+JSON field and a paragraph in "A window of levels"; ARCHITECTURE.md's map
+lines (slide_cells, slide_space, slide_level_search, sliding_search) and
+the saved-search rule say it (no line added: the prose is at its limit).
+For the tests: `checkSlideRelaxed` (`sliding_search.{h,cpp}`,
+`SlideRelaxedCheck`), the stage's exhaustive check: every arrangement of the
+board (each piece at each stop, none on another) and its own moves, each
+end told relaxed, give the relaxed puzzle; over every relaxed arrangement,
+whether the start leads to it or not, the relaxed moves are exactly those
+(none that is no move of the board, none missing), the moves made backwards
+are exactly the moves the other way (none missing, none extra), a move is
+told two-way only when a move undoes it and one-way only when none does,
+none is told twice, and the moves of the search with loose stops, each
+arrangement relaxed, are the same; it also gives the relaxed puzzle's
+levels from each end and its fewest moves.
+Tests added (`[relaxed]`): `test_slide_cells.cpp`: "the relaxed moves of a
+cell board are its own, made both ways" (1.0 s: 16 `cellBoard`s, two
+`miniHeartBoard`s, one with copies, `twoStopUnitBoard`: 45,928
+arrangements, 26,552 relaxed, 66,624 moves, 344 one-way each way) and "of
+more cell boards" (`[slow]`, 4.8 s: 52 boards, 237,348 arrangements,
+104,400 relaxed, 221,162 moves, 1,420 one-way each way): every count of a
+difference 0; "the relaxed search of a cell board finds the relaxed
+puzzle's levels and moves" (1.5 s; and "of more cell boards", `[slow]`,
+8.9 s: 192 searches, 612 levels): every level kept and window 3, one thread
+and three: each level of each end is the relaxed puzzle's as the check
+gives it, the outcome and the fewest moves are its own, never more than the
+board's (88 paths, 24 shorter than the board's by a move or more, 38 made
+of halves, 4 with no relaxed move, the longest 18), the path from the start
+as it is to the goal, the copies in any order; "a search that cannot be the
+relaxed puzzle's runs as it is and says why" (Klotski, no nested slides, a
+goal of more than one arrangement, the start alone, partial nesting, small
+pieces with a hole of their own: the levels and moves of the search without
+the option); `test_sliding_saved.cpp` "a relaxed search is saved and
+carried on by itself alone" (2.6 s: every level and window 3, stopped at 1,
+3 and moves-1; a search that tells every stop apart begins afresh beside it
+and the reverse; window from a saved relaxed search linked, from one with
+every stop apart refused); the naming walks (`test_search_names.cpp`, with a
+pinned name and the `oneEnd` rule, `test_sliding_session.cpp`) have the
+row; `tests/cli/test_cli.py`: the help, the nested fixture not relaxed with
+why (no grid; no nested slides; the start alone), stopped with the option
+and not taken up without it, carried on with it, the refusal on a brick
+puzzle. New helpers (`sliding_test_helpers.h`): `miniHeartBoard` (a small
+"1 to 8 Heart" on a grid of 6: cups open at the top, a heart of two cells
+with a pocket to each side, 4 x 4 small pieces with three stops in a cell,
+the goal where a chain of searches leaves the pieces; with copies of the
+cups and of the small pieces) and `twoStopUnitBoard` (a unit whose two
+stops in a cell share no cell, so that a block comes over it or not by
+where it is). Seen failing with the change turned off in place, then put
+back (the quick `[relaxed]` cases): never tried as relaxed (11 failed
+checks in 3 cases); a group that closed round a piece told two-way (5);
+the loose pieces a piece comes near not placed (the rank refuses an
+arrangement: 2 cases fail; only `twoStopUnitBoard` shows it, added for
+that); backwards, a group counted where the mover holds more (8). Not shown
+by a failing test: that a group's moves need the loose pieces placed (no
+board of the tests has a group that passes a loose piece's shared cells and
+no stop of it; with that left out every case still passes, the results of
+the code that does it being among those checked).
+Numbers (release, one run at a time; logs in the agent's scratchpad). Board
+1 with `--slide-relaxed --slide-max-depth 92`: the start end's levels 1 to
+46 equal the lab's `relax.log`, level for level (46: 2,427,289), on all
+threads, on one, with `--slide-window 3` and with `--slide-window 4`
+(whose edge count stays 0); 20,398,514 arrangements visited against
+30,309,892 with every stop told apart (33% fewer); one-way repeats 235,956,
+all found 2 levels back, the lab's count exactly (one-way moves told:
+303,216 to level 46 against the lab's 4,024,037, which expandLoose tells
+far more freely). Time to 46 + 46: 13.7 s (the trace's goal level 46;
+14.5 s the run, RSS 357 MB) against 16.1 s (18.3 s, RSS 1,165 MB in 128-bit
+keys; with `--slide-ranked` 16.4 s, 465 MB): 15% less time for 33% fewer
+arrangements, not the third the plan hoped for. Why: on one thread to 80
+moves, 20.3 s for 5,111,697 arrangements against 24.0 s for 7,628,493 with
+ranked keys, 3.96 against 3.15 microseconds an arrangement; the
+arrangements the relaxed puzzle merges are the ones with a small piece in
+the empty cell, which have few moves and are cheap, so the dear ones
+remain. Try it, to 80 with every level kept, without / with
+`--slide-relaxed`: 7,628,493 / 5,111,697 arrangements visited, 4.75 /
+3.79 s, RSS 321 / 113 MB, the saved folder 61.9 / 31.1 MB. With
+`--slide-window 3` to 90, `--slide-ranked` / `--slide-relaxed`: 13.68 /
+11.50 s, RSS 239 / 196 MB, 24,314,679 / 16,352,656 visited, the saved
+folder 41.5 / 37.1 MB in 7 files, its six levels 14,840,206 / 10,016,279
+arrangements at 2.93 / 3.88 bytes each (fewer arrangements further apart:
+11% fewer bytes a level, as the lab's 3.60 against 2.73 said). 6 Heart
+(the CLI on the copy in `tmp/`), its three problems relaxed: 50, 55 and 47
+moves (50, 56 and 47 with every stop told apart: problem 2 a move fewer,
+for stage 8 to add), keys 37 of 64 bits; 4.7, 7.9 and 3.2 s (8 to 9, 18 to
+20 and 6 s without), RSS 100, 137 and 72 MB, 6,487,041, 11,227,491 and
+4,277,296 arrangements (28,444,092, 55,003,437 and 18,412,361 without:
+two empty cells there); with `--slide-window 3` the same moves, met at
+25 + 25, 27 + 28 and 24 + 23, in 4.8, 8.3 and 3.3 s, RSS 75, 114 and 61 MB.
+Normal mode no slower: `bench.py --session --old-bin` main's CLI, every row
+0.80 to 1.20 (the rows off 1.0 are solves of a few milliseconds; pentomino
+6x10 one thread 0.921 against 0.959 s; brick solves the change does not
+reach); Board 1 from both ends without any of the options, the trace's
+time at goal level 45, old/new alternated in both orders: old 12.7, 13.8,
+14.0, 14.4, 14.0, 14.5 s, new 13.7, 13.8, 14.2, 14.2, 14.3, 14.2 s.
+Checks, all run after the last code change: `just test-all` 80/80 (253 s;
+`just test` 31/31 in 88 s before it); `just regress --tier sliding` 25 of
+34 compared, 0 differ (53 s), `--threads 1` 34/34 (255 s); `just
+regress-text --tier all` 134/134 (18 s); `just test-asan` 79/79 (877 s,
+905 s with its build; the table's 805 s); `just test-tsan` 166/166
+`[parallel]` cases (316 s) and the contract suite (434 s in all with its
+build); `just check` on the changed C++ sources and the slide sources and
+tests that include the changed headers (22 files) clean (one finding fixed,
+in a test helper); `spelling.test.ts` and the architecture map's tests
+pass; `just site-demo` (36 s, the demo rebuilt for the core change,
+`site/public/demo/`), `just site-demo --check` (41 s) and `just site-build`
+pass.
+Decisions: a relaxed search is always in ranked keys (no relaxed search
+with a code for each piece); `relaxedAt` beside `expandLoose`, not a change
+to it; asked for, the option names the search whether or not the board has
+a relaxed search, but not with `oneEnd`; no relaxed search from the start
+alone; the proofs the relaxed model adds (above); a relaxed search's saved
+levels are never made from or into another search's; the path given is the
+relaxed one until stage 8, and the CLI says so.
+Differs from the stage: `relaxed` is a member of `SlideSettings`; the
+relaxation is in the rank, not a change to keys in the emit path, and the
+moves are a mover of their own, so `expandLoose` and `dropCovered` are as
+they were (checked against, not used); the tests on Board 1 and 6 Heart are
+scratch runs of the CLI (the user's files are no fixtures; no fixture of
+the repo is a cell board, so the CLI's test covers the option's refusals
+and names, and the unit tests the searches); the time saved is 15%, not a
+third; beyond the stage, `unrelaxedWhy` and `relaxedSearch`, the CLI's
+`relaxed` line and JSON field, the relaxed puzzle whose start is its goal,
+and the conversion from a saved relaxed search.
 
 ## Stage 8: replaying a relaxed path
 

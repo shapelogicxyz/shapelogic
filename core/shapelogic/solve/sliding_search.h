@@ -282,6 +282,30 @@ struct SlideSettings {
   /// a search's name whenever it is asked for, used or not, so a search
   /// with it never takes up one without it, nor the reverse.
   bool ranked = false;
+  /// The relaxed puzzle (docs/SLIDE-EFFICIENCY-PLAN.md, stage 7), for a
+  /// board with a cell model (see ranked) searched from both ends with
+  /// nested slides: a small piece alone in a cell of the grid, with no
+  /// block there, counts as anywhere in that cell, whatever stop it reached
+  /// or was left at. An arrangement is then where the blocks are and which
+  /// cell each small piece is in (a ranked 64-bit key without the stops:
+  /// 61 bits for "1 to 8 Heart"), and stands for the arrangements with each
+  /// such piece at each of its stops; a move is a move of any of them. About
+  /// a third fewer arrangements a level than with every stop told apart.
+  /// The fewest moves it finds are those of the relaxed puzzle: never more
+  /// than the board's, and fewer where a path needs a piece moved between
+  /// two stops of an empty cell (a block left it at one and another block
+  /// takes it at another). The path given is the relaxed puzzle's: after the
+  /// start, a small piece alone in a cell is shown at the first of its
+  /// stops there, so not every step is a move of the board (SlideSearch::
+  /// relaxedSearch says so; replaying it as a real path is stage 8's).
+  /// The same with a window of levels, whose halves are relaxed too. Any
+  /// other board or search runs as without it (unrelaxedWhy says why): no
+  /// cell model, stops in a cell that are not one move apart, a goal of
+  /// more than one arrangement, moves that cannot be made backwards, a
+  /// search with oneEnd. The keys are ranked whether or not `ranked` is set.
+  /// Part of a search's name whenever it is asked for (and oneEnd is not),
+  /// used or not.
+  bool relaxed = false;
 };
 
 /// The least window of levels (SlideSettings::window): the level being
@@ -521,6 +545,12 @@ struct SlideSearch : SlideSettings {
   /// the search has loose stops), else empty.
   bool rankedKeys = false;
   std::string unrankedWhy;
+  /// Out, for the level search: it searched the relaxed puzzle
+  /// (SlideSettings::relaxed): `visited` counts relaxed arrangements, the
+  /// moves found are the relaxed puzzle's, and so is the path (see there).
+  /// And, asked for and not so, why not, else empty.
+  bool relaxedSearch = false;
+  std::string unrelaxedWhy;
   /// Out, for the level search with nested slides: arrangements reached by a
   /// move that cannot be made backwards that had been reached two or more
   /// moves earlier, so had to be looked for on disk.
@@ -630,6 +660,9 @@ struct SlideNaming {
   /// Ranked keys asked for (SlideSettings::ranked), whether or not the
   /// board has them.
   bool ranked = false;
+  /// The relaxed puzzle asked for (SlideSettings::relaxed), whether or not
+  /// the board has it; off with oneEnd, whose search is never relaxed.
+  bool relaxed = false;
 };
 
 /// One member of SlideNaming: what a refusal calls it, and its value as a
@@ -640,7 +673,7 @@ struct SlideNameValue {
 };
 
 /// How many members SlideNaming has.
-inline constexpr std::size_t kSlideNameValues = 14;
+inline constexpr std::size_t kSlideNameValues = 15;
 
 /// Every member of `naming`, in the order a refusal tells them.
 [[nodiscard]] std::array<SlideNameValue, kSlideNameValues> slideNameValues(
@@ -750,6 +783,66 @@ struct SlideBackCheck {
                                                  const Assembly& start, const SlideSearch& search,
                                                  std::uint64_t limit);
 
+/// What checkSlideRelaxed found.
+struct SlideRelaxedCheck {
+  /// False when nothing was checked, and why: the board has no relaxed
+  /// search (SlideSettings::relaxed), its arrangements with every stop told
+  /// apart do not fit 64 bits, or there are more of them than the limit.
+  bool checked = false;
+  std::string why;
+  /// The arrangements of the board, every piece at each of its stops and
+  /// none on another, and the relaxed arrangements they come to.
+  std::uint64_t arrangements = 0;
+  std::uint64_t relaxed = 0;
+  /// The relaxed moves between those, and how many of them were told
+  /// one-way, forwards and backwards.
+  std::uint64_t moves = 0;
+  std::uint64_t oneWay = 0;
+  std::uint64_t oneWayBack = 0;
+  /// The relaxed moves against the board's own (a relaxed arrangement's
+  /// moves are the moves of every arrangement it stands for, each told by
+  /// the relaxed arrangement it leads to): relaxed moves that are none of
+  /// the board's, and moves of the board the relaxed ones do not give.
+  std::uint64_t notOfTheBoard = 0;
+  std::uint64_t missingOfTheBoard = 0;
+  /// The relaxed moves against those of the search with loose stops
+  /// (decision 0031's expandLoose), each arrangement it tells relaxed: the
+  /// relaxed arrangements compared (0 when the tables with loose stops do
+  /// not fit 64 bits) and those whose moves differ.
+  std::uint64_t looseCompared = 0;
+  std::uint64_t looseDiffer = 0;
+  /// The moves made backwards against the relaxed moves: moves the backward
+  /// side did not give, and arrangements it gave that no move leads from.
+  std::uint64_t backMissing = 0;
+  std::uint64_t backExtra = 0;
+  /// Moves told two-way, forwards or backwards, that no move undoes (the
+  /// level search would then take an old arrangement for a new one); and
+  /// moves told one-way that a move does undo (a needless look in the older
+  /// levels). An arrangement told twice among one arrangement's moves.
+  std::uint64_t wronglyTwoWay = 0;
+  std::uint64_t needlesslyOneWay = 0;
+  std::uint64_t toldTwice = 0;
+  /// The relaxed puzzle's levels, breadth first over the board's own moves
+  /// relaxed: how many arrangements are so many moves from the start, and
+  /// so many moves before the goal (level 0 is the start, or the goal).
+  std::vector<std::uint64_t> startLevels;
+  std::vector<std::uint64_t> goalLevels;
+  /// The fewest relaxed moves from the start to the goal; none without a
+  /// path.
+  std::optional<unsigned int> fewest;
+};
+
+/// For the tests: the moves of the relaxed puzzle (SlideSettings::relaxed),
+/// forwards and backwards, checked over every relaxed arrangement of a
+/// small board, whether the start leads to it or not: against the board's
+/// own moves, against the search with loose stops, and against each other.
+/// `search` gives the options, as for findSlidePath (nested slides, the
+/// grid); `limit` is the most arrangements with every stop told apart.
+/// Nothing is searched or saved.
+[[nodiscard]] SlideRelaxedCheck checkSlideRelaxed(const Puzzle& puzzle, const Problem& problem,
+                                                  const Assembly& start,
+                                                  const SlideSearch& search, std::uint64_t limit);
+
 /// Which arrangements checkCellRanks ranks.
 struct SlideRankSet {
   /// Every arrangement of the pieces at their stops, none on another (for
@@ -815,10 +908,11 @@ struct SlideSearchName {
   /// keys would run, the start is the goal, or the start places no piece.
   std::string folder;
   /// The key it would run in, as SlideSearch's keyWidth, packedKeys,
-  /// rankedKeys and looseStops tell of a search that ran.
+  /// rankedKeys, relaxedSearch and looseStops tell of a search that ran.
   unsigned int keyWidth = 0;
   bool packedKeys = false;
   bool rankedKeys = false;
+  bool relaxed = false;
   bool looseStops = false;
 };
 

@@ -231,6 +231,19 @@ void usage(HelpKind kind) {
         "          8 Heart\" against 100): half the memory and smaller level files\n"
         "          for the same search. Any other board runs as without it, and\n"
         "          --slide-trace says why. Its saved search is its own.\n"
+        "  --slide-relaxed\n"
+        "          with --optimized-paths and --nested-slides, on such a board whose\n"
+        "          every piece has a goal: the relaxed puzzle is searched. A small\n"
+        "          piece alone in a cell (no block there) counts as anywhere in that\n"
+        "          cell, whichever of its stops it reached or was left at: about a\n"
+        "          third fewer arrangements a level, in ranked 64-bit keys (61 bits\n"
+        "          for \"1 to 8 Heart\"). The moves found are the relaxed puzzle's:\n"
+        "          never more than the board's, and fewer where a path must move a\n"
+        "          small piece between two stops of an empty cell. The solution\n"
+        "          printed is the relaxed puzzle's too: its steps are not all moves\n"
+        "          of the board (\"relaxed\" in the output says so). Any other board\n"
+        "          or search runs as without it, and --slide-trace says why. Its\n"
+        "          saved search is its own.\n"
         "\n  Switches for benchmarks and comparisons (the answers stay the same):\n"
         "  --slide-legacy   the original search over text keys\n"
         "  --slide-apart    like pieces told apart instead of searched as one\n"
@@ -481,6 +494,8 @@ std::optional<int> parseArgs(int argc, char** argv, Options& o) {
       o.slideWindowFromSaved = true;
     } else if (a == "--slide-ranked") {
       o.slideRanked = true;
+    } else if (a == "--slide-relaxed") {
+      o.slideRelaxed = true;
     } else if (a == "--slide-compress") {
       unsigned int level = 0;
       if (!hasValue || !parseCount(argv[i + 1], &level) || level > 19) {

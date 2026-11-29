@@ -1043,6 +1043,7 @@ TEST_CASE("sliding session: a paused search is not carried on as another search"
       {"the search over text keys", [](sliding::SlidingOptions& x) { x.legacy = true; }},
       {"the window of levels", [](sliding::SlidingOptions& x) { x.window = 3; }},
       {"ranked keys", [](sliding::SlidingOptions& x) { x.ranked = true; }},
+      {"the relaxed puzzle", [](sliding::SlidingOptions& x) { x.relaxed = true; }},
   };
   const auto fields = sliding::slideNameValues(sliding::SlideNaming{});
   CHECK(fields.size() == changes.size());

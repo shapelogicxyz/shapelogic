@@ -69,6 +69,18 @@ struct CellBoard {
 // what it relies on, so it is false rather than wrong for an arrangement
 // it cannot tell; unrank gives positions back, the copies of a piece in
 // any order (SlideSpace::canon makes the key).
+//
+// The relaxed model (SlideSettings::relaxed; make's `relaxed`): a small
+// piece in a cell with no block is anywhere in that cell, so an arrangement
+// is told by where the blocks are and which cell each small piece is in,
+// and the rank has no digits for the empty cells. rank takes a small piece
+// at any of its positions in its cell; unrank gives it its stop in the
+// pocket of a block's cell, and in an empty cell its loose position there
+// (decision 0031: the tables are made with loose stops) or its only stop.
+// Proven from the tables besides the above: every small piece with two
+// stops or more in a cell has its loose position there, and those stops
+// are one move apart with nothing else in the cell (joined by steps that
+// stay inside it), so that the piece moves from any of them as from one.
 class CellModel {
  public:
   // The most cells and pieces a model has (the cells are bits of a word).
@@ -79,6 +91,10 @@ class CellModel {
   static constexpr std::size_t kMaxJointSpan = std::size_t{1} << 20;
   // The most entries of the table of the stops in a block's pocket.
   static constexpr std::size_t kMaxPocketTable = std::size_t{1} << 24;
+  // Relaxed: the most ways the small pieces in the empty cells can be
+  // placed at their stops there, all the empty cells holding one (the
+  // mover goes through them one by one: SlideMover::relaxedAt).
+  static constexpr std::uint64_t kMaxRelaxedPlaces = 1024;
 
   // What a piece is in the model.
   enum class Kind : std::uint8_t {
@@ -87,8 +103,10 @@ class CellModel {
     Small,  // a small piece
   };
 
-  // The model of the board, or why it has none (a line for the log).
-  [[nodiscard]] static std::expected<CellModel, std::string> make(const CellBoard& board);
+  // The model of the board, or why it has none (a line for the log); with
+  // `relaxed` the relaxed model (see above).
+  [[nodiscard]] static std::expected<CellModel, std::string> make(const CellBoard& board,
+                                                                  bool relaxed = false);
 
   // The rank of the arrangement with the pieces at rows[n]; none when it is
   // not one the model can tell (two blocks in one cell, a small piece in a
@@ -117,12 +135,26 @@ class CellModel {
 
   // How many numbers the ranks are among: every rank is below it.
   [[nodiscard]] std::uint64_t count() const { return count_; }
-  // The bits a rank takes; and those it would take without the stops of
-  // the small pieces in cells with no block (the relaxed puzzle, stage 7).
+  // The bits a rank takes; and those it takes without the stops of the
+  // small pieces in cells with no block (the relaxed model's).
   [[nodiscard]] unsigned int bits() const { return bits_; }
   [[nodiscard]] unsigned int relaxedBits() const { return relaxedBits_; }
   [[nodiscard]] std::size_t cells() const { return cells_; }
   [[nodiscard]] Kind kind(unsigned int piece) const { return kind_[piece]; }
+  // Whether this is the relaxed model.
+  [[nodiscard]] bool relaxed() const { return relaxed_; }
+  // The first of the cells piece `piece` is in at position `row`, a stop of
+  // it (or a small piece's loose position): a small piece's cell, the
+  // lowest cell a block fills. A piece has no two stops with the same first
+  // cell but a small piece's stops in one cell.
+  [[nodiscard]] int firstCell(unsigned int piece, int row) const {
+    return first_[piece][idx(row)];
+  }
+  // Relaxed: the arrangement with the pieces at rows[n] as unrank tells it,
+  // in place: each small piece at its stop in the pocket of a block's cell,
+  // and at its loose position (or only stop) in an empty one. The pieces
+  // keep their own places (which copy sits where is not changed).
+  void settle(int* rows) const;
   // What the model is, for the log: its cells, pieces and bits.
   [[nodiscard]] std::string describe() const;
 
@@ -196,6 +228,11 @@ class CellModel {
   std::uint64_t stopBase_ = 1;
   std::size_t empty_ = 0;
 
+  // Each piece's first cell at each of its positions (firstCell; -1 for no
+  // stop).
+  std::vector<std::vector<int>> first_;
+
+  bool relaxed_ = false;
   std::uint64_t count_ = 0;
   unsigned int bits_ = 0;
   unsigned int relaxedBits_ = 0;

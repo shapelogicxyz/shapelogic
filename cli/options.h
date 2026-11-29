@@ -122,6 +122,9 @@ struct Options {
   /// --slide-ranked: a board of grid cells keys an arrangement by its
   /// 64-bit rank among those its cells can hold
   bool slideRanked = false;
+  /// --slide-relaxed: a board of grid cells is searched as its relaxed
+  /// puzzle (a small piece alone in a cell counts as anywhere in it)
+  bool slideRelaxed = false;
   // the Panex search's (SHAPELOGIC_NO_TOWER_RULE, SHAPELOGIC_PANEX_LOG)
   bool noTowerRule = false;  ///< --no-tower-rule: the classic tower searched too
   bool panexLog = false;     ///< --panex-log: each level of a Panex search on stderr

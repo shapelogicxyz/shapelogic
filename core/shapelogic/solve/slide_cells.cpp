@@ -187,7 +187,7 @@ std::uint64_t CellModel::share(std::uint64_t p, std::uint64_t c, std::uint64_t r
 #endif
 }
 
-std::expected<CellModel, std::string> CellModel::make(const CellBoard& board) {
+std::expected<CellModel, std::string> CellModel::make(const CellBoard& board, bool relaxed) {
   SL_ASSERT(board.tables != nullptr && board.copies != nullptr);
   const std::vector<PosTable>& t = *board.tables;
   const std::size_t n = t.size();
@@ -215,6 +215,7 @@ std::expected<CellModel, std::string> CellModel::make(const CellBoard& board) {
 
   CellModel m;
   m.n_ = n;
+  m.relaxed_ = relaxed;
   m.kind_.assign(n, Kind::Small);
 
   // Each piece's kind, and the grid cells each stop of a block fills or a
@@ -385,6 +386,56 @@ std::expected<CellModel, std::string> CellModel::make(const CellBoard& board) {
   }
   m.stopBase_ = most + 1;
 
+  // Relaxed: a small piece in an empty cell is at any of its stops there.
+  // With two or more it has its loose position in the cell, which stands
+  // for them all (the last of the list), and they are one move apart with
+  // nothing else in the cell: joined by steps that stay inside it.
+  if (relaxed) {
+    std::vector<int> within;
+    std::vector<int> queue;
+    std::vector<char> seen;
+    for (std::size_t k = 0; k < S; k++) {
+      const unsigned int i = m.smalls_[k];
+      const PosTable& p = t[i];
+      // the grid cell each position lies inside, a stop or not (-1: none)
+      within.assign(p.real, -1);
+      for (std::size_t r = 0; r < p.real; r++) {
+        const Box b = boxOf(maskOf(i, r), words, board.trayW, board.trayH);
+        if (b.x1 >= 0 && (b.x0 - ox) / g == (b.x1 - ox) / g && (b.y0 - oy) / g == (b.y1 - oy) / g) {
+          within[r] = gridCell(b.x0, b.y0);
+        }
+      }
+      for (std::size_t c = 0; c < N; c++) {
+        const std::vector<int>& list = m.local_[k * N + c];
+        const auto stops = static_cast<std::size_t>(
+            std::count_if(list.begin(), list.end(), [&](int r) { return idx(r) < p.real; }));
+        if (stops < 2) {
+          continue;
+        }
+        if (idx(list.back()) < p.real) {
+          return none(pieceName(i) + " has stops in one cell that are not searched as one");
+        }
+        const int cell = within[idx(list[0])];
+        seen.assign(p.real, 0);
+        queue.assign(1, list[0]);
+        seen[idx(list[0])] = 1;
+        for (std::size_t head = 0; head < queue.size(); head++) {
+          for (const int nb : p.next[idx(queue[head])]) {
+            if (nb >= 0 && seen[idx(nb)] == 0 && within[idx(nb)] == cell) {
+              seen[idx(nb)] = 1;
+              queue.push_back(nb);
+            }
+          }
+        }
+        for (const int r : list) {
+          if (idx(r) < p.real && seen[idx(r)] == 0) {
+            return none(pieceName(i) + " has stops in one cell that are not one move apart");
+          }
+        }
+      }
+    }
+  }
+
   // No two small pieces in one cell: every stop of one there lies on every
   // stop of the other.
   for (std::size_t a = 0; a < S; a++) {
@@ -433,6 +484,22 @@ std::expected<CellModel, std::string> CellModel::make(const CellBoard& board) {
         m.pocket_[(k * m.places_ + p) * N + c] = found;
       }
     }
+  }
+
+  // Each piece's first cell at each of its positions.
+  m.first_.assign(n, {});
+  for (std::size_t i = 0; i < n; i++) {
+    m.first_[i].assign(t[i].px.size(), -1);
+    if (m.kind_[i] != Kind::Small) {
+      for (std::size_t r = 0; r < m.placeOf_[i].size(); r++) {
+        if (m.placeOf_[i][r] >= 0) {
+          m.first_[i][r] = std::countr_zero(m.placeCells_[idx(m.placeOf_[i][r])]);
+        }
+      }
+    }
+  }
+  for (std::size_t k = 0; k < S; k++) {
+    m.first_[m.smalls_[k]] = m.cellOf_[k];
   }
 
   // The copies: one kind of the permutation for the blocks of one cell, in
@@ -540,6 +607,20 @@ std::expected<CellModel, std::string> CellModel::make(const CellBoard& board) {
     }
   }
   m.relaxedBits_ = bitsFor(count);
+  if (relaxed) {
+    // no digits for the empty cells; the ways to place the small pieces in
+    // them, which the moves go through one by one, must stay few
+    std::uint64_t places = 1;
+    for (std::size_t e = 0; e < m.empty_; e++) {
+      if (!times(places, std::max<std::uint64_t>(m.stopBase_ - 1, 1)) ||
+          places > kMaxRelaxedPlaces) {
+        return none("the small pieces in the empty cells can be placed in too many ways");
+      }
+    }
+    m.count_ = count;
+    m.bits_ = m.relaxedBits_;
+    return m;
+  }
   for (std::size_t e = 0; e < m.empty_; e++) {
     if (!times(count, m.stopBase_)) {
       return none(tooMany);
@@ -646,7 +727,10 @@ std::optional<std::uint64_t> CellModel::smallRank(const Blocks& blocks, const in
     }
     smallIn |= std::uint64_t{1} << c;
     if (owner[c] >= 0) {
-      if (pocket(k, owner[c], c) != row) {
+      // (relaxed: at any position in the cell, where the block has a pocket
+      // for it)
+      const int in = pocket(k, owner[c], c);
+      if (relaxed_ ? in < 0 : in != row) {
         return std::nullopt;
       }
     } else if (blocks.emptyAt[c] >= 0) {
@@ -666,6 +750,9 @@ std::optional<std::uint64_t> CellModel::smallRank(const Blocks& blocks, const in
   std::uint64_t r = blocks.top;
   for (std::size_t k = 0; k < smalls_.size(); k++) {
     r = r * N + static_cast<std::uint64_t>(digit[k]);
+  }
+  if (relaxed_) {
+    return r;
   }
   for (std::size_t e = 0; e < empty_; e++) {
     r = r * stopBase_ + stop[e];
@@ -687,7 +774,7 @@ bool CellModel::unrank(std::uint64_t r, int* rows) const {
   }
   const std::size_t N = cells_;
   std::array<std::uint64_t, kMaxCells> stop{};
-  for (std::size_t e = empty_; e-- > 0;) {
+  for (std::size_t e = empty_; !relaxed_ && e-- > 0;) {
     stop[e] = r % stopBase_;
     r /= stopBase_;
   }
@@ -769,7 +856,10 @@ bool CellModel::unrank(std::uint64_t r, int* rows) const {
     } else if (((wideCells >> c) & 1U) == 0) {
       const auto e = idx(emptyAt[c]);
       const std::vector<int>& list = local_[k * N + c];
-      if (stop[e] != 0 && stop[e] <= list.size()) {
+      if (relaxed_) {
+        // anywhere in the cell: its loose position there, or its only stop
+        row = list.empty() ? -1 : list.back();
+      } else if (stop[e] != 0 && stop[e] <= list.size()) {
         row = list[static_cast<std::size_t>(stop[e] - 1)];
         told |= std::uint64_t{1} << e;
       }
@@ -788,6 +878,36 @@ bool CellModel::unrank(std::uint64_t r, int* rows) const {
   return true;
 }
 
+void CellModel::settle(int* rows) const {
+  const std::size_t N = cells_;
+  std::array<int, kMaxCells> owner{};
+  owner.fill(-1);
+  for (const unsigned int i : blocks_) {
+    const int row = rows[i];
+    if (row < 0 || idx(row) >= placeOf_[i].size() || placeOf_[i][idx(row)] < 0) {
+      continue;
+    }
+    const int place = placeOf_[i][idx(row)];
+    std::uint64_t cells = placeCells_[idx(place)];
+    while (cells != 0) {
+      owner[idx(std::countr_zero(cells))] = place;
+      cells &= cells - 1;
+    }
+  }
+  for (std::size_t k = 0; k < smalls_.size(); k++) {
+    int& row = rows[smalls_[k]];
+    if (row < 0 || idx(row) >= cellOf_[k].size() || cellOf_[k][idx(row)] < 0) {
+      continue;
+    }
+    const auto c = idx(cellOf_[k][idx(row)]);
+    const std::vector<int>& list = local_[k * N + c];
+    const int to = owner[c] >= 0 ? pocket(k, owner[c], c) : list.empty() ? -1 : list.back();
+    if (to >= 0) {
+      row = to;
+    }
+  }
+}
+
 std::string CellModel::describe() const {
   std::size_t ones = 0;
   for (const Kind k : kind_) {
@@ -798,7 +918,8 @@ std::string CellModel::describe() const {
          " places together), " + std::to_string(smalls_.size()) + " small pieces (" +
          std::to_string(stopBase_ - 1) + " stops in a cell at most), " + std::to_string(empty_) +
          " empty cells; a board in " + std::to_string(bits_) + " bits (" +
-         std::to_string(relaxedBits_) + " without the stops in the empty cells)";
+         (relaxed_ ? std::string("relaxed: the stops in the empty cells are not told)")
+                   : std::to_string(relaxedBits_) + " without the stops in the empty cells)");
 }
 
 }  // namespace sl::sliding::detail

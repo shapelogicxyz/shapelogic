@@ -335,3 +335,391 @@ TEST_CASE("sliding: ranked keys search a cell board level for level as its own k
   CHECK_FALSE(klotski.rankedKeys);
   CHECK(klotski.unrankedWhy == "the board has no grid of cells (optimized paths)");
 }
+
+namespace {
+
+// The relaxed moves are exactly the relaxed puzzle's, both ways.
+void checkRelaxedMoves(const SlideRelaxedCheck& c) {
+  INFO(c.why);
+  REQUIRE(c.checked);
+  CHECK(c.relaxed >= 1);
+  CHECK(c.relaxed <= c.arrangements);
+  CHECK(c.notOfTheBoard == 0);
+  CHECK(c.missingOfTheBoard == 0);
+  CHECK(c.backMissing == 0);
+  CHECK(c.backExtra == 0);
+  CHECK(c.wronglyTwoWay == 0);
+  CHECK(c.needlesslyOneWay == 0);
+  CHECK(c.toldTwice == 0);
+  CHECK(c.looseCompared == c.relaxed);
+  CHECK(c.looseDiffer == 0);
+}
+
+// What the exhaustive checks of the relaxed moves came to.
+struct RelaxedMoves {
+  int boards = 0;
+  std::uint64_t arrangements = 0;
+  std::uint64_t relaxed = 0;
+  std::uint64_t moves = 0;
+  std::uint64_t oneWay = 0;
+  std::uint64_t oneWayBack = 0;
+
+  void add(const GridBoard& g, int grid) {
+    const SlideRelaxedCheck c =
+        checkSlideRelaxed(g.puz, g.pr(), *g.start, nestedSearch(grid), 400000);
+    checkRelaxedMoves(c);
+    boards++;
+    arrangements += c.arrangements;
+    relaxed += c.relaxed;
+    moves += c.moves;
+    oneWay += c.oneWay;
+    oneWayBack += c.oneWayBack;
+  }
+};
+
+}  // namespace
+
+// The relaxed puzzle (docs/SLIDE-EFFICIENCY-PLAN.md, stage 7): over every
+// relaxed arrangement of small cell boards, the relaxed moves are the moves
+// of the arrangements each stands for (the board's own, every stop told
+// apart), the moves made backwards are those moves the other way, none
+// missing and none extra, and a move is told one-way exactly when no move
+// undoes it. The search with loose stops, relaxed, is a third opinion.
+TEST_CASE("sliding: the relaxed moves of a cell board are its own, made both ways",
+          "[sliding][cells][relaxed]") {
+  RelaxedMoves t;
+  for (std::uint64_t seed = 1; seed <= 16; seed++) {
+    INFO("seed " << seed);
+    t.add(cellBoard(seed, true), 3);
+  }
+  // a small "1 to 8 Heart": cups, a heart of two cells, small pieces with
+  // three stops in a cell; and with the cups copies of one piece and the
+  // small pieces of another (the two smallest of its four kinds of board)
+  t.add(miniHeartBoard(3, 0), 6);
+  t.add(miniHeartBoard(6, 0, true), 6);
+  // a small piece whose two stops in a cell share no cell of the board: a
+  // block comes over it, or not, by where it is
+  t.add(twoStopUnitBoard(false), 3);
+  WARN("relaxed moves: " << t.boards << " boards, " << t.arrangements << " arrangements, "
+                         << t.relaxed << " relaxed, " << t.moves << " moves, " << t.oneWay
+                         << " one-way, " << t.oneWayBack << " one-way backwards");
+  CHECK(t.boards == 19);
+  CHECK(t.relaxed < t.arrangements);
+  CHECK(t.oneWay > 100);
+  CHECK(t.oneWayBack > 100);
+}
+
+TEST_CASE("sliding: the relaxed moves of more cell boards are their own, made both ways",
+          "[sliding][cells][relaxed][slow]") {
+  RelaxedMoves t;
+  for (std::uint64_t seed = 17; seed <= 60; seed++) {
+    INFO("seed " << seed);
+    t.add(cellBoard(seed, true), 3);
+  }
+  // the small hearts of each of the four kinds (two or three cups, two or
+  // three small pieces), with and without copies
+  for (const std::uint64_t seed : {1U, 3U, 4U, 6U}) {
+    INFO("mini heart, seed " << seed);
+    t.add(miniHeartBoard(seed, 0), 6);
+    t.add(miniHeartBoard(seed, 0, true), 6);
+  }
+  WARN("relaxed moves: " << t.boards << " boards, " << t.arrangements << " arrangements, "
+                         << t.relaxed << " relaxed, " << t.moves << " moves, " << t.oneWay
+                         << " one-way, " << t.oneWayBack << " one-way backwards");
+  CHECK(t.boards == 52);
+  CHECK(t.arrangements > 150000);
+  CHECK(t.oneWay > 1200);
+  CHECK(t.oneWayBack > 1200);
+}
+
+namespace {
+
+// What the relaxed searches of the cell boards came to.
+struct RelaxedTally {
+  int searched = 0;
+  int found = 0;
+  int shorter = 0;
+  int halves = 0;
+  int levels = 0;
+  int still = 0;
+  unsigned int longest = 0;
+  std::uint64_t visited = 0;
+  std::uint64_t visitedApart = 0;
+};
+
+// Where the pieces of a board are in `at`, the copies of a piece in any
+// order: its starts, or with `goals` its goals.
+void checkPlaces(const GridBoard& g, const State& at, bool goals) {
+  for (unsigned int i = 0; i < g.places.size(); i++) {
+    if (g.copyOf[i] != i) {
+      continue;
+    }
+    std::vector<std::pair<int, int>> want;
+    std::vector<std::pair<int, int>> have;
+    for (unsigned int j = i; j < g.places.size() && g.copyOf[j] == i; j++) {
+      const GridBoard::Place& p = g.places[j];
+      want.emplace_back(goals ? p.goalX : p.x, goals ? p.goalY : p.y);
+      have.emplace_back(at.getX(j), at.getY(j));
+    }
+    std::sort(want.begin(), want.end());
+    std::sort(have.begin(), have.end());
+    CHECK(have == want);
+  }
+}
+
+// A board searched as the relaxed puzzle (SlideSettings::relaxed), on
+// `threads` threads: its levels at each end are the relaxed puzzle's as the
+// board's own moves give them (checkSlideRelaxed), the ends meet after its
+// fewest moves, which are no more than the board's, and the path has as many
+// steps, from the start to the goal.
+void searchRelaxed(const GridBoard& g, int grid, const SlideRelaxedCheck& truth,
+                   unsigned int window, unsigned int threads, RelaxedTally& t) {
+  INFO("threads " << threads << ", window " << window);
+  SlideSearch apart = nestedSearch(grid);
+  apart.threads = threads;
+  const std::optional<Separation> real = findSlidePath(g.puz, g.pr(), *g.start, apart);
+  if (apart.keyWidth == 0) {
+    // (a start at its goal is no search)
+    return;
+  }
+  CHECK_FALSE(apart.relaxedSearch);
+  CHECK(apart.unrelaxedWhy.empty());
+  SlideSearch s = nestedSearch(grid);
+  s.threads = threads;
+  s.window = window;
+  s.relaxed = true;
+  std::vector<std::string> lines;
+  s.onLevel = [&lines](const std::string& line) {
+    lines.push_back(line.substr(0, line.find(", one-way")));
+  };
+  const std::optional<Separation> path = findSlidePath(g.puz, g.pr(), *g.start, s);
+  INFO(s.unrelaxedWhy);
+  REQUIRE(s.relaxedSearch);
+  CHECK(s.unrelaxedWhy.empty());
+  CHECK(s.rankedKeys);
+  CHECK_FALSE(s.looseStops);
+  CHECK(s.keyWidth == 64);
+  t.searched++;
+  t.visited += s.visited;
+  t.visitedApart += apart.visited;
+  // each level of the search itself (not of a half) is the relaxed puzzle's
+  for (const std::string& line : lines) {
+    const bool start = line.starts_with("start level ");
+    if (!start && !line.starts_with("goal level ")) {
+      continue;
+    }
+    const std::size_t at = start ? 12 : 11;
+    const auto level = static_cast<std::size_t>(std::stoul(line.substr(at)));
+    const std::uint64_t size = std::stoull(line.substr(line.find(": ") + 2));
+    const std::vector<std::uint64_t>& sizes = start ? truth.startLevels : truth.goalLevels;
+    INFO(line);
+    CHECK((level < sizes.size() ? sizes[level] : 0) == size);
+    t.levels++;
+  }
+  REQUIRE(path.has_value() == truth.fewest.has_value());
+  CHECK(path.has_value() == (s.outcome == SlideOutcome::Found));
+  if (!path) {
+    CHECK(s.outcome == SlideOutcome::NoPath);
+    // a board with no relaxed path has none
+    CHECK_FALSE(real.has_value());
+    return;
+  }
+  t.found++;
+  t.halves += s.meeting.has_value() ? 1 : 0;
+  CHECK(path->getMoves() == *truth.fewest);
+  t.longest = std::max(t.longest, path->getMoves());
+  if (real) {
+    CHECK(path->getMoves() <= real->getMoves());
+    t.shorter += path->getMoves() < real->getMoves() ? 1 : 0;
+  }
+  // from the start as it is to the goal (a relaxed puzzle whose start is
+  // its goal has no moves, and its path is the start)
+  REQUIRE(path->getPieceNumber() == g.places.size());
+  checkPlaces(g, path->getState(0), false);
+  if (path->getMoves() > 0) {
+    checkPlaces(g, path->getState(path->getMoves()), true);
+  }
+  t.still += path->getMoves() == 0 ? 1 : 0;
+}
+
+// searchRelaxed with every level kept and with a window of them, on one
+// thread and three.
+void searchRelaxedEachWay(const GridBoard& g, int grid, RelaxedTally& t) {
+  const SlideRelaxedCheck truth =
+      checkSlideRelaxed(g.puz, g.pr(), *g.start, nestedSearch(grid), 400000);
+  INFO(truth.why);
+  REQUIRE(truth.checked);
+  for (const unsigned int window : {0U, 3U}) {
+    for (const unsigned int threads : {1U, 3U}) {
+      searchRelaxed(g, grid, truth, window, threads, t);
+    }
+  }
+}
+
+void tellRelaxed(const RelaxedTally& t) {
+  WARN("relaxed searches: " << t.searched << ", " << t.found << " paths (" << t.shorter
+                            << " shorter than the board's, " << t.halves << " made of halves, "
+                            << t.still << " with no relaxed move), longest " << t.longest << ", "
+                            << t.levels << " levels compared; arrangements visited " << t.visited
+                            << " against " << t.visitedApart << " with every stop told apart");
+}
+
+}  // namespace
+
+// The relaxed puzzle searched (SlideSettings::relaxed), from both ends, with
+// every level kept and with a window of levels (its path made of two halves,
+// each relaxed too): level for level the relaxed puzzle as the board's own
+// moves give it, and its fewest moves, never more than the board's.
+TEST_CASE("sliding: the relaxed search of a cell board finds the relaxed puzzle's levels and moves",
+          "[sliding][cells][relaxed][parallel]") {
+  RelaxedTally t;
+  // cell boards with a goal for every piece, which the board may not reach,
+  // and with every piece's goal where a path from the start leaves it
+  const auto cellBoards = [&t](std::uint64_t from, std::uint64_t to) {
+    for (std::uint64_t seed = from; seed <= to; seed++) {
+      INFO("seed " << seed);
+      searchRelaxedEachWay(cellBoard(seed, true), 3, t);
+      const GridBoard some = cellBoard(seed, false);
+      SlideSearch one = nestedSearch(3);
+      one.oneEnd = true;
+      one.gridStopsApart = true;
+      const std::optional<Separation> path =
+          findSlidePath(some.puz, some.pr(), *some.start, one);
+      if (path && path->getMoves() >= 2) {
+        INFO("with every piece's goal where its path ends");
+        searchRelaxedEachWay(endAsGoal(some, *path), 3, t);
+      }
+    }
+  };
+  cellBoards(1, 10);
+  // a small heart of the smallest kind, its cups and its small pieces copies
+  // of one another
+  searchRelaxedEachWay(miniHeartBoard(10, 4, true), 6, t);
+  // a small piece with two stops apart in a cell
+  searchRelaxedEachWay(twoStopUnitBoard(false), 3, t);
+  searchRelaxedEachWay(twoStopUnitBoard(true), 3, t);
+  tellRelaxed(t);
+  CHECK(t.searched >= 50);
+  CHECK(t.found >= 12);
+  CHECK(t.shorter >= 2);
+  CHECK(t.halves >= 6);
+  CHECK(t.longest >= 10);
+  CHECK(t.visited < t.visitedApart);
+}
+
+TEST_CASE("sliding: the relaxed search of more cell boards finds the relaxed puzzle's levels and moves",
+          "[sliding][cells][relaxed][parallel][slow]") {
+  RelaxedTally t;
+  for (std::uint64_t seed = 11; seed <= 40; seed++) {
+    INFO("seed " << seed);
+    searchRelaxedEachWay(cellBoard(seed, true), 3, t);
+    const GridBoard some = cellBoard(seed, false);
+    SlideSearch one = nestedSearch(3);
+    one.oneEnd = true;
+    one.gridStopsApart = true;
+    const std::optional<Separation> path = findSlidePath(some.puz, some.pr(), *some.start, one);
+    if (path && path->getMoves() >= 2) {
+      INFO("with every piece's goal where its path ends");
+      searchRelaxedEachWay(endAsGoal(some, *path), 3, t);
+    }
+  }
+  // small hearts of every kind, the cups and the small pieces copies of one
+  // another in every other
+  for (std::uint64_t seed = 1; seed <= 24; seed++) {
+    INFO("mini heart, seed " << seed);
+    searchRelaxedEachWay(miniHeartBoard(seed, 4, seed % 2 == 0), 6, t);
+  }
+  tellRelaxed(t);
+  CHECK(t.searched >= 180);
+  CHECK(t.found >= 80);
+  CHECK(t.shorter >= 16);
+  CHECK(t.halves >= 36);
+  CHECK(t.longest >= 14);
+  CHECK(t.visited < t.visitedApart);
+}
+
+// Where the relaxed puzzle is not searched, the search runs as without it
+// and says why.
+TEST_CASE("sliding: a search that cannot be the relaxed puzzle's runs as it is and says why",
+          "[sliding][cells][relaxed]") {
+  // the same answer as without the option, not relaxed, with this reason
+  const auto unrelaxed = [](const Puzzle& puz, const Problem& pr, const Assembly& start,
+                            const SlideSearch& base, const std::string& why) {
+    SlideSearch plain = base;
+    LevelSizes plainLevels;
+    plainLevels.watch(plain);
+    const std::optional<Separation> path = findSlidePath(puz, pr, start, plain);
+    SlideSearch s = base;
+    s.relaxed = true;
+    LevelSizes levels;
+    levels.watch(s);
+    const std::optional<Separation> made = findSlidePath(puz, pr, start, s);
+    CHECK_FALSE(s.relaxedSearch);
+    // (a start at its goal is no search, and has nothing to say)
+    CHECK(s.unrelaxedWhy == (plain.keyWidth == 0 ? std::string() : why));
+    CHECK(s.rankedKeys == plain.rankedKeys);
+    CHECK(s.keyWidth == plain.keyWidth);
+    CHECK(s.outcome == plain.outcome);
+    CHECK(levels.lines == plainLevels.lines);
+    REQUIRE(made.has_value() == path.has_value());
+    if (path) {
+      CHECK(made->getMoves() == path->getMoves());
+    }
+    return made.has_value();
+  };
+  SECTION("Klotski: no grid of cells") {
+    const SlideFixture k = slideFixture(4, 5, kKlotski);
+    SlideSearch nested;
+    nested.nested = true;
+    CHECK(unrelaxed(k.puz, k.pr(), *k.start, nested,
+                    "the board has no grid of cells (optimized paths)"));
+    CHECK(unrelaxed(k.puz, k.pr(), *k.start, SlideSearch{}, "the search has no nested slides"));
+  }
+  SECTION("a goal of more than one arrangement") {
+    int found = 0;
+    for (std::uint64_t seed = 1; seed <= 6; seed++) {
+      const GridBoard g = cellBoard(seed, false);
+      SlideSearch apart = nestedSearch(3);
+      apart.gridStopsApart = true;
+      found += unrelaxed(g.puz, g.pr(), *g.start, apart, "the goal is not one arrangement") ? 1 : 0;
+    }
+    CHECK(found >= 2);
+  }
+  SECTION("from the start alone") {
+    const GridBoard g = miniHeartBoard(3, 4);
+    SlideSearch one = nestedSearch(6);
+    one.oneEnd = true;
+    CHECK(unrelaxed(g.puz, g.pr(), *g.start, one, "the search goes from the start alone"));
+  }
+  SECTION("partially nested slides") {
+    const GridBoard g = miniHeartBoard(3, 4);
+    SlideSearch partial = nestedSearch(6);
+    partial.partialNested = true;
+    partial.gridStopsApart = true;
+    CHECK(unrelaxed(g.puz, g.pr(), *g.start, partial,
+                    "its moves cannot be made backwards (partially nested slides, or a piece "
+                    "that could hold too many others)"));
+  }
+  SECTION("small pieces whose stops in a cell are not searched as one") {
+    // rings: a piece with a hole of its own has no loose stops (decision 0031)
+    BoardCells cup;
+    BoardCells ring;
+    for (int y = 0; y < 6; y++) {
+      for (int x = 0; x < 6; x++) {
+        if (!(x >= 1 && x <= 4 && y <= 3)) {
+          cup.emplace_back(x, y);
+        }
+        if (x < 4 && y < 4 && (x == 0 || x == 3 || y == 0 || y == 3)) {
+          ring.emplace_back(x, y);
+        }
+      }
+    }
+    const GridBoard g = gridBoardOf(12, 12, {cup, cup, ring, ring},
+                                    {{0, 0, 6, 6, true},
+                                     {6, 0, 0, 6, true},
+                                     {1, 0, 7, 6, false},
+                                     {0, 7, 7, 0, false}});
+    unrelaxed(g.puz, g.pr(), *g.start, nestedSearch(6),
+              "piece 3 has stops in one cell that are not searched as one");
+  }
+}

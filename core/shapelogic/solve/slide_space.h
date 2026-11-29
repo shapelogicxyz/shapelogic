@@ -342,6 +342,15 @@ inline bool buildTables(const Voxel& tray, const std::vector<Cell3List>& cells,
 // the mover works on positions, and keys are made whole). Copies of a piece
 // are one arrangement in a rank, as in a packed key. Never with loose stops.
 //
+// The relaxed puzzle (SlideSettings::relaxed): ranked keys over the relaxed
+// cell model. A small piece in a cell with no block is anywhere in that
+// cell: an arrangement is where the blocks are and which cell each small
+// piece is in, and stands for the arrangements with each such piece at each
+// of its stops there. The tables are made with loose stops (buildLoose) and
+// positions gives such a piece its loose position, but no key has a field
+// for one, so `loose` is off: the moves are SlideMover::relaxedAt's, made
+// forwards and backwards.
+//
 // Packed keys (decision 0037): the copies of a piece, which the search does
 // not tell apart, are kept as one number that says which codes they hold
 // (Pack), not as a code each. A key is then the same whichever copy sits
@@ -443,28 +452,43 @@ struct SlideSpace {
   // Ranked: the goal when it is one arrangement (singleGoal), which isGoal
   // compares a key with.
   std::optional<Key> rankedGoal;
+  // The relaxed puzzle (see above): ranked keys over the relaxed model.
+  // When it was asked for and the board has none, build fails and
+  // unrelaxedWhy says why, a line for the log.
+  bool relaxed = false;
+  std::string unrelaxedWhy;
 
   // False when the tables cannot hold this search, or the arrangements do
   // not fit the key. With looseStops the pieces get their loose stops
   // (buildLoose); with plainKeys every position has a code; with pack the
   // copies of a piece are packed (never with loose stops); with rank the
-  // keys are ranked (see above), and pack plays no part. partialNest (with
-  // nest) sets `partial`; `backMoves` follows from the tables, so every
-  // builder gets both (cleanup item 11.8).
+  // keys are ranked (see above), and pack plays no part; with relax the
+  // puzzle is the relaxed one (see above), its keys ranked, and looseStops,
+  // pack and rank play no part. partialNest (with nest) sets `partial`;
+  // `backMoves` follows from the tables, so every builder gets both
+  // (cleanup item 11.8).
   bool build(const Voxel& tray, const std::vector<Cell3List>& cells,
              const std::vector<Cell3List>& outlines, bool nest, bool partialNest,
              const SlideState& init,
              const GoalCheck& goalCheck, bool likePiecesApart, bool verticalMoves,
              const StopGrid& stopGrid, bool looseStops, bool plainKeys, bool pack,
-             bool rank = false) {
+             bool rank = false, bool relax = false) {
     goals = &goalCheck;
     vertical = verticalMoves;
     stops = stopGrid;
-    if (!buildTables(tray, cells, outlines, nest, init, goalCheck, vertical, stops, looseStops,
-                     plainKeys, words, t)) {
+    relaxed = false;
+    unrelaxedWhy.clear();
+    if (relax && !nest) {
+      unrelaxedWhy = "the search has no nested slides";
       return false;
     }
-    loose = std::any_of(t.begin(), t.end(), [](const PosTable& p) { return !p.members.empty(); });
+    if (!buildTables(tray, cells, outlines, nest, init, goalCheck, vertical, stops,
+                     looseStops || relax, plainKeys, words, t)) {
+      return false;
+    }
+    // (relaxed: the tables have the loose positions, and no key a field for one)
+    loose = !relax &&
+            std::any_of(t.begin(), t.end(), [](const PosTable& p) { return !p.members.empty(); });
     compact = std::any_of(t.begin(), t.end(),
                           [](const PosTable& p) { return p.row.size() != p.px.size(); });
     n = static_cast<unsigned int>(init.places.size());
@@ -509,7 +533,7 @@ struct SlideSpace {
     ranked = false;
     model.reset();
     unrankedWhy.clear();
-    if (rank ? !rankBy(tray) : !layout(pack && !loose)) {
+    if (rank || relax ? !rankBy(tray, relax) : !layout(pack && !loose)) {
       return false;
     }
     whole = packed || ranked;
@@ -527,13 +551,21 @@ struct SlideSpace {
     // the moves are made backwards only from arrangements without loose
     // stops or partly nested pieces
     backMoves = nested && !loose && !partial && nestedBound(cells, outlines) <= kMaxBackNested;
+    // the relaxed puzzle is searched from both ends
+    if (relaxed && !(backMoves && rankedGoal)) {
+      unrelaxedWhy = backMoves ? "the goal is not one arrangement"
+                               : "its moves cannot be made backwards (partially nested slides, "
+                                 "or a piece that could hold too many others)";
+      return false;
+    }
     return true;
   }
 
   // Ranked keys over the board's cell model (see above), in place of
   // layout: no piece has a field. False, with unrankedWhy, when the board
-  // has no model or has loose stops (whose moves work on the fields).
-  bool rankBy(const Voxel& tray) {
+  // has no model or has loose stops (whose moves work on the fields). With
+  // relax the relaxed model (see above): false with unrelaxedWhy.
+  bool rankBy(const Voxel& tray, bool relax = false) {
     if (loose) {
       unrankedWhy = "the stops inside a grid cell are searched as one (loose stops)";
       return false;
@@ -549,14 +581,15 @@ struct SlideSpace {
     board.originX = corner[0];
     board.originY = corner[1];
     board.copies = &copies;
-    std::expected<CellModel, std::string> made = CellModel::make(board);
+    std::expected<CellModel, std::string> made = CellModel::make(board, relax);
     if (!made) {
-      unrankedWhy = made.error();
+      (relax ? unrelaxedWhy : unrankedWhy) = made.error();
       return false;
     }
     // (a rank is below 2^64, and every key has 64 bits or more)
     model.emplace(std::move(*made));
     ranked = true;
+    relaxed = relax;
     packed = false;
     packs.clear();
     groupPacks.assign(copies.size(), {});
@@ -575,6 +608,16 @@ struct SlideSpace {
     SL_ASSERT(model.has_value());
     if (!model->unrank(static_cast<std::uint64_t>(key), rows)) {
       std::copy(startRows.begin(), startRows.end(), rows);
+      settle(rows);
+    }
+  }
+
+  // Relaxed: the arrangement at rows[n] as a key tells it (CellModel::
+  // settle), every piece keeping its own place; nothing otherwise.
+  void settle(int* rows) const {
+    if (relaxed) {
+      SL_ASSERT(model.has_value());
+      model->settle(rows);
     }
   }
 
@@ -1085,7 +1128,10 @@ struct SlideSpace {
     for (const std::vector<unsigned int>& group : groups) {
       const PosTable& tp = t[group[0]];
       std::vector<int> rows;
-      for (std::size_t p = 0; p < tp.atGoal.size(); p++) {
+      // (relaxed: the stops themselves, which the key tells by their cells;
+      // a loose position is no second way to end)
+      const std::size_t ends = relaxed ? tp.real : tp.atGoal.size();
+      for (std::size_t p = 0; p < ends; p++) {
         if (tp.atGoal[p] != 0 && tp.rest[p] != 0) {
           rows.push_back(static_cast<int>(p));
         }
@@ -1247,6 +1293,10 @@ class SlideMover {
   template <class F>
   bool expandFrom(const int* rows, F&& emit) {
     std::copy(rows, rows + s_.n, pos_.begin());
+    if (s_.relaxed) {
+      // (rows as a relaxed key tells them: SlideSpace::settle)
+      return relaxedAt(emit, false);
+    }
     return expandAt(s_.encode(rows), emit, false);
   }
 
@@ -1259,10 +1309,13 @@ class SlideMover {
     }
     if (groupMove_) {
       std::copy(next_.begin(), next_.end(), rows);
-      return;
+    } else {
+      std::copy(pos_.begin(), pos_.end(), rows);
+      rows[movedPiece_] = movedRow_;
     }
-    std::copy(pos_.begin(), pos_.end(), rows);
-    rows[movedPiece_] = movedRow_;
+    // (relaxed: a small piece a block left behind is anywhere in its cell,
+    // one a block came over is in its pocket)
+    s_.settle(rows);
   }
 
   // expand, with cur's positions in pos_ already.
@@ -1364,6 +1417,10 @@ class SlideMover {
   template <class F>
   bool movesBack(const Key cur, F&& emit) {
     SL_ASSERT(s_.backMoves);
+    if (s_.relaxed) {
+      s_.positions(cur, pos_.data());
+      return relaxedAt(emit, true);
+    }
     if (expand(cur, [&](Key before, bool) { return emit(before, false); }, true)) {
       return true;
     }
@@ -1431,10 +1488,199 @@ class SlideMover {
   // be undone; with them see expandLoose.
   template <class F>
   bool moves(const Key cur, F&& emit) {
+    if (s_.relaxed) {
+      s_.positions(cur, pos_.data());
+      return relaxedAt(emit, false);
+    }
     if (s_.loose) {
       return expandLoose(cur, emit);
     }
     return expand(cur, [&](Key next, bool group) { return emit(next, group && !undoable(next)); });
+  }
+
+  // The moves of the relaxed puzzle (SlideSpace::relaxed) from the
+  // arrangement with the pieces at pos_, as a relaxed key tells them (a
+  // small piece in a cell with no block at its loose position): forwards,
+  // or with `back` backwards, emit(arrangement, oneWay) as moves and
+  // movesBack give them.
+  //
+  // The arrangement stands for those with each loose piece at each of its
+  // stops, and its moves are the moves of all of them, each told by the
+  // relaxed arrangement it leads to: where the blocks are and which cell
+  // each small piece is in, so the rank of the pieces' positions after the
+  // move whatever stops the small pieces are at. A move is worked out as
+  // expandLoose works it out. A loose piece counts for the cells all its
+  // stops cover; a piece or a group whose way never comes near the others
+  // of a loose piece's cells moves the same wherever that piece is, and is
+  // worked out once; one that does is worked out for each way of placing
+  // the loose pieces it comes near (a block comes over a loose piece only
+  // where the piece is at the stop its pocket holds). A loose piece moves
+  // from the first of its stops: they are one move apart (CellModel).
+  //
+  // Which moves are one-way is as without relaxing. A piece alone goes
+  // back the way it came in the arrangement it left, so its move is undone
+  // by a move: never one-way, forwards or backwards. A group's move is
+  // undone by a move exactly when the mover holds the same pieces after it
+  // (undoable), since a group's move takes all the mover holds and a
+  // piece's alone none: forwards, one-way when the group closed round a
+  // piece; backwards, as movesBack, the mover slid away with a part of what
+  // it holds, the rest left where it is (anywhere in its cell, from then
+  // on), counted where that part is all it holds there, and one-way when
+  // the part is not everything.
+  template <class F>
+  bool relaxedAt(F& emit, bool back) {
+    const std::vector<PosTable>& t = s_.t;
+    const std::size_t words = s_.words;
+    const unsigned int n = s_.n;
+    // NOLINTNEXTLINE(bugprone-unchecked-optional-access): a relaxed space has its model
+    const CellModel& model = *s_.model;
+    std::fill(occupied_.begin(), occupied_.end(), 0);
+    looseList_.clear();
+    for (unsigned int i = 0; i < n; i++) {
+      const std::size_t at = idx(pos_[i]);
+      const bool loose = at >= t[i].real;
+      const std::uint64_t* m =
+          loose ? &t[i].core[(at - t[i].real) * words] : &t[i].mask[at * words];
+      for (std::size_t w = 0; w < words; w++) {
+        occupied_[w] |= m[w];
+      }
+      if (loose) {
+        looseList_.push_back(i);
+      }
+    }
+    // the cells each loose piece covers at some of its stops but not all
+    const std::size_t nl = looseList_.size();
+    if (nl > 0) {
+      soft_.assign(nl * words, 0);
+      softAll_.assign(words, 0);
+      for (std::size_t k = 0; k < nl; k++) {
+        const unsigned int q = looseList_[k];
+        const std::size_t at = idx(pos_[q]);
+        const std::uint64_t* any = &t[q].mask[at * words];
+        const std::uint64_t* all = &t[q].core[(at - t[q].real) * words];
+        for (std::size_t w = 0; w < words; w++) {
+          soft_[k * words + w] = any[w] & ~all[w];
+          softAll_[w] |= soft_[k * words + w];
+        }
+      }
+    }
+    // the blocks' part of the rank, the same for every move of a small piece
+    s_.begin(pos_.data(), lifted_);
+
+    for (unsigned int pi = 0; pi < n; pi++) {
+      const PosTable& tp = t[pi];
+      const std::size_t at = idx(pos_[pi]);
+      const bool moverLoose = at >= tp.real;
+      const std::uint64_t* mine =
+          moverLoose ? &tp.core[(at - tp.real) * words] : &tp.mask[at * words];
+      for (std::size_t w = 0; w < words; w++) {
+        others_[w] = occupied_[w] & ~mine[w];
+      }
+      const std::uint64_t* soft = nullptr;
+      if (moverLoose && nl > 1) {
+        softOthers_.assign(words, 0);
+        for (std::size_t k = 0; k < nl; k++) {
+          if (looseList_[k] != pi) {
+            for (std::size_t w = 0; w < words; w++) {
+              softOthers_[w] |= soft_[k * words + w];
+            }
+          }
+        }
+        soft = softOthers_.data();
+      } else if (!moverLoose && nl > 0) {
+        soft = softAll_.data();
+      }
+      const int start = moverLoose ? tp.members[at - tp.real][0] : pos_[pi];
+      movedPiece_ = pi;
+      groupMove_ = false;
+      // Each arrangement is told once: the stops of a small piece in one
+      // cell are one arrangement (its own cell's are this one), and a stop
+      // reached with the loose pieces placed one way and another is one.
+      std::uint64_t told = std::uint64_t{1} << model.firstCell(pi, pos_[pi]);
+      const auto tell = [&]() {
+        for (std::size_t f = 1; f < fill_.size(); f++) {
+          const int nb = fill_[f];
+          if (tp.rest[idx(nb)] == 0) {
+            continue;
+          }
+          const std::uint64_t bit = std::uint64_t{1} << model.firstCell(pi, nb);
+          if ((told & bit) != 0) {
+            continue;
+          }
+          told |= bit;
+          movedRow_ = nb;
+          if (emit(s_.put(Key{0}, lifted_, pi, nb), false)) {
+            return true;
+          }
+        }
+        return false;
+      };
+      const std::uint64_t touched = fillFrom(pi, start, others_.data(), soft);
+      if (touched == 0) {
+        if (tell()) {
+          return true;
+        }
+      } else if (std::any_of(fill_.begin() + 1, fill_.end(),
+                             [&](int nb) { return tp.rest[idx(nb)] != 0; })) {
+        // (placed, the loose pieces only take cells away: a piece that
+        // reaches no stop past all of them reaches none past any)
+        // each way the loose pieces it comes near can be placed
+        const std::size_t places = setDependent(touched);
+        SL_ASSERT(places <= kMaxPlaces);
+        for (std::size_t place = 0; place < places; place++) {
+          blockAt(place, others_.data());
+          fillFrom(pi, start, blocked_.data(), nullptr);
+          if (tell()) {
+            return true;
+          }
+        }
+      }
+
+      // The mover with what it holds (no piece nests in a loose one, and a
+      // loose piece, in a cell with no block, is nested in none).
+      if (s_.holds[pi] == 0 || moverLoose) {
+        continue;
+      }
+      std::array<unsigned int, 64> full{};
+      unsigned int fullCount = 0;
+      const std::uint64_t fullSet = groupAt(pos_.data(), pi, full.data(), fullCount, false);
+      if (fullCount < 2) {
+        continue;
+      }
+      lastOuter_ = pi;
+      lastWide_ = false;
+      if (!back) {
+        lastGroup_ = fullSet;
+        if (relaxedGroup(full.data(), fullCount, [&](Key next, bool undone) {
+              return emit(next, !undone);
+            })) {
+          return true;
+        }
+        continue;
+      }
+      // every part of what is nested, as the bits of a number (movesBack)
+      const std::uint64_t parts = (std::uint64_t{1} << (fullCount - 1)) - 1;
+      for (std::uint64_t part = 1; part <= parts; part++) {
+        std::array<unsigned int, 64> group{};
+        unsigned int members = 0;
+        group[members++] = pi;
+        std::uint64_t inGroup = std::uint64_t{1} << pi;
+        for (unsigned int j = 1; j < fullCount; j++) {
+          if (((part >> (j - 1)) & 1) != 0) {
+            group[members++] = full[j];
+            inGroup |= std::uint64_t{1} << full[j];
+          }
+        }
+        lastGroup_ = inGroup;
+        const bool oneWay = inGroup != fullSet;
+        if (relaxedGroup(group.data(), members, [&](Key before, bool holdsJustThese) {
+              return holdsJustThese && emit(before, oneWay);
+            })) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   // expand for arrangements that may hold loose positions (SlideSpace::
@@ -1687,6 +1933,104 @@ class SlideMover {
     std::size_t place = 0;
     Key key = 0;
   };
+
+  // relaxedAt: the moves of a group (its outer piece first, lastOuter_ and
+  // lastGroup_ set) from pos_: each(arrangement, held) at every shift where
+  // each of its pieces may stop, until each returns true; then it returns
+  // true itself. `held` is undoable there, the loose pieces the move came
+  // near at the stops they were at for it. While each runs, next_ has the
+  // arrangement (emitted).
+  template <class F>
+  bool relaxedGroup(const unsigned int* group, unsigned int members, F&& each) {
+    const std::size_t words = s_.words;
+    othersWithout(group, members);
+    groupMove_ = true;
+    next_.assign(pos_.begin(), pos_.end());
+    const std::uint64_t* soft = looseList_.empty() ? nullptr : softAll_.data();
+    // against the cells every stop of the loose pieces covers: when the
+    // group never comes near their other cells, these are its moves
+    std::uint64_t touched = 0;
+    groupStops_.clear();
+    floodOver(
+        Key{0}, group, members, others_.data(), touched,
+        [&](unsigned int m, const std::uint64_t* mask) {
+          return soft != nullptr && overlaps(mask, soft, words) ? softTouched(m, mask)
+                                                                 : std::uint64_t{0};
+        },
+        [&](std::size_t shift, Key key) {
+          groupStops_.push_back({shift, undoable(key) ? std::size_t{1} : std::size_t{0}, key});
+          return false;
+        });
+    if (touched == 0) {
+      for (const GroupStop& stop : groupStops_) {
+        setShift(group, members, stop.shift);
+        if (each(stop.key, stop.place != 0)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    // (placed, the loose pieces only take cells away: no stop past all of
+    // them, none past any)
+    if (groupStops_.empty()) {
+      return false;
+    }
+    // each way the loose pieces it comes near can be placed; a shift told once
+    const std::size_t places = setDependent(touched);
+    SL_ASSERT(places <= kMaxPlaces);
+    if (shiftTold_.size() != shiftSeen_.size()) {
+      shiftTold_.assign(shiftSeen_.size(), 0);
+      toldEpoch_ = 0;
+    }
+    if (++toldEpoch_ == 0) {
+      std::fill(shiftTold_.begin(), shiftTold_.end(), 0);
+      toldEpoch_ = 1;
+    }
+    for (std::size_t place = 0; place < places; place++) {
+      blockAt(place, others_.data());
+      std::uint64_t none = 0;
+      const bool ended = floodOver(
+          Key{0}, group, members, blocked_.data(), none,
+          [](unsigned int, const std::uint64_t*) { return std::uint64_t{0}; },
+          [&](std::size_t shift, Key key) {
+            if (shiftTold_[shift] == toldEpoch_) {
+              return false;
+            }
+            shiftTold_[shift] = toldEpoch_;
+            // what the mover holds there, with the loose pieces where they
+            // were for the move
+            std::size_t left = place;
+            for (std::size_t j = 0; j < dep_.size(); j++) {
+              next_[dep_[j]] = stopAt(j, left);
+            }
+            const bool held = undoable(key);
+            for (const unsigned int q : dep_) {
+              next_[q] = pos_[q];
+            }
+            return each(key, held);
+          });
+      if (ended) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // next_: pos_ with the group's pieces at the shift numbered `shift` (its
+  // place in shiftSeen_, floodOver), one the group fits at.
+  void setShift(const unsigned int* group, unsigned int members, std::size_t shift) {
+    const auto spanX = idx(2 * s_.trayW + 1);
+    const auto spanY = idx(2 * s_.trayH + 1);
+    const int dx = asInt(shift % spanX) - s_.trayW;
+    const int dy = asInt((shift / spanX) % spanY) - s_.trayH;
+    const int dz = asInt(shift / (spanX * spanY)) - s_.trayD;
+    for (unsigned int g = 0; g < members; g++) {
+      const unsigned int m = group[g];
+      const PosTable& tm = s_.t[m];
+      const std::size_t at = idx(pos_[m]);
+      next_[m] = tm.at(tm.px[at] + dx, tm.py[at] + dy, tm.pz[at] + dz);
+    }
+  }
 
   // A flood fill of piece pi from `start` against `blocked`: the positions
   // reached into fill_, start first, and marked in seen_. `soft` is the
@@ -2194,6 +2538,9 @@ class SlideMover {
   // +tray.
   std::vector<unsigned int> shiftSeen_;
   unsigned int shiftEpoch_ = 0;
+  // relaxedGroup: the shifts told, as shiftSeen_ has those reached.
+  std::vector<unsigned int> shiftTold_;
+  unsigned int toldEpoch_ = 0;
   std::vector<SlideShift> shiftQueue_;
   // The group move being reported.
   unsigned int lastOuter_ = 0;
@@ -2345,6 +2692,13 @@ void placeChain(const SlideSpace<Key>& s, SlideMover<Key>& mover, const std::vec
 // kept them. Where copies were swapped about, each step is the move from
 // the arrangement at hand that gives the next one kept, so every piece
 // keeps its own identity along the path.
+//
+// The relaxed puzzle's path (SlideSpace::relaxed) is the relaxed one: after
+// the start as it is, each arrangement as its key tells it, a small piece
+// in a cell with no block shown at the first of its stops there (at the
+// last, at a stop that fills its goal). Its steps are the relaxed puzzle's
+// moves, not all of them moves of the board: a piece so shown may have to
+// be moved to another of its stops first (the plan's stage 8 replays it).
 template <class Key>
 void chainToPath(const SlideSpace<Key>& s, const std::vector<Key>& kept,
                  std::vector<SlideState>& path) {
@@ -2359,6 +2713,7 @@ void chainToPath(const SlideSpace<Key>& s, const std::vector<Key>& kept,
   std::vector<int> real = s.startRows;
   std::vector<int> next(s.n);
   path.push_back(s.stateOf(real.data()));
+  s.settle(real.data());
   for (std::size_t i = 1; i < chain.size(); i++) {
     if (s.copies.empty()) {
       s.positions(chain[i], next.data());
@@ -2373,7 +2728,22 @@ void chainToPath(const SlideSpace<Key>& s, const std::vector<Key>& kept,
       SL_ASSERT(reached);
     }
     real = next;
-    path.push_back(s.stateOf(real.data()));
+    if (s.relaxed && i + 1 == chain.size()) {
+      // the goal: a piece anywhere in its cell at a stop that fills its goal
+      for (unsigned int p = 0; p < s.n; p++) {
+        const PosTable& t = s.t[p];
+        if (idx(next[p]) < t.real) {
+          continue;
+        }
+        for (const int stop : t.members[idx(next[p]) - t.real]) {
+          if (t.atGoal[idx(stop)] != 0) {
+            next[p] = stop;
+            break;
+          }
+        }
+      }
+    }
+    path.push_back(s.stateOf(next.data()));
   }
 }
 

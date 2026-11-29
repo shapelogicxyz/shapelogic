@@ -182,8 +182,8 @@ inline BoardCells blockWithout(const BoardCells& hole) {
 
 // The board W x H of pieces of these cells, each at its place. With
 // `copies` the whole blocks are the copies of one piece and the unit pieces
-// of another, each kind after the first of it: its starts and its goals are
-// any copy's.
+// of another (and so the cups and the small pieces of miniHeartBoard), each
+// kind after the first of it: its starts and its goals are any copy's.
 inline GridBoard gridBoardOf(int W, int H, const std::vector<BoardCells>& shapes,
                       const std::vector<GridBoard::Place>& places, bool copies = false) {
   GridBoard g;
@@ -209,7 +209,9 @@ inline GridBoard gridBoardOf(int W, int H, const std::vector<BoardCells>& shapes
       g.puz.getShape(id).setState(static_cast<unsigned int>(c.first),
                                   static_cast<unsigned int>(c.second), 0, kFilled);
     }
-    const bool alike = copies && (shapes[i].size() == 1 || shapes[i].size() == 9);
+    // (16 and 20 cells: the small pieces and the cups of miniHeartBoard)
+    const bool alike = copies && (shapes[i].size() == 1 || shapes[i].size() == 9 ||
+                                  shapes[i].size() == 16 || shapes[i].size() == 20);
     const std::size_t first = g.places.size();
     for (std::size_t j = i; j < shapes.size(); j++) {
       if (taken[j] != 0 || (j != i && !(alike && shapes[j] == shapes[i]))) {
@@ -666,6 +668,149 @@ inline GridBoard cellBoard(std::uint64_t seed, bool goals) {
                       goal ? to[i].second : -1, i < static_cast<std::size_t>(hearts + blocks)});
   }
   return gridBoardOf(W, H, placed, places);
+}
+
+// A small "1 to 8 Heart" on a grid of 6 (the relaxed puzzle's tests,
+// test_slide_cells.cpp): three cells by two of 6 x 6. Cups of one cell with
+// a 4 x 4 pocket open at the top; a heart of two cells side by side with a
+// 4 x 4 pocket open to each side; and 4 x 4 small pieces, which stop at
+// three places in a cell (in a cup's pocket, in the heart's left and right
+// ones), any two of them in one cell on one another. Made from `seed`: the
+// heart, two or three cups and two or three small pieces, the small pieces
+// in the pockets or in the empty cells. The goal is one arrangement the
+// board comes to: where `legs` searches one after another leave the pieces,
+// each from where the one before ended to a place drawn for one block (a
+// leg with no path is left out). With `copies` the cups are the copies of
+// one piece and the small pieces of another.
+inline GridBoard miniHeartBoard(std::uint64_t seed, int legs, bool copies = false) {
+  std::uint64_t x = seed * 0x9e3779b97f4a7c15ULL + 88172645463325252ULL;
+  auto rnd = [&x](int n) {
+    x ^= x << 13;
+    x ^= x >> 7;
+    x ^= x << 17;
+    return static_cast<int>((x >> 11) % static_cast<std::uint64_t>(n));
+  };
+  const auto without = [](int w, const std::vector<std::array<int, 2>>& pockets) {
+    BoardCells cells;
+    for (int cy = 0; cy < 6; cy++) {
+      for (int cx = 0; cx < w; cx++) {
+        const bool hole = std::any_of(pockets.begin(), pockets.end(), [&](std::array<int, 2> p) {
+          return cx >= p[0] && cx < p[0] + 4 && cy >= p[1] && cy < p[1] + 4;
+        });
+        if (!hole) {
+          cells.emplace_back(cx, cy);
+        }
+      }
+    }
+    return cells;
+  };
+  const BoardCells cup = without(6, {{1, 0}});
+  const BoardCells heart = without(12, {{0, 1}, {8, 1}});
+  BoardCells small;
+  for (int cy = 0; cy < 4; cy++) {
+    for (int cx = 0; cx < 4; cx++) {
+      small.emplace_back(cx, cy);
+    }
+  }
+  const int cw = 3;
+  const int ch = 2;
+  const int cups = 2 + rnd(2);
+  const int smalls = 2 + rnd(2);
+  const auto blocks = static_cast<std::size_t>(1 + cups);
+
+  // the start: the heart in two cells side by side, each cup in a cell,
+  // each small piece in a cell of its own at the stop the cell's block has
+  // a pocket for, or at any of the three in an empty cell
+  std::vector<BoardCells> shapes{heart};
+  std::vector<GridBoard::Place> places;
+  // 0: empty, 1: a cup, 2 and 3: the heart's left and right cell
+  std::vector<int> kind(static_cast<std::size_t>(cw * ch), 0);
+  std::vector<char> taken(kind.size(), 0);
+  const int hx = rnd(cw - 1);
+  const int hy = rnd(ch);
+  kind[static_cast<std::size_t>(hy * cw + hx)] = 2;
+  kind[static_cast<std::size_t>(hy * cw + hx + 1)] = 3;
+  places.push_back({6 * hx, 6 * hy, -1, -1, true});
+  for (int i = 0; i < cups + smalls; i++) {
+    const bool block = i < cups;
+    for (int tries = 0; tries < 50; tries++) {
+      const int cx = rnd(cw);
+      const int cy = rnd(ch);
+      const auto cell = static_cast<std::size_t>(cy * cw + cx);
+      if (block ? kind[cell] != 0 : taken[cell] != 0) {
+        continue;
+      }
+      if (block) {
+        kind[cell] = 1;
+        shapes.push_back(cup);
+        places.push_back({6 * cx, 6 * cy, -1, -1, true});
+      } else {
+        taken[cell] = 1;
+        const std::array<std::pair<int, int>, 3> stop = {{{1, 0}, {0, 1}, {2, 1}}};
+        const std::pair<int, int> in = kind[cell] == 0
+                                           ? stop[static_cast<std::size_t>(rnd(3))]
+                                           : stop[static_cast<std::size_t>(kind[cell] - 1)];
+        shapes.push_back(small);
+        places.push_back({6 * cx + in.first, 6 * cy + in.second, -1, -1, false});
+      }
+      break;
+    }
+  }
+  const std::size_t n = shapes.size();
+
+  // the legs: each a search from where the last ended
+  std::vector<std::pair<int, int>> at(n);
+  for (std::size_t i = 0; i < n; i++) {
+    at[i] = {places[i].x, places[i].y};
+  }
+  for (int leg = 0; leg < legs; leg++) {
+    std::vector<GridBoard::Place> from(n);
+    for (std::size_t i = 0; i < n; i++) {
+      from[i] = {at[i].first, at[i].second, -1, -1, i < blocks};
+    }
+    const auto mover = static_cast<std::size_t>(rnd(static_cast<int>(std::min(blocks, n))));
+    from[mover].goalX = 6 * rnd(mover == 0 ? cw - 1 : cw);
+    from[mover].goalY = 6 * rnd(ch);
+    const GridBoard g = gridBoardOf(6 * cw, 6 * ch, shapes, from);
+    SlideSearch one;
+    one.nested = true;
+    one.grid = 6;
+    one.oneEnd = true;
+    one.gridStopsApart = true;
+    const std::optional<Separation> path = findSlidePath(g.puz, g.pr(), *g.start, one);
+    if (!path) {
+      continue;
+    }
+    const State& last = path->getState(path->getMoves());
+    for (unsigned int i = 0; i < n; i++) {
+      at[i] = {last.getX(i), last.getY(i)};
+    }
+  }
+  for (std::size_t i = 0; i < n; i++) {
+    places[i].goalX = at[i].first;
+    places[i].goalY = at[i].second;
+  }
+  return gridBoardOf(6 * cw, 6 * ch, shapes, places, copies);
+}
+
+// A cell board on a grid of 3 whose one small piece, a unit, has two stops
+// in a cell with no cell of the board between them that both cover: at the
+// left of the middle row, where the pocket of the block open to the left
+// holds it, and at the right, for the block open to the right. Alone in a
+// cell it gets in the way of a block only where it is: the whole blocks
+// beside it cannot come over it at either stop, and each block with a
+// pocket only at one. Three cells by two, two of them empty; `far` puts the
+// goal further off.
+inline GridBoard twoStopUnitBoard(bool far) {
+  const BoardCells openLeft = blockWithout({{0, 1}});
+  const BoardCells openRight = blockWithout({{2, 1}});
+  const BoardCells whole = blockWithout({});
+  return gridBoardOf(9, 6, {openLeft, openRight, whole, whole, {{0, 0}}},
+                     {{0, 0, far ? 6 : 3, far ? 3 : 0, true},
+                      {6, 0, far ? 0 : 6, 0, true},
+                      {3, 3, far ? 3 : 0, far ? 0 : 3, true},
+                      {0, 3, far ? 0 : 3, 3, true},
+                      {3, 1, far ? 2 : 8, 1, false}});
 }
 
 // The board searched, and whether the search went from the goal as well.

@@ -2733,6 +2733,9 @@ inline constexpr unsigned int kPackedFormat = 0x504b;
 // Mixed into the name of a search asked for ranked keys, before whether its
 // keys are ranked (SlideNaming::ranked).
 inline constexpr unsigned int kRankedFormat = 0x524b;
+// Mixed into the name of a search asked for the relaxed puzzle, before
+// whether it is the relaxed puzzle's (SlideNaming::relaxed).
+inline constexpr unsigned int kRelaxedFormat = 0x524c;
 // Mixed into the name of a search asked to keep a window of levels, before
 // the window (SlideNaming::window).
 inline constexpr unsigned int kWindowFormat = 0x574e;
@@ -2757,14 +2760,15 @@ struct NamedSpace {
 // Which tables a search is made with (SlideSpace::build): the stops of a
 // grid cell as one, a code for every position, the copies of a piece as one
 // number (eachKey says when); whether only a search that can go from the
-// goal as well will do (nested slides: see findSlidePath); and ranked keys
-// (eachKey says when).
+// goal as well will do (nested slides: see findSlidePath); ranked keys, and
+// the relaxed puzzle, whose keys are ranked (eachKey says when).
 struct TableForm {
   bool loose = false;
   bool plainKeys = false;
   bool pack = false;
   bool bothEnds = false;
   bool ranked = false;
+  bool relaxed = false;
 };
 
 // What a search works on, as nameSpace and its callers pass it about.
@@ -2845,6 +2849,12 @@ std::uint64_t searchKeyOf(const SlideBoard& b, const SlideSpace<Key>& space, std
     f.u32(kRankedFormat);
     f.flag(space.ranked);
   }
+  // the relaxed puzzle asked for: the same, whether or not this search is
+  // the relaxed puzzle's
+  if (naming.relaxed) {
+    f.u32(kRelaxedFormat);
+    f.flag(space.relaxed);
+  }
   // a window of levels asked for: a search of its own, whether or not the
   // tables give it a window (the name follows the options, as Continue's
   // refusal does), so a search that keeps every level never takes it up
@@ -2870,7 +2880,7 @@ std::optional<Tabled> nameSpace(const SlideBoard& b, const TableForm& form, Name
   SlideSpace<Key>& space = out.space;
   if (!space.build(b.tray, b.cells, b.outlines, naming.nested, naming.partialNested, b.initial,
                    b.goals, naming.likePiecesApart, naming.verticalMoves, b.stops, form.loose,
-                   form.plainKeys, form.pack, form.ranked)) {
+                   form.plainKeys, form.pack, form.ranked, form.relaxed)) {
     return Tabled::NoFit;
   }
   if (form.bothEnds && !(space.backMoves && space.singleGoal())) {
@@ -2886,11 +2896,14 @@ std::optional<Tabled> nameSpace(const SlideBoard& b, const TableForm& form, Name
 // layout runs: the key its arrangements fit (eachKey) and the form of its
 // tables.
 inline std::string keyNote(unsigned int width, unsigned int bits, bool packed, bool ranked,
-                           const TableForm& form) {
+                           bool relaxed, const TableForm& form) {
   std::string text =
       "The slide search runs in " + std::to_string(width) + "-bit keys (its arrangements take " +
       std::to_string(bits) + " bits" + (packed ? ", the copies of a piece kept as one number" : "") +
-      (ranked ? ", ranked: each arrangement numbered among those the board's cells can hold" : "") +
+      (relaxed  ? ", relaxed: a small piece alone in a cell is anywhere in it, and each "
+                  "arrangement is numbered among those of the blocks and the small pieces' cells"
+       : ranked ? ", ranked: each arrangement numbered among those the board's cells can hold"
+                : "") +
       ")";
   if (width == 64) {
     text += ": the narrowest key, an arrangement in one machine word";
@@ -2899,7 +2912,7 @@ inline std::string keyNote(unsigned int width, unsigned int bits, bool packed, b
             " machine words, so it costs more to sort and to keep than in a narrower key, "
             "and fewer arrangements fit in the search memory";
   }
-  if (form.bothEnds) {
+  if (form.bothEnds || relaxed) {
     text += "; searched from the start and the goal at once";
   } else if (form.loose) {
     text += "; the stops inside a grid cell searched as one";
@@ -2908,12 +2921,16 @@ inline std::string keyNote(unsigned int width, unsigned int bits, bool packed, b
 }
 
 // Tries a search in each key that might hold it, the narrowest first, until
-// one does more than not fit: attempt(a tag of the key type, pack, ranked),
-// which tableSearch or tableProbe answers. What the last one tried said.
+// one does more than not fit: attempt(a tag of the key type, pack, ranked,
+// relaxed), which tableSearch or tableProbe answers. What the last one
+// tried said.
 //
-// With `rank` (SlideSettings::ranked) and no loose stops, ranked keys
-// first, in 64 bits: tables with no cell model do not fit them, and go on to
-// the keys below. Then a code for each piece in 64 bits, then in 128, as
+// With `relax` (SlideSettings::relaxed, in a search that may go from both
+// ends) and no loose stops, the relaxed puzzle first, in 64 bits, its keys
+// ranked: a board that has no relaxed search does not fit, and goes on to
+// the keys below. With `rank` (SlideSettings::ranked) and no loose stops,
+// ranked keys next, in 64 bits: tables with no cell model do not fit them,
+// and go on to the keys below. Then a code for each piece in 64 bits, then in 128, as
 // ever: those searches are bit for bit what they were. Then the copies of a
 // piece as one number (packed keys, SlideSpace::Pack) in 128 bits, and in
 // the wider keys, 192, 256 and 512 bits, where a key costs more to sort and
@@ -2921,15 +2938,19 @@ inline std::string keyNote(unsigned int width, unsigned int bits, bool packed, b
 // code for each piece. SlideSearch::packing and minKeyBits are the A/B
 // switches.
 template <class F>
-Tabled eachKey(const SlideSearch& search, bool loose, bool rank, F&& attempt) {
+Tabled eachKey(const SlideSearch& search, bool loose, bool rank, bool relax, F&& attempt) {
   const bool mayPack = !loose && search.packing != SlidePacking::Never;
   const bool always = mayPack && search.packing == SlidePacking::Always;
   Tabled done = Tabled::NoFit;
-  const auto tryKey = [&](auto key, unsigned int bits, bool pack, bool ranked) {
+  const auto tryKey = [&](auto key, unsigned int bits, bool pack, bool ranked,
+                          bool relaxed = false) {
     if (done == Tabled::NoFit && bits >= search.minKeyBits) {
-      done = attempt(key, pack, ranked);
+      done = attempt(key, pack, ranked, relaxed);
     }
   };
+  if (relax && !loose) {
+    tryKey(std::type_identity<std::uint64_t>{}, 64, false, true, true);
+  }
   if (rank && !loose) {
     tryKey(std::type_identity<std::uint64_t>{}, 64, false, true);
   }
@@ -2947,6 +2968,11 @@ Tabled eachKey(const SlideSearch& search, bool loose, bool rank, F&& attempt) {
   tryKey(std::type_identity<BigKey<8>>{}, 512, mayPack, false);
   return done;
 }
+
+// Whether a search is tried as the relaxed puzzle's (eachKey's `relax`):
+// asked for, and not held to the start alone (the relaxed puzzle is
+// searched from both ends).
+inline bool triesRelaxed(const SlideSearch& search) { return search.relaxed && !search.oneEnd; }
 
 // What the saved searches of a start say to a search with a window of
 // levels asked to begin from a saved search that keeps every level
@@ -2994,11 +3020,12 @@ bool unrankedFullSaved(const SlideBoard& b, const TableForm& form, const SlideSe
   const SlideBoard full{b.puzzle,  b.problem, b.tray,  b.cells, b.outlines,
                         keeping,   b.initial, b.goals, b.stops, b.part};
   bool saved = false;
-  (void)eachKey(search, form.loose, false,
-                [&]<class Full>(std::type_identity<Full>, bool pack, bool) {
+  (void)eachKey(search, form.loose, false, false,
+                [&]<class Full>(std::type_identity<Full>, bool pack, bool, bool) {
                   TableForm f = form;
                   f.pack = pack;
                   f.ranked = false;
+                  f.relaxed = false;
                   NamedSpace<Full> named;
                   if (const std::optional<Tabled> no = nameSpace(full, f, named)) {
                     return *no;
@@ -3247,8 +3274,13 @@ Tabled tableSearch(const SlideBoard& b, const TableForm& form, bool savedOnly,
   NamedSpace<Key> named;
   if (const std::optional<Tabled> no = nameSpace(b, form, named)) {
     // ranked keys asked for, and the board has none: the search goes on in
-    // the keys it has without them (eachKey), and says why as it begins
-    if (form.ranked && search.unrankedWhy.empty()) {
+    // the keys it has without them (eachKey), and says why as it begins;
+    // the same of the relaxed puzzle
+    if (form.relaxed) {
+      if (search.unrelaxedWhy.empty()) {
+        search.unrelaxedWhy = named.space.unrelaxedWhy;
+      }
+    } else if (form.ranked && search.unrankedWhy.empty()) {
       search.unrankedWhy = named.space.unrankedWhy;
     }
     return *no;
@@ -3264,9 +3296,11 @@ Tabled tableSearch(const SlideBoard& b, const TableForm& form, bool savedOnly,
     case FromSaved::None: {
       // ranked keys: the search that keeps every level may be saved without
       // them, its levels to be written again in these keys
+      // (never the relaxed puzzle's: its levels are not those of a search
+      // that tells every stop)
       bool recoded = false;
       if constexpr (std::is_same_v<Key, std::uint64_t>) {
-        if (space.ranked) {
+        if (space.ranked && !space.relaxed) {
           bool made = false;
           recoded = unrankedFullSaved(b, form, search, [&](const auto& full) {
             made = windowFromUnranked(full, named, search);
@@ -3304,6 +3338,16 @@ Tabled tableSearch(const SlideBoard& b, const TableForm& form, bool savedOnly,
   search.keyBits = space.keyBits;
   search.packedKeys = space.packed;
   search.rankedKeys = space.ranked;
+  search.relaxedSearch = space.relaxed;
+  if (space.relaxed) {
+    search.unrelaxedWhy.clear();
+  }
+  if (search.relaxed && !space.relaxed && search.unrelaxedWhy.empty()) {
+    search.unrelaxedWhy = search.oneEnd ? "the search goes from the start alone"
+                          : space.loose ? "the stops inside a grid cell are searched as one "
+                                          "(loose stops), from the start alone"
+                                        : "the board has no cell model";
+  }
   if (search.ranked && !space.ranked && search.unrankedWhy.empty()) {
     // (the tables a search from the start alone has: never ranked)
     search.unrankedWhy = space.loose ? "the stops inside a grid cell are searched as one "
@@ -3311,15 +3355,32 @@ Tabled tableSearch(const SlideBoard& b, const TableForm& form, bool savedOnly,
                                      : "the board has no cell model";
   }
   if (search.onLog) {
+    if (search.relaxed && !space.relaxed) {
+      search.onLog(LogLevel::Info,
+                   "The search is not the relaxed puzzle's: " + search.unrelaxedWhy + ".");
+    }
     if (search.ranked && !space.ranked) {
       search.onLog(LogLevel::Info, "The keys are not ranked: " + search.unrankedWhy + ".");
     }
-    search.onLog(LogLevel::Info,
-                 keyNote(search.keyWidth, space.keyBits, space.packed, space.ranked, form));
+    search.onLog(LogLevel::Info, keyNote(search.keyWidth, space.keyBits, space.packed,
+                                         space.ranked, space.relaxed, form));
     if (space.ranked) {
       // NOLINTNEXTLINE(bugprone-unchecked-optional-access): a ranked space has its model
       search.onLog(LogLevel::Debug, "The board's cell model: " + space.model->describe() + ".");
     }
+  }
+
+  // The relaxed puzzle's start is its goal where the two differ only by the
+  // stops of small pieces alone in their cells: no move of the relaxed
+  // puzzle, and nothing to search (the path is the start alone).
+  if (space.relaxed && space.rankedGoal && space.startCanon == *space.rankedGoal) {
+    search.outcome = SlideOutcome::Found;
+    search.depth = 0;
+    path.assign(1, space.stateOf(space.startRows.data()));
+    if (search.onLog) {
+      search.onLog(LogLevel::Info, "The relaxed puzzle's start is its goal: no moves.");
+    }
+    return Tabled::Searched;
   }
 
   std::vector<Key> chain;
@@ -3350,7 +3411,7 @@ Tabled tableProbe(const SlideBoard& b, const TableForm& form, bool savedOnly,
       return Tabled::Searched;
     }
     if constexpr (std::is_same_v<Key, std::uint64_t>) {
-      if (saved == FromSaved::None && named.space.ranked &&
+      if (saved == FromSaved::None && named.space.ranked && !named.space.relaxed &&
           unrankedFullSaved(b, form, search, [](const auto&) {})) {
         return Tabled::Searched;
       }

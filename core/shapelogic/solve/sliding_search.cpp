@@ -210,8 +210,8 @@ struct SlideAttempt {
   bool savedOnly = false;
   bool bothEnds = false;
 
-  [[nodiscard]] TableForm form(bool pack, bool ranked) const {
-    return TableForm{loose, plainKeys, pack, bothEnds, ranked};
+  [[nodiscard]] TableForm form(bool pack, bool ranked, bool relaxed) const {
+    return TableForm{loose, plainKeys, pack, bothEnds, ranked, relaxed};
   }
 };
 
@@ -333,9 +333,10 @@ bool searchTables(const SlideBoard& board, SlideSearch& search, std::vector<Slid
                            !savedFolders(board.puzzle, board.problem, search.workDir).empty();
   for (const SlideAttempt& a : slideAttempts(search, board.naming.nested, resumeSaved)) {
     const Tabled done =
-        eachKey(search, a.loose, search.ranked,
-                [&]<class Key>(std::type_identity<Key>, bool pack, bool ranked) {
-                  return tableSearch<Key>(board, a.form(pack, ranked), a.savedOnly, search, path);
+        eachKey(search, a.loose, search.ranked, triesRelaxed(search),
+                [&]<class Key>(std::type_identity<Key>, bool pack, bool ranked, bool relaxed) {
+                  return tableSearch<Key>(board, a.form(pack, ranked, relaxed), a.savedOnly,
+                                          search, path);
                 });
     if (done == Tabled::Searched) {
       return true;
@@ -350,17 +351,18 @@ SlideSearchName nameOf(const SlideBoard& board, const SlideSearch& search) {
   SlideSearchName out;
   for (const SlideAttempt& a : slideAttempts(search, board.naming.nested, false)) {
     const Tabled done =
-        eachKey(search, a.loose, search.ranked,
-                [&]<class Key>(std::type_identity<Key>, bool pack, bool ranked) {
+        eachKey(search, a.loose, search.ranked, triesRelaxed(search),
+                [&]<class Key>(std::type_identity<Key>, bool pack, bool ranked, bool relaxed) {
                   NamedSpace<Key> named;
                   if (const std::optional<Tabled> no =
-                          nameSpace(board, a.form(pack, ranked), named)) {
+                          nameSpace(board, a.form(pack, ranked, relaxed), named)) {
                     return *no;
                   }
                   out.folder = folderName(named.name);
                   out.keyWidth = static_cast<unsigned int>(8 * sizeof(Key));
                   out.packedKeys = named.space.packed;
                   out.rankedKeys = named.space.ranked;
+                  out.relaxed = named.space.relaxed;
                   out.looseStops = named.space.loose;
                   return Tabled::Searched;
                 });
@@ -881,7 +883,7 @@ SlideNaming slideNaming(const SlideSettings& settings, int grid) {
   const auto& [highMemory, memoryBytes, nested, partialNested, verticalMoves, workDir, diskBudget,
                compression, failWriteAt, failWriteOnce, oneEnd, legacy, likePiecesApart, packing,
                minKeyBits, gridStopsApart, plainKeys, maxDepth, window, meetingOnly,
-               windowFromSaved, ranked] = settings;
+               windowFromSaved, ranked, relaxed] = settings;
   SlideNaming n;
   n.nested = nested || partialNested;
   n.partialNested = partialNested;
@@ -898,6 +900,9 @@ SlideNaming slideNaming(const SlideSettings& settings, int grid) {
   n.window = window == 0 || oneEnd ? 0 : std::max(window, kSlideMinWindow);
   // asked for, used or not (a board without a cell model has none)
   n.ranked = ranked;
+  // the same, but that a search from the start alone is never the relaxed
+  // puzzle's
+  n.relaxed = relaxed && !oneEnd;
   // No part of a name:
   // - highMemory, memoryBytes: how much memory the search may fill;
   // - workDir, diskBudget: where the search is saved and how much it may take there
@@ -906,7 +911,7 @@ SlideNaming slideNaming(const SlideSettings& settings, int grid) {
   // - failWriteAt, failWriteOnce: the tests' failing disk;
   // - oneEnd: a saved search with a goal end is carried on with it, and one from the
   //   start alone on a grid is found under its own name (slideAttempts); but for the
-  //   window, which it turns off;
+  //   window and the relaxed puzzle, which it turns off;
   // - maxDepth: a search stopped at a depth is carried on with a larger one, or none;
   // - meetingOnly: the same search, to where its ends meet; what it does there (ends,
   //   or goes on with the path's halves) is no part of what was searched;
@@ -928,7 +933,7 @@ std::array<SlideNameValue, kSlideNameValues> slideNameValues(const SlideNaming& 
   // here until it has its row.
   const auto& [nested, partialNested, verticalMoves, anyOrientation, mirroredOrientations, grid,
                likePiecesApart, packing, minKeyBits, plainKeys, gridStopsApart, legacy, window,
-               ranked] = naming;
+               ranked, relaxed] = naming;
   const auto flag = [](bool on) { return std::uint64_t{on ? 1U : 0U}; };
   return {{
       {"nested slides", flag(nested)},
@@ -945,6 +950,7 @@ std::array<SlideNameValue, kSlideNameValues> slideNameValues(const SlideNaming& 
       {"the search over text keys", flag(legacy)},
       {"the window of levels", window},
       {"ranked keys", flag(ranked)},
+      {"the relaxed puzzle", flag(relaxed)},
   }};
 }
 
@@ -1125,6 +1131,8 @@ std::optional<Separation> findSlidePath(const Puzzle& puzzle, const Problem& pro
   search.packedKeys = false;
   search.rankedKeys = false;
   search.unrankedWhy.clear();
+  search.relaxedSearch = false;
+  search.unrelaxedWhy.clear();
   search.meeting.reset();
   search.windowEdgeRepeats = 0;
   search.convertedFrom.clear();
@@ -1233,9 +1241,10 @@ bool savedFromStartAlone(const Puzzle& puzzle, const Problem& problem, const Ass
   const SlideBoard board{puzzle, problem,       tray,  setup.cells, setup.outlines,
                          naming, setup.initial, goals, setup.stops};
   auto would = [&](const SlideAttempt& a) {
-    return eachKey(search, a.loose, search.ranked,
-                   [&]<class Key>(std::type_identity<Key>, bool pack, bool ranked) {
-                     return tableProbe<Key>(board, a.form(pack, ranked), a.savedOnly, search);
+    return eachKey(search, a.loose, search.ranked, triesRelaxed(search),
+                   [&]<class Key>(std::type_identity<Key>, bool pack, bool ranked, bool relaxed) {
+                     return tableProbe<Key>(board, a.form(pack, ranked, relaxed), a.savedOnly,
+                                            search);
                    }) == Tabled::Searched;
   };
   const std::vector<SlideAttempt> attempts = slideAttempts(search, nested, true);
@@ -1392,6 +1401,256 @@ SlideBackCheck checkSlideMovesBack(const Puzzle& puzzle, const Problem& problem,
     for (const Key y : movesOf(x)) {
       out.missing += has(before[y], x) ? 0 : 1;
     }
+  }
+  out.checked = true;
+  return out;
+}
+
+SlideRelaxedCheck checkSlideRelaxed(const Puzzle& puzzle, const Problem& problem,
+                                    const Assembly& start, const SlideSearch& search,
+                                    std::uint64_t limit) {
+  using Key = std::uint64_t;
+  SlideRelaxedCheck out;
+  if (!problem.resultValid()) {
+    out.why = "the problem has no tray";
+    return out;
+  }
+  const bool nested = search.nested || search.partialNested;
+  const Voxel& tray = problem.resultShape(puzzle);
+  SlideSetup setup;
+  if (!setup.place(puzzle, problem, start)) {
+    out.why = "the start does not place every piece";
+    return out;
+  }
+  setup.shapes(tray, nested, search.grid);
+  // NOLINTNEXTLINE(bugprone-unchecked-optional-access): a setup that was placed has its goals
+  const GoalCheck& goals = *setup.goals;
+  const auto build = [&](SlideSpace<Key>& space, bool loose, bool relax) {
+    return space.build(tray, setup.cells, setup.outlines, nested, search.partialNested,
+                       setup.initial, goals, search.likePiecesApart, search.verticalMoves,
+                       setup.stops, loose, search.plainKeys, false, false, relax);
+  };
+  SlideSpace<Key> relaxed;
+  if (!build(relaxed, false, true)) {
+    out.why = relaxed.unrelaxedWhy.empty() ? "the tables fit no key" : relaxed.unrelaxedWhy;
+    return out;
+  }
+  SlideSpace<Key> exact;
+  if (!build(exact, false, false)) {
+    out.why = "the arrangements with every stop told apart do not fit 64 bits";
+    return out;
+  }
+  const unsigned int n = relaxed.n;
+  const auto sorted = [](std::vector<Key>& v) {
+    std::sort(v.begin(), v.end());
+    v.erase(std::unique(v.begin(), v.end()), v.end());
+  };
+  const auto has = [](const std::vector<Key>& v, Key k) {
+    return std::binary_search(v.begin(), v.end(), k);
+  };
+
+  // Every arrangement of the board (each piece at each of its stops, none
+  // on another) and its moves, each end told relaxed: the relaxed puzzle
+  // as the board's own moves give it. The tables with and without loose
+  // stops number the stops alike (the loose positions come after them).
+  std::map<Key, std::vector<Key>> truth;
+  SlideMover<Key> exactMover(exact);
+  std::vector<int> rows(n);
+  std::vector<int> after(n);
+  std::vector<std::uint64_t> occ(exact.words, 0);
+  bool tooMany = false;
+  const auto place = [&](const auto& self, unsigned int i) -> bool {
+    if (i == n) {
+      if (++out.arrangements > limit) {
+        tooMany = true;
+        return false;
+      }
+      const std::optional<Key> from = relaxed.rankOf(rows.data());
+      // (the model tells every arrangement of the board)
+      SL_ASSERT(from.has_value());
+      std::vector<Key>& to = truth[from.value_or(0)];
+      exactMover.moves(exact.canon(exact.encode(rows.data())), [&](Key raw, bool) {
+        exact.positions(raw, after.data());
+        const std::optional<Key> next = relaxed.rankOf(after.data());
+        SL_ASSERT(next.has_value());
+        if (next != from) {
+          to.push_back(next.value_or(0));
+        }
+        return false;
+      });
+      return true;
+    }
+    const PosTable& p = exact.t[i];
+    SL_ASSERT(p.real == relaxed.t[i].real);
+    for (std::size_t k = 0; k < p.real; k++) {
+      if (p.rest[k] == 0) {
+        continue;
+      }
+      const std::uint64_t* m = &p.mask[k * exact.words];
+      bool clear = true;
+      for (std::size_t w = 0; w < exact.words && clear; w++) {
+        clear = (occ[w] & m[w]) == 0;
+      }
+      if (!clear) {
+        continue;
+      }
+      for (std::size_t w = 0; w < exact.words; w++) {
+        occ[w] |= m[w];
+      }
+      rows[i] = asInt(k);
+      const bool more = self(self, i + 1);
+      for (std::size_t w = 0; w < exact.words; w++) {
+        occ[w] &= ~m[w];
+      }
+      if (!more) {
+        return false;
+      }
+    }
+    return true;
+  };
+  place(place, 0);
+  if (tooMany) {
+    out.why = "the board has more arrangements than the limit";
+    return out;
+  }
+  for (auto& [board, to] : truth) {
+    sorted(to);
+  }
+  out.relaxed = truth.size();
+
+  // The relaxed moves of each, forwards (with which were told one-way) and
+  // backwards.
+  struct Told {
+    std::vector<Key> all;
+    std::vector<Key> oneWay;
+    std::vector<Key> twoWay;
+  };
+  std::map<Key, Told> fwd;
+  std::map<Key, Told> back;
+  SlideMover<Key> mover(relaxed);
+  const auto tell = [&](std::map<Key, Told>& into, Key board, bool backwards) {
+    Told& t = into[board];
+    const auto emit = [&](Key raw, bool oneWay) {
+      const Key next = relaxed.canon(raw);
+      t.all.push_back(next);
+      (oneWay ? t.oneWay : t.twoWay).push_back(next);
+      return false;
+    };
+    if (backwards) {
+      mover.movesBack(board, emit);
+    } else {
+      mover.moves(board, emit);
+    }
+    const std::size_t told = t.all.size();
+    sorted(t.all);
+    sorted(t.oneWay);
+    sorted(t.twoWay);
+    out.toldTwice += told - t.all.size();
+    return told;
+  };
+  const std::vector<Key> none;
+  const auto movesOf = [&](Key board) -> const std::vector<Key>& {
+    const auto it = fwd.find(board);
+    return it == fwd.end() ? none : it->second.all;
+  };
+  for (const auto& [board, to] : truth) {
+    out.moves += tell(fwd, board, false);
+    tell(back, board, true);
+    const Told& t = fwd[board];
+    out.oneWay += t.oneWay.size();
+    out.oneWayBack += back[board].oneWay.size();
+    for (const Key next : t.all) {
+      out.notOfTheBoard += has(to, next) ? 0 : 1;
+    }
+    for (const Key next : to) {
+      out.missingOfTheBoard += has(t.all, next) ? 0 : 1;
+    }
+  }
+  for (const auto& [board, t] : fwd) {
+    for (const Key next : t.all) {
+      const auto before = back.find(next);
+      out.backMissing += before != back.end() && has(before->second.all, board) ? 0 : 1;
+    }
+    // a move told two-way is undone by a move; one told one-way by none
+    for (const Key next : t.twoWay) {
+      out.wronglyTwoWay += has(movesOf(next), board) ? 0 : 1;
+    }
+    for (const Key next : t.oneWay) {
+      out.needlesslyOneWay += has(movesOf(next), board) ? 1 : 0;
+    }
+  }
+  for (const auto& [board, t] : back) {
+    for (const Key before : t.all) {
+      out.backExtra += has(movesOf(before), board) ? 0 : 1;
+    }
+    // (backwards, a move from `before` to `board`: undone by one back)
+    for (const Key before : t.twoWay) {
+      out.wronglyTwoWay += has(movesOf(board), before) ? 0 : 1;
+    }
+    for (const Key before : t.oneWay) {
+      out.needlesslyOneWay += has(movesOf(board), before) ? 1 : 0;
+    }
+  }
+
+  // The moves of the search with loose stops, each arrangement told relaxed.
+  SlideSpace<Key> loose;
+  if (build(loose, true, false)) {
+    SlideMover<Key> looseMover(loose);
+    std::vector<Key> to;
+    for (const auto& [board, t] : fwd) {
+      relaxed.positions(board, rows.data());
+      to.clear();
+      looseMover.moves(loose.canon(loose.encode(rows.data())), [&](Key raw, bool) {
+        loose.positions(raw, after.data());
+        const std::optional<Key> next = relaxed.rankOf(after.data());
+        SL_ASSERT(next.has_value());
+        if (next != std::optional<Key>{board}) {
+          to.push_back(next.value_or(0));
+        }
+        return false;
+      });
+      sorted(to);
+      out.looseCompared++;
+      out.looseDiffer += to == t.all ? 0 : 1;
+    }
+  }
+
+  // The relaxed puzzle's levels over the board's own moves, from each end.
+  std::map<Key, std::vector<Key>> into;
+  for (const auto& [board, to] : truth) {
+    for (const Key next : to) {
+      into[next].push_back(board);
+    }
+  }
+  const std::optional<Key> goal = relaxed.singleGoal();
+  const auto levels = [&](Key from, const std::map<Key, std::vector<Key>>& edges,
+                          std::vector<std::uint64_t>& sizes, bool toGoal) {
+    std::set<Key> seen{from};
+    std::vector<Key> level{from};
+    while (!level.empty()) {
+      if (toGoal && goal && has(level, *goal)) {
+        out.fewest = static_cast<unsigned int>(sizes.size());
+      }
+      sizes.push_back(level.size());
+      std::vector<Key> next;
+      for (const Key board : level) {
+        const auto it = edges.find(board);
+        if (it == edges.end()) {
+          continue;
+        }
+        for (const Key to : it->second) {
+          if (seen.insert(to).second) {
+            next.push_back(to);
+          }
+        }
+      }
+      std::sort(next.begin(), next.end());
+      level.swap(next);
+    }
+  };
+  levels(relaxed.startCanon, truth, out.startLevels, true);
+  if (goal) {
+    levels(*goal, into, out.goalLevels, false);
   }
   out.checked = true;
   return out;

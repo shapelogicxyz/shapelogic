@@ -55,7 +55,7 @@ def test_help_and_mistakes() -> None:
     check("help sliding", "sliding puzzles:" in r.stdout and "--nested-slides" in r.stdout and
           "--slide-max-depth N" in r.stdout and "--slide-window N" in r.stdout and
           "--slide-meeting-only" in r.stdout and "--slide-window-from-saved" in r.stdout and
-          "--slide-ranked" in r.stdout and
+          "--slide-ranked" in r.stdout and "--slide-relaxed" in r.stdout and
           "Sliding Puzzle Solver" in r.stdout and "Fast" not in r.stdout, r.stdout[-200:])
     r = run("-h", "stacking")
     check("help stacking", "stacking puzzles:" in r.stdout and "Panex Solver" in r.stdout and
@@ -364,6 +364,38 @@ def test_sliding() -> None:
     r = run("--slide-ranked", CUBE)
     check("--slide-ranked on a brick puzzle", r.returncode == 2 and
           "--slide-ranked is for sliding puzzles; this is a brick puzzle" in r.stderr, r.stderr)
+    # the relaxed puzzle: the fixture is no board of grid cells, so its search
+    # runs as it is, says why, and comes to the same path with nothing said
+    # of a relaxed solution; its search is named apart (asked for, it names
+    # the search), so nothing is carried on by a search without it
+    r = run("--json", "--nested-slides", "--slide-trace", "--slide-relaxed", nested)
+    j = json.loads(r.stdout) if r.returncode == 0 else {}
+    check("--slide-relaxed on a board without cells", j.get("dotlevel") == "47" and "relaxed" not in j and
+          "INFO: The search is not the relaxed puzzle's: the board has no grid of cells (optimized paths)."
+          in r.stderr and "\nkey: 35 of 64 bits\n" in r.stderr,
+          f"{r.returncode} {r.stdout!r} {r.stderr[-300:]!r}")
+    r = run("--json", "--slide-trace", "--slide-relaxed", nested)
+    check("--slide-relaxed without nested slides", r.returncode == 0 and
+          "INFO: The search is not the relaxed puzzle's: the search has no nested slides." in r.stderr,
+          f"{r.returncode} {r.stderr[-300:]!r}")
+    r = run("--json", "--nested-slides", "--slide-trace", "--slide-one-end", "--slide-relaxed", nested)
+    check("--slide-relaxed from the start alone", r.returncode == 0 and
+          json.loads(r.stdout).get("dotlevel") == "47" and
+          "INFO: The search is not the relaxed puzzle's: the search goes from the start alone." in r.stderr,
+          f"{r.returncode} {r.stderr[-300:]!r}")
+    r = run("--json", "--nested-slides", "--slide-relaxed", "--slide-max-depth", "10", nested)
+    j = json.loads(r.stdout) if r.returncode == 0 else {}
+    check("--slide-relaxed, stopped", j.get("cut") == 1 and j.get("saved") is True, r.stdout)
+    r = run("--json", "--nested-slides", "--slide-trace", nested)
+    check("no relaxed puzzle beside a saved search asked for it", r.returncode == 0 and
+          json.loads(r.stdout).get("dotlevel") == "47" and "Carried on the saved search" not in r.stderr,
+          r.stdout)
+    r = run("--json", "--nested-slides", "--slide-trace", "--slide-relaxed", nested)
+    check("--slide-relaxed, carried on", r.returncode == 0 and json.loads(r.stdout).get("dotlevel") == "47" and
+          "INFO: Carried on the saved search in " in r.stderr and files() == [], r.stdout)
+    r = run("--slide-relaxed", CUBE)
+    check("--slide-relaxed on a brick puzzle", r.returncode == 2 and
+          "--slide-relaxed is for sliding puzzles; this is a brick puzzle" in r.stderr, r.stderr)
     r = run("-q", "-d", "--partial-nested", nested)
     check("partially nested", "1 solutions" in r.stdout, r.stdout)
     # optimized paths: a 4x5 tray fits no grid, so every stop is searched;

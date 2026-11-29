@@ -169,6 +169,14 @@ TEST_CASE("search names: a slide search's folder is named as it ever was", "[sli
          s.window = 3;
        },
        "slide-294b0e9faf3a437a", 64, false, false},
+      // the relaxed puzzle asked for (SlideSettings::relaxed), on a board that
+      // has none: a name of its own all the same
+      {"the relaxed puzzle asked of a pocket with nested slides", "sliding/slide_pocket_nested.xmpuzzle",
+       [](sliding::SlideSearch& s) {
+         s.nested = true;
+         s.relaxed = true;
+       },
+       "slide-c5412fa957c92b10", 64, false, false},
   };
   for (const NamedSearch& n : searches) {
     INFO(n.what << " (" << n.fixture << ")");
@@ -318,6 +326,8 @@ TEST_CASE("search names: every option of the naming list changes a search's name
       // (klotski has no cell model: asked for, ranked keys still name the
       // search, used or not)
       {"ranked keys", {none, [](sliding::SlideSearch& s) { s.ranked = true; }}},
+      // (nor a relaxed puzzle: the same)
+      {"the relaxed puzzle", {none, [](sliding::SlideSearch& s) { s.relaxed = true; }}},
   };
   // Not a search's own: the orientations choose the start layouts the
   // assembler gives (solveSetup, sliding::partTransforms), and a search is
@@ -391,4 +401,12 @@ TEST_CASE("search names: every option of the naming list changes a search's name
   window.window = 3;
   window.oneEnd = true;
   CHECK(nameOf(window) == plain);
+
+  // The relaxed puzzle: asked for, a search of its own; with oneEnd, whose
+  // search is never the relaxed puzzle's, it names nothing.
+  sliding::SlideSearch relaxed;
+  relaxed.relaxed = true;
+  CHECK(nameOf(relaxed) != plain);
+  relaxed.oneEnd = true;
+  CHECK(nameOf(relaxed) == plain);
 }

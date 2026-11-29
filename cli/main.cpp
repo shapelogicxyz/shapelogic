@@ -358,6 +358,7 @@ sl::sliding::SlidingOptions slidingOptions(const Options& o) {
   s.meetingOnly = o.slideMeetingOnly;
   s.windowFromSaved = o.slideWindowFromSaved;
   s.ranked = o.slideRanked;
+  s.relaxed = o.slideRelaxed;
   return s;
 }
 
@@ -390,9 +391,10 @@ void traceSlide(const Options& o, sl::sliding::SlideSearch& search) {
     if (!told) {
       told = true;
       std::fprintf(stderr, "key: %u of %u bits%s\n", search.keyBits, search.keyWidth,
-                   search.rankedKeys   ? ", ranked"
-                   : search.packedKeys ? ", the copies of a piece as one number"
-                                       : "");
+                   search.relaxedSearch ? ", relaxed"
+                   : search.rankedKeys  ? ", ranked"
+                   : search.packedKeys  ? ", the copies of a piece as one number"
+                                        : "");
     }
     std::fprintf(stderr, "%s\n", line.c_str());
   };
@@ -533,6 +535,9 @@ struct JsonTotals {
   // Sliding with --slide-window-from-saved: the starts carried on in this run
   // from a saved search that keeps every level.
   unsigned int slideFromSaved = 0;
+  // Sliding with --slide-relaxed: the solutions that are the relaxed
+  // puzzle's (its moves, and a path whose steps are not all moves).
+  unsigned int slideRelaxed = 0;
 };
 
 // Whether a solve ended because the position a paused solve held could not
@@ -869,6 +874,8 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
     // --slide-window-from-saved: the starts carried on from a saved search
     // that keeps every level, and why one could not be (nothing searched)
     unsigned int slideFromSaved = 0;
+    // starts whose solution is the relaxed puzzle's (--slide-relaxed)
+    unsigned int slideRelaxed = 0;
     std::string slideFromSavedRefused;
     std::atomic<unsigned long> seenAssemblies{0};
     // a take-apart gave up at the depth a disassembly may have: no count of
@@ -1029,6 +1036,14 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
               }
               if (countIt) {
                 solutions++;
+                // the relaxed puzzle's moves and path (--slide-relaxed)
+                if (search.relaxedSearch) {
+                  slideRelaxed++;
+                  if (!o.json && (!o.quiet || o.allProblems)) {
+                    std::printf("relaxed: the moves are the relaxed puzzle's, and the steps "
+                                "of its path are not all moves of the board\n");
+                  }
+                }
                 if (o.json) {
                   best.consider(path->movesText());
                 } else {
@@ -1095,6 +1110,7 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
         json.slideMet += slideMet;
       }
       json.slideFromSaved += slideFromSaved;
+      json.slideRelaxed += slideRelaxed;
     } else {
       std::printf("%lu assemblies and %lu solutions found with %llu iterations in %.3f seconds",
                   assemblies, solutions,
@@ -1173,6 +1189,10 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
     // only when a start was carried on from a saved search that keeps every level
     if (json.slideFromSaved > 0) {
       std::printf(",\"fromSaved\":%u", json.slideFromSaved);
+    }
+    // only when a solution is the relaxed puzzle's (--slide-relaxed): how many
+    if (json.slideRelaxed > 0) {
+      std::printf(",\"relaxed\":%u", json.slideRelaxed);
     }
     std::printf(",\"solvetime\":%.3f}\n", jsonSeconds);
   }
@@ -1527,7 +1547,8 @@ int run(int argc, char** argv) {
 
   const PuzzleKind kind = puzzleKind(puzzle);
   if ((o.verticalMoves || o.anyOrientation || o.optimizedPaths || o.slideGrid > 1 ||
-       o.slideMaxDepth > 0 || o.slideWindow > 0 || o.slideWindowFromSaved || o.slideRanked) &&
+       o.slideMaxDepth > 0 || o.slideWindow > 0 || o.slideWindowFromSaved || o.slideRanked ||
+       o.slideRelaxed) &&
       kind != PuzzleKind::Sliding) {
     std::fprintf(stderr, "shapelogic_cli: %s is for sliding puzzles; this is a %s puzzle\n",
                  o.verticalMoves       ? "--vertical-moves"
@@ -1537,6 +1558,7 @@ int run(int argc, char** argv) {
                  : o.slideMaxDepth > 0 ? "--slide-max-depth"
                  : o.slideWindow > 0   ? "--slide-window"
                  : o.slideRanked       ? "--slide-ranked"
+                 : o.slideRelaxed      ? "--slide-relaxed"
                                        : "--slide-window-from-saved",
                  kindName(kind));
     return kExitUsage;
