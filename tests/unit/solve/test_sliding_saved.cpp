@@ -742,6 +742,116 @@ TEST_CASE("sliding: a search from both ends with nested slides is carried on",
   std::filesystem::remove_all(dir);
 }
 
+// A depth limit (SlideSearch::maxDepth) stops the level search before a
+// level that would pass it, both ends counted, saved as a save point saves
+// it: carried on at the same limit it searches nothing, and carried on with
+// none it goes on to the path and the levels of a run with no limit.
+TEST_CASE("sliding: a depth limit stops a search between two levels and saves it",
+          "[sliding][resume][parallel]") {
+  const ScratchDir scratch("slidemaxdepth");
+  const std::filesystem::path dir = scratch.path() / "work";
+  auto gridSearch = [] {
+    SlideSearch s = nestedSearch(3);
+    s.threads = 2;
+    return s;
+  };
+  const GridBoard g = settledBoard(37);
+  SlideSearch straight = gridSearch();
+  LevelSizes all;
+  all.watch(straight);
+  const std::optional<Separation> whole = findSlidePath(g.puz, g.pr(), *g.start, straight);
+  REQUIRE(whole.has_value());
+  REQUIRE(all.fromGoal());
+  const unsigned int moves = whole->getMoves();
+  REQUIRE(moves >= 14);
+
+  for (const unsigned int limit : {1U, 4U, moves - 3U, moves - 1U}) {
+    INFO("stopped at " << limit << " moves");
+    LevelSizes levels;
+    SlideSearch first = gridSearch();
+    first.workDir = dir.string();
+    first.maxDepth = limit;
+    levels.watch(first);
+    CHECK_FALSE(findSlidePath(g.puz, g.pr(), *g.start, first).has_value());
+    REQUIRE(first.outcome == SlideOutcome::Stopped);
+    CHECK(first.saved);
+    CHECK(first.depth == limit);
+    CHECK(levels.lines.size() == limit);
+    CHECK(first.visited < straight.visited);
+
+    // the same limit again: nothing more is searched, and it stays saved
+    SlideSearch again = gridSearch();
+    again.workDir = dir.string();
+    again.maxDepth = limit;
+    levels.watch(again);
+    CHECK_FALSE(findSlidePath(g.puz, g.pr(), *g.start, again).has_value());
+    CHECK(again.resumed);
+    REQUIRE(again.outcome == SlideOutcome::Stopped);
+    CHECK(again.saved);
+    CHECK(again.depth == limit);
+    CHECK(again.visited == first.visited);
+    CHECK(levels.lines.size() == limit);
+
+    // no limit: the run that was never stopped, level for level
+    SlideSearch rest = gridSearch();
+    rest.workDir = dir.string();
+    levels.watch(rest);
+    const std::optional<Separation> path = findSlidePath(g.puz, g.pr(), *g.start, rest);
+    REQUIRE(path.has_value());
+    CHECK(rest.resumed);
+    CHECK(rest.outcome == SlideOutcome::Found);
+    CHECK(levels.lines == all.lines);
+    CHECK(rest.visited == straight.visited);
+    CHECK(path->getMoves() == moves);
+    CHECK(placesAlong(*path) == placesAlong(*whole));
+    checkGridPath(g, *path);
+    CHECK(std::filesystem::is_empty(dir));
+  }
+
+  // a limit the path is within: found as with none
+  SlideSearch enough = gridSearch();
+  enough.workDir = dir.string();
+  enough.maxDepth = moves;
+  const std::optional<Separation> within = findSlidePath(g.puz, g.pr(), *g.start, enough);
+  REQUIRE(within.has_value());
+  CHECK(enough.outcome == SlideOutcome::Found);
+  CHECK(placesAlong(*within) == placesAlong(*whole));
+  CHECK(std::filesystem::is_empty(dir));
+
+  // with nowhere to save, it stops all the same
+  SlideSearch nowhere = gridSearch();
+  nowhere.maxDepth = 4;
+  CHECK_FALSE(findSlidePath(g.puz, g.pr(), *g.start, nowhere).has_value());
+  CHECK(nowhere.outcome == SlideOutcome::Stopped);
+  CHECK_FALSE(nowhere.saved);
+  CHECK(nowhere.depth == 4);
+
+  // and a search from the start alone (Klotski, no nesting) as well
+  const SlideFixture f = slideFixture(4, 5, kKlotski);
+  SlideSearch klotski;
+  klotski.threads = 2;
+  const std::optional<Separation> eighty = findSlidePath(f.puz, f.pr(), *f.start, klotski);
+  REQUIRE(eighty.has_value());
+  SlideSearch part;
+  part.threads = 2;
+  part.workDir = dir.string();
+  part.maxDepth = 30;
+  CHECK_FALSE(findSlidePath(f.puz, f.pr(), *f.start, part).has_value());
+  REQUIRE(part.outcome == SlideOutcome::Stopped);
+  CHECK(part.saved);
+  CHECK(part.depth == 30);
+  SlideSearch on;
+  on.threads = 2;
+  on.workDir = dir.string();
+  const std::optional<Separation> after = findSlidePath(f.puz, f.pr(), *f.start, on);
+  REQUIRE(after.has_value());
+  CHECK(on.resumed);
+  CHECK(after->getMoves() == 81);
+  CHECK(placesAlong(*after) == placesAlong(*eighty));
+  CHECK(on.visited == klotski.visited);
+  std::filesystem::remove_all(dir);
+}
+
 // The Solver's run of a long search with nested slides from both ends: its
 // levels on disk, saved now and then as it goes (autosave), at save points
 // (the crash journal's) and when paused in the middle of a level, stopped

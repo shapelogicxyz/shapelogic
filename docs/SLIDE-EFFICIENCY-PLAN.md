@@ -199,7 +199,7 @@ From AGENTS.md, CLAUDE.md and the user's standing instructions.
 ## Status
 
 - [x] Stage 0: worktree and baseline (Opus 5.5 High)
-- [ ] Stage 1: a depth limit for test runs (Opus 5.5 High)
+- [x] Stage 1: a depth limit for test runs (Opus 5.5 High)
 - [ ] Stage 2: window of levels, meeting board only (Fable 5.2 High)
 - [ ] Stage 3: split in half: the path from the meeting board (Fable 5.2 High)
 - [ ] Checkpoint A: review of stages 2 and 3 (Fable 5.2 High)
@@ -299,6 +299,53 @@ The CLI test for the switch.
 stops at 60 moves (30 at each end).
 
 **Commit message.** `Sliding efficiency 1: --slide-max-depth stops a search at a depth`
+
+Done (2026-11-29): `maxDepth` (0: none) is a member of `SlideSettings`, so
+`SlideSearch::maxDepth` as the stage names it, and it reaches the session's
+searches through `slideSearchFor` too (`SlidingOptions` derives from it).
+`slideNaming` lists it as no part of a search's name, so a search stopped at
+a depth is carried on with a larger limit or none. `LevelSearch::loop`
+checks `depthNow() >= maxDepth` beside the save point (after a whole
+level, before the autosave) and once before the first level, so a search
+carried on at its limit stops before it searches anything; it logs "The
+search reached its depth limit of N moves (the start end a, the goal end
+b)", ends Stopped and is saved by `run` as a pause is (not saved with no
+folder). In the session a Stopped search with no pause asked for is a save
+point's cut already (`savePointCut`: the start waits, the run ends). The
+search over text keys ignores it (said in its doc comment). CLI
+`--slide-max-depth N` (in `-h sliding`; refused on other puzzle kinds); a
+start stopped there counts as not searched completely, ends the run (no
+other start searched), prints "The search reached its depth limit of N
+moves" with "run the same command with a larger --slide-max-depth, or
+without it, to carry it on", exit 0, and `--json` gives `cut`, `reason`,
+`saved`. The CLI's `slideDiskError` is now `slideCutReason`. The guide's
+command-line page has the option and the message. Tests added: the unit
+case "sliding: a depth limit stops a search between two levels and saves
+it" (`test_sliding_saved.cpp`, 1.2 s, not `[slow]`: `settledBoard(37)`
+from both ends stopped at 1, 4, moves-3 and moves-1, carried on at the same
+limit (nothing searched) and then with none: the same level lines, visited
+count, path places and length as one run; a limit of the path's length
+finds it; no folder: Stopped, not saved; Klotski from the start alone
+stopped at 30 and carried on to the same 81-move path); the names test
+leaves the name unchanged with `maxDepth`; `tests/cli/test_cli.py` runs the
+nested fixture to 10, carries it on to 20 (`--json`), then to its 47 moves,
+and the refusals. Both new tests seen failing on a scratch copy with the
+old `slide_level_search.h` (the search ran to its path). Checks: `just
+test-all` 77/77 (276 s, the table's 239 s, with `just site-build` run
+beside it); `just regress-text --tier all` 134/134 (17 s); `just regress
+--tier sliding` 25 of 34 compared, 0 differ (52 s); `just check` on the
+changed C++ files clean; `spelling.test.ts` passes; `just site-demo
+--check` (the demo rebuilt for the core change, `site/public/demo/`;
+`just app-install` first, the worktree had no `web/node_modules`) and
+`just site-build` pass. Speed (release, alone): `bench.py --session
+--old-bin` main's CLI: every row 0.95 to 1.06 (pentomino 6x10 one thread
+0.939 against 0.993 s; brick solves the change does not reach); Board 1
+from both ends to 90 moves, the trace's time at goal level 45, old/new
+alternated: 13.4/13.8 s and 14.3/14.1 s. Board 1 with `--slide-max-depth
+90`: stops at 45 + 45 (start 45: 2,989,176, as stage 0's baseline), 15.0 s,
+757 MB at its most, 195 MB in its folder; the Try it run stops at 30 + 30.
+Not run: `just test-asan`/`test-tsan` and `--threads 1` regression (the
+rules ask them of stages 2, 3, 6, 7, 9).
 
 ## Stage 2: window of levels, meeting board only
 

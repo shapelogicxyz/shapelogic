@@ -53,6 +53,7 @@ def test_help_and_mistakes() -> None:
     check("help brick", "brick puzzles:" in run("-h", "brick").stdout)
     r = run("--help", "slider")
     check("help sliding", "sliding puzzles:" in r.stdout and "--nested-slides" in r.stdout and
+          "--slide-max-depth N" in r.stdout and
           "Sliding Puzzle Solver" in r.stdout and "Fast" not in r.stdout, r.stdout[-200:])
     r = run("-h", "stacking")
     check("help stacking", "stacking puzzles:" in r.stdout and "Panex Solver" in r.stdout and
@@ -176,6 +177,31 @@ def test_sliding() -> None:
           r.stdout)
     r = run("--json", "--nested-slides", nested)
     check("nested with", r.returncode == 0 and json.loads(r.stdout).get("dotlevel") == "47", r.stdout)
+    # a depth limit stops the search there, saved; a larger one carries it
+    # on to its own, and none to the path
+    r = run("-q", "-d", "--nested-slides", "--slide-trace", "--slide-max-depth", "10", nested)
+    check("--slide-max-depth 10", r.returncode == 0 and "0 solutions" in r.stdout and
+          "1 start layout(s) not searched completely: The search reached its depth limit of 10 moves, "
+          "so solutions may be missing\n" in r.stdout and
+          "run the same command with a larger --slide-max-depth, or without it, to carry it on" in r.stdout and
+          "INFO: The search reached its depth limit of 10 moves" in r.stderr and
+          "INFO: The search stopped and is saved in " in r.stderr, f"{r.returncode} {r.stdout!r}")
+    r = run("--json", "--nested-slides", "--slide-trace", "--slide-max-depth", "20", nested)
+    j = json.loads(r.stdout) if r.returncode == 0 else {}
+    check("--slide-max-depth 20", j.get("solutions") == 0 and j.get("cut") == 1 and j.get("saved") is True and
+          j.get("reason") == "The search reached its depth limit of 20 moves." and
+          "INFO: Carried on the saved search in " in r.stderr and
+          "depth limit of 20 moves" in r.stderr, f"{r.returncode} {r.stdout!r}")
+    r = run("--json", "--nested-slides", "--slide-trace", nested)
+    check("carried on without a limit", r.returncode == 0 and json.loads(r.stdout).get("dotlevel") == "47" and
+          "INFO: Carried on the saved search in " in r.stderr, r.stdout)
+    for args, text in ((["--slide-max-depth", "x"], "--slide-max-depth requires a non-negative number"),
+                       (["--slide-max-depth"], "--slide-max-depth requires a non-negative number")):
+        r = run(*args, nested)
+        check(f"refused {args}", r.returncode == 2 and text in r.stderr, f"{r.returncode} {r.stderr!r}")
+    r = run("--slide-max-depth", "5", CUBE)
+    check("--slide-max-depth on a brick puzzle", r.returncode == 2 and
+          "--slide-max-depth is for sliding puzzles; this is a brick puzzle" in r.stderr, r.stderr)
     r = run("-q", "-d", "--partial-nested", nested)
     check("partially nested", "1 solutions" in r.stdout, r.stdout)
     # optimized paths: a 4x5 tray fits no grid, so every stop is searched;

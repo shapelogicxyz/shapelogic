@@ -1595,6 +1595,22 @@ class LevelSearch {
     if (search_.onDepth) {
       search_.onDepth(depthNow());
     }
+    // A depth limit (SlideSearch::maxDepth) stops the search before a level
+    // that would pass it, between two levels as a save point does; a search
+    // carried on at its limit stops before it searches anything.
+    const auto atMaxDepth = [&]() {
+      if (search_.maxDepth == 0 || depthNow() < search_.maxDepth) {
+        return false;
+      }
+      tellLog(LogLevel::Info, "The search reached its depth limit of " +
+                                  std::to_string(search_.maxDepth) + " moves (the start end " +
+                                  std::to_string(fwd_.depth) + ", the goal end " +
+                                  std::to_string(bwd_.depth) + "): it stops here.");
+      return true;
+    };
+    if (atMaxDepth()) {
+      return SlideOutcome::Stopped;
+    }
     for (;;) {
       // the move expanded next is told by the arrangements it visits
       if (search_.phase != nullptr) {
@@ -1866,6 +1882,9 @@ class LevelSearch {
       // anything when it is carried on. Only after a level of this run, so
       // that a run always gets further than it began.
       if (folder_.hasBase() && search_.savePoint.stopRequested()) {
+        return SlideOutcome::Stopped;
+      }
+      if (atMaxDepth()) {
         return SlideOutcome::Stopped;
       }
 

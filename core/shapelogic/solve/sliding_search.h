@@ -212,6 +212,13 @@ struct SlideSettings {
   /// lets it stop at. The same search in more bits: a board that fits a
   /// key of 128 bits only with the stops numbered takes a wider one.
   bool plainKeys = false;
+  /// For test runs that must end at the same depth each time: the level
+  /// search stops before a level that would take it past this many moves,
+  /// both ends counted, as a save point stops it (the level under way
+  /// finishes, the search is saved where it has a folder, the outcome is
+  /// Stopped). Carried on with a larger limit, or none, it goes on. 0 for
+  /// none. The search over text keys runs to its end, as it does without it.
+  unsigned int maxDepth = 0;
 };
 
 /// The settings of one slide search, and how it went.

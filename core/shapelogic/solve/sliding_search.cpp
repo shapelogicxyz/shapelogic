@@ -450,7 +450,7 @@ SlideNaming slideNaming(const SlideSettings& settings, int grid) {
   // SlideNaming, with its row in slideNameValues) or why it does not.
   const auto& [highMemory, memoryBytes, nested, partialNested, verticalMoves, workDir, diskBudget,
                compression, failWriteAt, failWriteOnce, oneEnd, legacy, likePiecesApart, packing,
-               minKeyBits, gridStopsApart, plainKeys] = settings;
+               minKeyBits, gridStopsApart, plainKeys, maxDepth] = settings;
   SlideNaming n;
   n.nested = nested || partialNested;
   n.partialNested = partialNested;
@@ -469,7 +469,8 @@ SlideNaming slideNaming(const SlideSettings& settings, int grid) {
   // - compression: a saved search is carried on whatever it was written with;
   // - failWriteAt, failWriteOnce: the tests' failing disk;
   // - oneEnd: a saved search with a goal end is carried on with it, and one from the
-  //   start alone on a grid is found under its own name (slideAttempts).
+  //   start alone on a grid is found under its own name (slideAttempts);
+  // - maxDepth: a search stopped at a depth is carried on with a larger one, or none.
   return n;
 }
 

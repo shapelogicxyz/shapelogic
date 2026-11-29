@@ -171,6 +171,7 @@ The tool has four modes. Which one runs depends on the options:
 | `--high-memory` | Keep up to half the computer's memory of arrangements in memory instead of about 2 GB. |
 | `--solver` | `"Sliding Puzzle Solver"` (`sliding`), the only one, so it never needs to be given. |
 | `--restart` | Throw away the saved searches of this problem's starts and start over. |
+| `--slide-max-depth N` | Stop the search before it goes past `N` moves (both ends together), saved, so that test runs end at the same depth. A larger `N`, or none, carries it on. |
 
 ### Stacking puzzles
 
@@ -547,6 +548,16 @@ Running the same command again carries the saved search on; `--restart`
 throws it away. A saved search is never deleted by its age: it stays
 until it is carried on to the end, thrown away with `--restart`, or
 deleted by hand.
+
+`--slide-max-depth N` stops a search the same way at a depth: it finishes
+the move it is on, is saved, and stops before a move that would take it
+past `N` moves (from both ends together). The same command with a larger
+`N`, or without it, carries it on:
+
+```text
+1 start layout(s) not searched completely: The search reached its depth limit of 60 moves, so solutions may be missing
+the search stopped there and is saved: run the same command with a larger --slide-max-depth, or without it, to carry it on, or add --restart to start over
+```
 
 If a file can't be written all the same (another program filled the disk,
 or the drive went away), the search is not lost. It is saved as it stood

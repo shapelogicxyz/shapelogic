@@ -107,6 +107,8 @@ struct Options {
   int slideCompress = sl::sliding::kSlideCompression;
   int slideGrid = 0;         ///< --slide-grid N: stops held to a grid of N cells (optimized paths)
   bool slideTrace = false;   ///< --slide-trace: the search's key and each level on stderr
+  /// --slide-max-depth N: the search stops before it passes N moves (0: no limit)
+  unsigned int slideMaxDepth = 0;
   // the Panex search's (SHAPELOGIC_NO_TOWER_RULE, SHAPELOGIC_PANEX_LOG)
   bool noTowerRule = false;  ///< --no-tower-rule: the classic tower searched too
   bool panexLog = false;     ///< --panex-log: each level of a Panex search on stderr

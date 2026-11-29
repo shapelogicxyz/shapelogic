@@ -194,6 +194,11 @@ void usage(HelpKind kind) {
         "  disk is saved and the run ends there: run the same command again to carry it\n"
         "  on. Saved searches unused for 30 days are deleted.\n"
         "  --restart       throw away the saved searches and start over (no --save needed)\n"
+        "  --slide-max-depth N\n"
+        "          stop the search before it goes past N moves (both ends together;\n"
+        "          0 = no limit), so that test runs end at the same depth. It is saved\n"
+        "          as a search that stops on disk is: run the same command with a\n"
+        "          larger N, or without it, to carry it on.\n"
         "\n  Switches for benchmarks and comparisons (the answers stay the same):\n"
         "  --slide-legacy   the original search over text keys\n"
         "  --slide-apart    like pieces told apart instead of searched as one\n"
@@ -453,6 +458,12 @@ std::optional<int> parseArgs(int argc, char** argv, Options& o) {
       i++;
     } else if (a == "--slide-trace") {
       o.slideTrace = true;
+    } else if (a == "--slide-max-depth") {
+      if (!hasValue || !parseCount(argv[i + 1], &o.slideMaxDepth)) {
+        std::fprintf(stderr, "shapelogic_cli: %s requires a non-negative number\n", argv[i]);
+        return kExitUsage;
+      }
+      i++;
     } else if (a == "--panex-dir") {
       if (!hasValue) {
         std::fputs("shapelogic_cli: --panex-dir requires a folder\n", stderr);

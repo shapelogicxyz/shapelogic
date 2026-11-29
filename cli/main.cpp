@@ -353,6 +353,7 @@ sl::sliding::SlidingOptions slidingOptions(const Options& o) {
   s.compression = o.slideCompress;
   s.optimizedPaths = o.optimizedPaths;
   s.grid = o.slideGrid;
+  s.maxDepth = o.slideMaxDepth;
   return s;
 }
 
@@ -835,10 +836,14 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
     std::map<std::string, unsigned int> slideBestMoves;
     unsigned int slideStartsCut = 0;
     bool slideMemoryCut = false;
-    std::string slideDiskError;
-    // a start's search ran out of disk and was saved: the run stops there,
-    // and the same command carries it on
+    // why a start's search stopped short: the disk, the depth limit, or
+    // (empty) its memory
+    std::string slideCutReason;
+    // a start's search ran out of disk, or stopped at --slide-max-depth, and
+    // was saved: the run stops there, and the same command carries it on
     bool slideSaved = false;
+    // a start's search stopped at --slide-max-depth
+    bool slideDepthStop = false;
     // the saved search could not be read back, and stays as it is
     bool slideUnread = false;
     std::atomic<unsigned long> seenAssemblies{0};
@@ -929,14 +934,25 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
             const std::optional<sl::Separation> path =
                 sl::sliding::findSlidePath(puzzle, problem, assembly, search);
             if (search.outcome == sl::sliding::SlideOutcome::Memory ||
-                search.outcome == sl::sliding::SlideOutcome::Disk) {
+                search.outcome == sl::sliding::SlideOutcome::Disk ||
+                search.outcome == sl::sliding::SlideOutcome::Stopped) {
               slideStartsCut++;
+            }
+            // (nothing else stops a search here: the CLI asks for no pause)
+            if (search.outcome == sl::sliding::SlideOutcome::Stopped) {
+              // stopped at its depth limit, as at a save point: saved, and
+              // no other start is searched
+              slideDepthStop = true;
+              slideSaved = search.saved;
+              slideCutReason = "The search reached its depth limit of " +
+                               std::to_string(o.slideMaxDepth) + " moves.";
+              return false;
             }
             if (search.outcome == sl::sliding::SlideOutcome::Memory) {
               slideMemoryCut = true;
             }
             if (search.outcome == sl::sliding::SlideOutcome::Disk) {
-              slideDiskError = search.error;
+              slideCutReason = search.error;
               if (search.saved || search.savedUnread) {
                 // the search waits in its folder: no other start is searched
                 slideSaved = true;
@@ -995,7 +1011,7 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
       std::fprintf(stderr, "shapelogic_cli: %s\n", sl::Disassembler::tooDeepMessage().c_str());
       return kExitError;
     }
-    if (end != sl::RunEnd::Finished && !slideSaved) {
+    if (end != sl::RunEnd::Finished && !slideSaved && !slideDepthStop) {
       std::fprintf(stderr, "shapelogic_cli: the search stopped before its end\n");
       return kExitError;
     }
@@ -1007,9 +1023,9 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
       jsonSeconds += seconds;
       if (slideStartsCut > 0) {
         json.slideCut += slideStartsCut;
-        json.slideReason = slideDiskError.empty()
+        json.slideReason = slideCutReason.empty()
                                ? "The search reached its memory limit."
-                               : slideDiskError;
+                               : slideCutReason;
         json.slideSaved = json.slideSaved || slideSaved;
       }
     } else {
@@ -1025,13 +1041,17 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
           std::printf(
               "%u start layout(s) not searched completely: %s, so solutions may be missing%s\n",
               slideStartsCut,
-              slideDiskError.empty()
+              slideCutReason.empty()
                   ? "the search limit was reached"
-                  : slideDiskError.substr(0, slideDiskError.size() - 1).c_str(),
+                  : slideCutReason.substr(0, slideCutReason.size() - 1).c_str(),
               slideMemoryCut && !o.highMemory ? " (try --high-memory)" : "");
           if (slideUnread) {
             std::printf("nothing was searched: run the same command again to try the saved "
                         "search again, or add --restart to throw it away and start over\n");
+          } else if (slideSaved && slideDepthStop) {
+            std::printf("the search stopped there and is saved: run the same command with a "
+                        "larger --slide-max-depth, or without it, to carry it on, or add "
+                        "--restart to start over\n");
           } else if (slideSaved) {
             std::printf(
                 "the search stopped there and is saved: free some disk space or raise "
@@ -1417,13 +1437,15 @@ int run(int argc, char** argv) {
   sl::Puzzle& puzzle = *loaded;
 
   const PuzzleKind kind = puzzleKind(puzzle);
-  if ((o.verticalMoves || o.anyOrientation || o.optimizedPaths || o.slideGrid > 1) &&
+  if ((o.verticalMoves || o.anyOrientation || o.optimizedPaths || o.slideGrid > 1 ||
+       o.slideMaxDepth > 0) &&
       kind != PuzzleKind::Sliding) {
     std::fprintf(stderr, "shapelogic_cli: %s is for sliding puzzles; this is a %s puzzle\n",
                  o.verticalMoves    ? "--vertical-moves"
                  : o.anyOrientation ? "--any-orientation"
                  : o.optimizedPaths ? "--optimized-paths"
-                                    : "--slide-grid",
+                 : o.slideGrid > 1  ? "--slide-grid"
+                                    : "--slide-max-depth",
                  kindName(kind));
     return kExitUsage;
   }
