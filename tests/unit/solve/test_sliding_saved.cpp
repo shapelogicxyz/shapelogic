@@ -25,6 +25,7 @@
 #include "shapelogic/solve/assembler.h"
 #include "shapelogic/solve/disasm_to_moves.h"
 #include "shapelogic/solve/slide_levels.h"
+#include "shapelogic/solve/slide_store.h"
 #include "shapelogic/solve/sliding_search.h"
 #include "shapelogic/solve/solve_session.h"
 #include "shapelogic/solve/solver_type.h"
@@ -1435,6 +1436,311 @@ TEST_CASE("sliding: a search with a window of levels stopped in a half of its pa
     CHECK(placesAlong(*made) == placesAlong(*split));
     CHECK(std::filesystem::is_empty(dir));
   }
+  std::filesystem::remove_all(dir);
+}
+
+namespace {
+
+// The board of the case above: heartBoard(47) settled, its unit pieces
+// copies of one piece; both ends come back to arrangements by one-way moves.
+GridBoard halvesBoard() {
+  const GridBoard settled = settledHeartBoard(47);
+  return gridBoardOf(settled.W, settled.H, settled.shapes, settled.places, true);
+}
+
+// A search of it with a window of 3, saved in `dir`.
+SlideSearch halvesSearch(const std::filesystem::path& dir) {
+  SlideSearch s = nestedSearch(3);
+  s.threads = 2;
+  s.window = 3;
+  s.workDir = dir.string();
+  return s;
+}
+
+std::string bytesOfFile(const std::filesystem::path& p) {
+  std::ifstream in(p, std::ios::binary);
+  return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+}
+
+// A search's trace: how many of its lines are of the whole search's levels
+// (not of a half's).
+std::size_t wholeLevels(const std::vector<std::string>& lines) {
+  return static_cast<std::size_t>(std::count_if(lines.begin(), lines.end(), [](const auto& l) {
+    return !l.starts_with("first half: ") && !l.starts_with("second half: ");
+  }));
+}
+
+}  // namespace
+
+#ifndef _WIN32
+// A meeting whose state cannot be written never costs the last good save
+// (decision 0040): the search's folder stays as the autosave before the
+// meeting left it, state.bin and every file it names, the halves are
+// searched all the same, and a run carried on after a stop in a half meets
+// again, saves the meeting then, and finishes with the same path. The
+// folder goes once the path is whole. (Before, the folder went with the
+// failed write: the next run began at the first move.)
+TEST_CASE("sliding: a meeting that cannot be saved leaves the last good save",
+          "[sliding][window][resume][parallel]") {
+  const ScratchDir scratch("slidemeetfull");
+  const std::filesystem::path dir = scratch.path() / "work";
+  const GridBoard g = halvesBoard();
+  SlideSearch straight = halvesSearch(dir);
+  const std::optional<Separation> path = findSlidePath(g.puz, g.pr(), *g.start, straight);
+  REQUIRE(path.has_value());
+  REQUIRE(straight.meeting.has_value());
+  const unsigned int moves = path->getMoves();
+  REQUIRE(std::filesystem::is_empty(dir));
+
+  for (const bool stopInHalf : {false, true}) {
+    INFO((stopInHalf ? "stopped in the first half" : "never stopped"));
+    // Saved after every level as it runs; as the level where the ends meet
+    // is done (onDepth, before the meeting is written), every write fails
+    // (files may hold 16 bytes, fewer than any state.bin), until the first
+    // half is set up.
+    std::optional<test::FileSizeLimit> full;
+    std::string lastGood;
+    std::filesystem::path folder;
+    StopSource stop;
+    std::vector<LogLine> told;
+    SlideSearch first = halvesSearch(dir);
+    first.autosaveFloorSeconds = 0;
+    first.autosaveEveryLevel = true;
+    first.stop = stop.token();
+    first.onDepth = [&](std::uint64_t at) {
+      if (at == moves && !full) {
+        const std::vector<std::string> saved = savedFolders(g.puz, g.pr(), dir.string());
+        if (saved.size() == 1) {
+          folder = saved.front();
+          lastGood = bytesOfFile(folder / "state.bin");
+        }
+        full.emplace(16);
+      }
+    };
+    first.onHalf = [&](SlideSearch&, bool) { full.reset(); };
+    unsigned int halfLevels = 0;
+    first.onLevel = [&](const std::string& line) {
+      if (stopInHalf && line.starts_with("first half: ") && ++halfLevels == 2) {
+        stop.request(StopKind::Pause);
+      }
+    };
+    first.onLog = [&told](LogLevel level, const std::string& text) {
+      told.push_back(LogLine{level, text});
+    };
+    const std::optional<Separation> made = findSlidePath(g.puz, g.pr(), *g.start, first);
+    full.reset();
+    REQUIRE_FALSE(lastGood.empty());
+    CHECK(lastGood.substr(0, 8) == "BTSLSV03");
+    CHECK(std::any_of(told.begin(), told.end(), [](const LogLine& l) {
+      return l.level == LogLevel::Warning &&
+             l.text.find("met at could not be saved") != std::string::npos &&
+             l.text.find("stays as it was last saved while it ran") != std::string::npos;
+    }));
+    REQUIRE(first.meeting.has_value());
+    CHECK(first.meeting->saved.empty());
+    if (!stopInHalf) {
+      // the halves searched all the same, and the folder gone with the path
+      REQUIRE(made.has_value());
+      CHECK(first.outcome == SlideOutcome::Found);
+      CHECK(placesAlong(*made) == placesAlong(*path));
+      CHECK(first.meeting->lastSave.empty());
+      CHECK(std::filesystem::is_empty(dir));
+      continue;
+    }
+    CHECK_FALSE(made.has_value());
+    REQUIRE(first.outcome == SlideOutcome::Stopped);
+    CHECK(first.saved);
+    CHECK(first.meeting->lastSave == folder.string());
+    // the last good save as it was, beside the first half's search
+    CHECK(bytesOfFile(folder / "state.bin") == lastGood);
+    CHECK(savedFolders(g.puz, g.pr(), dir.string()).size() == 2);
+
+    // carried on: the ends meet again, and the path is the same
+    SlideSearch second = halvesSearch(dir);
+    second.threads = 3;
+    std::vector<std::string> lines;
+    second.onLevel = [&lines](const std::string& line) { lines.push_back(line); };
+    bool metAgain = false;
+    second.onLog = [&metAgain](LogLevel, const std::string& text) {
+      metAgain = metAgain || text.starts_with("The two ends of the search met");
+    };
+    const std::optional<Separation> rest = findSlidePath(g.puz, g.pr(), *g.start, second);
+    REQUIRE(rest.has_value());
+    CHECK(second.resumed);
+    CHECK(metAgain);
+    // (from the last save on, the level where the ends meet alone, which
+    // tells no trace line)
+    CHECK(wholeLevels(lines) == 0);
+    CHECK(placesAlong(*rest) == placesAlong(*path));
+    CHECK(second.visited == straight.visited);
+    CHECK(std::filesystem::is_empty(dir));
+  }
+  std::filesystem::remove_all(dir);
+}
+#endif
+
+// A saved meeting is taken up only as what this search would have written:
+// a piece at a place its tables do not know or on another piece, copies
+// that are not this search's, or depths the arrangement cannot have, and
+// the saved search is not carried on: it is kept as it is, as one that
+// cannot be read is (decision 0041), and nothing is searched. Depths that
+// pass those checks and are still wrong are found by the half of the path
+// that comes to another number of moves.
+TEST_CASE("sliding: a saved meeting that is not this search's is kept, and nothing is searched",
+          "[sliding][window][resume][parallel]") {
+  const ScratchDir scratch("slidemeetbad");
+  const std::filesystem::path dir = scratch.path() / "work";
+  const GridBoard g = halvesBoard();
+  SlideSearch straight = halvesSearch(dir);
+  const std::optional<Separation> path = findSlidePath(g.puz, g.pr(), *g.start, straight);
+  REQUIRE(path.has_value());
+  REQUIRE(straight.meeting.has_value());
+  const SlideMeeting met = *straight.meeting;
+  REQUIRE(met.fromStart >= 2);
+  REQUIRE(met.fromGoal >= 2);
+
+  // a run stopped in the first half: the meeting saved; its folder
+  const auto savedMeeting = [&] {
+    StopSource stop;
+    SlideSearch first = halvesSearch(dir);
+    first.stop = stop.token();
+    first.onLevel = [&](const std::string& line) {
+      if (line.starts_with("first half: ")) {
+        stop.request(StopKind::Pause);
+      }
+    };
+    CHECK_FALSE(findSlidePath(g.puz, g.pr(), *g.start, first).has_value());
+    REQUIRE(first.outcome == SlideOutcome::Stopped);
+    REQUIRE(first.meeting.has_value());
+    REQUIRE_FALSE(first.meeting->saved.empty());
+    return std::filesystem::path(first.meeting->saved);
+  };
+
+  enum class Bad : std::uint8_t { OnAnother, OffTray, Copies, NoMove, Shifted };
+  for (const Bad bad : {Bad::OnAnother, Bad::OffTray, Bad::Copies, Bad::NoMove, Bad::Shifted}) {
+    INFO("damaged " << static_cast<int>(bad));
+    const std::filesystem::path folder = savedMeeting();
+    sliding::detail::SavedSearch st;
+    REQUIRE(sliding::detail::readState(folder, st, true));
+    REQUIRE(st.met);
+    switch (bad) {
+      case Bad::OnAnother:
+        st.meeting.places[0].x = st.meeting.places[1].x;
+        st.meeting.places[0].y = st.meeting.places[1].y;
+        st.meeting.places[0].z = st.meeting.places[1].z;
+        break;
+      case Bad::OffTray:
+        st.meeting.places[0].x += 1000;
+        break;
+      case Bad::Copies: {
+        // a copy told apart from the piece it is kept as one with
+        bool told = false;
+        for (unsigned int i = 0; i < st.alike.size() && !told; i++) {
+          if (st.alike[i] != i) {
+            st.alike[i] = i;
+            told = true;
+          }
+        }
+        REQUIRE(told);
+        break;
+      }
+      case Bad::NoMove:
+        st.side[0].depth = 0;
+        break;
+      case Bad::Shifted:
+        st.side[0].depth++;
+        st.side[1].depth--;
+        break;
+    }
+    REQUIRE(sliding::detail::writeState(folder, st));
+    const std::string damaged = bytesOfFile(folder / "state.bin");
+
+    SlideSearch second = halvesSearch(dir);
+    std::vector<std::string> lines;
+    second.onLevel = [&lines](const std::string& line) { lines.push_back(line); };
+    CHECK_FALSE(findSlidePath(g.puz, g.pr(), *g.start, second).has_value());
+    CHECK(second.outcome == SlideOutcome::Disk);
+    CHECK(second.savedUnread);
+    CHECK(second.error.find("could not be carried on") != std::string::npos);
+    CHECK(second.error.find("It is kept as it is.") != std::string::npos);
+    // kept as it is
+    CHECK(bytesOfFile(folder / "state.bin") == damaged);
+    CHECK(wholeLevels(lines) == 0);
+    if (bad == Bad::Shifted) {
+      // the first half searched (it comes to its own number of moves)
+      CHECK(second.error.find("as its state says") != std::string::npos);
+    } else {
+      CHECK(lines.empty());
+    }
+    discardSaved(g.puz, g.pr(), dir.string());
+    CHECK(std::filesystem::is_empty(dir));
+  }
+  std::filesystem::remove_all(dir);
+}
+
+// A half that outgrows its room with every level kept and goes on with a
+// window is marked so in the meeting's folder before what it saved is
+// deleted: a run that ends before the half with a window saved anything
+// (the program killed) leaves the next run to search that half with its
+// window at once, not with every level kept all over again.
+TEST_CASE("sliding: a half that went on with a window is carried on so before it saved anything",
+          "[sliding][window][resume][parallel]") {
+  const ScratchDir scratch("slidehalfmark");
+  const std::filesystem::path dir = scratch.path() / "work";
+  const GridBoard g = halvesBoard();
+  // every half that keeps its levels given no room
+  const auto splitSearch = [&] {
+    SlideSearch s = halvesSearch(dir);
+    s.memoryLevelBytes = 1;
+    return s;
+  };
+  SlideSearch whole = halvesSearch(dir);
+  const std::optional<Separation> path = findSlidePath(g.puz, g.pr(), *g.start, whole);
+  REQUIRE(path.has_value());
+  REQUIRE(std::filesystem::is_empty(dir));
+
+  // The first half outgrows its room, and its search with a window ends
+  // before it saves anything: it saves nowhere and stops at once.
+  StopSource stopped;
+  stopped.request(StopKind::Pause);
+  bool cutShort = false;
+  SlideSearch first = splitSearch();
+  first.onHalf = [&](SlideSearch& half, bool windowed) {
+    if (!windowed) {
+      half.diskBudget = 1;
+    } else if (!cutShort) {
+      cutShort = true;
+      half.workDir.clear();
+      half.stop = stopped.token();
+    }
+  };
+  CHECK_FALSE(findSlidePath(g.puz, g.pr(), *g.start, first).has_value());
+  REQUIRE(cutShort);
+  REQUIRE(first.outcome == SlideOutcome::Stopped);
+  REQUIRE(first.meeting.has_value());
+  const std::filesystem::path meeting = first.meeting->saved;
+  REQUIRE_FALSE(meeting.empty());
+  CHECK(std::filesystem::exists(meeting / "first-half.windowed"));
+  // nothing saved of the first half's searches
+  CHECK(savedFolders(g.puz, g.pr(), dir.string()).size() == 1);
+
+  // carried on: the first half goes on with its window at once
+  std::vector<bool> halves;
+  SlideSearch second = splitSearch();
+  second.onHalf = [&](SlideSearch& half, bool windowed) {
+    halves.push_back(windowed);
+    if (!windowed) {
+      half.diskBudget = 1;
+    }
+  };
+  const std::optional<Separation> rest = findSlidePath(g.puz, g.pr(), *g.start, second);
+  REQUIRE(rest.has_value());
+  CHECK(second.resumed);
+  REQUIRE_FALSE(halves.empty());
+  CHECK(halves.front());
+  CHECK(rest->getMoves() == path->getMoves());
+  checkGridPath(g, *rest);
+  CHECK(std::filesystem::is_empty(dir));
   std::filesystem::remove_all(dir);
 }
 

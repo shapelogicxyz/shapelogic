@@ -24,6 +24,7 @@
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
 #include <map>
 #include <memory>
 #include <optional>
@@ -426,7 +427,12 @@ SlideSearchName nameOf(const SlideBoard& board, const SlideSearch& search) {
 //    (LevelSearch::saveMeeting), and the first half's path joins it there
 //    once it is made. Each half's search is saved in a folder of its own, as
 //    any search is. So a search stopped in a half is carried on in that
-//    half; the folders go when the path is whole.
+//    half; the folders go when the path is whole. A half that outgrew its
+//    room with every level kept and went on with a window of levels is
+//    marked so in the meeting's folder (halfMark), for a search carried on
+//    to search it so at once. A meeting that could not be written leaves
+//    the search's folder as its last save while it ran has it
+//    (SlideMeeting::lastSave): a search carried on meets again.
 
 // How many times over a search may be split: a half searched with a window
 // of levels in its turn, and its halves again. Every split leaves each half
@@ -485,10 +491,15 @@ void tellLog(const SlideSearch& search, LogLevel level, const std::string& text)
 // A search that keeps every level; when that outgrows the disk or the
 // memory it may fill and `splits` is not used up, a search with a window of
 // levels, split in its turn (searchSplit, which comes back here for its
-// halves: at most kMaxSplits deep).
+// halves: at most kMaxSplits deep). `mark` (halfMark; empty for none) is
+// then written, before what the search with every level kept saved is
+// deleted: the search with a window has saved nothing yet, and a run that
+// ends there without a save (the program killed) would otherwise leave the
+// next one to search the half with every level kept all over again, up to
+// the same end.
 bool searchHalf(const SlideBoard& whole, const SlideState& initial, const GoalCheck& goals,
-                unsigned int moves, const std::string& which, SlideSearch& search,
-                unsigned int splits, std::vector<SlideState>& out) {
+                unsigned int moves, const std::string& which, const std::filesystem::path& mark,
+                SlideSearch& search, unsigned int splits, std::vector<SlideState>& out) {
   out.clear();
   if (moves == 0) {
     out.push_back(initial);
@@ -529,11 +540,13 @@ bool searchHalf(const SlideBoard& whole, const SlideState& initial, const GoalCh
 
   // A half that went on with a window of levels in an earlier run is
   // carried on so: its search with every level kept had outgrown its room.
+  // Its saved search says so, or the mark, where that run saved none.
   bool windowed = false;
   if (splits > 0 && search.resume) {
     std::error_code ec;
     const std::filesystem::path place = saved(halfSearch(search, true, which));
-    windowed = !place.empty() && std::filesystem::is_directory(place, ec);
+    windowed = (!place.empty() && std::filesystem::is_directory(place, ec)) ||
+               (!mark.empty() && std::filesystem::exists(mark, ec));
   }
   SlideSearch half = run(windowed);
   const bool outgrown = (half.outcome == SlideOutcome::Disk && !half.savedUnread) ||
@@ -545,7 +558,12 @@ bool searchHalf(const SlideBoard& whole, const SlideState& initial, const GoalCh
                 (half.outcome == SlideOutcome::Disk ? "disk" : "memory") +
                 " it may fill with every level kept: it is searched again with a window of "
                 "levels, and its path made of two halves in its turn.");
-    // what it saved as it stopped is of no use to the search that follows
+    // marked first (a mark that cannot be written costs only that a run
+    // carried on tries every level kept again); then what it saved as it
+    // stopped goes, of no use to the search that follows
+    if (!mark.empty()) {
+      const std::ofstream marked(mark, std::ios::binary);
+    }
     if (const std::filesystem::path place = saved(half); !place.empty()) {
       std::error_code ec;
       std::filesystem::remove_all(place, ec);
@@ -563,8 +581,7 @@ bool searchHalf(const SlideBoard& whole, const SlideState& initial, const GoalCh
     search.memoryStates = half.memoryStates;
     return false;
   }
-  // no nearer than its end of the whole search was deep (see above)
-  SL_ASSERT(out.size() == std::size_t{moves} + 1);
+  // (as many moves as the meeting says: joinHalves checks)
   return true;
 }
 
@@ -631,19 +648,55 @@ void joinHalves(const SlideBoard& board, SlideSearch& search, const SlideMeeting
               " moves from the start to the arrangement the two ends met at, and " +
               std::to_string(met.fromGoal) + " moves from it to the goal.");
 
+  // The search's own folder: with the meeting, or, where that could not be
+  // written, with the search as it was last saved while it ran.
+  const std::string& folder = met.saved.empty() ? met.lastSave : met.saved;
+  // The marks that a half went on with a window of levels (searchHalf), in
+  // the meeting's folder: they go with it.
+  const auto halfMark = [&](const char* name) {
+    return met.saved.empty() ? std::filesystem::path()
+                             : std::filesystem::path(met.saved) / (name + std::string(kHalfMark));
+  };
+
   // A half was not searched to its end: its search is saved in a folder of
-  // its own where it could be, and the meeting stays in this search's. An
-  // abort throws the search away, the meeting with it.
+  // its own where it could be, and the meeting (or the search's last save)
+  // stays in this search's. An abort throws the search away, the meeting
+  // with it.
   const auto cut = [&]() {
-    if (met.saved.empty()) {
+    if (folder.empty()) {
       return;
     }
     if (search.outcome == SlideOutcome::Stopped && search.stop.kind() == StopKind::Abort) {
       std::error_code ec;
-      std::filesystem::remove_all(met.saved, ec);
+      std::filesystem::remove_all(folder, ec);
     } else {
       search.saved = true;
     }
+  };
+
+  // A half has as many moves as its end of the search was deep: no nearer
+  // (see above), and no farther (the meeting is in that level). So it is
+  // of a meeting this run found, always; one read back from a saved search
+  // is taken up only as what that search must have written, but resume can
+  // check its depths only so far without a search, and a damaged file may
+  // still name wrong ones. That saved search is then not carried on: it is
+  // kept as it is, as one that cannot be read is (decision 0041).
+  const auto asMet = [&](const std::vector<SlideState>& half, bool firstHalf) {
+    const unsigned int moves = firstHalf ? met.fromStart : met.fromGoal;
+    if (half.size() == std::size_t{moves} + 1) {
+      return true;
+    }
+    SL_ASSERT(search.resumed && !folder.empty());
+    search.outcome = SlideOutcome::Disk;
+    search.savedUnread = true;
+    search.saved = false;
+    search.error = "The saved search in " + folder + " could not be carried on: its two ends met " +
+                   std::to_string(moves) + " moves from the " + (firstHalf ? "start" : "goal") +
+                   ", as its state says, and the " + (firstHalf ? "first" : "second") +
+                   " half of the path has " + std::to_string(half.size() - 1) +
+                   ". It is kept as it is.";
+    tellLog(search, LogLevel::Error, search.error);
+    return false;
   };
 
   // The first half: made by an earlier run, or searched now and kept. One
@@ -672,9 +725,12 @@ void joinHalves(const SlideBoard& board, SlideSearch& search, const SlideMeeting
             "The first half of the path was made by an earlier run: the search goes on with "
             "the second.");
   } else {
-    if (!searchHalf(board, board.initial, atMeeting, met.fromStart, "first half", search, deeper,
-                    first)) {
+    if (!searchHalf(board, board.initial, atMeeting, met.fromStart, "first half",
+                    halfMark("first-half"), search, deeper, first)) {
       cut();
+      return;
+    }
+    if (!asMet(first, true)) {
       return;
     }
     if (kept) {
@@ -689,8 +745,12 @@ void joinHalves(const SlideBoard& board, SlideSearch& search, const SlideMeeting
     }
   }
   std::vector<SlideState> second;
-  if (!searchHalf(board, at, board.goals, met.fromGoal, "second half", search, deeper, second)) {
+  if (!searchHalf(board, at, board.goals, met.fromGoal, "second half", halfMark("second-half"),
+                  search, deeper, second)) {
     cut();
+    return;
+  }
+  if (!asMet(second, false)) {
     return;
   }
 
@@ -717,12 +777,14 @@ void joinHalves(const SlideBoard& board, SlideSearch& search, const SlideMeeting
   search.outcome = SlideOutcome::Found;
   search.saved = false;
   search.error.clear();
-  if (!met.saved.empty()) {
-    // the path is whole: the meeting's folder goes, as a search's does
+  if (!folder.empty()) {
+    // the path is whole: the search's folder goes, as a search's does (the
+    // meeting, or the last save of a search whose meeting was not written)
     std::error_code ec;
-    std::filesystem::remove_all(met.saved, ec);
+    std::filesystem::remove_all(folder, ec);
     if (search.meeting) {
       search.meeting->saved.clear();
+      search.meeting->lastSave.clear();
     }
   }
   tellLog(search, LogLevel::Info,

@@ -1504,6 +1504,17 @@ int run(int argc, char** argv) {
                  kindName(kind));
     return kExitUsage;
   }
+  // A window of two levels has none to look the repeats of the moves that
+  // cannot be made backwards up in: with nested slides a start that cannot
+  // reach the goal may then go round them for ever (decision 0033's board
+  // does), and the search cannot tell. Only with a depth limit to end it.
+  if (o.slideWindow == 2 && o.nestedSlides && !o.slideOneEnd && o.slideMaxDepth == 0) {
+    std::fputs("shapelogic_cli: --slide-window 2 with --nested-slides needs --slide-max-depth: "
+               "a window of 2 looks no repeat up, so a start that cannot reach the goal may "
+               "never end (a window of 3 or more looks them up)\n",
+               stderr);
+    return kExitUsage;
+  }
   if (o.nestedSlides && kind != PuzzleKind::Sliding) {
     std::fprintf(stderr, "shapelogic_cli: %s is for sliding puzzles; this is a %s puzzle\n",
                  o.partialNested ? "--partial-nested" : "--nested-slides", kindName(kind));

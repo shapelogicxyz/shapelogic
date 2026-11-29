@@ -172,7 +172,7 @@ The tool has four modes. Which one runs depends on the options:
 | `--solver` | `"Sliding Puzzle Solver"` (`sliding`), the only one, so it never needs to be given. |
 | `--restart` | Throw away the saved searches of this problem's starts and start over. |
 | `--slide-max-depth N` | Stop the search before it goes past `N` moves (both ends together), saved, so that test runs end at the same depth. A larger `N`, or none, carries it on. |
-| `--slide-window N` | A search from both ends keeps only its newest `N` levels at each end (2 or more; 0, the default, keeps every level): far less disk. The path is made of two halves that join where the ends meet. See [A window of levels](#a-window-of-levels). |
+| `--slide-window N` | A search from both ends keeps only its newest `N` levels at each end (2 or more, and 3 or more with `--nested-slides` unless `--slide-max-depth` is given; 0, the default, keeps every level): far less disk. The path is made of two halves that join where the ends meet. See [A window of levels](#a-window-of-levels). |
 
 ### Stacking puzzles
 
@@ -568,13 +568,21 @@ carries others can close round one more), and to trace the path back once
 the two ends meet. On a long search those levels are what fills the disk.
 
 `--slide-window N` keeps only the newest `N` levels at each end and deletes
-a level as it leaves that window. A window of 3 has seen every repeat on
-the boards measured so far; `--slide-trace` prints, after each level, how
-many it found in the window's oldest level (`window 3, oldest 12`), and a
-count there that keeps rising with the depth is the sign of a window that
-is too small. A window that misses a repeat searches those arrangements
-again: more work, the same number of moves. (On a board with no solution
-it may then go round them without end; a window of 3 has not.)
+a level as it leaves that window. On the boards measured so far every
+repeat was found two levels before the level being expanded, which a
+window of 3 holds. `--slide-trace` prints, after each level, how many
+repeats it found in the window's oldest level (`window 4, oldest 0`). With
+a window of 3 that level is the only one looked in, so the number is every
+repeat found and says nothing about the window. To check that 3 is enough
+for a board, run it with a window of 4: the number should stay 0 (no
+repeat reaches as far back as the window's edge, so a window one level
+smaller misses none of those the window of 4 finds; a sign, not a proof),
+and a number above 0 means repeats reach the edge and older ones may be
+missed. A window that misses a repeat searches those
+arrangements again: more work, the same number of moves. (On a board with
+no solution it may then go round them without end; a window of 3 has not.
+For that reason `--slide-window 2` with `--nested-slides`, which looks no
+repeat up at all, is refused unless `--slide-max-depth` ends the search.)
 
 Without the older levels there is no path to trace back. Where the two
 ends meet, the search knows the arrangement they met at and how many moves

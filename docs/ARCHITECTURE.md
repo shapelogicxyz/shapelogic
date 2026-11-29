@@ -332,10 +332,12 @@ text and routes):
   (`BTSLSV03`): it and a search that keeps every level never take each
   other's saved search up. Once its two ends have met, its state is the
   meeting (`BTSLSV04`: the arrangement, the depths, the first half of the
-  path once made) and names no level; each half of its path is a search
-  with a name of its own (`SlideBoard::part`), saved in its own folder
-  under the same problem key, so `savedFolders` and `discardSaved` find
-  them all.
+  path once made) and names no level, taken up only when its arrangement
+  and depths can be the search's (else kept: 0041); one not written leaves
+  the last save (0040, `SlideMeeting::lastSave`). Each half is a search
+  with a name of its own (`SlideBoard::part`) in its own folder under the
+  same problem key (`savedFolders`, `discardSaved`), marked beside the
+  meeting when it went on with a window (`kHalfMark`).
 - A path of a search with a window of levels is the join of its halves'
   paths: the same pieces, stops and options in each half, the first half's
   goal the meeting arrangement with the pieces the search keeps as one free

@@ -272,6 +272,16 @@ def test_sliding() -> None:
         check(f"refused {args}", r.returncode == 2 and
               "--slide-window requires 0 or a number from 2 to 1000" in r.stderr,
               f"{r.returncode} {r.stderr!r}")
+    # a window of 2 looks no repeat up: with nested slides only with a depth
+    # limit, which ends a start that cannot reach the goal
+    r = run("--nested-slides", "--slide-window", "2", nested)
+    check("--slide-window 2 with nested slides refused", r.returncode == 2 and
+          "--slide-window 2 with --nested-slides needs --slide-max-depth" in r.stderr,
+          f"{r.returncode} {r.stderr!r}")
+    r = run("--json", "--nested-slides", "--slide-window", "2", "--slide-max-depth", "60", nested)
+    j = json.loads(r.stdout) if r.returncode == 0 else {}
+    check("--slide-window 2 with a depth limit", j.get("dotlevel") == "47" and j.get("solutions") == 1,
+          f"{r.returncode} {r.stdout!r} {r.stderr[-300:]!r}")
     r = run("--slide-window", "3", CUBE)
     check("--slide-window on a brick puzzle", r.returncode == 2 and
           "--slide-window is for sliding puzzles; this is a brick puzzle" in r.stderr, r.stderr)

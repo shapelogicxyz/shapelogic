@@ -240,8 +240,9 @@ struct SlideSettings {
   /// meetingOnly the search ends there (SlideOutcome::Met). A one-way move
   /// whose arrangement was reached more than `window` - 1 levels before the
   /// level expanded is not seen to be a repeat: the arrangement is searched
-  /// again (more arrangements, never another number of moves;
-  /// SlideSearch::windowEdgeRepeats is the watch).
+  /// again (more arrangements, never another number of moves). The watch is
+  /// SlideSearch::windowEdgeRepeats, which tells something only of a window
+  /// of 4 or more: see there.
   /// Only a search that can go from both ends from its first level has a
   /// window (the goal one arrangement; with nested slides the moves made
   /// backwards); any other search, the search over text keys and a search
@@ -275,8 +276,14 @@ struct SlideMeeting {
   /// The folder the meeting is saved in (the search's own, which then holds
   /// its state and no level), where the first half of the path is kept once
   /// it is made; empty when the search saves nothing (no workDir,
-  /// meetingOnly).
+  /// meetingOnly) or the meeting could not be written.
   std::string saved;
+  /// Where the meeting could not be written: the search's folder, when it
+  /// still holds the search as it was last saved while it ran (decision
+  /// 0040: a failed save never costs the last good one). A search carried
+  /// on takes that save up, meets again and saves the meeting then; the
+  /// folder goes once the path is whole. Empty otherwise.
+  std::string lastSave;
 };
 
 /// The settings of one slide search, and how it went.
@@ -483,9 +490,15 @@ struct SlideSearch : SlideSettings {
   std::uint64_t oneWayRepeats = 0;
   /// Out, for a search with a window of levels and nested slides: the
   /// one-way repeats (oneWayRepeats) found in the oldest level of a full
-  /// window, over the whole search. Each was seen only just: a count that
-  /// rises with the depth says the window is tight, and that repeats older
-  /// still may be going unseen.
+  /// window, over the whole search. It is a watch only with a window of 4
+  /// or more, where the oldest level is one of several looked in: 0 there
+  /// says no repeat found reached as far back as the window's edge, so a
+  /// window one level smaller sees every repeat this one sees (repeats
+  /// older than any window looks in are never seen: 0 is a sign, not a
+  /// proof); above 0, repeats reach the edge, and older ones may be going
+  /// unseen. With a window of 3 the oldest level is
+  /// the only one looked in, so the count is oneWayRepeats itself whatever
+  /// the window misses, and says nothing; a window of 2 looks in none (0).
   std::uint64_t windowEdgeRepeats = 0;
   /// Out, for a search with a window of levels whose two ends met: where.
   /// With Met that is all there is; with Found the path was made of the two

@@ -284,8 +284,9 @@ class LevelSearch {
     }
     // The ends met: the meeting is the search's state now, in place of the
     // levels, for the path's two halves to be searched from (findSlidePath)
-    // in this run or the next. Asked for the meeting alone, the search is
-    // over, and its folder goes.
+    // in this run or the next (where it cannot be written, the folder stays
+    // as the last save while the search ran has it: saveMeeting). Asked for
+    // the meeting alone, the search is over, and its folder goes.
     if (end == SlideOutcome::Met && !search_.meetingOnly && folder_.hasBase()) {
       saveMeeting();
     }
@@ -527,11 +528,29 @@ class LevelSearch {
       if (st.meeting.places.size() != s_.n || st.alike.size() != s_.n) {
         return fail("the arrangement its two ends met at is not one of this search's pieces");
       }
+      // What the state holds is taken only as what this search would have
+      // written (a file may be damaged, or not this version's): every
+      // piece at a place its tables know, the arrangement the one the
+      // search stands for it by, the copies its own, and the depths ones
+      // the arrangement can have (an end with no move is at its own
+      // arrangement, and only there: the ends meet at the fewest moves).
+      const std::optional<Key> at = keyOfSaved(st.meeting);
+      if (!at || !samePlaces(s_.decode(*at), st.meeting) ||
+          st.alike != meetingAt(st.meeting).alike) {
+        return fail("the arrangement its two ends met at is not one this search can reach");
+      }
+      if ((st.side[0].depth == 0) != (*at == s_.startCanon) ||
+          (st.side[1].depth == 0) != (goal_ && *at == *goal_)) {
+        return fail("the moves its two ends had made (" + std::to_string(st.side[0].depth) +
+                    " and " + std::to_string(st.side[1].depth) +
+                    ") are not those of the arrangement they met at");
+      }
       // The state names no file. A level's file is still there when the run
-      // that met ended before its levels went: it goes now.
+      // that met ended before its levels went: it goes now. (The marks of
+      // the halves that went on with a window stay: kHalfMark.)
       std::error_code ec;
       for (const auto& e : std::filesystem::directory_iterator(folder_.place(), ec)) {
-        if (e.path().filename() != "state.bin") {
+        if (e.path().filename() != "state.bin" && e.path().extension() != kHalfMark) {
           std::filesystem::remove(e.path(), ec);
         }
       }
@@ -1015,6 +1034,43 @@ class LevelSearch {
     return true;
   }
 
+  // The key the search keeps the arrangement of a saved meeting by (the
+  // copies of a piece as one); nothing when a piece is at a place its
+  // tables do not know or have no code for, or two pieces lie on one
+  // another (no arrangement, and nothing encode may be given).
+  [[nodiscard]] std::optional<Key> keyOfSaved(const SlideState& at) const {
+    std::vector<int> rows(s_.n);
+    std::vector<std::uint64_t> covered(s_.words, 0);
+    for (unsigned int i = 0; i < s_.n; i++) {
+      const PosTable& table = s_.t[i];
+      const Place& place = at.places[i];
+      rows[i] = table.at(place.x, place.y, place.z);
+      if (rows[i] < 0) {
+        return std::nullopt;
+      }
+      const auto row = static_cast<std::size_t>(rows[i]);
+      if (row >= table.code.size() || table.code[row] < 0) {
+        return std::nullopt;
+      }
+      const std::uint64_t* cells = &table.mask[row * s_.words];
+      for (std::size_t w = 0; w < s_.words; w++) {
+        if ((covered[w] & cells[w]) != 0) {
+          return std::nullopt;
+        }
+        covered[w] |= cells[w];
+      }
+    }
+    return s_.canon(s_.encode(rows.data()));
+  }
+
+  // Whether two arrangements have every piece at the same place, turned
+  // the same way.
+  [[nodiscard]] static bool samePlaces(const SlideState& a, const SlideState& b) {
+    return std::ranges::equal(a.places, b.places, [](const Place& p, const Place& q) {
+      return p.x == q.x && p.y == q.y && p.z == q.z && p.trans == q.trans;
+    });
+  }
+
   // The meeting of the two ends at the arrangement `at`, as the search
   // tells it: the pieces' places, the depths, and which pieces it keeps as
   // one (the copies of a piece, SlideSpace::copies).
@@ -1041,12 +1097,43 @@ class LevelSearch {
   // meeting, written in place of the state that names its levels, so that
   // a search of the same start takes the meeting up and goes straight to
   // the halves of the path. The levels are of no use any more: they go
-  // here, their files with them, and leave the disk to the halves. A state
-  // that cannot be written leaves nothing saved (the folder goes): the
-  // halves are searched all the same, and a run after this one searches
+  // here, their files with them, and leave the disk to the halves.
+  //
+  // A state that cannot be written never costs the last good save (decision
+  // 0040): the files the last save while the search ran named are all still
+  // there (pinned_), state.bin among them as it was, and the search is left
+  // as that save has it (SlideMeeting::lastSave), as a search that ends
+  // badly is (run). The halves are searched all the same; a run after a
+  // stop carries that save on, meets again and saves the meeting then, and
+  // joinHalves deletes the folder once the path is whole. With no such save
+  // nothing is kept (the folder goes), and a run after this one searches
   // from the first move again.
   void saveMeeting() {
-    if (!search_.meeting || !folder_.open()) {
+    if (!search_.meeting) {
+      return;
+    }
+    const auto unsaved = [this] {
+      const bool lastSave = !pinned_.empty() && !folder_.dir.empty();
+      if (lastSave) {
+        folder_.keep = true;
+        // the files stay: the sets must not delete them as they go
+        for (SetPtr<Key>& set : pinned_) {
+          set->keepFile();
+        }
+        pinned_.clear();
+        search_.meeting->lastSave = folder_.dir.string();
+      }
+      tellLog(LogLevel::Warning,
+              "The arrangement the two ends of the search met at could not be saved in " +
+                  folder_.place().string() + ": the path's halves are searched all the same" +
+                  (lastSave ? ", and the search stays as it was last saved while it ran, " +
+                                  pinnedDeep_ +
+                                  ": a search carried on after a stop goes on from there."
+                            : ", but a search carried on after a stop begins at the first move "
+                              "again."));
+    };
+    if (!folder_.open()) {
+      unsaved();
       return;
     }
     SavedSearch st;
@@ -1066,11 +1153,7 @@ class LevelSearch {
     st.meeting = metAt_;
     st.alike = search_.meeting->alike;
     if (!writeState(folder_.dir, st)) {
-      tellLog(LogLevel::Warning,
-              "The arrangement the two ends of the search met at could not be saved in " +
-                  folder_.dir.string() +
-                  ": the path's halves are searched all the same, but a search carried on "
-                  "after a stop begins at the first move again.");
+      unsaved();
       return;
     }
     // every level, and what the last save named: no set is kept
@@ -1360,8 +1443,10 @@ class LevelSearch {
       }
       oneWayReached = one.produced + one.dropped;
       oneWayNew = one.produced;
-      // the repeats found at the window's edge, once the window is whole
-      // (before that its oldest level is the end's first: nothing is older)
+      // the repeats found in the window's oldest level, once the window is
+      // whole (before that its oldest level is the end's first: nothing is
+      // older). The level is the window's edge only when others are looked
+      // in too (a window of 4 or more: SlideSearch::windowEdgeRepeats).
       if (window_ > 2 && older.size() == window_ - 2 && !one.droppedIn.empty()) {
         edgeRepeats = one.droppedIn.front();
       }
@@ -2080,12 +2165,20 @@ class LevelSearch {
             static_cast<unsigned long long>(visited_.load()),
             static_cast<unsigned long long>(oneWayReached),
             static_cast<unsigned long long>(oneWayNew));
-        char keeps[192];
-        if (window_ != 0) {
+        char keeps[256];
+        if (window_ > kSlideMinWindow + 1) {
+          // the oldest of several levels looked in: the window's edge
           std::snprintf(keeps, sizeof(keeps),
                         "a window of %u levels (%zu before the newest two, both ends), %llu "
-                        "one-way repeats in its oldest; ",
+                        "one-way repeats at its edge (its oldest level: 0 while the window "
+                        "holds every repeat); ",
                         window_, kept, static_cast<unsigned long long>(edgeRepeats));
+        } else if (window_ != 0) {
+          // one level looked in, or none: no count that tells of the window
+          std::snprintf(keeps, sizeof(keeps),
+                        "a window of %u levels (%zu before the newest two, both ends; no count "
+                        "at its edge, which a window of 4 or more has); ",
+                        window_, kept);
         } else {
           std::snprintf(keeps, sizeof(keeps), "%zu levels kept (every %u), %zu visited sets; ",
                         kept, interval_, visitedSets);
@@ -2188,7 +2281,10 @@ class LevelSearch {
             std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count(),
             static_cast<double>(work) / 1e6);
         // (a window of levels: its size and the one-way repeats found in
-        // its oldest level; every other search's line is as it always was)
+        // its oldest level, which with a window of 3 is every repeat found,
+        // and with 4 or more the count at the window's edge, 0 while the
+        // window is wide enough; every other search's line is as it always
+        // was)
         std::string traced = line;
         if (window_ != 0) {
           traced += ", window " + std::to_string(window_) + ", oldest " +

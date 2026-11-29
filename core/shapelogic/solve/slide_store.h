@@ -24,6 +24,7 @@
 #include <optional>
 #include <queue>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -958,6 +959,12 @@ struct SavedSearch {
   std::vector<unsigned int> alike;
   std::vector<SlideState> firstHalf;
 };
+
+// What the name of a mark in a saved meeting's folder ends with: an empty
+// file beside state.bin saying that a half of the path went on with a
+// window of levels (sliding_search.cpp's searchHalf). The level search
+// leaves such files where they are when it takes the meeting up.
+inline constexpr std::string_view kHalfMark = ".windowed";
 
 // Bytes for the log: "512.0 MB", "62.31 GB".
 std::string bytesText(std::uint64_t bytes);

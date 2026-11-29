@@ -202,7 +202,7 @@ From AGENTS.md, CLAUDE.md and the user's standing instructions.
 - [x] Stage 1: a depth limit for test runs (Opus 5.5 High)
 - [x] Stage 2: window of levels, meeting board only (Fable 5.2 High)
 - [x] Stage 3: split in half: the path from the meeting board (Fable 5.2 High)
-- [ ] Checkpoint A: review of stages 2 and 3 (Fable 5.2 High)
+- [x] Checkpoint A: review of stages 2 and 3 (Fable 5.2 High; fixes under stage 3)
 - [ ] Stage 4: carry a saved full search on in window mode (Opus 5.5 High)
 - [ ] Stage 5: the cell model and its 64-bit rank (Fable 5.2 High)
 - [ ] Stage 6: ranked keys in the level search (Opus 5.5 High)
@@ -698,6 +698,58 @@ hook, the warning for a window of 2, and halves that go from both ends
 from their first level whatever `meetFrom` says (as the window search
 does).
 
+Checkpoint A fixes (2026-11-29): (1) a meeting whose state cannot be
+written keeps the last good save (decision 0040): `saveMeeting` keeps the
+folder as the last autosave left it (the pinned files kept, as `run`'s
+`asLastSaved` branch does) and says so in `SlideMeeting::lastSave`; the
+halves are searched all the same, `joinHalves` deletes that folder once
+the path is whole, and a run carried on after a stop in a half takes the
+last save up, meets again and writes the meeting then. (2) The edge count
+told honestly: with window 3 `windowEdgeRepeats` is every one-way repeat,
+so it says nothing; only a window of 4 or more has an edge count (0 =
+no repeat reached the edge: a sign, not a proof). Fixed in
+`SlideSearch::windowEdgeRepeats`'s comment, the debug level line (no edge
+count below 4) and the guide; stage 11 now also runs window 4 past depth
+46 at each end and needs its edge count to stay 0. The default window
+stays 3. (3) Not changed: a window search saves at every level after its
+first autosave (the `namedLeft` save of a pinned level that leaves the
+window); stage 11 measures what that costs. (4) A half that outgrows its
+room is marked in the meeting's folder (`<half>.windowed`, `kHalfMark`)
+before its saved search with every level kept is deleted; a run carried
+on searches it with its window at once, and `resume` leaves the marks.
+(5) A saved meeting (`BTSLSV04`) is taken up only when every piece is at
+a place its tables know with a code, no two pieces overlap, the
+arrangement is the one the search keeps for it (`decode` of its key),
+the copies are the search's own, and an end has no move exactly when the
+arrangement is its own; else it is refused with `resumeWhy_` and kept as
+it is (decision 0041). Depths that pass and are still wrong show as a
+half of another length: `joinHalves` then ends with Disk and
+`savedUnread` and keeps the folder, where it asserted before. (6) Left
+as it is. (7) The CLI refuses `--slide-window 2` with `--nested-slides`
+(unless from the start alone) without `--slide-max-depth`; the level
+search's warning stays for the session. Tests added
+(`test_sliding_saved.cpp`): "a meeting that cannot be saved leaves the
+last good save" (the write made to fail at the meeting by a file size
+limit; never stopped, and stopped in the first half then carried on: the
+same path and visited count), "a saved meeting that is not this search's
+is kept, and nothing is searched" (a piece on another, off the tray, a
+copy told apart, no move at the start end, the depths shifted by one),
+"a half that went on with a window is carried on so before it saved
+anything"; `test_cli.py`: the refusal and window 2 with a depth limit
+(47 moves). Each new unit case seen failing with its fix turned off in
+place (7 checks; the mark's check; the damaged meeting searched on with
+no end). Checks, after the last code change: `just test-all` 78/78
+(258 s; the run before failed only the architecture map's 500-line limit,
+fixed by shortening the new rule); `just regress --tier sliding` 25 of
+34 compared, 0 differ (59 s), `--threads 1` 34/34 (250 s); `just
+regress-text --tier all` 134/134 (16 s); `just test-asan` 77/77 (870 s
+with its build); `just test-tsan` 159/159 and the contract suite (423 s
+with its build); `just check` on the changed C++ sources and the slide
+sources that include the changed headers (16 files) clean; `just
+site-demo` (31 s, the demo rebuilt for the core change) and `just
+site-demo --check` (41 s) pass; `spelling.test.ts` passes. No speed run:
+nothing normal mode runs changed.
+
 ## Checkpoint A: review of stages 2 and 3
 
 **Model:** Fable 5.2 High, a fresh agent.
@@ -974,7 +1026,20 @@ build): open 6 Heart, tick Efficiency mode, solve Problem 1.
   factors; give the user the new estimate of the depth for 1, 2 and 4 TB.
 - Run the window's guard: the count of repeats found in the window's
   oldest level at each depth (stage 2's log line), and whether it changes
-  with depth.
+  with depth. With the default window of 3 that count is every one-way
+  repeat found (the oldest level is the only one looked in), so it says
+  nothing of the window (checkpoint A, finding 2): the run must also be
+  done once with `--slide-window 4` past depth 46 at each end (past 92 in
+  all), and its count at the edge (`window 4, oldest N`) must stay 0 at
+  every depth before window 3 is trusted for the long run.
+- Measure what the saves cost with a window: after the first autosave a
+  window search saves at every level, since the levels the last save
+  pinned that leave the window force another save (the `namedLeft` save
+  in `LevelSearch::loop`), bypassing `SaveCadence` (checkpoint A,
+  finding 3). Time the saves on the long run (the debug log's "Saved the
+  search's state" lines) against the levels' time; if they are more than a
+  few percent, make the save of a pinned level that leaves the window wait
+  for the cadence (the level's file then stays until the next save).
 - The decision record (`docs/decisions/00NN-sliding-efficiency-mode.md`,
   the next free number on main and on the open branches), in the style of
   0033 and 0040: context, decision, measurements, consequences.
