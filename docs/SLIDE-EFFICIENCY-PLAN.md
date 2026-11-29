@@ -1,0 +1,683 @@
+# Plan: Efficiency mode for long sliding searches
+
+## Context
+
+Written on 2026-11-29 from a conversation with the user about how to take
+the sliding search deeper on "Abe 1 to 8 Heart" (`tmp/Abe.1 to 8 Heart.xmpuzzle`).
+Its Problem 1 (Board 1) is paused at 208 moves (104 from each end), after
+35 hours and 140,954,178,084 boards. Levels grow by about 1.13 a move at
+each end, so the disk and the time a move takes both grow by about 1.85
+every 10 moves. The disk runs out first.
+
+Board 1: a 24 x 18 tray, a 4 x 3 grid of 6 x 6 cells. Nine cup blocks (one
+cell each, a 4 x 4 pocket that opens upward), the heart block (two cells
+side by side, two pockets that open left and right), one empty cell, and
+ten 4 x 4 small pieces (two of them copies, the Hole pieces) that sit in
+the pockets or in the empty cell. Keys are 100 bits in a 128-bit integer
+(decision 0032). The search runs from both ends with nested slides
+(decision 0033) and keeps **every level at both ends twice**: once as a
+level file for tracing the path back (`Side::stored`) and once merged into
+the visited sets for the one-way lookups (`Side::visited`,
+`insertVisited`). A visited merge keeps both of its inputs until the merged
+set is whole, so for a while there is a third copy, while the next level is
+being made.
+
+### What was measured (scratch, 2026-11-28)
+
+The tools and logs are in `tmp/slide-efficiency/` (git-ignored):
+`lab.cpp` (its own breadth-first search with the real tables and mover:
+modes `exact`, `back`, `relax`, `blocks`), `build_lab.sh <repo root>`
+(builds it against a checkout's core in about 25 s), `exact.log`,
+`back.log`, `relax.log`, the CLI runs `cli-stops-apart-56.log` and
+`cli-loose-56.log`, and `model4.py` (the disk model). The lab's level sizes
+equal the CLI's, level for level (2,989,176 at 45 moves from the start).
+Everything was measured to 46 moves at each end (about 19 million boards an
+end), far short of 208: the factors may move at depth.
+
+| Measurement | Result |
+|---|---|
+| How far back a one-way move's repeat is found | Start end: all 212,652 exactly 2 levels back from the level expanded, never more. Goal end: none. Relaxed mode: all 235,956 exactly 2 back. |
+| Relaxed mode (a small piece alone in a cell with no block is always loose) | 2,427,289 boards at 46 moves against 3,603,713 exact: 33% fewer; 11% fewer than today's loose stops (decision 0031). The same growth a level. |
+| Level file bytes a board (zstd 9, 16 KB chunks), level 46 | Today's key 4.85; cell digits (4 bits a piece) 5.60; 64-bit ranked key 2.73 (44% less). All levels to 44 merged: 3.12 against 1.31 (58% less). |
+| Relaxed + ranked key | Per level 50% of today's bytes (level 46); all levels merged 38%. |
+| The blocks alone on the cell grid | 5,443,200 layouts; 66 block moves start to goal, none more than 85 from the start. Too small to prune anything at 105 moves an end: no heuristic pruning in this plan. |
+
+### What the stages buy (the disk model, `model4.py`)
+
+Rows are cumulative. The model is pessimistic in absolute terms (it puts
+today's 1 TB limit at 202 moves; the user reached 208): read the gains.
+
+| | 1 TB | 2 TB | 4 TB |
+|---|---|---|---|
+| Today | ~202 | ~214 | ~224 |
+| Window of levels + split in half (stages 2 to 4) | ~234 | ~246 | ~260 |
+| + 64-bit ranked key (stages 5, 6) | ~244 | ~258 | ~272 |
+| + relaxed mode (stages 7, 8) | ~248 | ~262 | ~276 |
+| + levels made in parts (stage 9) | ~254 | ~268 | ~280 |
+
+Time is then the limit: from 208, 250 moves take about 15 days, 260 about
+27, 268 about 42 at today's speed (relaxed mode should cut a third).
+
+## What Efficiency mode is
+
+A sliding option the user turns on for a puzzle with many pieces and many
+moves. It applies to a search from both ends (the goal is one arrangement)
+with nested slides and optimized paths; anywhere else it is ignored and the
+search runs as today. With it the search:
+
+1. keeps only a window of the newest levels at each end, and no level files
+   for tracing back; it looks for the board where the two ends meet;
+2. then solves start → meeting board and meeting board → goal as two
+   smaller searches and joins their paths (split in half);
+3. keys a board as one 64-bit number when the board is made of grid cells,
+   blocks and pocket pieces (the cell model);
+4. treats a small piece alone in a cell with no block as being anywhere in
+   that cell (relaxed), and afterwards replays the path, adding the moves
+   that place such pieces, so the path is a real one;
+5. makes each level in parts when the disk is short.
+
+What the user sees change: a solution of relaxed mode is proven the
+shortest only when the replay added no moves; otherwise the note says it
+may be up to that many moves longer than the shortest. (Optimized paths
+already give up the proof against a full search; the notes say so today.)
+With Efficiency mode off, every search is bit for bit what it is now.
+
+Stages 2 to 4 work on any board searched from both ends. Stages 5 to 8 need
+the cell model (stage 5 decides which boards have it); without it the mode
+is the window and the split only.
+
+## How the orchestrator works (read this first)
+
+This plan is run by an orchestrating agent that spawns one subagent a stage
+and does none of the stage's work itself.
+
+1. **One stage at a time, in order.** Stages share the worktree, its build
+   folders and each other's code. Never run two at once. Start the first
+   stage in Status whose box is empty.
+2. **Spawn the stage's agent** with the Agent tool:
+   `subagent_type: "general-purpose"`, `model` and `effort` as the stage's
+   **Model** line says ("Opus 5.5 High" is `model: "opus"`,
+   `effort: "high"`; "Fable 5.2 High" is `model: "fable"`,
+   `effort: "high"`). The user asked for these levels, so pass `effort`.
+   Its prompt:
+   > You are doing stage N of the plan in
+   > `/Users/colin/git/shapelogic/feature_slide-efficiency/docs/SLIDE-EFFICIENCY-PLAN.md`.
+   > Read the whole plan first: its Context, "Rules for every stage" and
+   > stage N. Work only in `/Users/colin/git/shapelogic/feature_slide-efficiency/`.
+   > Do the stage's Work, run its Tests, then tick its box and add its Done
+   > line as the rules say. Do not commit. Report back: what changed (files),
+   > the tests run with their results and times, anything left unrun and
+   > why, decisions you made, anything that grew beyond the stage, and the
+   > stage's commit message.
+
+   (Stage 0 works in the main checkout first; its own text says how.)
+3. **When it returns, check** before telling the user: the stage's box is
+   ticked with a Done line; `git -C <worktree> status --short` shows only
+   files the stage would touch; the report names its tests and results.
+   If something is missing, send the same agent a message (SendMessage)
+   asking for it; do not do it yourself.
+4. **Stop and report to the user** after every stage: two to five lines on
+   what was done, the tests and their results, the stage's **Try it**
+   command, and its commit message. Then wait. The user tests and tweaks
+   first. Commit only when the user says to (CLAUDE.md): then stage
+   everything in the worktree and commit with the stage's message, and go
+   on to the next stage only when the user says so.
+5. **Scope.** When a stage's agent says the work grew (a core change the
+   stage did not name, a long run, another stage needed first), tell the
+   user at once and wait.
+6. **Checkpoints** are reviews by a fresh agent (Fable 5.2 High) that did
+   not write the code. Its prompt names the plan, the checkpoint, and the
+   commits or diff range to review, and asks for findings only (no edits).
+   Give the findings to the user; fixes are a new agent of the reviewed
+   stage's model, then the usual report and commit.
+7. **Never touch the user's saved searches or the app's data folders.**
+   Every CLI run sets `SHAPELOGIC_SLIDE_DIR` to a folder in the agent's
+   scratchpad. The paused 208-move search of Board 1 lives in the app's
+   sliding folder and must not be opened, moved or deleted by any stage
+   (stage 4 reads only a copy made for its test).
+
+## Rules for every stage
+
+From AGENTS.md, CLAUDE.md and the user's standing instructions.
+
+1. **Where.** All work happens in the worktree
+   `/Users/colin/git/shapelogic/feature_slide-efficiency` (branch
+   `feature/slide-efficiency`, made by stage 0). Release work stays on main
+   in `/Users/colin/git/shapelogic/shapelogic`; do not edit there. The
+   worktree has its own `build/`: build it with `just build release`
+   (and `just build dev` for the tests). Never rebuild the main checkout's
+   `build/release`: the user's app may be running a solve from it.
+2. **Confirm before changing.** Function and file names here are as of
+   commit eebea50. Read the code a stage names before changing it; if the
+   plan is wrong about it, follow the code and say so in the Done line.
+3. **Efficiency mode off changes nothing.** Every switch added defaults to
+   off. With it off: the same levels, the same paths, the same saved
+   searches and folder names, the same CLI text. The regression suite
+   (`just regress --tier sliding`, 54 s; `just regress-text --tier all`,
+   18 s) and `just test` (79 s) prove it.
+4. **Saved searches.** A search saved in Efficiency mode has a state name
+   of its own and a fingerprint that mixes the mode's settings, so a normal
+   search never picks it up and the reverse. Every saved search of earlier
+   versions stays readable (decisions 0040, 0041).
+5. **Tests.** `just test` while working; `just test-all` (about 4 min)
+   before calling a stage done. A stage that changes the level search or
+   its threads (2, 3, 6, 7, 9) also runs, once at its end,
+   `just regress --tier sliding` with all threads and with `--threads 1`
+   (54 s and 249 s), `just test-asan` (13 min) and `just test-tsan`
+   (6 min). Name a new slow case `[slow]` only when it must be; CI runs
+   `ctest -LE slow`. A new test is seen failing once without the change
+   (a scratch copy with the old file). Times are in `docs/TEST-SUITES.md`:
+   tell the user before a run longer than a few minutes, and investigate a
+   time far from the table.
+6. **Speed runs** (A/B and benchmarks): one solve at a time, nothing else
+   running, release build. A stage that changes the level search shows
+   normal mode is no slower: `tests/bench/bench.py --session --old-bin
+   <main's build/release/cli/shapelogic_cli>` (read only, never rebuilt).
+   Write the numbers (before and after) in the Done line.
+7. **Checks.** `just check <regex of the changed C++ files>` stays green;
+   a suppression needs its reason on the line. American spelling everywhere
+   (`spelling.test.ts`).
+8. **The front end** (stage 10 only). `just app-check`, `just app-test`,
+   and only the e2e spec files the change touches; never the whole e2e
+   suite. A stage that changes `core/`, `engine/`, `api/` or `web/src` ends
+   with `just site-demo --check`. Saving under `web/src/renderer/` reloads
+   a running dev window: check `pgrep -fl "electron-vite dev"` first.
+9. **Engine methods and API fields** follow api/README.md's "Adding a
+   method": the schema entry, a contract call, `python3 api/gen_api_md.py`,
+   `just app-gen`.
+10. **Docs.** When a stage adds or moves a file, change its line in
+    `docs/ARCHITECTURE.md`. The decision record is stage 11's; until then,
+    each Done line holds the decisions made.
+11. **No commits by stage agents.** Leave the stage ready to commit. Its
+    commit message is `Sliding efficiency N: <summary>`.
+12. **Recording.** When a stage is done, tick its box and add under the
+    stage: `Done (date): what changed; tests added; the checks run and their
+    results; numbers measured; decisions made; anything that differs from
+    the stage.` That line and Status are the plan's record.
+13. **Names.** Project files never name the user: write "the user".
+
+## Status
+
+- [x] Stage 0: worktree and baseline (Opus 5.5 High)
+- [ ] Stage 1: a depth limit for test runs (Opus 5.5 High)
+- [ ] Stage 2: window of levels, meeting board only (Fable 5.2 High)
+- [ ] Stage 3: split in half: the path from the meeting board (Fable 5.2 High)
+- [ ] Checkpoint A: review of stages 2 and 3 (Fable 5.2 High)
+- [ ] Stage 4: carry a saved full search on in window mode (Opus 5.5 High)
+- [ ] Stage 5: the cell model and its 64-bit rank (Fable 5.2 High)
+- [ ] Stage 6: ranked keys in the level search (Opus 5.5 High)
+- [ ] Stage 7: relaxed mode: moves both ways (Fable 5.2 High)
+- [ ] Stage 8: replaying a relaxed path (Opus 5.5 High)
+- [ ] Checkpoint B: review of stages 5 to 8 (Fable 5.2 High)
+- [ ] Stage 9: levels made in parts (Fable 5.2 High)
+- [ ] Stage 10: Efficiency mode in the app (Opus 5.5 High)
+- [ ] Stage 11: a long run on 8 Heart, the decision record (Opus 5.5 High)
+
+---
+
+## Stage 0: worktree and baseline
+
+**Model:** Opus 5.5 High.
+
+**Work.**
+- `git worktree list`; then, from the main checkout,
+  `git worktree add -b feature/slide-efficiency /Users/colin/git/shapelogic/feature_slide-efficiency main`.
+  The main checkout may hold other sessions' uncommitted changes: leave
+  them there.
+- This plan was written in the main checkout, untracked. Copy it to the
+  worktree's `docs/SLIDE-EFFICIENCY-PLAN.md` and delete the main
+  checkout's copy (`rm`, it is untracked), so the plan lives on the branch
+  and its ticks go into the branch's commits.
+- In the worktree: `just build dev`, `just build release`.
+- Baseline on the release CLI, one run at a time, each with its own
+  scratch `SHAPELOGIC_SLIDE_DIR`: Board 1 from both ends
+  (`shapelogic_cli -d -q --solver sliding -o 0 --nested-slides
+  --optimized-paths --slide-trace "<copy of tmp/Abe.1 to 8 Heart.xmpuzzle>"`)
+  stopped by `timeout 600`. Record from the trace: moves deep at each end,
+  boards visited, the disk the search took at its most, and the bytes of
+  its newest levels. Save the trace in the worktree's
+  `tmp/slide-efficiency/baseline-both-ends.log` (copy the folder
+  `tmp/slide-efficiency/` from the main checkout first; `tmp/` is ignored).
+- Build the lab in the worktree: `tmp/slide-efficiency/build_lab.sh
+  /Users/colin/git/shapelogic/feature_slide-efficiency`. Run
+  `lab "<puzzle>" exact 40 <scratch dir>` and check its level 40 is
+  1,041,509.
+
+**Tests.** None beyond the builds and the lab check.
+
+**Try it.** `git -C /Users/colin/git/shapelogic/feature_slide-efficiency log --oneline -1`.
+
+**Commit message.** `Sliding efficiency 0: the plan on its own branch`
+
+Done (2026-11-29): worktree `feature/slide-efficiency` made from main
+(eebea50); the plan moved here (the main checkout's untracked copy
+removed; its other changes left alone); `tmp/slide-efficiency/` and
+`tmp/Abe.1 to 8 Heart.xmpuzzle` copied in. `just build release` 71 s,
+`just build dev` 54 s, both clean. Baseline (release CLI, alone, the
+default threads, `timeout 600`): reached the start end 66 moves and the goal end
+65 (131 in all; the goal's level 66 was under way when stopped), 862,067,621
+boards visited; level sizes equal the lab's (start 40: 1,041,509; start
+45: 2,989,176); start 60/64/65/66: 31,241,442 / 54,228,961 / 61,993,572 /
+71,135,372, goal 60/64/65: 31,296,552 / 54,370,340 / 62,085,365. Disk:
+the trace's last line 8.50 GB of kept files (making start 66 took 1.81 GB
+at its most, the next level estimated at 3.57 GB); the folder's size at
+its most (`du` every 3 s) 9.29 GB; memory at its most 4.24 GB (RSS). The
+last save point (start 65, goal 64; `state.bin` read with a scratch
+script) gives the newest level files: start 65 298.1 MB (4.81 bytes a
+board), start 64 261.7 MB; goal 64 262.9 MB, goal 63 232.8 MB; the four
+visited sets 698.9 / 336.9 MB (start) and 702.4 / 334.9 MB (goal). The
+timeout's SIGTERM leaves the folder as of the last save point plus the
+level under way (no save at the kill). Logs in the worktree's
+`tmp/slide-efficiency/`: `baseline-both-ends.log` (the trace and
+`/usr/bin/time -l`), `baseline-both-ends-du.log`,
+`baseline-both-ends-state.txt`. Lab built in 22 s; `lab exact 40` level 40
+is 1,041,509 as expected (17 s; `lab-exact-40.log`). No tests beyond
+these, as the stage says.
+
+## Stage 1: a depth limit for test runs
+
+**Model:** Opus 5.5 High.
+
+**Why.** Every later stage compares runs to the same depth. Today a run
+can be cut only by time (`timeout`), which lands at a different depth each
+time.
+
+**Work.**
+- `SlideSearch::maxDepth` (0: none). The level search stops before a level
+  that would pass it, both ends counted (`depthNow()` in
+  `LevelSearch::loop`), the way a save point stops it (decision 0034): the
+  level under way finishes, the search is saved where it has a folder, the
+  outcome is `Stopped`. A search carried on with a larger limit goes on.
+- CLI `--slide-max-depth N`, in the help text of `-h sliding`.
+- With no limit nothing changes.
+
+**Tests.** A unit case: a nested fixture stopped at depth k, saved, carried
+on with no limit: the same path and level sizes as one uninterrupted run.
+The CLI test for the switch.
+
+**Try it.** `SHAPELOGIC_SLIDE_DIR=$(mktemp -d) build/release/cli/shapelogic_cli -d -q --solver sliding -o 0 --nested-slides --optimized-paths --slide-trace --slide-max-depth 60 "tmp/Abe.1 to 8 Heart.xmpuzzle"`
+stops at 60 moves (30 at each end).
+
+**Commit message.** `Sliding efficiency 1: --slide-max-depth stops a search at a depth`
+
+## Stage 2: window of levels, meeting board only
+
+**Model:** Fable 5.2 High.
+
+**Why.** The biggest single gain (stages 2 to 4: about +32 moves at 1 TB).
+Measured: a one-way move's repeat is never more than 2 levels back from the
+level being expanded, at the start end; the goal end has none. Decision
+0033 gives the reason: undoing a closing move takes two moves.
+
+**Work.**
+- `SlideSearch::window` (0: off; the mode's default 3). With it, each end
+  keeps its newest `window` levels (the level being expanded and the
+  `window - 1` before it) as separate sets, looks its one-way moves up in
+  them, and deletes a level as it leaves the window. No `visited` sets, no
+  `stored` levels for tracing back, no thinning (`thin`, `ageOut`,
+  `insertVisited` are not used). The meeting test is unchanged (a new level
+  of one end against the other end's newest two).
+- When the ends meet, the search ends with a new outcome (say `Met`): the
+  meeting board (canonical key) and the depth of each end. No path: stage 3
+  makes it. `findSlidePath` and its callers must not mistake `Met` for a
+  path or for "no path" (find every caller of `SlideOutcome`).
+- Only for a search from both ends (`bidirectional_`); a search from one
+  end ignores the window. Only for nested slides; without them the search
+  already keeps two levels and the window only drops the levels for
+  tracing back (allowed: same code path).
+- The disk: `nextLevelNeed` and the budget count the window's levels, the
+  level being made and its runs. Log lines: the window, and per level how
+  many one-way repeats were found in the oldest level of the window (a
+  rising count there is the sign the window is tight).
+- Saved state: a new state name (after `BTSLSV02`), the window in the
+  fingerprint (`nameSpace`), the window's levels named in `state.bin`.
+  Pause and carry on work as before.
+- CLI `--slide-window N` (0 off). `--json` adds `met` (the depths) when the
+  outcome is `Met`.
+
+**Tests.**
+- On every nested fixture searched from both ends (6 Heart's problems,
+  `test/test_sliding_nested.xmpuzzle`, the generated boards of the 0033
+  tests): window 3 gives the same level sizes, level for level, and meets
+  at the same total depth as the full search; the meeting board is one the
+  full search's path could pass through (its depths add up).
+- The hand-made board of decision 0033 (the C with a unit in its pocket),
+  whose goal end finds one-way repeats in older levels: with window 2 the
+  levels may grow (repeats come back) and the search still ends with the
+  same answer; record what happens in the Done line.
+- Stopped and carried on at each end: the same meeting as one run.
+- One run of Board 1 with `--slide-window 3 --slide-max-depth 80` against
+  stage 0's baseline: the same level sizes; the disk at its most (write
+  both).
+
+**Try it.** `--slide-window 3 --slide-max-depth 80` on Board 1, then
+`du -sh` its scratch folder against a run without `--slide-window`.
+
+**Commit message.** `Sliding efficiency 2: a window of levels, the meeting board found without the levels for tracing back`
+
+## Stage 3: split in half: the path from the meeting board
+
+**Model:** Fable 5.2 High.
+
+**Why.** Without the levels for tracing back, the path comes from two
+smaller searches: start → meeting board (a moves) and meeting board → goal
+(b moves). Each is about half as deep, so far smaller (on Board 1 a half
+of about 104 moves is minutes to an hour, against days for the whole).
+
+**Work.**
+- When the window search meets at board x: build a search from the start
+  with x as its one-arrangement goal, and one from x (as a start: the
+  pieces' positions of x, `SlideSpace::decode`) to the problem's goal. Run
+  each as a normal search from both ends with its path; if a half's disk
+  need passes the budget, run it in window mode and split it again
+  (recursion, depth-limited).
+- Join the paths at x. Copies (the two Hole pieces) are one key but the
+  path tracks which copy is which (`chainToPath` follows positions,
+  decision 0037): the second half must be relabeled so its copies at x are
+  where the first half left them.
+- Check the joined path: every step a move (the tests' checker), length
+  a + b, which equals the full search's fewest moves.
+- Saved state: once x is found, `state.bin` (or a file beside it) names x,
+  a, b and which half is done, so a pause during a half carries on there.
+- The session (`solve_session_sliding.cpp`) and the CLI get the joined
+  path as today's path.
+
+**Tests.** On the fixtures of stage 2, with window 3: the path's length
+equals the full search's; every step a move; the copies stay themselves
+across the join (a fixture with copies, such as 8 Heart's Hole pieces at a
+shallow depth or a generated board with copies). Paused in the first half
+and in the second, carried on: the same path. A forced recursion (a tiny
+budget) on a small board gives the same length.
+
+**Try it.** 6 Heart Problem 1 with `--slide-window 3`: the same number of
+moves as without, and `-p` prints the path.
+
+**Commit message.** `Sliding efficiency 3: the path from the meeting board, solved as two halves`
+
+## Checkpoint A: review of stages 2 and 3
+
+**Model:** Fable 5.2 High, a fresh agent.
+
+Review the diff of stages 2 and 3 for: a repeat the window could miss and
+what happens then (more boards, never a wrong length); `Met` reaching any
+caller that reads it as "no path"; the saved state (every file it names
+pinned until the next save, decision 0040); the join of the halves with
+copies; the disk accounting while a half runs. Findings only.
+
+## Stage 4: carry a saved full search on in window mode
+
+**Model:** Opus 5.5 High.
+
+**Why.** The user's Board 1 search is paused at 208 moves after 35 hours.
+A full search from both ends holds every level, so it holds the newest
+`window` levels of each end: a window search can start from them instead of
+from nothing.
+
+**Work.**
+- `convertToWindow(folder, window)` in the core: read the saved full
+  search's state (`BTSLSV02`, both ends, nested), make the window search's
+  folder (its own name), and put the newest `window` levels of each end in
+  it as **hard links** to the full search's level files when both are on
+  one volume (instant, no extra disk), else copies. Write its `state.bin`.
+  The full search's folder is left exactly as it was: deleting it is the
+  user's choice (stage 10 offers it).
+- CLI `--slide-window-from-saved` (with `--slide-window N`): converts, then
+  carries on in window mode.
+- A saved search that is not a full nested search from both ends is refused
+  with a message saying why.
+
+**Tests.** A nested fixture searched fully to some depth and saved;
+converted; carried on in window mode: the same meeting depth and path
+length as an uninterrupted full run, and the full search's folder
+unchanged (its files' sizes and times). Never run on the user's folders:
+the test makes its own.
+
+**Try it.** Board 1 with `--slide-max-depth 80` (full), then
+`--slide-window 3 --slide-window-from-saved --slide-max-depth 90` on the
+same scratch folder: it goes on from 80.
+
+**Commit message.** `Sliding efficiency 4: a saved full search carried on in window mode`
+
+## Stage 5: the cell model and its 64-bit rank
+
+**Model:** Fable 5.2 High.
+
+**Why.** Measured: a board numbered among the boards that can exist takes
+63 bits on Board 1 (61 relaxed) against 100, and its level files are 44% to
+58% smaller after zstd. Memory a board halves (8 bytes).
+
+**Work** (a self-contained piece of the core, no search change yet).
+- `CellModel`, built from a `SlideSpace`'s tables when the board has a grid
+  (optimized paths) and:
+  - blocks: pieces whose every stop is a cell origin and which cover whole
+    cells (one cell, like the cups; or several, like the heart);
+  - small pieces: pieces whose every stop lies inside one cell, at most one
+    of them in a cell at any time (prove it from the shapes: two cannot fit
+    a cell's room), and which in a cell with a block can only be at one
+    stop (the pocket's);
+  - nothing else. Otherwise the board has no cell model (say why, for the
+    log).
+- The rank of a board: the places of the blocks that cover several cells,
+  numbered together (a table of their possible joint places); the other
+  cells as a permutation of the one-cell blocks and the empty cells (a
+  multiset permutation: copies of a block, several empty cells); each small
+  piece's cell in base (number of cells), copies kept in rising order;
+  then, for each small piece in a cell with no block, its stop there
+  (exact mode) or nothing (relaxed mode, stage 7). `rank` and `unrank`.
+  If the count passes 2^64 the board has no 64-bit rank.
+- Board 1's numbers to check against: block layouts 9 x 10! = 32,659,200;
+  the small pieces 12^10; the stop value 4 (0 for no small piece in the
+  empty cell, else its stop); 63 bits. The scratch `lab.cpp`
+  (`Model::ranked`) is a working version for this board only.
+
+**Tests.** `unrank(rank(b)) == b` for every board of the lab's exact
+search of Board 1 to 30 moves, of 6 Heart's problems, and of small
+generated boards searched completely (every arrangement). Distinct boards
+give distinct ranks. Boards that are not cell boards (Klotski, ClimbPro24)
+get no model.
+
+**Try it.** None for the user (no visible change). The Done line gives the
+bits for 6 Heart's and 8 Heart's boards.
+
+**Commit message.** `Sliding efficiency 5: the cell model and a board's 64-bit rank`
+
+## Stage 6: ranked keys in the level search
+
+**Model:** Opus 5.5 High.
+
+**Work.**
+- A key form for the level search (`TableForm`, `eachKey`): ranked, in the
+  64-bit key, when the board has a cell model with a 64-bit rank and
+  `SlideSearch::ranked` is set. `SlideSpace::encode` and `positions` go
+  through the cell model; the field operations (`field`, `with`, `lift`,
+  `put`, `keyField` on piece fields, `canon`, the goal test on
+  `goalSingles`) have no meaning for a ranked key and must go through
+  positions instead. Decision 0037 did the same for packed keys ("the mover
+  works on positions, and keys are made whole"): follow that path and find
+  every use of a field.
+- The fingerprint mixes a ranked-format constant.
+- Stage 4's conversion re-encodes the kept levels when the window search is
+  ranked (a full search's keys are not).
+- CLI `--slide-ranked`.
+
+**Tests.** The same level sizes, level for level, ranked and not, on 6
+Heart's problems and Board 1 to 50 moves, one thread and three; the same
+path lengths; saved and carried on. Not taken up by a search without
+ranked keys, nor the reverse.
+
+**Numbers for the Done line** (one run at a time): Board 1 to 80 moves with
+`--slide-window 3`, ranked and not: time, memory at its most, the bytes of
+the newest levels on disk, bytes a board.
+
+**Try it.** The same Board 1 run with and without `--slide-ranked`: the
+scratch folder's size.
+
+**Commit message.** `Sliding efficiency 6: ranked 64-bit keys for cell boards`
+
+## Stage 7: relaxed mode: moves both ways
+
+**Model:** Fable 5.2 High.
+
+**Why.** Measured: 33% fewer boards a level than the exact search, 11%
+fewer than loose stops. Repeats still come at most 2 levels back.
+
+**Work.**
+- `SlideSearch::relaxed` (needs a cell model). After every move, a small
+  piece alone in a cell with no block is at that cell's loose position (the
+  loose classes of decision 0031, `buildLoose`), whatever stop it reached:
+  the relaxation. `lab.cpp`'s `Model::relax` is the scratch version; the
+  real one belongs in the mover's emit path, not a decode and re-encode of
+  every key. With ranked keys it is the rank without the stop value.
+- Forward moves: `expandLoose` already moves loose pieces; check that it
+  gives exactly the relaxed rules (a block or the heart may arrive over a
+  loose piece if any stop of the cell fits its pocket; the piece is then at
+  that stop) and that `dropCovered` has nothing left to do.
+- Backward moves for relaxed boards (`movesBack`), so the goal end can run.
+  In the relaxed puzzle, "a block leaves and the small piece stays loose"
+  reverses "a block arrives over a loose piece", so backward moves are
+  close to the forward ones made the other way; one-way group moves are as
+  in decision 0033. The goal itself is relaxed (a small piece alone in a
+  cell of the goal is loose).
+- Exhaustive check, like `checkSlideMovesBack`: on small cell boards, list
+  every relaxed board and check the forward and backward moves against
+  each other (none missing, none extra).
+- CLI `--slide-relaxed`.
+
+**Tests.** The exhaustive check. On every cell fixture: the relaxed
+fewest moves ≤ the exact fewest; level sizes of Board 1 from the start to
+46 moves equal the lab's `relax.log` (2,427,289 at 46). From both ends,
+the search meets.
+
+**Try it.** Board 1 with `--slide-relaxed --slide-max-depth 80`: the
+boards visited against the same run without it.
+
+**Commit message.** `Sliding efficiency 7: relaxed mode for cell boards, its moves made both ways`
+
+## Stage 8: replaying a relaxed path
+
+**Model:** Opus 5.5 High.
+
+**Why.** A relaxed path can be one move short of a real one each time a
+small piece left behind at one stop (a block slid away from it, it did not
+move itself) is swallowed by a block or the heart that needs another stop.
+The extra move is always possible: the piece is alone in its cell and one
+move goes anywhere it can reach (decision 0029).
+
+**Work.**
+- Replay the joined relaxed path (stage 3) on exact boards: keep each
+  small piece's real stop; before a move that needs a loose piece at a
+  particular stop, add a move of that piece to it; at the end, a move to
+  the goal's stop where the goal has one. Count the moves added (r).
+- The result: the real path (every step a move), its length D + r, D the
+  relaxed fewest moves. Proven the shortest (of the grid's moves) when r is
+  0; else at most r more than the shortest. Carry D and r with the
+  solution (`Separation` or the session's result) for the note (stage 10),
+  and in `--json` (`relaxedMoves`, `addedMoves`).
+
+**Tests.** On every cell fixture: the replayed path checks move by move;
+when r is 0 its length equals the exact search's; when r > 0 the exact
+fewest is between D and D + r. A hand-made board where a block leaves a
+piece behind and the heart then needs another stop: r = 1.
+
+**Try it.** 6 Heart's problems with `--slide-relaxed --slide-window 3 -p`:
+the path and, in `--json`, `addedMoves`.
+
+**Commit message.** `Sliding efficiency 8: a relaxed path replayed as a real one, with the moves it added`
+
+## Checkpoint B: review of stages 5 to 8
+
+**Model:** Fable 5.2 High, a fresh agent.
+
+Review for: a board the cell model takes that it should not (a piece that
+could share a cell, a stop the rank cannot say); a use of a key field that
+stage 6 missed; the relaxed rules against `expandLoose` and `movesBack`;
+a replay that could produce an impossible move or miscount r. Findings only.
+
+## Stage 9: levels made in parts
+
+**Model:** Fable 5.2 High.
+
+**Why.** Making a level takes about 4 times its bytes on the disk at its
+most (decision 0040: the runs of everything the moves reach, and their
+merge). Once the window and ranked keys shrink what is kept, that is about
+half of the peak.
+
+**Work.**
+- `SlideSearch::parts` (0: as the disk needs; 1: one part, today). The next
+  level is made in p passes; each expands the whole newest level but keeps
+  only the boards whose key falls in its range (the key space cut in p
+  ranges of about equal count, found from a sample of the newest level), so
+  the parts are written in key order and join without a merge. Each pass's
+  runs are about 1/p of today's.
+- Choose p from the measured need (`nextLevelNeed`, `noteWork`): the least
+  p whose share fits the free disk.
+- Applies to every level search with a disk (not only Efficiency mode); off
+  by default outside the mode until measured.
+
+**Tests.** p = 1, 2, 5 give the same levels and paths on the fixtures;
+saved in the middle of a level (a pause cuts it, as today) and carried on.
+
+**Numbers for the Done line:** Board 1 window + ranked to 90 moves with
+p = 1 and p = 4: the disk at its most and the time.
+
+**Try it.** `--slide-parts 4` against no flag on the same run: the trace's
+"making it took … of the disk at its most".
+
+**Commit message.** `Sliding efficiency 9: levels made in parts when the disk is short`
+
+## Stage 10: Efficiency mode in the app
+
+**Model:** Opus 5.5 High.
+
+**Work.**
+- The option: `SlidingOptions.efficiency` (api/types.json, engine,
+  `slideSearchFor`: window 3, ranked and relaxed where the board has a cell
+  model, parts by the disk), the Solver's Search Options (a checkbox
+  "Efficiency mode" beside Optimized paths, with a short explanation of
+  what it gives up), saved with the problem like the other settings
+  (`SolverSettings` in types.json, the file's attribute), CLI
+  `--slide-efficiency` (all of the above together).
+- The notes: a solution from relaxed mode with r > 0 says it may be up to r
+  moves longer than the shortest; with r = 0 nothing new. The Performance
+  Analysis counts the window's disk.
+- Continue: a paused search continues in the mode it was saved in. When a
+  full search from both ends is paused and the user turns Efficiency mode
+  on, Continue offers to carry it on in window mode (stage 4) and says that
+  the full search's folder is kept until the user deletes it (the cache
+  file manager lists it; check `web/src/main/cache-files.ts` names the new
+  folders).
+- The guide's page on the sliding solver: what the mode does and when to
+  use it.
+- e2e: only the spec files the option touches; contract calls for the new
+  fields; `just site-demo --check`.
+
+**Try it.** In the app (`just app-release` from the worktree, its own
+build): open 6 Heart, tick Efficiency mode, solve Problem 1.
+
+**Commit message.** `Sliding efficiency 10: Efficiency mode in the Solver`
+
+## Stage 11: a long run on 8 Heart, the decision record
+
+**Model:** Opus 5.5 High.
+
+**Work.**
+- Tell the user first: this stage runs for hours on the release build and
+  uses up to a few hundred GB in a scratch folder; nothing else should run.
+- Board 1 to a fixed depth (`--slide-max-depth`, start at 140, more if the
+  user agrees), once with `--slide-efficiency` and once without: time, disk
+  at its most, memory, boards visited, and the bytes a board at depth.
+  Compare with the model in this plan's Context and correct `model4.py`'s
+  factors; give the user the new estimate of the depth for 1, 2 and 4 TB.
+- Run the window's guard: the count of repeats found in the window's
+  oldest level at each depth (stage 2's log line), and whether it changes
+  with depth.
+- The decision record (`docs/decisions/00NN-sliding-efficiency-mode.md`,
+  the next free number on main and on the open branches), in the style of
+  0033 and 0040: context, decision, measurements, consequences.
+- `docs/ARCHITECTURE.md` and `docs/TEST-SUITES.md` where the stages added
+  files or suites.
+
+**Try it.** The user's own choice: Board 1 with Efficiency mode in the
+app, from 0 or carried on from the paused search (stage 4).
+
+**Commit message.** `Sliding efficiency 11: measured on 8 Heart; decision record`
