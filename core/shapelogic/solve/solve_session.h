@@ -217,6 +217,20 @@ struct FolderFailure {
   std::string reason;
 };
 
+/// The solutions of a sliding run's searches of the relaxed puzzle
+/// (SlidingOptions::relaxed), each the relaxed puzzle's path replayed on the
+/// board (SlideSearch::relaxedMoves, addedMoves): for the solver's note, which
+/// says a solution may be up to the moves added longer than the shortest.
+struct SlideRelaxedPaths {
+  /// How many times a solution so made was kept (one that takes the place
+  /// of a longer path to the same ending counts again).
+  unsigned int paths = 0;
+  /// Of the one with the most moves added: its relaxed moves (D) and the
+  /// moves added (r), so the board's fewest are between D and D + r.
+  unsigned int relaxedMoves = 0;
+  unsigned int addedMoves = 0;
+};
+
 /// Why a run ended in the Error state.
 struct SolveFailure {
   /// The preparation (createMatrix) or the saved position failed: what it
@@ -352,6 +366,11 @@ class SolveSession {
   [[nodiscard]] bool slideSavedUnread() const {
     return slide_.savedUnread.load(std::memory_order_acquire);
   }
+
+  /// The solutions of the sliding solve's runs that are relaxed paths
+  /// replayed on the board (as the starts met, counted since Solve). Any
+  /// thread.
+  [[nodiscard]] SlideRelaxedPaths slideRelaxedPaths() const;
 
   /// Where the solve stands. Any thread; the overall figure never goes
   /// back during a run, whoever asks.
@@ -589,6 +608,9 @@ class SolveSession {
     /// made of them.
     unsigned int startsMet = 0;
     unsigned int metMoves = 0;
+    /// The solutions kept that are the relaxed puzzle's paths replayed on
+    /// the board (slideRelaxedPaths).
+    SlideRelaxedPaths relaxed;
     bool memoryCut = false;
     /// The grid this run's slide searches hold their stops to (optimized
     /// paths, sliding::searchGrid); 0 for every stop. Set as the run begins.

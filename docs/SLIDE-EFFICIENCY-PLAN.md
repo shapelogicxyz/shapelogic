@@ -207,7 +207,7 @@ From AGENTS.md, CLAUDE.md and the user's standing instructions.
 - [x] Stage 5: the cell model and its 64-bit rank (Fable 5.2 High; done by Opus 5.5 High)
 - [x] Stage 6: ranked keys in the level search (Opus 5.5 High)
 - [x] Stage 7: relaxed mode: moves both ways (Fable 5.2 High)
-- [ ] Stage 8: replaying a relaxed path (Opus 5.5 High)
+- [x] Stage 8: replaying a relaxed path (Opus 5.5 High)
 - [ ] Checkpoint B: review of stages 5 to 8 (Fable 5.2 High)
 - [ ] Stage 9: levels made in parts (Fable 5.2 High)
 - [ ] Stage 10: Efficiency mode in the app (Opus 5.5 High)
@@ -1441,6 +1441,111 @@ piece behind and the heart then needs another stop: r = 1.
 the path and, in `--json`, `addedMoves`.
 
 **Commit message.** `Sliding efficiency 8: a relaxed path replayed as a real one, with the moves it added`
+
+Done (2026-11-29): new `slide_replay.h` (internal): `replayRelaxed<Key>`,
+compiled with each key width in `sliding_search_{64,...,512}.cpp` (extern
+templates at its end). `findSlidePath` replays the path of a search that was
+the relaxed puzzle's (`relaxedSearch`), after its halves are joined, so once
+for the whole path (`replayPath`, `sliding_search.cpp`): the relaxed puzzle's
+tables built again (`nameSpace`, they tell a relaxed arrangement by its rank)
+and the board's tables with every stop told apart, in the key `eachKey` gives
+with ranked keys asked for and the relaxed puzzle not (ranked where the
+board's exact rank fits 64 bits). The replay goes along the relaxed path in
+layers: layer k is the board's arrangements that the relaxed path's k-th
+stands for, each with the fewest moves added to reach it; a move of the
+board to an arrangement of the next relaxed one costs nothing, a move that
+keeps the relaxed arrangement (a small piece alone in its cell moved to
+another of its stops) costs one; each layer is a Dijkstra search of those
+unit moves begun from what the layer before reached, cheapest first, ties in
+the order reached; the last layer ends at the goal itself (`GoalCheck::all`).
+Each copy of a piece is followed as `SlideMover::emitted` tells it, as
+`chainToPath` does. So r is the fewest moves to add to this relaxed path
+(not the fewest over every relaxed path of D moves), and the path given is
+the board's, D + r moves, every step a move. Asserted (`SL_ASSERT`): the
+path's first arrangement is the start, every layer reaches the next (a
+layer holds every arrangement its relaxed one stands for, since the relaxed
+model proves a piece's stops in a cell one move apart, and each relaxed move
+is a move of one of them), the last holds the goal, and the length is D + r.
+Nothing is saved for it (it is made again from the relaxed path, cheaply:
+part of the times below). Out: `SlideSearch::relaxedMoves` (D) and
+`addedMoves` (r), 0 otherwise, and an Info line ("The relaxed puzzle's path
+of D moves is replayed on the board: no move added, so it is a path with the
+fewest moves." / "r moves added, ...: D + r moves, at most r more than the
+fewest."). For stage 10: the session keeps `SlideRun::relaxed`
+(`SlideRelaxedPaths`: how many times a replayed solution was kept, and of the
+one with the most moves added its D and r; reset as `startsMet` is), read by
+`SolveSession::slideRelaxedPaths()`; its log line says "(N arrangements
+visited, relaxed; D moves in the relaxed puzzle, r added on the board)"; no
+note text yet. CLI: the `relaxed:` line before a solution is now "relaxed: D
+moves in the relaxed puzzle, none added to make its path the board's: the
+fewest moves" or "..., r added to make its path the board's: at most r more
+than the fewest"; `--json` keeps `relaxed` (how many) and adds
+`relaxedMoves` and `addedMoves` of the solution `dotlevel` gives, when it is
+a replayed one. Help text (`-h sliding`), the guide's command-line page (the
+option row, the JSON rows), the doc comments of `SlideSettings::relaxed`,
+`relaxedSearch`, `findSlidePath` and `chainToPath`, and ARCHITECTURE.md (a
+map line for `slide_replay.h`, `replayPath` on the sliding_search line; the
+prose stays at its 500 lines) say it.
+Tests added: `test_slide_cells.cpp` "a relaxed path is replayed as the
+board's, with the move it adds" (`[relaxed][parallel]`): the hand-made board
+`relaxedHeartBoard` (`sliding_test_helpers.h`, on miniHeartBoard's pieces,
+three cells by two: a cup holding a small piece, the heart beside it, two
+whole blocks below; the cup slides down and leaves the piece at the top of
+its cell, and the heart, coming over the cell, holds it only at the left):
+the board's fewest 3, the relaxed puzzle's 2 (`checkSlideRelaxed`), every
+level kept and window 3 (two halves of a move each), one thread and three:
+D 2, r 1, 3 moves, every step a slide (`checkGridPath`), the added move the
+piece's to the left of its cell, the log line; the relaxed search cases of
+stage 7 (`searchRelaxed`, quick and `[slow]`) now check that D is the relaxed
+puzzle's fewest, the path D + r, the board has a path, its fewest between D
+and D + r, equal to the path with r 0, and every step a move from the start
+to the goal (`checkGridPath`, the copies in any order), and that every
+relaxed path shorter than the board's had moves added: quick 60 searches, 24
+paths, 4 with a move added (all still the board's fewest); slow 192
+searches, 88 paths, 26 with a move added (26 moves; 24 the board's fewest, 2
+a move longer: r bounds, it does not prove); `test_sliding.cpp` "a solve of
+the relaxed puzzle keeps its path replayed, with the moves added" (the
+session with optimized paths: the 3-move solution kept, every step a slide,
+`slideRelaxedPaths()` 1 / 2 / 1, the log line; without the option 0);
+`test_sliding_saved.cpp`'s relaxed case now compares D (not the path's
+length) with the board's and stops at D - 1; `tests/cli/test_cli.py`: the
+hand-made board as the new fixture
+`tests/data/puzzles/sliding/slide_relaxed_heart.xmpuzzle` (written by the
+core's `savePuzzle` from `relaxedHeartBoard`; not in the regression corpus):
+without the option 3 moves and no `relaxed`, `relaxedMoves`, `addedMoves`;
+with it, and with `--slide-window 3`, `dotlevel` 3, `relaxed` 1,
+`relaxedMoves` 2, `addedMoves` 1, and the `relaxed:` line before `level: 3`.
+Seen failing with the replay turned off in place (its call skipped): 5 of
+the 8 `[relaxed]` cases (330 checks) and 4 CLI checks; then put back.
+Checks, all after the last code change: `just test-all` 80/80 (259 s); `just
+regress --tier sliding` 25 of 34 compared, 0 differ (74 s with its build);
+`just regress-text --tier all` 134/134 (18 s); `just check` on the changed
+C++ sources (`sliding_search*.cpp`, `solve_session_sliding.cpp`,
+`solve_session.cpp`, `cli/main.cpp`, `cli/options.cpp` and the three test
+files; the new header through them) clean; `spelling.test.ts` and the
+architecture map's tests pass; `just site-demo` (37 s, the demo rebuilt for
+the core change, `site/public/demo/`) and `just site-demo --check` (41 s)
+pass.
+Numbers (release, one run at a time). Try it, 6 Heart (the CLI on the copy
+in `tmp/`) with `--slide-relaxed --slide-window 3`: problem 1 D 50, r 0, 50
+moves (4.4 s, RSS 78 MB); problem 2 D 55, r 1, 56 moves, the board's fewest
+(7.7 s, 112 MB); problem 3 D 47, r 0, 47 moves (3.1 s, 61 MB); stage 7's
+times without the replay 4.8, 8.3 and 3.3 s. The same with every level kept,
+saved with `--save` and checked in a scratch test: every step a slide
+(`slideRoute`; 29, 30 and 29 of them moves of a group), 50, 56 and 47 moves.
+Not run: `just test-asan`, `just test-tsan`, the `--threads 1` regression and
+the speed runs: nothing threaded or in the level search changed (the replay
+runs on the search's thread after it, only for a relaxed search).
+Decisions: the replay is of the path the search found, its fewest added
+moves, not a search for the relaxed path that needs fewest (r is an upper
+bound, as the slow case shows twice); the board's keys for it are eachKey's
+with ranked keys, so it needs no new key; D and r are carried on
+`SlideSearch` and the session's run (`SlideRelaxedPaths`), not on the
+`Separation`, which files save; failures of its invariants assert.
+Differs from the stage: the hand-made board is also a fixture file (for the
+CLI's `--json` check); the session's note is stage 10's (the data is there);
+beyond the stage, the log lines, the CLI's `relaxed:` wording and
+`slideRelaxedPaths()`.
 
 ## Checkpoint B: review of stages 5 to 8
 

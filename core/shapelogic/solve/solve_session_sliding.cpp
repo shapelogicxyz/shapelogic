@@ -77,6 +77,7 @@ void SolveSession::resetSlideRun(Mode mode) {
     slide_.startsCut = 0;
     slide_.startsMet = 0;
     slide_.metMoves = 0;
+    slide_.relaxed = SlideRelaxedPaths{};
     slide_.memoryCut = false;
     slide_.memoryStates = 0;
   } else if (slide_.diskHalted && slide_.startsCut > 0) {
@@ -184,9 +185,15 @@ bool SolveSession::onSlidingAssembly(Assembly assembly) {
       // was cleared, so a sliding problem kept none)
       const std::uint64_t reached = searchDepth_.exchange(0, std::memory_order_relaxed);
       if (path) {
-        addLog(LogLevel::Info, "A start layout slides to the goal in " +
-                                   std::to_string(path->getMoves()) + " moves (" +
-                                   withCommas(search.visited) + " arrangements visited).");
+        addLog(LogLevel::Info,
+               "A start layout slides to the goal in " + std::to_string(path->getMoves()) +
+                   " moves (" + withCommas(search.visited) + " arrangements visited" +
+                   (search.relaxedSearch
+                        ? std::string(", relaxed; ") + std::to_string(search.relaxedMoves) +
+                              " moves in the relaxed puzzle, " +
+                              std::to_string(search.addedMoves) + " added on the board"
+                        : std::string()) +
+                   ").");
       } else if (search.outcome == sliding::SlideOutcome::NoPath) {
         addLog(LogLevel::Info, "A start layout does not slide to the goal: all " +
                                    withCommas(search.visited) +
@@ -287,6 +294,16 @@ bool SolveSession::onSlidingAssembly(Assembly assembly) {
                          .getSolutionNumber();
             problem_.removeSolution(static_cast<unsigned int>(longer));
           }
+          // the relaxed puzzle's path replayed: the note says how far from
+          // the shortest it may be
+          if (search.relaxedSearch) {
+            SlideRelaxedPaths& r = slide_.relaxed;
+            if (r.paths == 0 || search.addedMoves > r.addedMoves) {
+              r.relaxedMoves = search.relaxedMoves;
+              r.addedMoves = search.addedMoves;
+            }
+            r.paths++;
+          }
           problem_.addSolution(std::move(assembly), std::move(*path),
                                problem_.getNumAssemblies(), solNum);
           if (longer < 0) {
@@ -304,6 +321,11 @@ bool SolveSession::onSlidingAssembly(Assembly assembly) {
   trimSavedSolutions(true);
   applyLiveSort();
   return true;
+}
+
+SlideRelaxedPaths SolveSession::slideRelaxedPaths() const {
+  const std::lock_guard<std::mutex> lock(resultsMutex_);
+  return slide_.relaxed;
 }
 
 // The problem keeps the times: a move that ends one deeper than the times

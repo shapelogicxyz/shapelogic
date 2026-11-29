@@ -396,6 +396,26 @@ def test_sliding() -> None:
     r = run("--slide-relaxed", CUBE)
     check("--slide-relaxed on a brick puzzle", r.returncode == 2 and
           "--slide-relaxed is for sliding puzzles; this is a brick puzzle" in r.stderr, r.stderr)
+    # a board of grid cells made by hand whose relaxed puzzle is a move short
+    # of the board (a cup leaves a small piece at a stop the heart cannot
+    # take): the relaxed path of 2 moves replayed as the board's 3, the move
+    # added told, and with a window of levels the same; without the option
+    # the 3 moves and nothing said of the relaxed puzzle
+    heart = PUZZLES / "sliding" / "slide_relaxed_heart.xmpuzzle"
+    r = run("--json", "--nested-slides", "--optimized-paths", heart)
+    j = json.loads(r.stdout) if r.returncode == 0 else {}
+    check("a board of cells", j.get("dotlevel") == "3" and "relaxed" not in j and
+          "relaxedMoves" not in j and "addedMoves" not in j, r.stdout)
+    for extra in ([], ["--slide-window", "3"]):
+        r = run("--json", "--nested-slides", "--optimized-paths", "--slide-relaxed", *extra, heart)
+        j = json.loads(r.stdout) if r.returncode == 0 else {}
+        check(f"--slide-relaxed {extra} replayed", j.get("dotlevel") == "3" and j.get("relaxed") == 1 and
+              j.get("relaxedMoves") == 2 and j.get("addedMoves") == 1, r.stdout)
+        r = run("-d", "-p", "--nested-slides", "--optimized-paths", "--slide-relaxed", *extra, heart)
+        check(f"--slide-relaxed {extra} told", r.returncode == 0 and
+              "relaxed: 2 moves in the relaxed puzzle, 1 added to make its path the board's: at most 1 "
+              "more than the fewest\nlevel: 3\n" in r.stdout and "1 solutions" in r.stdout,
+              r.stdout[-400:])
     r = run("-q", "-d", "--partial-nested", nested)
     check("partially nested", "1 solutions" in r.stdout, r.stdout)
     # optimized paths: a 4x5 tray fits no grid, so every stop is searched;

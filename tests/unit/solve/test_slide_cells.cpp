@@ -2,7 +2,8 @@
 // The cell model of a slide search's board and its 64-bit rank
 // (shapelogic/solve/slide_cells.h; docs/SLIDE-EFFICIENCY-PLAN.md, stage 5):
 // which boards have one, and on those every arrangement has a rank of its
-// own that gives it back.
+// own that gives it back; the searches in ranked keys (stage 6), of the
+// relaxed puzzle (stage 7), and its path replayed on the board (stage 8).
 #include "sliding_test_helpers.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -442,36 +443,23 @@ struct RelaxedTally {
   int halves = 0;
   int levels = 0;
   int still = 0;
+  // replayed paths that added moves, those whose length is still the
+  // board's fewest, and the moves added in all
+  int added = 0;
+  int addedShortest = 0;
+  unsigned int addedMoves = 0;
   unsigned int longest = 0;
   std::uint64_t visited = 0;
   std::uint64_t visitedApart = 0;
 };
 
-// Where the pieces of a board are in `at`, the copies of a piece in any
-// order: its starts, or with `goals` its goals.
-void checkPlaces(const GridBoard& g, const State& at, bool goals) {
-  for (unsigned int i = 0; i < g.places.size(); i++) {
-    if (g.copyOf[i] != i) {
-      continue;
-    }
-    std::vector<std::pair<int, int>> want;
-    std::vector<std::pair<int, int>> have;
-    for (unsigned int j = i; j < g.places.size() && g.copyOf[j] == i; j++) {
-      const GridBoard::Place& p = g.places[j];
-      want.emplace_back(goals ? p.goalX : p.x, goals ? p.goalY : p.y);
-      have.emplace_back(at.getX(j), at.getY(j));
-    }
-    std::sort(want.begin(), want.end());
-    std::sort(have.begin(), have.end());
-    CHECK(have == want);
-  }
-}
-
 // A board searched as the relaxed puzzle (SlideSettings::relaxed), on
 // `threads` threads: its levels at each end are the relaxed puzzle's as the
 // board's own moves give them (checkSlideRelaxed), the ends meet after its
-// fewest moves, which are no more than the board's, and the path has as many
-// steps, from the start to the goal.
+// fewest moves D, which are no more than the board's, and its path replayed
+// on the board (the plan's stage 8) is one of the board's, every step a
+// move, from the start to the goal, of D + r moves (r the moves the replay
+// added): with r 0 the board's fewest, else no fewer than them.
 void searchRelaxed(const GridBoard& g, int grid, const SlideRelaxedCheck& truth,
                    unsigned int window, unsigned int threads, RelaxedTally& t) {
   INFO("threads " << threads << ", window " << window);
@@ -526,20 +514,29 @@ void searchRelaxed(const GridBoard& g, int grid, const SlideRelaxedCheck& truth,
   }
   t.found++;
   t.halves += s.meeting.has_value() ? 1 : 0;
-  CHECK(path->getMoves() == *truth.fewest);
-  t.longest = std::max(t.longest, path->getMoves());
-  if (real) {
-    CHECK(path->getMoves() <= real->getMoves());
-    t.shorter += path->getMoves() < real->getMoves() ? 1 : 0;
+  const unsigned int relaxedMoves = s.relaxedMoves;
+  CHECK(relaxedMoves == *truth.fewest);
+  CHECK(path->getMoves() == relaxedMoves + s.addedMoves);
+  t.longest = std::max(t.longest, relaxedMoves);
+  // the replayed path is the board's: the board has one, no shorter than the
+  // relaxed puzzle's and no longer than this
+  REQUIRE(real.has_value());
+  CHECK(relaxedMoves <= real->getMoves());
+  CHECK(real->getMoves() <= path->getMoves());
+  if (s.addedMoves == 0) {
+    CHECK(path->getMoves() == real->getMoves());
+  } else {
+    t.added++;
+    t.addedMoves += s.addedMoves;
+    t.addedShortest += path->getMoves() == real->getMoves() ? 1 : 0;
   }
-  // from the start as it is to the goal (a relaxed puzzle whose start is
-  // its goal has no moves, and its path is the start)
-  REQUIRE(path->getPieceNumber() == g.places.size());
-  checkPlaces(g, path->getState(0), false);
-  if (path->getMoves() > 0) {
-    checkPlaces(g, path->getState(path->getMoves()), true);
-  }
-  t.still += path->getMoves() == 0 ? 1 : 0;
+  t.shorter += relaxedMoves < real->getMoves() ? 1 : 0;
+  // from the start as it is to the goal, every step a move of the board,
+  // move by move (a relaxed puzzle whose start is its goal has no relaxed
+  // moves, and its path is the moves that take the small pieces to their
+  // goal's stops)
+  checkGridPath(g, *path);
+  t.still += relaxedMoves == 0 ? 1 : 0;
 }
 
 // searchRelaxed with every level kept and with a window of them, on one
@@ -560,7 +557,9 @@ void tellRelaxed(const RelaxedTally& t) {
   WARN("relaxed searches: " << t.searched << ", " << t.found << " paths (" << t.shorter
                             << " shorter than the board's, " << t.halves << " made of halves, "
                             << t.still << " with no relaxed move), longest " << t.longest << ", "
-                            << t.levels << " levels compared; arrangements visited " << t.visited
+                            << t.levels << " levels compared; replayed with moves added "
+                            << t.added << " (" << t.addedMoves << " moves, " << t.addedShortest
+                            << " still the board's fewest); arrangements visited " << t.visited
                             << " against " << t.visitedApart << " with every stop told apart");
 }
 
@@ -605,6 +604,8 @@ TEST_CASE("sliding: the relaxed search of a cell board finds the relaxed puzzle'
   CHECK(t.halves >= 6);
   CHECK(t.longest >= 10);
   CHECK(t.visited < t.visitedApart);
+  // a relaxed path shorter than the board's fewest has moves added
+  CHECK(t.added >= t.shorter);
 }
 
 TEST_CASE("sliding: the relaxed search of more cell boards finds the relaxed puzzle's levels and moves",
@@ -636,6 +637,69 @@ TEST_CASE("sliding: the relaxed search of more cell boards finds the relaxed puz
   CHECK(t.halves >= 36);
   CHECK(t.longest >= 14);
   CHECK(t.visited < t.visitedApart);
+  CHECK(t.added >= t.shorter);
+}
+
+// The relaxed puzzle's path replayed on the board (the plan's stage 8), on a
+// board made by hand (relaxedHeartBoard): a cup slides away from a small
+// piece and leaves it at the top of its cell, and the heart, coming over the
+// cell, holds it only at the left. The relaxed puzzle takes 2 moves; its
+// path replayed adds the move that takes the piece there, and comes to the
+// board's 3, every step a move. The same with a window of levels (the path
+// made of two halves of a move each, then replayed), on one thread and three.
+TEST_CASE("sliding: a relaxed path is replayed as the board's, with the move it adds",
+          "[sliding][cells][relaxed][parallel]") {
+  const GridBoard g = relaxedHeartBoard();
+  SlideSearch apart = nestedSearch(6);
+  const std::optional<Separation> real = findSlidePath(g.puz, g.pr(), *g.start, apart);
+  REQUIRE(real.has_value());
+  CHECK_FALSE(apart.relaxedSearch);
+  CHECK(apart.relaxedMoves == 0);
+  CHECK(apart.addedMoves == 0);
+  CHECK(real->getMoves() == 3);
+  const SlideRelaxedCheck truth =
+      checkSlideRelaxed(g.puz, g.pr(), *g.start, nestedSearch(6), 400000);
+  INFO(truth.why);
+  REQUIRE(truth.checked);
+  CHECK(truth.notOfTheBoard == 0);
+  CHECK(truth.missingOfTheBoard == 0);
+  REQUIRE(truth.fewest.has_value());
+  CHECK(*truth.fewest == 2);
+  for (const unsigned int window : {0U, 3U}) {
+    for (const unsigned int threads : {1U, 3U}) {
+      INFO("window " << window << ", threads " << threads);
+      SlideSearch s = nestedSearch(6);
+      s.window = window;
+      s.threads = threads;
+      s.relaxed = true;
+      std::vector<std::string> said;
+      s.onLog = [&said](LogLevel, const std::string& line) { said.push_back(line); };
+      const std::optional<Separation> path = findSlidePath(g.puz, g.pr(), *g.start, s);
+      REQUIRE(path.has_value());
+      REQUIRE(s.relaxedSearch);
+      CHECK(s.outcome == SlideOutcome::Found);
+      CHECK(s.meeting.has_value() == (window != 0));
+      CHECK(s.relaxedMoves == 2);
+      CHECK(s.addedMoves == 1);
+      REQUIRE(path->getMoves() == 3);
+      checkGridPath(g, *path);
+      // the cup down, leaving the piece at the top of the cell; the piece to
+      // the left of it, the move added; the heart over it, holding it
+      const State& left = path->getState(1);
+      CHECK(left.getX(1) == 0);
+      CHECK(left.getY(1) == 6);
+      CHECK(left.getX(2) == 1);
+      CHECK(left.getY(2) == 0);
+      const State& moved = path->getState(2);
+      CHECK(moved.getX(0) == 6);
+      CHECK(moved.getX(2) == 0);
+      CHECK(moved.getY(2) == 1);
+      CHECK(std::ranges::any_of(said, [](const std::string& line) {
+        return line.starts_with("The relaxed puzzle's path of 2 moves is replayed on the board: 1 "
+                                "move added");
+      }));
+    }
+  }
 }
 
 // Where the relaxed puzzle is not searched, the search runs as without it

@@ -294,11 +294,14 @@ struct SlideSettings {
   /// The fewest moves it finds are those of the relaxed puzzle: never more
   /// than the board's, and fewer where a path needs a piece moved between
   /// two stops of an empty cell (a block left it at one and another block
-  /// takes it at another). The path given is the relaxed puzzle's: after the
-  /// start, a small piece alone in a cell is shown at the first of its
-  /// stops there, so not every step is a move of the board (SlideSearch::
-  /// relaxedSearch says so; replaying it as a real path is stage 8's).
-  /// The same with a window of levels, whose halves are relaxed too. Any
+  /// takes it at another). The relaxed puzzle's path is then replayed on
+  /// the board, each small piece kept at its real stop and a move added
+  /// wherever the next needs it at another (SlideSearch::relaxedMoves and
+  /// addedMoves): the path given is the board's, every step a move, of the
+  /// relaxed fewest moves and those added, and it has the fewest moves when
+  /// none were added; else the fewest are at most that many fewer. The same
+  /// with a window of levels, whose halves are relaxed too: the path made
+  /// of them is replayed whole. Any
   /// other board or search runs as without it (unrelaxedWhy says why): no
   /// cell model, stops in a cell that are not one move apart, a goal of
   /// more than one arrangement, moves that cannot be made backwards, a
@@ -546,11 +549,19 @@ struct SlideSearch : SlideSettings {
   bool rankedKeys = false;
   std::string unrankedWhy;
   /// Out, for the level search: it searched the relaxed puzzle
-  /// (SlideSettings::relaxed): `visited` counts relaxed arrangements, the
-  /// moves found are the relaxed puzzle's, and so is the path (see there).
-  /// And, asked for and not so, why not, else empty.
+  /// (SlideSettings::relaxed): `visited` counts relaxed arrangements, and
+  /// the moves found are the relaxed puzzle's, its path replayed on the
+  /// board (see there). And, asked for and not so, why not, else empty.
   bool relaxedSearch = false;
   std::string unrelaxedWhy;
+  /// Out, for a search of the relaxed puzzle that found its path: the
+  /// relaxed puzzle's fewest moves (D), and the moves its replay on the
+  /// board added (r), so the path findSlidePath gives, every step a move of
+  /// the board, has D + r moves. The board's fewest moves (on the grid's
+  /// stops) are between D and D + r: with r 0 the path has the fewest. 0
+  /// otherwise.
+  unsigned int relaxedMoves = 0;
+  unsigned int addedMoves = 0;
   /// Out, for the level search with nested slides: arrangements reached by a
   /// move that cannot be made backwards that had been reached two or more
   /// moves earlier, so had to be looked for on disk.
@@ -733,6 +744,11 @@ inline constexpr std::size_t kSlideNameValues = 15;
 /// it is made, so a search stopped in a half is carried on there. With
 /// SlideSettings::meetingOnly the halves are not searched: none, and
 /// SlideOutcome::Met (the goal is reached, and there is no path to give).
+///
+/// A search of the relaxed puzzle (SlideSettings::relaxed) finds the relaxed
+/// puzzle's path, halves and all; it is replayed on the board, so the path
+/// given is the board's, every step a move (SlideSearch::relaxedMoves and
+/// addedMoves tell how far it is from the relaxed one).
 [[nodiscard]] std::optional<Separation> findSlidePath(const Puzzle& puzzle, const Problem& problem,
                                                       const Assembly& start, SlideSearch& search);
 

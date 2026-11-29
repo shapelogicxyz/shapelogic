@@ -2878,6 +2878,45 @@ TEST_CASE("sliding: a solve with a window of levels has its solution, the path m
   }));
 }
 
+// The relaxed puzzle in the Solver's run (SlidingOptions::relaxed, with
+// optimized paths): its path replayed on the board is the solution kept,
+// every step a move, and the run carries how far it is from the relaxed
+// path for the note (slideRelaxedPaths).
+TEST_CASE("sliding: a solve of the relaxed puzzle keeps its path replayed, with the moves added",
+          "[sliding][cells][relaxed][solver]") {
+  GridBoard g = relaxedHeartBoard();
+  SolveOptions o = findSolutions();
+  o.sliding.nested = true;
+  o.sliding.optimizedPaths = true;
+  REQUIRE(searchGrid(g.puz, g.pr(), o.sliding) == 6);
+  {
+    const std::unique_ptr<SolveSession> plain = solveRun(g.puz, o);
+    REQUIRE(plain->state() == SolveState::Finished);
+    CHECK(plain->slideRelaxedPaths().paths == 0);
+  }
+  Problem& pr = g.puz.getProblem(0);
+  pr.removeAllSolutions();
+  o.sliding.relaxed = true;
+  const std::unique_ptr<SolveSession> solver = solveRun(g.puz, o);
+  REQUIRE(solver->state() == SolveState::Finished);
+  CHECK(pr.getNumSolutions() == 1);
+  REQUIRE(pr.getNumberOfSavedSolutions() == 1);
+  const Separation* made = pr.getSavedSolution(0).getDisassembly();
+  REQUIRE(made != nullptr);
+  CHECK(made->getMoves() == 3);
+  checkGridPath(g, *made);
+  const SlideRelaxedPaths relaxed = solver->slideRelaxedPaths();
+  CHECK(relaxed.paths == 1);
+  CHECK(relaxed.relaxedMoves == 2);
+  CHECK(relaxed.addedMoves == 1);
+  const std::vector<LogLine> log = solver->takeLog();
+  CHECK(std::any_of(log.begin(), log.end(), [](const LogLine& l) {
+    return l.text.starts_with("A start layout slides to the goal in 3 moves") &&
+           l.text.find("relaxed; 2 moves in the relaxed puzzle, 1 added on the board") !=
+               std::string::npos;
+  }));
+}
+
 namespace {
 
 // heartBoard(seed) with every piece's goal where its path from the start

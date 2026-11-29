@@ -3763,7 +3763,8 @@ TEST_CASE("sliding: a relaxed search is saved and carried on by itself alone",
           "[sliding][cells][relaxed][resume][parallel]") {
   const ScratchDir scratch("sliderelaxed");
   const std::filesystem::path dir = scratch.path() / "work";
-  // a small "1 to 8 Heart" whose relaxed puzzle takes a move less (14, 15)
+  // a small "1 to 8 Heart" whose relaxed puzzle takes a move less (14, 15;
+  // its path replayed on the board takes 15)
   const GridBoard g = miniHeartBoard(20, 4);
   for (const unsigned int window : {0U, 3U}) {
     INFO("window " << window);
@@ -3792,7 +3793,10 @@ TEST_CASE("sliding: a relaxed search is saved and carried on by itself alone",
     CHECK_FALSE(apart.relaxedSearch);
     CHECK(apart.rankedKeys);
     const unsigned int realMoves = real->getMoves();
-    CHECK(moves < realMoves);
+    // (the relaxed path a move short, replayed with the move added)
+    CHECK(straight.relaxedMoves < realMoves);
+    CHECK(straight.addedMoves >= realMoves - straight.relaxedMoves);
+    CHECK(moves == straight.relaxedMoves + straight.addedMoves);
     CHECK(straight.visited < apart.visited);
     const SlideSearchName relaxedName = searchName(g.puz, g.pr(), *g.start, search(true));
     const SlideSearchName apartName = searchName(g.puz, g.pr(), *g.start, search(false));
@@ -3805,7 +3809,7 @@ TEST_CASE("sliding: a relaxed search is saved and carried on by itself alone",
     const std::filesystem::path relaxedFolder = dir / relaxedName.folder;
     const std::filesystem::path apartFolder = dir / apartName.folder;
 
-    for (const unsigned int depth : {1U, 3U, moves - 1U}) {
+    for (const unsigned int depth : {1U, 3U, straight.relaxedMoves - 1U}) {
       INFO("stopped " << depth << " moves deep");
       LevelSizes levels;
       SlideSearch first = search(true);

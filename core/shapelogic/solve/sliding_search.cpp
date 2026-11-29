@@ -5,8 +5,9 @@
 // tables in slide_space.h, the sets and saved searches in slide_store.h),
 // findSlidePath, slideRoute, applySlideRoutes and finalPlacementKey. The
 // level search's streamed levels, its search from both ends, its thinned
-// levels and its saved searches are new (see LevelSearch), and so is the
-// path of a search with a window of levels, made of two halves (joinHalves).
+// levels and its saved searches are new (see LevelSearch), and so are the
+// path of a search with a window of levels, made of two halves (joinHalves),
+// and the relaxed puzzle's path replayed on the board (replayPath).
 #include "shapelogic/solve/sliding_search.h"
 
 #include "shapelogic/base/int_cast.h"
@@ -19,6 +20,7 @@
 #include "shapelogic/solve/disasm_to_moves.h"
 #include "shapelogic/solve/slide_cells.h"
 #include "shapelogic/solve/slide_level_search.h"
+#include "shapelogic/solve/slide_replay.h"
 
 #include <algorithm>
 #include <array>
@@ -770,6 +772,47 @@ void joinHalves(const SlideBoard& board, SlideSearch& search, const SlideMeeting
               " moves from the start to the goal.");
 }
 
+// The path of a search of the relaxed puzzle (SlideSearch::relaxedSearch),
+// made by the search of `board` (its two halves joined where they were),
+// replayed on the board as a path of the board's own moves (replayRelaxed,
+// in the narrowest key the board's arrangements fit with every stop told
+// apart), with the relaxed moves and those the replay added in `search`.
+void replayPath(const SlideBoard& board, SlideSearch& search, std::vector<SlideState>& path) {
+  // the relaxed puzzle's tables, which tell a relaxed arrangement (the
+  // search's own: it was searched in them)
+  NamedSpace<std::uint64_t> relaxed;
+  const bool made =
+      !nameSpace(board, TableForm{.plainKeys = search.plainKeys, .ranked = true, .relaxed = true},
+                 relaxed)
+           .has_value();
+  SL_ASSERT(made && relaxed.space.relaxed);
+  RelaxedReplay replay;
+  const Tabled done =
+      eachKey(search, false, true, false,
+              [&]<class Key>(std::type_identity<Key>, bool pack, bool ranked, bool) {
+                return replayRelaxed<Key>(
+                    board, TableForm{.plainKeys = search.plainKeys, .pack = pack, .ranked = ranked},
+                    relaxed.space, path, replay);
+              });
+  // (the relaxed puzzle's tables fit a key, and these are the same tables
+  // with every stop told apart: a ranked key, or one with a code a piece)
+  SL_ASSERT(done == Tabled::Searched);
+  search.relaxedMoves = static_cast<unsigned int>(path.size() - 1);
+  search.addedMoves = replay.added;
+  path = std::move(replay.path);
+  tellLog(search, LogLevel::Info,
+          "The relaxed puzzle's path of " + std::to_string(search.relaxedMoves) +
+              " moves is replayed on the board: " +
+              (search.addedMoves == 0
+                   ? std::string("no move added, so it is a path with the fewest moves.")
+                   : std::to_string(search.addedMoves) +
+                         (search.addedMoves == 1 ? " move" : " moves") +
+                         " added, where a small piece left at one stop of a cell is needed at "
+                         "another: " +
+                         std::to_string(path.size() - 1) + " moves, at most " +
+                         std::to_string(search.addedMoves) + " more than the fewest."));
+}
+
 // The search of one board: its table searches and, where one with a window
 // of levels ended with its two ends met, the path made of its two halves
 // (`splits`: how many times over a half may be split in its turn). False
@@ -1133,6 +1176,8 @@ std::optional<Separation> findSlidePath(const Puzzle& puzzle, const Problem& pro
   search.unrankedWhy.clear();
   search.relaxedSearch = false;
   search.unrelaxedWhy.clear();
+  search.relaxedMoves = 0;
+  search.addedMoves = 0;
   search.meeting.reset();
   search.windowEdgeRepeats = 0;
   search.convertedFrom.clear();
@@ -1181,6 +1226,10 @@ std::optional<Separation> findSlidePath(const Puzzle& puzzle, const Problem& pro
     // met, the path made of its two halves.
     const SlideBoard board{puzzle, problem, tray, cells, outlines, naming, initial, goals, stops};
     searched = searchSplit(board, search, kMaxSplits, path);
+    // the relaxed puzzle's path, replayed as the board's
+    if (searched && search.relaxedSearch && !path.empty()) {
+      replayPath(board, search, path);
+    }
   }
   if (!searched) {
     if (search.onLog) {

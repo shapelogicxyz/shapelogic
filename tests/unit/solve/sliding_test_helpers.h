@@ -813,6 +813,46 @@ inline GridBoard twoStopUnitBoard(bool far) {
                       {3, 1, far ? 2 : 8, 1, false}});
 }
 
+// The relaxed puzzle's path one move short of the board's (the plan's stage
+// 8), by hand, on the pieces of miniHeartBoard: three cells by two of 6 x 6.
+//   C H H      C: a cup open at the top, s, a small piece, in its pocket;
+//   . W W      H: the heart, open to the left and to the right; W: blocks.
+// The goal: the heart one cell to the left with s in its left pocket, the cup
+// below it. The cup slides down and leaves s at the top of the empty cell;
+// the heart, coming over it, holds it only at the left of the cell. The
+// relaxed puzzle takes 2 moves (s is anywhere in its cell), the board 3 (s
+// moved to the left of the cell first, or into the heart's pocket).
+inline GridBoard relaxedHeartBoard() {
+  const auto without = [](int w, const std::vector<std::array<int, 2>>& pockets) {
+    BoardCells cells;
+    for (int cy = 0; cy < 6; cy++) {
+      for (int cx = 0; cx < w; cx++) {
+        const bool hole = std::any_of(pockets.begin(), pockets.end(), [&](std::array<int, 2> p) {
+          return cx >= p[0] && cx < p[0] + 4 && cy >= p[1] && cy < p[1] + 4;
+        });
+        if (!hole) {
+          cells.emplace_back(cx, cy);
+        }
+      }
+    }
+    return cells;
+  };
+  BoardCells small;
+  for (int cy = 0; cy < 4; cy++) {
+    for (int cx = 0; cx < 4; cx++) {
+      small.emplace_back(cx, cy);
+    }
+  }
+  return gridBoardOf(18, 12,
+                     {without(12, {{0, 1}, {8, 1}}), without(6, {{1, 0}}), small, without(6, {}),
+                      without(6, {})},
+                     {{6, 0, 0, 0, true},
+                      {0, 0, 0, 6, true},
+                      {1, 0, 0, 1, false},
+                      {6, 6, 6, 6, true},
+                      {12, 6, 12, 6, true}});
+}
+
 // The board searched, and whether the search went from the goal as well.
 inline std::optional<Separation> searched(const GridBoard& g, SlideSearch& s, bool& fromGoal) {
   LevelSizes levels;

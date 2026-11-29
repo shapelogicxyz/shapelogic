@@ -536,8 +536,13 @@ struct JsonTotals {
   // from a saved search that keeps every level.
   unsigned int slideFromSaved = 0;
   // Sliding with --slide-relaxed: the solutions that are the relaxed
-  // puzzle's (its moves, and a path whose steps are not all moves).
+  // puzzle's path replayed on the board, and of the one "dotlevel" gives,
+  // its relaxed moves and the moves the replay added (with none added the
+  // board's fewest).
   unsigned int slideRelaxed = 0;
+  bool slideReplayed = false;
+  unsigned int slideRelaxedMoves = 0;
+  unsigned int slideAddedMoves = 0;
 };
 
 // Whether a solve ended because the position a paused solve held could not
@@ -874,7 +879,8 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
     // --slide-window-from-saved: the starts carried on from a saved search
     // that keeps every level, and why one could not be (nothing searched)
     unsigned int slideFromSaved = 0;
-    // starts whose solution is the relaxed puzzle's (--slide-relaxed)
+    // starts whose solution is the relaxed puzzle's path replayed
+    // (--slide-relaxed)
     unsigned int slideRelaxed = 0;
     std::string slideFromSavedRefused;
     std::atomic<unsigned long> seenAssemblies{0};
@@ -1036,16 +1042,31 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
               }
               if (countIt) {
                 solutions++;
-                // the relaxed puzzle's moves and path (--slide-relaxed)
+                // the relaxed puzzle's path replayed on the board
+                // (--slide-relaxed): how far it may be from the fewest moves
                 if (search.relaxedSearch) {
                   slideRelaxed++;
                   if (!o.json && (!o.quiet || o.allProblems)) {
-                    std::printf("relaxed: the moves are the relaxed puzzle's, and the steps "
-                                "of its path are not all moves of the board\n");
+                    if (search.addedMoves == 0) {
+                      std::printf("relaxed: %u moves in the relaxed puzzle, none added to "
+                                  "make its path the board's: the fewest moves\n",
+                                  search.relaxedMoves);
+                    } else {
+                      std::printf("relaxed: %u moves in the relaxed puzzle, %u added to make "
+                                  "its path the board's: at most %u more than the fewest\n",
+                                  search.relaxedMoves, search.addedMoves, search.addedMoves);
+                    }
                   }
                 }
                 if (o.json) {
+                  const std::string was = best.text;
                   best.consider(path->movesText());
+                  // the solution "dotlevel" gives: its relaxed moves, if any
+                  if (best.text != was) {
+                    json.slideReplayed = search.relaxedSearch;
+                    json.slideRelaxedMoves = search.relaxedMoves;
+                    json.slideAddedMoves = search.addedMoves;
+                  }
                 } else {
                   if (o.printAssembly) {
                     sl::cli::printAssembly(stdout, puzzle, problem, assembly);
@@ -1190,9 +1211,15 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
     if (json.slideFromSaved > 0) {
       std::printf(",\"fromSaved\":%u", json.slideFromSaved);
     }
-    // only when a solution is the relaxed puzzle's (--slide-relaxed): how many
+    // only when a solution is the relaxed puzzle's path replayed
+    // (--slide-relaxed): how many, and of the one "dotlevel" gives the
+    // relaxed puzzle's moves and those the replay added
     if (json.slideRelaxed > 0) {
       std::printf(",\"relaxed\":%u", json.slideRelaxed);
+    }
+    if (json.slideReplayed) {
+      std::printf(",\"relaxedMoves\":%u,\"addedMoves\":%u", json.slideRelaxedMoves,
+                  json.slideAddedMoves);
     }
     std::printf(",\"solvetime\":%.3f}\n", jsonSeconds);
   }

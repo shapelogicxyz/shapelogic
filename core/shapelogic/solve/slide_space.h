@@ -2698,7 +2698,8 @@ void placeChain(const SlideSpace<Key>& s, SlideMover<Key>& mover, const std::vec
 // in a cell with no block shown at the first of its stops there (at the
 // last, at a stop that fills its goal). Its steps are the relaxed puzzle's
 // moves, not all of them moves of the board: a piece so shown may have to
-// be moved to another of its stops first (the plan's stage 8 replays it).
+// be moved to another of its stops first (findSlidePath replays the path on
+// the board: replayRelaxed, slide_replay.h).
 template <class Key>
 void chainToPath(const SlideSpace<Key>& s, const std::vector<Key>& kept,
                  std::vector<SlideState>& path) {
