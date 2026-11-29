@@ -54,7 +54,7 @@ def test_help_and_mistakes() -> None:
     r = run("--help", "slider")
     check("help sliding", "sliding puzzles:" in r.stdout and "--nested-slides" in r.stdout and
           "--slide-max-depth N" in r.stdout and "--slide-window N" in r.stdout and
-          "--slide-meeting-only" in r.stdout and
+          "--slide-meeting-only" in r.stdout and "--slide-window-from-saved" in r.stdout and
           "Sliding Puzzle Solver" in r.stdout and "Fast" not in r.stdout, r.stdout[-200:])
     r = run("-h", "stacking")
     check("help stacking", "stacking puzzles:" in r.stdout and "Panex Solver" in r.stdout and
@@ -285,6 +285,59 @@ def test_sliding() -> None:
     r = run("--slide-window", "3", CUBE)
     check("--slide-window on a brick puzzle", r.returncode == 2 and
           "--slide-window is for sliding puzzles; this is a brick puzzle" in r.stderr, r.stderr)
+    # a saved search that keeps every level, carried on with a window of
+    # levels from where it stopped: it is left as it is, every file of it
+    slides = Path(ENV["SHAPELOGIC_SLIDE_DIR"])
+
+    def files() -> list[tuple[str, int, int]]:
+        return sorted((str(p.relative_to(slides)), p.stat().st_size, p.stat().st_mtime_ns)
+                      for p in slides.rglob("*") if p.is_file())
+
+    r = run("--json", "--nested-slides", "--slide-max-depth", "20", nested)
+    j = json.loads(r.stdout) if r.returncode == 0 else {}
+    check("saved to 20, every level kept", j.get("cut") == 1 and j.get("saved") is True,
+          f"{r.returncode} {r.stdout!r}")
+    kept = files()
+    r = run("-d", "--nested-slides", "--slide-trace", "--slide-window", "3", "--slide-window-from-saved",
+            nested)
+    check("--slide-window-from-saved", r.returncode == 0 and "level: 47" in r.stdout and
+          "carried on with a window of 3 levels from the saved search in " in r.stdout and
+          ", which is left as it is\n" in r.stdout and
+          "is carried on with a window of 3 levels in " in r.stderr and
+          "the start end 10 moves deep, the goal end 10" in r.stderr and
+          "INFO: Carried on the saved search in " in r.stderr and
+          "INFO: The two halves of the path are joined: 47 moves" in r.stderr and files() == kept,
+          f"{r.returncode} {r.stdout[-300:]!r} {r.stderr[-300:]!r}")
+    # stopped with the window, the same command carries the window's own on
+    r = run("--json", "--nested-slides", "--slide-window", "3", "--slide-window-from-saved",
+            "--slide-max-depth", "30", nested)
+    j = json.loads(r.stdout) if r.returncode == 0 else {}
+    check("--slide-window-from-saved, stopped", j.get("cut") == 1 and j.get("saved") is True and
+          j.get("fromSaved") == 1, f"{r.returncode} {r.stdout!r}")
+    r = run("--json", "--nested-slides", "--slide-trace", "--slide-window", "3", "--slide-window-from-saved",
+            nested)
+    j = json.loads(r.stdout) if r.returncode == 0 else {}
+    check("--slide-window-from-saved, carried on", j.get("dotlevel") == "47" and j.get("solutions") == 1 and
+          "fromSaved" not in j and "INFO: Carried on the saved search in " in r.stderr and
+          files() == kept, f"{r.returncode} {r.stdout!r}")
+    # the saved search that keeps every level goes on as ever
+    r = run("--json", "--nested-slides", "--slide-trace", nested)
+    check("every level kept, carried on after", r.returncode == 0 and
+          json.loads(r.stdout).get("dotlevel") == "47" and "INFO: Carried on the saved search in " in r.stderr and
+          files() == [], f"{r.returncode} {r.stdout!r}")
+    # nothing saved to carry on: refused, nothing searched
+    r = run("-d", "--nested-slides", "--slide-window", "3", "--slide-window-from-saved", nested)
+    check("--slide-window-from-saved with nothing saved", r.returncode == 1 and "level:" not in r.stdout and
+          "shapelogic_cli: --slide-window-from-saved: There is no saved search of this start" in r.stderr and
+          files() == [], f"{r.returncode} {r.stdout!r} {r.stderr!r}")
+    for args, text in ((["--slide-window-from-saved"], "--slide-window-from-saved needs --slide-window N"),
+                       (["--slide-window", "3", "--slide-window-from-saved", "--restart"],
+                        "--slide-window-from-saved carries a saved search on, and --restart throws")):
+        r = run("--nested-slides", *args, nested)
+        check(f"refused {args}", r.returncode == 2 and text in r.stderr, f"{r.returncode} {r.stderr!r}")
+    r = run("--slide-window-from-saved", CUBE)
+    check("--slide-window-from-saved on a brick puzzle", r.returncode == 2 and
+          "--slide-window-from-saved is for sliding puzzles; this is a brick puzzle" in r.stderr, r.stderr)
     r = run("-q", "-d", "--partial-nested", nested)
     check("partially nested", "1 solutions" in r.stdout, r.stdout)
     # optimized paths: a 4x5 tray fits no grid, so every stop is searched;

@@ -356,6 +356,7 @@ sl::sliding::SlidingOptions slidingOptions(const Options& o) {
   s.maxDepth = o.slideMaxDepth;
   s.window = o.slideWindow;
   s.meetingOnly = o.slideMeetingOnly;
+  s.windowFromSaved = o.slideWindowFromSaved;
   return s;
 }
 
@@ -526,6 +527,9 @@ struct JsonTotals {
   unsigned int slideMet = 0;
   unsigned int slideMetStart = 0;
   unsigned int slideMetGoal = 0;
+  // Sliding with --slide-window-from-saved: the starts carried on in this run
+  // from a saved search that keeps every level.
+  unsigned int slideFromSaved = 0;
 };
 
 // Whether a solve ended because the position a paused solve held could not
@@ -859,6 +863,10 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
     unsigned int slideMet = 0;
     unsigned int slideMetStart = 0;
     unsigned int slideMetGoal = 0;
+    // --slide-window-from-saved: the starts carried on from a saved search
+    // that keeps every level, and why one could not be (nothing searched)
+    unsigned int slideFromSaved = 0;
+    std::string slideFromSavedRefused;
     std::atomic<unsigned long> seenAssemblies{0};
     // a take-apart gave up at the depth a disassembly may have: no count of
     // solutions is true then, so the run ends in that error
@@ -946,6 +954,20 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
             traceSlide(o, search);
             const std::optional<sl::Separation> path =
                 sl::sliding::findSlidePath(puzzle, problem, assembly, search);
+            if (search.fromSavedRefused) {
+              // --slide-window-from-saved with nothing it can carry on:
+              // nothing searched, nothing changed, and the run ends here
+              slideFromSavedRefused = search.error;
+              return false;
+            }
+            if (!search.convertedFrom.empty()) {
+              slideFromSaved++;
+              if (!o.json) {
+                std::printf("carried on with a window of %u levels from the saved search in %s, "
+                            "which is left as it is\n",
+                            o.slideWindow, search.convertedFrom.c_str());
+              }
+            }
             if (search.outcome == sl::sliding::SlideOutcome::Memory ||
                 search.outcome == sl::sliding::SlideOutcome::Disk ||
                 search.outcome == sl::sliding::SlideOutcome::Stopped) {
@@ -1039,6 +1061,11 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
       std::fprintf(stderr, "shapelogic_cli: %s\n", sl::Disassembler::tooDeepMessage().c_str());
       return kExitError;
     }
+    if (!slideFromSavedRefused.empty()) {
+      std::fprintf(stderr, "shapelogic_cli: --slide-window-from-saved: %s\n",
+                   slideFromSavedRefused.c_str());
+      return kExitError;
+    }
     if (end != sl::RunEnd::Finished && !slideSaved && !slideDepthStop) {
       std::fprintf(stderr, "shapelogic_cli: the search stopped before its end\n");
       return kExitError;
@@ -1064,6 +1091,7 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
         }
         json.slideMet += slideMet;
       }
+      json.slideFromSaved += slideFromSaved;
     } else {
       std::printf("%lu assemblies and %lu solutions found with %llu iterations in %.3f seconds",
                   assemblies, solutions,
@@ -1138,6 +1166,10 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
       std::printf(",\"met\":{\"starts\":%u,\"moves\":%u,\"fromStart\":%u,\"fromGoal\":%u}",
                   json.slideMet, json.slideMetStart + json.slideMetGoal, json.slideMetStart,
                   json.slideMetGoal);
+    }
+    // only when a start was carried on from a saved search that keeps every level
+    if (json.slideFromSaved > 0) {
+      std::printf(",\"fromSaved\":%u", json.slideFromSaved);
     }
     std::printf(",\"solvetime\":%.3f}\n", jsonSeconds);
   }
@@ -1492,7 +1524,7 @@ int run(int argc, char** argv) {
 
   const PuzzleKind kind = puzzleKind(puzzle);
   if ((o.verticalMoves || o.anyOrientation || o.optimizedPaths || o.slideGrid > 1 ||
-       o.slideMaxDepth > 0 || o.slideWindow > 0) &&
+       o.slideMaxDepth > 0 || o.slideWindow > 0 || o.slideWindowFromSaved) &&
       kind != PuzzleKind::Sliding) {
     std::fprintf(stderr, "shapelogic_cli: %s is for sliding puzzles; this is a %s puzzle\n",
                  o.verticalMoves       ? "--vertical-moves"
@@ -1500,8 +1532,20 @@ int run(int argc, char** argv) {
                  : o.optimizedPaths    ? "--optimized-paths"
                  : o.slideGrid > 1     ? "--slide-grid"
                  : o.slideMaxDepth > 0 ? "--slide-max-depth"
-                                       : "--slide-window",
+                 : o.slideWindow > 0   ? "--slide-window"
+                                       : "--slide-window-from-saved",
                  kindName(kind));
+    return kExitUsage;
+  }
+  // It carries a saved search on with a window of levels: it needs the
+  // window, and --restart would throw that saved search away first.
+  if (o.slideWindowFromSaved && (o.slideWindow == 0 || o.restart)) {
+    std::fputs(o.slideWindow == 0
+                   ? "shapelogic_cli: --slide-window-from-saved needs --slide-window N: it "
+                     "carries a saved search on with a window of N levels\n"
+                   : "shapelogic_cli: --slide-window-from-saved carries a saved search on, and "
+                     "--restart throws the saved searches away: give one of them\n",
+               stderr);
     return kExitUsage;
   }
   // A window of two levels has none to look the repeats of the moves that

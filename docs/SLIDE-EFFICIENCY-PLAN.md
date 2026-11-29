@@ -203,7 +203,7 @@ From AGENTS.md, CLAUDE.md and the user's standing instructions.
 - [x] Stage 2: window of levels, meeting board only (Fable 5.2 High)
 - [x] Stage 3: split in half: the path from the meeting board (Fable 5.2 High)
 - [x] Checkpoint A: review of stages 2 and 3 (Fable 5.2 High; fixes under stage 3)
-- [ ] Stage 4: carry a saved full search on in window mode (Opus 5.5 High)
+- [x] Stage 4: carry a saved full search on in window mode (Opus 5.5 High)
 - [ ] Stage 5: the cell model and its 64-bit rank (Fable 5.2 High)
 - [ ] Stage 6: ranked keys in the level search (Opus 5.5 High)
 - [ ] Stage 7: relaxed mode: moves both ways (Fable 5.2 High)
@@ -793,6 +793,107 @@ the test makes its own.
 same scratch folder: it goes on from 80.
 
 **Commit message.** `Sliding efficiency 4: a saved full search carried on in window mode`
+
+Done (2026-11-29): `convertToWindow(full, windowed, window, problemKey,
+fullKey, windowKey, copy)` (`slide_saved.cpp`, declared in `slide_store.h`;
+more arguments than the stage's `(folder, window)`: the keys check whose
+search it is and name the new state, `copy` is the tests'). It reads the
+full search's state and refuses one that is not `BTSLSV02` (damaged or of
+another start, a window or meeting state, without nested slides, from the
+start alone or with an interval), takes each end's newest `window` levels
+(the newest two as they are, the ones before from `stored`, every level
+named or it is refused), hard-links them (`create_hard_link`, else
+`copy_file`) into `<window folder>.making`, writes its `BTSLSV03` state
+(the counts and the next file number carried on, the edge count 0) and
+renames the folder into place, so a run cut short never leaves a half-made
+window folder under the window's name; on any failure that folder goes and
+the full search's folder is never written to. The switch is
+`SlideSettings::windowFromSaved` (no part of a name, `slideNaming` says
+why; the session gets it through `slideSearchFor` for stage 10; a half
+never has it), with `SlideSearch::copySavedLevels` (tests), and the out
+fields `convertedFrom` and `fromSavedRefused`. Where it acts:
+`tableSearch` (`savedForWindow`, `windowFromSaved`, `refuseFromSaved` in
+`slide_level_search.h`): with a window asked for and `resume`, the window's
+own saved search is carried on as ever; else the full search of the same
+tables is named (`searchKeyOf`, split out of `nameSpace`, the same bytes,
+the window left out) and, saved, converted with the level search's own
+window (`windowOf`, now also what `LevelSearch::run` uses), and the level
+search then resumes it as any window search. Refused (nothing searched,
+nothing changed): outcome Disk, `fromSavedRefused`, `savedUnread` when a
+saved search is there, why in `error` and an Error log line; a start with
+neither saved search is refused too (in the first attempt that would
+search from the first move), so the switch never starts a search afresh.
+`tableProbe` answers a saved-only probe Searched where a convertible full
+search is saved. The disk budget counts the window folder's hard-linked
+bytes as not its own (`sharedFileBytes`: deleting a link frees nothing),
+in `setDiskBudget`; normal mode has no links there, so nothing changes. An
+Info line tells the conversion (depths, files, bytes, linked or copied).
+CLI `--slide-window-from-saved` (needs `--slide-window N`, refused with
+`--restart`, which would throw the saved search away, and on other puzzle
+kinds): a line `carried on with a window of N levels from the saved search
+in …, which is left as it is`; a refusal prints `shapelogic_cli:
+--slide-window-from-saved: <why>` and exits 1; `--json` adds `fromSaved`
+(starts converted in the run). Help text, the guide's command-line page
+(option row, a paragraph in "A window of levels", the JSON field) and
+ARCHITECTURE.md (two map lines, the saved-search rule, shortened to stay
+within the 500-line limit) say it.
+Tests added: `test_sliding_saved.cpp` "a saved search that keeps every
+level is carried on with a window of levels" (`[window][resume][parallel]`,
+5.1 s in the dev build, not `[slow]`, like the window cases beside it):
+`settledHeartBoard(284)` saved with every level at 1, 2, 3, moves-3 and
+moves-1 moves, between two levels and in the middle of one, the levels
+linked and (three cases) copied; made and stopped at once at its depth
+(`BTSLSV03`, at most 7 files, each the full search's size, link count 2 or
+1, the visited count carried), then carried on: the path's moves, every step
+a slide, as many arrangements visited and the same level lines as a window
+search from the first move (halves included); the full folder's every
+file's size, last write time and bytes unchanged throughout, and afterwards
+carried on without the window to the full run's path and visited count;
+made and carried on in one run; a board with no path carried on to NoPath
+with the full search's visited count; refused with nothing changed: no
+saved search, one from the start alone (`meetFrom` keeps the goal end from
+beginning under the same name), a damaged state, a missing level, one
+without nested slides. `tests/cli/test_cli.py`: the help, saved to 20 then
+carried on with `--slide-window 3 --slide-window-from-saved` (47 moves,
+both texts, the full folder's files unchanged), stopped at 30 and carried on
+by the same command (`fromSaved` 1, then absent), the full search carried on
+after it, the refusal with nothing saved (exit 1), the usage refusals. Seen
+failing with the conversion turned off in place (`savedForWindow` returning
+Off at once: 122 failed checks of the unit case, 3 CLI checks), then put
+back.
+Checks, after the last code change: `just test-all` 78/78 (256 s; the run
+before failed only the architecture map's 500-line limit, fixed by
+shortening the rule); `just regress --tier
+sliding` 25 of 34 compared, 0 differ (54 s); `just regress-text --tier all`
+134/134 (16 s); `just check` on the changed sources and the slide sources
+that include the changed headers (11 files) clean; `spelling.test.ts`
+passes; `just site-demo` (31 s, the demo rebuilt for the core change),
+`just site-demo --check` (41 s) and `just site-build` pass. Not run:
+`just test-asan`, `just test-tsan` and the `--threads 1` regression (no
+threaded code changed: the conversion runs before the level search, which
+resumes the folder as any saved window search).
+Numbers (release, one run at a time). Try it: Board 1 to 80 with every
+level kept (5.0 s, 62 MB in 85 files), then `--slide-window 3
+--slide-window-from-saved --slide-max-depth 90`: 6 files, 25.6 MB linked
+(no disk taken), taken up in 0.0 s, on from 40 + 40 to 45 + 45 in 10.0 s
+(RSS 558 MB), its folder 71 MB beside the full one's 62 MB, which `stat`
+(size, mtime, link count) shows unchanged; levels 41 to 45 and their
+one-way counts equal the full search carried on from 80 to 90 (start 45:
+2,989,176, as stage 0's baseline). Normal mode no slower: `bench.py
+--session --old-bin` main's CLI, two runs, every row 0.98 to 1.05
+(pentomino 6x10 one thread 0.941 against 0.938 s; brick solves the change
+does not reach); Board 1 from both ends without a window, the
+trace's time at goal level 45, old/new alternated in both orders: old
+13.5, 13.6, 13.9, 13.9, 13.8, 14.1 s, new 13.8, 14.0, 14.1, 13.6, 13.9,
+14.0 s.
+Differs from the stage: the function's arguments (above); a start with no
+saved search at all is refused as well (the stage names only a saved
+search of the wrong kind); a refusal exits the CLI with 1, not 0; beyond
+the stage, the `.making` folder, `sharedFileBytes` in the budget, the
+`--restart` refusal and `--json` `fromSaved`. For stage 10: the session
+passes `windowFromSaved` through but tells a refusal only as a Disk outcome
+with `savedUnread`; `savedFromStartAlone` with the switch answers as for a
+search that would be carried on.
 
 ## Stage 5: the cell model and its 64-bit rank
 

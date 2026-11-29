@@ -116,6 +116,9 @@ struct Options {
   /// --slide-meeting-only: with --slide-window, the search ends where its two
   /// ends meet and makes no path
   bool slideMeetingOnly = false;
+  /// --slide-window-from-saved: with --slide-window, a start whose search
+  /// was saved keeping every level is carried on with the window from there
+  bool slideWindowFromSaved = false;
   // the Panex search's (SHAPELOGIC_NO_TOWER_RULE, SHAPELOGIC_PANEX_LOG)
   bool noTowerRule = false;  ///< --no-tower-rule: the classic tower searched too
   bool panexLog = false;     ///< --panex-log: each level of a Panex search on stderr

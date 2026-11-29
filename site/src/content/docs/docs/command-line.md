@@ -173,6 +173,7 @@ The tool has four modes. Which one runs depends on the options:
 | `--restart` | Throw away the saved searches of this problem's starts and start over. |
 | `--slide-max-depth N` | Stop the search before it goes past `N` moves (both ends together), saved, so that test runs end at the same depth. A larger `N`, or none, carries it on. |
 | `--slide-window N` | A search from both ends keeps only its newest `N` levels at each end (2 or more, and 3 or more with `--nested-slides` unless `--slide-max-depth` is given; 0, the default, keeps every level): far less disk. The path is made of two halves that join where the ends meet. See [A window of levels](#a-window-of-levels). |
+| `--slide-window-from-saved` | With `--slide-window N`: carry on a search saved without the window (from both ends, with `--nested-slides`) with the window, from the depth it reached. The saved search is left as it is. See [A window of levels](#a-window-of-levels). |
 
 ### Stacking puzzles
 
@@ -603,6 +604,27 @@ nor disturbs it. Once the two ends have met, what is saved is the
 arrangement they met at, not the levels; a search stopped in one of the
 halves is carried on in that half.
 
+A search saved without the option is not lost when you want the window
+after all. `--slide-window N --slide-window-from-saved` carries it on with
+the window from the depth it reached: the newest `N` levels it made at each
+end become the window's, in a folder of the window's own. Where the disk can
+(one volume that has links to files, as macOS, Linux and Windows disks do)
+they are links to the saved search's files, which take no more disk and no
+time; otherwise they are copied. The tool says so:
+
+```text
+carried on with a window of 3 levels from the saved search in …/slide-7dba74cb5b63261e, which is left as it is
+```
+
+The saved search without the window is left exactly as it was, so you can
+still carry it on without the option. Delete its folder when you no longer
+want it: until then it keeps the disk it took. From then on the window's own saved search is the one the same command carries
+on. A search that was saved from the start alone, or without
+`--nested-slides`, cannot be carried on so, and neither can a start with no
+saved search: nothing is searched, and the tool says why and exits with
+status 1. `--restart` would throw the saved search away, so the two cannot
+be given together.
+
 `--slide-meeting-only` ends the search where the two ends meet: the tool
 says how many moves the goal is from the start, and prints no solution.
 
@@ -808,6 +830,7 @@ problem: the one `-o n` names, 0 by default.
 | `reason` | string | Only with `cut`: why the search stopped (its disk space filled, a file that could not be written, its memory limit). |
 | `saved` | boolean | Only with `cut`: the search was saved, and the same command carries it on. |
 | `met` | object | Only when a search with `--slide-window` and `--slide-meeting-only` ended where its two ends met: `starts` (how many start layouts did), and of the one with the fewest moves `moves`, `fromStart` and `fromGoal`. No path is made, so `"solutions": 0` is no proof here either. |
+| `fromSaved` | number | Only with `--slide-window-from-saved`: how many start layouts were carried on with the window from a search saved without it in this run. |
 
 - **The best solution** is the one with the highest level, then the most total
   moves. Among equals, the first found is kept. For sliding and stacking

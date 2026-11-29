@@ -253,6 +253,20 @@ struct SlideSettings {
   /// two ends meet (SlideOutcome::Met, SlideSearch::meeting), and the path's
   /// two halves are not searched. Its saved search goes as it ends.
   bool meetingOnly = false;
+  /// With a window of levels and `resume`: where this start has no saved
+  /// search with the window but one that keeps every level (a search from
+  /// both ends with nested slides, saved as any is), the search with the
+  /// window is made from it and carried on from its depth: a folder of its
+  /// own name gets the newest `window` levels of each end, as hard links to
+  /// the saved search's files where the volume has them (no disk taken),
+  /// else as copies, and the state that names them. The saved search that
+  /// keeps every level is left as it was; deleting it is the user's choice.
+  /// A start with neither saved search, or whose saved search is not such a
+  /// search, is refused: nothing is searched, and the outcome is Disk with
+  /// SlideSearch::fromSavedRefused and why in error. Where the search with
+  /// the window is saved already, that is carried on. No part of a
+  /// search's name: it says where a search begins, not which it is.
+  bool windowFromSaved = false;
 };
 
 /// The least window of levels (SlideSettings::window): the level being
@@ -438,6 +452,9 @@ struct SlideSearch : SlideSettings {
   /// that keeps every level a budget of its own, to see one that outgrows
   /// it searched with a window and split again. Empty for none.
   std::function<void(SlideSearch&, bool)> onHalf;
+  /// For the tests: windowFromSaved copies the saved search's levels where
+  /// it would link them, as on a volume without hard links.
+  bool copySavedLevels = false;
 
   /// Out: how the search ended, and how many arrangements it visited.
   SlideOutcome outcome = SlideOutcome::NoPath;
@@ -504,6 +521,13 @@ struct SlideSearch : SlideSettings {
   /// With Met that is all there is; with Found the path was made of the two
   /// halves that join there.
   std::optional<SlideMeeting> meeting;
+  /// Out, with windowFromSaved: the folder of the saved search that keeps
+  /// every level which the search with a window of levels was made from in
+  /// this run (left as it was); empty when none was.
+  std::string convertedFrom;
+  /// Out, with windowFromSaved: the search was refused (see there), and
+  /// nothing was searched or changed; error says why.
+  bool fromSavedRefused = false;
   /// Out: what went wrong, for Disk.
   std::string error;
   /// Out, for Disk: the budget was held to the disk's free space, or a

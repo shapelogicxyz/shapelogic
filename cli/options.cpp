@@ -211,6 +211,16 @@ void usage(HelpKind kind) {
         "          same number of moves. A search from the start alone ignores it.\n"
         "          Its saved search is its own: the same command carries it on, in\n"
         "          the half it stopped in when the ends had met.\n"
+        "  --slide-window-from-saved\n"
+        "          with --slide-window N: a search saved without the option (from both\n"
+        "          ends, with --nested-slides) is carried on with the window from the\n"
+        "          depth it reached: its newest N levels at each end become the\n"
+        "          window's (links to its files, no disk taken, where the volume has\n"
+        "          them; else copies). The saved search is left as it is: delete it\n"
+        "          when it is no longer wanted. Once carried on, the window's own\n"
+        "          saved search is what the same command carries on. Without a saved\n"
+        "          search, or with one that cannot be carried on so, nothing is\n"
+        "          searched and the tool says why.\n"
         "\n  Switches for benchmarks and comparisons (the answers stay the same):\n"
         "  --slide-legacy   the original search over text keys\n"
         "  --slide-apart    like pieces told apart instead of searched as one\n"
@@ -457,6 +467,8 @@ std::optional<int> parseArgs(int argc, char** argv, Options& o) {
       o.slideOneEnd = true;
     } else if (a == "--slide-meeting-only") {
       o.slideMeetingOnly = true;
+    } else if (a == "--slide-window-from-saved") {
+      o.slideWindowFromSaved = true;
     } else if (a == "--slide-compress") {
       unsigned int level = 0;
       if (!hasValue || !parseCount(argv[i + 1], &level) || level > 19) {

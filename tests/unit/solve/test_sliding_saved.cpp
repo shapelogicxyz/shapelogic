@@ -1080,6 +1080,312 @@ std::size_t filesIn(const std::filesystem::path& folder) {
 
 }  // namespace
 
+namespace {
+
+// A folder's files as they are: each one's size, last write time and bytes.
+struct FileSnapshot {
+  std::uintmax_t size = 0;
+  std::filesystem::file_time_type written;
+  std::string bytes;
+  bool operator==(const FileSnapshot&) const = default;
+};
+
+std::map<std::string, FileSnapshot> snapshot(const std::filesystem::path& folder) {
+  std::map<std::string, FileSnapshot> out;
+  for (const auto& e : std::filesystem::directory_iterator(folder)) {
+    FileSnapshot& f = out[e.path().filename().string()];
+    f.size = e.file_size();
+    f.written = e.last_write_time();
+    std::ifstream in(e.path(), std::ios::binary);
+    std::ostringstream all;
+    all << in.rdbuf();
+    f.bytes = all.str();
+  }
+  return out;
+}
+
+// The folders in a work folder, by name.
+std::set<std::string> foldersIn(const std::filesystem::path& dir) {
+  std::set<std::string> out;
+  std::error_code ec;
+  for (const auto& e : std::filesystem::directory_iterator(dir, ec)) {
+    out.insert(e.path().filename().string());
+  }
+  return out;
+}
+
+}  // namespace
+
+// A saved search that keeps every level, from both ends with nested slides,
+// is carried on with a window of levels (SlideSettings::windowFromSaved):
+// its newest levels at each end become the window's, as links to its files
+// (or copies), in a folder of the window's own name; the search goes on
+// from the depth it was saved at to the path of a run that was never
+// stopped, with as many arrangements visited as a search with the window
+// from the first move, level for level. The saved search is left as it
+// was, every file of it, and is carried on as ever afterwards. One that is
+// not such a search, or none at all, is refused, and nothing is searched
+// or changed.
+TEST_CASE("sliding: a saved search that keeps every level is carried on with a window of levels",
+          "[sliding][window][resume][parallel]") {
+  const ScratchDir scratch("slidefromsaved");
+  const std::filesystem::path dir = scratch.path() / "work";
+  const unsigned int window = 3;
+  auto keeping = [] {
+    SlideSearch s = nestedSearch(3);
+    s.threads = 2;
+    return s;
+  };
+  auto windowed = [&](bool copy) {
+    SlideSearch s = keeping();
+    s.threads = 3;
+    s.window = window;
+    s.windowFromSaved = true;
+    s.copySavedLevels = copy;
+    s.workDir = dir.string();
+    return s;
+  };
+  // a board both of whose ends come back to arrangements by one-way moves,
+  // with copies of a piece
+  const GridBoard g = settledHeartBoard(284);
+  SlideSearch straight = keeping();
+  LevelSizes all;
+  all.watch(straight);
+  const std::optional<Separation> whole = findSlidePath(g.puz, g.pr(), *g.start, straight);
+  REQUIRE(whole.has_value());
+  REQUIRE(all.fromGoal());
+  const unsigned int moves = whole->getMoves();
+  REQUIRE(moves >= 14);
+  // with the window from the first move: its levels, then the halves'
+  SlideSearch fresh = windowed(false);
+  fresh.windowFromSaved = false;
+  fresh.workDir.clear();
+  LevelSizes freshLevels;
+  freshLevels.watch(fresh);
+  const std::optional<Separation> freshPath = findSlidePath(g.puz, g.pr(), *g.start, fresh);
+  REQUIRE(freshPath.has_value());
+  REQUIRE(freshPath->getMoves() == moves);
+  REQUIRE(freshLevels.lines.size() > moves);
+  // (the level the ends meet at has no line)
+  CHECK(std::vector<std::string>(freshLevels.lines.begin(),
+                                 freshLevels.lines.begin() +
+                                     static_cast<std::ptrdiff_t>(all.lines.size())) == all.lines);
+  const std::string fullFolder =
+      (dir / searchName(g.puz, g.pr(), *g.start, keeping()).folder).string();
+  const std::string windowFolder =
+      (dir / searchName(g.puz, g.pr(), *g.start, windowed(false)).folder).string();
+  REQUIRE(fullFolder != windowFolder);
+
+  for (const bool copy : {false, true}) {
+    for (const bool betweenLevels : {true, false}) {
+      for (const unsigned int depth : {1U, 2U, 3U, moves - 3U, moves - 1U}) {
+        // (copies: a few, between two levels)
+        if (copy && (!betweenLevels || depth == 1U || depth == moves - 3U)) {
+          continue;
+        }
+        INFO("stopped " << depth << " moves deep, "
+                        << (betweenLevels ? "between two levels" : "in the middle of a level")
+                        << (copy ? ", the levels copied" : ", the levels linked"));
+        LevelSizes levels;
+        StopSource stop;
+        SlideSearch first = keeping();
+        first.workDir = dir.string();
+        if (betweenLevels) {
+          first.maxDepth = depth;
+        } else {
+          first.stop = stop.token();
+          first.onDepth = [&](std::uint64_t at) {
+            if (at >= depth) {
+              stop.request(StopKind::Pause);
+            }
+          };
+        }
+        levels.watch(first);
+        CHECK_FALSE(findSlidePath(g.puz, g.pr(), *g.start, first).has_value());
+        REQUIRE(first.outcome == SlideOutcome::Stopped);
+        REQUIRE(first.saved);
+        CHECK(first.depth == depth);
+        CHECK(stateMagic(fullFolder) == "BTSLSV02");
+        const std::map<std::string, FileSnapshot> was = snapshot(fullFolder);
+
+        // made, and stopped at once (at the depth it is made at: nothing
+        // searched), to look at what it holds
+        SlideSearch made = windowed(copy);
+        made.maxDepth = depth;
+        CHECK_FALSE(findSlidePath(g.puz, g.pr(), *g.start, made).has_value());
+        REQUIRE(made.outcome == SlideOutcome::Stopped);
+        CHECK(made.resumed);
+        CHECK(made.saved);
+        CHECK(made.convertedFrom == fullFolder);
+        CHECK(made.visited == first.visited);
+        CHECK(foldersIn(dir) == std::set<std::string>{
+                                    std::filesystem::path(fullFolder).filename().string(),
+                                    std::filesystem::path(windowFolder).filename().string()});
+        CHECK(stateMagic(windowFolder) == "BTSLSV03");
+        CHECK(filesIn(windowFolder) >= 2);
+        CHECK(filesIn(windowFolder) <= 2 * window + 1);
+        for (const auto& e : std::filesystem::directory_iterator(windowFolder)) {
+          const std::string name = e.path().filename().string();
+          if (name == "state.bin") {
+            continue;
+          }
+          INFO(name);
+          REQUIRE(was.contains(name));
+          CHECK(e.file_size() == was.at(name).size);
+          CHECK(std::filesystem::hard_link_count(e.path()) == (copy ? 1U : 2U));
+        }
+        CHECK(snapshot(fullFolder) == was);
+
+        // carried on: its own saved search now, to the path
+        SlideSearch rest = windowed(copy);
+        levels.watch(rest);
+        const std::optional<Separation> path = findSlidePath(g.puz, g.pr(), *g.start, rest);
+        REQUIRE(path.has_value());
+        CHECK(rest.resumed);
+        CHECK(rest.convertedFrom.empty());
+        CHECK(rest.outcome == SlideOutcome::Found);
+        CHECK(path->getMoves() == moves);
+        checkGridPath(g, *path);
+        CHECK(rest.visited == fresh.visited);
+        CHECK(levels.lines == freshLevels.lines);
+        CHECK(foldersIn(dir) ==
+              std::set<std::string>{std::filesystem::path(fullFolder).filename().string()});
+        CHECK(snapshot(fullFolder) == was);
+
+        // and the saved search that keeps every level is carried on as ever
+        SlideSearch kept = keeping();
+        kept.workDir = dir.string();
+        const std::optional<Separation> keptPath = findSlidePath(g.puz, g.pr(), *g.start, kept);
+        REQUIRE(keptPath.has_value());
+        CHECK(kept.resumed);
+        CHECK(placesAlong(*keptPath) == placesAlong(*whole));
+        CHECK(kept.visited == straight.visited);
+        CHECK(std::filesystem::is_empty(dir));
+      }
+    }
+  }
+
+  // Made and carried on in one run, not stopped: the same path.
+  {
+    SlideSearch first = keeping();
+    first.workDir = dir.string();
+    first.maxDepth = 7;
+    CHECK_FALSE(findSlidePath(g.puz, g.pr(), *g.start, first).has_value());
+    REQUIRE(first.saved);
+    SlideSearch rest = windowed(false);
+    rest.autosaveEveryLevel = true;
+    const std::optional<Separation> path = findSlidePath(g.puz, g.pr(), *g.start, rest);
+    REQUIRE(path.has_value());
+    CHECK(rest.convertedFrom == fullFolder);
+    CHECK(path->getMoves() == moves);
+    CHECK(rest.visited == fresh.visited);
+    checkGridPath(g, *path);
+    std::filesystem::remove_all(dir);
+  }
+
+  // A board with no path: carried on to the end of every arrangement.
+  {
+    const GridBoard none = swappedBlocks();
+    SlideSearch every = keeping();
+    CHECK_FALSE(findSlidePath(none.puz, none.pr(), *none.start, every).has_value());
+    REQUIRE(every.outcome == SlideOutcome::NoPath);
+    SlideSearch first = keeping();
+    first.workDir = dir.string();
+    first.maxDepth = 4;
+    CHECK_FALSE(findSlidePath(none.puz, none.pr(), *none.start, first).has_value());
+    REQUIRE(first.saved);
+    SlideSearch rest = windowed(false);
+    rest.maxDepth = 200;  // (a guard: a window of 3 ends on this board)
+    CHECK_FALSE(findSlidePath(none.puz, none.pr(), *none.start, rest).has_value());
+    CHECK(rest.outcome == SlideOutcome::NoPath);
+    CHECK_FALSE(rest.convertedFrom.empty());
+    CHECK(rest.visited == every.visited);
+    std::filesystem::remove_all(dir);
+  }
+
+  // Refused, with nothing searched or changed. Nothing saved at all:
+  {
+    std::filesystem::create_directories(dir);
+    SlideSearch none = windowed(false);
+    CHECK_FALSE(findSlidePath(g.puz, g.pr(), *g.start, none).has_value());
+    CHECK(none.outcome == SlideOutcome::Disk);
+    CHECK(none.fromSavedRefused);
+    CHECK_FALSE(none.savedUnread);
+    CHECK(none.visited == 0);
+    CHECK(none.error.find("There is no saved search of this start") != std::string::npos);
+    CHECK(std::filesystem::is_empty(dir));
+  }
+  // a saved search that is not one from both ends, or not whole: each kept
+  // as it was, and no folder of the window's made
+  const auto refused = [&](const std::string& why) {
+    INFO(why);
+    const std::map<std::string, FileSnapshot> was = snapshot(fullFolder);
+    SlideSearch s = windowed(false);
+    CHECK_FALSE(findSlidePath(g.puz, g.pr(), *g.start, s).has_value());
+    CHECK(s.outcome == SlideOutcome::Disk);
+    CHECK(s.fromSavedRefused);
+    CHECK(s.savedUnread);
+    CHECK(s.visited == 0);
+    CHECK(s.error.find(why) != std::string::npos);
+    CHECK(foldersIn(dir) ==
+          std::set<std::string>{std::filesystem::path(fullFolder).filename().string()});
+    CHECK(snapshot(fullFolder) == was);
+    std::filesystem::remove_all(dir);
+  };
+  {
+    // from the start alone (the goal end not begun: the same search's name)
+    SlideSearch first = keeping();
+    first.workDir = dir.string();
+    first.meetFrom = 1000000000;
+    first.maxDepth = 5;
+    CHECK_FALSE(findSlidePath(g.puz, g.pr(), *g.start, first).has_value());
+    REQUIRE(first.saved);
+    refused("was searched from the start alone");
+  }
+  {
+    // damaged
+    SlideSearch first = keeping();
+    first.workDir = dir.string();
+    first.maxDepth = 5;
+    CHECK_FALSE(findSlidePath(g.puz, g.pr(), *g.start, first).has_value());
+    REQUIRE(first.saved);
+    std::ofstream(std::filesystem::path(fullFolder) / "state.bin", std::ios::binary) << "BTSLSV02";
+    refused("could not be read");
+  }
+  {
+    // a level of the window gone: the files the state names, the newest
+    // level of the start end among them
+    SlideSearch first = keeping();
+    first.workDir = dir.string();
+    first.maxDepth = 6;
+    CHECK_FALSE(findSlidePath(g.puz, g.pr(), *g.start, first).has_value());
+    REQUIRE(first.saved);
+    sliding::detail::SavedSearch st;
+    REQUIRE(sliding::detail::readState(fullFolder, st, true));
+    std::filesystem::remove(std::filesystem::path(fullFolder) / st.side[0].cur);
+    refused("is missing");
+  }
+
+  // Without nested slides the saved search is no search of the window's.
+  {
+    SlideSearch flat = keeping();
+    flat.nested = false;
+    flat.workDir = dir.string();
+    flat.maxDepth = 3;
+    CHECK_FALSE(findSlidePath(g.puz, g.pr(), *g.start, flat).has_value());
+    REQUIRE(flat.saved);
+    SlideSearch s = windowed(false);
+    s.nested = false;
+    CHECK_FALSE(findSlidePath(g.puz, g.pr(), *g.start, s).has_value());
+    CHECK(s.fromSavedRefused);
+    CHECK(s.savedUnread);
+    CHECK(s.error.find("without nested slides") != std::string::npos);
+    CHECK(foldersIn(dir).size() == 1);
+    std::filesystem::remove_all(dir);
+  }
+}
+
+
 // The path of a search with a window of levels is made of two halves, each
 // a search of its own, once the two ends have met. From then on the search
 // is saved as the meeting (a state name of its own, and no level: the

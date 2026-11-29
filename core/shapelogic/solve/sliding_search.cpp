@@ -452,6 +452,8 @@ SlideSearch halfSearch(const SlideSearch& whole, bool windowed, const std::strin
   SlideSearch half = whole;
   half.window = windowed ? whole.window : 0;
   half.meetingOnly = false;
+  // (a half has its own start or goal: no saved search of the whole's is its)
+  half.windowFromSaved = false;
   half.meetFrom = kNestedMeetFrom;
   half.maxDepth = 0;
   half.onDepth = nullptr;
@@ -470,6 +472,8 @@ SlideSearch halfSearch(const SlideSearch& whole, bool windowed, const std::strin
   half.savedUnread = false;
   half.diskHeldToFree = false;
   half.meeting.reset();
+  half.convertedFrom.clear();
+  half.fromSavedRefused = false;
   half.error.clear();
   return half;
 }
@@ -904,7 +908,8 @@ SlideNaming slideNaming(const SlideSettings& settings, int grid) {
   // SlideNaming, with its row in slideNameValues) or why it does not.
   const auto& [highMemory, memoryBytes, nested, partialNested, verticalMoves, workDir, diskBudget,
                compression, failWriteAt, failWriteOnce, oneEnd, legacy, likePiecesApart, packing,
-               minKeyBits, gridStopsApart, plainKeys, maxDepth, window, meetingOnly] = settings;
+               minKeyBits, gridStopsApart, plainKeys, maxDepth, window, meetingOnly,
+               windowFromSaved] = settings;
   SlideNaming n;
   n.nested = nested || partialNested;
   n.partialNested = partialNested;
@@ -930,7 +935,9 @@ SlideNaming slideNaming(const SlideSettings& settings, int grid) {
   //   window, which it turns off;
   // - maxDepth: a search stopped at a depth is carried on with a larger one, or none;
   // - meetingOnly: the same search, to where its ends meet; what it does there (ends,
-  //   or goes on with the path's halves) is no part of what was searched.
+  //   or goes on with the path's halves) is no part of what was searched;
+  // - windowFromSaved: where the search with a window begins (made from a saved search that
+  //   keeps every level), not which search it is: it is saved under the window's name.
   return n;
 }
 
@@ -1143,6 +1150,8 @@ std::optional<Separation> findSlidePath(const Puzzle& puzzle, const Problem& pro
   search.packedKeys = false;
   search.meeting.reset();
   search.windowEdgeRepeats = 0;
+  search.convertedFrom.clear();
+  search.fromSavedRefused = false;
   if (!problem.resultValid()) {
     return std::nullopt;
   }

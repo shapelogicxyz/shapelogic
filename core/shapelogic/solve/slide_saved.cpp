@@ -2,10 +2,13 @@
 // Ported from src/lib/sliding.cpp's solver state, with the saved search
 // that is new: the names of a problem's saved searches and their folders,
 // state.bin, the log's texts of what is saved (cleanup item 21.1 moved them
-// here from sliding_search.cpp).
+// here from sliding_search.cpp), and a saved search that keeps every level
+// made into one with a window of levels (convertToWindow).
 #include "shapelogic/solve/slide_store.h"
 
+#include "shapelogic/base/assert.h"
 #include "shapelogic/base/binary_io.h"
+#include "shapelogic/base/error.h"
 #include "shapelogic/base/fnv1a.h"
 #include "shapelogic/grid/voxel.h"
 #include "shapelogic/io/gzip_file.h"
@@ -13,11 +16,17 @@
 #include "shapelogic/model/puzzle.h"
 #include "shapelogic/model/slide_marks.h"
 
+#include <algorithm>
 #include <array>
 #include <cstdio>
+#include <filesystem>
 #include <fstream>
 #include <istream>
 #include <ostream>
+#include <string>
+#include <system_error>
+#include <utility>
+#include <vector>
 
 #if defined(__APPLE__)
 #include <malloc/malloc.h>
@@ -406,6 +415,151 @@ bool readState(const std::filesystem::path& dir, SavedSearch& st, bool whole) {
   }
   return static_cast<bool>(in) && st.interval != 0 &&
          (window || bothNested == (st.nested && st.bidirectional));
+}
+
+Result<WindowConversion> convertToWindow(const std::filesystem::path& full,
+                                         const std::filesystem::path& windowed,
+                                         unsigned int window, std::uint64_t problemKey,
+                                         std::uint64_t fullKey, std::uint64_t windowKey,
+                                         bool copy) {
+  const auto refuse = [&](const std::string& why) {
+    return fail(Errc::InvalidArgument, "the saved search in " + full.string() + " " + why);
+  };
+  SL_ASSERT(window >= kSlideMinWindow);
+  std::error_code ec;
+  if (std::filesystem::exists(windowed, ec) || ec) {
+    return fail(Errc::IoError, "the folder " + windowed.string() + " is there already");
+  }
+  SavedSearch st;
+  if (!readState(full, st, true)) {
+    return refuse("could not be read: its state.bin is missing, damaged, or of another version");
+  }
+  if (st.problemKey != problemKey || st.searchKey != fullKey) {
+    return refuse("is the saved search of another problem or start");
+  }
+  if (st.met || st.window != 0) {
+    return refuse("keeps a window of levels already");
+  }
+  if (!st.nested) {
+    return refuse("was searched without nested slides");
+  }
+  // (with nested slides every level is kept, one apart)
+  if (!st.bidirectional || st.interval != 1) {
+    return refuse("was searched from the start alone, so it has no goal end to carry on");
+  }
+
+  // Each end's newest `window` levels: the newest two as they are, the
+  // ones before them from the levels it keeps for tracing the path back
+  // (every level but the newest two, from the first).
+  SavedSearch w;
+  w.problemKey = problemKey;
+  w.searchKey = windowKey;
+  w.visited = st.visited;
+  w.oneWayRepeats = st.oneWayRepeats;
+  w.interval = 1;
+  w.fileNumber = st.fileNumber;
+  w.nested = true;
+  w.bidirectional = true;
+  w.window = window;
+  // (the search that kept every level looked its repeats up in all of
+  // them: none was found at the edge of a window)
+  w.windowEdgeRepeats = 0;
+  std::vector<std::string> names;
+  WindowConversion out;
+  for (int i = 0; i < 2; i++) {
+    const SavedSide& s = st.side[i];
+    const std::string end = i == 0 ? "the start end" : "the goal end";
+    SavedSide& to = w.side[i];
+    to.depth = s.depth;
+    out.depth[i] = s.depth;
+    if (s.cur.empty() || (s.depth >= 1) == s.prev.empty()) {
+      return refuse("names no newest level of " + end);
+    }
+    to.cur = s.cur;
+    to.prev = s.prev;
+    names.push_back(s.cur);
+    if (!s.prev.empty()) {
+      names.push_back(s.prev);
+    }
+    const unsigned int from = s.depth + 1 > window ? s.depth + 1 - window : 0;
+    for (unsigned int level = from; level + 2 <= s.depth; level++) {
+      const auto it = std::ranges::find_if(
+          s.stored, [&](const std::pair<unsigned int, std::string>& e) { return e.first == level; });
+      if (it == s.stored.end() || it->second.empty()) {
+        return refuse("does not keep level " + std::to_string(level) + " of " + end + " (" +
+                      std::to_string(s.depth) + " moves deep)");
+      }
+      to.stored.emplace_back(level, it->second);
+      names.push_back(it->second);
+    }
+  }
+  std::ranges::sort(names);
+  names.erase(std::ranges::unique(names).begin(), names.end());
+
+  // Made under a name of its own and renamed into place once whole, so
+  // that a search folder is never there half made (a run cut short leaves
+  // only that, which no search takes for its own).
+  std::filesystem::path making = windowed;
+  making += ".making";
+  std::filesystem::remove_all(making, ec);
+  const auto undo = [&](const std::string& why) {
+    std::error_code ignored;
+    std::filesystem::remove_all(making, ignored);
+    return fail(Errc::IoError, why);
+  };
+  if (!std::filesystem::create_directories(making, ec) || ec) {
+    return undo("the folder " + windowed.string() + " could not be made" +
+                (ec ? ": " + ec.message() : std::string()));
+  }
+  for (const std::string& name : names) {
+    const std::filesystem::path from = full / name;
+    const std::filesystem::path to = making / name;
+    if (!std::filesystem::is_regular_file(from, ec)) {
+      return undo(from.string() + ", a level the search names, is missing");
+    }
+    const std::uintmax_t bytes = std::filesystem::file_size(from, ec);
+    if (ec) {
+      return undo(from.string() + " could not be read: " + ec.message());
+    }
+    // a link where the volume has them; a copy where it has not
+    bool linked = false;
+    if (!copy) {
+      std::filesystem::create_hard_link(from, to, ec);
+      linked = !ec;
+    }
+    if (!linked) {
+      std::filesystem::copy_file(from, to, ec);
+      if (ec) {
+        return undo(from.string() + " could not be linked or copied into " + windowed.string() +
+                    ": " + ec.message());
+      }
+      out.copied++;
+    }
+    out.files++;
+    out.bytes += bytes;
+  }
+  if (!writeState(making, w)) {
+    return undo("the state of the search with a window of levels could not be written in " +
+                windowed.string());
+  }
+  std::filesystem::rename(making, windowed, ec);
+  if (ec) {
+    return undo("the folder " + windowed.string() + " could not be put in place: " + ec.message());
+  }
+  return out;
+}
+
+std::uint64_t sharedFileBytes(const std::filesystem::path& dir) {
+  std::uint64_t bytes = 0;
+  std::error_code ec;
+  for (const auto& e : std::filesystem::directory_iterator(dir, ec)) {
+    std::error_code fileEc;
+    if (e.is_regular_file(fileEc) && e.hard_link_count(fileEc) > 1 && !fileEc) {
+      const std::uintmax_t n = e.file_size(fileEc);
+      bytes += fileEc ? 0 : n;
+    }
+  }
+  return bytes;
 }
 
 }  // namespace sl::sliding::detail

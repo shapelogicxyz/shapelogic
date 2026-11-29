@@ -7,6 +7,7 @@
 /// (every level, run and merged set, in memory or in a file), the merges
 /// and RunBuilder; the state file, which slide_saved.cpp reads and writes.
 
+#include "shapelogic/base/error.h"
 #include "shapelogic/base/memory_share.h"
 #include "shapelogic/base/thread_pool.h"
 #include "shapelogic/solve/slide_board.h"
@@ -987,5 +988,42 @@ bool writeState(const std::filesystem::path& dir, const SavedSearch& st);
 // Reads state.bin; with `whole` false only the keys, enough to tell whose
 // search it is.
 bool readState(const std::filesystem::path& dir, SavedSearch& st, bool whole);
+
+// What convertToWindow put in the folder of the search with a window of
+// levels.
+struct WindowConversion {
+  // The depth of each end, the start end's first.
+  unsigned int depth[2] = {0, 0};
+  // The level files it holds, their bytes, and how many of them are copies
+  // (the rest are hard links to the files of the search that keeps every
+  // level).
+  unsigned int files = 0;
+  std::uint64_t bytes = 0;
+  unsigned int copied = 0;
+};
+
+// The search with a window of `window` levels (LevelSearch's own window,
+// at least kSlideMinWindow) and the name `windowKey` made from the saved
+// search in `full`, which keeps every level, of the same problem
+// (`problemKey`) and start (`fullKey`): a search from both ends with
+// nested slides (BTSLSV02). Its folder `windowed`, which must not be there
+// yet, gets the newest `window` levels of each end as hard links to the
+// full search's files (on one volume no disk is taken and nothing is
+// written), else, or with `copy`, as copies; then its state.bin
+// (BTSLSV03), which carries the counts on. `full` is left as it was, every
+// file of it. Refused with why (Errc::InvalidArgument for a saved search
+// that is not such a search, Errc::IoError for a file that could not be
+// linked or copied, or a state that could not be written); then `windowed`
+// is not left behind.
+Result<WindowConversion> convertToWindow(const std::filesystem::path& full,
+                                         const std::filesystem::path& windowed,
+                                         unsigned int window, std::uint64_t problemKey,
+                                         std::uint64_t fullKey, std::uint64_t windowKey,
+                                         bool copy);
+
+// The bytes of the files in `dir` that have another name as well (a hard
+// link to a file of another folder, convertToWindow): deleting them frees
+// nothing on the disk.
+std::uint64_t sharedFileBytes(const std::filesystem::path& dir);
 
 }  // namespace sl::sliding::detail

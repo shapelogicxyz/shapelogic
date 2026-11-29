@@ -85,6 +85,18 @@ bool meetsFromTheFirstLevel(const SlideSpace<Key>& space) {
   return !space.loose && (!space.nested || space.backMoves) && space.singleGoal().has_value();
 }
 
+// The window of levels a level search of these tables keeps (LevelSearch's
+// window_), as `search` asks: 0 for none. Without nested slides no move is
+// one-way, so nothing is looked for beyond the newest two levels: they are
+// the window.
+template <class Key>
+unsigned int windowOf(const SlideSpace<Key>& space, const SlideSearch& search) {
+  if (search.window == 0 || search.oneEnd || !meetsFromTheFirstLevel(space)) {
+    return 0;
+  }
+  return space.nested ? std::max(search.window, kSlideMinWindow) : kSlideMinWindow;
+}
+
 // ---------------------------------------------------------------------------
 // The full slide search: breadth first, one level at a time, a level being
 // every arrangement a given number of moves from the start.
@@ -191,11 +203,9 @@ class LevelSearch {
     search_.windowEdgeRepeats = 0;
     goal_ = s_.singleGoal();
     // A window of levels, where the search goes from both ends from its
-    // first level on. Without nested slides no move is one-way, so nothing
-    // is looked for beyond the newest two levels: they are the window.
-    window_ = 0;
-    if (search_.window != 0 && !search_.oneEnd && meetsFromTheFirstLevel(s_)) {
-      window_ = s_.nested ? std::max(search_.window, kSlideMinWindow) : kSlideMinWindow;
+    // first level on (windowOf).
+    window_ = windowOf(s_, search_);
+    if (window_ != 0) {
       tellLog(LogLevel::Info,
               "The search keeps a window of its newest " + std::to_string(window_) +
                   " levels at each end and no levels for tracing the path back: where its "
@@ -1185,8 +1195,12 @@ class LevelSearch {
   void setDiskBudget() {
     if (!diskChosen_ && !folder_.dir.empty()) {
       // the files there already (a saved search carried on) are the
-      // search's own: they count as free space it may take again
-      const std::uint64_t own = store_.used().second;
+      // search's own: they count as free space it may take again, but for
+      // those that are links to another search's files (a search with a
+      // window of levels made from one that keeps every level), which free
+      // nothing when they go
+      const std::uint64_t used = store_.used().second;
+      const std::uint64_t own = used - std::min(used, sharedFileBytes(folder_.dir));
       disk_ = diskBudgetFor(folder_.dir, search_.diskBudget, own);
       diskChosen_ = true;
       const std::string reason = diskBudgetReason(disk_);
@@ -2761,28 +2775,14 @@ struct SlideBoard {
   bool part = false;
 };
 
-// Builds the tables of a search and names it. `form` chooses the tables.
-// Nothing when they are made, else why not (NoFit or NotThis). The options
-// come as the board's SlideNaming and in no other way (cleanup item 19.1):
-// what an option adds to a name here, Continue's refusal compares.
+// The name of the search of `b` over its tables `space` (nameSpace), of
+// the problem `problemKey`: the problem, the start and everything the
+// search depends on, so a saved search is carried on only by its own.
 template <class Key>
-std::optional<Tabled> nameSpace(const SlideBoard& b, const TableForm& form, NamedSpace<Key>& out) {
+std::uint64_t searchKeyOf(const SlideBoard& b, const SlideSpace<Key>& space, std::uint64_t problemKey) {
   const SlideNaming& naming = b.naming;
-  SlideSpace<Key>& space = out.space;
-  if (!space.build(b.tray, b.cells, b.outlines, naming.nested, naming.partialNested, b.initial,
-                   b.goals, naming.likePiecesApart, naming.verticalMoves, b.stops, form.loose,
-                   form.plainKeys, form.pack)) {
-    return Tabled::NoFit;
-  }
-  if (form.bothEnds && !(space.backMoves && space.singleGoal())) {
-    return Tabled::NotThis;
-  }
-
-  // Names the search: the problem, the start and everything the search
-  // depends on, so a saved search is carried on only by its own.
-  out.problemKey = problemKeyOf(b.puzzle, b.problem);
   Fingerprint f;
-  f.u64(out.problemKey);
+  f.u64(problemKey);
   f.u32(static_cast<std::uint32_t>(sizeof(Key)));
   f.flag(naming.nested);
   f.flag(space.partial);
@@ -2840,7 +2840,28 @@ std::optional<Tabled> nameSpace(const SlideBoard& b, const TableForm& form, Name
   if (b.part) {
     f.u32(kPartFormat);
   }
-  out.name = f.value();
+  return f.value();
+}
+
+// Builds the tables of a search and names it. `form` chooses the tables.
+// Nothing when they are made, else why not (NoFit or NotThis). The options
+// come as the board's SlideNaming and in no other way (cleanup item 19.1):
+// what an option adds to a name here, Continue's refusal compares.
+template <class Key>
+std::optional<Tabled> nameSpace(const SlideBoard& b, const TableForm& form, NamedSpace<Key>& out) {
+  const SlideNaming& naming = b.naming;
+  SlideSpace<Key>& space = out.space;
+  if (!space.build(b.tray, b.cells, b.outlines, naming.nested, naming.partialNested, b.initial,
+                   b.goals, naming.likePiecesApart, naming.verticalMoves, b.stops, form.loose,
+                   form.plainKeys, form.pack)) {
+    return Tabled::NoFit;
+  }
+  if (form.bothEnds && !(space.backMoves && space.singleGoal())) {
+    return Tabled::NotThis;
+  }
+
+  out.problemKey = problemKeyOf(b.puzzle, b.problem);
+  out.name = searchKeyOf(b, space, out.problemKey);
   return std::nullopt;
 }
 
@@ -2867,10 +2888,105 @@ inline std::string keyNote(unsigned int width, unsigned int bits, bool packed,
   return text + ".";
 }
 
+// What the saved searches of a start say to a search with a window of
+// levels asked to begin from a saved search that keeps every level
+// (SlideSettings::windowFromSaved), over the tables nameSpace made.
+enum class FromSaved : std::uint8_t {
+  Off,    // not asked for, or not of this search (a half, no window, no resume)
+  Own,    // the search with the window is saved: it is carried on as any is
+  Full,   // the search that keeps every level is saved, and the window's is not
+  None,   // neither is saved, under these tables
+};
+
+// What the work folder holds for `named`'s search (FromSaved), and the name
+// of the search that keeps every level of the same tables in `fullKey`.
+template <class Key>
+FromSaved savedForWindow(const SlideBoard& b, const NamedSpace<Key>& named,
+                         const SlideSearch& search, std::uint64_t& fullKey) {
+  if (!search.windowFromSaved || !search.resume || b.part || b.naming.window == 0 ||
+      search.workDir.empty()) {
+    return FromSaved::Off;
+  }
+  if (SearchFolder(search.workDir, named.name).exists()) {
+    return FromSaved::Own;
+  }
+  // the same tables (no window plays a part in them), named without one
+  SlideNaming keeping = b.naming;
+  keeping.window = 0;
+  const SlideBoard full{b.puzzle,  b.problem, b.tray,  b.cells, b.outlines,
+                        keeping,   b.initial, b.goals, b.stops, b.part};
+  fullKey = searchKeyOf(full, named.space, named.problemKey);
+  return SearchFolder(search.workDir, fullKey).exists() ? FromSaved::Full : FromSaved::None;
+}
+
+// Ends a search asked to begin from a saved search that keeps every level
+// before it searches anything (SlideSettings::windowFromSaved): why, and
+// whether a saved search is there that stays as it is.
+inline void refuseFromSaved(SlideSearch& search, const std::string& why, bool saved) {
+  search.outcome = SlideOutcome::Disk;
+  search.fromSavedRefused = true;
+  search.savedUnread = saved;
+  search.error = why;
+  if (search.onLog) {
+    search.onLog(LogLevel::Error, why);
+  }
+}
+
+// The search with a window of levels made from the saved search that keeps
+// every level (FromSaved::Full; convertToWindow), in its own folder, for
+// the level search to carry on. False when it is refused (refuseFromSaved).
+template <class Key>
+bool windowFromSaved(const NamedSpace<Key>& named, std::uint64_t fullKey, SlideSearch& search) {
+  const SearchFolder fullFolder(search.workDir, fullKey);
+  const SearchFolder windowFolder(search.workDir, named.name);
+  const std::filesystem::path full = fullFolder.place();
+  const unsigned int window = windowOf(named.space, search);
+  if (window == 0) {
+    // a search of these tables goes from the start alone, as the saved one
+    // did (loose stops, a goal of more than one arrangement, no moves
+    // made backwards)
+    refuseFromSaved(search,
+                    "The saved search in " + full.string() +
+                        " cannot be carried on with a window of levels: it goes from the start "
+                        "alone, and a window needs a search from both ends. It is kept as it is.",
+                    true);
+    return false;
+  }
+  const Result<WindowConversion> made =
+      convertToWindow(full, windowFolder.place(), window, named.problemKey, fullKey, named.name,
+                      search.copySavedLevels);
+  if (!made) {
+    refuseFromSaved(search,
+                    "The saved search could not be carried on with a window of levels: " +
+                        made.error().message + ". It is kept as it is.",
+                    true);
+    return false;
+  }
+  search.convertedFrom = full.string();
+  if (search.onLog) {
+    const WindowConversion& c = *made;
+    search.onLog(
+        LogLevel::Info,
+        "The saved search in " + full.string() + ", which keeps every level (the start end " +
+            std::to_string(c.depth[0]) + " moves deep, the goal end " + std::to_string(c.depth[1]) +
+            "), is carried on with a window of " + std::to_string(window) + " levels in " +
+            windowFolder.place().string() + ": its newest levels at each end, " +
+            std::to_string(c.files) + (c.files == 1 ? " file, " : " files, ") +
+            bytesText(c.bytes) +
+            (c.copied == 0 ? ", linked to its files (no disk taken)"
+             : c.copied == c.files
+                 ? ", copied (the volume has no links to files)"
+                 : ", " + std::to_string(c.copied) + " of them copied") +
+            ". The saved search that keeps every level is left as it was.");
+  }
+  return true;
+}
+
 // The slide search over position tables: a move is a flood fill over the
 // piece's own positions against a bit mask of the cells the others cover.
 // It goes level by level (LevelSearch). `form` chooses the search
-// (nameSpace). With `savedOnly` only a saved search is carried on.
+// (nameSpace). With `savedOnly` only a saved search is carried on (with
+// SlideSettings::windowFromSaved, one that keeps every level as well).
 template <class Key>
 Tabled tableSearch(const SlideBoard& b, const TableForm& form, bool savedOnly,
                    SlideSearch& search, std::vector<SlideState>& path) {
@@ -2879,6 +2995,30 @@ Tabled tableSearch(const SlideBoard& b, const TableForm& form, bool savedOnly,
     return *no;
   }
   const SlideSpace<Key>& space = named.space;
+  std::uint64_t fullKey = 0;
+  switch (savedForWindow(b, named, search, fullKey)) {
+    case FromSaved::Full:
+      if (!windowFromSaved(named, fullKey, search)) {
+        return Tabled::Searched;
+      }
+      break;
+    case FromSaved::None:
+      // asked to carry a saved search on: never a search from the first
+      // move in its place (a later form of the tables may have one saved)
+      if (savedOnly) {
+        return Tabled::NoFit;
+      }
+      refuseFromSaved(search,
+                      "There is no saved search of this start to carry on with a window of "
+                      "levels: none that keeps every level, from both ends with nested slides, "
+                      "and none with the window, in " +
+                          search.workDir + ".",
+                      false);
+      return Tabled::Searched;
+    case FromSaved::Off:
+    case FromSaved::Own:
+      break;
+  }
   if (savedOnly && !SearchFolder(search.workDir, named.name).exists()) {
     return Tabled::NoFit;
   }
@@ -2908,6 +3048,11 @@ Tabled tableProbe(const SlideBoard& b, const TableForm& form, bool savedOnly,
   NamedSpace<Key> named;
   if (const std::optional<Tabled> no = nameSpace(b, form, named)) {
     return *no;
+  }
+  // (a saved search that keeps every level, made into one with a window)
+  std::uint64_t fullKey = 0;
+  if (savedOnly && savedForWindow(b, named, search, fullKey) == FromSaved::Full) {
+    return Tabled::Searched;
   }
   if (savedOnly && !SearchFolder(search.workDir, named.name).exists()) {
     return Tabled::NoFit;
