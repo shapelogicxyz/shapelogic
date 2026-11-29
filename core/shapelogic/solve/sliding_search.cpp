@@ -17,6 +17,7 @@
 #include "shapelogic/model/slide_marks.h"
 #include "shapelogic/model/sliding.h"
 #include "shapelogic/solve/disasm_to_moves.h"
+#include "shapelogic/solve/slide_cells.h"
 #include "shapelogic/solve/slide_level_search.h"
 
 #include <algorithm>
@@ -1416,6 +1417,185 @@ SlideBackCheck checkSlideMovesBack(const Puzzle& puzzle, const Problem& problem,
     }
   }
   out.checked = true;
+  return out;
+}
+
+namespace {
+
+// checkCellRanks in one key: false when the arrangements do not fit it.
+template <class Key>
+bool rankCheckIn(const Voxel& tray, SlideSetup& setup, const SlideSearch& search,
+                 const SlideRankSet& set, SlideRankCheck& out) {
+  const bool nested = search.nested || search.partialNested;
+  SlideSpace<Key> space;
+  // NOLINTNEXTLINE(bugprone-unchecked-optional-access): a setup that was placed has its goals
+  const GoalCheck& goals = *setup.goals;
+  if (!space.build(tray, setup.cells, setup.outlines, nested, search.partialNested,
+                   setup.initial, goals, search.likePiecesApart, search.verticalMoves,
+                   setup.stops, set.looseStops, search.plainKeys,
+                   search.packing == SlidePacking::Always)) {
+    return false;
+  }
+  out.keyBits = space.keyBits;
+  const std::expected<CellModel, std::string> model = cellModelOf(space, tray);
+  if (!model) {
+    out.why = model.error();
+    return true;
+  }
+  out.modeled = true;
+  out.model = model->describe();
+  out.bits = model->bits();
+  out.relaxedBits = model->relaxedBits();
+  out.count = model->count();
+  const unsigned int n = space.n;
+  std::vector<int> rows(n);
+  space.positions(space.startCanon, rows.data());
+  out.startRank = model->rank(rows.data());
+
+  // the arrangements, canonical, sorted
+  std::vector<Key> keys;
+  out.complete = true;
+  const auto room = [&](std::size_t have) {
+    if (have < set.limit) {
+      return true;
+    }
+    out.complete = false;
+    return false;
+  };
+  const auto sorted = [](std::vector<Key>& v) {
+    std::sort(v.begin(), v.end());
+    v.erase(std::unique(v.begin(), v.end()), v.end());
+  };
+  if (set.every) {
+    // each piece at each of its stops, none on another
+    std::vector<std::uint64_t> occ(space.words, 0);
+    const auto place = [&](const auto& self, unsigned int i) -> bool {
+      if (i == n) {
+        keys.push_back(space.canon(space.encode(rows.data())));
+        return room(keys.size());
+      }
+      const PosTable& p = space.t[i];
+      for (std::size_t k = 0; k < p.px.size(); k++) {
+        if (p.rest[k] == 0) {
+          continue;
+        }
+        const std::uint64_t* m = &p.mask[k * space.words];
+        bool clear = true;
+        for (std::size_t w = 0; w < space.words && clear; w++) {
+          clear = (occ[w] & m[w]) == 0;
+        }
+        if (!clear) {
+          continue;
+        }
+        for (std::size_t w = 0; w < space.words; w++) {
+          occ[w] |= m[w];
+        }
+        rows[i] = asInt(k);
+        const bool more = self(self, i + 1);
+        for (std::size_t w = 0; w < space.words; w++) {
+          occ[w] &= ~m[w];
+        }
+        if (!more) {
+          return false;
+        }
+      }
+      return true;
+    };
+    place(place, 0);
+  } else {
+    // breadth-first from each end, every level kept
+    SlideMover<Key> mover(space);
+    const auto reach = [&](Key from, unsigned int depth, bool back) {
+      std::vector<Key> seen{from};
+      std::vector<Key> level{from};
+      for (unsigned int d = 0; d < depth && !level.empty() && out.complete; d++) {
+        std::vector<Key> next;
+        for (const Key k : level) {
+          const auto emit = [&](Key raw, bool) {
+            next.push_back(space.canon(raw));
+            return false;
+          };
+          if (back) {
+            mover.movesBack(k, emit);
+          } else {
+            mover.moves(k, emit);
+          }
+        }
+        sorted(next);
+        std::vector<Key> fresh;
+        std::set_difference(next.begin(), next.end(), seen.begin(), seen.end(),
+                            std::back_inserter(fresh));
+        std::vector<Key> all;
+        std::merge(seen.begin(), seen.end(), fresh.begin(), fresh.end(), std::back_inserter(all));
+        seen.swap(all);
+        level.swap(fresh);
+        room(seen.size() + keys.size());
+      }
+      keys.insert(keys.end(), seen.begin(), seen.end());
+    };
+    reach(space.startCanon, set.fromStart, false);
+    const std::optional<Key> goal = space.singleGoal();
+    if (set.fromGoal > 0 && space.backMoves && goal) {
+      reach(*goal, set.fromGoal, true);
+      out.fromGoal = true;
+    }
+  }
+  sorted(keys);
+  out.arrangements = keys.size();
+
+  std::vector<std::uint64_t> ranks;
+  ranks.reserve(keys.size());
+  std::vector<int> back(n);
+  for (const Key k : keys) {
+    space.positions(k, rows.data());
+    const std::optional<std::uint64_t> r = model->rank(rows.data());
+    if (!r) {
+      out.refused++;
+      continue;
+    }
+    ranks.push_back(*r);
+    if (*r >= model->count() || !model->unrank(*r, back.data()) ||
+        space.canon(space.encode(back.data())) != k) {
+      out.wrong++;
+    }
+  }
+  std::sort(ranks.begin(), ranks.end());
+  for (std::size_t a = 1; a < ranks.size(); a++) {
+    out.shared += ranks[a] == ranks[a - 1] ? 1 : 0;
+  }
+  return true;
+}
+
+}  // namespace
+
+SlideRankCheck checkCellRanks(const Puzzle& puzzle, const Problem& problem,
+                              const Assembly& start, const SlideSearch& search,
+                              const SlideRankSet& set) {
+  SlideRankCheck out;
+  if (!problem.resultValid()) {
+    out.why = "the problem has no tray";
+    return out;
+  }
+  const bool nested = search.nested || search.partialNested;
+  const Voxel& tray = problem.resultShape(puzzle);
+  SlideSetup setup;
+  if (!setup.place(puzzle, problem, start)) {
+    out.why = "the start does not place every piece";
+    return out;
+  }
+  setup.shapes(tray, nested, search.grid);
+  bool fits = rankCheckIn<std::uint64_t>(tray, setup, search, set, out);
+#ifdef __SIZEOF_INT128__
+  fits = fits || rankCheckIn<WideKey>(tray, setup, search, set, out);
+#else
+  fits = fits || rankCheckIn<BigKey<2>>(tray, setup, search, set, out);
+#endif
+  fits = fits || rankCheckIn<BigKey<3>>(tray, setup, search, set, out);
+  fits = fits || rankCheckIn<BigKey<4>>(tray, setup, search, set, out);
+  fits = fits || rankCheckIn<BigKey<8>>(tray, setup, search, set, out);
+  if (!fits) {
+    out.why = "the tables fit no key";
+  }
   return out;
 }
 

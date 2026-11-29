@@ -111,6 +111,7 @@ add_library(sl_core STATIC
   shapelogic/solve/simd_exact_cover.cpp
   shapelogic/solve/simd_huang_cover.cpp
   shapelogic/solve/slide_board.cpp
+  shapelogic/solve/slide_cells.cpp
   shapelogic/solve/slide_forecast.cpp
   shapelogic/solve/slide_saved.cpp
   shapelogic/solve/sliding_play.cpp

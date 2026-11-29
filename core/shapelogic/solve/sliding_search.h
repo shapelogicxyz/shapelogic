@@ -727,6 +727,64 @@ struct SlideBackCheck {
                                                  const Assembly& start, const SlideSearch& search,
                                                  std::uint64_t limit);
 
+/// Which arrangements checkCellRanks ranks.
+struct SlideRankSet {
+  /// Every arrangement of the pieces at their stops, none on another (for
+  /// small boards); else those the moves reach, as below.
+  bool every = false;
+  /// The tables with loose stops (decision 0031), as a search from the
+  /// start alone has them; else every stop apart, as from both ends.
+  bool looseStops = false;
+  /// The moves from the start; and from the goal, made backwards, where
+  /// the moves can be (0: none from the goal). kAllMoves: until no level
+  /// is left.
+  static constexpr unsigned int kAllMoves = ~0U;
+  unsigned int fromStart = kAllMoves;
+  unsigned int fromGoal = 0;
+  /// The most arrangements ranked.
+  std::uint64_t limit = 1000000;
+};
+
+/// What checkCellRanks found.
+struct SlideRankCheck {
+  /// Whether the board has a cell model with a rank below 2^64, and why
+  /// not when it has none.
+  bool modeled = false;
+  std::string why;
+  /// The model (its cells, pieces and bits); the bits a rank takes, those
+  /// it would take without the stops in the empty cells, and the bits of
+  /// the search's own key.
+  std::string model;
+  unsigned int bits = 0;
+  unsigned int relaxedBits = 0;
+  unsigned int keyBits = 0;
+  /// The count the ranks are below, and the start's rank (none when the
+  /// rank refuses it): what pins the numbering.
+  std::uint64_t count = 0;
+  std::optional<std::uint64_t> startRank;
+  /// Whether every arrangement asked for was ranked (none left out by the
+  /// limit), and how many were.
+  bool complete = false;
+  std::uint64_t arrangements = 0;
+  /// Whether they include arrangements reached from the goal.
+  bool fromGoal = false;
+  /// Arrangements the rank refused; those whose rank is not below the
+  /// count or does not unrank to them; ranks two arrangements share. All 0
+  /// when every arrangement has a rank of its own that gives it back.
+  std::uint64_t refused = 0;
+  std::uint64_t wrong = 0;
+  std::uint64_t shared = 0;
+};
+
+/// For the tests: the cell model of the board (docs/SLIDE-EFFICIENCY-PLAN.md,
+/// stage 5) and its rank checked over arrangements of the board: unrank of
+/// rank gives each back, and no two share a rank. `search` gives the
+/// options, as for findSlidePath (its grid, nested slides, packing);
+/// nothing is searched or saved.
+[[nodiscard]] SlideRankCheck checkCellRanks(const Puzzle& puzzle, const Problem& problem,
+                                            const Assembly& start, const SlideSearch& search,
+                                            const SlideRankSet& set);
+
 /// What a new search of a start would be saved as (searchName).
 struct SlideSearchName {
   /// The folder's name in the work folder, "slide-" and sixteen hex digits;

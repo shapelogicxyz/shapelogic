@@ -204,7 +204,7 @@ From AGENTS.md, CLAUDE.md and the user's standing instructions.
 - [x] Stage 3: split in half: the path from the meeting board (Fable 5.2 High)
 - [x] Checkpoint A: review of stages 2 and 3 (Fable 5.2 High; fixes under stage 3)
 - [x] Stage 4: carry a saved full search on in window mode (Opus 5.5 High)
-- [ ] Stage 5: the cell model and its 64-bit rank (Fable 5.2 High)
+- [x] Stage 5: the cell model and its 64-bit rank (Fable 5.2 High; done by Opus 5.5 High)
 - [ ] Stage 6: ranked keys in the level search (Opus 5.5 High)
 - [ ] Stage 7: relaxed mode: moves both ways (Fable 5.2 High)
 - [ ] Stage 8: replaying a relaxed path (Opus 5.5 High)
@@ -937,6 +937,98 @@ get no model.
 bits for 6 Heart's and 8 Heart's boards.
 
 **Commit message.** `Sliding efficiency 5: the cell model and a board's 64-bit rank`
+
+Done (2026-11-29, by Opus 5.5 High: Fable was rate-limited): new
+`slide_cells.{h,cpp}` (internal): `CellModel::make(CellBoard)` (the tables,
+the tray's size, the grid, the copies, the floor's corner as buildLoose
+counts the cells from) gives the model or why not (a line for the log), and
+`cellModelOf(space, tray)` makes it from a `SlideSpace`. No search change.
+The kinds, from each stop's mask: a block's box is whole cells at every
+stop (one cell: Block, several: Wide); a small piece's lies inside one cell
+at every stop; anything else, no model. Proven from the masks at build
+(what the rank relies on): wherever two blocks' places share a cell their
+masks meet (no two blocks in a cell); every stop of one small piece in a
+cell meets every stop of another there (no two small pieces in a cell;
+so not a loose position either, its mask being the union of its stops); in
+each cell of each block place a small piece has at most one stop off the
+block (the pocket's, kept in a table; a loose position is never one, as it
+stands for two stops or more). Also refused: no grid, more than one layer,
+more than 64 pieces or cells, too many joint places (2^20) or pocket
+entries (2^24), more blocks than cells, a count above 2^64 - 1. The rank,
+most significant first: the joint place of the blocks of several cells (a
+table of every place of each, no two in one cell, copies rising); the
+other cells as a multiset permutation of the one-cell blocks (copies one
+kind) and the empty cells, lexicographic (the lab's Lehmer code where no
+block has copies; worked with exact shares P*c/r through a gcd, no
+128-bit arithmetic); each small piece's cell, base N (copies rising); for
+each empty cell 0 or 1 + its piece's stop among the piece's stops there,
+the loose position last (so tables with loose stops rank too). `rank`
+checks everything it relies on and refuses rather than mis-ranks (two
+blocks in a cell, a small piece off its pocket, two small pieces in a
+cell, a row that is no stop); `unrank` refuses a number that is no rank
+(a digit pair that disagrees, a stop told for no piece). `bits`,
+`relaxedBits` (without the empty cells' digits, for stage 7) and
+`describe`. For the tests: `checkCellRanks` (`sliding_search.{h,cpp}`,
+beside `checkSlideMovesBack`; `SlideRankSet`, `SlideRankCheck`): the
+model over the search's own tables (stops apart or loose, packed or not,
+the narrowest key that fits), then every arrangement of the pieces at
+their stops none on another, or what the moves reach breadth-first from
+the start and backwards from the goal to given depths; each ranked,
+unranked and compared with its canonical key, the ranks sorted for
+shared ones; it also gives the count and the start's rank.
+Tests added (`tests/unit/solve/test_slide_cells.cpp`, `[cells]`, 4 cases,
+0.6 s in the dev build): 40 generated cell boards (`cellBoard`: grid 3, up
+to two two-cell hearts, cups open left and right, whole blocks, one to
+three dominoes in the pockets' row; half the pieces with goals, so copies
+of blocks, of hearts and of dominoes come up), every arrangement with the
+stops apart and with loose stops, and everything the moves reach in keys
+of a code a piece and packed (over 50,000 and 10,000 arrangements); 6 with
+a goal for every piece, everything from both ends and to depths 3 and 2;
+the numbering pinned on two hand-worked boards (counts 12 and 18, start
+ranks 5, 8 and 11), since stage 6 saves it; no model, with the reason, for
+Klotski (no grid; on a grid of 2 a piece lies across cells), the boards of
+decision 0033's tests (two units fit a cell), a piece across two cells,
+two blocks that fit one cell (opposite corners), a unit with two stops in
+a cup's pocket, more than 64 cells, and 64^30 arrangements. Seen failing
+with the pocket proof and the copies' sort taken out in place (9 checks,
+then put back). Scratch (`tmp/slide-efficiency/rank_check.cpp`, the
+core's `checkCellRanks` on the user's files; `lab rank`, the core's rank
+against the lab's `Model::ranked`), all with 0 refused, 0 wrong, 0
+shared: Board 1 from both ends to 30 moves each (722,632 arrangements,
+1.7 s) and to 40 (9,712,758, 24.7 s); with loose stops from the start to
+30 (288,446); packed, the same 722,632; the lab's exact search from the
+start to 30 (360,635) and to 40 (4,847,954) equal to the lab's rank in
+every digit (the stop's value aside, numbered by position order here, C
+L R there; zero the same) and given back; 6 Heart's three problems over
+every arrangement their searches from both ends visit (to 25 + 25,
+27 + 29, 24 + 23 moves: 32,388,099, 62,953,291 and 21,457,312
+arrangements; 48, 97 and 32 s), Problem 1 with loose stops to 25
+(5,885,543). ClimbPro24 (a copy of the user's file in `tmp/`): no model
+(no grid; 138-bit keys).
+Bits: 8 Heart's three boards (the same start in all three; the file holds
+a start for Board 1 only, the others were assembled) 12 cells, 9 cups,
+the heart (9 places), 10 small pieces, 3 stops a cell, 1 empty cell: 63
+bits (count 8,088,686,326,657,843,200 = 9 x 10! x 12^10 x 4), 61 relaxed,
+against 100 in today's key; with loose stops the empty cell's digit takes
+5 values and the rank 64 bits. 6 Heart's three problems: 9 cells, 5 cups,
+the heart (6 places), 7 small pieces, 2 empty cells: 41 bits, 37 relaxed,
+against 58.
+Checks, after the last code change: `just test-all` 78/78 (251 s);
+`just check` on `slide_cells`, `sliding_search.cpp`, `test_slide_cells`
+clean (one finding fixed: a division the analysis could not see was not
+by 0); `spelling.test.ts` and the architecture map's web test pass; `just
+site-demo` (32 s, the demo rebuilt for the core change) and `just
+site-demo --check` (41 s) pass; `just regress-text --tier all` 134/134
+(19 s) and `just regress --tier sliding` 25 of 34 compared, 0 differ
+(52 s), though no existing code path changed. Not run: `test-asan`,
+`test-tsan`, the `--threads 1` regression and the speed runs (nothing
+the search runs changed; the model is not used yet).
+Differs from the stage: the tests on Board 1 and 6 Heart are scratch
+runs, not unit tests (the user's files are no fixtures), and so is
+ClimbPro24's; the generated boards are new (`cellBoard`), since the 0033
+boards have units that share a cell and so no model; the relaxed rank is
+not made (stage 7), only its bits; tables with loose stops are ranked as
+well (one more stop value), which the stage did not ask.
 
 ## Stage 6: ranked keys in the level search
 

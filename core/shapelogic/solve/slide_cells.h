@@ -1,0 +1,205 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+/// @file
+/// The cell model of a slide search's board (internal to the slide search):
+/// a board made of the cells of its grid, with blocks that fill whole cells
+/// and small pieces that sit inside one cell each, and an arrangement of it
+/// told as one number below 2^64, its rank (docs/SLIDE-EFFICIENCY-PLAN.md,
+/// stage 5).
+
+#include "shapelogic/grid/voxel.h"
+#include "shapelogic/solve/slide_space.h"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace sl::sliding::detail {
+
+// What CellModel::make reads of a search's tables (SlideSpace).
+struct CellBoard {
+  const std::vector<PosTable>* tables = nullptr;
+  std::size_t words = 0;
+  int trayW = 0;
+  int trayH = 0;
+  int trayD = 0;
+  // The size of the grid's cells (StopGrid::size).
+  int grid = 0;
+  // The corner of the floor, which the cells are counted from (as
+  // buildLoose counts them).
+  int originX = 0;
+  int originY = 0;
+  // The pieces that are copies of one another (SlideSpace::copies).
+  const std::vector<std::vector<unsigned int>>* copies = nullptr;
+};
+
+// A board of grid cells (optimized paths), proven from the pieces' tables
+// to be made of
+// - blocks: pieces that fill whole cells at every stop, one cell (a cup) or
+//   several (the heart of "1 to 8 Heart"), no two of them ever in one cell;
+// - small pieces: pieces that lie inside one cell at every stop, no two of
+//   them ever in one cell, and in a cell with a block at one stop only (its
+//   pocket's) or none;
+// and of nothing else. An arrangement is then told by where the blocks
+// are, which cell each small piece is in, and, for each small piece in a
+// cell with no block, which of its stops there it is at. The rank numbers
+// those, most significant first:
+// - the places of the blocks of several cells together (a table of the
+//   places they can take at once);
+// - the other cells, in order, as a permutation of the blocks of one cell
+//   and the empty cells (a multiset permutation, counted in lexicographic
+//   order: copies of a block are one kind, and so are the empty cells);
+// - each small piece's cell, in the pieces' order, a digit of base the
+//   number of cells (copies in rising order of their cells);
+// - for each empty cell, in order: 0 for no small piece, else 1 + the
+//   place of its piece's stop among the piece's stops in that cell (its
+//   loose position, decision 0031, last).
+// The count of those numbers is below 2^64, or the board has no model.
+//
+// rank is told the pieces' positions (SlideSpace::positions) and checks
+// what it relies on, so it is false rather than wrong for an arrangement
+// it cannot tell; unrank gives positions back, the copies of a piece in
+// any order (SlideSpace::canon makes the key).
+class CellModel {
+ public:
+  // The most cells and pieces a model has (the cells are bits of a word).
+  static constexpr std::size_t kMaxCells = 64;
+  static constexpr std::size_t kMaxPieces = 64;
+  // The most joint places of the blocks of several cells the table holds,
+  // counted over every place of each.
+  static constexpr std::size_t kMaxJointSpan = std::size_t{1} << 20;
+  // The most entries of the table of the stops in a block's pocket.
+  static constexpr std::size_t kMaxPocketTable = std::size_t{1} << 24;
+
+  // What a piece is in the model.
+  enum class Kind : std::uint8_t {
+    Block,  // a block of one cell
+    Wide,   // a block of several cells
+    Small,  // a small piece
+  };
+
+  // The model of the board, or why it has none (a line for the log).
+  [[nodiscard]] static std::expected<CellModel, std::string> make(const CellBoard& board);
+
+  // The rank of the arrangement with the pieces at rows[n]; none when it is
+  // not one the model can tell (two blocks in one cell, a small piece in a
+  // block's cell away from its pocket, a position that is no stop).
+  [[nodiscard]] std::optional<std::uint64_t> rank(const int* rows) const;
+  // The positions of the arrangement of rank r, into rows[n]; false when r
+  // is the rank of none (a number read from a damaged file).
+  [[nodiscard]] bool unrank(std::uint64_t r, int* rows) const;
+
+  // How many numbers the ranks are among: every rank is below it.
+  [[nodiscard]] std::uint64_t count() const { return count_; }
+  // The bits a rank takes; and those it would take without the stops of
+  // the small pieces in cells with no block (the relaxed puzzle, stage 7).
+  [[nodiscard]] unsigned int bits() const { return bits_; }
+  [[nodiscard]] unsigned int relaxedBits() const { return relaxedBits_; }
+  [[nodiscard]] std::size_t cells() const { return cells_; }
+  [[nodiscard]] Kind kind(unsigned int piece) const { return kind_[piece]; }
+  // What the model is, for the log: its cells, pieces and bits.
+  [[nodiscard]] std::string describe() const;
+
+ private:
+  CellModel() = default;
+
+  // P * c / r, exact where the caller knows it is a whole number no
+  // greater than P (a share of a multiset's permutations).
+  [[nodiscard]] static std::uint64_t share(std::uint64_t p, std::uint64_t c, std::uint64_t r);
+  [[nodiscard]] int pocket(std::size_t small, int place, std::size_t cell) const {
+    return pocket_[(small * places_ + idx(place)) * cells_ + cell];
+  }
+
+  std::size_t n_ = 0;
+  std::size_t cells_ = 0;
+  std::vector<Kind> kind_;
+
+  // Every stop of every block (a place): its piece, its position, the cells
+  // it fills (bits over the cells) and its number among its piece's stops.
+  std::size_t places_ = 0;
+  std::vector<unsigned int> placePiece_;
+  std::vector<int> placeRow_;
+  std::vector<std::uint64_t> placeCells_;
+  std::vector<int> placeIndex_;
+  // Each block's place at each of its positions (-1 for no stop).
+  std::vector<std::vector<int>> placeOf_;
+  // The blocks, in the pieces' order.
+  std::vector<unsigned int> blocks_;
+
+  // A block of one cell's position in each cell (-1: none), n x cells.
+  std::vector<int> blockAt_;
+  // The kinds of the permutation: the blocks of one cell, the copies of one
+  // as one kind, in the order of their first piece; then the empty cells.
+  std::vector<std::vector<unsigned int>> kinds_;
+  std::vector<int> kindOf_;
+  std::vector<std::uint64_t> kindCount_;
+  std::size_t emptyKind_ = 0;
+  // The cells the permutation orders, and its count.
+  std::size_t free_ = 0;
+  std::uint64_t perms_ = 1;
+
+  // The blocks of several cells, and the copies among them (indices into
+  // wide_, the first of each group first).
+  std::vector<unsigned int> wide_;
+  std::vector<int> widePrev_;
+  // The joint places: each wide block's place, wide_.size() a joint; the
+  // cells a joint fills; and the joint at each mix of places (counted with
+  // wideStride_ over the places' numbers among their pieces' stops; -1 for
+  // none).
+  std::vector<int> jointPlace_;
+  std::vector<std::uint64_t> jointCells_;
+  std::vector<int> jointOf_;
+  std::vector<std::size_t> wideStride_;
+  std::uint64_t joints_ = 1;
+
+  // The small pieces, in the pieces' order, and each one's index among
+  // them's previous copy (-1 for the first of its copies).
+  std::vector<unsigned int> smalls_;
+  std::vector<int> smallPrev_;
+  // A small piece's cell at each of its positions (-1 for no stop), and
+  // its place among its stops in that cell.
+  std::vector<std::vector<int>> cellOf_;
+  std::vector<std::vector<int>> localOf_;
+  // Its stops in each cell, smalls x cells lists (the loose position last).
+  std::vector<std::vector<int>> local_;
+  // The stop of a small piece in a cell of a block's place: smalls x
+  // places x cells, -1 for none.
+  std::vector<int> pocket_;
+  // The values an empty cell's digit takes (1 + the most stops a small
+  // piece has in a cell), and the empty cells.
+  std::uint64_t stopBase_ = 1;
+  std::size_t empty_ = 0;
+
+  std::uint64_t count_ = 0;
+  unsigned int bits_ = 0;
+  unsigned int relaxedBits_ = 0;
+};
+
+// The corner of the tray's floor (buildTables counts the cells of loose
+// stops from it).
+[[nodiscard]] std::array<int, 2> floorCorner(const Voxel& tray);
+
+// The model of a search's board over its tables, or why it has none.
+template <class Key>
+[[nodiscard]] std::expected<CellModel, std::string> cellModelOf(const SlideSpace<Key>& space,
+                                                                const Voxel& tray) {
+  const std::array<int, 2> corner = floorCorner(tray);
+  CellBoard board;
+  board.tables = &space.t;
+  board.words = space.words;
+  board.trayW = space.trayW;
+  board.trayH = space.trayH;
+  board.trayD = space.trayD;
+  board.grid = space.stops.size;
+  board.originX = corner[0];
+  board.originY = corner[1];
+  board.copies = &space.copies;
+  return CellModel::make(board);
+}
+
+}  // namespace sl::sliding::detail
