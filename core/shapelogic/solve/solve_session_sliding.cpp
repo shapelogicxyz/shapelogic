@@ -196,8 +196,8 @@ bool SolveSession::onSlidingAssembly(Assembly assembly) {
                "A start layout slides to the goal in " +
                    std::to_string(search.meeting->fromStart + search.meeting->fromGoal) +
                    " moves (" + withCommas(search.visited) +
-                   " arrangements visited): the two ends of its search met. The search kept "
-                   "a window of levels, so it has no path to give.");
+                   " arrangements visited): the two ends of its search met. The search was "
+                   "asked for the meeting alone, so it made no path.");
       }
 
       const std::lock_guard<std::mutex> lock(resultsMutex_);
@@ -214,10 +214,12 @@ bool SolveSession::onSlidingAssembly(Assembly assembly) {
         problem_.addPending(PendingAssembly{std::move(assembly), false, 0, 0});
         return true;
       }
-      // The ends met in a search that kept a window of levels: the start
-      // slides to the goal, in so many moves, but there is no path to keep
-      // as a solution. Neither a solution nor a start that does not reach
-      // the goal: the run's note says so.
+      // The ends met in a search that kept a window of levels and was asked
+      // for the meeting alone (SlideSettings::meetingOnly; without it the
+      // path comes, made of the search's two halves): the start slides to
+      // the goal, in so many moves, but there is no path to keep as a
+      // solution. Neither a solution nor a start that does not reach the
+      // goal: the run's note says so.
       if (search.outcome == sliding::SlideOutcome::Met) {
         slide_.startsMet++;
         if (search.meeting) {
@@ -362,9 +364,8 @@ std::string SolveSession::slidingSummary(const SolveOptions& o) const {
            (slide_.startsMet == 1 ? " start layout slides" : " start layouts slide") +
            " to the goal, in " + std::to_string(slide_.metMoves) +
            (slide_.startsMet == 1 ? "" : " or more") +
-           " moves: the two ends of the search met. The search kept a window of levels, not "
-           "the levels a path is traced back through, so no path was made and no solution "
-           "is kept for it.";
+           " moves: the two ends of the search met. The search was asked for the meeting "
+           "alone, so no path was made and no solution is kept for it.";
   }
   if (problem_.getNumSolutions() == 0 && problem_.getNumAssemblies() > 0 && slide_.grid > 1) {
     return "Every arrangement optimized paths reach was searched: with the pieces stopping "

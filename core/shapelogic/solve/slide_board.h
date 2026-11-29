@@ -20,6 +20,7 @@
 #include <array>
 #include <cstddef>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace sl {
@@ -144,6 +145,19 @@ class GoalCheck {
     SL_ASSERT(need_.size() <= kMaxGroups);
   }
 
+  // This goal's pieces with one arrangement for a goal: piece i ends at one
+  // of ends[i] (its own place in the arrangement and those of the pieces it
+  // swaps places with there), and nowhere else. What the first half of a
+  // split search goes to (findSlidePath).
+  [[nodiscard]] GoalCheck endingAt(std::vector<std::vector<Place>> ends) const {
+    GoalCheck to(*this);
+    to.exact_ = true;
+    to.ends_ = std::move(ends);
+    to.group_.assign(pieces_.size(), -1);
+    to.need_.clear();
+    return to;
+  }
+
   // Whether a piece has goals for only some of its copies (then the
   // arrangement's count decides, not each piece).
   [[nodiscard]] bool counts() const { return !need_.empty(); }
@@ -158,12 +172,21 @@ class GoalCheck {
   // Piece i, placed at place, fills one of its goals (false for a piece
   // with none, which ends anywhere).
   [[nodiscard]] bool fillsGoal(std::size_t i, const Place& place) const {
+    if (exact_) {
+      return at(i, place) != 0;
+    }
     return color_[i] != 0 && at(i, place) == (group_[i] >= 0 ? 2 : 1);
   }
 
   // 0: piece i cannot end at place; 1: it can; 2: it can, and fills one of
   // its goals (only for a piece of a group).
   [[nodiscard]] char at(std::size_t i, const Place& place) const {
+    if (exact_) {
+      const bool ends = std::any_of(ends_[i].begin(), ends_[i].end(), [&](const Place& e) {
+        return e.x == place.x && e.y == place.y && e.z == place.z;
+      });
+      return ends ? 1 : 0;
+    }
     const Voxel* p = pieces_[i];
     if (startGoal_) {
       if (p == nullptr) {
@@ -267,6 +290,9 @@ class GoalCheck {
   // Each piece's group (-1: none) and each group's count of goals.
   std::vector<int> group_;
   std::vector<unsigned int> need_;
+  // endingAt: the goal is one arrangement, each piece's places in it.
+  bool exact_ = false;
+  std::vector<std::vector<Place>> ends_;
 
   static unsigned int cellCount(const Voxel& v) {
     unsigned int n = 0;

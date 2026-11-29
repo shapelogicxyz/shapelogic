@@ -267,16 +267,16 @@ Files in `core/shapelogic/solve/`:
 - `search_run.{h,cpp}`: the run layer (decision 0009): `SearchRun`, `TaskProgress`, `SplitTasks<Task>`, `runSplitTasks()`, `effectiveThreads()`.
 - `search_sample.h`: `SearchSample`, the live preview's meeting point (`request`, `claim`, `put`, `take`).
 - `simd_bitset.h`, `simd_exact_cover.{h,cpp}`, `simd_huang_cover.{h,cpp}`: the vector covers of assemblers 0 and 1 (256 to 32768 columns), `SimdKernels`.
-- `slide_board.{h,cpp}`: the slide search's board rules (internal, `sliding::detail`): steps, cells and outlines, `GoalCheck`, `StopGrid`, `reachableShifts`, `fewestTurns`, `nestedGroup`.
+- `slide_board.{h,cpp}`: the slide search's board rules (internal, `sliding::detail`): steps, cells and outlines, `GoalCheck` (`endingAt`: one arrangement for a goal, what the first half of a split search goes to), `StopGrid`, `reachableShifts`, `fewestTurns`, `nestedGroup`.
 - `slide_forecast.{h,cpp}`: `slideForecast`, the Performance Analysis from each depth's time (decision 0030).
 - `slide_key.h`: `BigKey`, the slide search's keys of 192, 256 and 512 bits (decision 0037).
-- `slide_level_search.h`: `LevelSearch` (with a window of levels, `SlideSettings::window`, it keeps each end's newest levels alone and ends where the ends meet, `SlideOutcome::Met`), `nameSpace`, `tableSearch`, `tableProbe` (internal), templates over the key, each width compiled in `sliding_search_{64,128,192,256,512}.cpp` and seen elsewhere through extern templates.
+- `slide_level_search.h`: `LevelSearch` (with a window of levels, `SlideSettings::window`, it keeps each end's newest levels alone and ends where the ends meet, `SlideOutcome::Met`, the meeting saved as its state in place of its levels: `saveMeeting`), `nameSpace`, `tableSearch`, `tableProbe` (internal), templates over the key, each width compiled in `sliding_search_{64,128,192,256,512}.cpp` and seen elsewhere through extern templates.
 - `slide_levels.h`: `KeySet`, `ReadFile`, `WriteGate`: the slide search's sorted, delta-coded sets, in memory or in files; a file's index checked as it opens (`tablesHold`: `SetFault::Damaged`), each block as it is read.
 - `slide_phase.h`: the parts of a slide move that visit no arrangement (the merges, the writes, the saves, the pass for the first move to the goal).
 - `slide_space.h`: `PosTable`, `SlideSpace`, `SlideMover`, `chainToPath` (internal): the position tables, the keys and the moves.
 - `slide_store.h`, `slide_saved.cpp`: `SearchFolder`, `SetStore`, `runMerge`, `RunBuilder` (internal); `problemKeyOf`, `folderName`, the state file (`readState`, `writeState`).
 - `sliding_play.{h,cpp}`: a sliding puzzle played by hand (decision 0039): `playStart`, `playReach`, `playReplay`.
-- `sliding_search.{h,cpp}`, `sliding_search_{64,128,192,256,512}.cpp`: the slide search (decision 0014), each key width's level search in a file of its own: `findSlidePath`, `SlideSearch`, `SlideOutcome`, its saved searches and what names them (a name is made of the problem's key and of the options in `SlideNaming` alone, which Continue's refusal walks by `namesDiffer`, decision 0043, each value hashed at a named width; `searchName` tells a name without a search, and `tests/unit/solve/test_search_names.cpp` pins the names, which never change); `slideRoute`, `applySlideRoutes`, `finalPlacementKey`; `legacySearch`, the text-key search.
+- `sliding_search.{h,cpp}`, `sliding_search_{64,128,192,256,512}.cpp`: the slide search (decision 0014), each key width's level search in a file of its own: `findSlidePath`, `SlideSearch`, `SlideOutcome`, its saved searches and what names them (a name is made of the problem's key and of the options in `SlideNaming` alone, which Continue's refusal walks by `namesDiffer`, decision 0043, each value hashed at a named width; `searchName` tells a name without a search, and `tests/unit/solve/test_search_names.cpp` pins the names, which never change); the path of a search with a window of levels, made of two halves that are searches of their own and joined where the ends met (`joinHalves`, `searchHalf`); `slideRoute`, `applySlideRoutes`, `finalPlacementKey`; `legacySearch`, the text-key search.
 - `solve_progress.{h,cpp}`: `SolveProgress` and `SolveStats`.
 - `solve_session_internal.h`, `solve_session_{sliding,stacking}.cpp`: the session's sliding flow (its state in `SlideRun`) and stacking flow, the same class; the notes' shared words.
 - `solve_session.{h,cpp}`: `SolveSession`, the solve of one problem across its runs (decision 0010); `SolveOptions`, `SolveFailure`; `solveSetup`, the rules that build a solve's matrix (a sliding puzzle's, a tilted tray's face-up pieces), with `trayPlaneTurns` and `storedFlipPieces`.
@@ -330,7 +330,17 @@ text and routes):
   1.9 (`BTSLKEY2`) are read and converted under their own names. A search
   with a window of levels has a name and a state signature of its own
   (`BTSLSV03`): it and a search that keeps every level never take each
-  other's saved search up.
+  other's saved search up. Once its two ends have met, its state is the
+  meeting (`BTSLSV04`: the arrangement, the depths, the first half of the
+  path once made) and names no level; each half of its path is a search
+  with a name of its own (`SlideBoard::part`), saved in its own folder
+  under the same problem key, so `savedFolders` and `discardSaved` find
+  them all.
+- A path of a search with a window of levels is the join of its halves'
+  paths: the same pieces, stops and options in each half, the first half's
+  goal the meeting arrangement with the pieces the search keeps as one free
+  to swap (`SlideMeeting::alike`), and the second half's states told with
+  each copy of a piece where the first half left it.
 
 Rules of the stacking searches (decision 0015; the `stacking` tier compares
 both solvers; `panex-resume` stops searches at a sweep of depths in one

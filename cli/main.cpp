@@ -355,6 +355,7 @@ sl::sliding::SlidingOptions slidingOptions(const Options& o) {
   s.grid = o.slideGrid;
   s.maxDepth = o.slideMaxDepth;
   s.window = o.slideWindow;
+  s.meetingOnly = o.slideMeetingOnly;
   return s;
 }
 
@@ -519,7 +520,7 @@ struct JsonTotals {
   unsigned int slideCut = 0;
   std::string slideReason;
   bool slideSaved = false;
-  // Sliding with --slide-window: the starts whose search ended where its
+  // Sliding with --slide-meeting-only: the starts whose search ended where its
   // two ends met, with no path made, and the depths of the one with the
   // fewest moves. "solutions":0 is then no proof either.
   unsigned int slideMet = 0;
@@ -853,7 +854,7 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
     bool slideDepthStop = false;
     // the saved search could not be read back, and stays as it is
     bool slideUnread = false;
-    // --slide-window: the starts whose search ended where its two ends met,
+    // --slide-meeting-only: the starts whose search ended where its two ends met,
     // and the depths of the one with the fewest moves
     unsigned int slideMet = 0;
     unsigned int slideMetStart = 0;
@@ -963,8 +964,9 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
             if (search.outcome == sl::sliding::SlideOutcome::Memory) {
               slideMemoryCut = true;
             }
-            // the ends met in a search that kept a window of levels: the
-            // start slides to the goal, and there is no path to print
+            // the ends met in a search that kept a window of levels and was
+            // asked for the meeting alone (--slide-meeting-only): the start
+            // slides to the goal, and there is no path to print
             if (search.outcome == sl::sliding::SlideOutcome::Met && search.meeting) {
               const sl::sliding::SlideMeeting& m = *search.meeting;
               if (slideMet == 0 || m.fromStart + m.fromGoal < slideMetStart + slideMetGoal) {
@@ -1095,8 +1097,8 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
         } else if (slideMet > 0) {
           // not "no solution": the goal is reached, the path is not made
           std::printf("%u start layout(s) slide to the goal, in %u moves%s: the two ends of "
-                      "the search met. --slide-window keeps no levels to trace a path back "
-                      "through, so no path is made\n",
+                      "the search met. --slide-meeting-only ends the search there, so no path "
+                      "is made\n",
                       slideMet, slideMetStart + slideMetGoal, slideMet > 1 ? " or more" : "");
         } else if (solutions == 0 && assemblies > 0 && slideGrid > 1) {
           std::printf("no solution with optimized paths (a %d-cell grid); a full search may "
@@ -1131,7 +1133,7 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
       std::printf(",\"cut\":%u,\"reason\":\"%s\",\"saved\":%s", json.slideCut,
                   jsonText(json.slideReason).c_str(), json.slideSaved ? "true" : "false");
     }
-    // only when a search with --slide-window met: the fewest moves, by end
+    // only when a search with --slide-meeting-only met: the fewest moves, by end
     if (json.slideMet > 0) {
       std::printf(",\"met\":{\"starts\":%u,\"moves\":%u,\"fromStart\":%u,\"fromGoal\":%u}",
                   json.slideMet, json.slideMetStart + json.slideMetGoal, json.slideMetStart,
@@ -1161,7 +1163,7 @@ int retakeSliding(const Options& o, const sl::Puzzle& puzzle) {
       const std::optional<sl::Separation> path =
           sl::sliding::findSlidePath(puzzle, problem, assembly, search);
       if (!path) {
-        // the ends met in a search that kept a window of levels: no path
+        // the ends met in a search asked for the meeting alone: no path
         if (search.outcome == sl::sliding::SlideOutcome::Met && search.meeting && !o.quiet) {
           std::printf("met: %u moves (%u from the start, %u from the goal)\n",
                       search.meeting->fromStart + search.meeting->fromGoal,

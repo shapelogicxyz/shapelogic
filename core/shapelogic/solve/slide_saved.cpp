@@ -44,6 +44,17 @@ constexpr std::array<char, 8> kStateMagicBothNested = {'B', 'T', 'S', 'L', 'S', 
 // state for none of its own rather than carry it on as a search that kept
 // every level.
 constexpr std::array<char, 8> kStateMagicWindow = {'B', 'T', 'S', 'L', 'S', 'V', '0', '3'};
+// A search with a window of levels whose two ends met (SavedSearch::met):
+// after the two flags the window and the repeats at its edge, the ends'
+// depths, the arrangement they met at, the pieces kept as one, and the
+// first half of the path when it is made; no level is named. A name of its
+// own, so that a build from before the halves takes the state for none of
+// its own.
+constexpr std::array<char, 8> kStateMagicMet = {'B', 'T', 'S', 'L', 'S', 'V', '0', '4'};
+// The most pieces and the most states of a half a state is taken to hold:
+// more is a damaged file.
+constexpr std::uint32_t kMaxSavedPieces = 100000;
+constexpr std::uint32_t kMaxSavedStates = 10000000;
 
 using binary::get;
 using binary::put;
@@ -61,6 +72,32 @@ bool getString(std::istream& in, std::string& s) {
   }
   s.resize(n);
   in.read(s.data(), n);
+  return static_cast<bool>(in);
+}
+
+// An arrangement of n pieces: each piece's x, y, z and orientation.
+void putPlaces(std::ostream& out, const SlideState& state) {
+  for (const Place& p : state.places) {
+    put(out, static_cast<std::int32_t>(p.x));
+    put(out, static_cast<std::int32_t>(p.y));
+    put(out, static_cast<std::int32_t>(p.z));
+    put(out, static_cast<std::uint8_t>(p.trans));
+  }
+}
+
+bool getPlaces(std::istream& in, std::uint32_t n, SlideState& state) {
+  state.places.resize(n);
+  for (Place& p : state.places) {
+    std::int32_t x = 0;
+    std::int32_t y = 0;
+    std::int32_t z = 0;
+    std::uint8_t trans = 0;
+    get(in, x);
+    get(in, y);
+    get(in, z);
+    get(in, trans);
+    p = Place{x, y, trans, z};
+  }
   return static_cast<bool>(in);
 }
 
@@ -127,6 +164,22 @@ std::string secondsText(std::chrono::steady_clock::duration d) {
 
 std::string savedText(const SavedSearch& st) {
   std::string t;
+  if (st.met) {
+    // no level is named: where the ends met, and how far the halves are
+    return t.append("the two ends met, the start end ")
+        .append(std::to_string(st.side[0].depth))
+        .append(" moves deep and the goal end ")
+        .append(std::to_string(st.side[1].depth))
+        .append(", at an arrangement of ")
+        .append(std::to_string(st.meeting.places.size()))
+        .append(" pieces; no level kept; the first half of the path ")
+        .append(st.firstHalf.empty() ? "not made yet" : "made")
+        .append("; ")
+        .append(std::to_string(st.visited))
+        .append(" arrangements visited, a window of ")
+        .append(std::to_string(st.window))
+        .append(" levels");
+  }
   for (int i = 0; i < 2; i++) {
     const SavedSide& s = st.side[i];
     if (i == 1 && !st.bidirectional) {
@@ -192,7 +245,8 @@ bool writeState(const std::filesystem::path& dir, const SavedSearch& st) {
   const Result<void> written = io::writeFileStreamed(dir / "state.bin", [&](std::ostream& out) {
     const bool window = st.window != 0;
     const bool bothNested = !window && st.nested && st.bidirectional;
-    out.write(window       ? kStateMagicWindow.data()
+    out.write(st.met       ? kStateMagicMet.data()
+              : window     ? kStateMagicWindow.data()
               : bothNested ? kStateMagicBothNested.data()
                            : kStateMagic.data(),
               kStateMagic.size());
@@ -204,9 +258,23 @@ bool writeState(const std::filesystem::path& dir, const SavedSearch& st) {
     put(out, st.fileNumber);
     put(out, static_cast<std::uint8_t>(st.nested ? 1 : 0));
     put(out, static_cast<std::uint8_t>(st.bidirectional ? 1 : 0));
-    if (window) {
+    if (window || st.met) {
       put(out, static_cast<std::uint32_t>(st.window));
       put(out, st.windowEdgeRepeats);
+    }
+    if (st.met) {
+      put(out, st.side[0].depth);
+      put(out, st.side[1].depth);
+      put(out, static_cast<std::uint32_t>(st.meeting.places.size()));
+      putPlaces(out, st.meeting);
+      for (const unsigned int first : st.alike) {
+        put(out, static_cast<std::uint32_t>(first));
+      }
+      put(out, static_cast<std::uint32_t>(st.firstHalf.size()));
+      for (const SlideState& state : st.firstHalf) {
+        putPlaces(out, state);
+      }
+      return static_cast<bool>(out);
     }
     for (const SavedSide& s : st.side) {
       put(out, s.depth);
@@ -241,10 +309,12 @@ bool readState(const std::filesystem::path& dir, SavedSearch& st, bool whole) {
   std::array<char, kStateMagic.size()> magic{};
   in.read(magic.data(), magic.size());
   const bool bothNested = magic == kStateMagicBothNested;
-  const bool window = magic == kStateMagicWindow;
+  const bool met = magic == kStateMagicMet;
+  const bool window = magic == kStateMagicWindow || met;
   if (!in || (magic != kStateMagic && !bothNested && !window)) {
     return false;
   }
+  st.met = met;
   get(in, st.problemKey);
   get(in, st.searchKey);
   if (!whole) {
@@ -269,6 +339,36 @@ bool readState(const std::filesystem::path& dir, SavedSearch& st, bool whole) {
     }
     st.window = levels;
     get(in, st.windowEdgeRepeats);
+  }
+  if (met) {
+    std::uint32_t n = 0;
+    get(in, st.side[0].depth);
+    get(in, st.side[1].depth);
+    get(in, n);
+    if (!in || n == 0 || n > kMaxSavedPieces || !getPlaces(in, n, st.meeting)) {
+      return false;
+    }
+    st.alike.resize(n);
+    for (unsigned int& first : st.alike) {
+      std::uint32_t v = 0;
+      get(in, v);
+      if (!in || v >= n) {
+        return false;
+      }
+      first = v;
+    }
+    std::uint32_t states = 0;
+    get(in, states);
+    if (!in || states > kMaxSavedStates) {
+      return false;
+    }
+    st.firstHalf.resize(states);
+    for (SlideState& state : st.firstHalf) {
+      if (!getPlaces(in, n, state)) {
+        return false;
+      }
+    }
+    return st.interval != 0;
   }
   for (SavedSide& s : st.side) {
     get(in, s.depth);

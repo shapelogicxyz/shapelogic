@@ -583,9 +583,10 @@ class SolveSession {
     std::atomic<unsigned int> searching{0};
     sliding::SlideStopProgress stop;
     unsigned int startsCut = 0;
-    /// The starts whose search, keeping a window of levels, ended where its
-    /// two ends met (SlideOutcome::Met): they slide to the goal, in
-    /// metMoves at the fewest, and no path was made of them.
+    /// The starts whose search, keeping a window of levels and asked for
+    /// the meeting alone, ended where its two ends met (SlideOutcome::Met):
+    /// they slide to the goal, in metMoves at the fewest, and no path was
+    /// made of them.
     unsigned int startsMet = 0;
     unsigned int metMoves = 0;
     bool memoryCut = false;

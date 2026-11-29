@@ -172,7 +172,7 @@ The tool has four modes. Which one runs depends on the options:
 | `--solver` | `"Sliding Puzzle Solver"` (`sliding`), the only one, so it never needs to be given. |
 | `--restart` | Throw away the saved searches of this problem's starts and start over. |
 | `--slide-max-depth N` | Stop the search before it goes past `N` moves (both ends together), saved, so that test runs end at the same depth. A larger `N`, or none, carries it on. |
-| `--slide-window N` | A search from both ends keeps only its newest `N` levels at each end (2 or more; 0, the default, keeps every level): far less disk, and no path. See [A window of levels](#a-window-of-levels). |
+| `--slide-window N` | A search from both ends keeps only its newest `N` levels at each end (2 or more; 0, the default, keeps every level): far less disk. The path is made of two halves that join where the ends meet. See [A window of levels](#a-window-of-levels). |
 
 ### Stacking puzzles
 
@@ -576,21 +576,33 @@ is too small. A window that misses a repeat searches those arrangements
 again: more work, the same number of moves. (On a board with no solution
 it may then go round them without end; a window of 3 has not.)
 
-Without the older levels there is no path to trace. Where the two ends
-meet, the tool says how many moves the goal is from the start, and prints
-no solution:
-
-```text
-met: 47 moves (24 from the start, 23 from the goal)
-1 assemblies and 0 solutions found with 4 iterations in 0.034 seconds
-1 start layout(s) slide to the goal, in 47 moves: the two ends of the search met. --slide-window keeps no levels to trace a path back through, so no path is made
-```
+Without the older levels there is no path to trace back. Where the two
+ends meet, the search knows the arrangement they met at and how many moves
+it is from the start and from the goal. The path is then made of two
+halves, each a search of its own: from the start to that arrangement, and
+from that arrangement to the goal. A half is about half as deep as the
+whole search, so it is far smaller and keeps every level; if even that
+outgrows the disk, the half is searched with a window too, and split
+again. The solution has the same number of moves as a search without the
+option finds, and `--slide-trace` shows the halves' levels after the whole
+search's (`first half: start level 1: …`, `second half: goal level 1: …`).
 
 A search that goes from the start alone (a goal that is more than one
 arrangement, `--slide-one-end`) has no window and runs as it does without
 the option. A search with a window is saved under its own name: the same
 command carries it on, and a search without the option neither finds it
-nor disturbs it.
+nor disturbs it. Once the two ends have met, what is saved is the
+arrangement they met at, not the levels; a search stopped in one of the
+halves is carried on in that half.
+
+`--slide-meeting-only` ends the search where the two ends meet: the tool
+says how many moves the goal is from the start, and prints no solution.
+
+```text
+met: 47 moves (24 from the start, 23 from the goal)
+1 assemblies and 0 solutions found with 4 iterations in 0.034 seconds
+1 start layout(s) slide to the goal, in 47 moves: the two ends of the search met. --slide-meeting-only ends the search there, so no path is made
+```
 
 If a file can't be written all the same (another program filled the disk,
 or the drive went away), the search is not lost. It is saved as it stood
@@ -787,7 +799,7 @@ problem: the one `-o n` names, 0 by default.
 | `cut` | number | Only when a sliding search stopped before its end: how many start layouts were not searched completely. Then `"solutions": 0` proves nothing. |
 | `reason` | string | Only with `cut`: why the search stopped (its disk space filled, a file that could not be written, its memory limit). |
 | `saved` | boolean | Only with `cut`: the search was saved, and the same command carries it on. |
-| `met` | object | Only when a search with `--slide-window` ended where its two ends met: `starts` (how many start layouts did), and of the one with the fewest moves `moves`, `fromStart` and `fromGoal`. No path is made, so `"solutions": 0` is no proof here either. |
+| `met` | object | Only when a search with `--slide-window` and `--slide-meeting-only` ended where its two ends met: `starts` (how many start layouts did), and of the one with the fewest moves `moves`, `fromStart` and `fromGoal`. No path is made, so `"solutions": 0` is no proof here either. |
 
 - **The best solution** is the one with the highest level, then the most total
   moves. Among equals, the first found is kept. For sliding and stacking
@@ -1031,6 +1043,7 @@ don't need them to solve puzzles.
 | `--slide-packing auto\|always\|never` | How the search's keys hold identical pieces. A key has a number for each piece's place, in 64 or 128 bits. `auto` (the default): a board that needs more keeps the identical pieces together as one number, which takes fewer bits, and then goes to wider keys. `always`: keep them together whenever a board has identical pieces. `never`: a number for each piece, in as wide a key as that takes. The same search each way. |
 | `--slide-key-bits N` | The narrowest key the search tries: `64`, `128`, `192`, `256` or `512` bits. A wider key costs more memory for each arrangement. |
 | `--slide-one-end` | Search from the start only, instead of from the start and the goal until they meet. The same number of moves, usually after far more arrangements. A saved search that already runs from both ends is carried on as it is. |
+| `--slide-meeting-only` | With `--slide-window`: end the search where its two ends meet and say how many moves the goal is from the start, without searching the two halves the path is made of. No solution is printed. |
 | `--slide-compress N` | The zstd level the search's files are compressed with, `1` to `19`; `0` writes them uncompressed. The default is `9`. The same search at every level; a saved search is carried on whatever it was written with. |
 | `--slide-trace` | Print to stderr the search's key (how many bits its arrangements take, and of how wide a key), each of its levels, and its log lines: a saved search carried on, each save, the disk it has room for, and why it stopped early. |
 | `--slide-grid N` | `--optimized-paths` on a grid of `N` cells, whether or not the board fits it. Its answers are a restricted search's. |

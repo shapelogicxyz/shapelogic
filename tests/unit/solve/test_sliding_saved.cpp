@@ -902,7 +902,9 @@ std::vector<int> placesOf(const State& st, unsigned int n) {
 // under a state name of its own, with the window's levels and nothing
 // else, and carried on to the meeting of a run that was never stopped:
 // stopped between two levels or in the middle of one, at either end. A
-// search that keeps every level never takes it up, nor the reverse.
+// search that keeps every level never takes it up, nor the reverse. (Asked
+// for the meeting alone, so that the search is over where its ends meet;
+// the case after this one has the path's halves.)
 TEST_CASE("sliding: a search with a window of levels is saved and carried on",
           "[sliding][window][resume][parallel]") {
   const ScratchDir scratch("slidewindow");
@@ -912,6 +914,7 @@ TEST_CASE("sliding: a search with a window of levels is saved and carried on",
     SlideSearch s = nestedSearch(3);
     s.threads = 2;
     s.window = window;
+    s.meetingOnly = true;
     return s;
   };
   // a board both of whose ends come back to arrangements by one-way moves
@@ -1051,6 +1054,387 @@ TEST_CASE("sliding: a search with a window of levels is saved and carried on",
   CHECK(most[0] <= 2 * window + 1);
   CHECK(most[1] > 2 * most[0]);
   CHECK(disk[0] < disk[1]);
+  std::filesystem::remove_all(dir);
+}
+
+namespace {
+
+// The eight bytes a saved search's state.bin begins with; empty with none.
+std::string stateMagic(const std::filesystem::path& folder) {
+  std::ifstream in(folder / "state.bin", std::ios::binary);
+  char magic[8] = {};
+  in.read(magic, sizeof(magic));
+  return in ? std::string(magic, sizeof(magic)) : std::string();
+}
+
+std::size_t filesIn(const std::filesystem::path& folder) {
+  std::error_code ec;
+  std::size_t n = 0;
+  for (const auto& e : std::filesystem::directory_iterator(folder, ec)) {
+    (void)e;
+    n++;
+  }
+  return n;
+}
+
+}  // namespace
+
+// The path of a search with a window of levels is made of two halves, each
+// a search of its own, once the two ends have met. From then on the search
+// is saved as the meeting (a state name of its own, and no level: the
+// window's levels are deleted), each half's search in a folder of its own,
+// and the first half's path beside the meeting once it is made. Stopped in
+// the first half or in the second, between two levels, in the middle of
+// one or at a save point, the search is carried on in that half: nothing
+// of the whole search's levels is searched again, nor the first half once
+// it is made, and the path is the one of a run that was never stopped,
+// with as many arrangements visited. The board has copies of a piece, and
+// both ends come back to arrangements by one-way moves.
+TEST_CASE("sliding: a search with a window of levels stopped in a half of its path is carried on there",
+          "[sliding][window][resume][parallel]") {
+  const ScratchDir scratch("slidehalves");
+  const std::filesystem::path dir = scratch.path() / "work";
+  // heartBoard(47) settled, its unit pieces copies of one piece
+  GridBoard g;
+  {
+    const GridBoard settled = settledHeartBoard(47);
+    g = gridBoardOf(settled.W, settled.H, settled.shapes, settled.places, true);
+  }
+  auto windowSearch = [&] {
+    SlideSearch s = nestedSearch(3);
+    s.threads = 2;
+    s.window = 3;
+    s.workDir = dir.string();
+    return s;
+  };
+  // a search's trace, by whose levels its lines are
+  struct Trace {
+    std::vector<std::string> lines;
+    void watch(SlideSearch& s) {
+      s.onLevel = [this](const std::string& line) { lines.push_back(line); };
+    }
+    [[nodiscard]] std::size_t of(std::string_view half) const {
+      return static_cast<std::size_t>(std::count_if(
+          lines.begin(), lines.end(), [&](const std::string& l) { return l.starts_with(half); }));
+    }
+    [[nodiscard]] std::size_t whole() const {
+      return lines.size() - of("first half: ") - of("second half: ");
+    }
+    // the lines up to each level's size (the rest tells times and bytes)
+    [[nodiscard]] std::vector<std::string> sizes() const {
+      std::vector<std::string> out;
+      for (const std::string& line : lines) {
+        out.push_back(line.substr(0, line.find(", one-way")));
+      }
+      return out;
+    }
+  };
+
+  // never stopped: the path, and nothing left in the work folder
+  SlideSearch straight = windowSearch();
+  Trace all;
+  all.watch(straight);
+  const std::optional<Separation> path = findSlidePath(g.puz, g.pr(), *g.start, straight);
+  REQUIRE(path.has_value());
+  CHECK(straight.outcome == SlideOutcome::Found);
+  CHECK_FALSE(straight.saved);
+  REQUIRE(straight.meeting.has_value());
+  CHECK(straight.meeting->saved.empty());
+  const unsigned int moves = path->getMoves();
+  REQUIRE(moves >= 16);
+  CHECK(straight.meeting->fromStart + straight.meeting->fromGoal == moves);
+  REQUIRE(straight.windowEdgeRepeats > 0);
+  REQUIRE(all.whole() > 0);
+  // each half some levels deep, so that it can be stopped two levels in
+  REQUIRE(all.of("first half: ") >= 4);
+  REQUIRE(all.of("second half: ") >= 4);
+  checkGridPath(g, *path);
+  CHECK(std::filesystem::is_empty(dir));
+  {
+    // the same path with nothing saved, and as many moves as the search
+    // that keeps every level finds
+    SlideSearch memory = windowSearch();
+    memory.workDir.clear();
+    const std::optional<Separation> same = findSlidePath(g.puz, g.pr(), *g.start, memory);
+    REQUIRE(same.has_value());
+    CHECK(placesAlong(*same) == placesAlong(*path));
+    CHECK(memory.visited == straight.visited);
+    SlideSearch keeping = nestedSearch(3);
+    const std::optional<Separation> kept = findSlidePath(g.puz, g.pr(), *g.start, keeping);
+    REQUIRE(kept.has_value());
+    CHECK(kept->getMoves() == moves);
+  }
+
+  enum class How : std::uint8_t { Pause, MidLevel, SavePoint };
+  // A run stopped in `half` once that half has `after` levels: by a pause
+  // between two levels, by one in the middle of the next level (in a merge
+  // into the visited sets), or at a save point.
+  auto stoppedIn = [&](std::string_view half, unsigned int after, How how) {
+    StopSource stop;
+    StopSource point;
+    std::atomic<unsigned int> seen{0};
+    SlideSearch first = windowSearch();
+    first.stop = stop.token();
+    first.savePoint = point.token();
+    first.onLevel = [&](const std::string& line) {
+      if (!line.starts_with(half) || seen.fetch_add(1) + 1 != after) {
+        return;
+      }
+      if (how == How::Pause) {
+        stop.request(StopKind::Pause);
+      } else if (how == How::SavePoint) {
+        point.request(StopKind::Pause);
+      }
+    };
+    if (how == How::MidLevel) {
+      first.onVisitedMerge = [&](std::uint64_t) {
+        if (seen.load() >= after) {
+          stop.request(StopKind::Pause);
+        }
+      };
+    }
+    CHECK_FALSE(findSlidePath(g.puz, g.pr(), *g.start, first).has_value());
+    REQUIRE(first.outcome == SlideOutcome::Stopped);
+    CHECK(first.saved);
+    CHECK(first.depth == moves);
+    CHECK(first.visited < straight.visited);
+    // saved: the meeting (a state of its own name and nothing else, the
+    // window's levels gone) and the half's search, a folder each, both
+    // found as the problem's saved searches
+    REQUIRE(first.meeting.has_value());
+    const std::filesystem::path meeting = first.meeting->saved;
+    REQUIRE(std::filesystem::is_directory(meeting));
+    CHECK(meeting.parent_path() == dir);
+    CHECK(stateMagic(meeting) == "BTSLSV04");
+    CHECK(filesIn(meeting) == 1);
+    const std::vector<std::string> folders = savedFolders(g.puz, g.pr(), dir.string());
+    CHECK(folders.size() == 2);
+    CHECK(filesIn(dir) == 2);
+    CHECK(std::ranges::find(folders, meeting.string()) != folders.end());
+    for (const std::string& folder : folders) {
+      if (folder != meeting.string()) {
+        // a search that keeps every level, nested, from both ends
+        CHECK(stateMagic(folder) == "BTSLSV02");
+      }
+    }
+  };
+
+  for (const std::string_view half : {"first half: ", "second half: "}) {
+    for (const How how : {How::Pause, How::MidLevel, How::SavePoint}) {
+      // (early and late in the half for the pause; once for the others)
+      for (const unsigned int after : how == How::Pause ? std::vector<unsigned int>{1U, 3U}
+                                                        : std::vector<unsigned int>{2U}) {
+        INFO("stopped in the " << half << "after " << after << " of its levels, how "
+                               << static_cast<int>(how));
+        stoppedIn(half, after, how);
+
+        SlideSearch second = windowSearch();
+        second.threads = 3;
+        Trace rest;
+        rest.watch(second);
+        bool firstKept = false;
+        bool metTold = false;
+        second.onLog = [&](LogLevel, const std::string& text) {
+          firstKept = firstKept || text.starts_with("The first half of the path was made by an "
+                                                    "earlier run");
+          metTold = metTold || (text.starts_with("Carried on the saved search in ") &&
+                                text.find("its two ends had met") != std::string::npos);
+        };
+        const std::optional<Separation> made = findSlidePath(g.puz, g.pr(), *g.start, second);
+        REQUIRE(made.has_value());
+        CHECK(second.outcome == SlideOutcome::Found);
+        CHECK(second.resumed);
+        CHECK_FALSE(second.saved);
+        CHECK(metTold);
+        // the whole search's levels are not searched again, nor the first
+        // half once it is made
+        CHECK(rest.whole() == 0);
+        const bool inSecond = half == "second half: ";
+        CHECK(firstKept == inSecond);
+        if (inSecond) {
+          CHECK(rest.of("first half: ") == 0);
+        }
+        CHECK(rest.of("second half: ") > 0);
+        CHECK(placesAlong(*made) == placesAlong(*path));
+        CHECK(second.visited == straight.visited);
+        CHECK(second.depth == moves);
+        CHECK(second.windowEdgeRepeats == straight.windowEdgeRepeats);
+        REQUIRE(second.meeting.has_value());
+        CHECK(second.meeting->saved.empty());
+        CHECK(std::filesystem::is_empty(dir));
+      }
+    }
+  }
+
+  // Stopped in the first half and again in the second: three runs.
+  {
+    stoppedIn("first half: ", 2, How::Pause);
+    StopSource stop;
+    SlideSearch second = windowSearch();
+    second.stop = stop.token();
+    unsigned int seen = 0;
+    second.onLevel = [&](const std::string& line) {
+      if (line.starts_with("second half: ") && ++seen == 2) {
+        stop.request(StopKind::Pause);
+      }
+    };
+    CHECK_FALSE(findSlidePath(g.puz, g.pr(), *g.start, second).has_value());
+    REQUIRE(second.outcome == SlideOutcome::Stopped);
+    CHECK(second.resumed);
+    CHECK(second.saved);
+    CHECK(savedFolders(g.puz, g.pr(), dir.string()).size() == 2);
+    SlideSearch third = windowSearch();
+    Trace rest;
+    rest.watch(third);
+    const std::optional<Separation> made = findSlidePath(g.puz, g.pr(), *g.start, third);
+    REQUIRE(made.has_value());
+    CHECK(third.resumed);
+    CHECK(rest.whole() == 0);
+    CHECK(rest.of("first half: ") == 0);
+    CHECK(placesAlong(*made) == placesAlong(*path));
+    CHECK(third.visited == straight.visited);
+    CHECK(std::filesystem::is_empty(dir));
+  }
+
+  // A search that keeps every level takes up neither the meeting nor a
+  // half's search, and leaves both where they are; then the search with a
+  // window is carried on.
+  {
+    stoppedIn("first half: ", 2, How::Pause);
+    SlideSearch keeping = nestedSearch(3);
+    keeping.threads = 2;
+    keeping.workDir = dir.string();
+    const std::optional<Separation> kept = findSlidePath(g.puz, g.pr(), *g.start, keeping);
+    REQUIRE(kept.has_value());
+    CHECK_FALSE(keeping.resumed);
+    CHECK(kept->getMoves() == moves);
+    CHECK(savedFolders(g.puz, g.pr(), dir.string()).size() == 2);
+    SlideSearch second = windowSearch();
+    const std::optional<Separation> made = findSlidePath(g.puz, g.pr(), *g.start, second);
+    REQUIRE(made.has_value());
+    CHECK(second.resumed);
+    CHECK(placesAlong(*made) == placesAlong(*path));
+    CHECK(std::filesystem::is_empty(dir));
+  }
+
+  // A search that does not carry on throws the meeting and the half's
+  // search away and begins at the first move; discardSaved deletes both.
+  {
+    stoppedIn("second half: ", 2, How::Pause);
+    SlideSearch fresh = windowSearch();
+    fresh.resume = false;
+    Trace rest;
+    rest.watch(fresh);
+    const std::optional<Separation> made = findSlidePath(g.puz, g.pr(), *g.start, fresh);
+    REQUIRE(made.has_value());
+    CHECK_FALSE(fresh.resumed);
+    CHECK(rest.sizes() == all.sizes());
+    CHECK(placesAlong(*made) == placesAlong(*path));
+    CHECK(fresh.visited == straight.visited);
+    CHECK(std::filesystem::is_empty(dir));
+
+    stoppedIn("second half: ", 2, How::Pause);
+    discardSaved(g.puz, g.pr(), dir.string());
+    CHECK(savedFolders(g.puz, g.pr(), dir.string()).empty());
+    CHECK(std::filesystem::is_empty(dir));
+  }
+
+  // An abort in a half throws the search away: the half's search and the
+  // meeting.
+  for (const std::string_view half : {"first half: ", "second half: "}) {
+    INFO("aborted in the " << half);
+    StopSource stop;
+    SlideSearch gone = windowSearch();
+    gone.stop = stop.token();
+    gone.onLevel = [&](const std::string& line) {
+      if (line.starts_with(half)) {
+        stop.request(StopKind::Abort);
+      }
+    };
+    CHECK_FALSE(findSlidePath(g.puz, g.pr(), *g.start, gone).has_value());
+    CHECK(gone.outcome == SlideOutcome::Stopped);
+    CHECK_FALSE(gone.saved);
+    CHECK(std::filesystem::is_empty(dir));
+  }
+
+  // Asked for the meeting alone, a search carried on from a saved meeting
+  // ends with it at once, and its folder goes.
+  {
+    stoppedIn("first half: ", 1, How::Pause);
+    SlideSearch only = windowSearch();
+    only.meetingOnly = true;
+    Trace rest;
+    rest.watch(only);
+    CHECK_FALSE(findSlidePath(g.puz, g.pr(), *g.start, only).has_value());
+    CHECK(only.outcome == SlideOutcome::Met);
+    CHECK(only.resumed);
+    CHECK(rest.lines.empty());
+    REQUIRE(only.meeting.has_value());
+    CHECK(only.meeting->fromStart == straight.meeting->fromStart);
+    CHECK(only.meeting->fromGoal == straight.meeting->fromGoal);
+    CHECK(only.meeting->saved.empty());
+    // (the half's search stays, for a search that goes on with the halves
+    // or for discardSaved)
+    CHECK(savedFolders(g.puz, g.pr(), dir.string()).size() == 1);
+    discardSaved(g.puz, g.pr(), dir.string());
+    CHECK(std::filesystem::is_empty(dir));
+  }
+
+  // A half split again (given no room with every level kept: onHalf) and
+  // stopped in a half of a half is carried on there too: the half goes on
+  // with its window, not searched with every level kept all over again.
+  {
+    const auto noRoom = [](SlideSearch& half, bool windowed) {
+      if (!windowed) {
+        half.diskBudget = 1;
+      }
+    };
+    auto splitSearch = [&] {
+      SlideSearch s = windowSearch();
+      s.memoryLevelBytes = 1;
+      s.onHalf = noRoom;
+      return s;
+    };
+    SlideSearch whole = splitSearch();
+    Trace levels;
+    levels.watch(whole);
+    const std::optional<Separation> split = findSlidePath(g.puz, g.pr(), *g.start, whole);
+    REQUIRE(split.has_value());
+    CHECK(split->getMoves() == moves);
+    checkGridPath(g, *split);
+    REQUIRE(levels.of("first half: second half: ") > 0);
+    CHECK(std::filesystem::is_empty(dir));
+
+    StopSource stop;
+    SlideSearch first = splitSearch();
+    first.stop = stop.token();
+    first.onLevel = [&](const std::string& line) {
+      if (line.starts_with("first half: second half: ")) {
+        stop.request(StopKind::Pause);
+      }
+    };
+    CHECK_FALSE(findSlidePath(g.puz, g.pr(), *g.start, first).has_value());
+    REQUIRE(first.outcome == SlideOutcome::Stopped);
+    CHECK(first.saved);
+    // the meetings of the whole search and of its first half, at the least
+    CHECK(savedFolders(g.puz, g.pr(), dir.string()).size() >= 2);
+
+    SlideSearch second = splitSearch();
+    Trace rest;
+    rest.watch(second);
+    const std::optional<Separation> made = findSlidePath(g.puz, g.pr(), *g.start, second);
+    REQUIRE(made.has_value());
+    CHECK(second.resumed);
+    CHECK(rest.whole() == 0);
+    // the first half is searched neither with every level kept again nor
+    // with its window (its ends had met), nor is its own first half
+    CHECK(rest.of("first half: start level ") == 0);
+    CHECK(rest.of("first half: goal level ") == 0);
+    CHECK(rest.of("first half: first half: ") == 0);
+    CHECK(rest.of("first half: second half: ") > 0);
+    CHECK(placesAlong(*made) == placesAlong(*split));
+    CHECK(std::filesystem::is_empty(dir));
+  }
   std::filesystem::remove_all(dir);
 }
 

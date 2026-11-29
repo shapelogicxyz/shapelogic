@@ -5,7 +5,8 @@
 // tables in slide_space.h, the sets and saved searches in slide_store.h),
 // findSlidePath, slideRoute, applySlideRoutes and finalPlacementKey. The
 // level search's streamed levels, its search from both ends, its thinned
-// levels and its saved searches are new (see LevelSearch).
+// levels and its saved searches are new (see LevelSearch), and so is the
+// path of a search with a window of levels, made of two halves (joinHalves).
 #include "shapelogic/solve/sliding_search.h"
 
 #include "shapelogic/base/int_cast.h"
@@ -354,6 +355,397 @@ struct SlideSetup {
                  : stopGridFor(0, cells, outlines, {});
   }
 };
+
+// The table searches of one board, in the order slideAttempts gives, until
+// one searches: false when none does (the tables fit no key).
+bool searchTables(const SlideBoard& board, SlideSearch& search, std::vector<SlideState>& path) {
+  // a grid, `resume`, and saved searches of the problem in the work folder
+  const bool resumeSaved = board.naming.grid > 1 && search.resume &&
+                           !savedFolders(board.puzzle, board.problem, search.workDir).empty();
+  for (const SlideAttempt& a : slideAttempts(search, board.naming.nested, resumeSaved)) {
+    const Tabled done =
+        eachKey(search, a.loose, [&]<class Key>(std::type_identity<Key>, bool pack) {
+          return tableSearch<Key>(board, a.form(pack), a.savedOnly, search, path);
+        });
+    if (done == Tabled::Searched) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// What the search the attempts would begin for a board is saved as, with
+// nothing saved to carry on (searchName).
+SlideSearchName nameOf(const SlideBoard& board, const SlideSearch& search) {
+  SlideSearchName out;
+  for (const SlideAttempt& a : slideAttempts(search, board.naming.nested, false)) {
+    const Tabled done =
+        eachKey(search, a.loose, [&]<class Key>(std::type_identity<Key>, bool pack) {
+          NamedSpace<Key> named;
+          if (const std::optional<Tabled> no = nameSpace(board, a.form(pack), named)) {
+            return *no;
+          }
+          out.folder = folderName(named.name);
+          out.keyWidth = static_cast<unsigned int>(8 * sizeof(Key));
+          out.packedKeys = named.space.packed;
+          out.looseStops = named.space.loose;
+          return Tabled::Searched;
+        });
+    if (done == Tabled::Searched) {
+      break;
+    }
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// The path of a search with a window of levels (SlideSettings::window).
+//
+// Such a search keeps no levels to trace a path back through: it ends with
+// the arrangement x its two ends met at, a moves from the start and b from
+// the goal (SlideOutcome::Met). The path is made of two halves, each a
+// search of its own: from the start to x (a moves), and from x to the goal
+// (b moves). A half is about half as deep as the whole, so its levels are
+// far smaller: it is searched as any search is, every level kept, with its
+// path. Should even that outgrow the disk or the memory it may fill, the
+// half is searched with a window of levels in its turn, and split again.
+//
+//  - Both halves have the whole's pieces, stops and options, so their moves
+//    are the whole's. x is a moves from the start and b from the goal and
+//    no nearer (the two add up to the fewest moves, and neither half can be
+//    shorter than its end's depth without the whole being), so the halves
+//    come to a and b moves.
+//  - The first half's goal is x as the search keeps it: the pieces the
+//    search does not tell apart may take one another's places there
+//    (SlideMeeting::alike, GoalCheck::endingAt).
+//  - A path tells the copies of a piece apart (chainToPath follows each one,
+//    decision 0037). The second half begins with them where the meeting
+//    names them, which need not be where the first half left them: its
+//    states are told again, every copy as the first half left it.
+//  - Saved: the meeting is the state of the search's own folder
+//    (LevelSearch::saveMeeting), and the first half's path joins it there
+//    once it is made. Each half's search is saved in a folder of its own, as
+//    any search is. So a search stopped in a half is carried on in that
+//    half; the folders go when the path is whole.
+
+// How many times over a search may be split: a half searched with a window
+// of levels in its turn, and its halves again. Every split leaves each half
+// fewer moves than the whole, so this is more than any search comes to.
+constexpr unsigned int kMaxSplits = 12;
+
+bool searchSplit(const SlideBoard& board, SlideSearch& search, unsigned int splits,
+                 std::vector<SlideState>& path);
+
+// The settings of the search of one half of `whole`'s: with a window of
+// levels like the whole's or with every level kept; from both ends from
+// its first level, as the whole went (half as deep at each end, so far
+// smaller levels); as deep as it takes (the whole's depth limit is the
+// whole's); the depth the whole tells stays the whole's; its levels traced
+// as the half's.
+SlideSearch halfSearch(const SlideSearch& whole, bool windowed, const std::string& which) {
+  SlideSearch half = whole;
+  half.window = windowed ? whole.window : 0;
+  half.meetingOnly = false;
+  half.meetFrom = kNestedMeetFrom;
+  half.maxDepth = 0;
+  half.onDepth = nullptr;
+  half.depthProgress = nullptr;
+  if (whole.onLevel) {
+    half.onLevel = [trace = whole.onLevel, prefix = which + ": "](const std::string& line) {
+      trace(prefix + line);
+    };
+  }
+  half.outcome = SlideOutcome::NoPath;
+  half.visited = 0;
+  half.depth = 0;
+  half.diskBytes = 0;
+  half.resumed = false;
+  half.saved = false;
+  half.savedUnread = false;
+  half.diskHeldToFree = false;
+  half.meeting.reset();
+  half.error.clear();
+  return half;
+}
+
+// A line for the application's log (SlideSearch::onLog).
+void tellLog(const SlideSearch& search, LogLevel level, const std::string& text) {
+  if (search.onLog) {
+    search.onLog(level, text);
+  }
+}
+
+// One half of a search that was split where its two ends met (joinHalves):
+// the path of `moves` moves from `initial` to `goals`, with the pieces,
+// stops and options of `whole`, into `out`. `which` names the half for the
+// log and the trace. False when it was not made: `search` then has the
+// outcome of the half's search (stopped, out of disk or of memory) and what
+// it tells of it.
+//
+// A search that keeps every level; when that outgrows the disk or the
+// memory it may fill and `splits` is not used up, a search with a window of
+// levels, split in its turn (searchSplit, which comes back here for its
+// halves: at most kMaxSplits deep).
+bool searchHalf(const SlideBoard& whole, const SlideState& initial, const GoalCheck& goals,
+                unsigned int moves, const std::string& which, SlideSearch& search,
+                unsigned int splits, std::vector<SlideState>& out) {
+  out.clear();
+  if (moves == 0) {
+    out.push_back(initial);
+    return true;
+  }
+  // the half's name: the whole's options, its own start and goal, and that
+  // it is a half (SlideBoard::part)
+  const auto namingOf = [&](const SlideSearch& half) {
+    SlideNaming naming = whole.naming;
+    naming.window = slideNaming(half, half.grid).window;
+    return naming;
+  };
+  const auto boardOf = [&](const SlideNaming& naming) {
+    return SlideBoard{whole.puzzle,   whole.problem, whole.tray, whole.cells, whole.outlines,
+                      naming,         initial,       goals,      whole.stops, true};
+  };
+  const auto saved = [&](const SlideSearch& half) {
+    if (half.workDir.empty()) {
+      return std::filesystem::path();
+    }
+    const SlideNaming naming = namingOf(half);
+    const std::string folder = nameOf(boardOf(naming), half).folder;
+    return folder.empty() ? std::filesystem::path() : std::filesystem::path(half.workDir) / folder;
+  };
+  const auto run = [&](bool windowed) {
+    SlideSearch half = halfSearch(search, windowed, which);
+    if (search.onHalf) {
+      search.onHalf(half, windowed);
+    }
+    const SlideNaming naming = namingOf(half);
+    const bool searched = searchSplit(boardOf(naming), half, windowed ? splits - 1 : 0, out);
+    // the whole's tables fit a key, and these are the same tables
+    SL_ASSERT(searched);
+    search.visited += half.visited;
+    search.diskBytes = std::max(search.diskBytes, half.diskBytes);
+    return half;
+  };
+
+  // A half that went on with a window of levels in an earlier run is
+  // carried on so: its search with every level kept had outgrown its room.
+  bool windowed = false;
+  if (splits > 0 && search.resume) {
+    std::error_code ec;
+    const std::filesystem::path place = saved(halfSearch(search, true, which));
+    windowed = !place.empty() && std::filesystem::is_directory(place, ec);
+  }
+  SlideSearch half = run(windowed);
+  const bool outgrown = (half.outcome == SlideOutcome::Disk && !half.savedUnread) ||
+                        half.outcome == SlideOutcome::Memory;
+  if (out.empty() && !windowed && splits > 0 && outgrown) {
+    tellLog(search, LogLevel::Info,
+            "The search of the path's " + which + " (" + std::to_string(moves) +
+                " moves) ran out of the " +
+                (half.outcome == SlideOutcome::Disk ? "disk" : "memory") +
+                " it may fill with every level kept: it is searched again with a window of "
+                "levels, and its path made of two halves in its turn.");
+    // what it saved as it stopped is of no use to the search that follows
+    if (const std::filesystem::path place = saved(half); !place.empty()) {
+      std::error_code ec;
+      std::filesystem::remove_all(place, ec);
+    }
+    half = run(true);
+  }
+  if (out.empty()) {
+    // the arrangement the ends met at is reached from both of them
+    SL_ASSERT(half.outcome != SlideOutcome::NoPath && half.outcome != SlideOutcome::Found);
+    search.outcome = half.outcome;
+    search.error = half.error;
+    search.saved = half.saved;
+    search.savedUnread = half.savedUnread;
+    search.diskHeldToFree = half.diskHeldToFree;
+    search.memoryStates = half.memoryStates;
+    return false;
+  }
+  // no nearer than its end of the whole search was deep (see above)
+  SL_ASSERT(out.size() == std::size_t{moves} + 1);
+  return true;
+}
+
+// For each piece of the arrangement `at`, the piece that `left` has at its
+// place: itself, or one of the pieces kept as one with it (`alike`,
+// SlideMeeting::alike). Nothing when `left` is not `at` give or take which
+// copy of a piece sits where.
+std::optional<std::vector<std::size_t>> sameBut(const SlideState& at, const SlideState& left,
+                                                const std::vector<unsigned int>& alike) {
+  const std::size_t n = at.places.size();
+  if (left.places.size() != n || alike.size() != n) {
+    return std::nullopt;
+  }
+  std::vector<std::size_t> as(n, n);
+  for (std::size_t i = 0; i < n; i++) {
+    const Place& from = at.places[i];
+    for (std::size_t j = 0; j < n; j++) {
+      const Place& to = left.places[j];
+      if (alike[j] == alike[i] && to.x == from.x && to.y == from.y && to.z == from.z) {
+        as[i] = j;
+        break;
+      }
+    }
+    if (as[i] == n) {
+      return std::nullopt;
+    }
+  }
+  return as;
+}
+
+// The path of a search whose two ends met at `met` (a copy of
+// search.meeting), made of its two halves and joined where they met;
+// `board` is what the search worked on. Empty when a half was not searched
+// to its end: search.outcome then says why, as it does of any search.
+void joinHalves(const SlideBoard& board, SlideSearch& search, const SlideMeeting& met,
+                unsigned int splits, std::vector<SlideState>& path) {
+  path.clear();
+  const std::size_t n = board.initial.places.size();
+  SL_ASSERT(met.alike.size() == n);
+
+  // the arrangement the ends met at, and where each piece may end to make
+  // it: its own place there and those of the pieces kept as one with it
+  SlideState at = board.initial;
+  for (std::size_t i = 0; i < n; i++) {
+    const auto piece = static_cast<unsigned int>(i);
+    at.places[i].x = met.board.getX(piece);
+    at.places[i].y = met.board.getY(piece);
+    at.places[i].z = met.board.getZ(piece);
+  }
+  std::vector<std::vector<Place>> ends(n);
+  for (std::size_t i = 0; i < n; i++) {
+    for (std::size_t j = 0; j < n; j++) {
+      if (met.alike[j] == met.alike[i]) {
+        ends[i].push_back(at.places[j]);
+      }
+    }
+  }
+  const GoalCheck atMeeting = board.goals.endingAt(std::move(ends));
+  // a half without a move leaves the other the whole search: a window of
+  // levels would only meet where this one did
+  const unsigned int deeper = met.fromStart == 0 || met.fromGoal == 0 ? 0 : splits;
+  tellLog(search, LogLevel::Info,
+          "The path is made of two halves: " + std::to_string(met.fromStart) +
+              " moves from the start to the arrangement the two ends met at, and " +
+              std::to_string(met.fromGoal) + " moves from it to the goal.");
+
+  // A half was not searched to its end: its search is saved in a folder of
+  // its own where it could be, and the meeting stays in this search's. An
+  // abort throws the search away, the meeting with it.
+  const auto cut = [&]() {
+    if (met.saved.empty()) {
+      return;
+    }
+    if (search.outcome == SlideOutcome::Stopped && search.stop.kind() == StopKind::Abort) {
+      std::error_code ec;
+      std::filesystem::remove_all(met.saved, ec);
+    } else {
+      search.saved = true;
+    }
+  };
+
+  // The first half: made by an earlier run, or searched now and kept. One
+  // read back is taken only as what it must be: as many states of as many
+  // pieces, from the start to the arrangement the ends met at.
+  std::vector<SlideState> first;
+  SavedSearch state;
+  const bool kept = !met.saved.empty() && readState(met.saved, state, true) && state.met;
+  const auto whole = [&](const std::vector<SlideState>& half) {
+    const std::vector<unsigned int> each = [&] {
+      std::vector<unsigned int> own(n);
+      for (std::size_t i = 0; i < n; i++) {
+        own[i] = static_cast<unsigned int>(i);
+      }
+      return own;
+    }();
+    return half.size() == std::size_t{met.fromStart} + 1 &&
+           std::ranges::all_of(half,
+                               [&](const SlideState& st) { return st.places.size() == n; }) &&
+           sameBut(board.initial, half.front(), each).has_value() &&
+           sameBut(at, half.back(), met.alike).has_value();
+  };
+  if (kept && whole(state.firstHalf)) {
+    first = std::move(state.firstHalf);
+    tellLog(search, LogLevel::Info,
+            "The first half of the path was made by an earlier run: the search goes on with "
+            "the second.");
+  } else {
+    if (!searchHalf(board, board.initial, atMeeting, met.fromStart, "first half", search, deeper,
+                    first)) {
+      cut();
+      return;
+    }
+    if (kept) {
+      // with what it visited, so that a run carried on counts as this one
+      state.firstHalf = first;
+      state.visited = search.visited;
+      if (!writeState(met.saved, state)) {
+        tellLog(search, LogLevel::Warning,
+                "The first half of the path could not be saved in " + met.saved +
+                    ": a search carried on after a stop makes it again.");
+      }
+    }
+  }
+  std::vector<SlideState> second;
+  if (!searchHalf(board, at, board.goals, met.fromGoal, "second half", search, deeper, second)) {
+    cut();
+    return;
+  }
+
+  // Joined at the meeting. The second half begins with the copies of a
+  // piece where the meeting names them (its first state is `at`); the first
+  // left each at one of those places, not always the same one: every state
+  // of the second half is told with the copy the first half left there.
+  const std::optional<std::vector<std::size_t>> as = sameBut(at, first.back(), met.alike);
+  // the first half ends at the arrangement the second begins with
+  SL_ASSERT(as.has_value());
+  path = std::move(first);
+  for (std::size_t k = 1; k < second.size(); k++) {
+    SlideState st = path.back();
+    for (std::size_t i = 0; i < n; i++) {
+      const Place& p = second[k].places[i];
+      Place& told = st.places[(*as)[i]];
+      told.x = p.x;
+      told.y = p.y;
+      told.z = p.z;
+    }
+    path.push_back(std::move(st));
+  }
+  SL_ASSERT(path.size() == std::size_t{met.fromStart} + met.fromGoal + 1);
+  search.outcome = SlideOutcome::Found;
+  search.saved = false;
+  search.error.clear();
+  if (!met.saved.empty()) {
+    // the path is whole: the meeting's folder goes, as a search's does
+    std::error_code ec;
+    std::filesystem::remove_all(met.saved, ec);
+    if (search.meeting) {
+      search.meeting->saved.clear();
+    }
+  }
+  tellLog(search, LogLevel::Info,
+          "The two halves of the path are joined: " + std::to_string(path.size() - 1) +
+              " moves from the start to the goal.");
+}
+
+// The search of one board: its table searches and, where one with a window
+// of levels ended with its two ends met, the path made of its two halves
+// (`splits`: how many times over a half may be split in its turn). False
+// when the tables fit no key and nothing was searched.
+bool searchSplit(const SlideBoard& board, SlideSearch& search, unsigned int splits,
+                 std::vector<SlideState>& path) {
+  if (!searchTables(board, search, path)) {
+    return false;
+  }
+  if (search.outcome == SlideOutcome::Met && search.meeting && !search.meetingOnly) {
+    // (a copy: the halves' outcomes are told in `search` as they go)
+    const SlideMeeting met = *search.meeting;
+    joinHalves(board, search, met, splits, path);
+  }
+  return true;
+}
 }  // namespace
 
 std::int64_t slideClockMs() {
@@ -450,7 +842,7 @@ SlideNaming slideNaming(const SlideSettings& settings, int grid) {
   // SlideNaming, with its row in slideNameValues) or why it does not.
   const auto& [highMemory, memoryBytes, nested, partialNested, verticalMoves, workDir, diskBudget,
                compression, failWriteAt, failWriteOnce, oneEnd, legacy, likePiecesApart, packing,
-               minKeyBits, gridStopsApart, plainKeys, maxDepth, window] = settings;
+               minKeyBits, gridStopsApart, plainKeys, maxDepth, window, meetingOnly] = settings;
   SlideNaming n;
   n.nested = nested || partialNested;
   n.partialNested = partialNested;
@@ -474,7 +866,9 @@ SlideNaming slideNaming(const SlideSettings& settings, int grid) {
   // - oneEnd: a saved search with a goal end is carried on with it, and one from the
   //   start alone on a grid is found under its own name (slideAttempts); but for the
   //   window, which it turns off;
-  // - maxDepth: a search stopped at a depth is carried on with a larger one, or none.
+  // - maxDepth: a search stopped at a depth is carried on with a larger one, or none;
+  // - meetingOnly: the same search, to where its ends meet; what it does there (ends,
+  //   or goes on with the path's halves) is no part of what was searched.
   return n;
 }
 
@@ -717,7 +1111,6 @@ std::optional<Separation> findSlidePath(const Puzzle& puzzle, const Problem& pro
     return sep;
   }
 
-  const bool grid = naming.grid > 1;
   setup.shapes(tray, nested, naming.grid);
   const std::vector<Cell3List>& cells = setup.cells;
   const std::vector<Cell3List>& outlines = setup.outlines;
@@ -728,18 +1121,10 @@ std::optional<Separation> findSlidePath(const Puzzle& puzzle, const Problem& pro
   bool searched = false;
   if (!search.legacy) {
     // The tables in the narrowest key that holds them (eachKey), in the
-    // order slideAttempts gives.
+    // order slideAttempts gives; where a search with a window of levels
+    // met, the path made of its two halves.
     const SlideBoard board{puzzle, problem, tray, cells, outlines, naming, initial, goals, stops};
-    const bool resumeSaved =
-        grid && search.resume && !savedFolders(puzzle, problem, search.workDir).empty();
-    for (const SlideAttempt& a : slideAttempts(search, nested, resumeSaved)) {
-      searched = eachKey(search, a.loose, [&]<class Key>(std::type_identity<Key>, bool pack) {
-                   return tableSearch<Key>(board, a.form(pack), a.savedOnly, search, path);
-                 }) == Tabled::Searched;
-      if (searched) {
-        break;
-      }
-    }
+    searched = searchSplit(board, search, kMaxSplits, path);
   }
   if (!searched) {
     if (search.onLog) {
@@ -755,7 +1140,7 @@ std::optional<Separation> findSlidePath(const Puzzle& puzzle, const Problem& pro
   }
 
   if (path.empty()) {
-    // no path was found, or (Met) the search that met kept none to give
+    // no path was found, or (Met) the search was asked for the meeting alone
     return std::nullopt;
   }
   search.outcome = SlideOutcome::Found;
@@ -847,24 +1232,7 @@ SlideSearchName searchName(const Puzzle& puzzle, const Problem& problem, const A
   const SlideBoard board{puzzle, problem,       tray,  setup.cells, setup.outlines,
                          naming, setup.initial, goals, setup.stops};
   // the tables in each key, as findSlidePath tries them with nothing saved
-  for (const SlideAttempt& a : slideAttempts(search, nested, false)) {
-    const Tabled done =
-        eachKey(search, a.loose, [&]<class Key>(std::type_identity<Key>, bool pack) {
-          NamedSpace<Key> named;
-          if (const std::optional<Tabled> no = nameSpace(board, a.form(pack), named)) {
-            return *no;
-          }
-          out.folder = folderName(named.name);
-          out.keyWidth = static_cast<unsigned int>(8 * sizeof(Key));
-          out.packedKeys = named.space.packed;
-          out.looseStops = named.space.loose;
-          return Tabled::Searched;
-        });
-    if (done == Tabled::Searched) {
-      break;
-    }
-  }
-  return out;
+  return nameOf(board, search);
 }
 
 bool pendingFromStartAlone(const Puzzle& puzzle, const Problem& problem,

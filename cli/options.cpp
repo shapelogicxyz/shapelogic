@@ -203,9 +203,12 @@ void usage(HelpKind kind) {
         "          a search from both ends keeps only its newest N levels at each end\n"
         "          (2 or more; 3 sees every repeat measured so far; 0 = off, every\n"
         "          level kept): far less disk, and no levels to trace a path back\n"
-        "          through, so where the two ends meet it tells the number of moves\n"
-        "          and makes no path. A search from the start alone ignores it. Its\n"
-        "          saved search is its own: the same command carries it on.\n"
+        "          through. Where the two ends meet, the path is made of two halves,\n"
+        "          from the start to the arrangement they met at and from it to the\n"
+        "          goal, each a far smaller search of its own; the answer is the\n"
+        "          same number of moves. A search from the start alone ignores it.\n"
+        "          Its saved search is its own: the same command carries it on, in\n"
+        "          the half it stopped in when the ends had met.\n"
         "\n  Switches for benchmarks and comparisons (the answers stay the same):\n"
         "  --slide-legacy   the original search over text keys\n"
         "  --slide-apart    like pieces told apart instead of searched as one\n"
@@ -220,6 +223,9 @@ void usage(HelpKind kind) {
         "                   or 512 bits\n"
         "  --slide-one-end  a new search goes from the start alone, not from the\n"
         "                   start and the goal\n"
+        "  --slide-meeting-only  with --slide-window: the search ends where its two\n"
+        "                   ends meet and tells the number of moves; the path's two\n"
+        "                   halves are not searched, so no path is made\n"
         "  --slide-compress N  the zstd level the search's level files are compressed\n"
         "                   with, 1 to 19 (9 unless told); 0 writes them as they are\n"
         "  --slide-trace    the search's key, each of its levels and its log lines on\n"
@@ -447,6 +453,8 @@ std::optional<int> parseArgs(int argc, char** argv, Options& o) {
       i++;
     } else if (a == "--slide-one-end") {
       o.slideOneEnd = true;
+    } else if (a == "--slide-meeting-only") {
+      o.slideMeetingOnly = true;
     } else if (a == "--slide-compress") {
       unsigned int level = 0;
       if (!hasValue || !parseCount(argv[i + 1], &level) || level > 19) {

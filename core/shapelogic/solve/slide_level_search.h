@@ -122,13 +122,15 @@ bool meetsFromTheFirstLevel(const SlideSpace<Key>& space) {
 //    ones before the newest two), a level goes as it leaves the window, and
 //    there are no visited sets and no levels for tracing back. Where the
 //    ends meet the search ends with the arrangement they met at
-//    (SlideOutcome::Met), not with a path. An arrangement a one-way move
-//    reaches again after it has left the window is taken for new: every
-//    level then still holds all a full search's level holds, so the ends
-//    meet after the same moves, with more arrangements searched; and a
-//    search with no path, which ends when a level comes out empty, could go
-//    round such arrangements for ever (decision 0033 has a board that does
-//    with a window of 2).
+//    (SlideOutcome::Met, SlideSearch::meeting), not with a path: the
+//    meeting is saved as its state in place of its levels (saveMeeting),
+//    and findSlidePath makes the path of two halves, each a search of its
+//    own. An arrangement a one-way move reaches again after it has left the
+//    window is taken for new: every level then still holds all a full
+//    search's level holds, so the ends meet after the same moves, with more
+//    arrangements searched; and a search with no path, which ends when a
+//    level comes out empty, could go round such arrangements for ever
+//    (decision 0033 has a board that does with a window of 2).
 //
 // It finds a path with the fewest moves, the same every run (legacySearch
 // finds one as short, though not always the same one).
@@ -197,7 +199,23 @@ class LevelSearch {
       tellLog(LogLevel::Info,
               "The search keeps a window of its newest " + std::to_string(window_) +
                   " levels at each end and no levels for tracing the path back: where its "
-                  "two ends meet it ends with the arrangement they met at, not with a path.");
+                  "two ends meet it ends with the arrangement they met at, not with a path." +
+                  (search_.meetingOnly ? ""
+                                       : " The path is then made of two halves, from the start "
+                                         "to that arrangement and from it to the goal."));
+      // The least window holds the level expanded and the one before, and
+      // nothing a one-way move's repeat could be found in: every such
+      // repeat is searched again. With a path the ends still meet after its
+      // moves; without one the search may go round those arrangements for
+      // ever (it does on decision 0033's board), and nothing here can tell.
+      if (s_.nested && window_ == kSlideMinWindow) {
+        tellLog(LogLevel::Warning,
+                "A window of " + std::to_string(window_) +
+                    " levels has no level to look the moves that cannot be made backwards up "
+                    "in: arrangements they reach again are searched again, and a search of a "
+                    "start that cannot reach the goal may never end. A window of 3 or more "
+                    "looks them up.");
+      }
     } else if (search_.window != 0) {
       tellLog(LogLevel::Info, "The window of levels asked for is not used: this search goes "
                               "from the start alone, and keeps its levels as ever.");
@@ -263,6 +281,13 @@ class LevelSearch {
         set->keepFile();
       }
       pinned_.clear();
+    }
+    // The ends met: the meeting is the search's state now, in place of the
+    // levels, for the path's two halves to be searched from (findSlidePath)
+    // in this run or the next. Asked for the meeting alone, the search is
+    // over, and its folder goes.
+    if (end == SlideOutcome::Met && !search_.meetingOnly && folder_.hasBase()) {
+      saveMeeting();
     }
     const std::string where = folder_.dir.empty() ? std::string() : " in " + folder_.dir.string();
     const std::string deep = asLastSaved ? "as it was last saved while it ran, " + pinnedDeep_
@@ -341,6 +366,35 @@ class LevelSearch {
                     secondsText(restoreVisitedTime_) + " for the visited sets.");
         return true;
       }
+      if (resumed == Resumed::Met) {
+        // Its two ends met in the run that saved it: nothing is left to
+        // search here. The folder stays, with the meeting, for the halves
+        // of the path; asked for the meeting alone, the search is over.
+        search_.resumed = true;
+        search_.visited = visited_;
+        search_.depth = std::uint64_t{fwd_.depth} + bwd_.depth;
+        search_.outcome = SlideOutcome::Met;
+        // the depth it stands at, told as a search carried on tells its own
+        if (search_.depthProgress != nullptr) {
+          search_.depthProgress->store(search_.depth, std::memory_order_relaxed);
+        }
+        if (search_.onDepth) {
+          search_.onDepth(search_.depth);
+        }
+        SlideMeeting meeting = meetingAt(metAt_);
+        tellLog(LogLevel::Info,
+                "Carried on the saved search in " + folder_.place().string() +
+                    ": its two ends had met, the start end " + std::to_string(fwd_.depth) +
+                    " moves deep and the goal end " + std::to_string(bwd_.depth) + " (" +
+                    std::to_string(visited_.load()) + " arrangements visited).");
+        if (search_.meetingOnly) {
+          folder_.wipe();
+        } else {
+          meeting.saved = folder_.place().string();
+        }
+        search_.meeting = std::move(meeting);
+        return false;
+      }
       // Nothing of what resume took up stays: an end's depth and levels,
       // the visited sets (their files are kept: resume saw to that).
       fwd_ = Side{};
@@ -416,6 +470,7 @@ class LevelSearch {
     Nothing,  // no saved search: files of a search that was never saved
     No,       // a saved search that cannot be carried on; resumeWhy_ says why
     Stopped,  // a saved search, left as it was: a stop came while it was taken up
+    Met,      // a saved search whose two ends had met: metAt_ and the depths
   };
 
   // How a merge into the visited sets ended (insertVisited).
@@ -467,6 +522,28 @@ class LevelSearch {
     tellLog(LogLevel::Debug, "Reading the saved search in " + folder_.place().string() + " (" +
                                  folderText(folder_.place()) + "): its state.bin names " +
                                  savedText(st) + ".");
+    if (st.met) {
+      // (a state with a window, so this search has one, and both ends)
+      if (st.meeting.places.size() != s_.n || st.alike.size() != s_.n) {
+        return fail("the arrangement its two ends met at is not one of this search's pieces");
+      }
+      // The state names no file. A level's file is still there when the run
+      // that met ended before its levels went: it goes now.
+      std::error_code ec;
+      for (const auto& e : std::filesystem::directory_iterator(folder_.place(), ec)) {
+        if (e.path().filename() != "state.bin") {
+          std::filesystem::remove(e.path(), ec);
+        }
+      }
+      fwd_.depth = st.side[0].depth;
+      bwd_.depth = st.side[1].depth;
+      bidirectional_ = true;
+      visited_ = st.visited;
+      search_.oneWayRepeats = st.oneWayRepeats;
+      search_.windowEdgeRepeats = st.windowEdgeRepeats;
+      metAt_ = st.meeting;
+      return Resumed::Met;
+    }
     // this search's own: taken up from here (start() says when it is)
     if (search_.pickingUpSince != nullptr) {
       search_.pickingUpSince->store(slideClockMs(), std::memory_order_relaxed);
@@ -936,6 +1013,74 @@ class LevelSearch {
                                  folderText(folder_.dir) + "): " + savedText(st) + ".");
     pin();
     return true;
+  }
+
+  // The meeting of the two ends at the arrangement `at`, as the search
+  // tells it: the pieces' places, the depths, and which pieces it keeps as
+  // one (the copies of a piece, SlideSpace::copies).
+  [[nodiscard]] SlideMeeting meetingAt(const SlideState& at) const {
+    SlideMeeting meeting;
+    meeting.board = State(s_.n);
+    meeting.alike.resize(s_.n);
+    for (unsigned int i = 0; i < s_.n; i++) {
+      const Place& place = at.places[i];
+      meeting.board.set(i, place.x, place.y, place.z, place.trans);
+      meeting.alike[i] = i;
+    }
+    for (const std::vector<unsigned int>& group : s_.copies) {
+      for (const unsigned int i : group) {
+        meeting.alike[i] = group[0];
+      }
+    }
+    meeting.fromStart = fwd_.depth;
+    meeting.fromGoal = bwd_.depth;
+    return meeting;
+  }
+
+  // The search's state once its two ends have met (SlideOutcome::Met): the
+  // meeting, written in place of the state that names its levels, so that
+  // a search of the same start takes the meeting up and goes straight to
+  // the halves of the path. The levels are of no use any more: they go
+  // here, their files with them, and leave the disk to the halves. A state
+  // that cannot be written leaves nothing saved (the folder goes): the
+  // halves are searched all the same, and a run after this one searches
+  // from the first move again.
+  void saveMeeting() {
+    if (!search_.meeting || !folder_.open()) {
+      return;
+    }
+    SavedSearch st;
+    st.problemKey = problemKey_;
+    st.searchKey = searchKey_;
+    st.visited = visited_;
+    st.oneWayRepeats = search_.oneWayRepeats;
+    st.interval = interval_;
+    st.fileNumber = store_.fileNumber;
+    st.nested = s_.nested;
+    st.bidirectional = true;
+    st.window = window_;
+    st.windowEdgeRepeats = search_.windowEdgeRepeats;
+    st.side[0].depth = fwd_.depth;
+    st.side[1].depth = bwd_.depth;
+    st.met = true;
+    st.meeting = metAt_;
+    st.alike = search_.meeting->alike;
+    if (!writeState(folder_.dir, st)) {
+      tellLog(LogLevel::Warning,
+              "The arrangement the two ends of the search met at could not be saved in " +
+                  folder_.dir.string() +
+                  ": the path's halves are searched all the same, but a search carried on "
+                  "after a stop begins at the first move again.");
+      return;
+    }
+    // every level, and what the last save named: no set is kept
+    pinned_.clear();
+    fwd_ = Side{};
+    bwd_ = Side{};
+    folder_.keep = true;
+    search_.meeting->saved = folder_.dir.string();
+    tellLog(LogLevel::Debug, "Saved the search's state in " + folder_.dir.string() + ": " +
+                                 savedText(st) + ". Its levels are deleted.");
   }
 
   // The files state.bin names stay until the next save replaces them,
@@ -1831,22 +1976,17 @@ class LevelSearch {
       }
       if (met && window_ != 0) {
         // no levels to trace a path back through: where the ends met
-        const SlideState at = s_.decode(*met);
-        SlideMeeting meeting;
-        meeting.board = State(s_.n);
-        for (unsigned int i = 0; i < s_.n; i++) {
-          const Place& place = at.places[i];
-          meeting.board.set(i, place.x, place.y, place.z, place.trans);
-        }
-        meeting.fromStart = fwd_.depth;
-        meeting.fromGoal = bwd_.depth;
-        search_.meeting = std::move(meeting);
+        metAt_ = s_.decode(*met);
+        search_.meeting = meetingAt(metAt_);
         tellLog(LogLevel::Info,
                 "The two ends of the search met: the start end " + std::to_string(fwd_.depth) +
                     " moves deep, the goal end " + std::to_string(bwd_.depth) + ", so the goal is " +
                     std::to_string(depthNow()) + " moves from the start (" +
-                    std::to_string(visited_.load()) +
-                    " arrangements visited). With a window of levels there is no path to give.");
+                    std::to_string(visited_.load()) + " arrangements visited). " +
+                    (search_.meetingOnly
+                         ? "With a window of levels there is no path to give."
+                         : "The path is made of two halves that join at the arrangement they "
+                           "met at."));
         return SlideOutcome::Met;
       }
       if (met) {
@@ -2448,6 +2588,8 @@ class LevelSearch {
   // The levels each end keeps (SlideSettings::window, where this search has
   // a window: run); 0 for every level.
   unsigned int window_ = 0;
+  // The arrangement the two ends met at (SlideOutcome::Met).
+  SlideState metAt_;
   unsigned int interval_ = 1;
   std::atomic<std::uint64_t> visited_{0};
   // The sets the last save named (see pin), and how far the search was.
@@ -2475,6 +2617,9 @@ inline constexpr unsigned int kPackedFormat = 0x504b;
 // Mixed into the name of a search asked to keep a window of levels, before
 // the window (SlideNaming::window).
 inline constexpr unsigned int kWindowFormat = 0x574e;
+// Mixed into the name of a search that is one half of a search split where
+// its two ends met (SlideBoard::part).
+inline constexpr unsigned int kPartFormat = 0x4846;
 
 // What tableSearch did: searched; nothing, because the key cannot hold the
 // search (or with savedOnly none is saved), which a wider key may; nothing,
@@ -2513,6 +2658,11 @@ struct SlideBoard {
   const SlideState& initial;
   const GoalCheck& goals;
   const StopGrid& stops;
+  // One half of a search with a window of levels that was split where its
+  // two ends met (findSlidePath): from the start to the arrangement they
+  // met at, or from that arrangement to the goal. A search of its own name,
+  // which no search of a whole start takes up.
+  bool part = false;
 };
 
 // Builds the tables of a search and names it. `form` chooses the tables.
@@ -2588,6 +2738,11 @@ std::optional<Tabled> nameSpace(const SlideBoard& b, const TableForm& form, Name
   if (naming.window != 0) {
     f.u32(kWindowFormat);
     f.u32(naming.window);
+  }
+  // a half of a split search: never the search of a whole start, even
+  // where the arrangement it goes to is that start's goal
+  if (b.part) {
+    f.u32(kPartFormat);
   }
   out.name = f.value();
   return std::nullopt;

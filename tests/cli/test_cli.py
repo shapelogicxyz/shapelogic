@@ -54,6 +54,7 @@ def test_help_and_mistakes() -> None:
     r = run("--help", "slider")
     check("help sliding", "sliding puzzles:" in r.stdout and "--nested-slides" in r.stdout and
           "--slide-max-depth N" in r.stdout and "--slide-window N" in r.stdout and
+          "--slide-meeting-only" in r.stdout and
           "Sliding Puzzle Solver" in r.stdout and "Fast" not in r.stdout, r.stdout[-200:])
     r = run("-h", "stacking")
     check("help stacking", "stacking puzzles:" in r.stdout and "Panex Solver" in r.stdout and
@@ -203,20 +204,43 @@ def test_sliding() -> None:
     check("--slide-max-depth on a brick puzzle", r.returncode == 2 and
           "--slide-max-depth is for sliding puzzles; this is a brick puzzle" in r.stderr, r.stderr)
     # a window of levels: the two ends meet after the path's 47 moves, and
-    # no path is made; that is said, and it is not "no solution"
-    r = run("-d", "--nested-slides", "--slide-trace", "--slide-window", "3", nested)
-    check("--slide-window 3", r.returncode == 0 and "0 solutions" in r.stdout and
-          "met: 47 moves (" in r.stdout and "level:" not in r.stdout and
-          "1 start layout(s) slide to the goal, in 47 moves: the two ends of the search met. "
-          "--slide-window keeps no levels to trace a path back through, so no path is made\n" in r.stdout and
+    # the path is made of two halves, each traced as its own search
+    whole = run("-d", "-p", "--nested-slides", nested)
+    r = run("-d", "-p", "--nested-slides", "--slide-trace", "--slide-window", "3", nested)
+    solved = "1 assemblies and 1 solutions found"
+    check("--slide-window 3", r.returncode == 0 and solved in r.stdout and solved in whole.stdout and
+          "level: 47" in whole.stdout and "level: 47" in r.stdout and "met: " not in r.stdout and
           "no solution" not in r.stdout and "not searched completely" not in r.stdout and
           "INFO: The search keeps a window of its newest 3 levels at each end" in r.stderr and
           ", window 3, oldest " in r.stderr and
-          "INFO: The two ends of the search met" in r.stderr, f"{r.returncode} {r.stdout!r}")
+          "INFO: The two ends of the search met" in r.stderr and
+          "INFO: The path is made of two halves: " in r.stderr and
+          "\nfirst half: start level 1: " in r.stderr and "\nsecond half: goal level 1: " in r.stderr and
+          "INFO: The two halves of the path are joined: 47 moves" in r.stderr,
+          f"{r.returncode} {r.stdout[-300:]!r}")
+    # the path printed: as many pictures as the search that keeps every level
+    # prints, from the same start to the same end (its last picture)
+    made, kept = r.stdout.splitlines(), whole.stdout.splitlines()
+    check("--slide-window 3 -p", len(made) == len(kept) and len(made) > 900 and
+          made[:100] == kept[:100] and made[-25:-1] == kept[-25:-1], f"{len(made)} {len(kept)}")
     r = run("--json", "--nested-slides", "--slide-window", "3", nested)
     j = json.loads(r.stdout) if r.returncode == 0 else {}
+    check("--slide-window 3 --json", j.get("solutions") == 1 and j.get("dotlevel") == "47" and
+          "cut" not in j and "met" not in j, f"{r.returncode} {r.stdout!r}")
+    # asked for the meeting alone: no path is made; that is said, and it is
+    # not "no solution"
+    r = run("-d", "--nested-slides", "--slide-trace", "--slide-window", "3", "--slide-meeting-only", nested)
+    check("--slide-meeting-only", r.returncode == 0 and "0 solutions" in r.stdout and
+          "met: 47 moves (" in r.stdout and "level:" not in r.stdout and
+          "1 start layout(s) slide to the goal, in 47 moves: the two ends of the search met. "
+          "--slide-meeting-only ends the search there, so no path is made\n" in r.stdout and
+          "no solution" not in r.stdout and "not searched completely" not in r.stdout and
+          "INFO: The two ends of the search met" in r.stderr and "first half: " not in r.stderr,
+          f"{r.returncode} {r.stdout!r}")
+    r = run("--json", "--nested-slides", "--slide-window", "3", "--slide-meeting-only", nested)
+    j = json.loads(r.stdout) if r.returncode == 0 else {}
     met = j.get("met") or {}
-    check("--slide-window 3 --json", j.get("solutions") == 0 and j.get("dotlevel") is None and
+    check("--slide-meeting-only --json", j.get("solutions") == 0 and j.get("dotlevel") is None and
           "cut" not in j and met.get("starts") == 1 and met.get("moves") == 47 and
           met.get("fromStart", 0) > 0 and met.get("fromGoal", 0) > 0 and
           met.get("fromStart", 0) + met.get("fromGoal", 0) == 47, f"{r.returncode} {r.stdout!r}")
@@ -233,8 +257,10 @@ def test_sliding() -> None:
           r.stdout)
     r = run("--json", "--nested-slides", "--slide-trace", "--slide-window", "3", nested)
     j = json.loads(r.stdout) if r.returncode == 0 else {}
-    check("--slide-window 3, carried on", (j.get("met") or {}).get("moves") == 47 and
-          "INFO: Carried on the saved search in " in r.stderr, f"{r.returncode} {r.stdout!r}")
+    check("--slide-window 3, carried on", j.get("dotlevel") == "47" and j.get("solutions") == 1 and
+          "met" not in j and "INFO: Carried on the saved search in " in r.stderr and
+          "INFO: The two halves of the path are joined: 47 moves" in r.stderr,
+          f"{r.returncode} {r.stdout!r}")
     # a puzzle searched from the start alone has no window: its path, as ever
     r = run("--json", "--slide-trace", "--slide-window", "3", slider)
     check("--slide-window on a search from the start alone", r.returncode == 0 and

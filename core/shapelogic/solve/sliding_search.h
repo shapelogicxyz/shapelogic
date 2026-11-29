@@ -71,10 +71,12 @@ enum class SlideOutcome : std::uint8_t {
   /// could not read back the saved search it was to carry on
   /// (SlideSearch::savedUnread); see error.
   Disk,
-  /// A search that keeps a window of levels (SlideSettings::window): its two
-  /// ends met, so the goal is reached in the moves of both together, and
+  /// A search that keeps a window of levels (SlideSettings::window) and was
+  /// asked for the meeting alone (SlideSettings::meetingOnly): its two ends
+  /// met, so the goal is reached in the moves of both together, and
   /// SlideSearch::meeting says where. It has no path to give: the levels a
-  /// path is traced back through were not kept. Not "no path".
+  /// path is traced back through were not kept, and the two halves the path
+  /// is made of otherwise were not searched. Not "no path".
   Met,
 };
 
@@ -231,25 +233,32 @@ struct SlideSettings {
   /// leaves the window. The moves that cannot be made backwards (nested
   /// slides) are looked for in those levels alone, so no visited sets are
   /// kept, and no levels for tracing the path back: where the two ends meet
-  /// the search ends with SlideOutcome::Met and the arrangement they met at,
-  /// not with a path. A one-way move whose arrangement was reached more than
-  /// `window` - 1 levels before the level expanded is not seen to be a
-  /// repeat: the arrangement is searched again (more arrangements, never
-  /// another number of moves; SlideSearch::windowEdgeRepeats is the watch).
+  /// the search has the arrangement they met at and the moves to it from
+  /// each end, not a path. The path is then made of two halves, from the
+  /// start to that arrangement and from it to the goal, each a far smaller
+  /// search of its own that keeps its levels (findSlidePath), or with
+  /// meetingOnly the search ends there (SlideOutcome::Met). A one-way move
+  /// whose arrangement was reached more than `window` - 1 levels before the
+  /// level expanded is not seen to be a repeat: the arrangement is searched
+  /// again (more arrangements, never another number of moves;
+  /// SlideSearch::windowEdgeRepeats is the watch).
   /// Only a search that can go from both ends from its first level has a
   /// window (the goal one arrangement; with nested slides the moves made
   /// backwards); any other search, the search over text keys and a search
   /// with oneEnd run as they do without it. Without nested slides nothing
   /// is looked for beyond the newest two levels, which are all it keeps.
   unsigned int window = 0;
+  /// A/B and test switch: a search with a window of levels ends where its
+  /// two ends meet (SlideOutcome::Met, SlideSearch::meeting), and the path's
+  /// two halves are not searched. Its saved search goes as it ends.
+  bool meetingOnly = false;
 };
 
 /// The least window of levels (SlideSettings::window): the level being
 /// expanded and the one before it, which every level is made from.
 inline constexpr unsigned int kSlideMinWindow = 2;
 
-/// Where the two ends of a search that keeps a window of levels met
-/// (SlideOutcome::Met).
+/// Where the two ends of a search that keeps a window of levels met.
 struct SlideMeeting {
   /// The arrangement both ends reached: each piece's placement, in the
   /// assembly's order, as the states of a path give them. Which copy of a
@@ -259,6 +268,15 @@ struct SlideMeeting {
   /// fewest moves from the start to the goal.
   unsigned int fromStart = 0;
   unsigned int fromGoal = 0;
+  /// For each piece the first of the pieces the search kept as one with it
+  /// (its copies; itself for a piece that has none): the board stands for
+  /// every arrangement that swaps such pieces.
+  std::vector<unsigned int> alike;
+  /// The folder the meeting is saved in (the search's own, which then holds
+  /// its state and no level), where the first half of the path is kept once
+  /// it is made; empty when the search saves nothing (no workDir,
+  /// meetingOnly).
+  std::string saved;
 };
 
 /// The settings of one slide search, and how it went.
@@ -407,6 +425,12 @@ struct SlideSearch : SlideSettings {
   /// every arrangement, not now and then). For the tests, which stop a
   /// search in the middle of such a merge with it. Empty for none.
   std::function<void(std::uint64_t)> onVisitedMerge;
+  /// For the tests: told as the search of one half of a split search is set
+  /// up (findSlidePath), with the half's settings, which it may change, and
+  /// whether that search keeps a window of levels. The tests give a half
+  /// that keeps every level a budget of its own, to see one that outgrows
+  /// it searched with a window and split again. Empty for none.
+  std::function<void(SlideSearch&, bool)> onHalf;
 
   /// Out: how the search ended, and how many arrangements it visited.
   SlideOutcome outcome = SlideOutcome::NoPath;
@@ -463,7 +487,9 @@ struct SlideSearch : SlideSettings {
   /// rises with the depth says the window is tight, and that repeats older
   /// still may be going unseen.
   std::uint64_t windowEdgeRepeats = 0;
-  /// Out, for Met: where the two ends met.
+  /// Out, for a search with a window of levels whose two ends met: where.
+  /// With Met that is all there is; with Found the path was made of the two
+  /// halves that join there.
   std::optional<SlideMeeting> meeting;
   /// Out: what went wrong, for Disk.
   std::string error;
@@ -600,9 +626,20 @@ inline constexpr std::size_t kSlideNameValues = 13;
 /// problem `problem` (whose result is the tray): a separation of one node
 /// whose states are the pieces' placements (where the assembly puts them,
 /// not shifts from it), start first. None when no path is found within the
-/// search's limits; search.outcome says why. None too when a search with a
-/// window of levels met (SlideOutcome::Met, search.meeting): the goal is
-/// reached, and there is no path to give.
+/// search's limits; search.outcome says why.
+///
+/// A search with a window of levels (SlideSettings::window) keeps no levels
+/// to trace a path back through. Where its two ends meet (search.meeting),
+/// the path is made of two halves, each searched as a start of its own:
+/// from the start to the arrangement the ends met at, and from that
+/// arrangement to the goal, joined there with every copy of a piece kept as
+/// the first half left it. A half is a search that keeps every level, with
+/// its path; one that runs out of the disk or the memory it may fill is
+/// searched with a window of levels in its turn and split again. The
+/// meeting is saved in the search's folder, and the first half's path once
+/// it is made, so a search stopped in a half is carried on there. With
+/// SlideSettings::meetingOnly the halves are not searched: none, and
+/// SlideOutcome::Met (the goal is reached, and there is no path to give).
 [[nodiscard]] std::optional<Separation> findSlidePath(const Puzzle& puzzle, const Problem& problem,
                                                       const Assembly& start, SlideSearch& search);
 

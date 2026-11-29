@@ -9,6 +9,7 @@
 
 #include "shapelogic/base/memory_share.h"
 #include "shapelogic/base/thread_pool.h"
+#include "shapelogic/solve/slide_board.h"
 #include "shapelogic/solve/slide_levels.h"
 #include "shapelogic/solve/sliding_search.h"
 
@@ -946,6 +947,16 @@ struct SavedSearch {
   // both ends with nested slides has those).
   std::vector<std::string> visitedSets;
   std::vector<std::string> goalVisitedSets;
+  // A search with a window of levels whose two ends met: the state then
+  // names no level (none is kept), the ends' depths are the moves of the
+  // path's two halves, and it holds the arrangement the ends met at (each
+  // piece's place), for each piece the first of the pieces the search kept
+  // as one with it (SlideMeeting::alike), and, once it is made, the first
+  // half of the path, from the start to that arrangement (empty until then).
+  bool met = false;
+  SlideState meeting;
+  std::vector<unsigned int> alike;
+  std::vector<SlideState> firstHalf;
 };
 
 // Bytes for the log: "512.0 MB", "62.31 GB".

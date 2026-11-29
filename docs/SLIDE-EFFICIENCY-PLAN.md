@@ -201,7 +201,7 @@ From AGENTS.md, CLAUDE.md and the user's standing instructions.
 - [x] Stage 0: worktree and baseline (Opus 5.5 High)
 - [x] Stage 1: a depth limit for test runs (Opus 5.5 High)
 - [x] Stage 2: window of levels, meeting board only (Fable 5.2 High)
-- [ ] Stage 3: split in half: the path from the meeting board (Fable 5.2 High)
+- [x] Stage 3: split in half: the path from the meeting board (Fable 5.2 High)
 - [ ] Checkpoint A: review of stages 2 and 3 (Fable 5.2 High)
 - [ ] Stage 4: carry a saved full search on in window mode (Opus 5.5 High)
 - [ ] Stage 5: the cell model and its 64-bit rank (Fable 5.2 High)
@@ -557,6 +557,146 @@ budget) on a small board gives the same length.
 moves as without, and `-p` prints the path.
 
 **Commit message.** `Sliding efficiency 3: the path from the meeting board, solved as two halves`
+
+Done (2026-11-29): `findSlidePath` makes the path of a search with a window
+of levels from its two halves (`sliding_search.cpp`: `searchSplit`,
+`joinHalves`, `searchHalf`; the table searches of a board are now
+`searchTables`, and `searchName`'s body `nameOf`). Where the window search
+meets, `SlideMeeting` also tells `alike` (for each piece the first of the
+pieces the search keeps as one with it, from `SlideSpace::copies`) and
+`saved` (the folder the meeting is saved in). The first half goes from the
+start to the meeting arrangement x, the second from x (`decode`, as the
+meeting gives it) to the problem's goal: each the attempts of any search,
+with the whole's pieces, stop grid and options (never the grid worked out
+again from the half's own start and goal), from both ends from its first
+level, every level kept, its path traced as ever. The first half's goal is
+`GoalCheck::endingAt` (new): one arrangement, each piece at its place in x
+or at the place of a piece kept as one with it, so the half's tables group
+the same copies and its one goal is x's key. The join: the second half's
+states are told with every copy of a piece where the first half left it
+(`sameBut` matches the places within the pieces kept as one), so the second
+half's search and its name do not hang on the first half's path. The
+lengths are asserted (`SL_ASSERT`: a and b moves, a + b in all): x is in
+level a of the start end and level b of the goal end, the two add up to the
+fewest moves, and every level of a window holds what the full search's
+holds, so neither half can be shorter, also with a window that misses
+repeats. `SlideSearch::meeting` stays set with `Found`.
+Recursion: a half is searched with every level kept first; when that ends
+out of disk (not a saved search that could not be read) or out of memory,
+what it saved is deleted and the half is searched with the whole's window
+and split in its turn (`kMaxSplits` 12; a half with no move leaves the
+other unsplit, since a window would meet where the whole did). So the need
+is measured by the budget's own checks, not forecast; a half that went on
+with a window is carried on so (its saved folder is found by its name).
+Saved state: at `Met` the level search writes the meeting as its state in
+place of the one that names its levels (`LevelSearch::saveMeeting`,
+`BTSLSV04`: the window, both depths, x, `alike`, and the first half's path
+once made; `tests/check-names.sh` allows the signature) and deletes the
+window's levels at once, so the disk is the halves'; `resume` takes such a
+state up as `Met` without searching (`Resumed::Met`, the depth told as a
+search carried on tells it). `joinHalves` adds the first half's path to
+that state (with what it visited, so a run carried on counts as one never
+stopped) and deletes the folder when the path is whole; an abort in a half
+deletes it too. Each half's search is saved in a folder of its own under
+the same problem key (`savedFolders`, `discardSaved` find them), named by
+its own start and goal and `kPartFormat` (`SlideBoard::part`), so no search
+of a whole start ever takes a half's up, even where x is the goal.
+A half does not hear the whole's depth limit, tells no depth
+(`onDepth`, `depthProgress` stay at a + b) and prefixes its trace lines
+(`first half: start level 3: …`, nested for a half of a half). `visited`
+counts the window search and the halves; `oneWayRepeats` and
+`windowEdgeRepeats` stay the window search's.
+New switch `SlideSettings::meetingOnly` (CLI `--slide-meeting-only`, among
+the A/B switches; no part of a name): the search ends at the meeting with
+`Met`, as stage 2 left it, which keeps stage 2's tests, the session's
+`startsMet` note and the CLI's `met:` line and `--json` `met` reachable
+(their texts now say the search was asked for the meeting alone). New test
+hook `SlideSearch::onHalf` (a half's settings as its search is set up).
+The session and the CLI needed no change for the path: `findSlidePath`
+returns it. Help text, the guide's command-line page and ARCHITECTURE.md
+(map lines, two rules) say the halves.
+The guard for a window of 2 (stage 2's finding): no sound cheap one was
+found (a search that goes round cannot be told from one that has not met
+yet without the visited sets the window gives up); the level search now
+logs a warning when a search with nested slides has the least window, that
+a start with no path may never end and that 3 looks the repeats up.
+Tests added (`[window]`): `compareWindow` (`test_sliding.cpp`) now also
+runs each of stage 2's fixtures with its path (`checkJoinedPath`: the full
+search's moves, from the same start to the same end, through the meeting
+arrangement, every step a slide by `slideRoute`, on one thread and three,
+windows of 2 to 5); "the halves of a search with a window of levels
+keep each copy of a piece itself" (six `heartBoard` boards whose unit
+pieces are copies of one piece: on each the first half leaves a copy where
+the meeting names another); "a half that outgrows its room is searched
+with a window and split again" (`onHalf` gives every half that keeps its
+levels no memory, then no disk: the nested fixture's 47 moves joined of
+single moves, a board with copies and one-way repeats, a board without
+nested slides); "a solve with a window of levels has its solution, the
+path made of two halves" (the session); in `test_sliding_saved.cpp`, "a
+search with a window of levels stopped in a half of its path is carried on
+there" (stopped in either half by a pause between two levels, in the
+middle of one and at a save point: `BTSLSV04` and nothing else in the
+meeting's folder, two saved folders, the same path and visited count as
+one run, no level of the whole search or of a finished first half searched
+again; stopped in both halves; beside a search that keeps every level;
+`resume` off; `discardSaved`; an abort; the meeting alone asked of a saved
+meeting; a half of a half stopped and carried on with its window); in
+`test_sliding_session.cpp`, "a solve with a window of levels is carried on
+through the halves of its path" (a save point at every level, through the
+session); `tests/cli/test_cli.py` (`--slide-window 3` prints the 47-move
+solution and its pictures, `--json`, carried on after a depth stop,
+`--slide-meeting-only` text and `--json`). Stage 2's cases that end at the
+meeting now ask for it (`meetingOnly`). Seen failing with the call of
+`joinHalves` taken out (in place, then put back: 6 of the 10 quick
+`[window]` cases and 5 CLI checks).
+Checks, all run after the last code change (a fix to a test): `just test`
+31/31 (89 s; 85 s earlier in the stage); `just test-all` 78/78 (257 s);
+`just regress --tier sliding` 25 of 34 compared, 0 differ (54 s alone;
+87 s with the same answers when it ran straight after `test-all`), with
+`--threads 1` 34/34 (250 s); `just regress-text --tier all` 134/134
+(17 s); `just test-asan` 77/77 (874 s with its build; the run before it
+failed one check of the new saved-halves case, which compared trace lines
+with their times: the case now compares the level sizes); `just
+test-tsan` 156/156 `[parallel]` cases and the contract suite (417 s with
+its build); `just check` on the changed C++ sources and the sources that
+include the changed slide headers clean (80 files; one finding fixed, a
+lambda that copied a const string); `spelling.test.ts` passes; `just
+site-demo` (the demo rebuilt for the core change, `site/public/demo/`),
+`just site-demo --check` and `just site-build` pass.
+Numbers (release, one run at a time). 6 Heart (the CLI on the copy in
+`tmp/`), its three problems, every level kept against window 3 with the
+path: 50, 56 and 47 moves both ways; 9.2 / 9.7 s, 19.6 / 19.9 s, 6.5 /
+6.7 s; RSS 494 / 400, 970 / 803, 367 / 313 MB (single runs on the final
+build, after two hours of suites; a first set, before the last core edits,
+was 8.4 / 8.6, 18.1 / 17.6 and 6.1 / 6.1 s); the ends met at 25 + 25,
+27 + 29 and 24 + 23, and the two halves together took 0.2 to 0.3 s of
+those times (48, 54 and 45 levels, the widest 138,107 arrangements against
+6.47 million in the whole search). The three paths saved with `--save`
+were checked step by step in a scratch test (`slideRoute` on every step,
+29 to 34 of them moves of a piece with what is nested in it; the same
+start and end arrangements as the full search's paths; on the build
+before the last core edits). Board 1 with
+`--slide-window 3 --slide-max-depth 80` stops at 40 + 40 as before (start
+40: 1,041,509; 7 files saved). Normal mode no slower: `bench.py --session
+--old-bin` main's CLI, every row 0.98 to 1.05 (pentomino 6x10 one thread
+0.938 against 0.985 s; brick solves the change does not reach); Board 1
+from both ends without a window, the trace's time at goal level 45,
+old/new alternated: old 13.1, 13.6, 13.8 s, new 13.3, 13.5, 13.6, 13.7,
+14.1 s.
+Differs from the stage: a half's disk need is not forecast: the half runs
+with every level kept and is searched again with a window only when the
+budget's own checks stop it (on the boards tried a half never came near
+what the whole window search took, so a forecast had nothing to test it
+on; the forced recursion of the tests gives the halves a budget of their
+own through `onHalf`, since no small board has a half that outgrows a
+budget its whole window search fits); the meeting and the first half's
+path are in `state.bin` itself, under a new signature, not in a file
+beside it; the copies fixture is a set of generated boards, not 8 Heart at
+a shallow depth (its goal is 200 moves away; `tmp/` is no fixture);
+beyond the stage: `meetingOnly` with its CLI switch, the `onHalf` test
+hook, the warning for a window of 2, and halves that go from both ends
+from their first level whatever `meetFrom` says (as the window search
+does).
 
 ## Checkpoint A: review of stages 2 and 3
 

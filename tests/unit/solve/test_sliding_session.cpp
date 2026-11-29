@@ -102,6 +102,26 @@ Puzzle swapped(unsigned int side) {
   return puz;
 }
 
+// The 8-puzzle with a goal the pieces slide to: a 3x3 tray of eight unit
+// pieces, each with its own goal (one arrangement), the start the goal with
+// the pieces slid round the hole (eightPuzzle of the search's tests).
+Puzzle slidEight() {
+  const unsigned int gx[8] = {0, 1, 2, 0, 1, 2, 0, 1};
+  const unsigned int gy[8] = {0, 0, 0, 1, 1, 1, 2, 2};
+  const unsigned int sx[8] = {0, 0, 1, 1, 1, 2, 0, 2};
+  const unsigned int sy[8] = {1, 0, 0, 1, 2, 0, 2, 1};
+  Puzzle puz{GridType(GridKind::Sliding)};
+  const unsigned int trayId = addStartGoalShape(puz, 3, 3);
+  for (unsigned int k = 0; k < 8; k++) {
+    const unsigned int id = addBlock(puz, 1, 1);
+    Voxel& tray = puz.getShape(trayId);
+    tray.setStartPiece(sx[k], sy[k], 0, id + 1);
+    tray.setGoalPiece(tray.getIndex(gx[k], gy[k], 0), id + 1);
+  }
+  syncSlidingProblems(puz);
+  return puz;
+}
+
 SolveOptions findSolutions(unsigned int threads) {
   SolveOptions o;
   o.disassemble = true;
@@ -451,6 +471,79 @@ TEST_CASE("sliding session: a save point pauses a search with a folder between t
     CHECK(s.note().find("press Continue") != std::string::npos);
     s.abort();
   }
+  std::filesystem::remove_all(dir);
+}
+
+// A solve whose search keeps a window of levels (SlideSettings::window),
+// asked for a save point all the way: every run goes a level further and
+// pauses, saved. So it goes through the whole search to where its two ends
+// meet, then, the meeting saved in place of the levels, through the two
+// halves of the path, each a search saved in its own folder; and it ends
+// with the solution of a solve that was never paused, which is the one a
+// solve without a window finds, and with nothing left in the work folder.
+TEST_CASE("sliding session: a solve with a window of levels is carried on through the halves of its path",
+          "[sliding][session][window][resume][parallel]") {
+  const ScratchDir scratch("slide_session_window");
+  const std::filesystem::path dir = scratch.path() / "work";
+  SolveOptions o = findSolutions(2);
+  o.sliding.workDir = dir.string();
+  SolveOptions window = o;
+  window.sliding.window = 3;
+  const SlideTotals keeping = straightSolve(slidEight(), o, false);
+  REQUIRE(keeping.solutions == 1);
+  const SlideTotals straight = straightSolve(slidEight(), window, false);
+  CHECK(straight == keeping);
+  CHECK(std::filesystem::is_empty(dir));
+
+  // (the first save point is asked for once the start is being searched:
+  // before that the assembly search would stop, with no start found; a
+  // solve that is through before it is asked is tried again)
+  bool paused = false;
+  for (int attempt = 0; attempt < 50 && !paused; attempt++) {
+    Puzzle p = slidEight();
+    const Problem& pr = p.getProblem(0);
+    SolveSession s(p, p.getProblem(0), window);
+    REQUIRE(s.start().has_value());
+    while (isActive(s.state())) {
+      if (s.progress().searched > 0) {
+        s.pauseAtSavePoint();
+      }
+      std::this_thread::yield();
+    }
+    s.wait();
+    if (s.state() != SolveState::Paused) {
+      REQUIRE(s.state() == SolveState::Finished);
+      continue;
+    }
+    paused = true;
+    unsigned int runs = 1;
+    // the most saved searches seen at once: the meeting and a half's
+    std::size_t most = 0;
+    bool halves = false;
+    while (s.state() == SolveState::Paused) {
+      REQUIRE(runs++ < 200);
+      CHECK(s.progress().atSavePoint);
+      REQUIRE(pr.getPending().size() == 1);
+      CHECK(s.note().empty());
+      most = std::max(most, savedFolders(p, pr, dir.string()).size());
+      REQUIRE(s.resume().has_value());
+      askSavePoint(s);
+      s.wait();
+      for (const LogLine& line : s.takeLog()) {
+        halves = halves || line.text.starts_with("The path is made of two halves: ");
+      }
+    }
+    REQUIRE(s.state() == SolveState::Finished);
+    CHECK(slideTotals(pr, false) == straight);
+    // carried on at least once, and stopped at least once with the ends met:
+    // the meeting saved, and the search of a half
+    CHECK(runs >= 2);
+    CHECK(most == 2);
+    CHECK(halves);
+    CHECK(s.note().empty());
+    CHECK(std::filesystem::is_empty(dir));
+  }
+  CHECK(paused);
   std::filesystem::remove_all(dir);
 }
 

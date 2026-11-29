@@ -110,8 +110,12 @@ struct Options {
   /// --slide-max-depth N: the search stops before it passes N moves (0: no limit)
   unsigned int slideMaxDepth = 0;
   /// --slide-window N: a search from both ends keeps its newest N levels at
-  /// each end and makes no path (0: every level kept)
+  /// each end, and makes its path of two halves that join where the ends
+  /// meet (0: every level kept)
   unsigned int slideWindow = 0;
+  /// --slide-meeting-only: with --slide-window, the search ends where its two
+  /// ends meet and makes no path
+  bool slideMeetingOnly = false;
   // the Panex search's (SHAPELOGIC_NO_TOWER_RULE, SHAPELOGIC_PANEX_LOG)
   bool noTowerRule = false;  ///< --no-tower-rule: the classic tower searched too
   bool panexLog = false;     ///< --panex-log: each level of a Panex search on stderr
