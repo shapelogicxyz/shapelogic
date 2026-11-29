@@ -200,7 +200,7 @@ From AGENTS.md, CLAUDE.md and the user's standing instructions.
 
 - [x] Stage 0: worktree and baseline (Opus 5.5 High)
 - [x] Stage 1: a depth limit for test runs (Opus 5.5 High)
-- [ ] Stage 2: window of levels, meeting board only (Fable 5.2 High)
+- [x] Stage 2: window of levels, meeting board only (Fable 5.2 High)
 - [ ] Stage 3: split in half: the path from the meeting board (Fable 5.2 High)
 - [ ] Checkpoint A: review of stages 2 and 3 (Fable 5.2 High)
 - [ ] Stage 4: carry a saved full search on in window mode (Opus 5.5 High)
@@ -401,6 +401,123 @@ level being expanded, at the start end; the goal end has none. Decision
 `du -sh` its scratch folder against a run without `--slide-window`.
 
 **Commit message.** `Sliding efficiency 2: a window of levels, the meeting board found without the levels for tracing back`
+
+Done (2026-11-29): `window` (0: off) is a member of `SlideSettings`, so
+`SlideSearch::window` as the stage names it, and it reaches the session's
+searches through `slideSearchFor`. `LevelSearch` has a window (`window_`)
+where its tables go from both ends from the first level
+(`meetsFromTheFirstLevel`: the goal one arrangement, with nested slides the
+moves made backwards, no loose stops) and `oneEnd` is off; any other search
+logs that the window is not used and runs as it did. The least window is 2
+(`kSlideMinWindow`: the level expanded and the one before, which every
+level is made from; 1 is taken as 2), and without nested slides it is 2
+whatever is asked (no move is one-way). With a window `Side::stored` holds
+the window's levels before the newest two, `step` looks the one-way keys up
+in them (`Merge::perFilter` and `droppedIn` count what each holds),
+`ageOut` lets go what left the window, and there are no visited sets, no
+`restoreVisited`, no thinning; the goal end begins with the first level
+whatever `meetFrom` says (the start end's first level still finds a goal
+one move away by its moves: `Found`, with its path). Where the ends meet
+the search ends `SlideOutcome::Met` with `SlideSearch::meeting`
+(`SlideMeeting`: the board as a `State` in the assembly's order, which is
+what stage 3 needs as a goal and as a start, `fromStart`, `fromGoal`), and
+its folder goes as at `Found` (stage 3 keeps it). The guard:
+`SlideSearch::windowEdgeRepeats`, each level's trace line (", window 3,
+oldest N"), the debug line, and Info lines for the window and the meeting.
+The disk: a level that leaves the window goes at once; one the last save
+names (pin, decision 0040) would stay until the next save, so the search
+saves itself again right then, as thinning does; `store_.used()`,
+`nextLevelNeed` and the two budget checks then count the window, the level
+being made and its runs without a change to them. Saved state: `BTSLSV03`
+(the window and the edge count after the two flags, each end's `stored`
+the window's older levels, no visited sets; `resume` refuses a state whose
+levels are not the ones its depth has); `SlideNaming::window` (the row
+"the window of levels", `kSlideNameValues` 13) goes into the name
+(`kWindowFormat`) whenever a window is asked for, used or not, so that the
+name follows the options as Continue's refusal does; with `oneEnd` it is 0.
+The callers of `SlideOutcome`: the session counts a start that met
+(`SlideRun::startsMet`, `metMoves`) and its note says the start slides to
+the goal in N moves with no path made, never "no solution"; the CLI prints
+`met: N moves (a from the start, b from the goal)` and a summary line (`-x`
+the first), `--json` gives `"met":{"starts","moves","fromStart","fromGoal"}`.
+CLI `--slide-window N` (0, or 2 to 1000; in `-h sliding` and on the guide's
+command-line page, with the `met` field; refused on other puzzle kinds).
+`tests/check-names.sh` allows `BTSLSV03`; ARCHITECTURE.md's map line and
+the saved-search rule say the window.
+Tests added (`[window]`): in `test_sliding.cpp`, "a window of levels meets
+where a search that keeps every level does" (block boards, the C boards
+without a grid, `test_sliding_nested.xmpuzzle`, boards with two-pocket
+blocks, two boards without nested slides; one thread and three: the same
+level lines, visited and one-way counts as the full search, `Met` at its
+moves, the meeting board equal to the full path's state at `fromStart`
+with copies as one; a window of 4 the same with nothing at its edge), the
+same "more boards" (`[slow]`, 17 s: the generated boards of the 0033 tests
+and 60 two-pocket boards), "a window of two levels searches repeats again
+and meets after as many moves", "a window of levels on a board whose goal
+end comes back to arrangements" (0033's hand-made board), "a search from
+the start alone has no window", "a solve with a window of levels says the
+ends met, not that there is no solution" (the session); in
+`test_sliding_saved.cpp`, "a search with a window of levels is saved and
+carried on" (stopped at 1, 2, 5, 8, moves-3, moves-1 between two levels
+and in the middle of one: `BTSLSV03`, at most 7 files, the same meeting,
+levels and counts; a full search and a window search never take each
+other's saved search up; saved after every level the folder never holds
+more than 7 files where the full search's grows); three window names
+pinned and the naming walks extended (`test_search_names.cpp`,
+`test_sliding_session.cpp`); `tests/cli/test_cli.py` (`--slide-window 3`
+text and `--json`, stopped at 12 and carried on beside a full search, a
+one-ended search, the refusals). New helper `heartBoard` /
+`settledHeartBoard` / `kHeartSeeds` (`sliding_test_helpers.h`): the
+generated boards of the 0033 tests have next to no one-way repeat when
+searched from both ends (1 board in 600), a block needs two pockets for
+them. Seen failing with HEAD's `slide_level_search.h` in its place (8 of
+the 13 `[window]` and `[names]` cases, 5 CLI checks).
+Checks: `just test` 31/31 three times (84 to 87 s); `just test-all` 78/78
+(248 s); `just
+regress --tier sliding` 25 of 34 compared, 0 differ (55 s), with
+`--threads 1` 34/34 (250 s); `just regress-text --tier all` 134/134
+(18 s); `just test-asan` 77/77 (946 s, the table's 805 s, after a cold
+build of 62 s); `just test-tsan` 152/152 `[parallel]` cases and the
+contract suite (446 s, the table's 355 s, after a cold build of 78 s);
+`just check` on the changed C++ sources clean (one finding fixed);
+`spelling.test.ts` passes; `just site-demo` (the demo rebuilt for the core
+change, `site/public/demo/`), `just site-demo --check` and `just
+site-build` pass.
+Numbers (release, one run at a time). Board 1 to 80 moves, full against
+window 3: the same 80 levels; 5.07 / 4.31 s; memory at its most (RSS) 326 /
+187 MB; nothing on the disk while either ran (the trace's disk 0.0 MB, the
+sets 117.2 / 43.0 MB in memory); the saved folder 62 MB in 85 files / 24 MB
+in 7. To 110 moves, where the levels leave memory: the same 110 levels;
+110.8 / 96.1 s; the disk at its most 1,131 / 407 MB by the trace (the
+folder 1,499 / 388 MB), the sets in memory 1,187 / 481 MB, RSS 3.70 /
+2.40 GB; the saved folder 1,380 MB in 116 files / 388 MB in 7. Every
+one-way repeat was found in the window's oldest level: 53,070 to 80 moves,
+1,252,176 to 110, all at the start end, as the lab measured. 6 Heart (not
+a fixture of the repo: the CLI on a copy of the user's file in `tmp/`),
+its three problems full against window 3: the same levels, met after 50
+(25 + 25), 56 (27 + 29) and 47 (24 + 23) moves, the full search's; 8.3 /
+8.8 s, 17.7 / 17.7 s, 6.0 / 5.9 s; RSS 489 / 400, 994 / 817, 365 / 330 MB.
+Normal mode no slower: `bench.py --session --old-bin` main's CLI, every
+row 0.83 to 1.03 (pentomino 6x10 one thread 0.931 against 0.939 s; brick
+solves the change does not reach); Board 1 from both ends without a
+window, the trace's time at goal level 45, old/new alternated in both
+orders: old 13.0, 13.5, 13.8, 13.8, 14.0, 14.0 s, new 13.5, 13.9, 14.0,
+13.4, 14.0, 14.1 s.
+What happened on 0033's hand-made board (no path): window 3 is the full
+search, level for level (23,969 arrangements, 16 moves deep, its 4 repeats
+all in the window's oldest level). Window 2 does not end: the goal end's
+repeats come back and its levels settle into a cycle of three sizes
+(7,056, 8,226, 7,518) for as long as it was run (600 levels, 4.5 million
+arrangements); the test stops it by a depth limit. So a window that misses
+repeats gives the same number of moves where there is a path (every level
+holds what the full search's level holds), but a search with no path may
+never end; the count at the window's edge is the watch.
+Differs from the stage: the meeting test intersects a new level with the
+other end's newest level alone (the code as it was; the stage says its
+newest two); the stage expected window 2 on 0033's board to end with the
+same answer, and it does not end; the levels and the window's counts are
+kept in one list (`Side::stored`) rather than a new member; 6 Heart ran by
+the CLI, not as a unit test.
 
 ## Stage 3: split in half: the path from the meeting board
 

@@ -53,7 +53,7 @@ def test_help_and_mistakes() -> None:
     check("help brick", "brick puzzles:" in run("-h", "brick").stdout)
     r = run("--help", "slider")
     check("help sliding", "sliding puzzles:" in r.stdout and "--nested-slides" in r.stdout and
-          "--slide-max-depth N" in r.stdout and
+          "--slide-max-depth N" in r.stdout and "--slide-window N" in r.stdout and
           "Sliding Puzzle Solver" in r.stdout and "Fast" not in r.stdout, r.stdout[-200:])
     r = run("-h", "stacking")
     check("help stacking", "stacking puzzles:" in r.stdout and "Panex Solver" in r.stdout and
@@ -202,6 +202,53 @@ def test_sliding() -> None:
     r = run("--slide-max-depth", "5", CUBE)
     check("--slide-max-depth on a brick puzzle", r.returncode == 2 and
           "--slide-max-depth is for sliding puzzles; this is a brick puzzle" in r.stderr, r.stderr)
+    # a window of levels: the two ends meet after the path's 47 moves, and
+    # no path is made; that is said, and it is not "no solution"
+    r = run("-d", "--nested-slides", "--slide-trace", "--slide-window", "3", nested)
+    check("--slide-window 3", r.returncode == 0 and "0 solutions" in r.stdout and
+          "met: 47 moves (" in r.stdout and "level:" not in r.stdout and
+          "1 start layout(s) slide to the goal, in 47 moves: the two ends of the search met. "
+          "--slide-window keeps no levels to trace a path back through, so no path is made\n" in r.stdout and
+          "no solution" not in r.stdout and "not searched completely" not in r.stdout and
+          "INFO: The search keeps a window of its newest 3 levels at each end" in r.stderr and
+          ", window 3, oldest " in r.stderr and
+          "INFO: The two ends of the search met" in r.stderr, f"{r.returncode} {r.stdout!r}")
+    r = run("--json", "--nested-slides", "--slide-window", "3", nested)
+    j = json.loads(r.stdout) if r.returncode == 0 else {}
+    met = j.get("met") or {}
+    check("--slide-window 3 --json", j.get("solutions") == 0 and j.get("dotlevel") is None and
+          "cut" not in j and met.get("starts") == 1 and met.get("moves") == 47 and
+          met.get("fromStart", 0) > 0 and met.get("fromGoal", 0) > 0 and
+          met.get("fromStart", 0) + met.get("fromGoal", 0) == 47, f"{r.returncode} {r.stdout!r}")
+    # stopped at a depth it is saved as its own search: one that keeps every
+    # level begins anew beside it, and the same command carries it on
+    r = run("--json", "--nested-slides", "--slide-trace", "--slide-window", "3", "--slide-max-depth", "12",
+            nested)
+    j = json.loads(r.stdout) if r.returncode == 0 else {}
+    check("--slide-window 3, stopped", j.get("cut") == 1 and j.get("saved") is True and "met" not in j,
+          f"{r.returncode} {r.stdout!r}")
+    r = run("--json", "--nested-slides", "--slide-trace", nested)
+    check("no window beside a saved window search", r.returncode == 0 and
+          json.loads(r.stdout).get("dotlevel") == "47" and "Carried on the saved search" not in r.stderr,
+          r.stdout)
+    r = run("--json", "--nested-slides", "--slide-trace", "--slide-window", "3", nested)
+    j = json.loads(r.stdout) if r.returncode == 0 else {}
+    check("--slide-window 3, carried on", (j.get("met") or {}).get("moves") == 47 and
+          "INFO: Carried on the saved search in " in r.stderr, f"{r.returncode} {r.stdout!r}")
+    # a puzzle searched from the start alone has no window: its path, as ever
+    r = run("--json", "--slide-trace", "--slide-window", "3", slider)
+    check("--slide-window on a search from the start alone", r.returncode == 0 and
+          json.loads(r.stdout).get("dotlevel") == "81" and
+          "INFO: The window of levels asked for is not used" in r.stderr, r.stdout)
+    for args in (["--slide-window", "1"], ["--slide-window", "x"], ["--slide-window", "1001"],
+                 ["--slide-window"]):
+        r = run(*args, nested)
+        check(f"refused {args}", r.returncode == 2 and
+              "--slide-window requires 0 or a number from 2 to 1000" in r.stderr,
+              f"{r.returncode} {r.stderr!r}")
+    r = run("--slide-window", "3", CUBE)
+    check("--slide-window on a brick puzzle", r.returncode == 2 and
+          "--slide-window is for sliding puzzles; this is a brick puzzle" in r.stderr, r.stderr)
     r = run("-q", "-d", "--partial-nested", nested)
     check("partially nested", "1 solutions" in r.stdout, r.stdout)
     # optimized paths: a 4x5 tray fits no grid, so every stop is searched;

@@ -37,6 +37,13 @@ constexpr std::array<char, 8> kStateMagic = {'B', 'T', 'S', 'L', 'S', 'V', '0', 
 // end on with the moves made forwards; every other search is saved as it
 // always was, and read by any build.
 constexpr std::array<char, 8> kStateMagicBothNested = {'B', 'T', 'S', 'L', 'S', 'V', '0', '2'};
+// A search that keeps a window of levels (SlideSettings::window): the
+// window and the repeats found at its edge after the two flags, each end's
+// `stored` the window's levels before its newest two, and no visited sets.
+// A name of its own, so that a build from before the window takes the
+// state for none of its own rather than carry it on as a search that kept
+// every level.
+constexpr std::array<char, 8> kStateMagicWindow = {'B', 'T', 'S', 'L', 'S', 'V', '0', '3'};
 
 using binary::get;
 using binary::put;
@@ -146,6 +153,10 @@ std::string savedText(const SavedSearch& st) {
     if (i == 1 && sets.empty()) {
       continue;
     }
+    if (st.window != 0) {
+      // a window of levels has none
+      break;
+    }
     t.append(i == 0 ? "; visited sets" : "; the goal end's visited sets");
     if (sets.empty()) {
       t.append(" none");
@@ -156,7 +167,9 @@ std::string savedText(const SavedSearch& st) {
   }
   t.append("; ")
       .append(std::to_string(st.visited))
-      .append(" arrangements visited, interval ")
+      .append(" arrangements visited, ")
+      .append(st.window != 0 ? "a window of " + std::to_string(st.window) + " levels, " : "")
+      .append("interval ")
       .append(std::to_string(st.interval))
       .append(", next file number ")
       .append(std::to_string(st.fileNumber));
@@ -177,8 +190,12 @@ std::string folderText(const std::filesystem::path& dir) {
 
 bool writeState(const std::filesystem::path& dir, const SavedSearch& st) {
   const Result<void> written = io::writeFileStreamed(dir / "state.bin", [&](std::ostream& out) {
-    const bool bothNested = st.nested && st.bidirectional;
-    out.write(bothNested ? kStateMagicBothNested.data() : kStateMagic.data(), kStateMagic.size());
+    const bool window = st.window != 0;
+    const bool bothNested = !window && st.nested && st.bidirectional;
+    out.write(window       ? kStateMagicWindow.data()
+              : bothNested ? kStateMagicBothNested.data()
+                           : kStateMagic.data(),
+              kStateMagic.size());
     put(out, st.problemKey);
     put(out, st.searchKey);
     put(out, st.visited);
@@ -187,6 +204,10 @@ bool writeState(const std::filesystem::path& dir, const SavedSearch& st) {
     put(out, st.fileNumber);
     put(out, static_cast<std::uint8_t>(st.nested ? 1 : 0));
     put(out, static_cast<std::uint8_t>(st.bidirectional ? 1 : 0));
+    if (window) {
+      put(out, static_cast<std::uint32_t>(st.window));
+      put(out, st.windowEdgeRepeats);
+    }
     for (const SavedSide& s : st.side) {
       put(out, s.depth);
       putString(out, s.prev);
@@ -196,6 +217,9 @@ bool writeState(const std::filesystem::path& dir, const SavedSearch& st) {
         put(out, level);
         putString(out, name);
       }
+    }
+    if (window) {
+      return static_cast<bool>(out);
     }
     put(out, static_cast<std::uint32_t>(st.visitedSets.size()));
     for (const std::string& name : st.visitedSets) {
@@ -217,7 +241,8 @@ bool readState(const std::filesystem::path& dir, SavedSearch& st, bool whole) {
   std::array<char, kStateMagic.size()> magic{};
   in.read(magic.data(), magic.size());
   const bool bothNested = magic == kStateMagicBothNested;
-  if (!in || (magic != kStateMagic && !bothNested)) {
+  const bool window = magic == kStateMagicWindow;
+  if (!in || (magic != kStateMagic && !bothNested && !window)) {
     return false;
   }
   get(in, st.problemKey);
@@ -235,6 +260,16 @@ bool readState(const std::filesystem::path& dir, SavedSearch& st, bool whole) {
   get(in, bidirectional);
   st.nested = nested != 0;
   st.bidirectional = bidirectional != 0;
+  st.window = 0;
+  if (window) {
+    std::uint32_t levels = 0;
+    get(in, levels);
+    if (!in || levels < kSlideMinWindow) {
+      return false;
+    }
+    st.window = levels;
+    get(in, st.windowEdgeRepeats);
+  }
   for (SavedSide& s : st.side) {
     get(in, s.depth);
     std::uint32_t n = 0;
@@ -254,7 +289,7 @@ bool readState(const std::filesystem::path& dir, SavedSearch& st, bool whole) {
     }
   }
   for (std::vector<std::string>* sets : {&st.visitedSets, &st.goalVisitedSets}) {
-    if (sets == &st.goalVisitedSets && !bothNested) {
+    if (window || (sets == &st.goalVisitedSets && !bothNested)) {
       break;
     }
     std::uint32_t n = 0;
@@ -269,7 +304,8 @@ bool readState(const std::filesystem::path& dir, SavedSearch& st, bool whole) {
       }
     }
   }
-  return static_cast<bool>(in) && st.interval != 0 && bothNested == (st.nested && st.bidirectional);
+  return static_cast<bool>(in) && st.interval != 0 &&
+         (window || bothNested == (st.nested && st.bidirectional));
 }
 
 }  // namespace sl::sliding::detail

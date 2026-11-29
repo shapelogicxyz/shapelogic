@@ -71,6 +71,11 @@ enum class SlideOutcome : std::uint8_t {
   /// could not read back the saved search it was to carry on
   /// (SlideSearch::savedUnread); see error.
   Disk,
+  /// A search that keeps a window of levels (SlideSettings::window): its two
+  /// ends met, so the goal is reached in the moves of both together, and
+  /// SlideSearch::meeting says where. It has no path to give: the levels a
+  /// path is traced back through were not kept. Not "no path".
+  Met,
 };
 
 /// One level of the search, done (SHAPELOGIC_SLIDE_TRACE in the
@@ -219,6 +224,41 @@ struct SlideSettings {
   /// Stopped). Carried on with a larger limit, or none, it goes on. 0 for
   /// none. The search over text keys runs to its end, as it does without it.
   unsigned int maxDepth = 0;
+  /// A window of levels (0: off, every level is kept): a search from both
+  /// ends keeps, at each end, only its newest `window` levels (the one being
+  /// expanded and those before it; at least kSlideMinWindow, the two every
+  /// level is made from), each a set of its own, and deletes a level as it
+  /// leaves the window. The moves that cannot be made backwards (nested
+  /// slides) are looked for in those levels alone, so no visited sets are
+  /// kept, and no levels for tracing the path back: where the two ends meet
+  /// the search ends with SlideOutcome::Met and the arrangement they met at,
+  /// not with a path. A one-way move whose arrangement was reached more than
+  /// `window` - 1 levels before the level expanded is not seen to be a
+  /// repeat: the arrangement is searched again (more arrangements, never
+  /// another number of moves; SlideSearch::windowEdgeRepeats is the watch).
+  /// Only a search that can go from both ends from its first level has a
+  /// window (the goal one arrangement; with nested slides the moves made
+  /// backwards); any other search, the search over text keys and a search
+  /// with oneEnd run as they do without it. Without nested slides nothing
+  /// is looked for beyond the newest two levels, which are all it keeps.
+  unsigned int window = 0;
+};
+
+/// The least window of levels (SlideSettings::window): the level being
+/// expanded and the one before it, which every level is made from.
+inline constexpr unsigned int kSlideMinWindow = 2;
+
+/// Where the two ends of a search that keeps a window of levels met
+/// (SlideOutcome::Met).
+struct SlideMeeting {
+  /// The arrangement both ends reached: each piece's placement, in the
+  /// assembly's order, as the states of a path give them. Which copy of a
+  /// piece sits where is not told (the search keeps copies as one).
+  State board{0};
+  /// The moves from the start to it, and from it to the goal: together the
+  /// fewest moves from the start to the goal.
+  unsigned int fromStart = 0;
+  unsigned int fromGoal = 0;
 };
 
 /// The settings of one slide search, and how it went.
@@ -417,6 +457,14 @@ struct SlideSearch : SlideSettings {
   /// move that cannot be made backwards that had been reached two or more
   /// moves earlier, so had to be looked for on disk.
   std::uint64_t oneWayRepeats = 0;
+  /// Out, for a search with a window of levels and nested slides: the
+  /// one-way repeats (oneWayRepeats) found in the oldest level of a full
+  /// window, over the whole search. Each was seen only just: a count that
+  /// rises with the depth says the window is tight, and that repeats older
+  /// still may be going unseen.
+  std::uint64_t windowEdgeRepeats = 0;
+  /// Out, for Met: where the two ends met.
+  std::optional<SlideMeeting> meeting;
   /// Out: what went wrong, for Disk.
   std::string error;
   /// Out, for Disk: the budget was held to the disk's free space, or a
@@ -493,6 +541,9 @@ struct SlideNaming {
   bool plainKeys = false;
   bool gridStopsApart = false;
   bool legacy = false;
+  /// The window of levels (SlideSettings::window, at least kSlideMinWindow);
+  /// 0 for none, and with oneEnd, whose search has none.
+  unsigned int window = 0;
 };
 
 /// One member of SlideNaming: what a refusal calls it, and its value as a
@@ -503,7 +554,7 @@ struct SlideNameValue {
 };
 
 /// How many members SlideNaming has.
-inline constexpr std::size_t kSlideNameValues = 12;
+inline constexpr std::size_t kSlideNameValues = 13;
 
 /// Every member of `naming`, in the order a refusal tells them.
 [[nodiscard]] std::array<SlideNameValue, kSlideNameValues> slideNameValues(
@@ -549,7 +600,9 @@ inline constexpr std::size_t kSlideNameValues = 12;
 /// problem `problem` (whose result is the tray): a separation of one node
 /// whose states are the pieces' placements (where the assembly puts them,
 /// not shifts from it), start first. None when no path is found within the
-/// search's limits; search.outcome says why.
+/// search's limits; search.outcome says why. None too when a search with a
+/// window of levels met (SlideOutcome::Met, search.meeting): the goal is
+/// reached, and there is no path to give.
 [[nodiscard]] std::optional<Separation> findSlidePath(const Puzzle& puzzle, const Problem& problem,
                                                       const Assembly& start, SlideSearch& search);
 

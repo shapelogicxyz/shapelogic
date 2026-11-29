@@ -852,6 +852,208 @@ TEST_CASE("sliding: a depth limit stops a search between two levels and saves it
   std::filesystem::remove_all(dir);
 }
 
+namespace {
+
+// The files in the one search folder of a work folder, and the signature
+// its state.bin begins with; nothing when there is not exactly one folder.
+struct SavedFolder {
+  std::size_t files = 0;
+  std::string magic;
+};
+
+SavedFolder savedFolder(const std::filesystem::path& dir) {
+  SavedFolder out;
+  std::vector<std::filesystem::path> folders;
+  std::error_code ec;
+  for (const auto& e : std::filesystem::directory_iterator(dir, ec)) {
+    if (e.is_directory()) {
+      folders.push_back(e.path());
+    }
+  }
+  if (folders.size() != 1) {
+    return out;
+  }
+  for (const auto& e : std::filesystem::directory_iterator(folders.front(), ec)) {
+    (void)e;
+    out.files++;
+  }
+  std::ifstream in(folders.front() / "state.bin", std::ios::binary);
+  char magic[8] = {};
+  in.read(magic, sizeof(magic));
+  if (in) {
+    out.magic.assign(magic, sizeof(magic));
+  }
+  return out;
+}
+
+// An arrangement's places, piece by piece.
+std::vector<int> placesOf(const State& st, unsigned int n) {
+  std::vector<int> places;
+  for (unsigned int i = 0; i < n; i++) {
+    places.push_back(st.getX(i));
+    places.push_back(st.getY(i));
+  }
+  return places;
+}
+
+}  // namespace
+
+// A search that keeps a window of levels (SlideSettings::window) is saved
+// under a state name of its own, with the window's levels and nothing
+// else, and carried on to the meeting of a run that was never stopped:
+// stopped between two levels or in the middle of one, at either end. A
+// search that keeps every level never takes it up, nor the reverse.
+TEST_CASE("sliding: a search with a window of levels is saved and carried on",
+          "[sliding][window][resume][parallel]") {
+  const ScratchDir scratch("slidewindow");
+  const std::filesystem::path dir = scratch.path() / "work";
+  const unsigned int window = 3;
+  auto windowSearch = [&] {
+    SlideSearch s = nestedSearch(3);
+    s.threads = 2;
+    s.window = window;
+    return s;
+  };
+  // a board both of whose ends come back to arrangements by one-way moves
+  const GridBoard g = settledHeartBoard(284);
+  const auto n = static_cast<unsigned int>(g.places.size());
+  SlideSearch straight = windowSearch();
+  LevelSizes all;
+  all.watch(straight);
+  CHECK_FALSE(findSlidePath(g.puz, g.pr(), *g.start, straight).has_value());
+  REQUIRE(straight.outcome == SlideOutcome::Met);
+  REQUIRE(straight.meeting.has_value());
+  const SlideMeeting met = *straight.meeting;
+  const unsigned int moves = met.fromStart + met.fromGoal;
+  REQUIRE(moves >= 14);
+  REQUIRE(straight.windowEdgeRepeats > 0);
+  CHECK_FALSE(straight.saved);
+
+  for (const bool betweenLevels : {true, false}) {
+    for (const unsigned int depth : {1U, 2U, 5U, 8U, moves - 3U, moves - 1U}) {
+      INFO("stopped " << depth << " moves deep, "
+                      << (betweenLevels ? "between two levels" : "in the middle of a level"));
+      LevelSizes levels;
+      StopSource stop;
+      SlideSearch first = windowSearch();
+      first.workDir = dir.string();
+      if (betweenLevels) {
+        first.maxDepth = depth;
+      } else {
+        first.stop = stop.token();
+        first.onDepth = [&](std::uint64_t at) {
+          if (at >= depth) {
+            stop.request(StopKind::Pause);
+          }
+        };
+      }
+      levels.watch(first);
+      CHECK_FALSE(findSlidePath(g.puz, g.pr(), *g.start, first).has_value());
+      REQUIRE(first.outcome == SlideOutcome::Stopped);
+      CHECK(first.saved);
+      CHECK_FALSE(first.meeting.has_value());
+      CHECK(first.depth == depth);
+      // its own state name, and no file but the window's levels: three at
+      // each end at the most, and the state
+      const SavedFolder saved = savedFolder(dir);
+      CHECK(saved.magic == "BTSLSV03");
+      CHECK(saved.files >= 2);
+      CHECK(saved.files <= 2 * window + 1);
+
+      SlideSearch second = windowSearch();
+      second.threads = 3;
+      second.workDir = dir.string();
+      levels.watch(second);
+      CHECK_FALSE(findSlidePath(g.puz, g.pr(), *g.start, second).has_value());
+      CHECK(second.resumed);
+      REQUIRE(second.outcome == SlideOutcome::Met);
+      REQUIRE(second.meeting.has_value());
+      CHECK(second.meeting->fromStart == met.fromStart);
+      CHECK(second.meeting->fromGoal == met.fromGoal);
+      CHECK(placesOf(second.meeting->board, n) == placesOf(met.board, n));
+      CHECK(second.visited == straight.visited);
+      CHECK(second.oneWayRepeats == straight.oneWayRepeats);
+      CHECK(second.windowEdgeRepeats == straight.windowEdgeRepeats);
+      CHECK(levels.lines == all.lines);
+      CHECK(std::filesystem::is_empty(dir));
+    }
+  }
+
+  // Not the search that keeps every level: another name, so neither takes
+  // the other's saved search up, and each leaves the other's where it is.
+  SlideSearch keeping = nestedSearch(3);
+  keeping.threads = 2;
+  CHECK(searchName(g.puz, g.pr(), *g.start, windowSearch()).folder !=
+        searchName(g.puz, g.pr(), *g.start, keeping).folder);
+  {
+    SlideSearch first = windowSearch();
+    first.workDir = dir.string();
+    first.maxDepth = 6;
+    CHECK_FALSE(findSlidePath(g.puz, g.pr(), *g.start, first).has_value());
+    REQUIRE(first.saved);
+    SlideSearch full = keeping;
+    full.workDir = dir.string();
+    const std::optional<Separation> path = findSlidePath(g.puz, g.pr(), *g.start, full);
+    REQUIRE(path.has_value());
+    CHECK_FALSE(full.resumed);
+    CHECK(path->getMoves() == moves);
+    CHECK(savedFolder(dir).magic == "BTSLSV03");
+    SlideSearch second = windowSearch();
+    second.workDir = dir.string();
+    CHECK_FALSE(findSlidePath(g.puz, g.pr(), *g.start, second).has_value());
+    CHECK(second.resumed);
+    CHECK(second.outcome == SlideOutcome::Met);
+    CHECK(std::filesystem::is_empty(dir));
+  }
+  {
+    SlideSearch first = keeping;
+    first.workDir = dir.string();
+    first.maxDepth = 6;
+    CHECK_FALSE(findSlidePath(g.puz, g.pr(), *g.start, first).has_value());
+    REQUIRE(first.saved);
+    const SavedFolder was = savedFolder(dir);
+    CHECK(was.magic == "BTSLSV02");
+    SlideSearch kept = windowSearch();
+    kept.workDir = dir.string();
+    CHECK_FALSE(findSlidePath(g.puz, g.pr(), *g.start, kept).has_value());
+    CHECK_FALSE(kept.resumed);
+    CHECK(kept.outcome == SlideOutcome::Met);
+    CHECK(kept.visited == straight.visited);
+    CHECK(savedFolder(dir).files == was.files);
+    SlideSearch second = keeping;
+    second.workDir = dir.string();
+    const std::optional<Separation> path = findSlidePath(g.puz, g.pr(), *g.start, second);
+    REQUIRE(path.has_value());
+    CHECK(second.resumed);
+    CHECK(path->getMoves() == moves);
+    CHECK(std::filesystem::is_empty(dir));
+  }
+
+  // Saved after every level as it runs: the folder never holds more than
+  // the window's levels (a level that left the window is a file the last
+  // save names, and goes with the save that follows at once), where the
+  // search that keeps every level fills it level by level.
+  std::size_t most[2] = {0, 0};
+  std::uint64_t disk[2] = {0, 0};
+  for (int k = 0; k < 2; k++) {
+    SlideSearch saving = k == 0 ? windowSearch() : keeping;
+    saving.workDir = dir.string();
+    saving.autosaveEveryLevel = true;
+    saving.onLevel = [&](const std::string&) {
+      most[k] = std::max(most[k], savedFolder(dir).files);
+    };
+    (void)findSlidePath(g.puz, g.pr(), *g.start, saving);
+    CHECK(saving.outcome == (k == 0 ? SlideOutcome::Met : SlideOutcome::Found));
+    disk[k] = saving.diskBytes;
+    CHECK(std::filesystem::is_empty(dir));
+  }
+  CHECK(most[0] >= window);
+  CHECK(most[0] <= 2 * window + 1);
+  CHECK(most[1] > 2 * most[0]);
+  CHECK(disk[0] < disk[1]);
+  std::filesystem::remove_all(dir);
+}
+
 // The Solver's run of a long search with nested slides from both ends: its
 // levels on disk, saved now and then as it goes (autosave), at save points
 // (the crash journal's) and when paused in the middle of a level, stopped

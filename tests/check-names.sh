@@ -76,6 +76,7 @@ allow=(
   '*  BTSLKEY3'      # and now
   '*  BTSLSV01'      # a slide search's state.bin, one end and both
   '*  BTSLSV02'
+  '*  BTSLSV03'      # and of a search that keeps a window of levels
   # signatures the readers must refuse
   'tests/unit/*  BTSOLVE1'
   'tests/unit/*  BTSLKEY4'

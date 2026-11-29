@@ -35,6 +35,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cerrno>
 #include <chrono>
@@ -2319,6 +2320,445 @@ TEST_CASE("sliding: copies of a piece with a goal each are searched from both en
   CHECK(fromGoal);
   CHECK(moved->getMoves() == 4);
   checkGridPath(blocks, *moved);
+}
+
+namespace {
+
+// An arrangement as (part, x, y, z, orientation) of each piece, sorted:
+// which copy of a piece sits where is left out, as a search's keys leave it.
+std::vector<std::array<int, 5>> placedParts(const Problem& pr, const State& st) {
+  std::vector<std::array<int, 5>> out;
+  unsigned int piece = 0;
+  for (unsigned int part = 0; part < pr.getNumberOfParts(); part++) {
+    for (unsigned int copy = 0; copy < pr.getPartMaximum(part); copy++, piece++) {
+      out.push_back({static_cast<int>(part), st.getX(piece), st.getY(piece), st.getZ(piece),
+                     static_cast<int>(st.getOrient(piece))});
+    }
+  }
+  std::sort(out.begin(), out.end());
+  return out;
+}
+
+// What a search's level lines tell of its window (SlideSearch::onLevel:
+// ", window 3, oldest 12" at the end of each): the lines without it, and
+// the repeats found in the window's oldest level, summed.
+struct WindowLevels {
+  LevelSizes sizes;
+  std::uint64_t oldest = 0;
+  unsigned int window = 0;
+  void watch(SlideSearch& s) {
+    s.onLevel = [this](const std::string& line) {
+      sizes.lines.push_back(line.substr(0, line.find(", one-way")));
+      const std::size_t at = line.find(", window ");
+      unsigned long long n = 0;
+      if (at != std::string::npos &&
+          std::sscanf(line.c_str() + at, ", window %u, oldest %llu", &window, &n) == 2) {
+        oldest += n;
+      }
+    };
+  }
+};
+
+// What boards searched with every level kept and with a window came to.
+struct WindowTally {
+  int compared = 0;
+  int met = 0;
+  int noPath = 0;
+  int longest = 0;
+  // repeats found in the oldest level of the windows
+  std::uint64_t edge = 0;
+};
+
+// A start searched from both ends with every level kept, and with a window
+// of `window` levels at each end, on one thread and on three. With `exact`
+// (a window that sees every repeat) the two make the same levels, level for
+// level, and visit the same arrangements; either way the window search
+// meets after the full search's moves, at an arrangement of both ends'
+// depths, and gives no path. With `exact` the arrangement is the one the
+// full search's path passes at that depth: both met at the first
+// arrangement of the same two levels. A start whose search does not go from
+// both ends, or has no memory for it, is left out.
+void compareWindow(const Puzzle& puz, const Problem& pr, const Assembly& start,
+                   const SlideSearch& base, unsigned int window, bool exact, WindowTally& t,
+                   const std::vector<unsigned int>& threadCounts = {1U, 3U}) {
+  for (const unsigned int threads : threadCounts) {
+    INFO("threads " << threads << ", window " << window);
+    SlideSearch full = base;
+    full.threads = threads;
+    LevelSizes all;
+    all.watch(full);
+    const std::optional<Separation> path = findSlidePath(puz, pr, start, full);
+    if (full.outcome == SlideOutcome::Memory || !all.fromGoal()) {
+      continue;
+    }
+    SlideSearch kept = base;
+    kept.threads = threads;
+    kept.window = window;
+    WindowLevels levels;
+    levels.watch(kept);
+    CHECK_FALSE(findSlidePath(puz, pr, start, kept).has_value());
+    if (kept.outcome == SlideOutcome::Memory) {
+      continue;
+    }
+    t.compared++;
+    // (without nested slides the window is the newest two levels; and the
+    // level the ends meet in is not told as a level)
+    CHECK(levels.window == (base.nested ? std::max(window, 2U) : 2U));
+    CHECK(kept.windowEdgeRepeats >= levels.oldest);
+    t.edge += kept.windowEdgeRepeats;
+    if (exact) {
+      CHECK(levels.sizes.lines == all.lines);
+      CHECK(kept.visited == full.visited);
+      CHECK(kept.oneWayRepeats == full.oneWayRepeats);
+    } else {
+      CHECK(kept.visited >= full.visited);
+    }
+    if (!path) {
+      CHECK(full.outcome == SlideOutcome::NoPath);
+      CHECK(kept.outcome == SlideOutcome::NoPath);
+      CHECK_FALSE(kept.meeting.has_value());
+      t.noPath++;
+      continue;
+    }
+    REQUIRE(kept.outcome == SlideOutcome::Met);
+    REQUIRE(kept.meeting.has_value());
+    const SlideMeeting& m = *kept.meeting;
+    CHECK(m.fromStart + m.fromGoal == path->getMoves());
+    CHECK(kept.depth == path->getMoves());
+    CHECK(m.fromStart >= 1);
+    REQUIRE(m.fromStart <= path->getMoves());
+    if (exact) {
+      CHECK(placedParts(pr, m.board) == placedParts(pr, path->getState(m.fromStart)));
+    }
+    t.met++;
+    t.longest = std::max(t.longest, static_cast<int>(path->getMoves()));
+  }
+}
+
+void compareWindow(const GridBoard& g, int grid, std::uint64_t maxStates, unsigned int window,
+                   bool exact, WindowTally& t) {
+  SlideSearch base = nestedSearch(grid);
+  base.maxMemoryStates = maxStates;
+  compareWindow(g.puz, g.pr(), *g.start, base, window, exact, t);
+}
+
+}  // namespace
+
+// A window of levels (SlideSettings::window): a search from both ends that
+// keeps only its newest levels at each end, looks for its one-way moves in
+// them, and ends where the two ends meet, with the arrangement they met at
+// and no path. A window of 3 sees every repeat of these boards (a one-way
+// move's repeat lies two levels back from the level expanded, decision
+// 0033): the levels of a search that keeps them all, level for level, and
+// the meeting where that search's path passes.
+TEST_CASE("sliding: a window of levels meets where a search that keeps every level does",
+          "[sliding][window][parallel]") {
+  WindowTally t;
+  {
+    INFO("blocks");
+    compareWindow(blockBoard(3, 2, {1, 3}), 3, 20000, 3, true, t);
+    compareWindow(blockBoard(3, 3, {0, 4}), 3, 20000, 3, true, t);
+    // whole blocks that are copies of a piece, and unit pieces of another
+    compareWindow(blockBoard(3, 3, {0, 4, 7}, true), 3, 20000, 3, true, t);
+    // no path: the search runs out as it does with every level kept
+    compareWindow(swappedBlocks(), 3, 20000, 3, true, t);
+    CHECK(t.compared == 8);
+    CHECK(t.met == 6);
+    CHECK(t.noPath == 2);
+  }
+  {
+    // without a grid: the C that closes round a unit piece, and blocks a
+    // cell at a time
+    INFO("no grid");
+    for (const int cx : {1, 2}) {
+      const GridBoard g = oneWayBoard(cx, 2);
+      SlideSearch one = nestedSearch(0);
+      one.oneEnd = true;
+      const std::optional<Separation> path = findSlidePath(g.puz, g.pr(), *g.start, one);
+      REQUIRE(path.has_value());
+      compareWindow(endAsGoal(g, *path), 0, 100000, 3, true, t);
+    }
+    compareWindow(blockBoard(3, 2, {1, 3}), 0, 100000, 3, true, t);
+  }
+  {
+    // the nested fixture (47 moves), from the start its solve finds
+    INFO("test_sliding_nested.xmpuzzle");
+    Puzzle puzzle = nestedPuzzle();
+    SolveOptions o = findSolutions();
+    o.sliding.nested = true;
+    REQUIRE(solveNested(puzzle, o).has_value());
+    const Problem& pr = puzzle.getProblem(0);
+    const Assembly start = pr.getSavedSolution(0).getAssembly();
+    const int before = t.met;
+    compareWindow(puzzle, pr, start, nestedSearch(0), 3, true, t, {3U});
+    CHECK(t.met == before + 1);
+    CHECK(t.longest == 47);
+  }
+  CHECK(t.compared == 15);
+  CHECK(t.met == 13);
+  // (not a repeat on those boards: a block that holds a piece and closes
+  // round another needs two pockets)
+  CHECK(t.edge == 0);
+  {
+    // Boards with blocks of two pockets, as the heart of "1 to 8 Heart"
+    // has: both ends' one-way moves come back to arrangements, all of them
+    // found in the oldest level of a window of 3, none in a level older.
+    INFO("blocks with two pockets");
+    WindowTally hearts;
+    for (const std::uint64_t seed : kHeartSeeds) {
+      INFO("seed " << seed);
+      const GridBoard g = settledHeartBoard(seed);
+      SlideSearch full = nestedSearch(3);
+      REQUIRE(findSlidePath(g.puz, g.pr(), *g.start, full).has_value());
+      REQUIRE(full.oneWayRepeats > 0);
+      const std::uint64_t before = hearts.edge;
+      compareWindow(g, 3, 200000, 3, true, hearts);
+      // (two runs, on one thread and on three)
+      CHECK(hearts.edge - before == 2 * full.oneWayRepeats);
+      const std::uint64_t wider = hearts.edge;
+      compareWindow(g, 3, 200000, 4, true, hearts);
+      CHECK(hearts.edge == wider);
+    }
+    CHECK(hearts.met == 4 * static_cast<int>(kHeartSeeds.size()));
+    CHECK(hearts.longest >= 14);
+  }
+
+  // Without nested slides no move is one-way: the window is the newest two
+  // levels, whatever is asked, and the goal end begins with the first level
+  // (as meetFrom 1 has a search that keeps its levels begin it).
+  WindowTally plain;
+  {
+    INFO("no nested slides");
+    const SlideFixture eight = eightPuzzle();
+    SlideSearch base;
+    base.meetFrom = 1;
+    compareWindow(eight.puz, eight.pr(), *eight.start, base, 3, true, plain);
+    // copies of a piece with a goal each
+    const GridBoard bar = barAmongUnits();
+    compareWindow(bar.puz, bar.pr(), *bar.start, base, 5, true, plain);
+    CHECK(plain.met == 4);
+    CHECK(plain.edge == 0);
+  }
+}
+
+// The generated boards of decision 0033's tests, as they are made and with
+// every piece's goal where its path ends.
+TEST_CASE("sliding: a window of levels meets where a search that keeps every level does, more boards",
+          "[sliding][window][parallel][slow]") {
+  WindowTally t;
+  for (std::uint64_t seed = 0; seed < 40; seed++) {
+    INFO("seed " << seed);
+    const GridBoard g = gridBoard(seed);
+    compareWindow(g, 3, 20000, 3, true, t);
+    SlideSearch one = nestedSearch(3);
+    one.oneEnd = true;
+    one.maxMemoryStates = 20000;
+    const std::optional<Separation> path = findSlidePath(g.puz, g.pr(), *g.start, one);
+    if (path && path->getMoves() >= 2) {
+      INFO("with every piece's goal where its path ends");
+      compareWindow(endAsGoal(g, *path), 3, 20000, 3, true, t);
+    }
+  }
+  // the boards are worth the comparison
+  WARN("window, more boards: " << t.compared << " compared, " << t.met << " met, longest "
+                               << t.longest);
+  CHECK(t.compared > 25);
+  CHECK(t.met > 25);
+  CHECK(t.longest >= 10);
+  // and boards with blocks of two pockets, whose repeats a window must see
+  WindowTally hearts;
+  for (std::uint64_t seed = 0; seed < 60; seed++) {
+    INFO("two pockets, seed " << seed);
+    const GridBoard g = heartBoard(seed);
+    SlideSearch one = nestedSearch(3);
+    one.oneEnd = true;
+    one.maxMemoryStates = 60000;
+    const std::optional<Separation> path = findSlidePath(g.puz, g.pr(), *g.start, one);
+    if (path && path->getMoves() >= 2) {
+      compareWindow(endAsGoal(g, *path), 3, 60000, 3, true, hearts);
+    }
+  }
+  WARN("window, two pockets: " << hearts.compared << " compared, " << hearts.met
+                               << " met, longest " << hearts.longest << ", " << hearts.edge
+                               << " repeats at the window's edge");
+  CHECK(hearts.met > 30);
+  CHECK(hearts.edge > 0);
+  CHECK(hearts.longest >= 14);
+}
+
+// A window too small for a board's repeats lets them back in: an
+// arrangement a one-way move reaches again after it has left the window is
+// searched again. Every level still holds what the full search's level
+// holds, so the ends meet after the same moves.
+TEST_CASE("sliding: a window of two levels searches repeats again and meets after as many moves",
+          "[sliding][window][parallel]") {
+  WindowTally t;
+  std::uint64_t more = 0;
+  for (const std::uint64_t seed : kHeartSeeds) {
+    INFO("seed " << seed);
+    const GridBoard g = settledHeartBoard(seed);
+    compareWindow(g, 3, 200000, 2, false, t);
+    SlideSearch full = nestedSearch(3);
+    SlideSearch two = nestedSearch(3);
+    two.window = 2;
+    REQUIRE(findSlidePath(g.puz, g.pr(), *g.start, full).has_value());
+    CHECK_FALSE(findSlidePath(g.puz, g.pr(), *g.start, two).has_value());
+    REQUIRE(two.outcome == SlideOutcome::Met);
+    more += two.visited - full.visited;
+    // a window of 1 is one of 2: the level expanded and the one before
+    SlideSearch least = nestedSearch(3);
+    least.window = 1;
+    CHECK_FALSE(findSlidePath(g.puz, g.pr(), *g.start, least).has_value());
+    CHECK(least.outcome == SlideOutcome::Met);
+    CHECK(least.visited == two.visited);
+  }
+  CHECK(t.met == 2 * static_cast<int>(kHeartSeeds.size()));
+  // (nothing is looked for beyond the newest two, so nothing is counted)
+  CHECK(t.edge == 0);
+  // the repeats came back, and what they lead to
+  CHECK(more > 0);
+}
+
+// The hand-made board of decision 0033: a C with a unit in its pocket, a
+// second unit the two can close round, and a unit that is to end inside a
+// closed ring, so there is no path. Its goal end reaches arrangements again
+// by one-way moves, two levels after it first did. A window of 3 sees them
+// all and the search runs out as the full search does. A window of 2 lets
+// them back in, and the goal end goes round them for ever (its levels
+// settle into a cycle of three sizes): a search with no path that never
+// comes to its end. With a path the ends would still meet after its moves.
+TEST_CASE("sliding: a window of levels on a board whose goal end comes back to arrangements",
+          "[sliding][window][parallel]") {
+  const BoardCells unit = {{0, 0}};
+  const BoardCells c = {{0, 0}, {1, 0}, {2, 0}, {0, 1}, {0, 2}, {1, 2}, {2, 2}};
+  const BoardCells ring = {{0, 0}, {1, 0}, {2, 0}, {0, 1}, {2, 1}, {0, 2}, {1, 2}, {2, 2}};
+  const GridBoard g = gridBoardOf(6, 6, {c, unit, unit, ring, unit},
+                                  {{0, 0, 0, 0, false},
+                                   {1, 1, 1, 1, false},
+                                   {5, 1, 5, 1, false},
+                                   {0, 3, 0, 3, false},
+                                   {5, 4, 1, 4, false}});
+  const std::uint64_t limit = 100000;
+  SlideSearch full = nestedSearch(0);
+  full.maxMemoryStates = limit;
+  LevelSizes all;
+  all.watch(full);
+  CHECK_FALSE(findSlidePath(g.puz, g.pr(), *g.start, full).has_value());
+  REQUIRE(full.outcome == SlideOutcome::NoPath);
+  REQUIRE(full.oneWayRepeats > 0);
+
+  for (const unsigned int threads : {1U, 3U}) {
+    INFO("threads " << threads);
+    SlideSearch three = nestedSearch(0);
+    three.threads = threads;
+    three.maxMemoryStates = limit;
+    three.window = 3;
+    WindowLevels levels;
+    levels.watch(three);
+    CHECK_FALSE(findSlidePath(g.puz, g.pr(), *g.start, three).has_value());
+    CHECK(three.outcome == SlideOutcome::NoPath);
+    CHECK(levels.sizes.lines == all.lines);
+    CHECK(three.visited == full.visited);
+    CHECK(three.oneWayRepeats == full.oneWayRepeats);
+    // every repeat of the board is at the window's edge, the goal end's too
+    CHECK(three.windowEdgeRepeats > 0);
+    CHECK(three.windowEdgeRepeats == three.oneWayRepeats);
+
+  }
+
+  // a window of 2: the repeats are searched again, round and round; a limit
+  // on the depth stands in for the end the search never comes to
+  SlideSearch two = nestedSearch(0);
+  two.threads = 3;
+  two.maxMemoryStates = limit;
+  two.window = 2;
+  two.maxDepth = static_cast<unsigned int>(2 * full.depth);
+  CHECK_FALSE(findSlidePath(g.puz, g.pr(), *g.start, two).has_value());
+  CHECK(two.outcome == SlideOutcome::Stopped);
+  CHECK(two.depth == 2 * full.depth);
+  CHECK(two.visited > 2 * full.visited);
+  CHECK_FALSE(two.meeting.has_value());
+}
+
+// Where a search does not go from both ends it has no window: it runs as
+// it does without one, and gives its path. So does the first move: a goal
+// one move from the start is found before the goal end begins.
+TEST_CASE("sliding: a search from the start alone has no window", "[sliding][window]") {
+  bool fromGoal = false;
+  {
+    // a piece that may end anywhere: the goal is many arrangements
+    // (on one thread: the level the goal is found in is cut short where a
+    // thread finds it, so the arrangements counted hang on the threads)
+    const GridBoard g = cupsAndUnits(true);
+    SlideSearch plain = nestedSearch(3);
+    plain.threads = 1;
+    const std::optional<Separation> path = searched(g, plain, fromGoal);
+    REQUIRE(path.has_value());
+    SlideSearch s = nestedSearch(3);
+    s.threads = 1;
+    s.window = 3;
+    const std::optional<Separation> same = searched(g, s, fromGoal);
+    REQUIRE(same.has_value());
+    CHECK(s.outcome == SlideOutcome::Found);
+    CHECK_FALSE(fromGoal);
+    CHECK(s.looseStops);
+    CHECK(s.visited == plain.visited);
+    CHECK(placesAlong(*same) == placesAlong(*path));
+  }
+  {
+    // the A/B switch for one end takes the window away
+    const GridBoard g = blockBoard(3, 2, {1, 3});
+    SlideSearch s = nestedSearch(3);
+    s.window = 3;
+    s.oneEnd = true;
+    const std::optional<Separation> path = searched(g, s, fromGoal);
+    REQUIRE(path.has_value());
+    CHECK(path->getMoves() == 3);
+    CHECK_FALSE(fromGoal);
+    CHECK_FALSE(s.meeting.has_value());
+  }
+  {
+    // Klotski: the goal is the large block's alone
+    const SlideFixture f = slideFixture(4, 5, kKlotski);
+    SlideSearch s;
+    s.window = 3;
+    const std::optional<Separation> path = findSlidePath(f.puz, f.pr(), *f.start, s);
+    REQUIRE(path.has_value());
+    CHECK(path->getMoves() == 81);
+  }
+  {
+    // one piece, one move to its goal: found by the start end's first
+    // level, before there is a goal end
+    const SlideFixture f = slideFixture(3, 1, {{1, 1, 0, 0, 2, 0}});
+    SlideSearch s;
+    s.window = 3;
+    const std::optional<Separation> path = findSlidePath(f.puz, f.pr(), *f.start, s);
+    REQUIRE(path.has_value());
+    CHECK(s.outcome == SlideOutcome::Found);
+    CHECK(path->getMoves() == 1);
+  }
+}
+
+// The Solver's run of a search that keeps a window of levels: the start
+// slides to the goal, and the run says so; it is neither a solution (no
+// path was made) nor a start that does not reach the goal.
+TEST_CASE("sliding: a solve with a window of levels says the ends met, not that there is no solution",
+          "[sliding][window][solver]") {
+  Puzzle puzzle = nestedPuzzle();
+  Problem& pr = puzzle.getProblem(0);
+  SolveOptions o = findSolutions();
+  o.sliding.nested = true;
+  o.sliding.window = 3;
+  pr.removeAllSolutions();
+  const std::unique_ptr<SolveSession> solver = solveRun(puzzle, o);
+  REQUIRE(solver->state() == SolveState::Finished);
+  CHECK(pr.getNumAssemblies() == 1);
+  CHECK(pr.getNumSolutions() == 0);
+  CHECK(pr.getNumberOfSavedSolutions() == 0);
+  const std::string note = solver->note();
+  CHECK(note.find("1 start layout slides to the goal, in 47 moves") == 0);
+  CHECK(note.find("no path was made") != std::string::npos);
+  CHECK(note.find("no solution with") == std::string::npos);
 }
 
 // The parts of a move that visit no arrangement are told as they run

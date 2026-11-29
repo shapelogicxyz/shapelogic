@@ -172,6 +172,7 @@ The tool has four modes. Which one runs depends on the options:
 | `--solver` | `"Sliding Puzzle Solver"` (`sliding`), the only one, so it never needs to be given. |
 | `--restart` | Throw away the saved searches of this problem's starts and start over. |
 | `--slide-max-depth N` | Stop the search before it goes past `N` moves (both ends together), saved, so that test runs end at the same depth. A larger `N`, or none, carries it on. |
+| `--slide-window N` | A search from both ends keeps only its newest `N` levels at each end (2 or more; 0, the default, keeps every level): far less disk, and no path. See [A window of levels](#a-window-of-levels). |
 
 ### Stacking puzzles
 
@@ -559,6 +560,38 @@ past `N` moves (from both ends together). The same command with a larger
 the search stopped there and is saved: run the same command with a larger --slide-max-depth, or without it, to carry it on, or add --restart to start over
 ```
 
+### A window of levels
+
+A search from both ends normally keeps every level it has made, at both
+ends: to look up the moves that cannot be made backwards (a piece that
+carries others can close round one more), and to trace the path back once
+the two ends meet. On a long search those levels are what fills the disk.
+
+`--slide-window N` keeps only the newest `N` levels at each end and deletes
+a level as it leaves that window. A window of 3 has seen every repeat on
+the boards measured so far; `--slide-trace` prints, after each level, how
+many it found in the window's oldest level (`window 3, oldest 12`), and a
+count there that keeps rising with the depth is the sign of a window that
+is too small. A window that misses a repeat searches those arrangements
+again: more work, the same number of moves. (On a board with no solution
+it may then go round them without end; a window of 3 has not.)
+
+Without the older levels there is no path to trace. Where the two ends
+meet, the tool says how many moves the goal is from the start, and prints
+no solution:
+
+```text
+met: 47 moves (24 from the start, 23 from the goal)
+1 assemblies and 0 solutions found with 4 iterations in 0.034 seconds
+1 start layout(s) slide to the goal, in 47 moves: the two ends of the search met. --slide-window keeps no levels to trace a path back through, so no path is made
+```
+
+A search that goes from the start alone (a goal that is more than one
+arrangement, `--slide-one-end`) has no window and runs as it does without
+the option. A search with a window is saved under its own name: the same
+command carries it on, and a search without the option neither finds it
+nor disturbs it.
+
 If a file can't be written all the same (another program filled the disk,
 or the drive went away), the search is not lost. It is saved as it stood
 after the last complete move, or failing that as it was last saved while it
@@ -754,6 +787,7 @@ problem: the one `-o n` names, 0 by default.
 | `cut` | number | Only when a sliding search stopped before its end: how many start layouts were not searched completely. Then `"solutions": 0` proves nothing. |
 | `reason` | string | Only with `cut`: why the search stopped (its disk space filled, a file that could not be written, its memory limit). |
 | `saved` | boolean | Only with `cut`: the search was saved, and the same command carries it on. |
+| `met` | object | Only when a search with `--slide-window` ended where its two ends met: `starts` (how many start layouts did), and of the one with the fewest moves `moves`, `fromStart` and `fromGoal`. No path is made, so `"solutions": 0` is no proof here either. |
 
 - **The best solution** is the one with the highest level, then the most total
   moves. Among equals, the first found is kept. For sliding and stacking

@@ -354,6 +354,7 @@ sl::sliding::SlidingOptions slidingOptions(const Options& o) {
   s.optimizedPaths = o.optimizedPaths;
   s.grid = o.slideGrid;
   s.maxDepth = o.slideMaxDepth;
+  s.window = o.slideWindow;
   return s;
 }
 
@@ -518,6 +519,12 @@ struct JsonTotals {
   unsigned int slideCut = 0;
   std::string slideReason;
   bool slideSaved = false;
+  // Sliding with --slide-window: the starts whose search ended where its
+  // two ends met, with no path made, and the depths of the one with the
+  // fewest moves. "solutions":0 is then no proof either.
+  unsigned int slideMet = 0;
+  unsigned int slideMetStart = 0;
+  unsigned int slideMetGoal = 0;
 };
 
 // Whether a solve ended because the position a paused solve held could not
@@ -846,6 +853,11 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
     bool slideDepthStop = false;
     // the saved search could not be read back, and stays as it is
     bool slideUnread = false;
+    // --slide-window: the starts whose search ended where its two ends met,
+    // and the depths of the one with the fewest moves
+    unsigned int slideMet = 0;
+    unsigned int slideMetStart = 0;
+    unsigned int slideMetGoal = 0;
     std::atomic<unsigned long> seenAssemblies{0};
     // a take-apart gave up at the depth a disassembly may have: no count of
     // solutions is true then, so the run ends in that error
@@ -951,6 +963,20 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
             if (search.outcome == sl::sliding::SlideOutcome::Memory) {
               slideMemoryCut = true;
             }
+            // the ends met in a search that kept a window of levels: the
+            // start slides to the goal, and there is no path to print
+            if (search.outcome == sl::sliding::SlideOutcome::Met && search.meeting) {
+              const sl::sliding::SlideMeeting& m = *search.meeting;
+              if (slideMet == 0 || m.fromStart + m.fromGoal < slideMetStart + slideMetGoal) {
+                slideMetStart = m.fromStart;
+                slideMetGoal = m.fromGoal;
+              }
+              slideMet++;
+              if (!o.json && (!o.quiet || o.allProblems)) {
+                std::printf("met: %u moves (%u from the start, %u from the goal)\n",
+                            m.fromStart + m.fromGoal, m.fromStart, m.fromGoal);
+              }
+            }
             if (search.outcome == sl::sliding::SlideOutcome::Disk) {
               slideCutReason = search.error;
               if (search.saved || search.savedUnread) {
@@ -1028,6 +1054,14 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
                                : slideCutReason;
         json.slideSaved = json.slideSaved || slideSaved;
       }
+      if (slideMet > 0) {
+        if (json.slideMet == 0 ||
+            slideMetStart + slideMetGoal < json.slideMetStart + json.slideMetGoal) {
+          json.slideMetStart = slideMetStart;
+          json.slideMetGoal = slideMetGoal;
+        }
+        json.slideMet += slideMet;
+      }
     } else {
       std::printf("%lu assemblies and %lu solutions found with %llu iterations in %.3f seconds",
                   assemblies, solutions,
@@ -1058,6 +1092,12 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
                 "SHAPELOGIC_SLIDE_DISK_GB, then run the same command again to carry it on, or "
                 "add --restart to start over\n");
           }
+        } else if (slideMet > 0) {
+          // not "no solution": the goal is reached, the path is not made
+          std::printf("%u start layout(s) slide to the goal, in %u moves%s: the two ends of "
+                      "the search met. --slide-window keeps no levels to trace a path back "
+                      "through, so no path is made\n",
+                      slideMet, slideMetStart + slideMetGoal, slideMet > 1 ? " or more" : "");
         } else if (solutions == 0 && assemblies > 0 && slideGrid > 1) {
           std::printf("no solution with optimized paths (a %d-cell grid); a full search may "
                       "find one\n",
@@ -1091,6 +1131,12 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
       std::printf(",\"cut\":%u,\"reason\":\"%s\",\"saved\":%s", json.slideCut,
                   jsonText(json.slideReason).c_str(), json.slideSaved ? "true" : "false");
     }
+    // only when a search with --slide-window met: the fewest moves, by end
+    if (json.slideMet > 0) {
+      std::printf(",\"met\":{\"starts\":%u,\"moves\":%u,\"fromStart\":%u,\"fromGoal\":%u}",
+                  json.slideMet, json.slideMetStart + json.slideMetGoal, json.slideMetStart,
+                  json.slideMetGoal);
+    }
     std::printf(",\"solvetime\":%.3f}\n", jsonSeconds);
   }
   return kExitOk;
@@ -1115,6 +1161,12 @@ int retakeSliding(const Options& o, const sl::Puzzle& puzzle) {
       const std::optional<sl::Separation> path =
           sl::sliding::findSlidePath(puzzle, problem, assembly, search);
       if (!path) {
+        // the ends met in a search that kept a window of levels: no path
+        if (search.outcome == sl::sliding::SlideOutcome::Met && search.meeting && !o.quiet) {
+          std::printf("met: %u moves (%u from the start, %u from the goal)\n",
+                      search.meeting->fromStart + search.meeting->fromGoal,
+                      search.meeting->fromStart, search.meeting->fromGoal);
+        }
         continue;
       }
       if (o.printAssembly) {
@@ -1438,14 +1490,15 @@ int run(int argc, char** argv) {
 
   const PuzzleKind kind = puzzleKind(puzzle);
   if ((o.verticalMoves || o.anyOrientation || o.optimizedPaths || o.slideGrid > 1 ||
-       o.slideMaxDepth > 0) &&
+       o.slideMaxDepth > 0 || o.slideWindow > 0) &&
       kind != PuzzleKind::Sliding) {
     std::fprintf(stderr, "shapelogic_cli: %s is for sliding puzzles; this is a %s puzzle\n",
-                 o.verticalMoves    ? "--vertical-moves"
-                 : o.anyOrientation ? "--any-orientation"
-                 : o.optimizedPaths ? "--optimized-paths"
-                 : o.slideGrid > 1  ? "--slide-grid"
-                                    : "--slide-max-depth",
+                 o.verticalMoves       ? "--vertical-moves"
+                 : o.anyOrientation    ? "--any-orientation"
+                 : o.optimizedPaths    ? "--optimized-paths"
+                 : o.slideGrid > 1     ? "--slide-grid"
+                 : o.slideMaxDepth > 0 ? "--slide-max-depth"
+                                       : "--slide-window",
                  kindName(kind));
     return kExitUsage;
   }

@@ -109,6 +109,9 @@ struct Options {
   bool slideTrace = false;   ///< --slide-trace: the search's key and each level on stderr
   /// --slide-max-depth N: the search stops before it passes N moves (0: no limit)
   unsigned int slideMaxDepth = 0;
+  /// --slide-window N: a search from both ends keeps its newest N levels at
+  /// each end and makes no path (0: every level kept)
+  unsigned int slideWindow = 0;
   // the Panex search's (SHAPELOGIC_NO_TOWER_RULE, SHAPELOGIC_PANEX_LOG)
   bool noTowerRule = false;  ///< --no-tower-rule: the classic tower searched too
   bool panexLog = false;     ///< --panex-log: each level of a Panex search on stderr

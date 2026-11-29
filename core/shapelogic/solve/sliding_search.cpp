@@ -450,7 +450,7 @@ SlideNaming slideNaming(const SlideSettings& settings, int grid) {
   // SlideNaming, with its row in slideNameValues) or why it does not.
   const auto& [highMemory, memoryBytes, nested, partialNested, verticalMoves, workDir, diskBudget,
                compression, failWriteAt, failWriteOnce, oneEnd, legacy, likePiecesApart, packing,
-               minKeyBits, gridStopsApart, plainKeys, maxDepth] = settings;
+               minKeyBits, gridStopsApart, plainKeys, maxDepth, window] = settings;
   SlideNaming n;
   n.nested = nested || partialNested;
   n.partialNested = partialNested;
@@ -462,6 +462,9 @@ SlideNaming slideNaming(const SlideSettings& settings, int grid) {
   n.plainKeys = plainKeys;
   n.gridStopsApart = gridStopsApart;
   n.legacy = legacy;
+  // a search from the start alone has no window, and the least window is
+  // what a smaller one comes to
+  n.window = window == 0 || oneEnd ? 0 : std::max(window, kSlideMinWindow);
   // No part of a name:
   // - highMemory, memoryBytes: how much memory the search may fill;
   // - workDir, diskBudget: where the search is saved and how much it may take there
@@ -469,7 +472,8 @@ SlideNaming slideNaming(const SlideSettings& settings, int grid) {
   // - compression: a saved search is carried on whatever it was written with;
   // - failWriteAt, failWriteOnce: the tests' failing disk;
   // - oneEnd: a saved search with a goal end is carried on with it, and one from the
-  //   start alone on a grid is found under its own name (slideAttempts);
+  //   start alone on a grid is found under its own name (slideAttempts); but for the
+  //   window, which it turns off;
   // - maxDepth: a search stopped at a depth is carried on with a larger one, or none.
   return n;
 }
@@ -486,7 +490,8 @@ std::array<SlideNameValue, kSlideNameValues> slideNameValues(const SlideNaming& 
   // Every member by its name: one added to SlideNaming fails the build
   // here until it has its row.
   const auto& [nested, partialNested, verticalMoves, anyOrientation, mirroredOrientations, grid,
-               likePiecesApart, packing, minKeyBits, plainKeys, gridStopsApart, legacy] = naming;
+               likePiecesApart, packing, minKeyBits, plainKeys, gridStopsApart, legacy, window] =
+      naming;
   const auto flag = [](bool on) { return std::uint64_t{on ? 1U : 0U}; };
   return {{
       {"nested slides", flag(nested)},
@@ -501,6 +506,7 @@ std::array<SlideNameValue, kSlideNameValues> slideNameValues(const SlideNaming& 
       {"a code for every position", flag(plainKeys)},
       {"the stops of a grid cell told apart", flag(gridStopsApart)},
       {"the search over text keys", flag(legacy)},
+      {"the window of levels", window},
   }};
 }
 
@@ -679,6 +685,8 @@ std::optional<Separation> findSlidePath(const Puzzle& puzzle, const Problem& pro
   search.keyWidth = 0;
   search.keyBits = 0;
   search.packedKeys = false;
+  search.meeting.reset();
+  search.windowEdgeRepeats = 0;
   if (!problem.resultValid()) {
     return std::nullopt;
   }
@@ -747,6 +755,7 @@ std::optional<Separation> findSlidePath(const Puzzle& puzzle, const Problem& pro
   }
 
   if (path.empty()) {
+    // no path was found, or (Met) the search that met kept none to give
     return std::nullopt;
   }
   search.outcome = SlideOutcome::Found;

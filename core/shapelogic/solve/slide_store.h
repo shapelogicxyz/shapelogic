@@ -389,11 +389,17 @@ struct Merge {
   // marked failed, and what it made is let go. A pause is not heard: the
   // level's merge is finished, so that its expansion is not thrown away.
   const StopToken* abort = nullptr;
+  // With `filter`: also count, for each of its sets, the keys found in it
+  // (droppedIn; a search with a window of levels watches its oldest).
+  bool perFilter = false;
 
   std::vector<SetPtr<Key>> parts;
   std::optional<Key> met;
   std::uint64_t produced = 0;
   std::uint64_t dropped = 0;
+  // With perFilter: the keys found in each set of `filter`, a key that is
+  // in several counted in each.
+  std::vector<std::uint64_t> droppedIn;
 };
 
 // Inputs a merge takes at once: more are merged in stages first, so that a
@@ -493,6 +499,9 @@ bool runMerge(Merge<Key>& m, SetStore<Key>& store, ThreadPool& pool, unsigned in
   }
   if (total == 0) {
     m.inputs.clear();
+    if (m.perFilter && m.filter != nullptr) {
+      m.droppedIn.assign(m.filter->size(), 0);
+    }
     return true;
   }
   const unsigned int parts = static_cast<unsigned int>(std::clamp<std::uint64_t>(
@@ -517,6 +526,8 @@ bool runMerge(Merge<Key>& m, SetStore<Key>& store, ThreadPool& pool, unsigned in
   std::vector<std::optional<Key>> met(parts);
   std::vector<std::uint64_t> produced(parts, 0);
   std::vector<std::uint64_t> dropped(parts, 0);
+  const std::size_t filters = m.perFilter && m.filter != nullptr ? m.filter->size() : 0;
+  std::vector<std::vector<std::uint64_t>> droppedIn(parts, std::vector<std::uint64_t>(filters, 0));
   std::atomic<bool> failed{false};
   std::atomic<bool> aborted{false};
   const std::uint64_t estimate = bytes / parts + 1;
@@ -591,17 +602,32 @@ bool runMerge(Merge<Key>& m, SetStore<Key>& store, ThreadPool& pool, unsigned in
     }
     std::vector<Key> batch;
     std::vector<char> found;
+    // with perFilter: what one set alone holds of the batch
+    std::vector<char> foundIn;
     auto flushBatch = [&]() {
       if (batch.empty()) {
         return true;
       }
       found.assign(batch.size(), 0);
       for (std::size_t f = 0; f < readers.size(); f++) {
+        const bool each = filters != 0;
+        if (each) {
+          foundIn.assign(batch.size(), 0);
+        }
         if (!readers[f]->ok() ||
             // a reader was made for every filter set above:
             // NOLINTNEXTLINE(clang-analyzer-core.CallAndMessage)
-            !(*m.filter)[f]->find(batch.data(), batch.size(), found.data(), *readers[f])) {
+            !(*m.filter)[f]->find(batch.data(), batch.size(),
+                                  each ? foundIn.data() : found.data(), *readers[f])) {
           return false;
+        }
+        if (each) {
+          for (std::size_t i = 0; i < batch.size(); i++) {
+            if (foundIn[i] != 0) {
+              found[i] = 1;
+              droppedIn[p][f]++;
+            }
+          }
         }
       }
       for (std::size_t i = 0; i < batch.size(); i++) {
@@ -711,6 +737,12 @@ bool runMerge(Merge<Key>& m, SetStore<Key>& store, ThreadPool& pool, unsigned in
     }
     m.produced += produced[p];
     m.dropped += dropped[p];
+  }
+  m.droppedIn.assign(filters, 0);
+  for (unsigned int p = 0; p < parts; p++) {
+    for (std::size_t f = 0; f < filters; f++) {
+      m.droppedIn[f] += droppedIn[p][f];
+    }
   }
   m.inputs.clear();
   return true;
@@ -884,7 +916,8 @@ struct Expanded {
 // folder; a search of the same start carries it on.
 
 // One end of a saved search: its depth, its newest two levels and the
-// levels it keeps, by file name.
+// levels it keeps, by file name (of a search with a window of levels: the
+// window's levels before those two).
 struct SavedSide {
   unsigned int depth = 0;
   std::string prev;
@@ -902,6 +935,12 @@ struct SavedSearch {
   unsigned int fileNumber = 0;
   bool nested = false;
   bool bidirectional = false;
+  // The window of levels the search keeps (LevelSearch's, at least
+  // kSlideMinWindow); 0 for a search that keeps every level. A search with
+  // one has no visited sets.
+  unsigned int window = 0;
+  // Of a search with a window: SlideSearch::windowEdgeRepeats so far.
+  std::uint64_t windowEdgeRepeats = 0;
   SavedSide side[2];
   // The start end's visited sets, and the goal end's (only a search from
   // both ends with nested slides has those).

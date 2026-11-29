@@ -199,6 +199,13 @@ void usage(HelpKind kind) {
         "          0 = no limit), so that test runs end at the same depth. It is saved\n"
         "          as a search that stops on disk is: run the same command with a\n"
         "          larger N, or without it, to carry it on.\n"
+        "  --slide-window N\n"
+        "          a search from both ends keeps only its newest N levels at each end\n"
+        "          (2 or more; 3 sees every repeat measured so far; 0 = off, every\n"
+        "          level kept): far less disk, and no levels to trace a path back\n"
+        "          through, so where the two ends meet it tells the number of moves\n"
+        "          and makes no path. A search from the start alone ignores it. Its\n"
+        "          saved search is its own: the same command carries it on.\n"
         "\n  Switches for benchmarks and comparisons (the answers stay the same):\n"
         "  --slide-legacy   the original search over text keys\n"
         "  --slide-apart    like pieces told apart instead of searched as one\n"
@@ -461,6 +468,14 @@ std::optional<int> parseArgs(int argc, char** argv, Options& o) {
     } else if (a == "--slide-max-depth") {
       if (!hasValue || !parseCount(argv[i + 1], &o.slideMaxDepth)) {
         std::fprintf(stderr, "shapelogic_cli: %s requires a non-negative number\n", argv[i]);
+        return kExitUsage;
+      }
+      i++;
+    } else if (a == "--slide-window") {
+      if (!hasValue || !parseCount(argv[i + 1], &o.slideWindow) || o.slideWindow == 1 ||
+          o.slideWindow > 1000) {
+        std::fprintf(stderr, "shapelogic_cli: %s requires 0 or a number from 2 to 1000\n",
+                     argv[i]);
         return kExitUsage;
       }
       i++;

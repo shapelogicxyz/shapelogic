@@ -76,6 +76,15 @@ class Fingerprint : public Fnv1a {
   }
 };
 
+// Whether a search of these tables can go from both ends from its first
+// level on: the goal one arrangement and, with nested slides, the moves
+// made backwards (which the loose stops have not). What a window of levels
+// asks of a search (SlideSettings::window).
+template <class Key>
+bool meetsFromTheFirstLevel(const SlideSpace<Key>& space) {
+  return !space.loose && (!space.nested || space.backMoves) && space.singleGoal().has_value();
+}
+
 // ---------------------------------------------------------------------------
 // The full slide search: breadth first, one level at a time, a level being
 // every arrangement a given number of moves from the start.
@@ -107,6 +116,19 @@ class Fingerprint : public Fnv1a {
 //    arrangement at hand); with nested slides every level is needed.
 //  - A search stopped before its end is saved in its folder, and a search
 //    of the same start carries it on.
+//  - With a window of levels (SlideSettings::window; window_) a search from
+//    both ends keeps, at each end, only its newest levels, each a set of its
+//    own: the one-way moves are looked for in them (Side::stored holds the
+//    ones before the newest two), a level goes as it leaves the window, and
+//    there are no visited sets and no levels for tracing back. Where the
+//    ends meet the search ends with the arrangement they met at
+//    (SlideOutcome::Met), not with a path. An arrangement a one-way move
+//    reaches again after it has left the window is taken for new: every
+//    level then still holds all a full search's level holds, so the ends
+//    meet after the same moves, with more arrangements searched; and a
+//    search with no path, which ends when a level comes out empty, could go
+//    round such arrangements for ever (decision 0033 has a board that does
+//    with a window of 2).
 //
 // It finds a path with the fewest moves, the same every run (legacySearch
 // finds one as short, though not always the same one).
@@ -163,8 +185,24 @@ class LevelSearch {
     search_.convertedFiles = 0;
     search_.unconvertedFiles = 0;
     search_.outcome = SlideOutcome::NoPath;
+    search_.meeting.reset();
+    search_.windowEdgeRepeats = 0;
     goal_ = s_.singleGoal();
-    if (!s_.nested && search_.keepEvery > 1) {
+    // A window of levels, where the search goes from both ends from its
+    // first level on. Without nested slides no move is one-way, so nothing
+    // is looked for beyond the newest two levels: they are the window.
+    window_ = 0;
+    if (search_.window != 0 && !search_.oneEnd && meetsFromTheFirstLevel(s_)) {
+      window_ = s_.nested ? std::max(search_.window, kSlideMinWindow) : kSlideMinWindow;
+      tellLog(LogLevel::Info,
+              "The search keeps a window of its newest " + std::to_string(window_) +
+                  " levels at each end and no levels for tracing the path back: where its "
+                  "two ends meet it ends with the arrangement they met at, not with a path.");
+    } else if (search_.window != 0) {
+      tellLog(LogLevel::Info, "The window of levels asked for is not used: this search goes "
+                              "from the start alone, and keeps its levels as ever.");
+    }
+    if (!s_.nested && search_.keepEvery > 1 && window_ == 0) {
       interval_ = search_.keepEvery;
     }
 
@@ -250,7 +288,9 @@ class LevelSearch {
 
  private:
   // One end of the search: its two newest levels, how deep it is, and the
-  // older levels kept for tracing the path back, by level.
+  // older levels kept for tracing the path back, by level (with a window of
+  // levels: the window's levels before the newest two, the oldest first,
+  // which the one-way moves are looked for in).
   struct Side {
     SetPtr<Key> prev;
     SetPtr<Key> cur;
@@ -309,6 +349,7 @@ class LevelSearch {
       interval_ = interval;
       visited_ = 0;
       search_.oneWayRepeats = 0;
+      search_.windowEdgeRepeats = 0;
       store_.fileNumber = fileNumber;
       if (resumed == Resumed::Stopped) {
         // Stopped while a level that waited went into the visited sets
@@ -361,7 +402,11 @@ class LevelSearch {
       search_.error = store_.error;
       return false;
     }
-    fwd_.stored.emplace_back(0, fwd_.cur);
+    // (a window of levels keeps none for tracing back: the start is its
+    // newest level, and leaves the window as any other does)
+    if (window_ == 0) {
+      fwd_.stored.emplace_back(0, fwd_.cur);
+    }
     return true;
   }
 
@@ -407,6 +452,17 @@ class LevelSearch {
     if (st.nested != s_.nested) {
       return fail(st.nested ? "it was saved with nested slides, and this search has none"
                             : "it was saved without nested slides, and this search has them");
+    }
+    // (the window is a part of the name, so this is a state that is not
+    // what its folder says)
+    if (st.window != window_) {
+      return fail(st.window == 0
+                      ? "it was saved with every level kept, and this search keeps a window "
+                        "of " + std::to_string(window_) + " levels"
+                      : "it was saved with a window of " + std::to_string(st.window) +
+                            " levels, and this search keeps " +
+                            (window_ == 0 ? std::string("every level")
+                                          : "a window of " + std::to_string(window_)));
     }
     tellLog(LogLevel::Debug, "Reading the saved search in " + folder_.place().string() + " (" +
                                  folderText(folder_.place()) + "): its state.bin names " +
@@ -478,7 +534,26 @@ class LevelSearch {
           why.append(", level ").append(std::to_string(level)).append(" of ").append(end).append(deep);
           return fail(std::move(why));
         }
+        // a window's levels are the ones before the newest two, each once,
+        // in order: one too few would let repeats through unseen
+        if (window_ != 0 &&
+            (level + 2 > saved.depth || level + window_ <= saved.depth ||
+             (!side.stored.empty() && side.stored.back().first >= level))) {
+          std::string why = "level ";
+          why.append(std::to_string(level))
+              .append(" of ")
+              .append(end)
+              .append(deep)
+              .append(" is not a level of its window of ")
+              .append(std::to_string(window_));
+          return fail(std::move(why));
+        }
         side.stored.emplace_back(level, set);
+      }
+      if (window_ != 0 && saved.depth >= 2 &&
+          side.stored.size() != std::min(window_ - 2, saved.depth - 1)) {
+        return fail(end + deep + " does not name every level of its window of " +
+                    std::to_string(window_));
       }
     }
     for (int i = 0; i < 2; i++) {
@@ -502,6 +577,7 @@ class LevelSearch {
     interval_ = st.interval;
     visited_ = st.visited;
     search_.oneWayRepeats = st.oneWayRepeats;
+    search_.windowEdgeRepeats = st.windowEdgeRepeats;
     store_.fileNumber = st.fileNumber;
     // files the state does not name are leftovers of the stopped run
     std::error_code ec;
@@ -725,7 +801,9 @@ class LevelSearch {
   // while the search runs: Stopped leaves the sets valid, with the levels
   // put back so far, and the caller leaves the saved search as it is.
   VisitedEnd restoreVisited(Side& side) {
-    if (!s_.nested) {
+    // (a window of levels has no visited sets: its levels are looked in
+    // as they are)
+    if (!s_.nested || window_ != 0) {
       return VisitedEnd::Whole;
     }
     for (const auto& [level, set] : side.stored) {
@@ -829,6 +907,8 @@ class LevelSearch {
     st.fileNumber = store_.fileNumber;
     st.nested = s_.nested;
     st.bidirectional = bidirectional_;
+    st.window = window_;
+    st.windowEdgeRepeats = search_.windowEdgeRepeats;
     auto nameOf = [](const SetPtr<Key>& set) {
       return set ? set->path().filename().string() : std::string();
     };
@@ -1076,15 +1156,18 @@ class LevelSearch {
 
   // The level after side.cur into next: everything one move from it that is
   // in neither it nor side.prev (nor, by a one-way move, in any older
-  // level of the side). With `intersect`, the first arrangement of next
-  // also in it (met). oneWayReached and oneWayNew count the level's one-way
-  // moves. The goal end of a search with nested slides takes the moves
-  // backwards: its levels are the arrangements so many moves before the
-  // goal. The merges end for an abort (Stopped), not for a pause: a level
-  // expanded is merged, so that a pause does not throw its expansion away.
+  // level of the side; with a window of levels, in any level of the
+  // window). With `intersect`, the first arrangement of next also in it
+  // (met). oneWayReached and oneWayNew count the level's one-way moves, and
+  // edgeRepeats those of them found in the oldest level of a whole window.
+  // The goal end of a search with nested slides takes the moves backwards:
+  // its levels are the arrangements so many moves before the goal. The
+  // merges end for an abort (Stopped), not for a pause: a level expanded is
+  // merged, so that a pause does not throw its expansion away.
   StepEnd step(Side& side, const SetPtr<Key>& intersect, bool checkGoal, bool mayStop,
                const std::function<VisitedEnd()>& extra, SetPtr<Key>& next, std::optional<Key>& met,
-               std::uint64_t& oneWayReached, std::uint64_t& oneWayNew) {
+               std::uint64_t& oneWayReached, std::uint64_t& oneWayNew,
+               std::uint64_t& edgeRepeats) {
     Expanded<Key> e = expand(*side.cur, checkGoal, mayStop, extra, &side == &bwd_ && s_.nested);
     if (e.failed) {
       return StepEnd::Failed;
@@ -1097,6 +1180,7 @@ class LevelSearch {
     }
     oneWayReached = 0;
     oneWayNew = 0;
+    edgeRepeats = 0;
     std::vector<SetPtr<Key>> runs = std::move(e.runs);
     // Told from here to the level's end: the merges, which visit nothing.
     // The last merge takes the runs and what the one-way merge leaves of
@@ -1113,6 +1197,17 @@ class LevelSearch {
       one.inputs = std::move(e.oneWay);
       one.subtract = {side.cur, side.prev};
       one.filter = &side.visited;
+      // With a window of levels: its levels before the newest two, the
+      // oldest first, each looked in as it is.
+      std::vector<SetPtr<Key>> older;
+      if (window_ != 0) {
+        for (const auto& [level, set] : side.stored) {
+          older.push_back(set);
+        }
+        // (none yet, or a window of two: nothing to look in)
+        one.filter = older.empty() ? nullptr : &older;
+        one.perFilter = true;
+      }
       one.tell = tell;
       one.abort = &search_.stop;
       if (!runMerge(one, store_, *pool_, threads_)) {
@@ -1120,6 +1215,11 @@ class LevelSearch {
       }
       oneWayReached = one.produced + one.dropped;
       oneWayNew = one.produced;
+      // the repeats found at the window's edge, once the window is whole
+      // (before that its oldest level is the end's first: nothing is older)
+      if (window_ > 2 && older.size() == window_ - 2 && !one.droppedIn.empty()) {
+        edgeRepeats = one.droppedIn.front();
+      }
       if (tell != nullptr) {
         tell->total.fetch_sub(oneWayKeys - std::min(oneWayKeys, one.produced),
                               std::memory_order_relaxed);
@@ -1303,9 +1403,26 @@ class LevelSearch {
   // when it is one the interval keeps (every level with nested slides,
   // which also go into the visited sets), else freed. The start is kept
   // from the beginning (start).
-  void ageOut(Side& side, const SetPtr<Key>& old, unsigned int level) {
+  //
+  // With a window of levels it joins the window's older levels, and every
+  // level that has left the window goes: its file with it, unless the last
+  // save names it (pin), which the return then says, so that the caller
+  // saves again and the file goes too.
+  bool ageOut(Side& side, const SetPtr<Key>& old, unsigned int level) {
     if (!old) {
-      return;
+      return false;
+    }
+    if (window_ != 0) {
+      side.stored.emplace_back(level, old);
+      const auto left = [&](const std::pair<unsigned int, SetPtr<Key>>& e) {
+        return e.first + window_ <= side.depth;
+      };
+      bool named = false;
+      for (const std::pair<unsigned int, SetPtr<Key>>& e : side.stored) {
+        named = named || (left(e) && std::ranges::find(pinned_, e.second) != pinned_.end());
+      }
+      std::erase_if(side.stored, left);
+      return named;
     }
     if (s_.nested) {
       if (level != 0) {
@@ -1319,6 +1436,7 @@ class LevelSearch {
       store_.refresh(old);
       side.stored.emplace_back(level, old);
     }
+    return false;
   }
 
   // The keys insertVisited goes through to put `newest` into `sets`: the
@@ -1585,9 +1703,12 @@ class LevelSearch {
   SlideOutcome loop(std::vector<Key>& chain) {
     const auto started = std::chrono::steady_clock::now();
     SaveCadence saves(std::chrono::seconds(search_.autosaveFloorSeconds), started);
-    const std::uint64_t meetFrom = search_.meetFrom != 0 ? search_.meetFrom
-                                   : s_.nested           ? kNestedMeetFrom
-                                                         : kDefaultMeetFrom;
+    // (a window of levels has no levels to trace a path back from the goal
+    // through: the goal end begins with the first level, whatever is asked)
+    const std::uint64_t meetFrom = window_ != 0             ? kNestedMeetFrom
+                                   : search_.meetFrom != 0 ? search_.meetFrom
+                                   : s_.nested             ? kNestedMeetFrom
+                                                           : kDefaultMeetFrom;
     const auto depthNow = [&]() { return std::uint64_t{fwd_.depth} + bwd_.depth; };
     if (search_.depthProgress != nullptr) {
       search_.depthProgress->store(depthNow(), std::memory_order_relaxed);
@@ -1651,6 +1772,7 @@ class LevelSearch {
       std::optional<Key> met;
       std::uint64_t oneWayReached = 0;
       std::uint64_t oneWayNew = 0;
+      std::uint64_t edgeRepeats = 0;
       // a level cut short is expanded again when the search is carried on
       const std::uint64_t visitedBefore = visited_.load();
       const auto levelBegan = std::chrono::steady_clock::now();
@@ -1658,7 +1780,7 @@ class LevelSearch {
       (void)store_.takePeakDisk();
       const std::uint64_t diskBefore = store_.used().second;
       const StepEnd end = step(side, bidirectional_ ? other.cur : nullptr, !bidirectional_, true,
-                               extra, next, met, oneWayReached, oneWayNew);
+                               extra, next, met, oneWayReached, oneWayNew, edgeRepeats);
       if (end == StepEnd::Failed) {
         uncount(visitedBefore);
         return failed();
@@ -1683,13 +1805,18 @@ class LevelSearch {
         return failed();
       }
       search_.oneWayRepeats += oneWayReached - oneWayNew;
-      // prev <- cur <- next; the old prev leaves the newest two
-      const SetPtr<Key> old = side.prev;
-      side.prev = side.cur;
-      side.cur = next;
-      side.depth++;
-      if (side.depth >= 2) {
-        ageOut(side, old, side.depth - 2);
+      search_.windowEdgeRepeats += edgeRepeats;
+      // prev <- cur <- next; the old prev leaves the newest two (and is
+      // held here no longer: with a window of levels it may go at once)
+      bool namedLeft = false;
+      {
+        const SetPtr<Key> old = std::move(side.prev);
+        side.prev = side.cur;
+        side.cur = next;
+        side.depth++;
+        if (side.depth >= 2) {
+          namedLeft = ageOut(side, old, side.depth - 2);
+        }
       }
       if (search_.depthProgress != nullptr) {
         search_.depthProgress->store(depthNow(), std::memory_order_relaxed);
@@ -1701,6 +1828,26 @@ class LevelSearch {
         // Everything this end can reach is searched without finding the
         // goal, or meeting the other end.
         return SlideOutcome::NoPath;
+      }
+      if (met && window_ != 0) {
+        // no levels to trace a path back through: where the ends met
+        const SlideState at = s_.decode(*met);
+        SlideMeeting meeting;
+        meeting.board = State(s_.n);
+        for (unsigned int i = 0; i < s_.n; i++) {
+          const Place& place = at.places[i];
+          meeting.board.set(i, place.x, place.y, place.z, place.trans);
+        }
+        meeting.fromStart = fwd_.depth;
+        meeting.fromGoal = bwd_.depth;
+        search_.meeting = std::move(meeting);
+        tellLog(LogLevel::Info,
+                "The two ends of the search met: the start end " + std::to_string(fwd_.depth) +
+                    " moves deep, the goal end " + std::to_string(bwd_.depth) + ", so the goal is " +
+                    std::to_string(depthNow()) + " moves from the start (" +
+                    std::to_string(visited_.load()) +
+                    " arrangements visited). With a window of levels there is no path to give.");
+        return SlideOutcome::Met;
       }
       if (met) {
         if (meetingFound(*met, chain)) {
@@ -1719,6 +1866,20 @@ class LevelSearch {
       // levels kept for tracing back take half the budget, every other one
       // of those goes (not with nested slides, which need them all); then
       // what the search takes in all must fit the budget.
+      //
+      // With a window of levels the search holds the window, and the level
+      // being made with its runs: a level that left the window goes at
+      // once. One the last save names stays until the next save (pin), so
+      // the search is saved again here, as when levels are thinned: the
+      // disk never holds more of the old levels than the one that has just
+      // left. (Only a search that saves itself as it runs has such files.)
+      if (namedLeft) {
+        const auto saveBegan = SaveCadence::Clock::now();
+        if (!saveState(nullptr, true)) {
+          return saveFailed();
+        }
+        saves.saved(saveBegan);
+      }
       std::pair<std::uint64_t, std::uint64_t> used = store_.used();
       const std::uint64_t peak = store_.takePeakDisk();
       search_.diskBytes = std::max(search_.diskBytes, peak);
@@ -1731,7 +1892,7 @@ class LevelSearch {
       }
       const std::uint64_t need = nextLevelNeed(side, *next);
       unsigned int thinned = 0;
-      if (diskChosen_ && !s_.nested) {
+      if (diskChosen_ && !s_.nested && window_ == 0) {
         const std::uint64_t level = next->bytes();
         const std::uint64_t storedBefore = storedDiskBytes();
         const std::optional<std::uint64_t> freeBefore = availableDiskBytes(folder_.dir);
@@ -1773,17 +1934,26 @@ class LevelSearch {
         std::snprintf(
             line, sizeof(line),
             "The %s end is %u moves deep (the %s end %u, %llu in all): the level has %zu "
-            "arrangements, %llu visited in all; one-way %llu reached, %llu new; %zu levels kept "
-            "(every %u), %zu visited sets; ",
+            "arrangements, %llu visited in all; one-way %llu reached, %llu new; ",
             &side == &fwd_ ? "start" : "goal", side.depth, &side == &fwd_ ? "goal" : "start",
             otherEnd.depth, static_cast<unsigned long long>(depthNow()), next->size(),
             static_cast<unsigned long long>(visited_.load()),
             static_cast<unsigned long long>(oneWayReached),
-            static_cast<unsigned long long>(oneWayNew), kept, interval_, visitedSets);
+            static_cast<unsigned long long>(oneWayNew));
+        char keeps[192];
+        if (window_ != 0) {
+          std::snprintf(keeps, sizeof(keeps),
+                        "a window of %u levels (%zu before the newest two, both ends), %llu "
+                        "one-way repeats in its oldest; ",
+                        window_, kept, static_cast<unsigned long long>(edgeRepeats));
+        } else {
+          std::snprintf(keeps, sizeof(keeps), "%zu levels kept (every %u), %zu visited sets; ",
+                        kept, interval_, visitedSets);
+        }
         char ratio[64];
         std::snprintf(ratio, sizeof(ratio), "%.1f", workRatio_);
         tellLog(LogLevel::Debug,
-                std::string(line) + "disk " + bytesText(used.second) +
+                std::string(line) + keeps + "disk " + bytesText(used.second) +
                     (diskChosen_ ? " of " + bytesText(disk_.bytes) : std::string()) + ", free " +
                     (freeNow ? bytesText(*freeNow) : std::string("unknown")) + ", memory " +
                     bytesText(used.first) + "; the level is " + bytesText(next->bytes()) +
@@ -1807,7 +1977,9 @@ class LevelSearch {
       if (diskChosen_ && used.second > disk_.bytes) {
         tellLog(LogLevel::Debug, "The search takes " + bytesText(used.second) +
                                      " on the disk, more than the " + bytesText(disk_.bytes) +
-                                     " it may (the levels kept for tracing back " +
+                                     " it may (" +
+                                     (window_ != 0 ? "the window's older levels "
+                                                   : "the levels kept for tracing back ") +
                                      bytesText(storedDiskBytes()) + ", the newest level " +
                                      bytesText(next->bytes()) + ").");
         char gb[32];
@@ -1854,7 +2026,9 @@ class LevelSearch {
         if (!bwd_.cur) {
           return failed();
         }
-        bwd_.stored.emplace_back(0, bwd_.cur);
+        if (window_ == 0) {
+          bwd_.stored.emplace_back(0, bwd_.cur);
+        }
         bidirectional_ = true;
         tellLog(LogLevel::Debug, "The search goes on from the goal too: the start end's level " +
                                      std::to_string(fwd_.depth) + " has " +
@@ -1873,7 +2047,14 @@ class LevelSearch {
             static_cast<double>(used.second) / 1e6, static_cast<double>(used.first) / 1e6,
             std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count(),
             static_cast<double>(work) / 1e6);
-        search_.onLevel(line);
+        // (a window of levels: its size and the one-way repeats found in
+        // its oldest level; every other search's line is as it always was)
+        std::string traced = line;
+        if (window_ != 0) {
+          traced += ", window " + std::to_string(window_) + ", oldest " +
+                    std::to_string(edgeRepeats);
+        }
+        search_.onLevel(traced);
       }
       releaseFreeMemory();
 
@@ -2093,8 +2274,9 @@ class LevelSearch {
         SetPtr<Key> next;
         std::uint64_t reached = 0;
         std::uint64_t fresh = 0;
+        std::uint64_t edge = 0;
         const StepEnd end = step(ball, i == r ? target : nullptr, false, false, {}, next, met,
-                                 reached, fresh);
+                                 reached, fresh, edge);
         if (end != StepEnd::Next) {
           return false;
         }
@@ -2263,6 +2445,9 @@ class LevelSearch {
   Side fwd_;
   Side bwd_;
   bool bidirectional_ = false;
+  // The levels each end keeps (SlideSettings::window, where this search has
+  // a window: run); 0 for every level.
+  unsigned int window_ = 0;
   unsigned int interval_ = 1;
   std::atomic<std::uint64_t> visited_{0};
   // The sets the last save named (see pin), and how far the search was.
@@ -2287,6 +2472,9 @@ class LevelSearch {
 inline constexpr unsigned int kLooseFormat = 0x4c53;
 inline constexpr unsigned int kCompactFormat = 0x434b;
 inline constexpr unsigned int kPackedFormat = 0x504b;
+// Mixed into the name of a search asked to keep a window of levels, before
+// the window (SlideNaming::window).
+inline constexpr unsigned int kWindowFormat = 0x574e;
 
 // What tableSearch did: searched; nothing, because the key cannot hold the
 // search (or with savedOnly none is saved), which a wider key may; nothing,
@@ -2393,6 +2581,13 @@ std::optional<Tabled> nameSpace(const SlideBoard& b, const TableForm& form, Name
   }
   if (space.packed) {
     f.u32(kPackedFormat);
+  }
+  // a window of levels asked for: a search of its own, whether or not the
+  // tables give it a window (the name follows the options, as Continue's
+  // refusal does), so a search that keeps every level never takes it up
+  if (naming.window != 0) {
+    f.u32(kWindowFormat);
+    f.u32(naming.window);
   }
   out.name = f.value();
   return std::nullopt;

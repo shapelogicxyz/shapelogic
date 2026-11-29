@@ -20,6 +20,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -444,6 +445,109 @@ inline GridBoard settledBoard(std::uint64_t seed) {
   one.grid = 3;
   one.oneEnd = true;
   one.maxMemoryStates = 30000;
+  const std::optional<Separation> path = findSlidePath(g.puz, g.pr(), *g.start, one);
+  REQUIRE(path.has_value());
+  return endAsGoal(g, *path);
+}
+
+// A board made from `seed` whose blocks have two pockets, open to the left
+// and to the right (as the heart of "1 to 8 Heart" has), among cups and
+// whole blocks, with two to four unit pieces in the pockets' row of a
+// cell. A block with a unit in one pocket closes round a second with the
+// other, a move that cannot be made backwards: searched from both ends,
+// these boards come back to arrangements by one-way moves, which the
+// boards of gridBoard hardly ever do. The blocks have goals from a second
+// layout, the units none.
+inline GridBoard heartBoard(std::uint64_t seed) {
+  std::uint64_t x = seed * 0x9e3779b97f4a7c15ULL + 88172645463325252ULL;
+  auto rnd = [&x](int n) {
+    x ^= x << 13;
+    x ^= x >> 7;
+    x ^= x << 17;
+    return static_cast<int>((x >> 11) % static_cast<std::uint64_t>(n));
+  };
+  // whole, a cup open at the top, two pockets (twice as likely)
+  const std::vector<BoardCells> holes = {{}, {{1, 0}, {1, 1}}, {{0, 1}, {2, 1}}, {{0, 1}, {2, 1}}};
+  const int cw = 3;
+  const int ch = 2 + rnd(2);
+  const int W = 3 * cw;
+  const int H = 3 * ch;
+  const int blocks = cw * ch - 1 - rnd(2);
+  const int small = 2 + rnd(3);
+  std::vector<BoardCells> shapes;
+  for (int b = 0; b < blocks; b++) {
+    // the first always has the two pockets
+    shapes.push_back(blockWithout(holes[static_cast<std::size_t>(b == 0 ? 2 : rnd(4))]));
+  }
+  for (int k = 0; k < small; k++) {
+    shapes.push_back({{0, 0}});
+  }
+  // a layout: the blocks in cells of the grid, then the units where they
+  // fit in the middle row of a cell (negative: nowhere)
+  auto layout = [&](std::vector<std::pair<int, int>>& at) {
+    std::vector<int> cell(static_cast<std::size_t>(cw * ch));
+    for (std::size_t i = 0; i < cell.size(); i++) {
+      cell[i] = static_cast<int>(i);
+    }
+    for (std::size_t i = cell.size(); i > 1; i--) {
+      std::swap(cell[i - 1], cell[static_cast<std::size_t>(rnd(static_cast<int>(i)))]);
+    }
+    std::vector<int> occ(static_cast<std::size_t>(W * H), 0);
+    at.assign(shapes.size(), {-1, -1});
+    for (std::size_t i = 0; i < shapes.size(); i++) {
+      for (int tries = 0; tries < 50 && at[i].first < 0; tries++) {
+        const bool block = i < static_cast<std::size_t>(blocks);
+        const int px = block ? 3 * (cell[i] % cw) : rnd(W);
+        const int py = block ? 3 * (cell[i] / cw) : 3 * rnd(ch) + 1;
+        bool fits = true;
+        for (const std::pair<int, int> c : shapes[i]) {
+          if (px + c.first >= W || py + c.second >= H ||
+              occ[static_cast<std::size_t>((py + c.second) * W + px + c.first)] != 0) {
+            fits = false;
+          }
+        }
+        if (!fits) {
+          continue;
+        }
+        for (const std::pair<int, int> c : shapes[i]) {
+          occ[static_cast<std::size_t>((py + c.second) * W + px + c.first)] = 1;
+        }
+        at[i] = {px, py};
+      }
+    }
+  };
+  std::vector<std::pair<int, int>> from;
+  std::vector<std::pair<int, int>> to;
+  layout(from);
+  layout(to);
+  std::vector<BoardCells> placed;
+  std::vector<GridBoard::Place> places;
+  for (std::size_t i = 0; i < shapes.size(); i++) {
+    if (from[i].first < 0) {
+      continue;
+    }
+    const bool block = i < static_cast<std::size_t>(blocks);
+    const bool goal = block && to[i].first >= 0;
+    placed.push_back(shapes[i]);
+    places.push_back({from[i].first, from[i].second, goal ? to[i].first : -1,
+                      goal ? to[i].second : -1, block});
+  }
+  return gridBoardOf(W, H, placed, places);
+}
+
+// Seeds of heartBoard whose settled board, searched from both ends, comes
+// back to arrangements by one-way moves (6 to 30 of them, 10 to 18 moves).
+inline constexpr std::array<std::uint64_t, 6> kHeartSeeds = {1, 70, 140, 173, 200, 284};
+
+// heartBoard(seed) with its goal made one arrangement: where the fewest
+// moves from the start alone leave every piece (as settledBoard).
+inline GridBoard settledHeartBoard(std::uint64_t seed) {
+  const GridBoard g = heartBoard(seed);
+  SlideSearch one;
+  one.nested = true;
+  one.grid = 3;
+  one.oneEnd = true;
+  one.maxMemoryStates = 200000;
   const std::optional<Separation> path = findSlidePath(g.puz, g.pr(), *g.start, one);
   REQUIRE(path.has_value());
   return endAsGoal(g, *path);

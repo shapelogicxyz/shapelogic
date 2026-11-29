@@ -75,6 +75,8 @@ void SolveSession::resetSlideRun(Mode mode) {
   // waits to be searched again (a search out of disk) is taken off.
   if (mode != Mode::Resume) {
     slide_.startsCut = 0;
+    slide_.startsMet = 0;
+    slide_.metMoves = 0;
     slide_.memoryCut = false;
     slide_.memoryStates = 0;
   } else if (slide_.diskHalted && slide_.startsCut > 0) {
@@ -189,6 +191,13 @@ bool SolveSession::onSlidingAssembly(Assembly assembly) {
         addLog(LogLevel::Info, "A start layout does not slide to the goal: all " +
                                    withCommas(search.visited) +
                                    " arrangements it reaches were searched.");
+      } else if (search.outcome == sliding::SlideOutcome::Met && search.meeting) {
+        addLog(LogLevel::Info,
+               "A start layout slides to the goal in " +
+                   std::to_string(search.meeting->fromStart + search.meeting->fromGoal) +
+                   " moves (" + withCommas(search.visited) +
+                   " arrangements visited): the two ends of its search met. The search kept "
+                   "a window of levels, so it has no path to give.");
       }
 
       const std::lock_guard<std::mutex> lock(resultsMutex_);
@@ -204,6 +213,17 @@ bool SolveSession::onSlidingAssembly(Assembly assembly) {
         slide_.savePointCut = slide_.savePointCut || !runStopRequested();
         problem_.addPending(PendingAssembly{std::move(assembly), false, 0, 0});
         return true;
+      }
+      // The ends met in a search that kept a window of levels: the start
+      // slides to the goal, in so many moves, but there is no path to keep
+      // as a solution. Neither a solution nor a start that does not reach
+      // the goal: the run's note says so.
+      if (search.outcome == sliding::SlideOutcome::Met) {
+        slide_.startsMet++;
+        if (search.meeting) {
+          const unsigned int moves = search.meeting->fromStart + search.meeting->fromGoal;
+          slide_.metMoves = slide_.startsMet == 1 ? moves : std::min(slide_.metMoves, moves);
+        }
       }
       if (search.outcome == sliding::SlideOutcome::Memory ||
           search.outcome == sliding::SlideOutcome::Disk) {
@@ -335,6 +355,16 @@ std::string SolveSession::slidingSummary(const SolveOptions& o) const {
       msg += " Try Enable High Memory.";
     }
     return msg;
+  }
+  // before "no solution": a start whose ends met slides to the goal
+  if (slide_.startsMet > 0) {
+    return withCommas(slide_.startsMet) +
+           (slide_.startsMet == 1 ? " start layout slides" : " start layouts slide") +
+           " to the goal, in " + std::to_string(slide_.metMoves) +
+           (slide_.startsMet == 1 ? "" : " or more") +
+           " moves: the two ends of the search met. The search kept a window of levels, not "
+           "the levels a path is traced back through, so no path was made and no solution "
+           "is kept for it.";
   }
   if (problem_.getNumSolutions() == 0 && problem_.getNumAssemblies() > 0 && slide_.grid > 1) {
     return "Every arrangement optimized paths reach was searched: with the pieces stopping "

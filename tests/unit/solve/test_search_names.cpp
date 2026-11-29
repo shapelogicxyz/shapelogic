@@ -156,6 +156,19 @@ TEST_CASE("search names: a slide search's folder is named as it ever was", "[sli
          s.partialNested = true;
        },
        "slide-5e20dff760e8e592", 64, false, false},
+      // a window of levels (SlideSettings::window): a name of its own
+      {"a window of 3 levels", "sliding/slide_klotski.xmpuzzle",
+       [](sliding::SlideSearch& s) { s.window = 3; },
+       "slide-70b1d99336a9000a", 64, false, false},
+      {"a window of 2 levels", "sliding/slide_klotski.xmpuzzle",
+       [](sliding::SlideSearch& s) { s.window = 2; },
+       "slide-10ac859b8cdebc9b", 64, false, false},
+      {"a pocket with nested slides and a window of 3 levels", "sliding/slide_pocket_nested.xmpuzzle",
+       [](sliding::SlideSearch& s) {
+         s.nested = true;
+         s.window = 3;
+       },
+       "slide-294b0e9faf3a437a", 64, false, false},
   };
   for (const NamedSearch& n : searches) {
     INFO(n.what << " (" << n.fixture << ")");
@@ -301,6 +314,7 @@ TEST_CASE("search names: every option of the naming list changes a search's name
       {"the stops of a grid cell told apart",
        {looseStops, [](sliding::SlideSearch& s) { s.gridStopsApart = true; }}},
       {"the search over text keys", {none, [](sliding::SlideSearch& s) { s.legacy = true; }}},
+      {"the window of levels", {none, [](sliding::SlideSearch& s) { s.window = 3; }}},
   };
   // Not a search's own: the orientations choose the start layouts the
   // assembler gives (solveSetup, sliding::partTransforms), and a search is
@@ -355,4 +369,23 @@ TEST_CASE("search names: every option of the naming list changes a search's name
   CHECK(sliding::namesDiffer(sliding::slideNaming(sliding::SlideSearch{}, 0),
                              sliding::slideNaming(other, 0))
             .empty());
+
+  // The window of levels: every size a search of its own; the least window
+  // (the two levels a level is made from) is what a smaller one comes to;
+  // and with oneEnd, whose search has no window, it names nothing.
+  sliding::SlideSearch window;
+  window.window = 3;
+  const std::string three = nameOf(window);
+  CHECK(three != plain);
+  window.window = 4;
+  CHECK(nameOf(window) != three);
+  window.window = 2;
+  const std::string two = nameOf(window);
+  CHECK(two != three);
+  CHECK(two != plain);
+  window.window = 1;
+  CHECK(nameOf(window) == two);
+  window.window = 3;
+  window.oneEnd = true;
+  CHECK(nameOf(window) == plain);
 }

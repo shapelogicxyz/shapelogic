@@ -270,7 +270,7 @@ Files in `core/shapelogic/solve/`:
 - `slide_board.{h,cpp}`: the slide search's board rules (internal, `sliding::detail`): steps, cells and outlines, `GoalCheck`, `StopGrid`, `reachableShifts`, `fewestTurns`, `nestedGroup`.
 - `slide_forecast.{h,cpp}`: `slideForecast`, the Performance Analysis from each depth's time (decision 0030).
 - `slide_key.h`: `BigKey`, the slide search's keys of 192, 256 and 512 bits (decision 0037).
-- `slide_level_search.h`: `LevelSearch`, `nameSpace`, `tableSearch`, `tableProbe` (internal), templates over the key, each width compiled in `sliding_search_{64,128,192,256,512}.cpp` and seen elsewhere through extern templates.
+- `slide_level_search.h`: `LevelSearch` (with a window of levels, `SlideSettings::window`, it keeps each end's newest levels alone and ends where the ends meet, `SlideOutcome::Met`), `nameSpace`, `tableSearch`, `tableProbe` (internal), templates over the key, each width compiled in `sliding_search_{64,128,192,256,512}.cpp` and seen elsewhere through extern templates.
 - `slide_levels.h`: `KeySet`, `ReadFile`, `WriteGate`: the slide search's sorted, delta-coded sets, in memory or in files; a file's index checked as it opens (`tablesHold`: `SetFault::Damaged`), each block as it is read.
 - `slide_phase.h`: the parts of a slide move that visit no arrangement (the merges, the writes, the saves, the pass for the first move to the goal).
 - `slide_space.h`: `PosTable`, `SlideSpace`, `SlideMover`, `chainToPath` (internal): the position tables, the keys and the moves.
@@ -327,7 +327,10 @@ text and routes):
   because it cannot be carried on (0041: Disk with `savedUnread`, the solve
   pauses, Solve throws it away); one saved from the start alone by v1.8.1
   or earlier goes on that way (`sliding.resumeAdvice`); level files up to
-  1.9 (`BTSLKEY2`) are read and converted under their own names.
+  1.9 (`BTSLKEY2`) are read and converted under their own names. A search
+  with a window of levels has a name and a state signature of its own
+  (`BTSLSV03`): it and a search that keeps every level never take each
+  other's saved search up.
 
 Rules of the stacking searches (decision 0015; the `stacking` tier compares
 both solvers; `panex-resume` stops searches at a sweep of depths in one
