@@ -77,6 +77,7 @@ void SolveSession::resetSlideRun(Mode mode) {
     slide_.startsCut = 0;
     slide_.startsMet = 0;
     slide_.metMoves = 0;
+    slide_.relaxedMet = false;
     slide_.relaxed = SlideRelaxedPaths{};
     slide_.memoryCut = false;
     slide_.memoryStates = 0;
@@ -232,6 +233,7 @@ bool SolveSession::onSlidingAssembly(Assembly assembly) {
         if (search.meeting) {
           const unsigned int moves = search.meeting->fromStart + search.meeting->fromGoal;
           slide_.metMoves = slide_.startsMet == 1 ? moves : std::min(slide_.metMoves, moves);
+          slide_.relaxedMet = slide_.relaxedMet || search.meeting->relaxed;
         }
       }
       if (search.outcome == sliding::SlideOutcome::Memory ||
@@ -382,12 +384,20 @@ std::string SolveSession::slidingSummary(const SolveOptions& o) const {
   }
   // before "no solution": a start whose ends met slides to the goal
   if (slide_.startsMet > 0) {
-    return withCommas(slide_.startsMet) +
-           (slide_.startsMet == 1 ? " start layout slides" : " start layouts slide") +
-           " to the goal, in " + std::to_string(slide_.metMoves) +
-           (slide_.startsMet == 1 ? "" : " or more") +
-           " moves: the two ends of the search met. The search was asked for the meeting "
-           "alone, so no path was made and no solution is kept for it.";
+    const std::string starts =
+        withCommas(slide_.startsMet) +
+        (slide_.startsMet == 1 ? " start layout slides" : " start layouts slide") +
+        " to the goal, in " + std::to_string(slide_.metMoves);
+    const std::string alone = " The search was asked for the meeting alone, so no path was made "
+                              "and no solution is kept for it.";
+    if (slide_.relaxedMet) {
+      // the relaxed puzzle's moves: the board's fewest are no fewer
+      return starts + " or more moves: the two ends of the relaxed puzzle's search met after " +
+             std::to_string(slide_.metMoves) + (slide_.startsMet == 1 ? "" : " at the fewest") +
+             ", and the board takes no fewer." + alone;
+    }
+    return starts + (slide_.startsMet == 1 ? "" : " or more") +
+           " moves: the two ends of the search met." + alone;
   }
   if (problem_.getNumSolutions() == 0 && problem_.getNumAssemblies() > 0 && slide_.grid > 1) {
     return "Every arrangement optimized paths reach was searched: with the pieces stopping "

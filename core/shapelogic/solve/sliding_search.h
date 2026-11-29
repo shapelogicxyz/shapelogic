@@ -280,7 +280,9 @@ struct SlideSettings {
   /// level. Any other board, and a search with loose stops (from the start
   /// alone), runs in the keys it has without it (the log says why). Part of
   /// a search's name whenever it is asked for, used or not, so a search
-  /// with it never takes up one without it, nor the reverse.
+  /// with it never takes up one without it, nor the reverse; but no part of
+  /// the name of the relaxed puzzle's search (see relaxed), whose keys are
+  /// the relaxed ranks either way.
   bool ranked = false;
   /// The relaxed puzzle (docs/SLIDE-EFFICIENCY-PLAN.md, stage 7), for a
   /// board with a cell model (see ranked) searched from both ends with
@@ -303,11 +305,13 @@ struct SlideSettings {
   /// with a window of levels, whose halves are relaxed too: the path made
   /// of them is replayed whole. Any
   /// other board or search runs as without it (unrelaxedWhy says why): no
-  /// cell model, stops in a cell that are not one move apart, a goal of
-  /// more than one arrangement, moves that cannot be made backwards, a
-  /// search with oneEnd. The keys are ranked whether or not `ranked` is set.
-  /// Part of a search's name whenever it is asked for (and oneEnd is not),
-  /// used or not.
+  /// cell model, stops in a cell that are not one move apart, a block
+  /// whose outline takes in a cell it does not fill where a small piece
+  /// stops, a goal of more than one arrangement, moves that cannot be made
+  /// backwards, a search with oneEnd. The keys are ranked whether or not
+  /// `ranked` is set, and the relaxed puzzle's search has one name with it
+  /// and without. Part of a search's name whenever it is asked for (and
+  /// oneEnd is not), used or not.
   bool relaxed = false;
 };
 
@@ -325,6 +329,12 @@ struct SlideMeeting {
   /// fewest moves from the start to the goal.
   unsigned int fromStart = 0;
   unsigned int fromGoal = 0;
+  /// The search was the relaxed puzzle's (SlideSettings::relaxed): the moves
+  /// are the relaxed puzzle's, which are no more than the board's fewest (a
+  /// path of the board may take more: SlideSearch::addedMoves, once the
+  /// path is made), and the board is told as a relaxed arrangement, a small
+  /// piece alone in a cell at the first of its stops there.
+  bool relaxed = false;
   /// For each piece the first of the pieces the search kept as one with it
   /// (its copies; itself for a piece that has none): the board stands for
   /// every arrangement that swaps such pieces.
@@ -669,7 +679,8 @@ struct SlideNaming {
   /// 0 for none, and with oneEnd, whose search has none.
   unsigned int window = 0;
   /// Ranked keys asked for (SlideSettings::ranked), whether or not the
-  /// board has them.
+  /// board has them. (The name of a search that is the relaxed puzzle's
+  /// leaves it out: searchKeyOf.)
   bool ranked = false;
   /// The relaxed puzzle asked for (SlideSettings::relaxed), whether or not
   /// the board has it; off with oneEnd, whose search is never relaxed.

@@ -605,9 +605,11 @@ class SolveSession {
     /// The starts whose search, keeping a window of levels and asked for
     /// the meeting alone, ended where its two ends met (SlideOutcome::Met):
     /// they slide to the goal, in metMoves at the fewest, and no path was
-    /// made of them.
+    /// made of them. relaxedMet: those are the relaxed puzzle's moves
+    /// (SlideMeeting::relaxed), which the board's are no fewer than.
     unsigned int startsMet = 0;
     unsigned int metMoves = 0;
+    bool relaxedMet = false;
     /// The solutions kept that are the relaxed puzzle's paths replayed on
     /// the board (slideRelaxedPaths).
     SlideRelaxedPaths relaxed;

@@ -3755,6 +3755,139 @@ TEST_CASE("sliding: a saved search without ranked keys is carried on with a wind
   }
 }
 
+// The levels of a saved search written again in ranked keys (the test
+// above) take as long as they are large, deep in a search: a stop ends the
+// writing, a pause as an abort, and leaves nothing of the search with the
+// window (no folder, none half made) and the saved search as it was, every
+// file of it, for the next run to begin from again; and with no room on
+// the disk for the levels written again, nothing is written at all
+// (checkpoint B, finding 3: it could not be stopped, and looked at no disk).
+TEST_CASE("sliding: a saved search's levels written again in ranked keys: a stop, and no room",
+          "[sliding][cells][window][resume][parallel]") {
+  const ScratchDir scratch("slideranked_recode");
+  const std::filesystem::path dir = scratch.path() / "work";
+  const GridBoard g = deepCellBoard(10);
+  const auto keeping = [&] {
+    SlideSearch s = nestedSearch(3);
+    s.threads = 2;
+    s.workDir = dir.string();
+    return s;
+  };
+  const auto windowed = [&] {
+    SlideSearch s = keeping();
+    s.ranked = true;
+    s.threads = 3;
+    s.window = 3;
+    s.windowFromSaved = true;
+    return s;
+  };
+  SlideSearch fresh = windowed();
+  fresh.windowFromSaved = false;
+  fresh.workDir.clear();
+  const std::optional<Separation> freshPath = findSlidePath(g.puz, g.pr(), *g.start, fresh);
+  REQUIRE(freshPath.has_value());
+  REQUIRE(fresh.rankedKeys);
+
+  // saved without ranked keys, 6 moves deep: three levels or more at each end
+  SlideSearch first = keeping();
+  first.maxDepth = 6;
+  CHECK_FALSE(findSlidePath(g.puz, g.pr(), *g.start, first).has_value());
+  REQUIRE(first.outcome == SlideOutcome::Stopped);
+  REQUIRE(first.saved);
+  REQUIRE_FALSE(first.rankedKeys);
+  const std::map<std::string, std::string> saved = folderFiles(dir);
+  REQUIRE(saved.size() >= 5);
+  // the saved search's folder alone, with what it held
+  const auto untouched = [&] {
+    CHECK(folderFiles(dir) == saved);
+    CHECK(std::distance(std::filesystem::directory_iterator(dir),
+                        std::filesystem::directory_iterator()) == 1);
+  };
+  const std::string written = " of the saved search is written again in ranked keys: ";
+
+  // stopped once the first level is written again (the second sees it as it
+  // begins, or among its blocks), and before any is
+  for (const StopKind kind : {StopKind::Pause, StopKind::Abort}) {
+    for (const bool before : {false, true}) {
+      INFO((kind == StopKind::Pause ? "a pause" : "an abort")
+           << (before ? " before the first level" : " after the first level"));
+      const StopSource stop;
+      SlideSearch made = windowed();
+      made.stop = stop.token();
+      SlidePhaseProgress phase;
+      made.phase = &phase;
+      std::atomic<std::int64_t> pickingUp{0};
+      made.pickingUpSince = &pickingUp;
+      std::vector<std::string> said;
+      int levels = 0;
+      bool told = false;
+      bool searching = false;
+      made.onLog = [&](LogLevel, const std::string& line) {
+        said.push_back(line);
+        if (line.find(written) != std::string::npos) {
+          levels++;
+          // told as the taking up of a saved search, no part left running
+          told = pickingUp.load() != 0 && phase.phase.load() == SlidePhase::None;
+          stop.request(kind);
+        }
+      };
+      made.onDepth = [&](std::uint64_t) { searching = true; };
+      if (before) {
+        stop.request(kind);
+      }
+      CHECK_FALSE(findSlidePath(g.puz, g.pr(), *g.start, made).has_value());
+      CHECK(made.outcome == SlideOutcome::Stopped);
+      CHECK(made.saved == (kind == StopKind::Pause));
+      CHECK_FALSE(made.resumed);
+      CHECK_FALSE(made.fromSavedRefused);
+      CHECK_FALSE(made.savedUnread);
+      CHECK(made.convertedFrom.empty());
+      CHECK_FALSE(searching);
+      CHECK(levels == (before ? 0 : 1));
+      CHECK(told == !before);
+      CHECK(pickingUp.load() == 0);
+      CHECK(phase.phase.load() == SlidePhase::None);
+      CHECK(std::ranges::any_of(said, [&](const std::string& line) {
+        return line.starts_with(kind == StopKind::Pause ? "The search stopped while the levels"
+                                                        : "The search was aborted while the levels") &&
+               line.ends_with("nothing of that is kept, and the saved search is left as it was.");
+      }));
+      untouched();
+    }
+  }
+
+  // no room: the search may take less disk than the levels written again
+  SlideSearch tight = windowed();
+  tight.diskBudget = 1;
+  SlideLog tightLog;
+  tightLog.watch(tight);
+  CHECK_FALSE(findSlidePath(g.puz, g.pr(), *g.start, tight).has_value());
+  CHECK(tight.outcome == SlideOutcome::Disk);
+  CHECK(tight.fromSavedRefused);
+  CHECK(tight.savedUnread);
+  CHECK(tight.error.find("have to be written again in ranked keys, which takes up to ") !=
+        std::string::npos);
+  CHECK(tight.error.find("more than the 0.0 MB the search may use in " + dir.string()) !=
+        std::string::npos);
+  CHECK_FALSE(tightLog.says(written));
+  untouched();
+
+  // and with room, never stopped: carried on to the path
+  SlideSearch rest = windowed();
+  SlideLog log;
+  log.watch(rest);
+  const std::optional<Separation> path = findSlidePath(g.puz, g.pr(), *g.start, rest);
+  REQUIRE(path.has_value());
+  CHECK(rest.resumed);
+  CHECK(log.says(written));
+  CHECK(log.says(", written again in ranked keys in "));
+  CHECK(path->getMoves() == freshPath->getMoves());
+  checkGridPath(g, *path);
+  CHECK(rest.visited == fresh.visited);
+  // the saved search that keeps every level is still as it was
+  CHECK(folderFiles(dir) == saved);
+}
+
 // The relaxed puzzle (SlideSettings::relaxed) names a search of its own:
 // stopped and carried on, it goes on where it stopped, to the relaxed
 // puzzle's moves; a search that tells every stop apart never takes it up,
@@ -3829,8 +3962,11 @@ TEST_CASE("sliding: a relaxed search is saved and carried on by itself alone",
       CHECK_FALSE(other.relaxedSearch);
       CHECK(otherPath->getMoves() == realMoves);
       CHECK(snapshot(relaxedFolder) == was);
-      // and the same search carries it on, to the path of one run
+      // and the same search carries it on, to the path of one run: asked
+      // for without ranked keys it is the same search (the relaxed puzzle's
+      // keys are its ranks either way: checkpoint B, finding 5)
       SlideSearch rest = search(true);
+      rest.ranked = false;
       levels.watch(rest);
       const std::optional<Separation> path = findSlidePath(g.puz, g.pr(), *g.start, rest);
       REQUIRE(path.has_value());
@@ -3879,7 +4015,9 @@ TEST_CASE("sliding: a relaxed search is saved and carried on by itself alone",
   }
 
   // from a saved relaxed search that keeps every level: its newest levels
-  // linked, and carried on to the relaxed puzzle's moves
+  // linked, and carried on to the relaxed puzzle's moves. The saved search
+  // was asked for the relaxed puzzle alone and the window's for ranked keys
+  // as well (as Efficiency mode asks): the same relaxed search, found.
   const auto keeping = [&] {
     SlideSearch s = nestedSearch(6);
     s.relaxed = true;
@@ -3889,6 +4027,7 @@ TEST_CASE("sliding: a relaxed search is saved and carried on by itself alone",
   };
   const auto windowed = [&] {
     SlideSearch s = keeping();
+    s.ranked = true;
     s.window = 3;
     s.windowFromSaved = true;
     return s;

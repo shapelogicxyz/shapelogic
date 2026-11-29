@@ -175,7 +175,7 @@ The tool has four modes. Which one runs depends on the options:
 | `--slide-window N` | A search from both ends keeps only its newest `N` levels at each end (2 or more, and 3 or more with `--nested-slides` unless `--slide-max-depth` is given; 0, the default, keeps every level): far less disk. The path is made of two halves that join where the ends meet. See [A window of levels](#a-window-of-levels). |
 | `--slide-window-from-saved` | With `--slide-window N`: carry on a search saved without the window (from both ends, with `--nested-slides`) with the window, from the depth it reached. The saved search is left as it is. See [A window of levels](#a-window-of-levels). |
 | `--slide-ranked` | With `--optimized-paths`, on a board made of the grid's cells (blocks that fill whole cells, small pieces that sit inside one cell each, as in "1 to 8 Heart"): keep each arrangement as its number among all the arrangements the cells can hold, in 64 bits, instead of a number for each piece's place (63 bits against 100 for "1 to 8 Heart"). The same search, level for level, in about half the memory and with smaller files. Any other board, and a search from the start alone with the stops of a grid cell searched as one, runs as without the option, and `--slide-trace` says why. A search with the option is saved under its own name. |
-| `--slide-relaxed` | With `--optimized-paths` and `--nested-slides`, on such a board whose every piece has a goal: search the relaxed puzzle. A small piece that is alone in a cell of the grid, with no block there, counts as anywhere in that cell, whichever of its stops it reached or was left at; so an arrangement is where the blocks are and which cell each small piece is in. That is about a third fewer arrangements at each level on "1 to 8 Heart", kept in ranked keys (61 bits). The number of moves the search finds is the relaxed puzzle's: never more than the board needs, and fewer where a path has to move a small piece from one stop to another inside an empty cell. Its path is then replayed on the board, each small piece kept at the stop it is really at, and a move added wherever the next move needs it at another stop: the solution printed is the board's, every step a move you can make. The line `relaxed:` before it says how many moves the relaxed puzzle took and how many were added: none means the solution has the fewest moves; otherwise the fewest are at most that many fewer (`relaxedMoves` and `addedMoves` in the JSON). Any other board or search runs as without the option, and `--slide-trace` says why: a board that is not made of cells, small pieces whose stops in a cell are not one move apart, a goal that is more than one arrangement, a search from the start alone. A search with the option is saved under its own name. It goes with `--slide-window`: the two halves of the path are relaxed as well. |
+| `--slide-relaxed` | With `--optimized-paths` and `--nested-slides`, on such a board whose every piece has a goal: search the relaxed puzzle. A small piece that is alone in a cell of the grid, with no block there, counts as anywhere in that cell, whichever of its stops it reached or was left at; so an arrangement is where the blocks are and which cell each small piece is in. That is about a third fewer arrangements at each level on "1 to 8 Heart", kept in ranked keys (61 bits). The number of moves the search finds is the relaxed puzzle's: never more than the board needs, and fewer where a path has to move a small piece from one stop to another inside an empty cell. Its path is then replayed on the board, each small piece kept at the stop it is really at, and a move added wherever the next move needs it at another stop: the solution printed is the board's, every step a move you can make. The line `relaxed:` before it says how many moves the relaxed puzzle took and how many were added: none means the solution has the fewest moves; otherwise the fewest are at most that many fewer (`relaxedMoves` and `addedMoves` in the JSON). Any other board or search runs as without the option, and `--slide-trace` says why: a board that is not made of cells, small pieces whose stops in a cell are not one move apart, a block that goes round a cell it does not fill (a U or a ring) where a small piece fits, a goal that is more than one arrangement, a search from the start alone. A search with the option is saved under its own name. It goes with `--slide-window`: the two halves of the path are relaxed as well. |
 
 ### Stacking puzzles
 
@@ -630,7 +630,9 @@ be given together.
 With `--slide-ranked` as well, a search saved without that option is taken
 too: its newest `N` levels at each end are written again in ranked keys,
 files of the window's own (no links), which takes the disk they come to and
-some time for each level. The saved search is again left as it was.
+some time for each level. The saved search is again left as it was. If the
+disk the search may use has no room for the levels written again, nothing
+is written and the tool says how much they need.
 
 With `--slide-relaxed`, only a saved search of the relaxed puzzle is carried
 on so (one made with `--slide-relaxed` and without the window): the levels
@@ -643,6 +645,15 @@ says how many moves the goal is from the start, and prints no solution.
 met: 47 moves (24 from the start, 23 from the goal)
 1 assemblies and 0 solutions found with 4 iterations in 0.034 seconds
 1 start layout(s) slide to the goal, in 47 moves: the two ends of the search met. --slide-meeting-only ends the search there, so no path is made
+```
+
+With `--slide-relaxed` as well, the number is the relaxed puzzle's: the
+board needs at least that many moves and may need more (only the path,
+which this option leaves out, tells how many). The lines say so, and the
+JSON's `met` has `"relaxed": true`.
+
+```text
+met: 55 moves in the relaxed puzzle (27 from the start, 28 from the goal): the board takes no fewer
 ```
 
 If a file can't be written all the same (another program filled the disk,
@@ -840,7 +851,7 @@ problem: the one `-o n` names, 0 by default.
 | `cut` | number | Only when a sliding search stopped before its end: how many start layouts were not searched completely. Then `"solutions": 0` proves nothing. |
 | `reason` | string | Only with `cut`: why the search stopped (its disk space filled, a file that could not be written, its memory limit). |
 | `saved` | boolean | Only with `cut`: the search was saved, and the same command carries it on. |
-| `met` | object | Only when a search with `--slide-window` and `--slide-meeting-only` ended where its two ends met: `starts` (how many start layouts did), and of the one with the fewest moves `moves`, `fromStart` and `fromGoal`. No path is made, so `"solutions": 0` is no proof here either. |
+| `met` | object | Only when a search with `--slide-window` and `--slide-meeting-only` ended where its two ends met: `starts` (how many start layouts did), and of the one with the fewest moves `moves`, `fromStart` and `fromGoal`. With `--slide-relaxed` it also has `relaxed`: `true`, and the moves are the relaxed puzzle's: the board needs at least as many. No path is made, so `"solutions": 0` is no proof here either. |
 | `fromSaved` | number | Only with `--slide-window-from-saved`: how many start layouts were carried on with the window from a search saved without it in this run. |
 | `relaxed` | number | Only with `--slide-relaxed`, when a solution counted is the relaxed puzzle's path replayed on the board: how many are. |
 | `relaxedMoves` | number | Only with `relaxed`, of the best solution when it is one of those: the moves of the relaxed puzzle's path. |

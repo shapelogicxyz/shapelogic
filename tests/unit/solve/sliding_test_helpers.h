@@ -853,6 +853,180 @@ inline GridBoard relaxedHeartBoard() {
                       {12, 6, 12, 6, true}});
 }
 
+// A block that goes round a cell of the grid it does not fill, a domino in
+// that cell, on a grid of 3 (the plan's checkpoint B, finding 1): the block
+// is the cells of `filled` (cell coordinates) whole, and `inner` the cell
+// its outline takes in. The goal: the block one cell to the right with the
+// domino in the same cell of it, one move of the board, which the block
+// makes with the domino as it holds it at every stop. Such a board has a
+// cell model (the domino's cell is an empty one) and no relaxed one.
+inline GridBoard roundBlockBoard(const std::vector<std::pair<int, int>>& filled,
+                                 std::pair<int, int> inner) {
+  BoardCells block;
+  int across = 0;
+  int down = 0;
+  for (const std::pair<int, int> cell : filled) {
+    across = std::max(across, cell.first + 1);
+    down = std::max(down, cell.second + 1);
+    for (int y = 0; y < 3; y++) {
+      for (int x = 0; x < 3; x++) {
+        block.emplace_back(3 * cell.first + x, 3 * cell.second + y);
+      }
+    }
+  }
+  return gridBoardOf(3 * (across + 1), 3 * down, {block, {{0, 0}, {1, 0}}},
+                     {{0, 0, 3, 0, true},
+                      {3 * inner.first, 3 * inner.second + 1, 3 * inner.first + 3,
+                       3 * inner.second + 1, false}});
+}
+
+// A group that comes over a loose piece's cell where every stop of the piece
+// lies on it (the plan's checkpoint B, finding 2), on a grid of 3, four
+// cells in a row: a block of two cells, the left one with a pocket in its
+// middle row that holds a bar, the right one whole; and an upright domino
+// alone in the third cell, whose two stops there (the left and the right
+// column) share no cell of the board. The block, slid right with its bar,
+// fits against what all the domino's stops cover, which is nothing, where
+// no arrangement has it: on the domino's cell, with no pocket for it. The
+// goal: the domino in the last cell, one move.
+inline GridBoard groupOverLooseBoard() {
+  BoardCells block = {{0, 0}, {1, 0}, {2, 0}, {0, 2}, {1, 2}, {2, 2}};
+  for (int y = 0; y < 3; y++) {
+    for (int x = 3; x < 6; x++) {
+      block.emplace_back(x, y);
+    }
+  }
+  return gridBoardOf(12, 3, {block, {{0, 0}, {1, 0}, {2, 0}}, {{0, 0}, {0, 1}}},
+                     {{0, 0, 0, 0, true}, {0, 1, 0, 1, false}, {6, 0, 11, 0, false}});
+}
+
+// A cell board made from `seed`, on a grid of 3, for the relaxed puzzle's
+// checks (the plan's checkpoint B): two to four cells across, one or two
+// down; one to three blocks whose footprint is any part of a box of up to
+// three cells by two (so some go round a cell they do not fill), each of
+// their cells whole or with a pocket; and one to three small pieces. A
+// third of the boards have pockets in the middle row (open to the left, to
+// the right, through, or a single cell at the left, the right or the
+// middle) and dominoes in the middle rows; a third the same pockets and
+// dominoes, units and bars of three; a third pockets at the top, the
+// bottom and the corners as well, and upright dominoes too, anywhere in a
+// cell. The goals are a second layout made the same way. Many have no cell
+// model (two small pieces fit a cell, a piece has two stops in a pocket)
+// or no relaxed one; `made` is false where no piece could be placed.
+inline GridBoard pocketBoard(std::uint64_t seed, bool& made) {
+  std::uint64_t x = seed * 0x9e3779b97f4a7c15ULL + 88172645463325252ULL;
+  auto rnd = [&x](int n) {
+    x ^= x << 13;
+    x ^= x >> 7;
+    x ^= x << 17;
+    return static_cast<int>((x >> 11) % static_cast<std::uint64_t>(n));
+  };
+  // 0: pockets and small pieces of any kind, anywhere in a cell; 1: the
+  // middle row's, dominoes alone; 2: the middle row's, any that lie in a row
+  const int kind = rnd(3);
+  const int cw = 2 + rnd(3);
+  const int ch = 1 + rnd(2);
+  const int W = 3 * cw;
+  const int H = 3 * ch;
+  // the first eight are whole or open in the middle row
+  const std::vector<BoardCells> pockets = {
+      {},       {},       {{0, 1}, {1, 1}}, {{1, 1}, {2, 1}}, {{0, 1}, {1, 1}, {2, 1}},
+      {{0, 1}}, {{2, 1}}, {{1, 1}},         {{1, 0}, {1, 1}}, {{1, 1}, {1, 2}},
+      {{1, 0}}, {{0, 0}}, {{0, 0}, {1, 0}}};
+  // the first four lie in a row
+  const std::vector<BoardCells> smalls = {
+      kDomino, kDomino, {{0, 0}}, {{0, 0}, {1, 0}, {2, 0}}, {{0, 0}, {0, 1}}};
+  std::vector<BoardCells> shapes;
+  const int blocks = 1 + rnd(3);
+  for (int b = 0; b < blocks; b++) {
+    const int bw = 1 + rnd(std::min(3, cw));
+    const int bh = 1 + rnd(ch);
+    std::vector<char> in(static_cast<std::size_t>(bw * bh), 0);
+    bool any = false;
+    for (char& cell : in) {
+      cell = rnd(4) != 0 ? 1 : 0;
+      any = any || cell != 0;
+    }
+    if (!any) {
+      in[0] = 1;
+    }
+    BoardCells cells;
+    int left = W;
+    int top = H;
+    for (int cy = 0; cy < bh; cy++) {
+      for (int cx = 0; cx < bw; cx++) {
+        if (in[static_cast<std::size_t>(cy * bw + cx)] == 0) {
+          continue;
+        }
+        const BoardCells& pocket = pockets[static_cast<std::size_t>(rnd(kind == 0 ? 13 : 8))];
+        left = std::min(left, 3 * cx);
+        top = std::min(top, 3 * cy);
+        for (int y = 0; y < 3; y++) {
+          for (int px = 0; px < 3; px++) {
+            if (std::find(pocket.begin(), pocket.end(), std::pair<int, int>{px, y}) ==
+                pocket.end()) {
+              cells.emplace_back(3 * cx + px, 3 * cy + y);
+            }
+          }
+        }
+      }
+    }
+    // its box begins at its first cells
+    for (std::pair<int, int>& c : cells) {
+      c.first -= left;
+      c.second -= top;
+    }
+    shapes.push_back(std::move(cells));
+  }
+  const auto blockCount = static_cast<std::size_t>(blocks);
+  const int pieces = 1 + rnd(3);
+  for (int k = 0; k < pieces; k++) {
+    shapes.push_back(smalls[static_cast<std::size_t>(kind == 1 ? 0 : rnd(kind == 0 ? 5 : 4))]);
+  }
+
+  // a layout: the blocks on the cells, the small pieces inside one cell
+  // each, in its middle row unless they go anywhere (negative: nowhere)
+  const auto layout = [&](std::vector<std::pair<int, int>>& at) {
+    std::vector<char> occ(static_cast<std::size_t>(W * H), 0);
+    at.assign(shapes.size(), {-1, -1});
+    for (std::size_t i = 0; i < shapes.size(); i++) {
+      const bool block = i < blockCount;
+      for (int tries = 0; tries < 60 && at[i].first < 0; tries++) {
+        const int px = block ? 3 * rnd(cw) : rnd(W);
+        const int py = block ? 3 * rnd(ch) : kind == 0 ? rnd(H) : 3 * rnd(ch) + 1;
+        bool fits = true;
+        for (const std::pair<int, int> c : shapes[i]) {
+          const int ax = px + c.first;
+          const int ay = py + c.second;
+          fits = fits && ax < W && ay < H && occ[static_cast<std::size_t>(ay * W + ax)] == 0 &&
+                 (block || (ax / 3 == px / 3 && ay / 3 == py / 3));
+        }
+        if (!fits) {
+          continue;
+        }
+        for (const std::pair<int, int> c : shapes[i]) {
+          occ[static_cast<std::size_t>((py + c.second) * W + px + c.first)] = 1;
+        }
+        at[i] = {px, py};
+      }
+    }
+  };
+  std::vector<std::pair<int, int>> from;
+  std::vector<std::pair<int, int>> to;
+  layout(from);
+  layout(to);
+  std::vector<BoardCells> placed;
+  std::vector<GridBoard::Place> places;
+  for (std::size_t i = 0; i < shapes.size(); i++) {
+    if (from[i].first >= 0 && to[i].first >= 0) {
+      placed.push_back(shapes[i]);
+      places.push_back({from[i].first, from[i].second, to[i].first, to[i].second, i < blockCount});
+    }
+  }
+  made = !placed.empty();
+  return made ? gridBoardOf(W, H, placed, places) : GridBoard{};
+}
+
 // The board searched, and whether the search went from the goal as well.
 inline std::optional<Separation> searched(const GridBoard& g, SlideSearch& s, bool& fromGoal) {
   LevelSizes levels;

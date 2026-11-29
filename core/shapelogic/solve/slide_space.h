@@ -1637,7 +1637,9 @@ class SlideMover {
       }
 
       // The mover with what it holds (no piece nests in a loose one, and a
-      // loose piece, in a cell with no block, is nested in none).
+      // loose piece, in a cell with no block, is nested in none: the relaxed
+      // model proves no block's outline takes in a stop of a small piece in
+      // a cell the block does not fill).
       if (s_.holds[pi] == 0 || moverLoose) {
         continue;
       }
@@ -1949,8 +1951,18 @@ class SlideMover {
     const std::uint64_t* soft = looseList_.empty() ? nullptr : softAll_.data();
     // against the cells every stop of the loose pieces covers: when the
     // group never comes near their other cells, these are its moves
+    // A loose piece is in the way only where every stop of it is: the flood
+    // may then bring the group over the piece's cell at a shift where each
+    // of its stops lies on the group (a block with no pocket for it there,
+    // or one whose pocket holds a piece of the group). That is a place no
+    // model's arrangement has the group at (untold_; floodOver goes on past
+    // it and tells no stop there), and one no placing of the piece lets it
+    // reach; the group has then come near the piece's other cells, so its
+    // moves are worked out below, with the piece placed.
     std::uint64_t touched = 0;
     groupStops_.clear();
+    unplaced_ = true;
+    untold_ = false;
     floodOver(
         Key{0}, group, members, others_.data(), touched,
         [&](unsigned int m, const std::uint64_t* mask) {
@@ -1961,6 +1973,8 @@ class SlideMover {
           groupStops_.push_back({shift, undoable(key) ? std::size_t{1} : std::size_t{0}, key});
           return false;
         });
+    unplaced_ = false;
+    SL_ASSERT(!untold_ || touched != 0);
     if (touched == 0) {
       for (const GroupStop& stop : groupStops_) {
         setShift(group, members, stop.shift);
@@ -2331,7 +2345,20 @@ class SlideMover {
         for (unsigned int g = 0; g < members; g++) {
           next_[group[g]] = moved_[g];
         }
-        key = s_.encode(next_.data());
+        if (unplaced_) {
+          // (relaxedGroup's first flood: over a loose piece's cell where no
+          // stop of the piece is clear of the group, the group fits against
+          // the cells all its stops cover and stands at no arrangement)
+          const std::optional<Key> told = s_.rankOf(next_.data());
+          if (told) {
+            key = *told;
+          } else {
+            rests = false;
+            untold_ = true;
+          }
+        } else {
+          key = s_.encode(next_.data());
+        }
       }
       touched |= near;
       return true;
@@ -2541,6 +2568,11 @@ class SlideMover {
   // relaxedGroup: the shifts told, as shiftSeen_ has those reached.
   std::vector<unsigned int> shiftTold_;
   unsigned int toldEpoch_ = 0;
+  // relaxedGroup's first flood, against the cells every stop of the loose
+  // pieces covers (unplaced_): whether it came to a shift where the group
+  // fits and its pieces may stop but the model tells no arrangement.
+  bool unplaced_ = false;
+  bool untold_ = false;
   std::vector<SlideShift> shiftQueue_;
   // The group move being reported.
   unsigned int lastOuter_ = 0;

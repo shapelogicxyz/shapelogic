@@ -60,6 +60,16 @@ bool meets(const std::uint64_t* a, const std::uint64_t* b, std::size_t words) {
   return false;
 }
 
+// Whether every cell of a is one of b.
+bool liesIn(const std::uint64_t* a, const std::uint64_t* b, std::size_t words) {
+  for (std::size_t w = 0; w < words; w++) {
+    if ((a[w] & ~b[w]) != 0) {
+      return false;
+    }
+  }
+  return true;
+}
+
 // a *= b; false when the product passes 64 bits.
 bool times(std::uint64_t& a, std::uint64_t b) {
   if (b != 0 && a > std::numeric_limits<std::uint64_t>::max() / b) {
@@ -430,6 +440,34 @@ std::expected<CellModel, std::string> CellModel::make(const CellBoard& board, bo
         for (const int r : list) {
           if (idx(r) < p.real && seen[idx(r)] == 0) {
             return none(pieceName(i) + " has stops in one cell that are not one move apart");
+          }
+        }
+      }
+    }
+    // A small piece in a cell with no block is nested in none: the relaxed
+    // moves take it as a piece alone, anywhere in its cell, and a block as
+    // holding only what sits in the cells it fills. So no stop of a small
+    // piece lies inside the outline of a block in a cell the block does not
+    // fill (a block that goes round a cell: a U, a C, an H, a ring), or the
+    // block would carry the piece from that stop. (Without nested slides
+    // the tables have no outlines, and nothing is carried.)
+    for (std::size_t p = 0; p < m.places_; p++) {
+      const unsigned int block = m.placePiece_[p];
+      if (t[block].outline.empty()) {
+        continue;
+      }
+      const std::uint64_t* outline = &t[block].outline[idx(m.placeRow_[p]) * words];
+      for (std::size_t c = 0; c < N; c++) {
+        if (((m.placeCells_[p] >> c) & 1U) != 0) {
+          continue;
+        }
+        for (std::size_t k = 0; k < S; k++) {
+          const unsigned int small = m.smalls_[k];
+          for (const int r : m.local_[k * N + c]) {
+            if (idx(r) < t[small].real && liesIn(maskOf(small, idx(r)), outline, words)) {
+              return none(pieceName(small) + " fits inside the outline of " + pieceName(block) +
+                          " in a cell that block does not fill");
+            }
           }
         }
       }

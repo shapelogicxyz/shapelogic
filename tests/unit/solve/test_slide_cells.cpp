@@ -401,10 +401,14 @@ TEST_CASE("sliding: the relaxed moves of a cell board are its own, made both way
   // a small piece whose two stops in a cell share no cell of the board: a
   // block comes over it, or not, by where it is
   t.add(twoStopUnitBoard(false), 3);
+  // a block with a piece in its pocket beside a small piece whose stops
+  // share no cell: slid over that piece's cell, the group stands where no
+  // arrangement has it (checkpoint B, finding 2: the mover asserted there)
+  t.add(groupOverLooseBoard(), 3);
   WARN("relaxed moves: " << t.boards << " boards, " << t.arrangements << " arrangements, "
                          << t.relaxed << " relaxed, " << t.moves << " moves, " << t.oneWay
                          << " one-way, " << t.oneWayBack << " one-way backwards");
-  CHECK(t.boards == 19);
+  CHECK(t.boards == 20);
   CHECK(t.relaxed < t.arrangements);
   CHECK(t.oneWay > 100);
   CHECK(t.oneWayBack > 100);
@@ -431,6 +435,81 @@ TEST_CASE("sliding: the relaxed moves of more cell boards are their own, made bo
   CHECK(t.arrangements > 150000);
   CHECK(t.oneWay > 1200);
   CHECK(t.oneWayBack > 1200);
+}
+
+namespace {
+
+// The relaxed moves of the pocket boards of these seeds (pocketBoard),
+// checked exhaustively where the board has a relaxed search and no more
+// than `limit` arrangements; how many were, and how many were refused for a
+// block that goes round a small piece's cell.
+void sweepPocketBoards(std::uint64_t from, std::uint64_t to, std::uint64_t limit, RelaxedMoves& t,
+                       int& round) {
+  for (std::uint64_t seed = from; seed <= to; seed++) {
+    INFO("pocket board, seed " << seed);
+    bool made = false;
+    const GridBoard g = pocketBoard(seed, made);
+    if (!made) {
+      continue;
+    }
+    const SlideRelaxedCheck c = checkSlideRelaxed(g.puz, g.pr(), *g.start, nestedSearch(3), limit);
+    if (!c.checked) {
+      round += c.why.find("fits inside the outline of") != std::string::npos ? 1 : 0;
+      continue;
+    }
+    checkRelaxedMoves(c);
+    t.boards++;
+    t.arrangements += c.arrangements;
+    t.relaxed += c.relaxed;
+    t.moves += c.moves;
+    t.oneWay += c.oneWay;
+    t.oneWayBack += c.oneWayBack;
+  }
+}
+
+void tellPocketBoards(const RelaxedMoves& t, int round) {
+  WARN("pocket boards: " << t.boards << " with a relaxed search, " << round
+                         << " refused for a block round a small piece's cell, " << t.arrangements
+                         << " arrangements, " << t.relaxed << " relaxed, " << t.moves
+                         << " moves, " << t.oneWay << " one-way, " << t.oneWayBack
+                         << " one-way backwards");
+}
+
+}  // namespace
+
+// Checkpoint B's boards: blocks of any footprint, pockets of several kinds
+// and small pieces of several shapes (pocketBoard). Where the relaxed model
+// takes the board, the relaxed moves are the board's own, both ways: so a
+// block that goes round a cell it does not fill is refused (finding 1: its
+// moves with the piece in that cell were lost), and a group that floods
+// over a loose piece's cell where no arrangement has it tells no move there
+// (finding 2: the mover asserted).
+TEST_CASE("sliding: the relaxed moves of boards with blocks of any shape are their own",
+          "[sliding][cells][relaxed]") {
+  RelaxedMoves t;
+  int round = 0;
+  sweepPocketBoards(1, 400, 1000, t, round);
+  // four of the slow case's that show the findings: with the refusal left
+  // out the first two lose moves, and without the flood's care the mover
+  // asserts on the last two
+  for (const std::uint64_t seed : {529U, 2514U, 2370U, 2503U}) {
+    sweepPocketBoards(seed, seed, 3000, t, round);
+  }
+  tellPocketBoards(t, round);
+  CHECK(t.boards >= 150);
+  CHECK(round >= 10);
+  CHECK(t.oneWay >= 10);
+}
+
+TEST_CASE("sliding: the relaxed moves of more boards with blocks of any shape are their own",
+          "[sliding][cells][relaxed][slow]") {
+  RelaxedMoves t;
+  int round = 0;
+  sweepPocketBoards(401, 3000, 3000, t, round);
+  tellPocketBoards(t, round);
+  CHECK(t.boards >= 1000);
+  CHECK(round >= 60);
+  CHECK(t.oneWay >= 150);
 }
 
 namespace {
@@ -597,6 +676,21 @@ TEST_CASE("sliding: the relaxed search of a cell board finds the relaxed puzzle'
   // a small piece with two stops apart in a cell
   searchRelaxedEachWay(twoStopUnitBoard(false), 3, t);
   searchRelaxedEachWay(twoStopUnitBoard(true), 3, t);
+  // a group that floods over a loose piece's cell where no arrangement has
+  // it (checkpoint B, finding 2), and pocket boards that have a relaxed
+  // search
+  searchRelaxedEachWay(groupOverLooseBoard(), 3, t);
+  int pocketBoards = 0;
+  for (std::uint64_t seed = 1; seed <= 40; seed++) {
+    INFO("pocket board, seed " << seed);
+    bool made = false;
+    const GridBoard g = pocketBoard(seed, made);
+    if (made && checkSlideRelaxed(g.puz, g.pr(), *g.start, nestedSearch(3), 300).checked) {
+      searchRelaxedEachWay(g, 3, t);
+      pocketBoards++;
+    }
+  }
+  CHECK(pocketBoards >= 10);
   tellRelaxed(t);
   CHECK(t.searched >= 50);
   CHECK(t.found >= 12);
@@ -630,6 +724,19 @@ TEST_CASE("sliding: the relaxed search of more cell boards finds the relaxed puz
     INFO("mini heart, seed " << seed);
     searchRelaxedEachWay(miniHeartBoard(seed, 4, seed % 2 == 0), 6, t);
   }
+  // boards with blocks of any footprint and pockets of several kinds
+  // (checkpoint B), where they have a relaxed search
+  int pocketBoards = 0;
+  for (std::uint64_t seed = 41; seed <= 400; seed++) {
+    INFO("pocket board, seed " << seed);
+    bool made = false;
+    const GridBoard g = pocketBoard(seed, made);
+    if (made && checkSlideRelaxed(g.puz, g.pr(), *g.start, nestedSearch(3), 2000).checked) {
+      searchRelaxedEachWay(g, 3, t);
+      pocketBoards++;
+    }
+  }
+  CHECK(pocketBoards >= 100);
   tellRelaxed(t);
   CHECK(t.searched >= 180);
   CHECK(t.found >= 80);
@@ -763,6 +870,58 @@ TEST_CASE("sliding: a search that cannot be the relaxed puzzle's runs as it is a
     CHECK(unrelaxed(g.puz, g.pr(), *g.start, partial,
                     "its moves cannot be made backwards (partially nested slides, or a piece "
                     "that could hold too many others)"));
+  }
+  SECTION("a block that goes round a cell it does not fill") {
+    // Checkpoint B, finding 1: a U, a ring, an H and a C round a cell with
+    // a domino in it. The block carries the domino from every stop (it lies
+    // in the block's outline), in a cell the model takes for an empty one,
+    // where the relaxed moves take a small piece for a piece alone: the
+    // board's one move to the goal was lost. No relaxed search, then; the
+    // cell model itself and its ranked keys tell every stop and stay.
+    struct Round {
+      const char* name;
+      std::vector<std::pair<int, int>> filled;
+      std::pair<int, int> inner;
+    };
+    const std::vector<Round> rounds = {
+        {"U", {{0, 0}, {2, 0}, {0, 1}, {1, 1}, {2, 1}}, {1, 0}},
+        {"ring", {{0, 0}, {1, 0}, {2, 0}, {0, 1}, {2, 1}, {0, 2}, {1, 2}, {2, 2}}, {1, 1}},
+        {"H", {{0, 0}, {2, 0}, {0, 1}, {1, 1}, {2, 1}, {0, 2}, {2, 2}}, {1, 0}},
+        {"C", {{0, 0}, {1, 0}, {0, 1}, {0, 2}, {1, 2}}, {1, 1}},
+    };
+    const std::string why =
+        "piece 2 fits inside the outline of piece 1 in a cell that block does not fill";
+    for (const Round& r : rounds) {
+      INFO(r.name);
+      const GridBoard g = roundBlockBoard(r.filled, r.inner);
+      const SlideRelaxedCheck c =
+          checkSlideRelaxed(g.puz, g.pr(), *g.start, nestedSearch(3), 400000);
+      CHECK_FALSE(c.checked);
+      CHECK(c.why == why);
+      for (const unsigned int window : {0U, 3U}) {
+        SlideSearch base = nestedSearch(3);
+        base.window = window;
+        CHECK(unrelaxed(g.puz, g.pr(), *g.start, base, why));
+        SlideSearch s = base;
+        s.relaxed = true;
+        const std::optional<Separation> path = findSlidePath(g.puz, g.pr(), *g.start, s);
+        REQUIRE(path.has_value());
+        CHECK(path->getMoves() == 1);
+        checkGridPath(g, *path);
+        CHECK(s.relaxedMoves == 0);
+        CHECK(s.addedMoves == 0);
+      }
+      // every stop told apart, the board has its model and its ranked keys
+      SlideRankSet all;
+      all.every = true;
+      checkRanks(checkCellRanks(g.puz, g.pr(), *g.start, cellSearch(), all));
+      SlideSearch ranked = nestedSearch(3);
+      ranked.ranked = true;
+      const std::optional<Separation> path = findSlidePath(g.puz, g.pr(), *g.start, ranked);
+      REQUIRE(path.has_value());
+      CHECK(ranked.rankedKeys);
+      CHECK(path->getMoves() == 1);
+    }
   }
   SECTION("small pieces whose stops in a cell are not searched as one") {
     // rings: a piece with a hole of its own has no loose stops (decision 0031)

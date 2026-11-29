@@ -244,7 +244,8 @@ def test_sliding() -> None:
     check("--slide-meeting-only --json", j.get("solutions") == 0 and j.get("dotlevel") is None and
           "cut" not in j and met.get("starts") == 1 and met.get("moves") == 47 and
           met.get("fromStart", 0) > 0 and met.get("fromGoal", 0) > 0 and
-          met.get("fromStart", 0) + met.get("fromGoal", 0) == 47, f"{r.returncode} {r.stdout!r}")
+          met.get("fromStart", 0) + met.get("fromGoal", 0) == 47 and "relaxed" not in met,
+          f"{r.returncode} {r.stdout!r}")
     # stopped at a depth it is saved as its own search: one that keeps every
     # level begins anew beside it, and the same command carries it on
     r = run("--json", "--nested-slides", "--slide-trace", "--slide-window", "3", "--slide-max-depth", "12",
@@ -416,6 +417,40 @@ def test_sliding() -> None:
               "relaxed: 2 moves in the relaxed puzzle, 1 added to make its path the board's: at most 1 "
               "more than the fewest\nlevel: 3\n" in r.stdout and "1 solutions" in r.stdout,
               r.stdout[-400:])
+    # asked for the meeting alone, the relaxed search tells the relaxed
+    # puzzle's moves (2), which the board's (3) are no fewer than: said in
+    # every line, and in the JSON's "met"
+    r = run("-d", "--nested-slides", "--optimized-paths", "--slide-trace", "--slide-relaxed",
+            "--slide-window", "3", "--slide-meeting-only", heart)
+    check("--slide-relaxed --slide-meeting-only", r.returncode == 0 and "0 solutions" in r.stdout and
+          "met: 2 moves in the relaxed puzzle (1 from the start, 1 from the goal): the board takes "
+          "no fewer\n" in r.stdout and "met: 2 moves (" not in r.stdout and
+          "1 start layout(s) slide to the goal, in 2 moves or more: the two ends of the relaxed "
+          "puzzle's search met after 2, and the board takes no fewer. --slide-meeting-only ends "
+          "the search there, so no path is made\n" in r.stdout and
+          "so the relaxed puzzle's goal is 2 moves from its start, and the board's no fewer ("
+          in r.stderr and "so the goal is" not in r.stderr, f"{r.returncode} {r.stdout!r} {r.stderr[-600:]!r}")
+    r = run("--json", "--nested-slides", "--optimized-paths", "--slide-relaxed", "--slide-window", "3",
+            "--slide-meeting-only", heart)
+    j = json.loads(r.stdout) if r.returncode == 0 else {}
+    met = j.get("met") or {}
+    check("--slide-relaxed --slide-meeting-only --json", j.get("solutions") == 0 and
+          met.get("starts") == 1 and met.get("moves") == 2 and met.get("relaxed") is True and
+          "relaxedMoves" not in j, f"{r.returncode} {r.stdout!r}")
+    # ranked keys asked for as well: the same relaxed search, saved under one
+    # name (stopped with both options, carried on with the relaxed puzzle alone)
+    r = run("--json", "--nested-slides", "--optimized-paths", "--slide-trace", "--slide-relaxed",
+            "--slide-ranked", "--slide-max-depth", "1", heart)
+    j = json.loads(r.stdout) if r.returncode == 0 else {}
+    check("--slide-relaxed --slide-ranked, stopped", j.get("cut") == 1 and j.get("saved") is True and
+          len({name.split("/")[0] for name, _, _ in files()}) == 1,
+          f"{r.returncode} {r.stdout!r} {files()}")
+    r = run("--json", "--nested-slides", "--optimized-paths", "--slide-trace", "--slide-relaxed", heart)
+    j = json.loads(r.stdout) if r.returncode == 0 else {}
+    check("--slide-relaxed carries on the search saved with --slide-ranked too",
+          j.get("dotlevel") == "3" and j.get("relaxedMoves") == 2 and
+          "INFO: Carried on the saved search in " in r.stderr and files() == [],
+          f"{r.returncode} {r.stdout!r} {files()}")
     r = run("-q", "-d", "--partial-nested", nested)
     check("partially nested", "1 solutions" in r.stdout, r.stdout)
     # optimized paths: a 4x5 tray fits no grid, so every stop is searched;

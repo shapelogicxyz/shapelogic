@@ -502,18 +502,21 @@ Result<WindowConversion> convertToWindow(const std::filesystem::path& full,
   std::filesystem::path making = windowed;
   making += ".making";
   std::filesystem::remove_all(making, ec);
-  const auto undo = [&](const std::string& why) {
+  const auto undo = [&](const std::string& why, Errc code = Errc::IoError) {
     std::error_code ignored;
     std::filesystem::remove_all(making, ignored);
-    return fail(Errc::IoError, why);
+    return fail(code, why);
   };
   if (!std::filesystem::create_directories(making, ec) || ec) {
     return undo("the folder " + windowed.string() + " could not be made" +
                 (ec ? ": " + ec.message() : std::string()));
   }
+  // the levels' files as they are: all there, and how much they take
+  std::vector<std::uintmax_t> sizes;
+  std::uint64_t allBytes = 0;
+  std::uint64_t largest = 0;
   for (const std::string& name : names) {
     const std::filesystem::path from = full / name;
-    const std::filesystem::path to = making / name;
     if (!std::filesystem::is_regular_file(from, ec)) {
       return undo(from.string() + ", a level the search names, is missing");
     }
@@ -521,12 +524,30 @@ Result<WindowConversion> convertToWindow(const std::filesystem::path& full,
     if (ec) {
       return undo(from.string() + " could not be read: " + ec.message());
     }
+    sizes.push_back(bytes);
+    allBytes += bytes;
+    largest = std::max<std::uint64_t>(largest, bytes);
+  }
+  if (recode && recode.room) {
+    // written again they take disk of their own: is there room?
+    if (const std::optional<std::string> no = recode.room(allBytes, largest)) {
+      return undo(*no);
+    }
+  }
+  for (std::size_t at = 0; at < names.size(); at++) {
+    const std::string& name = names[at];
+    const std::filesystem::path from = full / name;
+    const std::filesystem::path to = making / name;
+    const std::uintmax_t bytes = sizes[at];
     if (recode) {
       // in the window search's keys: a file of its own
-      const Result<std::uint64_t> written = recode(from, to);
+      const Result<std::uint64_t> written = recode.write(from, to);
       if (!written) {
+        // (stopped: Errc::InvalidState, for the caller to tell from a failure)
         return undo(from.string() + " could not be written again in " + windowed.string() +
-                    ": " + written.error().message);
+                        ": " + written.error().message,
+                    written.error().code == Errc::InvalidState ? Errc::InvalidState
+                                                               : Errc::IoError);
       }
       out.recoded++;
       out.files++;

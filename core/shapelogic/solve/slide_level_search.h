@@ -1106,6 +1106,7 @@ class LevelSearch {
     }
     meeting.fromStart = fwd_.depth;
     meeting.fromGoal = bwd_.depth;
+    meeting.relaxed = s_.relaxed;
     return meeting;
   }
 
@@ -2083,10 +2084,14 @@ class LevelSearch {
         // no levels to trace a path back through: where the ends met
         metAt_ = s_.decode(*met);
         search_.meeting = meetingAt(metAt_);
+        // (the relaxed puzzle's moves are a lower bound of the board's)
         tellLog(LogLevel::Info,
                 "The two ends of the search met: the start end " + std::to_string(fwd_.depth) +
-                    " moves deep, the goal end " + std::to_string(bwd_.depth) + ", so the goal is " +
-                    std::to_string(depthNow()) + " moves from the start (" +
+                    " moves deep, the goal end " + std::to_string(bwd_.depth) +
+                    (s_.relaxed ? ", so the relaxed puzzle's goal is " + std::to_string(depthNow()) +
+                                      " moves from its start, and the board's no fewer ("
+                                : ", so the goal is " + std::to_string(depthNow()) +
+                                      " moves from the start (") +
                     std::to_string(visited_.load()) + " arrangements visited). " +
                     (search_.meetingOnly
                          ? "With a window of levels there is no path to give."
@@ -2844,8 +2849,12 @@ std::uint64_t searchKeyOf(const SlideBoard& b, const SlideSpace<Key>& space, std
     f.u32(kPackedFormat);
   }
   // ranked keys asked for: a search of its own whether or not the board has
-  // them (as the window, below), so a search without them never takes it up
-  if (naming.ranked) {
+  // them (as the window, below), so a search without them never takes it up.
+  // But for the relaxed puzzle's search, whose keys are the relaxed ranks
+  // whether or not ranked keys were asked for: the option plays no part in
+  // it and none in its name (Efficiency mode asks for both, and carries on
+  // a search saved with the relaxed puzzle alone).
+  if (naming.ranked && !space.relaxed) {
     f.u32(kRankedFormat);
     f.flag(space.ranked);
   }
@@ -3047,12 +3056,37 @@ bool unrankedFullSaved(const SlideBoard& b, const TableForm& form, const SlideSe
 // `pool`, sorted again in runs (in a folder of their own beside `out`, gone
 // once the level is whole: they take what the level takes again, and
 // more) and merged. The bytes `out` came to, or why it could not be made.
-// `in` is only read.
+// `in` is only read. A stop of `stop`, a pause as an abort, ends it between
+// two grabs of the level's blocks, in its merge or between the merge's
+// parts (Errc::InvalidState): nothing of `out` or its runs is left. `tell`,
+// when set, hears the level's arrangements as they are made whole and then
+// merged (SlidePhase::Merging).
 template <class From, class To>
 Result<std::uint64_t> recodeLevel(const SlideSpace<From>& from, const SlideSpace<To>& to,
                                   const std::filesystem::path& in, const std::filesystem::path& out,
                                   ThreadPool& pool, unsigned int threads, std::uint64_t budget,
-                                  int compression) {
+                                  int compression, const StopToken& stop,
+                                  SlidePhaseProgress* tell) {
+  const auto stopped = [] { return fail(Errc::InvalidState, "the search was stopped"); };
+  if (stop.stopRequested()) {
+    return stopped();
+  }
+  // the part told ends with the level, however it ends
+  class Told {
+   public:
+    explicit Told(SlidePhaseProgress* tell) : tell_(tell) {}
+    Told(const Told&) = delete;
+    Told& operator=(const Told&) = delete;
+    ~Told() {
+      if (tell_ != nullptr) {
+        tell_->end();
+      }
+    }
+
+   private:
+    SlidePhaseProgress* tell_;
+  };
+  const Told told(tell);
   levels::KeySet<From> source;
   // the saved search's file: never deleted, whatever happens here
   class Keep {
@@ -3069,6 +3103,9 @@ Result<std::uint64_t> recodeLevel(const SlideSpace<From>& from, const SlideSpace
   const Keep keep(source);
   if (!source.open(in)) {
     return fail(Errc::IoError, "it could not be read, or is not a whole level file");
+  }
+  if (tell != nullptr) {
+    tell->begin(SlidePhase::Merging, source.size());
   }
   SearchFolder runs{std::string(), 0};
   runs.dir = out;
@@ -3098,6 +3135,10 @@ Result<std::uint64_t> recodeLevel(const SlideSpace<From>& from, const SlideSpace
     std::array<int, CellModel::kMaxPieces> rows{};
     const std::size_t blocks = source.blocks();
     while (!failed.load(std::memory_order_relaxed)) {
+      if (stop.stopRequested()) {
+        failed.store(true);
+        break;
+      }
       const std::size_t b0 = nextBlock.fetch_add(kBlocksPerGrab);
       if (b0 >= blocks) {
         break;
@@ -3106,6 +3147,9 @@ Result<std::uint64_t> recodeLevel(const SlideSpace<From>& from, const SlideSpace
         if (!reader.block(blk, keys)) {
           failed.store(true);
           break;
+        }
+        if (tell != nullptr) {
+          tell->done.fetch_add(keys.size(), std::memory_order_relaxed);
         }
         for (const From k : keys) {
           from.positions(k, rows.data());
@@ -3134,6 +3178,9 @@ Result<std::uint64_t> recodeLevel(const SlideSpace<From>& from, const SlideSpace
   if (unknown.load()) {
     return fail(Errc::InvalidArgument, "it holds an arrangement the ranked keys cannot tell");
   }
+  if (stop.stopRequested()) {
+    return stopped();
+  }
   if (failed.load()) {
     return fail(Errc::IoError, store.error.empty() ? std::string("it could not be read")
                                                    : store.error);
@@ -3144,7 +3191,14 @@ Result<std::uint64_t> recodeLevel(const SlideSpace<From>& from, const SlideSpace
     b->runs.clear();
   }
   m.kept = true;
+  // (a pause ends it as an abort does: nothing made here is kept by a stop)
+  m.abort = &stop;
+  m.abortOnPause = true;
+  m.tell = tell;
   if (!runMerge(m, store, pool, threads)) {
+    if (stop.stopRequested()) {
+      return stopped();
+    }
     return fail(Errc::IoError, store.error.empty() ? std::string("its runs could not be merged")
                                                    : store.error);
   }
@@ -3153,6 +3207,9 @@ Result<std::uint64_t> recodeLevel(const SlideSpace<From>& from, const SlideSpace
     return fail(Errc::IoError, "the file could not be made");
   }
   for (SetPtr<To>& part : m.parts) {
+    if (stop.stopRequested()) {
+      return stopped();
+    }
     if (!part->reload() || !level.appendSet(*part)) {
       return fail(Errc::IoError, "the file could not be written");
     }
@@ -3208,6 +3265,24 @@ bool windowFromSaved(const NamedSpace<Key>& named, std::uint64_t fullKey, SlideS
   const Result<WindowConversion> made =
       convertToWindow(full, windowFolder.place(), window, named.problemKey, fullKey, named.name,
                       search.copySavedLevels, recode);
+  if (!made && made.error().code == Errc::InvalidState) {
+    // Stopped while its levels were written again (recodeLevel): nothing of
+    // the search with the window is left, and the saved search that keeps
+    // every level is as it was, for the next run to begin from again. An
+    // abort leaves it too: it is another search's, not this one's to throw
+    // away.
+    const bool abort = search.stop.kind() == StopKind::Abort;
+    search.outcome = SlideOutcome::Stopped;
+    search.saved = !abort;
+    if (search.onLog) {
+      search.onLog(LogLevel::Info,
+                   std::string(abort ? "The search was aborted" : "The search stopped") +
+                       " while the levels of the saved search in " + full.string() +
+                       " were written again for a window of levels: nothing of that is kept, "
+                       "and the saved search is left as it was.");
+    }
+    return false;
+  }
   if (!made) {
     refuseFromSaved(search,
                     "The saved search could not be carried on with a window of levels: " +
@@ -3237,9 +3312,24 @@ bool windowFromSaved(const NamedSpace<Key>& named, std::uint64_t fullKey, SlideS
   return true;
 }
 
+// The disk the levels of a saved search take while they are written again
+// in ranked keys (recodeLevel), from the bytes they take as they are and
+// those of the largest: the files written (ranked keys take fewer bytes
+// than the keys they are made from, so no more than the files as they are)
+// and, while a level is written, its sorted runs and their merge, about
+// the level twice again.
+inline std::uint64_t recodeDiskNeed(std::uint64_t bytes, std::uint64_t largest) {
+  return bytes + 2 * largest;
+}
+
 // windowFromSaved from the saved search `full` without ranked keys
 // (unrankedFullSaved), its levels written again in `named`'s ranked keys
-// (recodeLevel) on the search's threads.
+// (recodeLevel) on the search's threads: refused before anything is
+// written when the disk the search may take has no room for them
+// (recodeDiskNeed against diskBudgetFor), told as the taking up of a saved
+// search (SlideSearch::pickingUpSince, and each level as a merge), and
+// ended by the search's stop token, a pause or an abort, with nothing
+// left of it and the saved search as it was.
 template <class Full, class Key>
 bool windowFromUnranked(const NamedSpace<Full>& full, const NamedSpace<Key>& named,
                         SlideSearch& search) {
@@ -3255,12 +3345,46 @@ bool windowFromUnranked(const NamedSpace<Full>& full, const NamedSpace<Key>& nam
   const std::uint64_t budget =
       search.maxMemoryStates != 0 ? search.maxMemoryStates * kLevelStateKeys * sizeof(Key)
                                   : memoryBudget(search.memoryBytes, search.highMemory);
-  const LevelRecode recode = [&](const std::filesystem::path& from,
-                                 const std::filesystem::path& to) {
-    return recodeLevel(full.space, named.space, from, to, *pool, threads, budget,
-                       search.compression);
+  LevelRecode recode;
+  recode.room = [&](std::uint64_t bytes, std::uint64_t largest) -> std::optional<std::string> {
+    const std::uint64_t need = recodeDiskNeed(bytes, largest);
+    const DiskBudget disk = diskBudgetFor(search.workDir, search.diskBudget);
+    if (need <= disk.bytes) {
+      return std::nullopt;
+    }
+    const std::string reason = diskBudgetReason(disk);
+    search.diskHeldToFree = disk.heldToFree;
+    return "its newest levels, " + bytesText(bytes) +
+           ", have to be written again in ranked keys, which takes up to " + bytesText(need) +
+           " on the disk, more than the " + bytesText(disk.bytes) + " the search may use in " +
+           search.workDir + (reason.empty() ? "" : " (" + reason + ")");
   };
-  return windowFromSaved(named, full.name, search, recode);
+  recode.write = [&](const std::filesystem::path& from,
+                     const std::filesystem::path& to) -> Result<std::uint64_t> {
+    Result<std::uint64_t> written = recodeLevel(full.space, named.space, from, to, *pool, threads,
+                                                budget, search.compression, search.stop,
+                                                search.phase);
+    if (written && search.onLog) {
+      std::error_code ec;
+      const std::uintmax_t was = std::filesystem::file_size(from, ec);
+      search.onLog(LogLevel::Debug,
+                   "The level " + from.filename().string() +
+                       " of the saved search is written again in ranked keys: " +
+                       bytesText(*written) + (ec ? std::string() : ", " + bytesText(was) +
+                                                                       " as it was") +
+                       ".");
+    }
+    return written;
+  };
+  // (taking up a saved search: no move is searched yet)
+  if (search.pickingUpSince != nullptr) {
+    search.pickingUpSince->store(slideClockMs(), std::memory_order_relaxed);
+  }
+  const bool made = windowFromSaved(named, full.name, search, recode);
+  if (search.pickingUpSince != nullptr) {
+    search.pickingUpSince->store(0, std::memory_order_relaxed);
+  }
+  return made;
 }
 
 // The slide search over position tables: a move is a flood fill over the

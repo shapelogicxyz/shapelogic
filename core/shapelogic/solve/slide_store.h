@@ -393,6 +393,10 @@ struct Merge {
   // marked failed, and what it made is let go. A pause is not heard: the
   // level's merge is finished, so that its expansion is not thrown away.
   const StopToken* abort = nullptr;
+  // With `abort`: a pause ends the merge as an abort does. For a merge
+  // whose work any stop throws away (recodeLevel: the levels of a saved
+  // search written again, begun again by the next run).
+  bool abortOnPause = false;
   // With `filter`: also count, for each of its sets, the keys found in it
   // (droppedIn; a search with a window of levels watches its oldest).
   bool perFilter = false;
@@ -455,6 +459,7 @@ bool runMerge(Merge<Key>& m, SetStore<Key>& store, ThreadPool& pool, unsigned in
       stage.tell = m.tell;
       stage.counted = true;
       stage.abort = m.abort;
+      stage.abortOnPause = m.abortOnPause;
       if (!runMerge(stage, store, pool, threads, kMaxMergeInputs / 4)) {
         return false;
       }
@@ -662,7 +667,8 @@ bool runMerge(Merge<Key>& m, SetStore<Key>& store, ThreadPool& pool, unsigned in
         }
         taken = 0;
         if (aborted.load(std::memory_order_relaxed) ||
-            (m.abort != nullptr && m.abort->kind() == StopKind::Abort)) {
+            (m.abort != nullptr && (m.abortOnPause ? m.abort->stopRequested()
+                                                   : m.abort->kind() == StopKind::Abort))) {
           // the part made so far goes with `set`
           aborted.store(true, std::memory_order_relaxed);
           return;
@@ -1006,13 +1012,24 @@ struct WindowConversion {
   unsigned int recoded = 0;
 };
 
-// Writes the level file `from` of a saved search that keeps every level
-// again as `to`, in the keys of the search with a window of levels made
-// from it (ranked keys, from a search that is not ranked: LevelSearch's
-// recodeLevel). The bytes `to` came to, or why it could not be written;
-// `from` is never written to.
-using LevelRecode = std::function<Result<std::uint64_t>(const std::filesystem::path& from,
-                                                         const std::filesystem::path& to)>;
+// How convertToWindow writes the levels of a saved search that keeps every
+// level again in the keys of the search with a window of levels made from
+// it (ranked keys, from a search that is not ranked: LevelSearch's
+// recodeLevel). Empty (no `write`): the levels are linked or copied.
+struct LevelRecode {
+  // Writes the level file `from` again as `to`: the bytes `to` came to, or
+  // why it could not be written (Errc::InvalidState: the search was
+  // stopped). `from` is never written to.
+  std::function<Result<std::uint64_t>(const std::filesystem::path& from,
+                                      const std::filesystem::path& to)>
+      write;
+  // When set, asked once before any level is written, with the bytes the
+  // levels to write again take as they are and those of the largest of
+  // them: why they cannot be written (no room on the disk), or nothing.
+  std::function<std::optional<std::string>(std::uint64_t bytes, std::uint64_t largest)> room;
+
+  explicit operator bool() const { return static_cast<bool>(write); }
+};
 
 // The search with a window of `window` levels (LevelSearch's own window,
 // at least kSlideMinWindow) and the name `windowKey` made from the saved
@@ -1027,7 +1044,9 @@ using LevelRecode = std::function<Result<std::uint64_t>(const std::filesystem::p
 // that is not such a search, Errc::IoError for a file that could not be
 // linked or copied, or a state that could not be written); then `windowed`
 // is not left behind. With `recode` each level is written again by it in
-// the window search's keys, neither linked nor copied.
+// the window search's keys, neither linked nor copied, once it says there
+// is room for them; a recode that was stopped ends the conversion with
+// Errc::InvalidState, `windowed` not left behind either.
 Result<WindowConversion> convertToWindow(const std::filesystem::path& full,
                                          const std::filesystem::path& windowed,
                                          unsigned int window, std::uint64_t problemKey,

@@ -80,7 +80,11 @@ struct CellBoard {
 // Proven from the tables besides the above: every small piece with two
 // stops or more in a cell has its loose position there, and those stops
 // are one move apart with nothing else in the cell (joined by steps that
-// stay inside it), so that the piece moves from any of them as from one.
+// stay inside it), so that the piece moves from any of them as from one;
+// and no stop of a small piece lies inside the outline of a block in a cell
+// the block does not fill (a U, a C, an H or a ring round a cell), so that a
+// small piece in a cell with no block is nested in none and a block carries
+// only what sits in the cells it fills.
 class CellModel {
  public:
   // The most cells and pieces a model has (the cells are bits of a word).

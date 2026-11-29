@@ -410,3 +410,63 @@ TEST_CASE("search names: every option of the naming list changes a search's name
   relaxed.oneEnd = true;
   CHECK(nameOf(relaxed) == plain);
 }
+
+// The relaxed puzzle's search is keyed by the relaxed ranks whether or not
+// ranked keys are asked for, so that option plays no part in the search
+// and none in its name (docs/SLIDE-EFFICIENCY-PLAN.md, checkpoint B,
+// finding 5): Efficiency mode asks for both, and must carry on a search
+// saved with the relaxed puzzle alone. Where the search is not the relaxed
+// puzzle's (a board that has none), the two options name it as ever, each
+// for itself.
+TEST_CASE("search names: ranked keys are no part of the name of the relaxed puzzle's search",
+          "[sliding][names]") {
+  // the hand-made cell board of the relaxed puzzle's tests, on a grid of 6
+  Puzzle heart = test::loadFixture("sliding/slide_relaxed_heart.xmpuzzle");
+  const Assembly heartStart = starts(heart, 0, 1).front();
+  const auto named = [&](bool relaxed, bool ranked, unsigned int window) {
+    sliding::SlideSearch s;
+    s.nested = true;
+    s.grid = 6;
+    s.relaxed = relaxed;
+    s.ranked = ranked;
+    s.window = window;
+    return sliding::searchName(heart, heart.getProblem(0), heartStart, s);
+  };
+  for (const unsigned int window : {0U, 3U}) {
+    INFO("window " << window);
+    const sliding::SlideSearchName relaxed = named(true, false, window);
+    const sliding::SlideSearchName both = named(true, true, window);
+    const sliding::SlideSearchName ranked = named(false, true, window);
+    const sliding::SlideSearchName plain = named(false, false, window);
+    REQUIRE(relaxed.relaxed);
+    REQUIRE(both.relaxed);
+    CHECK_FALSE(relaxed.folder.empty());
+    // one search, one name
+    CHECK(both.folder == relaxed.folder);
+    // and the others as ever: each a search of its own
+    CHECK(ranked.rankedKeys);
+    CHECK_FALSE(ranked.relaxed);
+    CHECK_FALSE(plain.rankedKeys);
+    CHECK(std::set<std::string>{relaxed.folder, ranked.folder, plain.folder}.size() == 3);
+  }
+  CHECK(named(true, true, 3).folder != named(true, true, 0).folder);
+  // pinned, as the names above are
+  CHECK(named(true, false, 0).folder == "slide-a571a8aed70cc8e7");
+  CHECK(named(true, true, 3).folder == "slide-0f8c15474114a4c7");
+
+  // a board with no relaxed search (no grid of cells): asked for both, the
+  // search is not the one asked for the relaxed puzzle alone
+  Puzzle klotski = test::loadFixture("sliding/slide_klotski.xmpuzzle");
+  const Assembly start = starts(klotski, 0, 1).front();
+  const auto of = [&](bool relaxed, bool ranked) {
+    sliding::SlideSearch s;
+    s.nested = true;
+    s.relaxed = relaxed;
+    s.ranked = ranked;
+    return sliding::searchName(klotski, klotski.getProblem(0), start, s);
+  };
+  CHECK_FALSE(of(true, true).relaxed);
+  CHECK(std::set<std::string>{of(true, true).folder, of(true, false).folder,
+                              of(false, true).folder, of(false, false).folder}
+            .size() == 4);
+}

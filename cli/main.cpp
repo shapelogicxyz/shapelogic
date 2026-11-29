@@ -380,6 +380,20 @@ sl::sliding::SlideSearch slideSearch(const Options& o, sl::ThreadPool* pool, int
 // save, what the disk has room for, and why a search stopped short).
 // `search` is the one searched (the lines read what the search says of its
 // key).
+// The line for a search that ended where its two ends met
+// (--slide-meeting-only). The relaxed puzzle's moves (--slide-relaxed) are
+// said to be its own: the board takes no fewer, and may take more.
+void printMet(const sl::sliding::SlideMeeting& m) {
+  if (m.relaxed) {
+    std::printf("met: %u moves in the relaxed puzzle (%u from the start, %u from the goal): "
+                "the board takes no fewer\n",
+                m.fromStart + m.fromGoal, m.fromStart, m.fromGoal);
+  } else {
+    std::printf("met: %u moves (%u from the start, %u from the goal)\n",
+                m.fromStart + m.fromGoal, m.fromStart, m.fromGoal);
+  }
+}
+
 void traceSlide(const Options& o, sl::sliding::SlideSearch& search) {
   if (!o.slideTrace) {
     return;
@@ -532,6 +546,9 @@ struct JsonTotals {
   unsigned int slideMet = 0;
   unsigned int slideMetStart = 0;
   unsigned int slideMetGoal = 0;
+  // Those moves are the relaxed puzzle's (--slide-relaxed): the board's
+  // fewest are no fewer.
+  bool slideRelaxedMet = false;
   // Sliding with --slide-window-from-saved: the starts carried on in this run
   // from a saved search that keeps every level.
   unsigned int slideFromSaved = 0;
@@ -876,6 +893,8 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
     unsigned int slideMet = 0;
     unsigned int slideMetStart = 0;
     unsigned int slideMetGoal = 0;
+    // the search that met was the relaxed puzzle's (--slide-relaxed)
+    bool slideRelaxedMet = false;
     // --slide-window-from-saved: the starts carried on from a saved search
     // that keeps every level, and why one could not be (nothing searched)
     unsigned int slideFromSaved = 0;
@@ -1012,9 +1031,9 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
                 slideMetGoal = m.fromGoal;
               }
               slideMet++;
+              slideRelaxedMet = slideRelaxedMet || m.relaxed;
               if (!o.json && (!o.quiet || o.allProblems)) {
-                std::printf("met: %u moves (%u from the start, %u from the goal)\n",
-                            m.fromStart + m.fromGoal, m.fromStart, m.fromGoal);
+                printMet(m);
               }
             }
             if (search.outcome == sl::sliding::SlideOutcome::Disk) {
@@ -1129,6 +1148,7 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
           json.slideMetGoal = slideMetGoal;
         }
         json.slideMet += slideMet;
+        json.slideRelaxedMet = json.slideRelaxedMet || slideRelaxedMet;
       }
       json.slideFromSaved += slideFromSaved;
       json.slideRelaxed += slideRelaxed;
@@ -1164,10 +1184,20 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
           }
         } else if (slideMet > 0) {
           // not "no solution": the goal is reached, the path is not made
-          std::printf("%u start layout(s) slide to the goal, in %u moves%s: the two ends of "
-                      "the search met. --slide-meeting-only ends the search there, so no path "
-                      "is made\n",
-                      slideMet, slideMetStart + slideMetGoal, slideMet > 1 ? " or more" : "");
+          // (the relaxed puzzle's moves: the board's are no fewer)
+          if (slideRelaxedMet) {
+            std::printf("%u start layout(s) slide to the goal, in %u moves or more: the two "
+                        "ends of the relaxed puzzle's search met after %u%s, and the board "
+                        "takes no fewer. --slide-meeting-only ends the search there, so no "
+                        "path is made\n",
+                        slideMet, slideMetStart + slideMetGoal, slideMetStart + slideMetGoal,
+                        slideMet > 1 ? " at the fewest" : "");
+          } else {
+            std::printf("%u start layout(s) slide to the goal, in %u moves%s: the two ends of "
+                        "the search met. --slide-meeting-only ends the search there, so no path "
+                        "is made\n",
+                        slideMet, slideMetStart + slideMetGoal, slideMet > 1 ? " or more" : "");
+          }
         } else if (solutions == 0 && assemblies > 0 && slideGrid > 1) {
           std::printf("no solution with optimized paths (a %d-cell grid); a full search may "
                       "find one\n",
@@ -1201,11 +1231,13 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
       std::printf(",\"cut\":%u,\"reason\":\"%s\",\"saved\":%s", json.slideCut,
                   jsonText(json.slideReason).c_str(), json.slideSaved ? "true" : "false");
     }
-    // only when a search with --slide-meeting-only met: the fewest moves, by end
+    // only when a search with --slide-meeting-only met: the fewest moves, by
+    // end; "relaxed" only when they are the relaxed puzzle's (--slide-relaxed),
+    // which the board's are no fewer than
     if (json.slideMet > 0) {
-      std::printf(",\"met\":{\"starts\":%u,\"moves\":%u,\"fromStart\":%u,\"fromGoal\":%u}",
+      std::printf(",\"met\":{\"starts\":%u,\"moves\":%u,\"fromStart\":%u,\"fromGoal\":%u%s}",
                   json.slideMet, json.slideMetStart + json.slideMetGoal, json.slideMetStart,
-                  json.slideMetGoal);
+                  json.slideMetGoal, json.slideRelaxedMet ? ",\"relaxed\":true" : "");
     }
     // only when a start was carried on from a saved search that keeps every level
     if (json.slideFromSaved > 0) {
@@ -1247,9 +1279,7 @@ int retakeSliding(const Options& o, const sl::Puzzle& puzzle) {
       if (!path) {
         // the ends met in a search asked for the meeting alone: no path
         if (search.outcome == sl::sliding::SlideOutcome::Met && search.meeting && !o.quiet) {
-          std::printf("met: %u moves (%u from the start, %u from the goal)\n",
-                      search.meeting->fromStart + search.meeting->fromGoal,
-                      search.meeting->fromStart, search.meeting->fromGoal);
+          printMet(*search.meeting);
         }
         continue;
       }

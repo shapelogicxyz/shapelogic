@@ -208,7 +208,7 @@ From AGENTS.md, CLAUDE.md and the user's standing instructions.
 - [x] Stage 6: ranked keys in the level search (Opus 5.5 High)
 - [x] Stage 7: relaxed mode: moves both ways (Fable 5.2 High)
 - [x] Stage 8: replaying a relaxed path (Opus 5.5 High)
-- [ ] Checkpoint B: review of stages 5 to 8 (Fable 5.2 High)
+- [x] Checkpoint B: review of stages 5 to 8 (Fable 5.2 High; fixes under stage 8)
 - [ ] Stage 9: levels made in parts (Fable 5.2 High)
 - [ ] Stage 10: Efficiency mode in the app (Opus 5.5 High)
 - [ ] Stage 11: a long run on 8 Heart, the decision record (Opus 5.5 High)
@@ -1547,6 +1547,156 @@ CLI's `--json` check); the session's note is stage 10's (the data is there);
 beyond the stage, the log lines, the CLI's `relaxed:` wording and
 `slideRelaxedPaths()`.
 
+Checkpoint B fixes (2026-11-29): the six findings of the review of stages 5
+to 8 (at c8d1564), each seen again in the code, and the two bugs seen in the
+reviewer's scratch test before anything was changed (the U block: the board 1
+move, the relaxed search NoPath, `checkSlideRelaxed` 2 moves missing; the
+group beside an upright domino: `assertion failed: r.has_value()`,
+slide_space.h:807).
+(1) A block that goes round a cell it does not fill (must-fix). The cause:
+the block holds the small piece in that cell at every stop (it lies in the
+block's outline), in a cell the model takes for an empty one, so the piece
+is loose and in the block's group at once, and `relaxedGroup` placed it as
+an obstacle in the way of its own group: no move told. Refused, as the
+finding says is the safe default: the relaxed model (`CellModel::make`,
+`relaxed`) proves one thing more from the tables, that no stop of a small
+piece lies wholly inside the outline of a block's place in a cell that place
+does not fill (wholly: relaxed searches have no partial nesting), else no
+relaxed search, with why ("piece 2 fits inside the outline of piece 1 in a
+cell that block does not fill"), and the search runs as without the option.
+So a small piece alone in a cell is nested in none, which `relaxedAt`
+assumed. The cell model itself and ranked keys tell every stop and keep
+such boards. The Heart boards are taken as before: Board 1 61 bits relaxed
+and 63 ranked, 6 Heart 37 and 41 (the CLI on the copies in `tmp/`).
+(2) The first flood of `relaxedGroup` (should-fix): it goes against the
+cells every stop of a loose piece covers, so it can bring the group over
+that piece's cell where each of its stops lies on the group (a block with
+no pocket for it there, or one whose pocket holds a piece of the group): no
+arrangement of the model, and `encode` asserted. That flood now ranks with
+`rankOf` (`SlideMover::unplaced_`): such a shift is passed through and
+tells no stop (`untold_`); the group has then come near the piece's other
+cells (asserted), so its moves are worked out with the piece placed, where
+the shift is never reached. Tolerated, not refused: `twoStopUnitBoard` and
+boards like it stay relaxed.
+(3) The levels of a saved search written again in ranked keys
+(`recodeLevel`, should-fix): it takes the search's `StopToken` and
+`SlidePhaseProgress`; a stop, a pause as an abort, ends it between two
+grabs of the level's blocks, in its merge (`Merge::abort` with the new
+`Merge::abortOnPause`: nothing made there is kept by a pause either) or
+between the merge's parts, `convertToWindow` removes its `.making` folder
+(`Errc::InvalidState` tells the stop from a failure), and the search ends
+Stopped, `saved` unless aborted, nothing searched, the saved search that
+keeps every level left as it was by an abort too (it is another search's).
+Told as the taking up of a saved search (`pickingUpSince`) and each level
+as a merge (`SlidePhase::Merging`: its arrangements ranked, then merged),
+with a debug line a level. Before any level is written the disk is asked
+(`LevelRecode` is now a struct, `write` and `room`): the files as they are
+plus twice the largest (`recodeDiskNeed`: the files written, and a level's
+runs and merge) against `diskBudgetFor(workDir, diskBudget)`; with no room
+it is refused as any conversion is (Disk, `fromSavedRefused`, the saved
+search kept, `diskHeldToFree` as the budget says).
+(4) A relaxed search asked for the meeting alone (should-fix): the count is
+said to be the relaxed puzzle's, which the board's moves are no fewer than:
+`SlideMeeting::relaxed`; the log line ("so the relaxed puzzle's goal is N
+moves from its start, and the board's no fewer"); the CLI's `met:` line
+("met: N moves in the relaxed puzzle (...): the board takes no fewer"; `-x`
+too) and its summary line; `--json` `met` gets `"relaxed":true` (only
+then); the session's note ("in N or more moves: the two ends of the
+relaxed puzzle's search met after N, and the board takes no fewer"). The
+help text of `--slide-meeting-only` and the guide's command-line page say
+it.
+(5) The name of a relaxed search (minor): `searchKeyOf` leaves the ranked
+option out when the search is the relaxed puzzle's (its keys are the
+relaxed ranks either way), so `--slide-relaxed` and `--slide-relaxed
+--slide-ranked` are one saved search, and a window search asked for both
+finds the full relaxed search saved with either (`savedForWindow` names it
+over the same tables). Where the search is not the relaxed puzzle's the
+two options name it as before, each for itself, and `SlideNaming` (the
+session's refusal) still lists both. A relaxed search saved by stage 7 or 8
+with both options is not found under its old name: they were never
+released, and are not kept readable.
+(6) The window's edge count (minor): stage 11's Work says that a block with
+three or more pockets closing round two pieces may repeat an arrangement 3
+levels back, so the run with `--slide-window 4` is what decides.
+Tests added. `test_slide_cells.cpp`: "a search that cannot be the relaxed
+puzzle's" has the section "a block that goes round a cell it does not fill"
+(`roundBlockBoard`: a U, a ring, an H and a C: refused with why, the 1 move
+found with and without a window, the exact model and ranked keys kept);
+`groupOverLooseBoard` (the reviewer's second board) in the quick relaxed
+moves and relaxed search cases; "the relaxed moves of boards with blocks of
+any shape are their own" (0.7 s; and "of more boards", `[slow]`, 7 s):
+`pocketBoard(seed)`, blocks of any footprint, their cells whole or with one
+of eleven pockets, and small pieces of four shapes: 180 and 1,221 boards
+with a relaxed search checked exhaustively (`checkSlideRelaxed`: every
+count of a difference 0), 13 and 88 refused for a block round a small
+piece's cell; such boards also searched (10 or more in the quick relaxed
+search case, 100 or more in the slow one). `test_sliding_saved.cpp`: "a
+saved search's levels written again in ranked keys: a stop, and no room"
+(0.2 s: a pause and an abort, each after the first level and before any:
+Stopped, nothing searched, no window folder nor `.making`, every file of
+the saved search as it was, the progress told and ended; a disk budget of
+a byte: refused with what is needed; then carried on to the path); the
+relaxed case carries a search saved with both options on with the relaxed
+puzzle alone, and makes the window search asked for both from the full one
+saved with one. `test_search_names.cpp`: "ranked keys are no part of the
+name of the relaxed puzzle's search" (the fixture `slide_relaxed_heart`,
+two names pinned; Klotski, where the four mixes of the options are four
+searches). `test_sliding.cpp`: "a relaxed solve asked for the meeting alone
+tells the relaxed puzzle's moves" (the note whole, the log line,
+`SlideMeeting::relaxed`; the note without the option now compared whole).
+`tests/cli/test_cli.py`: the relaxed meeting's lines and JSON, and the
+search saved with both options carried on with one.
+Seen failing with each change turned off in place, then put back: (1) the
+refusal: 11 checks in 2 cases, and of the pocket boards 4 lose moves (seeds
+529, 2115, 2514, 2801; the first and third are in the quick case); (2) the
+flood: the assertion in 2 cases, and on pocket boards 2370 and 2503 (both
+in the quick case); (3) to (5): the four cases, 60 checks, and 3 CLI checks.
+A scratch sweep before the tests were written (the first form of
+`pocketBoard`, 6,000 seeds): 2,913 boards checked and 4,458 searched with
+no difference, the flood's new path taken 356 times.
+Checks, all after the last code change: `just check` (the whole project)
+clean (255 s); `just test-all` 81/81 (264 s); `just regress --tier sliding`
+25 of 34 compared, 0 differ (82 s), `--threads 1` 34/34 (256 s); `just
+regress-text --tier all` 134/134 (17 s); `just test-asan` 80/80 (881 s,
+902 s with its build; the table's 805 s); `just test-tsan` 168/168
+`[parallel]` cases (321 s) and the contract suite (429 s in all with its
+build); `just site-demo` (27 s, the demo rebuilt for the core change,
+`site/public/demo/`), `just site-demo --check` (41 s) and `just site-build`
+(8 s) pass; `spelling.test.ts` and the architecture map's tests pass
+(`docs/ARCHITECTURE.md`: the map lines of slide_cells and
+slide_level_search and the saved-search rule, changed in place: the prose
+stays at its 500 lines). The same suites had all passed once before, ahead
+of a rename (two identifiers that `spelling.test.ts` read as a British
+spelling), and were run again whole after it.
+Numbers (release, one run at a time): Board 1 with `--slide-relaxed
+--slide-max-depth 92`: the start end's levels 1 to 46 the lab's
+`relax.log`, level for level (46: 2,427,289), 14.2 s, RSS 340 MB (stage 7:
+14.5 s, 357 MB); 6 Heart's problems 2 and 3 with `--slide-relaxed
+--slide-window 3`: 55 + 1 and 47 moves in 7.6 and 3.0 s (stage 8: 7.7 and
+3.1 s). `bench.py` was not run: the search's hot path gained one branch
+(taken only in a relaxed group's first flood) and a merge's stop test one
+flag.
+Decisions: refuse, not handle, a block round a small piece's cell (the
+relaxed moves stay as they are; expandLoose's way, `looseNear`, falls back
+to every stop told apart, which a relaxed key cannot say); tolerate, not
+refuse, the flood over a loose piece's cell; a stopped conversion keeps the
+saved search even on an abort; the disk need is the files as they are plus
+twice the largest, against the search's own budget; the name leaves the
+ranked option out by what the search is (its tables), not by the options
+alone, since a board with no relaxed search still runs in other keys with
+ranked asked for than without.
+Left as it is: `unrankedFullSaved` keeps the relaxed option in the name it
+looks for, as every name does when the option is asked for (stage 7's
+decision), so a window search asked for both options on a board with no
+relaxed search finds a full search saved with `--slide-relaxed` alone, not
+one saved with neither; and a relaxed window search is never made from a
+full search that tells every stop apart (stage 7). Stage 10's Continue,
+which carries a full search of normal mode on with a window, has to ask
+for the window without the relaxed puzzle there. A stop in the middle of a
+recode's merge is polled every 65,536 arrangements (`kTellEvery`), more
+than the tests' levels hold: the tests stop it between levels and among a
+level's blocks.
+
 ## Checkpoint B: review of stages 5 to 8
 
 **Model:** Fable 5.2 High, a fresh agent.
@@ -1638,7 +1788,13 @@ build): open 6 Heart, tick Efficiency mode, solve Problem 1.
   nothing of the window (checkpoint A, finding 2): the run must also be
   done once with `--slide-window 4` past depth 46 at each end (past 92 in
   all), and its count at the edge (`window 4, oldest N`) must stay 0 at
-  every depth before window 3 is trusted for the long run.
+  every depth before window 3 is trusted for the long run. That run is
+  what decides it, not the measurement to 46 moves an end (checkpoint B,
+  finding 6): every repeat measured so far came exactly 2 levels back, but
+  a block with three or more pockets that closes round two pieces, one
+  after the other, may repeat an arrangement 3 levels back, which a window
+  of 3 no longer holds and so searches again unseen; only window 4's count
+  at its edge shows whether that happens on the board.
 - Measure what the saves cost with a window: after the first autosave a
   window search saves at every level, since the levels the last save
   pinned that leave the window force another save (the `namedLeft` save

@@ -2832,9 +2832,57 @@ TEST_CASE("sliding: a solve with a window of levels says the ends met, not that 
   CHECK(pr.getNumSolutions() == 0);
   CHECK(pr.getNumberOfSavedSolutions() == 0);
   const std::string note = solver->note();
-  CHECK(note.find("1 start layout slides to the goal, in 47 moves") == 0);
-  CHECK(note.find("no path was made") != std::string::npos);
+  CHECK(note == "1 start layout slides to the goal, in 47 moves: the two ends of the search met. "
+                "The search was asked for the meeting alone, so no path was made and no solution "
+                "is kept for it.");
   CHECK(note.find("no solution with") == std::string::npos);
+}
+
+// The same of the relaxed puzzle's search (docs/SLIDE-EFFICIENCY-PLAN.md,
+// checkpoint B, finding 4): the moves its two ends met after are the
+// relaxed puzzle's, which the board's are no fewer than, and the run says
+// so, here where the board takes 3 moves and the relaxed puzzle 2.
+TEST_CASE("sliding: a relaxed solve asked for the meeting alone tells the relaxed puzzle's moves",
+          "[sliding][cells][relaxed][window][solver]") {
+  GridBoard g = relaxedHeartBoard();
+  Problem& pr = g.puz.getProblem(0);
+  SolveOptions o = findSolutions();
+  o.sliding.nested = true;
+  o.sliding.optimizedPaths = true;
+  o.sliding.relaxed = true;
+  o.sliding.window = 3;
+  o.sliding.meetingOnly = true;
+  pr.removeAllSolutions();
+  const std::unique_ptr<SolveSession> solver = solveRun(g.puz, o);
+  REQUIRE(solver->state() == SolveState::Finished);
+  CHECK(pr.getNumSolutions() == 0);
+  CHECK(solver->note() ==
+        "1 start layout slides to the goal, in 2 or more moves: the two ends of the relaxed "
+        "puzzle's search met after 2, and the board takes no fewer. The search was asked for the "
+        "meeting alone, so no path was made and no solution is kept for it.");
+  const std::vector<LogLine> log = solver->takeLog();
+  CHECK(std::any_of(log.begin(), log.end(), [](const LogLine& l) {
+    return l.text.starts_with("The two ends of the search met: the start end 1 moves deep, the "
+                              "goal end 1, so the relaxed puzzle's goal is 2 moves from its "
+                              "start, and the board's no fewer (");
+  }));
+  // the search itself says whose moves they are
+  SlideSearch s = nestedSearch(6);
+  s.relaxed = true;
+  s.window = 3;
+  s.meetingOnly = true;
+  CHECK_FALSE(findSlidePath(g.puz, g.pr(), *g.start, s).has_value());
+  REQUIRE(s.outcome == SlideOutcome::Met);
+  REQUIRE(s.meeting.has_value());
+  CHECK(s.meeting->relaxed);
+  CHECK(s.meeting->fromStart + s.meeting->fromGoal == 2);
+  SlideSearch apart = nestedSearch(6);
+  apart.window = 3;
+  apart.meetingOnly = true;
+  CHECK_FALSE(findSlidePath(g.puz, g.pr(), *g.start, apart).has_value());
+  REQUIRE(apart.meeting.has_value());
+  CHECK_FALSE(apart.meeting->relaxed);
+  CHECK(apart.meeting->fromStart + apart.meeting->fromGoal == 3);
 }
 
 // Not asked for the meeting alone, the Solver's run of such a search has its
