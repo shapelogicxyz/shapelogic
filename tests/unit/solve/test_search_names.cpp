@@ -376,6 +376,7 @@ TEST_CASE("search names: every option of the naming list changes a search's name
   other.compression = 1;
   other.oneEnd = true;
   other.maxDepth = 5;
+  other.parts = 4;
   other.threads = 3;
   other.resume = false;
   CHECK(nameOf(other) == plain);

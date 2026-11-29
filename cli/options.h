@@ -126,6 +126,12 @@ struct Options {
   /// puzzle (a small piece alone in a cell counts as anywhere in it), its
   /// path replayed on the board
   bool slideRelaxed = false;
+  /// --slide-parts N: each level made in N passes, each a range of the keys
+  /// (1: at once; 0: as many as the free disk space asks for)
+  unsigned int slideParts = 1;
+  /// --slide-memory-mb N: the memory the search's arrangements may fill
+  /// before its levels go to the disk (0: the default budget)
+  unsigned int slideMemoryMb = 0;
   // the Panex search's (SHAPELOGIC_NO_TOWER_RULE, SHAPELOGIC_PANEX_LOG)
   bool noTowerRule = false;  ///< --no-tower-rule: the classic tower searched too
   bool panexLog = false;     ///< --panex-log: each level of a Panex search on stderr

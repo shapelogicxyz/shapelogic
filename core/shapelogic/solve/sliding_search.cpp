@@ -926,7 +926,7 @@ SlideNaming slideNaming(const SlideSettings& settings, int grid) {
   const auto& [highMemory, memoryBytes, nested, partialNested, verticalMoves, workDir, diskBudget,
                compression, failWriteAt, failWriteOnce, oneEnd, legacy, likePiecesApart, packing,
                minKeyBits, gridStopsApart, plainKeys, maxDepth, window, meetingOnly,
-               windowFromSaved, ranked, relaxed] = settings;
+               windowFromSaved, ranked, relaxed, parts] = settings;
   SlideNaming n;
   n.nested = nested || partialNested;
   n.partialNested = partialNested;
@@ -960,6 +960,8 @@ SlideNaming slideNaming(const SlideSettings& settings, int grid) {
   //   or goes on with the path's halves) is no part of what was searched;
   // - windowFromSaved: where the search with a window begins (made from a saved search that
   //   keeps every level), not which search it is: it is saved under the window's name.
+  // - parts: how many passes a level is made in; the levels are the same, so a saved
+  //   search is carried on with any number.
   return n;
 }
 

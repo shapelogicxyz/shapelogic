@@ -56,6 +56,7 @@ def test_help_and_mistakes() -> None:
           "--slide-max-depth N" in r.stdout and "--slide-window N" in r.stdout and
           "--slide-meeting-only" in r.stdout and "--slide-window-from-saved" in r.stdout and
           "--slide-ranked" in r.stdout and "--slide-relaxed" in r.stdout and
+          "--slide-parts N" in r.stdout and "--slide-memory-mb N" in r.stdout and
           "Sliding Puzzle Solver" in r.stdout and "Fast" not in r.stdout, r.stdout[-200:])
     r = run("-h", "stacking")
     check("help stacking", "stacking puzzles:" in r.stdout and "Panex Solver" in r.stdout and
@@ -397,6 +398,49 @@ def test_sliding() -> None:
     r = run("--slide-relaxed", CUBE)
     check("--slide-relaxed on a brick puzzle", r.returncode == 2 and
           "--slide-relaxed is for sliding puzzles; this is a brick puzzle" in r.stderr, r.stderr)
+    # levels made in parts: the same levels, traced with their passes, and
+    # the same path; with a memory of 1 MB the levels go to the disk, and the
+    # log tells what the making of a level took there; one saved search
+    # whatever the parts (stopped with 4, carried on with 2, and left to the
+    # disk, which has room: every level at once)
+    def level_lines(text: str) -> list[str]:
+        return [line.split(", disk ")[0] for line in text.splitlines()
+                if line.startswith(("start level", "goal level"))]
+    whole = run("--json", "--nested-slides", "--slide-trace", nested)
+    r = run("--json", "--nested-slides", "--slide-trace", "--slide-parts", "4", "--slide-memory-mb", "1",
+            nested)
+    j = json.loads(r.stdout) if r.returncode == 0 else {}
+    lines = [line for line in r.stderr.splitlines() if line.startswith(("start level", "goal level"))]
+    check("--slide-parts 4", j.get("dotlevel") == "47" and len(lines) > 40 and
+          level_lines(r.stderr) == level_lines(whole.stderr) and lines[-1].endswith(", parts 4") and
+          all(", parts " in line for line in lines) and ", parts " not in whole.stderr and
+          "of the disk at its most, in 4 parts; the next may take " in r.stderr and
+          " in 4 parts (" in r.stderr and files() == [], f"{r.returncode} {r.stdout!r} {r.stderr[-300:]!r}")
+    r = run("--json", "--nested-slides", "--slide-trace", "--slide-parts", "4", "--slide-max-depth", "20",
+            nested)
+    j = json.loads(r.stdout) if r.returncode == 0 else {}
+    check("--slide-parts 4, stopped", j.get("cut") == 1 and j.get("saved") is True, r.stdout)
+    r = run("--json", "--nested-slides", "--slide-trace", "--slide-parts", "2", "--slide-max-depth", "30",
+            nested)
+    j = json.loads(r.stdout) if r.returncode == 0 else {}
+    check("--slide-parts 2, carried on and stopped", j.get("cut") == 1 and j.get("saved") is True and
+          "INFO: Carried on the saved search in " in r.stderr and ", parts 2" in r.stderr and
+          ", parts 4" not in r.stderr, f"{r.returncode} {r.stdout!r}")
+    r = run("--json", "--nested-slides", "--slide-trace", "--slide-parts", "0", nested)
+    check("--slide-parts 0, carried on", r.returncode == 0 and
+          json.loads(r.stdout).get("dotlevel") == "47" and
+          "INFO: Carried on the saved search in " in r.stderr and ", parts " not in r.stderr and
+          level_lines(r.stderr) == level_lines(whole.stderr)[30:] and files() == [],
+          f"{r.returncode} {r.stdout!r}")
+    for args, text in ((["--slide-parts", "65"], "--slide-parts requires a number from 0 to 64"),
+                       (["--slide-parts"], "--slide-parts requires a number from 0 to 64"),
+                       (["--slide-memory-mb", "0"], "--slide-memory-mb requires a number of MB from 1 to 1000000")):
+        r = run(*args, nested)
+        check(f"refused {args}", r.returncode == 2 and text in r.stderr, f"{r.returncode} {r.stderr!r}")
+    for option in ("--slide-parts", "--slide-memory-mb"):
+        r = run(option, "4", CUBE)
+        check(f"{option} on a brick puzzle", r.returncode == 2 and
+              f"{option} is for sliding puzzles; this is a brick puzzle" in r.stderr, r.stderr)
     # a board of grid cells made by hand whose relaxed puzzle is a move short
     # of the board (a cup leaves a small piece at a stop the heart cannot
     # take): the relaxed path of 2 moves replayed as the board's 3, the move

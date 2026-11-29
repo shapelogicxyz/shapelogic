@@ -98,6 +98,23 @@ unsigned int windowOf(const SlideSpace<Key>& space, const SlideSearch& search) {
   return space.nested ? std::max(search.window, kSlideMinWindow) : kSlideMinWindow;
 }
 
+// The keys one pass of a level made in parts keeps (LevelSearch::step,
+// SlideSettings::parts): from `lo` on, where the pass has keys below it,
+// and below `hi`, where it has keys above.
+template <class Key>
+struct KeyRange {
+  bool hasLo = false;
+  bool hasHi = false;
+  Key lo = 0;
+  Key hi = 0;
+  [[nodiscard]] bool holds(Key k) const { return !(hasLo && k < lo) && (!hasHi || k < hi); }
+};
+
+// Blocks of a level below which the cuts of a level made in parts are
+// quantiles of its keys themselves, not of its blocks' first keys (a block
+// has 128 keys: a level of a few blocks would be cut nowhere).
+inline constexpr std::size_t kPartSampleBlocks = 64;
+
 // ---------------------------------------------------------------------------
 // The full slide search: breadth first, one level at a time, a level being
 // every arrangement a given number of moves from the start.
@@ -144,6 +161,13 @@ unsigned int windowOf(const SlideSpace<Key>& space, const SlideSearch& search) {
 //    arrangements searched; and a search with no path, which ends when a
 //    level comes out empty, could go round such arrangements for ever
 //    (decision 0033 has a board that does with a window of 2).
+//  - A level can be made in parts (SlideSettings::parts; step): each pass
+//    expands the whole newest level and keeps what falls in its range of
+//    the keys, so that the runs of a pass, which are most of the disk a
+//    level takes as it is made, are a share of what they would be at once.
+//    The passes go in key order and their parts join into the level as the
+//    parts of one merge do. Asked to (parts 0), the search takes for each
+//    level the fewest passes whose need the disk has free (partsFor).
 //
 // It finds a path with the fewest moves, the same every run (legacySearch
 // finds one as short, though not always the same one).
@@ -202,6 +226,7 @@ class LevelSearch {
     search_.outcome = SlideOutcome::NoPath;
     search_.meeting.reset();
     search_.windowEdgeRepeats = 0;
+    search_.levelParts = 0;
     goal_ = s_.singleGoal();
     // A window of levels, where the search goes from both ends from its
     // first level on (windowOf).
@@ -1276,8 +1301,16 @@ class LevelSearch {
   // thread first (the merge of the level that left memory into the visited
   // sets). A stop halts it when `mayStop`; without, an abort alone does
   // (the trace across thinned levels: a pause lets the path be given).
+  //
+  // With `range` (a pass of a level made in parts) only what the moves
+  // reach in that range of the keys is kept. The arrangements expanded
+  // count as visited when `counted` (the first pass: the later ones go
+  // through the same level again); else they are told in `passTell`, when
+  // set, as work of the level's merge.
   Expanded<Key> expand(Set& cur, bool checkGoal, bool mayStop,
-                       const std::function<VisitedEnd()>& extra, bool backward) {
+                       const std::function<VisitedEnd()>& extra, bool backward,
+                       const KeyRange<Key>* range = nullptr, bool counted = true,
+                       SlidePhaseProgress* passTell = nullptr) {
     Expanded<Key> e;
     if (!cur.reload()) {
       store_.ioFailed();
@@ -1329,6 +1362,9 @@ class LevelSearch {
         if (checkGoal && s_.isGoal(k)) {
           return true;
         }
+        if (range != nullptr && !range->holds(k)) {
+          return false;
+        }
         const bool ok = oneWay ? o.emit(k) : b.emit(k);
         if (!ok) {
           localFail = true;
@@ -1368,9 +1404,13 @@ class LevelSearch {
             break;
           }
         }
-        visited_.fetch_add(n);
-        if (search_.progress != nullptr) {
-          search_.progress->fetch_add(n, std::memory_order_relaxed);
+        if (counted) {
+          visited_.fetch_add(n);
+          if (search_.progress != nullptr) {
+            search_.progress->fetch_add(n, std::memory_order_relaxed);
+          }
+        } else if (passTell != nullptr) {
+          passTell->done.fetch_add(n, std::memory_order_relaxed);
         }
         if (mayStop ? search_.stop.stopRequested() : aborted()) {
           halt.store(true);
@@ -1403,6 +1443,47 @@ class LevelSearch {
     return e;
   }
 
+  // The keys that cut a level made in `parts` passes into ranges of about
+  // as many arrangements each, in rising order: quantiles of the level being
+  // expanded, among whose keys the next level's lie much as its own do (a
+  // sample of its blocks' first keys; of a small level, of every key). Fewer
+  // than parts - 1 where the level is too small to tell them apart. False
+  // when the level could not be read.
+  bool partCuts(Set& cur, unsigned int parts, std::vector<Key>& cuts) {
+    cuts.clear();
+    if (parts <= 1 || cur.size() == 0) {
+      return true;
+    }
+    if (!cur.reload()) {
+      store_.ioFailed();
+      return false;
+    }
+    std::vector<Key> sample;
+    if (cur.blocks() < kPartSampleBlocks) {
+      typename Set::Cursor c(cur);
+      Key k = 0;
+      while (c.next(k)) {
+        sample.push_back(k);
+      }
+      if (c.failed()) {
+        store_.ioFailed();
+        return false;
+      }
+    } else {
+      const std::size_t stride = std::max<std::size_t>(1, cur.blocks() / 4096);
+      for (std::size_t b = 0; b < cur.blocks(); b += stride) {
+        sample.push_back(cur.firstKey(b));
+      }
+    }
+    for (unsigned int p = 1; p < parts && !sample.empty(); p++) {
+      const Key cut = sample[sample.size() * p / parts];
+      if (cuts.empty() || cuts.back() < cut) {
+        cuts.push_back(cut);
+      }
+    }
+    return true;
+  }
+
   // The level after side.cur into next: everything one move from it that is
   // in neither it nor side.prev (nor, by a one-way move, in any older
   // level of the side; with a window of levels, in any level of the
@@ -1413,96 +1494,166 @@ class LevelSearch {
   // its levels are the arrangements so many moves before the goal. The
   // merges end for an abort (Stopped), not for a pause: a level expanded is
   // merged, so that a pause does not throw its expansion away.
+  //
+  // With `parts` above 1 the level is made in that many passes
+  // (SlideSettings::parts; fewer where partCuts finds fewer ranges, which
+  // `madeIn` tells): each expands side.cur whole, keeps what the moves
+  // reach in its range of the keys and merges that as a level made at once
+  // merges everything, so the runs and the stages of a merge are one
+  // range's. The ranges go in rising order: the parts their merges write
+  // are the level's, in order, joined at the end as the parts of one merge
+  // are. A stop heard while a pass expands cuts the whole level short, the
+  // passes done with it (a level cut short is made again from its first
+  // pass when the search is carried on). The arrangements expanded are
+  // counted once, in the first pass, which also checks every move for the
+  // goal; `extra` runs beside the first.
   StepEnd step(Side& side, const SetPtr<Key>& intersect, bool checkGoal, bool mayStop,
-               const std::function<VisitedEnd()>& extra, SetPtr<Key>& next, std::optional<Key>& met,
-               std::uint64_t& oneWayReached, std::uint64_t& oneWayNew,
-               std::uint64_t& edgeRepeats) {
-    Expanded<Key> e = expand(*side.cur, checkGoal, mayStop, extra, &side == &bwd_ && s_.nested);
-    if (e.failed) {
+               const std::function<VisitedEnd()>& extra, unsigned int parts, SetPtr<Key>& next,
+               std::optional<Key>& met, std::uint64_t& oneWayReached, std::uint64_t& oneWayNew,
+               std::uint64_t& edgeRepeats, unsigned int* madeIn = nullptr) {
+    std::vector<Key> cuts;
+    if (!partCuts(*side.cur, parts, cuts)) {
       return StepEnd::Failed;
     }
-    if (e.hit) {
-      return StepEnd::Hit;
-    }
-    if (e.halted) {
-      return StepEnd::Stopped;
+    const auto passes = static_cast<unsigned int>(cuts.size()) + 1;
+    if (madeIn != nullptr) {
+      *madeIn = passes;
     }
     oneWayReached = 0;
     oneWayNew = 0;
     edgeRepeats = 0;
-    std::vector<SetPtr<Key>> runs = std::move(e.runs);
-    // Told from here to the level's end: the merges, which visit nothing.
-    // The last merge takes the runs and what the one-way merge leaves of
-    // its own, at most all of them.
-    SlidePhaseProgress* tell = search_.phase;
-    const std::uint64_t oneWayKeys = keysOf(e.oneWay);
-    if (tell != nullptr) {
-      tell->begin(SlidePhase::Merging, keysOf(runs) + oneWayKeys);
-    }
-    if (!e.oneWay.empty()) {
-      // The arrangements reached only by moves that cannot be made
-      // backwards may be anywhere in the older levels.
-      Merge<Key> one;
-      one.inputs = std::move(e.oneWay);
-      one.subtract = {side.cur, side.prev};
-      one.filter = &side.visited;
-      // With a window of levels: its levels before the newest two, the
-      // oldest first, each looked in as it is.
-      std::vector<SetPtr<Key>> older;
-      if (window_ != 0) {
-        for (const auto& [level, set] : side.stored) {
-          older.push_back(set);
-        }
-        // (none yet, or a window of two: nothing to look in)
-        one.filter = older.empty() ? nullptr : &older;
-        one.perFilter = true;
+    // With a window of levels: its levels before the newest two, the oldest
+    // first, each looked in as it is.
+    std::vector<SetPtr<Key>> older;
+    if (window_ != 0) {
+      for (const auto& [level, set] : side.stored) {
+        older.push_back(set);
       }
-      one.tell = tell;
-      one.abort = &search_.stop;
-      if (!runMerge(one, store_, *pool_, threads_)) {
+    }
+    // the level's parts, in key order, the first arrangement met, and what
+    // each pass came to
+    std::vector<SetPtr<Key>> level;
+    std::optional<Key> first;
+    std::string passSizes;
+    SlidePhaseProgress* tell = search_.phase;
+    for (unsigned int pass = 0; pass < passes; pass++) {
+      KeyRange<Key> range;
+      if (pass > 0) {
+        range.hasLo = true;
+        range.lo = cuts[pass - 1];
+      }
+      if (pass + 1 < passes) {
+        range.hasHi = true;
+        range.hi = cuts[pass];
+      }
+      if (passes > 1 && search_.onPart) {
+        search_.onPart(pass, passes);
+      }
+      // A later pass visits nothing new: the level it goes through again is
+      // told as work of the merge it ends in.
+      if (pass > 0 && tell != nullptr) {
+        tell->begin(SlidePhase::Merging, side.cur->size());
+      }
+      Expanded<Key> e =
+          expand(*side.cur, checkGoal, mayStop, pass == 0 ? extra : std::function<VisitedEnd()>(),
+                 &side == &bwd_ && s_.nested, passes > 1 ? &range : nullptr, pass == 0, tell);
+      if (e.failed) {
+        return StepEnd::Failed;
+      }
+      if (e.hit) {
+        return StepEnd::Hit;
+      }
+      if (e.halted) {
+        return StepEnd::Stopped;
+      }
+      std::vector<SetPtr<Key>> runs = std::move(e.runs);
+      // Told from here to the pass's end: the merges, which visit nothing.
+      // The last merge takes the runs and what the one-way merge leaves of
+      // its own, at most all of them.
+      const std::uint64_t oneWayKeys = keysOf(e.oneWay);
+      if (tell != nullptr) {
+        if (pass == 0) {
+          tell->begin(SlidePhase::Merging, keysOf(runs) + oneWayKeys);
+        } else {
+          tell->total.fetch_add(keysOf(runs) + oneWayKeys, std::memory_order_relaxed);
+        }
+      }
+      if (!e.oneWay.empty()) {
+        // The arrangements reached only by moves that cannot be made
+        // backwards may be anywhere in the older levels.
+        Merge<Key> one;
+        one.inputs = std::move(e.oneWay);
+        one.subtract = {side.cur, side.prev};
+        one.filter = &side.visited;
+        if (window_ != 0) {
+          // (none yet, or a window of two: nothing to look in)
+          one.filter = older.empty() ? nullptr : &older;
+          one.perFilter = true;
+        }
+        one.tell = tell;
+        one.abort = &search_.stop;
+        if (!runMerge(one, store_, *pool_, threads_)) {
+          return stepFailed();
+        }
+        oneWayReached += one.produced + one.dropped;
+        oneWayNew += one.produced;
+        // the repeats found in the window's oldest level, once the window is
+        // whole (before that its oldest level is the end's first: nothing is
+        // older). The level is the window's edge only when others are looked
+        // in too (a window of 4 or more: SlideSearch::windowEdgeRepeats).
+        if (window_ > 2 && older.size() == window_ - 2 && !one.droppedIn.empty()) {
+          edgeRepeats += one.droppedIn.front();
+        }
+        if (tell != nullptr) {
+          tell->total.fetch_sub(oneWayKeys - std::min(oneWayKeys, one.produced),
+                                std::memory_order_relaxed);
+        }
+        for (SetPtr<Key>& p : one.parts) {
+          runs.push_back(std::move(p));
+        }
+      }
+      Merge<Key> m;
+      m.inputs = std::move(runs);
+      m.subtract = {side.cur, side.prev};
+      m.intersect = intersect;
+      m.tell = tell;
+      m.counted = true;
+      m.abort = &search_.stop;
+      // with loose stops the level is what dropCovered leaves of the parts
+      m.kept = !s_.loose;
+      if (!runMerge(m, store_, *pool_, threads_)) {
         return stepFailed();
       }
-      oneWayReached = one.produced + one.dropped;
-      oneWayNew = one.produced;
-      // the repeats found in the window's oldest level, once the window is
-      // whole (before that its oldest level is the end's first: nothing is
-      // older). The level is the window's edge only when others are looked
-      // in too (a window of 4 or more: SlideSearch::windowEdgeRepeats).
-      if (window_ > 2 && older.size() == window_ - 2 && !one.droppedIn.empty()) {
-        edgeRepeats = one.droppedIn.front();
+      // (the ranges rise: the first pass that meets has the lowest)
+      if (!first) {
+        first = m.met;
       }
-      if (tell != nullptr) {
-        tell->total.fetch_sub(oneWayKeys - std::min(oneWayKeys, one.produced),
-                              std::memory_order_relaxed);
+      for (SetPtr<Key>& p : m.parts) {
+        level.push_back(std::move(p));
       }
-      for (SetPtr<Key>& p : one.parts) {
-        runs.push_back(std::move(p));
+      if (passes > 1) {
+        passSizes += (pass == 0 ? "" : ", ") + std::to_string(m.produced);
       }
     }
-    Merge<Key> m;
-    m.inputs = std::move(runs);
-    m.subtract = {side.cur, side.prev};
-    m.intersect = intersect;
-    m.tell = tell;
-    m.counted = true;
-    m.abort = &search_.stop;
-    // with loose stops the level is what dropCovered leaves of the parts
-    m.kept = !s_.loose;
-    if (!runMerge(m, store_, *pool_, threads_)) {
-      return stepFailed();
+    met = first;
+    // how evenly the cuts fell: a pass's share of the level is its share of
+    // the runs, which is what the passes are for
+    if (passes > 1) {
+      tellLog(LogLevel::Debug, "The level was made in " + std::to_string(passes) +
+                                   " parts, its keys cut where a sample of the level before "
+                                   "says: " + passSizes + " arrangements.");
     }
-    met = m.met;
-    if (m.parts.empty()) {
+    if (level.empty()) {
       next = store_.make(0);
       if (!next || !store_.finish(next)) {
         return stepFailed();
       }
       return StepEnd::Next;
     }
-    if (s_.loose && !dropCovered(side, m.parts)) {
+    if (s_.loose && !dropCovered(side, level)) {
       return stepFailed();
     }
-    next = joinParts(m.parts, store_);
+    next = joinParts(level, store_);
     return next ? StepEnd::Next : stepFailed();
   }
 
@@ -1839,12 +1990,28 @@ class LevelSearch {
   // the next is taken to need. A search from both ends alternates, and its
   // ends differ; a level's runs are fewer the more of the level fits in
   // memory: so not the last level alone.
-  void noteWork(std::uint64_t level, std::uint64_t work) {
+  //
+  // A level made in `parts` passes (step) took, at its most, the level and
+  // one pass's share of the runs: the ratio kept is what one pass would
+  // have taken, the share of the runs times the passes, so that levels made
+  // in any number of passes are measured alike. But a pass's runs may fit
+  // the memory where the whole level's would not, and then say too little
+  // of a level made in fewer passes: a level made in parts never lowers
+  // what the levels before it said (it may raise it), so that a search
+  // whose parts are left to the disk does not go back to fewer on the word
+  // of the parts themselves.
+  void noteWork(std::uint64_t level, std::uint64_t work, unsigned int parts) {
     if (level < search_.measureLevelBytes || level == 0) {
       return;
     }
-    workRatios_[workLevels_++ % workRatios_.size()] =
-        static_cast<double>(work) / static_cast<double>(level);
+    double ratio = static_cast<double>(work) / static_cast<double>(level);
+    if (parts > 1) {
+      ratio = 1 + std::max(ratio - 1, 0.0) * parts;
+      if (workMeasured_) {
+        ratio = std::max(ratio, workRatio_);
+      }
+    }
+    workRatios_[workLevels_++ % workRatios_.size()] = ratio;
     const std::size_t have = std::min<std::size_t>(workLevels_, workRatios_.size());
     workRatio_ = *std::max_element(workRatios_.begin(),
                                    workRatios_.begin() + static_cast<std::ptrdiff_t>(have));
@@ -1857,18 +2024,63 @@ class LevelSearch {
   // least twice the level (the parts and their join), times the bytes the
   // level to come is expected to have, growing as this one grew on the
   // one before.
-  std::uint64_t nextLevelNeed(const Side& side, const Set& next) const {
+  //
+  // Made in `parts` passes (step) it takes the level itself and one pass's
+  // share of the rest (the runs): of the ratio, what is over the level
+  // divided by the passes, and at least the level and a pass's share of it
+  // again.
+  std::uint64_t nextLevelNeed(const Side& side, const Set& next, unsigned int parts = 1) const {
     const auto level = static_cast<double>(next.bytes());
+    const auto share = [parts](double ratio) { return 1 + std::max(ratio - 1, 0.0) / parts; };
     if (!workMeasured_) {
-      return static_cast<std::uint64_t>(kLevelWorkRatio * level);
+      return static_cast<std::uint64_t>((parts <= 1 ? kLevelWorkRatio : share(kLevelWorkRatio)) *
+                                        level);
     }
     double growth = 1;
     if (side.prev && side.prev->size() != 0) {
       growth = std::clamp(
           static_cast<double>(next.size()) / static_cast<double>(side.prev->size()), 1.0, 4.0);
     }
-    return static_cast<std::uint64_t>(std::max(2.0, workRatio_ * kLevelWorkMargin) * growth *
-                                      level);
+    const double perByte =
+        parts <= 1 ? std::max(2.0, workRatio_ * kLevelWorkMargin)
+                   : std::max(1 + 1.0 / parts, share(workRatio_) * kLevelWorkMargin);
+    return static_cast<std::uint64_t>(perByte * growth * level);
+  }
+
+  // The space free on the disk the search writes to, when it can be told
+  // (for the tests, a disk of SlideSearch::pretendDiskBytes that holds the
+  // search's files alone).
+  std::optional<std::uint64_t> freeDisk() {
+    std::optional<std::uint64_t> free = availableDiskBytes(folder_.dir);
+    if (free && search_.pretendDiskBytes != 0) {
+      const std::uint64_t held = store_.used().second;
+      free = std::min(*free, search_.pretendDiskBytes - std::min(search_.pretendDiskBytes, held));
+    }
+    return free;
+  }
+
+  // The passes the level after side.cur is made in (SlideSettings::parts):
+  // as many as asked for; or, left to the disk (0), the fewest whose need
+  // (nextLevelNeed, beside the reserve and what a save writes) the disk has
+  // free, kSlideAutoParts when none has: one while the search has no files
+  // or the disk has room.
+  unsigned int partsFor(const Side& side) {
+    if (search_.parts != 0) {
+      return std::min(search_.parts, kSlideMaxParts);
+    }
+    if (folder_.dir.empty() || !side.cur) {
+      return 1;
+    }
+    const std::optional<std::uint64_t> free = freeDisk();
+    if (!free) {
+      return 1;
+    }
+    const std::uint64_t held = search_.diskReserve + store_.used().first;
+    unsigned int parts = 1;
+    while (parts < kSlideAutoParts && *free < held + nextLevelNeed(side, *side.cur, parts)) {
+      parts++;
+    }
+    return parts;
   }
 
   // The sets in memory not worked on, as evict would write them: their
@@ -2030,8 +2242,12 @@ class LevelSearch {
       // what the files take before the level, and at their most from here
       (void)store_.takePeakDisk();
       const std::uint64_t diskBefore = store_.used().second;
-      const StepEnd end = step(side, bidirectional_ ? other.cur : nullptr, !bidirectional_, true,
-                               extra, next, met, oneWayReached, oneWayNew, edgeRepeats);
+      // the passes the level is made in, as asked or as the disk has room
+      const unsigned int parts = partsFor(side);
+      unsigned int madeIn = 1;
+      const StepEnd end =
+          step(side, bidirectional_ ? other.cur : nullptr, !bidirectional_, true, extra, parts,
+               next, met, oneWayReached, oneWayNew, edgeRepeats, &madeIn);
       if (end == StepEnd::Failed) {
         uncount(visitedBefore);
         return failed();
@@ -2057,6 +2273,7 @@ class LevelSearch {
       }
       search_.oneWayRepeats += oneWayReached - oneWayNew;
       search_.windowEdgeRepeats += edgeRepeats;
+      search_.levelParts = std::max(search_.levelParts, madeIn);
       // prev <- cur <- next; the old prev leaves the newest two (and is
       // held here no longer: with a window of levels it may go at once)
       bool namedLeft = false;
@@ -2138,14 +2355,20 @@ class LevelSearch {
       }
       const std::uint64_t work = peak > diskBefore ? peak - diskBefore : 0;
       if (!next->inMemory()) {
-        noteWork(next->bytes(), work);
+        noteWork(next->bytes(), work, madeIn);
       }
-      const std::uint64_t need = nextLevelNeed(side, *next);
+      // What the level to come may take: made in the parts asked for; left
+      // to the disk (parts 0), made at once for the thinning, which gives
+      // room back before more passes are spent on it, and after that in the
+      // fewest parts that fit (the most, when none does: the search then
+      // stops for the disk below).
+      unsigned int nextParts = search_.parts != 0 ? partsFor(side) : 1;
+      std::uint64_t need = nextLevelNeed(side, *next, nextParts);
       unsigned int thinned = 0;
       if (diskChosen_ && !s_.nested && window_ == 0) {
         const std::uint64_t level = next->bytes();
         const std::uint64_t storedBefore = storedDiskBytes();
-        const std::optional<std::uint64_t> freeBefore = availableDiskBytes(folder_.dir);
+        const std::optional<std::uint64_t> freeBefore = freeDisk();
         const auto tight = [&]() {
           const std::uint64_t stored = storedDiskBytes();
           if (stored > disk_.bytes / 2 || stored + need > disk_.bytes) {
@@ -2170,8 +2393,12 @@ class LevelSearch {
           used = store_.used();
         }
       }
+      if (search_.parts == 0) {
+        nextParts = partsFor(side);
+        need = nextLevelNeed(side, *next, nextParts);
+      }
       const std::optional<std::uint64_t> freeNow =
-          folder_.dir.empty() ? std::nullopt : availableDiskBytes(folder_.dir);
+          folder_.dir.empty() ? std::nullopt : freeDisk();
       {
         const Side& otherEnd = &side == &fwd_ ? bwd_ : fwd_;
         std::size_t kept = 0;
@@ -2216,11 +2443,20 @@ class LevelSearch {
                     (freeNow ? bytesText(*freeNow) : std::string("unknown")) + ", memory " +
                     bytesText(used.first) + "; the level is " + bytesText(next->bytes()) +
                     (next->inMemory() ? " in memory" : " on the disk") + ", and making it took " +
-                    bytesText(work) + " of the disk at its most; the next may take " +
-                    bytesText(need) + " (" +
-                    (workMeasured_ ? std::string(ratio) + " times a level's bytes at the most of "
-                                                          "the last levels, and a margin"
-                                   : "nothing measured yet") +
+                    bytesText(work) + " of the disk at its most" +
+                    (madeIn > 1 ? ", in " + std::to_string(madeIn) + " parts" : std::string()) +
+                    "; the next may take " + bytesText(need) +
+                    (nextParts > 1 ? " in " + std::to_string(nextParts) + " parts" : std::string()) +
+                    " (" +
+                    (workMeasured_
+                         ? std::string(ratio) +
+                               (nextParts > 1 ? " times a level's bytes when it is made at once, "
+                                                "at the most of the last levels, of which each "
+                                                "part takes the level and its share of the "
+                                                "rest, and a margin"
+                                              : " times a level's bytes at the most of the last "
+                                                "levels, and a margin")
+                         : "nothing measured yet") +
                     "); the level took " +
                     secondsText(std::chrono::steady_clock::now() - levelBegan) + ".");
       }
@@ -2253,7 +2489,7 @@ class LevelSearch {
       // stops while there is still room to save itself (its sets in memory
       // written out) and to make the next level.
       if (diskChosen_) {
-        const std::optional<std::uint64_t> free = availableDiskBytes(folder_.dir);
+        const std::optional<std::uint64_t> free = freeDisk();
         const std::uint64_t want = search_.diskReserve + used.first + need;
         if (free && *free < want) {
           tellLog(LogLevel::Debug,
@@ -2261,7 +2497,10 @@ class LevelSearch {
                       " the search needs to save itself and make the next level (a reserve of " +
                       bytesText(search_.diskReserve) + ", " + bytesText(used.first) +
                       " in memory, and " + bytesText(need) + " for the level to come, whose "
-                      "runs and merges take several times what the level comes to).");
+                      "runs and merges take several times what the level comes to" +
+                      (nextParts > 1 ? ", made in " + std::to_string(nextParts) + " parts"
+                                     : std::string()) +
+                      ").");
           char gb[32];
           std::snprintf(gb, sizeof(gb), "%.1f GB", static_cast<double>(*free) / 1e9);
           search_.diskHeldToFree = true;
@@ -2314,6 +2553,10 @@ class LevelSearch {
         if (window_ != 0) {
           traced += ", window " + std::to_string(window_) + ", oldest " +
                     std::to_string(edgeRepeats);
+        }
+        // (and the passes of a level made in parts)
+        if (madeIn > 1) {
+          traced += ", parts " + std::to_string(madeIn);
         }
         search_.onLevel(traced);
       }
@@ -2536,7 +2779,7 @@ class LevelSearch {
         std::uint64_t reached = 0;
         std::uint64_t fresh = 0;
         std::uint64_t edge = 0;
-        const StepEnd end = step(ball, i == r ? target : nullptr, false, false, {}, next, met,
+        const StepEnd end = step(ball, i == r ? target : nullptr, false, false, {}, 1, next, met,
                                  reached, fresh, edge);
         if (end != StepEnd::Next) {
           return false;

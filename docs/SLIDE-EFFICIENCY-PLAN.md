@@ -209,7 +209,7 @@ From AGENTS.md, CLAUDE.md and the user's standing instructions.
 - [x] Stage 7: relaxed mode: moves both ways (Fable 5.2 High)
 - [x] Stage 8: replaying a relaxed path (Opus 5.5 High)
 - [x] Checkpoint B: review of stages 5 to 8 (Fable 5.2 High; fixes under stage 8)
-- [ ] Stage 9: levels made in parts (Fable 5.2 High)
+- [x] Stage 9: levels made in parts (Fable 5.2 High)
 - [ ] Stage 10: Efficiency mode in the app (Opus 5.5 High)
 - [ ] Stage 11: a long run on 8 Heart, the decision record (Opus 5.5 High)
 
@@ -1737,6 +1737,163 @@ p = 1 and p = 4: the disk at its most and the time.
 "making it took … of the disk at its most".
 
 **Commit message.** `Sliding efficiency 9: levels made in parts when the disk is short`
+
+Done (2026-11-29): `parts` (1, the default: every level made at once; 0: as
+the disk needs; at most `kSlideMaxParts`, 64) is a member of
+`SlideSettings`, so `SlideSearch::parts` as the stage names it, and the
+session's searches get it through `slideSearchFor` (stage 10); `slideNaming`
+lists it as no part of a search's name (the levels are the same, so a saved
+search is carried on with any number of parts). `LevelSearch::step` makes a
+level in passes: `partCuts` cuts the keys where a sample of the level being
+expanded says they hold as many arrangements each (its blocks' first keys;
+every key of a level of fewer than 64 blocks, so small levels are cut too;
+fewer passes where the level has fewer arrangements than parts); each pass
+(`expand` with a `KeyRange`) works out the moves of the whole level and
+keeps what they reach in its range, after the goal check, which the first
+pass therefore makes for every move; the pass's one-way merge (its look-ups
+in the visited sets or in the window's levels) and its last merge run as
+those of a level made at once, on a range's share of the runs; the parts of
+all the passes, in key order, are the level, joined by `joinParts` as the
+parts of one merge are (with loose stops `dropCovered` goes through all of
+them first). The arrangements are counted once, in the first pass; a later
+pass is told as work of the merge it ends in (`SlidePhase::Merging`: no new
+phase for the app). A stop heard while a pass expands cuts the whole level,
+the passes done with it, as it cuts a level made at once (the merges still
+finish for a pause); nothing new is saved, and the level is made again from
+its first pass. The trace line of a level made in parts ends `, parts N`;
+the debug line says `making it took X of the disk at its most, in N parts;
+the next may take Y in N parts`, and one more gives each pass's
+arrangements (how evenly the cuts fell). With one part every line is as it
+was.
+The need: `nextLevelNeed(side, next, parts)` is the level and one pass's
+share of the rest, `1 + (ratio - 1) / parts`, with the margin, at least
+`1 + 1 / parts` (for one part the expression as it was, bit for bit).
+`noteWork` keeps what a level made in parts took as what one pass would
+have taken (`1 + (work / level - 1) * parts`), and such a level never
+lowers what the levels before said: a pass's runs may fit the memory where
+the whole level's would not (measured: Board 1 with 8 MB of memory in 4
+parts showed 1.0 where a level made at once takes 2.4), and a search left
+to the disk would then go back to fewer parts on the word of the parts
+themselves. Left to the disk (`parts` 0), `partsFor` takes before each
+level the fewest passes, at most `kSlideAutoParts` (8), whose need, beside
+the reserve and what a save writes, the disk has free (one while the search
+has no files); the stop at a level's end asks for the need in the parts the
+next level would get, so the search stops for the disk (Disk, saved) only
+when 8 passes do not fit; the levels kept for tracing back are thinned
+first, by the need of a level made at once. It is chosen before each level,
+not only after one, so a search carried on gets its parts at once (nothing
+measured yet: five times a level at once, as ever). The budget counts what
+the search keeps, as before: parts change only what the making takes of
+the free disk. For the tests: `SlideSearch::onPart` (each pass as it
+begins) and `pretendDiskBytes` (a disk of that size holding the search's
+files alone, wherever the level search asks for the free space, now
+`freeDisk`); out: `SlideSearch::levelParts` (the most passes a level of the
+run was made in). CLI `--slide-parts N` (0 to 64; in `-h sliding`, refused
+on other puzzle kinds) and, among the A/B switches, `--slide-memory-mb N`
+(`SlideSettings::memoryBytes`, which the CLI could not set: Board 1 with a
+window and ranked keys never touches the disk in 90 moves, so the stage's
+numbers and its Try it need it). The guide's command-line page has both
+rows and a section "Levels made in parts"; ARCHITECTURE.md's map line of
+`slide_level_search.h` and the first rule of the slide search say it (no
+line added: the prose stays at its 500 lines).
+Tests added (`[parts]`): `test_sliding.cpp` "a level made in parts is the
+level made at once" (1.8 s; `compareParts`: a start searched at once on one
+thread, then in 2 to 5 parts on one to three threads, in memory and in
+files: the same level lines with their one-way counts, visited and one-way
+repeat counts, outcome, and path arrangement for arrangement, every level
+in as many passes as asked where the level before has that many
+arrangements; blocks from both ends with every level kept and with a
+window, its halves in parts too; the two-pocket board whose ends come back
+by one-way moves, every level kept and window 3; a start with no path; the
+8-puzzle from both ends and from the start alone; loose stops; a cell
+board in ranked keys and as the relaxed puzzle with a window, replayed: 14
+searches) and "more searches" (`[slow]`, 22 s: the same wider, 2 and 5
+parts, in files and in memory, windows of 3 and 4, Klotski from the start
+alone in files with its levels thinned and the path traced across the
+gaps, the nested fixture's 47 moves); `test_sliding_saved.cpp` "a search
+whose levels are made in parts is stopped in a pass and carried on" (1.2 s:
+every level kept and window 3, paused in the first, second and third pass
+of a level 2, 5 and moves-3 deep: saved at its last whole level, the level
+cut short not told and not counted, one name whatever the parts; carried
+on with 1, 5, 0 and 3 parts to the path, visited count and level lines of
+one run), "left to the disk, a level is made in as many parts as its room
+asks for" (2.1 s: a window search in files on one thread, on pretended
+disks of 140, 110 and 60% of what it takes at its most at once, the need
+not measured: every level at once; in parts, where the same disk stops a
+search whose levels are made at once; stopped for the disk, saved, and
+carried on to the same meeting once there is room; and one disk with the
+need measured) and "more disks" (`[slow]`, 12 s: 150 to 20% in steps of
+10, measured and not: 3 and 1 disks searched in parts, each further than
+at once, 8 and 10 too small); `test_search_names.cpp`: `parts` leaves the
+name as it is; `tests/cli/test_cli.py`: the help, `--slide-parts 4
+--slide-memory-mb 1` on the nested fixture (47 moves, the level lines of a
+run without, each ending `, parts 4`, the debug line), stopped with 4 parts
+and carried on with 2 and then with 0, the refusals. Seen failing with the
+change turned off in place, then put back (the three quick `[parts]`
+cases): every level made at once whatever is asked (40 failed checks, and
+2 CLI checks); a pass that keeps the keys below its range too (37); every
+pass counted as visited (22).
+Checks, all after the last code change: `just test-all` 83/83 (266 s, 271 s
+with its build); `just regress --tier sliding` 25 of 34 compared, 0 differ
+(54 s), `--threads 1` 34/34 (256 s); `just regress-text --tier all` 134/134
+(17 s); `just test-asan` 82/82 (893 s, 921 s with its build; the table's
+805 s); `just test-tsan` 171/171 `[parallel]` cases (327 s) and the
+contract suite (447 s in all with its build); `just check` on the changed
+C++ sources and the slide sources and tests that include the changed
+headers (15 files) clean (110 s); `spelling.test.ts` and the architecture
+map's tests pass; `just site-demo` (38 s, the demo rebuilt for the core
+change, `site/public/demo/`), `just site-demo --check` (41 s) and `just
+site-build` (7 s) pass.
+Numbers (release, one run at a time, nothing beside; the last suites had
+just run, so the machine was warm). Board 1 with `--slide-window 3
+--slide-ranked --slide-max-depth 90`, at once / `--slide-parts 4`: the same
+90 levels; 14.3 / 53.0 s (13.5 / 52.4 s on a cool machine), RSS 247 /
+164 MB, and nothing on the disk either way: the search fits the 2 GB of
+memory. With `--slide-memory-mb 8`, so that the levels go to the disk:
+15.4 / 57.7 s; the making of a level took at its most 20.1 / 8.9 MB of the
+disk (the last level is 8.4 MB: 2.4 times it at once; in 4 parts the level
+itself, a pass's runs fitting the memory); the disk at its most (what is
+kept and the level under way) 57.8 / 47.3 MB. With `--slide-memory-mb 2`,
+where a pass's runs go to the disk as well: 14.8 / 55.8 s; a level's making
+23.7 / 12.7 MB (2.9 and 1.5 times the level: the model's 1 + 1.9 / 4), the
+disk at its most 61.1 / 50.2 MB, 18% less, and the need a level made in 4
+parts told for a level made at once 3.0 against the 2.9 to 3.2 measured at
+once. With 8 MB in 2 and in 8 parts (on the build before the last change,
+which does not touch what a level takes): 28.4 and 109.2 s, a level's
+making 13.9 and 8.6 MB, the disk at its most 51.9 and 47.6 MB. The cuts fall
+evenly: the four passes of the levels 44 and 45 each made 22 to 28% of the
+level. So the time is the passes: the moves are nearly all of a level's
+time, and a level in N parts takes N times as long (3.7 times in 4). With
+ranked keys the making of a level is 2.4 to 2.9 times the level, not the 4
+of decision 0040 that the Context's table assumes, and the window's six
+levels are 4.9 times the newest: the disk allows a newest level about 22%
+larger with 4 parts and 27% with 8, which at 1.13 a move is 3 to 4 moves in
+all, not the table's 6, for 2 to 8 times the time of the last levels.
+Stage 11 measures it at depth. Normal mode no slower: `bench.py --session
+--old-bin` main's CLI, every row 0.97 to 1.01 on the final build (0.98 to
+1.06 on the run before the last change; pentomino 6x10 one thread 0.940
+against 0.945 s; brick solves the change does not reach); Board 1 from both
+ends without any of the options, the trace's time at goal level 45,
+old/new alternated in both orders: old 13.1, 13.8, 13.9, 14.1, 14.1,
+14.3 s, new 13.5, 13.8, 14.0, 14.0, 14.3, 14.3 s, and on the final build
+old 13.9, 14.7, 14.9, 14.7 s, new 14.1, 14.5, 14.8, 14.9 s.
+Decisions: the default is one part, and `parts` names nothing; left to the
+disk the most is 8 passes (each further pass costs a whole expansion and
+leaves only the level itself to save); the parts are chosen for the level
+about to be made, from its own end's newest level; a level made in parts
+never lowers the measured need; the free disk decides, never the budget; a
+level cut short keeps none of its passes (nothing new in a saved search);
+later passes are told as merging; the halves of a split search take the
+whole's `parts`.
+Differs from the stage: `parts` is a member of `SlideSettings`; the cuts
+come from every key of a small level, not only from a sample; the parts
+are joined by `joinParts` (their chunks copied), which is the join "without
+a merge" the stage means; beyond the stage, `--slide-memory-mb`, `onPart`,
+`pretendDiskBytes`, `levelParts`, the debug line of each pass's size, and
+the rule that keeps the measured need from falling. For stage 10:
+Efficiency mode asks for `parts` 0; the app shows a later pass as the
+merge of the level (its count of arrangements stands still meanwhile), and
+`levelParts` tells that a search slowed down for the disk.
 
 ## Stage 10: Efficiency mode in the app
 

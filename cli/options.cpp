@@ -246,6 +246,18 @@ void usage(HelpKind kind) {
         "          added (none: it has the fewest moves; else at most that many more\n"
         "          than the fewest). Any other board or search runs as without it,\n"
         "          and --slide-trace says why. Its saved search is its own.\n"
+        "  --slide-parts N\n"
+        "          make each level of the search in N passes (1 to 64; 1, the default,\n"
+        "          makes it at once): each pass works out the level's moves again\n"
+        "          and keeps the arrangements in its range of the keys, so the disk a\n"
+        "          level takes while it is made (several times the level, at once) is\n"
+        "          the level and about an Nth of the rest. The same levels and the\n"
+        "          same solution, in more time: about N times a level's moves. 0\n"
+        "          leaves it to the disk: a level is made at once while the disk has\n"
+        "          room for that, else in the fewest passes that fit (at most 8), and\n"
+        "          the search stops for the disk only when 8 do not fit. A saved\n"
+        "          search is carried on with any N. --slide-trace tells the passes of\n"
+        "          each level (\"parts N\") and what its making took of the disk.\n"
         "\n  Switches for benchmarks and comparisons (the answers stay the same):\n"
         "  --slide-legacy   the original search over text keys\n"
         "  --slide-apart    like pieces told apart instead of searched as one\n"
@@ -260,6 +272,9 @@ void usage(HelpKind kind) {
         "                   or 512 bits\n"
         "  --slide-one-end  a new search goes from the start alone, not from the\n"
         "                   start and the goal\n"
+        "  --slide-memory-mb N  the memory the search's arrangements may fill before\n"
+        "                   its levels go to the disk, in MB (default: about 2 GB, or\n"
+        "                   half the computer's memory with --high-memory)\n"
         "  --slide-meeting-only  with --slide-window: the search ends where its two\n"
         "                   ends meet and tells the number of moves; the path's two\n"
         "                   halves are not searched, so no path is made (with\n"
@@ -518,6 +533,22 @@ std::optional<int> parseArgs(int argc, char** argv, Options& o) {
       i++;
     } else if (a == "--slide-trace") {
       o.slideTrace = true;
+    } else if (a == "--slide-parts") {
+      if (!hasValue || !parseCount(argv[i + 1], &o.slideParts) ||
+          o.slideParts > sl::sliding::kSlideMaxParts) {
+        std::fprintf(stderr, "shapelogic_cli: %s requires a number from 0 to %u\n", argv[i],
+                     sl::sliding::kSlideMaxParts);
+        return kExitUsage;
+      }
+      i++;
+    } else if (a == "--slide-memory-mb") {
+      if (!hasValue || !parseCount(argv[i + 1], &o.slideMemoryMb) || o.slideMemoryMb == 0 ||
+          o.slideMemoryMb > 1000000) {
+        std::fprintf(stderr, "shapelogic_cli: %s requires a number of MB from 1 to 1000000\n",
+                     argv[i]);
+        return kExitUsage;
+      }
+      i++;
     } else if (a == "--slide-max-depth") {
       if (!hasValue || !parseCount(argv[i + 1], &o.slideMaxDepth)) {
         std::fprintf(stderr, "shapelogic_cli: %s requires a non-negative number\n", argv[i]);

@@ -313,7 +313,31 @@ struct SlideSettings {
   /// and without. Part of a search's name whenever it is asked for (and
   /// oneEnd is not), used or not.
   bool relaxed = false;
+  /// Levels made in parts (docs/SLIDE-EFFICIENCY-PLAN.md, stage 9): how many
+  /// passes the level search makes each level in. 1: one, every level made
+  /// at once. Above 1 (at most kSlideMaxParts): each pass expands the whole
+  /// newest level again and keeps only the arrangements whose key lies in
+  /// its range of the keys (the ranges cut where a sample of the newest
+  /// level says they hold about as many arrangements each), so a pass's
+  /// runs, which are most of the disk the making of a level takes (decision
+  /// 0040), are about that share of what they are at once; the passes go in
+  /// key order, so their parts join into the level without a merge. The
+  /// same levels, level for level, and the same path; the moves of a level
+  /// are worked out once a pass, so a level takes about as many times as
+  /// long to expand. 0: as the disk needs, each level in the fewest passes
+  /// (at most kSlideAutoParts) whose measured need fits the space free on
+  /// the disk, one while it has room; the search stops for the disk (Disk)
+  /// only when the most passes do not fit. No part of a search's name: a
+  /// saved search is carried on with any number of parts.
+  unsigned int parts = 1;
 };
+
+/// The most passes a level is made in when asked for by number
+/// (SlideSettings::parts), and when the disk decides (parts 0): beyond that
+/// each further pass costs a whole expansion more and saves little, since
+/// what is left is the level itself.
+inline constexpr unsigned int kSlideMaxParts = 64;
+inline constexpr unsigned int kSlideAutoParts = 8;
 
 /// The least window of levels (SlideSettings::window): the level being
 /// expanded and the one before it, which every level is made from.
@@ -507,6 +531,16 @@ struct SlideSearch : SlideSettings {
   /// For the tests: windowFromSaved copies the saved search's levels where
   /// it would link them, as on a volume without hard links.
   bool copySavedLevels = false;
+  /// For the tests: told as each pass of a level made in parts begins
+  /// (SlideSettings::parts), on the search's thread, with the pass (from 0)
+  /// and how many the level has; not told of a level made at once. The
+  /// tests stop a search in a later pass with it. Empty for none.
+  std::function<void(unsigned int, unsigned int)> onPart;
+  /// For the tests, a small disk: the space free on the disk is taken to be
+  /// this many bytes less what the search's files take (and no more than
+  /// the disk has), wherever the level search asks for it. 0: the disk's
+  /// own.
+  std::uint64_t pretendDiskBytes = 0;
 
   /// Out: how the search ended, and how many arrangements it visited.
   SlideOutcome outcome = SlideOutcome::NoPath;
@@ -542,6 +576,10 @@ struct SlideSearch : SlideSettings {
   /// besides what the search held before, for each byte the level came to
   /// (0 when no level went to the disk).
   double levelWorkRatio = 0;
+  /// Out, for the level search: the most passes a level of this run was
+  /// made in (SlideSettings::parts): 1 when every level was made at once,
+  /// 0 when no level was made.
+  unsigned int levelParts = 0;
   /// Out, for the level search: the stops inside a grid cell were searched
   /// as one (see grid). Then `visited` counts arrangements that may each
   /// stand for several.

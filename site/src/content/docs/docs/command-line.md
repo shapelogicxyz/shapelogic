@@ -176,6 +176,7 @@ The tool has four modes. Which one runs depends on the options:
 | `--slide-window-from-saved` | With `--slide-window N`: carry on a search saved without the window (from both ends, with `--nested-slides`) with the window, from the depth it reached. The saved search is left as it is. See [A window of levels](#a-window-of-levels). |
 | `--slide-ranked` | With `--optimized-paths`, on a board made of the grid's cells (blocks that fill whole cells, small pieces that sit inside one cell each, as in "1 to 8 Heart"): keep each arrangement as its number among all the arrangements the cells can hold, in 64 bits, instead of a number for each piece's place (63 bits against 100 for "1 to 8 Heart"). The same search, level for level, in about half the memory and with smaller files. Any other board, and a search from the start alone with the stops of a grid cell searched as one, runs as without the option, and `--slide-trace` says why. A search with the option is saved under its own name. |
 | `--slide-relaxed` | With `--optimized-paths` and `--nested-slides`, on such a board whose every piece has a goal: search the relaxed puzzle. A small piece that is alone in a cell of the grid, with no block there, counts as anywhere in that cell, whichever of its stops it reached or was left at; so an arrangement is where the blocks are and which cell each small piece is in. That is about a third fewer arrangements at each level on "1 to 8 Heart", kept in ranked keys (61 bits). The number of moves the search finds is the relaxed puzzle's: never more than the board needs, and fewer where a path has to move a small piece from one stop to another inside an empty cell. Its path is then replayed on the board, each small piece kept at the stop it is really at, and a move added wherever the next move needs it at another stop: the solution printed is the board's, every step a move you can make. The line `relaxed:` before it says how many moves the relaxed puzzle took and how many were added: none means the solution has the fewest moves; otherwise the fewest are at most that many fewer (`relaxedMoves` and `addedMoves` in the JSON). Any other board or search runs as without the option, and `--slide-trace` says why: a board that is not made of cells, small pieces whose stops in a cell are not one move apart, a block that goes round a cell it does not fill (a U or a ring) where a small piece fits, a goal that is more than one arrangement, a search from the start alone. A search with the option is saved under its own name. It goes with `--slide-window`: the two halves of the path are relaxed as well. |
+| `--slide-parts N` | Make each level of the search in `N` passes (1 to 64; 1, the default, makes it at once), so that making a level takes less disk and more time; `0` lets the free disk space decide. The same levels and the same solution. See [Levels made in parts](#levels-made-in-parts). |
 
 ### Stacking puzzles
 
@@ -671,6 +672,33 @@ every reachable arrangement was searched: no solution (without --nested-slides)
 
 The hint in brackets means that turning on nested slides might still find one.
 
+### Levels made in parts
+
+While the search makes a level it needs far more disk than the level takes
+afterwards: everything the moves reach is written first, many arrangements
+several times over, and only then merged into the level. Measured on long
+searches, that is about four times the level.
+
+`--slide-parts N` makes each level in `N` passes instead. Every pass works
+out the moves of the whole level before, and keeps only the arrangements in
+its share of the keys; the shares follow one another, so their files join
+into the level. A pass then writes about an `N`th of what one pass over
+everything writes, and making a level takes the level itself plus about an
+`N`th of the rest. The price is time: the moves are worked out `N` times, so
+a level takes about `N` times as long to expand.
+
+`--slide-parts 0` leaves the choice to the disk. A level is made at once
+while the disk has room for that; when it has not, the search takes the
+fewest passes that fit, up to 8, and it stops for the disk (saved, as
+always) only when 8 passes do not fit either. So a search runs at full
+speed for as long as it can, and slows down instead of stopping near the
+end of the disk.
+
+The levels, the number of moves and the solution are the same however many
+passes make them, and a saved search is carried on with any `N`. With
+`--slide-trace`, a level made in parts ends its line with `parts N`, and the
+log says what making it took of the disk at its most.
+
 ### `--nested-slides` and `--partial-nested`
 
 ```sh
@@ -1099,6 +1127,7 @@ don't need them to solve puzzles.
 | `--slide-packing auto\|always\|never` | How the search's keys hold identical pieces. A key has a number for each piece's place, in 64 or 128 bits. `auto` (the default): a board that needs more keeps the identical pieces together as one number, which takes fewer bits, and then goes to wider keys. `always`: keep them together whenever a board has identical pieces. `never`: a number for each piece, in as wide a key as that takes. The same search each way. |
 | `--slide-key-bits N` | The narrowest key the search tries: `64`, `128`, `192`, `256` or `512` bits. A wider key costs more memory for each arrangement. |
 | `--slide-one-end` | Search from the start only, instead of from the start and the goal until they meet. The same number of moves, usually after far more arrangements. A saved search that already runs from both ends is carried on as it is. |
+| `--slide-memory-mb N` | The memory the search's arrangements may fill before its levels go to the disk, in MB. The default is about 2 GB, or half the computer's memory with `--high-memory`. A small value sends a short search to the disk, to measure what it takes there. |
 | `--slide-meeting-only` | With `--slide-window`: end the search where its two ends meet and say how many moves the goal is from the start, without searching the two halves the path is made of. No solution is printed. |
 | `--slide-compress N` | The zstd level the search's files are compressed with, `1` to `19`; `0` writes them uncompressed. The default is `9`. The same search at every level; a saved search is carried on whatever it was written with. |
 | `--slide-trace` | Print to stderr the search's key (how many bits its arrangements take, of how wide a key, and whether it is ranked or the relaxed puzzle's), each of its levels, and its log lines: a saved search carried on, each save, the disk it has room for, and why it stopped early. |

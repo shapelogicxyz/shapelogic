@@ -4070,3 +4070,271 @@ TEST_CASE("sliding: a relaxed search is saved and carried on by itself alone",
     std::filesystem::remove_all(dir);
   }
 }
+
+// Levels made in parts (SlideSettings::parts): a pause heard while a pass
+// expands cuts the whole level short, as it cuts a level made at once: the
+// passes done go with it, its arrangements are not counted, and the search
+// is saved at its last whole level. Carried on, with any number of parts
+// (they are no part of a search's name), it makes that level again from its
+// first pass and goes on to the path of a search never stopped.
+TEST_CASE("sliding: a search whose levels are made in parts is stopped in a pass and carried on",
+          "[sliding][parts][resume][parallel]") {
+  const ScratchDir scratch("slideparts");
+  const std::filesystem::path dir = scratch.path() / "work";
+  const GridBoard g = settledHeartBoard(284);
+  for (const unsigned int window : {0U, 3U}) {
+    auto search = [&](unsigned int parts) {
+      SlideSearch s = nestedSearch(3);
+      s.threads = 2;
+      s.window = window;
+      s.parts = parts;
+      return s;
+    };
+    SlideSearch straight = search(1);
+    LevelSizes all;
+    all.watch(straight);
+    const std::optional<Separation> whole = findSlidePath(g.puz, g.pr(), *g.start, straight);
+    REQUIRE(whole.has_value());
+    const unsigned int moves = whole->getMoves();
+    REQUIRE(moves >= 14);
+    // one saved search, however many parts its levels are made in
+    const std::string name = searchName(g.puz, g.pr(), *g.start, search(1)).folder;
+    CHECK(searchName(g.puz, g.pr(), *g.start, search(4)).folder == name);
+    CHECK(searchName(g.puz, g.pr(), *g.start, search(0)).folder == name);
+
+    unsigned int carriedWith = 0;
+    const std::array<std::pair<unsigned int, unsigned int>, 3> stops = {
+        {{2U, 0U}, {5U, 2U}, {moves - 3U, 1U}}};
+    for (const auto& [depth, pass] : stops) {
+      {
+        INFO("window " << window << ", stopped " << depth << " moves deep in pass " << pass);
+        LevelSizes levels;
+        StopSource stop;
+        SlideSearch first = search(3);
+        first.workDir = dir.string();
+        first.stop = stop.token();
+        std::uint64_t at = 0;
+        unsigned int most = 0;
+        first.onDepth = [&](std::uint64_t deep) { at = deep; };
+        first.onPart = [&](unsigned int part, unsigned int parts) {
+          most = std::max(most, parts);
+          if (at >= depth && part == pass) {
+            stop.request(StopKind::Pause);
+          }
+        };
+        levels.watch(first);
+        CHECK_FALSE(findSlidePath(g.puz, g.pr(), *g.start, first).has_value());
+        REQUIRE(first.outcome == SlideOutcome::Stopped);
+        CHECK(first.saved);
+        CHECK(first.depth == depth);
+        // (the level cut short was to be made in three passes; those made
+        // whole in as many as the level before had arrangements to cut by)
+        CHECK(most == 3);
+        CHECK(first.levelParts >= 2);
+        CHECK(first.levelParts <= 3);
+        // the level cut short told nothing, and its arrangements are not counted
+        CHECK(levels.lines.size() == depth);
+        CHECK(first.visited < straight.visited);
+
+        // carried on with its levels made at once, in other parts, as the disk asks
+        const std::array<unsigned int, 4> others = {1U, 5U, 0U, 3U};
+        SlideSearch second = search(others[carriedWith++ % others.size()]);
+        second.threads = 3;
+        second.workDir = dir.string();
+        levels.watch(second);
+        const std::optional<Separation> path = findSlidePath(g.puz, g.pr(), *g.start, second);
+        CHECK(second.resumed);
+        REQUIRE(path.has_value());
+        CHECK(path->getMoves() == moves);
+        CHECK(placesAlong(*path) == placesAlong(*whole));
+        CHECK(second.visited == straight.visited);
+        CHECK(second.oneWayRepeats == straight.oneWayRepeats);
+        CHECK(levels.lines == all.lines);
+        CHECK(std::filesystem::is_empty(dir));
+      }
+    }
+  }
+}
+
+namespace {
+
+// What searches whose parts are left to the disk came to, on disks of
+// several sizes (partsByDisk).
+struct DiskTally {
+  // disks on which the search met with every level made at once
+  int atOnce = 0;
+  // disks on which the search met with a level made in parts, and those of
+  // them on which a search with every level made at once stopped for the disk
+  int inParts = 0;
+  int further = 0;
+  // disks too small for the most parts
+  int stopped = 0;
+  unsigned int mostParts = 0;
+};
+
+// A search with a window of levels, its levels in files, on one thread
+// (the same files, byte for byte, every run), once with every level made at
+// once on the disk as it is, then with its parts left to the disk
+// (SlideSettings::parts 0) on pretended disks (SlideSearch::pretendDiskBytes)
+// of so many percent of what the first took at its most: `fixed` with the
+// need of a level taken to be the fixed share the search goes by until it
+// has measured one, `measured` with the need measured on the levels before,
+// small as they are. On every disk the search meets as the first did, level
+// for level, or stops for the disk, saved, and is carried on to the same
+// meeting once the disk has room.
+void partsByDisk(const std::vector<unsigned int>& fixed, const std::vector<unsigned int>& measured,
+                 DiskTally& fixedTally, DiskTally& measuredTally) {
+  const ScratchDir scratch("slideauto");
+  const std::filesystem::path dir = scratch.path() / "work";
+  const GridBoard g = settledHeartBoard(284);
+  bool measure = false;
+  auto search = [&](unsigned int parts) {
+    SlideSearch s = nestedSearch(3);
+    s.threads = 1;
+    s.window = 3;
+    s.meetingOnly = true;
+    s.parts = parts;
+    s.workDir = dir.string();
+    s.memoryLevelBytes = 1;
+    if (measure) {
+      s.measureLevelBytes = 1;
+    }
+    s.diskReserve = 0;
+    return s;
+  };
+  SlideSearch straight = search(1);
+  LevelSizes all;
+  all.watch(straight);
+  CHECK_FALSE(findSlidePath(g.puz, g.pr(), *g.start, straight).has_value());
+  REQUIRE(straight.outcome == SlideOutcome::Met);
+  REQUIRE(straight.meeting.has_value());
+  const SlideMeeting met = *straight.meeting;
+  const auto n = static_cast<unsigned int>(g.places.size());
+  REQUIRE(straight.diskBytes > 0);
+  CHECK(straight.levelParts == 1);
+  // (its levels are too small to be measured unless told)
+  CHECK(straight.levelWorkRatio == 0);
+
+  auto same = [&](const SlideSearch& s, const LevelSizes* levels) {
+    REQUIRE(s.outcome == SlideOutcome::Met);
+    REQUIRE(s.meeting.has_value());
+    CHECK(s.meeting->fromStart == met.fromStart);
+    CHECK(s.meeting->fromGoal == met.fromGoal);
+    CHECK(placesOf(s.meeting->board, n) == placesOf(met.board, n));
+    CHECK(s.visited == straight.visited);
+    CHECK(s.oneWayRepeats == straight.oneWayRepeats);
+    if (levels != nullptr) {
+      CHECK(levels->lines == all.lines);
+    }
+    CHECK(std::filesystem::is_empty(dir));
+  };
+
+  for (std::size_t i = 0; i < fixed.size() + measured.size(); i++) {
+    measure = i >= fixed.size();
+    const unsigned int percent = measure ? measured[i - fixed.size()] : fixed[i];
+    DiskTally& t = measure ? measuredTally : fixedTally;
+    INFO("a disk of " << percent << "% of what the search takes at its most, the need "
+                      << (measure ? "measured" : "not measured"));
+    const std::uint64_t disk = straight.diskBytes * percent / 100;
+    SlideSearch left = search(0);
+    left.pretendDiskBytes = disk;
+    std::string partsLine;
+    left.onLog = [&partsLine](LogLevel level, const std::string& text) {
+      if (level == LogLevel::Debug && text.find("the next may take") != std::string::npos &&
+          text.find(" parts (") != std::string::npos) {
+        partsLine = text;
+      }
+    };
+    LevelSizes levels;
+    levels.watch(left);
+    CHECK_FALSE(findSlidePath(g.puz, g.pr(), *g.start, left).has_value());
+    CHECK(left.levelParts <= kSlideAutoParts);
+    t.mostParts = std::max(t.mostParts, left.levelParts);
+    if (left.outcome == SlideOutcome::Met) {
+      same(left, &levels);
+      CHECK((left.levelWorkRatio > 1) == measure);
+      if (left.levelParts == 1) {
+        t.atOnce++;
+      } else {
+        t.inParts++;
+        // the log said what a level to come may take, in how many parts
+        CHECK_FALSE(partsLine.empty());
+        // the same disk with every level made at once
+        SlideSearch once = search(1);
+        once.pretendDiskBytes = disk;
+        CHECK_FALSE(findSlidePath(g.puz, g.pr(), *g.start, once).has_value());
+        if (once.outcome == SlideOutcome::Disk) {
+          t.further++;
+          CHECK(once.saved);
+          std::filesystem::remove_all(dir);
+        } else {
+          same(once, nullptr);
+        }
+      }
+      continue;
+    }
+    // no room for the most parts either: stopped, saved, and carried on to
+    // the same meeting once the disk has room (the level a search stops for
+    // the disk after is not told as a level)
+    REQUIRE(left.outcome == SlideOutcome::Disk);
+    t.stopped++;
+    CHECK(left.saved);
+    CHECK(left.diskHeldToFree);
+    CHECK(left.error.find("The disk is nearly full") != std::string::npos);
+    SlideSearch room = search(0);
+    CHECK_FALSE(findSlidePath(g.puz, g.pr(), *g.start, room).has_value());
+    CHECK(room.resumed);
+    CHECK(room.levelParts == 1);
+    same(room, nullptr);
+  }
+}
+
+}  // namespace
+
+// Left to the disk (SlideSettings::parts 0), a level is made at once while
+// the disk has room for what that takes, in the fewest parts that fit when
+// it has not, and the search stops for the disk, saved, only when the most
+// parts do not fit either: a disk that stops a search whose levels are made
+// at once carries one further whose parts are left to it.
+TEST_CASE("sliding: left to the disk, a level is made in as many parts as its room asks for",
+          "[sliding][parts][resume]") {
+  // the need not measured (the fixed share: five times a level at once)
+  // measured, on levels made at once and in parts: whatever the files of so
+  // small a search come to, the same meeting or a search saved
+  DiskTally fixed;
+  DiskTally measured;
+  partsByDisk({140U, 110U, 60U}, {120U}, fixed, measured);
+  CHECK(fixed.atOnce == 1);
+  CHECK(fixed.inParts == 1);
+  CHECK(fixed.further == 1);
+  CHECK(fixed.stopped == 1);
+  CHECK(fixed.mostParts > 1);
+  CHECK(measured.atOnce + measured.inParts + measured.stopped == 1);
+}
+
+// The same on disks from one and a half times what the search takes at its
+// most with every level made at once down to a fifth of it.
+TEST_CASE("sliding: left to the disk, a level is made in as many parts as its room asks for, "
+          "more disks",
+          "[sliding][parts][resume][slow]") {
+  std::vector<unsigned int> percents;
+  for (unsigned int percent = 150; percent >= 20; percent -= 10) {
+    percents.push_back(percent);
+  }
+  DiskTally fixed;
+  DiskTally measuredNeed;
+  partsByDisk(percents, percents, fixed, measuredNeed);
+  for (const bool measured : {false, true}) {
+    const DiskTally& t = measured ? measuredNeed : fixed;
+    WARN("parts left to the disk, the need " << (measured ? "measured" : "not measured") << ": "
+                                             << t.inParts << " disks searched in parts (the most "
+                                             << t.mostParts << "), " << t.further
+                                             << " of them further than with every level at once, "
+                                             << t.stopped << " too small");
+    CHECK(t.atOnce >= 1);
+    CHECK(t.inParts >= 1);
+    CHECK(t.further >= 1);
+    CHECK(t.stopped >= 3);
+    CHECK(t.mostParts > 1);
+  }
+}

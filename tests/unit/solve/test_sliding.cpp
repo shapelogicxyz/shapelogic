@@ -3661,3 +3661,325 @@ TEST_CASE("sliding: an abort ends the trace across thinned levels and a pause wa
   CHECK_FALSE(both.saved);
   CHECK(both.error.empty());
 }
+
+namespace {
+
+// What a search's level lines tell of each level itself ("start level 3:
+// 120 arrangements, one-way 4, 2 new, 1 sets, interval 1": the line up to
+// its disk, memory and time), and the passes the levels were made in (",
+// parts 4" at a line's end; none for a level made at once): the most and
+// the fewest.
+struct PartLevels {
+  std::vector<std::string> lines;
+  unsigned int most = 0;
+  unsigned int fewest = 0;
+  // the most arrangements a level has that another level was made from
+  // (not the last level of its end; the levels of a path's halves left out)
+  std::size_t widest = 0;
+  void watch(SlideSearch& s) {
+    s.onLevel = [this](const std::string& line) {
+      lines.push_back(line.substr(0, line.find(", disk ")));
+      for (const int end : {0, 1}) {
+        unsigned int level = 0;
+        std::size_t size = 0;
+        if (std::sscanf(line.c_str(), end == 0 ? "start level %u: %zu" : "goal level %u: %zu",
+                        &level, &size) == 2) {
+          widest = std::max(widest, last_[end]);
+          last_[end] = size;
+        }
+      }
+      unsigned int parts = 1;
+      const std::size_t at = line.rfind(", parts ");
+      if (at != std::string::npos) {
+        REQUIRE(std::sscanf(line.c_str() + at, ", parts %u", &parts) == 1);
+      }
+      most = std::max(most, parts);
+      fewest = fewest == 0 ? parts : std::min(fewest, parts);
+    };
+  }
+
+ private:
+  std::size_t last_[2] = {0, 0};
+};
+
+// What starts searched with their levels made at once and in parts came to.
+struct PartsTally {
+  int searches = 0;
+  // starts with a path, with none, and asked for the meeting alone
+  int paths = 0;
+  int noPath = 0;
+  int met = 0;
+  // searches whose levels went to files
+  int inFiles = 0;
+};
+
+// How compareParts searches a start: the passes a level is made in, the
+// threads, and whether the levels are kept in memory, in files, or both.
+struct PartsRuns {
+  std::vector<unsigned int> parts = {2U, 5U};
+  std::vector<unsigned int> threads = {1U, 3U};
+  std::vector<bool> files = {false, true};
+  // Whether the arrangements visited are compared: not of a search from
+  // the start alone that finds the goal, whose threads end the last level
+  // wherever they are when one of them reaches it.
+  bool counted = true;
+};
+
+// A start searched as `base` says with every level made at once, on one
+// thread, and then with the levels made in parts (SlideSettings::parts), on
+// one thread and on three, in memory and in files: the same levels, level
+// for level, with the same one-way counts, as many arrangements visited,
+// the same outcome and the same path, arrangement for arrangement; every
+// level made in as many passes as asked, where the level it is made from
+// has that many arrangements to cut it by (two passes from one arrangement
+// on). Returns the search made at once.
+SlideSearch compareParts(const Puzzle& puz, const Problem& pr, const Assembly& start,
+                         const SlideSearch& base, PartsTally& t, const PartsRuns& runs = {}) {
+  SlideSearch once = base;
+  once.threads = 1;
+  once.parts = 1;
+  PartLevels all;
+  all.watch(once);
+  const std::optional<Separation> whole = findSlidePath(puz, pr, start, once);
+  once.onLevel = nullptr;
+  REQUIRE((once.outcome == SlideOutcome::Found || once.outcome == SlideOutcome::NoPath ||
+           once.outcome == SlideOutcome::Met));
+  REQUIRE_FALSE(all.lines.empty());
+  CHECK(all.most == 1);
+  CHECK(once.levelParts == 1);
+  for (const unsigned int parts : runs.parts) {
+    for (const unsigned int threads : runs.threads) {
+      for (const bool files : runs.files) {
+        INFO(parts << " parts, " << threads << " threads, " << (files ? "files" : "memory"));
+        const ScratchDir scratch("slideparts");
+        SlideSearch s = base;
+        s.threads = threads;
+        s.parts = parts;
+        if (files) {
+          s.workDir = (scratch.path() / "work").string();
+          s.memoryLevelBytes = 1;
+        }
+        PartLevels levels;
+        levels.watch(s);
+        const std::optional<Separation> path = findSlidePath(puz, pr, start, s);
+        CHECK(s.outcome == once.outcome);
+        CHECK(levels.lines == all.lines);
+        CHECK(levels.most <= parts);
+        CHECK(levels.fewest >= 2);
+        if (all.widest >= parts) {
+          CHECK(levels.most == parts);
+          CHECK(s.levelParts == parts);
+        }
+        if (runs.counted) {
+          CHECK(s.visited == once.visited);
+        }
+        CHECK(s.oneWayRepeats == once.oneWayRepeats);
+        CHECK(s.windowEdgeRepeats == once.windowEdgeRepeats);
+        CHECK(s.depth == once.depth);
+        CHECK(s.looseStops == once.looseStops);
+        if (files) {
+          CHECK(s.diskBytes > 0);
+          t.inFiles++;
+        }
+        REQUIRE(path.has_value() == whole.has_value());
+        if (path) {
+          CHECK(path->getMoves() == whole->getMoves());
+          CHECK(placesAlong(*path) == placesAlong(*whole));
+        }
+        t.searches++;
+      }
+    }
+  }
+  t.paths += whole ? 1 : 0;
+  t.noPath += once.outcome == SlideOutcome::NoPath ? 1 : 0;
+  t.met += once.outcome == SlideOutcome::Met ? 1 : 0;
+  return once;
+}
+
+SlideSearch compareParts(const GridBoard& g, const SlideSearch& base, PartsTally& t,
+                         const PartsRuns& runs = {}) {
+  return compareParts(g.puz, g.pr(), *g.start, base, t, runs);
+}
+
+}  // namespace
+
+// Levels made in parts (SlideSettings::parts): each pass expands the newest
+// level whole and keeps what the moves reach in its range of the keys, and
+// the passes' parts, in key order, are the level. Nothing of the search
+// changes with it but the disk a level takes while it is made and the time:
+// the same levels, counts, outcome and path as with every level made at
+// once, in a search from both ends and from the start alone, with every
+// level kept and with a window of levels, with nested slides (the one-way
+// moves looked up in the older levels pass by pass) and without, with loose
+// stops (the level's parts gone through for the arrangements others stand
+// for), in ranked keys and of the relaxed puzzle.
+TEST_CASE("sliding: a level made in parts is the level made at once",
+          "[sliding][parts][parallel]") {
+  PartsTally t;
+  {
+    INFO("blocks, from both ends");
+    const GridBoard g = blockBoard(3, 3, {0, 4});
+    const SlideSearch full = compareParts(g, nestedSearch(3), t, {{2U, 5U}, {1U, 3U}, {false}});
+    CHECK(full.outcome == SlideOutcome::Found);
+    // with a window: the path's halves made in parts too
+    SlideSearch window = nestedSearch(3);
+    window.window = 3;
+    const SlideSearch halves = compareParts(g, window, t, {{3U}, {2U}, {true}});
+    CHECK(halves.meeting.has_value());
+  }
+  {
+    // both ends come back to arrangements by one-way moves: looked up in
+    // the visited sets, or in the window's older levels, by every pass
+    INFO("blocks with two pockets");
+    const GridBoard g = settledHeartBoard(284);
+    const SlideSearch full = compareParts(g, nestedSearch(3), t, {{5U}, {3U}, {false}});
+    CHECK(full.oneWayRepeats > 0);
+    SlideSearch window = nestedSearch(3);
+    window.window = 3;
+    window.meetingOnly = true;
+    const SlideSearch kept = compareParts(g, window, t, {{4U}, {3U}, {true}});
+    CHECK(kept.outcome == SlideOutcome::Met);
+    CHECK(kept.oneWayRepeats == full.oneWayRepeats);
+  }
+  {
+    INFO("no path");
+    const SlideSearch none = compareParts(swappedBlocks(), nestedSearch(3), t, {{3U}, {2U}, {false}});
+    CHECK(none.outcome == SlideOutcome::NoPath);
+  }
+  {
+    // without nested slides: from both ends, and from the start alone, where
+    // the first pass checks every move for the goal
+    INFO("the 8-puzzle");
+    const SlideFixture e = eightPuzzle();
+    SlideSearch both;
+    both.meetFrom = 1;
+    compareParts(e.puz, e.pr(), *e.start, both, t, {{3U}, {2U}, {false}});
+    const SlideSearch one =
+        compareParts(e.puz, e.pr(), *e.start, SlideSearch{}, t, {{3U}, {2U}, {true}, false});
+    CHECK(one.outcome == SlideOutcome::Found);
+  }
+  {
+    // loose stops, from the start alone: a level's parts, of every pass,
+    // without the arrangements that others stand for
+    INFO("loose stops");
+    SlideSearch loose = nestedSearch(3);
+    loose.oneEnd = true;
+    const SlideSearch one =
+        compareParts(cupsAndUnits(true), loose, t, {{2U, 5U}, {2U}, {false}, false});
+    CHECK(one.looseStops);
+    CHECK(one.outcome == SlideOutcome::Found);
+  }
+  {
+    // a cell board: ranked keys, and the relaxed puzzle with a window, its
+    // halves made in parts too and its path replayed
+    INFO("a cell board");
+    const GridBoard g = relaxedHeartBoard();
+    SlideSearch ranked = nestedSearch(6);
+    ranked.ranked = true;
+    const SlideSearch r = compareParts(g, ranked, t, {{3U}, {3U}, {false}});
+    CHECK(r.rankedKeys);
+    SlideSearch relaxed = nestedSearch(6);
+    relaxed.relaxed = true;
+    relaxed.window = 3;
+    const SlideSearch x = compareParts(g, relaxed, t, {{3U}, {2U}, {false}});
+    CHECK(x.relaxedSearch);
+    CHECK(x.addedMoves == 1);
+  }
+  CHECK(t.paths == 8);
+  CHECK(t.noPath == 1);
+  CHECK(t.met == 1);
+  CHECK(t.inFiles == 3);
+  CHECK(t.searches == 14);
+}
+
+// The same on one thread and on three, in memory and in files, in two and
+// in five parts; and longer searches: Klotski from the start alone, its
+// levels in files and thinned, so that the path is traced across the gaps
+// by searches of their own (which make their levels at once); the nested
+// fixture's 47 moves.
+TEST_CASE("sliding: a level made in parts is the level made at once, more searches",
+          "[sliding][parts][parallel][slow]") {
+  PartsTally t;
+  {
+    INFO("blocks, from both ends");
+    const GridBoard g = blockBoard(3, 3, {0, 4});
+    compareParts(g, nestedSearch(3), t);
+    SlideSearch window = nestedSearch(3);
+    window.window = 3;
+    compareParts(g, window, t, {{2U, 5U}, {3U}, {false, true}});
+  }
+  {
+    INFO("blocks with two pockets");
+    for (const std::uint64_t seed : {kHeartSeeds[1], kHeartSeeds[5]}) {
+      INFO("seed " << seed);
+      const GridBoard g = settledHeartBoard(seed);
+      const SlideSearch full = compareParts(g, nestedSearch(3), t, {{2U, 5U}, {3U}, {false, true}});
+      CHECK(full.oneWayRepeats > 0);
+      for (const unsigned int size : {3U, 4U}) {
+        SlideSearch window = nestedSearch(3);
+        window.window = size;
+        const SlideSearch kept = compareParts(g, window, t, {{4U}, {1U, 3U}, {size == 3}});
+        CHECK(kept.meeting.has_value());
+        CHECK(kept.oneWayRepeats == full.oneWayRepeats);
+      }
+    }
+  }
+  {
+    INFO("the 8-puzzle");
+    const SlideFixture e = eightPuzzle();
+    SlideSearch both;
+    both.meetFrom = 1;
+    compareParts(e.puz, e.pr(), *e.start, both, t);
+    compareParts(e.puz, e.pr(), *e.start, SlideSearch{}, t,
+                 {{2U, 5U}, {1U, 3U}, {false, true}, false});
+  }
+  {
+    INFO("loose stops");
+    SlideSearch loose = nestedSearch(3);
+    loose.oneEnd = true;
+    const SlideSearch one = compareParts(cupsAndUnits(true), loose, t,
+                                         {{2U, 5U}, {1U, 3U}, {false, true}, false});
+    CHECK(one.looseStops);
+  }
+  {
+    INFO("a cell board");
+    const GridBoard g = relaxedHeartBoard();
+    for (const bool relax : {false, true}) {
+      SlideSearch cells = nestedSearch(6);
+      cells.ranked = !relax;
+      cells.relaxed = relax;
+      compareParts(g, cells, t, {{2U, 5U}, {1U, 3U}, {false}});
+      cells.window = 3;
+      compareParts(g, cells, t, {{2U}, {3U}, {true}});
+    }
+  }
+  {
+    INFO("Klotski");
+    const SlideFixture f = slideFixture(4, 5, kKlotski);
+    SlideSearch one;
+    one.oneEnd = true;
+    one.keepEvery = 4;
+    const SlideSearch k =
+        compareParts(f.puz, f.pr(), *f.start, one, t, {{2U, 5U}, {3U}, {true}, false});
+    CHECK(k.levelInterval == 4);
+    // (80 levels made, and the goal one move from the last)
+    CHECK(k.depth == 80);
+  }
+  {
+    INFO("test_sliding_nested.xmpuzzle");
+    Puzzle puzzle = nestedPuzzle();
+    SolveOptions o = findSolutions();
+    o.sliding.nested = true;
+    REQUIRE(solveNested(puzzle, o).has_value());
+    const Problem& pr = puzzle.getProblem(0);
+    const Assembly start = pr.getSavedSolution(0).getAssembly();
+    const SlideSearch full = compareParts(puzzle, pr, start, nestedSearch(0), t, {{3U}, {3U}, {true}});
+    CHECK(full.depth == 47);
+    SlideSearch window = nestedSearch(0);
+    window.window = 3;
+    compareParts(puzzle, pr, start, window, t, {{4U}, {3U}, {false}});
+  }
+  CHECK(t.noPath == 0);
+  CHECK(t.inFiles > 20);
+  CHECK(t.searches > 50);
+}
