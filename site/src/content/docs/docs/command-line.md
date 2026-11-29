@@ -174,6 +174,7 @@ The tool has four modes. Which one runs depends on the options:
 | `--slide-max-depth N` | Stop the search before it goes past `N` moves (both ends together), saved, so that test runs end at the same depth. A larger `N`, or none, carries it on. |
 | `--slide-window N` | A search from both ends keeps only its newest `N` levels at each end (2 or more, and 3 or more with `--nested-slides` unless `--slide-max-depth` is given; 0, the default, keeps every level): far less disk. The path is made of two halves that join where the ends meet. See [A window of levels](#a-window-of-levels). |
 | `--slide-window-from-saved` | With `--slide-window N`: carry on a search saved without the window (from both ends, with `--nested-slides`) with the window, from the depth it reached. The saved search is left as it is. See [A window of levels](#a-window-of-levels). |
+| `--slide-ranked` | With `--optimized-paths`, on a board made of the grid's cells (blocks that fill whole cells, small pieces that sit inside one cell each, as in "1 to 8 Heart"): keep each arrangement as its number among all the arrangements the cells can hold, in 64 bits, instead of a number for each piece's place (63 bits against 100 for "1 to 8 Heart"). The same search, level for level, in about half the memory and with smaller files. Any other board, and a search from the start alone with the stops of a grid cell searched as one, runs as without the option, and `--slide-trace` says why. A search with the option is saved under its own name. |
 
 ### Stacking puzzles
 
@@ -624,6 +625,11 @@ on. A search that was saved from the start alone, or without
 saved search: nothing is searched, and the tool says why and exits with
 status 1. `--restart` would throw the saved search away, so the two cannot
 be given together.
+
+With `--slide-ranked` as well, a search saved without that option is taken
+too: its newest `N` levels at each end are written again in ranked keys,
+files of the window's own (no links), which takes the disk they come to and
+some time for each level. The saved search is again left as it was.
 
 `--slide-meeting-only` ends the search where the two ends meet: the tool
 says how many moves the goal is from the start, and prints no solution.
@@ -1076,7 +1082,7 @@ don't need them to solve puzzles.
 | `--slide-one-end` | Search from the start only, instead of from the start and the goal until they meet. The same number of moves, usually after far more arrangements. A saved search that already runs from both ends is carried on as it is. |
 | `--slide-meeting-only` | With `--slide-window`: end the search where its two ends meet and say how many moves the goal is from the start, without searching the two halves the path is made of. No solution is printed. |
 | `--slide-compress N` | The zstd level the search's files are compressed with, `1` to `19`; `0` writes them uncompressed. The default is `9`. The same search at every level; a saved search is carried on whatever it was written with. |
-| `--slide-trace` | Print to stderr the search's key (how many bits its arrangements take, and of how wide a key), each of its levels, and its log lines: a saved search carried on, each save, the disk it has room for, and why it stopped early. |
+| `--slide-trace` | Print to stderr the search's key (how many bits its arrangements take, of how wide a key, and whether it is ranked), each of its levels, and its log lines: a saved search carried on, each save, the disk it has room for, and why it stopped early. |
 | `--slide-grid N` | `--optimized-paths` on a grid of `N` cells, whether or not the board fits it. Its answers are a restricted search's. |
 
 **Stacking puzzles:**

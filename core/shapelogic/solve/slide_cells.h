@@ -9,7 +9,7 @@
 /// stage 5).
 
 #include "shapelogic/grid/voxel.h"
-#include "shapelogic/solve/slide_space.h"
+#include "shapelogic/solve/slide_board.h"
 
 #include <array>
 #include <cstddef>
@@ -20,6 +20,10 @@
 #include <vector>
 
 namespace sl::sliding::detail {
+
+// The position tables of a slide search (slide_space.h, which includes this
+// file: SlideSpace keeps a cell model for its ranked keys).
+struct PosTable;
 
 // What CellModel::make reads of a search's tables (SlideSpace).
 struct CellBoard {
@@ -90,6 +94,23 @@ class CellModel {
   // not one the model can tell (two blocks in one cell, a small piece in a
   // block's cell away from its pocket, a position that is no stop).
   [[nodiscard]] std::optional<std::uint64_t> rank(const int* rows) const;
+  // What the blocks of an arrangement tell of its rank: its digits above
+  // the small pieces', and for each cell the place of the block in it (-1:
+  // none) or the empty cell it is (-1: not one). The same whatever the
+  // small pieces do, so a move of a small piece is ranked by smallRank
+  // alone (SlideSpace::lift).
+  struct Blocks {
+    std::uint64_t top = 0;
+    std::array<int, kMaxCells> owner{};
+    std::array<int, kMaxCells> emptyAt{};
+  };
+  // The blocks' part of the rank of the arrangement at rows[n]; false when
+  // rank would be none for the blocks' places.
+  [[nodiscard]] bool blockRank(const int* rows, Blocks& out) const;
+  // The rank of the arrangement at rows[n] whose blocks' part is `blocks`
+  // (blockRank of an arrangement with the blocks where rows has them): as
+  // rank, from the small pieces alone.
+  [[nodiscard]] std::optional<std::uint64_t> smallRank(const Blocks& blocks, const int* rows) const;
   // The positions of the arrangement of rank r, into rows[n]; false when r
   // is the rank of none (a number read from a damaged file).
   [[nodiscard]] bool unrank(std::uint64_t r, int* rows) const;
@@ -183,23 +204,5 @@ class CellModel {
 // The corner of the tray's floor (buildTables counts the cells of loose
 // stops from it).
 [[nodiscard]] std::array<int, 2> floorCorner(const Voxel& tray);
-
-// The model of a search's board over its tables, or why it has none.
-template <class Key>
-[[nodiscard]] std::expected<CellModel, std::string> cellModelOf(const SlideSpace<Key>& space,
-                                                                const Voxel& tray) {
-  const std::array<int, 2> corner = floorCorner(tray);
-  CellBoard board;
-  board.tables = &space.t;
-  board.words = space.words;
-  board.trayW = space.trayW;
-  board.trayH = space.trayH;
-  board.trayD = space.trayD;
-  board.grid = space.stops.size;
-  board.originX = corner[0];
-  board.originY = corner[1];
-  board.copies = &space.copies;
-  return CellModel::make(board);
-}
 
 }  // namespace sl::sliding::detail

@@ -266,7 +266,22 @@ struct SlideSettings {
   /// SlideSearch::fromSavedRefused and why in error. Where the search with
   /// the window is saved already, that is carried on. No part of a
   /// search's name: it says where a search begins, not which it is.
+  /// With ranked, a saved search that keeps every level and is not ranked
+  /// is taken too: the window's levels are written again in ranked keys (a
+  /// copy, never a link), and the saved search is left as it was.
   bool windowFromSaved = false;
+  /// Ranked keys (docs/SLIDE-EFFICIENCY-PLAN.md, stage 6): a board made of
+  /// the cells of its grid (optimized paths), with blocks that fill whole
+  /// cells and small pieces that sit inside one cell each, keys an
+  /// arrangement by its number among those its cell model can have, a
+  /// 64-bit key however many bits a code for each piece would take (63 for
+  /// "1 to 8 Heart" against 100): half the memory an arrangement takes in a
+  /// 128-bit key, and smaller level files. The same search, level for
+  /// level. Any other board, and a search with loose stops (from the start
+  /// alone), runs in the keys it has without it (the log says why). Part of
+  /// a search's name whenever it is asked for, used or not, so a search
+  /// with it never takes up one without it, nor the reverse.
+  bool ranked = false;
 };
 
 /// The least window of levels (SlideSettings::window): the level being
@@ -501,6 +516,11 @@ struct SlideSearch : SlideSettings {
   unsigned int keyWidth = 0;
   unsigned int keyBits = 0;
   bool packedKeys = false;
+  /// Out, for the level search: the keys were ranked (SlideSettings::ranked);
+  /// and, asked for and not used, why not (the board has no cell model, or
+  /// the search has loose stops), else empty.
+  bool rankedKeys = false;
+  std::string unrankedWhy;
   /// Out, for the level search with nested slides: arrangements reached by a
   /// move that cannot be made backwards that had been reached two or more
   /// moves earlier, so had to be looked for on disk.
@@ -607,6 +627,9 @@ struct SlideNaming {
   /// The window of levels (SlideSettings::window, at least kSlideMinWindow);
   /// 0 for none, and with oneEnd, whose search has none.
   unsigned int window = 0;
+  /// Ranked keys asked for (SlideSettings::ranked), whether or not the
+  /// board has them.
+  bool ranked = false;
 };
 
 /// One member of SlideNaming: what a refusal calls it, and its value as a
@@ -617,7 +640,7 @@ struct SlideNameValue {
 };
 
 /// How many members SlideNaming has.
-inline constexpr std::size_t kSlideNameValues = 13;
+inline constexpr std::size_t kSlideNameValues = 14;
 
 /// Every member of `naming`, in the order a refusal tells them.
 [[nodiscard]] std::array<SlideNameValue, kSlideNameValues> slideNameValues(
@@ -791,10 +814,11 @@ struct SlideSearchName {
   /// empty when nothing would be saved under a name: the search over text
   /// keys would run, the start is the goal, or the start places no piece.
   std::string folder;
-  /// The key it would run in, as SlideSearch's keyWidth, packedKeys and
-  /// looseStops tell of a search that ran.
+  /// The key it would run in, as SlideSearch's keyWidth, packedKeys,
+  /// rankedKeys and looseStops tell of a search that ran.
   unsigned int keyWidth = 0;
   bool packedKeys = false;
+  bool rankedKeys = false;
   bool looseStops = false;
 };
 

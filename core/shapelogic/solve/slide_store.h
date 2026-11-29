@@ -20,6 +20,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -1000,7 +1001,18 @@ struct WindowConversion {
   unsigned int files = 0;
   std::uint64_t bytes = 0;
   unsigned int copied = 0;
+  // How many of them were written again in the window search's keys
+  // (LevelRecode): neither links nor copies.
+  unsigned int recoded = 0;
 };
+
+// Writes the level file `from` of a saved search that keeps every level
+// again as `to`, in the keys of the search with a window of levels made
+// from it (ranked keys, from a search that is not ranked: LevelSearch's
+// recodeLevel). The bytes `to` came to, or why it could not be written;
+// `from` is never written to.
+using LevelRecode = std::function<Result<std::uint64_t>(const std::filesystem::path& from,
+                                                         const std::filesystem::path& to)>;
 
 // The search with a window of `window` levels (LevelSearch's own window,
 // at least kSlideMinWindow) and the name `windowKey` made from the saved
@@ -1014,12 +1026,13 @@ struct WindowConversion {
 // file of it. Refused with why (Errc::InvalidArgument for a saved search
 // that is not such a search, Errc::IoError for a file that could not be
 // linked or copied, or a state that could not be written); then `windowed`
-// is not left behind.
+// is not left behind. With `recode` each level is written again by it in
+// the window search's keys, neither linked nor copied.
 Result<WindowConversion> convertToWindow(const std::filesystem::path& full,
                                          const std::filesystem::path& windowed,
                                          unsigned int window, std::uint64_t problemKey,
                                          std::uint64_t fullKey, std::uint64_t windowKey,
-                                         bool copy);
+                                         bool copy, const LevelRecode& recode = {});
 
 // The bytes of the files in `dir` that have another name as well (a hard
 // link to a file of another folder, convertToWindow): deleting them frees

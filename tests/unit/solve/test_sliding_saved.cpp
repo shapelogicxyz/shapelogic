@@ -3528,3 +3528,229 @@ TEST_CASE("sliding: a stop while a saved search is taken up leaves it as it was 
   CHECK(std::filesystem::is_empty(dir));
   std::filesystem::remove_all(dir);
 }
+
+namespace {
+
+// A cell board (cellBoard) whose every piece ends where a path from its
+// start leaves it, with a path of at least `least` moves from both ends:
+// the first such board of the seeds, so always the same one.
+GridBoard deepCellBoard(unsigned int least) {
+  for (std::uint64_t seed = 1; seed < 400; seed++) {
+    const GridBoard some = cellBoard(seed, false);
+    SlideSearch one = nestedSearch(3);
+    one.oneEnd = true;
+    one.gridStopsApart = true;
+    const std::optional<Separation> path = findSlidePath(some.puz, some.pr(), *some.start, one);
+    if (!path || path->getMoves() < 2) {
+      continue;
+    }
+    GridBoard g = endAsGoal(some, *path);
+    SlideSearch both = nestedSearch(3);
+    LevelSizes levels;
+    levels.watch(both);
+    const std::optional<Separation> shortest = findSlidePath(g.puz, g.pr(), *g.start, both);
+    if (shortest && shortest->getMoves() >= least && levels.fromGoal()) {
+      return g;
+    }
+  }
+  FAIL("no cell board has a path of " << least << " moves");
+  return cellBoard(1, true);
+}
+
+}  // namespace
+
+// Ranked keys (SlideSettings::ranked) name a search of their own: stopped
+// and carried on, it goes on where it stopped; a search without them never
+// takes it up, nor the reverse (decision 0043: the name follows the
+// options).
+TEST_CASE("sliding: a search with ranked keys is saved and carried on by itself alone",
+          "[sliding][cells][resume][parallel]") {
+  const ScratchDir scratch("slideranked");
+  const std::filesystem::path dir = scratch.path() / "work";
+  const GridBoard g = deepCellBoard(10);
+  for (const unsigned int window : {0U, 3U}) {
+    INFO("window " << window);
+    const auto search = [&](bool ranked) {
+      SlideSearch s = nestedSearch(3);
+      s.window = window;
+      s.ranked = ranked;
+      s.threads = 2;
+      s.workDir = dir.string();
+      return s;
+    };
+    SlideSearch straight = search(true);
+    straight.workDir.clear();
+    LevelSizes all;
+    all.watch(straight);
+    const std::optional<Separation> whole = findSlidePath(g.puz, g.pr(), *g.start, straight);
+    REQUIRE(whole.has_value());
+    REQUIRE(straight.rankedKeys);
+    const unsigned int moves = whole->getMoves();
+    const SlideSearchName rankedName = searchName(g.puz, g.pr(), *g.start, search(true));
+    const SlideSearchName plainName = searchName(g.puz, g.pr(), *g.start, search(false));
+    CHECK(rankedName.rankedKeys);
+    CHECK(rankedName.keyWidth == 64);
+    CHECK_FALSE(plainName.rankedKeys);
+    REQUIRE(rankedName.folder != plainName.folder);
+    const std::filesystem::path rankedFolder = dir / rankedName.folder;
+    const std::filesystem::path plainFolder = dir / plainName.folder;
+
+    for (const unsigned int depth : {1U, 3U, moves - 1U}) {
+      INFO("stopped " << depth << " moves deep");
+      LevelSizes levels;
+      SlideSearch first = search(true);
+      first.maxDepth = depth;
+      levels.watch(first);
+      CHECK_FALSE(findSlidePath(g.puz, g.pr(), *g.start, first).has_value());
+      REQUIRE(first.outcome == SlideOutcome::Stopped);
+      REQUIRE(first.saved);
+      CHECK(first.rankedKeys);
+      CHECK(stateMagic(rankedFolder) == (window == 0 ? "BTSLSV02" : "BTSLSV03"));
+      const std::map<std::string, FileSnapshot> was = snapshot(rankedFolder);
+      // a search without ranked keys begins afresh beside it
+      SlideSearch other = search(false);
+      const std::optional<Separation> otherPath = findSlidePath(g.puz, g.pr(), *g.start, other);
+      REQUIRE(otherPath.has_value());
+      CHECK_FALSE(other.resumed);
+      CHECK(otherPath->getMoves() == moves);
+      CHECK(snapshot(rankedFolder) == was);
+      // and the same search carries it on, to the path of one run
+      SlideSearch rest = search(true);
+      levels.watch(rest);
+      const std::optional<Separation> path = findSlidePath(g.puz, g.pr(), *g.start, rest);
+      REQUIRE(path.has_value());
+      CHECK(rest.resumed);
+      CHECK(rest.rankedKeys);
+      CHECK(path->getMoves() == moves);
+      CHECK(placesAlong(*path) == placesAlong(*whole));
+      CHECK(rest.visited == straight.visited);
+      CHECK(levels.lines == all.lines);
+      CHECK(std::filesystem::is_empty(dir));
+    }
+
+    // the reverse: a search without ranked keys stopped, one with them
+    // begins afresh, and the search without carries it on
+    SlideSearch first = search(false);
+    first.maxDepth = 3;
+    CHECK_FALSE(findSlidePath(g.puz, g.pr(), *g.start, first).has_value());
+    REQUIRE(first.saved);
+    CHECK_FALSE(first.rankedKeys);
+    const std::map<std::string, FileSnapshot> was = snapshot(plainFolder);
+    SlideSearch ranked = search(true);
+    const std::optional<Separation> rankedPath = findSlidePath(g.puz, g.pr(), *g.start, ranked);
+    REQUIRE(rankedPath.has_value());
+    CHECK_FALSE(ranked.resumed);
+    CHECK(rankedPath->getMoves() == moves);
+    CHECK(snapshot(plainFolder) == was);
+    SlideSearch plain = search(false);
+    const std::optional<Separation> plainPath = findSlidePath(g.puz, g.pr(), *g.start, plain);
+    REQUIRE(plainPath.has_value());
+    CHECK(plain.resumed);
+    CHECK(plainPath->getMoves() == moves);
+    CHECK(std::filesystem::is_empty(dir));
+  }
+}
+
+// Stage 4's search with a window of levels made from a saved search that
+// keeps every level, with ranked keys: from a saved search without them its
+// levels are written again in ranked keys (files of its own, no links),
+// from one with them they are linked; either way the saved search is left
+// as it was, and the window search goes on to the path as one begun with
+// the window does.
+TEST_CASE("sliding: a saved search without ranked keys is carried on with a window of ranked keys",
+          "[sliding][cells][window][resume][parallel]") {
+  const ScratchDir scratch("slideranked_window");
+  const std::filesystem::path dir = scratch.path() / "work";
+  const unsigned int window = 3;
+  const GridBoard g = deepCellBoard(10);
+  const auto keeping = [&](bool ranked) {
+    SlideSearch s = nestedSearch(3);
+    s.ranked = ranked;
+    s.threads = 2;
+    s.workDir = dir.string();
+    return s;
+  };
+  const auto windowed = [&] {
+    SlideSearch s = keeping(true);
+    s.threads = 3;
+    s.window = window;
+    s.windowFromSaved = true;
+    return s;
+  };
+  // ranked, with the window, from the first move
+  SlideSearch fresh = windowed();
+  fresh.windowFromSaved = false;
+  fresh.workDir.clear();
+  LevelSizes freshLevels;
+  freshLevels.watch(fresh);
+  const std::optional<Separation> freshPath = findSlidePath(g.puz, g.pr(), *g.start, fresh);
+  REQUIRE(freshPath.has_value());
+  REQUIRE(fresh.rankedKeys);
+  const unsigned int moves = freshPath->getMoves();
+  const std::string windowFolder =
+      (dir / searchName(g.puz, g.pr(), *g.start, windowed()).folder).string();
+
+  for (const bool ranked : {false, true}) {
+    const std::string fullFolder =
+        (dir / searchName(g.puz, g.pr(), *g.start, keeping(ranked)).folder).string();
+    REQUIRE(fullFolder != windowFolder);
+    for (const unsigned int depth : {1U, 2U, 5U, moves - 1U}) {
+      INFO("saved " << (ranked ? "with" : "without") << " ranked keys, stopped " << depth
+                    << " moves deep");
+      LevelSizes levels;
+      SlideSearch first = keeping(ranked);
+      first.maxDepth = depth;
+      levels.watch(first);
+      CHECK_FALSE(findSlidePath(g.puz, g.pr(), *g.start, first).has_value());
+      REQUIRE(first.outcome == SlideOutcome::Stopped);
+      REQUIRE(first.saved);
+      CHECK(first.rankedKeys == ranked);
+      CHECK(stateMagic(fullFolder) == "BTSLSV02");
+      const std::map<std::string, FileSnapshot> was = snapshot(fullFolder);
+
+      // made, and stopped at once to look at what it holds
+      SlideSearch made = windowed();
+      made.maxDepth = depth;
+      std::vector<std::string> said;
+      made.onLog = [&said](LogLevel, const std::string& line) { said.push_back(line); };
+      CHECK_FALSE(findSlidePath(g.puz, g.pr(), *g.start, made).has_value());
+      CHECK(std::ranges::any_of(said, [&](const std::string& line) {
+        return line.find(ranked ? ", linked to its files (no disk taken)"
+                                : ", written again in ranked keys in ") != std::string::npos;
+      }));
+      REQUIRE(made.outcome == SlideOutcome::Stopped);
+      CHECK(made.resumed);
+      CHECK(made.convertedFrom == fullFolder);
+      CHECK(made.visited == first.visited);
+      CHECK(stateMagic(windowFolder) == "BTSLSV03");
+      CHECK(filesIn(windowFolder) >= 2);
+      CHECK(filesIn(windowFolder) <= 2 * window + 1);
+      for (const auto& e : std::filesystem::directory_iterator(windowFolder)) {
+        const std::string name = e.path().filename().string();
+        if (name == "state.bin") {
+          continue;
+        }
+        INFO(name);
+        REQUIRE(was.contains(name));
+        // linked, or written again (a file of its own)
+        CHECK(std::filesystem::hard_link_count(e.path()) == (ranked ? 2U : 1U));
+        CHECK((ranked ? e.file_size() == was.at(name).size : e.file_size() != 0));
+      }
+      CHECK(snapshot(fullFolder) == was);
+
+      // carried on: to the path, as the search begun with the window
+      SlideSearch rest = windowed();
+      levels.watch(rest);
+      const std::optional<Separation> path = findSlidePath(g.puz, g.pr(), *g.start, rest);
+      REQUIRE(path.has_value());
+      CHECK(rest.resumed);
+      CHECK(rest.rankedKeys);
+      CHECK(path->getMoves() == moves);
+      checkGridPath(g, *path);
+      CHECK(rest.visited == fresh.visited);
+      CHECK(levels.lines == freshLevels.lines);
+      CHECK(snapshot(fullFolder) == was);
+      std::filesystem::remove_all(dir);
+    }
+  }
+}

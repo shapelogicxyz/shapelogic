@@ -562,6 +562,112 @@ inline GridBoard swappedBlocks() {
       {{0, 0, 3, 0, true}, {3, 0, 0, 0, true}, {0, 3, 0, 3, true}, {1, 1, 4, 1, false}});
 }
 
+// The cell boards of the cell model (slide_cells.h; test_slide_cells.cpp),
+// on a grid of 3: blocks of one cell, whole
+// or with a pocket open to the left or to the right in the middle row; a
+// "heart" of two cells side by side with a pocket open to each side; and
+// dominoes lying in the middle row of a cell, which fit those pockets and
+// of which any two in one cell lie on one another.
+inline const BoardCells kOpenLeft = blockWithout({{0, 1}, {1, 1}});
+inline const BoardCells kOpenRight = blockWithout({{1, 1}, {2, 1}});
+inline const BoardCells kDomino = {{0, 0}, {1, 0}};
+
+inline BoardCells heartCells() {
+  BoardCells cells;
+  for (int y = 0; y < 3; y++) {
+    for (int x = 0; x < 6; x++) {
+      if (y != 1 || (x >= 2 && x <= 3)) {
+        cells.emplace_back(x, y);
+      }
+    }
+  }
+  return cells;
+}
+
+// A board made from `seed` that has a cell model: two or three cells
+// across, one or two down; up to two hearts, blocks of one cell in all but
+// one or two of the cells left, one to three dominoes where they fit. The
+// goals come from a second layout made the same way: with `goals` every
+// piece has one (so the goal is one arrangement and the search can run
+// from it), else half of them (so that some pieces are copies of one
+// another and some not).
+inline GridBoard cellBoard(std::uint64_t seed, bool goals) {
+  std::uint64_t x = seed * 0x9e3779b97f4a7c15ULL + 88172645463325252ULL;
+  auto rnd = [&x](int n) {
+    x ^= x << 13;
+    x ^= x >> 7;
+    x ^= x << 17;
+    return static_cast<int>((x >> 11) % static_cast<std::uint64_t>(n));
+  };
+  const int cw = 2 + rnd(2);
+  const int ch = 1 + rnd(2);
+  const int W = 3 * cw;
+  const int H = 3 * ch;
+  const int hearts = std::min(rnd(3), ch * (cw / 2));
+  const int blocks = std::max(0, cw * ch - 2 * hearts - 1 - rnd(2));
+  const int dominoes = 1 + rnd(3);
+  const std::vector<BoardCells> kinds = {blockWithout({}), kOpenLeft, kOpenRight};
+  std::vector<BoardCells> shapes(static_cast<std::size_t>(hearts), heartCells());
+  for (int b = 0; b < blocks; b++) {
+    shapes.push_back(kinds[static_cast<std::size_t>(rnd(3))]);
+  }
+  shapes.insert(shapes.end(), static_cast<std::size_t>(dominoes), kDomino);
+
+  // a layout: the hearts in two cells side by side, the blocks in a cell
+  // each, the dominoes where they fit (negative: nowhere)
+  const auto layout = [&](std::vector<std::pair<int, int>>& at) {
+    std::vector<int> cellUsed(static_cast<std::size_t>(cw * ch), 0);
+    std::vector<int> occ(static_cast<std::size_t>(W * H), 0);
+    at.assign(shapes.size(), {-1, -1});
+    for (std::size_t i = 0; i < shapes.size(); i++) {
+      const bool heart = i < static_cast<std::size_t>(hearts);
+      const bool block = i < static_cast<std::size_t>(hearts + blocks);
+      for (int tries = 0; tries < 50 && at[i].first < 0; tries++) {
+        const int cx = rnd(heart ? cw - 1 : cw);
+        const int cy = rnd(ch);
+        const auto cell = static_cast<std::size_t>(cy * cw + cx);
+        if (block && (cellUsed[cell] != 0 || (heart && cellUsed[cell + 1] != 0))) {
+          continue;
+        }
+        const int px = 3 * cx + (block ? 0 : rnd(2));
+        const int py = 3 * cy + (block ? 0 : 1);
+        bool fits = true;
+        for (const std::pair<int, int> c : shapes[i]) {
+          fits = fits && px + c.first < W && py + c.second < H &&
+                 occ[static_cast<std::size_t>((py + c.second) * W + px + c.first)] == 0;
+        }
+        if (!fits) {
+          continue;
+        }
+        for (const std::pair<int, int> c : shapes[i]) {
+          occ[static_cast<std::size_t>((py + c.second) * W + px + c.first)] = 1;
+        }
+        if (block) {
+          cellUsed[cell] = 1;
+          cellUsed[heart ? cell + 1 : cell] = 1;
+        }
+        at[i] = {px, py};
+      }
+    }
+  };
+  std::vector<std::pair<int, int>> from;
+  std::vector<std::pair<int, int>> to;
+  layout(from);
+  layout(to);
+  std::vector<BoardCells> placed;
+  std::vector<GridBoard::Place> places;
+  for (std::size_t i = 0; i < shapes.size(); i++) {
+    if (from[i].first < 0 || (goals && to[i].first < 0)) {
+      continue;
+    }
+    const bool goal = to[i].first >= 0 && (goals || rnd(2) == 0);
+    placed.push_back(shapes[i]);
+    places.push_back({from[i].first, from[i].second, goal ? to[i].first : -1,
+                      goal ? to[i].second : -1, i < static_cast<std::size_t>(hearts + blocks)});
+  }
+  return gridBoardOf(W, H, placed, places);
+}
+
 // The board searched, and whether the search went from the goal as well.
 inline std::optional<Separation> searched(const GridBoard& g, SlideSearch& s, bool& fromGoal) {
   LevelSizes levels;

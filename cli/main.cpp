@@ -357,6 +357,7 @@ sl::sliding::SlidingOptions slidingOptions(const Options& o) {
   s.window = o.slideWindow;
   s.meetingOnly = o.slideMeetingOnly;
   s.windowFromSaved = o.slideWindowFromSaved;
+  s.ranked = o.slideRanked;
   return s;
 }
 
@@ -389,7 +390,9 @@ void traceSlide(const Options& o, sl::sliding::SlideSearch& search) {
     if (!told) {
       told = true;
       std::fprintf(stderr, "key: %u of %u bits%s\n", search.keyBits, search.keyWidth,
-                   search.packedKeys ? ", the copies of a piece as one number" : "");
+                   search.rankedKeys   ? ", ranked"
+                   : search.packedKeys ? ", the copies of a piece as one number"
+                                       : "");
     }
     std::fprintf(stderr, "%s\n", line.c_str());
   };
@@ -1524,7 +1527,7 @@ int run(int argc, char** argv) {
 
   const PuzzleKind kind = puzzleKind(puzzle);
   if ((o.verticalMoves || o.anyOrientation || o.optimizedPaths || o.slideGrid > 1 ||
-       o.slideMaxDepth > 0 || o.slideWindow > 0 || o.slideWindowFromSaved) &&
+       o.slideMaxDepth > 0 || o.slideWindow > 0 || o.slideWindowFromSaved || o.slideRanked) &&
       kind != PuzzleKind::Sliding) {
     std::fprintf(stderr, "shapelogic_cli: %s is for sliding puzzles; this is a %s puzzle\n",
                  o.verticalMoves       ? "--vertical-moves"
@@ -1533,6 +1536,7 @@ int run(int argc, char** argv) {
                  : o.slideGrid > 1     ? "--slide-grid"
                  : o.slideMaxDepth > 0 ? "--slide-max-depth"
                  : o.slideWindow > 0   ? "--slide-window"
+                 : o.slideRanked       ? "--slide-ranked"
                                        : "--slide-window-from-saved",
                  kindName(kind));
     return kExitUsage;

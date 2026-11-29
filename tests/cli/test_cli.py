@@ -55,6 +55,7 @@ def test_help_and_mistakes() -> None:
     check("help sliding", "sliding puzzles:" in r.stdout and "--nested-slides" in r.stdout and
           "--slide-max-depth N" in r.stdout and "--slide-window N" in r.stdout and
           "--slide-meeting-only" in r.stdout and "--slide-window-from-saved" in r.stdout and
+          "--slide-ranked" in r.stdout and
           "Sliding Puzzle Solver" in r.stdout and "Fast" not in r.stdout, r.stdout[-200:])
     r = run("-h", "stacking")
     check("help stacking", "stacking puzzles:" in r.stdout and "Panex Solver" in r.stdout and
@@ -338,6 +339,31 @@ def test_sliding() -> None:
     r = run("--slide-window-from-saved", CUBE)
     check("--slide-window-from-saved on a brick puzzle", r.returncode == 2 and
           "--slide-window-from-saved is for sliding puzzles; this is a brick puzzle" in r.stderr, r.stderr)
+    # ranked keys: the fixture is no board of grid cells, so its search runs
+    # in its own keys, says why, and comes to the same path; its search is
+    # named apart (asked for, ranked keys name it), so nothing is carried on
+    r = run("--json", "--nested-slides", "--slide-trace", "--slide-ranked", nested)
+    j = json.loads(r.stdout) if r.returncode == 0 else {}
+    check("--slide-ranked on a board without cells", j.get("dotlevel") == "47" and
+          "INFO: The keys are not ranked: the board has no grid of cells (optimized paths)." in r.stderr and
+          "\nkey: 35 of 64 bits\n" in r.stderr, f"{r.returncode} {r.stdout!r} {r.stderr[-300:]!r}")
+    r = run("--json", "--nested-slides", "--slide-trace", "--slide-grid", "3", "--slide-ranked", nested)
+    check("--slide-ranked on a grid its pieces lie across", r.returncode == 0 and
+          "INFO: The keys are not ranked: piece 1 lies across cells of the grid." in r.stderr,
+          f"{r.returncode} {r.stderr[-300:]!r}")
+    r = run("--json", "--nested-slides", "--slide-ranked", "--slide-max-depth", "10", nested)
+    j = json.loads(r.stdout) if r.returncode == 0 else {}
+    check("--slide-ranked, stopped", j.get("cut") == 1 and j.get("saved") is True, r.stdout)
+    r = run("--json", "--nested-slides", "--slide-trace", nested)
+    check("no ranked keys beside a saved search with them", r.returncode == 0 and
+          json.loads(r.stdout).get("dotlevel") == "47" and "Carried on the saved search" not in r.stderr,
+          r.stdout)
+    r = run("--json", "--nested-slides", "--slide-trace", "--slide-ranked", nested)
+    check("--slide-ranked, carried on", r.returncode == 0 and json.loads(r.stdout).get("dotlevel") == "47" and
+          "INFO: Carried on the saved search in " in r.stderr and files() == [], r.stdout)
+    r = run("--slide-ranked", CUBE)
+    check("--slide-ranked on a brick puzzle", r.returncode == 2 and
+          "--slide-ranked is for sliding puzzles; this is a brick puzzle" in r.stderr, r.stderr)
     r = run("-q", "-d", "--partial-nested", nested)
     check("partially nested", "1 solutions" in r.stdout, r.stdout)
     # optimized paths: a 4x5 tray fits no grid, so every stop is searched;

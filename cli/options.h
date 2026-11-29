@@ -119,6 +119,9 @@ struct Options {
   /// --slide-window-from-saved: with --slide-window, a start whose search
   /// was saved keeping every level is carried on with the window from there
   bool slideWindowFromSaved = false;
+  /// --slide-ranked: a board of grid cells keys an arrangement by its
+  /// 64-bit rank among those its cells can hold
+  bool slideRanked = false;
   // the Panex search's (SHAPELOGIC_NO_TOWER_RULE, SHAPELOGIC_PANEX_LOG)
   bool noTowerRule = false;  ///< --no-tower-rule: the classic tower searched too
   bool panexLog = false;     ///< --panex-log: each level of a Panex search on stderr

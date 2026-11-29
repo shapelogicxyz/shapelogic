@@ -11,6 +11,7 @@
 #include "shapelogic/base/int_cast.h"
 #include "shapelogic/grid/voxel.h"
 #include "shapelogic/solve/slide_board.h"
+#include "shapelogic/solve/slide_cells.h"
 #include "shapelogic/solve/slide_key.h"
 #include "shapelogic/solve/sliding_search.h"
 
@@ -21,7 +22,9 @@
 #include <cstring>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
+#include <string>
 #include <type_traits>
 #include <vector>
 
@@ -331,6 +334,14 @@ inline bool buildTables(const Voxel& tray, const std::vector<Cell3List>& cells,
 // and back (posOf, lift and put for one piece): everything else works on
 // positions. Read only once built, so every thread of a search shares one.
 //
+// Ranked keys (SlideSettings::ranked): a board of grid cells with a cell
+// model (slide_cells.h) keys an arrangement by its rank, a number below
+// 2^64 that numbers it among the model's arrangements. No piece has a field
+// of its own: encode ranks the pieces' positions, positions unranks the key,
+// and everything else goes through them, as for packed keys (decision 0037:
+// the mover works on positions, and keys are made whole). Copies of a piece
+// are one arrangement in a rank, as in a packed key. Never with loose stops.
+//
 // Packed keys (decision 0037): the copies of a piece, which the search does
 // not tell apart, are kept as one number that says which codes they hold
 // (Pack), not as a code each. A key is then the same whichever copy sits
@@ -419,18 +430,33 @@ struct SlideSpace {
   unsigned int keyBits = 0;
   // The start: each piece's position.
   std::vector<int> startRows;
+  // Ranked keys (see above): the cell model the ranks are its numbers of.
+  // When they were asked for and the board has none (or has loose stops),
+  // build fails and unrankedWhy says why, a line for the log.
+  bool ranked = false;
+  std::optional<CellModel> model;
+  std::string unrankedWhy;
+  // Whether a key is made whole from the pieces' positions (packed or
+  // ranked): the mover then tells the arrangement after a move from its
+  // positions, never by a piece's field.
+  bool whole = false;
+  // Ranked: the goal when it is one arrangement (singleGoal), which isGoal
+  // compares a key with.
+  std::optional<Key> rankedGoal;
 
   // False when the tables cannot hold this search, or the arrangements do
   // not fit the key. With looseStops the pieces get their loose stops
   // (buildLoose); with plainKeys every position has a code; with pack the
-  // copies of a piece are packed (never with loose stops). partialNest
-  // (with nest) sets `partial`; `backMoves` follows from the tables, so
-  // every builder gets both (cleanup item 11.8).
+  // copies of a piece are packed (never with loose stops); with rank the
+  // keys are ranked (see above), and pack plays no part. partialNest (with
+  // nest) sets `partial`; `backMoves` follows from the tables, so every
+  // builder gets both (cleanup item 11.8).
   bool build(const Voxel& tray, const std::vector<Cell3List>& cells,
              const std::vector<Cell3List>& outlines, bool nest, bool partialNest,
              const SlideState& init,
              const GoalCheck& goalCheck, bool likePiecesApart, bool verticalMoves,
-             const StopGrid& stopGrid, bool looseStops, bool plainKeys, bool pack) {
+             const StopGrid& stopGrid, bool looseStops, bool plainKeys, bool pack,
+             bool rank = false) {
     goals = &goalCheck;
     vertical = verticalMoves;
     stops = stopGrid;
@@ -480,9 +506,13 @@ struct SlideSpace {
         }
       }
     }
-    if (!layout(pack && !loose)) {
+    ranked = false;
+    model.reset();
+    unrankedWhy.clear();
+    if (rank ? !rankBy(tray) : !layout(pack && !loose)) {
       return false;
     }
+    whole = packed || ranked;
 
     // a piece's start is one of its stops (stopGridFor)
     startRows.resize(n);
@@ -492,11 +522,72 @@ struct SlideSpace {
     }
     startKey = encode(startRows.data());
     startCanon = canon(startKey);
+    rankedGoal = ranked ? singleGoal() : std::nullopt;
     partial = nest && partialNest;
     // the moves are made backwards only from arrangements without loose
     // stops or partly nested pieces
     backMoves = nested && !loose && !partial && nestedBound(cells, outlines) <= kMaxBackNested;
     return true;
+  }
+
+  // Ranked keys over the board's cell model (see above), in place of
+  // layout: no piece has a field. False, with unrankedWhy, when the board
+  // has no model or has loose stops (whose moves work on the fields).
+  bool rankBy(const Voxel& tray) {
+    if (loose) {
+      unrankedWhy = "the stops inside a grid cell are searched as one (loose stops)";
+      return false;
+    }
+    const std::array<int, 2> corner = floorCorner(tray);
+    CellBoard board;
+    board.tables = &t;
+    board.words = words;
+    board.trayW = trayW;
+    board.trayH = trayH;
+    board.trayD = trayD;
+    board.grid = stops.size;
+    board.originX = corner[0];
+    board.originY = corner[1];
+    board.copies = &copies;
+    std::expected<CellModel, std::string> made = CellModel::make(board);
+    if (!made) {
+      unrankedWhy = made.error();
+      return false;
+    }
+    // (a rank is below 2^64, and every key has 64 bits or more)
+    model.emplace(std::move(*made));
+    ranked = true;
+    packed = false;
+    packs.clear();
+    groupPacks.assign(copies.size(), {});
+    packGroup.assign(n, -1);
+    packOf.assign(n, 0);
+    packAt.assign(n, 0);
+    singles.clear();
+    goalSingles.clear();
+    keyBits = model->bits();
+    return true;
+  }
+
+  // Ranked: the positions of the arrangement of rank `key`, into rows[n].
+  // A number that is no rank (read from a damaged file) gives the start.
+  void unrankInto(const Key& key, int* rows) const {
+    SL_ASSERT(model.has_value());
+    if (!model->unrank(static_cast<std::uint64_t>(key), rows)) {
+      std::copy(startRows.begin(), startRows.end(), rows);
+    }
+  }
+
+  // Ranked: the key of the arrangement with the pieces at rows[n], or none
+  // when the model cannot tell it (two pieces in one cell, a piece at a
+  // position that is no stop): for an arrangement read from a file.
+  [[nodiscard]] std::optional<Key> rankOf(const int* rows) const {
+    SL_ASSERT(model.has_value());
+    const std::optional<std::uint64_t> r = model->rank(rows);
+    if (!r) {
+      return std::nullopt;
+    }
+    return static_cast<Key>(*r);
   }
 
   // Gives the pieces their places in a key, in the pieces' order: a field
@@ -629,6 +720,10 @@ struct SlideSpace {
   // The position of every piece of key, into rows[n]. With packed keys the
   // copies of a piece come in the order of their positions.
   void positions(const Key& key, int* rows) const {
+    if (ranked) {
+      unrankInto(key, rows);
+      return;
+    }
     for (const unsigned int i : singles) {
       rows[i] = t[i].row[keyField(key, t[i].shift, t[i].bits)];
     }
@@ -643,6 +738,11 @@ struct SlideSpace {
   }
 
   [[nodiscard]] int posOf(const Key& key, unsigned int i) const {
+    if (ranked) {
+      std::array<int, CellModel::kMaxPieces> rows{};
+      unrankInto(key, rows.data());
+      return rows[i];
+    }
     if (packGroup[i] < 0) {
       return t[i].row[keyField(key, t[i].shift, t[i].bits)];
     }
@@ -654,9 +754,16 @@ struct SlideSpace {
 
   // The key of the arrangement with the pieces at rows[n], each a position
   // its piece may stop at. Not packed, every piece is where rows has it
-  // (the key is not canon'd); packed, the copies of a piece are one number
-  // whichever of them sits where.
+  // (the key is not canon'd); packed or ranked, the copies of a piece are
+  // one number whichever of them sits where.
   [[nodiscard]] Key encode(const int* rows) const {
+    if (ranked) {
+      // (the moves give no arrangement the model cannot tell: no two
+      // pieces on one another, every piece at a stop)
+      const std::optional<Key> r = rankOf(rows);
+      SL_ASSERT(r.has_value());
+      return r.value_or(Key{0});
+    }
     Key key = 0;
     for (const unsigned int i : singles) {
       key |= own(i, rows[i]);
@@ -688,11 +795,37 @@ struct SlideSpace {
     return key;
   }
 
+  // What lift leaves for put: the codes of a lifted piece's copies
+  // (packed), or every piece's position and the blocks' part of the rank
+  // (ranked: Lifted::begin), the mover's own scratch.
+  struct Lifted {
+    std::vector<int> rest;
+    std::array<int, CellModel::kMaxPieces> rows{};
+    CellModel::Blocks blocks;
+    bool blocksKnown = false;
+  };
+
+  // Ranked: the arrangement with the pieces at rows[n], about to have one
+  // piece lifted after another (lift): its positions and what its blocks
+  // tell of its rank, worked out once for all of its small pieces' moves.
+  void begin(const int* rows, Lifted& l) const {
+    if (!ranked) {
+      return;
+    }
+    std::copy(rows, rows + n, l.rows.begin());
+    SL_ASSERT(model.has_value());
+    l.blocksKnown = model->blockRank(rows, l.blocks);
+  }
+
   // key without piece i, to put it down elsewhere (put). Packed, the piece
   // goes with its copies: key without their number, and the codes the
-  // others hold, rising, into rest. rows[n] is key's positions.
-  [[nodiscard]] Key lift(const Key& key, const int* rows, unsigned int i,
-                         std::vector<int>& rest) const {
+  // others hold, rising, into l.rest. rows[n] is key's positions. Ranked,
+  // the key stays as it is: begin left the positions in l.
+  [[nodiscard]] Key lift(const Key& key, const int* rows, unsigned int i, Lifted& l) const {
+    if (ranked) {
+      return key;
+    }
+    std::vector<int>& rest = l.rest;
     const int g = packGroup[i];
     if (g < 0) {
       return keyClear(key, t[i].shift, t[i].bits);
@@ -719,8 +852,23 @@ struct SlideSpace {
   }
 
   // lift's key with piece i put down at position p, one it may stop at.
-  [[nodiscard]] Key put(const Key& clear, const std::vector<int>& rest, unsigned int i,
-                        int p) const {
+  // Ranked, a small piece's move is ranked by its blocks' part as begin
+  // worked it out (they stay where they are), anything else as a whole.
+  [[nodiscard]] Key put(const Key& clear, Lifted& l, unsigned int i, int p) const {
+    if (ranked) {
+      const int was = l.rows[i];
+      l.rows[i] = p;
+      // NOLINTNEXTLINE(bugprone-unchecked-optional-access): a ranked space has its model
+      const CellModel& m = *model;
+      const Key key = l.blocksKnown && m.kind(i) == CellModel::Kind::Small
+                          ? static_cast<Key>(m.smallRank(l.blocks, l.rows.data()).value_or(~0ULL))
+                          : encode(l.rows.data());
+      l.rows[i] = was;
+      // (the moves give no arrangement the model cannot tell)
+      SL_ASSERT(key != static_cast<Key>(~0ULL));
+      return key;
+    }
+    const std::vector<int>& rest = l.rest;
     const int g = packGroup[i];
     if (g < 0) {
       return clear | own(i, p);
@@ -751,6 +899,7 @@ struct SlideSpace {
   // Piece i's part of a key with the piece at position p, one it may stop
   // at: the others have no code. For a piece with a field of its own.
   [[nodiscard]] Key own(unsigned int i, int p) const {
+    SL_ASSERT(!ranked);
     const int code = t[i].code[idx(p)];
     SL_ASSERT(code >= 0);
     return keyAt<Key>(static_cast<std::uint64_t>(code), t[i].shift);
@@ -882,10 +1031,10 @@ struct SlideSpace {
 
   // The arrangement standing for key and every one that differs from it
   // only by which copy sits where. Copies share their codes, which rise
-  // with the positions, so the codes are sorted as they are. A packed key
-  // is that arrangement already.
+  // with the positions, so the codes are sorted as they are. A packed or
+  // ranked key is that arrangement already.
   [[nodiscard]] Key canon(Key key) const {
-    if (packed) {
+    if (whole) {
       return key;
     }
     for (const std::vector<unsigned int>& g : copies) {
@@ -1001,6 +1150,24 @@ struct SlideSpace {
   }
 
   [[nodiscard]] bool isGoal(const Key& key) const {
+    if (ranked) {
+      // a goal of one arrangement is the only one with every piece at its
+      // goal and at a stop, none on another (singleGoal)
+      if (rankedGoal) {
+        return key == *rankedGoal;
+      }
+      std::array<int, CellModel::kMaxPieces> rows{};
+      positions(key, rows.data());
+      if (goals != nullptr && goals->counts()) {
+        return goals->reached([&](std::size_t i) { return t[i].atGoal[idx(rows[i])]; });
+      }
+      for (unsigned int i = 0; i < n; i++) {
+        if (t[i].atGoal[idx(rows[i])] == 0) {
+          return false;
+        }
+      }
+      return true;
+    }
     if (goals != nullptr && goals->counts()) {
       if (!packed) {
         return goals->reached([&](std::size_t i) {
@@ -1086,7 +1253,7 @@ class SlideMover {
   // While emit runs: where every piece is in the arrangement being told,
   // each piece of the one expanded keeping its own place, into rows[n].
   void emitted(const Key& key, int* rows) const {
-    if (!s_.packed) {
+    if (!s_.whole) {
       s_.positions(key, rows);
       return;
     }
@@ -1111,6 +1278,7 @@ class SlideMover {
         occupied_[w] |= m[w];
       }
     }
+    s_.begin(pos_.data(), lifted_);
 
     for (unsigned int pi = 0; pi < n; pi++) {
       const PosTable& tp = t[pi];
@@ -1122,7 +1290,7 @@ class SlideMover {
       nextEpoch();
       seen_[pi][idx(pos_[pi])] = epoch_;
       fill_.assign(1, pos_[pi]);
-      const Key clear = s_.lift(cur, pos_.data(), pi, rest_);
+      const Key clear = s_.lift(cur, pos_.data(), pi, lifted_);
       movedPiece_ = pi;
       groupMove_ = false;
       for (std::size_t head = 0; head < fill_.size(); head++) {
@@ -1138,7 +1306,7 @@ class SlideMover {
             continue;
           }
           movedRow_ = nb;
-          if (emit(s_.put(clear, rest_, pi, nb), false)) {
+          if (emit(s_.put(clear, lifted_, pi, nb), false)) {
             return true;
           }
         }
@@ -1242,10 +1410,10 @@ class SlideMover {
   // nested in the mover at next, so that the move can be made backwards. A
   // group can close round a piece it passes, and then would take it along.
   bool undoable(Key next) {
-    // a packed key does not say which copy sits where: the flood's own
-    // positions do (floodShifts)
+    // a packed or ranked key does not say which copy sits where: the
+    // flood's own positions do (floodShifts)
     const int* at = next_.data();
-    if (!s_.packed) {
+    if (!s_.whole) {
       for (unsigned int i = 0; i < s_.n; i++) {
         backPos_[i] = s_.posOf(next, i);
       }
@@ -1790,7 +1958,8 @@ class SlideMover {
                  Stop&& stop) {
     const std::vector<PosTable>& t = s_.t;
     const std::size_t words = s_.words;
-    const bool packed = s_.packed;
+    // (packed or ranked: the key is made whole from the positions)
+    const bool packed = s_.whole;
     // Whether the group fits at shift d, and whether every piece of it
     // may stop there: then key is the group's arrangement (a place
     // where a piece may not stop has no code to put in one).
@@ -1868,7 +2037,7 @@ class SlideMover {
   template <class F>
   bool floodShifts(const Key cur, const unsigned int* group, unsigned int members, F&& each) {
     groupMove_ = true;
-    if (s_.packed) {
+    if (s_.whole) {
       // the arrangement at each shift is told from the positions: the
       // group's own change in floodOver, the others stay
       next_.assign(pos_.begin(), pos_.end());
@@ -2014,8 +2183,8 @@ class SlideMover {
   bool groupMove_ = false;
   std::vector<int> next_;
   std::array<int, 64> moved_{};
-  // The codes of the copies a lifted piece is packed with (SlideSpace::lift).
-  std::vector<int> rest_;
+  // What a lifted piece leaves for put (SlideSpace::lift).
+  typename SlideSpace<Key>::Lifted lifted_;
   std::array<int, 64> backPos_{};
   // Positions this flood fill has reached: seen_[i][p] == epoch_.
   std::vector<std::vector<unsigned int>> seen_;
@@ -2063,6 +2232,24 @@ class SlideMover {
   std::vector<GroupStop> groupAll_;
   std::vector<Key> concretes_;
 };
+
+// The model of a search's board over its tables, or why it has none.
+template <class Key>
+[[nodiscard]] std::expected<CellModel, std::string> cellModelOf(const SlideSpace<Key>& space,
+                                                                const Voxel& tray) {
+  const std::array<int, 2> corner = floorCorner(tray);
+  CellBoard board;
+  board.tables = &space.t;
+  board.words = space.words;
+  board.trayW = space.trayW;
+  board.trayH = space.trayH;
+  board.trayD = space.trayD;
+  board.grid = space.stops.size;
+  board.originX = corner[0];
+  board.originY = corner[1];
+  board.copies = &space.copies;
+  return CellModel::make(board);
+}
 
 // Whether k, every piece in place, is one of the arrangements `loose`
 // stands for, give or take which copy sits where.

@@ -18,111 +18,6 @@ using namespace sl::test;
 
 namespace {
 
-// The pieces of the cell boards, on a grid of 3: blocks of one cell, whole
-// or with a pocket open to the left or to the right in the middle row; a
-// "heart" of two cells side by side with a pocket open to each side; and
-// dominoes lying in the middle row of a cell, which fit those pockets and
-// of which any two in one cell lie on one another.
-const BoardCells kOpenLeft = blockWithout({{0, 1}, {1, 1}});
-const BoardCells kOpenRight = blockWithout({{1, 1}, {2, 1}});
-const BoardCells kDomino = {{0, 0}, {1, 0}};
-
-BoardCells heartCells() {
-  BoardCells cells;
-  for (int y = 0; y < 3; y++) {
-    for (int x = 0; x < 6; x++) {
-      if (y != 1 || (x >= 2 && x <= 3)) {
-        cells.emplace_back(x, y);
-      }
-    }
-  }
-  return cells;
-}
-
-// A board made from `seed` that has a cell model: two or three cells
-// across, one or two down; up to two hearts, blocks of one cell in all but
-// one or two of the cells left, one to three dominoes where they fit. The
-// goals come from a second layout made the same way: with `goals` every
-// piece has one (so the goal is one arrangement and the search can run
-// from it), else half of them (so that some pieces are copies of one
-// another and some not).
-GridBoard cellBoard(std::uint64_t seed, bool goals) {
-  std::uint64_t x = seed * 0x9e3779b97f4a7c15ULL + 88172645463325252ULL;
-  auto rnd = [&x](int n) {
-    x ^= x << 13;
-    x ^= x >> 7;
-    x ^= x << 17;
-    return static_cast<int>((x >> 11) % static_cast<std::uint64_t>(n));
-  };
-  const int cw = 2 + rnd(2);
-  const int ch = 1 + rnd(2);
-  const int W = 3 * cw;
-  const int H = 3 * ch;
-  const int hearts = std::min(rnd(3), ch * (cw / 2));
-  const int blocks = std::max(0, cw * ch - 2 * hearts - 1 - rnd(2));
-  const int dominoes = 1 + rnd(3);
-  const std::vector<BoardCells> kinds = {blockWithout({}), kOpenLeft, kOpenRight};
-  std::vector<BoardCells> shapes(static_cast<std::size_t>(hearts), heartCells());
-  for (int b = 0; b < blocks; b++) {
-    shapes.push_back(kinds[static_cast<std::size_t>(rnd(3))]);
-  }
-  shapes.insert(shapes.end(), static_cast<std::size_t>(dominoes), kDomino);
-
-  // a layout: the hearts in two cells side by side, the blocks in a cell
-  // each, the dominoes where they fit (negative: nowhere)
-  const auto layout = [&](std::vector<std::pair<int, int>>& at) {
-    std::vector<int> cellUsed(static_cast<std::size_t>(cw * ch), 0);
-    std::vector<int> occ(static_cast<std::size_t>(W * H), 0);
-    at.assign(shapes.size(), {-1, -1});
-    for (std::size_t i = 0; i < shapes.size(); i++) {
-      const bool heart = i < static_cast<std::size_t>(hearts);
-      const bool block = i < static_cast<std::size_t>(hearts + blocks);
-      for (int tries = 0; tries < 50 && at[i].first < 0; tries++) {
-        const int cx = rnd(heart ? cw - 1 : cw);
-        const int cy = rnd(ch);
-        const auto cell = static_cast<std::size_t>(cy * cw + cx);
-        if (block && (cellUsed[cell] != 0 || (heart && cellUsed[cell + 1] != 0))) {
-          continue;
-        }
-        const int px = 3 * cx + (block ? 0 : rnd(2));
-        const int py = 3 * cy + (block ? 0 : 1);
-        bool fits = true;
-        for (const std::pair<int, int> c : shapes[i]) {
-          fits = fits && px + c.first < W && py + c.second < H &&
-                 occ[static_cast<std::size_t>((py + c.second) * W + px + c.first)] == 0;
-        }
-        if (!fits) {
-          continue;
-        }
-        for (const std::pair<int, int> c : shapes[i]) {
-          occ[static_cast<std::size_t>((py + c.second) * W + px + c.first)] = 1;
-        }
-        if (block) {
-          cellUsed[cell] = 1;
-          cellUsed[heart ? cell + 1 : cell] = 1;
-        }
-        at[i] = {px, py};
-      }
-    }
-  };
-  std::vector<std::pair<int, int>> from;
-  std::vector<std::pair<int, int>> to;
-  layout(from);
-  layout(to);
-  std::vector<BoardCells> placed;
-  std::vector<GridBoard::Place> places;
-  for (std::size_t i = 0; i < shapes.size(); i++) {
-    if (from[i].first < 0 || (goals && to[i].first < 0)) {
-      continue;
-    }
-    const bool goal = to[i].first >= 0 && (goals || rnd(2) == 0);
-    placed.push_back(shapes[i]);
-    places.push_back({from[i].first, from[i].second, goal ? to[i].first : -1,
-                      goal ? to[i].second : -1, i < static_cast<std::size_t>(hearts + blocks)});
-  }
-  return gridBoardOf(W, H, placed, places);
-}
-
 SlideSearch cellSearch(SlidePacking packing = SlidePacking::Auto) {
   SlideSearch s;
   s.nested = true;
@@ -297,4 +192,146 @@ TEST_CASE("sliding: boards that are not made of cells have no cell model", "[sli
     const GridBoard g = gridBoardOf(24, 24, shapes, places);
     CHECK(why(g.puz, g.pr(), *g.start, 3) == "the arrangements number more than 2^64");
   }
+}
+
+namespace {
+
+// What the cell boards searched with and without ranked keys came to.
+struct RankedTally {
+  int compared = 0;
+  int ranked = 0;
+  int found = 0;
+  int fromGoal = 0;
+  int halves = 0;
+  unsigned int longest = 0;
+};
+
+// A start searched in the keys it has and in ranked keys (SlideSettings::
+// ranked), on `threads` threads: the same levels, level for level, the same
+// arrangements visited and the same outcome; a path of as many moves, each
+// step a slide. Whether the ranked search had ranked keys is told; one
+// without them says why.
+void compareRanked(const GridBoard& g, const SlideSearch& base, unsigned int threads,
+                   RankedTally& t) {
+  INFO("threads " << threads << ", window " << base.window);
+  SlideSearch plain = base;
+  plain.threads = threads;
+  LevelSizes plainLevels;
+  plainLevels.watch(plain);
+  const std::optional<Separation> path = findSlidePath(g.puz, g.pr(), *g.start, plain);
+  // (a start at its goal is no search)
+  if (plain.outcome == SlideOutcome::Memory || plain.keyWidth == 0) {
+    return;
+  }
+  SlideSearch ranked = base;
+  ranked.threads = threads;
+  ranked.ranked = true;
+  LevelSizes rankedLevels;
+  rankedLevels.watch(ranked);
+  const std::optional<Separation> made = findSlidePath(g.puz, g.pr(), *g.start, ranked);
+  t.compared++;
+  CHECK_FALSE(plain.rankedKeys);
+  CHECK(plain.unrankedWhy.empty());
+  // (a search with loose stops goes from the start alone: never ranked)
+  CHECK_FALSE((ranked.rankedKeys && ranked.looseStops));
+  if (ranked.looseStops) {
+    CHECK(ranked.unrankedWhy.find("loose stops") != std::string::npos);
+  }
+  if (ranked.rankedKeys) {
+    t.ranked++;
+    CHECK(ranked.keyWidth == 64);
+    CHECK(ranked.keyBits <= 64);
+    CHECK_FALSE(ranked.packedKeys);
+    CHECK(ranked.unrankedWhy.empty());
+  } else {
+    CHECK_FALSE(ranked.unrankedWhy.empty());
+    CHECK(ranked.keyWidth == plain.keyWidth);
+  }
+  CHECK(rankedLevels.lines == plainLevels.lines);
+  CHECK(ranked.visited == plain.visited);
+  CHECK(ranked.oneWayRepeats == plain.oneWayRepeats);
+  CHECK(ranked.outcome == plain.outcome);
+  REQUIRE(made.has_value() == path.has_value());
+  t.fromGoal += plainLevels.fromGoal() ? 1 : 0;
+  t.halves += ranked.meeting.has_value() ? 1 : 0;
+  if (path) {
+    CHECK(made->getMoves() == path->getMoves());
+    checkGridPath(g, *made);
+    t.found++;
+    t.longest = std::max(t.longest, made->getMoves());
+  }
+}
+
+}  // namespace
+
+// Ranked keys in the level search (docs/SLIDE-EFFICIENCY-PLAN.md, stage 6):
+// the same search in another key, so the same levels, level for level, from
+// either end, with every level kept or a window of them (whose path is made
+// of two halves, each ranked too).
+TEST_CASE("sliding: ranked keys search a cell board level for level as its own keys do",
+          "[sliding][cells][parallel]") {
+  RankedTally t;
+  const auto bothWays = [&t](const GridBoard& g) {
+    for (const unsigned int window : {0U, 3U}) {
+      SlideSearch base = nestedSearch(3);
+      base.window = window;
+      for (const unsigned int threads : {1U, 3U}) {
+        compareRanked(g, base, threads, t);
+      }
+    }
+  };
+  for (std::uint64_t seed = 1; seed <= 30; seed++) {
+    INFO("seed " << seed);
+    // a goal for every piece, which the board may not reach
+    bothWays(cellBoard(seed, true));
+    // and every piece's goal where a path from the start leaves it
+    const GridBoard some = cellBoard(seed, false);
+    SlideSearch one = nestedSearch(3);
+    one.oneEnd = true;
+    one.gridStopsApart = true;
+    const std::optional<Separation> path = findSlidePath(some.puz, some.pr(), *some.start, one);
+    if (path && path->getMoves() >= 2) {
+      INFO("with every piece's goal where its path ends");
+      bothWays(endAsGoal(some, *path));
+    }
+  }
+  WARN("ranked, both ends: " << t.compared << " compared, " << t.ranked << " ranked, " << t.found
+                             << " paths, " << t.fromGoal << " from the goal too, " << t.halves
+                             << " made of halves, longest " << t.longest);
+  CHECK(t.ranked == t.compared);
+  CHECK(t.fromGoal > t.compared / 2);
+  CHECK(t.found >= 20);
+  CHECK(t.halves >= 8);
+  CHECK(t.longest >= 12);
+
+  // goals for some pieces only: the stops apart from the start alone
+  // (ranked, the goal no single arrangement, so told from the positions),
+  // and loose stops (never ranked: the search goes on in its own keys)
+  RankedTally apart;
+  RankedTally loose;
+  for (std::uint64_t seed = 1; seed <= 30; seed++) {
+    INFO("seed " << seed << ", goals for some pieces");
+    const GridBoard g = cellBoard(seed, false);
+    SlideSearch stopsApart = nestedSearch(3);
+    stopsApart.gridStopsApart = true;
+    compareRanked(g, stopsApart, 2, apart);
+    compareRanked(g, nestedSearch(3), 2, loose);
+  }
+  WARN("ranked, from the start alone: " << apart.compared << " compared, " << apart.found
+                                        << " paths; loose stops: " << loose.compared
+                                        << " compared, " << loose.ranked << " ranked");
+  CHECK(apart.ranked == apart.compared);
+  CHECK(apart.found >= 3);
+  // (a board whose every piece has a goal goes from both ends, ranked)
+  CHECK(loose.ranked < loose.compared / 2);
+
+  // a board without a cell model: its own keys, and why
+  const SlideFixture k = slideFixture(4, 5, kKlotski);
+  SlideSearch klotski;
+  klotski.ranked = true;
+  const std::optional<Separation> path = findSlidePath(k.puz, k.pr(), *k.start, klotski);
+  REQUIRE(path.has_value());
+  CHECK(path->getMoves() == 81);
+  CHECK_FALSE(klotski.rankedKeys);
+  CHECK(klotski.unrankedWhy == "the board has no grid of cells (optimized paths)");
 }

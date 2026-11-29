@@ -6,6 +6,7 @@
 
 #include "shapelogic/base/assert.h"
 #include "shapelogic/base/int_cast.h"
+#include "shapelogic/solve/slide_space.h"
 
 #include <algorithm>
 #include <bit>
@@ -130,17 +131,60 @@ std::array<int, 2> floorCorner(const Voxel& tray) {
   return {floorX, floorY};
 }
 
+#ifdef __SIZEOF_INT128__
+namespace {
+
+// Exact division by r, 1 to 64, of a number it divides (CellModel::share):
+// the number shifted by r's factors of 2, times the inverse of the odd part
+// modulo 2^64, with no division. The ranks of a long search are made a
+// billion times over, and a division costs as much as the rest of a cell.
+struct ExactDivisors {
+  std::array<unsigned int, CellModel::kMaxCells + 1> shift{};
+  std::array<std::uint64_t, CellModel::kMaxCells + 1> inverse{};
+  constexpr ExactDivisors() {
+    for (std::uint64_t r = 1; r <= CellModel::kMaxCells; r++) {
+      std::uint64_t odd = r;
+      unsigned int s = 0;
+      while ((odd & 1U) == 0) {
+        odd >>= 1U;
+        s++;
+      }
+      // Newton's steps: each doubles the bits an odd number's inverse is
+      // right to, from the 3 that odd itself is
+      std::uint64_t inv = odd;
+      for (int k = 0; k < 5; k++) {
+        inv *= 2 - odd * inv;
+      }
+      shift[r] = s;
+      inverse[r] = inv;
+    }
+  }
+};
+constexpr ExactDivisors kExact;
+
+}  // namespace
+#endif
+
 std::uint64_t CellModel::share(std::uint64_t p, std::uint64_t c, std::uint64_t r) {
   if (c == 0) {
     return 0;
   }
   // a share of r items: none of the counts is above it
-  SL_ASSERT(c <= r);
+  SL_ASSERT(c <= r && r <= kMaxCells);
+#ifdef __SIZEOF_INT128__
+  // p * c is r times a number below 2^64: so shifted by r's twos it is the
+  // odd part times that number, which is below 2^70, and its low 64 bits
+  // times the odd part's inverse give it
+  __extension__ using Wide = unsigned __int128;
+  const Wide all = static_cast<Wide>(p) * c;
+  return static_cast<std::uint64_t>(all >> kExact.shift[r]) * kExact.inverse[r];
+#else
   // p * c / r is whole and c / g, r / g share no factor, so r / g divides p
   const std::uint64_t g = std::gcd(c, r);
   const std::uint64_t below = r / g;
   SL_ASSERT(p % below == 0);
   return (p / below) * (c / g);
+#endif
 }
 
 std::expected<CellModel, std::string> CellModel::make(const CellBoard& board) {
@@ -506,21 +550,21 @@ std::expected<CellModel, std::string> CellModel::make(const CellBoard& board) {
   return m;
 }
 
-std::optional<std::uint64_t> CellModel::rank(const int* rows) const {
+bool CellModel::blockRank(const int* rows, Blocks& out) const {
   const std::size_t N = cells_;
   // the place of the block in each cell, -1 for none
-  std::array<int, kMaxCells> owner{};
+  std::array<int, kMaxCells>& owner = out.owner;
   owner.fill(-1);
   std::uint64_t taken = 0;
   for (const unsigned int i : blocks_) {
     const int row = rows[i];
     if (row < 0 || idx(row) >= placeOf_[i].size() || placeOf_[i][idx(row)] < 0) {
-      return std::nullopt;
+      return false;
     }
     const int place = placeOf_[i][idx(row)];
     std::uint64_t cells = placeCells_[idx(place)];
     if ((cells & taken) != 0) {
-      return std::nullopt;
+      return false;
     }
     taken |= cells;
     while (cells != 0) {
@@ -545,7 +589,7 @@ std::optional<std::uint64_t> CellModel::rank(const int* rows) const {
   }
   const int joint = jointOf_[dense];
   if (joint < 0) {
-    return std::nullopt;
+    return false;
   }
   const std::uint64_t wideCells = jointCells_[idx(joint)];
 
@@ -553,19 +597,20 @@ std::optional<std::uint64_t> CellModel::rank(const int* rows) const {
   // same kinds
   std::array<std::uint64_t, kMaxCells + 1> left{};
   std::copy(kindCount_.begin(), kindCount_.end(), left.begin());
-  std::array<int, kMaxCells> emptyAt{};
+  std::array<int, kMaxCells>& emptyAt = out.emptyAt;
   std::uint64_t perms = perms_;
   std::uint64_t remaining = free_;
   std::uint64_t perm = 0;
   int empties = 0;
   for (std::size_t c = 0; c < N; c++) {
+    emptyAt[c] = -1;
     if (((wideCells >> c) & 1U) != 0) {
       continue;
     }
     const std::size_t kind =
         owner[c] >= 0 ? idx(kindOf_[placePiece_[idx(owner[c])]]) : emptyKind_;
     if (left[kind] == 0) {
-      return std::nullopt;
+      return false;
     }
     std::uint64_t before = 0;
     for (std::size_t k = 0; k < kind; k++) {
@@ -575,9 +620,17 @@ std::optional<std::uint64_t> CellModel::rank(const int* rows) const {
     perms = share(perms, left[kind], remaining);
     left[kind]--;
     remaining--;
-    emptyAt[c] = kind == emptyKind_ ? empties++ : -1;
+    if (kind == emptyKind_) {
+      emptyAt[c] = empties++;
+    }
   }
+  out.top = static_cast<std::uint64_t>(joint) * perms_ + perm;
+  return true;
+}
 
+std::optional<std::uint64_t> CellModel::smallRank(const Blocks& blocks, const int* rows) const {
+  const std::size_t N = cells_;
+  const std::array<int, kMaxCells>& owner = blocks.owner;
   // the small pieces: their cells, and their stops in the empty cells
   std::array<int, kMaxPieces> digit{};
   std::array<std::uint64_t, kMaxCells> stop{};
@@ -596,8 +649,12 @@ std::optional<std::uint64_t> CellModel::rank(const int* rows) const {
       if (pocket(k, owner[c], c) != row) {
         return std::nullopt;
       }
+    } else if (blocks.emptyAt[c] >= 0) {
+      stop[idx(blocks.emptyAt[c])] = 1 + static_cast<std::uint64_t>(localOf_[k][idx(row)]);
     } else {
-      stop[idx(emptyAt[c])] = 1 + static_cast<std::uint64_t>(localOf_[k][idx(row)]);
+      // (a cell of the blocks of several cells that none of them fills:
+      // there is none, as a joint fills its cells)
+      return std::nullopt;
     }
     digit[k] = asInt(c);
     for (std::size_t b = k; smallPrev_[b] >= 0 && digit[idx(smallPrev_[b])] > digit[b];) {
@@ -606,7 +663,7 @@ std::optional<std::uint64_t> CellModel::rank(const int* rows) const {
     }
   }
 
-  std::uint64_t r = static_cast<std::uint64_t>(joint) * perms_ + perm;
+  std::uint64_t r = blocks.top;
   for (std::size_t k = 0; k < smalls_.size(); k++) {
     r = r * N + static_cast<std::uint64_t>(digit[k]);
   }
@@ -614,6 +671,14 @@ std::optional<std::uint64_t> CellModel::rank(const int* rows) const {
     r = r * stopBase_ + stop[e];
   }
   return r;
+}
+
+std::optional<std::uint64_t> CellModel::rank(const int* rows) const {
+  Blocks blocks;
+  if (!blockRank(rows, blocks)) {
+    return std::nullopt;
+  }
+  return smallRank(blocks, rows);
 }
 
 bool CellModel::unrank(std::uint64_t r, int* rows) const {

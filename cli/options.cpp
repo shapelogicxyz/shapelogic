@@ -220,7 +220,17 @@ void usage(HelpKind kind) {
         "          when it is no longer wanted. Once carried on, the window's own\n"
         "          saved search is what the same command carries on. Without a saved\n"
         "          search, or with one that cannot be carried on so, nothing is\n"
-        "          searched and the tool says why.\n"
+        "          searched and the tool says why. With --slide-ranked, a search saved\n"
+        "          without it is taken too: its levels are written again in ranked\n"
+        "          keys (that takes the disk they take, and a while).\n"
+        "  --slide-ranked\n"
+        "          with --optimized-paths, on a board of grid cells (blocks that fill\n"
+        "          whole cells, small pieces that sit inside one cell each): an\n"
+        "          arrangement is kept as its number among those the board's cells\n"
+        "          can hold, in 64 bits, not a code for each piece (63 bits for \"1 to\n"
+        "          8 Heart\" against 100): half the memory and smaller level files\n"
+        "          for the same search. Any other board runs as without it, and\n"
+        "          --slide-trace says why. Its saved search is its own.\n"
         "\n  Switches for benchmarks and comparisons (the answers stay the same):\n"
         "  --slide-legacy   the original search over text keys\n"
         "  --slide-apart    like pieces told apart instead of searched as one\n"
@@ -469,6 +479,8 @@ std::optional<int> parseArgs(int argc, char** argv, Options& o) {
       o.slideMeetingOnly = true;
     } else if (a == "--slide-window-from-saved") {
       o.slideWindowFromSaved = true;
+    } else if (a == "--slide-ranked") {
+      o.slideRanked = true;
     } else if (a == "--slide-compress") {
       unsigned int level = 0;
       if (!hasValue || !parseCount(argv[i + 1], &level) || level > 19) {

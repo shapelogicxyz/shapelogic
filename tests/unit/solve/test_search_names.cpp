@@ -315,6 +315,9 @@ TEST_CASE("search names: every option of the naming list changes a search's name
        {looseStops, [](sliding::SlideSearch& s) { s.gridStopsApart = true; }}},
       {"the search over text keys", {none, [](sliding::SlideSearch& s) { s.legacy = true; }}},
       {"the window of levels", {none, [](sliding::SlideSearch& s) { s.window = 3; }}},
+      // (klotski has no cell model: asked for, ranked keys still name the
+      // search, used or not)
+      {"ranked keys", {none, [](sliding::SlideSearch& s) { s.ranked = true; }}},
   };
   // Not a search's own: the orientations choose the start layouts the
   // assembler gives (solveSetup, sliding::partTransforms), and a search is

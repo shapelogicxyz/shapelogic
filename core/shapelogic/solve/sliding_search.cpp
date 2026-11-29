@@ -201,51 +201,18 @@ void legacySearch(const Voxel& tray, const std::vector<Cell3List>& cells,
   std::reverse(path.begin(), path.end());
 }
 
-// Tries a search in each key that might hold it, the narrowest first, until
-// one does more than not fit: attempt(a tag of the key type, pack), which
-// tableSearch or tableProbe answers. What the last one tried said.
-//
-// A code for each piece in 64 bits, then in 128, as ever: those searches
-// are bit for bit what they were. Then the copies of a piece as one number
-// (packed keys, SlideSpace::Pack) in 128 bits, and in the wider keys, 192,
-// 256 and 512 bits, where a key costs more to sort and to keep. Loose stops
-// are never packed, so with them the wider keys hold a code for each piece.
-// SlideSearch::packing and minKeyBits are the A/B switches.
-template <class F>
-Tabled eachKey(const SlideSearch& search, bool loose, F&& attempt) {
-  const bool mayPack = !loose && search.packing != SlidePacking::Never;
-  const bool always = mayPack && search.packing == SlidePacking::Always;
-  Tabled done = Tabled::NoFit;
-  const auto tryKey = [&](auto key, unsigned int bits, bool pack) {
-    if (done == Tabled::NoFit && bits >= search.minKeyBits) {
-      done = attempt(key, pack);
-    }
-  };
-  tryKey(std::type_identity<std::uint64_t>{}, 64, always);
-#ifdef __SIZEOF_INT128__
-  tryKey(std::type_identity<WideKey>{}, 128, always);
-  if (mayPack && !always) {
-    tryKey(std::type_identity<WideKey>{}, 128, true);
-  }
-#else
-  tryKey(std::type_identity<BigKey<2>>{}, 128, mayPack);
-#endif
-  tryKey(std::type_identity<BigKey<3>>{}, 192, mayPack);
-  tryKey(std::type_identity<BigKey<4>>{}, 256, mayPack);
-  tryKey(std::type_identity<BigKey<8>>{}, 512, mayPack);
-  return done;
-}
-
 // One table search findSlidePath tries: the tables' form but for packing
-// (eachKey chooses it with the key), and whether only a saved search is
-// carried on.
+// and ranked keys (eachKey, slide_level_search.h, chooses them with the
+// key), and whether only a saved search is carried on.
 struct SlideAttempt {
   bool loose = false;
   bool plainKeys = false;
   bool savedOnly = false;
   bool bothEnds = false;
 
-  [[nodiscard]] TableForm form(bool pack) const { return TableForm{loose, plainKeys, pack, bothEnds}; }
+  [[nodiscard]] TableForm form(bool pack, bool ranked) const {
+    return TableForm{loose, plainKeys, pack, bothEnds, ranked};
+  }
 };
 
 // The table searches findSlidePath tries for one start, in order, until one
@@ -366,9 +333,10 @@ bool searchTables(const SlideBoard& board, SlideSearch& search, std::vector<Slid
                            !savedFolders(board.puzzle, board.problem, search.workDir).empty();
   for (const SlideAttempt& a : slideAttempts(search, board.naming.nested, resumeSaved)) {
     const Tabled done =
-        eachKey(search, a.loose, [&]<class Key>(std::type_identity<Key>, bool pack) {
-          return tableSearch<Key>(board, a.form(pack), a.savedOnly, search, path);
-        });
+        eachKey(search, a.loose, search.ranked,
+                [&]<class Key>(std::type_identity<Key>, bool pack, bool ranked) {
+                  return tableSearch<Key>(board, a.form(pack, ranked), a.savedOnly, search, path);
+                });
     if (done == Tabled::Searched) {
       return true;
     }
@@ -382,17 +350,20 @@ SlideSearchName nameOf(const SlideBoard& board, const SlideSearch& search) {
   SlideSearchName out;
   for (const SlideAttempt& a : slideAttempts(search, board.naming.nested, false)) {
     const Tabled done =
-        eachKey(search, a.loose, [&]<class Key>(std::type_identity<Key>, bool pack) {
-          NamedSpace<Key> named;
-          if (const std::optional<Tabled> no = nameSpace(board, a.form(pack), named)) {
-            return *no;
-          }
-          out.folder = folderName(named.name);
-          out.keyWidth = static_cast<unsigned int>(8 * sizeof(Key));
-          out.packedKeys = named.space.packed;
-          out.looseStops = named.space.loose;
-          return Tabled::Searched;
-        });
+        eachKey(search, a.loose, search.ranked,
+                [&]<class Key>(std::type_identity<Key>, bool pack, bool ranked) {
+                  NamedSpace<Key> named;
+                  if (const std::optional<Tabled> no =
+                          nameSpace(board, a.form(pack, ranked), named)) {
+                    return *no;
+                  }
+                  out.folder = folderName(named.name);
+                  out.keyWidth = static_cast<unsigned int>(8 * sizeof(Key));
+                  out.packedKeys = named.space.packed;
+                  out.rankedKeys = named.space.ranked;
+                  out.looseStops = named.space.loose;
+                  return Tabled::Searched;
+                });
     if (done == Tabled::Searched) {
       break;
     }
@@ -910,7 +881,7 @@ SlideNaming slideNaming(const SlideSettings& settings, int grid) {
   const auto& [highMemory, memoryBytes, nested, partialNested, verticalMoves, workDir, diskBudget,
                compression, failWriteAt, failWriteOnce, oneEnd, legacy, likePiecesApart, packing,
                minKeyBits, gridStopsApart, plainKeys, maxDepth, window, meetingOnly,
-               windowFromSaved] = settings;
+               windowFromSaved, ranked] = settings;
   SlideNaming n;
   n.nested = nested || partialNested;
   n.partialNested = partialNested;
@@ -925,6 +896,8 @@ SlideNaming slideNaming(const SlideSettings& settings, int grid) {
   // a search from the start alone has no window, and the least window is
   // what a smaller one comes to
   n.window = window == 0 || oneEnd ? 0 : std::max(window, kSlideMinWindow);
+  // asked for, used or not (a board without a cell model has none)
+  n.ranked = ranked;
   // No part of a name:
   // - highMemory, memoryBytes: how much memory the search may fill;
   // - workDir, diskBudget: where the search is saved and how much it may take there
@@ -954,8 +927,8 @@ std::array<SlideNameValue, kSlideNameValues> slideNameValues(const SlideNaming& 
   // Every member by its name: one added to SlideNaming fails the build
   // here until it has its row.
   const auto& [nested, partialNested, verticalMoves, anyOrientation, mirroredOrientations, grid,
-               likePiecesApart, packing, minKeyBits, plainKeys, gridStopsApart, legacy, window] =
-      naming;
+               likePiecesApart, packing, minKeyBits, plainKeys, gridStopsApart, legacy, window,
+               ranked] = naming;
   const auto flag = [](bool on) { return std::uint64_t{on ? 1U : 0U}; };
   return {{
       {"nested slides", flag(nested)},
@@ -971,6 +944,7 @@ std::array<SlideNameValue, kSlideNameValues> slideNameValues(const SlideNaming& 
       {"the stops of a grid cell told apart", flag(gridStopsApart)},
       {"the search over text keys", flag(legacy)},
       {"the window of levels", window},
+      {"ranked keys", flag(ranked)},
   }};
 }
 
@@ -1149,6 +1123,8 @@ std::optional<Separation> findSlidePath(const Puzzle& puzzle, const Problem& pro
   search.keyWidth = 0;
   search.keyBits = 0;
   search.packedKeys = false;
+  search.rankedKeys = false;
+  search.unrankedWhy.clear();
   search.meeting.reset();
   search.windowEdgeRepeats = 0;
   search.convertedFrom.clear();
@@ -1257,9 +1233,10 @@ bool savedFromStartAlone(const Puzzle& puzzle, const Problem& problem, const Ass
   const SlideBoard board{puzzle, problem,       tray,  setup.cells, setup.outlines,
                          naming, setup.initial, goals, setup.stops};
   auto would = [&](const SlideAttempt& a) {
-    return eachKey(search, a.loose, [&]<class Key>(std::type_identity<Key>, bool pack) {
-             return tableProbe<Key>(board, a.form(pack), a.savedOnly, search);
-           }) == Tabled::Searched;
+    return eachKey(search, a.loose, search.ranked,
+                   [&]<class Key>(std::type_identity<Key>, bool pack, bool ranked) {
+                     return tableProbe<Key>(board, a.form(pack, ranked), a.savedOnly, search);
+                   }) == Tabled::Searched;
   };
   const std::vector<SlideAttempt> attempts = slideAttempts(search, nested, true);
   // A search saved with loose stops is one from the start alone (those

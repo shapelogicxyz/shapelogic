@@ -421,7 +421,7 @@ Result<WindowConversion> convertToWindow(const std::filesystem::path& full,
                                          const std::filesystem::path& windowed,
                                          unsigned int window, std::uint64_t problemKey,
                                          std::uint64_t fullKey, std::uint64_t windowKey,
-                                         bool copy) {
+                                         bool copy, const LevelRecode& recode) {
   const auto refuse = [&](const std::string& why) {
     return fail(Errc::InvalidArgument, "the saved search in " + full.string() + " " + why);
   };
@@ -520,6 +520,18 @@ Result<WindowConversion> convertToWindow(const std::filesystem::path& full,
     const std::uintmax_t bytes = std::filesystem::file_size(from, ec);
     if (ec) {
       return undo(from.string() + " could not be read: " + ec.message());
+    }
+    if (recode) {
+      // in the window search's keys: a file of its own
+      const Result<std::uint64_t> written = recode(from, to);
+      if (!written) {
+        return undo(from.string() + " could not be written again in " + windowed.string() +
+                    ": " + written.error().message);
+      }
+      out.recoded++;
+      out.files++;
+      out.bytes += *written;
+      continue;
     }
     // a link where the volume has them; a copy where it has not
     bool linked = false;

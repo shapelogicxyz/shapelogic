@@ -37,6 +37,7 @@
 #include <set>
 #include <string>
 #include <tuple>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -1069,6 +1070,11 @@ class LevelSearch {
         }
         covered[w] |= cells[w];
       }
+    }
+    // (a ranked key also needs every piece at a stop, and the arrangement
+    // one its cell model tells)
+    if (s_.ranked) {
+      return s_.rankOf(rows.data());
     }
     return s_.canon(s_.encode(rows.data()));
   }
@@ -2724,6 +2730,9 @@ class LevelSearch {
 inline constexpr unsigned int kLooseFormat = 0x4c53;
 inline constexpr unsigned int kCompactFormat = 0x434b;
 inline constexpr unsigned int kPackedFormat = 0x504b;
+// Mixed into the name of a search asked for ranked keys, before whether its
+// keys are ranked (SlideNaming::ranked).
+inline constexpr unsigned int kRankedFormat = 0x524b;
 // Mixed into the name of a search asked to keep a window of levels, before
 // the window (SlideNaming::window).
 inline constexpr unsigned int kWindowFormat = 0x574e;
@@ -2747,13 +2756,15 @@ struct NamedSpace {
 
 // Which tables a search is made with (SlideSpace::build): the stops of a
 // grid cell as one, a code for every position, the copies of a piece as one
-// number (eachKey says when); and whether only a search that can go from
-// the goal as well will do (nested slides: see findSlidePath).
+// number (eachKey says when); whether only a search that can go from the
+// goal as well will do (nested slides: see findSlidePath); and ranked keys
+// (eachKey says when).
 struct TableForm {
   bool loose = false;
   bool plainKeys = false;
   bool pack = false;
   bool bothEnds = false;
+  bool ranked = false;
 };
 
 // What a search works on, as nameSpace and its callers pass it about.
@@ -2828,6 +2839,12 @@ std::uint64_t searchKeyOf(const SlideBoard& b, const SlideSpace<Key>& space, std
   if (space.packed) {
     f.u32(kPackedFormat);
   }
+  // ranked keys asked for: a search of its own whether or not the board has
+  // them (as the window, below), so a search without them never takes it up
+  if (naming.ranked) {
+    f.u32(kRankedFormat);
+    f.flag(space.ranked);
+  }
   // a window of levels asked for: a search of its own, whether or not the
   // tables give it a window (the name follows the options, as Continue's
   // refusal does), so a search that keeps every level never takes it up
@@ -2853,7 +2870,7 @@ std::optional<Tabled> nameSpace(const SlideBoard& b, const TableForm& form, Name
   SlideSpace<Key>& space = out.space;
   if (!space.build(b.tray, b.cells, b.outlines, naming.nested, naming.partialNested, b.initial,
                    b.goals, naming.likePiecesApart, naming.verticalMoves, b.stops, form.loose,
-                   form.plainKeys, form.pack)) {
+                   form.plainKeys, form.pack, form.ranked)) {
     return Tabled::NoFit;
   }
   if (form.bothEnds && !(space.backMoves && space.singleGoal())) {
@@ -2868,11 +2885,13 @@ std::optional<Tabled> nameSpace(const SlideBoard& b, const TableForm& form, Name
 // The line for the application's log that names the search a start
 // layout runs: the key its arrangements fit (eachKey) and the form of its
 // tables.
-inline std::string keyNote(unsigned int width, unsigned int bits, bool packed,
+inline std::string keyNote(unsigned int width, unsigned int bits, bool packed, bool ranked,
                            const TableForm& form) {
-  std::string text = "The slide search runs in " + std::to_string(width) +
-                     "-bit keys (its arrangements take " + std::to_string(bits) + " bits" +
-                     (packed ? ", the copies of a piece kept as one number" : "") + ")";
+  std::string text =
+      "The slide search runs in " + std::to_string(width) + "-bit keys (its arrangements take " +
+      std::to_string(bits) + " bits" + (packed ? ", the copies of a piece kept as one number" : "") +
+      (ranked ? ", ranked: each arrangement numbered among those the board's cells can hold" : "") +
+      ")";
   if (width == 64) {
     text += ": the narrowest key, an arrangement in one machine word";
   } else {
@@ -2886,6 +2905,47 @@ inline std::string keyNote(unsigned int width, unsigned int bits, bool packed,
     text += "; the stops inside a grid cell searched as one";
   }
   return text + ".";
+}
+
+// Tries a search in each key that might hold it, the narrowest first, until
+// one does more than not fit: attempt(a tag of the key type, pack, ranked),
+// which tableSearch or tableProbe answers. What the last one tried said.
+//
+// With `rank` (SlideSettings::ranked) and no loose stops, ranked keys
+// first, in 64 bits: tables with no cell model do not fit them, and go on to
+// the keys below. Then a code for each piece in 64 bits, then in 128, as
+// ever: those searches are bit for bit what they were. Then the copies of a
+// piece as one number (packed keys, SlideSpace::Pack) in 128 bits, and in
+// the wider keys, 192, 256 and 512 bits, where a key costs more to sort and
+// to keep. Loose stops are never packed, so with them the wider keys hold a
+// code for each piece. SlideSearch::packing and minKeyBits are the A/B
+// switches.
+template <class F>
+Tabled eachKey(const SlideSearch& search, bool loose, bool rank, F&& attempt) {
+  const bool mayPack = !loose && search.packing != SlidePacking::Never;
+  const bool always = mayPack && search.packing == SlidePacking::Always;
+  Tabled done = Tabled::NoFit;
+  const auto tryKey = [&](auto key, unsigned int bits, bool pack, bool ranked) {
+    if (done == Tabled::NoFit && bits >= search.minKeyBits) {
+      done = attempt(key, pack, ranked);
+    }
+  };
+  if (rank && !loose) {
+    tryKey(std::type_identity<std::uint64_t>{}, 64, false, true);
+  }
+  tryKey(std::type_identity<std::uint64_t>{}, 64, always, false);
+#ifdef __SIZEOF_INT128__
+  tryKey(std::type_identity<WideKey>{}, 128, always, false);
+  if (mayPack && !always) {
+    tryKey(std::type_identity<WideKey>{}, 128, true, false);
+  }
+#else
+  tryKey(std::type_identity<BigKey<2>>{}, 128, mayPack, false);
+#endif
+  tryKey(std::type_identity<BigKey<3>>{}, 192, mayPack, false);
+  tryKey(std::type_identity<BigKey<4>>{}, 256, mayPack, false);
+  tryKey(std::type_identity<BigKey<8>>{}, 512, mayPack, false);
+  return done;
 }
 
 // What the saved searches of a start say to a search with a window of
@@ -2919,6 +2979,168 @@ FromSaved savedForWindow(const SlideBoard& b, const NamedSpace<Key>& named,
   return SearchFolder(search.workDir, fullKey).exists() ? FromSaved::Full : FromSaved::None;
 }
 
+// For a search with ranked keys and a window of levels asked to begin from
+// a saved search that keeps every level (FromSaved::None in its own keys):
+// the search that keeps every level of the same start without ranked keys,
+// in the tables and the key it would have run in (eachKey, the attempt's
+// form). With it saved, found(its NamedSpace) is told and true returned;
+// false when it is not saved.
+template <class F>
+bool unrankedFullSaved(const SlideBoard& b, const TableForm& form, const SlideSearch& search,
+                       F&& found) {
+  SlideNaming keeping = b.naming;
+  keeping.window = 0;
+  keeping.ranked = false;
+  const SlideBoard full{b.puzzle,  b.problem, b.tray,  b.cells, b.outlines,
+                        keeping,   b.initial, b.goals, b.stops, b.part};
+  bool saved = false;
+  (void)eachKey(search, form.loose, false,
+                [&]<class Full>(std::type_identity<Full>, bool pack, bool) {
+                  TableForm f = form;
+                  f.pack = pack;
+                  f.ranked = false;
+                  NamedSpace<Full> named;
+                  if (const std::optional<Tabled> no = nameSpace(full, f, named)) {
+                    return *no;
+                  }
+                  // the first key the tables fit is the one it ran in
+                  if (SearchFolder(search.workDir, named.name).exists()) {
+                    saved = true;
+                    found(named);
+                  }
+                  return Tabled::Searched;
+                });
+  return saved;
+}
+
+// The level file `in` of a saved search over the tables `from`, written
+// again as the file `out` in the keys of `to` (ranked keys, from a search
+// that is not ranked; convertToWindow's LevelRecode): every key taken apart
+// into the pieces' positions and made whole in `to`'s keys, on `threads` of
+// `pool`, sorted again in runs (in a folder of their own beside `out`, gone
+// once the level is whole: they take what the level takes again, and
+// more) and merged. The bytes `out` came to, or why it could not be made.
+// `in` is only read.
+template <class From, class To>
+Result<std::uint64_t> recodeLevel(const SlideSpace<From>& from, const SlideSpace<To>& to,
+                                  const std::filesystem::path& in, const std::filesystem::path& out,
+                                  ThreadPool& pool, unsigned int threads, std::uint64_t budget,
+                                  int compression) {
+  levels::KeySet<From> source;
+  // the saved search's file: never deleted, whatever happens here
+  class Keep {
+   public:
+    explicit Keep(levels::KeySet<From>& set) : set_(set) {}
+    Keep(const Keep&) = delete;
+    Keep& operator=(const Keep&) = delete;
+    // NOLINTNEXTLINE(bugprone-exception-escape): keepFile forgets the file before it allocates anything (only a bad_alloc could leave it)
+    ~Keep() { set_.keepFile(); }
+
+   private:
+    levels::KeySet<From>& set_;
+  };
+  const Keep keep(source);
+  if (!source.open(in)) {
+    return fail(Errc::IoError, "it could not be read, or is not a whole level file");
+  }
+  SearchFolder runs{std::string(), 0};
+  runs.dir = out;
+  runs.dir += ".runs";
+  std::error_code ec;
+  std::filesystem::remove_all(runs.dir, ec);
+  if (!std::filesystem::create_directories(runs.dir, ec) || ec) {
+    runs.dir.clear();
+    return fail(Errc::IoError, "no folder could be made for its runs");
+  }
+  const levels::FileOptions options{std::clamp(compression, 0, kMaxCompression),
+                                    levels::kLookupChunkBytes, nullptr};
+  SetStore<To> store(runs, budget, 0, nullptr, options);
+  const std::uint64_t cap =
+      std::max<std::uint64_t>(kPiece * sizeof(To), budget / 2 / (threads + 1));
+  std::vector<std::unique_ptr<RunBuilder<To>>> builders;
+  for (unsigned int i = 0; i <= threads; i++) {
+    builders.push_back(std::make_unique<RunBuilder<To>>(store, cap));
+  }
+  std::atomic<std::size_t> nextBlock{0};
+  std::atomic<bool> failed{false};
+  std::atomic<bool> unknown{false};
+  pool.run(threads, [&](unsigned int th) {
+    RunBuilder<To>& b = *builders[th];
+    typename levels::KeySet<From>::Reader reader(source);
+    std::vector<From> keys;
+    std::array<int, CellModel::kMaxPieces> rows{};
+    const std::size_t blocks = source.blocks();
+    while (!failed.load(std::memory_order_relaxed)) {
+      const std::size_t b0 = nextBlock.fetch_add(kBlocksPerGrab);
+      if (b0 >= blocks) {
+        break;
+      }
+      for (std::size_t blk = b0; blk < std::min(b0 + kBlocksPerGrab, blocks); blk++) {
+        if (!reader.block(blk, keys)) {
+          failed.store(true);
+          break;
+        }
+        for (const From k : keys) {
+          from.positions(k, rows.data());
+          const std::optional<To> made = to.rankOf(rows.data());
+          if (!made) {
+            // (an arrangement of the saved search the cell model cannot
+            // tell: a file that is not that search's)
+            unknown.store(true);
+            failed.store(true);
+            break;
+          }
+          if (!b.emit(*made)) {
+            failed.store(true);
+            break;
+          }
+        }
+        if (failed.load(std::memory_order_relaxed)) {
+          break;
+        }
+      }
+    }
+    if (!failed.load() && !b.finishAll()) {
+      failed.store(true);
+    }
+  });
+  if (unknown.load()) {
+    return fail(Errc::InvalidArgument, "it holds an arrangement the ranked keys cannot tell");
+  }
+  if (failed.load()) {
+    return fail(Errc::IoError, store.error.empty() ? std::string("it could not be read")
+                                                   : store.error);
+  }
+  Merge<To> m;
+  for (const std::unique_ptr<RunBuilder<To>>& b : builders) {
+    m.inputs.insert(m.inputs.end(), b->runs.begin(), b->runs.end());
+    b->runs.clear();
+  }
+  m.kept = true;
+  if (!runMerge(m, store, pool, threads)) {
+    return fail(Errc::IoError, store.error.empty() ? std::string("its runs could not be merged")
+                                                   : store.error);
+  }
+  levels::KeySet<To> level;
+  if (!level.create(out, options)) {
+    return fail(Errc::IoError, "the file could not be made");
+  }
+  for (SetPtr<To>& part : m.parts) {
+    if (!part->reload() || !level.appendSet(*part)) {
+      return fail(Errc::IoError, "the file could not be written");
+    }
+    part.reset();
+  }
+  if (!level.finish() || level.size() != source.size()) {
+    return fail(Errc::IoError, level.size() != source.size()
+                                   ? std::string("its keys did not come to as many arrangements")
+                                   : std::string("the file could not be written"));
+  }
+  const std::uint64_t bytes = level.bytes();
+  level.keepFile();
+  return bytes;
+}
+
 // Ends a search asked to begin from a saved search that keeps every level
 // before it searches anything (SlideSettings::windowFromSaved): why, and
 // whether a saved search is there that stays as it is.
@@ -2933,10 +3155,13 @@ inline void refuseFromSaved(SlideSearch& search, const std::string& why, bool sa
 }
 
 // The search with a window of levels made from the saved search that keeps
-// every level (FromSaved::Full; convertToWindow), in its own folder, for
-// the level search to carry on. False when it is refused (refuseFromSaved).
+// every level of the name `fullKey` (FromSaved::Full; convertToWindow), in
+// its own folder, for the level search to carry on: its levels linked or
+// copied, or with `recode` written again in this search's keys. False when
+// it is refused (refuseFromSaved).
 template <class Key>
-bool windowFromSaved(const NamedSpace<Key>& named, std::uint64_t fullKey, SlideSearch& search) {
+bool windowFromSaved(const NamedSpace<Key>& named, std::uint64_t fullKey, SlideSearch& search,
+                     const LevelRecode& recode = {}) {
   const SearchFolder fullFolder(search.workDir, fullKey);
   const SearchFolder windowFolder(search.workDir, named.name);
   const std::filesystem::path full = fullFolder.place();
@@ -2952,9 +3177,10 @@ bool windowFromSaved(const NamedSpace<Key>& named, std::uint64_t fullKey, SlideS
                     true);
     return false;
   }
+  const auto began = std::chrono::steady_clock::now();
   const Result<WindowConversion> made =
       convertToWindow(full, windowFolder.place(), window, named.problemKey, fullKey, named.name,
-                      search.copySavedLevels);
+                      search.copySavedLevels, recode);
   if (!made) {
     refuseFromSaved(search,
                     "The saved search could not be carried on with a window of levels: " +
@@ -2973,13 +3199,41 @@ bool windowFromSaved(const NamedSpace<Key>& named, std::uint64_t fullKey, SlideS
             windowFolder.place().string() + ": its newest levels at each end, " +
             std::to_string(c.files) + (c.files == 1 ? " file, " : " files, ") +
             bytesText(c.bytes) +
-            (c.copied == 0 ? ", linked to its files (no disk taken)"
+            (c.recoded != 0 ? ", written again in ranked keys in " +
+                                  secondsText(std::chrono::steady_clock::now() - began)
+             : c.copied == 0 ? ", linked to its files (no disk taken)"
              : c.copied == c.files
                  ? ", copied (the volume has no links to files)"
                  : ", " + std::to_string(c.copied) + " of them copied") +
             ". The saved search that keeps every level is left as it was.");
   }
   return true;
+}
+
+// windowFromSaved from the saved search `full` without ranked keys
+// (unrankedFullSaved), its levels written again in `named`'s ranked keys
+// (recodeLevel) on the search's threads.
+template <class Full, class Key>
+bool windowFromUnranked(const NamedSpace<Full>& full, const NamedSpace<Key>& named,
+                        SlideSearch& search) {
+  std::unique_ptr<ThreadPool> own;
+  ThreadPool* pool = search.pool;
+  if (pool == nullptr) {
+    own = std::make_unique<ThreadPool>(
+        search.threads != 0 ? std::min(search.threads, kMaxThreads) : hardwareThreads());
+    pool = own.get();
+  }
+  const unsigned int threads = std::max(
+      1U, search.threads != 0 ? std::min(search.threads, pool->cores()) : pool->cores());
+  const std::uint64_t budget =
+      search.maxMemoryStates != 0 ? search.maxMemoryStates * kLevelStateKeys * sizeof(Key)
+                                  : memoryBudget(search.memoryBytes, search.highMemory);
+  const LevelRecode recode = [&](const std::filesystem::path& from,
+                                 const std::filesystem::path& to) {
+    return recodeLevel(full.space, named.space, from, to, *pool, threads, budget,
+                       search.compression);
+  };
+  return windowFromSaved(named, full.name, search, recode);
 }
 
 // The slide search over position tables: a move is a flood fill over the
@@ -2992,6 +3246,11 @@ Tabled tableSearch(const SlideBoard& b, const TableForm& form, bool savedOnly,
                    SlideSearch& search, std::vector<SlideState>& path) {
   NamedSpace<Key> named;
   if (const std::optional<Tabled> no = nameSpace(b, form, named)) {
+    // ranked keys asked for, and the board has none: the search goes on in
+    // the keys it has without them (eachKey), and says why as it begins
+    if (form.ranked && search.unrankedWhy.empty()) {
+      search.unrankedWhy = named.space.unrankedWhy;
+    }
     return *no;
   }
   const SlideSpace<Key>& space = named.space;
@@ -3002,7 +3261,24 @@ Tabled tableSearch(const SlideBoard& b, const TableForm& form, bool savedOnly,
         return Tabled::Searched;
       }
       break;
-    case FromSaved::None:
+    case FromSaved::None: {
+      // ranked keys: the search that keeps every level may be saved without
+      // them, its levels to be written again in these keys
+      bool recoded = false;
+      if constexpr (std::is_same_v<Key, std::uint64_t>) {
+        if (space.ranked) {
+          bool made = false;
+          recoded = unrankedFullSaved(b, form, search, [&](const auto& full) {
+            made = windowFromUnranked(full, named, search);
+          });
+          if (recoded && !made) {
+            return Tabled::Searched;
+          }
+        }
+      }
+      if (recoded) {
+        break;
+      }
       // asked to carry a saved search on: never a search from the first
       // move in its place (a later form of the tables may have one saved)
       if (savedOnly) {
@@ -3015,6 +3291,7 @@ Tabled tableSearch(const SlideBoard& b, const TableForm& form, bool savedOnly,
                           search.workDir + ".",
                       false);
       return Tabled::Searched;
+    }
     case FromSaved::Off:
     case FromSaved::Own:
       break;
@@ -3026,8 +3303,23 @@ Tabled tableSearch(const SlideBoard& b, const TableForm& form, bool savedOnly,
   search.keyWidth = static_cast<unsigned int>(8 * sizeof(Key));
   search.keyBits = space.keyBits;
   search.packedKeys = space.packed;
+  search.rankedKeys = space.ranked;
+  if (search.ranked && !space.ranked && search.unrankedWhy.empty()) {
+    // (the tables a search from the start alone has: never ranked)
+    search.unrankedWhy = space.loose ? "the stops inside a grid cell are searched as one "
+                                       "(loose stops), from the start alone"
+                                     : "the board has no cell model";
+  }
   if (search.onLog) {
-    search.onLog(LogLevel::Info, keyNote(search.keyWidth, space.keyBits, space.packed, form));
+    if (search.ranked && !space.ranked) {
+      search.onLog(LogLevel::Info, "The keys are not ranked: " + search.unrankedWhy + ".");
+    }
+    search.onLog(LogLevel::Info,
+                 keyNote(search.keyWidth, space.keyBits, space.packed, space.ranked, form));
+    if (space.ranked) {
+      // NOLINTNEXTLINE(bugprone-unchecked-optional-access): a ranked space has its model
+      search.onLog(LogLevel::Debug, "The board's cell model: " + space.model->describe() + ".");
+    }
   }
 
   std::vector<Key> chain;
@@ -3049,10 +3341,20 @@ Tabled tableProbe(const SlideBoard& b, const TableForm& form, bool savedOnly,
   if (const std::optional<Tabled> no = nameSpace(b, form, named)) {
     return *no;
   }
-  // (a saved search that keeps every level, made into one with a window)
+  // (a saved search that keeps every level, made into one with a window:
+  // with ranked keys also one saved without them)
   std::uint64_t fullKey = 0;
-  if (savedOnly && savedForWindow(b, named, search, fullKey) == FromSaved::Full) {
-    return Tabled::Searched;
+  if (savedOnly) {
+    const FromSaved saved = savedForWindow(b, named, search, fullKey);
+    if (saved == FromSaved::Full) {
+      return Tabled::Searched;
+    }
+    if constexpr (std::is_same_v<Key, std::uint64_t>) {
+      if (saved == FromSaved::None && named.space.ranked &&
+          unrankedFullSaved(b, form, search, [](const auto&) {})) {
+        return Tabled::Searched;
+      }
+    }
   }
   if (savedOnly && !SearchFolder(search.workDir, named.name).exists()) {
     return Tabled::NoFit;

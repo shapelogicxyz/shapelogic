@@ -205,7 +205,7 @@ From AGENTS.md, CLAUDE.md and the user's standing instructions.
 - [x] Checkpoint A: review of stages 2 and 3 (Fable 5.2 High; fixes under stage 3)
 - [x] Stage 4: carry a saved full search on in window mode (Opus 5.5 High)
 - [x] Stage 5: the cell model and its 64-bit rank (Fable 5.2 High; done by Opus 5.5 High)
-- [ ] Stage 6: ranked keys in the level search (Opus 5.5 High)
+- [x] Stage 6: ranked keys in the level search (Opus 5.5 High)
 - [ ] Stage 7: relaxed mode: moves both ways (Fable 5.2 High)
 - [ ] Stage 8: replaying a relaxed path (Opus 5.5 High)
 - [ ] Checkpoint B: review of stages 5 to 8 (Fable 5.2 High)
@@ -1062,6 +1062,130 @@ the newest levels on disk, bytes a board.
 scratch folder's size.
 
 **Commit message.** `Sliding efficiency 6: ranked 64-bit keys for cell boards`
+
+Done (2026-11-29): `ranked` (off by default) is a member of `SlideSettings`,
+so `SlideSearch::ranked` as the stage names it, and the session's searches
+get it through `slideSearchFor` (stage 10). `SlideSpace::build` takes
+`rank`: with it the space keeps the board's `CellModel` (`model`;
+`rankBy` in place of `layout`, `unrankedWhy` when there is none) and a key
+is the arrangement's rank: `encode` ranks the positions, `positions` and
+`posOf` unrank (a number that is no rank gives the start: a damaged file),
+`canon` has nothing to do (the rank is the same whichever copy sits where,
+as a packed key), `isGoal` compares with the goal's rank where the goal is
+one arrangement (`rankedGoal`) and else reads the positions, and `own`,
+`field` and `with` assert they are never asked. The mover follows decision
+0037's path: `SlideSpace::whole` (packed or ranked) takes the place of
+`packed` in `emitted`, `undoable`, `floodOver` and `floodShifts` (a group's
+arrangement made from the positions), and `lift`/`put` take a `Lifted`
+(the mover's scratch: the packed copies' codes, or every position and the
+blocks' part of the rank, `Lifted::begin` once an expansion), so a small
+piece's move is ranked by `CellModel::smallRank` alone and anything else
+whole (`rank` is now `blockRank` + `smallRank`). `CellModel::share` divides
+exactly without a division (the odd part's inverse modulo 2^64, where the
+compiler has 128-bit numbers; the gcd as before elsewhere): the rank and
+unrank of a long search are made billions of times. Never with loose stops
+(their moves work on the fields): a search from the start alone with them
+runs as it did. `slide_cells.h` no longer includes `slide_space.h` (a
+`PosTable` declared; `cellModelOf` moved to `slide_space.h`), since the
+space keeps a model now. `eachKey` moved to `slide_level_search.h` and
+takes `rank`: ranked keys first, in 64 bits, then the keys as ever (tables
+with no cell model do not fit them, so the next key is tried); `TableForm`
+has `ranked`. The name (`searchKeyOf`) mixes `kRankedFormat` and whether
+the keys are ranked whenever they are asked for, used or not, as the window
+does, so a search asked for them never takes up one without them nor the
+reverse; `SlideNaming::ranked` (row "ranked keys", `kSlideNameValues` 14),
+so Continue's refusal names it. Out: `SlideSearch::rankedKeys`,
+`unrankedWhy` (said once in the log as the search begins: "The keys are not
+ranked: …"), `SlideSearchName::rankedKeys`; `keyNote` says "ranked", the
+board's model is a debug line. Stage 4's conversion: with ranked keys and no
+saved search that keeps every level in ranked keys, the one without them
+is found in the key it ran in (`unrankedFullSaved`, eachKey's order) and
+converted with `convertToWindow`'s new `LevelRecode` hook
+(`windowFromUnranked`, `recodeLevel`): each kept level read (its file never
+deleted, a guard keeps it), every key unranked from the full search's
+tables and ranked, in sorted runs on the search's threads in a folder of
+their own beside it, merged into the level's file under its own name (a
+file of its own, no link; `WindowConversion::recoded`); the counts must
+come out the same. `tableProbe` answers Searched for such a saved search
+too. CLI `--slide-ranked` (in `-h sliding`, refused on other puzzle kinds),
+`--slide-trace`'s key line says ", ranked"; the guide's command-line page
+has the option row, the trace's word and a paragraph in "A window of
+levels"; ARCHITECTURE.md's map lines (slide_cells, slide_space,
+slide_level_search, slide_store) and the saved-search rule say it.
+Tests added: `test_slide_cells.cpp` "ranked keys search a cell board level
+for level as its own keys do" (`[cells][parallel]`, 0.4 s: 30 cell boards
+with every piece's goal and 30 with it where a path from the start leaves
+it, from both ends, every level kept and window 3, on one thread and three:
+128 searches, all ranked, the same level lines, visited and one-way counts,
+outcome and moves, 24 paths, every step a slide; 25 boards from the start
+alone with the stops apart, ranked, the goal not one arrangement; loose
+stops never ranked, with why; Klotski: its own keys, why, 81 moves);
+`test_sliding_saved.cpp` "a search with ranked keys is saved and carried
+on by itself alone" (`deepCellBoard`, a 10-move or longer path; every level
+and window 3; stopped at 1, 3 and moves-1: a search without ranked keys
+begins afresh beside it and leaves its folder as it was, the ranked one
+carries it on to the same path, visited count and level lines; and the
+reverse), "a saved search without ranked keys is carried on with a window
+of ranked keys" (saved without and with ranked keys at 1, 2, 5 and moves-1:
+made at once, `BTSLSV03`, the levels written again (link count 1, the log
+says so) or linked (2), the full folder's files unchanged, carried on to
+the moves, visited count and level lines of a ranked window search from the
+first move); the naming walks (`test_search_names.cpp`,
+`test_sliding_session.cpp`) have the row; `tests/cli/test_cli.py`: the help,
+the nested fixture's search not ranked with why ("no grid of cells") and on
+a grid of 3 ("piece 1 lies across cells"), 47 moves, stopped with ranked
+keys and not taken up without them, carried on with them, the refusal on a
+brick puzzle. `cellBoard` and its pieces moved to `sliding_test_helpers.h`.
+Seen failing with the change turned off in place (no ranked attempt in
+eachKey, no `kRankedFormat` in the name, no recode: 3, 1, 1 and 1 failed
+checks of the four unit cases, 4 CLI checks), then put back.
+Checks, after the last code change: `just test-all` 78/78 (258 s); `just
+regress --tier sliding` 25 of 34 compared, 0 differ (56 s), `--threads 1`
+34/34 (255 s); `just regress-text --tier all` 134/134 (18 s); `just test-asan` 77/77 (868 s, 895 s with its build; the table's 805 s);
+`just test-tsan` 163/163 `[parallel]` cases and the contract suite (426 s with its build); `just check` on the changed C++ sources and the slide sources that include the changed headers (19 files) clean (one finding answered: a guard's destructor, NOLINT with its reason); `spelling.test.ts` and the architecture map's
+tests pass; `just site-demo` (33 s, the demo rebuilt for the core change, `site/public/demo/`) and `just site-demo --check` (42 s) pass.
+Numbers (release, one run at a time, nothing beside). Board 1 to 80 moves
+with `--slide-window 3`, without / with `--slide-ranked`, alternated: the
+same 80 levels; 4.29, 4.47 / 4.34, 4.44 s; memory at its most (RSS) 189,
+188 / 97, 94 MB, the sets in memory at the last level 43.0 / 20.3 MB (the
+trace; nothing on the disk while it ran); the saved folder 24.4 / 14.6 MB
+in 7 files; the newest levels as saved at the stop (start 40: 1,041,509
+arrangements, goal 40: 1,042,756) 5,241,133 and 5,309,558 / 3,102,039 and
+3,158,238 bytes, 5.03 and 5.09 / 2.98 and 3.03 bytes a board (the six level
+files 5.00 to 5.09 / 2.98 to 3.06; written once at the stop, so with the
+fast compression a save uses). To 90: 13.7 / 13.6 s, RSS 571 / 243 MB, the
+folder 71.0 / 41.5 MB, 4.97 to 5.08 / 2.89 to 3.00 bytes a board. (Before
+`smallRank` and the exact division the ranked run to 90 took 14.8 s.)
+Board 1 to 50, every level kept and window 3, one thread and three: the same
+50 levels in all six runs; ranked window 3 stopped at 40 and carried on to
+50: the same levels. 6 Heart (the CLI on the copy in `tmp/`), its three
+problems, every level kept and window 3, `-t 3` and `-t 1`, without / with
+ranked keys: the same levels in all 12 pairs, the window's paths 50, 56 and
+47 moves (keys 41 of 64 bits); `-t 3`, every level kept: 17.1 / 19.8 s,
+35.4 / 41.0 s, 11.0 / 12.9 s, RSS 466 / 236, 877 / 443, 332 / 170 MB (before
+`smallRank`); after it problem 3 with window 3, `-t 3`: 11.8 s against
+11.2 s. Stage 4's Try it ranked: Board 1 to 80 with every level kept (62
+MB), then `--slide-window 3 --slide-window-from-saved --slide-ranked
+--slide-max-depth 90`: 6 levels, 14.6 MB, written again in ranked keys in
+0.4 s, on from 40 + 40 to 45 + 45 in 10.0 s (RSS 237 MB), levels 41 to 45
+those of the search without ranked keys, the full folder's files (size,
+mtime, links) unchanged, the window folder 42 MB. Normal mode no slower:
+`bench.py --session --old-bin` main's CLI, every row 0.95 to 1.05 (pentomino
+6x10 one thread 0.939 against 0.937 s; brick solves the change does not
+reach); Board 1 from both ends without a window or ranked keys, the time to
+goal level 45, old/new alternated in both orders: old 13.0, 13.9, 14.1,
+14.0, 14.1, 13.9, 13.8, 14.0, 14.1, 14.5, 14.4 s, new 13.7, 14.0, 14.3,
+14.7, 14.2, 13.8, 14.1, 14.5, 14.2, 14.3, 14.2 s.
+Decisions: ranked keys never with loose stops; asked for, they name the
+search whether or not the board has them; a key that is no rank unranks to
+the start (as a damaged packed key gives code 0); the conversion writes the
+levels again rather than refusing, and checks each level's count.
+Differs from the stage: `ranked` is a member of `SlideSettings`, not of
+`SlideSearch` alone; the tests on 6 Heart and Board 1 are scratch runs of
+the CLI (the user's files are no fixtures), and the unit tests use the
+generated cell boards; beyond the stage, the incremental rank (`Lifted`,
+`smallRank`) and the exact division, `unrankedWhy`, `rankedKeys` out
+fields, and `tableProbe` seeing a saved search without ranked keys.
 
 ## Stage 7: relaxed mode: moves both ways
 
