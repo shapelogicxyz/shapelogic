@@ -30,13 +30,40 @@ std::string SolveSession::resumeRefusal(const SolveOptions& options) const {
   // every option a saved search is named by, from the one list of them
   // (sliding::SlideNaming: what the search mixes into the name)
   const sliding::SlidingOptions& was = runOptions_.sliding;
-  const std::vector<std::string_view> names = sliding::namesDiffer(
-      sliding::slideNaming(was, slide_.grid),
-      sliding::slideNaming(options.sliding,
-                           sliding::searchGrid(puzzle_, problem_, options.sliding)));
+  const int grid = sliding::searchGrid(puzzle_, problem_, options.sliding);
+  const sliding::SlideNaming now = sliding::slideNaming(options.sliding, grid);
+  sliding::SlideNaming before = sliding::slideNaming(was, slide_.grid);
+  const bool wasEfficient = sliding::efficiencyApplies(was, slide_.grid);
+  const bool nowEfficient = sliding::efficiencyApplies(options.sliding, grid);
+  // Efficiency mode asked to carry a paused search that keeps every level
+  // on with a window of levels (windowFromSaved): that search is made into
+  // the one with the window, its window and keys the mode's
+  if (nowEfficient && options.sliding.windowFromSaved && before.window == 0) {
+    before.window = now.window;
+    before.ranked = now.ranked;
+  }
+  std::vector<std::string_view> names = sliding::namesDiffer(before, now);
+  // A run that did so left the search that keeps every level as it was (or
+  // was refused and made nothing): that one may be carried on as well.
+  if (!names.empty() && wasEfficient && was.windowFromSaved) {
+    sliding::SlidingOptions full = was;
+    full.efficiency = false;
+    full.windowFromSaved = false;
+    if (sliding::namesDiffer(sliding::slideNaming(full, slide_.grid), now).empty()) {
+      names.clear();
+    }
+  }
   // nothing saved: a search with other options leaves nothing behind
   if (names.empty() || sliding::savedFolders(puzzle_, problem_, was.workDir).empty()) {
     return "";
+  }
+  // what Efficiency mode sets is told as the mode
+  const auto modes = [](std::string_view name) {
+    return name == "the window of levels" || name == "ranked keys" || name == "the relaxed puzzle";
+  };
+  if ((wasEfficient || nowEfficient) && std::ranges::any_of(names, modes)) {
+    std::erase_if(names, modes);
+    names.insert(names.begin(), "Efficiency mode");
   }
   std::string differ;
   for (const std::string_view name : names) {
@@ -88,6 +115,7 @@ void SolveSession::resetSlideRun(Mode mode) {
   slide_.diskHeldToFree = false;
   slide_.diskSaved = false;
   slide_.savedUnread.store(false, std::memory_order_release);
+  slide_.fromSavedRefused = false;
   slide_.resume = mode == Mode::Resume;
   slide_.diskHalted = false;
   slide_.savePointCut = false;
@@ -131,6 +159,18 @@ void SolveSession::slidingProgress(SolveProgress& p, SolveState st, bool stoppin
           static_cast<std::uint64_t>(std::max<std::int64_t>(sliding::slideClockMs() - since, 0));
     }
   }
+  // the path's halves, once the two ends met: the depth stays where they did
+  if (const unsigned int half = slide_.halves.half.load(std::memory_order_acquire);
+      isActive(st) && half != 0) {
+    p.slideHalf = half;
+    p.slideHalfMoves = slide_.halves.moves.load(std::memory_order_relaxed);
+    p.slideHalfDepth = slide_.halves.depth.load(std::memory_order_relaxed);
+    if (const std::int64_t since = slide_.halves.since.load(std::memory_order_relaxed);
+        since != 0) {
+      p.slideHalfMs =
+          static_cast<std::uint64_t>(std::max<std::int64_t>(sliding::slideClockMs() - since, 0));
+    }
+  }
   if (stopping) {
     p.slideStopping = slide_.searching.load(std::memory_order_relaxed) > 0;
     if (p.slideStopping && slide_.stop.saving.load(std::memory_order_acquire)) {
@@ -149,8 +189,7 @@ bool SolveSession::onSlidingAssembly(Assembly assembly) {
   const SolveOptions& o = runOptions_;
   if (!o.justCount) {
     if (o.disassemble) {
-      sliding::SlideSearch search = sliding::slideSearchFor(o.sliding);
-      search.grid = slide_.grid;
+      sliding::SlideSearch search = sliding::slideSearchFor(o.sliding, slide_.grid);
       search.onDepth = [this](std::uint64_t depth) { onSlideDepth(depth); };
       // A save point does not cut the search short (stopSoft): the level
       // search stops at the end of the level it is on, saved, and its
@@ -161,6 +200,7 @@ bool SolveSession::onSlidingAssembly(Assembly assembly) {
       search.depthProgress = &searchDepth_;
       search.pickingUpSince = &slide_.pickingUpSince;
       search.phase = &slide_.phase;
+      search.halves = &slide_.halves;
       search.sample = &sample_;
       search.pool = slide_.pool.get();
       search.memoryShare = o.memoryShare.get();
@@ -169,6 +209,7 @@ bool SolveSession::onSlidingAssembly(Assembly assembly) {
       search.onLog = [this](LogLevel level, const std::string& text) { addLog(level, text); };
       slide_.stop.saving.store(false, std::memory_order_relaxed);
       slide_.phase.end();
+      slide_.halves.end();
       slide_.searching.fetch_add(1, std::memory_order_relaxed);
       // The search reads the problem's definition and the shapes, which
       // nothing changes while the run is active; the lock is for what the
@@ -243,7 +284,10 @@ bool SolveSession::onSlidingAssembly(Assembly assembly) {
           slide_.diskError = search.error;
           slide_.diskHeldToFree = search.diskHeldToFree;
           slide_.diskSaved = search.saved;
-          slide_.savedUnread.store(search.savedUnread, std::memory_order_release);
+          // refused before it searched: the saved search is read, and kept
+          slide_.fromSavedRefused = search.fromSavedRefused;
+          slide_.savedUnread.store(search.savedUnread && !search.fromSavedRefused,
+                                   std::memory_order_release);
         }
         // Out of disk: the run pauses with this start pending, so Continue
         // carries its search on once there is more room (the starts after
@@ -353,6 +397,13 @@ void SolveSession::onSlideDepth(std::uint64_t depth) {
 // Under resultsMutex_. Whether a missing solution is proven or the search
 // gave up (solveThread_c::slidingSummary, word for word).
 std::string SolveSession::slidingSummary(const SolveOptions& o) const {
+  // Efficiency mode asked to carry a search that keeps every level on with
+  // a window of levels, and it could not: why, and the two ways on
+  if (slide_.fromSavedRefused) {
+    return "The paused search could not be carried on in Efficiency mode. " + slide_.diskError +
+           " Nothing was searched. To carry it on as it was, turn Efficiency mode off, then "
+           "Continue; to search in Efficiency mode from the first move, Abort, then Solve.";
+  }
   if (slide_.startsCut > 0) {
     std::string msg = withCommas(slide_.startsCut) +
                       (slide_.startsCut == 1 ? " start layout was" : " start layouts were") +
@@ -421,6 +472,27 @@ std::string SolveSession::slidingSummary(const SolveOptions& o) const {
       msg += " If a piece can be lifted over the others, try Allow Vertical Moves.";
     }
     return msg;
+  }
+  // a solution of the relaxed puzzle (Efficiency mode) whose replay on the
+  // board added moves: not proven the fewest, but at most that many more
+  if (const SlideRelaxedPaths& r = slide_.relaxed;
+      problem_.getNumSolutions() > 0 && r.paths > 0 && r.addedMoves > 0) {
+    const std::string added =
+        std::to_string(r.addedMoves) + (r.addedMoves == 1 ? " move" : " moves");
+    const std::string moves = std::to_string(r.relaxedMoves) + " moves";
+    if (r.paths == 1) {
+      return "Efficiency mode found the solution in the relaxed puzzle, where a small piece alone "
+             "in a cell may be anywhere in it, and made its path one of the board's own moves: "
+             "its " +
+             moves + " there needed " + added + " more on the board, so the solution of " +
+             std::to_string(r.relaxedMoves + r.addedMoves) + " moves may be up to " + added +
+             " longer than the shortest.";
+    }
+    return "Efficiency mode found the solutions in the relaxed puzzle, where a small piece alone "
+           "in a cell may be anywhere in it, and made each path one of the board's own moves: "
+           "the " +
+           moves + " of one needed " + added + " more on the board, so a solution may be up to " +
+           added + " longer than the shortest.";
   }
   return "";
 }

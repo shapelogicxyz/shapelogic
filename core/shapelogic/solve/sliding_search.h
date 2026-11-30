@@ -129,6 +129,29 @@ struct SlidePhaseProgress {
   void end();
 };
 
+/// Which half of its path a search with a window of levels is making, for
+/// the solve's progress (SlideSearch::halves; read on other threads while
+/// the search writes it). Where the two ends met the path is made of two
+/// halves, each a search of its own (findSlidePath), which tells no depth
+/// of the whole's: the whole stays as deep as where its ends met.
+struct SlideHalfProgress {
+  /// 0 while no half is searched; 1 for the first (from the start to the
+  /// arrangement the ends met at), 2 for the second (from it to the goal).
+  std::atomic<unsigned int> half{0};
+  /// The half's moves (as deep as that end of the whole search was).
+  std::atomic<unsigned int> moves{0};
+  /// The moves its search has gone through so far, both of its ends.
+  std::atomic<std::uint64_t> depth{0};
+  /// The steady clock's milliseconds (slideClockMs) when the half began; 0
+  /// with none.
+  std::atomic<std::int64_t> since{0};
+
+  /// A half begun, of `ofMoves` moves.
+  void begin(unsigned int which, unsigned int ofMoves);
+  /// No half under way.
+  void end();
+};
+
 /// How the level search keeps the copies of a piece in its keys
 /// (SlideSearch::packing).
 enum class SlidePacking : std::uint8_t {
@@ -343,6 +366,11 @@ inline constexpr unsigned int kSlideAutoParts = 8;
 /// expanded and the one before it, which every level is made from.
 inline constexpr unsigned int kSlideMinWindow = 2;
 
+/// The window of levels of Efficiency mode (SlidingOptions::efficiency):
+/// every one-way repeat measured on "1 to 8 Heart" came exactly two levels
+/// back, which a window of three holds (docs/SLIDE-EFFICIENCY-PLAN.md).
+inline constexpr unsigned int kSlideEfficiencyWindow = 3;
+
 /// Where the two ends of a search that keeps a window of levels met.
 struct SlideMeeting {
   /// The arrangement both ends reached: each piece's placement, in the
@@ -421,6 +449,10 @@ struct SlideSearch : SlideSettings {
   /// When set, the level search tells here which part of a move it is in
   /// when it is not expanding one, and how far that part has got.
   SlidePhaseProgress* phase = nullptr;
+  /// When set, a search with a window of levels tells here which half of
+  /// its path it is making once its two ends have met, and how deep that
+  /// half's search is (findSlidePath). A half of a half tells nothing more.
+  SlideHalfProgress* halves = nullptr;
   /// When set, counts the levels searched out while the path is traced back
   /// across thinned levels.
   std::atomic<std::uint64_t>* traced = nullptr;
@@ -668,7 +700,30 @@ struct SlidingOptions : SlideSettings {
   /// A/B switch: SlideSearch::grid of this size, whether or not the board
   /// fits it; above 1 it takes the place of optimizedPaths' grid.
   int grid = 0;
+  /// Efficiency mode (the Solver's Efficiency mode; docs/SLIDE-EFFICIENCY-PLAN.md),
+  /// for a puzzle with many pieces and many moves: with nested slides on a
+  /// grid (optimized paths), each search keeps a window of
+  /// kSlideEfficiencyWindow levels and makes its path of two halves
+  /// (SlideSettings::window), keys an arrangement by its rank where the
+  /// board has a cell model (ranked), searches the relaxed puzzle where it
+  /// has one (relaxed; not with windowFromSaved, whose saved search tells
+  /// every stop apart), and makes each level in as many parts as the disk
+  /// needs (parts 0). A window or a number of parts set as well is kept.
+  /// Without nested slides or a grid it plays no part
+  /// (efficiencyApplies), and a search that cannot go from both ends runs
+  /// as it does without it (each option says so of itself). slideSettingsFor
+  /// gives the settings it makes.
+  bool efficiency = false;
 };
+
+/// Whether Efficiency mode changes the searches of a solve with these
+/// options on a grid of `grid` (searchGrid's answer): asked for, with
+/// nested slides, on a grid.
+[[nodiscard]] bool efficiencyApplies(const SlidingOptions& options, int grid);
+
+/// The settings a solve's searches run with: the options' own, and those
+/// Efficiency mode sets where it applies (SlidingOptions::efficiency).
+[[nodiscard]] SlideSettings slideSettingsFor(const SlidingOptions& options, int grid);
 
 /// The grid optimized paths would hold a sliding problem's stops to, and
 /// how far it narrows them.
@@ -772,8 +827,9 @@ inline constexpr std::size_t kSlideNameValues = 15;
 
 /// A search set up as the options say (nested, partialNested,
 /// verticalMoves, highMemory, memoryBytes, workDir, diskBudget, the
-/// switches); the rest is the caller's.
-[[nodiscard]] SlideSearch slideSearchFor(const SlidingOptions& options);
+/// switches; slideSettingsFor) on a grid of `grid` (searchGrid's answer;
+/// options.grid above 1 takes its place); the rest is the caller's.
+[[nodiscard]] SlideSearch slideSearchFor(const SlidingOptions& options, int grid);
 
 /// A path with the fewest moves from the start assembly to the goal of
 /// problem `problem` (whose result is the tray): a separation of one node
@@ -820,6 +876,32 @@ inline constexpr std::size_t kSlideNameValues = 15;
 /// these options would (slideSearchFor, the grid searchGrid finds).
 [[nodiscard]] bool pendingFromStartAlone(const Puzzle& puzzle, const Problem& problem,
                                          const SlidingOptions& options);
+
+/// Which mode the saved searches of a paused solve's starts were made in
+/// (pendingSavedAs), for Continue (sliding.resumeAdvice).
+enum class SlideSavedAs : std::uint8_t {
+  /// Nothing saved under any of the names below.
+  None,
+  /// A search of Efficiency mode off (one that keeps every level, where it
+  /// goes from both ends with nested slides): carried on so, or with
+  /// Efficiency mode and windowFromSaved made into one with a window.
+  Full,
+  /// A search of Efficiency mode, begun so.
+  Efficiency,
+  /// A search of Efficiency mode made from a saved search of Efficiency
+  /// mode off (windowFromSaved): carried on with both, since it is no
+  /// search of the relaxed puzzle.
+  Window,
+};
+
+/// What of a paused solve's starts (Problem::getPending) has a search
+/// saved, searched as a solve with these options would be but for
+/// Efficiency mode, which is tried each way: a search of Efficiency mode
+/// first (begun so, then made from a saved one), then one without it. With
+/// Efficiency mode playing no part (efficiencyApplies), Full or None.
+/// Nothing is searched or changed.
+[[nodiscard]] SlideSavedAs pendingSavedAs(const Puzzle& puzzle, const Problem& problem,
+                                          const SlidingOptions& options);
 
 /// What checkSlideMovesBack found.
 struct SlideBackCheck {

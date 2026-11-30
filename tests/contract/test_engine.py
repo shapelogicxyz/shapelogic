@@ -703,7 +703,8 @@ def problems(e):
     check(len(e.call("problem.get", {"problem": p1})["colorRules"]) == 4, "all")
 
     # the stored solver settings
-    settings = {"disassemble": True, "justCount": False, "solverType": "crowell", "sortBy": "level"}
+    settings = {"disassemble": True, "justCount": False, "solverType": "crowell", "sortBy": "level",
+                "efficiency": True}
     e.call("problem.setSolverSettings", {"problem": p1, "settings": settings})
     check(e.call("problem.get", {"problem": p1})["solverSettings"] == settings, "solver settings")
     e.fails("problem.setSolverSettings", {"problem": p1, "settings": {"disassemble": "yes"}}, "invalid_params")
@@ -1202,8 +1203,9 @@ def sliding_solve_pause_continue_and_play(e):
             # the start under way went back to be searched again: not counted yet
             check(e.call("problem.get", {"problem": p})["assemblies"] == 0, "the start not counted")
             # nothing saved by an earlier version: Continue has nothing to ask
-            check(e.call("sliding.resumeAdvice", {"problem": p, "options": find}) ==
-                  {"fromStartAlone": False}, "carried on as a new search would go")
+            advice = e.call("sliding.resumeAdvice", {"problem": p, "options": find})
+            check(not advice["fromStartAlone"] and advice["savedAs"] in ("full", "none"),
+                  f"carried on as a new search would go {advice}")
             start = len(e.events)
             e.call("solve.continue", {"problem": p, "options": find})
             state = wait_state(e, p, ["finished", "error"], start)
@@ -1309,10 +1311,11 @@ def sliding_grid_advice(e):
     e.fails("sliding.gridAdvice", {"problem": "p999"}, "not_found")
     # no paused solve, so no saved search to carry on from the start alone
     nested = {"disassemble": True, "sliding": {"nestedSlides": True, "optimizedPaths": True}}
-    check(e.call("sliding.resumeAdvice", {"problem": p}) == {"fromStartAlone": False},
-          "nothing paused")
+    check(e.call("sliding.resumeAdvice", {"problem": p}) ==
+          {"fromStartAlone": False, "savedAs": "none"}, "nothing paused")
     check(e.call("sliding.resumeAdvice", {"problem": p, "options": nested}) ==
-          {"fromStartAlone": False}, "nothing paused, with nested slides on the grid")
+          {"fromStartAlone": False, "savedAs": "none"},
+          "nothing paused, with nested slides on the grid")
     e.fails("sliding.resumeAdvice", {"problem": "p999"}, "not_found")
     e.fails("sliding.resumeAdvice", {"problem": p, "options": {"sliding": {"nestedSlides": 1}}},
             "invalid_params")
@@ -1377,10 +1380,34 @@ def sliding_resume_advice(e):
             p = snap["problems"][0]["id"]
             check(snap["problems"][0]["slideGrid"] == 3, "the grid it was paused with")
             check(e.call("sliding.resumeAdvice", {"problem": p, "options": nested}) ==
-                  {"fromStartAlone": True}, "saved from the start alone")
+                  {"fromStartAlone": True, "savedAs": "full"}, "saved from the start alone")
             # not the search a solve without the grid looks for
             check(e.call("sliding.resumeAdvice", {"problem": p, "options": {"disassemble": True}}) ==
-                  {"fromStartAlone": False}, "another search without optimized paths")
+                  {"fromStartAlone": False, "savedAs": "none"},
+                  "another search without optimized paths")
+            # Efficiency mode: saved with it off; carried on in it, the search from
+            # the start alone is refused (it needs one from both ends that keeps
+            # every level), nothing searched, the saved search kept
+            efficient = {"disassemble": True, "sliding": {"nestedSlides": True,
+                                                          "optimizedPaths": True,
+                                                          "efficiency": True}}
+            from_saved = {"disassemble": True, "sliding": {**efficient["sliding"],
+                                                           "windowFromSaved": True}}
+            for options in (efficient, from_saved):
+                check(e.call("sliding.resumeAdvice", {"problem": p, "options": options}) ==
+                      {"fromStartAlone": False, "savedAs": "full"}, f"saved with it off {options}")
+            if not again:
+                start = len(e.events)
+                e.call("solve.continue", {"problem": p, "options": from_saved})
+                check(wait_state(e, p, ["paused", "finished", "error"], start) == "paused",
+                      "refused, paused")
+                note = e.call("solve.status", {"problem": p})["note"]
+                check(note is not None and
+                      note.startswith("The paused search could not be carried on in Efficiency "
+                                      "mode.") and "There is no saved search of this start to carry on with a "
+                      "window of levels" in note and
+                      "turn Efficiency mode off, then Continue" in note, f"the note {note!r}")
+                check(os.listdir(tmp) == [name], "the saved search kept")
             start = len(e.events)
             e.call("solve.start" if again else "solve.continue", {"problem": p, "options": nested})
             check(wait_state(e, p, ["finished", "error"], start) == "finished", "solved")
@@ -1388,7 +1415,21 @@ def sliding_resume_advice(e):
             check(len(page["rows"]) == 1 and page["rows"][0]["moves"] == 3, f"the solution {page['rows']}")
             check(not os.listdir(tmp), "no saved search left")
             check(e.call("sliding.resumeAdvice", {"problem": p, "options": nested}) ==
-                  {"fromStartAlone": False}, "nothing paused any more")
+                  {"fromStartAlone": False, "savedAs": "none"}, "nothing paused any more")
+            if again:
+                # solved again in Efficiency mode: the same moves, its halves told
+                # in the progress or not at all (the search is quick)
+                start = len(e.events)
+                e.call("solve.start", {"problem": p, "options": efficient})
+                check(wait_state(e, p, ["finished", "error"], start) == "finished",
+                      "solved in Efficiency mode")
+                page = e.call("solution.page", {"problem": p})
+                check([r["moves"] for r in page["rows"]] == [3], f"the solution {page['rows']}")
+                halves = [x["params"]["progress"]["slideHalf"] for x in e.events[start:]
+                          if x["method"] == "solve.progress" and x["params"]["problem"] == p]
+                check(all(h is None or h["half"] in ("first", "second") for h in halves),
+                      f"the halves {halves}")
+                check(not os.listdir(tmp), "no saved search left")
             e.call("settings.set", {"slideFolder": was})
 
 

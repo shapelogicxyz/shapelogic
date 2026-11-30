@@ -1335,11 +1335,11 @@ export interface Part {
  * front end decides what they mean). Settings of other versions are kept as strings. These names
  * are the file's and stay: SolveOptions uses the API's (deepSymmetry is completeRotations,
  * strictColors is strictColors, justLevels is justLevels; nestedSlides, partialNested,
- * verticalMoves, anyOrientation, mirroredOrientations, optimizedPaths and highMemory are sliding's
- * nestedSlides, partialNested, verticalMoves, anyOrientation, mirroredOrientations, optimizedPaths
- * and highMemory, a sliding puzzle's solverType, the original's fast, deep or full, is kept as
- * stored and plays no part: there is one sliding solver). highMemory belongs to the stacking
- * solvers too.
+ * verticalMoves, anyOrientation, mirroredOrientations, optimizedPaths, efficiency and highMemory
+ * are sliding's nestedSlides, partialNested, verticalMoves, anyOrientation, mirroredOrientations,
+ * optimizedPaths, efficiency and highMemory, a sliding puzzle's solverType, the original's fast,
+ * deep or full, is kept as stored and plays no part: there is one sliding solver). highMemory
+ * belongs to the stacking solvers too.
  */
 export interface SolverSettings {
   disassemble?: boolean;
@@ -1357,6 +1357,8 @@ export interface SolverSettings {
   mirroredOrientations?: boolean;
   /** Automatically use optimized paths (not in the original). */
   optimizedPaths?: boolean;
+  /** A sliding puzzle's Efficiency mode (SlidingOptions.efficiency; not in the original). */
+  efficiency?: boolean;
   highMemory?: boolean;
   autosave?: boolean;
   /** Always show Assemblies (not in the original). */
@@ -1559,6 +1561,34 @@ export interface SlidingOptions {
    * says so). Off (the default), every stop is searched; with no grid found, too.
    */
   optimizedPaths?: boolean;
+  /**
+   * Efficiency mode, for a puzzle with many pieces and many moves (docs/SLIDE-EFFICIENCY-PLAN.md):
+   * with nestedSlides and a grid (optimizedPaths), a search from both ends keeps only its newest 3
+   * levels at each end and makes its path of two halves that join where the ends met (far less
+   * disk, the same number of moves), keys an arrangement by its rank where the board is made of
+   * grid cells with blocks and small pieces (half the memory), searches the relaxed puzzle there
+   * (a small piece alone in a cell counts as anywhere in it: a third fewer arrangements; its path
+   * is replayed on the board, adding a move wherever a small piece must go to another stop, so a
+   * solution may have up to that many more moves than the fewest, and the note says so), and makes
+   * each level in as many passes as the free disk needs. Without nested slides or a grid it plays
+   * no part, nor for a search that cannot go from both ends. Its saved searches are its own: a
+   * paused search is carried on in the mode it was saved in (sliding.resumeAdvice's savedAs;
+   * solve.continue refuses another), or one saved with it off is carried on in it with
+   * windowFromSaved. Off (the default), every search is as it was.
+   */
+  efficiency?: boolean;
+  /**
+   * With efficiency, at solve.continue: a start whose search was saved with Efficiency mode off
+   * (keeping every level, from both ends) is carried on in Efficiency mode from the depth it
+   * reached, its newest 3 levels at each end taken from that saved search (hard links where the
+   * volume has them, or written again in ranked keys), and not as the relaxed puzzle (those levels
+   * tell every stop apart); the saved search is left as it is, for the user to delete (the cache
+   * manager lists it). A start whose Efficiency mode search was made so is carried on with this
+   * too (sliding.resumeAdvice's savedAs window). A start with neither is refused before anything
+   * is searched: the run pauses, the solve's note says why, and the saved search is kept. Ignored
+   * without efficiency.
+   */
+  windowFromSaved?: boolean;
   /**
    * Hold up to half the machine's memory in arrangements, not about 2 GB (the original's Enable
    * High Memory). The engine's searchMemoryGB setting decides the memory instead, so this plays no
@@ -1793,6 +1823,23 @@ export interface SolveProgress {
     done: number;
     /** @minimum 0 */
     total: number;
+    /** @minimum 0 */
+    ms: number;
+  } | null;
+  /**
+   * A sliding solve whose search keeps a window of levels (SlidingOptions.efficiency), once its
+   * two ends have met: which half of the path it is making (first: from the start to the
+   * arrangement the ends met at; second: from it to the goal), each a search of its own of so many
+   * moves, how deep that search has gone (both of its ends) and for how long it has run.
+   * searchDepth stays where the ends met meanwhile, and slidePhase and searched tell of the half's
+   * search. Null otherwise, and on other grids.
+   */
+  slideHalf: {
+    half: 'first' | 'second';
+    /** @minimum 0 */
+    moves: number;
+    /** @minimum 0 */
+    depth: number;
     /** @minimum 0 */
     ms: number;
   } | null;
@@ -3893,7 +3940,9 @@ export interface Methods {
    * from the start alone where solve.start would search from the start and from the goal until the
    * two meet (decision 0033), which is far faster: a search with nested slides and optimized paths
    * that a version before the two ends saved. Such a search is carried on as it was begun, so the
-   * Solver asks before Continue whether to solve again from the start instead. Changes nothing.
+   * Solver asks before Continue whether to solve again from the start instead. And which mode the
+   * saved search was made in (savedAs), so that Continue carries it on in that mode, or offers to
+   * carry one of Efficiency mode off on in it. Changes nothing.
    * (sliding.json)
    */
   'sliding.resumeAdvice': {
@@ -3907,9 +3956,22 @@ export interface Methods {
        * slideFolder that goes on from the start alone, and a new search of it would go from both
        * ends. False otherwise: nothing paused or saved, a search saved from both ends, a problem
        * that is searched from the start alone anyway (a piece that may end anywhere, partly nested
-       * pieces), other options (no nested slides, no grid), and while the problem's run is active.
+       * pieces), other options (no nested slides, no grid), with SlidingOptions.efficiency and
+       * windowFromSaved (such a search is refused, not carried on), and while the problem's run is
+       * active.
        */
       fromStartAlone: boolean;
+      /**
+       * Which mode the saved searches of the paused solve's starts were made in, the options'
+       * Efficiency mode tried each way (SlidingOptions.efficiency): efficiency, a search begun in
+       * Efficiency mode (Continue carries it on with efficiency on); window, one carried on in
+       * Efficiency mode from a saved search with it off (Continue carries it on with efficiency
+       * and windowFromSaved); full, one with Efficiency mode off (Continue carries it on so, or
+       * with efficiency and windowFromSaved in Efficiency mode); none, nothing saved under these
+       * names, nothing paused, and while the problem's run is active. Where Efficiency mode plays
+       * no part (no nested slides, no grid) full or none.
+       */
+      savedAs: 'none' | 'full' | 'efficiency' | 'window';
     };
     errors: 'not_found' | 'unsupported' | 'invalid_argument';
   };

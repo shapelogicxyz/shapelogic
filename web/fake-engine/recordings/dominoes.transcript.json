@@ -22,13 +22,13 @@
    "state": "solving",
    "solve": "paused",
    "analysing": false,
-   "assemblies": 903,
-   "solutions": 838,
+   "assemblies": 1118,
+   "solutions": 863,
    "saved": 5,
    "timeMs": 60,
-   "searched": 7079,
+   "searched": 8108,
    "searchDepth": 0,
-   "triedApart": 838,
+   "triedApart": 863,
    "slideGrid": 0,
    "parts": [
     {
@@ -232,7 +232,8 @@
      "slideForecast": null,
      "slidePickingUp": false,
      "slidePickingUpMs": 0,
-     "slidePhase": null
+     "slidePhase": null,
+     "slideHalf": null
     }
    }
   },
@@ -267,21 +268,21 @@
     "state": "paused",
     "progress": {
      "stage": "paused",
-     "elapsedMs": 118,
+     "elapsedMs": 120,
      "usedMs": 60,
      "piece": 0,
      "pieces": 0,
      "prepare": null,
-     "assemblyFraction": 0.0004102128150407225,
-     "iterations": 7079,
+     "assemblyFraction": 0.0005132125224918127,
+     "iterations": 8108,
      "assemblerThreads": 1,
-     "assemblies": 903,
-     "solutions": 838,
+     "assemblies": 1118,
+     "solutions": 863,
      "disassembly": true,
-     "disasmCompleted": 838,
+     "disasmCompleted": 863,
      "disasmPending": 0,
      "disasmWorkers": 1,
-     "overall": 0.0003954544081352651,
+     "overall": 0.00045470744953490794,
      "overallKnown": true,
      "levelFraction": 0,
      "secondsLeft": null,
@@ -296,7 +297,8 @@
      "slideForecast": null,
      "slidePickingUp": false,
      "slidePickingUpMs": 0,
-     "slidePhase": null
+     "slidePhase": null,
+     "slideHalf": null
     }
    }
   },
@@ -305,9 +307,9 @@
    "params": {
     "problem": "p3",
     "saved": 5,
-    "solutionsVersion": 1674,
-    "assemblies": 903,
-    "solutions": 838
+    "solutionsVersion": 1724,
+    "assemblies": 1118,
+    "solutions": 863
    }
   },
   {
@@ -378,7 +380,7 @@
      "piece": 0,
      "pieces": 0,
      "prepare": null,
-     "assemblyFraction": 0.5001025795936584,
+     "assemblyFraction": 0.5001283288002014,
      "iterations": 0,
      "assemblerThreads": 1,
      "assemblies": 0,
@@ -402,7 +404,8 @@
      "slideForecast": null,
      "slidePickingUp": false,
      "slidePickingUpMs": 0,
-     "slidePhase": null
+     "slidePhase": null,
+     "slideHalf": null
     }
    }
   },
@@ -411,7 +414,7 @@
    "params": {
     "problem": "p3",
     "saved": 0,
-    "solutionsVersion": 1676,
+    "solutionsVersion": 1726,
     "assemblies": 0,
     "solutions": 0
    }

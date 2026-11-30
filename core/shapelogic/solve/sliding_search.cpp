@@ -434,6 +434,8 @@ SlideSearch halfSearch(const SlideSearch& whole, bool windowed, const std::strin
   half.maxDepth = 0;
   half.onDepth = nullptr;
   half.depthProgress = nullptr;
+  // the whole's halves are told, not a half's
+  half.halves = nullptr;
   if (whole.onLevel) {
     half.onLevel = [trace = whole.onLevel, prefix = which + ": "](const std::string& line) {
       trace(prefix + line);
@@ -506,6 +508,11 @@ bool searchHalf(const SlideBoard& whole, const SlideState& initial, const GoalCh
   };
   const auto run = [&](bool windowed) {
     SlideSearch half = halfSearch(search, windowed, which);
+    if (search.halves != nullptr) {
+      half.onDepth = [told = search.halves](std::uint64_t depth) {
+        told->depth.store(depth, std::memory_order_relaxed);
+      };
+    }
     if (search.onHalf) {
       search.onHalf(half, windowed);
     }
@@ -620,6 +627,25 @@ void joinHalves(const SlideBoard& board, SlideSearch& search, const SlideMeeting
     }
   }
   const GoalCheck atMeeting = board.goals.endingAt(std::move(ends));
+  // which half is made, for the progress, until the path is whole or a half
+  // is cut short
+  struct Told {
+    SlideHalfProgress* halves;
+    explicit Told(SlideHalfProgress* h) : halves(h) {}
+    Told(const Told&) = delete;
+    Told& operator=(const Told&) = delete;
+    ~Told() {
+      if (halves != nullptr) {
+        halves->end();
+      }
+    }
+  };
+  const Told halvesTold(search.halves);
+  const auto begin = [&](unsigned int which, unsigned int moves) {
+    if (search.halves != nullptr) {
+      search.halves->begin(which, moves);
+    }
+  };
   // a half without a move leaves the other the whole search: a window of
   // levels would only meet where this one did
   const unsigned int deeper = met.fromStart == 0 || met.fromGoal == 0 ? 0 : splits;
@@ -705,6 +731,7 @@ void joinHalves(const SlideBoard& board, SlideSearch& search, const SlideMeeting
             "The first half of the path was made by an earlier run: the search goes on with "
             "the second.");
   } else {
+    begin(1, met.fromStart);
     if (!searchHalf(board, board.initial, atMeeting, met.fromStart, "first half",
                     halfMark("first-half"), search, deeper, first)) {
       cut();
@@ -725,6 +752,7 @@ void joinHalves(const SlideBoard& board, SlideSearch& search, const SlideMeeting
     }
   }
   std::vector<SlideState> second;
+  begin(2, met.fromGoal);
   if (!searchHalf(board, at, board.goals, met.fromGoal, "second half", halfMark("second-half"),
                   search, deeper, second)) {
     cut();
@@ -852,6 +880,20 @@ void SlidePhaseProgress::end() {
   total.store(0, std::memory_order_relaxed);
 }
 
+void SlideHalfProgress::begin(unsigned int which, unsigned int ofMoves) {
+  moves.store(ofMoves, std::memory_order_relaxed);
+  depth.store(0, std::memory_order_relaxed);
+  since.store(slideClockMs(), std::memory_order_relaxed);
+  half.store(which, std::memory_order_release);
+}
+
+void SlideHalfProgress::end() {
+  half.store(0, std::memory_order_release);
+  since.store(0, std::memory_order_relaxed);
+  moves.store(0, std::memory_order_relaxed);
+  depth.store(0, std::memory_order_relaxed);
+}
+
 std::vector<std::string> savedFolders(const Puzzle& puzzle, const Problem& problem,
                                       const std::string& workDir) {
   std::vector<std::string> out;
@@ -966,8 +1008,9 @@ SlideNaming slideNaming(const SlideSettings& settings, int grid) {
 }
 
 SlideNaming slideNaming(const SlidingOptions& options, int grid) {
-  // (optimizedPaths and options.grid are in `grid`: searchGrid)
-  SlideNaming n = slideNaming(static_cast<const SlideSettings&>(options), grid);
+  // (optimizedPaths and options.grid are in `grid`: searchGrid; Efficiency
+  // mode in the settings it makes)
+  SlideNaming n = slideNaming(slideSettingsFor(options, grid), grid);
   n.anyOrientation = options.anyOrientation;
   n.mirroredOrientations = options.anyOrientation && options.mirroredOrientations;
   return n;
@@ -1011,10 +1054,32 @@ std::vector<std::string_view> namesDiffer(const SlideNaming& a, const SlideNamin
   return out;
 }
 
-SlideSearch slideSearchFor(const SlidingOptions& options) {
+bool efficiencyApplies(const SlidingOptions& options, int grid) {
+  return options.efficiency && (options.nested || options.partialNested) &&
+         (options.grid > 1 || grid > 1);
+}
+
+SlideSettings slideSettingsFor(const SlidingOptions& options, int grid) {
+  SlideSettings s = options;
+  if (efficiencyApplies(options, grid)) {
+    if (s.window == 0) {
+      s.window = kSlideEfficiencyWindow;
+    }
+    s.ranked = true;
+    // a search made from a saved one that tells every stop apart is not
+    // the relaxed puzzle's (its levels are other arrangements)
+    s.relaxed = !options.windowFromSaved;
+    if (s.parts == 1) {
+      s.parts = 0;
+    }
+  }
+  return s;
+}
+
+SlideSearch slideSearchFor(const SlidingOptions& options, int grid) {
   SlideSearch s;
-  static_cast<SlideSettings&>(s) = static_cast<const SlideSettings&>(options);
-  s.grid = options.grid > 1 ? options.grid : 0;
+  static_cast<SlideSettings&>(s) = slideSettingsFor(options, grid);
+  s.grid = options.grid > 1 ? options.grid : grid > 1 ? grid : 0;
   return s;
 }
 
@@ -1272,9 +1337,12 @@ bool savedFromStartAlone(const Puzzle& puzzle, const Problem& problem, const Ass
   const SlideNaming naming = slideNaming(search, search.grid);
   const bool nested = naming.nested;
   // what findSlidePath asks before its saved pass carries on a search with
-  // loose stops, and before it searches from both ends
+  // loose stops, and before it searches from both ends. With
+  // windowFromSaved a search with a window of levels is carried on or made
+  // from a saved one from both ends, and one saved from the start alone is
+  // refused, never carried on (tableSearch: windowFromSaved).
   if (!nested || search.grid <= 1 || search.gridStopsApart || search.oneEnd || search.legacy ||
-      !search.resume || !problem.resultValid() ||
+      (search.windowFromSaved && naming.window > 0) || !search.resume || !problem.resultValid() ||
       savedFolders(puzzle, problem, search.workDir).empty()) {
     return false;
   }
@@ -1321,6 +1389,70 @@ bool savedFromStartAlone(const Puzzle& puzzle, const Problem& problem, const Ass
   return both != attempts.end() && would(*both);
 }
 
+namespace {
+
+// Whether findSlidePath with these options would carry a saved search of
+// this start on (one of the attempts that only carry a saved search on
+// finds one; with windowFromSaved, also one it would be made from).
+bool savedSearchOf(const Puzzle& puzzle, const Problem& problem, const Assembly& start,
+                   const SlideSearch& search) {
+  const SlideNaming naming = slideNaming(search, search.grid);
+  if (search.legacy || !search.resume || !problem.resultValid()) {
+    return false;
+  }
+  const Voxel& tray = problem.resultShape(puzzle);
+  SlideSetup setup;
+  // NOLINTNEXTLINE(bugprone-unchecked-optional-access): a setup that was placed has its goals
+  if (!setup.place(puzzle, problem, start) || setup.goals->all(setup.initial)) {
+    return false;
+  }
+  setup.shapes(tray, naming.nested, naming.grid);
+  // NOLINTNEXTLINE(bugprone-unchecked-optional-access): a setup that was placed has its goals
+  const GoalCheck& goals = *setup.goals;
+  const SlideBoard board{puzzle, problem,       tray,  setup.cells, setup.outlines,
+                         naming, setup.initial, goals, setup.stops};
+  return std::ranges::any_of(slideAttempts(search, naming.nested, true), [&](const SlideAttempt& a) {
+    return a.savedOnly &&
+           eachKey(search, a.loose, search.ranked, triesRelaxed(search),
+                   [&]<class Key>(std::type_identity<Key>, bool pack, bool ranked, bool relaxed) {
+                     return tableProbe<Key>(board, a.form(pack, ranked, relaxed), true, search);
+                   }) == Tabled::Searched;
+  });
+}
+
+}  // namespace
+
+SlideSavedAs pendingSavedAs(const Puzzle& puzzle, const Problem& problem,
+                            const SlidingOptions& options) {
+  if (problem.getPending().empty() || savedFolders(puzzle, problem, options.workDir).empty()) {
+    return SlideSavedAs::None;
+  }
+  const int grid = searchGrid(puzzle, problem, options);
+  const auto saved = [&](bool efficiency, bool fromSaved) {
+    SlidingOptions o = options;
+    o.efficiency = efficiency;
+    o.windowFromSaved = fromSaved;
+    SlideSearch search = slideSearchFor(o, grid);
+    // the search's own saved search only: not one it would be made from
+    search.windowFromSaved = false;
+    search.resume = true;
+    return std::ranges::any_of(problem.getPending(), [&](const PendingAssembly& p) {
+      return savedSearchOf(puzzle, problem, p.assembly, search);
+    });
+  };
+  SlidingOptions mode = options;
+  mode.efficiency = true;
+  if (efficiencyApplies(mode, grid)) {
+    if (saved(true, false)) {
+      return SlideSavedAs::Efficiency;
+    }
+    if (saved(true, true)) {
+      return SlideSavedAs::Window;
+    }
+  }
+  return saved(false, false) ? SlideSavedAs::Full : SlideSavedAs::None;
+}
+
 SlideSearchName searchName(const Puzzle& puzzle, const Problem& problem, const Assembly& start,
                            const SlideSearch& search) {
   SlideSearchName out;
@@ -1349,8 +1481,7 @@ bool pendingFromStartAlone(const Puzzle& puzzle, const Problem& problem,
   if (problem.getPending().empty()) {
     return false;
   }
-  SlideSearch search = slideSearchFor(options);
-  search.grid = searchGrid(puzzle, problem, options);
+  const SlideSearch search = slideSearchFor(options, searchGrid(puzzle, problem, options));
   return std::any_of(problem.getPending().begin(), problem.getPending().end(),
                      [&](const PendingAssembly& p) {
                        return savedFromStartAlone(puzzle, problem, p.assembly, search);

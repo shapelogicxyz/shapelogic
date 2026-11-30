@@ -22,15 +22,15 @@ namespace sl::engine {
 // verticalMoves, which sliding trays of several layers added,
 // anyOrientation and mirroredOrientations (a sliding piece's orientation),
 // keepAssemblies (Always show Assemblies), optimizedPaths (Automatically
-// use optimized paths) and flipPieces (a tilted tray's pieces may be
-// turned over).
+// use optimized paths), flipPieces (a tilted tray's pieces may be turned
+// over) and efficiency (a sliding solve's Efficiency mode).
 const std::vector<std::string_view>& solverBoxNames() {
   static const std::vector<std::string_view> n = {
       "disassemble",   "checkRotations", "justCount",      "justLevels",
       "deepSymmetry",  "keepMirrors",    "keepRotations",  "strictColors",
       "nestedSlides",  "partialNested",  "verticalMoves",  "anyOrientation",
       "mirroredOrientations",            "highMemory",     "autosave",
-      "keepAssemblies", "optimizedPaths", "flipPieces"};
+      "keepAssemblies", "optimizedPaths", "flipPieces",     "efficiency"};
   return n;
 }
 
@@ -147,6 +147,10 @@ RpcResult<SolveOptions> solveOptionsFrom(const State& s, const Json& j) {
           sp.optBoolean("mirroredOrientations", o.sliding.mirroredOrientations);
       o.sliding.highMemory = sp.optBoolean("highMemory", o.sliding.highMemory);
       o.sliding.optimizedPaths = sp.optBoolean("optimizedPaths", o.sliding.optimizedPaths);
+      o.sliding.efficiency = sp.optBoolean("efficiency", o.sliding.efficiency);
+      // (only Efficiency mode's Continue carries a saved search on so)
+      o.sliding.windowFromSaved =
+          sp.optBoolean("windowFromSaved", o.sliding.windowFromSaved) && o.sliding.efficiency;
       if (RpcResult<void> r = sp.finish(); !r) {
         RpcError e = r.error();
         e.message = "options: sliding: " + e.message;
@@ -318,6 +322,11 @@ Json progressJson(const SolveProgress& g) {
   j["slidePickingUp"] = g.slidePickingUp;
   j["slidePickingUpMs"] = g.slidePickingUpMs;
   j["slidePhase"] = slidePhaseJson(g);
+  j["slideHalf"] = g.slideHalf == 0 ? Json(nullptr)
+                                    : Json{{"half", g.slideHalf == 1 ? "first" : "second"},
+                                           {"moves", g.slideHalfMoves},
+                                           {"depth", g.slideHalfDepth},
+                                           {"ms", g.slideHalfMs}};
   return j;
 }
 

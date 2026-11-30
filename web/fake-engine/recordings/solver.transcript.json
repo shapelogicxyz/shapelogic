@@ -24,11 +24,11 @@
     "state:p3:assembling:active",
     "progress:p3:assembling:active",
     "added:p3:assembling:active",
-    "added:8964:3:1",
+    "added:9318:3:1",
     "state:p3:paused:ending",
     "progress:p3:paused:ending",
     "added:p3:paused:ending",
-    "added:8972:8970:1",
+    "added:9326:9324:1",
     "changed:10:p3",
     "ended:p3:paused:none"
    ]
@@ -40,7 +40,7 @@
    "revision": 12
   },
   {
-   "version": 8973,
+   "version": 9327,
    "trace": [
     "changed:11:p3",
     "launch:p3:paused:none",
@@ -48,7 +48,7 @@
     "state:p3:assembling:active",
     "progress:p3:assembling:active",
     "added:p3:assembling:active",
-    "added:8973:8973:0"
+    "added:9327:9327:0"
    ]
   },
   {
@@ -61,7 +61,7 @@
     "state:p3:idle:ending",
     "progress:p3:idle:ending",
     "added:p3:idle:ending",
-    "added:8978:8974:1",
+    "added:9330:9327:1",
     "changed:14:p3",
     "ended:p3:idle:none"
    ]
@@ -80,7 +80,7 @@
     "state:p3:paused:ending",
     "progress:p3:paused:ending",
     "added:p3:paused:ending",
-    "added:9824:8974:0",
+    "added:10662:9327:0",
     "changed:16:p3",
     "ended:p3:paused:none"
    ]
@@ -95,7 +95,7 @@
     "state:p3:idle:none",
     "progress:p3:idle:none",
     "added:p3:idle:none",
-    "added:9825:8974:0"
+    "added:10663:9327:0"
    ]
   },
   {
@@ -117,11 +117,11 @@
     "state:p3:preparing:active",
     "progress:p3:preparing:active",
     "added:p3:preparing:active",
-    "added:3:8974:0",
+    "added:3:9327:0",
     "state:p3:finished:ending",
     "progress:p3:finished:ending",
     "added:p3:finished:ending",
-    "added:2859:8974:0",
+    "added:2859:9327:0",
     "changed:27:p3",
     "ended:p3:finished:none"
    ]
@@ -312,7 +312,8 @@
      "slideForecast": null,
      "slidePickingUp": false,
      "slidePickingUpMs": 0,
-     "slidePhase": null
+     "slidePhase": null,
+     "slideHalf": null
     }
    }
   },
@@ -340,25 +341,25 @@
     "state": "assembling",
     "progress": {
      "stage": "assemble",
-     "elapsedMs": 291,
-     "usedMs": 291,
+     "elapsedMs": 286,
+     "usedMs": 286,
      "piece": 0,
      "pieces": 0,
      "prepare": null,
-     "assemblyFraction": 0.0025720165576785803,
-     "iterations": 29465,
+     "assemblyFraction": 0.003086419776082039,
+     "iterations": 31506,
      "assemblerThreads": 1,
-     "assemblies": 4548,
-     "solutions": 4483,
+     "assemblies": 4907,
+     "solutions": 4660,
      "disassembly": true,
-     "disasmCompleted": 4483,
-     "disasmPending": 66,
+     "disasmCompleted": 4660,
+     "disasmPending": 248,
      "disasmWorkers": 1,
-     "overall": 0.0025536958128213882,
+     "overall": 0.003008756088092923,
      "overallKnown": true,
      "levelFraction": 0,
-     "secondsLeft": 112.84979574302868,
-     "activity": "assemble, disassemble 4483 done 66 waiting, level 0: 0/1, split 4/19",
+     "secondsLeft": 92.3779993095994,
+     "activity": "assemble, disassemble 4660 done 248 waiting, level 0: 0/1, split 1/19",
      "searched": 0,
      "searchDepth": 0,
      "searchTraced": 0,
@@ -369,7 +370,8 @@
      "slideForecast": null,
      "slidePickingUp": false,
      "slidePickingUpMs": 0,
-     "slidePhase": null
+     "slidePhase": null,
+     "slideHalf": null
     }
    }
   },
@@ -378,9 +380,9 @@
    "params": {
     "problem": "p3",
     "saved": 5,
-    "solutionsVersion": 8964,
-    "assemblies": 4548,
-    "solutions": 4483
+    "solutionsVersion": 9318,
+    "assemblies": 4907,
+    "solutions": 4660
    }
   },
   {
@@ -397,21 +399,21 @@
     "state": "paused",
     "progress": {
      "stage": "paused",
-     "elapsedMs": 342,
-     "usedMs": 291,
+     "elapsedMs": 339,
+     "usedMs": 287,
      "piece": 0,
      "pieces": 0,
      "prepare": null,
-     "assemblyFraction": 0.0029444231186062098,
-     "iterations": 29483,
+     "assemblyFraction": 0.003519777674227953,
+     "iterations": 31506,
      "assemblerThreads": 1,
-     "assemblies": 4553,
-     "solutions": 4487,
+     "assemblies": 4908,
+     "solutions": 4664,
      "disassembly": true,
-     "disasmCompleted": 4487,
+     "disasmCompleted": 4664,
      "disasmPending": 0,
      "disasmWorkers": 1,
-     "overall": 0.0029231440275907516,
+     "overall": 0.0034325779415667057,
      "overallKnown": true,
      "levelFraction": 0,
      "secondsLeft": null,
@@ -426,7 +428,8 @@
      "slideForecast": null,
      "slidePickingUp": false,
      "slidePickingUpMs": 0,
-     "slidePhase": null
+     "slidePhase": null,
+     "slideHalf": null
     }
    }
   },
@@ -435,9 +438,9 @@
    "params": {
     "problem": "p3",
     "saved": 5,
-    "solutionsVersion": 8972,
-    "assemblies": 4553,
-    "solutions": 4487
+    "solutionsVersion": 9326,
+    "assemblies": 4908,
+    "solutions": 4664
    }
   },
   {
@@ -496,20 +499,20 @@
     "progress": {
      "stage": "assemble",
      "elapsedMs": 0,
-     "usedMs": 291,
+     "usedMs": 287,
      "piece": 0,
      "pieces": 0,
      "prepare": null,
-     "assemblyFraction": 0.0029444231186062098,
-     "iterations": 29483,
+     "assemblyFraction": 0.003519777674227953,
+     "iterations": 31506,
      "assemblerThreads": 1,
-     "assemblies": 4553,
-     "solutions": 4487,
+     "assemblies": 4908,
+     "solutions": 4664,
      "disassembly": true,
      "disasmCompleted": 0,
      "disasmPending": 0,
      "disasmWorkers": 1,
-     "overall": 0.0014722115593031049,
+     "overall": 0.0017598888371139765,
      "overallKnown": false,
      "levelFraction": 0,
      "secondsLeft": null,
@@ -524,7 +527,8 @@
      "slideForecast": null,
      "slidePickingUp": false,
      "slidePickingUpMs": 0,
-     "slidePhase": null
+     "slidePhase": null,
+     "slideHalf": null
     }
    }
   },
@@ -533,9 +537,9 @@
    "params": {
     "problem": "p3",
     "saved": 4,
-    "solutionsVersion": 8973,
-    "assemblies": 4553,
-    "solutions": 4487
+    "solutionsVersion": 9327,
+    "assemblies": 4908,
+    "solutions": 4664
    }
   },
   {
@@ -566,18 +570,18 @@
     "state": "idle",
     "progress": {
      "stage": "idle",
-     "elapsedMs": 1,
+     "elapsedMs": 0,
      "usedMs": 0,
      "piece": 0,
      "pieces": 0,
      "prepare": null,
-     "assemblyFraction": 0.5007451176643372,
+     "assemblyFraction": 0.5009056329727173,
      "iterations": 0,
      "assemblerThreads": 1,
      "assemblies": 0,
      "solutions": 0,
      "disassembly": true,
-     "disasmCompleted": 2,
+     "disasmCompleted": 1,
      "disasmPending": 0,
      "disasmWorkers": 1,
      "overall": 0,
@@ -595,7 +599,8 @@
      "slideForecast": null,
      "slidePickingUp": false,
      "slidePickingUpMs": 0,
-     "slidePhase": null
+     "slidePhase": null,
+     "slideHalf": null
     }
    }
   },
@@ -604,7 +609,7 @@
    "params": {
     "problem": "p3",
     "saved": 0,
-    "solutionsVersion": 8978,
+    "solutionsVersion": 9330,
     "assemblies": 0,
     "solutions": 0
    }
@@ -665,21 +670,21 @@
     "state": "paused",
     "progress": {
      "stage": "paused",
-     "elapsedMs": 112,
-     "usedMs": 52,
+     "elapsedMs": 117,
+     "usedMs": 60,
      "piece": 0,
      "pieces": 0,
      "prepare": null,
-     "assemblyFraction": 0.00011709026148309931,
-     "iterations": 2871,
+     "assemblyFraction": 0.0004393420531414449,
+     "iterations": 7242,
      "assemblerThreads": 1,
-     "assemblies": 491,
-     "solutions": 425,
+     "assemblies": 925,
+     "solutions": 668,
      "disassembly": true,
-     "disasmCompleted": 425,
+     "disasmCompleted": 668,
      "disasmPending": 0,
      "disasmWorkers": 1,
-     "overall": 0.0001092214515665546,
+     "overall": 0.0003783284919336438,
      "overallKnown": true,
      "levelFraction": 0,
      "secondsLeft": null,
@@ -694,7 +699,8 @@
      "slideForecast": null,
      "slidePickingUp": false,
      "slidePickingUpMs": 0,
-     "slidePhase": null
+     "slidePhase": null,
+     "slideHalf": null
     }
    }
   },
@@ -703,9 +709,9 @@
    "params": {
     "problem": "p3",
     "saved": 5,
-    "solutionsVersion": 9824,
-    "assemblies": 491,
-    "solutions": 425
+    "solutionsVersion": 10662,
+    "assemblies": 925,
+    "solutions": 668
    }
   },
   {
@@ -750,18 +756,18 @@
     "state": "idle",
     "progress": {
      "stage": "idle",
-     "elapsedMs": 112,
+     "elapsedMs": 117,
      "usedMs": 0,
      "piece": 0,
      "pieces": 0,
      "prepare": null,
-     "assemblyFraction": 0.00011709026148309931,
+     "assemblyFraction": 0.0004393420531414449,
      "iterations": 0,
      "assemblerThreads": 1,
      "assemblies": 0,
      "solutions": 0,
      "disassembly": true,
-     "disasmCompleted": 425,
+     "disasmCompleted": 668,
      "disasmPending": 0,
      "disasmWorkers": 1,
      "overall": 0,
@@ -779,7 +785,8 @@
      "slideForecast": null,
      "slidePickingUp": false,
      "slidePickingUpMs": 0,
-     "slidePhase": null
+     "slidePhase": null,
+     "slideHalf": null
     }
    }
   },
@@ -788,7 +795,7 @@
    "params": {
     "problem": "p3",
     "saved": 0,
-    "solutionsVersion": 9825,
+    "solutionsVersion": 10663,
     "assemblies": 0,
     "solutions": 0
    }
@@ -951,7 +958,8 @@
      "slideForecast": null,
      "slidePickingUp": false,
      "slidePickingUpMs": 0,
-     "slidePhase": null
+     "slidePhase": null,
+     "slideHalf": null
     }
    }
   },
@@ -979,8 +987,8 @@
     "state": "finished",
     "progress": {
      "stage": "done",
-     "elapsedMs": 55,
-     "usedMs": 19,
+     "elapsedMs": 60,
+     "usedMs": 16,
      "piece": 0,
      "pieces": 0,
      "prepare": null,
@@ -1008,7 +1016,8 @@
      "slideForecast": null,
      "slidePickingUp": false,
      "slidePickingUpMs": 0,
-     "slidePhase": null
+     "slidePhase": null,
+     "slideHalf": null
     }
    }
   },

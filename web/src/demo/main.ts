@@ -464,6 +464,7 @@ function idleProgress(t: number, o: Original): SolveProgress {
     slidePickingUp: false,
     slidePickingUpMs: 0,
     slidePhase: null,
+    slideHalf: null,
   };
 }
 

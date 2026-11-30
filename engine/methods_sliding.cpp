@@ -213,6 +213,21 @@ Reply slidingGridAdvice(State& s, Params& p) {
   return Json{{"grid", g.size}, {"stops", g.stops}, {"gridStops", g.gridStops}};
 }
 
+// The API's name of a mode a paused search was saved in (sliding.resumeAdvice's savedAs).
+const char* slideSavedAsName(sliding::SlideSavedAs as) {
+  switch (as) {
+    case sliding::SlideSavedAs::None:
+      return "none";
+    case sliding::SlideSavedAs::Full:
+      return "full";
+    case sliding::SlideSavedAs::Efficiency:
+      return "efficiency";
+    case sliding::SlideSavedAs::Window:
+      return "window";
+  }
+  return "none";
+}
+
 Reply slidingResumeAdvice(State& s, Params& p) {
   const app::Id problem = p.id("problem", IdKind::Problem);
   const Json given = p.has("options") ? p.value("options") : Json(nullptr);
@@ -223,7 +238,8 @@ Reply slidingResumeAdvice(State& s, Params& p) {
     return coreError(Errc::Unsupported, "only sliding puzzles have sliding searches");
   }
   SLE_TRY(const bool alone, s.document().slideFromStartAlone(problem, options.sliding));
-  return Json{{"fromStartAlone", alone}};
+  SLE_TRY(const sliding::SlideSavedAs as, s.document().slideSavedAs(problem, options.sliding));
+  return Json{{"fromStartAlone", alone}, {"savedAs", slideSavedAsName(as)}};
 }
 
 // The play calls (sliding.play*, sliding.setLayout): a sliding puzzle

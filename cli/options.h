@@ -129,6 +129,10 @@ struct Options {
   /// --slide-parts N: each level made in N passes, each a range of the keys
   /// (1: at once; 0: as many as the free disk space asks for)
   unsigned int slideParts = 1;
+  /// --slide-efficiency: Efficiency mode (SlidingOptions::efficiency): with
+  /// --nested-slides on a grid, a window of 3 levels, ranked keys, the
+  /// relaxed puzzle and levels made in parts as the disk needs
+  bool slideEfficiency = false;
   /// --slide-memory-mb N: the memory the search's arrangements may fill
   /// before its levels go to the disk (0: the default budget)
   unsigned int slideMemoryMb = 0;

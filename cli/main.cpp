@@ -360,6 +360,7 @@ sl::sliding::SlidingOptions slidingOptions(const Options& o) {
   s.ranked = o.slideRanked;
   s.relaxed = o.slideRelaxed;
   s.parts = o.slideParts;
+  s.efficiency = o.slideEfficiency;
   if (o.slideMemoryMb != 0) {
     s.memoryBytes = std::uint64_t{o.slideMemoryMb} * 1000000;
   }
@@ -369,9 +370,8 @@ sl::sliding::SlidingOptions slidingOptions(const Options& o) {
 // A slide search set up for one start, on the threads of `pool`, its stops
 // held to `grid` (optimized paths; 0 for every stop).
 sl::sliding::SlideSearch slideSearch(const Options& o, sl::ThreadPool* pool, int grid) {
-  sl::sliding::SlideSearch search = sl::sliding::slideSearchFor(slidingOptions(o));
+  sl::sliding::SlideSearch search = sl::sliding::slideSearchFor(slidingOptions(o), grid);
   search.pool = pool;
-  search.grid = grid;
   // --restart: what is left in a start's folder goes too (a saved search
   // whose state could not be read is in no list that discardSaved reads)
   search.resume = !o.restart;
@@ -1004,7 +1004,7 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
               if (!o.json) {
                 std::printf("carried on with a window of %u levels from the saved search in %s, "
                             "which is left as it is\n",
-                            o.slideWindow, search.convertedFrom.c_str());
+                            search.window, search.convertedFrom.c_str());
               }
             }
             if (search.outcome == sl::sliding::SlideOutcome::Memory ||
@@ -1609,7 +1609,7 @@ int run(int argc, char** argv) {
   const PuzzleKind kind = puzzleKind(puzzle);
   if ((o.verticalMoves || o.anyOrientation || o.optimizedPaths || o.slideGrid > 1 ||
        o.slideMaxDepth > 0 || o.slideWindow > 0 || o.slideWindowFromSaved || o.slideRanked ||
-       o.slideRelaxed || o.slideParts != 1 || o.slideMemoryMb != 0) &&
+       o.slideRelaxed || o.slideParts != 1 || o.slideMemoryMb != 0 || o.slideEfficiency) &&
       kind != PuzzleKind::Sliding) {
     std::fprintf(stderr, "shapelogic_cli: %s is for sliding puzzles; this is a %s puzzle\n",
                  o.verticalMoves       ? "--vertical-moves"
@@ -1622,16 +1622,18 @@ int run(int argc, char** argv) {
                  : o.slideRelaxed      ? "--slide-relaxed"
                  : o.slideParts != 1   ? "--slide-parts"
                  : o.slideMemoryMb != 0 ? "--slide-memory-mb"
+                 : o.slideEfficiency    ? "--slide-efficiency"
                                        : "--slide-window-from-saved",
                  kindName(kind));
     return kExitUsage;
   }
   // It carries a saved search on with a window of levels: it needs the
   // window, and --restart would throw that saved search away first.
-  if (o.slideWindowFromSaved && (o.slideWindow == 0 || o.restart)) {
-    std::fputs(o.slideWindow == 0
-                   ? "shapelogic_cli: --slide-window-from-saved needs --slide-window N: it "
-                     "carries a saved search on with a window of N levels\n"
+  if (o.slideWindowFromSaved && ((o.slideWindow == 0 && !o.slideEfficiency) || o.restart)) {
+    std::fputs(!o.restart
+                   ? "shapelogic_cli: --slide-window-from-saved needs --slide-window N or "
+                     "--slide-efficiency: it carries a saved search on with a window of N "
+                     "levels\n"
                    : "shapelogic_cli: --slide-window-from-saved carries a saved search on, and "
                      "--restart throws the saved searches away: give one of them\n",
                stderr);

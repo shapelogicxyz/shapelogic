@@ -4338,3 +4338,263 @@ TEST_CASE("sliding: left to the disk, a level is made in as many parts as its ro
     CHECK(t.mostParts > 1);
   }
 }
+
+// Efficiency mode (SlidingOptions::efficiency) through the session: a solve
+// paused with it off is told as saved so (pendingSavedAs), and Continue
+// with the mode and windowFromSaved carries it on with a window of levels
+// made from its saved search, which is left as it is, then carries that
+// window search on; the paused search may be carried on as it was all the
+// while. Paused by the depth limit: a Stopped search the session takes for
+// a save point's cut.
+TEST_CASE("sliding session: a paused solve is carried on in Efficiency mode from its saved search",
+          "[sliding][session][cells][window][resume][parallel]") {
+  const ScratchDir scratch("slide_efficiency_continue");
+  const std::filesystem::path dir = scratch.path() / "work";
+  GridBoard g = deepCellBoard(10);
+  Problem& pr = g.puz.getProblem(0);
+  SolveOptions o;
+  o.disassemble = true;
+  o.reduce = false;
+  o.threads = 2;
+  o.solutionLimit = 0;
+  o.sliding.nested = true;
+  o.sliding.grid = 3;
+  o.sliding.workDir = dir.string();
+  SolveOptions efficient = o;
+  efficient.sliding.efficiency = true;
+  SolveOptions fromSaved = efficient;
+  fromSaved.sliding.windowFromSaved = true;
+  const auto moves = [&]() {
+    REQUIRE(pr.getNumberOfSavedSolutions() == 1);
+    const Separation* path = pr.getSavedSolution(0).getDisassembly();
+    REQUIRE(path != nullptr);
+    return path->getMoves();
+  };
+
+  // the mode's settings, and none without nested slides or a grid
+  const SlideSettings set = slideSettingsFor(efficient.sliding, 0);
+  CHECK(set.window == kSlideEfficiencyWindow);
+  CHECK(set.ranked);
+  CHECK(set.relaxed);
+  CHECK(set.parts == 0);
+  CHECK_FALSE(slideSettingsFor(fromSaved.sliding, 0).relaxed);
+  SolveOptions flat = efficient;
+  flat.sliding.nested = false;
+  flat.sliding.grid = 0;
+  CHECK_FALSE(efficiencyApplies(flat.sliding, 3));
+  flat.sliding.nested = true;
+  CHECK_FALSE(efficiencyApplies(flat.sliding, 0));
+  CHECK(efficiencyApplies(flat.sliding, 3));
+  flat.sliding.nested = false;
+  SolveOptions flatOff = flat;
+  flatOff.sliding.efficiency = false;
+  CHECK(namesDiffer(slideNaming(flat.sliding, 3), slideNaming(flatOff.sliding, 3)).empty());
+  CHECK_FALSE(namesDiffer(slideNaming(efficient.sliding, 3), slideNaming(o.sliding, 3)).empty());
+  CHECK(slideSettingsFor(flat.sliding, 3).window == 0);
+  SolveOptions own = efficient;
+  own.sliding.window = 4;
+  own.sliding.parts = 2;
+  CHECK(slideSettingsFor(own.sliding, 3).window == 4);
+  CHECK(slideSettingsFor(own.sliding, 3).parts == 2);
+
+  // every level kept, from the first move: the moves to compare with
+  {
+    const std::unique_ptr<SolveSession> s = std::make_unique<SolveSession>(g.puz, pr, o);
+    REQUIRE(s->start().has_value());
+    s->wait();
+    REQUIRE(s->state() == SolveState::Finished);
+  }
+  const unsigned int fewest = moves();
+  REQUIRE(fewest >= 10);
+  pr.removeAllSolutions();
+
+  SolveOptions stop = o;
+  stop.sliding.maxDepth = 4;
+  SolveSession s(g.puz, pr, stop);
+  REQUIRE(s.start().has_value());
+  s.wait();
+  REQUIRE(s.state() == SolveState::Paused);
+  REQUIRE(savedFolders(g.puz, pr, dir.string()).size() == 1);
+  const std::string full = savedFolders(g.puz, pr, dir.string()).front();
+  CHECK(stateMagic(full) == "BTSLSV02");
+  CHECK(pendingSavedAs(g.puz, pr, efficient.sliding) == SlideSavedAs::Full);
+  CHECK(pendingSavedAs(g.puz, pr, o.sliding) == SlideSavedAs::Full);
+  // the mode is told as the mode; asked to carry the saved search on, the
+  // options name it
+  const std::string refused = s.resumeRefusal(efficient);
+  CHECK(refused.find("(Efficiency mode)") != std::string::npos);
+  CHECK(refused.find("window") == std::string::npos);
+  CHECK(s.resumeRefusal(fromSaved).empty());
+  CHECK(s.resumeRefusal(o).empty());
+
+  SolveOptions further = fromSaved;
+  further.sliding.maxDepth = 6;
+  REQUIRE(s.setOptions(further).has_value());
+  REQUIRE(s.resume().has_value());
+  s.wait();
+  REQUIRE(s.state() == SolveState::Paused);
+  const std::vector<LogLine> log = s.takeLog();
+  CHECK(std::ranges::any_of(log, [](const LogLine& l) {
+    return l.text.find("written again in ranked keys") != std::string::npos;
+  }));
+  CHECK(s.note().empty());
+  const std::vector<std::string> both = savedFolders(g.puz, pr, dir.string());
+  REQUIRE(both.size() == 2);
+  CHECK(std::ranges::find(both, full) != both.end());
+  CHECK(stateMagic(full) == "BTSLSV02");
+  CHECK(pendingSavedAs(g.puz, pr, efficient.sliding) == SlideSavedAs::Window);
+  CHECK(pendingSavedAs(g.puz, pr, o.sliding) == SlideSavedAs::Window);
+  // carried on so again, or the search that keeps every level as it was;
+  // not as the relaxed puzzle's search, which is another
+  CHECK(s.resumeRefusal(fromSaved).empty());
+  CHECK(s.resumeRefusal(o).empty());
+  CHECK(s.resumeRefusal(efficient).find("(Efficiency mode)") != std::string::npos);
+
+  REQUIRE(s.setOptions(fromSaved).has_value());
+  REQUIRE(s.resume().has_value());
+  s.wait();
+  REQUIRE(s.state() == SolveState::Finished);
+  CHECK(moves() == fewest);
+  CHECK(s.note().empty());
+  CHECK(s.slideRelaxedPaths().paths == 0);
+  // a finished solve leaves no saved search of its problem
+  CHECK(savedFolders(g.puz, pr, dir.string()).empty());
+  std::filesystem::remove_all(dir);
+}
+
+// Continue in Efficiency mode from a saved search that is not there: the
+// search is refused, nothing is searched, and the note says why and what
+// to do; the solve stays paused, and carried on without the mode it
+// searches its start.
+TEST_CASE("sliding session: Efficiency mode refused a saved search to carry on says why",
+          "[sliding][session][cells][window][resume]") {
+  const ScratchDir scratch("slide_efficiency_refused");
+  const std::filesystem::path dir = scratch.path() / "work";
+  GridBoard g = deepCellBoard(10);
+  Problem& pr = g.puz.getProblem(0);
+  SolveOptions o;
+  o.disassemble = true;
+  o.reduce = false;
+  o.solutionLimit = 0;
+  o.sliding.nested = true;
+  o.sliding.grid = 3;
+  o.sliding.workDir = dir.string();
+  SolveOptions stop = o;
+  stop.sliding.maxDepth = 4;
+  SolveSession s(g.puz, pr, stop);
+  REQUIRE(s.start().has_value());
+  s.wait();
+  REQUIRE(s.state() == SolveState::Paused);
+  std::filesystem::remove_all(dir);
+  CHECK(pendingSavedAs(g.puz, pr, o.sliding) == SlideSavedAs::None);
+
+  SolveOptions fromSaved = o;
+  fromSaved.sliding.efficiency = true;
+  fromSaved.sliding.windowFromSaved = true;
+  REQUIRE(s.setOptions(fromSaved).has_value());
+  REQUIRE(s.resume().has_value());
+  s.wait();
+  REQUIRE(s.state() == SolveState::Paused);
+  CHECK(pr.getPending().size() == 1);
+  CHECK_FALSE(s.slideSavedUnread());
+  const std::string note = s.note();
+  CHECK(note.starts_with("The paused search could not be carried on in Efficiency mode. There "
+                         "is no saved search of this start to carry on with a window of levels"));
+  CHECK(note.ends_with(" Nothing was searched. To carry it on as it was, turn Efficiency mode "
+                       "off, then Continue; to search in Efficiency mode from the first move, "
+                       "Abort, then Solve."));
+  CHECK(note.find("not searched completely") == std::string::npos);
+
+  REQUIRE(s.setOptions(o).has_value());
+  REQUIRE(s.resume().has_value());
+  s.wait();
+  REQUIRE(s.state() == SolveState::Finished);
+  CHECK(pr.getNumSolutions() == 1);
+  CHECK(s.note().empty());
+  std::filesystem::remove_all(dir);
+}
+
+// A solve begun in Efficiency mode is saved as the mode's (pendingSavedAs),
+// and Continue without the mode is refused as another search, the mode told.
+TEST_CASE("sliding session: a solve paused in Efficiency mode is told as the mode's",
+          "[sliding][session][cells][window][resume]") {
+  const ScratchDir scratch("slide_efficiency_paused");
+  const std::filesystem::path dir = scratch.path() / "work";
+  GridBoard g = deepCellBoard(10);
+  Problem& pr = g.puz.getProblem(0);
+  SolveOptions o;
+  o.disassemble = true;
+  o.reduce = false;
+  o.solutionLimit = 0;
+  o.sliding.nested = true;
+  o.sliding.grid = 3;
+  o.sliding.workDir = dir.string();
+  SolveOptions efficient = o;
+  efficient.sliding.efficiency = true;
+  SolveOptions stop = efficient;
+  stop.sliding.maxDepth = 4;
+  SolveSession s(g.puz, pr, stop);
+  REQUIRE(s.start().has_value());
+  s.wait();
+  REQUIRE(s.state() == SolveState::Paused);
+  REQUIRE(savedFolders(g.puz, pr, dir.string()).size() == 1);
+  CHECK(stateMagic(savedFolders(g.puz, pr, dir.string()).front()) == "BTSLSV03");
+  CHECK(pendingSavedAs(g.puz, pr, o.sliding) == SlideSavedAs::Efficiency);
+  CHECK(pendingSavedAs(g.puz, pr, efficient.sliding) == SlideSavedAs::Efficiency);
+  CHECK(s.resumeRefusal(efficient).empty());
+  CHECK(s.resumeRefusal(o).find("(Efficiency mode)") != std::string::npos);
+  REQUIRE(s.setOptions(efficient).has_value());
+  REQUIRE(s.resume().has_value());
+  s.wait();
+  REQUIRE(s.state() == SolveState::Finished);
+  CHECK(pr.getNumSolutions() == 1);
+  const SlideRelaxedPaths relaxed = s.slideRelaxedPaths();
+  CHECK(relaxed.paths == 1);
+  // a note only where the replay added moves
+  CHECK(s.note().empty() == (relaxed.addedMoves == 0));
+  std::filesystem::remove_all(dir);
+}
+
+// The halves of a search with a window of levels are told as they are made
+// (SlideSearch::halves): which, of how many moves, how deep; nothing once
+// the path is whole, and nothing of a half's halves.
+TEST_CASE("sliding: the halves of a search with a window of levels are told as they are made",
+          "[sliding][cells][window]") {
+  const GridBoard g = deepCellBoard(10);
+  SlideHalfProgress told;
+  SlideSearch search = nestedSearch(3);
+  search.window = 3;
+  search.halves = &told;
+  struct Seen {
+    unsigned int half = 0;
+    unsigned int moves = 0;
+    std::uint64_t deepest = 0;
+  };
+  std::vector<Seen> seen;
+  search.onHalf = [&](SlideSearch& half, bool) {
+    CHECK(half.halves == nullptr);
+    seen.push_back({told.half.load(), told.moves.load(), 0});
+    CHECK(told.since.load() != 0);
+    const std::function<void(std::uint64_t)> depth = half.onDepth;
+    REQUIRE(depth);
+    half.onDepth = [&, depth](std::uint64_t d) {
+      depth(d);
+      CHECK(told.depth.load() == d);
+      seen.back().deepest = std::max(seen.back().deepest, d);
+    };
+  };
+  const std::optional<Separation> path = findSlidePath(g.puz, g.pr(), *g.start, search);
+  REQUIRE(path.has_value());
+  REQUIRE(search.meeting.has_value());
+  REQUIRE(seen.size() == 2);
+  CHECK(seen[0].half == 1);
+  CHECK(seen[0].moves == search.meeting->fromStart);
+  CHECK(seen[1].half == 2);
+  CHECK(seen[1].moves == search.meeting->fromGoal);
+  for (const Seen& h : seen) {
+    CHECK(h.deepest > 0);
+    CHECK(h.deepest <= h.moves);
+  }
+  CHECK(told.half.load() == 0);
+  CHECK(told.since.load() == 0);
+}

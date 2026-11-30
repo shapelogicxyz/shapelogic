@@ -288,10 +288,14 @@ TEST_CASE("api tables: every Names table is the schema's enum", "[engine][api]")
       "types.json#/$defs/CellState",
       // a frame's array types (output.h's FrameBuilder)
       "types.json#/$defs/ArrayRef/properties/type",
-      // fitJson, progressJson's stopKind, slidePhaseJson, failureJson, solutionRow (convert.cpp)
+      // a paused search's mode, from one switch (methods_sliding.cpp's slideSavedAsName)
+      "sliding.json#/methods/sliding.resumeAdvice/result/properties/savedAs",
+      // fitJson, progressJson's stopKind, slidePhaseJson and slideHalf, failureJson,
+      // solutionRow (convert.cpp)
       "types.json#/$defs/FitStats/properties/verdict",
       "types.json#/$defs/SolveProgress/properties/stopKind",
       "types.json#/$defs/SolveProgress/properties/slidePhase/oneOf/0/properties/part",
+      "types.json#/$defs/SolveProgress/properties/slideHalf/oneOf/0/properties/half",
       "types.json#/$defs/SolveFailure/properties/assembler",
       "types.json#/$defs/SolutionRow/properties/disassembly",
   };

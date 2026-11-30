@@ -649,6 +649,13 @@ class Document {
   [[nodiscard]] Result<bool> slideFromStartAlone(Id problem,
                                                  const sliding::SlidingOptions& options) const;
 
+  /// Which mode a sliding problem's paused search was saved in, for
+  /// Continue with Efficiency mode (sliding::pendingSavedAs,
+  /// sliding.resumeAdvice). `options` are the solve's. None while the
+  /// problem's run is active, and on the other grids.
+  [[nodiscard]] Result<sliding::SlideSavedAs> slideSavedAs(
+      Id problem, const sliding::SlidingOptions& options) const;
+
   /// Whether Continue would search a sliding problem all over again, as
   /// Solve would (sliding::pausedWithNothingSaved): paused with its starts
   /// waiting, none searched to its end, and no search of them saved in

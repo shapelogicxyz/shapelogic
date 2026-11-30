@@ -194,6 +194,19 @@ void usage(HelpKind kind) {
         "  disk is saved and the run ends there: run the same command again to carry it\n"
         "  on. Saved searches unused for 30 days are deleted.\n"
         "  --restart       throw away the saved searches and start over (no --save needed)\n"
+        "  --slide-efficiency\n"
+        "          Efficiency mode (the Solver's), for a puzzle with many pieces and\n"
+        "          many moves: with --nested-slides and --optimized-paths, a search\n"
+        "          from both ends keeps a window of 3 levels (--slide-window 3), keys\n"
+        "          a board of grid cells by its rank (--slide-ranked), searches its\n"
+        "          relaxed puzzle (--slide-relaxed) and makes each level in as many\n"
+        "          parts as the disk needs (--slide-parts 0); a --slide-window or\n"
+        "          --slide-parts given as well is kept. Far less disk and memory: a\n"
+        "          solution of the relaxed puzzle may have a few more moves than the\n"
+        "          fewest (the line \"relaxed:\" says how many at most). Without\n"
+        "          nested slides or a grid it plays no part. Its saved search is its\n"
+        "          own; with --slide-window-from-saved a search saved without it is\n"
+        "          carried on in the mode (not as the relaxed puzzle).\n"
         "  --slide-max-depth N\n"
         "          stop the search before it goes past N moves (both ends together;\n"
         "          0 = no limit), so that test runs end at the same depth. It is saved\n"
@@ -212,7 +225,8 @@ void usage(HelpKind kind) {
         "          Its saved search is its own: the same command carries it on, in\n"
         "          the half it stopped in when the ends had met.\n"
         "  --slide-window-from-saved\n"
-        "          with --slide-window N: a search saved without the option (from both\n"
+        "          with --slide-window N or --slide-efficiency: a search saved\n"
+        "          without the option (from both\n"
         "          ends, with --nested-slides) is carried on with the window from the\n"
         "          depth it reached: its newest N levels at each end become the\n"
         "          window's (links to its files, no disk taken, where the volume has\n"
@@ -515,6 +529,8 @@ std::optional<int> parseArgs(int argc, char** argv, Options& o) {
       o.slideRanked = true;
     } else if (a == "--slide-relaxed") {
       o.slideRelaxed = true;
+    } else if (a == "--slide-efficiency") {
+      o.slideEfficiency = true;
     } else if (a == "--slide-compress") {
       unsigned int level = 0;
       if (!hasValue || !parseCount(argv[i + 1], &level) || level > 19) {

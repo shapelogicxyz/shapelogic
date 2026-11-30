@@ -221,7 +221,8 @@
      "slideForecast": null,
      "slidePickingUp": false,
      "slidePickingUpMs": 0,
-     "slidePhase": null
+     "slidePhase": null,
+     "slideHalf": null
     }
    }
   },
@@ -249,7 +250,7 @@
     "state": "finished",
     "progress": {
      "stage": "done",
-     "elapsedMs": 53,
+     "elapsedMs": 60,
      "usedMs": 0,
      "piece": 0,
      "pieces": 0,
@@ -278,7 +279,8 @@
      "slideForecast": null,
      "slidePickingUp": false,
      "slidePickingUpMs": 0,
-     "slidePhase": null
+     "slidePhase": null,
+     "slideHalf": null
     }
    }
   },

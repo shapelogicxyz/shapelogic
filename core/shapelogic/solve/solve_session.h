@@ -597,6 +597,9 @@ class SolveSession {
     /// The part of a move the run's slide search is in while it visits no
     /// arrangement (SlideSearch::phase).
     sliding::SlidePhaseProgress phase;
+    /// The half of its path the run's slide search makes once its two ends
+    /// met (SlideSearch::halves).
+    sliding::SlideHalfProgress halves;
     /// The slide searches under way, and what one does once the run is
     /// stopped (what it writes as it saves itself).
     std::atomic<unsigned int> searching{0};
@@ -631,6 +634,12 @@ class SolveSession {
     /// back and is kept as it is (SlideSearch::savedUnread). Atomic for
     /// slideSavedUnread().
     std::atomic<bool> savedUnread{false};
+    /// The search was refused before it searched anything: asked to carry a
+    /// saved search that keeps every level on with a window of levels
+    /// (Efficiency mode's Continue, windowFromSaved), it could not
+    /// (SlideSearch::fromSavedRefused; diskError says why). The saved
+    /// search is kept as it was.
+    bool fromSavedRefused = false;
     /// The run carries saved searches on (Continue). A solve begun anew has
     /// thrown the problem's saved searches away, and throws away what is
     /// left in a start's folder too: one whose state could not be read is

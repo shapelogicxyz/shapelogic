@@ -461,6 +461,36 @@ def test_sliding() -> None:
               "relaxed: 2 moves in the relaxed puzzle, 1 added to make its path the board's: at most 1 "
               "more than the fewest\nlevel: 3\n" in r.stdout and "1 solutions" in r.stdout,
               r.stdout[-400:])
+    # --slide-efficiency: the window, ranked keys and the relaxed puzzle at
+    # once (the trace says each), the same solution; without nested slides
+    # it plays no part; with --slide-window-from-saved it needs no
+    # --slide-window; refused on a brick puzzle; in the help
+    r = run("--json", "--nested-slides", "--optimized-paths", "--slide-efficiency", heart)
+    j = json.loads(r.stdout) if r.returncode == 0 else {}
+    check("--slide-efficiency", j.get("dotlevel") == "3" and j.get("relaxed") == 1 and
+          j.get("relaxedMoves") == 2 and j.get("addedMoves") == 1, r.stdout)
+    r = run("-d", "--nested-slides", "--optimized-paths", "--slide-efficiency", "--slide-trace", heart)
+    check("--slide-efficiency traced", r.returncode == 0 and ", relaxed" in r.stderr and
+          "The path is made of two halves: " in r.stderr, r.stderr[-600:])
+    r = run("--json", "--optimized-paths", "--slide-efficiency", heart)
+    j = json.loads(r.stdout) if r.returncode == 0 else {}
+    plain = run("--json", "--optimized-paths", heart)
+    check("--slide-efficiency without nested slides", r.returncode == 0 and "relaxed" not in j and
+          r.stdout == plain.stdout, r.stdout)
+    with tempfile.TemporaryDirectory() as tmp:
+        env = {**ENV, "SHAPELOGIC_SLIDE_DIR": tmp}
+        r = subprocess.run([str(CLI), "-d", "--nested-slides", "--optimized-paths",
+                            "--slide-efficiency", "--slide-window-from-saved", str(heart)],
+                           capture_output=True, text=True, timeout=300, env=env)
+        check("--slide-efficiency --slide-window-from-saved with nothing saved", r.returncode == 1 and
+              "--slide-window-from-saved: There is no saved search of this start" in r.stderr and
+              "needs --slide-window" not in r.stderr, r.stderr)
+    r = run("--slide-efficiency", CUBE)
+    check("--slide-efficiency on a brick puzzle", r.returncode == 2 and
+          "--slide-efficiency is for sliding puzzles; this is a brick puzzle" in r.stderr, r.stderr)
+    r = run("-h", "sliding")
+    check("--slide-efficiency in the help", "--slide-efficiency\n          Efficiency mode" in r.stdout,
+          r.stdout[:200])
     # asked for the meeting alone, the relaxed search tells the relaxed
     # puzzle's moves (2), which the board's (3) are no fewer than: said in
     # every line, and in the JSON's "met"

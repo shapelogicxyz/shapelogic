@@ -2963,6 +2963,31 @@ TEST_CASE("sliding: a solve of the relaxed puzzle keeps its path replayed, with 
            l.text.find("relaxed; 2 moves in the relaxed puzzle, 1 added on the board") !=
                std::string::npos;
   }));
+  // the note: how far the solution may be from the shortest
+  const std::string note =
+      "Efficiency mode found the solution in the relaxed puzzle, where a small piece alone in a "
+      "cell may be anywhere in it, and made its path one of the board's own moves: its 2 moves "
+      "there needed 1 move more on the board, so the solution of 3 moves may be up to 1 move "
+      "longer than the shortest.";
+  CHECK(solver->note() == note);
+
+  // Efficiency mode: the relaxed puzzle with a window of levels and ranked
+  // keys, the path made of its halves and replayed; the same solution and note
+  pr.removeAllSolutions();
+  o.sliding.relaxed = false;
+  o.sliding.efficiency = true;
+  const std::unique_ptr<SolveSession> efficient = solveRun(g.puz, o);
+  REQUIRE(efficient->state() == SolveState::Finished);
+  REQUIRE(pr.getNumberOfSavedSolutions() == 1);
+  const Separation* kept = pr.getSavedSolution(0).getDisassembly();
+  REQUIRE(kept != nullptr);
+  CHECK(kept->getMoves() == 3);
+  CHECK(efficient->slideRelaxedPaths().addedMoves == 1);
+  CHECK(efficient->note() == note);
+  const std::vector<LogLine> told = efficient->takeLog();
+  CHECK(std::any_of(told.begin(), told.end(), [](const LogLine& l) {
+    return l.text.starts_with("The path is made of two halves: ");
+  }));
 }
 
 namespace {

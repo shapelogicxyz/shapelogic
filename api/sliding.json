@@ -203,7 +203,7 @@
       "errors": ["not_found", "unsupported"]
     },
     "sliding.resumeAdvice": {
-      "summary": "Whether solve.continue with these options would carry a paused sliding solve's saved search on from the start alone where solve.start would search from the start and from the goal until the two meet (decision 0033), which is far faster: a search with nested slides and optimized paths that a version before the two ends saved. Such a search is carried on as it was begun, so the Solver asks before Continue whether to solve again from the start instead. Changes nothing.",
+      "summary": "Whether solve.continue with these options would carry a paused sliding solve's saved search on from the start alone where solve.start would search from the start and from the goal until the two meet (decision 0033), which is far faster: a search with nested slides and optimized paths that a version before the two ends saved. Such a search is carried on as it was begun, so the Solver asks before Continue whether to solve again from the start instead. And which mode the saved search was made in (savedAs), so that Continue carries it on in that mode, or offers to carry one of Efficiency mode off on in it. Changes nothing.",
       "params": {
         "type": "object",
         "properties": {
@@ -216,9 +216,10 @@
       "result": {
         "type": "object",
         "properties": {
-          "fromStartAlone": {"type": "boolean", "description": "True when a start the paused solve keeps for its next run has a search saved in slideFolder that goes on from the start alone, and a new search of it would go from both ends. False otherwise: nothing paused or saved, a search saved from both ends, a problem that is searched from the start alone anyway (a piece that may end anywhere, partly nested pieces), other options (no nested slides, no grid), and while the problem's run is active."}
+          "fromStartAlone": {"type": "boolean", "description": "True when a start the paused solve keeps for its next run has a search saved in slideFolder that goes on from the start alone, and a new search of it would go from both ends. False otherwise: nothing paused or saved, a search saved from both ends, a problem that is searched from the start alone anyway (a piece that may end anywhere, partly nested pieces), other options (no nested slides, no grid), with SlidingOptions.efficiency and windowFromSaved (such a search is refused, not carried on), and while the problem's run is active."},
+          "savedAs": {"enum": ["none", "full", "efficiency", "window"], "description": "Which mode the saved searches of the paused solve's starts were made in, the options' Efficiency mode tried each way (SlidingOptions.efficiency): efficiency, a search begun in Efficiency mode (Continue carries it on with efficiency on); window, one carried on in Efficiency mode from a saved search with it off (Continue carries it on with efficiency and windowFromSaved); full, one with Efficiency mode off (Continue carries it on so, or with efficiency and windowFromSaved in Efficiency mode); none, nothing saved under these names, nothing paused, and while the problem's run is active. Where Efficiency mode plays no part (no nested slides, no grid) full or none."}
         },
-        "required": ["fromStartAlone"],
+        "required": ["fromStartAlone", "savedAs"],
         "additionalProperties": false
       },
       "errors": ["not_found", "unsupported", "invalid_argument"]

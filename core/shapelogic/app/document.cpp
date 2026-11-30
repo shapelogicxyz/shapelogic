@@ -1234,6 +1234,19 @@ Result<bool> Document::slideFromStartAlone(Id problem,
   return sliding::pendingFromStartAlone(*puzzle_, puzzle_->getProblem(*p), options);
 }
 
+Result<sliding::SlideSavedAs> Document::slideSavedAs(
+    Id problem, const sliding::SlidingOptions& options) const {
+  const Result<unsigned int> p = problemIndex(problem);
+  if (!p) {
+    return std::unexpected(p.error());
+  }
+  // a run writes the starts it keeps for the next one, and its search's files
+  if (!sliding::isSliding(*puzzle_) || isActive(solveState(problem))) {
+    return sliding::SlideSavedAs::None;
+  }
+  return sliding::pendingSavedAs(*puzzle_, puzzle_->getProblem(*p), options);
+}
+
 Result<bool> Document::continueStartsOver(Id problem, const std::string& slideDir) const {
   const Result<unsigned int> p = problemIndex(problem);
   if (!p) {
