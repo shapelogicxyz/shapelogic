@@ -165,6 +165,49 @@ describe('the cache items', () => {
     expect(existsSync(older)).toBe(false);
   });
 
+  it('lists a search kept with Efficiency mode off apart from the search in the mode, and a cut-short carrying on', async () => {
+    // a paused search carried on in Efficiency mode: the one kept with it off
+    // (BTSLSV02), the meeting of the mode's two ends (BTSLSV04) and the
+    // search of a half of its path, which begins after the meeting
+    const kept = search(f.slide, S1, 10);
+    const met = search(f.slide, S2, 20);
+    const half = search(f.slide, S3, 30);
+    const at = (folder: string, sig: string, s: number): void => {
+      writeFileSync(join(folder, 'state.bin'), sig);
+      utimesSync(join(folder, 'state.bin'), s, s);
+    };
+    at(kept, 'BTSLSV02', 1000);
+    at(met, 'BTSLSV04', 2000);
+    at(half, 'BTSLSV02', 3000);
+    // the mode's search being made from another, stopped part way
+    search(f.slide, 'slide-00000000000000bb.making', 5, false);
+    const links = new CacheLinks(dir);
+    await links.record(
+      { folders: [kept, met, half], path: '/p/Heart.xmpuzzle', name: 'Heart', problem: 'B1' },
+      f,
+    );
+    const items = await listItems(f, rescue, links);
+    expect(items.map((i) => i.title).sort()).toEqual([
+      'Paused sliding solve of Heart.xmpuzzle, B1, in Efficiency mode',
+      'Paused sliding solve of Heart.xmpuzzle, B1, kept with Efficiency mode off',
+      'Unfinished carrying on in Efficiency mode of a paused sliding solve (puzzle not known)',
+    ]);
+    const off = items.find((i) => i.title.endsWith('kept with Efficiency mode off'));
+    expect(off?.files).toEqual([join(kept, 'f1.lvl'), join(kept, 'state.bin')]);
+    const mode = items.find((i) => i.title.endsWith('in Efficiency mode'));
+    expect(mode?.about).toContain('searches of 2 starts');
+    // the kept search deleted alone: the mode's search is one item again
+    const r = await deleteItem(off?.id ?? '', f, rescue, links, never);
+    expect(r.ok).toBe(true);
+    expect(existsSync(kept)).toBe(false);
+    expect(existsSync(met) && existsSync(half)).toBe(true);
+    const left = await listItems(f, rescue, links);
+    expect(left.map((i) => i.title).sort()).toEqual([
+      'Paused sliding solve of Heart.xmpuzzle, B1',
+      'Unfinished carrying on in Efficiency mode of a paused sliding solve (puzzle not known)',
+    ]);
+  });
+
   it('names the rescue copy from its record', async () => {
     writeFileSync(rescue.file, '<puzzle/>');
     writeFileSync(

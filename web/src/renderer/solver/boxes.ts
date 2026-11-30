@@ -120,6 +120,15 @@ export const BOXES = [
     def: false,
     setting: true,
   },
+  // for a puzzle with many pieces and moves, chosen by problem: no default to set
+  {
+    name: 'efficiency',
+    at: 'options',
+    shows: ['sliding'],
+    stored: ['sliding'],
+    def: false,
+    setting: false,
+  },
 ] as const satisfies readonly Box[];
 
 /** The check boxes, by their stored names. */

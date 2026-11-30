@@ -17,7 +17,12 @@
 // level, the visited sets, a write to disk, an autosave), a line under the
 // move's row says which part runs and how far it has got, so that a clock
 // that runs past its estimate with nothing else moving is seen to be at
-// work. It goes when the solve is through and the solution shows.
+// work. Once the two ends of a search that keeps a window of levels have
+// met (Efficiency mode), it goes no deeper: the row of the move under way
+// says which half of the path is being made, how deep that half's search
+// is and for how long it has run (SolveProgress.slideHalf), and no moves
+// to come are estimated. It goes when the solve is through and the
+// solution shows.
 // DOM-free (HTML strings of numbers and fixed words, nothing to escape),
 // for the unit tests.
 
@@ -147,12 +152,34 @@ function phasePercent(ph: SlidePhase): string {
   return `, ${String(pct)}%`;
 }
 
+/** The half of its path a search with a window of levels makes once its two ends met (SolveProgress.slideHalf). */
+export type SlideHalf = NonNullable<SolveProgress['slideHalf']>;
+
+/**
+ * The half under way, after the search met at `met` moves, as a sentence:
+ * "The two ends met after 208 moves. Making the path: its first half, 104
+ * moves, searched 52 deep (4 min 12 s)."
+ */
+export function halfText(h: SlideHalf, met: number): string {
+  return `The two ends met after ${unit(met, 'move')}. Making the path: its ${h.half} half, ${unit(h.moves, 'move')}, searched ${String(h.depth)} deep (${counterText(h.ms)}).`;
+}
+
+/** The same, short, for the 3D view's tag: "making the path, first half". */
+export function halfTag(h: SlideHalf): string {
+  return `making the path, ${h.half} half`;
+}
+
 /**
  * The part under way of move `move` (the one after the depth searched),
  * as a sentence: "Move 202 searched; merging what it reached into the
- * next level, 43% (4 min 12 s)."
+ * next level, 43% (4 min 12 s)." While a half of the path is made
+ * (`half`), the part is the half's search's: "The half's search is
+ * merging what it reached into the next level, 43% (12 s)."
  */
-export function phaseText(ph: SlidePhase, move: number): string {
+export function phaseText(ph: SlidePhase, move: number, half = false): string {
+  if (half) {
+    return `The half’s search is ${PHASE_WORDS[ph.part]}${phasePercent(ph)} (${counterText(ph.ms)}).`;
+  }
   // (the goal's part: the move reaches the goal, and is gone through again)
   const done =
     ph.part === 'visited' || ph.part === 'merging'
@@ -189,6 +216,7 @@ export function performanceHtml(
   elapsedMs = 0,
   pickingUpMs: number | null = null,
   phase: SlidePhase | null = null,
+  half: SlideHalf | null = null,
 ): string {
   // the moves searched before the times were kept (a paused solve opened
   // from a file without them): no time, and no part in the estimates
@@ -210,6 +238,11 @@ export function performanceHtml(
       untimed > 0
         ? ' Estimates start once two moves in a row have been timed.'
         : ' Estimates appear once a few moves in a row have taken measurable time.';
+    if (half !== null) {
+      // the ends met: no move runs, the path's halves are searched
+      const part = phase === null ? '' : ` ${phaseText(phase, f.depth + 1, true)}`;
+      return `<b>Performance Analysis</b>${done}${notKept} ${halfText(half, f.depth)}${part}`;
+    }
     const part = phase === null ? '' : ` ${phaseText(phase, f.depth + 1)}`;
     return `<b>Performance Analysis</b>${done}${notKept}${running}${part}${pickingUpMs === null ? '' : ` ${pickingUpText(pickingUpMs)}`}${why}`;
   }
@@ -221,6 +254,19 @@ export function performanceHtml(
     f.depth > 0 && last !== undefined && last !== null
       ? row('slv-perf-done', f.depth, durationText(last), 'Complete')
       : '';
+  if (half !== null) {
+    // The two ends met: the search goes no deeper, and makes its path of
+    // two halves, each a search of its own; their time is no move's.
+    const now = `<tr class="slv-perf-now half${phase === null ? '' : ' phased'}" data-depth="${String(f.depth)}"><td></td><td colspan="2">${halfText(half, f.depth)}</td></tr>`;
+    const part =
+      phase === null
+        ? ''
+        : `<tr class="slv-perf-phase" title="${PHASE_NOTE}"><td></td><td colspan="2">${phaseText(phase, f.depth + 1, true)}</td></tr>`;
+    return (
+      `<b>Performance Analysis</b>${growth}${notKept}` +
+      `<table class="slv-perf-t"><thead><tr><th title="How many moves deep">Move</th><th title="How long that one move took">Time</th><th title="How long until the search is that deep">${from}</th></tr></thead><tbody>${done}${now}${part}</tbody></table>`
+    );
+  }
   const [time, left] = liveCells(f, elapsedMs);
   const now =
     pickingUpMs !== null

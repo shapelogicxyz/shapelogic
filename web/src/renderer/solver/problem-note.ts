@@ -102,9 +102,12 @@ export function problemNote(
 /**
  * Whether a solver's note tells of a search cut short or gone wrong (a
  * memory or disk limit, an error): its message box has View Logs. The
- * others tell of its end (`Every reachable …`) or a pause (`Paused …`,
- * `Stopped before …`).
+ * others tell of its end (`Every reachable …`, or how far a solution of
+ * Efficiency mode may be from the fewest moves: `Efficiency mode found …`)
+ * or a pause (`Paused …`, `Stopped before …`).
  */
 export function noteIsTrouble(note: string): boolean {
-  return !/^(?:Paused |Stopped before the search was complete|Every )/.test(note);
+  return !/^(?:Paused |Stopped before the search was complete|Every |Efficiency mode found )/.test(
+    note,
+  );
 }

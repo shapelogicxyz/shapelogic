@@ -9,6 +9,8 @@ import type { SlideForecast } from '../../../src/engine/api.generated.ts';
 import {
   counterText,
   durationText,
+  halfTag,
+  halfText,
   liveCells,
   performanceHtml,
   PHASE_NOTE,
@@ -160,6 +162,43 @@ describe('the Performance Analysis', () => {
       merging,
     );
     expect(early).toContain('Move 4 searched; merging what it reached into the next level, 43%');
+  });
+
+  it('says which half of the path is made once the two ends met, and estimates no moves to come', () => {
+    const half = { half: 'first' as const, moves: 18, depth: 7, ms: 75_000 };
+    expect(halfText(half, 36)).toBe(
+      'The two ends met after 36 moves. Making the path: its first half, 18 moves, searched 7 deep (1 min 15 s).',
+    );
+    expect(halfTag({ ...half, half: 'second' })).toBe('making the path, second half');
+    const html = performanceHtml(forecast({ runningMs: 9_000_000 }), false, 0, null, null, half);
+    expect(html).toContain(
+      `<tr class="slv-perf-now half" data-depth="36"><td></td><td colspan="2">${halfText(half, 36)}</td></tr>`,
+    );
+    // the move last searched stays; no move runs, and none is estimated
+    expect(html).toContain('<tr class="slv-perf-done" data-depth="36">');
+    expect(html).not.toContain('data-depth="37"');
+    expect(html).not.toContain('<tr data-depth="40">');
+    // the half's own merges, in its words
+    const merging = { part: 'merging' as const, done: 50, total: 100, ms: 2_000 };
+    const phased = performanceHtml(forecast({}), false, 0, null, merging, half);
+    expect(phased).toContain('<tr class="slv-perf-now half phased" data-depth="36">');
+    expect(phased).toContain(
+      'The half’s search is merging what it reached into the next level, 50% (2 s).',
+    );
+    expect(phased).not.toContain('Move 37');
+    // before there are estimates: said in the text
+    const early = performanceHtml(
+      forecast({ depth: 3, levelMs: [0, 1, 4], growth: null, estimates: [] }),
+      false,
+      0,
+      null,
+      null,
+      { ...half, moves: 2, depth: 1 },
+    );
+    expect(early).toContain(
+      'The two ends met after 3 moves. Making the path: its first half, 2 moves',
+    );
+    expect(early).not.toContain('Estimates');
   });
 
   it('leaves out the fifth move that is the move under way', () => {

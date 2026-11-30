@@ -23,7 +23,9 @@ import {
   normalize,
   readOptions,
   boxesShown,
+  continueMode,
   solveOptions,
+  withEfficiency,
   withOptimizedPaths,
   writeOptions,
 } from '../../../src/renderer/solver/settings.ts';
@@ -160,6 +162,7 @@ describe('the sliding options', () => {
         anyOrientation: false,
         mirroredOrientations: false,
         optimizedPaths: false,
+        efficiency: false,
       },
     });
     expect(
@@ -169,6 +172,49 @@ describe('the sliding options', () => {
       solveOptions({ ...o, nestedSlides: true }, DEFAULT_LIMITS, 'sliding').sliding?.partialNested,
     ).toBe(true);
     expect(solveOptions(readOptions({}), DEFAULT_LIMITS).sliding).toBeUndefined();
+  });
+
+  it('Efficiency mode: its box after optimized paths, stored, with nested slides only, and the mode of one Continue', () => {
+    const o = readOptions({}, undefined, 'sliding');
+    expect(o.efficiency).toBe(false);
+    expect(boxesShown('sliding').slice(-2)).toEqual(['optimizedPaths', 'efficiency']);
+    expect(boxesShown('brick').includes('efficiency')).toBe(false);
+    // grayed without nested slides (its tick kept), and off for the search
+    const on = readOptions({ efficiency: true }, undefined, 'sliding');
+    expect(on.efficiency).toBe(true);
+    expect(normalize(on, null, 'sliding').disabled.has('efficiency')).toBe(true);
+    expect(solveOptions(on, DEFAULT_LIMITS, 'sliding').sliding?.efficiency).toBe(false);
+    const nested = { ...on, nestedSlides: true };
+    expect(normalize(nested, null, 'sliding').disabled.has('efficiency')).toBe(false);
+    expect(solveOptions(nested, DEFAULT_LIMITS, 'sliding').sliding?.efficiency).toBe(true);
+    expect(normalize(on, null, 'stacking').options.efficiency).toBe(false);
+    // stored with a sliding puzzle's problems only
+    expect(writeOptions(on, {}, 'sliding').efficiency).toBe(true);
+    expect('efficiency' in writeOptions(readOptions({}), {})).toBe(false);
+    // the mode a paused search was saved in, for one Continue
+    const run = solveOptions(nested, DEFAULT_LIMITS, 'sliding');
+    expect(withEfficiency(run, false).sliding?.efficiency).toBe(false);
+    expect(withEfficiency(run, true, true).sliding).toMatchObject({
+      efficiency: true,
+      windowFromSaved: true,
+    });
+    expect('windowFromSaved' in (withEfficiency(run, true).sliding ?? {})).toBe(false);
+    expect(
+      'windowFromSaved' in
+        (withEfficiency(withEfficiency(run, true, true), false, true).sliding ?? {}),
+    ).toBe(false);
+    expect(run.sliding?.windowFromSaved).toBeUndefined();
+    const brick = solveOptions(readOptions({}), DEFAULT_LIMITS);
+    expect(withEfficiency(brick, true)).toBe(brick);
+    // Continue: in the mode the paused search was saved in, whatever the box
+    // says; one saved with it off asked about with the box on
+    for (const box of [false, true]) {
+      expect(continueMode('efficiency', box)).toBe('efficiency');
+      expect(continueMode('window', box)).toBe('window');
+      expect(continueMode('none', box)).toBe('asIs');
+    }
+    expect(continueMode('full', false)).toBe('off');
+    expect(continueMode('full', true)).toBe('ask');
   });
 
   it('use optimized paths only when asked: the stored box, or one solve', () => {

@@ -3,13 +3,15 @@
 // The Solver's questions and notes around a run (cleanup item 13.2): a
 // sliding or stacking run's note at its end, with Full Search after
 // optimized paths found nothing (decision 0029); at Solve, whether to use
-// optimized paths; at Continue, whether to carry on a search an earlier
-// version saved from the start alone (decision 0033); after a run's end,
+// optimized paths; at Continue, the mode the paused search was saved in
+// (Efficiency mode), whether to carry one saved with it off on in it, and
+// whether to carry on a search an earlier version saved from the start
+// alone (decision 0033); after a run's end,
 // what to do when the cache folder cannot be written (decision 0028).
 // What an answer does (a new run, Continue, Abort) is the workspace's,
 // through `RunQuestionsHost`.
 
-import type { SolveOptions } from '../../engine/api.generated.ts';
+import type { Methods, SolveOptions } from '../../engine/api.generated.ts';
 import { EngineError } from '../../engine/errors.ts';
 import type { Store } from '../state/store.ts';
 import { askChoice, tell, VIEW_LOGS } from '../shell/dialog.ts';
@@ -17,7 +19,11 @@ import { chooseCacheFolder } from '../shell/settings.ts';
 import { flash, reportError } from '../shell/status.ts';
 import { LABEL } from './option-text.ts';
 import { noteIsTrouble } from './problem-note.ts';
+import { continueMode, withEfficiency } from './settings.ts';
 import type { Family } from './settings.ts';
+
+/** What sliding.resumeAdvice says of a paused solve's saved search. */
+type ResumeAdvice = Methods['sliding.resumeAdvice']['result'];
 
 /** What the questions read of the workspace, and the runs an answer starts. */
 export interface RunQuestionsHost {
@@ -107,23 +113,76 @@ export class RunQuestions {
   }
 
   /**
-   * Continue on a sliding puzzle whose paused search an earlier version
-   * saved from the start alone, where a new search would go from both ends
-   * (decision 0033, sliding.resumeAdvice): whether to carry the saved one
-   * on, the question saying that Abort, then Solve, uses the far faster
-   * search. True without a question for every other paused search; false
-   * when the question was canceled or dismissed (the solve stays paused).
+   * Continue on a sliding puzzle (sliding.resumeAdvice): the options the
+   * paused search goes on with, or null when a question was canceled or
+   * dismissed (the solve stays paused). A paused search goes on in the mode
+   * it was saved in: Efficiency mode on or off as its saved search was made,
+   * whatever the box says now. One saved with the mode off, Continue with
+   * the box on, asks whether to carry it on in the mode (windowFromSaved:
+   * made from the saved search, which is kept) or as it was; not one an
+   * earlier version saved from the start alone, which the mode cannot take
+   * up. And a search an earlier version saved from the start alone, where a
+   * new search would go from both ends (decision 0033), asks whether to
+   * carry it on so, saying that Abort, then Solve, uses the far faster
+   * search.
    */
-  async askFromStartAlone(problem: string, options: SolveOptions): Promise<boolean> {
-    let advice;
-    try {
-      advice = await this.host.store.engine.call('sliding.resumeAdvice', { problem, options });
-    } catch (e) {
-      reportError(e, 'The saved search could not be looked at');
-      return true;
+  async askContinue(problem: string, options: SolveOptions): Promise<SolveOptions | null> {
+    const advise = (o: SolveOptions): Promise<ResumeAdvice | null> =>
+      this.host.store.engine
+        .call('sliding.resumeAdvice', { problem, options: o })
+        .catch((e: unknown) => {
+          reportError(e, 'The saved search could not be looked at');
+          return null;
+        });
+    let advice = await advise(options);
+    if (advice === null) {
+      return options;
+    }
+    let o = options;
+    // (the mode plays a part only with nested slides, which solveOptions
+    // asks of it, and on a grid: optimized paths)
+    const mode = continueMode(
+      advice.savedAs,
+      options.sliding?.efficiency === true && options.sliding.optimizedPaths === true,
+    );
+    if (mode === 'efficiency' || mode === 'window') {
+      o = withEfficiency(options, true, mode === 'window');
+    } else if (mode === 'off' || mode === 'ask') {
+      o = withEfficiency(options, false);
+    }
+    if (mode === 'ask') {
+      // not a search an earlier version saved from the start alone: the
+      // mode takes up only one from both ends
+      const off = await advise(o);
+      if (off === null) {
+        return o;
+      }
+      advice = off;
+      if (!off.fromStartAlone) {
+        const inMode = await this.askEfficiency();
+        if (inMode === null) {
+          return null;
+        }
+        if (inMode) {
+          o = withEfficiency(options, true, true);
+        }
+      }
+    }
+    if (o.sliding?.efficiency !== options.sliding?.efficiency && advice.savedAs !== 'full') {
+      flash(
+        `Carried on with ${LABEL.efficiency} ${o.sliding?.efficiency === true ? 'on' : 'off'}, as the paused search was saved`,
+        4000,
+      );
+    }
+    if (o !== options && advice.savedAs !== 'full') {
+      const again = await advise(o);
+      if (again === null) {
+        return o;
+      }
+      advice = again;
     }
     if (!advice.fromStartAlone) {
-      return true;
+      return o;
     }
     const k = await askChoice(
       'fromStartAlone',
@@ -144,7 +203,36 @@ export class RunQuestions {
         },
       ],
     );
-    return k === 'continue';
+    return k === 'continue' ? o : null;
+  }
+
+  /**
+   * Continue with Efficiency mode on, of a search saved with it off: true to
+   * carry it on in the mode (made from the saved search, which is kept),
+   * false to carry it on as it was, null when canceled.
+   */
+  private async askEfficiency(): Promise<boolean | null> {
+    const k = await askChoice(
+      'efficiencyFromSaved',
+      'Carry On in Efficiency Mode?',
+      `This solve was paused with ${LABEL.efficiency} off. Its saved search can be carried on in ${LABEL.efficiency} from where it is: its newest moves start the new search (linked to their files where the disk allows, else written again, which takes a while), and from then on the search keeps only its newest moves on disk and finds the path in two halves. A small piece is not let be anywhere in its cell, since the saved moves tell every stop apart, so the solution has as many moves as the saved search would find.\n\nThe saved search is kept as it is, beside the new one, until the solve ends or you delete it in View ▸ Manage Cache and Autosave Files, which frees its disk space.\n\nCarry On as It Was continues the saved search with ${LABEL.efficiency} off.`,
+      [
+        { key: 'cancel', label: 'Cancel', tip: 'Leave the solve paused' },
+        {
+          key: 'asItWas',
+          label: 'Carry On as It Was',
+          tip: `Continue the saved search with ${LABEL.efficiency} off`,
+        },
+        {
+          key: 'efficiency',
+          label: LABEL.efficiency,
+          kind: 'pri',
+          default: true,
+          tip: `Carry the saved search on in ${LABEL.efficiency}, keeping it as it is`,
+        },
+      ],
+    );
+    return k === null || k === 'cancel' ? null : k === 'efficiency';
   }
 
   /**

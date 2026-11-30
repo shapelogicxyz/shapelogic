@@ -318,7 +318,8 @@ export class SolutionsCard {
       }, 1000);
     }
     const phase = live !== null ? ws.slidePhase : null;
-    return `<div class="slv-empty slv-perf" id="slvPerf">${performanceHtml(f, !active, elapsed, picking, phase)}</div>`;
+    const half = live !== null ? ws.slideHalf : null;
+    return `<div class="slv-empty slv-perf" id="slvPerf">${performanceHtml(f, !active, elapsed, picking, phase, half)}</div>`;
   }
 
   /**
@@ -327,7 +328,9 @@ export class SolutionsCard {
    */
   private tickPerformance(): void {
     const live = this.perfLive;
-    const row = document.querySelector<HTMLElement>('#slvPerf tr.slv-perf-now:not(.picking)');
+    const row = document.querySelector<HTMLElement>(
+      '#slvPerf tr.slv-perf-now:not(.picking):not(.half)',
+    );
     const ws = this.ws;
     const id = ws.current;
     const running =

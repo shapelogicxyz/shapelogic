@@ -158,6 +158,16 @@ The search options include nested slides and partially nested slides, which
 let a piece carry another inside it. **Solve** stays off while
 the start and goal are invalid, with the reason in the button's tooltip.
 
+A puzzle with many pieces and a long solution, such as a board of cups
+and small pieces that takes a few hundred moves, can fill the disk long
+before the search reaches the goal. For such a puzzle turn on
+**Efficiency mode** (with **Allow Nested Slides** and optimized paths): the
+search keeps far less on disk and in memory, so it can go much deeper. A
+solution it finds may then have a few more moves than the fewest, and the
+message at the end says how many at most. A search paused without it can be
+carried on in it. See [Options for sliding
+puzzles](/docs/solver-tab/#options-for-sliding-puzzles).
+
 ## Play: slide the pieces yourself
 
 A sliding puzzle has a **Play** tab to the right of Solver. Pick a problem

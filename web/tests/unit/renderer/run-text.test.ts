@@ -58,6 +58,7 @@ function view(o: Partial<Mutable<RunView>> = {}): RunView {
     stackingSolver: 'stacking',
     pickingUpMs: null,
     slidePhase: null,
+    slideHalf: null,
     previewShown: false,
     sel: -1,
     pager: null,
@@ -155,6 +156,29 @@ describe('run-text', () => {
     );
     expect(details(view({ record: running({ activity: 'assemble', iterations: 1234 }) }))).toBe(
       'Assemble. Scanned 1,234 search steps.',
+    );
+  });
+
+  it('says which half of the path a search makes once its two ends met', () => {
+    const half = { half: 'second' as const, moves: 30, depth: 12, ms: 4_000 };
+    const merging = { part: 'merging' as const, done: 1, total: 4, ms: 1_000 };
+    const record = running({
+      stage: 'search',
+      searched: 5_000,
+      searchDepth: 58,
+      slidePhase: merging,
+      slideHalf: half,
+    });
+    expect(details(view({ sliding: true, family: 'sliding', record }))).toBe(
+      '58 moves deep. Scanned 5,000 arrangements. The two ends met after 58 moves. Making the path: its second half, 30 moves, searched 12 deep (4 s). The half’s search is merging what it reached into the next level, 25% (1 s).',
+    );
+    expect(tagHtml(view({ slideHalf: half, previewShown: true }))).toContain(
+      '· Live preview (making the path, second half)',
+    );
+    expect(
+      emptyText(view({ record, slideHalf: half, slidePhase: null, stateOf: () => 'assembling' })),
+    ).toBe(
+      'Searching…\nThe two ends met after 58 moves. Making the path: its second half, 30 moves, searched 12 deep (4 s).',
     );
   });
 

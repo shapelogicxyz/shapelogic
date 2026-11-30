@@ -59,7 +59,7 @@ import { LivePreview } from './live-preview.ts';
 import { SolutionPager } from './pager.ts';
 import type { SortKey } from './pager.ts';
 import { Player } from './player.ts';
-import type { SlidePhase } from './performance.ts';
+import type { SlideHalf, SlidePhase } from './performance.ts';
 import { RunCard } from './run-card.ts';
 import { RunQuestions } from './run-questions.ts';
 import { emptyText, statusLine, tagHtml } from './run-text.ts';
@@ -453,6 +453,19 @@ export class SolverWorkspace {
       return null;
     }
     return this.solves.peek(id)?.progress?.slidePhase ?? null;
+  }
+
+  /**
+   * The half of its path the run of the problem shown makes once the two
+   * ends of its search met (SolveProgress.slideHalf: a search that keeps a
+   * window of levels, Efficiency mode); null otherwise.
+   */
+  get slideHalf(): SlideHalf | null {
+    const id = this.current;
+    if (id === null || !isActive(this.stateOf(id))) {
+      return null;
+    }
+    return this.solves.peek(id)?.progress?.slideHalf ?? null;
   }
 
   // Counts the taking up of the saved search on, each second, in the view,
@@ -1156,10 +1169,13 @@ export class SolverWorkspace {
       }
     }
     if (this.sliding && kind === 'continue') {
-      const go = await this.questions.askFromStartAlone(problem, options);
-      if (!go || problem !== this.current || this.busyNow()) {
+      // the mode the paused search was saved in (Efficiency mode), and the
+      // questions of a search saved otherwise
+      const carried = await this.questions.askContinue(problem, options);
+      if (carried === null || problem !== this.current || this.busyNow()) {
         return;
       }
+      options = carried;
     }
     if (kind !== 'continue') {
       // the run drops the solutions: nothing of them is read (or played) from now on

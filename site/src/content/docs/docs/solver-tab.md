@@ -1,6 +1,6 @@
 ---
 title: Solver Tab
-description: "Every option of the Solver tab: Assemble Only, Assemble and Disassemble, Check Rotations, and the search options Just Count, Just Levels, Keep Mirror Solutions, Keep Rotated Solutions, Deep Symmetry Check, Strict Color Restrictions, Solver type, Keep every n-th, Limit, Autosave, Allow any orientation for unplaced pieces, Include mirrored orientations, Allow Nested Slides, Allow Partially Nested, Allow Vertical Moves and Automatically use optimized paths; the memory and disk space a sliding or stacking search may take; Sort by, the step-by-step explorer and the solutions list."
+description: "Every option of the Solver tab: Assemble Only, Assemble and Disassemble, Check Rotations, and the search options Just Count, Just Levels, Keep Mirror Solutions, Keep Rotated Solutions, Deep Symmetry Check, Strict Color Restrictions, Solver type, Keep every n-th, Limit, Autosave, Allow any orientation for unplaced pieces, Include mirrored orientations, Allow Nested Slides, Allow Partially Nested, Allow Vertical Moves, Automatically use optimized paths and Efficiency mode; the memory and disk space a sliding or stacking search may take; Sort by, the step-by-step explorer and the solutions list."
 ---
 
 The **Solver** tab (`Ctrl+3`, `⌘3` on a Mac) searches for the ways the pieces
@@ -231,6 +231,32 @@ symmetry and color ones:
   *(optimized)* in the problems list, and is saved that way. When optimized
   paths find no solution, the message offers **Full Search**. A board that
   fits no grid is always searched in full.
+- **Efficiency mode**: for a puzzle with many pieces and many moves, where
+  the search would fill the disk long before it reaches the goal. It works
+  with **Allow Nested Slides** and optimized paths, on a puzzle whose every
+  piece has a goal (a search from both ends); for any other puzzle it
+  changes nothing, and it is grayed without **Allow Nested Slides**. Off by
+  default. With it on, the search:
+  - keeps only its newest three moves at each end on disk, not every move
+    it has made, and where the two ends meet finds the path as two much
+    smaller searches, from the start to where they met and from there to
+    the goal. The number of moves is the same.
+  - numbers each arrangement in 64 bits where the board is made of the
+    grid's cells, with blocks that fill whole cells and small pieces that
+    sit in one cell each: half the memory and smaller files.
+  - lets a small piece that is alone in a cell, with no block there, be
+    anywhere in that cell (the *relaxed puzzle*): about a third fewer
+    arrangements. Its path is then played on the board, adding a move
+    wherever a small piece has to go to another place in its cell first,
+    so every step of the solution is a real move.
+  - makes each move in several passes when the disk is short, instead of
+    stopping: slower, but it goes on.
+
+  What it gives up: with the relaxed puzzle a solution may have a few more
+  moves than the fewest. When moves were added, the message at the end of
+  the solve says how many: the solution is at most that many moves longer
+  than the shortest. When none were added, nothing is said, and the solution
+  has the fewest moves (on the grid's stops, as with optimized paths).
 - **Solver type**: the **Sliding Puzzle Solver**, the only one. Each start
   is searched for the fewest moves to the goal with no limit on the
   arrangements it looks at: it either finds the fewest moves or proves there
@@ -292,6 +318,32 @@ orientation options or optimized paths while it is paused, **Continue**
 tells you which options differ and leaves the solve paused: set them back
 to carry it on, or press **Abort**, then **Solve**, to search with the new
 options from the first move.
+
+A paused search goes on in the mode it was saved in: **Continue** turns
+**Efficiency mode** on or off for that run as the saved search needs, and
+says so in the status bar. One exception: a search paused with
+**Efficiency mode** off, continued with it on, makes **Continue** ask
+**Carry On in Efficiency Mode?** **Efficiency Mode** carries the saved
+search on in the mode from where it is: its newest moves start the new
+search (linked to the saved files where the disk allows, otherwise written
+again, which takes a while), and it is not searched as the relaxed puzzle,
+so the solution has as many moves as the saved search would have found.
+The saved search is kept as it was, beside the new one, until the solve
+ends or you delete it in **View ▸ Manage Cache and Autosave Files**, where
+it is listed as *kept with Efficiency mode off*; deleting it frees its disk
+space. **Carry On as It Was** continues it with the mode off, and
+**Cancel** leaves the solve paused. A search an earlier version saved from
+the start alone cannot be carried on in the mode; it goes on as it was. If
+the saved search cannot be taken up in the mode, nothing is searched and
+the message says why: turn **Efficiency mode** off and press **Continue**
+to carry it on as it was, or **Abort**, then **Solve**, to search in
+**Efficiency mode** from the first move.
+
+In **Efficiency mode** the two ends of the search meet before there is a
+path. The search then goes no deeper: the **Performance Analysis** shows,
+in place of the move under way, which half of the path is being made, how
+many moves it has, how deep its search has gone and for how long it has
+run, and it estimates no moves to come. The Details line says the same.
 
 ### Options for stacking puzzles
 

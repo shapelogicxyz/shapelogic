@@ -13,7 +13,12 @@
 // without its `state.bin` is a search that never saved (a crash, or one
 // running). What else ShapeLogic leaves there is named too: a sliding
 // search of version 1.5 or earlier (`search-<key>`, never saved), and a
-// paused solve's import that stopped part way (`<folder>.import`). The
+// paused solve's import that stopped part way (`<folder>.import`), and a
+// search being carried on in Efficiency mode from one saved with it off
+// that stopped part way (`<folder>.making`). A problem's search kept with
+// Efficiency mode off beside its search in the mode is an item of its own,
+// so that it can be deleted alone (told by the signatures of their
+// `state.bin`). The
 // solves' lock files are not listed (decision 0035: a solve removes those
 // nobody holds; only the system knows which are held), nor the files the
 // system's file browser writes. Anything else in the two folders is one
@@ -50,6 +55,20 @@ const IMPORT_NAME: Readonly<Record<'sliding' | 'stacking', RegExp>> = {
   sliding: /^(slide-[0-9a-f]{16})\.import$/,
   stacking: /^([0-9a-f]{16})\.import$/,
 };
+
+/**
+ * The folder a paused sliding search kept with Efficiency mode off is
+ * carried on into in Efficiency mode (core/shapelogic/solve/slide_saved.cpp,
+ * convertToWindow), under the new search's name, until all its levels are in.
+ */
+const MAKING_NAME = /^(slide-[0-9a-f]{16})\.making$/;
+
+/**
+ * The signatures of a sliding search's state.bin (slide_saved.cpp) that are
+ * Efficiency mode's: a window of levels, and the meeting of its two ends.
+ */
+const WINDOW_STATES = new Set(['BTSLSV03', 'BTSLSV04']);
+const MEETING_STATE = 'BTSLSV04';
 
 /** The files a system's file browser leaves in a folder it showed. */
 const SYSTEM_NAME = /^(\.DS_Store|Thumbs\.db|desktop\.ini)$/i;
@@ -209,8 +228,17 @@ interface Group {
   /** Saved (a search with its state.bin; always for the rescue copy). */
   saved: boolean;
   link: LinkRecord | null;
-  /** A search's leftover ShapeLogic knows: an older version's search, an import cut short. */
-  leftover?: 'older' | 'import';
+  /**
+   * A search's leftover ShapeLogic knows: an older version's search, an
+   * import cut short, a carrying on in Efficiency mode cut short.
+   */
+  leftover?: 'older' | 'import' | 'making';
+  /**
+   * A sliding problem's saved searches, told apart once it was carried on in
+   * Efficiency mode: the mode's (`efficiency`), and the search kept with the
+   * mode off that it was made from (`kept`), each an item of its own.
+   */
+  mode?: 'efficiency' | 'kept';
 }
 
 const baseName = (path: string): string => path.split(/[\\/]/).pop() ?? path;
@@ -238,6 +266,13 @@ function named(g: Group): { title: string; about: string } {
       title: 'Unfinished sliding search from version 1.5 or earlier',
       about:
         'The files a sliding search of ShapeLogic 1.5 or earlier wrote while it ran, left when the app or the computer stopped during the solve. Those versions never saved a sliding search, so it cannot be carried on. Nothing uses it; deleting it is safe, and ShapeLogic deletes it by itself at a start once nothing has changed it for a week.',
+    };
+  }
+  if (g.leftover === 'making') {
+    return {
+      title: `Unfinished carrying on in Efficiency mode of a paused sliding solve${of}${problem}`,
+      about:
+        'A paused sliding search saved with Efficiency mode off was being carried on in Efficiency mode (Continue): its newest moves are put here first, and the folder takes the new search’s name once they are all in; this one was left when that stopped part way (the app or the computer stopped). The saved search it was made from is as it was. Nothing uses it; deleting it is safe, and ShapeLogic deletes it by itself at a start once nothing has changed it for a week.',
     };
   }
   if (g.leftover === 'import') {
@@ -268,6 +303,18 @@ function named(g: Group): { title: string; about: string } {
         g.kind === 'sliding' && g.roots.length > 1
           ? ` It holds the searches of ${String(g.roots.length)} starts.`
           : '';
+      if (g.saved && g.mode === 'kept') {
+        return {
+          title: `Paused sliding solve${of}${problem}, kept with Efficiency mode off`,
+          about: `A sliding search saved with Efficiency mode off, which the solve was then carried on from in Efficiency mode (that search is an item of its own). It is kept as it was: Continue with Efficiency mode off carries it on.${starts} Deleting it frees the space and leaves the Efficiency mode search as it is.`,
+        };
+      }
+      if (g.saved && g.mode === 'efficiency') {
+        return {
+          title: `Paused sliding solve${of}${problem}, in Efficiency mode`,
+          about: `A sliding search of Efficiency mode, saved when its solve was paused or stopped (Pause, a save, the crash recovery journal), so Continue carries it on where it was; the search with Efficiency mode off it was made from is an item of its own.${starts} Deleting it frees the space; the solve then starts that search again from the beginning.`,
+        };
+      }
       if (g.saved) {
         return {
           title: `Paused ${g.kind} solve${of}${problem}`,
@@ -310,11 +357,16 @@ async function searchGroups(
     if (!(await isSearch(p, kind))) {
       const isDir = (await lstat(p).catch(() => null))?.isDirectory() === true;
       const imported = isDir ? IMPORT_NAME[kind].exec(name) : null;
+      const making = isDir && kind === 'sliding' ? MAKING_NAME.exec(name) : null;
       if (imported?.[1] !== undefined) {
         // the search it was to replace keeps its link, there or not
         present.add(`${kind}/${imported[1]}`);
         const link = (await links.get(kind, imported[1])) ?? null;
         groups.push({ kind, roots: [p], saved: false, link, leftover: 'import' });
+      } else if (making?.[1] !== undefined) {
+        // named after the search it becomes, whose link it may have
+        const link = (await links.get(kind, making[1])) ?? null;
+        groups.push({ kind, roots: [p], saved: false, link, leftover: 'making' });
       } else if (isDir && kind === 'sliding' && OLDER_SLIDE_NAME.test(name)) {
         groups.push({ kind, roots: [p], saved: false, link: null, leftover: 'older' });
       } else {
@@ -343,7 +395,53 @@ async function searchGroups(
   if (other.length > 0) {
     groups.push({ kind: 'other', roots: other, saved: false, link: null });
   }
+  if (kind === 'sliding') {
+    for (const g of [...byLink.values()]) {
+      const kept = await keptBesideEfficiency(g.roots);
+      if (kept.length > 0) {
+        g.roots = g.roots.filter((r) => !kept.includes(r));
+        g.mode = 'efficiency';
+        groups.splice(groups.indexOf(g) + 1, 0, { ...g, roots: kept, mode: 'kept' });
+      }
+    }
+  }
   return groups;
+}
+
+/** A saved sliding search's state: its signature and when it was written; null when unread. */
+async function stateOf(folder: string): Promise<{ sig: string; time: number } | null> {
+  const file = join(folder, 'state.bin');
+  try {
+    const [bytes, st] = await Promise.all([readFile(file), lstat(file)]);
+    return { sig: bytes.subarray(0, 8).toString('latin1'), time: st.mtimeMs };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Of one problem's saved sliding searches, those kept with Efficiency mode
+ * off beside its searches in the mode (a window of levels, or the meeting
+ * of its ends): none when it has no search in the mode. A search that keeps
+ * every level is otherwise the search of a half of a path the mode makes
+ * once its two ends met, which begins after the meeting is written and is
+ * part of it.
+ */
+async function keptBesideEfficiency(roots: readonly string[]): Promise<string[]> {
+  const states = await Promise.all(roots.map((r) => stateOf(r)));
+  if (!states.some((st) => st !== null && WINDOW_STATES.has(st.sig))) {
+    return [];
+  }
+  const meetings = states.filter((st) => st?.sig === MEETING_STATE).map((st) => st?.time ?? 0);
+  return roots.filter((_, i) => {
+    const st = states[i];
+    return (
+      st !== null &&
+      st !== undefined &&
+      !WINDOW_STATES.has(st.sig) &&
+      !meetings.some((met) => met <= st.time)
+    );
+  });
 }
 
 /** The rescue copy's files (the copy, its record, their temporary files). */

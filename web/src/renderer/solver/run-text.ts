@@ -21,8 +21,15 @@ import { esc } from '../shell/html.ts';
 import { isActive } from '../state/solves.ts';
 import type { SolveRecord } from '../state/solves.ts';
 import { sizeText } from '../state/stacking.ts';
-import { phaseTag, phaseText, PICKING_UP_NOTE, pickingUpText } from './performance.ts';
-import type { SlidePhase } from './performance.ts';
+import {
+  halfTag,
+  halfText,
+  phaseTag,
+  phaseText,
+  PICKING_UP_NOTE,
+  pickingUpText,
+} from './performance.ts';
+import type { SlideHalf, SlidePhase } from './performance.ts';
 import { solverLabel } from './settings.ts';
 import type { Family, SearchOptions } from './settings.ts';
 import { formatSpan } from './span.ts';
@@ -49,6 +56,8 @@ export interface RunView {
   readonly stackingSolver: StackingSolver;
   readonly pickingUpMs: number | null;
   readonly slidePhase: SlidePhase | null;
+  /** The half of its path the search makes once its two ends met; null otherwise. */
+  readonly slideHalf: SlideHalf | null;
   readonly previewShown: boolean;
   /** The solution selected (its place in the list), the list's length. */
   readonly sel: number;
@@ -85,8 +94,9 @@ export function tagHtml(v: RunView): string {
   const ex = v.explorer.tag();
   // the picture stands still while the search visits nothing: why
   const phase = v.slidePhase;
+  const half = v.slideHalf;
   const live = v.previewShown
-    ? `<span class="mute">· Live preview${phase === null ? '' : ` (on hold: ${phaseTag(phase)})`}</span>`
+    ? `<span class="mute">· Live preview${phase !== null ? ` (on hold: ${phaseTag(phase)})` : half !== null ? ` (${halfTag(half)})` : ''}</span>`
     : '';
   return `<span class="chip" style="${v.probChip()}">${esc(p.label)}</span><span class="nm">${esc(p.name) || 'Problem'}</span>${ex !== '' ? ex : cur ? `<span class="mute">· Solution ${String(v.sel + 1)} of ${String(n)}</span>` : live}`;
 }
@@ -113,7 +123,11 @@ export function emptyText(v: RunView): string {
       return `${pickingUpText(picking)}\n${PICKING_UP_NOTE}`;
     }
     const phase = v.slidePhase;
+    const half = v.slideHalf;
     const depth = v.record?.progress?.searchDepth ?? 0;
+    if (half !== null) {
+      return `Searching…\n${halfText(half, depth)}${phase === null ? '' : `\n${phaseText(phase, depth + 1, true)}`}`;
+    }
     return phase === null ? 'Searching…' : `Searching…\n${phaseText(phase, depth + 1)}`;
   }
   const p = v.problem;
@@ -266,9 +280,14 @@ export function details(v: RunView): string {
       const what = v.stacking
         ? stackingDetails(g.panexSearch, g.searched, g.searchDepth, g.searchTraced)
         : slidingDetails(g.searched, g.searchDepth);
-      // between moves: what the search does that visits nothing
-      const part =
-        v.sliding && g.slidePhase !== null ? phaseText(g.slidePhase, g.searchDepth + 1) : '';
+      // between moves: what the search does that visits nothing; once the
+      // two ends met, the half of the path it makes
+      const half = v.sliding ? g.slideHalf : null;
+      const phase =
+        v.sliding && g.slidePhase !== null
+          ? phaseText(g.slidePhase, g.searchDepth + 1, half !== null)
+          : '';
+      const part = half === null ? phase : [halfText(half, g.searchDepth), phase].join(' ').trim();
       if (part !== '') {
         return stopping
           ? `${what} ${part} ${stopDetails(g, v.family, savingFor(v, r))}`

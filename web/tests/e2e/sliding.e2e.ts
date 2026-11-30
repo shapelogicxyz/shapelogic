@@ -1371,13 +1371,13 @@ test('optimized paths: asked about before a solve, the full search offered when 
     await toSolver(page);
     expect(await shownProblem(page)).toBe(p);
     await page.click('#slvOptHead');
-    // the switch, off, last before the Solver type
+    // the switch, off, before Efficiency mode, the last before the Solver type
     const sw = page.locator('#slvOpts [data-o="optimizedPaths"]');
     await expect(sw).toHaveAttribute('aria-checked', 'false');
     const order = await page
       .locator('#slvOpts .switch[data-o]')
       .evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.o));
-    expect(order.at(-1)).toBe('optimizedPaths');
+    expect(order.slice(-2)).toEqual(['optimizedPaths', 'efficiency']);
     const note = page.locator(`#slvProbs .row[data-id="${p}"] .st`);
 
     // Solve asks; with optimized paths there is no solution, and the full
@@ -1512,11 +1512,25 @@ test('a search paused in v1.8.1: Continue asks first, Abort then Solve searches 
     expect(calls()).toContain('solve.start');
     expect(calls()).not.toContain('solve.continue');
 
-    // Continue: the saved search carried on to its end
+    // Continue: the saved search carried on to its end, with Efficiency mode
+    // ticked: a search saved from the start alone cannot be taken up in the
+    // mode, so it goes on as it was, with the question of such a search
     p = await open();
+    await page.click('#slvOptHead');
+    const efficiency = page.locator('#slvOpts [data-o="efficiency"]');
+    await expect(efficiency).toHaveAttribute('aria-checked', 'false');
+    await efficiency.click();
+    await expect(efficiency).toHaveAttribute('aria-checked', 'true');
     await runButton(page, 'continue');
+    await expect(page.locator('#efficiencyFromSaved')).toHaveCount(0);
     await page.click('#fromStartAlone [data-x="continue"]');
     await runEnded(page, 'finished');
+    const stored = await engineCall<{ solverSettings: { efficiency?: boolean } }>(
+      page,
+      'problem.get',
+      { problem: p },
+    );
+    expect(stored.solverSettings.efficiency).toBe(true);
     await expect(page.locator(`#slvProbs .row[data-id="${p}"] .st`)).toHaveText(
       '3 moves (optimized)',
     );

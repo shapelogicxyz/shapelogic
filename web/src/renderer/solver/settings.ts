@@ -25,7 +25,10 @@
 // mirrored orientations (only with it), off by default so that every
 // piece is placed as drawn; and above the Solver Type, Automatically use
 // optimized paths (decision 0029), off by default: with it off, Solve asks
-// first when the board fits a grid (workspace.ts). On a
+// first when the board fits a grid (workspace.ts); after it, Efficiency
+// mode (docs/SLIDE-EFFICIENCY-PLAN.md), off by default, grayed without
+// nested slides, which a paused search is carried on in as it was saved
+// (workspace.ts, run-questions.ts). On a
 // stacking puzzle (section 9.3): Find Solutions checked at first
 // (stackingDisasmDefaulted), Just Levels kept (the search ignores it), no
 // Check Rotations, Strict Colors or symmetry options, and one solver by
@@ -314,6 +317,7 @@ export function normalize(
     o.anyOrientation = false;
     o.mirroredOrientations = false;
     o.optimizedPaths = false;
+    o.efficiency = false;
     o.keepAssemblies = false;
     if (changed === 'justLevels' && o.justLevels) {
       o.justCount = false;
@@ -351,6 +355,10 @@ export function normalize(
     }
     if (!o.anyOrientation) {
       disabled.add('mirroredOrientations');
+    }
+    // Efficiency mode needs nested slides (and a grid, which Solve may ask for)
+    if (!o.nestedSlides) {
+      disabled.add('efficiency');
     }
     return { options: o, disabled };
   }
@@ -454,6 +462,7 @@ export function solveOptions(
         anyOrientation: o.anyOrientation,
         mirroredOrientations: o.anyOrientation && o.mirroredOrientations,
         optimizedPaths: o.optimizedPaths,
+        efficiency: o.nestedSlides && o.efficiency,
       },
     };
   }
@@ -483,6 +492,45 @@ export function solveOptions(
  */
 export function withOptimizedPaths(o: SolveOptions, on: boolean): SolveOptions {
   return o.sliding === undefined ? o : { ...o, sliding: { ...o.sliding, optimizedPaths: on } };
+}
+
+/**
+ * A sliding solve's options with Efficiency mode on or off and, on, whether
+ * Continue carries a search saved with it off on in it (windowFromSaved):
+ * the mode a paused search was saved in, for that run only (the problem's
+ * stored box stays as it was).
+ */
+export function withEfficiency(o: SolveOptions, on: boolean, fromSaved = false): SolveOptions {
+  if (o.sliding === undefined) {
+    return o;
+  }
+  const sliding = { ...o.sliding, efficiency: on };
+  delete sliding.windowFromSaved;
+  return { ...o, sliding: on && fromSaved ? { ...sliding, windowFromSaved: true } : sliding };
+}
+
+/**
+ * How Continue carries a paused sliding search on, by the mode its saved
+ * search was made in (sliding.resumeAdvice's savedAs) and the Efficiency
+ * mode box (`boxOn`): `efficiency`, in the mode as it began; `window`, in
+ * the mode, made from a search saved with it off (withEfficiency's
+ * fromSaved); `off`, with it off; `ask`, a search saved with it off and the
+ * box on: whether to carry it on in the mode (when it can be taken up) or
+ * as it was; `asIs`, nothing saved under any name: the options as they are.
+ */
+export function continueMode(
+  savedAs: 'none' | 'full' | 'efficiency' | 'window',
+  boxOn: boolean,
+): 'efficiency' | 'window' | 'off' | 'ask' | 'asIs' {
+  switch (savedAs) {
+    case 'efficiency':
+    case 'window':
+      return savedAs;
+    case 'full':
+      return boxOn ? 'ask' : 'off';
+    case 'none':
+      return 'asIs';
+  }
 }
 
 /** Whether two option sets store the same. */

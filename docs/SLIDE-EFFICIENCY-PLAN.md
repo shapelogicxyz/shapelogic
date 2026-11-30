@@ -210,7 +210,7 @@ From AGENTS.md, CLAUDE.md and the user's standing instructions.
 - [x] Stage 8: replaying a relaxed path (Opus 5.5 High)
 - [x] Checkpoint B: review of stages 5 to 8 (Fable 5.2 High; fixes under stage 8)
 - [x] Stage 9: levels made in parts (Fable 5.2 High)
-- [ ] Stage 10: Efficiency mode in the app (Opus 5.5 High)
+- [x] Stage 10: Efficiency mode in the app (Opus 5.5 High)
 - [ ] Stage 11: a long run on 8 Heart, the decision record (Opus 5.5 High)
 
 ---
@@ -1925,6 +1925,104 @@ merge of the level (its count of arrangements stands still meanwhile), and
 build): open 6 Heart, tick Efficiency mode, solve Problem 1.
 
 **Commit message.** `Sliding efficiency 10: Efficiency mode in the Solver`
+
+Done (2026-11-29): two commits' worth. Engine (`Engine: slide efficiency
+option`): `SlidingOptions::efficiency` (core) with `efficiencyApplies`
+(asked, nested slides, a grid) and `slideSettingsFor` (window
+`kSlideEfficiencyWindow` 3 unless one is set, ranked, relaxed unless
+`windowFromSaved`, parts 0 unless another number is set); `slideSearchFor`
+now takes the grid (`slideSearchFor(options, grid)`, its three callers
+changed) and `slideNaming(SlidingOptions)` names the mode's settings, so with
+the mode off or not applying every name, search and text is as it was.
+`SlideHalfProgress` (`SlideSearch::halves`, set by `joinHalves` for the
+whole's two halves only, the half's `onDepth` feeding its depth) and
+`SolveProgress::slideHalf*`; API `SolveProgress.slideHalf` (`first`/`second`,
+moves, depth, ms; null otherwise). `pendingSavedAs` (`SlideSavedAs`: none,
+full, efficiency, window; the mode tried each way, a window search's own
+folder only) behind `Document::slideSavedAs` and `sliding.resumeAdvice`'s
+new `savedAs`. Session: Continue's refusal takes efficiency with
+`windowFromSaved` over a paused search that keeps every level (its window and
+ranked keys the mode's), takes the search that keeps every level after a run
+that converted it (or was refused), and tells window/ranked/relaxed as one
+"Efficiency mode"; a conversion refusal is its own (`SlideRun::fromSavedRefused`,
+`savedUnread` not set for it) with the note "The paused search could not be
+carried on in Efficiency mode. <why> Nothing was searched. To carry it on as
+it was, turn Efficiency mode off, then Continue; to search in Efficiency mode
+from the first move, Abort, then Solve."; `savedFromStartAlone` answers false
+with `windowFromSaved` and a window (such a search is refused, not carried
+on). The relaxed note (r > 0 only): "Efficiency mode found the solution in the
+relaxed puzzle, ... its D moves there needed r more on the board, so the
+solution of D + r moves may be up to r moves longer than the shortest" (and a
+plural form). API: `SlidingOptions.efficiency`, `windowFromSaved` (read only
+with efficiency), `SolverSettings.efficiency` (a box of `solverBoxNames`).
+CLI `--slide-efficiency` (help, refusal on other kinds; with it
+`--slide-window-from-saved` needs no `--slide-window`; the "carried on with a
+window of N levels" line prints the search's window). Front end (`Sliding
+efficiency 10`): the box "Efficiency mode" after optimized paths (stored by
+sliding problems, no settings-dialog default, grayed without nested slides,
+sent only with them), its tooltip; Continue goes through
+`RunQuestions.askContinue`: in the mode the search was saved in
+(`continueMode`, `withEfficiency`; the status line says when the box differs),
+and a search saved with the mode off and the box on (with optimized paths)
+asks "Carry On in Efficiency Mode?" (Efficiency Mode / Carry On as It Was /
+Cancel, saying the saved search is kept until the solve ends or the cache
+manager deletes it), not for a search an earlier version saved from the start
+alone (its own question follows, mode off); the Performance Analysis, the
+Details line, the empty scene and the preview's tag tell the half under way
+once the ends met, with no estimates; the Efficiency note is no trouble
+(`noteIsTrouble`); the cache manager lists `<folder>.making` as a leftover and
+a problem's search kept with the mode off (state `BTSLSV02`, older than every
+meeting `BTSLSV04`) as an item of its own beside the mode's (`BTSLSV03`/`04`
+and a half's search, which begins after the meeting). Guide: solver-tab.md
+(the option, Continue, the halves in the Performance Analysis),
+puzzle-types/sliding.md (when to use it), command-line.md (the option row);
+ARCHITECTURE.md map lines changed in place.
+Tests added: `test_sliding_saved.cpp` "a paused solve is carried on in
+Efficiency mode from its saved search" (`deepCellBoard`, paused by the depth
+limit: the mode's settings and names, `pendingSavedAs` Full then Window, the
+refusals, converted (levels written again in ranked keys), the full folder
+kept, finished with the full search's moves), "Efficiency mode refused a
+saved search to carry on says why" (the note, still paused, carried on
+without the mode), "a solve paused in Efficiency mode is told as the mode's",
+"the halves of a search with a window of levels are told as they are made";
+`test_sliding.cpp`'s relaxed solve checks the note and solves again in the
+mode (window, halves, the same 3 moves and note); `test_api_tables.cpp` ties
+the two new enums; contract: `savedAs` in every resumeAdvice check, the
+v1.8.1 board continued in the mode (refused with its note, the saved search
+kept), solved again in the mode with `slideHalf` checked, the stored
+setting; `test_cli.py` the option; web unit tests (settings, continueMode,
+performance, run-text, problem-note, cache-files); `sliding.e2e.ts` (the
+switches' order, the box on a paused v1.8.1 search: no mode question, the
+setting stored). The fake engine's recordings recorded again. Seen failing
+with the session's changes turned off in place (the refusal note, the
+conversion's naming, the progress): 4 checks in 2 cases; then put back.
+Checks, after the last C++ change: `just test-all` 83/83 (263 s; `just test`
+31/31 in 99 s earlier); `just regress --tier sliding` 25 of 34 compared, 0
+differ (57 s); `just regress-text --tier all` 134/134 (18 s); `just check` on
+the 12 changed C++ sources clean (79 s); `just site-demo` (38 s, the demo
+rebuilt), `just site-demo --check` (41 s) and `just site-build` pass; after
+the last change: `just app-check` passes (16 s), `just app-test` 702/702
+(30 s, the `app-gen` staleness test with them), and the e2e specs the box
+shows in, `sliding`, `layout` and `tooltips`, 24/24 (26 s). The
+worktree's Electron had a broken framework link (its first e2e run could not
+launch it): reinstalled from the cache (`node_modules/electron/install.js`).
+No screenshot changed (no guide shot opens a sliding puzzle's Search
+Options), none retaken. Not run: `test-asan`, `test-tsan`, the `--threads 1`
+regression and speed runs (no level search or threaded code changed: the
+halves' progress is atomics written on the search's thread), the Python
+module's options (it has no efficiency argument), and the Try it in the app.
+Decisions: Efficiency mode is a member of `SlidingOptions`, not
+`SlideSettings` (it is a set of settings, and the search's own name walk is
+unchanged); it applies only with nested slides and a grid, so off-grid names
+stay; a search that cannot go from both ends still runs under the mode's
+names (each option says so of itself), as the plan's saved-search rule
+allows; the paused mode is read from the disk (`savedAs`), not from the
+page's memory, so a reloaded page or a reopened file carries it on rightly;
+the analysis has no disk figure to count, so "counts the window's disk" is
+the cache manager's sizes of the window's folders; the kept full search is
+told apart by its `state.bin` signature and age, not by a marker (the folders
+stay as stages 2 to 4 left them); a finished solve still deletes every saved
+search of its problem, the kept one with them.
 
 ## Stage 11: a long run on 8 Heart, the decision record
 

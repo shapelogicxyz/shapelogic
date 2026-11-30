@@ -84,6 +84,7 @@ describe('the solver’s notes of a finished run', () => {
       'The search outgrew its memory after 1,234 stackings. It is saved.',
       'The search reached its memory limit of 9 stackings. There may be a solution the solver did not find.',
       'The search files could not be written: No space left on device.',
+      'The paused search could not be carried on in Efficiency mode. There is no saved search of this start to carry on with a window of levels. Nothing was searched.',
     ]) {
       expect(noteIsTrouble(note)).toBe(true);
     }
@@ -93,6 +94,7 @@ describe('the solver’s notes of a finished run', () => {
       'Every reachable stacking was searched: this puzzle has no solution.',
       'Every reachable arrangement was searched: this puzzle has no solution with the current settings.',
       'Every arrangement optimized paths reach was searched: with the pieces stopping only on a 2-cell grid, none reaches the goal.',
+      'Efficiency mode found the solution in the relaxed puzzle, where a small piece alone in a cell may be anywhere in it, and made its path one of the board’s own moves: its 55 moves there needed 1 move more on the board, so the solution of 56 moves may be up to 1 move longer than the shortest.',
     ]) {
       expect(noteIsTrouble(note)).toBe(false);
     }
