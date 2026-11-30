@@ -750,6 +750,22 @@ site-demo` (31 s, the demo rebuilt for the core change) and `just
 site-demo --check` (41 s) pass; `spelling.test.ts` passes. No speed run:
 nothing normal mode runs changed.
 
+Follow-up (2026-11-30, `Sliding efficiency 12`): the halves of a split
+search run in full mode. `halfSearch` (`HalfMode::Full`) turns off the
+window, ranked keys and the relaxed puzzle and makes each level at once
+(parts 0 becomes 1); a half that ends out of disk or memory is searched
+again with the window and the whole's ranked keys and parts, never relaxed
+(`HalfMode::Windowed`), and split again as before. The halves' names leave
+the ranked, relaxed and window rows out, so no half saved by the earlier
+commits (relaxed or ranked) is taken up; those folders are not read (the
+branch was never released). At a relaxed meeting the halves on the board
+may come to more than the relaxed a + b (`asMet` takes no fewer); then the
+relaxed puzzle's halves are searched too and the shorter path kept (stage
+10's follow-up, decision 0049's Follow-up). The meeting's state is
+`BTSLSV05` (three paths: the first half on the board, the path on the
+board, the relaxed first half); `BTSLSV04` is read as the meeting with no
+half made.
+
 ## Checkpoint A: review of stages 2 and 3
 
 **Model:** Fable 5.2 High, a fresh agent.
@@ -2023,6 +2039,38 @@ the cache manager's sizes of the window's folders; the kept full search is
 told apart by its `state.bin` signature and age, not by a marker (the folders
 stay as stages 2 to 4 left them); a finished solve still deletes every saved
 search of its problem, the kept one with them.
+
+Follow-up (2026-11-30, `Sliding efficiency 12`): in Efficiency mode the
+two halves where the window search met run in full mode (stage 3's
+follow-up). At a relaxed meeting the path on the board P (the fewest moves
+through the meeting arrangement) is kept when it has the relaxed D moves
+(then the fewest); otherwise the relaxed puzzle's halves are searched too,
+replayed, and the shorter kept (P on a tie). `relaxedMoves` is D and
+`addedMoves` r = the solution's moves - D, whichever path it is: r 0 only
+for a path proven shortest. Texts: the note ("Efficiency mode found the
+solution through the relaxed puzzle ...: the goal is D moves from the start
+there, and the solution, every step a move of the board, has D + r, so it
+may be up to r longer than the shortest"), the log ("r more on the board"),
+the CLI's `relaxed:` line ("D moves in the relaxed puzzle, r more on the
+board" / "as many on the board"), `-h sliding`, the guide (solver-tab,
+command-line). Progress: `slideHalf.moves` is 0 for a half on the board at
+a relaxed meeting (not known until found; API description, `halfText`
+leaves it out); the cache manager knows the meeting signature `BTSLSV05`
+beside `BTSLSV04`. Tests: `test_slide_cells.cpp` "the halves of a relaxed
+search with a window of levels are searched on the board" (28 meetings:
+the halves' settings by `onHalf`, every path checked move by move, the
+path the shorter of the two where both are made, the board's fewest with
+D; 0.7 s) and "of more relaxed searches" (`[slow]`, 125 meetings, 4.6 s),
+"a half of a relaxed search's meeting that outgrows its room is split on
+the board" (windowed halves not relaxed, ranked, window 3; the same moves);
+`test_sliding_saved.cpp` "a relaxed search with a window of levels stopped
+in a half is carried on there" (each of the four halves, by a pause and at
+a save point: `BTSLSV05`, nothing before searched again, the same path and
+visited count; a relaxed half out of disk keeps the path on the board) and
+a `BTSLSV04` meeting read without its half; the existing texts and the
+replay case's window branch updated. Seen failing with the three core
+files of HEAD in place (71, 2 and 1 failed checks). Numbers in decision
+0049's Follow-up and the commit's report.
 
 ## Stage 11: a long run on 8 Heart, the decision record
 

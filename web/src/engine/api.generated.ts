@@ -1830,9 +1830,11 @@ export interface SolveProgress {
    * A sliding solve whose search keeps a window of levels (SlidingOptions.efficiency), once its
    * two ends have met: which half of the path it is making (first: from the start to the
    * arrangement the ends met at; second: from it to the goal), each a search of its own of so many
-   * moves, how deep that search has gone (both of its ends) and for how long it has run.
-   * searchDepth stays where the ends met meanwhile, and slidePhase and searched tell of the half's
-   * search. Null otherwise, and on other grids.
+   * moves (0 where they are not known until it is searched: a half searched on the board where the
+   * relaxed puzzle's search met, which takes that many or more), how deep that search has gone
+   * (both of its ends) and for how long it has run. searchDepth stays where the ends met
+   * meanwhile, and slidePhase and searched tell of the half's search. Null otherwise, and on other
+   * grids.
    */
   slideHalf: {
     half: 'first' | 'second';

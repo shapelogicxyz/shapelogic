@@ -383,15 +383,30 @@ SlideSearchName nameOf(const SlideBoard& board, const SlideSearch& search) {
 // the goal (SlideOutcome::Met). The path is made of two halves, each a
 // search of its own: from the start to x (a moves), and from x to the goal
 // (b moves). A half is about half as deep as the whole, so its levels are
-// far smaller: it is searched as any search is, every level kept, with its
-// path. Should even that outgrow the disk or the memory it may fill, the
-// half is searched with a window of levels in its turn, and split again.
+// far smaller: it is searched as a search without Efficiency mode's
+// settings is (HalfMode::Full: the board's own puzzle, keys as they come,
+// every level kept), with its path. Should even that outgrow the disk or
+// the memory it may fill, the half is searched with a window of levels in
+// its turn, and split again (HalfMode::Windowed).
 //
 //  - Both halves have the whole's pieces, stops and options, so their moves
 //    are the whole's. x is a moves from the start and b from the goal and
 //    no nearer (the two add up to the fewest moves, and neither half can be
 //    shorter than its end's depth without the whole being), so the halves
 //    come to a and b moves.
+//  - Where the whole was the relaxed puzzle's (SlideMeeting::relaxed), a and
+//    b are that puzzle's, and x is a relaxed arrangement, told with each
+//    small piece alone in a cell at the first of its stops there. The halves
+//    searched on the board are the fewest moves of the board from the start
+//    to that very arrangement and from it to the goal: no fewer than a and b
+//    (each move of the board is one of the relaxed puzzle), maybe more, and
+//    the path they make is the shortest through x, not always the board's
+//    shortest. Where it has more than a + b moves the relaxed puzzle's own
+//    halves are searched as well (HalfMode::Relaxed), their path replayed
+//    on the board (replayRelaxed), and the shorter of the two paths is the
+//    one given. The relaxed puzzle's a + b is never more than the board's
+//    fewest moves, so a path of a + b moves has the fewest, and one of more
+//    has at most that many more (SlideSearch::relaxedMoves, addedMoves).
 //  - The first half's goal is x as the search keeps it: the pieces the
 //    search does not tell apart may take one another's places there
 //    (SlideMeeting::alike, GoalCheck::endingAt).
@@ -400,8 +415,10 @@ SlideSearchName nameOf(const SlideBoard& board, const SlideSearch& search) {
 //    names them, which need not be where the first half left them: its
 //    states are told again, every copy as the first half left it.
 //  - Saved: the meeting is the state of the search's own folder
-//    (LevelSearch::saveMeeting), and the first half's path joins it there
-//    once it is made. Each half's search is saved in a folder of its own, as
+//    (LevelSearch::saveMeeting), and the paths made join it there as they
+//    are made (the first half on the board; of a relaxed meeting the path on
+//    the board, then the relaxed puzzle's first half). Each half's search is
+//    saved in a folder of its own, as
 //    any search is. So a search stopped in a half is carried on in that
 //    half; the folders go when the path is whole. A half that outgrew its
 //    room with every level kept and went on with a window of levels is
@@ -418,15 +435,40 @@ constexpr unsigned int kMaxSplits = 12;
 bool searchSplit(const SlideBoard& board, SlideSearch& search, unsigned int splits,
                  std::vector<SlideState>& path);
 
-// The settings of the search of one half of `whole`'s: with a window of
-// levels like the whole's or with every level kept; from both ends from
-// its first level, as the whole went (half as deep at each end, so far
-// smaller levels); as deep as it takes (the whole's depth limit is the
-// whole's); the depth the whole tells stays the whole's; its levels traced
-// as the half's.
-SlideSearch halfSearch(const SlideSearch& whole, bool windowed, const std::string& which) {
+// How the search of a half of a split search is set (halfSearch).
+enum class HalfMode : std::uint8_t {
+  // The board's own puzzle as a search without Efficiency mode's settings
+  // runs it: every level kept, no ranked keys, not the relaxed puzzle, each
+  // level made at once where the whole's were made as the disk needs.
+  Full,
+  // A Full half that outgrew the disk or the memory it may fill: the board's
+  // own puzzle still, with the whole's window, ranked keys and parts, which
+  // make it fit and leave its moves as they are (not the relaxed puzzle,
+  // whose moves are others), and split again.
+  Windowed,
+  // A half of a relaxed meeting searched in the relaxed puzzle: the whole's
+  // settings, every level kept.
+  Relaxed,
+};
+
+// The settings of the search of one half of `whole`'s (HalfMode); from both
+// ends from its first level, as the whole went (half as deep at each end,
+// so far smaller levels); as deep as it takes (the whole's depth limit is
+// the whole's); the depth the whole tells stays the whole's; its levels
+// traced as the half's.
+SlideSearch halfSearch(const SlideSearch& whole, HalfMode mode, const std::string& which) {
   SlideSearch half = whole;
-  half.window = windowed ? whole.window : 0;
+  half.window = mode == HalfMode::Windowed ? whole.window : 0;
+  if (mode != HalfMode::Relaxed) {
+    half.relaxed = false;
+  }
+  if (mode == HalfMode::Full) {
+    half.ranked = false;
+    // (a number asked for is kept: the levels are the same in any)
+    if (half.parts == 0) {
+      half.parts = 1;
+    }
+  }
   half.meetingOnly = false;
   // (a half has its own start or goal: no saved search of the whole's is its)
   half.windowFromSaved = false;
@@ -443,6 +485,9 @@ SlideSearch halfSearch(const SlideSearch& whole, bool windowed, const std::strin
   }
   half.outcome = SlideOutcome::NoPath;
   half.visited = 0;
+  half.relaxedSearch = false;
+  half.relaxedMoves = 0;
+  half.addedMoves = 0;
   half.depth = 0;
   half.diskBytes = 0;
   half.resumed = false;
@@ -464,34 +509,43 @@ void tellLog(const SlideSearch& search, LogLevel level, const std::string& text)
 }
 
 // One half of a search that was split where its two ends met (joinHalves):
-// the path of `moves` moves from `initial` to `goals`, with the pieces,
-// stops and options of `whole`, into `out`. `which` names the half for the
-// log and the trace. False when it was not made: `search` then has the
-// outcome of the half's search (stopped, out of disk or of memory) and what
-// it tells of it.
+// a path of the fewest moves from `initial` to `goals` (`moves` of them, or
+// of a relaxed meeting searched on the board at least so many), with the
+// pieces, stops and options of `whole`, into `out`. `which` names the half
+// for the log and the trace. False when it was not made: `search` then has
+// the outcome of the half's search (stopped, out of disk or of memory) and
+// what it tells of it.
 //
-// A search that keeps every level; when that outgrows the disk or the
-// memory it may fill and `splits` is not used up, a search with a window of
-// levels, split in its turn (searchSplit, which comes back here for its
-// halves: at most kMaxSplits deep). `mark` (halfMark; empty for none) is
-// then written, before what the search with every level kept saved is
-// deleted: the search with a window has saved nothing yet, and a run that
-// ends there without a save (the program killed) would otherwise leave the
-// next one to search the half with every level kept all over again, up to
-// the same end.
+// `relaxed` (HalfMode::Relaxed): searched in the relaxed puzzle, every level
+// kept, and nothing more; what such a search saved goes when it outgrew its
+// room (the path on the board is kept then: joinHalves). Else on the board
+// (HalfMode::Full); when that outgrows the disk or the memory it may fill
+// and `splits` is not used up, with a window of levels (HalfMode::Windowed),
+// split in its turn (searchSplit, which comes back here for its halves: at
+// most kMaxSplits deep). `mark` (halfMark; empty for none) is then written,
+// before what the search with every level kept saved is deleted: the search
+// with a window has saved nothing yet, and a run that ends there without a
+// save (the program killed) would otherwise leave the next one to search
+// the half with every level kept all over again, up to the same end.
 bool searchHalf(const SlideBoard& whole, const SlideState& initial, const GoalCheck& goals,
                 unsigned int moves, const std::string& which, const std::filesystem::path& mark,
-                SlideSearch& search, unsigned int splits, std::vector<SlideState>& out) {
+                SlideSearch& search, unsigned int splits, bool relaxed,
+                std::vector<SlideState>& out) {
   out.clear();
-  if (moves == 0) {
+  // (a half of the board's own puzzle at a relaxed meeting may need moves
+  // where the relaxed puzzle's has none: its arrangement is the board's)
+  if (goals.all(initial) || (moves == 0 && relaxed)) {
     out.push_back(initial);
     return true;
   }
-  // the half's name: the whole's options, its own start and goal, and that
-  // it is a half (SlideBoard::part)
+  // the half's name: the whole's options but those its mode sets, its own
+  // start and goal, and that it is a half (SlideBoard::part)
   const auto namingOf = [&](const SlideSearch& half) {
     SlideNaming naming = whole.naming;
-    naming.window = slideNaming(half, half.grid).window;
+    const SlideNaming own = slideNaming(half, half.grid);
+    naming.window = own.window;
+    naming.ranked = own.ranked;
+    naming.relaxed = own.relaxed;
     return naming;
   };
   const auto boardOf = [&](const SlideNaming& naming) {
@@ -506,13 +560,14 @@ bool searchHalf(const SlideBoard& whole, const SlideState& initial, const GoalCh
     const std::string folder = nameOf(boardOf(naming), half).folder;
     return folder.empty() ? std::filesystem::path() : std::filesystem::path(half.workDir) / folder;
   };
-  const auto run = [&](bool windowed) {
-    SlideSearch half = halfSearch(search, windowed, which);
+  const auto run = [&](HalfMode mode) {
+    SlideSearch half = halfSearch(search, mode, which);
     if (search.halves != nullptr) {
       half.onDepth = [told = search.halves](std::uint64_t depth) {
         told->depth.store(depth, std::memory_order_relaxed);
       };
     }
+    const bool windowed = mode == HalfMode::Windowed;
     if (search.onHalf) {
       search.onHalf(half, windowed);
     }
@@ -529,19 +584,19 @@ bool searchHalf(const SlideBoard& whole, const SlideState& initial, const GoalCh
   // carried on so: its search with every level kept had outgrown its room.
   // Its saved search says so, or the mark, where that run saved none.
   bool windowed = false;
-  if (splits > 0 && search.resume) {
+  if (!relaxed && splits > 0 && search.resume) {
     std::error_code ec;
-    const std::filesystem::path place = saved(halfSearch(search, true, which));
+    const std::filesystem::path place = saved(halfSearch(search, HalfMode::Windowed, which));
     windowed = (!place.empty() && std::filesystem::is_directory(place, ec)) ||
                (!mark.empty() && std::filesystem::exists(mark, ec));
   }
-  SlideSearch half = run(windowed);
+  SlideSearch half =
+      run(relaxed ? HalfMode::Relaxed : windowed ? HalfMode::Windowed : HalfMode::Full);
   const bool outgrown = (half.outcome == SlideOutcome::Disk && !half.savedUnread) ||
                         half.outcome == SlideOutcome::Memory;
-  if (out.empty() && !windowed && splits > 0 && outgrown) {
+  if (out.empty() && !relaxed && !windowed && splits > 0 && outgrown) {
     tellLog(search, LogLevel::Info,
-            "The search of the path's " + which + " (" + std::to_string(moves) +
-                " moves) ran out of the " +
+            "The search of the path's " + which + " ran out of the " +
                 (half.outcome == SlideOutcome::Disk ? "disk" : "memory") +
                 " it may fill with every level kept: it is searched again with a window of "
                 "levels, and its path made of two halves in its turn.");
@@ -555,7 +610,13 @@ bool searchHalf(const SlideBoard& whole, const SlideState& initial, const GoalCh
       std::error_code ec;
       std::filesystem::remove_all(place, ec);
     }
-    half = run(true);
+    half = run(HalfMode::Windowed);
+  } else if (out.empty() && relaxed && outgrown) {
+    // not searched again: what it saved is of no use
+    if (const std::filesystem::path place = saved(half); !place.empty()) {
+      std::error_code ec;
+      std::filesystem::remove_all(place, ec);
+    }
   }
   if (out.empty()) {
     // the arrangement the ends met at is reached from both of them
@@ -599,15 +660,70 @@ std::optional<std::vector<std::size_t>> sameBut(const SlideState& at, const Slid
   return as;
 }
 
+// The path of a search of the relaxed puzzle (SlideSearch::relaxedSearch),
+// `path`, made by the search of `board`, replayed on the board as a path of
+// the board's own moves (replayRelaxed, in the narrowest key the board's
+// arrangements fit with every stop told apart), with the moves it added.
+RelaxedReplay replayed(const SlideBoard& board, const SlideSearch& search,
+                       const std::vector<SlideState>& path) {
+  // the relaxed puzzle's tables, which tell a relaxed arrangement (the
+  // search's own: it was searched in them)
+  NamedSpace<std::uint64_t> relaxed;
+  const bool made =
+      !nameSpace(board, TableForm{.plainKeys = search.plainKeys, .ranked = true, .relaxed = true},
+                 relaxed)
+           .has_value();
+  SL_ASSERT(made && relaxed.space.relaxed);
+  RelaxedReplay replay;
+  const Tabled done =
+      eachKey(search, false, true, false,
+              [&]<class Key>(std::type_identity<Key>, bool pack, bool ranked, bool) {
+                return replayRelaxed<Key>(
+                    board, TableForm{.plainKeys = search.plainKeys, .pack = pack, .ranked = ranked},
+                    relaxed.space, path, replay);
+              });
+  // (the relaxed puzzle's tables fit a key, and these are the same tables
+  // with every stop told apart: a ranked key, or one with a code a piece)
+  SL_ASSERT(done == Tabled::Searched);
+  return replay;
+}
+
+// The path of a search of the relaxed puzzle that kept its levels, replayed
+// on the board (above), with the relaxed moves and those the replay added
+// in `search`.
+void replayPath(const SlideBoard& board, SlideSearch& search, std::vector<SlideState>& path) {
+  RelaxedReplay replay = replayed(board, search, path);
+  search.relaxedMoves = static_cast<unsigned int>(path.size() - 1);
+  search.addedMoves = replay.added;
+  path = std::move(replay.path);
+  tellLog(search, LogLevel::Info,
+          "The relaxed puzzle's path of " + std::to_string(search.relaxedMoves) +
+              " moves is replayed on the board: " +
+              (search.addedMoves == 0
+                   ? std::string("no move added, so it is a path with the fewest moves.")
+                   : std::to_string(search.addedMoves) +
+                         (search.addedMoves == 1 ? " move" : " moves") +
+                         " added, where a small piece left at one stop of a cell is needed at "
+                         "another: " +
+                         std::to_string(path.size() - 1) + " moves, at most " +
+                         std::to_string(search.addedMoves) + " more than the fewest."));
+}
+
 // The path of a search whose two ends met at `met` (a copy of
 // search.meeting), made of its two halves and joined where they met;
 // `board` is what the search worked on. Empty when a half was not searched
-// to its end: search.outcome then says why, as it does of any search.
+// to its end: search.outcome then says why, as it does of any search. Of a
+// relaxed meeting, the shorter of the path the halves searched on the board
+// make and, where that has more moves than the relaxed puzzle's, the
+// relaxed puzzle's halves replayed on the board, with the relaxed moves and
+// how many more the path has in `search` (see above).
 void joinHalves(const SlideBoard& board, SlideSearch& search, const SlideMeeting& met,
                 unsigned int splits, std::vector<SlideState>& path) {
   path.clear();
   const std::size_t n = board.initial.places.size();
   SL_ASSERT(met.alike.size() == n);
+  const bool relaxed = met.relaxed;
+  const unsigned int fewest = met.fromStart + met.fromGoal;
 
   // the arrangement the ends met at, and where each piece may end to make
   // it: its own place there and those of the pieces kept as one with it
@@ -649,10 +765,17 @@ void joinHalves(const SlideBoard& board, SlideSearch& search, const SlideMeeting
   // a half without a move leaves the other the whole search: a window of
   // levels would only meet where this one did
   const unsigned int deeper = met.fromStart == 0 || met.fromGoal == 0 ? 0 : splits;
+  const std::string a = std::to_string(met.fromStart);
+  const std::string b = std::to_string(met.fromGoal);
   tellLog(search, LogLevel::Info,
-          "The path is made of two halves: " + std::to_string(met.fromStart) +
-              " moves from the start to the arrangement the two ends met at, and " +
-              std::to_string(met.fromGoal) + " moves from it to the goal.");
+          relaxed ? "The path is made of two halves searched on the board itself, not in the "
+                    "relaxed puzzle: from the start to the arrangement the two ends met at (" +
+                        a + " moves in the relaxed puzzle, as many or more on the board), and "
+                        "from it to the goal (" +
+                        b + " in the relaxed puzzle)."
+                  : "The path is made of two halves: " + a +
+                        " moves from the start to the arrangement the two ends met at, and " + b +
+                        " moves from it to the goal.");
 
   // The search's own folder: with the meeting, or, where that could not be
   // written, with the search as it was last saved while it ran.
@@ -681,15 +804,16 @@ void joinHalves(const SlideBoard& board, SlideSearch& search, const SlideMeeting
   };
 
   // A half has as many moves as its end of the search was deep: no nearer
-  // (see above), and no farther (the meeting is in that level). So it is
-  // of a meeting this run found, always; one read back from a saved search
-  // is taken up only as what that search must have written, but resume can
+  // (see above), and no farther (the meeting is in that level); searched on
+  // the board at a relaxed meeting (`onBoard`), no fewer. So it is of a
+  // meeting this run found, always; one read back from a saved search is
+  // taken up only as what that search must have written, but resume can
   // check its depths only so far without a search, and a damaged file may
   // still name wrong ones. That saved search is then not carried on: it is
   // kept as it is, as one that cannot be read is (decision 0041).
-  const auto asMet = [&](const std::vector<SlideState>& half, bool firstHalf) {
-    const unsigned int moves = firstHalf ? met.fromStart : met.fromGoal;
-    if (half.size() == std::size_t{moves} + 1) {
+  const auto asMet = [&](const std::vector<SlideState>& half, bool firstHalf, bool onBoard) {
+    const std::size_t moves = firstHalf ? met.fromStart : met.fromGoal;
+    if (half.size() == moves + 1 || (relaxed && onBoard && half.size() > moves + 1)) {
       return true;
     }
     SL_ASSERT(search.resumed && !folder.empty());
@@ -705,83 +829,194 @@ void joinHalves(const SlideBoard& board, SlideSearch& search, const SlideMeeting
     return false;
   };
 
-  // The first half: made by an earlier run, or searched now and kept. One
-  // read back is taken only as what it must be: as many states of as many
-  // pieces, from the start to the arrangement the ends met at.
-  std::vector<SlideState> first;
-  SavedSearch state;
-  const bool kept = !met.saved.empty() && readState(met.saved, state, true) && state.met;
-  const auto whole = [&](const std::vector<SlideState>& half) {
-    const std::vector<unsigned int> each = [&] {
-      std::vector<unsigned int> own(n);
-      for (std::size_t i = 0; i < n; i++) {
-        own[i] = static_cast<unsigned int>(i);
-      }
-      return own;
-    }();
-    return half.size() == std::size_t{met.fromStart} + 1 &&
+  // A path read back from the meeting's state is taken only as what it must
+  // be: as many states of as many pieces, from `from` to `to` (which copy of
+  // a piece sits where aside, at the meeting), of `moves` moves, or of at
+  // least so many (`atLeast`: searched on the board at a relaxed meeting).
+  const std::vector<unsigned int> each = [&] {
+    std::vector<unsigned int> own(n);
+    for (std::size_t i = 0; i < n; i++) {
+      own[i] = static_cast<unsigned int>(i);
+    }
+    return own;
+  }();
+  const auto made = [&](const std::vector<SlideState>& half, const SlideState& from,
+                        const std::optional<SlideState>& to, std::size_t moves, bool atLeast) {
+    return !half.empty() && (atLeast ? half.size() >= moves + 1 : half.size() == moves + 1) &&
            std::ranges::all_of(half,
                                [&](const SlideState& st) { return st.places.size() == n; }) &&
-           sameBut(board.initial, half.front(), each).has_value() &&
-           sameBut(at, half.back(), met.alike).has_value();
+           sameBut(from, half.front(), each).has_value() &&
+           (to ? sameBut(*to, half.back(), met.alike).has_value() : board.goals.all(half.back()));
   };
-  if (kept && whole(state.firstHalf)) {
-    first = std::move(state.firstHalf);
+
+  // Two halves joined at the meeting. The second begins with the copies of
+  // a piece where the meeting names them (its first state is `at`); the
+  // first left each at one of those places, not always the same one: every
+  // state of the second is told with the copy the first left there. Nothing
+  // when the first does not end at the meeting.
+  const auto joined = [&](std::vector<SlideState> first, const std::vector<SlideState>& second)
+      -> std::optional<std::vector<SlideState>> {
+    const std::optional<std::vector<std::size_t>> as = sameBut(at, first.back(), met.alike);
+    if (!as) {
+      return std::nullopt;
+    }
+    for (std::size_t k = 1; k < second.size(); k++) {
+      SlideState st = first.back();
+      for (std::size_t i = 0; i < n; i++) {
+        const Place& p = second[k].places[i];
+        Place& told = st.places[(*as)[i]];
+        told.x = p.x;
+        told.y = p.y;
+        told.z = p.z;
+      }
+      first.push_back(std::move(st));
+    }
+    return first;
+  };
+
+  // What of the path an earlier run made, kept in the meeting's state; what
+  // this run makes joins it there, with what was visited so far, so that a
+  // run carried on counts as this one.
+  SavedSearch state;
+  const bool kept = !met.saved.empty() && readState(met.saved, state, true) && state.met;
+  const auto keep = [&](const char* what) {
+    if (!kept) {
+      return;
+    }
+    state.visited = search.visited;
+    if (!writeState(met.saved, state)) {
+      tellLog(search, LogLevel::Warning,
+              std::string("The ") + what + " could not be saved in " + met.saved +
+                  ": a search carried on after a stop makes it again.");
+    }
+  };
+
+  // The path of the halves searched on the board itself.
+  std::vector<SlideState> onBoard;
+  if (kept && relaxed && made(state.boardPath, board.initial, std::nullopt, fewest, true)) {
+    onBoard = std::move(state.boardPath);
     tellLog(search, LogLevel::Info,
-            "The first half of the path was made by an earlier run: the search goes on with "
-            "the second.");
+            "The path searched on the board was made by an earlier run: the search goes on with "
+            "the relaxed puzzle's halves.");
   } else {
-    begin(1, met.fromStart);
-    if (!searchHalf(board, board.initial, atMeeting, met.fromStart, "first half",
-                    halfMark("first-half"), search, deeper, first)) {
+    // The first half: made by an earlier run, or searched now and kept.
+    std::vector<SlideState> first;
+    if (kept && made(state.firstHalf, board.initial, at, met.fromStart, relaxed)) {
+      first = std::move(state.firstHalf);
+      tellLog(search, LogLevel::Info,
+              "The first half of the path was made by an earlier run: the search goes on with "
+              "the second.");
+    } else {
+      // (searched on the board at a relaxed meeting, its moves are not known yet)
+      begin(1, relaxed ? 0 : met.fromStart);
+      if (!searchHalf(board, board.initial, atMeeting, met.fromStart, "first half",
+                      halfMark("first-half"), search, deeper, false, first)) {
+        cut();
+        return;
+      }
+      if (!asMet(first, true, true)) {
+        return;
+      }
+      state.firstHalf = first;
+      keep("first half of the path");
+    }
+    std::vector<SlideState> second;
+    begin(2, relaxed ? 0 : met.fromGoal);
+    if (!searchHalf(board, at, board.goals, met.fromGoal, "second half", halfMark("second-half"),
+                    search, deeper, false, second)) {
       cut();
       return;
     }
-    if (!asMet(first, true)) {
+    if (!asMet(second, false, true)) {
       return;
     }
-    if (kept) {
-      // with what it visited, so that a run carried on counts as this one
-      state.firstHalf = first;
-      state.visited = search.visited;
-      if (!writeState(met.saved, state)) {
-        tellLog(search, LogLevel::Warning,
-                "The first half of the path could not be saved in " + met.saved +
-                    ": a search carried on after a stop makes it again.");
+    std::optional<std::vector<SlideState>> both = joined(std::move(first), second);
+    // the first half ends at the arrangement the second begins with
+    SL_ASSERT(both.has_value());
+    // NOLINTNEXTLINE(bugprone-unchecked-optional-access): asserted just above
+    onBoard = std::move(*both);
+  }
+
+  if (!relaxed) {
+    SL_ASSERT(onBoard.size() == std::size_t{fewest} + 1);
+  } else if (onBoard.size() > std::size_t{fewest} + 1) {
+    // More moves than the relaxed puzzle's: the path need not be the
+    // board's shortest (the meeting may lie off every shortest path of the
+    // board). The relaxed puzzle's own halves, replayed on the board, may
+    // come to fewer: searched too (each with every level kept and no more;
+    // one that outgrows its room leaves the path on the board as it is).
+    state.boardPath = onBoard;
+    keep("path searched on the board");
+    tellLog(search, LogLevel::Info,
+            "The path searched on the board has " + std::to_string(onBoard.size() - 1) +
+                " moves, more than the relaxed puzzle's " + std::to_string(fewest) +
+                ": the relaxed puzzle's halves are searched as well, and their path replayed "
+                "on the board; the shorter path is kept.");
+    // false when the relaxed puzzle's half was not made: cut short (the
+    // search ends so) or out of room (the path on the board is kept)
+    bool fits = true;
+    const auto relaxedHalf = [&](bool firstHalf, std::vector<SlideState>& out) {
+      const unsigned int moves = firstHalf ? met.fromStart : met.fromGoal;
+      begin(firstHalf ? 1 : 2, moves);
+      if (searchHalf(board, firstHalf ? board.initial : at, firstHalf ? atMeeting : board.goals,
+                     moves,
+                     firstHalf ? "first half in the relaxed puzzle"
+                               : "second half in the relaxed puzzle",
+                     {}, search, 0, true, out)) {
+        return asMet(out, firstHalf, false);
+      }
+      if (search.outcome == SlideOutcome::Stopped || search.savedUnread) {
+        cut();
+        return false;
+      }
+      tellLog(search, LogLevel::Info,
+              std::string("The search of the relaxed puzzle's ") +
+                  (firstHalf ? "first" : "second") + " half ran out of the " +
+                  (search.outcome == SlideOutcome::Disk ? "disk" : "memory") +
+                  " it may fill: the path searched on the board is kept.");
+      search.outcome = SlideOutcome::Found;
+      search.error.clear();
+      search.saved = false;
+      search.diskHeldToFree = false;
+      fits = false;
+      return false;
+    };
+    std::vector<SlideState> first;
+    if (kept && made(state.relaxedFirstHalf, board.initial, at, met.fromStart, false)) {
+      first = std::move(state.relaxedFirstHalf);
+    } else if (relaxedHalf(true, first)) {
+      state.relaxedFirstHalf = first;
+      keep("relaxed puzzle's first half of the path");
+    } else if (fits) {
+      return;
+    }
+    std::vector<SlideState> second;
+    const bool madeSecond = fits && relaxedHalf(false, second);
+    if (fits && !madeSecond) {
+      return;
+    }
+    // (a relaxed puzzle's half without a move is the start as it is, which
+    // need not be the meeting told with its small pieces at their first
+    // stops: no path of the relaxed puzzle is joined then)
+    const std::optional<std::vector<SlideState>> both =
+        fits ? joined(std::move(first), second) : std::nullopt;
+    if (both) {
+      RelaxedReplay replay = replayed(board, search, *both);
+      tellLog(search, LogLevel::Info,
+              "The relaxed puzzle's path of " + std::to_string(fewest) +
+                  " moves is replayed on the board: " + std::to_string(replay.path.size() - 1) +
+                  " moves, against " + std::to_string(onBoard.size() - 1) +
+                  " searched on the board through the arrangement the ends met at.");
+      if (replay.path.size() < onBoard.size()) {
+        onBoard = std::move(replay.path);
       }
     }
   }
-  std::vector<SlideState> second;
-  begin(2, met.fromGoal);
-  if (!searchHalf(board, at, board.goals, met.fromGoal, "second half", halfMark("second-half"),
-                  search, deeper, second)) {
-    cut();
-    return;
+  path = std::move(onBoard);
+  if (relaxed) {
+    search.relaxedMoves = fewest;
+    search.addedMoves = static_cast<unsigned int>(path.size() - 1 - fewest);
   }
-  if (!asMet(second, false)) {
-    return;
-  }
-
-  // Joined at the meeting. The second half begins with the copies of a
-  // piece where the meeting names them (its first state is `at`); the first
-  // left each at one of those places, not always the same one: every state
-  // of the second half is told with the copy the first half left there.
-  const std::optional<std::vector<std::size_t>> as = sameBut(at, first.back(), met.alike);
-  // the first half ends at the arrangement the second begins with
-  SL_ASSERT(as.has_value());
-  path = std::move(first);
-  for (std::size_t k = 1; k < second.size(); k++) {
-    SlideState st = path.back();
-    for (std::size_t i = 0; i < n; i++) {
-      const Place& p = second[k].places[i];
-      Place& told = st.places[(*as)[i]];
-      told.x = p.x;
-      told.y = p.y;
-      told.z = p.z;
-    }
-    path.push_back(std::move(st));
-  }
-  SL_ASSERT(path.size() == std::size_t{met.fromStart} + met.fromGoal + 1);
   search.outcome = SlideOutcome::Found;
   search.saved = false;
   search.error.clear();
@@ -797,47 +1032,13 @@ void joinHalves(const SlideBoard& board, SlideSearch& search, const SlideMeeting
   }
   tellLog(search, LogLevel::Info,
           "The two halves of the path are joined: " + std::to_string(path.size() - 1) +
-              " moves from the start to the goal.");
-}
-
-// The path of a search of the relaxed puzzle (SlideSearch::relaxedSearch),
-// made by the search of `board` (its two halves joined where they were),
-// replayed on the board as a path of the board's own moves (replayRelaxed,
-// in the narrowest key the board's arrangements fit with every stop told
-// apart), with the relaxed moves and those the replay added in `search`.
-void replayPath(const SlideBoard& board, SlideSearch& search, std::vector<SlideState>& path) {
-  // the relaxed puzzle's tables, which tell a relaxed arrangement (the
-  // search's own: it was searched in them)
-  NamedSpace<std::uint64_t> relaxed;
-  const bool made =
-      !nameSpace(board, TableForm{.plainKeys = search.plainKeys, .ranked = true, .relaxed = true},
-                 relaxed)
-           .has_value();
-  SL_ASSERT(made && relaxed.space.relaxed);
-  RelaxedReplay replay;
-  const Tabled done =
-      eachKey(search, false, true, false,
-              [&]<class Key>(std::type_identity<Key>, bool pack, bool ranked, bool) {
-                return replayRelaxed<Key>(
-                    board, TableForm{.plainKeys = search.plainKeys, .pack = pack, .ranked = ranked},
-                    relaxed.space, path, replay);
-              });
-  // (the relaxed puzzle's tables fit a key, and these are the same tables
-  // with every stop told apart: a ranked key, or one with a code a piece)
-  SL_ASSERT(done == Tabled::Searched);
-  search.relaxedMoves = static_cast<unsigned int>(path.size() - 1);
-  search.addedMoves = replay.added;
-  path = std::move(replay.path);
-  tellLog(search, LogLevel::Info,
-          "The relaxed puzzle's path of " + std::to_string(search.relaxedMoves) +
-              " moves is replayed on the board: " +
-              (search.addedMoves == 0
-                   ? std::string("no move added, so it is a path with the fewest moves.")
-                   : std::to_string(search.addedMoves) +
-                         (search.addedMoves == 1 ? " move" : " moves") +
-                         " added, where a small piece left at one stop of a cell is needed at "
-                         "another: " +
-                         std::to_string(path.size() - 1) + " moves, at most " +
+              " moves from the start to the goal." +
+              (!relaxed ? std::string()
+               : search.addedMoves == 0
+                   ? " As many as the relaxed puzzle's, which no path of the board has fewer "
+                     "than: a path with the fewest moves."
+                   : " The relaxed puzzle's goal is " + std::to_string(fewest) +
+                         " moves from its start, and no path of the board has fewer: at most " +
                          std::to_string(search.addedMoves) + " more than the fewest."));
 }
 
@@ -1293,8 +1494,9 @@ std::optional<Separation> findSlidePath(const Puzzle& puzzle, const Problem& pro
     // met, the path made of its two halves.
     const SlideBoard board{puzzle, problem, tray, cells, outlines, naming, initial, goals, stops};
     searched = searchSplit(board, search, kMaxSplits, path);
-    // the relaxed puzzle's path, replayed as the board's
-    if (searched && search.relaxedSearch && !path.empty()) {
+    // the relaxed puzzle's path, replayed as the board's (a path made of
+    // the halves of a meeting is the board's already: joinHalves)
+    if (searched && search.relaxedSearch && !path.empty() && !search.meeting) {
       replayPath(board, search, path);
     }
   }

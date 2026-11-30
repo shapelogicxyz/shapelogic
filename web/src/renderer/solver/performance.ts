@@ -161,7 +161,10 @@ export type SlideHalf = NonNullable<SolveProgress['slideHalf']>;
  * moves, searched 52 deep (4 min 12 s)."
  */
 export function halfText(h: SlideHalf, met: number): string {
-  return `The two ends met after ${unit(met, 'move')}. Making the path: its ${h.half} half, ${unit(h.moves, 'move')}, searched ${String(h.depth)} deep (${counterText(h.ms)}).`;
+  // (no moves told: a half searched on the board where the relaxed puzzle's
+  // ends met, whose moves are known once it is searched)
+  const moves = h.moves > 0 ? `, ${unit(h.moves, 'move')}` : '';
+  return `The two ends met after ${unit(met, 'move')}. Making the path: its ${h.half} half${moves}, searched ${String(h.depth)} deep (${counterText(h.ms)}).`;
 }
 
 /** The same, short, for the 3D view's tag: "making the path, first half". */

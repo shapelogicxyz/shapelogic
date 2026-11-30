@@ -65,10 +65,12 @@ const MAKING_NAME = /^(slide-[0-9a-f]{16})\.making$/;
 
 /**
  * The signatures of a sliding search's state.bin (slide_saved.cpp) that are
- * Efficiency mode's: a window of levels, and the meeting of its two ends.
+ * Efficiency mode's: a window of levels, and the meeting of its two ends
+ * (BTSLSV05; BTSLSV04 as builds before its halves were searched on the
+ * board wrote it).
  */
-const WINDOW_STATES = new Set(['BTSLSV03', 'BTSLSV04']);
-const MEETING_STATE = 'BTSLSV04';
+const MEETING_STATES = new Set(['BTSLSV04', 'BTSLSV05']);
+const WINDOW_STATES = new Set(['BTSLSV03', ...MEETING_STATES]);
 
 /** The files a system's file browser leaves in a folder it showed. */
 const SYSTEM_NAME = /^(\.DS_Store|Thumbs\.db|desktop\.ini)$/i;
@@ -432,7 +434,9 @@ async function keptBesideEfficiency(roots: readonly string[]): Promise<string[]>
   if (!states.some((st) => st !== null && WINDOW_STATES.has(st.sig))) {
     return [];
   }
-  const meetings = states.filter((st) => st?.sig === MEETING_STATE).map((st) => st?.time ?? 0);
+  const meetings = states
+    .filter((st) => st !== null && MEETING_STATES.has(st.sig))
+    .map((st) => st?.time ?? 0);
   return roots.filter((_, i) => {
     const st = states[i];
     return (

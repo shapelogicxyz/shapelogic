@@ -240,23 +240,29 @@ symmetry and color ones:
   - keeps only its newest three moves at each end on disk, not every move
     it has made, and where the two ends meet finds the path as two much
     smaller searches, from the start to where they met and from there to
-    the goal. The number of moves is the same.
+    the goal. Those two run as a search without Efficiency mode would, on
+    the board itself: the shortest path through the point where the ends
+    met.
   - numbers each arrangement in 64 bits where the board is made of the
     grid's cells, with blocks that fill whole cells and small pieces that
     sit in one cell each: half the memory and smaller files.
   - lets a small piece that is alone in a cell, with no block there, be
     anywhere in that cell (the *relaxed puzzle*): about a third fewer
-    arrangements. Its path is then played on the board, adding a move
-    wherever a small piece has to go to another place in its cell first,
-    so every step of the solution is a real move.
+    arrangements. The two smaller searches are made on the board itself,
+    so every step of the solution is a real move. Where their path has
+    more moves than the relaxed puzzle needs, the relaxed puzzle's own path
+    is played on the board as well, adding a move wherever a small piece
+    has to go to another place in its cell first, and the shorter of the
+    two is the solution.
   - makes each move in several passes when the disk is short, instead of
     stopping: slower, but it goes on.
 
   What it gives up: with the relaxed puzzle a solution may have a few more
-  moves than the fewest. When moves were added, the message at the end of
-  the solve says how many: the solution is at most that many moves longer
-  than the shortest. When none were added, nothing is said, and the solution
-  has the fewest moves (on the grid's stops, as with optimized paths).
+  moves than the fewest. When it has more moves than the relaxed puzzle
+  needs, the message at the end of the solve says how many: the solution is
+  at most that many moves longer than the shortest. When it has no more,
+  nothing is said, and the solution has the fewest moves (on the grid's
+  stops, as with optimized paths).
 - **Solver type**: the **Sliding Puzzle Solver**, the only one. Each start
   is searched for the fewest moves to the goal with no limit on the
   arrangements it looks at: it either finds the fewest moves or proves there
@@ -342,8 +348,9 @@ to carry it on as it was, or **Abort**, then **Solve**, to search in
 In **Efficiency mode** the two ends of the search meet before there is a
 path. The search then goes no deeper: the **Performance Analysis** shows,
 in place of the move under way, which half of the path is being made, how
-many moves it has, how deep its search has gone and for how long it has
-run, and it estimates no moves to come. The Details line says the same.
+many moves it has (with the relaxed puzzle, not until it is found), how
+deep its search has gone and for how long it has run, and it estimates no
+moves to come. The Details line says the same.
 
 ### Options for stacking puzzles
 

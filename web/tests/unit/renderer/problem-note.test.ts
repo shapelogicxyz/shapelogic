@@ -94,7 +94,7 @@ describe('the solver’s notes of a finished run', () => {
       'Every reachable stacking was searched: this puzzle has no solution.',
       'Every reachable arrangement was searched: this puzzle has no solution with the current settings.',
       'Every arrangement optimized paths reach was searched: with the pieces stopping only on a 2-cell grid, none reaches the goal.',
-      'Efficiency mode found the solution in the relaxed puzzle, where a small piece alone in a cell may be anywhere in it, and made its path one of the board’s own moves: its 55 moves there needed 1 move more on the board, so the solution of 56 moves may be up to 1 move longer than the shortest.',
+      'Efficiency mode found the solution through the relaxed puzzle, where a small piece alone in a cell may be anywhere in it: the goal is 55 moves from the start there, and the solution, every step a move of the board, has 56, so it may be up to 1 move longer than the shortest.',
     ]) {
       expect(noteIsTrouble(note)).toBe(false);
     }

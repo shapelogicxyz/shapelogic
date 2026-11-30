@@ -215,3 +215,81 @@ relaxed puzzle's may be fewer).
   a level made in 8 parts takes 8 times its moves' time, so parts buy about
   4 moves; Efficiency mode's memory is a little higher while its levels
   are in memory.
+
+## Follow-up (2026-11-30): the halves are searched in full mode
+Once the window search has met, the two halves of the path (start to the
+meeting arrangement x, x to the goal) are now searched as a search without
+Efficiency mode's settings would be (`HalfMode::Full` in
+`sliding_search.cpp`): the board's own puzzle (not relaxed), no ranked
+keys, no window, every level kept for tracing back, each level made at once
+(parts 0 becomes 1; a number asked for is kept), from both ends with the
+whole's nested slides and optimized paths. A half is about half as deep at
+each end, so it is small and quick, and the search space is small enough to
+ask for the most exact path through x. The reactive fallback stays: only a
+half that ends out of disk or memory is searched again with the window and
+the whole's ranked keys and parts (`HalfMode::Windowed`: they make it fit
+and leave its moves alone; never the relaxed puzzle, whose moves are
+others) and split again, at most `kMaxSplits` deep. A plain
+`--slide-window` search's halves are the searches they were (same names,
+same levels); with Efficiency mode off nothing changes.
+
+**Where the whole was the relaxed puzzle's.** Then x is a relaxed
+arrangement (each small piece alone in a cell at the first stop of its
+class there) and a + b = D is the relaxed puzzle's fewest moves, a lower
+bound of the board's. The halves on the board are the board's fewest moves
+start → x and x → goal, so their path P has at least D moves, and is the
+shortest through that one arrangement, not always the board's shortest (x
+need not lie on a shortest path of the board). The rule:
+- |P| = D: P has the fewest moves (D bounds every path of the board from
+  below); nothing more is searched.
+- |P| > D: the relaxed puzzle's own halves are searched as well
+  (`HalfMode::Relaxed`, every level kept, the earlier builds' halves), their
+  path replayed on the board as stage 8 does, and the shorter of the two
+  paths is the solution (P on a tie). A relaxed half that outgrows its room
+  is not split: P is kept.
+- `relaxedMoves` = D and `addedMoves` = r = |solution| − D, whichever path
+  it is, so "at most r more than the fewest" is true of it, and r = 0 only
+  for a path proven shortest. The session's note, its log line, the CLI's
+  `relaxed:` line ("D moves in the relaxed puzzle, r more on the board")
+  and `--json` say so; the guide and `-h sliding` say what the halves do.
+- So the solution is never longer than the earlier builds' (the relaxed
+  halves replayed): equal to it where both are made, and D, which no path
+  is under, where P alone is.
+
+Why both and not one: on the generated cell boards the path through x and
+the replayed relaxed path each win on some boards. Over the quick and slow
+test boards (153 meetings of the relaxed puzzle's search), P had D moves
+on 114, the relaxed halves were searched on 39: the replay was shorter on
+17, as long on 22; the board's fewest were reached on 151. With the relaxed
+halves searched on every board (a scratch build), P was shorter than the
+replay on 1 of 153 and the replay shorter on 17. 6 Heart's problem 2 is
+one where the replay wins: P 57 moves, the replay 56 (D 55), so 56 as
+before.
+
+**Saved.** The meeting is written as `BTSLSV05`: after the pieces kept as
+one, three paths (each a count and its states, 0 until made): the first
+half on the board, the whole path on the board (kept while the relaxed
+halves are searched), and the relaxed puzzle's first half. A pause in any
+of the four halves carries on there with nothing made before searched
+again. A `BTSLSV04` meeting (written by the earlier, unreleased builds of
+this branch) is read as the meeting with nothing of its path made: its
+first half was searched with the whole's keys and puzzle and is searched
+again on the board. The halves on the board are named without the ranked,
+relaxed and window rows, so they never take up a half those builds saved
+(relaxed or ranked); such old half folders are not carried on and stay
+until the solve ends or the cache manager deletes them. The relaxed
+puzzle's halves keep the names they had, being the same searches. The
+cache manager lists `BTSLSV05` (and `BTSLSV04`) meetings as the mode's.
+The progress (`SlideHalfProgress`, API `slideHalf.moves`) tells 0 moves
+for a half on the board at a relaxed meeting (not known until it is
+found); the Performance Analysis then leaves the count out.
+
+Measured (release, one run at a time; 6 Heart's three problems with
+`--slide-efficiency`, a scratch copy of the user's file): 50, 56 (D 55,
+r 1) and 47 moves, as before. The halves alone (from the line saying the
+path is made of two halves to the one saying they are joined) took 0.23,
+0.67 and 0.19 s against 0.18, 0.27 and 0.17 s before (problem 2 searches
+both pairs of halves: P 57, the replay 56); the whole solve 4.8 to 5.0,
+8.4 to 8.7 and 3.3 s against 4.6 to 4.7, 8.1 and 3.3 to 3.6 s, of
+which the search to the meeting (`--slide-meeting-only`) is 4.6, 8.1 and
+3.2 s.
