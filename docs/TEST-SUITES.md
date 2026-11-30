@@ -11,24 +11,29 @@ understood and the run's result was good.
 to sl), on a MacBook Air M4 (4 performance and 6 efficiency cores, 32 GB),
 nothing else running. Builds were warm unless a row says otherwise. Each
 suite ran alone, one after another. Times are wall clock, in seconds, with
-minutes beside the long ones.
+minutes beside the long ones. The rows marked * were measured again on
+2026-11-29 and 30 on `feature/slide-efficiency` (the runs its stages
+recorded in docs/SLIDE-EFFICIENCY-PLAN.md): its new `[window]`, `[cells]`,
+`[relaxed]` and `[parts]` cases made the unit suites longer, and `just
+site-demo` had no row. The gate's tables below are still those of
+2026-11-27.
 
 ## The suites
 
 | Suite | Command | Time | What it checks |
 |---|---|---|---|
 | Names guard | `just check-names` | 0 s | no tracked file uses a name from before the rename to sl |
-| Unit, contract, CLI, Python, quick regression | `just test` | 79 s | ctest without the `[slow]` cases: the unit shards, the contract suite, the CLI text test, the Python module, `api-docs`, `regression-fast` |
-| Everything in ctest | `just test-all` | 239 s (4.0 min) | the same with every `[slow]` case, one ctest test each |
+| Unit, contract, CLI, Python, quick regression | `just test` | 88 s * | ctest without the `[slow]` cases: the unit shards, the contract suite, the CLI text test, the Python module, `api-docs`, `regression-fast` |
+| Everything in ctest | `just test-all` | 262 s (4.4 min) * | the same with every `[slow]` case, one ctest test each |
 | Everything in ctest, release build | `just test-all release` | 67 s | the same on the release preset (the gate runs it twice) |
-| Address and undefined-behavior sanitizers | `just test-asan` | 805 s (13.4 min) | the whole ctest set on the asan build; the longest suite |
-| ThreadSanitizer | `just test-tsan` | 355 s (5.9 min) | the `[parallel]` cases, then the contract suite against the TSan engine |
+| Address and undefined-behavior sanitizers | `just test-asan` | 893 s (14.9 min) * | the whole ctest set on the asan build; the longest suite |
+| ThreadSanitizer | `just test-tsan` | 430 s (7.2 min) * | the `[parallel]` cases, then the contract suite against the TSan engine |
 | Python module | `just python-test` | 4 s | `python/tests` on the dev module |
 | Python wheel | `just python-wheel` | 40 s | the wheel built, installed in a fresh venv, tested there |
 | Regression, all tiers | `just regress --tier all` | 5 s | the solver's answers against the recorded ones, all threads |
 | Regression, sliding tier | `just regress --tier sliding` | 54 s | the sliding-game solver, all threads |
 | Regression text | `just regress-text --tier all` | 18 s | the CLI's text output against the recorded runs, byte for byte |
-| Check | `just check` | 173 s (2.9 min) | the names guard, then clang-tidy over 226 files |
+| Check | `just check` | 255 s (4.3 min) * | the names guard, then clang-tidy over every C++ source (226 files on 2026-11-27) |
 | Web static checks | `just app-check` | 16 s | tsc, ESLint, Prettier |
 | Web unit and engine tests | `just app-test` | 29 s | Vitest: the unit tests and the tests against the release engine |
 | End to end | `just app-e2e` | 150 s (2.5 min) | every Playwright spec, 161 tests, side by side |
@@ -36,6 +41,8 @@ minutes beside the long ones.
 | Packaged app build | `just app-dist --dir` | 11 s | builds the unpacked app (needed by the smoke test) |
 | Packaged app smoke | `just app-smoke` | 3 s | the packaged app starts and works |
 | Site | `just site-build` | 8 s | the site and guide build, link check, Help URLs, the demo-is-current test |
+| Site demo | `just site-demo` | 35 s * | the demo rebuilt: the engine as WebAssembly under the renderer (needs Emscripten); after any change to `core/`, `engine/`, `api/` or `web/src` |
+| Site demo, check | `just site-demo --check` | 41 s * | the demo built, then driven in Chrome through its tabs and every puzzle type's example, failing on a page error |
 | BurrTools comparison | `just burrtools-compare` | 7 s | speed and counts against upstream on every puzzle both can solve, best of 3, 1 and 10 threads |
 | Speed benchmark | `just bench` | 18 s | the default set against upstream, best of 5, 1 and 10 threads |
 
@@ -66,11 +73,11 @@ they took inside the gate: `--threads 1` 21 s; `--solver crowell` 3 s and
 
 | Command | Time | Runs |
 |---|---|---|
-| `just test` | 79 s | the ctest set without `[slow]` (see the table above) |
-| `just test-all [preset]` | 239 s dev, 67 s release | the whole ctest set |
-| `just test-asan` | 805 s | `just test-all asan` (an alias) |
+| `just test` | 88 s | the ctest set without `[slow]` (see the table above) |
+| `just test-all [preset]` | 262 s dev, 67 s release | the whole ctest set |
+| `just test-asan` | 893 s | `just test-all asan` (an alias) |
 | `just app-e2e` | 150 s + 6 s | every spec, then the timed test (`just app-e2e-timed`) alone; with spec names only those, and no timed test |
-| `just check` | 173 s | `just check-names`, then clang-tidy |
+| `just check` | 255 s | `just check-names`, then clang-tidy |
 | `just gate` (default groups) | 2452 s (40.9 min) | `build`, `unit`, `sanitizers`, `python`, `regression`, `app`, `check`: 26 suites |
 | `just gate all` | 2627 s (43.8 min) | the default groups plus `e2e`, `site`, `dist` and `burrtools` (175 s more) |
 | `just gate <groups>` | the sum of its groups | only the groups named |

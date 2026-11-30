@@ -211,7 +211,7 @@ From AGENTS.md, CLAUDE.md and the user's standing instructions.
 - [x] Checkpoint B: review of stages 5 to 8 (Fable 5.2 High; fixes under stage 8)
 - [x] Stage 9: levels made in parts (Fable 5.2 High)
 - [x] Stage 10: Efficiency mode in the app (Opus 5.5 High)
-- [ ] Stage 11: a long run on 8 Heart, the decision record (Opus 5.5 High)
+- [x] Stage 11: a long run on 8 Heart, the decision record (Opus 5.5 High)
 
 ---
 
@@ -2068,3 +2068,77 @@ search of its problem, the kept one with them.
 app, from 0 or carried on from the paused search (stage 4).
 
 **Commit message.** `Sliding efficiency 11: measured on 8 Heart; decision record`
+
+Done (2026-11-30): measured on Board 1 (a copy of `tmp/Abe.1 to 8
+Heart.xmpuzzle`), release build of HEAD 56b3da8 (`just build release`: no
+work to do), one run at a time with nothing beside it, each in a scratch
+`SHAPELOGIC_SLIDE_DIR` of its own (`SHAPELOGIC_SLIDE_DISK_GB=330`), the
+default 2 GB of memory for the sets, ten threads; `-d -q --solver sliding -o
+0 --nested-slides --optimized-paths --slide-trace --slide-max-depth N`, with
+and without `--slide-efficiency`; stopped at 140 and carried on. The full
+search was carried on to 180 (4.8 hours in all), Efficiency mode to 186
+(stopped after its goal level 93 was saved, 5.7 hours in all; its depth
+limit was 190), both left there and their folders deleted. Logs and the
+runner (`run.py`: the trace timestamped, the folder's `du`, the RSS and the
+free disk every 5 s; `table.py`, `saves.py`, `levels.py`) in
+`tmp/slide-efficiency/stage11/`, the levels in `full-levels.json` and
+`eff-levels.json` beside `model4.py`. Full / Efficiency: 140 moves 1,144 /
+822 s, 1.63 / 1.15 billion visited, the folder at its most 16.4 / 1.5 GB,
+RSS 5.4 / 3.8 GB; 160: 4,558 / 3,441 s, 6.36 / 4.67 billion, 56.3 / 7.7
+GB; 172: 10,123 / 7,921 s, 14.1 / 10.6 billion, 109 / 18.2 GB; 180:
+17,357 / 13,655 s, 23.8 / 18.2 billion, 191 / 31.0 GB, RSS 4.9 / 6.4 GB
+(Efficiency's at its most while its newest levels fit the memory, to about
+164 moves; 4.5 GB after); 186 (Efficiency): 20,445 s, 27.1 billion, 45.8
+GB. So at 180 a fifth less time (19% less a level at 90 moves an end: 846
+and 879 s against 1,051 and 1,085 s; about 0.65 microseconds an
+arrangement either way) and 16% of the disk. Bytes a board at 90 moves an
+end: 3.87 (128-bit keys, level 6.44 GB) against 2.98 (relaxed ranked, 3.88
+GB); the full folder 7.4 bytes a visited arrangement at 180 (visited sets
+2.3); the window 5.26 times its newest level; making a level 2.9 to 3.3
+times the level in the mode, 4 to 8 in the full search. Surprise: the
+relaxed puzzle's levels grow faster than the board's, 0.67 of the board's
+level at 40 moves an end, 0.72 at 70, 0.78 at 90, so the third the lab
+measured at 46 is a fifth at 90. Projected for the mode: about 23 hours
+from the first move to 208 (11 more levels an end at about 1.13 each), its
+folder at most about 180 GB there (the full search's about 1.2 TB); the
+paused full search has not met at 208, so the meeting is beyond it (the
+relaxed puzzle's may be sooner). `model4.py` corrected: the growth fitted
+to levels 60 to 90 (1.137 a level at 90, 1.133 at 104, 1.125 at 140; the
+old fit said 1.106 at 140), the bytes and ratios above, the relaxed ratio
+rising, the window 5.26 times the newest level and the making 3.1, parts as
+stage 9's rule; checked against the runs (the full folder at 180: model 198
+GB, measured 191; Efficiency at 186: 43.9 GB, measured 45.8). New
+estimate, the full search / Efficiency mode / with up to 8 parts: 1 TB
+~204 / ~234 (5 days) / ~238 (9 days); 2 TB ~216 / ~246 (11 days) / ~250
+(23 days); 4 TB ~226 / ~256 (21 days) / ~260 (36 days), 2 to 4 moves more
+with growth 0.005 lower a level; the Context's table said ~254, ~268, ~280.
+The trend puts the full search at 1.64 x 10^11 arrangements at 104 + 104 and
+1.44 x 10^11 at 103 + 103, where the user's search counted 1.41 x 10^11
+"at 208" (the app's depth may count the level under way). The window's
+guard: Efficiency mode with `--slide-window 4` to 150 (75 + 75) and the
+board's own puzzle in ranked keys (`--slide-window 4 --slide-ranked`) to
+124 (62 + 62): the edge count 0 at every level, every level the window-3
+or full search's; window 4 took the same time as window 3 to 150 (1,648
+against 1,688 s), 25% more disk (3.9 against 3.1 GB). With window 3 every
+one-way repeat is in the oldest level: 2.0 to 2.1% of each start level and
+0.17 to 0.21% of each goal level (the relaxed goal end has a few, the
+board's none), steady from 46 to 93 moves an end. So window 3 stays the
+default. The forced save (`namedLeft`): 3.2 to 3.6% of the level time
+while the newest level is in memory (each save writes it, 1 to 9 s), 0.0
+to 0.1 s (0.25%) once the levels are made on the disk; 0.67% of the whole
+run to 186 (137.7 of 20,445 s); the full search's saves by the cadence
+0.07% from 140 to 180. Not more than a few percent: left as it is, no code
+change. Decision record `docs/decisions/0049-sliding-efficiency-mode.md`
+(0049 is free on main, every branch and the cell-search worktree);
+ARCHITECTURE.md names 0049 in the slide search's rules and the fixture
+`slide_relaxed_heart.xmpuzzle` in the `tests/data/` row (the stages had
+given every new source its map line); TEST-SUITES.md: the times the stages
+measured (`just test` 88 s, `test-all` 262 s, `test-asan` 893 s,
+`test-tsan` 430 s, `just check` 255 s, marked) and rows for `just
+site-demo` (35 s) and `--check` (41 s). Checks: `just test-all` 83/83
+(262 s, 264 s with its build check; the table's 239 s, now 262). Not run:
+the sanitizers, the regression suite and `bench.py` (no code changed), and
+the Try it in the app. Differs from the stage: the depths are 180 and 186,
+not one fixed depth (each ran to about its 6 hours); the window-4 run went
+to 150, not to the long run's depth; the exact window-4 run is beyond the
+stage.

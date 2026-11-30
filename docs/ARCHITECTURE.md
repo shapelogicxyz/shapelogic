@@ -58,7 +58,7 @@ programs: nothing in the core calls it).
 | `tests/docs/` | `test_architecture_map.py` (ctest `architecture-map`): this file's map against the tree |
 | `tests/regression/` | `regress.py`: the solver's answers and text against the recorded ones, on `corpus.txt` (files of this repo; `tests/regression/README.md`) |
 | `tests/bench/` | `bench.py`, run on request only: speed and counts against upstream BurrTools, or two ShapeLogic builds (`tests/bench/README.md`) |
-| `tests/data/` | fixtures: `puzzles/` (copied from the original; `regression/`, the regression suite's take-apart cases, named by what each tests; `new-grids/`, the hexagonal and cairo puzzles made by this engine; `tilted/`, Tilted Square puzzles made through the engine by its `make_fixtures.py`, which also writes the site demo's example: decision 0045); the original's recordings (`grid_dump.txt`, `model_dump.txt`, `app_dump.txt`, `stl_dump.txt`, `saved_by_original/`, `positions_by_original.txt`, `analysed_by_original/`, `imports_by_original/`, `slide_routes.txt`, `slide_solved_by_original/`, `stl_solution_by_original/`); `imports/` (other programs' files); `movement_checks_by_v2.txt` (BurrTools V2's); `slide_paused_by_v1.8.1/` (a sliding solve paused by v1.8.1's engine, with the script that made it: decision 0033) |
+| `tests/data/` | fixtures: `puzzles/` (copied from the original; `regression/`, the regression suite's take-apart cases, named by what each tests; `new-grids/`, the hexagonal and cairo puzzles made by this engine; `tilted/`, Tilted Square puzzles made through the engine by its `make_fixtures.py`, which also writes the site demo's example: decision 0045); the original's recordings (`grid_dump.txt`, `model_dump.txt`, `app_dump.txt`, `stl_dump.txt`, `saved_by_original/`, `positions_by_original.txt`, `analysed_by_original/`, `imports_by_original/`, `slide_routes.txt`, `slide_solved_by_original/`, `stl_solution_by_original/`); `imports/` (other programs' files); `movement_checks_by_v2.txt` (BurrTools V2's); `slide_paused_by_v1.8.1/` (a sliding solve paused by v1.8.1's engine, with the script that made it: decision 0033); `puzzles/sliding/slide_relaxed_heart.xmpuzzle` (made by the core's `savePuzzle`: a board whose relaxed path needs a move added, decision 0049) |
 | `docs/` | this file, the plans (`*-PLAN.md`), API.md (generated), decisions/, handoff/, webui-spec.md, mockup/ (vendored), core-api.md (the draft API.md replaced) |
 | `cmake/` | warnings, sanitizers, dependencies, the version from the git tag (`ProjectVersion.cmake`), whether the Python module is built (`Python.cmake`) |
 
@@ -318,7 +318,7 @@ Rules of the take-apart (decision 0025):
   is not "cannot come apart".
 
 Rules of the slide search (decisions 0014, 0029-0034, 0037, 0040, 0041,
-0044; the `sliding` tier compares summaries, solved files state by state,
+0044, 0049; the `sliding` tier compares summaries, solved files state by state,
 text and routes):
 - One solver, no limit on arrangements visited (the original's Fast and
   Deep solvers and its queue search are not kept); any number of threads
