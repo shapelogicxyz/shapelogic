@@ -138,8 +138,11 @@ readable and its replays play. A shipped version is never edited.
 **What a move is, and what is ranked.** The counted moves are the game's
 moves as `game.ts` keeps them after the last action (Undo is free; moves
 undone are not counted; merges as the app merges). Rank: fewest moves,
-then a timed solve before an untimed one, then shorter time, then the
-earlier solve. Every accepted solve is a row (names are not identities),
+then the earlier solve (the user, 2026-12-01, question 7: a path found
+later never passes one found before it; a solve's time and whether it was
+timed are shown and rank nothing. Until then: a timed solve before an
+untimed one, then the shorter time, then the earlier solve). Every
+accepted solve is a row (names are not identities),
 but the same counted path is accepted once per puzzle version (later
 copies are refused as duplicates), so each row is a distinct legal path.
 
@@ -210,7 +213,8 @@ time, nonce; secret `TOKEN_SECRET`). At submit the server requires
 `durationMs <= now - issued + 5 s` and every move at least 100 ms after the
 action before it; a nonce is used once (UNIQUE in D1). A solve without a
 token (the API was down at the first move) is accepted as untimed: its
-time is shown grayed and it ranks after timed solves of the same length.
+time is shown grayed (it ranked after timed solves of the same length
+until times stopped ranking: question 7).
 A bot that waits in real time can still post a plausible time; there are
 no prizes, and the move count, the main rank, is fully verified.
 
@@ -239,9 +243,10 @@ API (`/v1`):
 D1 table `solves`: `id` (time-sortable), `challenge`, `puzzle`, `moves`,
 `actions`, `duration_ms`, `timed`, `name`, `hidden`, `path_hash`, `nonce`
 (UNIQUE), `app`, `format`, `created`; UNIQUE `(challenge, puzzle,
-path_hash)`; index `(challenge, puzzle, moves, timed DESC, duration_ms,
-created, id)` (as built in stage 5: a hidden row keeps its place, so
-`hidden` is no part of the order, and the id ends every tie). R2:
+path_hash)`; index `(challenge, puzzle, moves, created, id)` (a hidden
+row keeps its place, so `hidden` is no part of the order, and the id ends
+every tie; `timed DESC, duration_ms` stood between `moves` and `created`
+until question 7's answer, `migrations/0003_rank_by_date.sql`). R2:
 `solves/<challenge>/<puzzle>/<id>.json` (JSON text, not gzipped: stage 5,
 for the CPU it costs), and `rejected/<date>/<id>.json` for records refused
 by the verification in a way the page checks before it sends (a bad log
@@ -1392,8 +1397,8 @@ read from D1 once a version, not once a minute; what a location knows of
 the versions (all leaderboards in one query) it keeps a minute, and drops
 when it takes a write or meets a newer version in D1: a solve or a name
 is seen at once where it was made and within the minute elsewhere, as
-before. A rank is summed from the tally and four ranges of the rank
-index. And the versions are bounded: a solve's name can be set five times
+before. A rank is summed from the tally and ranges of the rank index
+(four, one a tie-break; two since finding 10's order, below). And the versions are bounded: a solve's name can be set five times
 (`MAX_RENAMES`; 403 `name_changes`; without it one edit token would be a
 new version as often as it is taken). **Rows read, on a leaderboard of
 2000 rows** (D1's own `rows_read`, counted by `test/meter.ts`; `sqlite3`'s
@@ -1406,7 +1411,7 @@ the review found):
 | the first ten rows | 2010, again every minute | 12, once a version |
 | fifty rows from 1900 | 3950, again every minute | 1951, once a version |
 | a page past the end; any other `limit` and `offset` | 4000, each its own cache entry | 0 |
-| a rank | 2005 to 4001, mean 2974, again every minute | 10 to 31, mean 21, once a version |
+| a rank | 2005 to 4001, mean 2974, again every minute | 10 to 31, mean 21, once a version (8 to 28, mean 20, in finding 10's order) |
 | any read again with nothing changed | all of it, every minute | 0 (1 a minute for the versions) |
 | an accepted solve, rows written | 6 | 11 |
 
@@ -1450,6 +1455,41 @@ and never kept; decision 0052's check 6 says so. Tests in
 `solve-format.test.ts` and the API's `solves.test.ts` (six ways a
 six-move record of the test challenge is wrong besides; nothing stored),
 both seen failing first.
+
+*Finding 10, a copy placed above its original (the user's decision,
+2026-12-01, after the fixes above were committed in 8078f3a).* Among
+solves of equal moves the earlier one ranks first, then the id; a solve's
+time and whether it was timed rank nothing, so the best solve's path with
+two moves swapped, replayed at the time floor, now lands behind it.
+`migrations/0003_rank_by_date.sql` makes the rank index `(challenge,
+puzzle, moves, created, id)` and gives every leaderboard a new version
+(pages kept under the old one are in the old order); `boards` and `tally`
+are by moves and stay as they are. `src/leaderboard.ts`: a page's `ORDER
+BY moves, created, id`; a rank's ties are two ranges of the index (the
+earlier solves, and those of the same instant with a lesser id), so a
+rank reads 8 to 28 rows on the 2000-row leaderboard, mean 20. The
+combined reply (`/v1/leaderboard/all`), the pages and the ranks follow,
+being the same reads.
+On the pages, only what the order needs: `standings.ts`'s `bestOf` (the
+player's best is the fewest moves, then the earlier solve), `boards.ts`'s
+tooltip of an untimed time (it no longer says where it ranks), the one
+sentence on ranking in `index.astro` and in `leaderboard.astro`; the page
+rebuilt (`just challenge-build`). The seed tool's rows are unchanged and
+now rank by their dates: Ada, Dan, then the hidden name (the fastest timed
+one, last), which is what the leaderboard spec expects. Tests: the API's
+order test (ties through moves, the date, the id, with times and timed
+set against the order: the first to solve in 3 moves is untimed and the
+slowest, the fastest timed one the last of its length), a later faster
+timed solve accepted behind an earlier slower untimed one (rank 2, and on
+the board), a resent solve keeping its rank 1 with a faster one after it,
+the ranks of each; `standings.test.ts`'s best. Seen failing first: seven
+of the API's tests on the old order, the unit test on the old `bestOf`.
+The test helper `accept` now sends each solve a millisecond or more after
+the one before, since two solves of one millisecond rank by their random
+ids. Decision 0052's "Ranking", the README's "The order" and question 7
+say it. Checks: `just app-check` passes; `just app-test` passes, 952
+tests, 50 s; `just challenge-api-test` passes, 73 tests, 5 s; `just
+challenge-e2e` 12 passed, 14 s; the site's challenge test (8) passes.
 
 Tests added: `web/tests/unit/challenge/rules.test.ts` (2),
 `solve-format.test.ts` (1, and the resend key's forms), the API's
@@ -1496,7 +1536,7 @@ account commands.
 
 ```bash
 npx wrangler login                                     # if not done in stage 0
-npx wrangler d1 migrations apply shapelogic-challenge --remote   # 0001_solves and 0002_boards
+npx wrangler d1 migrations apply shapelogic-challenge --remote   # 0001_solves, 0002_boards, 0003_rank_by_date
 openssl rand -base64 32 | npx wrangler secret put TOKEN_SECRET
 npx wrangler deploy                                    # creates api.shapelogic.xyz (zone on Cloudflare)
 npx wrangler r2 bucket lifecycle add shapelogic-challenge rejected-30d rejected/ --expire-days 30
@@ -1681,8 +1721,11 @@ only).
    as an online challenge.
 6. **License of the published solves.** Default CC0 for move lists and
    times (names are shown but not part of the dataset's license).
-7. **Ranking.** Default: fewest moves, then timed before untimed, then
-   time, then date. Alternative: time first.
+7. ~~Ranking.~~ Answered 2026-12-01: earlier solve first among equal
+   moves; the user, after the review's finding 10. So: fewest moves, then
+   the earlier solve, then the id; timed or untimed and the time no longer
+   rank (they are still stored and shown). The default had been fewest
+   moves, then timed before untimed, then time, then date.
 8. **A warm-up.** Default none (the user fixed the three). A fourth,
    unranked practice board (6 Heart, from the demo) would teach nested
    moves; say if wanted.

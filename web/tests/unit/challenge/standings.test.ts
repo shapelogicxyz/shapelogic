@@ -123,15 +123,15 @@ describe('a leaderboard reply', () => {
 });
 
 describe("the player's best", () => {
-  it('is the fewest moves, a timed one first, then the shorter time, then the earlier', () => {
+  it('is the fewest moves, then the earlier solve, whatever the times', () => {
     const list = [
-      kept({ id: 'long', moves: 9 }),
-      kept({ id: 'untimed', moves: 5, timed: false, durationMs: 1000 }),
-      kept({ id: 'slow', moves: 5, timed: true, durationMs: 5000 }),
+      kept({ id: 'long', moves: 9, solvedAt: 100 }),
+      kept({ id: 'fast', moves: 5, timed: true, durationMs: 1000, solvedAt: 3000 }),
       kept({ id: 'late', moves: 5, timed: true, durationMs: 4000, solvedAt: 2000 }),
-      kept({ id: 'best', moves: 5, timed: true, durationMs: 4000, solvedAt: 1500 }),
+      kept({ id: 'best', moves: 5, timed: false, durationMs: 9000, solvedAt: 1500 }),
     ];
     expect(bestOf(list, TEST)?.id).toBe('best');
+    expect(bestOf(list.slice(0, 3), TEST)?.id).toBe('late');
     expect(bestText(5, 57)).toBe('Your best: #57, 5 moves');
     expect(bestText(1)).toBe('Your best: 1 move');
   });

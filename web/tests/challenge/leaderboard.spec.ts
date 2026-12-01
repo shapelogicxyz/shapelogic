@@ -3,8 +3,9 @@
 // The challenge's leaderboards and replays (docs/CHALLENGE-PLAN.md, stage
 // 7), in Google Chrome over the specs' --test build and their own API,
 // which tools/challenge-api-server.ts starts with three solves of the test
-// challenge seeded (tools/challenge-seed.ts: three 5-move solves, a hidden
-// name timed in 3 s, Ada timed in 4 s, Dan untimed in 2 s). The site's
+// challenge seeded (tools/challenge-seed.ts: three 5-move solves, in the
+// order they were made: Ada timed in 4 s, Dan untimed in 2 s, a hidden
+// name timed in 3 s). The site's
 // leaderboard page is Astro's (site/src/pages/challenge/leaderboard.astro),
 // so here it is its markup served beside the build (leaderboard.html;
 // site/tests/challenge.test.mjs checks the built page has it), filled by
@@ -97,7 +98,8 @@ test('the rows in rank order, the hidden name Anonymous, and the best solve of m
     .locator('tbody tr')
     .evaluateAll((rows) => rows.map((r) => (r as HTMLElement).dataset.id ?? ''));
   const mine = new Set([cy.id, ada.id, dan.id]);
-  expect(ids.filter((id) => mine.has(id))).toEqual([cy.id, ada.id, dan.id]);
+  // the earlier solve first: not the timed ones, nor the fastest
+  expect(ids.filter((id) => mine.has(id))).toEqual([ada.id, dan.id, cy.id]);
   const row = (s: Seed) => paged.locator(`tr[data-id="${s.id}"]`);
   await expect(row(cy).locator('td.name')).toHaveText('Anonymous');
   await expect(row(ada).locator('td.name')).toHaveText('Ada (you)');

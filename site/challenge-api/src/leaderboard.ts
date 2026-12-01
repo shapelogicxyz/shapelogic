@@ -3,11 +3,13 @@
 // The reads (docs/CHALLENGE-PLAN.md, "What a move is, and what is ranked";
 // decision 0052): a challenge's rows in rank order, every challenge's
 // first rows in one reply, a solve's rank, and a solve's stored record.
-// The order is the index's (migrations/0001_solves.sql): fewest moves, a
-// timed solve before an untimed one, the shorter time, the earlier solve,
-// the id last, so no two rows tie and a rank is one more than the rows
-// that come first. A hidden row keeps its place and its replay; its name
-// is not given.
+// The order is the index's (migrations/0003_rank_by_date.sql): fewest
+// moves, then the earlier solve, the id last, so no two rows tie and a
+// rank is one more than the rows that come first. A solve's time and
+// whether it was timed rank nothing (a copy of a solve's path made later
+// can never pass it, however fast it is replayed); they are given with
+// the row. A hidden row keeps its place and its replay; its name is not
+// given.
 //
 // What a read may cost is the other half of this file. D1's free plan
 // stops at 5 million rows read a day, for everyone, so no read may cost
@@ -38,7 +40,11 @@ import type { Env } from './env.ts';
 import { jsonText, refusal } from './http.ts';
 import { ID_PATTERN } from './tokens.ts';
 
-/** What ranks a solve: its row's ordering columns. They never change. */
+/**
+ * A solve's row as far as its standing and an accepted solve's reply read
+ * it. What ranks it is its leaderboard (`challenge`, `puzzle`), `moves`,
+ * `created` and `id`: none of them ever changes.
+ */
 export interface Ranked {
   id: string;
   challenge: string;
@@ -87,31 +93,27 @@ export function recordKey(challenge: string, puzzle: string, id: string): string
  * that reads some twenty rows however long the leaderboard is: the solves
  * of fewer moves are summed from the tally (its spans of 512, 64, 8 and 1
  * moves below the solve's: at most seven rows of each width, and one more
- * a 512 moves), and those of the same moves that come first are four
- * ranges of the rank index, one for each thing that breaks a tie. The
- * spans' bounds are worked out here: D1 binds a number as a real, and SQL
- * would not divide it as a whole one.
+ * a 512 moves), and those of the same moves that come first are two
+ * ranges of the rank index: the earlier ones, and those of the same
+ * instant with a lesser id. The spans' bounds are worked out here: D1
+ * binds a number as a real, and SQL would not divide it as a whole one.
  */
 export function beforeQuery(db: D1Database, s: Ranked): D1PreparedStatement {
   const tally = 'SELECT COALESCE(SUM(n), 0) FROM tally WHERE challenge = ?1 AND puzzle = ?2';
   const tied = 'SELECT COUNT(*) FROM solves WHERE challenge = ?1 AND puzzle = ?2 AND moves = ?3';
   return db
     .prepare(
-      `SELECT (${tally} AND level = 3 AND bucket < ?8)
-            + (${tally} AND level = 2 AND bucket >= ?8 * 8 AND bucket < ?9)
-            + (${tally} AND level = 1 AND bucket >= ?9 * 8 AND bucket < ?10)
-            + (${tally} AND level = 0 AND bucket >= ?10 * 8 AND bucket < ?3)
-            + (${tied} AND timed > ?4)
-            + (${tied} AND timed = ?4 AND duration_ms < ?5)
-            + (${tied} AND timed = ?4 AND duration_ms = ?5 AND created < ?6)
-            + (${tied} AND timed = ?4 AND duration_ms = ?5 AND created = ?6 AND id < ?7) AS n`,
+      `SELECT (${tally} AND level = 3 AND bucket < ?6)
+            + (${tally} AND level = 2 AND bucket >= ?6 * 8 AND bucket < ?7)
+            + (${tally} AND level = 1 AND bucket >= ?7 * 8 AND bucket < ?8)
+            + (${tally} AND level = 0 AND bucket >= ?8 * 8 AND bucket < ?3)
+            + (${tied} AND created < ?4)
+            + (${tied} AND created = ?4 AND id < ?5) AS n`,
     )
     .bind(
       s.challenge,
       s.puzzle,
       s.moves,
-      s.timed,
-      s.duration_ms,
       s.created,
       s.id,
       Math.floor(s.moves / 512),
@@ -289,7 +291,7 @@ async function page(
       .prepare(
         `SELECT id, name, hidden, moves, duration_ms, timed, created FROM solves
          WHERE challenge = ?1 AND puzzle = ?2
-         ORDER BY moves, timed DESC, duration_ms, created, id
+         ORDER BY moves, created, id
          LIMIT ?3 OFFSET ?4`,
       )
       .bind(challenge.id, challenge.puzzle, limit, offset),

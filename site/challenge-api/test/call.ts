@@ -96,9 +96,21 @@ export async function startToken(body?: unknown, options?: CallOptions): Promise
   return (await reply.json<{ token: string }>()).token;
 }
 
-/** A record sent and accepted: the reply's fields. */
+// when the last solve was accepted here
+let lastAccepted = 0;
+
+/**
+ * A record sent and accepted: the reply's fields. Sent a millisecond or
+ * more after the solve accepted before it, so the solves of a test rank in
+ * the order they were accepted (equal moves rank by when they were made,
+ * and two of one millisecond by their ids, which are random).
+ */
 export async function accept(record: SolveRecord, options?: CallOptions): Promise<Accepted> {
+  while (Date.now() <= lastAccepted) {
+    await new Promise((resolve) => setTimeout(resolve, 1));
+  }
   const reply = await call('POST', '/v1/solves', record, options);
+  lastAccepted = Date.now();
   if (reply.status !== 201) {
     throw new Error(`not accepted: ${String(reply.status)} ${await reply.text()}`);
   }

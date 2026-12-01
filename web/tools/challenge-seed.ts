@@ -8,10 +8,11 @@
 // `test-nested` (the first three such paths the rules give), verified with
 // solve-format.ts's verify, so its row and its record are what the API
 // would have stored: its counted path's hash, its moves, its record with
-// the server's fields. They tie on moves and differ in what breaks the tie:
-// a hidden name timed in 3 s, Ada timed in 4 s, Dan untimed in 2 s (ranked
-// last of the three). Nothing reaches a Cloudflare account: wrangler's
-// `--local` commands write the scratch state given.
+// the server's fields. They tie on moves, and the earlier solve ranks first
+// whatever its time: Ada (timed in 4 s), a minute later Dan (untimed in
+// 2 s), a minute later a hidden name (timed in 3 s). Nothing reaches a
+// Cloudflare account: wrangler's `--local` commands write the scratch
+// state given.
 //
 //   node tools/challenge-seed.ts [state folder]     (default site/challenge-api/.wrangler/state)
 
@@ -58,7 +59,7 @@ export interface Seed {
   record: SolveRecord;
 }
 
-/** The seeds' names, times and dates: the order the leaderboard must give them is this one. */
+/** The seeds' names, times and dates. The leaderboard lists them by date, whatever their times: Ada, Dan, Cy. */
 const PLAN = [
   { name: 'Cy', hidden: true, durationMs: 3000, timed: true, minute: 2 },
   { name: 'Ada', hidden: false, durationMs: 4000, timed: true, minute: 0 },

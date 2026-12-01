@@ -77,6 +77,10 @@ challenge, puzzle, rank, total}` for each that is a solve, in the order
   (no `TOKEN_SECRET`), 500 `internal`. A 429 with no JSON and no CORS header
   is Cloudflare's own (the zone's rate limiting rule, "Go live"): to a page
   it is a request that failed, to be tried again later.
+- **The order** of a leaderboard is fewest moves, then the earlier solve
+  (`created`), then the id. `durationMs` and `timed` are given with each
+  row and rank nothing: `timed: false` is a time the server could not
+  check, for the page to show as such.
 - **A name** that is blank is to be shown as "Anonymous": a solve not named
   yet, and one whose name was hidden.
 - **A read may be a minute behind**: the browser keeps it that long
@@ -164,7 +168,9 @@ Run it after a change to the rules, to `solve-format.ts` or to
 
 ## Data
 
-- **D1 `solves`** (`migrations/0001_solves.sql`, `0002_boards.sql`): one
+- **D1 `solves`** (`migrations/0001_solves.sql`, `0002_boards.sql`; its
+  rank index, by moves, then `created`, then `id`, is
+  `0003_rank_by_date.sql`'s): one
   row an accepted solve (`id`, `challenge`, `puzzle`, `moves`, `actions`,
   `duration_ms`, `timed`, `name`, `hidden`, `path_hash`, `nonce`, `app`,
   `format`, `created`, `resend`, `renames`). One row a counted path for a
@@ -217,7 +223,8 @@ proportion to what a client can vary (`src/leaderboard.ts`):
   the versions again at once.
 - **A rank is summed, not counted**: the solves with fewer moves come from
   `tally` (at most seven rows a span width, and one more a 512 moves), the
-  ties from four ranges of the rank index. What ranks a solve never
+  ties from two ranges of the rank index (the earlier solves, and those of
+  the same instant with a lesser id). What ranks a solve never
   changes, so that row is kept too.
 - **New versions are bounded**: a solve is one (500 a day a challenge at
   most, each a verified solve); a name is one, and a solve's name can be
@@ -232,7 +239,7 @@ the scans):
 | the first ten rows                                                       | 2010, every minute                    | 12 (the versions, the rows, the board's row), once a version                   |
 | fifty rows from 1900                                                     | 3950, every minute                    | 1951, once a version                                                           |
 | a page past the end, any `limit` and `offset`                            | 4000, each its own cache entry        | 0 (refused, or answered from the total)                                        |
-| a solve's rank                                                           | 2005 to 4001, mean 2974, every minute | 10 to 31, mean 21, once a version                                              |
+| a solve's rank                                                           | 2005 to 4001, mean 2974, every minute | 8 to 28, mean 20, once a version                                               |
 | `/v1/leaderboard/all`                                                    | (three reads: 2010 each)              | 11 a board that has solves (its ten rows, its row of `boards`), once a version |
 | any read again within the minute, or a minute later with nothing changed | 0, then all of it again               | 0, then 1 (the versions)                                                       |
 | an accepted solve                                                        | 6 rows written                        | 11 rows written (the counts)                                                   |
@@ -253,7 +260,7 @@ login`). The D1 database and the R2 bucket exist already (the plan's stage
 0); the database's id is in `wrangler.jsonc`.
 
 ```bash
-npx wrangler d1 migrations apply shapelogic-challenge --remote   # 0001 and 0002; again after any new migration, before the deploy
+npx wrangler d1 migrations apply shapelogic-challenge --remote   # 0001 to 0003; again after any new migration, before the deploy
 openssl rand -base64 32 | npx wrangler secret put TOKEN_SECRET
 npx wrangler deploy                                    # creates api.shapelogic.xyz
 npx wrangler r2 bucket lifecycle add shapelogic-challenge rejected-30d rejected/ --expire-days 30

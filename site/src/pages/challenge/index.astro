@@ -122,9 +122,9 @@ const limit = (boards[0]?.limit ?? 1000).toLocaleString('en-US');
           </li>
           <li>Undo is free: moves undone are not counted. Restart sends the pieces back to the start.</li>
           <li>
-            The timer runs from the first move to the solve. Solves are ranked by fewest moves, then a
-            timed solve before one the server could not time, then the shorter time, then the
-            earlier solve.
+            The timer runs from the first move to the solve. Solves are ranked by fewest moves;
+            between solves of the same length the earlier one comes first, so the time is shown but
+            ranks nothing.
           </li>
           <li>Solves of over {limit} moves are not recorded on the leaderboard.</li>
         </ul>

@@ -109,8 +109,7 @@ function table(c: Challenge, rows: readonly Row[], mine: ReadonlySet<string>): H
     }
     const time = el('td', r.timed ? 'num' : 'num untimed', clockText(r.durationMs));
     if (!r.timed) {
-      time.title =
-        'Untimed: the server could not time this solve, so it ranks after the timed solves of its length';
+      time.title = 'Untimed: the server could not time this solve';
       time.append(el('span', 'ch-sr', ' (untimed)'));
     }
     const go = el('td', 'go');

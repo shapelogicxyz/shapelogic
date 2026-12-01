@@ -141,16 +141,19 @@ describe('POST /v1/solves: an accepted solve', () => {
     expect(await rows('rejected')).toEqual([]);
   });
 
-  it('is untimed without a token, and ranks after a timed solve of the same length', async () => {
-    const untimed = await accept(recordOf(SOLVE3));
+  it('is untimed without a token; among solves of the same length the earlier ranks first, timed or not', async () => {
+    const untimed = await accept(recordOf(SOLVE3, {}, 2000));
     expect(untimed).toMatchObject({ moves: 3, timed: false, rank: 1, total: 1 });
     expect((await rows('solves'))[0]).toMatchObject({ timed: 0, nonce: null });
-    // slower, but timed: first
-    const timed = await accept({ ...recordOf(SOLVE3B, {}, 2000), token: await startToken() });
-    expect(timed).toMatchObject({ moves: 3, timed: true, durationMs: 4000, rank: 1, total: 2 });
+    // later: second, though it is timed and four times as fast
+    const timed = await accept({ ...recordOf(SOLVE3B, {}, 500), token: await startToken() });
+    expect(timed).toMatchObject({ moves: 3, timed: true, durationMs: 1000, rank: 2, total: 2 });
     // a longer solve: last, whatever its time
     const longer = await accept({ ...recordOf(SOLVE4, {}, 200), token: await startToken() });
     expect(longer).toMatchObject({ moves: 4, rank: 3, total: 3 });
+    // a shorter one: first, however late
+    const shorter = await accept(recordOf(SOLVE3C));
+    expect(shorter).toMatchObject({ moves: 3, rank: 3, total: 4 });
   });
 
   it('counts the path, not the log: Undo, a merge and a Restart', async () => {
@@ -429,12 +432,12 @@ describe('POST /v1/solves: one row a path', () => {
   it('answers the same solve sent twice with its token as it answered the first', async () => {
     const record = { ...recordOf(SOLVE3), token: await startToken() };
     const first = await accept(record);
-    // a faster solve of the same length in between
+    // a faster solve of the same length in between: later, so behind it
     await accept({ ...recordOf(SOLVE3B, {}, 500), token: await startToken() });
     const again = await call('POST', '/v1/solves', record);
     expect(again.status).toBe(200);
-    // the same solve, the same edit token; its rank as it is now
-    expect(await fields(again)).toEqual({ ...first, rank: 2, total: 2 });
+    // the same solve, the same edit token; its standing as it is now
+    expect(await fields(again)).toEqual({ ...first, rank: 1, total: 2 });
     expect((await rows('solves')).length).toBe(2);
     // without the token, or with another, it is anyone's copy of the path
     const bare = recordOf(SOLVE3);
@@ -453,9 +456,9 @@ describe('POST /v1/solves: one row a path', () => {
     await accept({ ...recordOf(SOLVE3B, {}, 500), token: await startToken() });
     const again = await call('POST', '/v1/solves', record);
     expect(again.status).toBe(200);
-    // the same solve, the same edit token, which still sets its name; its rank as it is now
+    // the same solve, the same edit token, which still sets its name; its standing as it is now
     const told = await fields(again);
-    expect(told).toEqual({ ...first, rank: 2, total: 2 });
+    expect(told).toEqual({ ...first, rank: 1, total: 2 });
     const named = await call('PATCH', `/v1/solves/${first.id}`, {
       name: 'Twice',
       editToken: told.editToken,

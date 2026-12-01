@@ -2,9 +2,11 @@
 
 **Status:** accepted; amended 2026-12-01 by the Checkpoint's review (what
 a read costs, the resend key, the name limit, `over_limit` first: marked
-"Checkpoint" below); `site/challenge-api/` (the Worker: `src/index.ts`,
+"Checkpoint" below), and by the user's answer to its finding 10 (the
+earlier solve first among equal moves); `site/challenge-api/` (the Worker: `src/index.ts`,
 `solves.ts`, `leaderboard.ts`, `tokens.ts`, `http.ts`, `env.ts`,
-`warmup.ts`; `migrations/0001_solves.sql`, `0002_boards.sql`;
+`warmup.ts`; `migrations/0001_solves.sql`, `0002_boards.sql`,
+`0003_rank_by_date.sql`;
 `wrangler.jsonc`; `test/`;
 `scripts/cpu.ts`, `scripts/hide.ts`), `web/src/challenge/solve-format.ts`
 (`parseRecord`, `pathOf`, `verify`, `MAX_LOG`, `MAX_BODY_BYTES`),
@@ -90,11 +92,21 @@ Over the limit is never kept whatever else is wrong with the record:
 `verify` says `over_limit` before it looks at the log's moves and times
 (Checkpoint).
 
-**Ranking.** Fewest moves; then a timed solve before an untimed one; then
-the shorter time; then the earlier solve; then the id, so no two rows tie
-and a rank is one more than the rows that come first. One index holds that
-order (`solves_rank`). Every accepted solve is a row (a name is not an
-identity), but one counted path is one row.
+**Ranking.** Fewest moves; then the earlier solve; then the id, so no two
+rows tie and a rank is one more than the rows that come first. One index
+holds that order (`solves_rank`, `migrations/0003_rank_by_date.sql`).
+Every accepted solve is a row (a name is not an identity), but one counted
+path is one row. A solve's time and whether it was timed are stored and
+shown (an untimed time grayed) and rank nothing. Until 2026-12-01 the
+order among equal moves was a timed solve before an untimed one, then the
+shorter time, then the earlier solve; the Checkpoint's finding 10 showed
+what that allowed: the best solve's path with two independent moves
+swapped is another path of the same length, and replayed at the 100 ms
+floor it was placed above the solve it was copied from. The user decided
+(the plan's question 7): the earlier solve first, so a path found later
+never passes one found before it, whatever its time. The times stay worth
+having as they are, a record of how the solve went; the race is for
+moves.
 
 **Tokens, and what they do not prove.** Both are an HMAC-SHA-256 under
 `TOKEN_SECRET`, checked in constant time, signed over different first
@@ -109,7 +121,8 @@ lines so one never passes for the other.
   post any time above the 100 ms floor a move. There are no prizes, and
   the move count, the first thing ranked, is fully verified. A solve
   without a token (the API was away at the first move) is accepted as
-  untimed and ranks after the timed solves of its length. A token that is
+  untimed: its time is shown as one the server could not check (it ranked
+  after the timed solves of its length while times ranked). A token that is
   not this Worker's, or of another challenge, or whose time or nonce does
   not fit, refuses the record (`bad_token`, `token_time`, `token_used`);
   the page may then send it again without the token.
@@ -182,8 +195,8 @@ address. Now:
   drops that, and so does meeting a newer version in D1. So a solve or a
   name is seen at once where it was made and within the minute elsewhere,
   as before.
-- *A rank is summed from the tally* (some twenty rows of D1, measured 10
-  to 31 on 2000 rows, where the count was 2005 to 4001), and what ranks a
+- *A rank is summed from the tally* (some twenty rows of D1, measured 8
+  to 28 on 2000 rows, where the count was 2005 to 4001), and what ranks a
   solve never changes, so it is kept too.
 - *The versions are bounded*: a solve is one (the day's cap), a name is
   one (five a solve).
@@ -294,12 +307,13 @@ dashboard after go-live (the plan's stage 8).
   invalid: their solves are still recorded, untimed, once sent without
   the token.
 - What stays undefended: a program that plays a legal solve, with made-up
-  times above the floor; many addresses sending different legal solves of
-  one known solution, up to the day's cap (each also a new version of its
+  times above the floor (which rank nothing now: a copy lands behind the
+  solve it copies); many addresses sending different legal solves of one
+  known solution, up to the day's cap (each also a new version of its
   leaderboard, with five names more); many addresses reading, each under
-  the zone's rate limit, against the Worker's 100,000 requests a day. Rate limits, the cap and hiding
-  a name by hand bound them; Turnstile is the next step if they are not
-  enough.
+  the zone's rate limit, against the Worker's 100,000 requests a day.
+  Rate limits, the cap and hiding a name by hand bound them; Turnstile is
+  the next step if they are not enough.
 - Rules for the page (stage 6): a refusal's `reason` is a fixed word, so
   the page maps it to its own sentence; `fetch(url, {cache: 'reload'})`
   after its own solve; a body sent as `text/plain` needs no preflight.

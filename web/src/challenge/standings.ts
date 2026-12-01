@@ -23,7 +23,7 @@ export interface Row {
   name: string;
   moves: number;
   durationMs: number;
-  /** The time was taken with a start token; an untimed solve ranks after the timed ones of its length. */
+  /** The time was taken with a start token; an untimed solve's time is shown as such. It ranks nothing. */
   timed: boolean;
   /** Milliseconds since 1970. */
   created: number;
@@ -109,8 +109,8 @@ export function dateText(ms: number): string {
 
 /**
  * The player's best recorded solve of a challenge's current version among
- * those this browser kept: fewest moves, a timed solve before an untimed
- * one, the shorter time, the earlier solve (the leaderboard's order).
+ * those this browser kept: fewest moves, then the earlier solve (the
+ * leaderboard's order: the times rank nothing).
  */
 export function bestOf(kept: readonly KeptSolve[], challenge: Challenge): KeptSolve | undefined {
   const mine = kept.filter(
@@ -120,13 +120,7 @@ export function bestOf(kept: readonly KeptSolve[], challenge: Challenge): KeptSo
       s.challenge === challenge.id &&
       s.puzzle === challenge.puzzle,
   );
-  mine.sort(
-    (a, b) =>
-      a.moves - b.moves ||
-      Number(b.timed === true) - Number(a.timed === true) ||
-      a.durationMs - b.durationMs ||
-      a.solvedAt - b.solvedAt,
-  );
+  mine.sort((a, b) => a.moves - b.moves || a.solvedAt - b.solvedAt);
   return mine[0];
 }
 

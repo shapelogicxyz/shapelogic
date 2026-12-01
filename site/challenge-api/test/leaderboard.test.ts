@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // The reads (src/leaderboard.ts): a leaderboard's order with every tie
-// broken (moves, a timed solve first, the time, the date, the id), hidden
-// rows, the pages there are, every challenge's first rows in one reply, a
+// broken (the fewest moves, then the earlier solve, then the id: never by
+// time taken, nor by whether the solve was timed), hidden rows, the pages there are, every challenge's first rows in one reply, a
 // solve's rank, the stored record; how far behind a reply may be (a
 // minute), and what a read costs in rows of D1 (test/meter.ts): nothing a
 // second time, and never the length of the leaderboard for a count.
@@ -100,11 +100,11 @@ function spread(n: number): Seed[] {
   }));
 }
 
-// the ids of the test challenge's rows in rank order, as the index has them
+// the ids of the test challenge's rows in rank order
 async function ranked(): Promise<string[]> {
   const { results } = await env.DB.prepare(
     `SELECT id FROM solves WHERE challenge = ?1 AND puzzle = ?2
-     ORDER BY moves, timed DESC, duration_ms, created, id`,
+     ORDER BY moves, created, id`,
   )
     .bind(TEST.id, TEST.puzzle)
     .all<{ id: string }>();
@@ -113,13 +113,13 @@ async function ranked(): Promise<string[]> {
 
 // in rank order: each differs from the one before in the first thing that breaks their tie
 const RANKED: Seed[] = [
-  { id: id(9), moves: 3, timed: 1, ms: 5000, created: 900, name: 'Ada' },
-  { id: id(8), moves: 3, timed: 1, ms: 6000, created: 100 }, // slower
-  { id: id(2), moves: 3, timed: 1, ms: 6000, created: 200, name: 'Hidden', hidden: 1 }, // later
-  { id: id(3), moves: 3, timed: 1, ms: 6000, created: 200 }, // the same instant: by id
-  { id: id(1), moves: 3, timed: 0, ms: 10, created: 50, name: 'Untimed' }, // untimed, however fast
-  { id: id(7), moves: 3, timed: 0, ms: 20, created: 10 },
-  { id: id(4), moves: 4, timed: 1, ms: 1, created: 1, name: 'Longer' }, // more moves, however fast
+  { id: id(7), moves: 3, timed: 0, ms: 20_000, created: 10 }, // the first to solve in 3: untimed and slow
+  { id: id(1), moves: 3, timed: 0, ms: 10, created: 50, name: 'Untimed' }, // later, however fast
+  { id: id(8), moves: 3, timed: 1, ms: 6000, created: 100 }, // later, though timed
+  { id: id(2), moves: 3, timed: 1, ms: 9000, created: 200, name: 'Hidden', hidden: 1 },
+  { id: id(3), moves: 3, timed: 1, ms: 6000, created: 200 }, // the same instant: by id, not by time
+  { id: id(9), moves: 3, timed: 1, ms: 5000, created: 900, name: 'Ada' }, // the fastest in 3, and the last
+  { id: id(4), moves: 4, timed: 1, ms: 1, created: 1, name: 'Longer' }, // more moves, however early and fast
   { id: id(5), moves: 5, timed: 0, ms: 1, created: 1 },
 ];
 
@@ -135,7 +135,7 @@ describe('GET /v1/leaderboard/:challenge', () => {
     });
   });
 
-  it('orders by moves, timed before untimed, time, date, then id; a hidden row keeps its place without its name', async () => {
+  it('orders by moves, then the earlier solve, then id, whatever the times; a hidden row keeps its place without its name', async () => {
     // put in out of order, with rows of another version and another challenge among them
     await seed([
       ...[...RANKED].reverse(),
@@ -153,17 +153,18 @@ describe('GET /v1/leaderboard/:challenge', () => {
     expect(got.total).toBe(8);
     expect(got.rows.map((r) => r.id)).toEqual(RANKED.map((r) => r.id));
     expect(got.rows.map((r) => r.rank)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
-    expect(got.rows.map((r) => r.name)).toEqual(['Ada', '', '', '', 'Untimed', '', 'Longer', '']);
+    expect(got.rows.map((r) => r.name)).toEqual(['', 'Untimed', '', '', '', 'Ada', 'Longer', '']);
+    // a copy of the first solve's path made later ranks behind it, however fast it is replayed
     expect(got.rows[0]).toEqual({
       rank: 1,
-      id: id(9),
-      name: 'Ada',
+      id: id(7),
+      name: '',
       moves: 3,
-      durationMs: 5000,
-      timed: true,
-      created: 900,
+      durationMs: 20_000,
+      timed: false,
+      created: 10,
     });
-    expect(got.rows[4]).toMatchObject({ timed: false, durationMs: 10 });
+    expect(got.rows[5]).toMatchObject({ name: 'Ada', timed: true, durationMs: 5000 });
     // nothing says which row is hidden
     expect(JSON.stringify(got)).not.toContain('idden');
   });
@@ -573,12 +574,13 @@ describe('GET /v1/solves/:id/rank', () => {
   it('agrees with what an accepted solve was told, and with the leaderboard', async () => {
     const a = await accept({ ...recordOf(SOLVE4, {}, 200), token: await startToken() });
     const b = await accept(recordOf(SOLVE3));
+    // as short as b, timed and faster, but later: behind it
     const c = await accept({ ...recordOf(SOLVE3B, {}, 400), token: await startToken() });
-    expect([a.rank, b.rank, c.rank]).toEqual([1, 1, 1]);
-    expect((await board()).rows.map((r) => r.id)).toEqual([c.id, b.id, a.id]);
+    expect([a.rank, b.rank, c.rank]).toEqual([1, 1, 2]);
+    expect((await board()).rows.map((r) => r.id)).toEqual([b.id, c.id, a.id]);
     for (const [solve, rank] of [
-      [c, 1],
-      [b, 2],
+      [b, 1],
+      [c, 2],
       [a, 3],
     ] as const) {
       expect(await fields(await call('GET', `/v1/solves/${solve.id}/rank`))).toMatchObject({
