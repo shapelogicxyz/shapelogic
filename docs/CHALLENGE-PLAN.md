@@ -1661,18 +1661,34 @@ is no longer read; `names.ts` has a fifth refusal, `mixed`.
 **Model:** Opus 5.5 High prints and checks; **the user** runs the
 account commands.
 
-**The user, by hand** (in `site/challenge-api/`):
+**The user, by hand**, in the worktree's API folder: the branch is not
+merged yet, so the commands run from
+`/Users/colin/git/shapelogic/feature_challenge/site/challenge-api`, with
+its own packages installed first (`npm ci` there: wrangler 4.165.0, which
+`npx wrangler` then runs):
 
 ```bash
+cd /Users/colin/git/shapelogic/feature_challenge/site/challenge-api
+npm ci                                                 # the folder's wrangler (4.165.0)
+npx wrangler deploy --dry-run --outdir "$(mktemp -d)"  # optional: builds and lists the bindings; no account call
 npx wrangler login                                     # if not done in stage 0
-npx wrangler d1 migrations apply shapelogic-challenge --remote   # 0001_solves, 0002_boards, 0003_rank_by_date
-openssl rand -base64 32 | npx wrangler secret put TOKEN_SECRET
-npx wrangler deploy                                    # creates api.shapelogic.xyz (zone on Cloudflare)
-npx wrangler r2 bucket lifecycle add shapelogic-challenge rejected-30d rejected/ --expire-days 30
+npx wrangler d1 migrations apply shapelogic-challenge --remote   # 0001_solves, 0002_boards, 0003_rank_by_date; asks to confirm
+openssl rand -base64 32 | npx wrangler secret put TOKEN_SECRET  # no Worker yet: wrangler makes an empty one to hold it
+npx wrangler deploy                                    # the Worker, on api.shapelogic.xyz (zone on Cloudflare); the secret stays
+npx wrangler r2 bucket lifecycle add shapelogic-challenge rejected-30d rejected/ --expire-days 30   # asks to confirm
+cd /Users/colin/git/shapelogic/feature_challenge && just challenge-smoke   # about 25 s; nothing stored
 ```
 
-(Check each command's syntax with `npx wrangler <cmd> --help` for the
-installed version.) Then in the dashboard: Workers & Pages ▸
+Each command was checked against the installed wrangler's own `--help`
+(4.165.0, 2026-12-01): the syntax above is its syntax (`d1 migrations
+apply <database> --remote`; `secret put <key>`, the value read from the
+pipe when stdin is no terminal; `deploy`; `r2 bucket lifecycle add
+<bucket> [name] [prefix] --expire-days`). Two things the help does not
+say, from wrangler's code: `secret put` before the first deploy finds no
+Worker and, with the value piped (no terminal to ask), creates an empty
+Worker of that name to hold the secret, which `deploy` then replaces (a
+deploy never deletes secrets); and `d1 migrations apply --remote` asks
+before it applies and takes a backup. Then in the dashboard: Workers & Pages ▸
 `shapelogic-challenge` ▸ Settings ▸ Builds: connect the repository, root
 directory `site/challenge-api`, build command `npm ci`, deploy command
 `npx wrangler deploy`, watch paths `site/challenge-api/*`,
@@ -1743,9 +1759,73 @@ production; one of them the longest log that is over the record limit,
 worst refused record), a 413, and no `Set-Cookie` anywhere. Merge to `main` (the user's call) publishes the pages; do it
 after the API answers.
 
-**Tests.** `just challenge-smoke` (a few seconds).
+**Tests.** `just challenge-smoke` (about 25 s: its requests are paced).
 
 **Try it.** `https://shapelogic.xyz/challenge/` after the merge.
+
+Prepared (2026-12-01, the agent's part only; the user's steps above are
+not done, so the box stays open): `site/challenge-api/scripts/smoke.ts`
+and `just challenge-smoke [--api <origin>] [--pace <ms>]`, against
+`https://api.shapelogic.xyz` by default: health (`ok`, `tokens` true),
+each of the three leaderboards (its challenge, the registry's puzzle
+version, ten rows at most, the total) with CORS for
+`https://shapelogic.xyz`, `/v1/leaderboard/all` (the three boards in
+order, each as its own read gives it, no test challenge), `?limit=7`
+(422 `bad_request`), the test challenge's leaderboard (404
+`unknown_challenge`), a preflight from the site (204, its origin, GET,
+POST and PATCH) and from `https://example.com` (403 `origin`, no CORS
+header), a read from there (no CORS header), a record from there (403
+`origin`), and four records sent as the page sends them, each refused
+before anything is stored and none of a kind kept under `rejected/`: the
+test challenge's 6-move solve (422 `unknown_challenge`; over its record
+limit too, so a Worker that allowed the test challenge would still store
+nothing), `test/cpu/cases.ts`'s `overLimit(MAX_LOG)` on Board 1 (422
+`over_limit`: the worst refused record, for the dashboard's CPU), a
+record of another puzzle version whose path is over the limit as well
+(422 `unknown_puzzle`), and a body of 128 KB and one byte (413
+`too_large`); no `Set-Cookie` on any of the 15 replies. No start token,
+no name. One request at a time, 1.5 s apart (at most 7 in any 10 s
+against the zone rule's 10; 4 of the Worker's 10 writes a minute, so two
+runs a minute stay under it); a 201 is reported with the row's id, and a
+429 without a reason is named as the zone rule's. Exits 1 on any failed
+check. Run against a local `wrangler dev --local` on port 4795 with
+production's settings (a scratch `--persist-to` with the three
+migrations applied, an env file in the session's scratch folder with
+only `TOKEN_SECRET`: no test challenge, no local origins; no `.dev.vars`
+made): 15 requests, every check passed, 21 s; then the local D1 had 0
+rows in `solves` and in `rejected`, and the local R2 had never been
+written (no object table). Seen failing: with `withCors` setting a
+cookie and `Access-Control-Allow-Origin: *` (18 checks failed: a cookie
+on every reply, a CORS header for `https://example.com` on the preflight,
+the read and the write; reverted, `git diff` of `src/` empty); with the
+test challenge allowed and a secret too short to use (7 failed: `tokens`
+false, the test challenge in `/all` and its leaderboard served, every
+record answered 503 `not_configured`); with only the test challenge
+allowed (3 failed; its record answered `over_limit`, and D1 and R2 still
+empty after). The go-live commands checked with `npx wrangler <cmd>
+--help` in this folder (wrangler 4.165.0): `d1 migrations apply`,
+`secret put`, `deploy`, `r2 bucket lifecycle add` and `login` take the
+syntax the block had, so no command changed; the block now says where to
+run them (the worktree's folder, after `npm ci`), adds the dry run and
+the smoke test, and says what `secret put` does before the first deploy
+and that two commands ask to confirm (read in wrangler's code: no
+Worker, a piped value, so it creates an empty one; `deploy` keeps
+secrets); README.md's "Go live" the same, without the worktree's path
+(it outlives the branch). `wrangler.jsonc` against stage 0's Done line:
+D1 `database_name` `shapelogic-challenge`, `database_id`
+`9813cf70-9b9c-458b-85ac-bdf46161e861`, binding `DB`; R2 `bucket_name`
+`shapelogic-challenge`, binding `RECORDS` (wrangler's suggested
+`shapelogic_challenge` was only a suggestion; the code reads `env.DB`
+and `env.RECORDS`): all match. `npx wrangler deploy --dry-run --outdir
+<scratch>` builds (100.4 KiB, 20.8 KiB gzipped; the bindings listed as
+above) with no account call (wrangler's code skips its login for a dry
+run, and it ran with no Cloudflare token in the environment and every
+HTTP request sent to a proxy that does not exist). Checks: `just
+challenge-api-test` passes, `just app-check` passes, `python3
+tests/docs/test_architecture_map.py` at 500 prose lines (a map line
+only); docs/TEST-SUITES.md has the smoke test's row. Nothing was run
+against the Cloudflare account and no request went to
+`api.shapelogic.xyz`.
 
 **Commit message.** `Challenge 8: live API settings and the smoke test`
 

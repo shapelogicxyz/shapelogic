@@ -255,19 +255,43 @@ in rows of D1"), so a query that starts counting again fails them.
 
 ## Go live (the user, once)
 
-In this folder, logged in to the site's Cloudflare account (`npx wrangler
-login`). The D1 database and the R2 bucket exist already (the plan's stage
-0); the database's id is in `wrangler.jsonc`.
+In this folder, with its packages installed (`npm ci`: `npx wrangler` is
+then the 4.165.0 this folder pins; while the challenge's branch is not
+merged, this folder in its worktree), logged in to the site's Cloudflare
+account (`npx wrangler login`). The D1 database and the R2 bucket exist
+already (the plan's stage 0); the database's id is in `wrangler.jsonc`.
 
 ```bash
-npx wrangler d1 migrations apply shapelogic-challenge --remote   # 0001 to 0003; again after any new migration, before the deploy
-openssl rand -base64 32 | npx wrangler secret put TOKEN_SECRET
-npx wrangler deploy                                    # creates api.shapelogic.xyz
-npx wrangler r2 bucket lifecycle add shapelogic-challenge rejected-30d rejected/ --expire-days 30
+npm ci
+npx wrangler deploy --dry-run --outdir "$(mktemp -d)"  # optional: builds and lists the bindings; no account call
+npx wrangler d1 migrations apply shapelogic-challenge --remote   # 0001 to 0003; again after any new migration, before the deploy; asks to confirm
+openssl rand -base64 32 | npx wrangler secret put TOKEN_SECRET  # no Worker yet: wrangler makes an empty one to hold it
+npx wrangler deploy                                    # the Worker on api.shapelogic.xyz; the secret stays
+npx wrangler r2 bucket lifecycle add shapelogic-challenge rejected-30d rejected/ --expire-days 30   # asks to confirm
+just challenge-smoke                                   # from the repository's root: the live API checked, nothing stored
 ```
 
-Check each command with `npx wrangler <command> --help` first: this folder
-pins wrangler 4.165.0. For Workers Builds (the dashboard ▸ Workers & Pages ▸
+These are the syntax of wrangler 4.165.0's own `--help` (checked on
+2026-12-01); after a wrangler upgrade, check them again with `npx wrangler
+<command> --help`. Before the first deploy there is no Worker to hold the
+secret: `secret put`, given its value through a pipe, then creates an
+empty Worker of that name, which `deploy` replaces; a deploy never
+deletes secrets.
+
+`just challenge-smoke` (`scripts/smoke.ts`) asks the live API what a page
+asks and what an attacker would try: health (`tokens`: the secret is
+set), each leaderboard and `/v1/leaderboard/all`, a page not served
+(`?limit=7`), the test challenge (not there), CORS for
+`https://shapelogic.xyz` and for no other origin, four records refused
+before anything is stored (none of a kind kept under `rejected/`; one is
+the longest log over the record limit, the worst refused record, whose
+CPU the dashboard then shows), a body over 128 KB (413), and no
+`Set-Cookie` on any reply. It starts no game and sets no name. Its 15
+requests go 1.5 s apart (`--pace`), well under the zone's rule and the
+Worker's own limits; `--api <origin>` points it at another API, such as a
+local `wrangler dev --local` without the test challenge and local origins.
+
+For Workers Builds (the dashboard ▸ Workers & Pages ▸
 `shapelogic-challenge` ▸ Settings ▸ Builds): root directory
 `site/challenge-api`, build command `npm ci`, deploy command `npx wrangler
 deploy`, watch paths `site/challenge-api/*`, `web/src/challenge/*` and

@@ -230,6 +230,10 @@ challenge-api-dev *args:
 challenge-api-cpu *args:
     cd site/challenge-api && npm run cpu -- {{args}}
 
+# The live challenge API checked from outside after a deploy (site/challenge-api/scripts/smoke.ts): health, the leaderboards, CORS, refused records, a 413, no cookies; only requests it refuses, so nothing is stored; paced 1.5 s apart (about 25 s); `--api <origin>` for another API (a local `wrangler dev --local` with production's settings), `--pace <ms>`
+challenge-smoke *args:
+    cd site/challenge-api && node scripts/smoke.ts {{args}}
+
 # Hide a solve's name on the live leaderboard (the row then shows Anonymous, its replay stays); `--show` after the id brings it back. Runs against the Cloudflare account
 challenge-hide id *show:
     cd site/challenge-api && node scripts/hide.ts {{id}} {{show}}

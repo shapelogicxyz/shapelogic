@@ -38,9 +38,11 @@ add 7 unit tests (`just app-test` 50 s, 952 tests) and 15 of the API's
 s, 1010 tests) and 5 specs (`just challenge-e2e` 18 s, 17 tests); stage
 9's research export adds 15 of the API's tests (88, still 5 s) and 2
 specs (`just challenge-e2e` 19 s, 19 tests; the export spec 1.6 s), and
-the gate's `challenge` group is new (26 s). `just challenge-smoke` runs
-against the live API, so its row comes with stage 8. The gate's other
-tables below are still those of 2026-11-27.
+the gate's `challenge` group is new (26 s); stage 8's `just
+challenge-smoke` row is new, its 21 s measured against a local `wrangler
+dev --local` with production's settings (its time is its pace: 15
+requests 1.5 s apart). The gate's other tables below are still those of
+2026-11-27.
 
 ## The suites
 
@@ -72,6 +74,7 @@ tables below are still those of 2026-11-27.
 | Challenge page specs | `just challenge-e2e` | 19 s † | a `--test` build of the page in Chrome beside an API of its own (`wrangler dev --local`, scratch state; `just challenge-api-install` first): the test challenge solved with the mouse, and with touch and Carry; Undo, Redo, Restart, a reload; the record limit's line; a game with a full log, or begun over a year ago, begun again; an unknown id; a solve recorded, ranked and named in the congratulations dialog, the API out of reach and the pending solve sent once on the next visit, a solve past the limit not sent, an untimed solve's lost reply sent again with its resend key, a browser without localStorage; axe-core on the dialog; the leaderboards over three seeded solves (their order, a hidden name, "Your best", one request for the boards of ten, an empty board, the API out of reach) and a replay played to the goal, stepped and downloaded; the research export (`site/challenge-api/scripts/export.ts`) run against the specs' API: the seeded solves with their paths, ranks and times, the hidden name blank, the CSV, a second run fetching nothing |
 | Challenge API | `just challenge-api-test` | 5 s † | `site/challenge-api`: tsc, ESLint, Prettier (3 s), then 88 tests inside workerd with a local D1 and R2 (1 s): solves verified and stored, every refusal, the tokens, names, the leaderboards' order and what a read costs in rows of D1, CORS, the limits, what the research export writes; nothing of Cloudflare's is reached (`just challenge-api-install` first, once) |
 | Challenge API, CPU | `just challenge-api-cpu` | 52 s † | on request, alone: the longest records the format allows timed in new workerd isolates against the free plan's 10 ms of CPU a request (decision 0052); after a change to the challenge's rules, `solve-format.ts` or the API's `solves.ts`, and a wrangler upgrade |
+| Challenge API, live smoke | `just challenge-smoke` | 21 s † | after a deploy, against the live API (`--api <origin>` for another): health with its secret, each leaderboard and the combined one, a page not served, no test challenge, CORS for the site only, refused records (one the longest log over the record limit), a 413, no cookie; only refused requests, so nothing is stored; 1.5 s between requests (`--pace`), under the zone's 10 in 10 s |
 | BurrTools comparison | `just burrtools-compare` | 7 s | speed and counts against upstream on every puzzle both can solve, best of 3, 1 and 10 threads |
 | Speed benchmark | `just bench` | 18 s | the default set against upstream, best of 5, 1 and 10 threads |
 
