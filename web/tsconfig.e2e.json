@@ -9,8 +9,10 @@
     "playwright.config.ts",
     "playwright.smoke.config.ts",
     "playwright.docs.config.ts",
+    "playwright.challenge.config.ts",
     "tests/docs/**/*.ts",
     "tests/e2e/**/*.ts",
+    "tests/challenge/**/*.ts",
     "tools/project-version.ts",
     "tools/build-demo.ts",
     "src/renderer/env.d.ts"

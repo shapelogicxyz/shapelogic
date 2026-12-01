@@ -1,0 +1,115 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!--
+  The website's challenge page (docs/CHALLENGE-PLAN.md, stage 4), served at
+  /challenge/play/?c=<id>: one board of a challenge that only plays, with
+  its move counter, timer, Undo, Redo, Restart, Show goal and Carry. Built
+  by challenge.vite.config.ts (tools/build-challenge.ts), which writes the
+  API's origin into connect-src.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src https://api.shapelogic.xyz; worker-src 'none'; frame-src 'none'; object-src 'none'; media-src 'none'; base-uri 'none'; form-action 'none'"
+    />
+    <meta name="referrer" content="strict-origin-when-cross-origin" />
+    <title>8 Heart challenge · ShapeLogic</title>
+    <link rel="icon" href="/favicon.jpg" />
+    <script type="module" crossorigin src="/challenge/play/assets/index-BaFr64Kh.js"></script>
+    <link rel="stylesheet" crossorigin href="/challenge/play/assets/index-DehZnSVQ.css">
+  </head>
+  <body>
+    <header class="ch-top">
+      <a class="ch-back" href="/challenge/">All challenges</a>
+      <h1 id="chTitle">The 8 Heart challenge</h1>
+      <p class="ch-credit" id="chCredit" hidden>
+        Puzzle by
+        <a href="https://puzzleworld.org/SlidingBlockPuzzles/gallery.htm" rel="noopener"
+          >Minoru Abe</a
+        >
+      </p>
+    </header>
+
+    <main class="ch-main" id="chMain" hidden>
+      <div class="ch-bar" role="toolbar" aria-label="Game">
+        <div class="ch-stat" id="chMoves"><b>0</b> moves</div>
+        <div class="ch-stat ch-time" id="chTime" title="From the first move">0:00</div>
+        <button type="button" id="chUndo" title="Undo (Ctrl+Z): moves undone are not counted">
+          Undo
+        </button>
+        <button type="button" id="chRedo" title="Redo (Ctrl+Y)">Redo</button>
+        <button type="button" id="chRestart" title="The pieces back at the start">Restart</button>
+        <button
+          type="button"
+          id="chGoal"
+          aria-pressed="true"
+          title="Outline where each piece must end"
+        >
+          Show goal
+        </button>
+        <button
+          type="button"
+          id="chCarry"
+          aria-pressed="false"
+          title="A drag carries what is nested in the piece first, as Shift does"
+        >
+          Carry
+        </button>
+      </div>
+      <p class="ch-over" id="chOver" hidden></p>
+      <p class="ch-solved" id="chSolved" hidden></p>
+      <p class="ch-sr" id="chLive" role="status" aria-live="polite"></p>
+      <div class="ch-frame" id="chFrame">
+        <div
+          class="pl-board"
+          id="chBoard"
+          tabindex="-1"
+          aria-label="Board: drag a piece to slide it"
+        ></div>
+      </div>
+      <p class="ch-turn">Turn your phone sideways for a larger board.</p>
+      <section class="ch-notes">
+        <details class="ch-how" open>
+          <summary>How to play</summary>
+          <ul>
+            <li>
+              Drag a piece to slide it. One drag is one move, however far the piece goes and round
+              however many corners; dragging the same pieces again straight away goes on with that
+              move.
+            </li>
+            <li>
+              A piece that cannot move alone carries the pieces nested in it, or moves with the
+              piece it is nested in. To carry first, hold Shift as you drag, or turn on
+              <b>Carry</b> on a touch screen.
+            </li>
+            <li>
+              The board is solved when every piece is on its goal; <b>Show goal</b> outlines where
+              each one must end. Copies of a piece, such as the two Holes, may take either goal.
+            </li>
+            <li>Undo is free: moves undone are not counted. The timer runs from the first move.</li>
+          </ul>
+        </details>
+        <p class="ch-recorded" id="chRecorded"></p>
+      </section>
+    </main>
+
+    <main class="ch-main ch-unknown" id="chUnknown" hidden>
+      <p>There is no such challenge here.</p>
+      <p><a href="/challenge/">See the challenges</a></p>
+    </main>
+
+    <dialog class="ch-dialog" id="chConfirm" aria-labelledby="chConfirmTitle">
+      <h2 id="chConfirmTitle">Restart?</h2>
+      <p id="chConfirmText"></p>
+      <div class="ch-actions">
+        <button type="button" id="chConfirmNo">Cancel</button>
+        <button type="button" id="chConfirmYes" class="ch-primary">Restart</button>
+      </div>
+    </dialog>
+
+  </body>
+</html>

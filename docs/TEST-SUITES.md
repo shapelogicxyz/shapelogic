@@ -20,8 +20,9 @@ site-demo` had no row. The rows marked † were measured on 2026-12-01 on
 rules tests add 18 s to `just app-test`, nearly all of it the parity test
 against the engine (`tests/engine/challenge-parity.test.ts`, 17.8 s
 alone); stage 3's solve record and name tests add under 1 s (0.4 s
-alone; `just app-test` 49 s with them). The gate's tables below are still
-those of 2026-11-27.
+alone; `just app-test` 49 s with them); stage 4's page tests add under
+1 s (`just app-test` 49 s, 909 tests), and its two challenge rows are
+new. The gate's tables below are still those of 2026-11-27.
 
 ## The suites
 
@@ -46,9 +47,11 @@ those of 2026-11-27.
 | End to end, timed | `just app-e2e-timed` | 6 s | the one perf test, alone |
 | Packaged app build | `just app-dist --dir` | 11 s | builds the unpacked app (needed by the smoke test) |
 | Packaged app smoke | `just app-smoke` | 3 s | the packaged app starts and works |
-| Site | `just site-build` | 8 s | the site and guide build, link check, Help URLs, the demo-is-current test |
+| Site | `just site-build` | 8 s | the site and guide build, link check, Help URLs, the tests that the demo and the challenge page are current |
 | Site demo | `just site-demo` | 35 s * | the demo rebuilt: the engine as WebAssembly under the renderer (needs Emscripten); after any change to `core/`, `engine/`, `api/` or `web/src` |
 | Site demo, check | `just site-demo --check` | 41 s * | the demo built, then driven in Chrome through its tabs and every puzzle type's example, failing on a page error |
+| Challenge page | `just challenge-build` | 0.4 s † | the website's challenge page built into `site/public/challenge/play/` with its manifest; after any change to what its entry imports (`--test`: the specs' build, in `web/out-challenge-test/`) |
+| Challenge page specs | `just challenge-e2e` | 6 s † | a `--test` build of the page in Chrome: the test challenge solved with the mouse, and with touch and Carry; Undo, Redo, Restart, a reload; the record limit's line; an unknown id |
 | BurrTools comparison | `just burrtools-compare` | 7 s | speed and counts against upstream on every puzzle both can solve, best of 3, 1 and 10 threads |
 | Speed benchmark | `just bench` | 18 s | the default set against upstream, best of 5, 1 and 10 threads |
 

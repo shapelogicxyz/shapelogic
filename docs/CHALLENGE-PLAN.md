@@ -347,7 +347,7 @@ commands and waits.
 - [x] Stage 1: the puzzle frozen: shipped copy, snapshot, registry (Opus 5.5 High)
 - [x] Stage 2: the play rules in TypeScript, parity with the engine (Fable 5.2 High)
 - [x] Stage 3: the solve record, names, the log to a path (Opus 5.5 High)
-- [ ] Stage 4: the challenge page, play only (Opus 5.5 High)
+- [x] Stage 4: the challenge page, play only (Opus 5.5 High)
 - [ ] Stage 5: the API Worker (Fable 5.2 High)
 - [ ] Stage 6: submit, the congratulations dialog, retries (Opus 5.5 High)
 - [ ] Stage 7: the /challenge/ section, leaderboards, replays (Opus 5.5 High)
@@ -774,6 +774,83 @@ the counter and the timer; Undo, Redo, Restart; reload keeps the game.
 `just challenge-e2e`. `just site-build`. Expected: the spec about 15 s.
 
 **Try it.** `just challenge-dev`, then `http://localhost:5173/challenge/play/?c=heart8-b1`.
+
+Done (2026-12-01): `web/challenge.vite.config.ts` (root `src/challenge/`,
+base `/challenge/play/`, out `site/public/challenge/play/`, the CSP's
+`connect-src` written at build: `https://api.shapelogic.xyz`, or
+`http://localhost:8787` for `--test` and the dev server, which also gets
+`'self' ws:`; no `wasm-unsafe-eval`), `web/src/challenge/index.html`,
+`main.ts`, `page.ts`, `host.ts`, `challenge.css`, `env.d.ts` (the defines
+`__SL_CHALLENGE_TEST__`, `__SL_CHALLENGE_API__`, `__SL_CHALLENGE_APP__`,
+the last the project's version and the inputs hash's first 12 digits,
+for stage 6's record), and one file more than the stage names:
+`progress.ts` (platform-free), the game as the record keeps it: `act`
+logs each action with its time through game.ts's `made`, `seek`,
+`restarted`, `restoreProgress` reads the kept text back through
+solve-format.ts's `gameOf` and drops what the rules' `replay` refuses.
+`host.ts` builds the `BoardModel` from the snapshot (goals' cells from
+their shape, no pictures or border, the theme's tray color) and a
+`BoardHost` whose `reach` is the rules' at once, so nothing moved out of
+`sliding.ts`. The `solved` marks: dropped, as Decisions say: every stop
+is unmarked and the page asks `isGoal` after each action. The one
+renderer change: `board.ts` imported `isDarkTheme` from `theme.ts`, which
+reaches `prefs.ts`, `solver/boxes.ts` and `src/engine/`; it now comes from
+the new `shell/dark-theme.ts`, which `theme.ts` re-exports (no behavior
+change). Decisions: Carry asks the rules for the groups the other way
+round (`carryFirst`), the same as Shift; both at once cancel. A solve ends
+the game: the board takes no drag, Undo and Redo are off, and Restart
+(asked first) starts a new game with a new log and timer; a Restart before
+the solve is the log's `"0"` and the timer runs on (from the first move,
+as the record has it), which its dialog says. A move is logged at least
+100 ms after the action before it (only a faster-than-human drag is
+moved, so a real solve never meets `too_fast`); times never go back. Show
+goal (on by default) hides the goals' tint and outlines; past the limit
+the line reads "Over <recordLimit> moves: this solve will not be recorded"
+(and "Over 20,000 actions" past `MAX_LOG`). The timer and counter are
+plain text, the Solved banner beside a `role=status` live line ("Solved
+in 3 moves, in 0:02."); Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z undo and redo.
+Kept as `sl-challenge:<id>:<puzzle>` in `localStorage`, every access in a
+try/catch. Portrait phones get the board at its smallest cells (14 px:
+24 cells fit 375 px) and the line "Turn your phone sideways"; a short
+landscape screen packs the toolbar. `web/tools/build-challenge.ts` (`npm
+run challenge`, `just challenge-build`, `--test` to
+`web/out-challenge-test/`), `just challenge-dev`, `just challenge-e2e`.
+`DEMO_INPUTS` excludes `web/src/challenge` (`:(exclude)` pathspec);
+`CHALLENGE_INPUTS` plus `challengeInputs()`: the files `main.ts`'s
+imports reach (`importGraph`, type-only imports left out), so a change
+to the app the page does not use leaves it current. The manifest has no
+build time, so a rebuild of the same sources gives the same bytes. Size:
+16.8 KB of script gzipped (64 KB raw), 1.8 KB of CSS; the budget is set
+at 50 KB gzipped, not 150. Tests: `web/tests/unit/challenge/imports.test.ts`
+(4: the graph reaches no forbidden folder, `theme.ts`, `prefs.ts`,
+`sliding.ts`, `workspace.ts`, nor any package; the built scripts within
+the budget; the built CSP), `progress.test.ts` (10: times, the 100 ms
+floor, the solve that ends the game and whose log `verify` accepts,
+counts equal to `pathOf`, Undo/Redo/Restart only when they change
+something, the limit and Undo back within it, kept and read back, ten
+kinds of bad text dropped, the clock's text),
+`web/tests/challenge/play.spec.ts` with `web/playwright.challenge.config.ts`
+(5, Chrome, `vite preview` on port 4791 over a `--test` build: the
+3-move solution of the test challenge dragged with the mouse, then with
+CDP touch events and Carry (the cup carrying its piece), Solved, the
+counter, the timer running then stopped, nothing moving after; Undo,
+Redo, a merge, Restart's Cancel and Restart, reloads keeping the game
+and the Restart; six moves past the limit of 5 and Undo back;
+an unknown id), `site/tests/challenge.test.mjs` (3: built, current, the
+puzzle file served). Seen failing: the import test with `board.ts`'s old
+import (six forbidden files), the progress test without the floor, the
+touch spec with Carry ignored, the site test with a challenge source
+changed. Checks: `just app-check` passes (17 s); `just app-test` passes,
+909 tests, 49 s; `just challenge-e2e` 5 passed, 6.4 s; `just
+challenge-build` 0.4 s; `just site-build` builds (6.9 s) and every site
+test passes but the demo's (stale before this branch: its manifest's own
+input list still names all of `web/src`, so it stays stale until `just
+site-demo`); the play board's e2e specs (`play.e2e.ts`, `piece-images`,
+`keymap`, after `npm run build`) 13 passed (six failed to launch beside
+the others at first, then passed alone); the dev server serves
+`heart8-b1` and `test-nested` with no page error. Differs from the
+stage: `progress.ts` and `env.d.ts` added; the budget 50 KB; Restart after
+a solve is a new game.
 
 **Commit message.** `Challenge 4: the challenge page, a board that only plays`
 

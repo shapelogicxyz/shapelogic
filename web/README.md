@@ -138,6 +138,20 @@ fails when the app changed since, so the demo is rebuilt and committed
 with the change. `just site-demo --check` drives the built demo in Google
 Chrome (`--headed` shows it).
 
+## The website's challenge page
+
+`just challenge-build` (`npm run challenge`, `tools/build-challenge.ts`)
+builds `src/challenge/` (docs/CHALLENGE-PLAN.md) into
+`../site/public/challenge/play/` (served at
+shapelogic.xyz/challenge/play/?c=heart8-b1): the Play board over the
+challenge's TypeScript rules, no engine. Its `manifest.json` lists the
+files the page's imports reach and their hash, and
+`site/tests/challenge.test.mjs` fails when they changed since: rebuild
+and commit the page with the change (no Emscripten needed). `just
+challenge-dev` serves it with live reload (the test challenge too,
+`?c=test-nested`); `just challenge-e2e` runs its specs
+(`tests/challenge/`) in Chrome over a `--test` build.
+
 ## Where the engine comes from
 
 - The tests run `build/release/engine/shapelogic_engine`, or

@@ -8,6 +8,7 @@
   "include": [
     "electron.vite.config.ts",
     "demo.vite.config.ts",
+    "challenge.vite.config.ts",
     "vitest.config.ts",
     "src/main/**/*.ts",
     "src/preload/**/*.ts",
@@ -16,5 +17,5 @@
     "fake-engine/**/*.ts",
     "tests/**/*.ts"
   ],
-  "exclude": ["tests/e2e/**", "tests/docs/**", "tools/build-demo.ts"]
+  "exclude": ["tests/e2e/**", "tests/docs/**", "tests/challenge/**", "tools/build-demo.ts"]
 }

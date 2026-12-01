@@ -11,6 +11,7 @@
 // lays the stage out with, set on the document over the density's. And
 // the top bar's look (the "Top bar theme" setting: data-topbar).
 
+import { isDarkTheme } from './dark-theme.ts';
 import { DEFAULTS, onPrefs, prefs, SIDE_MAX } from './prefs.ts';
 import { setBoardColor } from './piece-colors.ts';
 import { installTooltips, releaseTip } from './tooltip.ts';
@@ -33,11 +34,7 @@ function themeChanged(): void {
   }
 }
 
-/** Whether the dark colors are in use. */
-export function isDarkTheme(): boolean {
-  const t = document.documentElement.dataset.theme;
-  return t === 'dark' || (t === undefined && matchMedia('(prefers-color-scheme: dark)').matches);
-}
+export { isDarkTheme } from './dark-theme.ts';
 
 /** Applies the theme setting. */
 export function applyTheme(): void {

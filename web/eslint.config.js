@@ -64,6 +64,18 @@ export default defineConfig(
     },
   },
   {
+    // the challenge page (src/challenge/, docs/CHALLENGE-PLAN.md) runs in a
+    // browser; its shared code, below, is held to more
+    files: ['src/challenge/**/*.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        { patterns: [{ group: nodeModules, message: 'the challenge page runs in a browser' }] },
+      ],
+      'no-restricted-globals': ['error', 'process', 'Buffer', 'require', '__dirname'],
+    },
+  },
+  {
     // the challenge's shared code is platform-free (docs/CHALLENGE-PLAN.md):
     // the page, Node's tests and the API Worker import it
     files: [
@@ -71,6 +83,7 @@ export default defineConfig(
       'src/challenge/snapshot.ts',
       'src/challenge/solve-format.ts',
       'src/challenge/names.ts',
+      'src/challenge/progress.ts',
       'src/challenge/rules/**/*.ts',
     ],
     rules: {

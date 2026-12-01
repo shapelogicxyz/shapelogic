@@ -1,0 +1,353 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/*
+ * The challenge page's look (docs/CHALLENGE-PLAN.md, stage 4): the app's
+ * light and dark tokens (renderer/styles.css), following the system's
+ * theme; the Play board's rules from styles.css that board.css leaves to
+ * it; the toolbar above the board, the board fitted to the viewport (touch
+ * moves pieces, never the page), and the notes under it.
+ */
+
+:root {
+  --bg: #eceff4;
+  --panel: #ffffff;
+  --panel2: #f3f5f8;
+  --line: #dde1e8;
+  --line2: #c6ccd7;
+  --text: #1a1f29;
+  --muted: #667085;
+  --accent: #2f6df6;
+  --accentSoft: rgba(47, 109, 246, 0.12);
+  --canvas: #e4e8ef;
+  --okFill: #2e8b57;
+  --shadow: 0 1px 2px rgba(16, 24, 40, 0.06), 0 4px 14px rgba(16, 24, 40, 0.06);
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #111318;
+    --panel: #1a1d24;
+    --panel2: #222630;
+    --line: #2b303b;
+    --line2: #3a4150;
+    --text: #e7eaf0;
+    --muted: #8d96a6;
+    --accent: #5b9bff;
+    --accentSoft: rgba(91, 155, 255, 0.16);
+    --canvas: #0f1115;
+    --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 4px 14px rgba(0, 0, 0, 0.35);
+    color-scheme: dark;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--canvas);
+  color: var(--text);
+  font:
+    15px/1.45 system-ui,
+    -apple-system,
+    'Segoe UI',
+    Roboto,
+    sans-serif;
+}
+
+a {
+  color: var(--accent);
+}
+
+.ch-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 16px;
+  padding: 10px 16px 0;
+}
+
+.ch-top h1 {
+  margin: 0;
+  font-size: 20px;
+}
+
+.ch-back {
+  font-size: 14px;
+}
+
+.ch-back::before {
+  content: '\2190\00a0';
+}
+
+.ch-credit {
+  margin: 0;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.ch-main {
+  padding: 8px 16px 24px;
+}
+
+.ch-unknown {
+  font-size: 17px;
+}
+
+.ch-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.ch-bar button,
+.ch-dialog button {
+  min-height: 40px;
+  padding: 0 14px;
+  border: 1px solid var(--line2);
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ch-bar button:hover:not(:disabled),
+.ch-dialog button:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.ch-bar button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.ch-bar button[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--accentSoft);
+  color: var(--accent);
+}
+
+.ch-stat {
+  min-width: 92px;
+  min-height: 40px;
+  padding: 0 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel2);
+  font-variant-numeric: tabular-nums;
+}
+
+.ch-stat b {
+  font-size: 18px;
+}
+
+.ch-over {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.ch-solved {
+  margin: 8px 0 0;
+  padding: 8px 14px;
+  border-radius: 10px;
+  background: var(--okFill);
+  color: #fff;
+  font-weight: 700;
+  font-size: 17px;
+  display: inline-block;
+}
+
+.ch-over[hidden],
+.ch-solved[hidden],
+.ch-main[hidden] {
+  display: none;
+}
+
+/* read by screen readers only */
+.ch-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* the board's room: what the viewport leaves under the toolbar */
+.ch-frame {
+  height: max(300px, calc(100dvh - 150px));
+  margin-top: 10px;
+  padding: 4px;
+  display: flex;
+  justify-content: center;
+  align-items: flex-end;
+  overflow-x: auto;
+}
+
+.ch-turn {
+  display: none;
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 14px;
+  text-align: center;
+}
+
+@media (orientation: portrait) and (max-width: 540px) {
+  .ch-turn {
+    display: block;
+  }
+
+  .ch-main,
+  .ch-top {
+    padding-left: 8px;
+    padding-right: 8px;
+  }
+
+  /* the width limits the board: no more height than it takes */
+  .ch-frame {
+    height: min(calc(100dvh - 150px), calc(75vw + 24px));
+    min-height: 240px;
+    padding: 0;
+  }
+}
+
+/* a phone held sideways: the header and the toolbar take less of its height */
+@media (orientation: landscape) and (max-height: 520px) {
+  .ch-top {
+    padding-top: 4px;
+  }
+
+  .ch-top h1 {
+    font-size: 16px;
+  }
+
+  .ch-main {
+    padding-top: 4px;
+  }
+
+  .ch-bar button,
+  .ch-stat {
+    min-height: 32px;
+  }
+
+  .ch-frame {
+    height: max(200px, calc(100dvh - 96px));
+    margin-top: 4px;
+    padding: 0;
+  }
+}
+
+.ch-notes {
+  max-width: 760px;
+  margin: 18px auto 0;
+  font-size: 14px;
+}
+
+.ch-how summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.ch-how ul {
+  padding-left: 20px;
+}
+
+.ch-recorded {
+  color: var(--muted);
+}
+
+.ch-dialog {
+  max-width: min(420px, calc(100vw - 32px));
+  border: 1px solid var(--line2);
+  border-radius: 14px;
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: var(--shadow);
+}
+
+.ch-dialog h2 {
+  margin: 0 0 8px;
+  font-size: 18px;
+}
+
+.ch-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.35);
+}
+
+.ch-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.ch-dialog .ch-primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fff;
+}
+
+/* the Play board, as styles.css draws it in the app */
+.pl-board {
+  flex: none;
+  display: grid;
+  place-items: center;
+  outline: none;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.pl-grain {
+  opacity: 0.13;
+  pointer-events: none;
+}
+
+.pl-grain.tex {
+  opacity: 0.34;
+}
+
+.pl-board.noshades .pl-goals,
+.pl-board.nolines .pl-marks,
+.pl-board.nolabels .pl-labels {
+  display: none;
+}
+
+.pl-marks {
+  pointer-events: none;
+}
+
+.pl-piece,
+.pl-label {
+  cursor: grab;
+  transition: transform 0.12s ease-out;
+}
+
+.pl-piece.drag,
+.pl-label.drag,
+.pl-board[data-anim] .pl-piece,
+.pl-board[data-anim] .pl-label {
+  transition: none;
+}
+
+.pl-hit {
+  fill: transparent;
+}
+
+.pl-piece.drag {
+  cursor: grabbing;
+}
+
+.pl-board.solved .pl-piece {
+  cursor: default;
+}

@@ -192,6 +192,18 @@ site-demo *args:
     cmake --build --preset wasm
     cd web && npm run demo -- {{args}}
 
+# Build the website's challenge page (site/public/challenge/play/, docs/CHALLENGE-PLAN.md) and its manifest; `--test` adds the test challenge and writes web/out-challenge-test/ instead
+challenge-build *args:
+    cd web && npm run challenge -- {{args}}
+
+# The challenge page with live reload on http://localhost:5173/challenge/play/?c=heart8-b1 (the test challenge too: ?c=test-nested)
+challenge-dev:
+    cd web && npx vite -c challenge.vite.config.ts
+
+# The challenge page's specs (web/tests/challenge/, Google Chrome) over a --test build of their own
+challenge-e2e *args:
+    cd web && npx playwright test -c playwright.challenge.config.ts {{args}}
+
 # Retake the user guide's screenshots from the built app (site/src/assets/screens; after `just build release`)
 docs-screenshots:
     #!/usr/bin/env bash

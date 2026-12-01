@@ -1,0 +1,72 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// The website's challenge page (docs/CHALLENGE-PLAN.md, stage 4): a page
+// that only plays, src/challenge/index.html with src/challenge/main.ts as
+// its entry, built into site/public/challenge/play/ (served at
+// /challenge/play/?c=<id>). Its CSP connects to the challenge API's origin
+// only and runs no WebAssembly. tools/build-challenge.ts runs it (`npm run
+// challenge`, `just challenge-build`); with SL_CHALLENGE_TEST=1 (--test) the
+// test challenge is in the registry, the API is the local Worker's and the
+// page goes to out-challenge-test/ instead. The dev server (`just
+// challenge-dev`) is a test build's. SL_CHALLENGE_APP is the version the
+// build gives the page (its version and inputs hash).
+
+import { resolve } from 'node:path';
+
+import { defineConfig } from 'vite';
+
+/** Where the page is served on the site. */
+export const CHALLENGE_BASE = '/challenge/play/';
+
+/** Where it is built: the site's static files. */
+export const CHALLENGE_OUT = resolve(import.meta.dirname, '../site/public/challenge/play');
+
+/** Where a --test build goes (git-ignored: out-*). */
+export const CHALLENGE_TEST_OUT = resolve(import.meta.dirname, 'out-challenge-test');
+
+/** The challenge API's origin on the site (stage 5's Worker). */
+export const CHALLENGE_API = 'https://api.shapelogic.xyz';
+
+/** The API's origin in local runs (wrangler dev). */
+export const CHALLENGE_API_LOCAL = 'http://localhost:8787';
+
+export default defineConfig(({ command }) => {
+  const serve = command === 'serve';
+  const test = serve || process.env.SL_CHALLENGE_TEST === '1';
+  const api = test ? CHALLENGE_API_LOCAL : CHALLENGE_API;
+  // the dev server's own updates come over a web socket
+  const connect = serve ? `'self' ws: ${api}` : api;
+  return {
+    root: resolve(import.meta.dirname, 'src/challenge'),
+    base: CHALLENGE_BASE,
+    publicDir: false,
+    define: {
+      __SL_CHALLENGE_TEST__: JSON.stringify(test),
+      __SL_CHALLENGE_API__: JSON.stringify(api),
+      __SL_CHALLENGE_APP__: JSON.stringify(process.env.SL_CHALLENGE_APP ?? '0.0.0+dev'),
+    },
+    plugins: [
+      {
+        name: 'sl-challenge-page',
+        transformIndexHtml: {
+          order: 'pre',
+          handler(html: string): string {
+            const page = html.replace("connect-src 'none'", `connect-src ${connect}`);
+            if (!page.includes(`connect-src ${connect};`)) {
+              throw new Error(
+                "src/challenge/index.html's CSP changed: update challenge.vite.config.ts",
+              );
+            }
+            return page;
+          },
+        },
+      },
+    ],
+    server: { port: 5173 },
+    build: {
+      outDir: test ? CHALLENGE_TEST_OUT : CHALLENGE_OUT,
+      emptyOutDir: true,
+      rollupOptions: { input: { index: resolve(import.meta.dirname, 'src/challenge/index.html') } },
+    },
+  };
+});

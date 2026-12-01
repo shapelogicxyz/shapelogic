@@ -19,7 +19,7 @@ import { compose, pictureToCells } from '../shell/picture-math.ts';
 import type { Affine } from '../shell/picture-math.ts';
 import { boardColor, contrast, dark, hex, light } from '../shell/piece-colors.ts';
 import type { Rgb3 } from '../shell/piece-colors.ts';
-import { isDarkTheme } from '../shell/theme.ts';
+import { isDarkTheme } from '../shell/dark-theme.ts';
 import { borderColor, borderImage } from '../shell/tray-border.ts';
 import { aim, alongRoute, follow, groupFor, routeLength, slide, stopsIn } from './follow.ts';
 import type { Has } from './follow.ts';
