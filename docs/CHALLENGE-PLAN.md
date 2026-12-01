@@ -344,7 +344,7 @@ commands and waits.
 ## Status
 
 - [x] Stage 0: worktree; the user's Cloudflare account steps begin (Opus 5.5 High; **the user**). Account steps 1 to 4 done by the user on 2026-12-01 (see Stage 0)
-- [ ] Stage 1: the puzzle frozen: shipped copy, snapshot, registry (Opus 5.5 High)
+- [x] Stage 1: the puzzle frozen: shipped copy, snapshot, registry (Opus 5.5 High)
 - [ ] Stage 2: the play rules in TypeScript, parity with the engine (Fable 5.2 High)
 - [ ] Stage 3: the solve record, names, the log to a path (Opus 5.5 High)
 - [ ] Stage 4: the challenge page, play only (Opus 5.5 High)
@@ -458,6 +458,61 @@ all three boards go into `heart8-v1`.
 under 5 s added to `just app-test`.
 
 **Try it.** `cd web && npm run challenge-snapshot -- --check`.
+
+Done (2026-12-01): `site/public/challenge/puzzles/heart8-v1.xmpuzzle`
+(964 bytes, SHA-256 `0ee0214ab0b291e5…`) made by
+`web/tools/challenge-puzzle.ts` from the user's file of 2026-12-01 (read
+in the repo base, untouched): Board 1, which the file left paused, went
+by `solve.abort` (the engine ran with search folders of its own, checked
+with `settings.get` first, so the user's saved search of it is safe), the
+document was saved and opened again so Board 1 got its uid
+(`7b43ddfa3490bf8b`, decision 0044's derived one; Boards 2 and 3 kept
+theirs), then `document.save` wrote it; the tool checks the result (no
+state, counts, times, `slideLevelMs`, `<assembler>`, `<pending>`,
+solutions) and never replaces a file; a second run gives the same bytes.
+The shapes, starts and goals are the user's, compared mark for mark.
+`web/tools/challenge-snapshot.ts` (`npm run challenge-snapshot`; `<file>
+<puzzle> [uid...]`, or `--check`) writes `web/src/challenge/puzzles/
+<puzzle>.json`: one file per puzzle version holding the problems asked
+for (format in `web/src/challenge/snapshot.ts`: `source`, `sha256`, and
+per problem uid, name, rules, size, floor, pieces with shape number,
+name, color, cells and start, goals by shape with their copies and
+corners); cells are `[x, y]` in the engine's board coordinates (y = 0 is
+the row the plan calls the top). It refuses partial nesting, vertical
+moves, nested slides off, more than one layer, variable cells, no goal,
+a goal that is no whole piece (`sliding.tray`), a solved start, and two
+problems of one file that are the same game; it rewrites a snapshot only
+from the same bytes. Colors are the app's (`piece-colors.ts`, the Hole's
+two copies apart). `web/src/challenge/challenges.ts`: `heart8-b1`, `-b2`,
+`-b3` (`heart8-v1-0ee0214ab0b291e5`, `recordLimit` 1000) and
+`test-nested` (`test: true`, `recordLimit` 5), `challengeById`,
+`problemOf`, `snapshotOf`, `registryProblems` (the check for two
+challenges alike, `sameGame` in `snapshot.ts`, which keys pieces by shape
+so the parts' order does not matter). The test challenge is
+`slide_relaxed_heart.xmpuzzle`: `slide_pocket_nested.xmpuzzle` solves in
+1 move but has one movable group, so every drag merges into one move and
+no game can pass a limit; the relaxed heart solves in 3 moves with nested
+slides (`shapelogic_cli`), with other groups to wander with. Its file
+saves no rules, so the test puzzle is a copy made by the same tool with
+`--nested-slides` (`problem.setSolverSettings`):
+`web/tests/challenge/test-nested-v1.xmpuzzle` (not served). Also:
+`src/challenge/**` in `tsconfig.web.json`, an ESLint block keeping the
+shared files (`challenges.ts`, `snapshot.ts`, and stage 2 and 3's
+`rules/`, `solve-format.ts`, `names.ts`) free of Node and DOM globals,
+the snapshots left to the tool by `.prettierignore`, ARCHITECTURE.md's
+map (the web intro moved into the layout table to stay under the
+500-line prose cap). Tests: `web/tests/unit/challenge/registry.test.ts`
+(11), `web/tests/engine/challenge-snapshot.test.ts` (6: each snapshot
+equals the engine's now, byte for byte; 8 Heart clean; refusals,
+including the old file's Board 2 rebuilt from Board 1's goal), both seen
+failing (a duplicate challenge, a changed goal corner); about 1 to 3.5 s
+alone. `just build release` 1 min 20 s (new worktree); `just app-check`
+passes (16 s); `just app-test` passes, 729 tests (30 s, as before);
+`npm run challenge-snapshot -- --check` current. Differs: the snapshot
+holds the puzzle's problems, not one; the test puzzle is a copy with its
+rules set. Left for stage 4: `DEMO_INPUTS` still covers `web/src/challenge/`;
+the demo was stale before this stage (its manifest hash does not match
+main's tree), so `site/tests/demo.test.mjs` fails until `just site-demo`.
 
 **Commit message.** `Challenge 1: 8 Heart frozen as the challenge puzzle, with its rules snapshot`
 

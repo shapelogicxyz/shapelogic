@@ -25,7 +25,8 @@
     "e2e-timed": "electron-vite build && playwright test --project=timed",
     "dist": "electron-vite build && node tools/dist.ts",
     "docs-shots": "electron-vite build && playwright test -c playwright.docs.config.ts",
-    "demo": "node tools/build-demo.ts"
+    "demo": "node tools/build-demo.ts",
+    "challenge-snapshot": "node tools/challenge-snapshot.ts"
   },
   "devDependencies": {
     "@electron/asar": "3.4.1",

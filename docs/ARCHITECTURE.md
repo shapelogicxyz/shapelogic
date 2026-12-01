@@ -51,7 +51,7 @@ programs: nothing in the core calls it).
 | `cli/` | `shapelogic_cli`: the original's burrTxt (the same options and text, `--json`) and burrTxt2's solve-and-save mode (`--save`) |
 | `python/` | `shapelogic`, the Python module (pybind11, decision 0018): `src/` the bindings, `tests/` its tests, `pyproject.toml` its wheel; see `python/README.md` |
 | `api/` | the JSON Schema of the engine's methods and events, its validator (`apischema.py`) and the generator of `docs/API.md`; see `api/README.md` |
-| `web/` | the front end (decision 0013): `src/` (the map below), `tools/` (the API types' generator, packaging, the demo's build, the recorded sessions), `fake-engine/` (recorded sessions replayed as a transport), `tests/` (unit, engine, e2e, docs); see `web/README.md` |
+| `web/` | the front end (decision 0013): `src/` (the map below), `tools/` (the API types' generator, packaging, the demo's build, the recorded sessions, the challenge's puzzle files and rules snapshots: `challenge-puzzle.ts`, `challenge-snapshot.ts`), `fake-engine/` (recorded sessions replayed as a transport), `tests/` (unit, engine, e2e, docs; `challenge/`, the test challenge's puzzle file); see `web/README.md`; Node 22, the packages pinned in `web/package.json` (three.js 0.186.1, Playwright 1.64.0, gltf-validator for the tests) |
 | `tests/unit/<module>/` | Catch2 tests, one binary `sl_tests` (`app`, `base`, `engine`, `grid`, `io`, `mesh`, `model`, `solve`): every `.cpp` under `tests/unit` is built (a glob), the helpers are headers; `tests/unit/scratch_dir.h`'s `ScratchDir` is the tests' one way to a temp folder (a name of the process's own) |
 | `tests/contract/` | the engine's contract tests: `shapelogic_engine` driven as a subprocess, every message checked against `api/` |
 | `tests/cli/` | `test_cli.py` (ctest `cli`): `shapelogic_cli`'s options, refusals and modes on the fixtures |
@@ -553,9 +553,6 @@ Rules (decision 0018):
 
 ## web
 
-Node 22; the packages pinned in `web/package.json` (three.js 0.186.1,
-Playwright 1.64.0, gltf-validator for the tests).
-
 Files in `web/src/engine/`:
 - `api.generated.ts`: the types of `api/*.json` (`tools/gen-api.ts`, `just app-gen`), committed; a test fails when it is stale.
 - `app-bridge.ts`: what crosses between the main process and the renderer besides the engine (`window.slApp`'s interface and the checks of what crosses).
@@ -625,6 +622,11 @@ Files in `web/src/demo/`:
 - `engine/shapelogic_engine.d.ts`: the Emscripten module's types.
 - `main.ts`: the demo page's entry (`site/public/demo/`, `just site-demo`): the examples and their played runs.
 - `wasm-transport.ts`: the browser engine as a `Transport`.
+
+Files in `web/src/challenge/`:
+- `challenges.ts`: the website challenge's registry (docs/CHALLENGE-PLAN.md): each challenge a problem of a puzzle version, every version's snapshot, `registryProblems` (ids, snapshots, limits, no two challenges one game); platform-free.
+- `puzzles/`: each puzzle version's rules snapshot (`<puzzle>.json`, `tools/challenge-snapshot.ts`, checked against the release engine by `tests/engine/challenge-snapshot.test.ts`); never edited once shipped.
+- `snapshot.ts`: the snapshot's types, `sameGame`, `puzzleVersion`; platform-free.
 
 Files in `web/src/renderer/`:
 - `assets.d.ts`, `env.d.ts`: the renderer's ambient types (pictures by URL, Vite's environment).

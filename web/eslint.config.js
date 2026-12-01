@@ -2,7 +2,8 @@
 //
 // ESLint with typescript-eslint's strict, type-checked rules, and the
 // front end's boundaries (AGENTS.md): src/engine/ is platform-free (Node
-// only in node-transport.ts), the renderer never sees Node or Electron.
+// only in node-transport.ts), the renderer never sees Node or Electron,
+// the challenge's shared code (src/challenge/) is platform-free.
 
 import js from '@eslint/js';
 import { defineConfig } from 'eslint/config';
@@ -48,6 +49,39 @@ export default defineConfig(
         {
           patterns: [
             { group: nodeModules, message: 'src/engine/ is platform-free (decision 0013)' },
+          ],
+        },
+      ],
+      'no-restricted-globals': [
+        'error',
+        'process',
+        'Buffer',
+        'require',
+        '__dirname',
+        'window',
+        'document',
+      ],
+    },
+  },
+  {
+    // the challenge's shared code is platform-free (docs/CHALLENGE-PLAN.md):
+    // the page, Node's tests and the API Worker import it
+    files: [
+      'src/challenge/challenges.ts',
+      'src/challenge/snapshot.ts',
+      'src/challenge/solve-format.ts',
+      'src/challenge/names.ts',
+      'src/challenge/rules/**/*.ts',
+    ],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: nodeModules,
+              message: "the challenge's shared code is platform-free (page, Node, Worker)",
+            },
           ],
         },
       ],

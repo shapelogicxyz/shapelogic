@@ -4,6 +4,8 @@ out-*/
 dist/
 package-lock.json
 src/engine/api.generated.ts
+# the challenges' rules snapshots, as tools/challenge-snapshot.ts writes them
+src/challenge/puzzles/*.json
 fake-engine/recordings/
 # the engine for the browser, as Emscripten generates it
 src/demo/engine/*.js
