@@ -3,7 +3,8 @@
 <!--
   The website's challenge page (docs/CHALLENGE-PLAN.md, stage 4), served at
   /challenge/play/?c=<id>: one board of a challenge that only plays, with
-  its move counter, timer, Undo, Redo, Restart, Show goal and Carry. Built
+  its move counter, timer, Undo, Redo, Restart, Show goal and Carry, and
+  the congratulations dialog that records a solve (stage 6). Built
   by challenge.vite.config.ts (tools/build-challenge.ts), which writes the
   API's origin into connect-src.
 -->
@@ -19,8 +20,8 @@
     <meta name="referrer" content="strict-origin-when-cross-origin" />
     <title>8 Heart challenge · ShapeLogic</title>
     <link rel="icon" href="/favicon.jpg" />
-    <script type="module" crossorigin src="/challenge/play/assets/index-DgjlbKzB.js"></script>
-    <link rel="stylesheet" crossorigin href="/challenge/play/assets/index-DehZnSVQ.css">
+    <script type="module" crossorigin src="/challenge/play/assets/index-Z5URmnoj.js"></script>
+    <link rel="stylesheet" crossorigin href="/challenge/play/assets/index-huLbUJWh.css">
   </head>
   <body>
     <header class="ch-top">
@@ -62,6 +63,7 @@
       </div>
       <p class="ch-over" id="chOver" hidden></p>
       <p class="ch-solved" id="chSolved" hidden></p>
+      <button type="button" class="ch-yours" id="chYours" hidden>Your solve</button>
       <p class="ch-sr" id="chLive" role="status" aria-live="polite"></p>
       <div class="ch-frame" id="chFrame">
         <div
@@ -108,6 +110,34 @@
       <div class="ch-actions">
         <button type="button" id="chConfirmNo">Cancel</button>
         <button type="button" id="chConfirmYes" class="ch-primary">Restart</button>
+      </div>
+    </dialog>
+
+    <dialog class="ch-dialog ch-done" id="chDone" aria-labelledby="chDoneTitle">
+      <h2 id="chDoneTitle">Solved</h2>
+      <p class="ch-time" id="chDoneTime"></p>
+      <p class="ch-status" id="chDoneStatus" role="status" aria-live="polite"></p>
+      <form class="ch-name" id="chNameForm" novalidate>
+        <label for="chName">Your name on the leaderboard</label>
+        <div class="ch-namerow">
+          <input
+            id="chName"
+            name="name"
+            type="text"
+            maxlength="24"
+            autocomplete="nickname"
+            spellcheck="false"
+            aria-describedby="chNameNote"
+          />
+          <button type="submit" id="chSaveName" class="ch-primary">Save name</button>
+        </div>
+        <p class="ch-note" id="chNameNote"></p>
+      </form>
+      <div class="ch-actions ch-wrap">
+        <button type="button" id="chRetry" hidden>Retry</button>
+        <button type="button" id="chDownload">Download my moves</button>
+        <a class="ch-button" id="chBoardLink" href="/challenge/">See the leaderboard</a>
+        <button type="button" id="chSkip">Skip</button>
       </div>
     </dialog>
 

@@ -73,15 +73,19 @@ Worker in workerd with a D1 database and an R2 bucket of its own under
 
 ```bash
 just challenge-api-install      # npm ci (wrangler, workerd, Vitest)
-just challenge-api-dev          # http://localhost:8787; .dev.vars is copied from .dev.vars.example the first time
+just challenge-api-dev          # http://localhost:8787; your .dev.vars, or .dev.vars.example without one
 curl -s localhost:8787/v1/health
 ```
 
-`.dev.vars` (git-ignored, never committed) holds the local `TOKEN_SECRET`
-and the two switches production never sets: `ALLOW_TEST_CHALLENGE=1` (the
-specs' test challenge `test-nested` is accepted) and `ALLOW_LOCAL_ORIGIN=1`
-(pages on `http://localhost:<port>` may call the API). Delete `.wrangler/`
-to start with an empty leaderboard.
+`.dev.vars.example` holds the local `TOKEN_SECRET` and the two switches
+production never sets: `ALLOW_TEST_CHALLENGE=1` (the specs' test challenge
+`test-nested` is accepted) and `ALLOW_LOCAL_ORIGIN=1` (pages on
+`http://localhost:<port>` may call the API). `just challenge-api-dev` reads
+it (`--env-file`) unless you keep a `.dev.vars` of your own (git-ignored,
+never committed, never written by a recipe or a test), which wrangler then
+reads instead. The tests set every variable they rely on in
+`vitest.config.ts`, so a `.dev.vars` changes none of their results. Delete
+`.wrangler/` to start with an empty leaderboard.
 
 A test that wants an API of its own (the page's specs) starts one with its
 state in a scratch folder and its variables on the command line, with no

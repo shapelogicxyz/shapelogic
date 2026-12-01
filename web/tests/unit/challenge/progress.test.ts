@@ -17,6 +17,7 @@ import {
   elapsed,
   freshProgress,
   logFull,
+  ordinal,
   progressText,
   recordable,
   restoreProgress,
@@ -205,5 +206,26 @@ describe('progress', () => {
     expect(clockText(7999)).toBe('0:07');
     expect(clockText(750_000)).toBe('12:30');
     expect(clockText(3_723_000)).toBe('1:02:03');
+  });
+});
+
+describe('ordinal', () => {
+  it('says a rank as the dialog does', () => {
+    const cases: [number, string][] = [
+      [1, '1st'],
+      [2, '2nd'],
+      [3, '3rd'],
+      [4, '4th'],
+      [11, '11th'],
+      [12, '12th'],
+      [13, '13th'],
+      [21, '21st'],
+      [22, '22nd'],
+      [101, '101st'],
+      [111, '111th'],
+      [112, '112th'],
+      [1003, '1003rd'],
+    ];
+    expect(cases.map(([n]) => ordinal(n))).toEqual(cases.map(([, text]) => text));
   });
 });

@@ -5,95 +5,28 @@
 // challenge's known solution dragged with the mouse, then with touch and
 // Carry; Solved, the counter and the timer; Undo, Redo and Restart; the
 // game kept over a reload; the line past the record limit; a game with too
-// many actions begun again; an unknown id.
+// many actions begun again; an unknown id. The API is out of reach here
+// (every call to it fails): what the page sends is submit.spec.ts's.
 
 import { expect, test } from '@playwright/test';
-import type { Page } from '@playwright/test';
+import type { BrowserContext, Page } from '@playwright/test';
+
+import { drag, places, touchDrag } from './drag.ts';
+import type { Step } from './drag.ts';
 
 const PLAY = '/challenge/play/?c=test-nested';
 
 /** The most actions a recorded game's log may hold (src/challenge/solve-format.ts's MAX_LOG). */
 const MAX_LOG = 4000;
 
-/** A shift in cells, y up as the board draws it. */
-type Step = [number, number];
-
-/** The middle of the board's floor cell (x, y), in the page's pixels. */
-async function cellAt(page: Page, x: number, y: number): Promise<{ x: number; y: number }> {
-  const box = await page
-    .locator(`#chBoard .pl-cell[data-at="${String(x)},${String(y)},0"]`)
-    .boundingBox();
-  if (box === null) {
-    throw new Error(`no floor cell ${String(x)},${String(y)}`);
-  }
-  return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+/** Every call to the challenge API fails, as with no network. */
+async function offline(context: BrowserContext): Promise<void> {
+  await context.route('**/v1/**', (route) => route.abort());
 }
 
-/** The board's cell size in pixels. */
-async function cellSize(page: Page): Promise<number> {
-  return Number(await page.locator('#chBoard svg').getAttribute('data-cell'));
-}
-
-/**
- * The pointer's way from cell (x, y): through each point of `path` (shifts
- * in cells from there, y up), a few small steps between them.
- */
-async function way(
-  page: Page,
-  x: number,
-  y: number,
-  path: Step[],
-): Promise<{ x: number; y: number }[]> {
-  const from = await cellAt(page, x, y);
-  const sc = await cellSize(page);
-  const points = [from];
-  let last: Step = [0, 0];
-  for (const to of path) {
-    for (let k = 1; k <= 6; k++) {
-      const dx = last[0] + ((to[0] - last[0]) * k) / 6;
-      const dy = last[1] + ((to[1] - last[1]) * k) / 6;
-      points.push({ x: from.x + dx * sc, y: from.y - dy * sc });
-    }
-    last = to;
-  }
-  return points;
-}
-
-/** Drags the piece on cell (x, y) with the mouse along `path`. */
-async function drag(page: Page, x: number, y: number, path: Step[]): Promise<void> {
-  const points = await way(page, x, y, path);
-  const [first, ...rest] = points;
-  if (first === undefined) {
-    return;
-  }
-  await page.mouse.move(first.x, first.y);
-  await page.mouse.down();
-  for (const p of rest) {
-    await page.mouse.move(p.x, p.y);
-  }
-  await page.mouse.up();
-}
-
-/** Drags the piece on cell (x, y) with a finger along `path` (Chrome's touch events). */
-async function touchDrag(page: Page, x: number, y: number, path: Step[]): Promise<void> {
-  const points = await way(page, x, y, path);
-  const cdp = await page.context().newCDPSession(page);
-  const [first, ...rest] = points;
-  if (first === undefined) {
-    return;
-  }
-  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [first] });
-  for (const p of rest) {
-    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [p] });
-  }
-  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-  await cdp.detach();
-}
-
-/** Where each piece is, as the board says. */
-async function places(page: Page): Promise<string> {
-  return (await page.locator('#chBoard').getAttribute('data-places')) ?? '';
-}
+test.beforeEach(async ({ context }) => {
+  await offline(context);
+});
 
 // the test challenge (slide_relaxed_heart with nested slides): piece 0 the
 // Heart at (6,0), 1 the cup at (0,0), 2 the piece in the cup at (1,0)
@@ -111,6 +44,10 @@ async function solved(page: Page): Promise<void> {
   await expect(page.locator('#chLive')).toHaveText(/^Solved in 3 moves, in \d+:\d\d\.$/);
   await expect(page.locator('#chMoves')).toHaveText('3 moves');
   await expect(page.locator('#chOver')).toBeHidden();
+  // the congratulations dialog (submit.spec.ts), closed with Esc
+  await expect(page.locator('#chDone')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#chDone')).toBeHidden();
   // the timer stopped at the solve; nothing moves any more
   const time = await page.locator('#chTime').textContent();
   await page.waitForTimeout(1100);
@@ -150,6 +87,7 @@ test('with touch and Carry the cup carries its piece', async ({ browser }) => {
     hasTouch: true,
     viewport: { width: 900, height: 700 },
   });
+  await offline(context);
   const page = await context.newPage();
   await open(page);
   await page.locator('#chCarry').tap();

@@ -31,6 +31,7 @@
     "challenge-replay-time": "node tools/challenge-replay-time.ts"
   },
   "devDependencies": {
+    "@axe-core/playwright": "4.14.0",
     "@electron/asar": "3.4.1",
     "@electron/fuses": "1.8.0",
     "@eslint/js": "10.0.1",

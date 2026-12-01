@@ -9,7 +9,9 @@
 // test challenge is in the registry, the API is the local Worker's and the
 // page goes to out-challenge-test/ instead. The dev server (`just
 // challenge-dev`) is a test build's. SL_CHALLENGE_APP is the version the
-// build gives the page (its version and inputs hash).
+// build gives the page (its version and inputs hash); SL_CHALLENGE_API, when
+// set, is the API's origin instead (the specs' own API on a port of its
+// own, playwright.challenge.config.ts).
 
 import { resolve } from 'node:path';
 
@@ -33,7 +35,7 @@ export const CHALLENGE_API_LOCAL = 'http://localhost:8787';
 export default defineConfig(({ command }) => {
   const serve = command === 'serve';
   const test = serve || process.env.SL_CHALLENGE_TEST === '1';
-  const api = test ? CHALLENGE_API_LOCAL : CHALLENGE_API;
+  const api = process.env.SL_CHALLENGE_API ?? (test ? CHALLENGE_API_LOCAL : CHALLENGE_API);
   // the dev server's own updates come over a web socket
   const connect = serve ? `'self' ws: ${api}` : api;
   return {

@@ -357,7 +357,7 @@ commands and waits.
 - [x] Stage 3: the solve record, names, the log to a path (Opus 5.5 High)
 - [x] Stage 4: the challenge page, play only (Opus 5.5 High)
 - [x] Stage 5: the API Worker (Fable 5.2 High)
-- [ ] Stage 6: submit, the congratulations dialog, retries (Opus 5.5 High)
+- [x] Stage 6: submit, the congratulations dialog, retries (Opus 5.5 High)
 - [ ] Stage 7: the /challenge/ section, leaderboards, replays (Opus 5.5 High)
 - [ ] Checkpoint: security and parity review of stages 2, 3, 5, 6 (Fable 5.2 High)
 - [ ] Stage 8: go live (**the user**, with Opus 5.5 High)
@@ -1073,6 +1073,122 @@ about 30 s for the challenge specs.
 
 **Try it.** `just challenge-dev`, solve the test challenge
 (`?c=test-nested`).
+
+Done (2026-12-01): `web/src/challenge/api.ts` (the API's calls, each
+with a time limit (start 3 s, solve 15 s, name 10 s), never throwing: `ok`,
+`refused` (a 4xx), or `unreachable` (no answer, a timeout, 429, a 5xx:
+worth trying again); bodies as strings, so a POST is `text/plain` with no
+preflight, `credentials: 'omit'`; `fetchStartToken`, `sendSolve`),
+`dialog.ts` (`SolveDialog` over a `<dialog id="chDone">` in `index.html`,
+opened with `showModal()`), `my-solves.ts` (platform-free, the store
+passed in: the player's solves under `sl-challenge-solves`, the last name
+under `sl-challenge-name`, the game's start token under
+`sl-challenge-token:<id>:<puzzle>`), and the wiring in `page.ts`. The start
+token is asked for at a game's first move and tried again (after 0.5, 1
+and 2 s) only within 4 s of it: the server takes a solve's time only when
+it is within the time since its token and 5 s, so a later token could not
+cover the game (`START_WINDOW_MS`); it is kept with the game (by the wall
+clock of its first move), so a reload keeps it, and a solve in the first
+seconds waits for it before it is sent. At a solve within the limits the
+record is kept as a pending entry (with its token) and sent at once; a
+refused token (`bad_token`, `token_time`, `token_used`) sends it again at
+once without, as untimed; the answer replaces the entry (recorded: id,
+edit token, rank, total, timed; refused: the reason, and the listed id of
+a duplicate; out of reach: still pending, without the token once that was
+refused). Every pending entry, of any challenge, is sent once on each load,
+this game's first, its dialog opened again; Retry sends this game's again;
+the same record resent with its own token is answered 200 as the first, so
+a retry after a lost reply makes no second row. At most 10 pending
+entries (a record is up to 80 KB) and 200 in all are kept, the oldest
+dropped; stage 7's "Your best" reads the recorded ones. A solve past
+`recordLimit` (or a game past `MAX_LOG`) asks for nothing more, keeps and
+sends nothing: the dialog says "Solves over N moves are not recorded on the
+leaderboard" ("Games of over 4,000 actions" for a full log), with Download
+my moves and Close only (a token was already asked for at the first move,
+before the count was known). The dialog: "Solved in N moves", "Your time:
+M:SS.", a `role=status` line (being recorded; "12th of 40 on 8 Heart:
+Board 1." and, untimed, why; "Could not reach the leaderboard…" or "busy"
+for 429, with Retry; a refusal in words: a duplicate, another version, the
+reason otherwise), the labeled name field (the last name offered,
+`maxlength` 24, `aria-describedby` its note, `aria-invalid` on a refusal;
+Enter saves), Save name (only once recorded: the note says so before),
+Download my moves (`toSlmoves`, `<id>-<moves>-moves.slmoves`), See the
+leaderboard (`/challenge/leaderboard/?c=<id>`, stage 7's page), Skip (Close
+once a name is saved, and for a refused or unrecorded solve); focus in the
+name field, or on Close without one; Esc is Skip; at 420 px or less the
+field and the buttons stack. A name is checked with `cleanName` before it
+is sent (the refusal's sentence shown), then `PATCH`ed; the API's refusals
+(`name` with its message, an expired or bad edit token, `hidden`) and no
+answer are said in the note. A "Your solve" button beside the Solved banner
+opens the dialog again. Decisions: the plan's default for question 4
+(Anonymous) stands; the dark theme's primary button text is dark (white on
+its accent failed axe's contrast) and keeps its colors on hover (the
+confirm's Restart lost its text on hover before); `ordinal` lives in
+`progress.ts` beside `clockText` (Node's tsconfig has no DOM, so a unit
+test cannot import `dialog.ts`); `just challenge-dev` now runs `just
+challenge-api-dev` beside the page, as Decisions say. The specs' API:
+`web/tools/challenge-api-server.ts` (the scratch state `web/out-challenge-api/`
+emptied, the schema applied, `wrangler dev --local` on port 4792 with
+`ALLOW_TEST_CHALLENGE`, `ALLOW_LOCAL_ORIGIN` and a throwaway secret in an
+env file there, `--env-file`, so a developer's `.dev.vars` is neither read
+nor written: checked with one that turns both switches off), the second
+`webServer` of
+`playwright.challenge.config.ts`; the specs' build calls it through a new
+`SL_CHALLENGE_API` (the API origin, and so the CSP's `connect-src`, of a
+build: `challenge.vite.config.ts`), so `just challenge-api-dev`'s 8787 is
+left alone. `@axe-core/playwright` 4.14.0 added to `web/` (exact; 4.14.1
+was a week old). The drags moved from `play.spec.ts` into
+`web/tests/challenge/drag.ts`. Tests: `web/tests/challenge/submit.spec.ts`
+(3: the 3-move solve sent and ranked, focus in the name field, axe in light
+and dark, "admin" refused with its sentence, "  Spec   Player " saved as
+"Spec Player" and read back from `GET /v1/solves/:id` (timed), Esc, "Your
+solve", the leaderboard link, the last name kept; a 4-move solve with the
+API out of reach, Retry, the pending entry with its token, then a reload
+that sends it once (counted) and records it timed, and a reload after that
+sends nothing; a 6-move solve past the limit of 5: the unrecorded dialog,
+no name field, Retry or link, focus on Close, axe, the moves downloaded and
+read (6 moves), no `/v1/solves` request, nothing kept); each test plays a
+path of its own, since the API takes a path once. `play.spec.ts` now fails
+every API call (`context.route`) and closes the dialog with Esc after its
+solves. `web/tests/unit/challenge/api.test.ts` (12: bodies, cookies, the
+paths, each kind of answer, the time limit, the token's tries and its
+window, the token refusals resent untimed, a duplicate, a lost or odd
+answer kept), `my-solves.test.ts` (7), and `ordinal` in
+`progress.test.ts`. Seen failing on rules broken on purpose: the token
+fallback, 429 taken as a refusal, the token's window, the pending cap, a
+record kept with its answer, the ordinal's teens, a solve past the limit
+sent (the submit spec), a pending solve sent twice on a load (the submit
+spec, 2 requests), the dark contrast (axe); and the "See the leaderboard"
+link shown where it must be hidden (a CSS rule that outweighed `hidden`,
+fixed). "With the API stopped" is the browser failing its calls
+(`page.route`), not wrangler stopped: the API serves the other specs at the
+same time, and the page cannot tell the two apart. Checks: `just app-check`
+passes (18 s); `just app-test` passes, 930 tests, 49 s; `just
+challenge-api-test` passes, 58 tests, 5 s; `just challenge-e2e` 9 passed in
+10.6 s (11 s with the build and the API's start), four runs in a row;
+`just challenge-build` (the page rebuilt and left in the tree: 22.5 KB of
+script gzipped, 80.6 KB raw, 2.2 KB of CSS; the budget 50 KB); `just
+site-build` builds, and every site test passes but the demo's (stale
+before this branch); `python3 tests/docs/test_architecture_map.py` at 500
+prose lines (map lines only); `just challenge-dev` started both servers,
+served the page and gave a start token, and stopped both; screenshots of
+the dialog at 375 px in light and dark. Nothing was run against the
+Cloudflare account. Differs from the stage: `my-solves.ts` and the specs'
+server and drag helper beside the files named; the API failed by the
+browser instead of stopped; `ordinal` in `progress.ts`; `just
+challenge-dev` runs the API too. Fixed after the orchestrator's
+rerun: `just challenge-api-dev` (run by this stage's `just challenge-dev`)
+copied `.dev.vars.example` to `.dev.vars` when there was none, and the API's
+tests read a `.dev.vars` (the plugin does, as wrangler dev does), so its
+`ALLOW_LOCAL_ORIGIN=1` failed the CORS test; now the recipe reads
+`.dev.vars.example` with `--env-file` when there is no `.dev.vars` and
+writes nothing, and `vitest.config.ts` sets `ALLOW_LOCAL_ORIGIN` to `0` (each
+variable the tests rely on is set there; seen failing without it beside a
+`.dev.vars`); the README and the example say so; the stray `.dev.vars` (the
+example's bytes, written by this stage's run of `just challenge-dev`)
+deleted. `just challenge-api-test` 58 passed with no `.dev.vars`, with the
+example's and with one turning both switches off; `just challenge-e2e` 9
+passed with and without one.
 
 **Commit message.** `Challenge 6: solves submitted, the congratulations dialog, offline retries`
 

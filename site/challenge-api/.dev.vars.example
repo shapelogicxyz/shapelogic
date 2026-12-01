@@ -1,6 +1,7 @@
-# Local runs only (`just challenge-api-dev`, docs/CHALLENGE-PLAN.md): copy to
-# .dev.vars, which git ignores. In production TOKEN_SECRET is set with
-# `wrangler secret put TOKEN_SECRET` and the two ALLOW_ switches are never set.
+# Local runs only (docs/CHALLENGE-PLAN.md): `just challenge-api-dev` reads
+# this file, or a .dev.vars of your own (git-ignored) instead when there is
+# one. In production TOKEN_SECRET is set with `wrangler secret put
+# TOKEN_SECRET` and the two ALLOW_ switches are never set.
 
 # signs start and edit tokens; any text of 16 characters or more
 TOKEN_SECRET=local-development-only-not-a-secret

@@ -142,6 +142,23 @@ export function clockText(ms: number): string {
   return h > 0 ? `${String(h)}:${two(m)}:${two(s % 60)}` : `${String(m)}:${two(s % 60)}`;
 }
 
+/** A rank's words: "1st", "2nd", "3rd", "4th", "11th", "21st", "112th". */
+export function ordinal(n: number): string {
+  const tens = n % 100;
+  const ones = n % 10;
+  const suffix =
+    tens >= 11 && tens <= 13
+      ? 'th'
+      : ones === 1
+        ? 'st'
+        : ones === 2
+          ? 'nd'
+          : ones === 3
+            ? 'rd'
+            : 'th';
+  return `${String(n)}${suffix}`;
+}
+
 /** A game as the text localStorage keeps. */
 export function progressText(p: Progress): string {
   return JSON.stringify({ v: SAVED_VERSION, t0: p.t0, log: p.log, t: p.t });

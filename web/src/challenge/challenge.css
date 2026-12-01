@@ -4,7 +4,8 @@
  * light and dark tokens (renderer/styles.css), following the system's
  * theme; the Play board's rules from styles.css that board.css leaves to
  * it; the toolbar above the board, the board fitted to the viewport (touch
- * moves pieces, never the page), and the notes under it.
+ * moves pieces, never the page), the notes under it, and the
+ * congratulations dialog (stage 6).
  */
 
 :root {
@@ -19,6 +20,8 @@
   --accentSoft: rgba(47, 109, 246, 0.12);
   --canvas: #e4e8ef;
   --okFill: #2e8b57;
+  --bad: #b42318;
+  --onAccent: #ffffff;
   --shadow: 0 1px 2px rgba(16, 24, 40, 0.06), 0 4px 14px rgba(16, 24, 40, 0.06);
   color-scheme: light;
 }
@@ -35,6 +38,8 @@
     --accent: #5b9bff;
     --accentSoft: rgba(91, 155, 255, 0.16);
     --canvas: #0f1115;
+    --bad: #ff8a80;
+    --onAccent: #0b1220;
     --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 4px 14px rgba(0, 0, 0, 0.35);
     color-scheme: dark;
   }
@@ -103,7 +108,9 @@ a {
 }
 
 .ch-bar button,
-.ch-dialog button {
+.ch-yours,
+.ch-dialog button,
+.ch-dialog .ch-button {
   min-height: 40px;
   padding: 0 14px;
   border: 1px solid var(--line2);
@@ -116,12 +123,15 @@ a {
 }
 
 .ch-bar button:hover:not(:disabled),
-.ch-dialog button:hover {
+.ch-yours:hover,
+.ch-dialog button:hover:not(:disabled),
+.ch-dialog .ch-button:hover {
   border-color: var(--accent);
   color: var(--accent);
 }
 
-.ch-bar button:disabled {
+.ch-bar button:disabled,
+.ch-dialog button:disabled {
   opacity: 0.45;
   cursor: default;
 }
@@ -167,8 +177,15 @@ a {
   display: inline-block;
 }
 
+.ch-yours {
+  margin: 8px 0 0 8px;
+  vertical-align: top;
+}
+
 .ch-over[hidden],
 .ch-solved[hidden],
+.ch-yours[hidden],
+.ch-done [hidden],
 .ch-main[hidden] {
   display: none;
 }
@@ -291,10 +308,105 @@ a {
   gap: 8px;
 }
 
-.ch-dialog .ch-primary {
+.ch-dialog .ch-primary,
+.ch-dialog .ch-primary:hover:not(:disabled) {
   border-color: var(--accent);
   background: var(--accent);
-  color: #fff;
+  color: var(--onAccent);
+}
+
+.ch-dialog .ch-primary:hover:not(:disabled) {
+  filter: brightness(1.1);
+}
+
+/* the congratulations dialog (stage 6) */
+.ch-done {
+  width: min(460px, calc(100vw - 32px));
+  max-width: none;
+  padding: 18px 18px 16px;
+}
+
+.ch-done h2 {
+  font-size: 21px;
+}
+
+.ch-done .ch-time {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.ch-status {
+  margin: 10px 0 14px;
+  min-height: 1.45em;
+}
+
+.ch-status[data-state='recorded'] {
+  font-weight: 600;
+}
+
+.ch-name label {
+  display: block;
+  margin-bottom: 4px;
+  font-weight: 600;
+}
+
+.ch-namerow {
+  display: flex;
+  gap: 8px;
+}
+
+.ch-namerow input {
+  flex: 1;
+  min-width: 0;
+  min-height: 40px;
+  padding: 0 10px;
+  border: 1px solid var(--line2);
+  border-radius: 10px;
+  background: var(--panel2);
+  color: var(--text);
+  font: inherit;
+}
+
+.ch-namerow input:focus-visible,
+.ch-dialog button:focus-visible,
+.ch-dialog .ch-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.ch-namerow input[aria-invalid='true'] {
+  border-color: var(--bad);
+}
+
+.ch-note {
+  margin: 4px 0 14px;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.ch-note[data-bad='1'] {
+  color: var(--bad);
+}
+
+.ch-dialog .ch-button:not([hidden]) {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}
+
+.ch-actions.ch-wrap {
+  flex-wrap: wrap;
+}
+
+@media (max-width: 420px) {
+  .ch-namerow {
+    flex-direction: column;
+  }
+
+  .ch-actions.ch-wrap > * {
+    flex: 1 1 100%;
+    justify-content: center;
+  }
 }
 
 /* the Play board, as styles.css draws it in the app */

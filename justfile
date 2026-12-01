@@ -196,11 +196,15 @@ site-demo *args:
 challenge-build *args:
     cd web && npm run challenge -- {{args}}
 
-# The challenge page with live reload on http://localhost:5173/challenge/play/?c=heart8-b1 (the test challenge too: ?c=test-nested)
+# The challenge page with live reload on http://localhost:5173/challenge/play/?c=heart8-b1 (the test challenge too: ?c=test-nested), beside the API of `just challenge-api-dev` on :8787, so solves are recorded
 challenge-dev:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    just challenge-api-dev & api=$!
+    trap 'kill $api 2>/dev/null || true' EXIT
     cd web && npx vite -c challenge.vite.config.ts
 
-# The challenge page's specs (web/tests/challenge/, Google Chrome) over a --test build of their own
+# The challenge page's specs (web/tests/challenge/, Google Chrome) over a --test build of their own, calling an API of their own (web/tools/challenge-api-server.ts: wrangler dev --local on :4792, its state in web/out-challenge-api/; just challenge-api-install first)
 challenge-e2e *args:
     cd web && npx playwright test -c playwright.challenge.config.ts {{args}}
 
@@ -212,9 +216,9 @@ challenge-api-install:
 challenge-api-test *args:
     cd site/challenge-api && npm run check && npx vitest run {{args}}
 
-# The challenge API on http://localhost:8787, all local (D1 and R2 kept in site/challenge-api/.wrangler/; .dev.vars made from .dev.vars.example the first time): curl -s localhost:8787/v1/health
+# The challenge API on http://localhost:8787, all local (D1 and R2 kept in site/challenge-api/.wrangler/; its variables from your .dev.vars, or from .dev.vars.example without one, which is never copied): curl -s localhost:8787/v1/health
 challenge-api-dev *args:
-    cd site/challenge-api && { [ -f .dev.vars ] || cp .dev.vars.example .dev.vars; } && npx wrangler d1 migrations apply shapelogic-challenge --local && npx wrangler dev --local {{args}}
+    cd site/challenge-api && npx wrangler d1 migrations apply shapelogic-challenge --local && npx wrangler dev --local $([ -f .dev.vars ] || echo --env-file .dev.vars.example) {{args}}
 
 # How much CPU the challenge API's work on the longest records takes, in workerd (the free plan gives a request 10 ms); [entries] [case] [--gzip]
 challenge-api-cpu *args:

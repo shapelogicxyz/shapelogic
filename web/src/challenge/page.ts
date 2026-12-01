@@ -12,6 +12,16 @@
 // (progress.ts), each access in a try/catch: a browser that refuses it
 // only loses the game on a reload. The page follows the system's light or
 // dark theme.
+//
+// Stage 6, the solves recorded: at a game's first move a start token is
+// asked for in the background (api.ts; kept with the game, my-solves.ts),
+// and at a solve within the record limit the record is kept as pending and
+// sent at once, the congratulations dialog (dialog.ts) saying how it went
+// and offering a name once it is recorded. A solve that could not be sent
+// stays pending and is sent again by Retry and on the next visit (every
+// pending solve, of any challenge, once a load); the dialog opens again for
+// this game's. A solve past the limit is neither sent nor kept: the dialog
+// says it is not recorded. "Your solve" opens the dialog again.
 
 import { PlayBoard } from '../renderer/play/board.ts';
 import { movesText, placesAt } from '../renderer/play/game.ts';
@@ -19,8 +29,22 @@ import type { Move } from '../renderer/play/game.ts';
 import { byId } from '../renderer/shell/dom.ts';
 import { setBoardColor } from '../renderer/shell/piece-colors.ts';
 import { isDarkTheme } from '../renderer/shell/dark-theme.ts';
+import { challengeApi, fetchStartToken, sendSolve } from './api.ts';
 import type { Challenge } from './challenges.ts';
+import { SolveDialog } from './dialog.ts';
+import type { DialogView } from './dialog.ts';
 import { boardModel, challengeHost } from './host.ts';
+import {
+  keepName,
+  keepSolve,
+  keepToken,
+  keptSolve,
+  keptSolves,
+  keptToken,
+  lastName,
+} from './my-solves.ts';
+import type { KeptSolve } from './my-solves.ts';
+import { cleanName, NAME_REFUSALS } from './names.ts';
 import {
   act,
   canAct,
@@ -35,8 +59,8 @@ import {
   storageKey,
 } from './progress.ts';
 import type { Progress } from './progress.ts';
-import { MAX_LOG, moveAction } from './solve-format.ts';
-import type { Action } from './solve-format.ts';
+import { MAX_LOG, moveAction, SOLVE_FORMAT, SOLVE_VERSION, toSlmoves } from './solve-format.ts';
+import type { Action, SolveRecord } from './solve-format.ts';
 import type { ProblemSnapshot } from './snapshot.ts';
 
 /** The app's Sliding board colors for the Light and Dark themes (renderer/shell/prefs.ts's defaults). */
@@ -52,14 +76,32 @@ function storage(): Storage | null {
   }
 }
 
+/** A kept solve's game, as a key of the solves being sent. */
+const gameKey = (s: KeptSolve): string => `${s.challenge}:${s.puzzle}:${String(s.game)}`;
+
+/** What the dialog says when a name was not saved, by the API's reason. */
+const NAME_NOT_SAVED: Readonly<Record<string, string>> = {
+  edit_token_expired: 'A name can be set only within a day of the solve.',
+  bad_edit_token: 'This device cannot name that solve any more.',
+  hidden: 'The name of this solve was taken down: it stays Anonymous.',
+};
+
 /** One challenge played on the page. */
 export class ChallengePage {
   private readonly challenge: Challenge;
   private readonly problem: ProblemSnapshot;
   private readonly board: PlayBoard;
+  private readonly dialog: SolveDialog;
+  private readonly store = storage();
+  private readonly api = challengeApi(__SL_CHALLENGE_API__);
   private progress: Progress;
   private carry = false;
   private timer = 0;
+  /** The start token being asked for, for the game in progress. */
+  private tokenWork: Promise<void> = Promise.resolve();
+  /** The solves being sent now (gameKey), and what the last try of each came to (status). */
+  private readonly sending = new Set<string>();
+  private readonly lastStatus = new Map<string, number>();
 
   constructor(challenge: Challenge, problem: ProblemSnapshot) {
     this.challenge = challenge;
@@ -83,12 +125,22 @@ export class ChallengePage {
         },
       }),
     );
+    this.dialog = new SolveDialog(challenge, {
+      saveName: (name) => this.saveName(name),
+      retry: () => {
+        void this.retry();
+      },
+      download: () => {
+        this.download();
+      },
+    });
     this.wire();
     this.theme();
     matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
       this.theme();
     });
     this.render();
+    void this.resume();
   }
 
   // the game kept for this challenge and version, or a new one
@@ -136,6 +188,9 @@ export class ChallengePage {
       byId('chBoard').classList.toggle('noshades', !on);
       byId('chBoard').classList.toggle('nolines', !on);
     });
+    byId('chYours').addEventListener('click', () => {
+      this.openDialog();
+    });
     byId('chCarry').addEventListener('click', (e) => {
       this.carry = !this.carry;
       (e.currentTarget as HTMLElement).setAttribute('aria-pressed', String(this.carry));
@@ -154,7 +209,7 @@ export class ChallengePage {
       dialog.returnValue = '';
     });
     document.addEventListener('keydown', (e) => {
-      if (!(e.ctrlKey || e.metaKey) || e.altKey || dialog.open) {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || dialog.open || this.dialog.isOpen) {
         return;
       }
       const k = e.key.toLowerCase();
@@ -204,14 +259,243 @@ export class ChallengePage {
     if (!canAct(this.progress, action) || this.board.busy) {
       return;
     }
+    const first = this.progress.t0 === null;
     this.progress = act(this.problem, this.progress, action, Date.now());
     this.save();
     this.board.place(placesAt(this.progress.game));
     this.render();
+    const game = this.progress.t0;
+    if (first && game !== null) {
+      this.askToken(game);
+    }
     if (this.progress.solved) {
       byId('chLive').textContent =
         `Solved in ${movesText(countedMoves(this.progress))}, in ${clockText(elapsed(this.progress, Date.now()))}.`;
+      void this.solvedNow();
     }
+  }
+
+  // the start token of the game begun at `game`, asked for in the background and kept
+  private askToken(game: number): void {
+    this.tokenWork = fetchStartToken(this.api, this.challenge, game).then((token) => {
+      if (token !== null) {
+        keepToken(this.store, this.challenge, game, token);
+      }
+    });
+  }
+
+  // the dialog's view of the game on the board, whose solve is `kept` (undefined: none kept)
+  private viewOf(kept: KeptSolve | undefined): DialogView {
+    const p = this.progress;
+    const base = { moves: countedMoves(p), ms: elapsed(p, Date.now()) };
+    if (!recordable(this.challenge, p)) {
+      return { ...base, state: { kind: 'unrecorded', why: logFull(p) ? 'log' : 'moves' } };
+    }
+    if (kept === undefined) {
+      return { ...base, state: { kind: 'sending' } };
+    }
+    switch (kept.state) {
+      case 'pending':
+        return {
+          ...base,
+          state: this.sending.has(gameKey(kept))
+            ? { kind: 'sending' }
+            : { kind: 'unreachable', status: this.lastStatus.get(gameKey(kept)) ?? 0 },
+        };
+      case 'recorded': {
+        const state = {
+          kind: 'recorded' as const,
+          rank: kept.rank ?? 0,
+          total: kept.total ?? 0,
+          timed: kept.timed ?? false,
+        };
+        return { ...base, state: kept.name === undefined ? state : { ...state, name: kept.name } };
+      }
+      case 'refused':
+        return { ...base, state: { kind: 'refused', reason: kept.reason ?? 'unknown' } };
+    }
+  }
+
+  // the kept solve of the game on the board, if it is solved and one is kept
+  private current(): KeptSolve | undefined {
+    const game = this.progress.t0;
+    return this.progress.solved && game !== null
+      ? keptSolve(this.store, this.challenge, game)
+      : undefined;
+  }
+
+  // a solve just made: the dialog, and the record kept and sent when it is within the limits
+  private async solvedNow(): Promise<void> {
+    const p = this.progress;
+    const game = p.t0;
+    if (game === null) {
+      return;
+    }
+    this.dialog.open(this.viewOf(undefined), lastName(this.store));
+    if (!recordable(this.challenge, p)) {
+      return;
+    }
+    // a solve in the first seconds waits for the start token asked for at the first move
+    await this.tokenWork;
+    const record: SolveRecord = {
+      format: SOLVE_FORMAT,
+      version: SOLVE_VERSION,
+      challenge: this.challenge.id,
+      puzzle: this.challenge.puzzle,
+      app: __SL_CHALLENGE_APP__,
+      log: [...p.log],
+      t: [...p.t],
+    };
+    const token = keptToken(this.store, this.challenge, game);
+    if (token !== undefined) {
+      record.token = token;
+    }
+    const kept: KeptSolve = {
+      challenge: this.challenge.id,
+      puzzle: this.challenge.puzzle,
+      game,
+      moves: countedMoves(p),
+      durationMs: p.t.at(-1) ?? 0,
+      solvedAt: Date.now(),
+      state: 'pending',
+      record,
+    };
+    keepSolve(this.store, kept);
+    await this.send(kept);
+  }
+
+  // sends a pending solve once, keeps what came of it, and shows it when it is this game's
+  private async send(kept: KeptSolve): Promise<void> {
+    const key = gameKey(kept);
+    if (kept.state !== 'pending' || kept.record === undefined || this.sending.has(key)) {
+      return;
+    }
+    this.sending.add(key);
+    this.showIfCurrent(kept);
+    let next: KeptSolve;
+    try {
+      const sent = await sendSolve(this.api, kept.record);
+      if (sent.kind === 'recorded') {
+        const { id, editToken, rank, total, timed, moves, durationMs } = sent.solve;
+        next = {
+          ...kept,
+          state: 'recorded',
+          id,
+          editToken,
+          rank,
+          total,
+          timed,
+          moves,
+          durationMs,
+        };
+      } else if (sent.kind === 'refused') {
+        next = { ...kept, state: 'refused', reason: sent.reason };
+        if (sent.id !== undefined) {
+          next.id = sent.id;
+        }
+      } else {
+        next = { ...kept, record: sent.record };
+        this.lastStatus.set(key, sent.status);
+      }
+    } finally {
+      this.sending.delete(key);
+    }
+    keepSolve(this.store, next);
+    this.showIfCurrent(next);
+  }
+
+  // the dialog drawn again when `kept` is the solve of the game on the board
+  private showIfCurrent(kept: KeptSolve): void {
+    const c = this.challenge;
+    if (
+      this.progress.solved &&
+      kept.challenge === c.id &&
+      kept.puzzle === c.puzzle &&
+      kept.game === this.progress.t0
+    ) {
+      this.dialog.render(this.viewOf(kept));
+    }
+  }
+
+  // on load: every pending solve sent once, this game's first, its dialog open
+  private async resume(): Promise<void> {
+    const mine = this.current();
+    if (mine?.state === 'pending') {
+      // the view of a solve not kept yet: being sent
+      this.dialog.open(this.viewOf(undefined), lastName(this.store));
+    }
+    const first = mine === undefined ? '' : gameKey(mine);
+    const pending = keptSolves(this.store).filter((s) => s.state === 'pending');
+    pending.sort((a, b) => Number(gameKey(b) === first) - Number(gameKey(a) === first));
+    for (const s of pending) {
+      await this.send(s);
+    }
+  }
+
+  // Retry: this game's solve sent again
+  private async retry(): Promise<void> {
+    const mine = this.current();
+    if (mine !== undefined) {
+      await this.send(mine);
+    }
+  }
+
+  // "Your solve": the dialog again, for the solved game on the board
+  private openDialog(): void {
+    if (!this.progress.solved) {
+      return;
+    }
+    const mine = this.current();
+    if (mine === undefined && recordable(this.challenge, this.progress)) {
+      // solved here but never kept (storage refused it): sent now
+      void this.solvedNow();
+      return;
+    }
+    this.dialog.open(this.viewOf(mine), lastName(this.store));
+  }
+
+  // Save name: checked as the API checks it, then sent
+  private async saveName(raw: string): Promise<{ saved: string } | { why: string }> {
+    const cleaned = cleanName(raw);
+    if ('refused' in cleaned) {
+      return { why: NAME_REFUSALS[cleaned.refused] };
+    }
+    const mine = this.current();
+    if (mine?.state !== 'recorded' || mine.id === undefined || mine.editToken === undefined) {
+      return { why: 'The solve is not recorded yet.' };
+    }
+    const reply = await this.api.rename(mine.id, cleaned.name, mine.editToken);
+    if (reply.kind === 'ok') {
+      const name = typeof reply.body.name === 'string' ? reply.body.name : cleaned.name;
+      keepSolve(this.store, { ...mine, name });
+      keepName(this.store, name);
+      return { saved: name };
+    }
+    if (reply.kind === 'unreachable') {
+      return { why: 'Could not reach the leaderboard: try again.' };
+    }
+    const message = reply.body.message;
+    if (reply.reason === 'name' && typeof message === 'string') {
+      return { why: message };
+    }
+    return { why: NAME_NOT_SAVED[reply.reason] ?? 'The name was not saved.' };
+  }
+
+  // Download my moves: the counted path as a moves file the desktop app opens
+  private download(): void {
+    const g = this.progress.game;
+    const text = toSlmoves(this.challenge, this.problem, g.moves.slice(0, g.at));
+    const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${this.challenge.id}-${String(g.at)}-moves.slmoves`;
+    a.hidden = true;
+    byId('chDone').append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => {
+      URL.revokeObjectURL(url);
+    }, 10_000);
   }
 
   private render(): void {
@@ -226,6 +510,7 @@ export class ChallengePage {
     over.textContent = logFull(p)
       ? `Over ${MAX_LOG.toLocaleString('en-US')} actions: this game will not be recorded. Restart begins a new one`
       : `Over ${String(this.challenge.recordLimit)} moves: this solve will not be recorded`;
+    byId('chYours').hidden = !p.solved;
     const solved = byId('chSolved');
     solved.hidden = !p.solved;
     solved.textContent = p.solved

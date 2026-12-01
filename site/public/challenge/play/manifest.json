@@ -6,10 +6,14 @@
     "web/challenge.vite.config.ts",
     "web/tools/build-challenge.ts",
     "web/package-lock.json",
+    "web/src/challenge/api.ts",
     "web/src/challenge/challenge.css",
     "web/src/challenge/challenges.ts",
+    "web/src/challenge/dialog.ts",
     "web/src/challenge/host.ts",
     "web/src/challenge/main.ts",
+    "web/src/challenge/my-solves.ts",
+    "web/src/challenge/names.ts",
     "web/src/challenge/page.ts",
     "web/src/challenge/progress.ts",
     "web/src/challenge/puzzles/heart8-v1.json",
@@ -34,5 +38,5 @@
     "web/src/renderer/shell/piece-colors.ts",
     "web/src/renderer/shell/tray-border.ts"
   ],
-  "hash": "c54e3e943af8670f5e7b3bb17ce31853700780a2c79ec605a99d436c1405c0e3"
+  "hash": "04a5136fa93ee8852ebec84e4c05d703172c72093a01c08de3389c482508e6c4"
 }

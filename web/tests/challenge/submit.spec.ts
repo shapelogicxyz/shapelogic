@@ -1,0 +1,247 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// The challenge page's solves recorded (docs/CHALLENGE-PLAN.md, stage 6),
+// in Google Chrome over a --test build that calls the specs' own API
+// (playwright.challenge.config.ts: `wrangler dev --local`, a scratch
+// state, the test challenge allowed): a solve sent and ranked, the
+// congratulations dialog with focus in its name field, a refused name and
+// a saved one; the API out of reach (its calls failed by the browser), the
+// dialog's Retry and the pending solve sent once on the next visit; a
+// solve past the record limit neither sent nor named, its moves
+// downloaded. axe-core finds nothing wrong in the open dialog.
+
+import { readFileSync } from 'node:fs';
+
+import AxeBuilder from '@axe-core/playwright';
+import { expect, test } from '@playwright/test';
+import type { Page, Request } from '@playwright/test';
+
+import { drag } from './drag.ts';
+import type { Step } from './drag.ts';
+
+const PLAY = '/challenge/play/?c=test-nested';
+
+/** The specs' API (playwright.challenge.config.ts's API_PORT). */
+const API = 'http://localhost:4792';
+
+/** A drag: the floor cell it starts on, and its way in cells. */
+type Drag = [number, number, Step[]];
+
+// the test challenge: piece 0 the Heart at (6,0), 1 the cup at (0,0), 2 the
+// piece in the cup at (1,0); each solve a path of its own, since the API
+// takes a path once
+/** The known solution, 3 moves. */
+const SOLVE_3: Drag[] = [
+  [0, 0, [[0, 6]]],
+  [
+    1,
+    0,
+    [
+      [0, 1],
+      [-1, 1],
+    ],
+  ],
+  [6, 0, [[-6, 0]]],
+];
+/** 4 moves: the Heart a step left before the piece goes round, then the rest of the way. */
+const SOLVE_4: Drag[] = [
+  [0, 0, [[0, 6]]],
+  [6, 0, [[-1, 0]]],
+  [
+    1,
+    0,
+    [
+      [0, 1],
+      [-1, 1],
+    ],
+  ],
+  [6, 0, [[-5, 0]]],
+];
+/** 6 moves, past the test challenge's record limit of 5. */
+const SOLVE_6: Drag[] = [
+  [0, 0, [[0, 1]]],
+  [1, 0, [[0, 1]]],
+  [0, 1, [[0, 5]]],
+  [6, 0, [[-1, 0]]],
+  [1, 1, [[-1, 0]]],
+  [6, 0, [[-5, 0]]],
+];
+
+/** One kept solve, as my-solves.ts keeps it. */
+interface Kept {
+  state: string;
+  id?: string;
+  moves: number;
+  record?: { token?: string };
+}
+
+async function open(page: Page): Promise<void> {
+  await page.goto(PLAY);
+  await expect(page.locator('#chBoard .pl-piece')).toHaveCount(5);
+}
+
+async function play(page: Page, drags: Drag[]): Promise<void> {
+  for (const [i, [x, y, path]] of drags.entries()) {
+    await drag(page, x, y, path);
+    await expect(page.locator('#chMoves')).toHaveText(
+      `${String(i + 1)} ${i === 0 ? 'move' : 'moves'}`,
+    );
+  }
+  await expect(page.locator('#chBoard')).toHaveAttribute('data-solved', '1');
+}
+
+/** The solves the page keeps. */
+function kept(page: Page): Promise<Kept[]> {
+  return page.evaluate(
+    () => JSON.parse(localStorage.getItem('sl-challenge-solves') ?? '[]') as Kept[],
+  );
+}
+
+/** The POSTs of solves the page makes from now on. */
+function solvesSent(page: Page): Request[] {
+  const sent: Request[] = [];
+  page.on('request', (r) => {
+    if (r.method() === 'POST' && new URL(r.url()).pathname === '/v1/solves') {
+      sent.push(r);
+    }
+  });
+  return sent;
+}
+
+/** axe-core's violations in the open dialog. */
+async function axe(page: Page): Promise<string[]> {
+  const result = await new AxeBuilder({ page }).include('#chDone').analyze();
+  return result.violations.map((v) => `${v.id}: ${v.help}`);
+}
+
+const RANKED = /^\d+(st|nd|rd|th) of \d+ on Test: a cup and a heart\.$/;
+
+test('a solve is recorded and ranked, and named from the dialog', async ({ page, request }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await open(page);
+  await play(page, SOLVE_3);
+  const dialog = page.locator('#chDone');
+  await expect(dialog).toBeVisible();
+  await expect(page.locator('#chDoneTitle')).toHaveText('Solved in 3 moves');
+  await expect(page.locator('#chDoneTime')).toHaveText(/^Your time: \d+:\d\d\.$/);
+  await expect(page.locator('#chName')).toBeFocused();
+  // timed: the start token came at the first move
+  await expect(page.locator('#chDoneStatus')).toHaveText(RANKED);
+  expect(await axe(page)).toEqual([]);
+  await page.emulateMedia({ colorScheme: 'dark' });
+  expect(await axe(page)).toEqual([]);
+  await page.emulateMedia({ colorScheme: 'light' });
+  // a name the rules refuse says why, and nothing is saved
+  await page.locator('#chName').fill('admin');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#chNameNote')).toHaveText('Choose another name.');
+  await expect(page.locator('#chName')).toHaveAttribute('aria-invalid', 'true');
+  await expect(page.locator('#chName')).toBeFocused();
+  // a good one is saved
+  await page.locator('#chName').fill('  Spec   Player ');
+  await page.locator('#chSaveName').click();
+  await expect(page.locator('#chNameNote')).toHaveText(
+    'Saved: your solve is listed as Spec Player.',
+  );
+  await expect(page.locator('#chName')).toHaveAttribute('aria-invalid', 'false');
+  await expect(page.locator('#chSkip')).toHaveText('Close');
+  const [mine] = await kept(page);
+  expect(mine?.state).toBe('recorded');
+  const stored = await request.get(`${API}/v1/solves/${mine?.id ?? ''}`);
+  expect(stored.ok()).toBe(true);
+  expect(await stored.json()).toMatchObject({ name: 'Spec Player', moves: 3, timed: true });
+  // Esc closes it; "Your solve" opens it again, with the name
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await page.locator('#chYours').click();
+  await expect(dialog).toBeVisible();
+  await expect(page.locator('#chName')).toHaveValue('Spec Player');
+  await expect(page.locator('#chDoneStatus')).toHaveText(RANKED);
+  // the leaderboard's link and the last name offered next time
+  await expect(page.locator('#chBoardLink')).toHaveAttribute(
+    'href',
+    '/challenge/leaderboard/?c=test-nested',
+  );
+  expect(await page.evaluate(() => localStorage.getItem('sl-challenge-name'))).toBe('Spec Player');
+  expect(errors).toEqual([]);
+});
+
+test('with the API out of reach the solve is kept, Retry is offered, and the next visit sends it once', async ({
+  page,
+  request,
+}) => {
+  await page.route('**/v1/solves', (route) => route.abort());
+  await open(page);
+  await play(page, SOLVE_4);
+  const status = page.locator('#chDoneStatus');
+  await expect(page.locator('#chDone')).toBeVisible();
+  await expect(status).toHaveText(/^Could not reach the leaderboard\./);
+  await expect(page.locator('#chRetry')).toBeVisible();
+  await expect(page.locator('#chSaveName')).toBeDisabled();
+  expect(await axe(page)).toEqual([]);
+  // Retry, still out of reach
+  await page.locator('#chRetry').click();
+  await expect(status).toHaveAttribute('data-state', 'unreachable');
+  await expect(status).toHaveText(/^Could not reach the leaderboard\./);
+  // kept to send again, with its start token
+  const [pending] = await kept(page);
+  expect(pending?.state).toBe('pending');
+  expect(typeof pending?.record?.token).toBe('string');
+
+  // the next visit, the API back: the solve sent once, the dialog open again
+  await page.unroute('**/v1/solves');
+  const sent = solvesSent(page);
+  await page.reload();
+  await expect(page.locator('#chDone')).toBeVisible();
+  await expect(status).toHaveText(RANKED);
+  const [mine] = await kept(page);
+  expect(mine?.state).toBe('recorded');
+  expect(mine?.record).toBeUndefined();
+  const stored = await request.get(`${API}/v1/solves/${mine?.id ?? ''}`);
+  expect(await stored.json()).toMatchObject({ moves: 4, timed: true });
+  await page.waitForTimeout(500);
+  expect(sent).toHaveLength(1);
+  // and the visit after sends nothing
+  await page.reload();
+  await expect(page.locator('#chBoard .pl-piece')).toHaveCount(5);
+  await expect(page.locator('#chBoard')).toHaveAttribute('data-solved', '1');
+  await page.waitForTimeout(1000);
+  expect(sent).toHaveLength(1);
+  await expect(page.locator('#chDone')).toBeHidden();
+});
+
+test('a solve past the record limit is neither sent nor named; its moves download', async ({
+  page,
+}) => {
+  const sent = solvesSent(page);
+  await open(page);
+  await play(page, SOLVE_6);
+  await expect(page.locator('#chDone')).toBeVisible();
+  await expect(page.locator('#chDoneTitle')).toHaveText('Solved in 6 moves');
+  await expect(page.locator('#chDoneStatus')).toHaveText(
+    'Solves over 5 moves are not recorded on the leaderboard.',
+  );
+  await expect(page.locator('#chName')).toBeHidden();
+  await expect(page.locator('#chRetry')).toBeHidden();
+  await expect(page.locator('#chBoardLink')).toBeHidden();
+  await expect(page.locator('#chSkip')).toHaveText('Close');
+  await expect(page.locator('#chSkip')).toBeFocused();
+  expect(await axe(page)).toEqual([]);
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    page.locator('#chDownload').click(),
+  ]);
+  expect(download.suggestedFilename()).toBe('test-nested-6-moves.slmoves');
+  const file = JSON.parse(readFileSync(await download.path(), 'utf8')) as {
+    format: string;
+    moves: unknown[];
+  };
+  expect(file.format).toBe('shapelogic-moves');
+  expect(file.moves).toHaveLength(6);
+  await page.locator('#chSkip').click();
+  await expect(page.locator('#chDone')).toBeHidden();
+  await page.waitForTimeout(500);
+  expect(sent).toEqual([]);
+  expect(await kept(page)).toEqual([]);
+});
