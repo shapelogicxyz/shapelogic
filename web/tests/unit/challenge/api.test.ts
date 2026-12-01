@@ -4,7 +4,9 @@
 // fetch: what each answer comes to (accepted, refused for good, or out of
 // reach and worth trying again), bodies sent as text with no cookies, the
 // time limit, the start token's tries within its window, and a refused
-// start token answered by sending the record again without it.
+// start token answered by sending the record again without it; the reads
+// (a leaderboard's page, a rank, a record) with no body, through the
+// browser's cache unless a fresh answer is asked for.
 
 import { describe, expect, it } from 'vitest';
 
@@ -108,6 +110,34 @@ describe('challengeApi', () => {
     expect(JSON.parse(f.calls[0]?.init.body as string)).toEqual({ name: 'Ann', editToken: 'edit' });
   });
 
+  it('reads leaderboards, ranks and records with no body, through the cache unless fresh', async () => {
+    const f = fakeFetch(
+      json(200, { rows: [] }),
+      json(200, { rows: [] }),
+      json(200, { rank: 1 }),
+      json(200, { rank: 1 }),
+      json(404, { reason: 'not_found' }),
+    );
+    const api = challengeApi(BASE, f.fetch);
+    expect(await api.leaderboard('heart8-b1', 50, 100)).toEqual({
+      kind: 'ok',
+      status: 200,
+      body: { rows: [] },
+    });
+    await api.leaderboard('a b', 10, 0, true);
+    await api.rank('ID1');
+    await api.rank('ID1', true);
+    expect(await api.solve('x/y')).toMatchObject({ kind: 'refused', reason: 'not_found' });
+    expect(f.calls.map((c) => [c.url.slice(BASE.length), c.init.method, c.init.cache])).toEqual([
+      ['/v1/leaderboard/heart8-b1?limit=50&offset=100', 'GET', 'default'],
+      ['/v1/leaderboard/a%20b?limit=10&offset=0', 'GET', 'reload'],
+      ['/v1/solves/ID1/rank', 'GET', 'default'],
+      ['/v1/solves/ID1/rank', 'GET', 'reload'],
+      ['/v1/solves/x%2Fy', 'GET', 'default'],
+    ]);
+    expect(f.calls.every((c) => c.init.body === null && c.init.credentials === 'omit')).toBe(true);
+  });
+
   it('takes a 4xx for a refusal, and 429, 5xx, no answer and no JSON for out of reach', async () => {
     const api = (r: Response | Error): Promise<Reply> =>
       challengeApi(BASE, fakeFetch(r).fetch).submit(RECORD);
@@ -158,6 +188,9 @@ function scripted(...replies: Reply[]): { api: ChallengeApi; sent: SolveRecord[]
         return next();
       },
       rename: next,
+      leaderboard: next,
+      rank: next,
+      solve: next,
     },
   };
 }

@@ -13,9 +13,9 @@
 // Ported from core/shapelogic/solve/sliding_play.cpp (playMovers,
 // movesAsOne, playReach, playReplay) and
 // core/shapelogic/solve/slide_board.cpp (nestedGroup, groupFits,
-// reachableShifts; fewestTurns only for whether a shift is reached: the
-// page draws no route). Faithful to the order of their answers and to the
-// words of their refusals.
+// reachableShifts, fewestTurns: the route a replay draws a move along).
+// Faithful to the order of their answers and to the words of their
+// refusals.
 // Platform-free: the page, Node's tests and the API Worker import it.
 
 import type { ProblemSnapshot, Xy } from '../snapshot.ts';
@@ -194,6 +194,70 @@ function flood(
     moving[m] = 0;
   }
   return found;
+}
+
+/**
+ * The route of a move (fewestTurns, in the layer): the corner points, as
+ * shifts from where the movers are, start and end included, of a way to
+ * `to` with the fewest straight runs, each run a slide of the movers as
+ * one group while the others stay put. Empty when `to` cannot be reached.
+ * The engine's search in its order, so its route and this are the same
+ * (tests/engine/challenge-parity.test.ts).
+ */
+export function routeAt(p: Position, movers: readonly number[], to: Xy): Xy[] {
+  const { width, height, stride, scratch } = p.board;
+  const { moving } = scratch;
+  // a shift that fits is less than the board's size each way
+  if (Math.abs(to[0]) >= width || Math.abs(to[1]) >= height) {
+    return [];
+  }
+  const span = 2 * width + 1;
+  const keyOf = (x: number, y: number): number => (y + height) * span + x + width;
+  const xyOf = (k: number): Xy => [(k % span) - width, Math.floor(k / span) - height];
+  for (const m of movers) {
+    moving[m] = 1;
+  }
+  const origin = keyOf(0, 0);
+  const target = keyOf(to[0], to[1]);
+  // each shift reached, and the corner its run came from
+  const came = new Map<number, number>([[origin, origin]]);
+  const queue = [0, 0];
+  for (let head = 0; head < queue.length && !came.has(target);) {
+    const cx = queue[head++] ?? 0;
+    const cy = queue[head++] ?? 0;
+    const from = keyOf(cx, cy);
+    for (let d = 0; d < 4; d++) {
+      let nx = cx;
+      let ny = cy;
+      // a run goes on past the shifts already reached, and ends where the movers no longer fit
+      for (;;) {
+        nx += DX[d] ?? 0;
+        ny += DY[d] ?? 0;
+        if (!fits(p, movers, ny * stride + nx)) {
+          break;
+        }
+        const k = keyOf(nx, ny);
+        if (!came.has(k)) {
+          came.set(k, from);
+          queue.push(nx, ny);
+        }
+      }
+    }
+  }
+  for (const m of movers) {
+    moving[m] = 0;
+  }
+  if (!came.has(target)) {
+    return [];
+  }
+  const route: Xy[] = [];
+  for (let k = target; ; k = came.get(k) ?? origin) {
+    route.push(xyOf(k));
+    if (k === origin) {
+      break;
+    }
+  }
+  return route.reverse();
 }
 
 /** Every shift the movers can reach as one group in one move, nearest first (reachableShifts). */
@@ -377,4 +441,28 @@ export function isGoal(problem: ProblemSnapshot, places: Places): boolean {
 /** Makes `moves` one after another from the problem's start (replayFrom). */
 export function replay(problem: ProblemSnapshot, moves: readonly RulesMove[]): Replay {
   return replayFrom(startPosition(boardOf(problem)), moves);
+}
+
+/**
+ * The routes of `moves` made one after another from the position (which
+ * is changed to where they lead), each move's routeAt: up to the first
+ * that cannot be made (checkMoveAt), so a list shorter than the moves says
+ * where that is.
+ */
+export function routesFrom(p: Position, moves: readonly RulesMove[]): Xy[][] {
+  const out: Xy[][] = [];
+  for (const move of moves) {
+    if (checkMoveAt(p, move) !== '') {
+      break;
+    }
+    const by: Xy = [move.by[0] ?? 0, move.by[1] ?? 0];
+    out.push(routeAt(p, move.movers, by));
+    movePieces(p, move.movers, by[0], by[1]);
+  }
+  return out;
+}
+
+/** The routes of `moves` made one after another from the problem's start (routesFrom). */
+export function routes(problem: ProblemSnapshot, moves: readonly RulesMove[]): Xy[][] {
+  return routesFrom(startPosition(boardOf(problem)), moves);
 }

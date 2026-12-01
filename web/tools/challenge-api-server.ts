@@ -3,10 +3,11 @@
 // The challenge API (site/challenge-api, docs/CHALLENGE-PLAN.md) for the
 // challenge page's specs (playwright.challenge.config.ts's webServer): its
 // state in a scratch folder emptied first (out-challenge-api/, git-ignored),
-// the schema applied there, then `wrangler dev --local` on a port of its
-// own with the switches production never sets (the test challenge, local
-// pages) and a throwaway secret, as site/challenge-api/README.md's "Run it
-// locally" shows. The variables are an env file in the scratch folder
+// the schema applied there and three solves of the test challenge put in
+// for the leaderboard's spec (challenge-seed.ts), then `wrangler dev
+// --local` on a port of its own with the switches production never sets
+// (the test challenge, local pages) and a throwaway secret, as
+// site/challenge-api/README.md's "Run it locally" shows. The variables are an env file in the scratch folder
 // (`--env-file`), so a developer's own site/challenge-api/.dev.vars is
 // neither read nor written. Nothing reaches a Cloudflare account. Runs
 // until it is stopped; wrangler stops with it.
@@ -17,6 +18,8 @@ import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { resolve } from 'node:path';
+
+import { seed } from './challenge-seed.ts';
 
 const WEB = resolve(import.meta.dirname, '..');
 const API = resolve(WEB, '../site/challenge-api');
@@ -75,6 +78,7 @@ async function main(): Promise<void> {
   if (migrate.status !== 0) {
     throw new Error('the schema could not be applied');
   }
+  await seed(STATE);
   const child = spawn(
     process.execPath,
     [

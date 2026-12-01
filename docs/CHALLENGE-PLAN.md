@@ -358,7 +358,7 @@ commands and waits.
 - [x] Stage 4: the challenge page, play only (Opus 5.5 High)
 - [x] Stage 5: the API Worker (Fable 5.2 High)
 - [x] Stage 6: submit, the congratulations dialog, retries (Opus 5.5 High)
-- [ ] Stage 7: the /challenge/ section, leaderboards, replays (Opus 5.5 High)
+- [x] Stage 7: the /challenge/ section, leaderboards, replays (Opus 5.5 High)
 - [ ] Checkpoint: security and parity review of stages 2, 3, 5, 6 (Fable 5.2 High)
 - [ ] Stage 8: go live (**the user**, with Opus 5.5 High)
 - [ ] Stage 9: research export, decision records, guide, release notes (Opus 5.5 High)
@@ -1222,6 +1222,100 @@ order, "your best" row, the replay plays to the goal, the API down state.
 `just site-build` (link check). Expected: about 20 s.
 
 **Try it.** `just challenge-dev` with the seed, then `http://localhost:4321/challenge/`.
+
+Done (2026-12-01): `site/src/pages/challenge/index.astro` (`/challenge/`, the
+research page's style over `landing.css` and a new `site/src/styles/challenge.css`):
+what the challenge is, in the user's wording (people have solved these boards by
+hand; no computer has found an optimal solution with a breadth-first search;
+nothing else of the solver, never that no one has solved them), the shortest
+solves as research, the three boards' cards (the goal drawn as inline SVG when
+the site is built by `web/src/challenge/goal-picture.ts` from the snapshot, y up
+as the play board draws it, so the goals are told in words, not as top and
+bottom rows; Play; the puzzle file's download), how moves are counted (and that
+solves over 1000 moves are not recorded), the three leaderboards, the full
+credit with the gallery link, and `#privacy` (what is published, CC0 for moves
+and times as question 6's default, no cookies, Cloudflare's policy, how to have
+a name taken off). `leaderboard.astro` (`/challenge/leaderboard/?c=<id>`, 50 a
+page, `&page=`), so stage 6's dialog link works. The landing page links
+`/challenge/` from its row of links. The leaderboards are filled on the client
+by `web/src/challenge/boards.ts`, built by the play page's Vite build as a
+second entry under a fixed name, `/challenge/play/boards.js` (the Astro pages
+name it; `is:inline`), so the API's origin is the build's, as the play page's
+is; it fills each `data-ch-board` element: the rows as text (rank, name or
+Anonymous, moves, time, an untimed one in italics and said, date, Replay), the
+player's own marked "(you)", "Your best: #57, 412 moves" from
+`sl-challenge-solves` (the best recorded solve of the current version; its rank
+from the rows shown or `GET /v1/solves/:id/rank`), "No solves recorded here
+yet", "Leaderboard unavailable", "See all N solves", the pages; a board asked for
+within a minute of the player's own solve is read past the browser's cache.
+Three calls on `/challenge/`, each cached a minute: no `/v1/leaderboard/all`
+(Risks). Pure parts in `standings.ts` (the reply read field by field, the best,
+words, pages) and `stored-solve.ts`; `api.ts` gained the reads (`leaderboard`,
+`rank`, `solve`). The replay, `web/src/challenge/replay.ts` (`?c=<id>&replay=<solve
+id>` on the play page, `main.ts`): the record fetched, read back strictly as it
+was sent (`storedSolveOf`), its counted path derived by `pathOf` and checked by
+the rules (`replayableOf`; a record of another version replays on its own
+snapshot while the registry has it), who, moves, time and date, Start, Back,
+Play/Pause, Step, End, a slider and the speed (0.5× to 4×; Home, End, the
+arrows and Space too), read only (the host gives no reach), Download moves
+(.slmoves), links to the leaderboard and to play; an id of no solve, the API out
+of reach and a record that cannot be played each say so. **Routes: ported**:
+`rules/play.ts`'s `routeAt`, `routesFrom` and `routes` are `fewestTurns` (the
+same search in the engine's order), and the parity test now compares every
+move's route with `sliding.playReplay`'s steps on every game and mutation (seen
+failing with the search's parents changed), so a replay draws each move along the
+corners the app's playback would. `PlayBoard.animate` takes an optional `pace`
+(the speed; 1 by default, so the app is unchanged). `starlightLinksValidator`
+excludes `/challenge/play/` and also `/challenge/` and `/challenge/leaderboard/`
+(custom pages the validator cannot see, for stage 9's guide link). The Astro
+pages carry a CSP in the build (`connect-src https://api.shapelogic.xyz`; none
+in dev). `just challenge-dev` now runs the site too, with `SL_CHALLENGE_DEV=1`:
+Astro's dev server passes `/challenge/play/` to the page's Vite dev server, and
+the pages load `boards.ts` and that server's client from there (Vite gives a
+module its defines through the client); without the variable `/challenge/play/`
+is the built page, as `/demo/` is. `just challenge-seed` and
+`web/tools/challenge-seed.ts`: three real 5-move solves of the test challenge
+(found by the rules over its 208 positions, verified by `verify`, the rows and
+objects as the API writes them; a hidden name timed in 3 s, Ada timed in 4 s,
+Dan untimed in 2 s) put into a local state with `wrangler d1 execute --local`
+and `wrangler r2 object put --local`; `challenge-api-server.ts` seeds the
+specs' API (2 s more). Tests: `web/tests/challenge/leaderboard.spec.ts` (3: the
+seeded rows' order among the submit spec's, the hidden name as Anonymous, the
+untimed time, "(you)" and "Your best" with the row's rank, the summary's link, an
+empty board; a replay from its row's link: who and when, read only, axe on the
+transport, played at 4× to Solved with the board on the record's last places,
+Back, the slider, Step, Start, End, the moves downloaded (5); an unknown and a
+malformed solve id, the API out of reach on the replay and on every board with
+"Your best" without its rank, an unknown board). The site's leaderboard page
+is Astro's, so the spec fills a copy of its markup,
+`web/tests/challenge/leaderboard.html`, which the specs' build serves beside the
+page: served any other way (a routed reply) Chrome refuses the page's calls to
+the API on localhost (Local Network Access). `site/tests/challenge.test.mjs`
+(5 more: the built pages' boards and script as the copy has them, their CSP's
+API the one `boards.js` calls, the wording, the credit, `#privacy`, the three
+goal pictures, the landing page's link). `web/tests/unit/challenge/standings.test.ts`
+(13: replies, the best, words, pages, a stored solve read back, replayed and
+refused, the goal pictures), a route case in `rules.test.ts`, the reads in
+`api.test.ts`, the second entry in `imports.test.ts`. Seen failing: the parity
+test on the route search's parents, the unit tests on the best's timed rule, the
+drawing order and a replay of no solve, the spec on the speed label's contrast
+(axe; fixed). Checks: `just app-check` passes; `just app-test` passes, 945
+tests, 51 s; `just challenge-api-test` passes, 58 tests, 5 s; `just
+challenge-e2e` 12 passed in 14 s, four runs; `just challenge-build` (the page
+and `boards.js` left in the tree: 28 KB of script gzipped, 15.2 and 11.0 KB and
+`boards.js` 1.9; the budget 50 KB); `just site-build` builds with the link
+check, and every site test passes but the demo's (stale before this branch; the
+board's `pace` changes its inputs too); `python3
+tests/docs/test_architecture_map.py` at 500 prose lines (map lines only);
+`just challenge-dev` with the seed served `/challenge/`, the leaderboard and a
+replay at 1200 and 390 px, light and dark, with no page error. Nothing was run
+against the Cloudflare account. Differs from the stage: the leaderboards are
+filled by a script of the play page's build, not by Astro's own; the spec's
+leaderboard page is a copy of the Astro markup; the goal text in words; the
+seed generated, not a fixture file; the link check's two more exclusions; the
+board's `pace`. Astro 7's `astro dev` started from a script that is not a
+terminal ran itself in the background here (`astro dev stop` ends it); in a
+terminal `just challenge-dev` stays in front.
 
 **Commit message.** `Challenge 7: the challenge section, its leaderboards and replays`
 

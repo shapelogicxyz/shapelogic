@@ -7,6 +7,7 @@
     "web/tools/build-challenge.ts",
     "web/package-lock.json",
     "web/src/challenge/api.ts",
+    "web/src/challenge/boards.ts",
     "web/src/challenge/challenge.css",
     "web/src/challenge/challenges.ts",
     "web/src/challenge/dialog.ts",
@@ -18,10 +19,13 @@
     "web/src/challenge/progress.ts",
     "web/src/challenge/puzzles/heart8-v1.json",
     "web/src/challenge/puzzles/test-nested-v1.json",
+    "web/src/challenge/replay.ts",
     "web/src/challenge/rules/board.ts",
     "web/src/challenge/rules/play.ts",
     "web/src/challenge/snapshot.ts",
     "web/src/challenge/solve-format.ts",
+    "web/src/challenge/standings.ts",
+    "web/src/challenge/stored-solve.ts",
     "web/src/renderer/play/board-shell.ts",
     "web/src/renderer/play/board.css",
     "web/src/renderer/play/board.ts",
@@ -38,5 +42,5 @@
     "web/src/renderer/shell/piece-colors.ts",
     "web/src/renderer/shell/tray-border.ts"
   ],
-  "hash": "04a5136fa93ee8852ebec84e4c05d703172c72093a01c08de3389c482508e6c4"
+  "hash": "f380bb6d746960b69e9f44ca6ae4f4f8a5072ddf261d015b48aa074bd2130808"
 }

@@ -228,8 +228,14 @@ export class PlayBoard extends BoardShell<Drag> {
    * Draws a move along its route, from the pieces' places before it (the
    * board's now) or with `back` from its end to them; the caller places
    * the pieces when it is done. Resolves false when it was cut short.
+   * `pace` draws it that many times as fast (the challenge's replay's speed).
    */
-  animate(movers: readonly number[], route: readonly number[][], back: boolean): Promise<boolean> {
+  animate(
+    movers: readonly number[],
+    route: readonly number[][],
+    back: boolean,
+    pace = 1,
+  ): Promise<boolean> {
     this.stop();
     const cells = routeLength(route);
     if (this.model === null || cells === 0 || this.sc === 0) {
@@ -241,7 +247,7 @@ export class PlayBoard extends BoardShell<Drag> {
       const p = this.places[m] ?? [0, 0, 0];
       return back ? [p[0] - (end[0] ?? 0), p[1] - (end[1] ?? 0), p[2] - (end[2] ?? 0)] : p;
     });
-    const ms = Math.max(180, Math.min(620, 150 + 70 * cells));
+    const ms = Math.max(180, Math.min(620, 150 + 70 * cells)) / Math.max(0.25, pace);
     return this.animateFor(ms, (e) => {
       const by = alongRoute(route, back ? 1 - e : e);
       movers.forEach((m, k) => {

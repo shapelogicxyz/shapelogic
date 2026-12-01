@@ -4,7 +4,9 @@
   The website's challenge page (docs/CHALLENGE-PLAN.md, stage 4), served at
   /challenge/play/?c=<id>: one board of a challenge that only plays, with
   its move counter, timer, Undo, Redo, Restart, Show goal and Carry, and
-  the congratulations dialog that records a solve (stage 6). Built
+  the congratulations dialog that records a solve (stage 6); with
+  &replay=<solve id>, a recorded solve played back on the same board, read
+  only (stage 7, replay.ts). Built
   by challenge.vite.config.ts (tools/build-challenge.ts), which writes the
   API's origin into connect-src.
 -->
@@ -20,8 +22,9 @@
     <meta name="referrer" content="strict-origin-when-cross-origin" />
     <title>8 Heart challenge · ShapeLogic</title>
     <link rel="icon" href="/favicon.jpg" />
-    <script type="module" crossorigin src="/challenge/play/assets/index-Z5URmnoj.js"></script>
-    <link rel="stylesheet" crossorigin href="/challenge/play/assets/index-huLbUJWh.css">
+    <script type="module" crossorigin src="/challenge/play/assets/index-1Lpup2YJ.js"></script>
+    <link rel="modulepreload" crossorigin href="/challenge/play/assets/standings-D3-3FIw1.js">
+    <link rel="stylesheet" crossorigin href="/challenge/play/assets/index-UW8ZEo4k.css">
   </head>
   <body>
     <header class="ch-top">
@@ -36,7 +39,7 @@
     </header>
 
     <main class="ch-main" id="chMain" hidden>
-      <div class="ch-bar" role="toolbar" aria-label="Game">
+      <div class="ch-bar" id="chPlayBar" role="toolbar" aria-label="Game">
         <div class="ch-stat" id="chMoves"><b>0</b> moves</div>
         <div class="ch-stat ch-time" id="chTime" title="From the first move">0:00</div>
         <button type="button" id="chUndo" title="Undo (Ctrl+Z): moves undone are not counted">
@@ -61,6 +64,43 @@
           Carry
         </button>
       </div>
+      <section class="ch-replay" id="chReplay" hidden aria-label="Replay">
+        <p class="ch-who" id="chReplayWho"></p>
+        <p class="ch-state" id="chReplayState" role="status">Loading the solve…</p>
+        <div class="ch-bar ch-transport" id="chReplayBar" role="toolbar" aria-label="Replay" hidden>
+          <button type="button" id="chRpStart" title="Back to the start (Home)">Start</button>
+          <button type="button" id="chRpBack" title="One move back (Left arrow)">Back</button>
+          <button type="button" id="chRpPlay" class="ch-primary" title="Play the moves (Space)">
+            Play
+          </button>
+          <button type="button" id="chRpStep" title="One move on (Right arrow)">Step</button>
+          <button type="button" id="chRpEnd" title="To the solve (End)">End</button>
+          <input
+            type="range"
+            id="chRpSlider"
+            min="0"
+            max="0"
+            value="0"
+            step="1"
+            aria-label="Move"
+          />
+          <span class="ch-stat" id="chRpAt">Move 0 of 0</span>
+          <label class="ch-speed"
+            >Speed
+            <select id="chRpSpeed">
+              <option value="0.5">0.5×</option>
+              <option value="1" selected>1×</option>
+              <option value="2">2×</option>
+              <option value="4">4×</option>
+            </select>
+          </label>
+        </div>
+        <div class="ch-actions ch-wrap" id="chReplayLinks" hidden>
+          <button type="button" id="chRpDownload">Download moves (.slmoves)</button>
+          <a class="ch-button" id="chRpBoard" href="/challenge/">Leaderboard</a>
+          <a class="ch-button" id="chRpPlayIt" href="/challenge/">Play this board</a>
+        </div>
+      </section>
       <p class="ch-over" id="chOver" hidden></p>
       <p class="ch-solved" id="chSolved" hidden></p>
       <button type="button" class="ch-yours" id="chYours" hidden>Your solve</button>
@@ -74,7 +114,7 @@
         ></div>
       </div>
       <p class="ch-turn">Turn your phone sideways for a larger board.</p>
-      <section class="ch-notes">
+      <section class="ch-notes" id="chNotes">
         <details class="ch-how" open>
           <summary>How to play</summary>
           <ul>

@@ -1,0 +1,75 @@
+---
+// A board's whole leaderboard (docs/CHALLENGE-PLAN.md, stage 7), at
+// /challenge/leaderboard/?c=<id>: fifty rows a page (&page=), each with a
+// link to its replay, the player's own solves marked and "Your best". One
+// static page for every board: /challenge/play/boards.js (built from
+// web/src/challenge/boards.ts with the play page) reads ?c=, fills the
+// title and the play link, and asks the challenge API for the rows. The
+// congratulations dialog of the play page links here.
+import '../../styles/landing.css';
+import '../../styles/challenge.css';
+
+/** The challenge API's origin, as boards.js is built with it (site/tests/challenge.test.mjs). */
+const API = 'https://api.shapelogic.xyz';
+// `just challenge-dev` serves the leaderboards' script from the page's dev server (astro.config.mjs),
+// whose client gives it the build's constants
+const dev = import.meta.env.DEV && process.env.SL_CHALLENGE_DEV === '1';
+const boardsScript = dev ? '/challenge/play/boards.ts' : '/challenge/play/boards.js';
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    {!import.meta.env.DEV && (
+      <meta
+        http-equiv="Content-Security-Policy"
+        content={`default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src ${API}; object-src 'none'; base-uri 'none'; form-action 'none'`}
+      />
+    )}
+    <title>Leaderboard | ShapeLogic challenge</title>
+    <meta name="description" content="A leaderboard of the 8 Heart challenge: the solves with the fewest moves first." />
+    <meta name="robots" content="noindex" />
+    <link rel="icon" href="/assets/puzzle_icon.jpg" />
+  </head>
+  <body>
+    <header class="banner">
+      <a href="/"><img class="logo-bar" src="/assets/shapelogic_logo.png" alt="ShapeLogic home" width="795" height="132" /></a>
+    </header>
+
+    <main>
+      <nav class="crumb" aria-label="Breadcrumb">
+        <a href="/">ShapeLogic</a> › <a href="/challenge/">Challenge</a> › Leaderboard
+      </nav>
+      <h1 data-ch-title>Leaderboard</h1>
+      <p class="lead">
+        The solves with the fewest moves first; between solves of the same length, a timed solve
+        before one the server could not time (its time in italics), then the shorter time, then
+        the earlier solve. Replay any of them.
+      </p>
+      <p>
+        <a class="play" data-ch-play href="/challenge/">Play this board</a>
+      </p>
+      <div class="ch-board" data-ch-board="" data-rows="50" data-paged>
+        <p class="ch-state">Leaderboard unavailable</p>
+      </div>
+      <p class="credit-line">
+        Puzzles by Minoru Abe (<a href="https://puzzleworld.org/SlidingBlockPuzzles/gallery.htm">Minoru Abe Gallery</a>).
+        What a solve publishes: <a href="/challenge/#privacy">privacy</a>.
+      </p>
+      <p><a href="/challenge/">&larr; All the boards</a></p>
+    </main>
+
+    <footer>
+      <img src="/assets/puzzle_icon.jpg" alt="" width="40" height="40" />
+      <p>
+        ShapeLogic is free open-source software, built and maintained by Colin Deisenroth.<br />
+        Contact: <a href="mailto:shapelogic.xyz@gmail.com">shapelogic.xyz@gmail.com</a>
+      </p>
+    </footer>
+
+    {dev && <script is:inline type="module" src="/challenge/play/@vite/client"></script>}
+    <script is:inline type="module" src={boardsScript}></script>
+  </body>
+</html>

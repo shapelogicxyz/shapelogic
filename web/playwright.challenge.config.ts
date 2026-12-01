@@ -4,9 +4,10 @@
 // `just challenge-e2e`. Google Chrome (Playwright's `chrome` channel, as
 // tools/build-demo.ts --check) over a --test build of the page
 // (out-challenge-test/, the test challenge in its registry) served by Vite's
-// static preview server on a port of its own, and the challenge API
-// (tools/challenge-api-server.ts: `wrangler dev --local` with a scratch
-// state, the test challenge allowed) on another, which that build calls.
+// static preview server on a port of its own (with the leaderboard spec's
+// page beside it), and the challenge API (tools/challenge-api-server.ts:
+// `wrangler dev --local` with a scratch state, the test challenge allowed,
+// three solves of it seeded) on another, which that build calls.
 
 import { defineConfig } from '@playwright/test';
 
@@ -32,7 +33,8 @@ export default defineConfig({
   reporter: [['list']],
   webServer: [
     {
-      command: `node tools/build-challenge.ts --test && npx vite preview -c challenge.vite.config.ts --port ${String(PORT)} --strictPort`,
+      // the leaderboard spec's page is served beside the build's (tests/challenge/leaderboard.html)
+      command: `node tools/build-challenge.ts --test && node -e "require('fs').copyFileSync('tests/challenge/leaderboard.html', 'out-challenge-test/leaderboard.html')" && npx vite preview -c challenge.vite.config.ts --port ${String(PORT)} --strictPort`,
       env: { SL_CHALLENGE_TEST: '1', SL_CHALLENGE_API: `http://localhost:${String(API_PORT)}` },
       url: `http://localhost:${String(PORT)}/challenge/play/`,
       reuseExistingServer: false,

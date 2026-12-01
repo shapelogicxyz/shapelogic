@@ -11,22 +11,37 @@ import starlightLinksValidator from 'starlight-links-validator';
 // of its own: the built site serves /demo/ from its index.html, the dev
 // server serves public files only by their full name, so it is told. The
 // query is kept: the demo's address names its example (/demo/?type=sliding-nested).
+// public/challenge/play/ (the challenge's play page, `just challenge-build`)
+// is one too, but with `just challenge-dev` (below).
+const challengeDev = process.env.SL_CHALLENGE_DEV === '1';
+const STATIC_PAGES = challengeDev ? ['/demo'] : ['/demo', '/challenge/play'];
 const demoIndex = {
   name: 'demo-index',
   configureServer(server) {
     server.middlewares.use((req, _res, next) => {
       const [path, query] = (req.url ?? '').split('?', 2);
-      if (path === '/demo' || path === '/demo/') {
-        req.url = `/demo/index.html${query === undefined ? '' : `?${query}`}`;
+      const page = STATIC_PAGES.find((p) => path === p || path === `${p}/`);
+      if (page !== undefined) {
+        req.url = `${page}/index.html${query === undefined ? '' : `?${query}`}`;
       }
       next();
     });
   },
 };
 
+// `just challenge-dev` (SL_CHALLENGE_DEV=1) runs the challenge's play page
+// on its own dev server (web/challenge.vite.config.ts, port 5173, with the
+// local API): /challenge/play/ is passed to it, so the play page, its
+// replays and the leaderboards' script of /challenge/ are the sources live.
+
 export default defineConfig({
   site: 'https://shapelogic.xyz',
-  vite: { plugins: [demoIndex] },
+  vite: {
+    plugins: [demoIndex],
+    server: challengeDev
+      ? { proxy: { '/challenge/play': { target: 'http://localhost:5173', ws: true } } }
+      : {},
+  },
   // the landing page's inline links need the spaces around them kept
   compressHTML: false,
   integrations: [
@@ -49,8 +64,14 @@ export default defineConfig({
       editLink: {
         baseUrl: 'https://github.com/shapelogicxyz/shapelogic/edit/main/site/',
       },
-      // /demo/ is a static page of public/ (the app's demo), not one of Starlight's
-      plugins: [starlightLinksValidator({ exclude: ['/demo/'] })],
+      // /demo/ and /challenge/play/ are static pages of public/ (the app's demo, the
+      // challenge's play page), and /challenge/ and its leaderboard pages of
+      // src/pages/: none is one of Starlight's, which the validator knows
+      plugins: [
+        starlightLinksValidator({
+          exclude: ['/demo/', '/challenge/', '/challenge/play/', '/challenge/leaderboard/'],
+        }),
+      ],
       sidebar: [
         { label: 'User Guide', link: '/docs/' },
         {

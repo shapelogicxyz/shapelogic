@@ -3,7 +3,9 @@
 // The challenge page's calls to the challenge API (docs/CHALLENGE-PLAN.md,
 // stage 6; site/challenge-api/README.md, "What a client should know"): a
 // start token at a game's first move, the solve record at its end, a name
-// after it. Every call has a time limit and never throws: it answers with
+// after it; and the reads of stage 7: a leaderboard's page, a solve's rank
+// and a solve's record (the replay), which the browser may answer from its
+// cache for the API's minute unless asked for a fresh one. Every call has a time limit and never throws: it answers with
 // what the server said, or that it could not be reached (no answer, a
 // timeout, 429 or a 5xx, all worth trying again later). Bodies go as
 // strings (text/plain), so a POST makes no preflight; no cookies are sent.
@@ -27,7 +29,7 @@ export type Reply =
 export type Fetch = (url: string, init: RequestInit) => Promise<Response>;
 
 /** How long each call may take, in milliseconds. */
-export const TIMEOUTS = { start: 3000, submit: 15_000, rename: 10_000 } as const;
+export const TIMEOUTS = { start: 3000, submit: 15_000, rename: 10_000, read: 10_000 } as const;
 
 /**
  * How long after a game's first move a start token is still worth asking
@@ -51,6 +53,15 @@ export interface ChallengeApi {
   submit(record: SolveRecord): Promise<Reply>;
   /** PATCH /v1/solves/:id. */
   rename(id: string, name: string, editToken: string): Promise<Reply>;
+  /**
+   * GET /v1/leaderboard/:challenge: `limit` rows from `offset`. `fresh`
+   * asks past the browser's cache (the player's own solve is newer than it).
+   */
+  leaderboard(challenge: string, limit: number, offset: number, fresh?: boolean): Promise<Reply>;
+  /** GET /v1/solves/:id/rank. */
+  rank(id: string, fresh?: boolean): Promise<Reply>;
+  /** GET /v1/solves/:id: the stored record, with what the server added and the name. */
+  solve(id: string): Promise<Reply>;
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
@@ -61,7 +72,13 @@ export function challengeApi(
   base: string,
   fetchFn: Fetch = (url, init) => fetch(url, init),
 ): ChallengeApi {
-  async function call(method: string, path: string, body: string, ms: number): Promise<Reply> {
+  async function call(
+    method: string,
+    path: string,
+    body: string | null,
+    ms: number,
+    cache: RequestInit['cache'] = 'no-store',
+  ): Promise<Reply> {
     const controller = new AbortController();
     const timer = setTimeout(() => {
       controller.abort();
@@ -71,7 +88,7 @@ export function challengeApi(
         method,
         body,
         signal: controller.signal,
-        cache: 'no-store',
+        cache,
         credentials: 'omit',
         mode: 'cors',
       });
@@ -112,6 +129,24 @@ export function challengeApi(
         JSON.stringify({ name, editToken }),
         TIMEOUTS.rename,
       ),
+    leaderboard: (challenge, limit, offset, fresh = false) =>
+      call(
+        'GET',
+        `/v1/leaderboard/${encodeURIComponent(challenge)}?limit=${String(limit)}&offset=${String(offset)}`,
+        null,
+        TIMEOUTS.read,
+        fresh ? 'reload' : 'default',
+      ),
+    rank: (id, fresh = false) =>
+      call(
+        'GET',
+        `/v1/solves/${encodeURIComponent(id)}/rank`,
+        null,
+        TIMEOUTS.read,
+        fresh ? 'reload' : 'default',
+      ),
+    solve: (id) =>
+      call('GET', `/v1/solves/${encodeURIComponent(id)}`, null, TIMEOUTS.read, 'default'),
   };
 }
 

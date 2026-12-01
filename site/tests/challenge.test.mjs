@@ -7,7 +7,15 @@
 // imports reach, which this test imports: Node strips its types) and their
 // hash matches the working tree's; and it is no --test build. A mismatch
 // means the page's code changed since it was built: run `just
-// challenge-build` and commit public/challenge/play/.
+// challenge-build` and commit public/challenge/play/. And the built pages
+// /challenge/ and /challenge/leaderboard/ (src/pages/challenge/, stage 7;
+// after `npm run build`) mark up their leaderboards as the build's
+// boards.js fills them (and as the leaderboard spec's copy,
+// web/tests/challenge/leaderboard.html, does), connect to the API that
+// script calls, and say what the user's wording says: people have solved
+// these boards by hand, no computer has found an optimal solution with a
+// breadth-first search, never that no one has solved them; with the
+// puzzle's credit and what is published (#privacy).
 
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -22,6 +30,19 @@ import {
 const SITE = resolve(import.meta.dirname, "..");
 const ROOT = resolve(SITE, "..");
 const PAGE = resolve(SITE, "public/challenge/play");
+const DIST = resolve(SITE, "dist");
+const BOARDS = ["heart8-b1", "heart8-b2", "heart8-b3"];
+
+const built = (path) => readFileSync(resolve(DIST, path), "utf8");
+// the boards marked up for boards.js: [id, rows, paged]
+const boardsOf = (html) =>
+  [...html.matchAll(/data-ch-board="([^"]*)" data-rows="(\d+)"( data-paged)?/g)].map(
+    (m) => [m[1], m[2], m[3] !== undefined],
+  );
+const scriptsOf = (html) =>
+  [...html.matchAll(/<script type="module" src="([^"]+)"/g)].map((m) => m[1]);
+const connectOf = (html) =>
+  /http-equiv="Content-Security-Policy" content="[^"]*connect-src ([^;"]+)/.exec(html)?.[1];
 
 test("the challenge page is built", () => {
   for (const f of ["index.html", "manifest.json"]) {
@@ -54,4 +75,55 @@ test("the challenge puzzle file is served", () => {
   assert.ok(
     existsSync(resolve(SITE, "public/challenge/puzzles/heart8-v1.xmpuzzle")),
   );
+});
+
+test("/challenge/ shows each board's leaderboard, links its play page, and says what it is", () => {
+  const html = built("challenge/index.html");
+  assert.deepEqual(
+    boardsOf(html),
+    BOARDS.map((id) => [id, "10", false]),
+  );
+  for (const id of BOARDS) {
+    assert.ok(html.includes(`href="/challenge/play/?c=${id}"`), `no play link for ${id}`);
+  }
+  assert.ok(scriptsOf(html).includes("/challenge/play/boards.js"));
+  assert.ok(html.includes('href="/challenge/puzzles/heart8-v1.xmpuzzle" download'));
+  const text = html.replace(/\s+/g, " ");
+  assert.ok(text.includes("People have solved these boards by hand"));
+  assert.ok(text.includes("no computer has found an optimal solution with a breadth-first search"));
+  assert.doesNotMatch(text, /no one|nobody|unsolved|never been solved/i);
+  assert.ok(text.includes("Minoru Abe</strong> (Puzzle Designer): A Japanese sliding block puzzle designer and craftsman"));
+  assert.ok(html.includes('href="https://puzzleworld.org/SlidingBlockPuzzles/gallery.htm"'));
+  assert.ok(html.includes('id="privacy"'));
+  assert.equal((html.match(/<svg[^>]*class="ch-goal"/g) ?? []).length, BOARDS.length);
+});
+
+test("/challenge/leaderboard/ is one board's leaderboard, paged, its board from the address", () => {
+  const html = built("challenge/leaderboard/index.html");
+  assert.deepEqual(boardsOf(html), [["", "50", true]]);
+  assert.ok(html.includes("data-ch-title"));
+  assert.ok(html.includes("data-ch-play"));
+  assert.ok(scriptsOf(html).includes("/challenge/play/boards.js"));
+});
+
+test("the leaderboard spec's page is marked up as the site's", () => {
+  const spec = readFileSync(resolve(ROOT, "web/tests/challenge/leaderboard.html"), "utf8");
+  assert.deepEqual(boardsOf(spec)[0], boardsOf(built("challenge/leaderboard/index.html"))[0]);
+  assert.deepEqual(boardsOf(spec)[1]?.[1], "10");
+  assert.ok(scriptsOf(spec).includes("/challenge/play/boards.js"));
+});
+
+test("the challenge pages connect to the API boards.js calls, and it says what an empty one is", () => {
+  const script = readFileSync(resolve(PAGE, "boards.js"), "utf8");
+  for (const path of ["challenge/index.html", "challenge/leaderboard/index.html"]) {
+    const api = connectOf(built(path));
+    assert.ok(api !== undefined, `${path} has no CSP`);
+    assert.ok(script.includes(`"${api}"`), `boards.js does not call ${api}`);
+  }
+  assert.ok(script.includes("No solves recorded here yet"));
+  assert.ok(script.includes("Leaderboard unavailable"));
+});
+
+test("the landing page links the challenge", () => {
+  assert.ok(built("index.html").includes('href="/challenge/"'));
 });

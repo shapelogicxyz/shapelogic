@@ -63,6 +63,9 @@ export function inputsHash(root: string, inputs: readonly string[]): string {
 /** The challenge page's entry, from the repository's root. */
 export const CHALLENGE_ENTRY = 'web/src/challenge/main.ts';
 
+/** The leaderboards' script (the site's /challenge/ pages), the build's other entry. */
+export const BOARDS_ENTRY = 'web/src/challenge/boards.ts';
+
 /** What the challenge page is built from besides the files its entry's imports reach. */
 export const CHALLENGE_INPUTS = [
   'web/src/challenge/index.html',
@@ -110,7 +113,11 @@ export function importGraph(root: string, entry: string): string[] {
   return [...seen].sort();
 }
 
-/** What the challenge page is built from: CHALLENGE_INPUTS and its entry's import graph. */
+/** What the challenge page is built from: CHALLENGE_INPUTS and its two entries' import graphs. */
 export function challengeInputs(root: string): string[] {
-  return [...CHALLENGE_INPUTS, ...importGraph(root, CHALLENGE_ENTRY)];
+  const graph = new Set([
+    ...importGraph(root, CHALLENGE_ENTRY),
+    ...importGraph(root, BOARDS_ENTRY),
+  ]);
+  return [...CHALLENGE_INPUTS, ...[...graph].sort()];
 }

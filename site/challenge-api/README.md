@@ -85,7 +85,11 @@ it (`--env-file`) unless you keep a `.dev.vars` of your own (git-ignored,
 never committed, never written by a recipe or a test), which wrangler then
 reads instead. The tests set every variable they rely on in
 `vitest.config.ts`, so a `.dev.vars` changes none of their results. Delete
-`.wrangler/` to start with an empty leaderboard.
+`.wrangler/` to start with an empty leaderboard; `just challenge-seed` puts
+three solves of the test challenge on it (`web/tools/challenge-seed.ts`),
+and `just challenge-dev` shows them on the site's pages
+(`http://localhost:4321/challenge/leaderboard/?c=test-nested`) with their
+replays.
 
 A test that wants an API of its own (the page's specs) starts one with its
 state in a scratch folder and its variables on the command line, with no

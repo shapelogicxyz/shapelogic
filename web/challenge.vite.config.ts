@@ -3,7 +3,10 @@
 // The website's challenge page (docs/CHALLENGE-PLAN.md, stage 4): a page
 // that only plays, src/challenge/index.html with src/challenge/main.ts as
 // its entry, built into site/public/challenge/play/ (served at
-// /challenge/play/?c=<id>). Its CSP connects to the challenge API's origin
+// /challenge/play/?c=<id>); and beside it boards.js (stage 7), the script
+// that fills the leaderboards of the site's Astro pages /challenge/ and
+// /challenge/leaderboard/, under a name that does not change, since those
+// pages name it. Its CSP connects to the challenge API's origin
 // only and runs no WebAssembly. tools/build-challenge.ts runs it (`npm run
 // challenge`, `just challenge-build`); with SL_CHALLENGE_TEST=1 (--test) the
 // test challenge is in the registry, the API is the local Worker's and the
@@ -25,6 +28,9 @@ export const CHALLENGE_OUT = resolve(import.meta.dirname, '../site/public/challe
 
 /** Where a --test build goes (git-ignored: out-*). */
 export const CHALLENGE_TEST_OUT = resolve(import.meta.dirname, 'out-challenge-test');
+
+/** The leaderboards' script, as the site's pages name it under CHALLENGE_BASE. */
+export const BOARDS_SCRIPT = 'boards.js';
 
 /** The challenge API's origin on the site (stage 5's Worker). */
 export const CHALLENGE_API = 'https://api.shapelogic.xyz';
@@ -68,7 +74,16 @@ export default defineConfig(({ command }) => {
     build: {
       outDir: test ? CHALLENGE_TEST_OUT : CHALLENGE_OUT,
       emptyOutDir: true,
-      rollupOptions: { input: { index: resolve(import.meta.dirname, 'src/challenge/index.html') } },
+      rollupOptions: {
+        input: {
+          index: resolve(import.meta.dirname, 'src/challenge/index.html'),
+          boards: resolve(import.meta.dirname, 'src/challenge/boards.ts'),
+        },
+        output: {
+          entryFileNames: (chunk: { name: string }): string =>
+            chunk.name === 'boards' ? BOARDS_SCRIPT : 'assets/[name]-[hash].js',
+        },
+      },
     },
   };
 });

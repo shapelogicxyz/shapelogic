@@ -4,8 +4,8 @@
  * light and dark tokens (renderer/styles.css), following the system's
  * theme; the Play board's rules from styles.css that board.css leaves to
  * it; the toolbar above the board, the board fitted to the viewport (touch
- * moves pieces, never the page), the notes under it, and the
- * congratulations dialog (stage 6).
+ * moves pieces, never the page), the notes under it, the
+ * congratulations dialog (stage 6), and the replay's transport (stage 7).
  */
 
 :root {
@@ -462,4 +462,101 @@ a {
 
 .pl-board.solved .pl-piece {
   cursor: default;
+}
+
+/* the replay (stage 7): who solved it, the transport, the links */
+.ch-replay[hidden],
+.ch-replay [hidden] {
+  display: none;
+}
+
+.ch-who {
+  margin: 0 0 8px;
+  font-weight: 600;
+}
+
+.ch-replay .ch-state {
+  margin: 0 0 8px;
+}
+
+.ch-replay .ch-state:empty {
+  display: none;
+}
+
+.ch-transport input[type='range'] {
+  flex: 1 1 160px;
+  min-width: 120px;
+  accent-color: var(--accent);
+}
+
+.ch-transport .ch-primary {
+  min-width: 76px;
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--onAccent);
+}
+
+.ch-transport .ch-primary:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--onAccent);
+  filter: brightness(1.1);
+}
+
+.ch-speed {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ch-speed select {
+  min-height: 40px;
+  padding: 0 8px;
+  border: 1px solid var(--line2);
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+}
+
+.ch-replay .ch-actions {
+  justify-content: flex-start;
+  margin: 8px 0 0;
+}
+
+.ch-replay .ch-actions button,
+.ch-replay .ch-button {
+  min-height: 40px;
+  padding: 0 14px;
+  border: 1px solid var(--line2);
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}
+
+.ch-replay .ch-actions button:hover,
+.ch-replay .ch-button:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.ch-transport button:focus-visible,
+.ch-transport input:focus-visible,
+.ch-transport select:focus-visible,
+.ch-replay .ch-actions button:focus-visible,
+.ch-replay .ch-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.ch-notes[hidden],
+.ch-frame[hidden],
+.ch-bar[hidden],
+.ch-turn[hidden] {
+  display: none;
 }

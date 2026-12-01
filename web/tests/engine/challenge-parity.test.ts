@@ -12,7 +12,8 @@
 // port's replay gives sliding.playReplay's verdict (the place of the
 // first move refused and its words, and whether the end is the goal) on
 // the game and on its mutations: a wrong shift, a group without a nested
-// piece, a move through a piece. Some games start from the goal, so the
+// piece, a move through a piece; and each move made has the engine's
+// route (fewestTurns: the corners a replay draws it along). Some games start from the goal, so the
 // verdicts are not all "no". CHALLENGE_PARITY_GAMES=<n> plays n games a
 // board in place of 10.
 
@@ -30,6 +31,8 @@ import {
   REFUSALS,
   replay,
   replayFrom,
+  routes,
+  routesFrom,
 } from '../../src/challenge/rules/play.ts';
 import type { Replay, RulesMove } from '../../src/challenge/rules/play.ts';
 import { sameGame } from '../../src/challenge/snapshot.ts';
@@ -429,6 +432,13 @@ class Table {
     const port = replayFrom(position, moves);
     const want = verdictOf(engine, moves.length);
     expect(port, what).toEqual(want);
+    // the routes of the moves made, as the engine draws them
+    const again = positionOf(boardOf(this.problem), from);
+    if (typeof again !== 'string') {
+      expect(JSON.stringify(routesFrom(again, moves)), `${what}: the routes`).toBe(
+        JSON.stringify(engine.steps.map((x) => x.route.map((c) => [c[0], c[1]]))),
+      );
+    }
     return want;
   }
 
@@ -511,6 +521,9 @@ class Table {
     expect(whole.ok, `${what}: the game`).toBe(true);
     if (JSON.stringify(from) === JSON.stringify(this.start)) {
       expect(replay(problem, moves), `${what}: from the start`).toEqual(whole);
+      expect(routes(problem, moves).length, `${what}: the routes from the start`).toBe(
+        moves.length,
+      );
     }
     if (steps.length === 0) {
       return;

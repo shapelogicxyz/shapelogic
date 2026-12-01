@@ -27,7 +27,12 @@ are not part of `just app-test`), and its one more page spec leaves `just
 challenge-e2e` at 6 s; stage 6's unit tests add under 1 s (`just
 app-test` 49 s, 930 tests), and its submit spec, with the API it starts
 (`wrangler dev --local`, about 3 s to answer), brings `just
-challenge-e2e` to 10 s. The gate's tables below are still those of
+challenge-e2e` to 10 s; stage 7's unit tests (the leaderboards, the
+replay, the goal pictures, the routes) add under 1 s and the routes
+checked in the parity test none to speak of (`just app-test` 51 s, 945
+tests), and its leaderboard spec, with the API's three seeded solves
+(about 2 s more before it answers), brings `just challenge-e2e` to 14 s
+(12 tests; 7 s for the leaderboard spec alone). The gate's tables below are still those of
 2026-11-27.
 
 ## The suites
@@ -53,11 +58,11 @@ challenge-e2e` to 10 s. The gate's tables below are still those of
 | End to end, timed | `just app-e2e-timed` | 6 s | the one perf test, alone |
 | Packaged app build | `just app-dist --dir` | 11 s | builds the unpacked app (needed by the smoke test) |
 | Packaged app smoke | `just app-smoke` | 3 s | the packaged app starts and works |
-| Site | `just site-build` | 8 s | the site and guide build, link check, Help URLs, the tests that the demo and the challenge page are current |
+| Site | `just site-build` | 8 s | the site and guide build, link check, Help URLs, the tests that the demo and the challenge page are current and that the challenge's pages mark up their leaderboards and say what the plan says |
 | Site demo | `just site-demo` | 35 s * | the demo rebuilt: the engine as WebAssembly under the renderer (needs Emscripten); after any change to `core/`, `engine/`, `api/` or `web/src` |
 | Site demo, check | `just site-demo --check` | 41 s * | the demo built, then driven in Chrome through its tabs and every puzzle type's example, failing on a page error |
 | Challenge page | `just challenge-build` | 0.4 s † | the website's challenge page built into `site/public/challenge/play/` with its manifest; after any change to what its entry imports (`--test`: the specs' build, in `web/out-challenge-test/`) |
-| Challenge page specs | `just challenge-e2e` | 10 s † | a `--test` build of the page in Chrome beside an API of its own (`wrangler dev --local`, scratch state; `just challenge-api-install` first): the test challenge solved with the mouse, and with touch and Carry; Undo, Redo, Restart, a reload; the record limit's line; a game with a full log begun again; an unknown id; a solve recorded, ranked and named in the congratulations dialog, the API out of reach and the pending solve sent once on the next visit, a solve past the limit not sent; axe-core on the dialog |
+| Challenge page specs | `just challenge-e2e` | 14 s † | a `--test` build of the page in Chrome beside an API of its own (`wrangler dev --local`, scratch state; `just challenge-api-install` first): the test challenge solved with the mouse, and with touch and Carry; Undo, Redo, Restart, a reload; the record limit's line; a game with a full log begun again; an unknown id; a solve recorded, ranked and named in the congratulations dialog, the API out of reach and the pending solve sent once on the next visit, a solve past the limit not sent; axe-core on the dialog; the leaderboards over three seeded solves (their order, a hidden name, "Your best", an empty board, the API out of reach) and a replay played to the goal, stepped and downloaded |
 | Challenge API | `just challenge-api-test` | 5 s † | `site/challenge-api`: tsc, ESLint, Prettier (3 s), then 58 tests inside workerd with a local D1 and R2 (1 s): solves verified and stored, every refusal, the tokens, names, the leaderboards' order, CORS, the limits; nothing of Cloudflare's is reached (`just challenge-api-install` first, once) |
 | Challenge API, CPU | `just challenge-api-cpu` | 52 s † | on request, alone: the longest records the format allows timed in new workerd isolates against the free plan's 10 ms of CPU a request (decision 0052); after a change to the challenge's rules, `solve-format.ts` or the API's `solves.ts`, and a wrangler upgrade |
 | BurrTools comparison | `just burrtools-compare` | 7 s | speed and counts against upstream on every puzzle both can solve, best of 3, 1 and 10 threads |

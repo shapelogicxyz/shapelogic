@@ -196,13 +196,19 @@ site-demo *args:
 challenge-build *args:
     cd web && npm run challenge -- {{args}}
 
-# The challenge page with live reload on http://localhost:5173/challenge/play/?c=heart8-b1 (the test challenge too: ?c=test-nested), beside the API of `just challenge-api-dev` on :8787, so solves are recorded
+# The challenge with live reload: the site on http://localhost:4321/challenge/ (its leaderboards; /challenge/leaderboard/?c=test-nested), the play page and its replays from their own dev server on :5173 (http://localhost:4321/challenge/play/?c=heart8-b1, the test challenge too: ?c=test-nested), and the API of `just challenge-api-dev` on :8787, so solves are recorded (`just challenge-seed` first for three on the test challenge's leaderboard)
 challenge-dev:
     #!/usr/bin/env bash
     set -euo pipefail
     just challenge-api-dev & api=$!
-    trap 'kill $api 2>/dev/null || true' EXIT
-    cd web && npx vite -c challenge.vite.config.ts
+    (cd web && npx vite -c challenge.vite.config.ts) & page=$!
+    trap 'kill $api $page 2>/dev/null || true' EXIT
+    cd site && SL_CHALLENGE_DEV=1 npx astro dev
+
+# Three recorded solves of the test challenge put into the local API of `just challenge-api-dev` (web/tools/challenge-seed.ts; its D1 and R2 in site/challenge-api/.wrangler/), for its leaderboard and replays; run again, it puts the same three back
+challenge-seed:
+    cd site/challenge-api && npx wrangler d1 migrations apply shapelogic-challenge --local
+    cd web && node tools/challenge-seed.ts
 
 # The challenge page's specs (web/tests/challenge/, Google Chrome) over a --test build of their own, calling an API of their own (web/tools/challenge-api-server.ts: wrangler dev --local on :4792, its state in web/out-challenge-api/; just challenge-api-install first)
 challenge-e2e *args:

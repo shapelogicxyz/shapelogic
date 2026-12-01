@@ -26,6 +26,8 @@ import {
   reachAt,
   REFUSALS,
   replay,
+  routeAt,
+  routes,
 } from '../../../src/challenge/rules/play.ts';
 import type { RulesMove } from '../../../src/challenge/rules/play.ts';
 import type { ProblemSnapshot, Xy } from '../../../src/challenge/snapshot.ts';
@@ -89,6 +91,27 @@ describe('a piece alone', () => {
       { movers: [1], by: [-2, 1] },
     ]);
     expect(door).toEqual({ ok: false, at: 1, why: REFUSALS.pieceCannot, solved: false });
+  });
+
+  it('goes round the corners by the route of fewest straight runs, which a replay draws', () => {
+    const p = pictureProblem(PICTURES.corridor);
+    const at = startPosition(boardOf(p));
+    expect(routeAt(at, [0], [3, 0])).toEqual(pairs('0,0 1,0 1,2 4,2 4,0 3,0'));
+    expect(routeAt(at, [0], [1, 2])).toEqual(pairs('0,0 1,0 1,2'));
+    // a run goes past a corner reached already: straight down the corridor's side
+    expect(routeAt(at, [0], [1, 1])).toEqual(pairs('0,0 1,0 1,1'));
+    // what cannot be reached has no route
+    expect(routeAt(at, [0], [2, 0])).toEqual([]);
+    expect(routeAt(at, [0], [40, 0])).toEqual([]);
+    // the routes of a game, each from where the one before left the piece, up to the first refused
+    expect(
+      routes(p, [
+        { movers: [0], by: [1, 2] },
+        { movers: [0], by: [2, -2] },
+        { movers: [0], by: [-1, 0] },
+        { movers: [0], by: [1, 0] },
+      ]),
+    ).toEqual([pairs('0,0 1,0 1,2'), pairs('0,0 3,0 3,-2 2,-2')]);
   });
 
   it('that fills its room cannot move', () => {

@@ -1,0 +1,28 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!--
+  The site's leaderboard markup for the leaderboard spec (leaderboard.spec.ts):
+  what site/src/pages/challenge/leaderboard.astro marks up (a paged board of
+  ?c=, its title and play link) and two boards as /challenge/ marks them up
+  (index.astro), filled by the build's boards.js. The spec's build serves it
+  as /challenge/play/leaderboard.html (playwright.challenge.config.ts), from
+  the same server as the page, since Chrome lets no page from elsewhere call
+  the API on localhost. site/tests/challenge.test.mjs checks that the built
+  pages mark up their boards so.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Leaderboard</title>
+  </head>
+  <body>
+    <main>
+      <h1 data-ch-title>Leaderboard</h1>
+      <p><a data-ch-play href="/challenge/">Play this board</a></p>
+      <div class="ch-board" data-ch-board="" data-rows="50" data-paged id="paged"></div>
+      <div class="ch-board" data-ch-board="test-nested" data-rows="10" id="summary"></div>
+      <div class="ch-board" data-ch-board="heart8-b3" data-rows="10" id="empty"></div>
+    </main>
+    <script type="module" src="/challenge/play/boards.js"></script>
+  </body>
+</html>

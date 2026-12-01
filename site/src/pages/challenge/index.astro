@@ -1,0 +1,204 @@
+---
+// The 8 Heart challenge (docs/CHALLENGE-PLAN.md, stage 7): what it is, the
+// three boards with a picture of each goal (drawn here when the site is
+// built, from the rules snapshot: web/src/challenge/goal-picture.ts), how
+// moves are counted, the leaderboards (filled on the page by
+// /challenge/play/boards.js, built from web/src/challenge/boards.ts with the
+// play page, which calls the challenge API), the puzzle's credit and what
+// is published (#privacy). In the landing page's style, not a guide page.
+// The wording on the solver is the user's: people have solved these boards
+// by hand, and no computer has found an optimal solution with a
+// breadth-first search; never that no one has solved them.
+import '../../styles/landing.css';
+import '../../styles/challenge.css';
+import { CHALLENGES, problemOf } from '../../../../web/src/challenge/challenges.ts';
+import { goalPicture } from '../../../../web/src/challenge/goal-picture.ts';
+
+/** The challenge API's origin, as boards.js is built with it (site/tests/challenge.test.mjs). */
+const API = 'https://api.shapelogic.xyz';
+// `just challenge-dev` serves the leaderboards' script from the page's dev server (astro.config.mjs),
+// whose client gives it the build's constants
+const dev = import.meta.env.DEV && process.env.SL_CHALLENGE_DEV === '1';
+const boardsScript = dev ? '/challenge/play/boards.ts' : '/challenge/play/boards.js';
+
+/** What each board's goal asks, in words beside its picture. */
+const GOALS: Record<string, string> = {
+  'heart8-b1': 'Every number piece in the block of its own number, and both Holes in the Heart.',
+  'heart8-b2': 'Every block holds the piece that adds up to 9 with its number (8 in block 1, 1 in block 8), and both Holes in the Heart.',
+  'heart8-b3': 'The blocks in a new order, the odd ones apart from the even ones, each holding another number, and both Holes in the Heart.',
+};
+
+const boards = CHALLENGES.filter((c) => c.test !== true).map((c) => {
+  const problem = problemOf(c);
+  if (problem === undefined) {
+    throw new Error(`no snapshot for ${c.id}`);
+  }
+  return {
+    id: c.id,
+    title: c.title.replace(/^8 Heart: /, ''),
+    limit: c.recordLimit,
+    goal: GOALS[c.id] ?? '',
+    picture: goalPicture(problem, `The goal of ${c.title}`),
+    play: `/challenge/play/?c=${c.id}`,
+  };
+});
+const limit = (boards[0]?.limit ?? 1000).toLocaleString('en-US');
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    {!import.meta.env.DEV && (
+      <meta
+        http-equiv="Content-Security-Policy"
+        content={`default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src ${API}; object-src 'none'; base-uri 'none'; form-action 'none'`}
+      />
+    )}
+    <title>The 8 Heart challenge | ShapeLogic</title>
+    <meta
+      name="description"
+      content="Three sliding block puzzles by Minoru Abe to play in your browser, each with a leaderboard of the fewest moves."
+    />
+    <link rel="icon" href="/assets/puzzle_icon.jpg" />
+  </head>
+  <body>
+    <header class="banner">
+      <a href="/"><img class="logo-bar" src="/assets/shapelogic_logo.png" alt="ShapeLogic home" width="795" height="132" /></a>
+    </header>
+
+    <main>
+      <nav class="crumb" aria-label="Breadcrumb"><a href="/">ShapeLogic</a> › Challenge</nav>
+      <h1>The 8 Heart challenge</h1>
+      <p class="lead">
+        Three sliding block puzzles by Minoru Abe, played in your browser. Each number piece sits
+        in the pocket of a block, and a block slides with whatever it holds. People have solved
+        these boards by hand; no computer has found an optimal solution with a breadth-first
+        search. How few moves does each one take?
+      </p>
+      <p class="prose">
+        Every solve of up to {limit} moves is recorded with its moves, and each board's
+        leaderboard is a race for the fewest. The shortest solves are research: the move lists are
+        published for anyone to study, and each new record tells us more about how short a solve
+        of these boards can be.
+      </p>
+
+      <section aria-labelledby="boards-heading">
+        <h2 id="boards-heading">The boards</h2>
+        <p class="prose">
+          All three start from the same position and end in a different goal. The pictures show
+          each goal.
+        </p>
+        <div class="boards">
+          {boards.map((b) => (
+            <article class="board-card" aria-labelledby={`card-${b.id}`}>
+              <h3 id={`card-${b.id}`}>{b.title}</h3>
+              <Fragment set:html={b.picture} />
+              <p>{b.goal}</p>
+              <div class="actions">
+                <a class="play" href={b.play}>Play {b.title}</a>
+                <a href="/challenge/puzzles/heart8-v1.xmpuzzle" download>Download the puzzle</a>
+              </div>
+            </article>
+          ))}
+        </div>
+        <p class="prose">
+          The download is the puzzle file all three boards come from (puzzle by Minoru Abe, below),
+          for the desktop app: open it in ShapeLogic to play the boards there.
+        </p>
+      </section>
+
+      <section aria-labelledby="count-heading">
+        <h2 id="count-heading">How moves are counted</h2>
+        <ul class="prose">
+          <li>
+            One drag is one move, however far the piece goes and round however many corners.
+            Dragging the same pieces again straight away goes on with that move.
+          </li>
+          <li>
+            A block that slides with the pieces in its pockets is one move, as is a piece that slides
+            alone.
+          </li>
+          <li>Undo is free: moves undone are not counted. Restart sends the pieces back to the start.</li>
+          <li>
+            The timer runs from the first move to the solve. Solves are ranked by fewest moves, then a
+            timed solve before one the server could not time, then the shorter time, then the
+            earlier solve.
+          </li>
+          <li>Solves of over {limit} moves are not recorded on the leaderboard.</li>
+        </ul>
+      </section>
+
+      <section aria-labelledby="ladders-heading">
+        <h2 id="ladders-heading">Leaderboards</h2>
+        <div class="ladders">
+          {boards.map((b) => (
+            <section class="ladder" aria-labelledby={`ladder-${b.id}`}>
+              <h3 id={`ladder-${b.id}`}>{b.title}</h3>
+              <div class="ch-board" data-ch-board={b.id} data-rows="10">
+                <p class="ch-state">Leaderboard unavailable</p>
+              </div>
+            </section>
+          ))}
+        </div>
+      </section>
+
+      <section aria-labelledby="credit-heading">
+        <h2 id="credit-heading">The puzzle</h2>
+        <div class="credit">
+          <p>
+            <strong>Minoru Abe</strong> (Puzzle Designer): A Japanese sliding block puzzle designer
+            and craftsman known for creating complex, high-move puzzles such as Climb 15 and Angel &amp;
+            Satan. Browse his designs in the
+            <a href="https://puzzleworld.org/SlidingBlockPuzzles/gallery.htm">Minoru Abe Gallery</a>.
+          </p>
+        </div>
+      </section>
+
+      <section id="privacy" aria-labelledby="privacy-heading">
+        <h2 id="privacy-heading">What is recorded and published</h2>
+        <ul class="prose">
+          <li>
+            When you solve a board in {limit} moves or fewer, the solve is sent to the leaderboard at
+            once and published: every move, undo and restart with its timing, the date, the version of the
+            page, and the name you give (or Anonymous if you skip it). A solve of over {limit} moves is
+            neither sent nor published.
+          </li>
+          <li>
+            Published solves are public and may be used for research: the move lists and times are
+            released under <a href="https://creativecommons.org/publicdomain/zero/1.0/">CC0</a>. Names
+            are shown on the leaderboards but are not part of that release.
+          </li>
+          <li>
+            Nothing else is collected: no cookies, no analytics, no accounts. Your address is never
+            stored. Your browser keeps, for you only, the game in progress, the last name you typed,
+            your solves and a solve waiting to be sent.
+          </li>
+          <li>
+            Requests go through Cloudflare, which hosts the site and the leaderboard
+            (<a href="https://www.cloudflare.com/privacypolicy/">Cloudflare's privacy policy</a>).
+          </li>
+          <li>
+            To have a name taken off a solve, write to
+            <a href="mailto:shapelogic.xyz@gmail.com">shapelogic.xyz@gmail.com</a> with the solve's
+            address (its Replay link). The solve stays, as Anonymous.
+          </li>
+        </ul>
+      </section>
+
+      <p><a href="/">&larr; Back to ShapeLogic</a></p>
+    </main>
+
+    <footer>
+      <img src="/assets/puzzle_icon.jpg" alt="" width="40" height="40" />
+      <p>
+        ShapeLogic is free open-source software, built and maintained by Colin Deisenroth.<br />
+        Contact: <a href="mailto:shapelogic.xyz@gmail.com">shapelogic.xyz@gmail.com</a>
+      </p>
+    </footer>
+
+    {dev && <script is:inline type="module" src="/challenge/play/@vite/client"></script>}
+    <script is:inline type="module" src={boardsScript}></script>
+  </body>
+</html>
