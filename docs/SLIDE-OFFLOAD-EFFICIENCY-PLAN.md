@@ -1,0 +1,261 @@
+# Plan: the offload folder for Efficiency mode
+
+## Context
+
+Written on 2026-11-30, on the branch `feature/slide-offload-efficiency`
+(worktree `/Users/colin/git/shapelogic/feature_slide-offload-efficiency`,
+from main at 7d09ac4), for the user's request: let a sliding search in
+Efficiency mode (decision 0049) go on past its own disk by putting window
+levels on the offload folder (decision 0050), only when needed, and offer
+the offload folder when the next level will not fit.
+
+Today the offload folder takes only the levels a search that keeps every
+level keeps for tracing back; a window of levels moves nothing, since every
+window level is read again. A window search therefore stops, saved, before
+a level its disk cannot hold (Disk), however much room another disk has.
+
+### The user's target: a NAS
+
+Synology over NFSv3, 1 GbE, rsize/wsize 32 KB (`tmp/nas_test.log` in the
+main checkout): sequential writes 14 to 19 MB/s (300 MB level copies
+17 MB/s, four writers together still 17), sequential reads 9 to 11 MB/s
+with the cache bypassed, random 4 KB reads 19 ms median (47 a second),
+small files 118 ms each to create. The local SSD does about 2,800 MB/s.
+This session's processes cannot open files on the share (macOS's privacy
+setting for network volumes: `Operation not permitted`, `stat` works), so
+the NAS is emulated: a scratch folder on the SSD with the moves held to
+17 MB/s and the reads of moved levels to 9 MB/s with 19 ms a request, and
+a script under `tmp/` (git-ignored) runs the same comparison on the share
+from the user's Terminal.
+
+### What a window search reads
+
+With the window of 3 (`kSlideEfficiencyWindow`) each end has its newest
+level (`cur`), the one before (`prev`) and one older level (`stored`). A
+level of end S is made from S's levels; the other end O is read only for
+the meeting:
+
+| Level | Read while S's next level is made |
+|---|---|
+| S.cur (the frontier) | expanded whole once a pass (a level in P parts: P times), and subtracted once |
+| S.prev | subtracted once (each merge thread its range of keys, in order) |
+| S.stored | the one-way moves looked up in it once (forward, batch by batch, each thread its range) |
+| O.cur | the meeting looked for in it once (in order) |
+| O.prev, O.stored | not read |
+
+A level is read, after it is made, as O.cur, then as S.cur, then not at
+all, then as S.prev, then not at all, then as S.stored, and leaves the
+window. So once it is no longer an end's newest level it is read at most
+twice more, each time once in key order. Random reads would be ruinous
+over this NAS (47 a second); in-order reads in large pieces run at its
+sequential rate.
+
+### The model
+
+Per level, ten cores (decision 0049): making a level of L bytes takes about
+L / 6 MB/s (0.65 microseconds and 3.87 bytes an arrangement). Levels grow
+about 1.137 a move, so an end's levels about 1.29 apart.
+
+- **Time.** Once every older level is moved, a step that makes L reads its
+  end's prev and stored there (L / 1.137^4 + L / 1.137^6, about 1.06 L)
+  and the moves write about 0.68 L there (the level that just stopped
+  being the newest), on the mover's thread while the level is made. At
+  9 MB/s and 17 MB/s: reads 0.118 L s/MB, writes 0.04 L s/MB, the level
+  0.167 L s/MB. The writes hide behind the work (moved a level ahead); the
+  reads fall in the merges, so a level takes 1.5 to 1.7 times as long (the
+  merges' own work overlaps some of the reads). At 100 MB/s about 1.06.
+  Before the disk is full nothing is moved and nothing is slower.
+- **Depth.** On the local disk the window takes about 5.26 times the
+  newest level and making a level about 3.1 times it (1.3 in 8 parts).
+  With every older level moved, the two newest levels (about 1.88 times
+  the newest) and the making of the next stay: 5.0 times the newest
+  against 8.4 (one part), 3.2 against 6.6 (8 parts). A newest level 1.7
+  to 2.1 times larger fits: about 4 to 6 moves deeper, at the same local
+  disk (~234 at 1 TB becomes about 238 to 240, ~246 at 2 TB about 250 to
+  252), the NAS holding the moved levels (about 1.1 times the local disk:
+  5.1 TB free is plenty). Moving the other end's newest level too would
+  buy about one move more, for a fetch back of the next frontier at every
+  step: not done.
+
+## What is built (decision 0051)
+
+1. **Window levels on the offload folder when the disk is full**
+   (`SlideOffload::whenFull`; engine `slideOffloadWhenFull`; CLI
+   `--slide-offload-when-full`; Settings ▸ General ▸ "Use it when the cache
+   disk is full"). Off by default, so a window search behaves as before
+   unless the user asked. A search that keeps every level moves its kept
+   levels as decision 0050 has it, with or without it.
+   - Between two levels, when the local disk (its budget, its share, the
+     free space it must leave) cannot hold what the next level needs made
+     at once, the window's older levels go to the offload folder: each
+     end's levels before its newest (`stored`, then `prev`; the stored
+     ones first, as they are read once more, not twice; the larger first),
+     never an end's newest level (the frontier, read once a pass, nor the
+     other end's, which is the next frontier). Never the level being made:
+     moves are chosen between two levels.
+   - What is moved is what that need lacks: the search waits for it (the
+     phase `offloading`). It also starts, without waiting, the moves the
+     level after will need (the need grown as the levels grow), so that
+     at the next level's end they are mostly done.
+   - Moved before more parts: a pass costs a whole expansion, a move
+     mostly I/O beside the work. Once every older level is moved, the
+     parts the disk needs as before; when even 8 parts do not fit, the
+     search stops, saved, as it does today.
+   - A moved level is read where it is (never copied back): its index
+     kept in memory as it was, its file opened in the offload folder, and
+     every reader of it reads at least 4 MB at a time, so the merges and
+     the one-way look-ups read it in order, once a level (a level made in
+     parts reads it once in all, each pass its range). The frontier stays
+     local, so a pass never reads over the network.
+   - A moved level that leaves the window is deleted there by the mover's
+     thread, never the search's (after the next save where the last save
+     names it, as today).
+   - The A/B switches for the emulation: `SlideOffload::readBytesPerSecond`
+     and `readLatencyMs` (CLI `--slide-offload-read-mbps`,
+     `--slide-offload-latency-ms`) hold the reads of files in the offload
+     folder to a rate, one link for every thread, and a wait a request.
+2. **Saved.** A window search with a level moved saves `BTSLSV07`:
+   `BTSLSV03`'s fields, then the offload folders and where each window
+   level is (prev, cur and stored of each end). With none moved it saves
+   `BTSLSV03` as ever. Continuing opens the moved levels where they are
+   (their index read there); one that cannot be found refuses cleanly and
+   keeps the saved search (Disk, `savedUnread`), Continue tries again.
+   `--slide-window-from-saved` of a full search with moved kept levels
+   still works (its window levels are never moved ones; a window over 4
+   copies them back).
+3. **The stop and the offer.** The stop for the disk tells why and the
+   sizes (`SlideSearch::diskStop`: the room the next level needs, the room
+   there is, what the offload folder could take, and whether it would let
+   the search go on): its message says "the next move needs about X GB,
+   and Y GB is free". The engine's `solve.status` gives it
+   (`slideDiskStop`); the app's note at the stop, and Continue after it,
+   offer "Keep Going (Slower)" with the offload folder (choosing one when
+   none is set, its free space shown, and the slowdown roughly), which
+   sets the offload folder and `slideOffloadWhenFull` and continues; or
+   stop. For a search that keeps every level the same offer sets the
+   offload folder, whose moves of kept levels then free the room. The CLI
+   prints the switches to carry on with.
+4. **Docs.** Decision record 0051, ARCHITECTURE.md lines in place,
+   docs/API.md, `just app-gen`, the guide (command-line.md, solver-tab.md,
+   puzzle-types/sliding.md, settings where the row is told), TEST-SUITES.md
+   when times change, the demo rebuilt.
+
+## Rules for every stage
+
+1. Work only in the worktree; never in the main checkout (the user's app
+   runs from it). Never read outside `/Users/colin/git/shapelogic/`.
+2. American English; "the user" in repo files; engine changes are their own
+   commit before the front end's; api/README.md "Adding a method" for API
+   changes; ARCHITECTURE.md edited in place (prose capped at 500 lines).
+3. Tests are the sliding ones only: `build/dev/tests/sl_tests` with
+   `"[sliding]~[slow]~[.],[offload]~[slow]~[.],[cells]~[slow]~[.],[window]~[slow]~[.],[parts]~[slow]~[.],[relaxed]~[slow]~[.]"`
+   in 8 shards (`--order rand --rng-seed 1`, 50 to 80 s), the sliding
+   `[slow]` cases a stage touches, ASan and TSan on the new offload and
+   window cases, `ctest --preset dev -R "^(contract|cli|api-docs)"`,
+   `just regress --tier sliding`, `just check-names`, `just check` on the
+   changed C++ files, `just app-check`, `just app-test`, the e2e specs a
+   stage touches, `just site-demo`, `just site-build`. Never `just gate`,
+   `test-all`, all of `test-asan`, or the whole e2e suite.
+4. With `whenFull` off and no offload folder nothing changes: the same
+   levels, states, names and text (the regression suite proves it).
+5. Each stage is committed on the branch when its tests pass, with the
+   message given, ending `Co-Authored-By: Claude Opus 5.5
+   <noreply@anthropic.com>`. Not merged, not pushed.
+6. CLI runs set `SHAPELOGIC_SLIDE_DIR` to a scratch folder; the user's
+   saved searches and cache folder are never touched.
+
+## Status
+
+- [x] Stage 0: this plan
+- [ ] Stage 1: window levels on the offload folder when the disk is full (core, CLI)
+- [ ] Stage 2: the disk stop's sizes and the offer (core, engine, API, CLI)
+- [ ] Stage 3: the offer in the app (front end)
+- [ ] Stage 4: measured on Board 1, decision 0051, the guide, the demo
+
+## Stage 0: this plan
+
+**Commit message.** `Plan: the offload folder for Efficiency mode`
+
+Done (2026-11-30): this file.
+
+## Stage 1: window levels on the offload folder when the disk is full
+
+**Work.**
+- `slide_levels.h`: `KeySet::relocate(p, keepIndex)` (the index kept, the
+  file reopened there), a read-ahead floor a set's readers keep
+  (`setReadAhead`), a shared read throttle (`ReadThrottle`: bytes a second
+  and a wait a request) for files in the offload folder.
+- `slide_offload.{h,cpp}`: `OffloadMover::remove` (a file deleted on the
+  mover's thread; deletes are done before copies and are not dropped by
+  `cancel`), `drainRemoves`.
+- `sliding_search.h`: `SlideOffload::whenFull`, `readBytesPerSecond`,
+  `readLatencyMs`; no part of a search's name.
+- `slide_level_search.h`: `offloadSetup` for a window with `whenFull`;
+  `windowMovable`, `offloadWindow` (the moves the need lacks, waited for,
+  and those the level after needs, started), `offloadCommit` keeping a
+  window level's index; moved window levels held in `awaySets_` and
+  deleted through the mover once nothing else holds them; `saveState` and
+  `resume` with where each window level is; the parts after the moves.
+- `slide_store.h`, `slide_saved.cpp`: `SavedSide::prevAt`, `curAt`;
+  `BTSLSV07`; `levelPath`; `tests/check-names.sh` allows `BTSLSV07`.
+- CLI: `--slide-offload-when-full`, `--slide-offload-read-mbps`,
+  `--slide-offload-latency-ms`; `-h sliding`.
+
+**Tests** (`test_slide_offload.cpp`, `[offload][window]`): the read path
+(relocated sets read the same keys, the throttle's rate); the mover's
+deletes; a window search on a disk too small for it stops without the
+folder and goes on with it to the same meeting and path, level for level,
+with levels moved and none of the newest; moved levels read where they
+are; the wait; paused with levels moved (`BTSLSV07`), carried on with and
+without the setting, and with the folder gone (kept, refused cleanly,
+carried on once back); `--slide-window-from-saved` from a full search with
+moved levels; leftovers; with `whenFull` off nothing moves. CLI options.
+Shown to fail without the change where practical.
+
+**Commit message.** `Slide offload efficiency 1: window levels on the offload folder when the disk is full`
+
+## Stage 2: the disk stop's sizes and the offer
+
+**Work.**
+- `SlideSearch::diskStop` (`SlideDiskStop`: need, free, budget or free
+  space, what the offload folder could take, whether it would let the
+  search go on); the message names the sizes.
+- The session keeps it with the run (`slide_.diskStop`), `solve.status`
+  gives `slideDiskStop` (null otherwise); the engine setting
+  `slideOffloadWhenFull`; `api/*.json`, `gen_api_md.py`, the contract
+  calls; the app log line of the settings.
+- CLI: after a disk stop the switches to carry on with.
+
+**Tests.** The unit cases of the stop's numbers (a window search and a full
+search on a small disk, with and without the folder); the session's
+status; contract (`slideDiskStop`, the setting); the CLI's printed switch.
+
+**Commit message.** `Engine: the disk stop's sizes and the offload offer (slideDiskStop, slideOffloadWhenFull)`
+
+## Stage 3: the offer in the app
+
+**Work.** `just app-gen`; `run-questions.ts`: the note at a disk stop with
+`slideDiskStop.offload` offers Keep Going (Slower) (choosing the offload
+folder when none is set; its free space and the slowdown told), and so
+does Continue after it; `settings.ts` and `prefs.ts`: the row "Use it when
+the cache disk is full" under the offload folder; the cache manager knows
+`BTSLSV07` as the mode's.
+
+**Tests.** `just app-check`, `just app-test` (unit cases of the offer's
+text and choices, prefs, the cache manager's signature), the Settings e2e
+spec.
+
+**Commit message.** `Slide offload efficiency 3: the app offers the offload folder when the next level won't fit`
+
+## Stage 4: measured on Board 1, decision 0051, the guide, the demo
+
+**Work.** Board 1 of "1 to 8 Heart" in Efficiency mode, `--slide-memory-mb
+128`, a local disk limit small enough that the window moves levels several
+times, the NAS emulated (17 MB/s writes, 9 MB/s reads, 19 ms a request),
+each run under about 20 minutes, one at a time: without the folder (where
+it stops), with it to a deeper limit, and with no limit (the time without
+moves). `tmp/slide-offload-nas.sh` for the user's share. Decision record
+0051 with the numbers; ARCHITECTURE.md; the guide; TEST-SUITES.md;
+`just site-demo`, `just site-build`.
+
+**Commit message.** `Slide offload efficiency 4: measured on Board 1, decision 0051, the guide`
