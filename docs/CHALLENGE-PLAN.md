@@ -1689,12 +1689,18 @@ Worker and, with the value piped (no terminal to ask), creates an empty
 Worker of that name to hold the secret, which `deploy` then replaces (a
 deploy never deletes secrets); and `d1 migrations apply --remote` asks
 before it applies and takes a backup. Then in the dashboard: Workers & Pages ▸
-`shapelogic-challenge` ▸ Settings ▸ Builds: connect the repository, root
-directory `site/challenge-api`, build command `npm ci`, deploy command
-`npx wrangler deploy`, watch paths `site/challenge-api/*`,
-`web/src/challenge/*` and `web/src/renderer/play/*` (the Worker bundles
-`game.ts` and `moves-file.ts`), non-production branch builds off; and
-leave `site/challenge-api/*` out of the site project's watch paths.
+`shapelogic-challenge` ▸ Settings ▸ Builds, after the merge to main (main
+has no `site/challenge-api` before it): connect the repository
+(production branch `main`), build command `npm ci`, deploy command
+`npx wrangler deploy`, "Enable Preview builds" unticked (a preview would
+use the live D1 and R2), Advanced settings ▸ Path `site/challenge-api`,
+API token left for Cloudflare to make, no build variables (`TOKEN_SECRET`
+is a Worker secret, not a build variable); then, once connected, build
+watch paths `site/challenge-api/*`, `web/src/challenge/*` and
+`web/src/renderer/play/*` (the Worker bundles `game.ts` and
+`moves-file.ts`); and leave `site/challenge-api/*` out of the site
+project's watch paths. A clean copy of the branch builds from that path
+alone (`npm ci` there, no `web/node_modules`; checked 2026-12-01).
 Workers Logs stay off (`observability` in `wrangler.jsonc`: its request
 logs would carry client addresses). After the first deploy, read the
 Worker's CPU time in the dashboard (Metrics): stage 5's measurement is
@@ -1826,6 +1832,16 @@ tests/docs/test_architecture_map.py` at 500 prose lines (a map line
 only); docs/TEST-SUITES.md has the smoke test's row. Nothing was run
 against the Cloudflare account and no request went to
 `api.shapelogic.xyz`.
+
+Live (2026-12-01, the user): the three migrations applied, `TOKEN_SECRET`
+put (wrangler made the empty Worker to hold it), `wrangler deploy` (the
+bindings as in the dry run; custom domain `api.shapelogic.xyz`), the
+`rejected-30d` lifecycle rule added, and `just challenge-smoke` against
+`https://api.shapelogic.xyz`: 15 requests in 22.6 s, every check passed.
+A Workers Builds API token (`shapelogic-challenge Workers Builds`) made.
+Still open: the zone's rate limiting rule, the merge to main, connecting
+Workers Builds after it, and the CPU and 1102 checks after the first
+real solves.
 
 **Commit message.** `Challenge 8: live API settings and the smoke test`
 
