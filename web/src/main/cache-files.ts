@@ -24,7 +24,11 @@
 // system's file browser writes. Anything else in the two folders is one
 // item each. Each
 // rescue copy (one per window, rescue.ts) and its record are one item,
-// named from the record.
+// named from the record. A sliding search's folder in an offload folder
+// (offload-folder.ts, decision 0050: the levels it moved there, named as
+// its folder in the cache folder) is part of that search's item, its files
+// listed and deleted with it, an unfinished copy there (`.partial`) said;
+// one whose search is gone is an item of its own.
 //
 // An item is deleted by its id, which the renderer has from the list:
 // the folders are listed again and the item found by it, so a path the
@@ -232,7 +236,9 @@ interface Group {
    * A search's leftover ShapeLogic knows: an older version's search, an
    * import cut short, a carrying on in Efficiency mode cut short.
    */
-  leftover?: 'older' | 'import' | 'making';
+  leftover?: 'older' | 'import' | 'making' | 'offloaded';
+  /** Its folders in offload folders (decision 0050): deleted with it, listed by name in its id. */
+  offloaded?: string[];
   /**
    * A sliding problem's saved searches, told apart once it was carried on in
    * Efficiency mode: the mode's (`efficiency`), and the search kept with the
@@ -266,6 +272,13 @@ function named(g: Group): { title: string; about: string } {
       title: 'Unfinished sliding search from version 1.5 or earlier',
       about:
         'The files a sliding search of ShapeLogic 1.5 or earlier wrote while it ran, left when the app or the computer stopped during the solve. Those versions never saved a sliding search, so it cannot be carried on. Nothing uses it; deleting it is safe, and ShapeLogic deletes it by itself at a start once nothing has changed it for a week.',
+    };
+  }
+  if (g.leftover === 'offloaded') {
+    return {
+      title: `Moved levels of a sliding search${of}${problem} that is no longer saved`,
+      about:
+        'Older moves a sliding search moved to the offload folder (Settings ▸ General ▸ Offload folder) to keep room on the cache folder’s disk, whose search is no longer in the cache folder (deleted there, or the cache folder was changed with Delete and Start Clean). Nothing uses them; deleting them is safe.',
     };
   }
   if (g.leftover === 'making') {
@@ -485,19 +498,73 @@ async function rescueGroup(r: RescueFiles): Promise<Group | null> {
   return { kind: 'rescue', roots, saved: true, link };
 }
 
-/** An item's id: its kind and what it deletes. */
-const idOf = (g: Group): string => `${g.kind}:${g.roots.map((p) => baseName(p)).join('|')}`;
+/** An item's id: its kind and what it deletes (its folders in offload folders after a `+`). */
+const idOf = (g: Group): string =>
+  `${g.kind}:${g.roots.map((p) => baseName(p)).join('|')}${(g.offloaded ?? []).map((p) => `+${baseName(p)}`).join('')}`;
+
+/** The words an item's about gets for its moved levels: where, and copies cut short. */
+function offloadedWords(g: Group, files: readonly string[]): string {
+  const off = g.offloaded ?? [];
+  if (off.length === 0 || g.leftover === 'offloaded') {
+    return '';
+  }
+  const partial = files.filter((f) => f.endsWith('.partial')).length;
+  return ` Its older moves are in the offload folder (${off.map((p) => dirname(p)).join(', ')}), deleted with it.${
+    partial === 0
+      ? ''
+      : ` ${partial === 1 ? 'One copy there was' : `${String(partial)} copies there were`} cut short (.partial): Continue deletes ${partial === 1 ? 'it' : 'them'}.`
+  }`;
+}
+
+/**
+ * The sliding searches' folders in the offload folders: each with the item
+ * of the cache folder's search of its name, or one of its own when that is
+ * gone.
+ */
+async function offloadGroups(
+  offload: readonly string[],
+  groups: Group[],
+  links: CacheLinks,
+  present: Set<string>,
+): Promise<void> {
+  for (const dir of offload) {
+    for (const name of (await readdir(dir).catch(() => [])).sort()) {
+      const p = join(dir, name);
+      if (!(await isSearch(p, 'sliding'))) {
+        continue;
+      }
+      const owner = groups.find(
+        (g) => g.kind === 'sliding' && g.roots.some((r) => baseName(r) === name),
+      );
+      if (owner !== undefined) {
+        (owner.offloaded ??= []).push(p);
+        continue;
+      }
+      present.add(`sliding/${name}`);
+      const link = (await links.get('sliding', name)) ?? null;
+      groups.push({
+        kind: 'sliding',
+        roots: [],
+        saved: false,
+        link,
+        leftover: 'offloaded',
+        offloaded: [p],
+      });
+    }
+  }
+}
 
 /** A group, named and walked. */
 async function itemOf(g: Group): Promise<{ item: CacheItem; roots: string[] }> {
-  const w = await walk(g.roots);
+  const all = [...g.roots, ...(g.offloaded ?? [])];
+  const w = await walk(all);
   const { title, about } = named(g);
   return {
     item: {
       id: idOf(g),
       kind: g.kind,
       title,
-      about,
+      about: about + offloadedWords(g, w.files),
       bytes: w.bytes,
       puzzle: g.link?.path ?? null,
       puzzleName: g.link !== null && g.link.path === null ? g.link.name : null,
@@ -507,7 +574,7 @@ async function itemOf(g: Group): Promise<{ item: CacheItem; roots: string[] }> {
       files: w.files.slice(0, MAX_FILES),
       moreFiles: Math.max(0, w.files.length - MAX_FILES),
     },
-    roots: g.roots,
+    roots: all,
   };
 }
 
@@ -516,12 +583,14 @@ async function listWithRoots(
   f: CacheFolders,
   rescue: RescueCopies,
   links: CacheLinks,
+  offload: readonly string[],
 ): Promise<{ item: CacheItem; roots: string[] }[]> {
   const present = new Set<string>();
   const groups = [
     ...(await searchGroups(f.slide, 'sliding', links, present)),
     ...(await searchGroups(f.panex, 'stacking', links, present)),
   ];
+  await offloadGroups(offload, groups, links, present);
   for (const c of copies(rescue)) {
     const r = await rescueGroup(c);
     if (r !== null) {
@@ -536,13 +605,18 @@ async function listWithRoots(
   return items.sort((a, b) => b.item.modified - a.item.modified);
 }
 
-/** What the cache folder and the rescue copy hold, the newest first. */
+/**
+ * What the cache folder, the offload folders (`offload`: the slide folders
+ * of the one in use and of those used before) and the rescue copy hold,
+ * the newest first.
+ */
 export async function listItems(
   f: CacheFolders,
   rescue: RescueCopies,
   links: CacheLinks,
+  offload: readonly string[] = [],
 ): Promise<CacheItem[]> {
-  return (await listWithRoots(f, rescue, links)).map((x) => x.item);
+  return (await listWithRoots(f, rescue, links, offload)).map((x) => x.item);
 }
 
 /**
@@ -556,8 +630,9 @@ export async function deleteItem(
   rescue: RescueCopies,
   links: CacheLinks,
   solving: () => Promise<boolean>,
+  offload: readonly string[] = [],
 ): Promise<{ ok: true; items: CacheItem[] } | { ok: false; error: string }> {
-  const found = (await listWithRoots(f, rescue, links)).find((x) => x.item.id === id);
+  const found = (await listWithRoots(f, rescue, links, offload)).find((x) => x.item.id === id);
   if (found === undefined) {
     return { ok: false, error: 'It is not there any more: another window may have deleted it.' };
   }
@@ -574,7 +649,7 @@ export async function deleteItem(
       error: `It could not all be deleted: ${e instanceof Error ? e.message : String(e)}`,
     };
   }
-  return { ok: true, items: await listItems(f, rescue, links) };
+  return { ok: true, items: await listItems(f, rescue, links, offload) };
 }
 
 /** How long the other files stay before a start deletes them: a week. */

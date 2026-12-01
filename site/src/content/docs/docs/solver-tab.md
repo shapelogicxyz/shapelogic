@@ -393,6 +393,17 @@ Solver** (`Ctrl+,` or `⌘,` on a Mac):
   allow, it stops while the disk still has room to save the search and to
   work out the next move, which takes several times the disk that move
   ends up taking.
+- **Sliding disk limit**: how that disk is held: **Size** (the **Sliding
+  disk space** above, in GB), **Share** (**Sliding disk share**: a
+  percentage of the disk's size) or **Free space** (**Sliding free space to
+  leave**: the search may fill the disk as long as it leaves that much
+  free). Either way it stops, saved, before the disk is full.
+- **Offload disk limit**, with an offload folder (**Settings ▸ General ▸
+  Offload folder**): the same three ways for the disk of the offload
+  folder, **Offload disk space**, **Offload disk share** and **Offload free
+  space to leave**. **Automatic** lets the older moves fill that disk but
+  2 GB or a twentieth of what it had free. Once it is full, the older moves
+  stay in the cache folder.
 - **Stacking disk space**: the disk the **Panex Solver** may take for the
   levels it saves. **Automatic** is half the free space, at most 200 GB.
   Less disk never stops the search, but finding the path at the end takes
@@ -403,7 +414,9 @@ solver it is. If a file of a sliding or stacking search is missing or
 damaged, or the drive it is on is not there, the solve stays paused and its
 message says which file and why. **Continue** tries again (reconnect the
 drive first, for example); **Solve** throws the saved search away and
-searches from the beginning. A paused brick solve is kept in the puzzle
+searches from the beginning. A sliding search whose older moves are in the
+offload folder waits the same way while that folder is not connected. A
+paused brick solve is kept in the puzzle
 file: if its position cannot be restored (it was paused by another version,
 say), **Continue** reports that and the solutions found so far stay, and
 **Solve** starts the search again.

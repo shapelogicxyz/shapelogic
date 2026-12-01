@@ -18,10 +18,21 @@
 // the same setting as the switch at the top of that section. The General page's Cache folder
 // (not in the mockup) is the main process's (main/cache-folder.ts): it
 // shows the folder in use, and Choose Folder… and Use Default change it,
-// asking whether to move the data found there or delete it.
+// asking whether to move the data found there or delete it. The Offload
+// folder under it (main/offload-folder.ts, decision 0050) is a folder on
+// another disk for the sliding searches' older moves: Choose Folder… and
+// Turn Off; both rows say what the searches take there and what the disk
+// has free. How much of each disk they may take is the Solver page's Disk
+// space: by a size, a share of the disk or the free space left
+// (prefs.ts's diskLimitChange).
 
 import './settings.css';
-import type { CacheAction, CacheFolderInfo } from '../../engine/app-bridge.ts';
+import type {
+  CacheAction,
+  CacheFolderInfo,
+  DiskUse,
+  OffloadFolderInfo,
+} from '../../engine/app-bridge.ts';
 import type { Store } from '../state/store.ts';
 import { byId, esc } from './dom.ts';
 import { addEscapeStep, ESC_ORDER } from './escape.ts';
@@ -30,9 +41,13 @@ import { askChoice, closeDialog, openDialog, tell, trapTab } from './dialog.ts';
 import { ic } from './icons.ts';
 import { closePop } from './popover.ts';
 import {
+  CACHE_DISK,
   choicesOf,
   DEFAULTS,
+  diskLimitChange,
   engineSettingsOf,
+  FREE_SPACE_GB,
+  OFFLOAD_DISK,
   LABEL_CHARS_MAX,
   LABEL_LINE_PER_VOXEL,
   NEW_SIZE_MAX,
@@ -43,7 +58,8 @@ import {
   SIDE_MAX,
   SIDE_MIN,
 } from './prefs.ts';
-import type { ChoiceKey, Prefs } from './prefs.ts';
+import type { ChoiceKey, DiskLimit, Prefs } from './prefs.ts';
+import { sizeText } from './cache-text.ts';
 import { flash, reportError } from './status.ts';
 import { keysHtml, stepperHtml, switchHtml, wireSteppers } from './widgets.ts';
 import { KEEP_AT_MOST, KEEP_EACH, LABEL, LIVE_PREVIEW, TIP } from '../solver/option-text.ts';
@@ -73,6 +89,8 @@ type Row = (
   | { t: string; d: string; type: 'widths' }
   /** The cache folder: the main process's, not a setting of Prefs. */
   | { t: string; d: string; type: 'cache' }
+  /** The offload folder: the main process's too (decision 0050). */
+  | { t: string; d: string; type: 'offload' }
   | {
       k: NumKey;
       t: string;
@@ -117,7 +135,7 @@ const keysOf = (r: Row): readonly (keyof Prefs)[] =>
     ? r.sets.flatMap((x) => x.k)
     : r.type === 'widths'
       ? WIDTHS.map((x) => x.k)
-      : r.type === 'cache'
+      : r.type === 'cache' || r.type === 'offload'
         ? []
         : [r.k];
 
@@ -177,6 +195,12 @@ const DISK_GB: readonly number[] = [
   ...Array.from({ length: 10 }, (_, i) => 1000 + 100 * (i + 1)),
   ...Array.from({ length: 6 }, (_, i) => 2000 + 500 * (i + 1)),
 ];
+
+/** The share of a disk choices in percent, automatic (0) first. */
+const PERCENT_STEPS: readonly number[] = [0, ...Array.from({ length: 19 }, (_, i) => 5 * (i + 1))];
+
+/** The free space to leave choices in GB, automatic (0) first. */
+const FREE_GB: readonly number[] = [0, 5, 10, 20, 50, 100, 200, 300, 500, 1000, 2000];
 
 /** A size in GB as the sliders show it. */
 const gbText = (gb: number): string =>
@@ -305,6 +329,12 @@ const SET: readonly Page[] = [
         type: 'cache',
         when: () => cacheInfo !== null,
       },
+      {
+        t: 'Offload folder',
+        d: 'A folder on another disk, a NAS or an external drive say, for the older moves of the sliding searches, so that the cache folder’s disk keeps its room for the moves a search is working on. A search that keeps every move (Efficiency mode off) moves the moves it keeps only to trace its solution back there once they are 4 moves old: copied, checked, then deleted from the cache folder. What a search compares against stays in the cache folder, so a slow network costs little: a 1 Gb network carries many times what a search writes. When the cache folder’s disk is short, the search waits for the moves to catch up. At the end the solution is traced back through the moves there, which takes a while over a network. A paused search remembers where each move is: Continue reads them there, and while the folder is not connected it waits, kept, until it is. Efficiency mode keeps no older moves, so nothing goes there. Choose Folder… makes a ShapeLogic folder in the folder you choose; Turn Off keeps what is there for the searches that moved it. How much it may take is under Solver ▸ Disk space. The Cache Manager lists and deletes what it holds with its search.',
+        type: 'offload',
+        when: () => offloadInfo !== null,
+      },
     ],
   },
   {
@@ -421,14 +451,79 @@ const SET: readonly Page[] = [
         group: 'Memory',
       },
       {
+        k: 'slideDiskBy',
+        t: 'Sliding disk limit',
+        d: 'How the disk the Sliding Puzzle Solver may fill in your cache folder is held: Size, an amount of GB; Share, a percentage of that disk’s size; Free space, as much as it likes while it leaves that much free on the disk. Either way the search stops, saved, before the disk is full, and Continue carries it on once there is room.',
+        type: 'seg',
+        group: 'Disk space',
+      },
+      {
         k: 'slideDiskGB',
         t: 'Sliding disk space',
         d: 'The disk the Sliding Puzzle Solver may fill with older moves while it runs, in your cache folder; the files go when the search ends. Automatic is half the free space, at most 200 GB. A larger choice is held to what the disk has free, less a little room for everything else, so the search stops before the disk is full.',
         type: 'steps',
         steps: () => DISK_GB,
+        label: (v) =>
+          v === 0 ? 'Automatic' : v === FREE_SPACE_GB ? 'As much as the disk has' : gbText(v),
+        ticks: true,
+        when: () => prefs.slideDiskBy === 'Size',
+      },
+      {
+        k: 'slideDiskPercent',
+        t: 'Sliding disk share',
+        d: 'The most the Sliding Puzzle Solver may fill in your cache folder, as a percentage of that disk’s size. It is held to what the disk has free, less a little room for everything else. Automatic is half the free space, at most 200 GB.',
+        type: 'steps',
+        steps: () => PERCENT_STEPS,
+        label: (v) => (v === 0 ? 'Automatic' : `${String(v)}% of the disk`),
+        ticks: true,
+        when: () => prefs.slideDiskBy === 'Share',
+      },
+      {
+        k: 'slideMinFreeGB',
+        t: 'Sliding free space to leave',
+        d: 'The free space the Sliding Puzzle Solver leaves on your cache folder’s disk: it may fill the rest, and stops, saved, before less than this is free (and the room its next move needs). Automatic leaves 100 MB and the room it needs.',
+        type: 'steps',
+        steps: () => FREE_GB,
+        label: (v) => (v === 0 ? 'Automatic' : `${gbText(v)} free`),
+        ticks: true,
+        when: () => prefs.slideDiskBy === 'Free space',
+      },
+      {
+        k: 'offloadDiskBy',
+        t: 'Offload disk limit',
+        d: 'How the disk the older moves may fill in the offload folder (General ▸ Offload folder) is held: Size, an amount of GB; Share, a percentage of that disk’s size; Free space, the space they leave free there. When it is full, the older moves stay in the cache folder.',
+        type: 'seg',
+        when: () => offloadOn(),
+      },
+      {
+        k: 'slideOffloadDiskGB',
+        t: 'Offload disk space',
+        d: 'The most the older moves may fill in the offload folder. Automatic lets them fill its disk but 2 GB or a twentieth of what it had free.',
+        type: 'steps',
+        steps: () => DISK_GB,
         label: (v) => (v === 0 ? 'Automatic' : gbText(v)),
         ticks: true,
-        group: 'Disk space',
+        when: () => offloadOn() && prefs.offloadDiskBy === 'Size',
+      },
+      {
+        k: 'slideOffloadDiskPercent',
+        t: 'Offload disk share',
+        d: 'The most the older moves may fill in the offload folder, as a percentage of that disk’s size. Automatic lets them fill its disk but 2 GB or a twentieth of what it had free.',
+        type: 'steps',
+        steps: () => PERCENT_STEPS,
+        label: (v) => (v === 0 ? 'Automatic' : `${String(v)}% of the disk`),
+        ticks: true,
+        when: () => offloadOn() && prefs.offloadDiskBy === 'Share',
+      },
+      {
+        k: 'slideOffloadMinFreeGB',
+        t: 'Offload free space to leave',
+        d: 'The free space the older moves leave on the offload folder’s disk. Automatic leaves 2 GB or a twentieth of what it had free.',
+        type: 'steps',
+        steps: () => FREE_GB,
+        label: (v) => (v === 0 ? 'Automatic' : `${gbText(v)} free`),
+        ticks: true,
+        when: () => offloadOn() && prefs.offloadDiskBy === 'Free space',
       },
       {
         k: 'panexDiskGB',
@@ -483,6 +578,13 @@ let query = '';
 let store: Store | null = null;
 /** The cache folder in use, from the main process; null until it says, or where there is none (the demo). */
 let cacheInfo: CacheFolderInfo | null = null;
+/** What the sliding searches take of the cache folder's disk; null until it says. */
+let cacheUse: DiskUse | null = null;
+/** The offload folder, from the main process; null until it says, or where there is none (the demo). */
+let offloadInfo: OffloadFolderInfo | null = null;
+
+/** Whether an offload folder is in use. */
+const offloadOn = (): boolean => offloadInfo !== null && offloadInfo.folder !== null;
 
 /** The machine's threads (the slider's end), from the engine. */
 function maxThreads(): number {
@@ -511,6 +613,8 @@ function defaultText(r: Row): string {
       return WIDTHS.map(({ k, name }) => `${name} ${on(k)} px`).join(', ');
     case 'cache':
       return cacheInfo?.defaultFolder ?? 'ShapeLogic’s application data folder';
+    case 'offload':
+      return 'None';
     case 'color':
     case 'seg':
     case 'select':
@@ -527,13 +631,37 @@ const descHtml = (r: Row): string =>
 const nameHtml = (r: Row): string =>
   `<b>${esc(r.t)}</b>${r.only === undefined ? '' : `<em class="only">(Only: ${esc(r.only)})</em>`}`;
 
+/** A disk's use in words: "Sliding searches: 12 GB · 418 GB free of 2 TB". */
+function useText(what: string, u: DiskUse): string {
+  const room =
+    u.free === null
+      ? ''
+      : ` · ${sizeText(u.free)} free${u.size === null ? '' : ` of ${sizeText(u.size)}`}`;
+  return `${what}: ${sizeText(u.used)}${room}`;
+}
+
+/** The offload folder's row: the folder in use (or none), what it holds, its buttons. */
+function offloadRowHtml(r: Row): string {
+  const info = offloadInfo;
+  const on = info !== null && info.folder !== null;
+  const path = !on
+    ? '<small>In use</small><code>None</code>'
+    : `<small>In use</small><code>${esc(info.folder ?? '')}</code>`;
+  const state = !on
+    ? ''
+    : info.use !== null
+      ? `<small class="cacheuse">${esc(useText('Older moves there', info.use))}</small>`
+      : `<small class="cacheuse warn">${esc(info.present ? 'Reading what it holds…' : 'Not connected: no moves go there until it is, and a paused search with moves there waits for it.')}</small>`;
+  return `<div class="setrow under"><div class="t">${nameHtml(r)}${descHtml(r)}</div><div class="cachefolder"><div class="offpaths">${path}${state}</div><div class="cachebt"><button class="btn sm" data-offload="choose" title="Choose a folder on another disk for the older moves of the sliding searches">Choose Folder…</button><button class="btn sm" data-offload="off" title="${esc(on ? 'Move no more older moves to the offload folder (what is there stays for the searches that moved it)' : 'No offload folder is in use')}" ${on ? '' : 'disabled'}>Turn Off</button></div></div></div>`;
+}
+
 /** The cache folder's row: the folder in use, under it its buttons. */
 function cacheRowHtml(r: Row): string {
   const info = cacheInfo;
   const path =
     info === null
       ? ''
-      : `<small>In use</small><code>${esc(info.custom ?? info.defaultFolder)}</code>`;
+      : `<small>In use</small><code>${esc(info.custom ?? info.defaultFolder)}</code>${cacheUse === null ? '' : `<small class="cacheuse">${esc(useText('Sliding searches', cacheUse))}</small>`}`;
   const isDefault = info?.custom === null;
   return `<div class="setrow under"><div class="t">${nameHtml(r)}${descHtml(r)}</div><div class="cachefolder"><div class="cachepaths">${path}</div><div class="cachebt"><button class="btn sm" data-cache="choose" title="Choose the folder to keep the cache data in">Choose Folder…</button><button class="btn sm" data-cache="default" title="${esc(isDefault ? 'The default cache folder is in use' : 'Go back to the default cache folder')}" ${isDefault ? 'disabled' : ''}>Use Default</button></div></div></div>`;
 }
@@ -541,6 +669,9 @@ function cacheRowHtml(r: Row): string {
 function rowHtml(r: Row): string {
   if (r.type === 'cache') {
     return cacheRowHtml(r);
+  }
+  if (r.type === 'offload') {
+    return offloadRowHtml(r);
   }
   if (r.type === 'num') {
     const what = r.t.toLowerCase();
@@ -719,6 +850,10 @@ export function openSettings(on?: 'keys'): void {
   byId('scrim').classList.add('show');
   renderSettings();
   byId('setSearch').focus();
+  // what the folders take of their disks now
+  refreshStorage().catch((e: unknown) => {
+    reportError(e, 'The offload folder could not be read');
+  });
 }
 
 /** Closes the dialog; the focus goes back where it was. */
@@ -758,6 +893,38 @@ async function refreshCache(): Promise<void> {
   cacheInfo = await window.slApp.cacheFolder();
   if (settingsOpen()) {
     renderSettings();
+  }
+}
+
+/** Asks the main process for the offload folder and what both folders take of their disks, and shows them. */
+async function refreshStorage(): Promise<void> {
+  const [info, use] = await Promise.all([window.slApp.offloadFolder(), window.slApp.cacheUse()]);
+  offloadInfo = info;
+  cacheUse = use;
+  if (settingsOpen()) {
+    renderSettings();
+  }
+}
+
+/** Chooses the offload folder in the folder dialog, or (`off`) turns it off. */
+async function changeOffload(off: boolean): Promise<void> {
+  const c = await window.slApp.chooseOffloadFolder(off);
+  switch (c.status) {
+    case 'canceled':
+      return;
+    case 'invalid':
+      tell(`The offload folder cannot be used: ${c.error} (${c.folder}).`);
+      return;
+    case 'done':
+      offloadInfo = c.info;
+      if (settingsOpen()) {
+        renderSettings();
+      }
+      flash(
+        c.info.folder === null
+          ? 'No offload folder: the older moves stay in the cache folder'
+          : `The offload folder is now ${c.info.folder}`,
+      );
   }
 }
 
@@ -861,6 +1028,9 @@ export function installSettings(s: Store): void {
       }
     }
   });
+  refreshStorage().catch((e: unknown) => {
+    reportError(e, 'The offload folder could not be read');
+  });
   // the cache folder in use, and what the start found wrong with a folder chosen earlier
   refreshCache().then(
     () => {
@@ -918,7 +1088,11 @@ export function installSettings(s: Store): void {
     if (b === null) {
       return;
     }
-    if (b.dataset.cache !== undefined) {
+    if (b.dataset.offload !== undefined) {
+      changeOffload(b.dataset.offload === 'off').catch((err: unknown) => {
+        reportError(err, 'The offload folder was not changed');
+      });
+    } else if (b.dataset.cache !== undefined) {
       changeCache(b.dataset.cache === 'default').catch((err: unknown) => {
         closeDialog('cacheMoving');
         reportError(err, 'The cache folder was not changed');
@@ -941,7 +1115,18 @@ export function installSettings(s: Store): void {
         change(defaultsOf(p.rows));
       }
     } else if (b.dataset.o !== undefined && b.dataset.k !== undefined) {
-      change({ [b.dataset.k]: b.dataset.o });
+      const k = b.dataset.k;
+      // a disk held another way: the others' limits off at the engine
+      if (k === CACHE_DISK.by || k === OFFLOAD_DISK.by) {
+        change(
+          diskLimitChange(
+            k === CACHE_DISK.by ? CACHE_DISK : OFFLOAD_DISK,
+            b.dataset.o as DiskLimit,
+          ),
+        );
+      } else {
+        change({ [k]: b.dataset.o });
+      }
     }
   });
   pg.addEventListener('change', (e) => {

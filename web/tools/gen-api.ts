@@ -82,6 +82,11 @@ const LIMIT_FIELDS: Record<string, Record<string, string>> = {
     threads: 'engine.json#/$defs/Settings/properties/threads',
     searchMemoryGB: 'engine.json#/$defs/Settings/properties/searchMemoryGB',
     slideDiskGB: 'engine.json#/$defs/Settings/properties/slideDiskGB',
+    slideDiskPercent: 'engine.json#/$defs/Settings/properties/slideDiskPercent',
+    slideMinFreeGB: 'engine.json#/$defs/Settings/properties/slideMinFreeGB',
+    slideOffloadDiskGB: 'engine.json#/$defs/Settings/properties/slideOffloadDiskGB',
+    slideOffloadDiskPercent: 'engine.json#/$defs/Settings/properties/slideOffloadDiskPercent',
+    slideOffloadMinFreeGB: 'engine.json#/$defs/Settings/properties/slideOffloadMinFreeGB',
     panexDiskGB: 'engine.json#/$defs/Settings/properties/panexDiskGB',
   },
 };

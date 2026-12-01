@@ -53,13 +53,19 @@ import { RescueSlots, RescueStore, rescueSlot } from '../../src/main/rescue.ts';
 import { RECENT_MAX, StateStore } from '../../src/main/state-store.ts';
 import { LIMITS } from '../../src/engine/api.generated.ts';
 import {
+  CACHE_DISK,
   clampPref,
   DEFAULTS,
+  diskLimitChange,
   ENGINE_PREFS,
   engineSettingsOf,
+  FREE_SPACE_GB,
   NEW_SIZE_MAX,
+  OFFLOAD_DISK,
   PREFS,
+  prefs,
   prefsOfEngine,
+  setPrefs,
   SIDE_MAX,
   SIDE_MIN,
   validPref,
@@ -718,6 +724,11 @@ describe('the stored settings read back', () => {
       threads: 'threads',
       memGB: 'searchMemoryGB',
       slideDiskGB: 'slideDiskGB',
+      slideDiskPercent: 'slideDiskPercent',
+      slideMinFreeGB: 'slideMinFreeGB',
+      slideOffloadDiskGB: 'slideOffloadDiskGB',
+      slideOffloadDiskPercent: 'slideOffloadDiskPercent',
+      slideOffloadMinFreeGB: 'slideOffloadMinFreeGB',
       panexDiskGB: 'panexDiskGB',
     });
     for (const [k, e] of ENGINE_PREFS) {
@@ -734,12 +745,90 @@ describe('the stored settings read back', () => {
         solver: 'classic',
         slideFolder: '',
         slideDiskGB: 10,
+        slideDiskPercent: 0,
+        slideMinFreeGB: 0,
+        slideOffloadFolder: '',
+        slideOffloadDiskGB: 0,
+        slideOffloadDiskPercent: 0,
+        slideOffloadMinFreeGB: 0,
         panexFolder: '',
         panexDiskGB: 20,
         searchMemoryGB: 4,
         log: 'off',
       }),
-    ).toEqual({ undo: 30, threads: 2, memGB: 4, slideDiskGB: 10, panexDiskGB: 20 });
+    ).toEqual({
+      undo: 30,
+      threads: 2,
+      memGB: 4,
+      slideDiskGB: 10,
+      slideDiskPercent: 0,
+      slideMinFreeGB: 0,
+      slideOffloadDiskGB: 0,
+      slideOffloadDiskPercent: 0,
+      slideOffloadMinFreeGB: 0,
+      slideDiskBy: 'Size',
+      offloadDiskBy: 'Size',
+      panexDiskGB: 20,
+    });
+  });
+
+  it('holds a disk one way at a time: the others off at the engine (decision 0050)', () => {
+    const was = { ...prefs };
+    try {
+      setPrefs({ slideDiskGB: 300, slideDiskPercent: 0, slideMinFreeGB: 0 });
+      // a share: half the disk to begin with, the size and the free space off
+      expect(diskLimitChange(CACHE_DISK, 'Share')).toEqual({
+        slideDiskBy: 'Share',
+        slideDiskGB: 0,
+        slideDiskPercent: 50,
+        slideMinFreeGB: 0,
+      });
+      expect(engineSettingsOf(diskLimitChange(CACHE_DISK, 'Share'))).toEqual({
+        slideDiskGB: 0,
+        slideDiskPercent: 50,
+        slideMinFreeGB: 0,
+      });
+      // the free space: as much as the disk has room for, 50 GB left
+      setPrefs(diskLimitChange(CACHE_DISK, 'Free space'));
+      expect(prefs.slideDiskGB).toBe(FREE_SPACE_GB);
+      expect(prefs.slideMinFreeGB).toBe(50);
+      // back to a size: automatic, not the free space's "all of it"
+      expect(diskLimitChange(CACHE_DISK, 'Size')).toMatchObject({
+        slideDiskGB: 0,
+        slideMinFreeGB: 0,
+      });
+      // the offload folder's: its size stays automatic when held by the free space
+      expect(diskLimitChange(OFFLOAD_DISK, 'Free space')).toEqual({
+        offloadDiskBy: 'Free space',
+        slideOffloadDiskGB: 0,
+        slideOffloadDiskPercent: 0,
+        slideOffloadMinFreeGB: 50,
+      });
+      // told by the engine's settings which way a disk is held
+      const engine = {
+        undoDepth: 25,
+        threads: 0,
+        solver: 'classic' as const,
+        slideFolder: '',
+        slideDiskGB: 0,
+        slideDiskPercent: 40,
+        slideMinFreeGB: 0,
+        slideOffloadFolder: '/nas',
+        slideOffloadDiskGB: 0,
+        slideOffloadDiskPercent: 0,
+        slideOffloadMinFreeGB: 100,
+        panexFolder: '',
+        panexDiskGB: 0,
+        searchMemoryGB: 0,
+        log: 'off' as const,
+      };
+      expect(prefsOfEngine(engine)).toMatchObject({
+        slideDiskBy: 'Share',
+        offloadDiskBy: 'Free space',
+      });
+    } finally {
+      setPrefs(was);
+    }
   });
 
   it('takes the Search Options’ defaults from the boxes’ table', () => {

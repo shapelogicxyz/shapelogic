@@ -588,6 +588,80 @@ def test_sliding() -> None:
         check("sliding -x", r.returncode == 0 and r.stdout == "level: 81\n", r.stdout)
 
 
+def test_sliding_offload() -> None:
+    """The offload folder (decision 0050): the old levels moved there, the
+    same levels and solution; a stopped search names them there and is
+    carried on without the option; a folder on the search's own disk moves
+    nothing; the switches refused where they make no sense; the help."""
+    nested = PUZZLES / "sliding" / "test_sliding_nested.xmpuzzle"
+    slides = Path(ENV["SHAPELOGIC_SLIDE_DIR"])
+    off = Path(FOLDERS.name) / "offload"
+    off.mkdir(exist_ok=True)
+
+    def under(dir_: Path) -> list[str]:
+        return sorted(str(p.relative_to(dir_)) for p in dir_.rglob("*") if p.is_file())
+
+    def level_lines(text: str) -> list[str]:
+        return [line.split(", disk ")[0] for line in text.splitlines()
+                if line.startswith(("start level", "goal level"))]
+
+    disk = ("--nested-slides", "--slide-trace", "--slide-files")
+    moved = ("--slide-offload-dir", off, "--slide-offload-same-disk")
+    whole = run("--json", *disk, nested)
+    check("on the disk, no offload folder", whole.returncode == 0 and
+          json.loads(whole.stdout).get("dotlevel") == "47" and "offload" not in whole.stderr,
+          whole.stderr[-300:])
+    r = run("--json", *disk, *moved, nested)
+    check("--slide-offload-dir", r.returncode == 0 and json.loads(r.stdout).get("dotlevel") == "47" and
+          level_lines(r.stderr) == level_lines(whole.stderr) and
+          "The path is traced back through " in r.stderr and "Offload folder: " in r.stderr and
+          under(off) == [] and under(slides) == [], f"{r.returncode} {r.stderr[-400:]!r}")
+    # stopped: its moved levels there, named by the state; carried on without the option
+    r = run("--json", *disk, *moved, "--slide-max-depth", "30", nested)
+    j = json.loads(r.stdout) if r.returncode == 0 else {}
+    states = list(slides.rglob("state.bin"))
+    check("--slide-offload-dir, stopped", j.get("cut") == 1 and j.get("saved") is True and
+          len(under(off)) > 0 and all(name.endswith(".keys") for name in under(off)) and
+          len(states) == 1 and states[0].read_bytes()[:8] == b"BTSLSV05", f"{r.stdout!r} {under(off)}")
+    r = run("--json", *disk, nested)
+    check("carried on without --slide-offload-dir", r.returncode == 0 and
+          json.loads(r.stdout).get("dotlevel") == "47" and
+          "INFO: Carried on the saved search in " in r.stderr and
+          level_lines(r.stderr) == level_lines(whole.stderr)[30:] and under(off) == [] and
+          under(slides) == [], f"{r.returncode} {r.stderr[-400:]!r}")
+    # on the search's own disk: nothing moved, said so, the state as ever
+    r = run("--json", *disk, "--slide-offload-dir", off, "--slide-max-depth", "30", nested)
+    states = list(slides.rglob("state.bin"))
+    check("--slide-offload-dir on the same disk", r.returncode == 0 and
+          "No levels are moved to the offload folder: " in r.stderr and
+          "is on the disk of the search's folder" in r.stderr and under(off) == [] and
+          len(states) == 1 and states[0].read_bytes()[:8] == b"BTSLSV02", r.stderr[-400:])
+    r = run("--json", "--nested-slides", "--restart", "--slide-disk-gb", "50", "--slide-disk-percent", "90",
+            "--slide-min-free-gb", "1", nested)
+    check("--slide-disk-gb, --slide-disk-percent, --slide-min-free-gb", r.returncode == 0 and
+          json.loads(r.stdout).get("dotlevel") == "47", f"{r.returncode} {r.stderr[-300:]!r}")
+    for args, text in ((["--slide-offload-max-gb", "1"], "need --slide-offload-dir"),
+                       (["--slide-offload-mbps", "100"], "need --slide-offload-dir"),
+                       (["--slide-disk-percent", "101"], "--slide-disk-percent requires a percent from 0 to 100"),
+                       (["--slide-offload-dir", off, "--slide-offload-max-percent", "x"],
+                        "--slide-offload-max-percent requires a percent from 0 to 100"),
+                       (["--slide-min-free-gb", "-1"], "--slide-min-free-gb requires a number of GB"),
+                       (["--slide-offload-dir", ""], "--slide-offload-dir requires a folder")):
+        r = run(*args, nested)
+        check(f"refused {args}", r.returncode == 2 and text in r.stderr, f"{r.returncode} {r.stderr!r}")
+    for args in (["--slide-offload-dir", off], ["--slide-disk-gb", "5"]):
+        r = run(*args, CUBE)
+        check(f"{args[0]} on a brick puzzle", r.returncode == 2 and
+              f"{args[0]} is for sliding puzzles; this is a brick puzzle" in r.stderr, r.stderr)
+    r = run("-h", "sliding")
+    check("help offload", all(o in r.stdout for o in (
+        "--slide-offload-dir DIR", "--slide-offload-max-gb N", "--slide-offload-max-percent P",
+        "--slide-offload-min-free-gb N", "--slide-disk-gb N", "--slide-disk-percent P",
+        "--slide-min-free-gb N", "--slide-offload-mbps N", "--slide-offload-same-disk",
+        "--slide-files")), r.stdout[-300:])
+    check("cleared", under(slides) == [] and under(off) == [], str(under(slides)))
+
+
 def test_an_empty_folder_variable_is_unset() -> None:
     # SHAPELOGIC_SLIDE_DIR set but empty counts as unset, as in the engine
     # (sl::defaultSearchFolder): the search's folder is the cache folder's,

@@ -552,8 +552,7 @@ bool searchHalf(const SlideBoard& whole, const SlideState& initial, const GoalCh
       const std::ofstream marked(mark, std::ios::binary);
     }
     if (const std::filesystem::path place = saved(half); !place.empty()) {
-      std::error_code ec;
-      std::filesystem::remove_all(place, ec);
+      removeSearchFolder(place);
     }
     half = run(true);
   }
@@ -673,8 +672,7 @@ void joinHalves(const SlideBoard& board, SlideSearch& search, const SlideMeeting
       return;
     }
     if (search.outcome == SlideOutcome::Stopped && search.stop.kind() == StopKind::Abort) {
-      std::error_code ec;
-      std::filesystem::remove_all(folder, ec);
+      removeSearchFolder(folder);
     } else {
       search.saved = true;
     }
@@ -788,8 +786,7 @@ void joinHalves(const SlideBoard& board, SlideSearch& search, const SlideMeeting
   if (!folder.empty()) {
     // the path is whole: the search's folder goes, as a search's does (the
     // meeting, or the last save of a search whose meeting was not written)
-    std::error_code ec;
-    std::filesystem::remove_all(folder, ec);
+    removeSearchFolder(folder);
     if (search.meeting) {
       search.meeting->saved.clear();
       search.meeting->lastSave.clear();
@@ -934,9 +931,9 @@ std::string solveLockPath(const Puzzle& puzzle, const Problem& problem,
 }
 
 void discardSaved(const Puzzle& puzzle, const Problem& problem, const std::string& workDir) {
-  std::error_code ec;
   for (const std::string& dir : savedFolders(puzzle, problem, workDir)) {
-    std::filesystem::remove_all(dir, ec);
+    // its levels in an offload folder with it (decision 0050)
+    removeSearchFolder(dir);
   }
 }
 
@@ -966,9 +963,9 @@ SlideNaming slideNaming(const SlideSettings& settings, int grid) {
   // here, until it is said below whether it names a search (a member of
   // SlideNaming, with its row in slideNameValues) or why it does not.
   const auto& [highMemory, memoryBytes, nested, partialNested, verticalMoves, workDir, diskBudget,
-               compression, failWriteAt, failWriteOnce, oneEnd, legacy, likePiecesApart, packing,
-               minKeyBits, gridStopsApart, plainKeys, maxDepth, window, meetingOnly,
-               windowFromSaved, ranked, relaxed, parts] = settings;
+               diskPercent, diskMinFree, offload, compression, failWriteAt, failWriteOnce, oneEnd,
+               legacy, likePiecesApart, packing, minKeyBits, gridStopsApart, plainKeys, maxDepth,
+               window, meetingOnly, windowFromSaved, ranked, relaxed, parts] = settings;
   SlideNaming n;
   n.nested = nested || partialNested;
   n.partialNested = partialNested;
@@ -992,6 +989,8 @@ SlideNaming slideNaming(const SlideSettings& settings, int grid) {
   // - highMemory, memoryBytes: how much memory the search may fill;
   // - workDir, diskBudget: where the search is saved and how much it may take there
   //   (the refusal asks the paused run's folder what is saved);
+  // - diskPercent, diskMinFree, offload: how much more of the disk it may take, and
+  //   where its old levels go (the state names each file where it is: decision 0050);
   // - compression: a saved search is carried on whatever it was written with;
   // - failWriteAt, failWriteOnce: the tests' failing disk;
   // - oneEnd: a saved search with a goal end is carried on with it, and one from the

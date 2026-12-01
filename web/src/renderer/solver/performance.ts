@@ -137,6 +137,7 @@ const PHASE_WORDS: Record<SlidePhase['part'], string> = {
   writing: 'writing levels to disk to make room for the next',
   saving: 'saving the search (autosave)',
   goal: 'finding the move to the goal',
+  offloading: 'waiting for older moves to go to the offload folder',
 };
 
 /** Why the counts and the live preview stand still while a part runs. */
@@ -198,6 +199,7 @@ export function phaseTag(ph: SlidePhase): string {
     writing: 'writing to disk',
     saving: 'saving',
     goal: 'finding the move to the goal',
+    offloading: 'moving older moves to the offload folder',
   };
   return `${words[ph.part]}${phasePercent(ph)}`;
 }

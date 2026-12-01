@@ -14,6 +14,8 @@ import type { WebContents } from 'electron';
 
 import { isCacheAction, isCacheLink } from '../../engine/app-bridge.ts';
 import type { CacheFolderManager } from '../cache-folder.ts';
+import type { OffloadFolderManager } from '../offload-folder.ts';
+import { diskUse } from '../offload-folder.ts';
 import { deleteItem, listItems } from '../cache-files.ts';
 import type { CacheLinks } from '../cache-files.ts';
 import type { PathGrants } from '../path-grants.ts';
@@ -24,6 +26,8 @@ import type { Registrar } from './register.ts';
 export interface CacheIpc {
   /** The cache folder in use and its choices. */
   cache: CacheFolderManager<WebContents>;
+  /** The offload folder in use (decision 0050), and those used before. */
+  offload: OffloadFolderManager;
   /** The search folders' links to their puzzles (the cache manager's names). */
   cacheLinks: CacheLinks;
   /** The windows' rescue copies, which the cache manager lists too. */
@@ -59,12 +63,40 @@ export function installCacheIpc(r: Registrar, h: CacheIpc): void {
   r.handle('sl:cache-finish', null, (e, _win, action) =>
     isCacheAction(action) ? h.cache.finish(e.sender, action) : null,
   );
+  r.handle('sl:cache-use', null, async () => {
+    await h.cache.start();
+    return diskUse(h.cache.folders.slide);
+  });
+
+  // the offload folder: chosen in this process's folder dialog, or turned off
+  r.handle('sl:offload-folder', null, () => h.offload.info());
+  r.handle('sl:offload-choose', null, async (_e, win, off) => {
+    if (typeof off !== 'boolean') {
+      return null;
+    }
+    if (off) {
+      return h.offload.choose(undefined);
+    }
+    const res = await dialog.showOpenDialog(win, {
+      title: 'Choose the Offload Folder',
+      buttonLabel: 'Use This Folder',
+      message:
+        'ShapeLogic makes a ShapeLogic folder in the folder you choose, on another disk, for the older moves of its sliding searches.',
+      properties: ['openDirectory', 'createDirectory'],
+      defaultPath: app.getPath('home'),
+    });
+    const folder = res.canceled ? undefined : res.filePaths[0];
+    if (folder === undefined) {
+      return { status: 'canceled' };
+    }
+    return h.offload.choose(folder);
+  });
 
   // the cache manager: the renderer names an item by its id, never a path
   let startListed = false;
   r.handle('sl:cache-items', null, async () => {
     await h.cache.start();
-    return listItems(h.cache.folders, h.rescue.all(), h.cacheLinks);
+    return listItems(h.cache.folders, h.rescue.all(), h.cacheLinks, h.offload.folders);
   });
   r.handle('sl:cache-items-start', null, async () => {
     await h.cache.start();
@@ -73,12 +105,19 @@ export function installCacheIpc(r: Registrar, h: CacheIpc): void {
       return [];
     }
     startListed = true;
-    return listItems(h.cache.folders, h.rescue.all(), h.cacheLinks);
+    return listItems(h.cache.folders, h.rescue.all(), h.cacheLinks, h.offload.folders);
   });
   r.handle('sl:cache-delete', null, async (_e, _win, id) => {
     await h.cache.start();
     return typeof id === 'string'
-      ? deleteItem(id, h.cache.folders, h.rescue.all(), h.cacheLinks, () => h.cache.solving())
+      ? deleteItem(
+          id,
+          h.cache.folders,
+          h.rescue.all(),
+          h.cacheLinks,
+          () => h.cache.solving(),
+          h.offload.folders,
+        )
       : { ok: false, error: 'unknown item' };
   });
 

@@ -245,6 +245,15 @@ const slApp: SlApp = {
   async finishCacheFolder(action) {
     return (await invoke('sl:cache-finish', action)) ?? { ok: false, error: NOT_OURS };
   },
+  cacheUse() {
+    return invoke('sl:cache-use');
+  },
+  offloadFolder() {
+    return invoke('sl:offload-folder');
+  },
+  async chooseOffloadFolder(off) {
+    return (await invoke('sl:offload-choose', off)) ?? { status: 'canceled' };
+  },
   cacheItems() {
     return invoke('sl:cache-items');
   },

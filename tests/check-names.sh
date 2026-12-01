@@ -78,6 +78,7 @@ allow=(
   '*  BTSLSV02'
   '*  BTSLSV03'      # and of a search that keeps a window of levels
   '*  BTSLSV04'      # and of one whose two ends met
+  '*  BTSLSV05'      # and of one with levels in an offload folder (decision 0050)
   # signatures the readers must refuse
   'tests/unit/*  BTSOLVE1'
   'tests/unit/*  BTSLKEY4'

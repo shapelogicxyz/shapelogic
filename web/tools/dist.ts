@@ -23,8 +23,9 @@
 // app is signed ad hoc unless CSC_NAME or CSC_LINK names a Developer ID
 // certificate, which electron-builder then uses with the hardened runtime
 // (and notarises when APPLE_API_KEY, APPLE_API_KEY_ID and APPLE_API_ISSUER
-// are set); on Windows it is unsigned unless CSC_LINK (or WIN_CSC_LINK)
-// names a certificate.
+// are set); on Windows it is unsigned unless AZURE_CLIENT_ID is set (with
+// AZURE_TENANT_ID and AZURE_CLIENT_SECRET): the installer and the app are then
+// signed through Microsoft's Artifact Signing (azureSignOptions below).
 
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, openSync, readSync, closeSync, writeFileSync } from 'node:fs';
@@ -206,7 +207,20 @@ export function distConfig(
         : { identity: '-', hardenedRuntime: false }),
     },
     dmg: { title: 'ShapeLogic ${version}' },
-    win: { target: 'nsis', icon: 'packaging/icon.png' },
+    win: {
+      target: 'nsis',
+      icon: 'packaging/icon.png',
+      ...(process.env.AZURE_CLIENT_ID !== undefined && process.env.AZURE_CLIENT_ID !== ''
+        ? {
+            azureSignOptions: {
+              endpoint: 'https://wus2.codesigning.azure.net/',
+              codeSigningAccountName: 'ShapeLogic',
+              certificateProfileName: 'shapelogic-public',
+              publisherName: 'Colin Deisenroth',
+            },
+          }
+        : {}),
+    },
     nsis: { oneClick: false, perMachine: false, allowToChangeInstallationDirectory: true },
     linux: {
       target: ['AppImage', 'deb'],

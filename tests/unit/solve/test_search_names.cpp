@@ -373,6 +373,14 @@ TEST_CASE("search names: every option of the naming list changes a search's name
   other.memoryBytes = 1000000;
   other.workDir = "elsewhere";
   other.diskBudget = 1000000;
+  other.diskPercent = 50;
+  other.diskMinFree = 1000000;
+  other.offload.dir = "offloaded";
+  other.offload.maxBytes = 1000000;
+  other.offload.maxPercent = 40;
+  other.offload.minFree = 1000000;
+  other.offload.bytesPerSecond = 1000000;
+  other.offload.sameDiskOk = true;
   other.compression = 1;
   other.oneEnd = true;
   other.maxDepth = 5;

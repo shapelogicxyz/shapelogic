@@ -116,6 +116,12 @@ Json settingsJson(const State& s) {
               {"solver", nameOf(solverNames(), s.settings.solver)},
               {"slideFolder", s.settings.slideFolder},
               {"slideDiskGB", s.settings.slideDiskGB},
+              {"slideDiskPercent", s.settings.slideDiskPercent},
+              {"slideMinFreeGB", s.settings.slideMinFreeGB},
+              {"slideOffloadFolder", s.settings.slideOffloadFolder},
+              {"slideOffloadDiskGB", s.settings.slideOffloadDiskGB},
+              {"slideOffloadDiskPercent", s.settings.slideOffloadDiskPercent},
+              {"slideOffloadMinFreeGB", s.settings.slideOffloadMinFreeGB},
               {"panexFolder", s.settings.panexFolder},
               {"panexDiskGB", s.settings.panexDiskGB},
               {"searchMemoryGB", s.settings.searchMemoryGB},
@@ -134,6 +140,17 @@ Reply settingsSet(State& s, Params& p) {
   const std::optional<std::string> slideFolder = p.optString("slideFolder");
   const std::optional<double> slideDiskGB =
       p.has("slideDiskGB") ? std::optional<double>(p.number("slideDiskGB", 0, kMaxDiskBudgetGB)) : std::nullopt;
+  // (each a number in its range, or absent)
+  const auto number = [&p](const char* key, double most) {
+    return p.has(key) ? std::optional<double>(p.number(key, 0, most)) : std::nullopt;
+  };
+  const std::optional<double> slideDiskPercent = number("slideDiskPercent", 100);
+  const std::optional<double> slideMinFreeGB = number("slideMinFreeGB", kMaxDiskBudgetGB);
+  const std::optional<std::string> slideOffloadFolder = p.optString("slideOffloadFolder");
+  const std::optional<double> slideOffloadDiskGB = number("slideOffloadDiskGB", kMaxDiskBudgetGB);
+  const std::optional<double> slideOffloadDiskPercent = number("slideOffloadDiskPercent", 100);
+  const std::optional<double> slideOffloadMinFreeGB =
+      number("slideOffloadMinFreeGB", kMaxDiskBudgetGB);
   const std::optional<std::string> panexFolder = p.optString("panexFolder");
   const std::optional<double> panexDiskGB =
       p.has("panexDiskGB") ? std::optional<double>(p.number("panexDiskGB", 0, kMaxDiskBudgetGB)) : std::nullopt;
@@ -158,6 +175,20 @@ Reply settingsSet(State& s, Params& p) {
   }
   if (slideDiskGB) {
     s.settings.slideDiskGB = *slideDiskGB;
+  }
+  // set where given: a search that starts after this takes them
+  for (const auto& [value, into] :
+       {std::pair{&slideDiskPercent, &s.settings.slideDiskPercent},
+        std::pair{&slideMinFreeGB, &s.settings.slideMinFreeGB},
+        std::pair{&slideOffloadDiskGB, &s.settings.slideOffloadDiskGB},
+        std::pair{&slideOffloadDiskPercent, &s.settings.slideOffloadDiskPercent},
+        std::pair{&slideOffloadMinFreeGB, &s.settings.slideOffloadMinFreeGB}}) {
+    if (*value) {
+      *into = **value;
+    }
+  }
+  if (slideOffloadFolder) {
+    s.settings.slideOffloadFolder = *slideOffloadFolder;
   }
   if (panexFolder) {
     s.settings.panexFolder = *panexFolder;

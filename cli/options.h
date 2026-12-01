@@ -136,6 +136,32 @@ struct Options {
   /// --slide-memory-mb N: the memory the search's arrangements may fill
   /// before its levels go to the disk (0: the default budget)
   unsigned int slideMemoryMb = 0;
+  /// Where a sliding search may write and how much (decision 0050), each
+  /// unset at its default: --slide-disk-gb (the disk budget, in place of
+  /// SHAPELOGIC_SLIDE_DISK_GB; below 0: not given), --slide-disk-percent,
+  /// --slide-min-free-gb; the offload folder --slide-offload-dir (empty:
+  /// none) and its limits --slide-offload-max-gb, --slide-offload-max-percent,
+  /// --slide-offload-min-free-gb; and the A/B switches --slide-offload-mbps
+  /// (the moves held to that many MB/s) and --slide-offload-same-disk.
+  double slideDiskGB = -1;
+  double slideDiskPercent = 0;
+  double slideMinFreeGB = 0;
+  std::string slideOffloadDir;
+  double slideOffloadMaxGB = 0;
+  double slideOffloadMaxPercent = 0;
+  double slideOffloadMinFreeGB = 0;
+  double slideOffloadMbps = 0;
+  bool slideOffloadSameDisk = false;
+  /// --slide-files: every level of a sliding search in a file from the
+  /// first (SlideSearch::memoryLevelBytes 1), for tests on small boards.
+  bool slideFiles = false;
+
+  /// Whether any of the switches of where a sliding search writes is given.
+  [[nodiscard]] bool slideStorageAsked() const {
+    return slideDiskGB >= 0 || slideDiskPercent > 0 || slideMinFreeGB > 0 ||
+           !slideOffloadDir.empty() || slideOffloadMaxGB > 0 || slideOffloadMaxPercent > 0 ||
+           slideOffloadMinFreeGB > 0 || slideOffloadMbps > 0 || slideOffloadSameDisk;
+  }
   // the Panex search's (SHAPELOGIC_NO_TOWER_RULE, SHAPELOGIC_PANEX_LOG)
   bool noTowerRule = false;  ///< --no-tower-rule: the classic tower searched too
   bool panexLog = false;     ///< --panex-log: each level of a Panex search on stderr

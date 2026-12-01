@@ -46,6 +46,19 @@ bool parseCount(const char* s, unsigned int* out) {
   return true;
 }
 
+// A number from `least` to `most` (a whole text of it); false when `s` is
+// not one.
+bool parseNumber(const char* s, double least, double most, double* out) {
+  char* end = nullptr;
+  const double v = std::strtod(s, &end);
+  // (NaN fails both comparisons)
+  if (end == s || *end != 0 || !(v >= least && v <= most)) {
+    return false;
+  }
+  *out = v;
+  return true;
+}
+
 }  // namespace
 
 void usage(HelpKind kind) {
@@ -272,6 +285,34 @@ void usage(HelpKind kind) {
         "          the search stops for the disk only when 8 do not fit. A saved\n"
         "          search is carried on with any N. --slide-trace tells the passes of\n"
         "          each level (\"parts N\") and what its making took of the disk.\n"
+        "  --slide-disk-gb N\n"
+        "          the disk the search may take in its folder, in GB (in place of\n"
+        "          SHAPELOGIC_SLIDE_DISK_GB; 0: half the free space, at most 200 GB)\n"
+        "  --slide-disk-percent P\n"
+        "          at most P percent of the size of that disk (with --slide-disk-gb\n"
+        "          too, the smaller counts)\n"
+        "  --slide-min-free-gb N\n"
+        "          stop (saved) before the free space there falls below N GB\n"
+        "  --slide-offload-dir DIR\n"
+        "          a folder on another disk (a NAS, say) that a search keeping\n"
+        "          every level moves its old levels to: those it keeps only to\n"
+        "          trace the path back, once 4 levels old, copied there as the\n"
+        "          search goes on (checked, then their first copy deleted), so its\n"
+        "          own disk keeps room for the levels it works on. The search waits\n"
+        "          between two levels when its own disk is short and moves are\n"
+        "          under way. What it compares against stays on its own disk; a\n"
+        "          window of levels (--slide-window, --slide-efficiency) moves\n"
+        "          nothing. The saved search names each level where it is: run the\n"
+        "          same command, with or without the option, to carry it on (with\n"
+        "          the folder not there, it is kept and nothing is searched). The\n"
+        "          path is traced back reading the levels there. A folder on the\n"
+        "          search's own disk, or one that is not there, moves nothing.\n"
+        "  --slide-offload-max-gb N, --slide-offload-max-percent P,\n"
+        "  --slide-offload-min-free-gb N\n"
+        "          the most the moved levels may take there, in GB or in percent\n"
+        "          of that disk, and the space to leave free there (default: all\n"
+        "          but 2 GB or a twentieth of its free space); once full, the rest\n"
+        "          stay on the search's own disk\n"
         "\n  Switches for benchmarks and comparisons (the answers stay the same):\n"
         "  --slide-legacy   the original search over text keys\n"
         "  --slide-apart    like pieces told apart instead of searched as one\n"
@@ -296,6 +337,12 @@ void usage(HelpKind kind) {
         "                   board takes no fewer, and may take more)\n"
         "  --slide-compress N  the zstd level the search's level files are compressed\n"
         "                   with, 1 to 19 (9 unless told); 0 writes them as they are\n"
+        "  --slide-offload-mbps N  the moves to --slide-offload-dir held to N MB/s, as\n"
+        "                   over a slow network (0: as fast as they go)\n"
+        "  --slide-offload-same-disk  use a --slide-offload-dir on the search's own\n"
+        "                   disk too (it frees nothing there)\n"
+        "  --slide-files    every level of the search in a file from the first, however\n"
+        "                   small (as a long search's are)\n"
         "  --slide-trace    the search's key, each of its levels and its log lines on\n"
         "                   stderr\n"
         "  --slide-grid N   --optimized-paths on a grid of N cells, whether or not the\n"
@@ -565,6 +612,42 @@ std::optional<int> parseArgs(int argc, char** argv, Options& o) {
         return kExitUsage;
       }
       i++;
+    } else if (a == "--slide-disk-gb" || a == "--slide-min-free-gb" ||
+               a == "--slide-offload-max-gb" || a == "--slide-offload-min-free-gb") {
+      double* into = a == "--slide-disk-gb"            ? &o.slideDiskGB
+                     : a == "--slide-min-free-gb"      ? &o.slideMinFreeGB
+                     : a == "--slide-offload-max-gb"   ? &o.slideOffloadMaxGB
+                                                       : &o.slideOffloadMinFreeGB;
+      if (!hasValue || !parseNumber(argv[i + 1], 0, kMaxDiskBudgetGB, into)) {
+        std::fprintf(stderr, "shapelogic_cli: %s requires a number of GB from 0 to 1000000\n",
+                     argv[i]);
+        return kExitUsage;
+      }
+      i++;
+    } else if (a == "--slide-disk-percent" || a == "--slide-offload-max-percent") {
+      double* into = a == "--slide-disk-percent" ? &o.slideDiskPercent : &o.slideOffloadMaxPercent;
+      if (!hasValue || !parseNumber(argv[i + 1], 0, 100, into)) {
+        std::fprintf(stderr, "shapelogic_cli: %s requires a percent from 0 to 100\n", argv[i]);
+        return kExitUsage;
+      }
+      i++;
+    } else if (a == "--slide-offload-mbps") {
+      if (!hasValue || !parseNumber(argv[i + 1], 0, 1000000, &o.slideOffloadMbps)) {
+        std::fprintf(stderr, "shapelogic_cli: %s requires a number of MB/s from 0 to 1000000\n",
+                     argv[i]);
+        return kExitUsage;
+      }
+      i++;
+    } else if (a == "--slide-offload-dir") {
+      if (!hasValue || std::string_view(argv[i + 1]).empty()) {
+        std::fputs("shapelogic_cli: --slide-offload-dir requires a folder\n", stderr);
+        return kExitUsage;
+      }
+      o.slideOffloadDir = argv[++i];
+    } else if (a == "--slide-offload-same-disk") {
+      o.slideOffloadSameDisk = true;
+    } else if (a == "--slide-files") {
+      o.slideFiles = true;
     } else if (a == "--slide-max-depth") {
       if (!hasValue || !parseCount(argv[i + 1], &o.slideMaxDepth)) {
         std::fprintf(stderr, "shapelogic_cli: %s requires a non-negative number\n", argv[i]);

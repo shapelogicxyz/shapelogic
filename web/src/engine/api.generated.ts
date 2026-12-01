@@ -57,6 +57,58 @@ export interface Settings {
    */
   slideDiskGB: number;
   /**
+   * The most those levels may take in percent of the size of slideFolder's disk; 0, the default:
+   * no such limit. With slideDiskGB as well, the smaller counts; held to the free space as
+   * slideDiskGB is (decision 0050).
+   * @minimum 0
+   * @maximum 100
+   */
+  slideDiskPercent: number;
+  /**
+   * The free space a sliding search leaves on slideFolder's disk, in GB: it stops, saved, before
+   * the free space would fall below it (and the room it needs for its next level); 0, the default:
+   * only its own reserve of 100 MB (decision 0050).
+   * @minimum 0
+   * @maximum 1000000
+   */
+  slideMinFreeGB: number;
+  /**
+   * A folder on another disk (a network share, say) that a sliding search which keeps every level
+   * moves its old levels to (decision 0050): those it keeps only to trace its path back, once 4
+   * levels old, copied there as it runs (synced, the size and the end checked, then the first copy
+   * deleted once no saved state names it), in a folder named as its folder in slideFolder. What
+   * the search compares against stays in slideFolder; a search with a window of levels
+   * (SlidingOptions.efficiency) moves nothing. Between two levels the search waits for the copies
+   * when slideFolder's disk is short of room (solve.progress slidePhase offloading). A paused
+   * search's state names each level where it is, so solve.continue reads them there whatever this
+   * setting is then; with that folder not there the saved search is kept and nothing is searched.
+   * The path is traced back reading the levels there. The engine never makes this folder: one that
+   * is not there, or that is on slideFolder's disk (as a network share's mount point is once the
+   * share is gone), moves nothing. Empty, the default: nothing is moved.
+   */
+  slideOffloadFolder: string;
+  /**
+   * The most the levels a sliding search moved to slideOffloadFolder may take there, in GB; 0, the
+   * default: no such limit. Once full, the older levels stay in slideFolder.
+   * @minimum 0
+   * @maximum 1000000
+   */
+  slideOffloadDiskGB: number;
+  /**
+   * The most they may take there in percent of the size of slideOffloadFolder's disk; 0, the
+   * default: no such limit.
+   * @minimum 0
+   * @maximum 100
+   */
+  slideOffloadDiskPercent: number;
+  /**
+   * The free space the levels moved leave on slideOffloadFolder's disk, in GB; 0, the default: 2
+   * GB or a twentieth of what was free when the search began.
+   * @minimum 0
+   * @maximum 1000000
+   */
+  slideOffloadMinFreeGB: number;
+  /**
    * Where a stacking solve's Panex search saves itself, in a folder per puzzle (the original's
    * SHAPELOGIC_PANEX_DIR): a paused stacking solve is its saved search there, which solve.continue
    * carries on (also after the engine or the document ended), solve.start and solve.abort throw
@@ -1808,17 +1860,20 @@ export interface SolveProgress {
    * for the older moves to go into the arrangements already seen, a merge on one thread, with
    * nested slides), merging (what the move reached merged into the next move's level, less the
    * levels before it, and written), writing (levels in memory written to the disk to leave room
-   * for the next), saving (the search saved, so that a crash loses no more than this: autosave) or
+   * for the next), saving (the search saved, so that a crash loses no more than this: autosave)
    * goal (a move of the level reaches the goal, in a search from the start alone: the level is
    * gone through again for its first arrangement that does, from which the path is read, so that
-   * every run gives the same path). done of total: arrangements for visited, merging and goal,
-   * bytes for writing and saving; total is known as the part begins and may shrink as a merge's
-   * stages come out smaller than they went in (goal ends before its total where the arrangement is
-   * found early). ms: how long the part has run. Null while the search expands a move, and on
-   * other grids.
+   * every run gives the same path) or offloading (between two moves the disk of the engine's
+   * slideFolder is short of room, and the search waits for its old levels to be moved to
+   * slideOffloadFolder, which gives that room back; decision 0050). done of total: arrangements
+   * for visited, merging and goal, bytes for writing, saving and offloading (total: what was to be
+   * moved as the part began; done: what has been moved since); total is known as the part begins
+   * and may shrink as a merge's stages come out smaller than they went in (goal ends before its
+   * total where the arrangement is found early). ms: how long the part has run. Null while the
+   * search expands a move, and on other grids.
    */
   slidePhase: {
-    part: 'visited' | 'merging' | 'writing' | 'saving' | 'goal';
+    part: 'visited' | 'merging' | 'writing' | 'saving' | 'goal' | 'offloading';
     /** @minimum 0 */
     done: number;
     /** @minimum 0 */
@@ -2553,6 +2608,32 @@ export interface Methods {
        * @maximum 1000000
        */
       slideDiskGB?: number;
+      /**
+       * @minimum 0
+       * @maximum 100
+       */
+      slideDiskPercent?: number;
+      /**
+       * @minimum 0
+       * @maximum 1000000
+       */
+      slideMinFreeGB?: number;
+      slideOffloadFolder?: string;
+      /**
+       * @minimum 0
+       * @maximum 1000000
+       */
+      slideOffloadDiskGB?: number;
+      /**
+       * @minimum 0
+       * @maximum 100
+       */
+      slideOffloadDiskPercent?: number;
+      /**
+       * @minimum 0
+       * @maximum 1000000
+       */
+      slideOffloadMinFreeGB?: number;
       panexFolder?: string;
       /**
        * @minimum 0
@@ -5469,6 +5550,11 @@ export const LIMITS = {
     threads: 256,
     searchMemoryGB: 1000000,
     slideDiskGB: 1000000,
+    slideDiskPercent: 100,
+    slideMinFreeGB: 1000000,
+    slideOffloadDiskGB: 1000000,
+    slideOffloadDiskPercent: 100,
+    slideOffloadMinFreeGB: 1000000,
     panexDiskGB: 1000000,
   },
 } as const;

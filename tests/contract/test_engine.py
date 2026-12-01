@@ -222,13 +222,29 @@ def engine_info_and_settings(e):
     panex = s.pop("panexFolder")
     check(panex == "" or panex.endswith("panex"), f"the Panex folder {panex!r}")
     check(s == {"undoDepth": 25, "threads": 0, "solver": "classic", "slideDiskGB": 0,
+                "slideDiskPercent": 0, "slideMinFreeGB": 0, "slideOffloadFolder": "",
+                "slideOffloadDiskGB": 0, "slideOffloadDiskPercent": 0, "slideOffloadMinFreeGB": 0,
                 "panexDiskGB": 0, "searchMemoryGB": 0, "log": "off"}, f"default settings {s}")
     check(info["memoryBytes"] >= 0, f"the machine's memory {info['memoryBytes']}")
     s = e.call("settings.set", {"undoDepth": 2, "solver": "crowell", "slideFolder": "", "slideDiskGB": 1.5,
                                 "panexFolder": "", "panexDiskGB": 2, "searchMemoryGB": 3, "log": "info"})
     check(s == {"undoDepth": 2, "threads": 0, "solver": "crowell", "slideFolder": "", "slideDiskGB": 1.5,
+                "slideDiskPercent": 0, "slideMinFreeGB": 0, "slideOffloadFolder": "",
+                "slideOffloadDiskGB": 0, "slideOffloadDiskPercent": 0, "slideOffloadMinFreeGB": 0,
                 "panexFolder": "", "panexDiskGB": 2, "searchMemoryGB": 3, "log": "info"},
           f"settings after set {s}")
+    # where a sliding search may write, and its offload folder (decision 0050): each set alone
+    s = e.call("settings.set", {"slideDiskPercent": 40.5, "slideMinFreeGB": 20,
+                                "slideOffloadFolder": "/Volumes/NAS/ShapeLogic/sliding",
+                                "slideOffloadDiskGB": 1000, "slideOffloadDiskPercent": 90,
+                                "slideOffloadMinFreeGB": 50})
+    check(s["slideDiskPercent"] == 40.5 and s["slideMinFreeGB"] == 20 and
+          s["slideOffloadFolder"] == "/Volumes/NAS/ShapeLogic/sliding" and s["slideOffloadDiskGB"] == 1000 and
+          s["slideOffloadDiskPercent"] == 90 and s["slideOffloadMinFreeGB"] == 50 and s["slideDiskGB"] == 1.5,
+          f"the storage settings {s}")
+    s = e.call("settings.set", {"slideDiskPercent": 0, "slideMinFreeGB": 0, "slideOffloadFolder": "",
+                                "slideOffloadDiskGB": 0, "slideOffloadDiskPercent": 0, "slideOffloadMinFreeGB": 0})
+    check(s["slideOffloadFolder"] == "" and s["slideDiskPercent"] == 0, f"the storage settings off {s}")
     # with the log on, a file that cannot be opened is told on stderr, one line
     e.fails("document.open", {"path": "/no/such/puzzle.xmpuzzle"}, "io_error")
     e.call("settings.get")
@@ -282,6 +298,10 @@ def engine_info_and_settings(e):
     e.fails("settings.set", {"slideDiskGB": 2e6}, "invalid_params")
     e.fails("settings.set", {"panexDiskGB": 2e6}, "invalid_params")
     e.fails("settings.set", {"searchMemoryGB": -1}, "invalid_params")
+    for key, bad in (("slideDiskPercent", 101), ("slideDiskPercent", -1), ("slideMinFreeGB", -1),
+                     ("slideOffloadDiskGB", 2e6), ("slideOffloadDiskPercent", 100.5),
+                     ("slideOffloadMinFreeGB", -0.5), ("slideOffloadFolder", 3)):
+        e.fails("settings.set", {key: bad}, "invalid_params")
     e.fails("settings.set", {"log": 1}, "invalid_params")
     e.fails("settings.set", {"log": True}, "invalid_params")
     e.fails("settings.set", {"log": "verbose"}, "invalid_params")

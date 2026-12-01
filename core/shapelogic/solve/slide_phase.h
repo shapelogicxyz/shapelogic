@@ -31,6 +31,10 @@ enum class SlidePhase : std::uint8_t {
   /// for the first arrangement that does, from which the path is read back
   /// (every run gives the same path).
   Goal,
+  /// Between two levels the disk the search works on is short of room, and
+  /// the search waits for its old levels to be moved to the offload folder
+  /// (SlideOffload, decision 0050), which gives that room back.
+  Offload,
 };
 
 }  // namespace sl::sliding

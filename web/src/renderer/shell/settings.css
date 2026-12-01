@@ -27,9 +27,12 @@
 .rangebox .ticks i.auto{width:3px;height:9px;border-radius:1px;background:var(--text)}
 .rangebox .rangewarn{margin-top:8px;color:var(--danger);font-size:calc(12px + var(--fs));line-height:1.45}
 .setrow .cachefolder{display:flex;flex-direction:column;gap:10px}
-.setrow .cachepaths{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;align-items:baseline}
-.setrow .cachepaths small{color:var(--muted);font-size:calc(11px + var(--fs));font-weight:600;white-space:nowrap}
-.setrow .cachepaths code{font-size:calc(12px + var(--fs));overflow-wrap:anywhere}
+.setrow :is(.cachepaths,.offpaths){display:grid;grid-template-columns:auto 1fr;gap:4px 12px;align-items:baseline}
+.setrow :is(.cachepaths,.offpaths) small{color:var(--muted);font-size:calc(11px + var(--fs));font-weight:600;white-space:nowrap}
+.setrow :is(.cachepaths,.offpaths) code{font-size:calc(12px + var(--fs));overflow-wrap:anywhere}
+/* what the searches take of the folder's disk, across both columns under the path */
+.setrow :is(.cachepaths,.offpaths) small.cacheuse{grid-column:1/-1;font-weight:400;white-space:normal}
+.setrow :is(.cachepaths,.offpaths) small.cacheuse.warn{color:var(--warn)}
 .setrow .cachebt{display:flex;gap:8px}
 .setrow .xyzsets{width:260px;flex:none;display:flex;flex-direction:column;gap:6px}
 .setrow .xyzsets small{color:var(--muted);font-size:calc(11px + var(--fs));font-weight:600;margin-bottom:-2px}

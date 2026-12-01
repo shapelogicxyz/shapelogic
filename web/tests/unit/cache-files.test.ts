@@ -309,6 +309,50 @@ describe('deleting an item', () => {
   });
 });
 
+describe('the offload folders (decision 0050)', () => {
+  it('lists a search’s moved levels with its item, an unfinished copy said, and deletes them with it', async () => {
+    const off = join(dir, 'nas', 'ShapeLogic', 'sliding');
+    const earlier = join(dir, 'old-nas', 'ShapeLogic', 'sliding');
+    const a = search(f.slide, S1, 100);
+    const moved = search(off, S1, 1000, false);
+    writeFileSync(join(moved, '000007.keys.partial'), 'x'.repeat(10));
+    // another search's moved levels, whose search is gone, in a folder used before
+    const orphan = search(earlier, S2, 500, false);
+    // something else there is no search's
+    writeFileSync(join(off, 'notes.txt'), 'mine');
+    const links = new CacheLinks(dir);
+    await links.record({ folders: [a], path: null, name: 'Heart', problem: 'Board 1' }, f);
+    const items = await listItems(f, rescue, links, [off, earlier]);
+    const mine = items.find((i) => i.title.startsWith('Paused sliding solve of Heart'));
+    expect(mine?.bytes).toBe(100 + 8 + 1000 + 10);
+    expect(mine?.id).toBe(`sliding:${S1}+${S1}`);
+    expect(mine?.about).toContain('in the offload folder');
+    expect(mine?.about).toContain('One copy there was cut short (.partial): Continue deletes it.');
+    expect(mine?.files).toContain(join(moved, '000007.keys.partial'));
+    const gone = items.find((i) => i.title.startsWith('Moved levels of a sliding search'));
+    expect(gone?.bytes).toBe(500);
+    expect(gone?.about).toContain('Nothing uses them');
+    // without the offload folders, as before
+    expect((await listItems(f, rescue, links)).map((i) => i.bytes)).toEqual([108]);
+
+    const r = await deleteItem(mine?.id ?? '', f, rescue, links, never, [off, earlier]);
+    expect(r.ok).toBe(true);
+    expect(existsSync(a) || existsSync(moved)).toBe(false);
+    expect(existsSync(orphan)).toBe(true);
+    expect(existsSync(join(off, 'notes.txt'))).toBe(true);
+    const r2 = await deleteItem(gone?.id ?? '', f, rescue, links, never, [off, earlier]);
+    expect(r2.ok).toBe(true);
+    expect(existsSync(orphan)).toBe(false);
+    expect(r2.ok && r2.items).toEqual([]);
+  });
+
+  it('lists nothing of an offload folder that is not there', async () => {
+    search(f.slide, S1, 10);
+    const items = await listItems(f, rescue, new CacheLinks(dir), [join(dir, 'unplugged')]);
+    expect(items.map((i) => i.bytes)).toEqual([18]);
+  });
+});
+
 describe('the start’s sweep of other files', () => {
   /** Sets a path's times this many days before `now`. */
   const age = (p: string, now: number, days: number): void => {

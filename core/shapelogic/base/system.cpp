@@ -21,10 +21,12 @@
 #elif defined(__APPLE__)
 #include <CoreFoundation/CoreFoundation.h>
 #include <sys/resource.h>
+#include <sys/stat.h>
 #include <sys/sysctl.h>
 #include <unistd.h>
 #elif defined(__unix__)
 #include <sys/resource.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #endif
 
@@ -134,6 +136,34 @@ std::string diskBudgetReason(const DiskBudget& budget) {
   return budget.bytes == kAutoDiskBudgetMax
              ? "the most it takes unless told, with " + std::string(gb) + " free there"
              : "half the " + std::string(gb) + " free there";
+}
+
+std::optional<std::uint64_t> diskCapacityBytes(const std::filesystem::path& dir) {
+  std::error_code ec;
+  const std::filesystem::space_info space = std::filesystem::space(dir, ec);
+  if (ec || space.capacity == static_cast<std::uintmax_t>(-1) || space.capacity == 0) {
+    return std::nullopt;
+  }
+  return space.capacity;
+}
+
+std::optional<bool> sameDisk(const std::filesystem::path& a, const std::filesystem::path& b) {
+#if defined(_WIN32)
+  std::wstring va(MAX_PATH + 1, L'\0');
+  std::wstring vb(MAX_PATH + 1, L'\0');
+  if (GetVolumePathNameW(a.c_str(), va.data(), MAX_PATH + 1) == 0 ||
+      GetVolumePathNameW(b.c_str(), vb.data(), MAX_PATH + 1) == 0) {
+    return std::nullopt;
+  }
+  return std::wstring(va.c_str()) == std::wstring(vb.c_str());
+#else
+  struct stat sa {};
+  struct stat sb {};
+  if (::stat(a.c_str(), &sa) != 0 || ::stat(b.c_str(), &sb) != 0) {
+    return std::nullopt;
+  }
+  return sa.st_dev == sb.st_dev;
+#endif
 }
 
 std::string folderWriteError(const std::filesystem::path& dir) {

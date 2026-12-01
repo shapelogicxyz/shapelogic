@@ -168,6 +168,15 @@ message at the end says how many at most. A search paused without it can be
 carried on in it. See [Options for sliding
 puzzles](/docs/solver-tab/#options-for-sliding-puzzles).
 
+Without Efficiency mode the search keeps every move it has made, to trace
+the solution back at the end, and those older moves are about half of what
+it keeps on disk. An **offload folder** on another disk, a NAS or an
+external drive (**Settings ▸ General ▸ Offload folder**), takes them as the
+search goes on, so the cache folder's disk keeps its room for the moves the
+search works on. The search reads nothing there until it traces the
+solution back, so a network is fast enough. See [Getting
+started](/docs/getting-started/) for the setting.
+
 ## Play: slide the pieces yourself
 
 A sliding puzzle has a **Play** tab to the right of Solver. Pick a problem

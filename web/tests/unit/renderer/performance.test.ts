@@ -151,6 +151,12 @@ describe('the Performance Analysis', () => {
     );
     expect(phaseTag(goal)).toBe('finding the move to the goal, 25%');
     expect(phaseTag(merging)).toBe('merging the level, 43%');
+    // waiting for the moves to the offload folder (decision 0050): bytes moved of those to go
+    const offloading = { part: 'offloading' as const, done: 3, total: 4, ms: 9_000 };
+    expect(phaseText(offloading, 130)).toBe(
+      'Move 130 done; waiting for older moves to go to the offload folder, 75% (9 s).',
+    );
+    expect(phaseTag(offloading)).toBe('moving older moves to the offload folder, 75%');
     // without a part: the row as it was
     expect(performanceHtml(forecast({}), false)).not.toContain('slv-perf-phase');
     // before there are estimates: said in the text

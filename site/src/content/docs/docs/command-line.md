@@ -178,6 +178,11 @@ The tool has four modes. Which one runs depends on the options:
 | `--slide-ranked` | With `--optimized-paths`, on a board made of the grid's cells (blocks that fill whole cells, small pieces that sit inside one cell each, as in "1 to 8 Heart"): keep each arrangement as its number among all the arrangements the cells can hold, in 64 bits, instead of a number for each piece's place (63 bits against 100 for "1 to 8 Heart"). The same search, level for level, in about half the memory and with smaller files. Any other board, and a search from the start alone with the stops of a grid cell searched as one, runs as without the option, and `--slide-trace` says why. A search with the option is saved under its own name. |
 | `--slide-relaxed` | With `--optimized-paths` and `--nested-slides`, on such a board whose every piece has a goal: search the relaxed puzzle. A small piece that is alone in a cell of the grid, with no block there, counts as anywhere in that cell, whichever of its stops it reached or was left at; so an arrangement is where the blocks are and which cell each small piece is in. That is about a third fewer arrangements at each level on "1 to 8 Heart", kept in ranked keys (61 bits). The number of moves the search finds is the relaxed puzzle's: never more than the board needs, and fewer where a path has to move a small piece from one stop to another inside an empty cell. Its path is then replayed on the board, each small piece kept at the stop it is really at, and a move added wherever the next move needs it at another stop: the solution printed is the board's, every step a move you can make. The line `relaxed:` before it says how many moves the relaxed puzzle took and how many were added: none means the solution has the fewest moves; otherwise the fewest are at most that many fewer (`relaxedMoves` and `addedMoves` in the JSON). Any other board or search runs as without the option, and `--slide-trace` says why: a board that is not made of cells, small pieces whose stops in a cell are not one move apart, a block that goes round a cell it does not fill (a U or a ring) where a small piece fits, a goal that is more than one arrangement, a search from the start alone. A search with the option is saved under its own name. It goes with `--slide-window`: the two halves of the path are relaxed as well. |
 | `--slide-parts N` | Make each level of the search in `N` passes (1 to 64; 1, the default, makes it at once), so that making a level takes less disk and more time; `0` lets the free disk space decide. The same levels and the same solution. See [Levels made in parts](#levels-made-in-parts). |
+| `--slide-disk-gb N` | The disk the search may take in its folder, in GB, in place of `SHAPELOGIC_SLIDE_DISK_GB` (`0`: half the free space, at most 200 GB). |
+| `--slide-disk-percent P` | At most `P` percent of the size of that disk; with `--slide-disk-gb` as well, the smaller counts. |
+| `--slide-min-free-gb N` | Stop, saved, before the free space on that disk falls below `N` GB. |
+| `--slide-offload-dir DIR` | A folder on another disk (a NAS, an external drive) that a search keeping every level moves its older levels to, so that its own disk keeps room. See [An offload folder](#an-offload-folder). |
+| `--slide-offload-max-gb N`, `--slide-offload-max-percent P`, `--slide-offload-min-free-gb N` | The most the moved levels may take in the offload folder, in GB or in percent of that disk, and the space they leave free there (by default all but 2 GB or a twentieth of its free space). Once full, the rest stay in the search's own folder. |
 
 ### Stacking puzzles
 
@@ -515,7 +520,8 @@ disk, so free disk space is what limits it:
   way* (exit code 1): the two would overwrite each other's files. Pause the
   other solve or let it finish, or give this one a folder of its own with
   `SHAPELOGIC_SLIDE_DIR`. Saved Panex searches are held the same way.
-- `SHAPELOGIC_SLIDE_DISK_GB` limits the disk it may take. By default it may
+- `SHAPELOGIC_SLIDE_DISK_GB` (or `--slide-disk-gb`, and `--slide-disk-percent`
+  or `--slide-min-free-gb`) limits the disk it may take. By default it may
   use half the free space, at most 200 GB. A larger value is held to the free
   space, less 2 GB or a twentieth of it, so the disk never fills up. On a Mac
   the free space includes what macOS frees when it is needed, as Finder
@@ -672,6 +678,51 @@ every reachable arrangement was searched: no solution (without --nested-slides)
 ```
 
 The hint in brackets means that turning on nested slides might still find one.
+
+### An offload folder
+
+A search that keeps every level (without `--slide-window` or
+`--slide-efficiency`) keeps two things on its disk: what it compares new
+arrangements against (its newest levels and, with nested slides, everything
+it has visited merged into a few sets) and, besides, every level it has
+made, only to trace the path back once the goal is found. Those levels are
+about half of what a long search keeps.
+
+`--slide-offload-dir DIR` moves them to a folder on another disk once they
+are 4 levels old: a NAS or an external drive, with room where the search's
+own disk has none. Each level is copied there while the search goes on,
+synced, its size and its end checked, and only then deleted from the
+search's folder (or, when the last save names it, after the next save, so
+that a saved search is whole at every moment). What the search compares
+against never moves, so the search reads nothing over the network while it
+runs: a 1 Gb network (about 110 MB/s) carries many times the 6 MB/s or so a
+long search writes into the levels it keeps.
+
+- When the search's own disk is short of room for its next level and moves
+  are under way, the search waits between two levels for them to catch up
+  (`--slide-trace` says how long) instead of stopping.
+- At the end the path is traced back through the levels there: each one's
+  index and a few of its blocks are read, so that takes a few minutes over
+  a network for a deep search.
+- A paused search's state names each level where it is. The same command
+  carries it on, with or without the option. If the offload folder is not
+  there (a share not connected), the saved search is kept, nothing is
+  searched, and the output says which level it could not find: connect it
+  and run the command again.
+- The search makes a folder of its own name in `DIR` (as in its own
+  folder), never `DIR` itself: a folder that is not there, or one on the
+  search's own disk (as a network share's mount point is once the share is
+  gone), moves nothing, and `--slide-trace` says why.
+- With `--slide-offload-max-gb`, `--slide-offload-max-percent` or
+  `--slide-offload-min-free-gb` the moved levels stop at that much; the
+  rest then stay in the search's folder.
+- The saved search and its folder there go together: at the end of the
+  search, with `--restart`, and in the app's Cache Manager.
+
+For benchmarks, `--slide-offload-mbps N` holds the moves to `N` MB/s (a
+slow network on a fast disk), `--slide-offload-same-disk` uses a folder on
+the search's own disk, and `--slide-files` puts every level in a file from
+the first, as a long search's are.
 
 ### Levels made in parts
 

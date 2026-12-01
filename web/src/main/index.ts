@@ -117,6 +117,7 @@ import {
   teeStderr,
 } from './app-log.ts';
 import { appDataDir, CacheFolderManager, systemCacheDir } from './cache-folder.ts';
+import { OffloadFolderManager } from './offload-folder.ts';
 import { CacheLinks, sweepOther } from './cache-files.ts';
 import { cliLink, findCli } from './cli-tool.ts';
 import {
@@ -272,6 +273,7 @@ function setLogDebug(on: boolean): void {
   }
 }
 let cache: CacheFolderManager<WebContents>;
+let offload: OffloadFolderManager;
 let rescue: RescueSlots<number>;
 /**
  * A quit is under way: the windows are asked to close one after the other
@@ -853,6 +855,7 @@ function createWindow(first?: AppCommand): void {
       await client.call('settings.set', {
         slideFolder: f.slide,
         panexFolder: f.panex,
+        slideOffloadFolder: offload.slide,
         log: logDebug ? 'debug' : 'info',
       });
     },
@@ -1336,6 +1339,21 @@ void app.whenReady().then(async () => {
       );
     },
   });
+  offload = new OffloadFolderManager({
+    stored: () => store.offloadRoot,
+    earlier: () => store.offloadEarlier,
+    store: (root, earlier) => {
+      store.setOffload(root, earlier);
+    },
+    cacheFolders: () => cache.folders,
+    apply: async (slide) => {
+      await Promise.all(
+        [...hosts.values()]
+          .filter((h) => h.status.state === 'running')
+          .map((h) => h.call('settings.set', { slideOffloadFolder: slide }).catch(() => undefined)),
+      );
+    },
+  });
   // the stray files of the search folders a week old go, unasked
   void cache
     .start()
@@ -1397,6 +1415,7 @@ void app.whenReady().then(async () => {
     }),
     cliLink: cliLink(process.platform),
     cache,
+    offload,
     cacheLinks: new CacheLinks(app.getPath('userData')),
     log: appLog,
     background: env.background === true,

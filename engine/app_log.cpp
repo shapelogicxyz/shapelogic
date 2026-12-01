@@ -64,6 +64,39 @@ std::string diskText(const char* what, double gb, const std::string& folder,
   return std::string(what) + " disk " + size + " in \"" + folder + "\"";
 }
 
+// The sliding search's limits besides its disk budget and its offload
+// folder (decision 0050), as ", at most 50% of that disk, leaving 20 GB
+// free there; old levels moved to "…" (at most 1 TB there)"; empty with none.
+std::string storageText(const Settings& t) {
+  std::string out;
+  if (t.slideDiskPercent > 0) {
+    char pct[32];
+    std::snprintf(pct, sizeof(pct), "%g%%", t.slideDiskPercent);
+    out += ", at most " + std::string(pct) + " of that disk";
+  }
+  if (t.slideMinFreeGB > 0) {
+    out += ", leaving " + gbText(t.slideMinFreeGB) + " free there";
+  }
+  if (!t.slideOffloadFolder.empty()) {
+    std::string limits;
+    if (t.slideOffloadDiskGB > 0) {
+      limits += "at most " + gbText(t.slideOffloadDiskGB);
+    }
+    if (t.slideOffloadDiskPercent > 0) {
+      char pct[32];
+      std::snprintf(pct, sizeof(pct), "%g%%", t.slideOffloadDiskPercent);
+      limits += (limits.empty() ? "at most " : " and ") + std::string(pct) + " of that disk";
+    }
+    if (t.slideOffloadMinFreeGB > 0) {
+      limits += (limits.empty() ? "" : ", ") + std::string("leaving ") +
+                gbText(t.slideOffloadMinFreeGB) + " free";
+    }
+    out += "; old levels moved to \"" + t.slideOffloadFolder + "\"" +
+           (limits.empty() ? std::string() : " (" + limits + " there)");
+  }
+  return out;
+}
+
 // Which solver a solve runs, and what it runs with: the threads, and for
 // the searches that keep arrangements, their memory and disk (the
 // engine's settings, "automatic" spelled out).
@@ -83,7 +116,8 @@ std::string solverText(const State& s, const SolveOptions& o) {
              "names it for each start); " +
              threadText + ", " + memory + ", " +
              diskText("sliding", s.settings.slideDiskGB, s.settings.slideFolder,
-                      "levels kept in memory (no folder)");
+                      "levels kept in memory (no folder)") +
+             storageText(s.settings);
     case app::ProblemKind::Stacking:
       return std::string("solver: the ") +
              (o.stacking.solver == stacking::StackingSolver::Panex ? "Panex Solver"

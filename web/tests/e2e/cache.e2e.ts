@@ -166,6 +166,71 @@ test('a solve whose cache folder cannot be written pauses and asks what to do', 
   });
 });
 
+test('the offload folder is chosen and turned off, and its disk held as the Solver page says', async () => {
+  const { page } = a;
+  await openRow(page);
+  const row = page.locator('#setPg .setrow:has([data-offload])');
+  await expect(row).toContainText('None');
+  await expect(row.locator('[data-offload="off"]')).toBeDisabled();
+  // no offload folder: its disk's rows are not shown
+  await page.click('#setNav [data-p="perf"]');
+  await expect(page.locator('#setPg [data-k="offloadDiskBy"]')).toHaveCount(0);
+  await page.click('#setNav [data-p="general"]');
+
+  // chosen: made and written at once, the engine told, what it takes said
+  await dialogGives(page, dir);
+  await row.locator('[data-offload="choose"]').click();
+  const slide = join(dir, 'ShapeLogic', 'sliding');
+  await expect(row.locator('.offpaths code')).toHaveText(join(dir, 'ShapeLogic'));
+  await expect(row.locator('.cacheuse')).toContainText('Older moves there: 0 bytes');
+  await expect(row.locator('.cacheuse')).toContainText(' free of ');
+  expect(existsSync(slide)).toBe(true);
+  expect(await engineCall(page, 'settings.get')).toMatchObject({ slideOffloadFolder: slide });
+  // the cache folder's row says what its searches take too
+  await expect(page.locator('#setPg .setrow:has([data-cache]) .cacheuse')).toContainText(
+    'Sliding searches: ',
+  );
+
+  // the Solver page: each disk held one way, the others off at the engine
+  await page.click('#setNav [data-p="perf"]');
+  await page.click('#setPg [data-k="slideDiskBy"][data-o="Share"]');
+  await expect(page.locator('#setPg input[data-k="slideDiskPercent"]')).toBeVisible();
+  await expect(page.locator('#setPg input[data-k="slideDiskGB"]')).toHaveCount(0);
+  await expect
+    .poll(() => engineCall(page, 'settings.get'))
+    .toMatchObject({ slideDiskGB: 0, slideDiskPercent: 50, slideMinFreeGB: 0 });
+  await page.click('#setPg [data-k="offloadDiskBy"][data-o="Free space"]');
+  await expect
+    .poll(() => engineCall(page, 'settings.get'))
+    .toMatchObject({
+      slideOffloadDiskGB: 0,
+      slideOffloadDiskPercent: 0,
+      slideOffloadMinFreeGB: 50,
+    });
+  await page.click('#setPg [data-reset="perf"]');
+  await expect
+    .poll(() => engineCall(page, 'settings.get'))
+    .toMatchObject({ slideDiskPercent: 0, slideOffloadMinFreeGB: 0 });
+  await expect(page.locator('#setPg input[data-k="slideDiskGB"]')).toBeVisible();
+
+  // turned off: the engine gets none, the folder stays as it was
+  await page.click('#setNav [data-p="general"]');
+  await row.locator('[data-offload="off"]').click();
+  await expect(row.locator('.offpaths code')).toHaveText('None');
+  expect(await engineCall(page, 'settings.get')).toMatchObject({ slideOffloadFolder: '' });
+  expect(existsSync(slide)).toBe(true);
+
+  // a folder inside the cache folder is refused
+  await dialogGives(page, join(a.userData, 'sliding'));
+  mkdirSync(join(a.userData, 'sliding'), { recursive: true });
+  await row.locator('[data-offload="choose"]').click();
+  const notice = page.locator('#notice');
+  await expect(notice).toContainText('The offload folder cannot be used');
+  await expect(notice).toContainText('inside the cache folder');
+  await notice.locator('[data-x="ok"]').click();
+  await expect(row.locator('.offpaths code')).toHaveText('None');
+});
+
 test('Manage Cache and Autosave Files lists what the folders hold, shows an item and deletes it', async () => {
   const { page, userData } = a;
   // a sliding search saved by a version that did not say whose it was, and a stray file

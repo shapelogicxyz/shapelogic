@@ -26,6 +26,17 @@ namespace sl {
 /// "available" does; elsewhere it is what the file system reports free.
 [[nodiscard]] std::optional<std::uint64_t> availableDiskBytes(const std::filesystem::path& dir);
 
+/// The size of the disk `dir` (which exists) is on, in bytes; none when
+/// it cannot be read.
+[[nodiscard]] std::optional<std::uint64_t> diskCapacityBytes(const std::filesystem::path& dir);
+
+/// Whether two folders (which exist) are on the same disk (volume): the
+/// same device on Unix, the same volume on Windows. None when it cannot be
+/// told. A network share that is not mounted leaves its mount point an
+/// empty folder of the disk it is on, which this tells from the share.
+[[nodiscard]] std::optional<bool> sameDisk(const std::filesystem::path& a,
+                                           const std::filesystem::path& b);
+
 /// Why files cannot be written in `dir`, which is made first when it is not
 /// there; empty when they can. It writes a small file there and removes it
 /// again: a folder on a drive that is gone, or one without write access,

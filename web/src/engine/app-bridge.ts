@@ -174,6 +174,35 @@ export function isCacheAction(v: unknown): v is CacheAction {
 /** The answer of `finishCacheFolder`: the folders now in use, or why nothing changed. */
 export type CacheResult = { ok: true; info: CacheFolderInfo } | { ok: false; error: string };
 
+/** What a folder's searches take of its disk, for Settings: their bytes, and the disk's free space and size (null when unknown). */
+export interface DiskUse {
+  used: number;
+  free: number | null;
+  size: number | null;
+}
+
+/**
+ * The offload folder (main/offload-folder.ts; decision 0050): a folder on
+ * another disk (a NAS, say) that sliding searches move their old levels to,
+ * in a `ShapeLogic` folder made in the folder the user chose.
+ */
+export interface OffloadFolderInfo {
+  /** The `ShapeLogic` folder in the folder the user chose; null when there is none. */
+  folder: string | null;
+  /** The engine's slideOffloadFolder: the `sliding` folder in it ('' when there is none). */
+  slide: string;
+  /** Whether it is there now (false: a drive or network share that is not connected). */
+  present: boolean;
+  /** What the searches' files there take, and that disk's room; null when there is none or it is not there. */
+  use: DiskUse | null;
+}
+
+/** What choosing or turning off the offload folder came to: the dialog canceled, a folder that cannot be written (nothing changed), or the folder now in use. */
+export type OffloadChoice =
+  | { status: 'canceled' }
+  | { status: 'invalid'; folder: string; error: string }
+  | { status: 'done'; info: OffloadFolderInfo };
+
 /**
  * What an item of the cache manager is: a sliding or stacking search's
  * folder (saved by a pause, or left unfinished by a crash), the rescue
@@ -606,6 +635,10 @@ export interface AppChannels {
   'sl:cache-items-start': { kind: 'invoke'; args: []; result: CacheItem[] | null };
   'sl:cache-delete': { kind: 'invoke'; args: [id: string]; result: CacheDeleteResult | null };
   'sl:cache-link': { kind: 'send'; args: [link: CacheLink] };
+  // the offload folder (decision 0050), and what the cache folder takes of its disk
+  'sl:offload-folder': { kind: 'invoke'; args: []; result: OffloadFolderInfo | null };
+  'sl:offload-choose': { kind: 'invoke'; args: [off: boolean]; result: OffloadChoice | null };
+  'sl:cache-use': { kind: 'invoke'; args: []; result: DiskUse | null };
   // the log manager and the diagnostics
   'sl:log-page': { kind: 'invoke'; args: [query: LogQuery]; result: LogPage | null };
   'sl:log-clear': { kind: 'invoke'; args: []; result: null };
@@ -680,6 +713,9 @@ export const APP_CHANNELS = {
   'sl:cache-items-start': 'invoke',
   'sl:cache-delete': 'invoke',
   'sl:cache-link': 'send',
+  'sl:offload-folder': 'invoke',
+  'sl:offload-choose': 'invoke',
+  'sl:cache-use': 'invoke',
   'sl:log-page': 'invoke',
   'sl:log-clear': 'invoke',
   'sl:log-closed': 'invoke',
@@ -797,6 +833,16 @@ export interface SlApp {
    * deletes it, then uses it; or, canceled, keeps the folders in use.
    */
   finishCacheFolder(action: CacheAction): Promise<CacheResult>;
+  /** What the cache folder's sliding searches take of its disk; null where there is none (the demo). */
+  cacheUse(): Promise<DiskUse | null>;
+  /** The offload folder; null where there is none to choose (the demo). */
+  offloadFolder(): Promise<OffloadFolderInfo | null>;
+  /**
+   * The folder dialog for the offload folder, its `ShapeLogic` folder made
+   * and written at once (`off`: no dialog, no offload folder from now on).
+   * What it held stays: the saved searches name their levels there.
+   */
+  chooseOffloadFolder(off: boolean): Promise<OffloadChoice>;
   /** What the cache folder and the rescue copy hold, newest first; null where there is none (the demo). */
   cacheItems(): Promise<CacheItem[] | null>;
   /**

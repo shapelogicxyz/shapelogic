@@ -21,6 +21,9 @@ import { replaceFileSync } from './replace-file.ts';
 /** How many recent files are kept. */
 export const RECENT_MAX = 10;
 
+/** The most earlier offload folders kept (the cache manager lists what they hold). */
+export const OFFLOAD_EARLIER_MAX = 20;
+
 /** The window's place on the screen. */
 export interface Bounds {
   x: number;
@@ -39,6 +42,10 @@ interface Data {
   updates?: { skip?: string };
   /** The folder the cache folder was made in (cache-folder.ts); none for the defaults. */
   cacheRoot?: string;
+  /** The folder the offload folder was made in (offload-folder.ts); none for no offload folder. */
+  offloadRoot?: string;
+  /** Offload folders used before, which may still hold saved searches' levels (the cache manager lists them). */
+  offloadEarlier?: string[];
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
@@ -85,6 +92,14 @@ function parse(text: string): Data {
   }
   if (typeof v.cacheRoot === 'string' && v.cacheRoot !== '') {
     d.cacheRoot = v.cacheRoot;
+  }
+  if (typeof v.offloadRoot === 'string' && v.offloadRoot !== '') {
+    d.offloadRoot = v.offloadRoot;
+  }
+  if (Array.isArray(v.offloadEarlier)) {
+    d.offloadEarlier = v.offloadEarlier
+      .filter((p): p is string => typeof p === 'string' && p !== '')
+      .slice(0, OFFLOAD_EARLIER_MAX);
   }
   return d;
 }
@@ -168,6 +183,26 @@ export class StateStore {
       }
       this.schedule();
     }
+  }
+
+  /** The folder the user made the offload folder in; undefined for none. */
+  get offloadRoot(): string | undefined {
+    return this.data.offloadRoot;
+  }
+
+  /** The offload folders used before (their `ShapeLogic` folders' slide folders), the newest first. */
+  get offloadEarlier(): readonly string[] {
+    return this.data.offloadEarlier ?? [];
+  }
+
+  setOffload(root: string | undefined, earlier: readonly string[]): void {
+    if (root === undefined) {
+      delete this.data.offloadRoot;
+    } else {
+      this.data.offloadRoot = root;
+    }
+    this.data.offloadEarlier = earlier.slice(0, OFFLOAD_EARLIER_MAX);
+    this.schedule();
   }
 
   /** The recent files, the newest first. */

@@ -33,6 +33,7 @@
 /// in the footer, the shared descriptor, seeking cursors, joining and the
 /// compressed chunks are new.
 
+#include "shapelogic/base/assert.h"
 #include "shapelogic/base/compress.h"
 #include "shapelogic/base/system.h"
 #include "shapelogic/io/gzip_file.h"
@@ -284,6 +285,44 @@ class KeySet {
       return false;
     }
     return true;
+  }
+
+  /// Takes a set written earlier by its file without reading it: a level
+  /// a saved search moved to the offload folder (decision 0050), which is
+  /// read only when the path is traced back, maybe over a slow network.
+  /// Its bytes are the file's; its keys, its count among them, come with
+  /// its index when it is read (reload), as for a set released. False when
+  /// the file is not there or its size cannot be read (fault: Unread, with
+  /// faultError the system's error). The file stays as it is either way.
+  bool openLater(const std::filesystem::path& p) {
+    remove();
+    path_ = p;
+    indexed_ = false;
+    older_ = false;
+    fault_ = SetFault::None;
+    faultError_ = 0;
+    count_ = 0;
+    dataBytes_ = 0;
+    std::error_code ec;
+    const std::uint64_t size = std::filesystem::file_size(p, ec);
+    if (ec) {
+      faultError_ = ec.value();
+      fault_ = SetFault::Unread;
+      path_.clear();
+      return false;
+    }
+    fileSize_ = size;
+    return true;
+  }
+
+  /// The set's file is now `p`, a whole copy of it (the offload folder's,
+  /// decision 0050): it is read there from now on, its index read again
+  /// when needed. The file it was in is left as it is, for the caller to
+  /// delete once no saved state names it.
+  void relocate(const std::filesystem::path& p) {
+    SL_ASSERT(!path_.empty() && !out_);
+    release();
+    path_ = p;
   }
 
   /// Appends a key greater than the last one added.

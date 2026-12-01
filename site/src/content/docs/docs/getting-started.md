@@ -128,6 +128,35 @@ application data folder:
 - **Use Default** goes back to the default folder, asking the same question.
 - The cache folder can't be changed while a solve is running: pause or stop
   it first. **Reset section** and **Restore all defaults** leave it as it is.
+- Under the folder in use it says how much the sliding searches take there,
+  and how much the disk has free.
+
+Under it, **Offload folder** picks a folder on another disk (a NAS or an
+external drive) for the older moves of the sliding searches, so that the
+cache folder's disk keeps its room for the moves a search is working on.
+A search that keeps every move (Efficiency mode off) moves there the moves
+it keeps only to trace its solution back, once they are 4 moves old: each is
+copied, checked, and then deleted from the cache folder. What the search
+compares against stays in the cache folder, so a network is fast enough: a
+1 Gb network carries many times what a long search writes. When the cache
+folder's disk is short of room, the search waits for the moves to catch up
+instead of stopping. At the end the solution is traced back through the
+moves there, which takes a few minutes over a network.
+
+- **Choose Folder…** makes a `ShapeLogic` folder in the folder you choose
+  and checks at once that it can write there. A folder inside the cache
+  folder is refused.
+- **Turn Off** sends no more moves there. What it holds stays: a paused
+  search remembers where each of its moves is, and **Continue** reads them
+  there.
+- The row says how much the moved moves take and how much that disk has
+  free, or that the folder is not connected. A paused search with moves
+  there waits, kept, until it is connected again; **Continue** then carries
+  it on.
+- How much it may take is set under **Solver ▸ Disk space**. **View ▸
+  Manage Cache and Autosave Files** lists what it holds with the search it
+  belongs to, and deletes them together.
+- Efficiency mode keeps no older moves, so it moves nothing there.
 - If the chosen folder can't be written when ShapeLogic starts (a disk that
   is not connected), ShapeLogic goes back to the default folder and tells
   you.

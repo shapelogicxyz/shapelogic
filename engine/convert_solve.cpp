@@ -92,6 +92,13 @@ void searchSettingsInto(const State& s, SolveOptions& o) {
   o.sliding.workDir = s.settings.slideFolder;
   // (the settings' ranges keep them budgets)
   o.sliding.diskBudget = gbToBytes(s.settings.slideDiskGB).value_or(0);
+  // and how much more, and where its old levels go (decision 0050)
+  o.sliding.diskPercent = s.settings.slideDiskPercent;
+  o.sliding.diskMinFree = gbToBytes(s.settings.slideMinFreeGB).value_or(0);
+  o.sliding.offload.dir = s.settings.slideOffloadFolder;
+  o.sliding.offload.maxBytes = gbToBytes(s.settings.slideOffloadDiskGB).value_or(0);
+  o.sliding.offload.maxPercent = s.settings.slideOffloadDiskPercent;
+  o.sliding.offload.minFree = gbToBytes(s.settings.slideOffloadMinFreeGB).value_or(0);
   o.stacking.workDir = s.settings.panexFolder;
   o.stacking.diskBudget = gbToBytes(s.settings.panexDiskGB).value_or(0);
   // the memory of both: a share of what the searches running at once
@@ -262,6 +269,9 @@ Json slidePhaseJson(const SolveProgress& g) {
       break;
     case sliding::SlidePhase::Goal:
       part = "goal";
+      break;
+    case sliding::SlidePhase::Offload:
+      part = "offloading";
       break;
   }
   return Json{{"part", part},

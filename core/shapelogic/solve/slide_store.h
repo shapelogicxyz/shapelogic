@@ -67,6 +67,11 @@ std::uint64_t problemKeyOf(const Puzzle& puzzle, const Problem& problem);
 // (nameSpace).
 std::string folderName(std::uint64_t key);
 
+// Deletes the saved search in `dir` (with what it holds), and its folders
+// in offload folders that its state names (decision 0050): a saved
+// search's folder is deleted nowhere else.
+void removeSearchFolder(const std::filesystem::path& dir);
+
 // The folder of one search's files in the work folder, named after the
 // search so that a saved search is found again: made the first time it is
 // needed, removed with everything in it when the search ends unless the
@@ -115,8 +120,7 @@ class SearchFolder {
 
   // Empties the folder (a saved search that cannot be carried on).
   void wipe() {
-    std::error_code ec;
-    std::filesystem::remove_all(base_ / name_, ec);
+    removeSearchFolder(base_ / name_);
     dir.clear();
     tried_ = false;
   }
@@ -162,10 +166,29 @@ class SetStore {
     files_.gate = bytes != 0 ? &gate_ : nullptr;
   }
 
-  // Bytes the live sets take in memory, and on disk.
+  // Bytes the live sets take in memory, and on disk in the search's folder
+  // (not those moved to the offload folder: offloadUsed).
   std::pair<std::uint64_t, std::uint64_t> used() {
     const std::lock_guard<std::mutex> lock(m_);
     return usedLocked();
+  }
+
+  // Bytes the live sets moved to the offload folder take there (decision 0050).
+  std::uint64_t offloadUsed() {
+    const std::lock_guard<std::mutex> lock(m_);
+    (void)usedLocked();
+    std::uint64_t bytes = 0;
+    for (const Entry& e : live_) {
+      bytes += e.offload;
+    }
+    return bytes;
+  }
+
+  // Whether a set's file is in the offload folder (decision 0050), not in
+  // the search's own: every file the store makes is there, and so is every
+  // file of a saved search but those it moved.
+  [[nodiscard]] bool away(const Set& set) const {
+    return !set.inMemory() && !folder_.dir.empty() && set.path().parent_path() != folder_.dir;
   }
 
   // A new set for about `estimate` bytes of keys: in memory when the budget
@@ -206,7 +229,7 @@ class SetStore {
       return nullptr;
     }
     // counted as its estimate until it is finished
-    live_.push_back({set, toMemory ? estimate : 0, 0});
+    live_.push_back({set, toMemory ? estimate : 0, 0, 0});
     return set;
   }
 
@@ -216,7 +239,8 @@ class SetStore {
   // Takes in a set opened from a saved search.
   void adopt(const SetPtr<Key>& set) {
     const std::lock_guard<std::mutex> lock(m_);
-    live_.push_back({set, set->memoryBytes(), set->bytes()});
+    const bool off = away(*set);
+    live_.push_back({set, set->memoryBytes(), off ? 0 : set->bytes(), off ? set->bytes() : 0});
   }
 
   // Finishes a set this store made and takes note of what it came to. The
@@ -240,9 +264,11 @@ class SetStore {
     for (Entry& e : live_) {
       if (e.set.lock() == set) {
         e.memory = set->memoryBytes();
-        const std::uint64_t disk = set->inMemory() ? 0 : set->bytes();
+        const bool off = away(*set);
+        const std::uint64_t disk = set->inMemory() || off ? 0 : set->bytes();
         grew = disk > e.disk;
         e.disk = disk;
+        e.offload = off ? set->bytes() : 0;
         break;
       }
     }
@@ -313,6 +339,17 @@ class SetStore {
                       ". The disk may be full.";
   }
 
+  // A level in the offload folder could not be read back (decision 0050):
+  // the drive or the network share may be gone. Told as Disk, with why.
+  void offloadReadFailed(const Set& set) {
+    const std::lock_guard<std::mutex> lock(errorMutex_);
+    failure = SlideOutcome::Disk;
+    error = "Could not read " + set.path().string() +
+            ", a level the search moved to its offload folder, to trace the path back: the "
+            "drive or network share it is on may not be connected. The search is saved: "
+            "connect it, then carry the search on.";
+  }
+
   [[nodiscard]] std::uint64_t budget() const {
     return share_ != nullptr ? std::max<std::uint64_t>(share_->share(), 1) : budget_;
   }
@@ -335,6 +372,8 @@ class SetStore {
     std::weak_ptr<Set> set;
     std::uint64_t memory = 0;
     std::uint64_t disk = 0;
+    // in the offload folder: its bytes there (and none on `disk`)
+    std::uint64_t offload = 0;
   };
 
   std::pair<std::uint64_t, std::uint64_t> usedLocked() {
@@ -933,6 +972,10 @@ struct SavedSide {
   std::string prev;
   std::string cur;
   std::vector<std::pair<unsigned int, std::string>> stored;
+  // Where each of `stored` is (decision 0050): 0 in the search's folder, k
+  // in the folder SavedSearch::offloadDirs[k - 1]. Empty: all in the
+  // search's folder.
+  std::vector<std::uint32_t> storedAt;
 };
 
 // What state.bin holds: whose search it is, its counts and its ends.
@@ -966,7 +1009,21 @@ struct SavedSearch {
   SlideState meeting;
   std::vector<unsigned int> alike;
   std::vector<SlideState> firstHalf;
+  // The search's folders in offload folders that hold levels it keeps
+  // (SavedSide::storedAt; decision 0050), as absolute paths, each named as
+  // the search's own folder is. A state that names one is BTSLSV05.
+  std::vector<std::string> offloadDirs;
 };
+
+// The file of the level stored[i] of end `side` (0 the start's) of the
+// saved search in `dir`: in that folder, or in the offload folder its
+// state names for it (decision 0050).
+std::filesystem::path storedPath(const std::filesystem::path& dir, const SavedSearch& st, int side,
+                                 std::size_t i);
+
+// The search's folders in offload folders that the state of the saved
+// search in `dir` names (decision 0050); none when it cannot be read.
+std::vector<std::filesystem::path> offloadFoldersOf(const std::filesystem::path& dir);
 
 // What the name of a mark in a saved meeting's folder ends with: an empty
 // file beside state.bin saying that a half of the path went on with a

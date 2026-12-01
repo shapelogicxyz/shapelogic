@@ -86,6 +86,12 @@ const int = (def: number, min: number, max: number, engine?: EngineKey): IntPref
 
 const color = (def: string): ColorPref => ({ kind: 'color', def });
 
+/** How a disk's use is held: by a size, by a share of the disk, by the free space it leaves. */
+export const DISK_LIMITS = ['Size', 'Share', 'Free space'] as const;
+
+/** How a disk's use is held. */
+export type DiskLimit = (typeof DISK_LIMITS)[number];
+
 /** The settings other than the Search Options' boxes. */
 const BASE = {
   density: choice(['Standard', 'Compact', 'Minimal'], 'Standard'),
@@ -154,6 +160,25 @@ const BASE = {
   memGB: int(0, 0, LIMITS.settings.searchMemoryGB, 'searchMemoryGB'),
   /** The disk a full sliding search's older moves may take, in GB; 0 automatic. */
   slideDiskGB: int(0, 0, LIMITS.settings.slideDiskGB, 'slideDiskGB'),
+  /**
+   * How the sliding searches' disk is held in the cache folder (decision
+   * 0050): by its size (slideDiskGB), by a share of the disk
+   * (slideDiskPercent) or by the free space left (slideMinFreeGB); the
+   * engine gets the chosen one's, the others 0 (diskLimitChange).
+   */
+  slideDiskBy: choice(DISK_LIMITS, 'Size'),
+  slideDiskPercent: int(0, 0, LIMITS.settings.slideDiskPercent, 'slideDiskPercent'),
+  slideMinFreeGB: int(0, 0, LIMITS.settings.slideMinFreeGB, 'slideMinFreeGB'),
+  /** The same of the offload folder's disk (Settings ▸ General ▸ Offload folder). */
+  offloadDiskBy: choice(DISK_LIMITS, 'Size'),
+  slideOffloadDiskGB: int(0, 0, LIMITS.settings.slideOffloadDiskGB, 'slideOffloadDiskGB'),
+  slideOffloadDiskPercent: int(
+    0,
+    0,
+    LIMITS.settings.slideOffloadDiskPercent,
+    'slideOffloadDiskPercent',
+  ),
+  slideOffloadMinFreeGB: int(0, 0, LIMITS.settings.slideOffloadMinFreeGB, 'slideOffloadMinFreeGB'),
   /** The disk a saved stacking search may take, in GB; 0 automatic. */
   panexDiskGB: int(0, 0, LIMITS.settings.panexDiskGB, 'panexDiskGB'),
   /** The Solver type of a problem that stored none (not sliding or stacking): classic or crowell. */
@@ -289,9 +314,68 @@ export function engineSettingsOf(c: Partial<Prefs>): Partial<Settings> {
   return out;
 }
 
-/** The client's settings that mirror the engine's. */
+/** The client's settings that mirror the engine's, with how each disk is held told by which of its limits is set. */
 export function prefsOfEngine(s: Settings): Partial<Prefs> {
-  return Object.fromEntries(ENGINE_PREFS.map(([k, e]) => [k, s[e]]));
+  const out: Partial<Prefs> = Object.fromEntries(ENGINE_PREFS.map(([k, e]) => [k, s[e]]));
+  const by = (percent: number, free: number, kept: DiskLimit): DiskLimit =>
+    percent > 0
+      ? 'Share'
+      : free > 0
+        ? 'Free space'
+        : kept === 'Free space' || kept === 'Share'
+          ? kept
+          : 'Size';
+  out.slideDiskBy = by(s.slideDiskPercent, s.slideMinFreeGB, prefs.slideDiskBy);
+  out.offloadDiskBy = by(s.slideOffloadDiskPercent, s.slideOffloadMinFreeGB, prefs.offloadDiskBy);
+  return out;
+}
+
+/** The size the free space way asks the engine for: as much as the disk has room for (held to its free space). */
+export const FREE_SPACE_GB = 1_000_000;
+
+/** Where a disk is held, its settings by the way it is held. */
+export interface DiskLimitKeys {
+  by: 'slideDiskBy' | 'offloadDiskBy';
+  gb: 'slideDiskGB' | 'slideOffloadDiskGB';
+  percent: 'slideDiskPercent' | 'slideOffloadDiskPercent';
+  free: 'slideMinFreeGB' | 'slideOffloadMinFreeGB';
+}
+
+/** The cache folder's disk and the offload folder's. */
+export const CACHE_DISK: DiskLimitKeys = {
+  by: 'slideDiskBy',
+  gb: 'slideDiskGB',
+  percent: 'slideDiskPercent',
+  free: 'slideMinFreeGB',
+};
+export const OFFLOAD_DISK: DiskLimitKeys = {
+  by: 'offloadDiskBy',
+  gb: 'slideOffloadDiskGB',
+  percent: 'slideOffloadDiskPercent',
+  free: 'slideOffloadMinFreeGB',
+};
+
+/** A first value for a way of holding a disk chosen with none: half of it, or 50 GB left free. */
+const DISK_START: Readonly<Record<DiskLimit, number>> = { Size: 0, Share: 50, 'Free space': 50 };
+
+/**
+ * The change that holds a disk another way: the way, its value (as it was,
+ * or a first one), and the other ways' values 0, so that the engine holds
+ * the disk by that one alone. Held by the free space, the size is as much
+ * as the disk has room for (FREE_SPACE_GB): only the space left free holds it.
+ */
+export function diskLimitChange(k: DiskLimitKeys, by: DiskLimit): Partial<Prefs> {
+  const percent = by === 'Share' ? prefs[k.percent] || DISK_START.Share : 0;
+  const free = by === 'Free space' ? prefs[k.free] || DISK_START['Free space'] : 0;
+  const gb =
+    by === 'Size'
+      ? prefs[k.gb] === FREE_SPACE_GB
+        ? 0
+        : prefs[k.gb]
+      : by === 'Free space' && k.gb === 'slideDiskGB'
+        ? FREE_SPACE_GB
+        : 0;
+  return { [k.by]: by, [k.gb]: gb, [k.percent]: percent, [k.free]: free };
 }
 
 /** The stored settings that are well formed. */

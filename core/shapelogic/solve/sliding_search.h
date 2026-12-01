@@ -164,6 +164,43 @@ enum class SlidePacking : std::uint8_t {
   Never,
 };
 
+/// A second folder a slide search moves its old levels to (decision 0050),
+/// on another disk (a network share, say), so that the disk the search
+/// works on keeps its room for the levels being made. Only what the search
+/// does not read again until its path is traced back goes there: the levels
+/// a search that keeps every level keeps for tracing back, once they are
+/// kOffloadKeepNewest levels old and in no visited set. The levels the
+/// search compares against (its newest levels, its visited sets, a window
+/// of levels) stay in workDir. A file is copied there whole, synced and
+/// checked, then read there, and its first copy goes once no saved state
+/// names it. The limits there, each 0 for none, are held together; with
+/// none of maxBytes and maxPercent the files may fill the folder's disk but
+/// minFree (2 GB or a twentieth of what was free at the start when 0).
+struct SlideOffload {
+  /// The folder (each search a folder of its own name in it, as in
+  /// workDir); empty: nothing is moved.
+  std::string dir;
+  /// The most the search's files there may take, in bytes.
+  std::uint64_t maxBytes = 0;
+  /// The most they may take, in percent of the size of the folder's disk.
+  double maxPercent = 0;
+  /// The space the files leave free on the folder's disk, in bytes.
+  std::uint64_t minFree = 0;
+  /// A/B and test switch: the copies held to this many bytes a second, as
+  /// over a slow network (0: as fast as they go).
+  std::uint64_t bytesPerSecond = 0;
+  /// For the tests and benchmarks: a folder on the disk workDir is on is
+  /// used too. Without it such a folder moves nothing (it would free no
+  /// room there, and it is what a network share's mount point is once the
+  /// share is gone: an empty folder of the computer's own disk).
+  bool sameDiskOk = false;
+};
+
+/// The levels a search keeps newest of each end in workDir however old the
+/// others are (SlideOffload): the newest two and those a window of levels
+/// made from the saved search (windowFromSaved) takes, and a margin.
+inline constexpr unsigned int kOffloadKeepNewest = 4;
+
 /// What a slide search and a sliding solve's options both hold: the
 /// search's settings that the options pass on as they are. Both derive from
 /// it, so slideSearchFor copies it whole and a new switch cannot be left
@@ -200,6 +237,16 @@ struct SlideSettings {
   /// for the next level to be made in, so mostly the newest levels count
   /// against it.
   std::uint64_t diskBudget = 0;
+  /// The most those levels may take in percent of the size of workDir's
+  /// disk (0: none): held together with diskBudget, the smaller counting
+  /// (decision 0050).
+  double diskPercent = 0;
+  /// The space the search leaves free on workDir's disk, in bytes (0: only
+  /// the reserve it always leaves, SlideSearch::diskReserve): it stops,
+  /// saved, before the free space would fall below it (decision 0050).
+  std::uint64_t diskMinFree = 0;
+  /// Where the old levels go (decision 0050); its dir empty for nowhere.
+  SlideOffload offload;
   /// A/B switch: the zstd level the files of the levels are compressed
   /// with as the merge writes them, every thread a part (1 to 19). What is
   /// read once and deleted (the runs a level is made from) and what one
@@ -669,6 +716,15 @@ struct SlideSearch : SlideSettings {
   /// Out, with windowFromSaved: the search was refused (see there), and
   /// nothing was searched or changed; error says why.
   bool fromSavedRefused = false;
+  /// Out, with an offload folder (SlideSettings::offload): the level files
+  /// moved there in this run and their bytes; the time the search waited
+  /// between two levels for the moves to catch up (the disk it works on
+  /// short of room meanwhile); and, when the moves stopped for the run (the
+  /// folder could not be written, or is full), why, else empty.
+  unsigned int offloadedFiles = 0;
+  std::uint64_t offloadedBytes = 0;
+  std::uint64_t offloadWaitMs = 0;
+  std::string offloadStoppedWhy;
   /// Out: what went wrong, for Disk.
   std::string error;
   /// Out, for Disk: the budget was held to the disk's free space, or a

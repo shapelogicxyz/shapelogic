@@ -364,6 +364,18 @@ sl::sliding::SlidingOptions slidingOptions(const Options& o) {
   if (o.slideMemoryMb != 0) {
     s.memoryBytes = std::uint64_t{o.slideMemoryMb} * 1000000;
   }
+  // where it may write, and how much (decision 0050)
+  if (o.slideDiskGB >= 0) {
+    s.diskBudget = sl::gbToBytes(o.slideDiskGB).value_or(0);
+  }
+  s.diskPercent = o.slideDiskPercent;
+  s.diskMinFree = sl::gbToBytes(o.slideMinFreeGB).value_or(0);
+  s.offload.dir = o.slideOffloadDir;
+  s.offload.maxBytes = sl::gbToBytes(o.slideOffloadMaxGB).value_or(0);
+  s.offload.maxPercent = o.slideOffloadMaxPercent;
+  s.offload.minFree = sl::gbToBytes(o.slideOffloadMinFreeGB).value_or(0);
+  s.offload.bytesPerSecond = static_cast<std::uint64_t>(o.slideOffloadMbps * 1e6);
+  s.offload.sameDiskOk = o.slideOffloadSameDisk;
   return s;
 }
 
@@ -375,6 +387,9 @@ sl::sliding::SlideSearch slideSearch(const Options& o, sl::ThreadPool* pool, int
   // --restart: what is left in a start's folder goes too (a saved search
   // whose state could not be read is in no list that discardSaved reads)
   search.resume = !o.restart;
+  if (o.slideFiles) {
+    search.memoryLevelBytes = 1;
+  }
   return search;
 }
 
@@ -1609,7 +1624,8 @@ int run(int argc, char** argv) {
   const PuzzleKind kind = puzzleKind(puzzle);
   if ((o.verticalMoves || o.anyOrientation || o.optimizedPaths || o.slideGrid > 1 ||
        o.slideMaxDepth > 0 || o.slideWindow > 0 || o.slideWindowFromSaved || o.slideRanked ||
-       o.slideRelaxed || o.slideParts != 1 || o.slideMemoryMb != 0 || o.slideEfficiency) &&
+       o.slideRelaxed || o.slideParts != 1 || o.slideMemoryMb != 0 || o.slideEfficiency ||
+       o.slideStorageAsked() || o.slideFiles) &&
       kind != PuzzleKind::Sliding) {
     std::fprintf(stderr, "shapelogic_cli: %s is for sliding puzzles; this is a %s puzzle\n",
                  o.verticalMoves       ? "--vertical-moves"
@@ -1623,8 +1639,20 @@ int run(int argc, char** argv) {
                  : o.slideParts != 1   ? "--slide-parts"
                  : o.slideMemoryMb != 0 ? "--slide-memory-mb"
                  : o.slideEfficiency    ? "--slide-efficiency"
+                 : o.slideFiles         ? "--slide-files"
+                 : o.slideStorageAsked() ? (o.slideOffloadDir.empty() ? "--slide-disk-gb" : "--slide-offload-dir")
                                        : "--slide-window-from-saved",
                  kindName(kind));
+    return kExitUsage;
+  }
+  // The offload folder's limits and switches are of an offload folder.
+  if (o.slideOffloadDir.empty() && (o.slideOffloadMaxGB > 0 || o.slideOffloadMaxPercent > 0 ||
+                                    o.slideOffloadMinFreeGB > 0 || o.slideOffloadMbps > 0 ||
+                                    o.slideOffloadSameDisk)) {
+    std::fputs("shapelogic_cli: --slide-offload-max-gb, --slide-offload-max-percent, "
+               "--slide-offload-min-free-gb, --slide-offload-mbps and --slide-offload-same-disk "
+               "need --slide-offload-dir\n",
+               stderr);
     return kExitUsage;
   }
   // It carries a saved search on with a window of levels: it needs the

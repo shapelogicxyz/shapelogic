@@ -43,7 +43,11 @@
 #   APPLE_API_KEY_P8       the text of the App Store Connect AuthKey_XXXX.p8
 #   APPLE_API_KEY_ID       that key's id
 #   APPLE_API_ISSUER       the issuer id
-# Windows and Linux are not signed (docs/handoff/web-8.md).
+# The Windows installer is signed through Microsoft's Artifact Signing with
+# these repository secrets (an Entra ID app registration that holds the
+# signer role on the ShapeLogic account; web/tools/dist.ts names the account):
+#   AZURE_TENANT_ID, AZURE_CLIENT_ID, AZURE_CLIENT_SECRET
+# Linux is not signed (docs/handoff/web-8.md).
 
 name: Release
 
@@ -303,9 +307,21 @@ jobs:
       - name: Install the front end's packages
         run: npm ci
         working-directory: web
-      - name: Package (NSIS installer, unsigned)
+      - name: Package and sign (NSIS installer)
         run: npm run dist
         working-directory: web
+        env:
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+      - name: Check the signature
+        shell: pwsh
+        run: |
+          Get-ChildItem web/dist/*.exe | ForEach-Object {
+            $sig = Get-AuthenticodeSignature $_.FullName
+            "$($_.Name): $($sig.Status) $($sig.SignerCertificate.Subject)"
+            if ($sig.Status -ne 'Valid') { throw "$($_.Name) is not validly signed" }
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: windows-x64
