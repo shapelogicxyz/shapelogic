@@ -14,6 +14,11 @@
 // record limit before any move is checked, the floor between moves, the
 // rules, the goal), then the index: the path not stored already, the nonce
 // not used, the day's cap. Then the object is put, then the row.
+//
+// A solve sent twice (its reply never arrived) is told apart from a copy by
+// what only its sender has: the start token it was timed with, or the
+// resend key the page made for it (`resendKey`, stored as a hash). Either
+// gets the first reply again; a copy without them is a `duplicate`.
 
 import { challengeById, problemOf } from '../../../web/src/challenge/challenges.ts';
 import type { Challenge } from '../../../web/src/challenge/challenges.ts';
@@ -33,6 +38,7 @@ import {
   allowsTest,
   dailyCap,
   EDIT_MS,
+  MAX_RENAMES,
   MAX_SMALL_BODY,
   rejectedCap,
   secretOf,
@@ -40,7 +46,7 @@ import {
 } from './env.ts';
 import type { Env } from './env.ts';
 import { clientKey, json, rateLimited, readText, refusal } from './http.ts';
-import { countOf, forget, recordKey, standingQueries } from './leaderboard.ts';
+import { boardOf, countOf, forget, recordKey, standingQueries } from './leaderboard.ts';
 import type { Ranked } from './leaderboard.ts';
 import {
   checkEditToken,
@@ -48,6 +54,7 @@ import {
   ID_PATTERN,
   newId,
   readStartToken,
+  resendHash,
   startToken,
 } from './tokens.ts';
 import type { StartClaims } from './tokens.ts';
@@ -126,7 +133,7 @@ function refused(r: Refusal): Response {
   });
 }
 
-// the record without its start token, which is never stored
+// the record without its start token and its resend key, which are never stored
 function withoutToken(record: SolveRecord): SolveRecord {
   const { format, version, challenge, puzzle, app, log, t } = record;
   return { format, version, challenge, puzzle, app, log, t };
@@ -188,9 +195,10 @@ async function keepRejected(
 // a solve's row, as far as the checks before a write read it
 interface Row extends Ranked {
   nonce: string | null;
+  resend: string | null;
 }
 
-const ROW = 'id, challenge, puzzle, moves, timed, duration_ms, created, nonce';
+const ROW = 'id, challenge, puzzle, moves, timed, duration_ms, created, nonce, resend';
 
 // what an accepted solve is answered with
 async function accepted(
@@ -206,17 +214,19 @@ async function accepted(
     durationMs: row.duration_ms,
     timed: row.timed === 1,
     rank: countOf(standing[0]) + 1,
-    total: countOf(standing[1]),
+    total: boardOf(standing[1]).total,
     editToken: await editToken(secret, row.id, row.created + EDIT_MS),
   });
 }
 
 /**
  * What the index says against storing a solve, as the reply; null when
- * nothing does. The same path sent again with the start token of the row
- * it made is that solve sent twice (a reply that never arrived): it is
- * answered as it was, with the same edit token. Any other copy of a path
- * is a duplicate.
+ * nothing does. The same path sent again by the sender of the row it made
+ * is that solve sent twice (a reply that never arrived): it is answered as
+ * it was, with the same edit token. The sender is known by the row's start
+ * token, or by its resend key (`resend`, the hash of the one this record
+ * came with; null when it came with none). Any other copy of a path is a
+ * duplicate.
  */
 async function standsAgainst(
   env: Env,
@@ -224,6 +234,7 @@ async function standsAgainst(
   challenge: Challenge,
   verified: Verified,
   claims: StartClaims | null,
+  resend: string | null,
   now: number,
 ): Promise<Response | null> {
   const db = env.DB;
@@ -238,7 +249,10 @@ async function standsAgainst(
   ]);
   const twin = twins?.results[0] as Row | undefined;
   if (twin !== undefined) {
-    if (claims !== null && twin.nonce === claims.nonce) {
+    if (
+      (claims !== null && twin.nonce === claims.nonce) ||
+      (resend !== null && twin.resend === resend)
+    ) {
       return accepted(env, secret, 200, twin, await db.batch(standingQueries(db, twin)));
     }
     return refusal(422, 'duplicate', { id: twin.id });
@@ -306,6 +320,7 @@ export async function submit(request: Request, env: Env, ctx: ExecutionContext):
     return refused(verified);
   }
 
+  const resend = record.resendKey === undefined ? null : await resendHash(record.resendKey);
   const id = newId(now);
   const row: Ranked = {
     id,
@@ -329,8 +344,8 @@ export async function submit(request: Request, env: Env, ctx: ExecutionContext):
   const key = recordKey(challenge.id, challenge.puzzle, id);
   const insert = env.DB.prepare(
     `INSERT INTO solves (id, challenge, puzzle, moves, actions, duration_ms, timed, path_hash,
-                         nonce, app, format, created)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)`,
+                         nonce, app, format, created, resend)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)`,
   ).bind(
     id,
     row.challenge,
@@ -344,8 +359,9 @@ export async function submit(request: Request, env: Env, ctx: ExecutionContext):
     record.app,
     SOLVE_VERSION,
     now,
+    resend,
   );
-  const against = await standsAgainst(env, secret, challenge, verified, claims, now);
+  const against = await standsAgainst(env, secret, challenge, verified, claims, resend, now);
   if (against !== null) {
     return against;
   }
@@ -354,7 +370,7 @@ export async function submit(request: Request, env: Env, ctx: ExecutionContext):
   });
   try {
     const [, ...standing] = await env.DB.batch([insert, ...standingQueries(env.DB, row)]);
-    forget(request, ctx, challenge.id, id);
+    forget(request, ctx, id);
     return await accepted(env, secret, 201, row, standing);
   } catch (e) {
     // no row: the object goes again
@@ -362,7 +378,7 @@ export async function submit(request: Request, env: Env, ctx: ExecutionContext):
     if (e instanceof Error && e.message.includes('UNIQUE constraint failed')) {
       // another request stored the same path or nonce between the look and the write: the
       // look now says which
-      const lost = await standsAgainst(env, secret, challenge, verified, claims, now);
+      const lost = await standsAgainst(env, secret, challenge, verified, claims, resend, now);
       if (lost !== null) {
         return lost;
       }
@@ -373,8 +389,9 @@ export async function submit(request: Request, env: Env, ctx: ExecutionContext):
 
 /**
  * PATCH /v1/solves/:id: `{name, editToken}` → 200 `{id, name}`. 403 for an
- * edit token that is not this solve's or has expired, and for a hidden
- * solve; 422 `{reason: 'name', refused, message}` for a name refused.
+ * edit token that is not this solve's or has expired, for a hidden solve,
+ * and for a solve named MAX_RENAMES times already (`name_changes`); 422
+ * `{reason: 'name', refused, message}` for a name refused.
  */
 export async function rename(
   request: Request,
@@ -412,14 +429,20 @@ export async function rename(
     });
   }
   const changed = await env.DB.prepare(
-    'UPDATE solves SET name = ?1 WHERE id = ?2 AND hidden = 0 RETURNING challenge',
+    `UPDATE solves SET name = ?1, renames = renames + 1
+     WHERE id = ?2 AND hidden = 0 AND renames < ?3 RETURNING challenge`,
   )
-    .bind(cleaned.name, id)
+    .bind(cleaned.name, id, MAX_RENAMES)
     .first<string>('challenge');
   if (changed === null) {
-    const there = await env.DB.prepare('SELECT hidden FROM solves WHERE id = ?1').bind(id).first();
-    return there === null ? refusal(404, 'not_found') : refusal(403, 'hidden');
+    const there = await env.DB.prepare('SELECT hidden FROM solves WHERE id = ?1')
+      .bind(id)
+      .first<number>('hidden');
+    if (there === null) {
+      return refusal(404, 'not_found');
+    }
+    return there === 0 ? refusal(403, 'name_changes') : refusal(403, 'hidden');
   }
-  forget(request, ctx, changed, id);
+  forget(request, ctx, id);
   return json(200, { id, name: cleaned.name });
 }

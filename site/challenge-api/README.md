@@ -19,15 +19,16 @@ disagree about a move.
 Every reply is JSON; a refusal is `{"reason": …}` with a 4xx status. No
 cookies. CORS for `https://shapelogic.xyz` only (`ALLOWED_ORIGIN`).
 
-| Method | Path                                           | What                                                                                                                                               |
-| ------ | ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| POST   | `/v1/start`                                    | `{challenge, puzzle}` → `{token}`: the start token of a game begun now                                                                             |
-| POST   | `/v1/solves`                                   | a solve record (`shapelogic-challenge-solve` 1, with `token` when the page has one) → 201 `{id, moves, durationMs, timed, rank, total, editToken}` |
-| PATCH  | `/v1/solves/:id`                               | `{name, editToken}` → `{id, name}`                                                                                                                 |
-| GET    | `/v1/leaderboard/:challenge?limit=10&offset=0` | `{challenge, puzzle, total, offset, limit, rows}`; a row is `{rank, id, name, moves, durationMs, timed, created}`                                  |
-| GET    | `/v1/solves/:id/rank`                          | `{id, challenge, puzzle, rank, total}`                                                                                                             |
-| GET    | `/v1/solves/:id`                               | the stored record, with `id`, `moves`, `durationMs`, `timed`, `created` and `name`                                                                 |
-| GET    | `/v1/health`                                   | `{ok: true, tokens}` (`tokens`: a `TOKEN_SECRET` is set)                                                                                           |
+| Method | Path                         | What                                                                                                                                                                                                                                        |
+| ------ | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| POST   | `/v1/start`                  | `{challenge, puzzle}` → `{token}`: the start token of a game begun now                                                                                                                                                                      |
+| POST   | `/v1/solves`                 | a solve record (`shapelogic-challenge-solve` 1, with `token` when the page has one, and its `resendKey`) → 201 `{id, moves, durationMs, timed, rank, total, editToken}`                                                                     |
+| PATCH  | `/v1/solves/:id`             | `{name, editToken}` → `{id, name}`                                                                                                                                                                                                          |
+| GET    | `/v1/leaderboard/all`        | `{boards}`: every challenge's first ten rows and total in one reply, each as the next line gives it. With `?mine=<solve id>,…` also `mine`: where each of those solves stands, each as `/v1/solves/:id/rank` gives it                       |
+| GET    | `/v1/leaderboard/:challenge` | `{challenge, puzzle, total, offset, limit, rows}`; a row is `{rank, id, name, moves, durationMs, timed, created}`. The first ten rows (no query, or `?limit=10`), or fifty from a multiple of fifty (`?limit=50&offset=100`): no other page |
+| GET    | `/v1/solves/:id/rank`        | `{id, challenge, puzzle, rank, total}`                                                                                                                                                                                                      |
+| GET    | `/v1/solves/:id`             | the stored record, with `id`, `moves`, `durationMs`, `timed`, `created` and `name`                                                                                                                                                          |
+| GET    | `/v1/health`                 | `{ok: true, tokens}` (`tokens`: a `TOKEN_SECRET` is set)                                                                                                                                                                                    |
 
 What a client should know:
 
@@ -43,22 +44,46 @@ What a client should know:
   token refusals the page may send the record again without its token: it is
   then recorded as untimed.
 - **The same solve sent twice** (a reply that never arrived) is answered 200
-  with what the first was answered, when it carries the same start token.
-  Without a token a second copy is a `duplicate`.
+  with what the first was answered (the same `id` and `editToken`, the rank
+  as it is now), when the server can tell it is the sender's own: it
+  carries the start token the row was timed with, or the **resend key** it
+  was first sent with. `resendKey` is an optional field of the record: 22
+  to 64 characters of base64url (16 random bytes are 22), made by the page
+  for each solve and kept with it until the server has answered. The
+  server stores only its SHA-256, and no stored record carries it. A copy
+  of a path with neither is a `duplicate`, and is told no edit token. A
+  page built before the field sends none: its untimed solves sent twice
+  are duplicates, as they were.
+- **The leaderboards of `/challenge/` are one request**:
+  `GET /v1/leaderboard/all?mine=<id>,<id>` gives `{boards: [...], mine:
+[...]}`. `boards` holds a reply of `GET /v1/leaderboard/:challenge` for
+  every challenge, in the registry's order (the test challenge last, where
+  the Worker allows it). `mine` is there only when asked for: up to one
+  solve id a challenge (the visitor's best on each), answered `{id,
+challenge, puzzle, rank, total}` for each that is a solve, in the order
+  asked; ids of no solve are left out.
+- **Only the pages the site shows are served**: `limit=10` with no offset
+  but 0, and `limit=50` with an offset that is a multiple of 50. A page
+  past the end is `rows: []` with the total. Anything else is 422
+  `bad_request` (`detail` says the rule). `mine` that is not solve ids,
+  each once, a challenge each at most, is 422 `bad_request` too.
 - **Other statuses**: 413 `too_large` (a body over 128 KB; a start or a name
   over 2 KB), 429 `rate_limited` (with `Retry-After`) and 429 `daily_cap`
   (500 accepted solves a day for a challenge), 403 `origin` (a write from a
   page of another origin), 403 `bad_edit_token`, `edit_token_expired`,
-  `hidden`, 422 `name` (with `refused` and the `message` to show), 422
-  `bad_request`, 404 `not_found` and `unknown_challenge`, 405 `method`, 503
-  `not_configured` (no `TOKEN_SECRET`), 500 `internal`.
+  `hidden`, `name_changes` (a solve's name was set five times already), 422
+  `name` (with `refused` and the `message` to show), 422 `bad_request`, 404
+  `not_found` and `unknown_challenge`, 405 `method`, 503 `not_configured`
+  (no `TOKEN_SECRET`), 500 `internal`. A 429 with no JSON and no CORS header
+  is Cloudflare's own (the zone's rate limiting rule, "Go live"): to a page
+  it is a request that failed, to be tried again later.
 - **A name** that is blank is to be shown as "Anonymous": a solve not named
   yet, and one whose name was hidden.
-- **Reads are cached for a minute**: by the Cache API, and by the browser
-  (`Cache-Control: public, max-age=60`). An accepted solve and a new name
-  drop the cached first pages (of 10 and of 50) and the solve's own replies
-  at this location, so a page that wants to see its own solve at once asks
-  with `fetch(url, { cache: 'reload' })`.
+- **A read may be a minute behind**: the browser keeps it that long
+  (`Cache-Control: public, max-age=60`), and so does each Cloudflare
+  location what it knows of the leaderboards. A solve accepted and a name
+  set are seen at once at the location that took them, so a page that
+  wants to see its own solve asks with `fetch(url, { cache: 'reload' })`.
 - **A body needs no `Content-Type`**: sent as `text/plain` a POST makes no
   preflight request.
 - **Rate limits**, for each client address (an IPv6 address by its /64),
@@ -139,27 +164,87 @@ Run it after a change to the rules, to `solve-format.ts` or to
 
 ## Data
 
-- **D1 `solves`** (`migrations/0001_solves.sql`): one row an accepted solve
-  (`id`, `challenge`, `puzzle`, `moves`, `actions`, `duration_ms`, `timed`,
-  `name`, `hidden`, `path_hash`, `nonce`, `app`, `format`, `created`). One
-  row a counted path for a puzzle version (`path_hash`), one row a start
-  token (`nonce`).
+- **D1 `solves`** (`migrations/0001_solves.sql`, `0002_boards.sql`): one
+  row an accepted solve (`id`, `challenge`, `puzzle`, `moves`, `actions`,
+  `duration_ms`, `timed`, `name`, `hidden`, `path_hash`, `nonce`, `app`,
+  `format`, `created`, `resend`, `renames`). One row a counted path for a
+  puzzle version (`path_hash`), one row a start token (`nonce`). `resend`
+  is the SHA-256 of the record's resend key (NULL without one); `renames`
+  how often the name was set.
+- **D1 `boards`** and **`tally`** (`migrations/0002_boards.sql`), kept by
+  triggers on `solves`, so they are right whoever writes a row (the
+  Worker, `just challenge-seed`, `just challenge-hide`, a hand at the
+  console; only `INSERT OR REPLACE` goes round them: delete, then insert).
+  `boards` has one row a leaderboard: `total`, and a `version` that is one
+  more after a solve added or deleted, a name set, a name hidden or shown.
+  `tally` counts a leaderboard's solves by their moves, in spans of 1, 8,
+  64 and 512 moves. "What a read costs" below says what they are for.
 - **D1 `rejected`**: one row a refused record that was kept (below).
 - **R2 `solves/<challenge>/<puzzle>/<id>.json`**: the record as it was sent
-  (never its start token) with `id`, `moves`, `durationMs`, `timed` and
-  `created` added. JSON text.
+  (never its start token or its resend key) with `id`, `moves`,
+  `durationMs`, `timed` and `created` added. JSON text.
 - **R2 `rejected/<YYYY-MM-DD>/<id>.json`**: the refusal and the record
   (`{id, created, reason, at, detail, record}`) for a record refused as
   `bad_log`, `bad_times`, `too_fast`, `illegal_move` or `not_solved`: the
   page checks all of these before it sends, so one that arrives means the
   page and the Worker disagree (or someone wrote the record by hand). At
   most 50 a day; a lifecycle rule deletes them after 30 days (go-live,
-  below).
+  below). Never a record whose counted path is over the record limit,
+  whatever else is wrong with it: `verify` says `over_limit` first.
 
 Nothing else is stored. A client's address is the rate limiters' key and
 goes nowhere else; the Worker logs only the words of an error it did not
 expect, and Workers Logs are off (`observability` in `wrangler.jsonc`: its
 request logs would carry addresses).
+
+## What a read costs
+
+D1's free plan stops answering, for everyone, after 5 million rows read in
+a day, and a client chooses what it reads. So no read costs rows in
+proportion to what a client can vary (`src/leaderboard.ts`):
+
+- **Only the pages the site shows exist** (above). A leaderboard of N rows
+  has N/50 pages and its first ten rows, not a page for every `limit` and
+  `offset`; a query for anything else is refused before D1 is asked, and a
+  page past the end is answered from the total.
+- **Nothing is counted.** A leaderboard's total and version are its row of
+  `boards`; all leaderboards' rows are read in one query (a handful of
+  rows) and kept a minute at each location.
+- **A page and a rank are kept under their leaderboard's version**, in the
+  Cache API, for a day. They are read from D1 again only when the version
+  has changed (a solve, a name, a name hidden), once, not once a minute. A
+  location that meets a newer version in D1 than the one it went on reads
+  the versions again at once.
+- **A rank is summed, not counted**: the solves with fewer moves come from
+  `tally` (at most seven rows a span width, and one more a 512 moves), the
+  ties from four ranges of the rank index. What ranks a solve never
+  changes, so that row is kept too.
+- **New versions are bounded**: a solve is one (500 a day a challenge at
+  most, each a verified solve); a name is one, and a solve's name can be
+  set five times.
+
+Measured on a leaderboard of 2000 rows (2026-12-01; `test/meter.ts` counts
+D1's own `rows_read` in the tests, and `sqlite3`'s `.scanstats` agrees on
+the scans):
+
+| Read                                                                     | Before                                | Now                                                                            |
+| ------------------------------------------------------------------------ | ------------------------------------- | ------------------------------------------------------------------------------ |
+| the first ten rows                                                       | 2010, every minute                    | 12 (the versions, the rows, the board's row), once a version                   |
+| fifty rows from 1900                                                     | 3950, every minute                    | 1951, once a version                                                           |
+| a page past the end, any `limit` and `offset`                            | 4000, each its own cache entry        | 0 (refused, or answered from the total)                                        |
+| a solve's rank                                                           | 2005 to 4001, mean 2974, every minute | 10 to 31, mean 21, once a version                                              |
+| `/v1/leaderboard/all`                                                    | (three reads: 2010 each)              | 11 a board that has solves (its ten rows, its row of `boards`), once a version |
+| any read again within the minute, or a minute later with nothing changed | 0, then all of it again               | 0, then 1 (the versions)                                                       |
+| an accepted solve                                                        | 6 rows written                        | 11 rows written (the counts)                                                   |
+
+What is left grows with the square of a leaderboard: a page's cost is its
+offset, so reading every page of N rows once is N²/100 rows (2,750 at 500
+rows, 41,000 at 2000), once for each new version. If leaderboards get that
+long, the next step is to seek a page's first row through the tally in
+place of `OFFSET`.
+
+The tests assert the costs (`test/leaderboard.test.ts`, "what a read costs
+in rows of D1"), so a query that starts counting again fails them.
 
 ## Go live (the user, once)
 
@@ -168,7 +253,7 @@ login`). The D1 database and the R2 bucket exist already (the plan's stage
 0); the database's id is in `wrangler.jsonc`.
 
 ```bash
-npx wrangler d1 migrations apply shapelogic-challenge --remote
+npx wrangler d1 migrations apply shapelogic-challenge --remote   # 0001 and 0002; again after any new migration, before the deploy
 openssl rand -base64 32 | npx wrangler secret put TOKEN_SECRET
 npx wrangler deploy                                    # creates api.shapelogic.xyz
 npx wrangler r2 bucket lifecycle add shapelogic-challenge rejected-30d rejected/ --expire-days 30
@@ -184,14 +269,53 @@ from there), non-production branch builds off. The site's own project
 watches `site/*`: leave `site/challenge-api/*` out of its watch paths, or a
 change here also rebuilds the site.
 
+**A rate limiting rule in front of the Worker** (the dashboard; the free
+plan has one, and this is what it is for). The Worker's own rate limiters
+run inside the Worker, so a request they refuse has already been counted
+against the free plan's 100,000 requests a day: a loop on `/v1/health`
+from one address would use the day up in minutes, and the API would be
+down for everyone until 00:00 UTC. The zone's rule stops such a client
+before the Worker runs. In the dashboard: the zone `shapelogic.xyz` ▸
+Security ▸ Security rules ▸ Create rule ▸ Rate limiting rules:
+
+| Field                         | Value                                                                                               |
+| ----------------------------- | --------------------------------------------------------------------------------------------------- |
+| Rule name                     | `challenge-api`                                                                                     |
+| Field, Operator, Value        | URI Path, starts with, `/v1/` (the expression reads `(starts_with(http.request.uri.path, "/v1/"))`) |
+| With the same characteristics | IP                                                                                                  |
+| When rate exceeds             | 10 requests, period 10 seconds                                                                      |
+| Then take action              | Block                                                                                               |
+| Duration                      | 10 seconds                                                                                          |
+
+Then Deploy. These are the free plan's only choices where there is one
+(as its documentation read on 2026-12-01: one rule; the expression may use
+the path, not the hostname; counted by IP; a period of 10 seconds and a
+block of 10 seconds). The rule cannot name `api.shapelogic.xyz`, so it
+matches the path: the site has no page under `/v1/`. Ten requests in ten
+seconds is far more than a visitor makes (`/challenge/` is one request, a
+solve three or four), and holds one address under 86,400 requests a day,
+short of the 100,000. If people behind one address are ever blocked (a
+classroom), 20 is the next value; one address could then use the day's
+requests in 14 hours. A blocked request gets Cloudflare's own 429, with no
+CORS header: to the page a request that failed. After a day of traffic,
+check in the dashboard that blocked requests are not in the Worker's
+request count (the documentation says only that "requests that hit a
+Worker" count).
+
 After the first deploy, look at the Worker's CPU time in the dashboard
 (Metrics): the measurement above is local, and that is the number the limit
-is enforced on. Check also that the very first request after a deploy
-answers (no error 1102): the warm-up runs when an isolate starts, which
-has a limit of its own (1 s; it takes about 50 ms locally), and the limits
-page does not say outright that a start is no part of the first request's
-10 ms. If it were, the fix is to take `import './warmup.ts'` out of
-`src/index.ts` and lower `MAX_LOG`.
+is enforced on. **No request may be ended for its CPU** ("Exceeded CPU
+Limit", error 1102, in the Worker's Metrics and its errors): besides the
+solve it loses, look there again after the first real solves. The rules
+are safe against a request cut off mid-way (their scratch is marked with
+stamps no later call uses), but whether an isolate lives on after such an
+end is Cloudflare's to say, and a 1102 is the sign that `MAX_LOG` must come
+down. Check also that the very first request after a deploy answers (no
+error 1102): the warm-up runs when an isolate starts, which has a limit of
+its own (1 s; it takes about 50 ms locally), and the limits page does not
+say outright that a start is no part of the first request's 10 ms. If it
+were, the fix is to take `import './warmup.ts'` out of `src/index.ts` and
+lower `MAX_LOG`.
 
 Changing `TOKEN_SECRET` later makes the start tokens of games in progress
 and the edit tokens of the last day's solves invalid: those solves are
@@ -205,5 +329,7 @@ just challenge-hide <solve id> --show   # back again
 ```
 
 This runs one `UPDATE` against the live database (`wrangler d1 execute
---remote`). The leaderboards follow within a minute. A solve's id is in the
-leaderboard's reply and in the replay's address.
+--remote`). A trigger gives the leaderboard a new version, so its pages
+follow within a minute. A solve's id is in the leaderboard's reply and in
+the replay's address. A row may be deleted by hand too (its object in R2
+stays until deleted there): the counts follow by trigger.

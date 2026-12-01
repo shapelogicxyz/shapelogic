@@ -138,4 +138,14 @@ test that fails the next front-end run after a drift. The app itself
   time.
 - The module keeps working arrays on a board (made once for each
   snapshot): its functions are not reentrant, which neither a page's event
-  loop nor a Worker's request needs.
+  loop nor a Worker's request needs. But a call may never end (an
+  exception; a Worker's request stopped at its CPU limit while its isolate
+  serves the next), so nothing in those arrays is a flag set and cleared
+  again (the Checkpoint's review, 2026-12-01: a mover's flag left set made
+  the piece no obstacle to every later replay on that board, and a move
+  through it legal). A mark is the stamp of the call that made it
+  (`stampsOf` in `rules/board.ts`), which no later call is given, so what
+  a call leaves behind, finished or not, none reads; the unit test cuts
+  every entry of the rules off at every read of its arguments and compares
+  what the rules answer afterwards. The replay costs what it did (12.2 ms
+  for the 20,000 moves).

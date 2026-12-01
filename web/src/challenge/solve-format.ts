@@ -8,9 +8,10 @@
 // (renderer/play/game.ts: `made`, `seek`, `restarted`), so Undo, Redo,
 // Restart and merged moves count as they do in the app. The path is built
 // without the rules (a game only keeps what was done), so a path longer
-// than the challenge's record limit is refused before any move is checked;
-// within the limit, every move of the path is checked with the play rules
-// (rules/play.ts) and the last must reach the goal.
+// than the challenge's record limit is refused first, before any move is
+// checked and whatever else is wrong with the record; within the limit,
+// every move of the path is checked with the play rules (rules/play.ts)
+// and the last must reach the goal.
 // Platform-free: the page, Node's tests and the API Worker import it.
 
 import { made, newGame, restarted, seek } from '../renderer/play/game.ts';
@@ -49,6 +50,11 @@ export const MAX_STEP = 1000;
 export const MAX_MS = 366 * 24 * 60 * 60 * 1000;
 /** The longest start token the record may carry. */
 export const MAX_TOKEN = 1024;
+/**
+ * What a resend key is: 22 to 64 characters of base64url, so 128 random
+ * bits or more (16 bytes of `crypto.getRandomValues` are 22 characters).
+ */
+export const RESEND_KEY = /^[A-Za-z0-9_-]{22,64}$/;
 
 /**
  * One action of a log: a move is `[mover, …, dx, dy]` (at least one mover,
@@ -73,6 +79,17 @@ export interface SolveRecord {
   t: number[];
   /** The start token (POST /v1/start), when the page got one: the server reads it, never stores it. */
   token?: string;
+  /**
+   * A random key the page makes for this solve and keeps with it until the
+   * server has answered (RESEND_KEY). The same record sent again with the
+   * same key, after a reply that never arrived, is answered as the first
+   * was, with its id and edit token; without one, an untimed solve sent
+   * twice is refused as a copy of itself. The server keeps only its hash,
+   * and no stored record carries it. Optional: a record without it is as
+   * valid as ever (the field joined version 1 before any record of it was
+   * stored; a page built before it sends none and is treated as before).
+   */
+  resendKey?: string;
 }
 
 /**
@@ -132,7 +149,17 @@ const bad = (detail: string): Refusal => ({ reason: 'bad_record', detail });
 
 const isInt = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v);
 
-const FIELDS = new Set(['format', 'version', 'challenge', 'puzzle', 'app', 'log', 't', 'token']);
+const FIELDS = new Set([
+  'format',
+  'version',
+  'challenge',
+  'puzzle',
+  'app',
+  'log',
+  't',
+  'token',
+  'resendKey',
+]);
 
 // an id or a version: lower case letters, digits and dashes
 const ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
@@ -186,7 +213,7 @@ export function parseRecord(input: unknown): SolveRecord | Refusal {
   if (r.version !== SOLVE_VERSION) {
     return bad('version');
   }
-  const { challenge, puzzle, app, log, t, token } = r;
+  const { challenge, puzzle, app, log, t, token, resendKey } = r;
   if (typeof challenge !== 'string' || !ID.test(challenge)) {
     return bad('challenge');
   }
@@ -198,6 +225,9 @@ export function parseRecord(input: unknown): SolveRecord | Refusal {
   }
   if (token !== undefined && (typeof token !== 'string' || token.length > MAX_TOKEN)) {
     return bad('token');
+  }
+  if (resendKey !== undefined && (typeof resendKey !== 'string' || !RESEND_KEY.test(resendKey))) {
+    return bad('resendKey');
   }
   if (!Array.isArray(log) || !Array.isArray(t)) {
     return bad('log and t are lists');
@@ -230,15 +260,21 @@ export function parseRecord(input: unknown): SolveRecord | Refusal {
   if (token !== undefined) {
     record.token = token;
   }
+  if (resendKey !== undefined) {
+    record.resendKey = resendKey;
+  }
   return record;
 }
 
 /** A record's JSON text, its fields in the format's order. */
 export function recordText(record: SolveRecord): string {
-  const { format, version, challenge, puzzle, app, log, t, token } = record;
+  const { format, version, challenge, puzzle, app, log, t, token, resendKey } = record;
   const ordered: SolveRecord = { format, version, challenge, puzzle, app, log, t };
   if (token !== undefined) {
     ordered.token = token;
+  }
+  if (resendKey !== undefined) {
+    ordered.resendKey = resendKey;
   }
   return JSON.stringify(ordered);
 }
@@ -382,11 +418,15 @@ function tooFast(record: SolveRecord): Refusal | null {
 /**
  * Verifies a parsed record as a solve of `challenge` (whose problem is
  * `problem`), in this order: the record is of this challenge and its
- * puzzle version; its moves name pieces of the problem, each once, and its
- * times go forward from 0; the counted path (pathOf) is within the record
- * limit (isRecordable), decided before any move is checked; no move came
- * sooner than MIN_MOVE_MS after the action before it; every move of the
- * path can be made (the rules' replay); and the last reaches the goal.
+ * puzzle version; the counted path (pathOf) is within the record limit
+ * (isRecordable), decided before anything else of the log is looked at
+ * and before any move is checked, so a record over the limit is
+ * `over_limit` whatever else is wrong with it (the API keeps some refused
+ * records, never one over the limit: decision 0052); its moves name
+ * pieces of the problem, each once, and its times go forward from 0; no
+ * move came sooner than MIN_MOVE_MS after the action before it; every
+ * move of the path can be made (the rules' replay); and the last reaches
+ * the goal.
  */
 export async function verify(
   record: SolveRecord,
@@ -399,13 +439,15 @@ export async function verify(
   if (record.puzzle !== challenge.puzzle || problem.uid !== challenge.problemUid) {
     return { reason: 'unknown_puzzle' };
   }
-  const wrong = logRefusal(problem, record);
-  if (wrong !== null) {
-    return wrong;
-  }
+  // game.ts takes the actions as they are: a move that names no piece of the problem, or one
+  // twice, still counts here (it may merge as another would), and is refused below
   const path = pathOf(problem, record.log);
   if (!isRecordable(challenge, path.length)) {
     return { reason: 'over_limit', detail: `${String(path.length)} moves` };
+  }
+  const wrong = logRefusal(problem, record);
+  if (wrong !== null) {
+    return wrong;
   }
   const fast = tooFast(record);
   if (fast !== null) {

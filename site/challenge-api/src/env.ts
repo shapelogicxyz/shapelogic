@@ -38,13 +38,28 @@ export const DAILY_CAP = 500;
 export const REJECTED_CAP = 50;
 /** The largest body of a start or a name, in bytes. */
 export const MAX_SMALL_BODY = 2048;
-/** How long a leaderboard, a rank and a record are cached, in seconds. */
+/**
+ * How long a reply may be behind, in seconds: what the browser keeps a
+ * read, and how long this Worker goes on what it last read of the
+ * leaderboards' versions (and keeps a record's reply).
+ */
 export const CACHE_SECONDS = 60;
-/** The rows of a leaderboard page: when not asked, and at most. */
-export const PAGE_ROWS = 10;
-export const MAX_PAGE_ROWS = 50;
-/** The furthest a leaderboard page may start. */
-export const MAX_OFFSET = 100_000;
+/**
+ * How long a leaderboard's page and a solve's rank are kept under the
+ * version of the leaderboard they were read at, in seconds: until then
+ * they are read from D1 again only when the version has changed.
+ */
+export const KEPT_SECONDS = 24 * 60 * 60;
+/** The two pages a leaderboard is read by: its first ten rows, and fifty rows from a multiple of fifty. */
+export const SUMMARY_ROWS = 10;
+export const PAGE_ROWS = 50;
+/**
+ * How many times a solve's name may be set. Every new name is a new
+ * version of its leaderboard, read again by whoever looks: without a
+ * limit, whoever holds one edit token could have every page read from D1
+ * again as often as the token is taken.
+ */
+export const MAX_RENAMES = 5;
 /** How much longer than the time since its start token a solve's time may be, in milliseconds. */
 export const TOKEN_SLACK_MS = 5000;
 /** How long a solve's name can be set, in milliseconds. */

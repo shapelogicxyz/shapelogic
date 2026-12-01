@@ -18,16 +18,21 @@ import {
   positionOf,
   startPosition,
 } from '../../../src/challenge/rules/board.ts';
+import type { Position } from '../../../src/challenge/rules/board.ts';
 import {
   checkMove,
+  checkMoveAt,
   isGoal,
   nestedGroup,
   reach,
+  reachableShifts,
   reachAt,
   REFUSALS,
   replay,
+  replayFrom,
   routeAt,
   routes,
+  routesFrom,
 } from '../../../src/challenge/rules/play.ts';
 import type { RulesMove } from '../../../src/challenge/rules/play.ts';
 import type { ProblemSnapshot, Xy } from '../../../src/challenge/snapshot.ts';
@@ -555,5 +560,140 @@ describe('on the challenge boards', () => {
       const r = replay(p, wrong);
       expect([r.ok, r.at], c.id).toEqual([false, i]);
     }
+  });
+});
+
+describe('a call cut off mid-way', () => {
+  // The board of a problem is made once and its scratch is every call's (board.ts), in the
+  // API Worker every request's of an isolate. A call that never ends (a request stopped at
+  // its CPU limit, an exception) must leave nothing a later call reads.
+  const [first] = CHALLENGES;
+  const board1 = first === undefined ? undefined : problemOf(first);
+  const game = board1 === undefined ? [] : randomGame(board1, 300, 20261201);
+
+  // what the rules answer about Board 1: every piece's reach at the start and after the
+  // game, the game replayed with its routes, and a move through a piece that stays
+  const answers = (p: ProblemSnapshot): string => {
+    const start = startPosition(boardOf(p));
+    const end = startPosition(boardOf(p));
+    const played = replayFrom(end, game);
+    return JSON.stringify([
+      p.pieces.map((_, i) => [reachAt(start, i), nestedGroup(start, i)]),
+      p.pieces.map((_, i) => [reachAt(end, i), nestedGroup(end, i)]),
+      played,
+      routes(p, game.slice(0, 40)),
+      p.pieces.map((_, i) =>
+        pairs('6,0 -6,0 0,6 0,-6').map((by) => checkMove(p, startOf(p), { movers: [i], by })),
+      ),
+    ]);
+  };
+
+  // `target` behind a counter shared by a call's arguments: the read that brings the count
+  // past `cut` throws, so the call ends there, wherever that is
+  class Cut extends Error {}
+  const cutting = <T extends object>(target: T, count: { n: number; cut: number }): T =>
+    new Proxy(target, {
+      get(t, key, receiver): unknown {
+        if (++count.n > count.cut) {
+          throw new Cut();
+        }
+        const v: unknown = Reflect.get(t, key, receiver);
+        return typeof v === 'function' ? (v.bind(t) as unknown) : v;
+      },
+    });
+
+  // runs `call` cut off after 1, 2, 3, ... reads of its arguments, until it gets through;
+  // after each cut, `check`. How many cuts were made
+  const cutEverywhere = (
+    call: (p: Position, movers: number[]) => unknown,
+    movers: number[],
+    check: () => void,
+  ): number => {
+    if (board1 === undefined) {
+      return 0;
+    }
+    for (let cut = 1; ; cut++) {
+      const count = { n: 0, cut };
+      const p = startPosition(boardOf(board1));
+      try {
+        call(cutting(p, count), cutting(movers, count));
+        return cut - 1;
+      } catch (e) {
+        if (!(e instanceof Cut)) {
+          throw e;
+        }
+      }
+      check();
+    }
+  };
+
+  it('leaves every later answer as it was, wherever the call stopped', () => {
+    expect(board1).toBeDefined();
+    if (board1 === undefined) {
+      return;
+    }
+    const p = board1;
+    const want = answers(p);
+    expect(want).toContain('{"ok":true,"at":300,');
+    // a board of its own answers the same: the scratch is no part of an answer
+    expect(answers(structuredClone(p))).toBe(want);
+    // the Heart with its two Holes, and a piece beside the empty cell
+    const heart = nestedGroup(startPosition(boardOf(p)), 5);
+    expect(heart).toHaveLength(3);
+    const free = p.pieces.findIndex((_, i) => reach(p, startOf(p), i)[0]?.stops.length);
+    const [stop] = reach(p, startOf(p), free)[0]?.stops ?? [];
+    expect(stop).toBeDefined();
+    const to = stop?.by ?? [0, 0];
+    // an answer checked after every cut would take a minute: the reach of every piece at
+    // the start reads all a stale flag could change, and the whole of `answers` ends each entry
+    const quick = (): string => JSON.stringify(p.pieces.map((_, i) => reach(p, startOf(p), i)));
+    const quickWant = quick();
+    const calls: [string, (at: Position, movers: number[]) => unknown, number[]][] = [
+      ['nestedGroup', (at) => nestedGroup(at, 5), heart],
+      ['reachableShifts', (at, movers) => reachableShifts(at, movers), heart],
+      ['reachableShifts of one', (at, movers) => reachableShifts(at, movers), [free]],
+      ['routeAt', (at, movers) => routeAt(at, movers, to), [free]],
+      ['reachAt', (at) => reachAt(at, 15), heart],
+      ['checkMoveAt', (at, movers) => checkMoveAt(at, { movers, by: [6, 0] }), heart],
+      ['checkMoveAt of one', (at, movers) => checkMoveAt(at, { movers, by: to }), [free]],
+      ['replayFrom', (at) => replayFrom(at, game.slice(0, 6)), heart],
+      ['routesFrom', (at) => routesFrom(at, game.slice(0, 4)), heart],
+    ];
+    for (const [name, call, movers] of calls) {
+      const cuts = cutEverywhere(call, movers, () => {
+        expect(quick(), name).toBe(quickWant);
+      });
+      // the call was cut in many places, and went through in the end
+      expect(cuts, name).toBeGreaterThan(3);
+      expect(answers(p), name).toBe(want);
+    }
+  });
+
+  it('leaves every later answer as it was with the scratch full of what earlier calls wrote', () => {
+    expect(board1).toBeDefined();
+    if (board1 === undefined) {
+      return;
+    }
+    const p = board1;
+    const want = answers(p);
+    expect(want).toContain('{"ok":true,"at":300,');
+    const { scratch } = boardOf(p);
+    const lists = Object.values(scratch).filter((v): v is Uint8Array => ArrayBuffer.isView(v));
+    expect(lists.length).toBeGreaterThan(2);
+    // a flag left set, and the marks of the very last call: one list at a time, then all
+    for (const mark of [1, scratch.stamp]) {
+      for (const list of [...lists, null]) {
+        for (const l of list === null ? lists : [list]) {
+          l.fill(mark);
+        }
+        expect(answers(p), String(mark)).toBe(want);
+      }
+    }
+    // and when the stamps run out and begin again, mid-game too
+    for (const left of [0, 1, 2, 7, 50, 1000]) {
+      scratch.stamp = 0xffff_fff0 - left;
+      expect(answers(p), String(left)).toBe(want);
+    }
+    expect(scratch.stamp).toBeLessThan(0xffff_0000);
   });
 });

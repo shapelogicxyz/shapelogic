@@ -1,8 +1,11 @@
 # 0052: The challenge's solves: the record, the checks, the leaderboard
 
-**Status:** accepted; `site/challenge-api/` (the Worker: `src/index.ts`,
+**Status:** accepted; amended 2026-12-01 by the Checkpoint's review (what
+a read costs, the resend key, the name limit, `over_limit` first: marked
+"Checkpoint" below); `site/challenge-api/` (the Worker: `src/index.ts`,
 `solves.ts`, `leaderboard.ts`, `tokens.ts`, `http.ts`, `env.ts`,
-`warmup.ts`; `migrations/0001_solves.sql`; `wrangler.jsonc`; `test/`;
+`warmup.ts`; `migrations/0001_solves.sql`, `0002_boards.sql`;
+`wrangler.jsonc`; `test/`;
 `scripts/cpu.ts`, `scripts/hide.ts`), `web/src/challenge/solve-format.ts`
 (`parseRecord`, `pathOf`, `verify`, `MAX_LOG`, `MAX_BODY_BYTES`),
 `web/src/challenge/names.ts` (`cleanName`), `web/src/challenge/progress.ts`
@@ -28,7 +31,13 @@ log by the same code on the page and on the server (`pathOf`: the log
 through the app's own `renderer/play/game.ts`, so Undo is free, undone
 moves are not counted, and moves merge as the app merges them). A later
 version of the format is a new version number, never a new reading of this
-one.
+one. The record may also carry two things the server reads and never
+stores: the start token (below), and `resendKey` (Checkpoint): a random
+key the page makes for the solve, by which the server knows the same
+record sent again. Both are optional, so a record without them is as valid
+as it was, and `resendKey` joined version 1 before any record of it was
+stored: no reader of version 1 exists that refuses it. A page built before
+the field sends none and is treated as before.
 
 **Every solve within the record limit is recorded at once; the name comes
 after.** A challenge has a record limit (1000 counted moves for the three
@@ -53,12 +62,14 @@ order, and writes nothing until all of it has passed:
 4. the challenge (the test challenge only where `ALLOW_TEST_CHALLENGE` is
    set, never in production);
 5. the start token, when one is sent (below);
-6. `verify`: the puzzle version; the moves name pieces of the problem,
-   each once; the times start at 0 and never go back; the counted path is
-   within the record limit; no move came sooner than 100 ms after the
-   action before it; every move of the path can be made by the rules
-   (decision 0051's `replay`, the code the page plays by); the last one
-   reaches the goal;
+6. `verify`: the puzzle version; the counted path is within the record
+   limit, decided before anything else of the log is looked at
+   (Checkpoint: it came after the next two, so a record over the limit
+   with a bad time was `bad_times`, and kept); the moves name pieces of the
+   problem, each once; the times start at 0 and never go back; no move
+   came sooner than 100 ms after the action before it; every move of the
+   path can be made by the rules (decision 0051's `replay`, the code the
+   page plays by); the last one reaches the goal;
 7. the index: the same counted path is not stored already for this puzzle
    version (`path_hash`, the SHA-256 of the path's canonical text, with a
    UNIQUE index, so two requests at once cannot both pass), the token's
@@ -75,6 +86,9 @@ wrote the record by hand. Those are kept (`rejected/<day>/<id>.json` and a
 row of `rejected`), 50 a day at most, the objects for 30 days. A record
 over the record limit, of another version, of no form, or a duplicate is
 not kept: none of them is news, and a store anyone can fill is a cost.
+Over the limit is never kept whatever else is wrong with the record:
+`verify` says `over_limit` before it looks at the log's moves and times
+(Checkpoint).
 
 **Ranking.** Fewest moves; then a timed solve before an untimed one; then
 the shorter time; then the earlier solve; then the id, so no two rows tie
@@ -99,9 +113,17 @@ lines so one never passes for the other.
   not this Worker's, or of another challenge, or whose time or nonce does
   not fit, refuses the record (`bad_token`, `token_time`, `token_used`);
   the page may then send it again without the token.
-- The same record sent again with the token of the row it made is that
-  solve sent twice (the reply was lost): it is answered as the first was,
-  with the same edit token. Any other copy of a path is a `duplicate`.
+- The same record sent again by its sender is that solve sent twice (the
+  reply was lost): it is answered as the first was, with the same edit
+  token. The sender is known by the start token of the row it made, or
+  (Checkpoint) by the record's *resend key*: 22 to 64 characters of
+  base64url the page makes for each solve (16 random bytes) and keeps with
+  it until the server has answered; the row stores its SHA-256
+  (`resend`), the object never has it. Before it, an untimed solve whose
+  reply was lost came back as a `duplicate` of itself, with no edit
+  token, and could never be named. Who shows the key is given the edit
+  token again, no more: the token still expires a day after the solve. Any
+  other copy of a path is a `duplicate`.
 - The *edit token* is over the solve's id and expires a day after the
   solve. Who holds it may set the name. It proves only that its holder was
   given it.
@@ -109,14 +131,18 @@ lines so one never passes for the other.
 **Names** are `cleanName`'s (stage 3), checked again here; a hidden row
 (`just challenge-hide <id>`) keeps its place and its replay, gives no
 name, and takes no new one. Names are bound as values, never part of the
-SQL.
+SQL. A solve's name can be set five times (`MAX_RENAMES`; then 403
+`name_changes`. Checkpoint: every new name is a new version of its
+leaderboard, below, and the versions must be bounded).
 
 **Storage.** D1 `solves` is the index: `id` (26 characters that sort by
 time: ten of the time, sixteen random), `challenge`, `puzzle`, `moves`,
 `actions`, `duration_ms`, `timed`, `name`, `hidden`, `path_hash`, `nonce`
-(UNIQUE; NULL when untimed), `app`, `format`, `created`. R2
+(UNIQUE; NULL when untimed), `app`, `format`, `created`, and (Checkpoint)
+`resend`, `renames`; `boards` and `tally` are counts of it kept by
+triggers (below). R2
 `solves/<challenge>/<puzzle>/<id>.json` is the record as sent, without its
-token, with `id`, `moves`, `durationMs`, `timed` and `created` added; the
+token and its resend key, with `id`, `moves`, `durationMs`, `timed` and `created` added; the
 name is put in when it is read, so a name can change without the object
 being written again. The record is the truth for a replay; the row is
 what it was verified to be.
@@ -127,10 +153,57 @@ is not stored and not logged. Workers Logs are off, since their request
 logs would carry addresses; the Worker itself logs only the words of an
 error it did not expect. The start token is read and never stored.
 
-**Reads are cached for a minute** (the Cache API), under keys of the
-Worker's own making, so no query a client invents splits the cache, and
-without CORS headers, which are added for each caller. An accepted solve
-and a new name drop the first pages at that location.
+**A read may be a minute behind, and costs no rows a client can
+multiply** (Checkpoint; it was: every reply cached a minute under the
+page a client asked for, with a `COUNT(*)` beside it). D1's free plan
+stops for everyone at 5 million rows read a day, and the review showed
+one client spending them: any `limit` from 1 to 50 with any `offset` to
+100,000 was a cache entry of its own, each uncached one counted the whole
+leaderboard, and a rank counted every row ahead of its solve; a
+leaderboard of 500 rows was 5 million rows in 42 minutes from one
+address. Now:
+
+- *Only the pages the site shows are served*: the first ten rows
+  (`limit=10`, no offset but 0), and fifty rows from a multiple of fifty.
+  Anything else is 422 before D1 is asked; a page past the end is
+  answered from the total. Ten rows from an offset would be as many
+  entries again for a page no one shows.
+- *Nothing is counted.* `boards` has a row a leaderboard, its `total` and
+  a `version` that is one more after anything a reader can see changes (a
+  solve added or deleted, a name set, a name hidden or shown); `tally` has
+  the leaderboard's solves by their moves in spans of 1, 8, 64 and 512.
+  Both are kept by triggers on `solves`, so they are right for every
+  writer (the Worker, the seed tool, `just challenge-hide`, a hand at the
+  console), not only for the one that remembers.
+- *A page and a rank are kept under their leaderboard's version* (the
+  Cache API, a day), so they are read from D1 once a version, not once a
+  minute. What a location knows of the versions (one query for all
+  leaderboards, a handful of rows) it keeps a minute; a write it takes
+  drops that, and so does meeting a newer version in D1. So a solve or a
+  name is seen at once where it was made and within the minute elsewhere,
+  as before.
+- *A rank is summed from the tally* (some twenty rows of D1, measured 10
+  to 31 on 2000 rows, where the count was 2005 to 4001), and what ranks a
+  solve never changes, so it is kept too.
+- *The versions are bounded*: a solve is one (the day's cap), a name is
+  one (five a solve).
+- *One request for the page of all leaderboards*: `GET /v1/leaderboard/all`
+  gives every challenge's first ten rows and total, and with
+  `?mine=<id>,…` where the visitor's solves stand, so `/challenge/` is one
+  request of the Worker's 100,000 a day where it was three to six.
+
+The entries are under paths of the Worker's own making (`/_kept/…`, which
+no route serves), without CORS headers, which are added for each caller.
+The numbers, before and after, are in the README's "What a read costs";
+the tests assert them through a D1 binding that counts `rows_read`
+(`test/meter.ts`).
+
+**The Worker's own rate limiters do not protect its request count**
+(Checkpoint): they run inside it, so a refused request is already one of
+the day's 100,000. The zone gets a rate limiting rule in front of the
+Worker (the free plan's one rule: path `/v1/`, by IP, 10 requests in 10
+seconds, block 10 seconds; the README's "Go live"), which holds one
+address under 86,400 a day.
 
 **The limits follow the CPU a request has, measured in workerd.**
 `npm run cpu` in `site/challenge-api/` sends the longest records the
@@ -203,17 +276,28 @@ dashboard after go-live (the plan's stage 8).
   `test/warmup.test.ts` fails when the made-up game stops being legal.
 - A solve that took more than 4000 actions in one game is not recorded.
   The player starts a new game (the page offers it) and solves again.
-- The leaderboard's and a rank's cost in D1 rows read grows with the rows
-  of a leaderboard (a count over the index). With the day's cap of 500 a
-  challenge that is far from the free plan's 5 million rows a day until a
-  leaderboard holds tens of thousands of rows; the fix then is a kept
-  count, not a larger plan.
+- What a read costs is asserted by tests (rows of D1 for a page, a rank,
+  the combined reply, and none the second time): a query that counts
+  again fails them. What is left grows with the square of a leaderboard:
+  a page costs its offset, so every page of N rows read once is N²/100
+  rows (2,750 at 500 rows, 41,000 at 2000), once a version. The fix, when
+  leaderboards are that long, is to seek a page's first row through the
+  tally in place of `OFFSET`, not a larger plan.
+- A row of `solves` written with `INSERT OR REPLACE` goes round the DELETE
+  trigger and leaves the counts wrong: delete, then insert (the seed tool
+  does).
+- A new field of the record is refused by a Worker that does not know it
+  (`parseRecord` is strict), so the Worker is deployed before a page that
+  sends one; after go-live a field the old Worker must not refuse needs
+  that order, or a new version.
 - Changing `TOKEN_SECRET` makes the start tokens of games in progress
   invalid: their solves are still recorded, untimed, once sent without
   the token.
 - What stays undefended: a program that plays a legal solve, with made-up
   times above the floor; many addresses sending different legal solves of
-  one known solution, up to the day's cap. Rate limits, the cap and hiding
+  one known solution, up to the day's cap (each also a new version of its
+  leaderboard, with five names more); many addresses reading, each under
+  the zone's rate limit, against the Worker's 100,000 requests a day. Rate limits, the cap and hiding
   a name by hand bound them; Turnstile is the next step if they are not
   enough.
 - Rules for the page (stage 6): a refusal's `reason` is a fixed word, so

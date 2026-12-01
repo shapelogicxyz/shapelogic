@@ -233,6 +233,29 @@ describe('POST /v1/solves: a refused record', () => {
     expect((await accept(recordOf(back, {}, 300))).moves).toBe(3);
   });
 
+  it('never keeps a record whose path is over the record limit, whatever else is wrong with it', async () => {
+    // six counted moves with a limit of five, and besides: times that go back, a first time
+    // that is not 0, a move too fast, a piece named twice, a piece there is not, a move no
+    // piece can make
+    const t = [0, 1000, 2000, 3000, 4000, 5000];
+    const cases: Partial<ReturnType<typeof recordOf>>[] = [
+      { t: [0, 1000, 2000, 1500, 4000, 5000] },
+      { t: [7, 1000, 2000, 3000, 4000, 5000] },
+      { t: [0, 1000, 2000, 2001, 4000, 5000] },
+      { log: [...SOLVE6.slice(0, 5), [0, 0, -6, 0]], t },
+      { log: [...SOLVE6.slice(0, 5), [9, -6, 0]], t },
+      { log: [...SOLVE6.slice(0, 5), [0, -60, 0]], t },
+    ];
+    for (const more of cases) {
+      const reply = await call('POST', '/v1/solves', recordOf(SOLVE6, more));
+      expect([reply.status, await fields(reply)], JSON.stringify(more)).toEqual([
+        422,
+        { reason: 'over_limit', detail: '6 moves' },
+      ]);
+    }
+    await expectNothingStored();
+  });
+
   it('refuses a game that ends off the goal, and keeps it', async () => {
     const reply = await call('POST', '/v1/solves', recordOf(SOLVE3.slice(0, 2)));
     expect([reply.status, await fields(reply)]).toEqual([422, { reason: 'not_solved' }]);
@@ -419,6 +442,94 @@ describe('POST /v1/solves: one row a path', () => {
       const reply = await call('POST', '/v1/solves', copy);
       expect(await fields(reply)).toEqual({ reason: 'duplicate', id: first.id });
     }
+  });
+
+  it('answers an untimed solve sent twice with its resend key as it answered the first', async () => {
+    // 16 random bytes as base64url, made by the page and kept with the solve until it is answered
+    const resendKey = 'q2hhbGxlbmdlLXJlc2VuZA';
+    const record = { ...recordOf(SOLVE3), resendKey };
+    const first = await accept(record);
+    expect(first.timed).toBe(false);
+    await accept({ ...recordOf(SOLVE3B, {}, 500), token: await startToken() });
+    const again = await call('POST', '/v1/solves', record);
+    expect(again.status).toBe(200);
+    // the same solve, the same edit token, which still sets its name; its rank as it is now
+    const told = await fields(again);
+    expect(told).toEqual({ ...first, rank: 2, total: 2 });
+    const named = await call('PATCH', `/v1/solves/${first.id}`, {
+      name: 'Twice',
+      editToken: told.editToken,
+    });
+    expect(named.status).toBe(200);
+    expect((await rows('solves')).length).toBe(2);
+    expect((await objects()).length).toBe(2);
+    // the row keeps the key's hash, and nothing keeps the key: not the row, the object, the record given back
+    const [row] = (await rows('solves')).filter((r) => r.id === first.id);
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(resendKey));
+    const hex = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
+    expect(row?.resend).toBe(hex);
+    const stored = await (await env.RECORDS.get(recordKey(TEST.id, TEST.puzzle, first.id)))?.text();
+    const given = await (await call('GET', `/v1/solves/${first.id}`)).text();
+    for (const text of [JSON.stringify(await rows('solves')), stored ?? '', given]) {
+      expect(text).not.toContain(resendKey);
+      expect(text).not.toContain('resendKey');
+    }
+    expect(JSON.parse(stored ?? '')).toMatchObject(recordOf(SOLVE3));
+    // with another key, or none, it is anyone's copy of the path: no edit token
+    const bare = recordOf(SOLVE3);
+    for (const copy of [
+      bare,
+      { ...bare, resendKey: 'YW5vdGhlci1rZXktMTIzNDU' },
+      { ...bare, resendKey: hex },
+    ]) {
+      const reply = await call('POST', '/v1/solves', copy);
+      expect([reply.status, await fields(reply)]).toEqual([
+        422,
+        { reason: 'duplicate', id: first.id },
+      ]);
+    }
+    // a solve sent without a key has none to be known by
+    const keyless = await accept(recordOf(SOLVE3C));
+    const [none] = (await rows('solves')).filter((r) => r.id === keyless.id);
+    expect(none?.resend).toBeNull();
+    newClient();
+    const guess = await call('POST', '/v1/solves', { ...recordOf(SOLVE3C), resendKey });
+    expect(await fields(guess)).toEqual({ reason: 'duplicate', id: keyless.id });
+  });
+
+  it('knows a timed solve sent again without its token by its resend key', async () => {
+    // the page sends a record again without its token when the token is refused
+    const resendKey = 'dGltZWQtdGhlbi11bnRpbWVk';
+    const timed = { ...recordOf(SOLVE4), token: await startToken(), resendKey };
+    const first = await accept(timed);
+    expect(first.timed).toBe(true);
+    const again = await call('POST', '/v1/solves', { ...recordOf(SOLVE4), resendKey });
+    expect([again.status, await fields(again)]).toEqual([200, first]);
+    // and with both, by either
+    const both = await call('POST', '/v1/solves', timed);
+    expect([both.status, await fields(both)]).toEqual([200, first]);
+    expect((await rows('solves')).length).toBe(1);
+  });
+
+  it('refuses a resend key that is not 22 to 64 characters of base64url', async () => {
+    for (const resendKey of [
+      '',
+      'short',
+      'a'.repeat(21),
+      'a'.repeat(65),
+      `${'a'.repeat(21)}+`,
+      12345,
+      null,
+    ]) {
+      const reply = await call('POST', '/v1/solves', { ...recordOf(SOLVE3), resendKey });
+      expect([reply.status, await fields(reply)], String(resendKey)).toEqual([
+        422,
+        { reason: 'bad_record', detail: 'resendKey' },
+      ]);
+    }
+    await expectNothingStored();
+    expect((await accept({ ...recordOf(SOLVE3), resendKey: 'a'.repeat(22) })).moves).toBe(3);
+    expect((await accept({ ...recordOf(SOLVE3B), resendKey: '-_'.repeat(32) })).moves).toBe(3);
   });
 });
 

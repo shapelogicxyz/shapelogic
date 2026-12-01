@@ -214,12 +214,18 @@ export function seedObject(s: Seed): string {
 
 const sql = (v: string): string => `'${v.replace(/'/g, "''")}'`;
 
-/** The D1 rows of the seeds, as SQL. */
+/**
+ * The D1 rows of the seeds, as SQL: each row put in after the one it would
+ * replace is deleted (the same id, or the same path), not by `INSERT OR
+ * REPLACE`, which takes a row out without its DELETE trigger, and the
+ * leaderboard's counts are kept by triggers (migrations/0002_boards.sql).
+ */
 export function seedSql(list: readonly Seed[]): string {
   return list
     .map(
       (s) =>
-        `INSERT OR REPLACE INTO solves (id, challenge, puzzle, moves, actions, duration_ms, timed, name, hidden, path_hash, nonce, app, format, created) VALUES (${[
+        `DELETE FROM solves WHERE id = ${sql(s.id)} OR (challenge = ${sql(s.record.challenge)} AND puzzle = ${sql(s.record.puzzle)} AND path_hash = ${sql(s.pathHash)});\n` +
+        `INSERT INTO solves (id, challenge, puzzle, moves, actions, duration_ms, timed, name, hidden, path_hash, nonce, app, format, created) VALUES (${[
           sql(s.id),
           sql(s.record.challenge),
           sql(s.record.puzzle),

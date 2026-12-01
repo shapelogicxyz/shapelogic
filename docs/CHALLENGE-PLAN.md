@@ -182,7 +182,11 @@ Limits: 4000 log entries, 128 KB of body (20,000 and 512 KB until stage 5
 measured the Worker's CPU in workerd: decision 0052); a later version may
 add 3D shifts (a version bump, never a reinterpretation). A game whose log
 passes the limit can no longer be recorded: the page says so, and Restart
-then begins a new game with a new log.
+then begins a new game with a new log. Besides the start token the record
+may carry `resendKey` (the Checkpoint's fixes): 22 to 64 characters of
+base64url the page makes for each solve, by which the server knows the
+same record sent again after a lost reply; optional, read and never
+stored (only its hash), so the format stays version 1.
 
 **Every solve within the limit is recorded at once; the name comes after.**
 At such a solve the page submits the record with no name; the reply carries the rank and an
@@ -226,7 +230,8 @@ API (`/v1`):
 | POST | `/v1/start` | `{challenge, puzzle}` → `{token}` |
 | POST | `/v1/solves` | a record (and `token` when it has one) → 201 `{id, moves, durationMs, timed, rank, total, editToken}`; 422 `{reason, at}` (unknown challenge or puzzle version, a bad log, over the move limit, an illegal move at `at`, not solved, a duplicate, too fast); 413; 429 |
 | PATCH | `/v1/solves/:id` | `{name, editToken}` → 200, or 422 for a refused name |
-| GET | `/v1/leaderboard/:challenge?limit=10&offset=0` | the current puzzle version's rows and `total`; cached 60 s |
+| GET | `/v1/leaderboard/all` | every challenge's first ten rows and `total` in one reply (`{boards}`), and with `?mine=<id>,…` where those solves stand (`mine`): the Checkpoint's fixes |
+| GET | `/v1/leaderboard/:challenge` | the current puzzle version's rows and `total`: the first ten (`?limit=10`), or fifty from a multiple of fifty (`?limit=50&offset=…`), no other page (the Checkpoint's fixes); a minute behind at most |
 | GET | `/v1/solves/:id/rank` | `{rank, total}` |
 | GET | `/v1/solves/:id` | the stored record (name blank when hidden); immutable, cached |
 | GET | `/v1/health` | `ok` |
@@ -242,15 +247,22 @@ for the CPU it costs), and `rejected/<date>/<id>.json` for records refused
 by the verification in a way the page checks before it sends (a bad log
 or times, a move too fast, an illegal move, not solved: to catch a drift
 between the port and the page; 50 a day at most, indexed by the D1 table
-`rejected`, deleted after 30 days by a lifecycle rule). The API as built,
-with every refusal: `site/challenge-api/README.md`.
+`rejected`, deleted after 30 days by a lifecycle rule; never a record over
+the record limit). Since the Checkpoint's fixes also `solves.resend` (the
+hash of a record's resend key) and `renames`, and two tables triggers keep
+from `solves`: `boards` (a leaderboard's total and version) and `tally`
+(its solves by their moves), so no read counts rows. The API as built,
+with every refusal and what a read costs: `site/challenge-api/README.md`.
 
 **Abuse.** The client is untrusted: the server re-derives the path from
 the log and verifies every move with the rules module before anything is
 stored. A path over `recordLimit` is refused before any move is checked. Bodies over 128 KB are refused before parsing (`Content-Length`,
 then a counted read). Rate limits per IP with the Workers rate-limiting
 binding: 10 submits and 20 starts a minute, 120 reads a minute; reads also
-go through the Cache API. A global cap of accepted solves a day per
+go through the Cache API. Those limits run inside the Worker, so a request
+they refuse still counts against the Worker's 100,000 a day: a rate
+limiting rule of the zone stands in front of it (stage 8; the Checkpoint's
+fixes). A global cap of accepted solves a day per
 challenge (500, a D1 count) stops a flood of trivially different long
 paths. No Turnstile at first (a third-party script on the page); it is the
 first thing to add if spam gets through.
@@ -1332,6 +1344,149 @@ client. Findings only; fixes by a new agent of the reviewed stage's model:
 Fable 5.2 High for findings in stages 2 and 5, Opus 5.5 High for stages 3
 and 6.
 
+**Fixes (Fable, 2026-12-01)**, of the review's findings 1, 2, 3 (the API's
+side), 5 (the server's side) and 7; findings 4, 6, 8 and 9 and the pages'
+side of 3 and 5 are the next agent's, 10 the user's to decide.
+
+*Finding 1, the rules' shared scratch.* One board is made for a problem
+and its scratch served every call, with flags a call set and cleared: a
+call that never finished left a mover's flag set, and every later replay
+on that board took the piece for no obstacle (the review's proof: a move
+through the Blank block accepted). Now no flag is set and cleared: a mark
+is the stamp of the call that made it (`stampsOf` in `rules/board.ts`:
+`moving` and the new `counted` hold stamps as `seen` did), a call takes
+its stamps before it writes one, and no later call is given them again
+(when they run out the marks are wiped first, then the count starts
+again). Nothing is cleared at the end of a call, so there is nothing a
+cut-off call can leave undone, in any public entry: `nestedGroup`,
+`reachableShifts`, `routeAt`, `reachAt`, `checkMoveAt`, `replayFrom`,
+`routesFrom` and the five over them. Chosen over a reset at each entry,
+which costs a fill a call (thousands a replay) and holds only where
+someone remembered it. Tests: `rules.test.ts`, two more (34): each of
+those entries cut off by an exception at every read of its arguments in
+turn (a Proxy that throws at the n-th read, n from 1 until the call gets
+through), the rules' answers about Board 1 compared after each cut; and
+the scratch filled with what earlier calls wrote (a flag of 1, the last
+stamp, in every list), and the stamps running out mid-game. Both seen
+failing on the old flags (the Heart's group lost a Hole; "Those pieces do
+not move as one" on a legal game). The parity test passes (24, 18 s); the
+replay costs what it did (`npm run challenge-replay-time`: 12.2 ms for
+20,000 moves, 12.0 before). Stage 8 now says to watch for error 1102.
+
+*Finding 2, D1 rows read through the leaderboard.* Four changes
+(`src/leaderboard.ts`, `migrations/0002_boards.sql`). Only the pages the
+site shows are served: the first ten rows (`limit=10`, no offset but 0)
+and fifty rows from a multiple of fifty; anything else is 422
+`bad_request` before D1 is asked, and a page past the end is answered
+from the total (stricter than "10 at multiples of 10": no page shows ten
+rows from an offset, and each would be a cache entry more). Nothing is
+counted: `boards` has a row a leaderboard (`total`, and a `version` that
+is one more after a solve added or deleted, a name set, a name hidden or
+shown) and `tally` the leaderboard's solves by their moves in spans of 1,
+8, 64 and 512, both kept by triggers on `solves`, so they are right for
+every writer (the Worker, the seed tool, `just challenge-hide`, a hand at
+the console; `INSERT OR REPLACE` alone goes round a DELETE trigger, so
+the seed tool now deletes, then inserts). A page and a rank are kept in
+the Cache API under their leaderboard's version for a day, so they are
+read from D1 once a version, not once a minute; what a location knows of
+the versions (all leaderboards in one query) it keeps a minute, and drops
+when it takes a write or meets a newer version in D1: a solve or a name
+is seen at once where it was made and within the minute elsewhere, as
+before. A rank is summed from the tally and four ranges of the rank
+index. And the versions are bounded: a solve's name can be set five times
+(`MAX_RENAMES`; 403 `name_changes`; without it one edit token would be a
+new version as often as it is taken). **Rows read, on a leaderboard of
+2000 rows** (D1's own `rows_read`, counted by `test/meter.ts`; `sqlite3`'s
+`.scanstats` on a database built from the migrations gives the same
+scans: 2000 for the count, 1950 for `OFFSET 1900`, 2000 past the end, as
+the review found):
+
+| Read | Before | After |
+|---|---|---|
+| the first ten rows | 2010, again every minute | 12, once a version |
+| fifty rows from 1900 | 3950, again every minute | 1951, once a version |
+| a page past the end; any other `limit` and `offset` | 4000, each its own cache entry | 0 |
+| a rank | 2005 to 4001, mean 2974, again every minute | 10 to 31, mean 21, once a version |
+| any read again with nothing changed | all of it, every minute | 0 (1 a minute for the versions) |
+| an accepted solve, rows written | 6 | 11 |
+
+Left: a page costs its offset, so every page of N rows read once is N²/100
+rows (2,750 at 500 rows, 41,041 measured at 2000), once a version; the
+next step, if leaderboards get that long, is to seek a page's first row
+through the tally (decision 0052).
+
+*Finding 3, the Worker's requests (the API's side).* `GET
+/v1/leaderboard/all`: `{boards: [...]}`, a reply of `GET
+/v1/leaderboard/:challenge` for every challenge in the registry's order
+(the test challenge only where it is allowed), built from the same kept
+pages, so it reads nothing the second time. "Your best" is folded in:
+`?mine=<id>,<id>` (solve ids, a challenge each at most) adds `mine`,
+`{id, challenge, puzzle, rank, total}` for each id that is a solve, as
+`GET /v1/solves/:id/rank` gives it; so `/challenge/` is one request where
+it was three to six. Chosen over a second call for the ranks: they come
+from the same kept entries, and a visitor with no solve sends no `mine`.
+The page is not switched to it yet (the next agent's). Stage 8 has the
+zone's rate limiting rule, with the free plan's settings as its
+documentation read on 2026-12-01 (one rule; the expression may use the
+path, not the hostname; counted by IP; 10 seconds, block 10 seconds), and
+the README's "Go live" has the same.
+
+*Finding 5, an untimed solve sent twice (the server's side).* The record
+takes an optional `resendKey` (`solve-format.ts`: `RESEND_KEY`, 22 to 64
+characters of base64url); the row keeps its SHA-256 (`solves.resend`),
+the stored object never has it. The same path sent again with the same
+key is answered 200 with the first reply's id and edit token, as a timed
+resend is by its nonce; with another key or none it is a `duplicate`. The
+format stays version 1: the field is optional, read and never stored, as
+`token` is, and no record of version 1 was stored before it. A page built
+before it sends none and is treated as before; a Worker without it would
+refuse the field, so the Worker is deployed first (stage 8's order). The
+page does not send it yet (the next agent's).
+
+*Finding 7, a record over the limit kept.* `verify` now says `over_limit`
+before it looks at the log's moves and times (the stage's own order: "the
+counted path first"), so such a record is never `bad_log` or `bad_times`
+and never kept; decision 0052's check 6 says so. Tests in
+`solve-format.test.ts` and the API's `solves.test.ts` (six ways a
+six-move record of the test challenge is wrong besides; nothing stored),
+both seen failing first.
+
+Tests added: `web/tests/unit/challenge/rules.test.ts` (2),
+`solve-format.test.ts` (1, and the resend key's forms), the API's
+`leaderboard.test.ts` (21, was 11: the pages there are, the minute, what a
+read costs in rows, the tally's spans, `/all` and `mine`), `solves.test.ts`
+(4 more), `names.test.ts` (1 more), and `test/meter.ts`. The API's new
+rules were each broken on purpose and seen caught, 24 of them (among them:
+the key not matched, stored plain, kept in the object; no limit on names;
+any limit or offset taken; a page past the end read; pages kept or looked
+up under one version; the old count for a rank; a span of the tally left
+out or summed too far; a tie not counted; nothing forgotten after a write;
+a new version not learned; ranks and a solve's ranking not kept; the test
+challenge listed everywhere; `mine` of any length or not read; a hidden
+name without a new version; a deleted row left in the tally). Checks:
+`just app-check` passes (18 s); `just app-test` passes, 952 tests, 50 s;
+`just challenge-api-test` passes, 73 tests, 5 s (five runs); `just
+challenge-e2e` 12 passed, 14 s (four runs); `just site-build` builds and
+its tests pass but the demo's (stale since before this branch); `python3
+tests/docs/test_architecture_map.py` at 500 prose lines (map lines only);
+`just challenge-build` (the page rebuilt and left in the tree: the rules
+and the record are its inputs). **CPU** (`just challenge-api-cpu`, twice,
+and once on the committed code in a scratch copy, the clock counting whole
+milliseconds): the worst accepted record's steps 2.0 to 2.4 ms from cold
+and 1.6 to 1.7 warm (2.6 and 1.6 before), through the handler to the
+goal's check 2.2 to 2.8 and 1.7 (2.2 to 2.6 and 1.7); a full log stored
+through the handler 3.4 to 4.0 and 1.4 to 1.5 (3.6 to 3.8 and 1.6 to 1.7);
+over the limit through the handler 1.8 to 2.0 and 1.2 (1.6 and 1.2); 128
+KB of no record 1.4 to 1.6 and 0.7 (1.0 and 0.7): no change that the clock
+can show. Nothing was run against the Cloudflare account. Decisions 0051
+and 0052 amended; the README's API, "What a read costs", "Data" and "Go
+live". For the next agent: `/challenge/` to call `/v1/leaderboard/all`
+(with `mine`); the page to make and keep a `resendKey` and to keep it when
+it sends a record again untimed (`api.ts`'s `untimed` drops it now); a
+sentence for `name_changes` in the dialog (it says "The name was not
+saved." until then); `/challenge/#privacy` does not say that refused
+records are kept 30 days (finding 7's note).
+
 ## Stage 8: go live
 
 **Model:** Opus 5.5 High prints and checks; **the user** runs the
@@ -1341,7 +1496,7 @@ account commands.
 
 ```bash
 npx wrangler login                                     # if not done in stage 0
-npx wrangler d1 migrations apply shapelogic-challenge --remote
+npx wrangler d1 migrations apply shapelogic-challenge --remote   # 0001_solves and 0002_boards
 openssl rand -base64 32 | npx wrangler secret put TOKEN_SECRET
 npx wrangler deploy                                    # creates api.shapelogic.xyz (zone on Cloudflare)
 npx wrangler r2 bucket lifecycle add shapelogic-challenge rejected-30d rejected/ --expire-days 30
@@ -1366,9 +1521,53 @@ the Worker verifies a made-up game of each board when an isolate starts
 1 s), which stage 5 took to be apart from a request's 10 ms; if it is
 not, the warm-up's import comes out of `src/index.ts`.
 
+**No request ended for its CPU** (the Checkpoint's finding 1). After the
+smoke test, and again after the first real solves, the user confirms on
+the live dashboard (Workers & Pages ▸ `shapelogic-challenge` ▸ Metrics:
+the errors, "Exceeded CPU Limit") that no request was ended for its CPU
+limit (error 1102). The rules are now safe against a call cut off mid-way,
+but whether Cloudflare goes on using an isolate after such an end is not
+documented, and a 1102 is a solve lost: if one shows, `MAX_LOG` comes down
+(2000) before anything else.
+
+**A rate limiting rule in front of the Worker** (the Checkpoint's finding
+3; the user, in the dashboard). The Worker's own rate limiters run inside
+it, so a request they refuse has already been counted against the free
+plan's 100,000 requests a day: without this rule a loop on `/v1/health`
+from one address takes the API down for everyone until 00:00 UTC. The
+zone `shapelogic.xyz` ▸ Security ▸ Security rules ▸ Create rule ▸ Rate
+limiting rules (the free plan has one such rule; its settings as the
+documentation read on 2026-12-01, to be checked against what the form
+offers):
+
+| Field of the form | Value |
+|---|---|
+| Rule name | `challenge-api` |
+| Field, Operator, Value | URI Path, starts with, `/v1/` (the expression: `(starts_with(http.request.uri.path, "/v1/"))`) |
+| With the same characteristics | IP (the free plan's only one) |
+| When rate exceeds | 10 requests, period 10 seconds (the only period) |
+| Then take action | Block |
+| Duration | 10 seconds (the only duration) |
+
+Then Deploy. The free plan's expression can match the path but not the
+hostname, so the rule is for `/v1/` on the whole zone; the site has no
+page there. Ten requests in ten seconds is more than a visitor makes
+(`/challenge/` is one request, a solve three or four) and holds one
+address under 86,400 requests a day. If visitors behind one address get
+blocked, 20 is the next value (one address could then spend the day's
+requests in 14 hours). A day later, the user checks in the dashboard that
+requests the rule blocked are not in the Worker's request count (the
+documentation says only that requests that "hit a Worker" count).
+
+**The order.** The Worker is deployed (and its migrations applied) before
+the merge publishes the pages, now and at every later change of the
+record: a page may send a field (`resendKey`) only a Worker that knows it
+accepts.
+
 **Work (agent).** `just challenge-smoke`
 (`site/challenge-api/scripts/smoke.ts`): against the live API, health
-(`tokens` true: the secret is set), each leaderboard, CORS from
+(`tokens` true: the secret is set), each leaderboard and
+`/v1/leaderboard/all`, a page there is not (`?limit=7`: 422), CORS from
 `https://shapelogic.xyz`, a refused record (422, with no test challenge in
 production; one of them the longest log that is over the record limit,
 `test/cpu/cases.ts`'s `overLimit`, so the dashboard shows the CPU of a
@@ -1416,18 +1615,22 @@ challenge specs once, `just challenge-api-test`.
 |---|---|---|
 | Account, `wrangler login`, R2 on, bucket, D1 database, `database_id` to the plan | the user | done 2026-12-01 |
 | Domain choice (`api.shapelogic.xyz`), zone on Cloudflare | the user | done 2026-12-01 |
-| Migrations, `TOKEN_SECRET`, first deploy, lifecycle rule, Workers Builds project | the user | stage 8 |
+| Migrations, `TOKEN_SECRET`, first deploy, lifecycle rule, Workers Builds project, the zone's rate limiting rule, the CPU check (no 1102) | the user | stage 8 |
 | Name moderation (`just challenge-hide <id>`), research export | the user, as needed | after go-live |
 | Code, schema, scripts, tests, local dev, the smoke test | the stages | 1 to 9 |
 
 ## Risks and limits
 
 - **Free-tier ceilings.** 100,000 Worker requests a day is far above a
-  niche puzzle's traffic, but each leaderboard view is a request: the
-  `/challenge/` page fetches all three leaderboards in one call
-  (`GET /v1/leaderboard/all`) if stage 7 finds three calls wasteful. D1
-  writes are one per solve. Since 2026-09-01, D1 on the free plan refuses
-  queries past the daily row limits instead of billing.
+  niche puzzle's traffic, but each leaderboard view is a request, and one
+  address in a loop is not traffic: `GET /v1/leaderboard/all` gives
+  `/challenge/` all three leaderboards and the visitor's ranks in one
+  call, and the zone's rate limiting rule (stage 8) holds one address
+  under 86,400 a day (the Checkpoint's fixes). Many addresses are not
+  held. D1 writes are eleven rows a solve (the row, its indexes and the
+  counts); reads are a few rows a version of a leaderboard, not a count
+  (decision 0052). Since 2026-09-01, D1 on the free plan refuses queries
+  past the daily row limits instead of billing.
 - **Verification CPU.** 10 ms a request on the free plan. The port's
   replay is a small flood per move on a packed board; stages 2 and 5
   measure it. Only solves of 1000 moves or fewer are checked move by move

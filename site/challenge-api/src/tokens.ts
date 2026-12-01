@@ -13,7 +13,8 @@
 //   the solve's id. Who holds it may set the solve's name until it expires.
 //
 // The two are signed over different first lines, so one never passes for
-// the other. Also the solves' ids.
+// the other. Also the solves' ids, and the hash a record's resend key is
+// stored as.
 
 const encoder = new TextEncoder();
 
@@ -168,4 +169,18 @@ export function newId(now: number): string {
     random += ALPHABET[b % 32] ?? '0';
   }
   return time + random;
+}
+
+/**
+ * What a record's resend key is stored as: its SHA-256, hex. The key is a
+ * secret of the page's own making (who shows it again is given the solve's
+ * edit token again), so the row keeps only this.
+ */
+export async function resendHash(key: string): Promise<string> {
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', encoder.encode(key)));
+  let hex = '';
+  for (const b of digest) {
+    hex += b.toString(16).padStart(2, '0');
+  }
+  return hex;
 }

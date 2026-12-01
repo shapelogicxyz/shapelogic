@@ -6,7 +6,8 @@
 //   POST  /v1/start                    {challenge, puzzle} → {token}
 //   POST  /v1/solves                   a solve record → 201 {id, moves, …}
 //   PATCH /v1/solves/:id               {name, editToken} → {id, name}
-//   GET   /v1/leaderboard/:challenge   ?limit=10&offset=0 → {total, rows, …}
+//   GET   /v1/leaderboard/all          ?mine=<id>,… → {boards: […], mine?: […]}
+//   GET   /v1/leaderboard/:challenge   ?limit=10, or ?limit=50&offset=… → {total, rows, …}
 //   GET   /v1/solves/:id/rank          → {rank, total}
 //   GET   /v1/solves/:id               → the stored record
 //   GET   /v1/health                   → {ok: true}
@@ -17,7 +18,7 @@
 import { secretOf } from './env.ts';
 import type { Env } from './env.ts';
 import { clientKey, json, rateLimited, refusal } from './http.ts';
-import { leaderboard, rank, storedRecord } from './leaderboard.ts';
+import { leaderboard, leaderboards, rank, storedRecord } from './leaderboard.ts';
 import { rename, start, submit } from './solves.ts';
 // run when the isolate starts, before any request
 import './warmup.ts';
@@ -108,9 +109,13 @@ async function route(
     return method === 'GET' ? read(request, env, () => rank(request, env, ctx, id)) : allow('GET');
   }
   if (what === 'leaderboard' && id !== undefined && more === undefined) {
-    return method === 'GET'
-      ? read(request, env, () => leaderboard(request, env, ctx, id))
-      : allow('GET');
+    if (method !== 'GET') {
+      return allow('GET');
+    }
+    // no challenge is called `all` (test/leaderboard.test.ts holds the registry to that)
+    return read(request, env, () =>
+      id === 'all' ? leaderboards(request, env, ctx) : leaderboard(request, env, ctx, id),
+    );
   }
   return refusal(404, 'not_found');
 }

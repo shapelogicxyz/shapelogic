@@ -35,6 +35,34 @@ describe('PATCH /v1/solves/:id', () => {
     expect(await nameOf(solved.id)).toBe('G. Hopper');
   });
 
+  it('takes five names for a solve, and then no more', async () => {
+    const solved = await accept(recordOf(SOLVE3));
+    const set = (name: string): Promise<Response> =>
+      call(
+        'PATCH',
+        `/v1/solves/${solved.id}`,
+        { name, editToken: solved.editToken },
+        { env: { SUBMIT_LIMIT: limiter(true) } },
+      );
+    // the same name again counts too
+    for (const name of ['Name 1', 'Name 2', 'Name 2', 'Name 3', 'Name 3']) {
+      expect((await set(name)).status, name).toBe(200);
+    }
+    const more = await set('One more');
+    expect([more.status, await fields(more)]).toEqual([403, { reason: 'name_changes' }]);
+    expect(await nameOf(solved.id)).toBe('Name 3');
+    // each new name (three of the five) was a new version of its leaderboard, a name set again none
+    const board = await env.DB.prepare('SELECT total, version FROM boards').first();
+    expect(board).toEqual({ total: 1, version: 1 + 3 });
+    // another solve has its own five
+    const other = await accept(recordOf(SOLVE3B));
+    const named = await call('PATCH', `/v1/solves/${other.id}`, {
+      name: 'Other',
+      editToken: other.editToken,
+    });
+    expect(named.status).toBe(200);
+  });
+
   it('refuses a name with why, and leaves the name as it was', async () => {
     const solved = await accept(recordOf(SOLVE3));
     const cases: [string, string, string][] = [

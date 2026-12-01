@@ -41,18 +41,49 @@ export interface GoalGroup {
   readonly need: number;
 }
 
-/** What the flood of play.ts works in, kept with the board so no move allocates. */
+/**
+ * What play.ts works in, kept with the board so no move allocates. One
+ * board serves every call about its problem (in the API Worker every
+ * request an isolate takes), so nothing here is a flag a call sets and
+ * clears again: a call that never ends (an exception, a request stopped
+ * at its CPU limit) would leave it set for the next. A mark is the stamp
+ * of the call that made it (stampsOf), which no later call is given, so
+ * what a call leaves behind, finished or not, no other reads.
+ */
 export interface Scratch {
-  /** For each piece: 1 while it is one of the movers. */
-  readonly moving: Uint8Array;
-  /** For each piece: how many of its cells lie in the holes looked at. */
+  /** The last stamp given out. */
+  stamp: number;
+  /** For each piece: the stamp of the call it is a mover of, or a member of the group gathered. */
+  readonly moving: Uint32Array;
+  /** For each piece: how many of its cells lie in the holes looked at, while `counted` holds that look's stamp. */
   readonly count: Int16Array;
+  /** For each piece: the stamp of the look its `count` is of. */
+  readonly counted: Uint32Array;
   /** For each shift [-width..width] x [-height..height]: the stamp of the flood that saw it. */
   readonly seen: Uint32Array;
-  /** The stamp of the last flood. */
-  stamp: number;
   /** The shifts waiting, x then y. */
   readonly queue: Int32Array;
+}
+
+/** The last stamp a list of marks can hold, less room to spare. */
+const MAX_STAMP = 0xffff_fff0;
+
+/**
+ * `n` stamps no call has had: the first of them (the rest follow it). A
+ * call takes all it needs at once, before it writes a mark. When they run
+ * out the marks are wiped and the stamps begin again; the wipe comes
+ * first, so a call stopped inside it leaves the next to wipe again.
+ */
+export function stampsOf(scratch: Scratch, n = 1): number {
+  if (scratch.stamp + n > MAX_STAMP) {
+    scratch.moving.fill(0);
+    scratch.counted.fill(0);
+    scratch.seen.fill(0);
+    scratch.stamp = 0;
+  }
+  const first = scratch.stamp + 1;
+  scratch.stamp += n;
+  return first;
 }
 
 /** A problem's snapshot ready to be played: made once for each (boardOf). */
@@ -223,10 +254,11 @@ export function boardOf(problem: ProblemSnapshot): Board {
     box,
     goals,
     scratch: {
-      moving: new Uint8Array(n),
-      count: new Int16Array(n),
-      seen: new Uint32Array(shifts),
       stamp: 0,
+      moving: new Uint32Array(n),
+      count: new Int16Array(n),
+      counted: new Uint32Array(n),
+      seen: new Uint32Array(shifts),
       queue: new Int32Array(2 * shifts),
     },
   };

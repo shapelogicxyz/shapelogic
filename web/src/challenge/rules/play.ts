@@ -20,7 +20,15 @@
 
 import type { ProblemSnapshot, Xy } from '../snapshot.ts';
 
-import { boardOf, FREE, isGoalPosition, movePieces, positionOf, startPosition } from './board.ts';
+import {
+  boardOf,
+  FREE,
+  isGoalPosition,
+  movePieces,
+  positionOf,
+  stampsOf,
+  startPosition,
+} from './board.ts';
 import type { Places, Position } from './board.ts';
 
 /** One move: the pieces that move as one, by their places in the snapshot's list, and how far. */
@@ -73,17 +81,23 @@ const DY = [-1, 1, 0, 0];
  */
 export function nestedGroup(p: Position, outer: number): number[] {
   const { cells, holes, scratch } = p.board;
-  const { moving: inGroup, count } = scratch;
+  const { moving: inGroup, count, counted } = scratch;
+  // one stamp marks the group's members, and each member's holes are looked at under the next
+  const mark = stampsOf(scratch, cells.length + 1);
+  let look = mark;
   const group = [outer];
-  inGroup[outer] = 1;
+  inGroup[outer] = mark;
   // the group grows as it is gone through: what a member holds is looked at in its turn
   for (const a of group) {
+    look++;
     const corner = p.at[a] ?? 0;
     const touched: number[] = [];
     for (const step of holes[a] ?? []) {
       const b = p.occ[corner + step] ?? FREE;
-      if (b >= 0 && inGroup[b] === 0) {
-        if (count[b] === 0) {
+      if (b >= 0 && inGroup[b] !== mark) {
+        if (counted[b] !== look) {
+          counted[b] = look;
+          count[b] = 0;
           touched.push(b);
         }
         count[b] = (count[b] ?? 0) + 1;
@@ -94,13 +108,9 @@ export function nestedGroup(p: Position, outer: number): number[] {
       // pieces do not overlap, so its cells in a's outline are those in a's holes
       if (count[b] === cells[b]?.length) {
         group.push(b);
-        inGroup[b] = 1;
+        inGroup[b] = mark;
       }
-      count[b] = 0;
     }
-  }
-  for (const m of group) {
-    inGroup[m] = 0;
   }
   return group;
 }
@@ -114,8 +124,8 @@ function moverSets(p: Position, pi: number): number[][] {
 
 // Whether the movers fit when shifted by `by` grid steps as one rigid
 // group (groupFits over freeCells): every cell on the floor, covered by no
-// piece that stays. `moving` marks the movers.
-function fits(p: Position, movers: readonly number[], by: number): boolean {
+// piece that stays. The movers are those `moving` marks with `stamp`.
+function fits(p: Position, movers: readonly number[], by: number, stamp: number): boolean {
   const { cells, scratch } = p.board;
   const { moving } = scratch;
   const { at, occ } = p;
@@ -123,7 +133,7 @@ function fits(p: Position, movers: readonly number[], by: number): boolean {
     const corner = (at[m] ?? 0) + by;
     for (const step of cells[m] ?? []) {
       const o = occ[corner + step] ?? 0;
-      if (o !== FREE && (o < 0 || moving[o] === 0)) {
+      if (o !== FREE && (o < 0 || moving[o] !== stamp)) {
         return false;
       }
     }
@@ -145,13 +155,10 @@ function flood(
 ): boolean {
   const { width, height, stride, scratch } = p.board;
   const { moving, seen, queue } = scratch;
-  if (scratch.stamp >= 0xffff_fff0) {
-    seen.fill(0);
-    scratch.stamp = 0;
-  }
-  const stamp = ++scratch.stamp;
+  // the flood's stamp marks its movers and the shifts it has seen
+  const stamp = stampsOf(scratch);
   for (const m of movers) {
-    moving[m] = 1;
+    moving[m] = stamp;
   }
   // a shift that fits is less than the board's size each way, and one step
   // on is a cell of `seen`, and of the grid with its ring of walls
@@ -174,7 +181,7 @@ function flood(
       }
       // seen, whether it fits or not: the answer is the same the next time
       seen[key] = stamp;
-      if (!fits(p, movers, ny * stride + nx)) {
+      if (!fits(p, movers, ny * stride + nx, stamp)) {
         continue;
       }
       if (out !== null) {
@@ -189,9 +196,6 @@ function flood(
       queue[tail++] = nx;
       queue[tail++] = ny;
     }
-  }
-  for (const m of movers) {
-    moving[m] = 0;
   }
   return found;
 }
@@ -214,8 +218,9 @@ export function routeAt(p: Position, movers: readonly number[], to: Xy): Xy[] {
   const span = 2 * width + 1;
   const keyOf = (x: number, y: number): number => (y + height) * span + x + width;
   const xyOf = (k: number): Xy => [(k % span) - width, Math.floor(k / span) - height];
+  const stamp = stampsOf(scratch);
   for (const m of movers) {
-    moving[m] = 1;
+    moving[m] = stamp;
   }
   const origin = keyOf(0, 0);
   const target = keyOf(to[0], to[1]);
@@ -233,7 +238,7 @@ export function routeAt(p: Position, movers: readonly number[], to: Xy): Xy[] {
       for (;;) {
         nx += DX[d] ?? 0;
         ny += DY[d] ?? 0;
-        if (!fits(p, movers, ny * stride + nx)) {
+        if (!fits(p, movers, ny * stride + nx, stamp)) {
           break;
         }
         const k = keyOf(nx, ny);
@@ -243,9 +248,6 @@ export function routeAt(p: Position, movers: readonly number[], to: Xy): Xy[] {
         }
       }
     }
-  }
-  for (const m of movers) {
-    moving[m] = 0;
   }
   if (!came.has(target)) {
     return [];
@@ -326,23 +328,18 @@ function movesAsOne(p: Position, movers: readonly number[]): boolean {
 export function checkMoveAt(p: Position, move: RulesMove): string {
   const n = p.at.length;
   const { movers, by } = move;
-  const { moving } = p.board.scratch;
+  const { scratch } = p.board;
+  const { moving } = scratch;
   // more movers than pieces name one twice
-  let named = movers.length > 0 && movers.length <= n;
-  let marked = 0;
-  for (; named && marked < movers.length; marked++) {
-    const m = movers[marked];
-    if (m === undefined || !Number.isInteger(m) || m < 0 || m >= n || moving[m] === 1) {
-      named = false;
-      break;
-    }
-    moving[m] = 1;
-  }
-  for (let k = 0; k < marked; k++) {
-    moving[movers[k] ?? 0] = 0;
-  }
-  if (!named) {
+  if (movers.length === 0 || movers.length > n) {
     return REFUSALS.names;
+  }
+  const named = stampsOf(scratch);
+  for (const m of movers) {
+    if (!Number.isInteger(m) || m < 0 || m >= n || moving[m] === named) {
+      return REFUSALS.names;
+    }
+    moving[m] = named;
   }
   const [dx, dy] = by;
   const dz = by.length === 3 ? by[2] : 0;

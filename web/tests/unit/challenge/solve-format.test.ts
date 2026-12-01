@@ -29,6 +29,7 @@ import {
   pathOf,
   pathText,
   recordText,
+  RESEND_KEY,
   toSlmoves,
   verify,
 } from '../../../src/challenge/solve-format.ts';
@@ -130,6 +131,20 @@ describe('the record read and written', () => {
     expect(parseRecord(JSON.parse(recordText(r)))).toEqual(r);
     const withToken = { ...r, token: 'abc.def' };
     expect(parseRecord(recordText(withToken))).toEqual(withToken);
+    // a resend key, with a token and without; a record without one is the record it always was
+    for (const resendKey of ['a'.repeat(22), 'q2hhbGxlbmdlLXJlc2VuZA', '-_'.repeat(32)]) {
+      expect(RESEND_KEY.test(resendKey)).toBe(true);
+      for (const keyed of [
+        { ...r, resendKey },
+        { ...withToken, resendKey },
+      ]) {
+        expect(parseRecord(recordText(keyed))).toEqual(keyed);
+      }
+    }
+    expect(recordText({ ...withToken, resendKey: 'a'.repeat(22) })).toBe(
+      `${recordText(withToken).slice(0, -1)},"resendKey":"${'a'.repeat(22)}"}`,
+    );
+    expect(recordText(r)).not.toContain('resendKey');
   });
 
   it('writes the fields in the format order', () => {
@@ -164,6 +179,10 @@ describe('the record read and written', () => {
     ['an app with a space', { app: '2.2 beta' }],
     ['a token that is no string', { token: 5 }],
     ['a token too long', { token: 'x'.repeat(MAX_TOKEN + 1) }],
+    ['a resend key that is no string', { resendKey: 5 }],
+    ['a resend key too short', { resendKey: 'a'.repeat(21) }],
+    ['a resend key too long', { resendKey: 'a'.repeat(65) }],
+    ['a resend key of other characters', { resendKey: `${'a'.repeat(22)}+` }],
     ['a log that is no list', { log: 'u' }],
     ['an empty log', { log: [], t: [] }],
     ['times shorter than the log', { t: [0, 1000] }],
@@ -484,6 +503,38 @@ describe('the record limit', () => {
       reason: 'over_limit',
       detail: '6 moves',
     });
+  });
+
+  it('says over_limit for a path over the limit whatever else is wrong with the record', async () => {
+    // a path over the limit is never looked at further (and never kept by the API): its
+    // times going back, a first time that is not 0, a piece named twice, one there is not
+    const pieces = TEST_PROBLEM.pieces.length;
+    const long: [Action[], number[]][] = [
+      [SOLVE6, [0, 1000, 2000, 1500, 4000, 5000]],
+      [SOLVE6, [7, 1000, 2000, 3000, 4000, 5000]],
+      [SOLVE6, [0, 1000, 2000, 2001, 4000, 5000]],
+      [
+        [...SOLVE6.slice(0, 5), [0, 0, -6, 0]],
+        [0, 1000, 2000, 3000, 4000, 5000],
+      ],
+      [
+        [...SOLVE6.slice(0, 5), [pieces, -6, 0]],
+        [0, 1000, 2000, 3000, 4000, 5000],
+      ],
+    ];
+    for (const [log, t] of long) {
+      expect(await verify(recordOf(log, TEST, t), TEST, TEST_PROBLEM), JSON.stringify(t)).toEqual({
+        reason: 'over_limit',
+        detail: '6 moves',
+      });
+    }
+    // within the limit the same faults are said
+    expect(
+      await verify(recordOf(SOLVE5, TEST, [0, 1000, 2000, 1500, 4000]), TEST, TEST_PROBLEM),
+    ).toMatchObject({ reason: 'bad_times', at: 3 });
+    expect(
+      await verify(recordOf([...SOLVE5.slice(0, 4), [0, 0, -1, 0]]), TEST, TEST_PROBLEM),
+    ).toMatchObject({ reason: 'bad_log', at: 4 });
   });
 
   it('refuses a path over the limit before the rules are asked anything', async () => {

@@ -3,13 +3,13 @@
 // What every route shares: replies as JSON, a refusal's shape, a body read
 // with its bytes counted, and the key a client is rate limited by.
 
-/** A JSON reply; never cached unless `headers` says so. */
-export function json(
+/** A reply of JSON text already written; never cached unless `headers` says so. */
+export function jsonText(
   status: number,
-  body: unknown,
+  text: string,
   headers: Record<string, string> = {},
 ): Response {
-  return new Response(JSON.stringify(body), {
+  return new Response(text, {
     status,
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
@@ -18,6 +18,15 @@ export function json(
       ...headers,
     },
   });
+}
+
+/** A JSON reply; never cached unless `headers` says so. */
+export function json(
+  status: number,
+  body: unknown,
+  headers: Record<string, string> = {},
+): Response {
+  return jsonText(status, JSON.stringify(body), headers);
 }
 
 /** A refusal: `{reason, …}` with its status. */
