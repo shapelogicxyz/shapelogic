@@ -39,7 +39,7 @@
    "assemblies": 7,
    "solutions": 7,
    "saved": 7,
-   "timeMs": 10,
+   "timeMs": 0,
    "searched": 265,
    "searchDepth": 0,
    "triedApart": 7,
@@ -251,7 +251,7 @@
     "progress": {
      "stage": "done",
      "elapsedMs": 59,
-     "usedMs": 10,
+     "usedMs": 0,
      "piece": 0,
      "pieces": 0,
      "prepare": null,

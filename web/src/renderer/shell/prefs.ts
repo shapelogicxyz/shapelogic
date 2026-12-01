@@ -179,6 +179,12 @@ const BASE = {
     'slideOffloadDiskPercent',
   ),
   slideOffloadMinFreeGB: int(0, 0, LIMITS.settings.slideOffloadMinFreeGB, 'slideOffloadMinFreeGB'),
+  /**
+   * The engine's slideOffloadWhenFull (decision 0051): an Efficiency mode
+   * search whose cache disk is full moves its older moves to the offload
+   * folder instead of stopping (slower).
+   */
+  slideOffloadWhenFull: bool(false),
   /** The disk a saved stacking search may take, in GB; 0 automatic. */
   panexDiskGB: int(0, 0, LIMITS.settings.panexDiskGB, 'panexDiskGB'),
   /** The Solver type of a problem that stored none (not sliding or stacking): classic or crowell. */
@@ -311,7 +317,10 @@ export function engineSettingsOf(c: Partial<Prefs>): Partial<Settings> {
       out[e] = v;
     }
   }
-  return out;
+  // (the one engine setting that is on or off)
+  return c.slideOffloadWhenFull === undefined
+    ? out
+    : { ...out, slideOffloadWhenFull: c.slideOffloadWhenFull };
 }
 
 /** The client's settings that mirror the engine's, with how each disk is held told by which of its limits is set. */
@@ -327,6 +336,7 @@ export function prefsOfEngine(s: Settings): Partial<Prefs> {
           : 'Size';
   out.slideDiskBy = by(s.slideDiskPercent, s.slideMinFreeGB, prefs.slideDiskBy);
   out.offloadDiskBy = by(s.slideOffloadDiskPercent, s.slideOffloadMinFreeGB, prefs.offloadDiskBy);
+  out.slideOffloadWhenFull = s.slideOffloadWhenFull;
   return out;
 }
 

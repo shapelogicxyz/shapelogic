@@ -69,12 +69,13 @@ const MAKING_NAME = /^(slide-[0-9a-f]{16})\.making$/;
 
 /**
  * The signatures of a sliding search's state.bin (slide_saved.cpp) that are
- * Efficiency mode's: a window of levels, and the meeting of its two ends
+ * Efficiency mode's: a window of levels (BTSLSV07 with some of its levels in
+ * the offload folder, decision 0051), and the meeting of its two ends
  * (BTSLSV06; BTSLSV04 as builds before its halves were searched on the
  * board wrote it).
  */
 const MEETING_STATES = new Set(['BTSLSV04', 'BTSLSV06']);
-const WINDOW_STATES = new Set(['BTSLSV03', ...MEETING_STATES]);
+const WINDOW_STATES = new Set(['BTSLSV03', 'BTSLSV07', ...MEETING_STATES]);
 
 /** The files a system's file browser leaves in a folder it showed. */
 const SYSTEM_NAME = /^(\.DS_Store|Thumbs\.db|desktop\.ini)$/i;

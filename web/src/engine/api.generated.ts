@@ -78,13 +78,14 @@ export interface Settings {
    * levels old, copied there as it runs (synced, the size and the end checked, then the first copy
    * deleted once no saved state names it), in a folder named as its folder in slideFolder. What
    * the search compares against stays in slideFolder; a search with a window of levels
-   * (SlidingOptions.efficiency) moves nothing. Between two levels the search waits for the copies
-   * when slideFolder's disk is short of room (solve.progress slidePhase offloading). A paused
-   * search's state names each level where it is, so solve.continue reads them there whatever this
-   * setting is then; with that folder not there the saved search is kept and nothing is searched.
-   * The path is traced back reading the levels there. The engine never makes this folder: one that
-   * is not there, or that is on slideFolder's disk (as a network share's mount point is once the
-   * share is gone), moves nothing. Empty, the default: nothing is moved.
+   * (SlidingOptions.efficiency) moves nothing unless slideOffloadWhenFull. Between two levels the
+   * search waits for the copies when slideFolder's disk is short of room (solve.progress
+   * slidePhase offloading). A paused search's state names each level where it is, so
+   * solve.continue reads them there whatever this setting is then; with that folder not there the
+   * saved search is kept and nothing is searched. The path is traced back reading the levels
+   * there. The engine never makes this folder: one that is not there, or that is on slideFolder's
+   * disk (as a network share's mount point is once the share is gone), moves nothing. Empty, the
+   * default: nothing is moved.
    */
   slideOffloadFolder: string;
   /**
@@ -108,6 +109,19 @@ export interface Settings {
    * @maximum 1000000
    */
   slideOffloadMinFreeGB: number;
+  /**
+   * Whether a sliding search with a window of levels (SlidingOptions.efficiency) whose disk in
+   * slideFolder has no room for its next level moves its window's older levels to
+   * slideOffloadFolder instead of stopping (decision 0051): each end's levels before its newest,
+   * only as many as the room lacks (waited for: solve.progress slidePhase offloading; those the
+   * level after will lack moved while it is made), never an end's newest level, read there in
+   * order from then on, so that each level takes longer by what reading them over the network
+   * takes (about 1.5 to 2 times over a 1 Gb network share). A paused search's state (BTSLSV07)
+   * names each where it is: solve.continue reads them there whatever this setting is then. False,
+   * the default: such a search stops, saved, and solve.status's slideDiskStop says whether this
+   * would let it go on. A search that keeps every level moves its old levels whether or not.
+   */
+  slideOffloadWhenFull: boolean;
   /**
    * Where a stacking solve's Panex search saves itself, in a folder per puzzle (the original's
    * SHAPELOGIC_PANEX_DIR): a paused stacking solve is its saved search there, which solve.continue
@@ -1865,8 +1879,9 @@ export interface SolveProgress {
    * gone through again for its first arrangement that does, from which the path is read, so that
    * every run gives the same path) or offloading (between two moves the disk of the engine's
    * slideFolder is short of room, and the search waits for its old levels to be moved to
-   * slideOffloadFolder, which gives that room back; decision 0050). done of total: arrangements
-   * for visited, merging and goal, bytes for writing, saving and offloading (total: what was to be
+   * slideOffloadFolder, which gives that room back; decision 0050; with slideOffloadWhenFull, an
+   * Efficiency mode search's window levels, decision 0051). done of total: arrangements for
+   * visited, merging and goal, bytes for writing, saving and offloading (total: what was to be
    * moved as the part began; done: what has been moved since); total is known as the part begins
    * and may shrink as a merge's stages come out smaller than they went in (goal ends before its
    * total where the arrangement is found early). ms: how long the part has run. Null while the
@@ -2636,6 +2651,7 @@ export interface Methods {
        * @maximum 1000000
        */
       slideOffloadMinFreeGB?: number;
+      slideOffloadWhenFull?: boolean;
       panexFolder?: string;
       /**
        * @minimum 0
@@ -4539,6 +4555,36 @@ export interface Methods {
          * @minimum 0
          */
         levelBytes: number;
+      } | null;
+      /** Null otherwise: no such stop, another kind of puzzle, and once another run begins. */
+      slideDiskStop: {
+        /**
+         * The room the next level needs there: what making it takes (in the parts it would be made
+         * in) and, held by the free space, the reserve and what memory holds.
+         * @minimum 0
+         */
+        needBytes: number;
+        /**
+         * The room there was for it: the free space there, or with byLimit what the disk the
+         * search may take (slideDiskGB, slideDiskPercent) left of it.
+         * @minimum 0
+         */
+        freeBytes: number;
+        /** Held by the disk the search may take, not by the free space. */
+        byLimit: boolean;
+        /**
+         * What the offload folder could take off that disk now: the window's levels before each
+         * end's newest (Efficiency mode), or the levels a search that keeps every level keeps for
+         * tracing its path back, 4 levels old and not moved yet.
+         * @minimum 0
+         */
+        movableBytes: number;
+        /**
+         * True when the offload folder would let the search go on: moving those gives the next
+         * level its room, and the search did not use one (none set, or Efficiency mode without
+         * slideOffloadWhenFull) nor found the one set unusable.
+         */
+        offload: boolean;
       } | null;
       /**
        * True when solve.continue would search a sliding problem all over again, as solve.start

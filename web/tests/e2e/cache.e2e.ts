@@ -175,6 +175,7 @@ test('the offload folder is chosen and turned off, and its disk held as the Solv
   // no offload folder: its disk's rows are not shown
   await page.click('#setNav [data-p="perf"]');
   await expect(page.locator('#setPg [data-k="offloadDiskBy"]')).toHaveCount(0);
+  await expect(page.locator('#setPg .switch[data-k="slideOffloadWhenFull"]')).toHaveCount(0);
   await page.click('#setNav [data-p="general"]');
 
   // chosen: made and written at once, the engine told, what it takes said
@@ -207,10 +208,15 @@ test('the offload folder is chosen and turned off, and its disk held as the Solv
       slideOffloadDiskPercent: 0,
       slideOffloadMinFreeGB: 50,
     });
+  // Efficiency mode's window levels there when the cache disk is full (decision 0051)
+  await page.click('#setPg .switch[data-k="slideOffloadWhenFull"]');
+  await expect
+    .poll(() => engineCall(page, 'settings.get'))
+    .toMatchObject({ slideOffloadWhenFull: true });
   await page.click('#setPg [data-reset="perf"]');
   await expect
     .poll(() => engineCall(page, 'settings.get'))
-    .toMatchObject({ slideDiskPercent: 0, slideOffloadMinFreeGB: 0 });
+    .toMatchObject({ slideDiskPercent: 0, slideOffloadMinFreeGB: 0, slideOffloadWhenFull: false });
   await expect(page.locator('#setPg input[data-k="slideDiskGB"]')).toBeVisible();
 
   // turned off: the engine gets none, the folder stays as it was

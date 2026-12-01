@@ -7,7 +7,10 @@
 // (Efficiency mode), whether to carry one saved with it off on in it, and
 // whether to carry on a search an earlier version saved from the start
 // alone (decision 0033); after a run's end,
-// what to do when the cache folder cannot be written (decision 0028).
+// what to do when the cache folder cannot be written (decision 0028); and
+// when a sliding search stopped because its next move does not fit the
+// cache disk, at the stop's note and at Continue, whether to keep going
+// with the offload folder (decision 0051).
 // What an answer does (a new run, Continue, Abort) is the workspace's,
 // through `RunQuestionsHost`.
 
@@ -15,9 +18,12 @@ import type { Methods, SolveOptions } from '../../engine/api.generated.ts';
 import { EngineError } from '../../engine/errors.ts';
 import type { Store } from '../state/store.ts';
 import { askChoice, tell, VIEW_LOGS } from '../shell/dialog.ts';
-import { chooseCacheFolder } from '../shell/settings.ts';
+import { prefs } from '../shell/prefs.ts';
+import { chooseCacheFolder, chooseOffloadFolder, useOffloadWhenFull } from '../shell/settings.ts';
 import { flash, reportError } from '../shell/status.ts';
 import { LABEL } from './option-text.ts';
+import { offloadOfferText } from './offload-offer.ts';
+import type { OffloadPlace, SlideDiskStop } from './offload-offer.ts';
 import { noteIsTrouble } from './problem-note.ts';
 import { continueMode, withEfficiency } from './settings.ts';
 import type { Family } from './settings.ts';
@@ -73,6 +79,11 @@ export class RunQuestions {
         return;
       }
       if (this.host.family() === 'sliding') {
+        // stopped before a move the cache disk has no room for (decision 0051)
+        if (st.slideDiskStop?.offload === true && st.state === 'paused') {
+          await this.offerOffload(problem, st.note, st.slideDiskStop, 'note');
+          return;
+        }
         const p = await store.engine.call('problem.get', { problem });
         if (gen !== store.generation) {
           return;
@@ -88,6 +99,82 @@ export class RunQuestions {
         reportError(e, 'The solver’s note could not be read');
       }
     }
+  }
+
+  /**
+   * A sliding search stopped, saved, because its next move does not fit the
+   * cache disk, and the offload folder would let it go on (solve.status's
+   * slideDiskStop, decision 0051): keep going with it (the folder chosen
+   * first when none is set; slideOffloadWhenFull turned on), or stop. At
+   * the note a yes continues the solve; at Continue (`at` 'continue') it
+   * answers true, a plain Continue false, Cancel null.
+   */
+  async offerOffload(
+    problem: string,
+    note: string | null,
+    stop: SlideDiskStop,
+    at: 'note' | 'continue',
+  ): Promise<boolean | null> {
+    const gen = this.host.store.generation;
+    const info = await window.slApp.offloadFolder();
+    // (the demo has no offload folder: nothing to offer)
+    if (info === null) {
+      if (at === 'note' && note !== null) {
+        tell(note, noteIsTrouble(note));
+      }
+      return false;
+    }
+    const place: OffloadPlace | null =
+      info.folder === null ? null : { folder: info.folder, free: info.use?.free ?? null };
+    const text = `${note === null ? '' : `${note}\n\n`}${offloadOfferText(stop, place)}`;
+    const keep = {
+      key: 'offload',
+      label: place === null ? 'Choose Offload Folder…' : 'Keep Going (Slower)',
+      kind: 'pri' as const,
+      default: true,
+      tip:
+        place === null
+          ? 'Choose a folder on another disk, then keep going with the older moves there'
+          : 'Keep going with the older moves in the offload folder',
+    };
+    const k = await askChoice(
+      'offloadOffer',
+      'Cache Disk Full',
+      text,
+      at === 'note'
+        ? [
+            {
+              key: 'stop',
+              label: 'Stop',
+              tip: 'Leave the solve paused: free some disk space, then Continue',
+            },
+            keep,
+          ]
+        : [
+            { key: 'cancel', label: 'Cancel', tip: 'Leave the solve paused' },
+            { key: 'plain', label: 'Continue', tip: 'Continue without the offload folder' },
+            keep,
+          ],
+    );
+    if (gen !== this.host.store.generation) {
+      return null;
+    }
+    if (k !== 'offload') {
+      return k === 'plain' ? false : null;
+    }
+    if (place === null && !(await chooseOffloadFolder())) {
+      return null;
+    }
+    try {
+      await useOffloadWhenFull();
+    } catch (e) {
+      reportError(e, 'The setting was not taken');
+      return null;
+    }
+    if (at === 'note' && !this.host.calling()) {
+      await this.host.carryOn(problem);
+    }
+    return true;
   }
 
   /**
@@ -127,6 +214,24 @@ export class RunQuestions {
    * search.
    */
   async askContinue(problem: string, options: SolveOptions): Promise<SolveOptions | null> {
+    // paused because the next move did not fit the cache disk, and the
+    // offload folder is not used for it yet: offered first (decision 0051)
+    try {
+      const st = await this.host.store.engine.call('solve.status', { problem });
+      const info = st.slideDiskStop?.offload === true ? await window.slApp.offloadFolder() : null;
+      if (
+        st.slideDiskStop?.offload === true &&
+        (!prefs.slideOffloadWhenFull || info?.folder === null)
+      ) {
+        if ((await this.offerOffload(problem, null, st.slideDiskStop, 'continue')) === null) {
+          return null;
+        }
+      }
+    } catch (e) {
+      if (!(e instanceof EngineError) || e.errc !== 'not_found') {
+        reportError(e, 'The solve’s state could not be read');
+      }
+    }
     const advise = (o: SolveOptions): Promise<ResumeAdvice | null> =>
       this.host.store.engine
         .call('sliding.resumeAdvice', { problem, options: o })

@@ -764,9 +764,10 @@ Files in `web/src/renderer/solver/`:
 - `performance.ts`: the Performance Analysis of a sliding solve (once the ends of an Efficiency mode search met, the half of the path being made).
 - `player.ts`: `Player`, the disassembly player.
 - `poses.ts`: `PoseTrack`, a playback's poses in chunks, interpolated (DOM-free).
+- `offload-offer.ts`: the words of the offer to keep a sliding search going with the offload folder when its next move does not fit the cache disk (decision 0051).
 - `problem-note.ts`: the note beside each problem in the Solver's list.
 - `run-card.{ts,css}`: the left card: problems, options, the run.
-- `run-questions.ts`: `RunQuestions`: a run's note at its end, Full Search, optimized paths, Continue in the mode the search was saved in (Efficiency mode, `askContinue`), a search from the start alone, a cache folder that cannot be written.
+- `run-questions.ts`: `RunQuestions`: a run's note at its end, Full Search, optimized paths, Continue in the mode the search was saved in (Efficiency mode, `askContinue`), a search from the start alone, a cache folder that cannot be written, the offload folder offered at a disk stop and at Continue after it (`offerOffload`, decision 0051).
 - `run-text.ts`: a run's words over `RunView`: the tag, the empty scene, the status bar, the counters, Activity and Details (DOM-free).
 - `settings.ts`: the options over a problem's stored `SolverSettings`; `defaultsOf`; the solvers' names.
 - `solutions-card.{ts,css}`: the right card: the list, the player's controls, analysis, Manage.

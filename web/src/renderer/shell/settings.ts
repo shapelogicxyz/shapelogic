@@ -526,6 +526,13 @@ const SET: readonly Page[] = [
         when: () => offloadOn() && prefs.offloadDiskBy === 'Free space',
       },
       {
+        k: 'slideOffloadWhenFull',
+        t: 'Use it when the cache disk is full',
+        d: 'With Efficiency mode, a sliding search keeps only its newest moves, and reads all of them at every move, so none goes to the offload folder while the cache folder’s disk has room. On: when that disk has no room for the next move, the older of them go to the offload folder and are read there, and the search goes on, slower (about 1.5 to 2 times over a 1 Gb network share; little slower on a fast drive). Off: the search stops, saved, and the Solver offers this then.',
+        type: 'sw',
+        when: () => offloadOn(),
+      },
+      {
         k: 'panexDiskGB',
         t: 'Stacking disk space',
         d: 'The disk a stacking search (the Panex Solver) may take for the levels it saves, so Pause and Continue can carry it on. Automatic is half the free space, at most 200 GB. Less disk never stops the search, but keeps fewer levels, so finding the path at the end takes longer. A larger choice is held to what the disk has free.',
@@ -906,15 +913,18 @@ async function refreshStorage(): Promise<void> {
   }
 }
 
-/** Chooses the offload folder in the folder dialog, or (`off`) turns it off. */
-async function changeOffload(off: boolean): Promise<void> {
+/**
+ * Chooses the offload folder in the folder dialog, or (`off`) turns it off.
+ * True when a folder is in use now that was chosen.
+ */
+async function changeOffload(off: boolean): Promise<boolean> {
   const c = await window.slApp.chooseOffloadFolder(off);
   switch (c.status) {
     case 'canceled':
-      return;
+      return false;
     case 'invalid':
       tell(`The offload folder cannot be used: ${c.error} (${c.folder}).`);
-      return;
+      return false;
     case 'done':
       offloadInfo = c.info;
       if (settingsOpen()) {
@@ -925,6 +935,31 @@ async function changeOffload(off: boolean): Promise<void> {
           ? 'No offload folder: the older moves stay in the cache folder'
           : `The offload folder is now ${c.info.folder}`,
       );
+      return c.info.folder !== null;
+  }
+}
+
+/**
+ * The offload folder chosen in the folder dialog (the Solver's offer when a
+ * sliding search's next move does not fit the cache disk, decision 0051):
+ * true when one is in use now.
+ */
+export function chooseOffloadFolder(): Promise<boolean> {
+  return changeOffload(false);
+}
+
+/**
+ * Turns on "Use it when the cache disk is full" (slideOffloadWhenFull,
+ * decision 0051), resolved once the engine has it, so that a Continue after
+ * it searches with it.
+ */
+export async function useOffloadWhenFull(): Promise<void> {
+  setPrefs({ slideOffloadWhenFull: true });
+  if (settingsOpen()) {
+    renderSettings();
+  }
+  if (store !== null) {
+    await store.setEngineSettings({ slideOffloadWhenFull: true });
   }
 }
 

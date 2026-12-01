@@ -110,6 +110,7 @@ describe('the proxy', () => {
       slideOffloadDiskGB: 0,
       slideOffloadDiskPercent: 0,
       slideOffloadMinFreeGB: 0,
+      slideOffloadWhenFull: false,
       panexFolder: '/home/user/Library/Caches/ShapeLogic/panex',
       panexDiskGB: 0,
       searchMemoryGB: 0,

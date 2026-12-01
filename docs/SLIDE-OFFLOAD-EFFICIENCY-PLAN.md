@@ -169,7 +169,7 @@ about 1.137 a move, so an end's levels about 1.29 apart.
 - [x] Stage 0: this plan
 - [x] Stage 1: window levels on the offload folder when the disk is full (core, CLI)
 - [x] Stage 2: the disk stop's sizes and the offer (core, engine, API, CLI)
-- [ ] Stage 3: the offer in the app (front end)
+- [x] Stage 3: the offer in the app (front end)
 - [ ] Stage 4: measured on Board 1, decision 0051, the guide, the demo
 
 ## Stage 0: this plan
@@ -323,6 +323,34 @@ text and choices, prefs, the cache manager's signature), the Settings e2e
 spec.
 
 **Commit message.** `Slide offload efficiency 3: the app offers the offload folder when the next level won't fit`
+
+Done (2026-11-30): `just app-gen`; `run-questions.ts` `offerOffload`: at the
+end of a run (`tellNote`) a paused sliding solve whose `slideDiskStop.offload`
+is true gets the dialog "Cache Disk Full" (the note, then
+`offload-offer.ts`'s words: what the next move needs and what the disk has,
+up to how much would move, the slowdown, and the folder with its free space
+or that one is to be chosen) with Stop and Keep Going (Slower) or Choose
+Offload Folder…; yes chooses the folder when none is set
+(`settings.ts` `chooseOffloadFolder`), turns on the setting and waits until
+the engine has it (`useOffloadWhenFull`), then continues the solve.
+`askContinue` asks the same first (Cancel, Continue, Keep Going) while the
+setting or the folder is missing. Settings ▸ Solver (under the offload
+folder's disk rows, shown with a folder): the switch "Use it when the cache
+disk is full" (`prefs.ts` `slideOffloadWhenFull`, the one engine setting
+that is on or off, in `engineSettingsOf` and `prefsOfEngine`). The cache
+manager takes `BTSLSV07` as the mode's. The fake engine's sessions recorded
+again (the new setting and `slideDiskStop` in the replies). A map line for
+`offload-offer.ts`.
+Tests: `offload-offer.test.ts` (sizes in words; the text by the free space
+and by the limit, with a folder, none, one not connected);
+`cache-files.test.ts` (a `BTSLSV07` search beside one kept with the mode
+off is the mode's item, its moved levels with it, deleted together);
+`app.test.ts` (the setting both ways); `bridge.test.ts`; `cache.e2e.ts`
+(the switch hidden without a folder, turned on, the engine told, reset).
+Runs: `just app-check` clean; `just app-test` 71 files, 712 tests, 30 s;
+`npx playwright test tests/e2e/cache.e2e.ts` 6 passed, 9 s. Not tested end
+to end: the dialog itself (no test board stops where moving would help:
+stage 2's note); its words and choices are unit-tested.
 
 ## Stage 4: measured on Board 1, decision 0051, the guide, the demo
 

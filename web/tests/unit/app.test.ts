@@ -751,6 +751,7 @@ describe('the stored settings read back', () => {
         slideOffloadDiskGB: 0,
         slideOffloadDiskPercent: 0,
         slideOffloadMinFreeGB: 0,
+        slideOffloadWhenFull: true,
         panexFolder: '',
         panexDiskGB: 20,
         searchMemoryGB: 4,
@@ -768,7 +769,12 @@ describe('the stored settings read back', () => {
       slideOffloadMinFreeGB: 0,
       slideDiskBy: 'Size',
       offloadDiskBy: 'Size',
+      slideOffloadWhenFull: true,
       panexDiskGB: 20,
+    });
+    // the one engine setting that is on or off (decision 0051)
+    expect(engineSettingsOf({ slideOffloadWhenFull: true })).toEqual({
+      slideOffloadWhenFull: true,
     });
   });
 
@@ -817,6 +823,7 @@ describe('the stored settings read back', () => {
         slideOffloadDiskGB: 0,
         slideOffloadDiskPercent: 0,
         slideOffloadMinFreeGB: 100,
+        slideOffloadWhenFull: false,
         panexFolder: '',
         panexDiskGB: 0,
         searchMemoryGB: 0,

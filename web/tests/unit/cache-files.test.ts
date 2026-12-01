@@ -350,6 +350,32 @@ describe('the offload folders (decision 0050)', () => {
     expect(r2.ok && r2.items).toEqual([]);
   });
 
+  it('lists an Efficiency mode search with window levels moved as the mode’s, with them (BTSLSV07)', async () => {
+    const off = join(dir, 'nas', 'ShapeLogic', 'sliding');
+    // carried on in Efficiency mode from a search kept with it off, some of
+    // the window's levels moved to the offload folder
+    const kept = search(f.slide, S1, 10);
+    const win = search(f.slide, S2, 100);
+    writeFileSync(join(kept, 'state.bin'), 'BTSLSV02');
+    utimesSync(join(kept, 'state.bin'), 1000, 1000);
+    writeFileSync(join(win, 'state.bin'), 'BTSLSV07');
+    utimesSync(join(win, 'state.bin'), 2000, 2000);
+    const moved = search(off, S2, 1000, false);
+    const links = new CacheLinks(dir);
+    await links.record({ folders: [kept, win], path: null, name: 'Heart', problem: 'Board 1' }, f);
+    const items = await listItems(f, rescue, links, [off]);
+    expect(items.map((i) => i.title).sort()).toEqual([
+      'Paused sliding solve of Heart, Board 1, in Efficiency mode',
+      'Paused sliding solve of Heart, Board 1, kept with Efficiency mode off',
+    ]);
+    const mode = items.find((i) => i.title.endsWith('in Efficiency mode'));
+    expect(mode?.about).toContain('in the offload folder');
+    const r = await deleteItem(mode?.id ?? '', f, rescue, links, never, [off]);
+    expect(r.ok).toBe(true);
+    expect(existsSync(win) || existsSync(moved)).toBe(false);
+    expect(existsSync(kept)).toBe(true);
+  });
+
   it('lists nothing of an offload folder that is not there', async () => {
     search(f.slide, S1, 10);
     const items = await listItems(f, rescue, new CacheLinks(dir), [join(dir, 'unplugged')]);
