@@ -29,15 +29,29 @@ cells. All three problems share the start (top row blocks 4 7 1 6, bottom
 
 | Challenge | Problem in the file | Goal | What is known of its difficulty |
 |---|---|---|---|
-| Board 1 | `Board 1 - Start / Goal` (no uid in this copy) | top 5 6 7 8, bottom 1 2 3 4, each piece in its own block, both Holes in the Heart | No known solution. The solver searched it from both ends to 208 moves (104 + 104, 1.41 x 10^11 arrangements, 35 hours) without the ends meeting (docs/SLIDE-EFFICIENCY-PLAN.md, Context and stage 11), so the shortest path is over 208 moves as the solver counts them, under optimized paths (decision 0029). |
-| Board 2 | `Board 2 - Start / Goal` (uid e418d6f34b33bfea) | **the same start and goal as Board 1, cell for cell** in this copy | Same as Board 1. Never searched (state 0). See question 1. |
-| Board 3 | `Board 3 - Start / Goal` (uid 64ff9e67b8082149) | top 7 5 3 1 holding 8 7 6 5, bottom 8 6 4 2 holding 4 3 2 1, Holes in the Heart | No known solution; never searched. A different permutation of the same pieces, so expect the same order of depth (over 200 moves); nothing measured. |
+| Board 1 | `Board 1 - Start / Goal` (no uid in this copy) | top 5 6 7 8, bottom 1 2 3 4, each piece in its own block, both Holes in the Heart | No optimal solution found by computer with a breadth-first search; people have solved it by hand. |
+| Board 2 | `Board 2 - Start / Goal` (uid e418d6f34b33bfea) | top 5 6 7 8 holding 4 3 2 1, bottom 1 2 3 4 holding 8 7 6 5, Holes in the Heart (the user's corrected file of 2026-12-01; before it, Board 2 was Board 1 cell for cell) | No optimal solution found by computer with a breadth-first search; people have solved it by hand. |
+| Board 3 | `Board 3 - Start / Goal` (uid 64ff9e67b8082149) | top 7 5 3 1 holding 8 7 6 5, bottom 8 6 4 2 holding 4 3 2 1, Holes in the Heart | No optimal solution found by computer with a breadth-first search; people have solved it by hand. |
 
-So these are not easy, medium and hard: they are three open problems.
-The page says so, and that is the hook: the first human solve of a board
-is the first known path and an upper bound the solver has not reached.
+**Credit** (the user's text, 2026-12-01), on the play page, the
+`/challenge/` page and the puzzle file's download:
+
+> Minoru Abe (Puzzle Designer): A Japanese sliding block puzzle designer
+> and craftsman known for creating complex, high-move puzzles such as
+> Climb 15 and Angel & Satan. Browse his designs in the
+> [Minoru Abe Gallery](https://puzzleworld.org/SlidingBlockPuzzles/gallery.htm).
+
+The play page may shorten it to "Puzzle by Minoru Abe" with the gallery
+link, keeping the full text on `/challenge/`.
+
+So these are not easy, medium and hard: they are three hard boards whose
+shortest solution is unknown. People have solved them by hand; no
+computer has found an optimal solution with a breadth-first search. The
+page says exactly that (the user's wording, 2026-12-01), and never that
+no one has solved them. The hook is the shortest solve: each leaderboard
+is a race for fewest moves.
 The leaderboard may stay empty for a long time; the page must read well
-that way ("No one has solved Board 3 yet").
+that way ("No solves recorded here yet").
 
 ### What exists to build on
 
@@ -129,6 +143,20 @@ earlier solve. Every accepted solve is a row (names are not identities),
 but the same counted path is accepted once per puzzle version (later
 copies are refused as duplicates), so each row is a distinct legal path.
 
+**Solves over 1000 moves are not recorded** (the user, 2026-12-01). A
+solve whose counted path is longer than its challenge's `recordLimit`
+(1000 for the three boards; a small number for the test challenge, so the
+specs can cross it) still ends the game: the pieces on the goal are
+solved, the timer stops, and the page congratulates the player. But
+nothing goes to the server: no submit, no verification, no row, no name
+asked. The counted path decides, as the move counter shows it at the
+solve, so a player who undoes back to 1000 or under is recorded again.
+While the counter is over the limit, a quiet line under it says "Over
+1000 moves: this solve will not be recorded". The server refuses a record
+over the limit (422 `over_limit`) after deriving the path and before
+checking any move, so it never verifies more than 1000 moves. This also
+keeps verification well inside the free plan's 10 ms of CPU.
+
 **The solve record** (`shapelogic-challenge-solve`, version 1,
 `web/src/challenge/solve-format.ts`):
 
@@ -153,8 +181,8 @@ it. Conversion to `.slmoves` (`moves-file.ts`) is a function of the module.
 Limits: 20,000 log entries, 512 KB of body; a later version may add 3D
 shifts (a version bump, never a reinterpretation).
 
-**Every solve is recorded at once; the name comes after.** At the solve the
-page submits the record with no name; the reply carries the rank and an
+**Every solve within the limit is recorded at once; the name comes after.**
+At such a solve the page submits the record with no name; the reply carries the rank and an
 edit token (an HMAC of the solve id, valid 24 hours). The congratulations
 dialog then lets the player set a name (one `PATCH`). Skip leaves it as
 "Anonymous". The page says before play that solves are recorded and
@@ -193,7 +221,7 @@ API (`/v1`):
 | Method | Path | What |
 |---|---|---|
 | POST | `/v1/start` | `{challenge, puzzle}` → `{token}` |
-| POST | `/v1/solves` | a record (and `token` when it has one) → 201 `{id, moves, durationMs, timed, rank, total, editToken}`; 422 `{reason, at}` (unknown challenge or puzzle version, a bad log, an illegal move at `at`, not solved, a duplicate, too fast); 413; 429 |
+| POST | `/v1/solves` | a record (and `token` when it has one) → 201 `{id, moves, durationMs, timed, rank, total, editToken}`; 422 `{reason, at}` (unknown challenge or puzzle version, a bad log, over the move limit, an illegal move at `at`, not solved, a duplicate, too fast); 413; 429 |
 | PATCH | `/v1/solves/:id` | `{name, editToken}` → 200, or 422 for a refused name |
 | GET | `/v1/leaderboard/:challenge?limit=10&offset=0` | the current puzzle version's rows and `total`; cached 60 s |
 | GET | `/v1/solves/:id/rank` | `{rank, total}` |
@@ -211,7 +239,7 @@ deleted after 30 days by a lifecycle rule).
 
 **Abuse.** The client is untrusted: the server re-derives the path from
 the log and verifies every move with the rules module before anything is
-stored. Bodies over 512 KB are refused before parsing (`Content-Length`,
+stored. A path over `recordLimit` is refused before any move is checked. Bodies over 512 KB are refused before parsing (`Content-Length`,
 then a counted read). Rate limits per IP with the Workers rate-limiting
 binding: 10 submits and 20 starts a minute, 120 reads a minute; reads also
 go through the Cache API. A global cap of accepted solves a day per
@@ -226,7 +254,8 @@ Cloudflare); Workers Logs, if on, carry no request bodies or IPs.
 solve survives a reload), the player's last name, their solve ids and
 edit tokens, a pending submission. The challenge page states, before play
 and in `/challenge/#privacy`: what is published (the name typed, the
-moves and their timings, the date, the app version), that it is public
+moves and their timings, the date, the app version; a solve over 1000
+moves is neither sent nor published), that it is public
 and may be used for research under the data license (question 6), that
 nothing else is collected, that Cloudflare processes requests (link to its
 policy), and how to ask for a name to be removed.
@@ -253,13 +282,13 @@ registry only when built with `--test`, and the Worker accepts it only when
 |---|---|---|
 | Workers | 100,000 requests a day; 10 ms CPU a request; Worker about 3 MB compressed; 128 MB memory; static asset requests free | an API call per start, solve, name, leaderboard view, replay |
 | D1 | about 5 million rows read and 100,000 rows written a day; 5 GB in all, a smaller limit per database | one row a solve; leaderboard reads through a 60 s cache |
-| R2 | 10 GB-month stored, 1 million class A and 10 million class B operations a month, no egress fee. Turning R2 on is believed to need a payment method on the account even at $0 | a record of 2,000 moves is about 30 KB raw, under 10 KB gzipped |
+| R2 | 10 GB-month stored, 1 million class A and 10 million class B operations a month, no egress fee. Turned on by the user (2026-12-01) | a record of 2,000 moves is about 30 KB raw, under 10 KB gzipped |
 | Rate limiting binding | included on Workers plans; counts per Cloudflare location, approximate | per-IP limits above |
 | Workers Builds | a monthly allowance of build minutes, one build at a time | one build per API change |
 
 ## How the orchestrator works
 
-As in docs/SLIDE-EFFICIENCY-PLAN.md: one subagent a stage, in order, the
+One subagent a stage, in order, the
 orchestrator doing none of the stage's work. Spawn with `subagent_type:
 "general-purpose"` and the stage's **Model** ("Opus 5.5 High" is `model:
 "opus"`, `effort: "high"`; "Fable 5.2 High" is `model: "fable"`, `effort:
@@ -269,10 +298,14 @@ first. Do the stage's Work, run its Tests, tick its box and add its Done
 line. Do not commit. Report: files changed, tests run with results and
 times, anything unrun and why, decisions made, anything that grew, and the
 commit message." Check the box, the Done line and `git status --short`
-when it returns; stop after every stage with two to five lines, the **Try
-it** and the commit message, and wait for the user. Stages marked **the
-user** are the user's hands on the Cloudflare dashboard or `wrangler`; the
-orchestrator prints the commands and waits.
+when it returns, and run the stage's quick tests again. If a test fails,
+send it back to the same agent to fix before committing. Then commit the
+stage on `feature/challenge` with its message and go on to the next stage
+(the user, 2026-12-01: do not stop unless the user's input is needed;
+never push or merge). Stop only for a question the plan cannot answer or
+for a stage marked **the user**: those are the user's hands on the
+Cloudflare dashboard or `wrangler`, so the orchestrator prints the
+commands and waits.
 
 ## Rules for every stage
 
@@ -310,7 +343,7 @@ orchestrator prints the commands and waits.
 
 ## Status
 
-- [ ] Stage 0: worktree; the user's Cloudflare account steps begin (Opus 5.5 High; **the user**)
+- [x] Stage 0: worktree; the user's Cloudflare account steps begin (Opus 5.5 High; **the user**). Account steps 1 to 4 done by the user on 2026-12-01 (see Stage 0)
 - [ ] Stage 1: the puzzle frozen: shipped copy, snapshot, registry (Opus 5.5 High)
 - [ ] Stage 2: the play rules in TypeScript, parity with the engine (Fable 5.2 High)
 - [ ] Stage 3: the solve record, names, the log to a path (Opus 5.5 High)
@@ -330,7 +363,9 @@ orchestrator prints the commands and waits.
 | 3 | Medium | Opus 5.5 High | pure functions with exact tests |
 | 4 | Medium | Opus 5.5 High | UI on the existing board; mistakes show on screen |
 | 5 | High | Fable 5.2 High | the trust boundary: verification, limits, tokens |
-| 6, 7 | Medium | Opus 5.5 High | UI and wiring |
+| 6 | Medium | Opus 5.5 High | UI and wiring |
+| 7 | Medium | Opus 5.5 High | UI and wiring |
+| Checkpoint | High | Fable 5.2 High | a fresh reviewer of the trust boundary; its fixes go to a new agent of the reviewed stage's model (Fable 5.2 High for stages 2 and 5, Opus 5.5 High for 3 and 6) |
 | 8 | Low | Opus 5.5 High | commands and a smoke test |
 | 9 | Low | Opus 5.5 High | docs and a script |
 
@@ -343,10 +378,12 @@ beside stages 1 to 7.
 
 **Work.**
 - `git worktree add -b feature/challenge ../feature_challenge main` from the
-  repo base; move this plan there (it is untracked in the repo base: copy,
-  then delete the original). `just app-install` in the worktree.
-- Print the user's steps (below, "Setup") 1 to 4 and wait only for the
-  answers to "Questions for the user" that stage 1 needs (question 1).
+  repo base. Main has this plan only as committed in 83289fc; the later
+  edits were uncommitted in the repo base's working tree, so they were
+  carried over from there into the worktree, and the repo base's copy was
+  restored to 83289fc's. Edit the plan in the worktree from now on. `just
+  app-install` in the worktree.
+- The user's steps 1 to 4 below are done; question 1 is answered.
 
 **The user, by hand (any time before stage 8).**
 1. A Cloudflare account (the site's account) and `npx wrangler login`.
@@ -356,6 +393,27 @@ beside stages 1 to 7.
    `database_id` to the orchestrator (it goes into
    `site/challenge-api/wrangler.jsonc` in stage 5; it is not a secret).
 
+Done (2026-12-01, the user): steps 1 to 4. R2 is on and the bucket
+`shapelogic-challenge` exists. The D1 database `shapelogic-challenge` has
+`database_id` `9813cf70-9b9c-458b-85ac-bdf46161e861`. The binding names in
+wrangler's printed snippets (`shapelogic_challenge` for both) are only its
+suggestion: binding names live in `wrangler.jsonc` and the code, and stage
+5 picks its own (two bindings cannot share a name).
+
+Done (2026-12-01): `git worktree add -b feature/challenge
+../feature_challenge main` at 5028fa1 (main's head, after 83289fc). The
+plan's uncommitted edits in the repo base (Board 2 corrected, the credit,
+the 1000-move limit, the Cloudflare steps done, the answered questions,
+the wording, the agents) were copied over the worktree's copy (`cmp`:
+identical), then the repo base's copy was restored with `git checkout`, so
+those edits live only on this branch. `just app-install` (`npm ci`): 4.8 s,
+with Node 26.13.0 and npm 11.20.0 (newer than the Node 22 the plan names;
+nothing failed). npm's allowScripts left the install scripts of esbuild,
+fsevents and electron-winstaller unrun; esbuild runs without them (checked
+with a transform). Electron's binary was not checked: no stage before 4
+launches it. Tests: none, as planned. Differs from the stage: the plan
+came from the repo base's working tree, not from the commit.
+
 **Tests.** None.
 
 **Try it.** `git -C ../feature_challenge log --oneline -1`.
@@ -364,13 +422,13 @@ beside stages 1 to 7.
 
 ## Stage 1: the puzzle frozen
 
-**Model:** Opus 5.5 High. **Needs** the answer to question 1 for Board 2;
-until then it freezes Boards 1 and 3 and leaves `heart8-b2` out of the
-registry (a corrected file is then `heart8-v2`, all three boards).
+**Model:** Opus 5.5 High. The source is the user's corrected
+`tmp/Abe.1 to 8 Heart.xmpuzzle` (2026-12-01, Board 2 with its own goal):
+all three boards go into `heart8-v1`.
 
 **Work.**
 - `site/public/challenge/puzzles/heart8-v1.xmpuzzle`: the user's file with
-  the paused search's data removed (each problem's `state`, counts, times,
+  any saved solver data removed (each problem's `state`, counts, times,
   `slideLevelMs`, `<assembler>`, `<pending>`, `<result>`'s solutions), every
   problem given its uid (decision 0044; Board 1 has none in the tmp copy),
   opened and saved once through the release engine (`document.openBytes`,
@@ -383,13 +441,15 @@ registry (a corrected file is then `heart8-v2`, all three boards).
   (more than one layer, variable cells, partial nesting, vertical moves,
   nested slides off).
 - `web/src/challenge/challenges.ts`: the three challenges (`heart8-b1`,
-  `-b2`, `-b3`, titles "8 Heart: Board 1" and so on), and a test challenge
+  `-b2`, `-b3`, titles "8 Heart: Board 1" and so on, `recordLimit` 1000),
+  and a test challenge (its `recordLimit` a little over its known
+  solution's length, so a spec can solve it both within and over the limit)
   from a small nested fixture (`tests/data/puzzles/sliding/slide_pocket_nested.xmpuzzle`
   or `slide_relaxed_heart.xmpuzzle`, whichever has a goal reachable in under
   ten moves with `--nested-slides`; say which and its length), marked
   `test: true`.
 - A check that refuses two challenges with the same start and goal (it
-  fails today on Boards 1 and 2 unless question 1 changes the file).
+  would have caught the old file's Board 2).
 
 **Tests.** `web/tests/unit/challenge/registry.test.ts`: each snapshot's
 `sha256` equals its shipped file's, ids unique, no two challenges alike.
@@ -454,6 +514,12 @@ added time: under 20 s in `just app-test`.
   rules, so Undo, Redo, Restart and merges are the app's), `verify(record,
   snapshot)` → `{moves, actions, durationMs, pathHash}` or `{reason, at}`
   (also the 100 ms floor between moves and `t` non-decreasing), `toSlmoves`.
+  `verify` derives the counted path first and refuses it as `over_limit`
+  when it is longer than the challenge's `recordLimit`, before any move is
+  checked with the rules. If `game.ts` cannot build the path without the
+  rules (read it first), say so in the Done line and keep the order as
+  close to this as the code allows. `isRecordable(challenge, moves)` is the
+  one test the page and `verify` share.
   `pathHash`: SHA-256 of the counted path's canonical text (Web Crypto,
   present in the browser, Node and Workers).
 - `web/src/challenge/names.ts`: `cleanName` → the name or a refusal reason,
@@ -462,7 +528,10 @@ added time: under 20 s in `just app-test`.
 **Tests.** `web/tests/unit/challenge/solve-format.test.ts` (round trips;
 each limit; Undo then a new move drops the redo branch; a merged move of
 no distance disappears; the count equals `game.ts`'s for the same actions;
-a record that ends off the goal is refused; `toSlmoves` output is taken by
+a record that ends off the goal is refused; a path of `recordLimit` moves
+is accepted and one of `recordLimit + 1` refused as `over_limit` without a
+rules call (a spy on the rules module); Undo back to the limit makes a
+long game recordable again; `toSlmoves` output is taken by
 `moves-file.ts`'s `parse` and `matchStart`). `names.test.ts` (allowed and
 refused names, folding, Unicode). Expected: under 2 s added.
 
@@ -493,6 +562,8 @@ refused names, folding, Unicode). Expected: under 2 s added.
   suggested on narrow screens), the Carry toggle for Shift.
 - On the solve: the board says Solved, the timer stops, `aria-live`
   announces it (the dialog itself is stage 6).
+- Past `recordLimit`, the line under the counter "Over 1000 moves: this
+  solve will not be recorded" (gone again when Undo brings the count back).
 - `npm run challenge` (`web/tools/build-challenge.ts`: Vite, then
   `manifest.json` with the version and an inputs hash; `--test` adds the
   test challenge and writes to a scratch folder instead); `just
@@ -516,8 +587,7 @@ the counter and the timer; Undo, Redo, Restart; reload keeps the game.
 
 ## Stage 5: the API Worker
 
-**Model:** Fable 5.2 High. **Needs** the `database_id` from stage 0 (a
-placeholder works until stage 8).
+**Model:** Fable 5.2 High. The `database_id` is in stage 0's Done line.
 
 **Work.**
 - `site/challenge-api/`: `package.json` (wrangler, vitest,
@@ -536,20 +606,24 @@ placeholder works until stage 8).
   `site/challenge-api` (paths: `site/challenge-api/**`, `web/src/challenge/**`).
 - `just challenge-api-test`, `just challenge-api-dev`.
 - Decision record B, `docs/decisions/00NN-challenge-solves.md`: the
-  record format, every solve recorded then named, ranking, the trust
+  record format, every solve within the 1000-move limit recorded then
+  named (and why longer ones are not), ranking, the trust
   boundary and the checks, tokens and what they do not prove, storage
   layout, privacy, limits.
 
 **Tests.** `site/challenge-api/test/*.test.ts` in workerd with local D1 and
 R2: a valid test-challenge solve stored (row and object) with its rank; an
-illegal move refused with `at` and kept under `rejected/`; not solved; a
+illegal move refused with `at` and kept under `rejected/`; a path over
+`recordLimit` refused as `over_limit` with nothing stored; not solved; a
 duplicate path; a log over the limit and a body over 512 KB (413 before
 parsing); a wrong puzzle version; a token reused; a time shorter than the
 token allows; too fast between moves; a refused name; `PATCH` with a bad
 or expired edit token; the leaderboard's order with ties (moves, timed,
 time, date) and hidden rows; CORS from an allowed and a refused origin; the
-rate limiter answering 429 (stubbed); the daily cap. CPU: verify a
-5,000-move record in workerd and record the time against the 10 ms limit.
+rate limiter answering 429 (stubbed); the daily cap. CPU, in workerd,
+recorded against the 10 ms limit: the worst accepted record (1000
+counted moves in a 20,000-entry log, with hashing and gzip) and the worst
+refused one (20,000 entries over the limit).
 Expected: about 10 s.
 
 **Try it.** `just challenge-api-dev`, then `curl -s localhost:8787/v1/health`.
@@ -573,13 +647,20 @@ Expected: about 10 s.
   **Save name**, **Skip**, **Download my moves**, **See the leaderboard**;
   the offline state with **Retry**. It works with a keyboard alone and at
   phone width.
+- A solve over `recordLimit`: no start token is needed for it and nothing
+  is submitted or queued. The same dialog says "Solved in N moves" with
+  the time and "Solves over 1000 moves are not recorded on the
+  leaderboard", with no name field and no rank; **Download my moves**
+  (local only) and **Close**.
 
 **Tests.** `web/tests/challenge/submit.spec.ts` against `wrangler dev
 --local` with `ALLOW_TEST_CHALLENGE=1` and a scratch `--persist-to`
 folder (started by the config's `webServer`): solve the test challenge,
 the dialog opens with focus in the name field, a refused name says why, a
 good name saves, the rank shows; with the API stopped the dialog offers
-Retry, and a reload submits the pending solve once. axe-core
+Retry, and a reload submits the pending solve once; a solve over the test
+challenge's `recordLimit` shows the unrecorded dialog with no name field
+and makes no request to `/v1/solves`. axe-core
 (`@axe-core/playwright`) finds no violation in the open dialog. Expected:
 about 30 s for the challenge specs.
 
@@ -595,12 +676,14 @@ about 30 s for the challenge specs.
 **Work.**
 - `site/src/pages/challenge/index.astro` (in the landing page's style, not
   a Starlight doc page): what the challenge is (three boards of 8 Heart,
-  nested slides, no known solution, the solver's 208-move search, the
-  first human solve as research), how moves are counted, the three cards
+  nested slides, "no computer has found an optimal solution with a
+  breadth-first search", the shortest solves as research; never "no one
+  has solved it"), how moves are counted (and that solves
+  over 1000 moves are not recorded), the three cards
   (a static picture of each goal, "Play" to `/challenge/play/?c=…`, a
   download of the puzzle file), the leaderboards (top 10 each, fetched on
   the client; "Your best: #57, 412 moves" from the ids in `localStorage`;
-  "No one has solved this yet"; "Leaderboard unavailable"), the credit, and
+  "No solves recorded here yet"; "Leaderboard unavailable"), the credit, and
   `#privacy`. `site/src/pages/challenge/leaderboard.astro` (`?c=`, 50 a
   page). A card or line on the landing page linking `/challenge/`.
 - The replay mode of the play page: `?c=<id>&replay=<solveId>` fetches the
@@ -623,11 +706,14 @@ order, "your best" row, the replay plays to the goal, the API down state.
 
 **Model:** Fable 5.2 High, a fresh agent that wrote none of it. Review
 stages 2, 3, 5 and 6 (the diff from the branch point) for: a record the
-server accepts that is not a legal solve; a legal solve the page allows
+server accepts that is not a legal solve; a record over `recordLimit` that
+is stored or has its moves checked, or a page that submits one; a legal solve the page allows
 that the server refuses; injection in names (D1 parameters, rendering);
 limits bypassed (chunked bodies, huge numbers, deep arrays); token
 forgery or reuse; CORS; what is logged; free-tier exhaustion by one
-client. Findings only; fixes by a new agent of the reviewed stage's model.
+client. Findings only; fixes by a new agent of the reviewed stage's model:
+Fable 5.2 High for findings in stages 2 and 5, Opus 5.5 High for stages 3
+and 6.
 
 ## Stage 8: go live
 
@@ -698,8 +784,8 @@ challenge specs once, `just challenge-api-test`.
 
 | Step | Who | When |
 |---|---|---|
-| Account, `wrangler login`, R2 on, bucket, D1 database, `database_id` to the plan | the user | stage 0, any time before 8 |
-| Domain choice (`api.shapelogic.xyz`), zone on Cloudflare | the user | before 8 |
+| Account, `wrangler login`, R2 on, bucket, D1 database, `database_id` to the plan | the user | done 2026-12-01 |
+| Domain choice (`api.shapelogic.xyz`), zone on Cloudflare | the user | done 2026-12-01 |
 | Migrations, `TOKEN_SECRET`, first deploy, lifecycle rule, Workers Builds project | the user | stage 8 |
 | Name moderation (`just challenge-hide <id>`), research export | the user, as needed | after go-live |
 | Code, schema, scripts, tests, local dev, the smoke test | the stages | 1 to 9 |
@@ -710,22 +796,25 @@ challenge specs once, `just challenge-api-test`.
   niche puzzle's traffic, but each leaderboard view is a request: the
   `/challenge/` page fetches all three leaderboards in one call
   (`GET /v1/leaderboard/all`) if stage 7 finds three calls wasteful. D1
-  writes are one per solve. R2 needs a payment method on file (verify);
-  without one, records go into a D1 BLOB column (question 3).
+  writes are one per solve. Since 2026-09-01, D1 on the free plan refuses
+  queries past the daily row limits instead of billing.
 - **Verification CPU.** 10 ms a request on the free plan. The port's
   replay is a small flood per move on a packed board; stages 2 and 5
-  measure it. If a 20,000-entry log does not fit, lower the log limit
-  first, then consider the Workers Paid plan.
+  measure it. Only solves of 1000 moves or fewer are checked move by move
+  (stage 2's target, 5 ms per 5,000 moves, makes that about 1 ms). What
+  is left is building the path from a 20,000-entry log, hashing and gzip.
+  If those do not fit, lower the log limit first, then consider the
+  Workers Paid plan.
 - **Drift between the port and the engine.** A rule change in core
   (sliding play) must be followed by the parity test; it runs in `just
   app-test`, so it fails the next front-end run. Refused records kept 30
   days show a drift in production.
-- **Spam.** Each row is a distinct legal path of an open problem, so the
-  realistic attack is a flood of long variations of one known solve: rate
-  limits, the daily cap and moderation bound it; Turnstile is the next
-  step.
-- **Nobody solves it.** Over 200 moves on a board where most moves only
-  shuffle pieces between pockets may defeat everyone. The page stands
+- **Spam.** Each row is a distinct legal path, so the realistic attack
+  is a flood of long variations of one known solve, each at most 1000
+  moves: rate limits, the daily cap and moderation bound it; Turnstile is
+  the next step.
+- **Few solves here.** A long solve on a board where most moves only
+  shuffle pieces between pockets may defeat most visitors. The page stands
   without a leaderboard; question 8 offers a warm-up.
 - **Data loss.** D1 and R2 are durable; `just challenge-export` is the
   backup the user can run.
@@ -737,26 +826,22 @@ other puzzles or puzzle types (the registry allows more later); submitting
 from the desktop app; keyboard-only piece moves (the dialog and the page's
 controls are keyboard accessible; the board stays pointer and touch, as in
 the app); translations; a public automatic data dump (the export script
-only); hiding the solver's results for 8 Heart from the app or the docs.
+only).
 
 ## Questions for the user
 
-1. **Board 2 is the same as Board 1** (start and goal alike, cell for
-   cell, in `tmp/Abe.1 to 8 Heart.xmpuzzle`; v2.1's notes mention two
-   such problems on purpose, for separate saved searches). Which goal
-   should Board 2 have? Default: stage 1 waits for a corrected file (its
-   check refuses two challenges alike), and stages 2 to 7 can go on with
-   Boards 1 and 3 meanwhile.
-2. **The API's address.** Default `api.shapelogic.xyz`, with shapelogic.xyz's
-   DNS on Cloudflare.
-3. **R2 and a payment method.** R2 may need a card on the account even at
-   no cost. Default: add it and use R2 as asked; otherwise records go in D1.
+1. ~~Board 2 is the same as Board 1.~~ Answered 2026-12-01: the user
+   corrected the file; Board 2's goal is Board 1's blocks with the pieces
+   reversed (see The puzzles).
+2. ~~The API's address.~~ Answered 2026-12-01: `api.shapelogic.xyz`;
+   shapelogic.xyz's DNS is on Cloudflare.
+3. ~~R2 and a payment method.~~ Answered 2026-12-01: R2 is on and its
+   bucket made; records go in R2 as planned.
 4. **Anonymous rows.** Default: a solve without a name is listed as
    "Anonymous".
-5. **Credit and permission.** The page credits the puzzle's designer.
-   Default: the user gives the credit line and confirms the design may be
-   published as an online challenge (the demo already ships two Abe
-   puzzles without a credit).
+5. ~~Credit and permission.~~ Answered 2026-12-01: the user gave the
+   credit (in The puzzles) and with it the go-ahead to publish the design
+   as an online challenge.
 6. **License of the published solves.** Default CC0 for move lists and
    times (names are shown but not part of the dataset's license).
 7. **Ranking.** Default: fewest moves, then timed before untimed, then
@@ -764,5 +849,7 @@ only); hiding the solver's results for 8 Heart from the app or the docs.
 8. **A warm-up.** Default none (the user fixed the three). A fourth,
    unranked practice board (6 Heart, from the demo) would teach nested
    moves; say if wanted.
-9. **Saying what the solver found.** Default: the page states the 208-move
-   search with no meeting on Board 1.
+9. ~~Saying what the solver found.~~ Answered 2026-12-01: the pages say
+   no computer has found an optimal solution with a breadth-first search.
+   People have solved the boards by hand, so nothing says no one has
+   solved them.
