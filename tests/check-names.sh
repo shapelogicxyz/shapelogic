@@ -77,8 +77,9 @@ allow=(
   '*  BTSLSV01'      # a slide search's state.bin, one end and both
   '*  BTSLSV02'
   '*  BTSLSV03'      # and of a search that keeps a window of levels
-  '*  BTSLSV04'      # and of one whose two ends met
+  '*  BTSLSV04'      # and of one whose two ends met, before the halves were searched on the board
   '*  BTSLSV05'      # and of one with levels in an offload folder (decision 0050)
+  '*  BTSLSV06'      # and of one whose two ends met, with the halves searched on the board
   # signatures the readers must refuse
   'tests/unit/*  BTSOLVE1'
   'tests/unit/*  BTSLKEY4'

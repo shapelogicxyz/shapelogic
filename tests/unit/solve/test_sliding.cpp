@@ -2960,19 +2960,21 @@ TEST_CASE("sliding: a solve of the relaxed puzzle keeps its path replayed, with 
   const std::vector<LogLine> log = solver->takeLog();
   CHECK(std::any_of(log.begin(), log.end(), [](const LogLine& l) {
     return l.text.starts_with("A start layout slides to the goal in 3 moves") &&
-           l.text.find("relaxed; 2 moves in the relaxed puzzle, 1 added on the board") !=
+           l.text.find("relaxed; 2 moves in the relaxed puzzle, 1 more on the board") !=
                std::string::npos;
   }));
   // the note: how far the solution may be from the shortest
   const std::string note =
-      "Efficiency mode found the solution in the relaxed puzzle, where a small piece alone in a "
-      "cell may be anywhere in it, and made its path one of the board's own moves: its 2 moves "
-      "there needed 1 move more on the board, so the solution of 3 moves may be up to 1 move "
-      "longer than the shortest.";
+      "Efficiency mode found the solution through the relaxed puzzle, where a small piece alone "
+      "in a cell may be anywhere in it: the goal is 2 moves from the start there, and the "
+      "solution, every step a move of the board, has 3, so it may be up to 1 move longer than "
+      "the shortest.";
   CHECK(solver->note() == note);
 
   // Efficiency mode: the relaxed puzzle with a window of levels and ranked
-  // keys, the path made of its halves and replayed; the same solution and note
+  // keys, the path made of its halves searched on the board (and the
+  // relaxed puzzle's, replayed, where those have more moves); the same
+  // solution and note
   pr.removeAllSolutions();
   o.sliding.relaxed = false;
   o.sliding.efficiency = true;
@@ -2986,7 +2988,7 @@ TEST_CASE("sliding: a solve of the relaxed puzzle keeps its path replayed, with 
   CHECK(efficient->note() == note);
   const std::vector<LogLine> told = efficient->takeLog();
   CHECK(std::any_of(told.begin(), told.end(), [](const LogLine& l) {
-    return l.text.starts_with("The path is made of two halves: ");
+    return l.text.starts_with("The path is made of two halves searched on the board itself");
   }));
 }
 

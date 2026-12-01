@@ -57,10 +57,16 @@ constexpr std::array<char, 8> kStateMagicWindow = {'B', 'T', 'S', 'L', 'S', 'V',
 // A search with a window of levels whose two ends met (SavedSearch::met):
 // after the two flags the window and the repeats at its edge, the ends'
 // depths, the arrangement they met at, the pieces kept as one, and the
-// first half of the path when it is made; no level is named. A name of its
-// own, so that a build from before the halves takes the state for none of
-// its own.
-constexpr std::array<char, 8> kStateMagicMet = {'B', 'T', 'S', 'L', 'S', 'V', '0', '4'};
+// paths made of the halves so far (the first half searched on the board,
+// the path made of both, the relaxed puzzle's first half; each a count of
+// states, 0 until it is made); no level is named. A name of its own, so
+// that a build from before the halves takes the state for none of its own.
+constexpr std::array<char, 8> kStateMagicMet = {'B', 'T', 'S', 'L', 'S', 'V', '0', '6'};
+// The meeting as the builds before the halves searched on the board saved
+// it (never released): one path, the first half, searched with the whole's
+// keys and puzzle, so of no use to these halves. Read as the meeting with
+// nothing of its path made.
+constexpr std::array<char, 8> kStateMagicMetBefore = {'B', 'T', 'S', 'L', 'S', 'V', '0', '4'};
 // A search that keeps every level and moved some of the levels it keeps for
 // tracing back to an offload folder (decision 0050): written as the search
 // would be without them (BTSLSV01's or BTSLSV02's fields, which of them told
@@ -211,7 +217,9 @@ std::string savedText(const SavedSearch& st) {
         .append(", at an arrangement of ")
         .append(std::to_string(st.meeting.places.size()))
         .append(" pieces; no level kept; the first half of the path ")
-        .append(st.firstHalf.empty() ? "not made yet" : "made")
+        .append(st.firstHalf.empty() && st.boardPath.empty() ? "not made yet" : "made")
+        .append(st.boardPath.empty() ? "" : ", the path on the board made")
+        .append(st.relaxedFirstHalf.empty() ? "" : ", the relaxed puzzle's first half made")
         .append("; ")
         .append(std::to_string(st.visited))
         .append(" arrangements visited, a window of ")
@@ -322,9 +330,12 @@ bool writeState(const std::filesystem::path& dir, const SavedSearch& st) {
       for (const unsigned int first : st.alike) {
         put(out, static_cast<std::uint32_t>(first));
       }
-      put(out, static_cast<std::uint32_t>(st.firstHalf.size()));
-      for (const SlideState& state : st.firstHalf) {
-        putPlaces(out, state);
+      for (const std::vector<SlideState>* path :
+           {&st.firstHalf, &st.boardPath, &st.relaxedFirstHalf}) {
+        put(out, static_cast<std::uint32_t>(path->size()));
+        for (const SlideState& state : *path) {
+          putPlaces(out, state);
+        }
       }
       return static_cast<bool>(out);
     }
@@ -373,7 +384,8 @@ bool readState(const std::filesystem::path& dir, SavedSearch& st, bool whole) {
   in.read(magic.data(), magic.size());
   const bool offloaded = magic == kStateMagicOffload;
   bool bothNested = magic == kStateMagicBothNested;
-  const bool met = magic == kStateMagicMet;
+  const bool metBefore = magic == kStateMagicMetBefore;
+  const bool met = magic == kStateMagicMet || metBefore;
   const bool window = magic == kStateMagicWindow || met;
   if (!in || (magic != kStateMagic && !bothNested && !window && !offloaded)) {
     return false;
@@ -425,15 +437,22 @@ bool readState(const std::filesystem::path& dir, SavedSearch& st, bool whole) {
       }
       first = v;
     }
-    std::uint32_t states = 0;
-    get(in, states);
-    if (!in || states > kMaxSavedStates) {
-      return false;
-    }
-    st.firstHalf.resize(states);
-    for (SlideState& state : st.firstHalf) {
-      if (!getPlaces(in, n, state)) {
+    for (std::vector<SlideState>* path : {&st.firstHalf, &st.boardPath, &st.relaxedFirstHalf}) {
+      std::uint32_t states = 0;
+      get(in, states);
+      if (!in || states > kMaxSavedStates) {
         return false;
+      }
+      path->resize(states);
+      for (SlideState& state : *path) {
+        if (!getPlaces(in, n, state)) {
+          return false;
+        }
+      }
+      if (metBefore) {
+        // its one path is not a half these builds search (kStateMagicMetBefore)
+        st.firstHalf.clear();
+        break;
       }
     }
     return st.interval != 0;

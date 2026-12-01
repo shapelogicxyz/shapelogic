@@ -233,7 +233,7 @@ bool SolveSession::onSlidingAssembly(Assembly assembly) {
                    (search.relaxedSearch
                         ? std::string(", relaxed; ") + std::to_string(search.relaxedMoves) +
                               " moves in the relaxed puzzle, " +
-                              std::to_string(search.addedMoves) + " added on the board"
+                              std::to_string(search.addedMoves) + " more on the board"
                         : std::string()) +
                    ").");
       } else if (search.outcome == sliding::SlideOutcome::NoPath) {
@@ -473,26 +473,26 @@ std::string SolveSession::slidingSummary(const SolveOptions& o) const {
     }
     return msg;
   }
-  // a solution of the relaxed puzzle (Efficiency mode) whose replay on the
-  // board added moves: not proven the fewest, but at most that many more
+  // a solution found through the relaxed puzzle (Efficiency mode) with more
+  // moves than the relaxed puzzle's: not proven the fewest, but at most that
+  // many more (SlideSearch::addedMoves)
   if (const SlideRelaxedPaths& r = slide_.relaxed;
       problem_.getNumSolutions() > 0 && r.paths > 0 && r.addedMoves > 0) {
     const std::string added =
         std::to_string(r.addedMoves) + (r.addedMoves == 1 ? " move" : " moves");
     const std::string moves = std::to_string(r.relaxedMoves) + " moves";
     if (r.paths == 1) {
-      return "Efficiency mode found the solution in the relaxed puzzle, where a small piece alone "
-             "in a cell may be anywhere in it, and made its path one of the board's own moves: "
-             "its " +
-             moves + " there needed " + added + " more on the board, so the solution of " +
-             std::to_string(r.relaxedMoves + r.addedMoves) + " moves may be up to " + added +
+      return "Efficiency mode found the solution through the relaxed puzzle, where a small piece "
+             "alone in a cell may be anywhere in it: the goal is " +
+             moves + " from the start there, and the solution, every step a move of the board, "
+             "has " +
+             std::to_string(r.relaxedMoves + r.addedMoves) + ", so it may be up to " + added +
              " longer than the shortest.";
     }
-    return "Efficiency mode found the solutions in the relaxed puzzle, where a small piece alone "
-           "in a cell may be anywhere in it, and made each path one of the board's own moves: "
-           "the " +
-           moves + " of one needed " + added + " more on the board, so a solution may be up to " +
-           added + " longer than the shortest.";
+    return "Efficiency mode found the solutions through the relaxed puzzle, where a small piece "
+           "alone in a cell may be anywhere in it: one, every step a move of the board, has " +
+           added + " more than its " + moves + " there, so a solution may be up to " + added +
+           " longer than the shortest.";
   }
   return "";
 }

@@ -1003,12 +1003,18 @@ struct SavedSearch {
   // names no level (none is kept), the ends' depths are the moves of the
   // path's two halves, and it holds the arrangement the ends met at (each
   // piece's place), for each piece the first of the pieces the search kept
-  // as one with it (SlideMeeting::alike), and, once it is made, the first
-  // half of the path, from the start to that arrangement (empty until then).
+  // as one with it (SlideMeeting::alike), and what of the path is made
+  // (each empty until it is; sliding_search.cpp's joinHalves): the first
+  // half searched on the board itself, from the start to that arrangement;
+  // of a meeting of the relaxed puzzle's search, the whole path made of the
+  // two halves searched on the board, kept while the relaxed puzzle's halves
+  // are searched, and the relaxed puzzle's first half.
   bool met = false;
   SlideState meeting;
   std::vector<unsigned int> alike;
   std::vector<SlideState> firstHalf;
+  std::vector<SlideState> boardPath;
+  std::vector<SlideState> relaxedFirstHalf;
   // The search's folders in offload folders that hold levels it keeps
   // (SavedSide::storedAt; decision 0050), as absolute paths, each named as
   // the search's own folder is. A state that names one is BTSLSV05.

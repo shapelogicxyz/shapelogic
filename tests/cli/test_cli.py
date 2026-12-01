@@ -458,7 +458,7 @@ def test_sliding() -> None:
               j.get("relaxedMoves") == 2 and j.get("addedMoves") == 1, r.stdout)
         r = run("-d", "-p", "--nested-slides", "--optimized-paths", "--slide-relaxed", *extra, heart)
         check(f"--slide-relaxed {extra} told", r.returncode == 0 and
-              "relaxed: 2 moves in the relaxed puzzle, 1 added to make its path the board's: at most 1 "
+              "relaxed: 2 moves in the relaxed puzzle, 1 more on the board: at most 1 "
               "more than the fewest\nlevel: 3\n" in r.stdout and "1 solutions" in r.stdout,
               r.stdout[-400:])
     # --slide-efficiency: the window, ranked keys and the relaxed puzzle at
@@ -471,7 +471,7 @@ def test_sliding() -> None:
           j.get("relaxedMoves") == 2 and j.get("addedMoves") == 1, r.stdout)
     r = run("-d", "--nested-slides", "--optimized-paths", "--slide-efficiency", "--slide-trace", heart)
     check("--slide-efficiency traced", r.returncode == 0 and ", relaxed" in r.stderr and
-          "The path is made of two halves: " in r.stderr, r.stderr[-600:])
+          "The path is made of two halves searched on the board itself" in r.stderr, r.stderr[-600:])
     r = run("--json", "--optimized-paths", "--slide-efficiency", heart)
     j = json.loads(r.stdout) if r.returncode == 0 else {}
     plain = run("--json", "--optimized-paths", heart)

@@ -100,7 +100,8 @@ struct SolveProgress {
   std::uint64_t slidePhaseMs = 0;
   /// A sliding solve whose search kept a window of levels and whose two
   /// ends met (SlideHalfProgress): which half of the path it is making (1
-  /// or 2; 0 while it makes none), of how many moves, how deep that half's
+  /// or 2; 0 while it makes none), of how many moves (0: not known before it
+  /// is searched), how deep that half's
   /// search is, and for how long it has run. The search's depth stays
   /// where the ends met meanwhile.
   unsigned int slideHalf = 0;

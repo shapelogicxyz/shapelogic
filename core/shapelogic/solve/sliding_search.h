@@ -138,7 +138,10 @@ struct SlideHalfProgress {
   /// 0 while no half is searched; 1 for the first (from the start to the
   /// arrangement the ends met at), 2 for the second (from it to the goal).
   std::atomic<unsigned int> half{0};
-  /// The half's moves (as deep as that end of the whole search was).
+  /// The half's moves (as deep as that end of the whole search was); 0 where
+  /// they are not known until it is searched: a half searched on the board
+  /// where the relaxed puzzle's search met, which takes that end's depth or
+  /// more.
   std::atomic<unsigned int> moves{0};
   /// The moves its search has gone through so far, both of its ends.
   std::atomic<std::uint64_t> depth{0};
@@ -306,7 +309,8 @@ struct SlideSettings {
   /// the search has the arrangement they met at and the moves to it from
   /// each end, not a path. The path is then made of two halves, from the
   /// start to that arrangement and from it to the goal, each a far smaller
-  /// search of its own that keeps its levels (findSlidePath), or with
+  /// search of its own that keeps its levels, of the board's own puzzle
+  /// without ranked keys or the relaxed puzzle (findSlidePath), or with
   /// meetingOnly the search ends there (SlideOutcome::Met). A one-way move
   /// whose arrangement was reached more than `window` - 1 levels before the
   /// level expanded is not seen to be a repeat: the arrangement is searched
@@ -371,9 +375,12 @@ struct SlideSettings {
   /// wherever the next needs it at another (SlideSearch::relaxedMoves and
   /// addedMoves): the path given is the board's, every step a move, of the
   /// relaxed fewest moves and those added, and it has the fewest moves when
-  /// none were added; else the fewest are at most that many fewer. The same
-  /// with a window of levels, whose halves are relaxed too: the path made
-  /// of them is replayed whole. Any
+  /// none were added; else the fewest are at most that many fewer. With a
+  /// window of levels the meeting is the relaxed puzzle's, and its halves
+  /// are searched on the board: their path, the fewest moves through that
+  /// arrangement, is given where it has the relaxed puzzle's moves (then
+  /// it has the fewest), else the relaxed puzzle's halves are searched too
+  /// and the shorter of their replayed path and the board's is given. Any
   /// other board or search runs as without it (unrelaxedWhy says why): no
   /// cell model, stops in a cell that are not one move apart, a block
   /// whose outline takes in a cell it does not fill where a small piece
@@ -439,8 +446,8 @@ struct SlideMeeting {
   /// every arrangement that swaps such pieces.
   std::vector<unsigned int> alike;
   /// The folder the meeting is saved in (the search's own, which then holds
-  /// its state and no level), where the first half of the path is kept once
-  /// it is made; empty when the search saves nothing (no workDir,
+  /// its state and no level), where what of the path is made is kept as it
+  /// is made; empty when the search saves nothing (no workDir,
   /// meetingOnly) or the meeting could not be written.
   std::string saved;
   /// Where the meeting could not be written: the search's folder, when it
@@ -603,7 +610,9 @@ struct SlideSearch : SlideSettings {
   std::function<void(std::uint64_t)> onVisitedMerge;
   /// For the tests: told as the search of one half of a split search is set
   /// up (findSlidePath), with the half's settings, which it may change, and
-  /// whether that search keeps a window of levels. The tests give a half
+  /// whether that search keeps a window of levels (a half searched on the
+  /// board that outgrew its room; the relaxed puzzle's halves have the
+  /// relaxed option on). The tests give a half
   /// that keeps every level a budget of its own, to see one that outgrows
   /// it searched with a window and split again. Empty for none.
   std::function<void(SlideSearch&, bool)> onHalf;
@@ -682,11 +691,13 @@ struct SlideSearch : SlideSettings {
   bool relaxedSearch = false;
   std::string unrelaxedWhy;
   /// Out, for a search of the relaxed puzzle that found its path: the
-  /// relaxed puzzle's fewest moves (D), and the moves its replay on the
-  /// board added (r), so the path findSlidePath gives, every step a move of
-  /// the board, has D + r moves. The board's fewest moves (on the grid's
-  /// stops) are between D and D + r: with r 0 the path has the fewest. 0
-  /// otherwise.
+  /// relaxed puzzle's fewest moves (D), and how many more the path
+  /// findSlidePath gives has (r): every step of it a move of the board, D +
+  /// r moves (the relaxed puzzle's path replayed, a move added where a small
+  /// piece must change stops first, or, with a window of levels, the halves
+  /// searched on the board where that is shorter). The board's fewest moves
+  /// (on the grid's stops) are between D and D + r: with r 0 the path has
+  /// the fewest. 0 otherwise.
   unsigned int relaxedMoves = 0;
   unsigned int addedMoves = 0;
   /// Out, for the level search with nested slides: arrangements reached by a

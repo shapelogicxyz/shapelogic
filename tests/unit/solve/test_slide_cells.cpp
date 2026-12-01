@@ -10,6 +10,8 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstdio>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -752,8 +754,10 @@ TEST_CASE("sliding: the relaxed search of more cell boards finds the relaxed puz
 // piece and leaves it at the top of its cell, and the heart, coming over the
 // cell, holds it only at the left. The relaxed puzzle takes 2 moves; its
 // path replayed adds the move that takes the piece there, and comes to the
-// board's 3, every step a move. The same with a window of levels (the path
-// made of two halves of a move each, then replayed), on one thread and three.
+// board's 3, every step a move. The same with a window of levels (the two
+// halves searched on the board come to 3 moves through the meeting, the
+// relaxed puzzle's halves of a move each replayed to 3 too: the first kept),
+// on one thread and three.
 TEST_CASE("sliding: a relaxed path is replayed as the board's, with the move it adds",
           "[sliding][cells][relaxed][parallel]") {
   const GridBoard g = relaxedHeartBoard();
@@ -801,12 +805,284 @@ TEST_CASE("sliding: a relaxed path is replayed as the board's, with the move it 
       CHECK(moved.getX(0) == 6);
       CHECK(moved.getX(2) == 0);
       CHECK(moved.getY(2) == 1);
-      CHECK(std::ranges::any_of(said, [](const std::string& line) {
-        return line.starts_with("The relaxed puzzle's path of 2 moves is replayed on the board: 1 "
-                                "move added");
+      // (with a window, the halves searched on the board come to 3 moves
+      // too, more than the relaxed puzzle's: its halves are searched as well,
+      // and replayed)
+      CHECK(std::ranges::any_of(said, [window](const std::string& line) {
+        return line.starts_with(
+            window == 0 ? "The relaxed puzzle's path of 2 moves is replayed on the board: 1 move "
+                          "added"
+                        : "The relaxed puzzle's path of 2 moves is replayed on the board: 3 "
+                          "moves, against 3 searched on the board");
       }));
     }
   }
+}
+
+namespace {
+
+// What the halves of relaxed searches with a window of levels came to.
+struct HalvesTally {
+  int boards = 0;
+  // the path searched on the board had the relaxed puzzle's moves
+  int proven = 0;
+  // the relaxed puzzle's halves searched too, and of those, the replayed
+  // path shorter, the board's shorter, as long
+  int both = 0;
+  int replayShorter = 0;
+  int boardShorter = 0;
+  int same = 0;
+  // the path given has the board's fewest moves
+  int fewest = 0;
+};
+
+// A board searched as the relaxed puzzle with ranked keys and a window of 3
+// levels: the two halves where the ends met are searched on the board itself
+// (the board's own puzzle, no ranked keys, no window: onHalf), and only
+// then, where their path has more moves than the relaxed puzzle's, the
+// relaxed puzzle's halves (relaxed, with the whole's ranked keys). The path
+// given is the shorter of the two, every step a move of the board, never
+// longer than the relaxed puzzle's path replayed, no shorter than the
+// board's fewest moves, and those when it has the relaxed puzzle's moves.
+void relaxedHalves(const GridBoard& g, int grid, unsigned int threads, HalvesTally& t) {
+  SlideSearch apart = nestedSearch(grid);
+  apart.threads = threads;
+  const std::optional<Separation> real = findSlidePath(g.puz, g.pr(), *g.start, apart);
+  SlideSearch s = nestedSearch(grid);
+  s.threads = threads;
+  s.window = 3;
+  s.ranked = true;
+  s.relaxed = true;
+  s.parts = 0;
+  struct Half {
+    bool relaxed;
+    bool ranked;
+    unsigned int window;
+    unsigned int parts;
+    bool windowed;
+  };
+  std::vector<Half> halves;
+  s.onHalf = [&halves](SlideSearch& half, bool windowed) {
+    halves.push_back({half.relaxed, half.ranked, half.window, half.parts, windowed});
+  };
+  // "The relaxed puzzle's path of D moves is replayed on the board: R moves,
+  // against B searched on the board ..."
+  std::optional<unsigned int> replayed;
+  std::optional<unsigned int> onBoard;
+  s.onLog = [&](LogLevel, const std::string& line) {
+    unsigned int d = 0;
+    unsigned int r = 0;
+    unsigned int b = 0;
+    if (std::sscanf(line.c_str(),
+                    "The relaxed puzzle's path of %u moves is replayed on the board: %u moves, "
+                    "against %u searched",
+                    &d, &r, &b) == 3) {
+      replayed = r;
+      onBoard = b;
+    }
+  };
+  const std::optional<Separation> path = findSlidePath(g.puz, g.pr(), *g.start, s);
+  if (!s.meeting || !s.relaxedSearch) {
+    // (no meeting: the goal one move away, or no path)
+    return;
+  }
+  REQUIRE(path.has_value());
+  REQUIRE(real.has_value());
+  t.boards++;
+  CHECK(s.outcome == SlideOutcome::Found);
+  CHECK(s.meeting->relaxed);
+  const unsigned int d = s.meeting->fromStart + s.meeting->fromGoal;
+  CHECK(s.relaxedMoves == d);
+  CHECK(path->getMoves() == d + s.addedMoves);
+  CHECK(d <= real->getMoves());
+  CHECK(real->getMoves() <= path->getMoves());
+  checkGridPath(g, *path);
+  // the halves searched on the board first: its own puzzle, every level kept
+  // (a half that has nothing to search is not searched)
+  REQUIRE_FALSE(halves.empty());
+  std::size_t onTheBoard = 0;
+  while (onTheBoard < halves.size() && !halves[onTheBoard].relaxed) {
+    const Half& h = halves[onTheBoard];
+    CHECK_FALSE(h.ranked);
+    CHECK(h.window == 0);
+    CHECK(h.parts == 1);
+    CHECK_FALSE(h.windowed);
+    onTheBoard++;
+  }
+  CHECK(onTheBoard >= 1);
+  CHECK(onTheBoard <= 2);
+  // then the relaxed puzzle's, only where the board's path had more moves
+  for (std::size_t i = onTheBoard; i < halves.size(); i++) {
+    CHECK(halves[i].relaxed);
+    CHECK(halves[i].ranked);
+    CHECK(halves[i].window == 0);
+    CHECK_FALSE(halves[i].windowed);
+  }
+  CHECK(halves.size() - onTheBoard <= 2);
+  if (path->getMoves() == real->getMoves()) {
+    t.fewest++;
+  }
+  if (!replayed) {
+    // the path searched on the board had the relaxed puzzle's moves: the
+    // fewest, and the relaxed puzzle's halves were not searched
+    CHECK(s.addedMoves == 0);
+    CHECK(path->getMoves() == real->getMoves());
+    CHECK(halves.size() == onTheBoard);
+    t.proven++;
+    return;
+  }
+  REQUIRE(onBoard.has_value());
+  t.both++;
+  CHECK(*onBoard > d);
+  CHECK(*replayed >= d);
+  CHECK(path->getMoves() == std::min(*replayed, *onBoard));
+  t.replayShorter += *replayed < *onBoard ? 1 : 0;
+  t.boardShorter += *onBoard < *replayed ? 1 : 0;
+  t.same += *onBoard == *replayed ? 1 : 0;
+}
+
+}  // namespace
+
+// Where the ends of the relaxed puzzle's search with a window of levels
+// met, the two halves of the path are searched on the board itself, as a
+// search without Efficiency mode's settings would: not the relaxed puzzle,
+// no ranked keys, every level kept, each level made at once. Their path is
+// the board's fewest moves through the arrangement the ends met at, which
+// need not lie on a shortest path of the board: where it has more moves than
+// the relaxed puzzle's, the relaxed puzzle's own halves are searched too,
+// their path replayed on the board, and the shorter path kept. Either way the
+// path is never longer than the relaxed path replayed (the path stage 8 gave),
+// and with the relaxed puzzle's moves it has the fewest.
+TEST_CASE("sliding: the halves of a relaxed search with a window of levels are searched on the board",
+          "[sliding][cells][relaxed][window][parallel]") {
+  HalvesTally t;
+  for (const unsigned int threads : {1U, 3U}) {
+    INFO("threads " << threads);
+    relaxedHalves(relaxedHeartBoard(), 6, threads, t);
+    relaxedHalves(miniHeartBoard(20, 4), 6, threads, t);
+    relaxedHalves(miniHeartBoard(10, 4, true), 6, threads, t);
+  }
+  for (std::uint64_t seed = 1; seed <= 24; seed++) {
+    INFO("mini heart, seed " << seed);
+    relaxedHalves(miniHeartBoard(seed, 4, seed % 2 == 0), 6, 2, t);
+  }
+  for (std::uint64_t seed = 1; seed <= 40; seed++) {
+    INFO("seed " << seed);
+    relaxedHalves(cellBoard(seed, true), 3, 2, t);
+    const GridBoard some = cellBoard(seed, false);
+    SlideSearch one = nestedSearch(3);
+    one.oneEnd = true;
+    one.gridStopsApart = true;
+    const std::optional<Separation> path = findSlidePath(some.puz, some.pr(), *some.start, one);
+    if (path && path->getMoves() >= 2) {
+      relaxedHalves(endAsGoal(some, *path), 3, 2, t);
+    }
+  }
+  WARN("relaxed searches met: " << t.boards << ", " << t.proven
+                                << " with the relaxed puzzle's moves on the board, " << t.both
+                                << " with the relaxed halves too (replay shorter "
+                                << t.replayShorter << ", board shorter " << t.boardShorter
+                                << ", as long " << t.same << "); the board's fewest " << t.fewest);
+  CHECK(t.boards >= 25);
+  CHECK(t.proven >= 15);
+  CHECK(t.both >= 8);
+  // (the relaxed puzzle's path replayed is the shorter at times: the
+  // meeting need not lie on a shortest path of the board)
+  CHECK(t.replayShorter >= 1);
+  CHECK(t.fewest >= t.boards - t.both);
+}
+
+// The same on more boards: small hearts of every kind, cell boards, and
+// boards with blocks of any footprint where they have a relaxed search.
+TEST_CASE("sliding: the halves of more relaxed searches with a window of levels are searched on the board",
+          "[sliding][cells][relaxed][window][parallel][slow]") {
+  HalvesTally t;
+  for (std::uint64_t seed = 25; seed <= 160; seed++) {
+    INFO("mini heart, seed " << seed);
+    relaxedHalves(miniHeartBoard(seed, 4, seed % 2 == 0), 6, 2, t);
+  }
+  for (std::uint64_t seed = 41; seed <= 200; seed++) {
+    INFO("seed " << seed);
+    relaxedHalves(cellBoard(seed, true), 3, 2, t);
+    const GridBoard some = cellBoard(seed, false);
+    SlideSearch one = nestedSearch(3);
+    one.oneEnd = true;
+    one.gridStopsApart = true;
+    const std::optional<Separation> path = findSlidePath(some.puz, some.pr(), *some.start, one);
+    if (path && path->getMoves() >= 2) {
+      relaxedHalves(endAsGoal(some, *path), 3, 2, t);
+    }
+  }
+  for (std::uint64_t seed = 1; seed <= 400; seed++) {
+    INFO("pocket board, seed " << seed);
+    bool made = false;
+    const GridBoard g = pocketBoard(seed, made);
+    if (made && checkSlideRelaxed(g.puz, g.pr(), *g.start, nestedSearch(3), 2000).checked) {
+      relaxedHalves(g, 3, 2, t);
+    }
+  }
+  WARN("relaxed searches met: " << t.boards << ", " << t.proven
+                                << " with the relaxed puzzle's moves on the board, " << t.both
+                                << " with the relaxed halves too (replay shorter "
+                                << t.replayShorter << ", board shorter " << t.boardShorter
+                                << ", as long " << t.same << "); the board's fewest " << t.fewest);
+  CHECK(t.boards >= 100);
+  CHECK(t.both >= 20);
+  CHECK(t.replayShorter >= 10);
+  CHECK(t.fewest >= t.boards - t.both);
+}
+
+// A half searched on the board that outgrows its room (here every such half
+// that keeps its levels gets next to no memory: onHalf) is searched again
+// with the whole's window and ranked keys, still the board's own puzzle (not
+// the relaxed one), and split again: the path has as many moves as where it
+// fits, every step a move.
+TEST_CASE("sliding: a half of a relaxed search's meeting that outgrows its room is split on the board",
+          "[sliding][cells][relaxed][window][parallel]") {
+  int boards = 0;
+  for (int board = 0; board < 3; board++) {
+    INFO("board " << board);
+    const GridBoard g = board == 0   ? miniHeartBoard(20, 4)
+                        : board == 1 ? miniHeartBoard(10, 4, true)
+                                     : cellBoard(7, true);
+    const int grid = board < 2 ? 6 : 3;
+    const auto search = [&grid] {
+      SlideSearch s = nestedSearch(grid);
+      s.threads = 2;
+      s.window = 3;
+      s.ranked = true;
+      s.relaxed = true;
+      return s;
+    };
+    SlideSearch roomy = search();
+    const std::optional<Separation> path = findSlidePath(g.puz, g.pr(), *g.start, roomy);
+    if (!path || !roomy.meeting || roomy.meeting->fromStart < 2 || roomy.meeting->fromGoal < 2) {
+      continue;
+    }
+    boards++;
+    SlideSearch s = search();
+    int windowed = 0;
+    s.onHalf = [&windowed](SlideSearch& half, bool split) {
+      if (split) {
+        // the board's own puzzle, with the whole's window and ranked keys
+        CHECK_FALSE(half.relaxed);
+        CHECK(half.ranked);
+        CHECK(half.window == 3);
+        windowed++;
+      } else if (!half.relaxed) {
+        half.maxMemoryStates = 3;
+      }
+    };
+    const std::optional<Separation> made = findSlidePath(g.puz, g.pr(), *g.start, s);
+    REQUIRE(made.has_value());
+    CHECK(s.outcome == SlideOutcome::Found);
+    CHECK(windowed >= 2);
+    CHECK(made->getMoves() == path->getMoves());
+    CHECK(s.relaxedMoves == roomy.relaxedMoves);
+    CHECK(s.addedMoves == roomy.addedMoves);
+    checkGridPath(g, *made);
+  }
+  CHECK(boards >= 2);
 }
 
 // Where the relaxed puzzle is not searched, the search runs as without it

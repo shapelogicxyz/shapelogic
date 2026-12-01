@@ -176,6 +176,11 @@ describe('the Performance Analysis', () => {
       'The two ends met after 36 moves. Making the path: its first half, 18 moves, searched 7 deep (1 min 15 s).',
     );
     expect(halfTag({ ...half, half: 'second' })).toBe('making the path, second half');
+    // a half searched on the board where the relaxed puzzle's ends met: its
+    // moves are not known until it is searched
+    expect(halfText({ ...half, moves: 0 }, 36)).toBe(
+      'The two ends met after 36 moves. Making the path: its first half, searched 7 deep (1 min 15 s).',
+    );
     const html = performanceHtml(forecast({ runningMs: 9_000_000 }), false, 0, null, null, half);
     expect(html).toContain(
       `<tr class="slv-perf-now half" data-depth="36"><td></td><td colspan="2">${halfText(half, 36)}</td></tr>`,
