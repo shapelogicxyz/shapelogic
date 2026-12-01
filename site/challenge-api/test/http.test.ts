@@ -115,6 +115,33 @@ describe('CORS', () => {
     }
     expect(originAllowed(env('1'), SITE)).toBe(true);
   });
+
+  it("allows the site's preview copies only when the Worker is told to (staging)", () => {
+    const env = (preview?: string): Parameters<typeof originAllowed>[0] =>
+      ({ ALLOWED_ORIGIN: SITE, ALLOW_PREVIEW_ORIGIN: preview }) as Parameters<
+        typeof originAllowed
+      >[0];
+    for (const origin of [
+      'https://a1b2c3d4-shapelogic.someone.workers.dev',
+      'https://feature-x-shapelogic.someone.workers.dev',
+    ]) {
+      expect(originAllowed(env('1'), origin), origin).toBe(true);
+      expect(originAllowed(env(), origin), origin).toBe(false);
+      expect(originAllowed(env('0'), origin), origin).toBe(false);
+    }
+    for (const origin of [
+      'http://a1b2c3d4-shapelogic.someone.workers.dev',
+      'https://shapelogic.someone.workers.dev',
+      'https://a1b2-other.someone.workers.dev',
+      'https://a1b2-shapelogic.someone.workers.dev.evil.example',
+      'https://a1b2-shapelogic.someone.workers.dev:8443',
+      'https://evil.example/https://a1b2-shapelogic.someone.workers.dev',
+      'http://localhost:5173',
+    ]) {
+      expect(originAllowed(env('1'), origin), origin).toBe(false);
+    }
+    expect(originAllowed(env('1'), SITE)).toBe(true);
+  });
 });
 
 describe('the router', () => {

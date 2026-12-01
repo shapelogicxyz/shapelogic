@@ -16,7 +16,7 @@ import { movesText } from '../renderer/play/game.ts';
 import { byId } from '../renderer/shell/dom.ts';
 import { isDarkTheme } from '../renderer/shell/dark-theme.ts';
 import { setBoardColor } from '../renderer/shell/piece-colors.ts';
-import { challengeApi } from './api.ts';
+import { apiOriginFor, challengeApi } from './api.ts';
 import type { Challenge } from './challenges.ts';
 import { boardModel } from './host.ts';
 import { clockText } from './progress.ts';
@@ -78,7 +78,9 @@ export class ReplayPage {
       state.textContent = 'There is no such solve here.';
       return;
     }
-    const reply = await challengeApi(__SL_CHALLENGE_API__).solve(this.solveId);
+    const reply = await challengeApi(
+      apiOriginFor(location.hostname, __SL_CHALLENGE_API__, __SL_CHALLENGE_API_STAGING__),
+    ).solve(this.solveId);
     if (reply.kind === 'unreachable') {
       state.textContent = 'Could not reach the leaderboard: try again later.';
       return;

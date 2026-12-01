@@ -25,7 +25,7 @@
 // on the page. On a paged board, the elements marked `data-ch-title` and
 // `data-ch-play` get the challenge's title and its play link.
 
-import { challengeApi } from './api.ts';
+import { apiOriginFor, challengeApi } from './api.ts';
 import type { ChallengeApi } from './api.ts';
 import { challengeById } from './challenges.ts';
 import type { Challenge } from './challenges.ts';
@@ -275,7 +275,9 @@ async function fillSummaries(
 
 /** Every board of the page filled in. */
 export function fillBoards(doc: Document = document): void {
-  const api = challengeApi(__SL_CHALLENGE_API__);
+  const api = challengeApi(
+    apiOriginFor(location.hostname, __SL_CHALLENGE_API__, __SL_CHALLENGE_API_STAGING__),
+  );
   const kept = keptSolves(storage());
   const asked = new URLSearchParams(location.search).get('c') ?? '';
   const summaries: Board[] = [];

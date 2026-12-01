@@ -352,6 +352,42 @@ Changing `TOKEN_SECRET` later makes the start tokens of games in progress
 and the edit tokens of the last day's solves invalid: those solves are
 still recorded, untimed, when the page sends them again without the token.
 
+## Staging
+
+A second copy of the Worker, `shapelogic-challenge-staging` on
+`https://api-staging.shapelogic.xyz` (`env.staging` in `wrangler.jsonc`),
+with its own D1 (`shapelogic-challenge-staging`), R2 bucket of the same name
+and rate-limit counters, so nothing tried there reaches the leaderboards.
+It differs from production only in whom it lets call it: the site's
+preview copies (`ALLOW_PREVIEW_ORIGIN`: `https://<version or
+branch>-shapelogic.<account>.workers.dev`) and local pages
+(`ALLOW_LOCAL_ORIGIN`). The page and the leaderboards choose it by their
+own host (`apiOriginFor` in `web/src/challenge/api.ts`): on `*.workers.dev`
+they call staging, everywhere else `api.shapelogic.xyz`; both origins are in
+their CSP. So a branch pushed to GitHub gets a preview of the site from the
+site's Workers Builds whose challenge records to staging.
+
+Set it up once, in this folder (the user; both `create`s print what they
+made, and the D1 one its `database_id`, which goes in place of
+`STAGING_D1_ID` in `env.staging`):
+
+```bash
+npx wrangler d1 create shapelogic-challenge-staging
+npx wrangler r2 bucket create shapelogic-challenge-staging
+npx wrangler d1 migrations apply shapelogic-challenge-staging --env staging --remote
+openssl rand -base64 32 | npx wrangler secret put TOKEN_SECRET --env staging
+npx wrangler deploy --env staging
+npx wrangler r2 bucket lifecycle add shapelogic-challenge-staging rejected-30d rejected/ --expire-days 30
+cd ../.. && just challenge-smoke --api https://api-staging.shapelogic.xyz
+```
+
+To try a change: `npx wrangler deploy --env staging` from its branch, and a
+new migration `d1 migrations apply shapelogic-challenge-staging --env
+staging --remote` first, before production's. Workers Builds deploys only
+production. Staging's requests and rows read count against the same
+free-plan allowances as production's (they are the account's), which
+testing hardly touches.
+
 ## Research export
 
 ```bash

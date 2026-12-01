@@ -11,8 +11,8 @@
 // /challenge/ and /challenge/leaderboard/ (src/pages/challenge/, stage 7;
 // after `npm run build`) mark up their leaderboards as the build's
 // boards.js fills them (and as the leaderboard spec's copy,
-// web/tests/challenge/leaderboard.html, does), connect to the API that
-// script calls, and say what the user's wording says: people have solved
+// web/tests/challenge/leaderboard.html, does), connect to the two APIs that
+// script calls (the site's, and staging's for the preview copies), and say what the user's wording says: people have solved
 // these boards by hand, no computer has found an optimal solution with a
 // breadth-first search, never that no one has solved them; with the
 // puzzle's credit and what is published (#privacy). The guide's page on
@@ -118,11 +118,19 @@ test("the leaderboard spec's page is marked up as the site's", () => {
 });
 
 test("the challenge pages connect to the API boards.js calls, and it says what an empty one is", () => {
-  const script = readFileSync(resolve(PAGE, "boards.js"), "utf8");
+  // boards.js and the chunks it imports (apiOriginFor and the origins are in a shared one)
+  const boards = readFileSync(resolve(PAGE, "boards.js"), "utf8");
+  const chunks = [...boards.matchAll(/from"\.\/(assets\/[^"]+\.js)"/g)].map((m) => m[1]);
+  assert.ok(chunks.length > 0, "boards.js imports no chunk");
+  const script = [boards, ...chunks.map((c) => readFileSync(resolve(PAGE, c), "utf8"))].join("\n");
   for (const path of ["challenge/index.html", "challenge/leaderboard/index.html"]) {
-    const api = connectOf(built(path));
-    assert.ok(api !== undefined, `${path} has no CSP`);
-    assert.ok(script.includes(`"${api}"`), `boards.js does not call ${api}`);
+    const apis = connectOf(built(path))?.trim().split(/\s+/);
+    assert.ok(apis !== undefined, `${path} has no CSP`);
+    // the API and the staging one the site's preview copies call (stage 10)
+    assert.equal(apis.length, 2, `${path} connects to ${apis.join(" ")}`);
+    for (const api of apis) {
+      assert.ok(script.includes(`"${api}"`), `boards.js and its chunks do not call ${api}`);
+    }
   }
   assert.ok(script.includes("No solves recorded here yet"));
   assert.ok(script.includes("Leaderboard unavailable"));

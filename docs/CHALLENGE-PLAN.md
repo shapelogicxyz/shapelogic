@@ -386,6 +386,7 @@ commands and waits.
 - [x] Checkpoint: security and parity review of stages 2, 3, 5, 6 (Fable 5.2 High), its fixes (Fable 5.2 High, then Opus 5.5 High)
 - [ ] Stage 8: go live (**the user**, with Opus 5.5 High)
 - [x] Stage 9: research export, decision records, guide, release notes (Opus 5.5 High; done before stage 8, whose live steps are the user's)
+- [x] Stage 10: staging, a second API for the site's preview copies (Opus 5.5 High; the code; its Cloudflare setup is the user's)
 
 | Stage | Complexity | Model | Why |
 |---|---|---|---|
@@ -400,6 +401,7 @@ commands and waits.
 | Checkpoint | High | Fable 5.2 High | a fresh reviewer of the trust boundary; its fixes go to a new agent of the reviewed stage's model (Fable 5.2 High for stages 2 and 5, Opus 5.5 High for 3 and 6) |
 | 8 | Low | Opus 5.5 High | commands and a smoke test |
 | 9 | Low | Opus 5.5 High | docs and a script |
+| 10 | Low | Opus 5.5 High | configuration, a CORS rule and an origin chosen by host |
 
 ---
 
@@ -1969,6 +1971,64 @@ not in `release/notes/` (git-ignored, in the repo base).
 
 **Commit message.** `Challenge 9: research export, docs and release notes`
 
+## Stage 10: staging
+
+**Model:** Opus 5.5 High. Asked for by the user on 2026-12-01, after
+stage 8's deploy: a way to try changes on Cloudflare without touching the
+production database.
+
+**Work.**
+- `env.staging` in `site/challenge-api/wrangler.jsonc`: Worker
+  `shapelogic-challenge-staging` on `api-staging.shapelogic.xyz`, its own
+  D1 (`shapelogic-challenge-staging`), R2 bucket of that name and
+  rate-limit namespaces (2001-2003), the same caps; `ALLOW_PREVIEW_ORIGIN`
+  and `ALLOW_LOCAL_ORIGIN` set. Deployed by hand (`--env staging`);
+  Workers Builds deploys only production.
+- `originAllowed` (`src/index.ts`): with `ALLOW_PREVIEW_ORIGIN=1`, the
+  site's preview copies, `https://<version or
+  branch>-shapelogic.<account>.workers.dev`, may call the API.
+- The page, its replays and `boards.js` pick the API by their host
+  (`apiOriginFor` in `web/src/challenge/api.ts`, called with the page's host):
+  `*.workers.dev` → staging, else production. The play page is built in
+  advance (committed under `site/public/challenge/play/`; the site's build
+  is `astro build` only), so this is decided at run time, not by a build
+  variable. A site build names both origins (`__SL_CHALLENGE_API_STAGING__`
+  in `challenge.vite.config.ts`) and both are in the CSP of the play page
+  and of `/challenge/` and `/challenge/leaderboard/`; a test build, or one
+  given `SL_CHALLENGE_API`, has only its one API.
+- README.md's "Staging": the setup commands and how to try a change.
+
+**The user's part.** In `site/challenge-api`, after `npm ci`:
+
+```bash
+npx wrangler d1 create shapelogic-challenge-staging     # its database_id replaces STAGING_D1_ID in env.staging
+npx wrangler r2 bucket create shapelogic-challenge-staging
+npx wrangler d1 migrations apply shapelogic-challenge-staging --env staging --remote   # asks to confirm
+openssl rand -base64 32 | npx wrangler secret put TOKEN_SECRET --env staging
+npx wrangler deploy --env staging
+npx wrangler r2 bucket lifecycle add shapelogic-challenge-staging rejected-30d rejected/ --expire-days 30
+cd ../.. && just challenge-smoke --api https://api-staging.shapelogic.xyz
+```
+
+Done (2026-12-01, the code; the user's part above not yet run, so
+`database_id` is still `STAGING_D1_ID`): as listed. `npx wrangler deploy
+--dry-run` builds both, the top level with production's bindings
+unchanged and `--env staging` with staging's (D1 and R2
+`shapelogic-challenge-staging`, `ALLOW_PREVIEW_ORIGIN` and
+`ALLOW_LOCAL_ORIGIN` `1`). The play page rebuilt (`just challenge-build`):
+its CSP and `boards.js`'s shared chunk name both origins (the site test
+now reads the chunks `boards.js` imports). Tests: `originAllowed` with
+preview origins, allowed only with the flag, and look-alikes refused (`http:`,
+no prefix, another Worker's name, a longer host, a port, a path);
+`apiOriginFor` (staging on `*.workers.dev`, production elsewhere, the one
+API of a build without staging); the CSP test of the built page. `just
+challenge-api-test` (89), `just app-check`, the challenge unit tests (269),
+`just challenge-e2e` (19, 19.5 s), the site's `tests/challenge.test.mjs`
+after `astro build` (9), the spelling test and the architecture map test
+pass.
+
+**Commit message.** `Challenge 10: staging, a second API for the site's preview copies`
+
 ## Setup (the user's part, in one place)
 
 | Step | Who | When |
@@ -1976,6 +2036,7 @@ not in `release/notes/` (git-ignored, in the repo base).
 | Account, `wrangler login`, R2 on, bucket, D1 database, `database_id` to the plan | the user | done 2026-12-01 |
 | Domain choice (`api.shapelogic.xyz`), zone on Cloudflare | the user | done 2026-12-01 |
 | Migrations, `TOKEN_SECRET`, first deploy, lifecycle rule, Workers Builds project, the zone's rate limiting rule, the CPU check (no 1102) | the user | stage 8 |
+| Staging's D1 and R2, its `database_id` in `wrangler.jsonc`, migrations, `TOKEN_SECRET`, deploy, lifecycle rule, smoke test | the user | stage 10 |
 | Name moderation (`just challenge-hide <id>`), research export | the user, as needed | after go-live |
 | Code, schema, scripts, tests, local dev, the smoke test | the stages | 1 to 9 |
 

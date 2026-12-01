@@ -22,6 +22,8 @@ export interface Env {
   TOKEN_SECRET?: string;
   /** `1`: pages on localhost may call the API too. Never set in production. */
   ALLOW_LOCAL_ORIGIN?: string;
+  /** `1`: the site's preview copies (`*-shapelogic.<account>.workers.dev`) may call the API too. Staging only. */
+  ALLOW_PREVIEW_ORIGIN?: string;
   /** `1`: the test challenge is accepted. Never set in production. */
   ALLOW_TEST_CHALLENGE?: string;
   /** Accepted solves a day for each challenge. */

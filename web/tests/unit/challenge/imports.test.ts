@@ -73,10 +73,13 @@ describe('the challenge page', () => {
     expect(size).toBeLessThan(BUDGET_GZIP);
   });
 
-  it('connects to the API only and runs no WebAssembly', () => {
+  it('connects to the two APIs only and runs no WebAssembly', () => {
     const html = readFileSync(resolve(BUILT, 'index.html'), 'utf8');
     const csp = /http-equiv="Content-Security-Policy"\s+content="([^"]*)"/.exec(html)?.[1] ?? '';
-    expect(csp).toContain('connect-src https://api.shapelogic.xyz;');
+    // the site's API, and staging's for the site's preview copies (stage 10)
+    expect(csp).toContain(
+      'connect-src https://api.shapelogic.xyz https://api-staging.shapelogic.xyz;',
+    );
     expect(csp).toContain("script-src 'self';");
     expect(csp).not.toContain('wasm-unsafe-eval');
     expect(html).toContain('src="/challenge/play/assets/');

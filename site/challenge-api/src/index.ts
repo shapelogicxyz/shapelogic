@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // The challenge's API (docs/CHALLENGE-PLAN.md; decision 0052), a Cloudflare
-// Worker on api.shapelogic.xyz: the router, CORS, and errors as JSON.
+// Worker on api.shapelogic.xyz (and its staging copy on
+// api-staging.shapelogic.xyz, plan stage 10): the router, CORS, and errors
+// as JSON.
 //
 //   POST  /v1/start                    {challenge, puzzle} → {token}
 //   POST  /v1/solves                   a solve record → 201 {id, moves, …}
@@ -26,10 +28,19 @@ import './warmup.ts';
 // a page served by a local dev or preview server
 const LOCAL_ORIGIN = /^http:\/\/(localhost|127\.0\.0\.1)(:[0-9]{1,5})?$/;
 
-/** Whether pages of `origin` may call the API: the site's, and local ones when the Worker allows them. */
+// a preview copy of the site's Worker (named shapelogic): a version's or a
+// branch's, on the account's workers.dev subdomain
+const PREVIEW_ORIGIN = /^https:\/\/[a-z0-9-]+-shapelogic\.[a-z0-9-]+\.workers\.dev$/;
+
+/**
+ * Whether pages of `origin` may call the API: the site's, and local ones
+ * and the site's preview copies when the Worker allows them (staging).
+ */
 export function originAllowed(env: Env, origin: string): boolean {
   return (
-    origin === env.ALLOWED_ORIGIN || (env.ALLOW_LOCAL_ORIGIN === '1' && LOCAL_ORIGIN.test(origin))
+    origin === env.ALLOWED_ORIGIN ||
+    (env.ALLOW_LOCAL_ORIGIN === '1' && LOCAL_ORIGIN.test(origin)) ||
+    (env.ALLOW_PREVIEW_ORIGIN === '1' && PREVIEW_ORIGIN.test(origin))
   );
 }
 

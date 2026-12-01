@@ -14,7 +14,10 @@
 // challenge-dev`) is a test build's. SL_CHALLENGE_APP is the version the
 // build gives the page (its version and inputs hash); SL_CHALLENGE_API, when
 // set, is the API's origin instead (the specs' own API on a port of its
-// own, playwright.challenge.config.ts).
+// own, playwright.challenge.config.ts). A site build also names the
+// staging API (stage 10): the page calls it when served from the site's
+// preview copies (*.workers.dev; api.ts's apiOriginFor), so both origins
+// are in its CSP; a test build, or one given SL_CHALLENGE_API, has none.
 
 import { resolve } from 'node:path';
 
@@ -35,6 +38,9 @@ export const BOARDS_SCRIPT = 'boards.js';
 /** The challenge API's origin on the site (stage 5's Worker). */
 export const CHALLENGE_API = 'https://api.shapelogic.xyz';
 
+/** The staging API's origin (stage 10), for the site's preview copies. */
+export const CHALLENGE_API_STAGING = 'https://api-staging.shapelogic.xyz';
+
 /** The API's origin in local runs (wrangler dev). */
 export const CHALLENGE_API_LOCAL = 'http://localhost:8787';
 
@@ -42,8 +48,10 @@ export default defineConfig(({ command }) => {
   const serve = command === 'serve';
   const test = serve || process.env.SL_CHALLENGE_TEST === '1';
   const api = process.env.SL_CHALLENGE_API ?? (test ? CHALLENGE_API_LOCAL : CHALLENGE_API);
+  const staging = test || process.env.SL_CHALLENGE_API !== undefined ? '' : CHALLENGE_API_STAGING;
+  const apis = staging === '' ? api : `${api} ${staging}`;
   // the dev server's own updates come over a web socket
-  const connect = serve ? `'self' ws: ${api}` : api;
+  const connect = serve ? `'self' ws: ${apis}` : apis;
   return {
     root: resolve(import.meta.dirname, 'src/challenge'),
     base: CHALLENGE_BASE,
@@ -51,6 +59,7 @@ export default defineConfig(({ command }) => {
     define: {
       __SL_CHALLENGE_TEST__: JSON.stringify(test),
       __SL_CHALLENGE_API__: JSON.stringify(api),
+      __SL_CHALLENGE_API_STAGING__: JSON.stringify(staging),
       __SL_CHALLENGE_APP__: JSON.stringify(process.env.SL_CHALLENGE_APP ?? '0.0.0+dev'),
     },
     plugins: [

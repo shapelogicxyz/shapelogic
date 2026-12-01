@@ -36,7 +36,7 @@ import type { Move } from '../renderer/play/game.ts';
 import { byId } from '../renderer/shell/dom.ts';
 import { setBoardColor } from '../renderer/shell/piece-colors.ts';
 import { isDarkTheme } from '../renderer/shell/dark-theme.ts';
-import { challengeApi, fetchStartToken, newResendKey, sendSolve } from './api.ts';
+import { apiOriginFor, challengeApi, fetchStartToken, newResendKey, sendSolve } from './api.ts';
 import type { Challenge } from './challenges.ts';
 import { SolveDialog } from './dialog.ts';
 import type { DialogView } from './dialog.ts';
@@ -103,7 +103,9 @@ export class ChallengePage {
   private readonly dialog: SolveDialog;
   /** The player's solves, name and start token: localStorage, and memory for what it refuses. */
   private readonly store = withMemory(storage());
-  private readonly api = challengeApi(__SL_CHALLENGE_API__);
+  private readonly api = challengeApi(
+    apiOriginFor(location.hostname, __SL_CHALLENGE_API__, __SL_CHALLENGE_API_STAGING__),
+  );
   private progress: Progress;
   private carry = false;
   private timer = 0;

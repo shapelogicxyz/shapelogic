@@ -41,4 +41,40 @@
   // Workers Logs off: its request logs would carry client addresses (the
   // plan's Privacy). The Worker itself logs only an error's message.
   "observability": { "enabled": false },
+  // Staging (docs/CHALLENGE-PLAN.md, stage 10): the same Worker with its own
+  // D1, R2 and rate-limit counters on api-staging.shapelogic.xyz, for the
+  // site's preview copies (the page picks it on *.workers.dev) and for
+  // trying a change or a migration before production. Deployed by hand,
+  // `npx wrangler deploy --env staging` (README.md, "Staging"); Workers
+  // Builds deploys only the top level. Bindings and vars are not inherited,
+  // so each is repeated here.
+  "env": {
+    "staging": {
+      "name": "shapelogic-challenge-staging",
+      "routes": [{ "pattern": "api-staging.shapelogic.xyz", "custom_domain": true }],
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "shapelogic-challenge-staging",
+          "database_id": "STAGING_D1_ID",
+          "migrations_dir": "migrations",
+        },
+      ],
+      "r2_buckets": [{ "binding": "RECORDS", "bucket_name": "shapelogic-challenge-staging" }],
+      // counters of their own: a namespace is shared by every Worker naming it
+      "ratelimits": [
+        { "name": "SUBMIT_LIMIT", "namespace_id": "2001", "simple": { "limit": 10, "period": 60 } },
+        { "name": "START_LIMIT", "namespace_id": "2002", "simple": { "limit": 20, "period": 60 } },
+        { "name": "READ_LIMIT", "namespace_id": "2003", "simple": { "limit": 120, "period": 60 } },
+      ],
+      "vars": {
+        "ALLOWED_ORIGIN": "https://shapelogic.xyz",
+        // the site's preview copies, and local pages (a dev server given SL_CHALLENGE_API)
+        "ALLOW_PREVIEW_ORIGIN": "1",
+        "ALLOW_LOCAL_ORIGIN": "1",
+        "DAILY_CAP": "500",
+        "REJECTED_CAP": "50",
+      },
+    },
+  },
 }

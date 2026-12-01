@@ -73,7 +73,19 @@ export interface ChallengeApi {
 const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
 
-/** The API at `base` (the page's `__SL_CHALLENGE_API__`), over `fetchFn`. */
+/**
+ * The API origin a page served on `hostname` calls: `staging` on the site's
+ * preview copies (`<version or branch>-shapelogic.<account>.workers.dev`),
+ * when the build has one, and `api` everywhere else.
+ */
+export function apiOriginFor(hostname: string, api: string, staging: string): string {
+  return staging !== '' && hostname.endsWith('.workers.dev') ? staging : api;
+}
+
+/**
+ * The API at `base` (the page's: `apiOriginFor(location.hostname,
+ * __SL_CHALLENGE_API__, __SL_CHALLENGE_API_STAGING__)`), over `fetchFn`.
+ */
 export function challengeApi(
   base: string,
   fetchFn: Fetch = (url, init) => fetch(url, init),

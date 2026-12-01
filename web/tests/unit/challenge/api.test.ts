@@ -7,11 +7,13 @@
 // start token answered by sending the record again without it; the reads
 // (every leaderboard at once with the player's ranks, a leaderboard's
 // page, a rank, a record) with no body, through the
-// browser's cache unless a fresh answer is asked for.
+// browser's cache unless a fresh answer is asked for; and which API a page
+// calls: the staging one only on the site's preview copies (stage 10).
 
 import { describe, expect, it } from 'vitest';
 
 import {
+  apiOriginFor,
   challengeApi,
   fetchStartToken,
   newResendKey,
@@ -78,6 +80,33 @@ function fakeFetch(...answers: (Response | Error)[]): {
 
 const json = (status: number, body: unknown): Response =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+
+describe('apiOriginFor', () => {
+  const API = 'https://api.shapelogic.xyz';
+  const STAGING = 'https://api-staging.shapelogic.xyz';
+  it("calls staging from the site's preview copies, and the site's API everywhere else", () => {
+    for (const host of [
+      'a1b2c3d4-shapelogic.someone.workers.dev',
+      'feature-x-shapelogic.someone.workers.dev',
+    ]) {
+      expect(apiOriginFor(host, API, STAGING), host).toBe(STAGING);
+    }
+    for (const host of [
+      'shapelogic.xyz',
+      'www.shapelogic.xyz',
+      'localhost',
+      'workers.dev.example',
+    ]) {
+      expect(apiOriginFor(host, API, STAGING), host).toBe(API);
+    }
+  });
+
+  it('keeps the one API of a build without a staging one (a test build)', () => {
+    expect(apiOriginFor('x-shapelogic.someone.workers.dev', 'http://localhost:8787', '')).toBe(
+      'http://localhost:8787',
+    );
+  });
+});
 
 describe('challengeApi', () => {
   it('posts a solve as text, without cookies, and reads an accepted one', async () => {

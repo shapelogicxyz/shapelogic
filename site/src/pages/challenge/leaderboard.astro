@@ -11,6 +11,8 @@ import '../../styles/challenge.css';
 
 /** The challenge API's origin, as boards.js is built with it (site/tests/challenge.test.mjs). */
 const API = 'https://api.shapelogic.xyz';
+/** The staging API's, which boards.js calls on the site's preview copies (*.workers.dev; plan stage 10). */
+const API_STAGING = 'https://api-staging.shapelogic.xyz';
 // `just challenge-dev` serves the leaderboards' script from the page's dev server (astro.config.mjs),
 // whose client gives it the build's constants
 const dev = import.meta.env.DEV && process.env.SL_CHALLENGE_DEV === '1';
@@ -25,7 +27,7 @@ const boardsScript = dev ? '/challenge/play/boards.ts' : '/challenge/play/boards
     {!import.meta.env.DEV && (
       <meta
         http-equiv="Content-Security-Policy"
-        content={`default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src ${API}; object-src 'none'; base-uri 'none'; form-action 'none'`}
+        content={`default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src ${API} ${API_STAGING}; object-src 'none'; base-uri 'none'; form-action 'none'`}
       />
     )}
     <title>Leaderboard | ShapeLogic challenge</title>
