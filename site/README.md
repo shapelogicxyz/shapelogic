@@ -32,6 +32,20 @@ npm test          # the app's Help URLs are pages of dist/ (build first)
   kept.
 - Installers are not stored here. Download links point at the GitHub
   Release (`/releases/latest`).
+- `/challenge/` is the 8 Heart challenge (docs/CHALLENGE-PLAN.md): the
+  Astro pages `src/pages/challenge/index.astro` and `leaderboard.astro`,
+  and the play page in `public/challenge/play/` (served at
+  `/challenge/play/?c=<board>`, with `boards.js`, the leaderboards' script
+  both pages load). The play page is built from `web/src/challenge/` and
+  committed, as the demo is: `just challenge-build` rebuilds it (in a
+  second, no Emscripten), and `npm test` fails when what it imports changed
+  since (`tests/challenge.test.mjs` checks `manifest.json`), so rebuild and
+  commit it with a change there. The puzzle file it plays is
+  `public/challenge/puzzles/heart8-v1.xmpuzzle`; a changed file is a new
+  version (`heart8-v2`), never an edit. The pages call the challenge's API,
+  `https://api.shapelogic.xyz` (`challenge-api/`, below). `just
+  challenge-dev` runs the site, the play page and a local API together;
+  `just challenge-e2e` runs the play page's specs.
 
 ## Deploy
 
@@ -42,3 +56,15 @@ command `npm ci && npm run build`, deploy command `npx wrangler deploy`
 paths), Node 24 (`.node-version`), build watch paths `site/*`. The Worker's
 name in the dashboard must match `name` in `wrangler.jsonc`. Non-production
 branches and pull requests get preview URLs.
+
+The challenge's API is a Worker of its own, `shapelogic-challenge` in
+`challenge-api/`, with its own Workers Builds project (root directory
+`site/challenge-api`, build command `npm ci`, deploy command `npx wrangler
+deploy`, watch paths `site/challenge-api/*`, `web/src/challenge/*` and
+`web/src/renderer/play/*`, non-production branch builds off), so the
+site's previews never write to its database. Leave `site/challenge-api/*`
+out of the site project's watch paths. Its first deploy, its secret, its
+migrations and the zone's rate limiting rule are in
+`challenge-api/README.md` ("Go live"). Deploy the API, and apply its
+migrations, before a merge publishes pages that need them: a page may send
+a field only a Worker that knows it accepts.

@@ -328,6 +328,66 @@ Changing `TOKEN_SECRET` later makes the start tokens of games in progress
 and the edit tokens of the last day's solves invalid: those solves are
 still recorded, untimed, when the page sends them again without the token.
 
+## Research export
+
+```bash
+just challenge-export                    # every board: the live D1 and https://api.shapelogic.xyz
+just challenge-export heart8-b2          # one board
+just challenge-export --local            # `just challenge-api-dev`'s D1 and http://localhost:8787
+just challenge-export test-nested --local --persist-to <state> --api <origin> --out <folder>
+```
+
+`scripts/export.ts` reads the index with `wrangler d1 execute --remote
+--json` (as you are logged in to wrangler: it only reads), fetches each
+record through the public `GET /v1/solves/:id` (no key), and writes
+`export/<challenge>/<puzzle>/` (git-ignored; `--out` names another
+folder; relative paths are from this folder): one folder a puzzle version,
+since each version is a leaderboard of its own. A record never changes, so
+one already in the folder is not fetched again: the first run of a long
+leaderboard takes a while, the next only what is new. The live API is
+behind the zone's rate limiting rule, so the records are fetched 1.5 s
+apart (`--pace <ms>`) and a 429 is waited out. `--local` reads a local D1
+(wrangler's `.wrangler/state`, or `--persist-to`) and `just
+challenge-api-dev`'s API (or `--api`), without pausing, and is the only
+way to export the test challenge; nothing then reaches the account. Each
+record is read back strictly, its counted path derived again and checked
+against the row (its length and `path_hash`): a solve that disagrees is
+left out and named, and the script exits with 1. It is also the backup of
+the leaderboards that a person can run (with `wrangler d1 export` for the
+database as it is).
+
+**`solves.jsonl`**, a JSON object a line, in the leaderboard's order:
+
+| Field                 | What                                                                                                                                                                                                  |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`                  | the solve's id (in its replay's address: `/challenge/play/?c=<challenge>&replay=<id>`)                                                                                                                |
+| `challenge`, `puzzle` | the board and the puzzle version (`web/src/challenge/challenges.ts`)                                                                                                                                  |
+| `rank`                | its place on its version's leaderboard: fewest moves, then the earlier solve (a hidden row keeps its place)                                                                                           |
+| `name`                | as shown; blank for a solve without a name and for a hidden one                                                                                                                                       |
+| `moves`               | the counted moves: the length of `path`                                                                                                                                                               |
+| `actions`             | the log's length: every move, Undo, Redo and Restart                                                                                                                                                  |
+| `durationMs`          | from the first action to the solve, in milliseconds                                                                                                                                                   |
+| `timed`               | whether the time was checked against a start token; `false`: a time the server could not check                                                                                                        |
+| `created`, `date`     | when the solve was recorded: milliseconds since 1970, and the same in ISO 8601 (UTC)                                                                                                                  |
+| `app`                 | the page's version                                                                                                                                                                                    |
+| `format`, `version`   | `shapelogic-challenge-solve`, 1 (`web/src/challenge/solve-format.ts`)                                                                                                                                 |
+| `path`                | the counted path, a move a list `[piece, …, dx, dy]`: the pieces by their place in the snapshot's list (`web/src/challenge/puzzles/<puzzle>.json`), the shift in cells, in the snapshot's coordinates |
+| `pathT`               | for each move of `path`, when it was put in place (ms from the first action): the action that made it, the last one that merged into it, or the Redo that brought it back                             |
+| `log`, `t`            | the record as the page sent it: every action (a move as in `path`, `"u"` Undo, `"r"` Redo, `"0"` Restart) and its time in ms from the first                                                           |
+
+**`summary.csv`**, a line a solve in the same order, UTF-8, CRLF:
+`rank`, `id`, `name`, `moves`, `actions`, `duration_ms`, `timed`, `date`,
+`app`. A cell that begins with `=`, `+`, `-` or `@` (a name may begin with
+`-`, and an `app` may be `+1+1`) is quoted and starts with `'`, so a
+spreadsheet shows it as text and never takes it for a formula: strip that
+`'` to read the value as it is.
+
+**License.** The move lists and times (everything above but `name`) are
+released under [CC0](https://creativecommons.org/publicdomain/zero/1.0/),
+as `/challenge/#privacy` tells the players; the names are shown on the
+leaderboards and are not part of that release. A name hidden by
+moderation is blank here too.
+
 ## Moderation
 
 ```bash

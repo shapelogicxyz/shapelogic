@@ -234,6 +234,10 @@ challenge-api-cpu *args:
 challenge-hide id *show:
     cd site/challenge-api && node scripts/hide.ts {{id}} {{show}}
 
+# The challenge's solves for research, in site/challenge-api/export/<challenge>/<puzzle>/ (solves.jsonl, summary.csv: site/challenge-api/README.md, "Research export"): the index from the live D1 (as you are logged in to wrangler), each record through the public API, a second run fetching only new solves; [challenge…]; `--local` reads `just challenge-api-dev`'s D1 and API instead (`--persist-to <state>`, `--api <origin>`, `--out <folder>`)
+challenge-export *args:
+    cd site/challenge-api && node scripts/export.ts {{args}}
+
 # Retake the user guide's screenshots from the built app (site/src/assets/screens; after `just build release`)
 docs-screenshots:
     #!/usr/bin/env bash

@@ -66,10 +66,17 @@ export default defineConfig({
       },
       // /demo/ and /challenge/play/ are static pages of public/ (the app's demo, the
       // challenge's play page), and /challenge/ and its leaderboard pages of
-      // src/pages/: none is one of Starlight's, which the validator knows
+      // src/pages/: none is one of Starlight's, which the validator knows (the
+      // guide's challenge page links /challenge/#privacy too; site/tests checks it is there)
       plugins: [
         starlightLinksValidator({
-          exclude: ['/demo/', '/challenge/', '/challenge/play/', '/challenge/leaderboard/'],
+          exclude: [
+            '/demo/',
+            '/challenge/',
+            '/challenge/#privacy',
+            '/challenge/play/',
+            '/challenge/leaderboard/',
+          ],
         }),
       ],
       sidebar: [
@@ -80,6 +87,7 @@ export default defineConfig({
           attrs: { target: '_blank' },
         },
         { label: 'Demo App', slug: 'docs/demo-app' },
+        { label: '8 Heart Challenge', slug: 'docs/challenge' },
         {
           label: 'Start here',
           items: [

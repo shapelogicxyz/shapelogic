@@ -385,7 +385,7 @@ commands and waits.
 - [x] Stage 7: the /challenge/ section, leaderboards, replays (Opus 5.5 High)
 - [x] Checkpoint: security and parity review of stages 2, 3, 5, 6 (Fable 5.2 High), its fixes (Fable 5.2 High, then Opus 5.5 High)
 - [ ] Stage 8: go live (**the user**, with Opus 5.5 High)
-- [ ] Stage 9: research export, decision records, guide, release notes (Opus 5.5 High)
+- [x] Stage 9: research export, decision records, guide, release notes (Opus 5.5 High; done before stage 8, whose live steps are the user's)
 
 | Stage | Complexity | Model | Why |
 |---|---|---|---|
@@ -1779,6 +1779,97 @@ after the API answers.
 
 **Tests.** `just site-build`, `just app-check`, `just app-test`, the
 challenge specs once, `just challenge-api-test`.
+
+Done (2026-12-01, before stage 8, so nothing ran against the live API or
+D1): `site/challenge-api/scripts/export.ts` (`just challenge-export
+[challenge…] [--local [--persist-to <state>]] [--api <origin>] [--out
+<folder>] [--pace <ms>]`): the index by `wrangler d1 execute --remote
+--json` (or `--local`, a local D1, the only way to export the test
+challenge, and then `just challenge-api-dev`'s API on 8787 or `--api`),
+each record through the public `GET /v1/solves/:id`, one at a time 1.5 s
+apart on the live API (the zone's rule lets 10 through in 10 s) with a 429
+waited out (`Retry-After`, else 10 s, six tries); written to
+`export/<challenge>/<puzzle>/` in this folder (git-ignored, and left to
+Prettier) whole or not at all. What it writes is `scripts/export-data.ts`
+(no Node import, so tested inside workerd): `indexSql` (the leaderboard's
+order, ids checked before they reach the SQL), `indexRowsOf` (wrangler's
+JSON, field by field), `timedPathOf` (the counted path and, for each
+move, the time of the last action that put it in place: made, merged
+into, or redone; checked equal to `pathOf`'s path, so it cannot drift
+from game.ts's counting), `exportLine` (a `solves.jsonl` line: id,
+challenge, puzzle, rank, name blank when hidden, moves, actions,
+durationMs, timed, created, date, app, format, version, `path`, `pathT`,
+`log`, `t`; a record that disagrees with its row, its path's length and
+`path_hash` included, is refused and named, and the script exits 1),
+`csvCell` and `summaryCsv` (`rank,id,name,moves,actions,duration_ms,
+timed,date,app`, CRLF, RFC 4180 quoting; a cell beginning with `=`, `+`,
+`-`, `@`, and also a tab or a carriage return as OWASP lists them, quoted
+and prefixed with `'`). Decisions: the name is in `summary.csv` (the rule
+on names beginning with `-` implies it), as shown, and not under CC0;
+a record already exported is not fetched again (records never change),
+so a second run reads only new solves; `--persist-to` without `--local`
+and the test challenge without it are refused before wrangler runs.
+README.md's "Research export" says what each field is and the license
+(CC0 for moves and times, question 6's default; names apart). Decision
+0052 amended ("The published data"). `tests/gate.sh`: a `challenge` group
+(`just challenge-api-test`, `just challenge-e2e`), off unless named.
+`docs/TEST-SUITES.md`: stage 9's counts, the gate's group (26 s); the
+rows for `challenge-build`, `challenge-e2e` and `challenge-api-test` were
+there, and `challenge-smoke` gets its row with stage 8, which writes it.
+`site/README.md`: the challenge page's build (committed, `just
+challenge-build`) and the API's own Workers Builds project and its order
+of deploys. A guide page, `site/src/content/docs/docs/challenge.md` ("8
+Heart Challenge", in the sidebar after Demo App): the puzzle, the user's
+wording, the credit, the play page's buttons, how moves count, the
+leaderboards and replays, the desktop app, what is published; the link
+check excludes `/challenge/#privacy` too. ARCHITECTURE.md: the layout
+row of `site/challenge-api/` extended (no new prose line; 500). Tests:
+`site/challenge-api/test/export.test.ts` (15: the query and its ids, the
+rows, times of made, merged, zero-merged, undone, redone and restarted
+moves, 50 random logs equal to `pathOf`'s with times never going back,
+the line, the hidden name, eight disagreements, the CSV's formula cells
+and quoting); `web/tests/challenge/export.spec.ts` (2: the script run
+against the specs' own `wrangler dev --local`, its D1 read with
+`--persist-to` while it serves: the seeded solves in their order with
+paths, times, the hidden name blank, the CSV's lines, a second run
+fetching nothing it has; the refusals); `site/tests/challenge.test.mjs`
+(1: the guide page's links, wording and sidebar entry). Seen failing:
+the unit tests on six rules broken one at a time (no formula prefix,
+Redo's time, the hidden name kept, the order without `created`, a
+merge's time, no hash check); the spec with the hidden name kept; the
+site test without the page. Run against a local seeded API besides: a
+scratch state migrated and seeded with `web/tools/challenge-seed.ts`,
+`wrangler dev --local` on 4793, then a solve posted with a merge, Undo
+and Redo, app `+1+1`, named `-2-3`: `just challenge-export test-nested
+heart8-b1 heart8-b2 heart8-b3 --local --persist-to … --api … --out …`
+wrote the four solves (0.7 s), `"'-2-3"` and `"'+1+1"` in the CSV,
+`pathT` with the Redo's time, the three boards "no solves"; a second
+run fetched only the new one. Checks: `just challenge-api-test` 88
+passed, 5 s; `just challenge-e2e` 19 passed, 19 s (five runs); `just
+app-check` passes (19 s); `just app-test` 1010 passed, 50 s; `just
+site-build` builds with the link check and its tests pass but the
+demo's (stale since before this branch; 7 s); `GATE_OUT=<scratch> just
+gate challenge` 2 of 2 (26 s); `python3
+tests/docs/test_architecture_map.py` at 500. Not run: the export against
+the live API and D1 (stage 8 is not done; the first live run is the
+user's, `just challenge-export`), and its 429 wait (the local limiter is
+120 a minute). `RELEASE_NOTES.md` has no unreleased section (v2.1 is its
+newest), so nothing was added there; for the next release's notes and
+news post:
+
+What's new line (`RELEASE_NOTES.md` and `release/notes/vX.Y.md`):
+
+> - **The 8 Heart challenge.** The website has a new [challenge](https://shapelogic.xyz/challenge/): the three boards of Minoru Abe's 8 Heart, a nested sliding puzzle, to play in your browser with nothing to install. People have solved these boards by hand; no computer has found an optimal solution with a breadth-first search. Moves are counted as the Solver counts them, and each board has a leaderboard of the fewest moves: every solve of up to 1,000 moves is recorded, and any solve on a leaderboard can be replayed move by move or downloaded as a `.slmoves` file to watch in the Play tab. Read the [guide page](https://shapelogic.xyz/docs/challenge/).
+
+The news post's paragraph (an item of the post's list, `site/src/pages/index.astro`):
+
+> `<li><strong>The 8 Heart challenge.</strong> Three sliding block puzzles by Minoru Abe to play in your browser, each with a leaderboard of the fewest moves. People have solved these boards by hand; no computer has found an optimal solution with a breadth-first search. How few moves does each one take? <a href="/challenge/">Take the challenge</a>.</li>`
+
+Differs from the stage: the export reads `--local` too (stage 8 is not
+done); `export-data.ts` beside the script; the name column and `rank`
+in `summary.csv`; a tab and a carriage return also treated as formula
+starts; no new decision record (0052 amended); the release text here,
+not in `release/notes/` (git-ignored, in the repo base).
 
 **Commit message.** `Challenge 9: research export, docs and release notes`
 

@@ -5,12 +5,14 @@ a read costs, the resend key, the name limit, `over_limit` first, and on
 the page the names' look-alikes and blank letters, the resend key sent,
 the one request of `/challenge/`, a game over a year old: marked
 "Checkpoint" below), and by the user's answer to its finding 10 (the
-earlier solve first among equal moves); `site/challenge-api/` (the Worker: `src/index.ts`,
+earlier solve first among equal moves), and by the plan's stage 9 (the
+research export: "The published data"); `site/challenge-api/` (the Worker: `src/index.ts`,
 `solves.ts`, `leaderboard.ts`, `tokens.ts`, `http.ts`, `env.ts`,
 `warmup.ts`; `migrations/0001_solves.sql`, `0002_boards.sql`,
 `0003_rank_by_date.sql`;
 `wrangler.jsonc`; `test/`;
-`scripts/cpu.ts`, `scripts/hide.ts`), `web/src/challenge/solve-format.ts`
+`scripts/cpu.ts`, `scripts/hide.ts`, `scripts/export.ts`,
+`scripts/export-data.ts`), `web/src/challenge/solve-format.ts`
 (`parseRecord`, `pathOf`, `verify`, `MAX_LOG`, `MAX_BODY_BYTES`),
 `web/src/challenge/names.ts` (`cleanName`), `web/src/challenge/progress.ts`
 (`gameFull`), `web/src/challenge/api.ts` (`newResendKey`, `untimed`),
@@ -181,6 +183,25 @@ error it did not expect. The start token is read and never stored.
 `/challenge/#privacy` says what is published and (Checkpoint) that a
 refused record kept to catch a drift is kept unpublished for up to 30
 days, then deleted.
+
+**The published data** (stage 9). The move lists and times of the
+recorded solves are released under CC0 (the plan's question 6, its
+default); the names are shown on the leaderboards and are no part of that
+release. They are published two ways: each record through `GET
+/v1/solves/:id` (a replay, a download of its moves), and, for research and
+as the backup a person can run, `just challenge-export`
+(`scripts/export.ts`), which reads the index from D1 and each record
+through that same public read, so it needs no key of the bucket and sees
+what a visitor sees, hidden names blank. It writes a folder a puzzle
+version: `solves.jsonl` (each record with its counted path, derived again
+and checked against the row's `moves` and `path_hash`, the time each of
+its moves was put in place, and its rank) and `summary.csv` (a line a
+solve; a cell that begins with `=`, `+`, `-` or `@` is quoted and starts
+with `'`, so a spreadsheet never takes it for a formula: a name may begin
+with `-`, an app version with `+`). A record never changes, so an export
+fetches only what it does not have; the live API's rate limits set its
+pace (one read every 1.5 s). There is no public dump made on its own: the
+plan leaves it out of scope.
 
 **A read may be a minute behind, and costs no rows a client can
 multiply** (Checkpoint; it was: every reply cached a minute under the

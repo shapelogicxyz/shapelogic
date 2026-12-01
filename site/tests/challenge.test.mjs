@@ -15,7 +15,9 @@
 // script calls, and say what the user's wording says: people have solved
 // these boards by hand, no computer has found an optimal solution with a
 // breadth-first search, never that no one has solved them; with the
-// puzzle's credit and what is published (#privacy).
+// puzzle's credit and what is published (#privacy). The guide's page on
+// the challenge (src/content/docs/docs/challenge.md, stage 9) says the
+// same, links /challenge/, and is in the guide's sidebar.
 
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -128,4 +130,17 @@ test("the challenge pages connect to the API boards.js calls, and it says what a
 
 test("the landing page links the challenge", () => {
   assert.ok(built("index.html").includes('href="/challenge/"'));
+});
+
+test("the guide's challenge page links the challenge and says what the user's wording says", () => {
+  const html = built("docs/challenge/index.html");
+  assert.ok(html.includes('href="/challenge/"'));
+  assert.ok(html.includes('href="/challenge/#privacy"'));
+  assert.ok(html.includes('href="https://puzzleworld.org/SlidingBlockPuzzles/gallery.htm"'));
+  const text = html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+  assert.ok(text.includes("People have solved these boards by hand"));
+  assert.ok(text.includes("no computer has found an optimal solution with a breadth-first search"));
+  assert.doesNotMatch(text, /no one|nobody|unsolved|never been solved/i);
+  // in the guide's sidebar
+  assert.ok(built("docs/index.html").includes('href="/docs/challenge/"'));
 });

@@ -25,6 +25,9 @@
 #   site        just site-build (fails on the demo's hash until the demo
 #               is rebuilt for the version: just site-demo)
 #   dist        just app-dist --dir, just app-smoke
+#   challenge   the website challenge (docs/CHALLENGE-PLAN.md): just
+#               challenge-api-test, just challenge-e2e (needs just
+#               challenge-api-install and Google Chrome)
 #   burrtools   just burrtools-compare: speed and counts against upstream
 #               BurrTools (needs ../burr-tools built, or BURRTOOLS_DIR)
 #
@@ -42,7 +45,7 @@ cd "$(dirname "$0")/.."
 export SHAPELOGIC_REQUIRE_ALL=1
 
 DEFAULT="build unit sanitizers python regression app check"
-EVERY="$DEFAULT e2e site dist burrtools"
+EVERY="$DEFAULT e2e site dist challenge burrtools"
 groups="$*"
 [ -z "$groups" ] && groups="$DEFAULT"
 [ "$groups" = "all" ] && groups="$EVERY"
@@ -163,6 +166,10 @@ fi
 if wanted dist; then
   run app-dist just app-dist --dir
   run app-smoke just app-smoke
+fi
+if wanted challenge; then
+  run challenge-api-test just challenge-api-test
+  run challenge-e2e just challenge-e2e
 fi
 if wanted check; then
   run check just check
