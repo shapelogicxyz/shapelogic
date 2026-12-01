@@ -22,7 +22,10 @@ against the engine (`tests/engine/challenge-parity.test.ts`, 17.8 s
 alone); stage 3's solve record and name tests add under 1 s (0.4 s
 alone; `just app-test` 49 s with them); stage 4's page tests add under
 1 s (`just app-test` 49 s, 909 tests), and its two challenge rows are
-new. The gate's tables below are still those of 2026-11-27.
+new; stage 5's two rows of the challenge's API are new (the API's tests
+are not part of `just app-test`), and its one more page spec leaves `just
+challenge-e2e` at 6 s. The gate's tables below are still those of
+2026-11-27.
 
 ## The suites
 
@@ -51,7 +54,9 @@ new. The gate's tables below are still those of 2026-11-27.
 | Site demo | `just site-demo` | 35 s * | the demo rebuilt: the engine as WebAssembly under the renderer (needs Emscripten); after any change to `core/`, `engine/`, `api/` or `web/src` |
 | Site demo, check | `just site-demo --check` | 41 s * | the demo built, then driven in Chrome through its tabs and every puzzle type's example, failing on a page error |
 | Challenge page | `just challenge-build` | 0.4 s † | the website's challenge page built into `site/public/challenge/play/` with its manifest; after any change to what its entry imports (`--test`: the specs' build, in `web/out-challenge-test/`) |
-| Challenge page specs | `just challenge-e2e` | 6 s † | a `--test` build of the page in Chrome: the test challenge solved with the mouse, and with touch and Carry; Undo, Redo, Restart, a reload; the record limit's line; an unknown id |
+| Challenge page specs | `just challenge-e2e` | 6 s † | a `--test` build of the page in Chrome: the test challenge solved with the mouse, and with touch and Carry; Undo, Redo, Restart, a reload; the record limit's line; a game with a full log begun again; an unknown id |
+| Challenge API | `just challenge-api-test` | 5 s † | `site/challenge-api`: tsc, ESLint, Prettier (3 s), then 58 tests inside workerd with a local D1 and R2 (1 s): solves verified and stored, every refusal, the tokens, names, the leaderboards' order, CORS, the limits; nothing of Cloudflare's is reached (`just challenge-api-install` first, once) |
+| Challenge API, CPU | `just challenge-api-cpu` | 52 s † | on request, alone: the longest records the format allows timed in new workerd isolates against the free plan's 10 ms of CPU a request (decision 0052); after a change to the challenge's rules, `solve-format.ts` or the API's `solves.ts`, and a wrangler upgrade |
 | BurrTools comparison | `just burrtools-compare` | 7 s | speed and counts against upstream on every puzzle both can solve, best of 3, 1 and 10 threads |
 | Speed benchmark | `just bench` | 18 s | the default set against upstream, best of 5, 1 and 10 threads |
 

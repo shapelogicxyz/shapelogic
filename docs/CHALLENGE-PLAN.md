@@ -178,8 +178,11 @@ derived by feeding `log` through `game.ts` with the rules module, on the
 page and on the server alike, so there is one definition. The server adds
 `id`, `moves`, `durationMs`, `timed`, `name` and `created` when it stores
 it. Conversion to `.slmoves` (`moves-file.ts`) is a function of the module.
-Limits: 20,000 log entries, 512 KB of body; a later version may add 3D
-shifts (a version bump, never a reinterpretation).
+Limits: 4000 log entries, 128 KB of body (20,000 and 512 KB until stage 5
+measured the Worker's CPU in workerd: decision 0052); a later version may
+add 3D shifts (a version bump, never a reinterpretation). A game whose log
+passes the limit can no longer be recorded: the page says so, and Restart
+then begins a new game with a new log.
 
 **Every solve within the limit is recorded at once; the name comes after.**
 At such a solve the page submits the record with no name; the reply carries the rank and an
@@ -231,15 +234,20 @@ API (`/v1`):
 D1 table `solves`: `id` (time-sortable), `challenge`, `puzzle`, `moves`,
 `actions`, `duration_ms`, `timed`, `name`, `hidden`, `path_hash`, `nonce`
 (UNIQUE), `app`, `format`, `created`; UNIQUE `(challenge, puzzle,
-path_hash)`; index `(challenge, puzzle, hidden, moves, timed DESC,
-duration_ms, created)`. R2: `solves/<challenge>/<puzzle>/<id>.json`
-(gzipped), and `rejected/<date>/<id>.json` for refused bodies that passed
-the size and rate limits (to catch a drift between the port and the page;
-deleted after 30 days by a lifecycle rule).
+path_hash)`; index `(challenge, puzzle, moves, timed DESC, duration_ms,
+created, id)` (as built in stage 5: a hidden row keeps its place, so
+`hidden` is no part of the order, and the id ends every tie). R2:
+`solves/<challenge>/<puzzle>/<id>.json` (JSON text, not gzipped: stage 5,
+for the CPU it costs), and `rejected/<date>/<id>.json` for records refused
+by the verification in a way the page checks before it sends (a bad log
+or times, a move too fast, an illegal move, not solved: to catch a drift
+between the port and the page; 50 a day at most, indexed by the D1 table
+`rejected`, deleted after 30 days by a lifecycle rule). The API as built,
+with every refusal: `site/challenge-api/README.md`.
 
 **Abuse.** The client is untrusted: the server re-derives the path from
 the log and verifies every move with the rules module before anything is
-stored. A path over `recordLimit` is refused before any move is checked. Bodies over 512 KB are refused before parsing (`Content-Length`,
+stored. A path over `recordLimit` is refused before any move is checked. Bodies over 128 KB are refused before parsing (`Content-Length`,
 then a counted read). Rate limits per IP with the Workers rate-limiting
 binding: 10 submits and 20 starts a minute, 120 reads a minute; reads also
 go through the Cache API. A global cap of accepted solves a day per
@@ -280,9 +288,9 @@ registry only when built with `--test`, and the Worker accepts it only when
 
 | Service | Free allowance (verify) | Our use |
 |---|---|---|
-| Workers | 100,000 requests a day; 10 ms CPU a request; Worker about 3 MB compressed; 128 MB memory; static asset requests free | an API call per start, solve, name, leaderboard view, replay |
+| Workers | 100,000 requests a day; 10 ms CPU a request; Worker about 3 MB compressed; 128 MB memory; static asset requests free. The limits page as read on 2026-12-01 (stage 5): 10 ms of CPU a request, with "some built-in flexibility" for a Worker that "infrequently" runs over; a start of 1 s; a Worker of 64 MiB uncompressed | an API call per start, solve, name, leaderboard view, replay; the API's Worker is 52 KB minified |
 | D1 | about 5 million rows read and 100,000 rows written a day; 5 GB in all, a smaller limit per database | one row a solve; leaderboard reads through a 60 s cache |
-| R2 | 10 GB-month stored, 1 million class A and 10 million class B operations a month, no egress fee. Turned on by the user (2026-12-01) | a record of 2,000 moves is about 30 KB raw, under 10 KB gzipped |
+| R2 | 10 GB-month stored, 1 million class A and 10 million class B operations a month, no egress fee. Turned on by the user (2026-12-01) | a record is 80 KB at most (a log of 4000 actions), stored as it is; about 13 KB if it were gzipped |
 | Rate limiting binding | included on Workers plans; counts per Cloudflare location, approximate | per-IP limits above |
 | Workers Builds | a monthly allowance of build minutes, one build at a time | one build per API change |
 
@@ -348,7 +356,7 @@ commands and waits.
 - [x] Stage 2: the play rules in TypeScript, parity with the engine (Fable 5.2 High)
 - [x] Stage 3: the solve record, names, the log to a path (Opus 5.5 High)
 - [x] Stage 4: the challenge page, play only (Opus 5.5 High)
-- [ ] Stage 5: the API Worker (Fable 5.2 High)
+- [x] Stage 5: the API Worker (Fable 5.2 High)
 - [ ] Stage 6: submit, the congratulations dialog, retries (Opus 5.5 High)
 - [ ] Stage 7: the /challenge/ section, leaderboards, replays (Opus 5.5 High)
 - [ ] Checkpoint: security and parity review of stages 2, 3, 5, 6 (Fable 5.2 High)
@@ -897,6 +905,136 @@ Expected: about 10 s.
 
 **Try it.** `just challenge-api-dev`, then `curl -s localhost:8787/v1/health`.
 
+Done (2026-12-01): `site/challenge-api/`, a Worker of its own:
+`wrangler.jsonc` (`shapelogic-challenge`, the custom domain
+`api.shapelogic.xyz`, no workers.dev address, D1 `DB` with stage 0's
+`database_id`, R2 `RECORDS`, three rate limiters, not two: `SUBMIT_LIMIT`
+10, `START_LIMIT` 20 and `READ_LIMIT` 120 a minute, since the plan names
+three rates; `ALLOWED_ORIGIN`, `DAILY_CAP` 500, `REJECTED_CAP` 50; Workers
+Logs off; wrangler's usage reports off), `migrations/0001_solves.sql`
+(`solves` as planned, the rank index without `hidden` and ending in the
+id, an index for the day's cap; a second table `rejected`),
+`src/index.ts` (the router, CORS with the preflight, 404 and 405 as JSON,
+500 with the error's words only in the log), `http.ts` (JSON replies, the
+body read with its bytes counted, the rate limiters' key: an IPv6 address
+by its /64), `solves.ts` (`POST /v1/start`, `POST /v1/solves`, `PATCH
+/v1/solves/:id`), `leaderboard.ts` (the three reads, each through the
+Cache API for 60 s under keys of the Worker's own making, without CORS
+headers; an accepted solve and a new name drop the first pages), `tokens.ts`
+(HMAC-SHA-256 start and edit tokens signed over different first lines,
+checked by `crypto.subtle.verify`, in one spelling only; the ids, 26
+characters sorting by time), `env.ts`, `warmup.ts`, `README.md` (the API
+and every refusal, local runs, the data, go-live, moderation),
+`.dev.vars.example`, `.gitignore`, `scripts/cpu.ts` and `scripts/hide.ts`;
+`just challenge-api-install`, `-test`, `-dev`, `-cpu` and `challenge-hide
+<id> [--show]` (the one recipe that reaches the account; only its refusal
+of a bad id was run); the Site workflow checks and tests the API (paths:
+`site/**`, `web/src/challenge/**`, `game.ts`, `moves-file.ts`). Decision
+0052 (`docs/decisions/0052-challenge-solves.md`; 0051 was the newest on
+every branch). Followed the code, not the stage's names:
+`@cloudflare/vitest-pool-workers` is deprecated and renamed
+`@cloudflare/vitest-plugin`, so the tests use that (1.8.5, with wrangler
+4.165.0, which shares its workerd, and Vitest 5.0.3 as `web/` has;
+TypeScript, ESLint and Prettier at `web/`'s versions, with its rules).
+`verify` is stage 3's as it is; the Worker adds, before it, the origin, the
+rate limit, the size and the start token, and after it the index.
+Decisions: a write from a page of another origin is refused (403), a read
+only gets no CORS header; local origins (`http://localhost:<port>`,
+`127.0.0.1`) only with `ALLOW_LOCAL_ORIGIN=1`, any port, since the page's
+specs serve on 4791; a refused token refuses the record (`bad_token`,
+`token_time`, `token_used`) and the page may send it again without, as
+untimed; the same record sent again with the token of the row it made is
+answered 200 as the first was (a lost reply), any other copy is
+`duplicate` with the row's id; the day's cap answers 429 `daily_cap`; the
+edit token expires a day after the solve, whenever it is given again; a
+hidden row takes no new name (403); a blank name is "Anonymous" for the
+pages to write, and nothing says which rows are hidden; refused records
+are kept only for `bad_log`, `bad_times`, `too_fast`, `illegal_move` and
+`not_solved` (what the page checks before it sends), 50 a day, with a row
+in `rejected`: never for `over_limit`, another version, a record of no
+form or a duplicate; the stored object is the record without its token
+with `id`, `moves`, `durationMs`, `timed`, `created` added, and `GET
+/v1/solves/:id` puts the name in as it reads it (cached 60 s, not for
+good: a name can change for a day and be hidden at any time); health
+answers `{ok, tokens}`. **CPU, in workerd** (`just challenge-api-cpu`:
+the longest records the format allows sent to a measuring Worker that
+`wrangler dev --local` bundles as it does the API, each in 5 new isolates,
+the first pass cold, then 20 more; MacBook Air M4; no solve of 8 Heart
+exists, so the worst accepted record is a legal random game of Board 1,
+1000 counted moves, padded to a full log, verified up to the goal's
+check, its hash and its write timed besides). With the stage's limits the
+worst accepted record (1000 moves in 20,000 actions, hashed, gzipped) took
+17 ms from cold and 8 ms warm, the worst refused one (20,000 moves over
+the limit) 11 and 5: neither fits 10 ms even here. So, three changes:
+**`MAX_LOG` is 4000 (was 20,000) and `MAX_BODY_BYTES` 128 KB (was 512)**;
+**the record is stored as it is, not gzipped** (gzip costs 1.0 to 1.4 ms
+of a 4000-action record, for 50 KB of a 10 GB bucket; a record is 80 KB
+at most); and **the isolate is warmed up at its start** (`warmup.ts`: a
+made-up legal game of each board verified six times before any request;
+40 to 60 ms from cold, against a start's own limit of 1 s; without it the
+same record takes 8.2 ms from cold instead of 2.2, and the compiled code
+is 3 ms slower on a board it has not met, so every board has its game).
+Now, cold then warm: the worst accepted record 2.0 to 2.2 ms and 1.7
+(one isolate 3: the clock counts whole milliseconds), 2.2 to 2.6 and 1.7
+through the Worker's own handler up to the goal's check; the worst
+refused, 4000 moves over the limit, 1.8 and 1.2 through the handler; 128
+KB that is no record 1.0 and 0.7; a full log that ends in an illegal
+move and is kept 1.8 and 1.5. With the handler's own work the worst
+accepted record is about 3 ms from cold here; a Cloudflare server's core
+is taken as 2 to 3 times slower, so 6 to 9 ms there against 10 (a solve
+of a few hundred moves about half). A log of 3000 costs the same as 4000,
+one of 2000 about 0.6 ms less here: the next step down if the live
+numbers ask for it (stage 8 reads them in the dashboard, and checks that
+a start is indeed no part of the first request's 10 ms, which the limits
+page does not say outright). The Worker is 52 KB minified, 13 KB gzipped.
+Grew: with a log limit that play can reach, a game past it was stuck
+unrecordable (Restart only added to the log), so on the page Restart then
+begins a new game with a new log (`progress.ts`'s `logFull`, `page.ts`;
+the line reads "Over 4,000 actions: this game will not be recorded.
+Restart begins a new one"), the page was rebuilt (`just challenge-build`),
+`site/tsconfig.json` leaves `challenge-api` out, and `spelling.test.ts`
+skips the API's lock file. Tests: `site/challenge-api/test/*.test.ts`, 58
+in 6 files inside workerd, the bindings emptied before each test and a
+client address of its own for each (the local rate limiter is the real
+one): `solves` (24: every case the stage lists, and the object's bytes,
+the token never stored, the same solve sent twice, a token of another
+board, a body in chunks cut off once over, the real limiter's ten a
+minute by address and by /64, 503 without a secret), `leaderboard` (11:
+the order through every tie, hidden rows, pages and their bounds, the
+cache and what drops it, ranks, the stored record), `names` (5), `http`
+(10: CORS, the preflight, look-alike origins, no CORS header from the
+cache, 404 and 405, no cookie, a failing binding), `tokens` (6), `warmup`
+(2: the made-up games are legal and off the goal on every board); seen
+failing on 33 rules broken on purpose, one at a time (among them the
+token's time, challenge and version unchecked, a nonce or a path taken
+twice, the caps off, `over_limit` kept, the token stored, a hidden name
+shown or renamed, origins matched by substring, writes from other
+origins, the order and the rank without `timed`, `created` or the id, the
+cache keyed by the client's own address, the counted read off, the
+warm-up on one board only). Two more for the page: `progress.test.ts`'s
+full log, and `play.spec.ts`'s game of 4001 actions begun again (seen
+failing without the page's change). Checks: `just challenge-api-test`
+passes, 5 s (the checks 3 s, the 58 tests 1 s; eight runs); `just
+challenge-api-cpu` 52 s; `just app-check` passes (18 s); `just app-test`
+passes, 910 tests, 49 s; `just challenge-e2e` 6 passed, 6 s; `just
+site-build` builds, and its tests pass but the demo's (stale since before
+this branch); `python3 tests/docs/test_architecture_map.py` at 500 prose
+lines (a row for `site/challenge-api/` in the layout table, two lines
+joined for it); the Worker run by `just challenge-api-dev` and driven with
+curl through a start, a solve, a name, the leaderboard, the rank, the
+record, the same solve again, a preflight, 413 by length and in chunks.
+Nothing was run against the Cloudflare account. Differs from the stage:
+the test package's name; three rate limiters; the limits, no gzip and
+the warm-up; the `rejected` table; `http.ts`, `env.ts`, `warmup.ts` and
+the two scripts beside the four files named; ESLint and Prettier in the
+package; the page's Restart. Left for later: stage 6 reads the README's
+"What a client should know" (the refusals, `fetch` with `cache:
+'reload'` after its own solve, a `text/plain` body to skip the preflight)
+and starts its own API as the README's "Run it locally" shows (a scratch
+`--persist-to` folder and `--var`, no `.dev.vars`); stage 8's commands and
+checks are in the README's "Go live"; `npm audit` in the package reports 8
+moderate findings, all through ESLint's minimatch, as in `web/`.
+
 **Commit message.** `Challenge 5: the challenge API on a Cloudflare Worker`
 
 ## Stage 6: submit, the congratulations dialog, retries
@@ -1003,15 +1141,28 @@ npx wrangler r2 bucket lifecycle add shapelogic-challenge rejected-30d rejected/
 installed version.) Then in the dashboard: Workers & Pages ▸
 `shapelogic-challenge` ▸ Settings ▸ Builds: connect the repository, root
 directory `site/challenge-api`, build command `npm ci`, deploy command
-`npx wrangler deploy`, watch paths `site/challenge-api/*` and
-`web/src/challenge/*`, non-production branch builds off. Turn off Workers
-Logs' request bodies if they are on.
+`npx wrangler deploy`, watch paths `site/challenge-api/*`,
+`web/src/challenge/*` and `web/src/renderer/play/*` (the Worker bundles
+`game.ts` and `moves-file.ts`), non-production branch builds off; and
+leave `site/challenge-api/*` out of the site project's watch paths.
+Workers Logs stay off (`observability` in `wrangler.jsonc`: its request
+logs would carry client addresses). After the first deploy, read the
+Worker's CPU time in the dashboard (Metrics): stage 5's measurement is
+local, and 6 to 9 ms is what it expects of the worst record there; if a
+request runs over, `MAX_LOG` comes down to 2000 first (decision 0052).
+And see that the first request after a deploy answers (no error 1102):
+the Worker verifies a made-up game of each board when an isolate starts
+(`src/warmup.ts`, about 50 ms locally, against a start's own limit of
+1 s), which stage 5 took to be apart from a request's 10 ms; if it is
+not, the warm-up's import comes out of `src/index.ts`.
 
 **Work (agent).** `just challenge-smoke`
-(`site/challenge-api/scripts/smoke.ts`): against the live API, health,
-each leaderboard, CORS from `https://shapelogic.xyz`, a refused record
-(422, with no test challenge in production), a 413, and no `Set-Cookie`
-anywhere. Merge to `main` (the user's call) publishes the pages; do it
+(`site/challenge-api/scripts/smoke.ts`): against the live API, health
+(`tokens` true: the secret is set), each leaderboard, CORS from
+`https://shapelogic.xyz`, a refused record (422, with no test challenge in
+production; one of them the longest log that is over the record limit,
+`test/cpu/cases.ts`'s `overLimit`, so the dashboard shows the CPU of a
+worst refused record), a 413, and no `Set-Cookie` anywhere. Merge to `main` (the user's call) publishes the pages; do it
 after the API answers.
 
 **Tests.** `just challenge-smoke` (a few seconds).
@@ -1071,9 +1222,13 @@ challenge specs once, `just challenge-api-test`.
   replay is a small flood per move on a packed board; stages 2 and 5
   measure it. Only solves of 1000 moves or fewer are checked move by move
   (stage 2's target, 5 ms per 5,000 moves, makes that about 1 ms). What
-  is left is building the path from a 20,000-entry log, hashing and gzip.
-  If those do not fit, lower the log limit first, then consider the
-  Workers Paid plan.
+  is left is building the path from the log, hashing and storing. Stage 5
+  measured it in workerd: a 20,000-entry log did not fit (17 ms from cold
+  on the user's machine alone), so the log limit is 4000, the record is
+  not gzipped and the isolate is warmed up at its start; the worst record
+  then takes about 3 ms from cold here, 6 to 9 ms expected on Cloudflare's
+  servers (decision 0052). The live number is checked at go-live; if it
+  does not fit, lower the log limit again (2000), not the plan.
 - **Drift between the port and the engine.** A rule change in core
   (sliding play) must be followed by the parity test; it runs in `just
   app-test`, so it fails the next front-end run. Refused records kept 30

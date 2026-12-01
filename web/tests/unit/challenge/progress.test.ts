@@ -16,13 +16,20 @@ import {
   countedMoves,
   elapsed,
   freshProgress,
+  logFull,
   progressText,
   recordable,
   restoreProgress,
   storageKey,
 } from '../../../src/challenge/progress.ts';
 import type { Progress } from '../../../src/challenge/progress.ts';
-import { MIN_MOVE_MS, parseRecord, pathOf, verify } from '../../../src/challenge/solve-format.ts';
+import {
+  MAX_LOG,
+  MIN_MOVE_MS,
+  parseRecord,
+  pathOf,
+  verify,
+} from '../../../src/challenge/solve-format.ts';
 import type { Action } from '../../../src/challenge/solve-format.ts';
 import type { ProblemSnapshot } from '../../../src/challenge/snapshot.ts';
 
@@ -119,6 +126,29 @@ describe('progress', () => {
     expect(canAct(p, 'u')).toBe(false);
     expect(canAct(p, 'r')).toBe(true);
     expect(canAct(p, '0')).toBe(true);
+  });
+
+  it('has a full log past MAX_LOG actions: nothing of that game is recorded, whatever is undone', () => {
+    // one move, then Undo and Redo in turn up to the limit
+    const actions: Action[] = [[1, 0, 6]];
+    while (actions.length < MAX_LOG) {
+      actions.push(actions.length % 2 === 1 ? 'u' : 'r');
+    }
+    let p = play(actions);
+    expect(p.log.length).toBe(MAX_LOG);
+    expect(logFull(p)).toBe(false);
+    expect(recordable(challenge, p)).toBe(true);
+    const last = actions.length % 2 === 1 ? 'u' : 'r';
+    p = act(problem, p, last, T0 + 1000 * MAX_LOG);
+    expect(p.log.length).toBe(MAX_LOG + 1);
+    expect(logFull(p)).toBe(true);
+    expect(recordable(challenge, p)).toBe(false);
+    // the counted moves are within the limit all the while, and Undo does not help
+    expect(countedMoves(p)).toBeLessThanOrEqual(1);
+    const undone = act(problem, p, canAct(p, 'u') ? 'u' : 'r', T0 + 1000 * (MAX_LOG + 1));
+    expect(recordable(challenge, undone)).toBe(false);
+    // a game begun again has room
+    expect(logFull(freshProgress(problem))).toBe(false);
   });
 
   it('is recordable within the record limit, and again after Undo', () => {

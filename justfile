@@ -204,6 +204,26 @@ challenge-dev:
 challenge-e2e *args:
     cd web && npx playwright test -c playwright.challenge.config.ts {{args}}
 
+# The challenge API's packages (site/challenge-api: wrangler, workerd, Vitest; npm ci)
+challenge-api-install:
+    cd site/challenge-api && npm ci
+
+# The challenge API's checks (types, ESLint, Prettier), then its tests inside workerd with a local D1 and R2 (site/challenge-api/test/); nothing reaches Cloudflare
+challenge-api-test *args:
+    cd site/challenge-api && npm run check && npx vitest run {{args}}
+
+# The challenge API on http://localhost:8787, all local (D1 and R2 kept in site/challenge-api/.wrangler/; .dev.vars made from .dev.vars.example the first time): curl -s localhost:8787/v1/health
+challenge-api-dev *args:
+    cd site/challenge-api && { [ -f .dev.vars ] || cp .dev.vars.example .dev.vars; } && npx wrangler d1 migrations apply shapelogic-challenge --local && npx wrangler dev --local {{args}}
+
+# How much CPU the challenge API's work on the longest records takes, in workerd (the free plan gives a request 10 ms); [entries] [case] [--gzip]
+challenge-api-cpu *args:
+    cd site/challenge-api && npm run cpu -- {{args}}
+
+# Hide a solve's name on the live leaderboard (the row then shows Anonymous, its replay stays); `--show` after the id brings it back. Runs against the Cloudflare account
+challenge-hide id *show:
+    cd site/challenge-api && node scripts/hide.ts {{id}} {{show}}
+
 # Retake the user guide's screenshots from the built app (site/src/assets/screens; after `just build release`)
 docs-screenshots:
     #!/usr/bin/env bash

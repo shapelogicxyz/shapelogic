@@ -59,9 +59,18 @@ export function countedMoves(p: Progress): number {
   return p.game.at;
 }
 
+/**
+ * Whether the game's log is past what a record may hold (MAX_LOG). No
+ * solve of this game can be recorded any more, whatever is undone: the
+ * page then lets Restart begin a new game, with a new log.
+ */
+export function logFull(p: Progress): boolean {
+  return p.log.length > MAX_LOG;
+}
+
 /** Whether a solve of this game, as it stands, would be recorded: within the record limit and the log's. */
 export function recordable(challenge: Challenge, p: Progress): boolean {
-  return isRecordable(challenge, countedMoves(p)) && p.log.length <= MAX_LOG;
+  return isRecordable(challenge, countedMoves(p)) && !logFull(p);
 }
 
 /** Whether an action would change the game now (Undo with nothing to undo, or anything after the solve, would not). */

@@ -4,12 +4,16 @@
 // Chrome over a --test build (playwright.challenge.config.ts): the test
 // challenge's known solution dragged with the mouse, then with touch and
 // Carry; Solved, the counter and the timer; Undo, Redo and Restart; the
-// game kept over a reload; the line past the record limit; an unknown id.
+// game kept over a reload; the line past the record limit; a game with too
+// many actions begun again; an unknown id.
 
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 
 const PLAY = '/challenge/play/?c=test-nested';
+
+/** The most actions a recorded game's log may hold (src/challenge/solve-format.ts's MAX_LOG). */
+const MAX_LOG = 4000;
 
 /** A shift in cells, y up as the board draws it. */
 type Step = [number, number];
@@ -227,6 +231,55 @@ test('past the record limit a line says the solve will not be recorded', async (
   await expect(page.locator('#chOver')).toHaveText('Over 5 moves: this solve will not be recorded');
   await page.locator('#chUndo').click();
   await expect(page.locator('#chOver')).toBeHidden();
+});
+
+test('a game with too many actions to be recorded can be begun again with Restart', async ({
+  page,
+}) => {
+  await open(page);
+  await drag(page, 0, 0, [[0, 1]]);
+  await expect(page.locator('#chMoves')).toHaveText('1 move');
+  // the game as the page keeps it, with a log one action past the limit: the move, then
+  // Undo and Redo in turn
+  await page.evaluate((limit) => {
+    const key = Object.keys(localStorage).find((k) => k.startsWith('sl-challenge:test-nested:'));
+    if (key === undefined) {
+      throw new Error('the game is not kept');
+    }
+    const kept = JSON.parse(localStorage.getItem(key) ?? '{}') as { log: unknown[]; t: number[] };
+    while (kept.log.length <= limit) {
+      kept.log.push(kept.log.length % 2 === 1 ? 'u' : 'r');
+      kept.t.push(kept.t.length * 200);
+    }
+    localStorage.setItem(key, JSON.stringify(kept));
+  }, MAX_LOG);
+  await page.reload();
+  await expect(page.locator('#chBoard .pl-piece')).toHaveCount(5);
+  await expect(page.locator('#chOver')).toHaveText(
+    `Over ${MAX_LOG.toLocaleString('en-US')} actions: this game will not be recorded. Restart begins a new one`,
+  );
+  // nothing undoes it
+  await page.locator('#chUndo').click();
+  await expect(page.locator('#chMoves')).toHaveText('0 moves');
+  await expect(page.locator('#chOver')).toBeVisible();
+  // Restart is offered even with the pieces at the start, and says it is a new game
+  await expect(page.locator('#chRestart')).toBeEnabled();
+  await page.locator('#chRestart').click();
+  await expect(page.locator('#chConfirmText')).toContainText('too many actions to be recorded');
+  await page.locator('#chConfirmYes').click();
+  await expect(page.locator('#chOver')).toBeHidden();
+  await expect(page.locator('#chMoves')).toHaveText('0 moves');
+  await expect(page.locator('#chTime')).toHaveText('0:00');
+  await expect(page.locator('#chRestart')).toBeDisabled();
+  // the new game has a log of its own
+  await drag(page, 0, 0, [[0, 1]]);
+  await expect(page.locator('#chMoves')).toHaveText('1 move');
+  await expect(page.locator('#chOver')).toBeHidden();
+  const kept = await page.evaluate(() => {
+    const key = Object.keys(localStorage).find((k) => k.startsWith('sl-challenge:test-nested:'));
+    return (JSON.parse(localStorage.getItem(key ?? '') ?? '{}') as { log: unknown[] }).log.length;
+  });
+  expect(kept).toBe(1);
 });
 
 test('an unknown challenge links to the challenges', async ({ page }) => {

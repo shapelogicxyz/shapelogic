@@ -28,6 +28,7 @@ import {
   countedMoves,
   elapsed,
   freshProgress,
+  logFull,
   progressText,
   recordable,
   restoreProgress,
@@ -166,21 +167,29 @@ export class ChallengePage {
     });
   }
 
+  // whether Restart begins a new game (a new log and timer) instead of going on with this
+  // one: after a solve, and once the log is too long for any solve of it to be recorded
+  private restartIsNewGame(): boolean {
+    return this.progress.solved || logFull(this.progress);
+  }
+
   // Restart, once the player says so
   private askRestart(): void {
     const p = this.progress;
-    if (!p.solved && !canAct(p, '0')) {
+    if (!this.restartIsNewGame() && !canAct(p, '0')) {
       return;
     }
     byId('chConfirmText').textContent = p.solved
       ? 'A new game: the pieces go back to the start, and the timer starts again at the first move.'
-      : 'The pieces go back to the start. The timer keeps running, and the moves so far stay in this game’s record.';
+      : logFull(p)
+        ? 'A new game: the pieces go back to the start, and the timer starts again at the first move. This game has too many actions to be recorded; the new one can be.'
+        : 'The pieces go back to the start. The timer keeps running, and the moves so far stay in this game’s record.';
     byId<HTMLDialogElement>('chConfirm').showModal();
   }
 
   private restart(): void {
-    if (this.progress.solved) {
-      // the solved game is over: a new one
+    if (this.restartIsNewGame()) {
+      // the solved game is over, and one with a full log can never be recorded: a new one
       this.progress = freshProgress(this.problem);
       this.save();
       this.board.place(placesAt(this.progress.game));
@@ -211,13 +220,12 @@ export class ChallengePage {
     byId('chMoves').innerHTML = `<b>${String(moves)}</b> ${moves === 1 ? 'move' : 'moves'}`;
     byId<HTMLButtonElement>('chUndo').disabled = !canAct(p, 'u');
     byId<HTMLButtonElement>('chRedo').disabled = !canAct(p, 'r');
-    byId<HTMLButtonElement>('chRestart').disabled = !p.solved && !canAct(p, '0');
+    byId<HTMLButtonElement>('chRestart').disabled = !this.restartIsNewGame() && !canAct(p, '0');
     const over = byId('chOver');
     over.hidden = recordable(this.challenge, p);
-    over.textContent =
-      p.log.length > MAX_LOG
-        ? `Over ${MAX_LOG.toLocaleString('en-US')} actions: this solve will not be recorded`
-        : `Over ${String(this.challenge.recordLimit)} moves: this solve will not be recorded`;
+    over.textContent = logFull(p)
+      ? `Over ${MAX_LOG.toLocaleString('en-US')} actions: this game will not be recorded. Restart begins a new one`
+      : `Over ${String(this.challenge.recordLimit)} moves: this solve will not be recorded`;
     const solved = byId('chSolved');
     solved.hidden = !p.solved;
     solved.textContent = p.solved

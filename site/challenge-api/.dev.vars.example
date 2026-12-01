@@ -1,0 +1,10 @@
+# Local runs only (`just challenge-api-dev`, docs/CHALLENGE-PLAN.md): copy to
+# .dev.vars, which git ignores. In production TOKEN_SECRET is set with
+# `wrangler secret put TOKEN_SECRET` and the two ALLOW_ switches are never set.
+
+# signs start and edit tokens; any text of 16 characters or more
+TOKEN_SECRET=local-development-only-not-a-secret
+# the test challenge (test-nested) is accepted
+ALLOW_TEST_CHALLENGE=1
+# pages on http://localhost:<port> and http://127.0.0.1:<port> may call the API
+ALLOW_LOCAL_ORIGIN=1

@@ -24,10 +24,21 @@ import type { ProblemSnapshot } from './snapshot.ts';
 export const SOLVE_FORMAT = 'shapelogic-challenge-solve';
 /** The record's `version`: a later one may add 3D shifts, never reread these. */
 export const SOLVE_VERSION = 1;
-/** The most actions a log may hold. */
-export const MAX_LOG = 20_000;
-/** The largest request body the API reads, in bytes (checked by the Worker before parsing). */
-export const MAX_BODY_BYTES = 512 * 1024;
+/**
+ * The most actions a log may hold: four times the boards' record limit.
+ * The API Worker verifies a record inside the 10 ms of CPU a request has
+ * on Cloudflare's free plan, and what a log costs it grows with its length
+ * (decision 0052 has the numbers; site/challenge-api's `npm run cpu`
+ * measures them again).
+ */
+export const MAX_LOG = 4000;
+/**
+ * The largest request body the API reads, in bytes (checked by the Worker
+ * before parsing): room for a full log of moves of a few pieces each with
+ * times of a year, and little more, so a body that is no record costs
+ * little to turn away.
+ */
+export const MAX_BODY_BYTES = 128 * 1024;
 /** The least time between a move and the action before it, in milliseconds. */
 export const MIN_MOVE_MS = 100;
 /** The most pieces one move may name. */
@@ -253,7 +264,7 @@ export function actionMove(action: readonly number[]): Move {
  * (verify checks what they name).
  *
  * game.ts copies a game's moves at every move (a game is a value), which
- * would make a 20,000-action log cost hundreds of milliseconds; so the
+ * would make a long log cost a time that grows with its square; so the
  * moves are kept here in one list, and `made` is given a game of only the
  * move before the place shown (all it looks at: the moves before it are
  * kept as they are, those after it dropped), its answer put in that

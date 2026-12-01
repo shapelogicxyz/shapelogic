@@ -95,6 +95,7 @@ const SKIP = [
   'tests/unit/spelling',
   'web/tests/unit/spelling',
   'site/package-lock.json',
+  'site/challenge-api/package-lock.json',
   'site/public/demo/',
   'COPYING',
 ];

@@ -1,0 +1,9 @@
+// The measuring Worker of `npm run cpu` (worker.ts): local only, no route,
+// no bindings.
+{
+  "name": "shapelogic-challenge-cpu",
+  "main": "worker.ts",
+  "compatibility_date": "2026-11-01",
+  "workers_dev": false,
+  "send_metrics": false,
+}
