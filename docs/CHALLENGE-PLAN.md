@@ -346,7 +346,7 @@ commands and waits.
 - [x] Stage 0: worktree; the user's Cloudflare account steps begin (Opus 5.5 High; **the user**). Account steps 1 to 4 done by the user on 2026-12-01 (see Stage 0)
 - [x] Stage 1: the puzzle frozen: shipped copy, snapshot, registry (Opus 5.5 High)
 - [x] Stage 2: the play rules in TypeScript, parity with the engine (Fable 5.2 High)
-- [ ] Stage 3: the solve record, names, the log to a path (Opus 5.5 High)
+- [x] Stage 3: the solve record, names, the log to a path (Opus 5.5 High)
 - [ ] Stage 4: the challenge page, play only (Opus 5.5 High)
 - [ ] Stage 5: the API Worker (Fable 5.2 High)
 - [ ] Stage 6: submit, the congratulations dialog, retries (Opus 5.5 High)
@@ -663,6 +663,71 @@ long game recordable again; `toSlmoves` output is taken by
 refused names, folding, Unicode). Expected: under 2 s added.
 
 **Try it.** `cd web && npx vitest run tests/unit/challenge`.
+
+Done (2026-12-01): `web/src/challenge/solve-format.ts`: the record's
+types and limits (`MAX_LOG` 20,000, `MAX_BODY_BYTES` for the Worker,
+`MIN_MOVE_MS` 100, a move of 1 to 64 movers, numbers within 1000, times
+within a year, an optional `token` of the start, which the server reads
+and never stores); `parseRecord` (JSON text or a value; strict: unknown
+fields, types, lengths and limits refused as `bad_record` with a
+`detail`), `recordText`, `moveAction`/`actionMove`, `gameOf` and
+`pathOf` (the log through game.ts's `made`, `seek`, `restarted`),
+`pathText`/`pathHash` (one line a move, `movers;dx,dy`, the movers
+sorted, so a group named in another order is the same path; SHA-256 by
+Web Crypto), `isRecordable`, `verify(record, challenge, problem)` and
+`toSlmoves(challenge, problem, path)`. Followed the code: game.ts builds
+the path without the rules (its `solved` flag is only kept, so the path
+is derived with it false), so the order is the stage's exactly: the
+record is of this challenge (`unknown_challenge`) and its puzzle version
+(`unknown_puzzle`); moves name pieces of the problem, each once
+(`bad_log`, `at` in the log; checked before the path because game.ts's
+`sameMovers` takes `[2, 2]` for `[1, 2]`), times start at 0 and never go
+back (`bad_times`); the path within the limit (`over_limit`, before any
+rules call); the 100 ms floor before a move (`too_fast`; Undo and Redo
+may be quick); the rules' `replay` (`illegal_move`, `at` the move's place
+in the counted path, `detail` the rules' words); the goal
+(`not_solved`). `verify` takes the challenge and its problem
+(`ProblemSnapshot`) instead of "snapshot": the limit is the challenge's;
+the Worker finds them with `challengeById` and `problemOf` and answers
+`unknown_challenge` when either is missing. It is async (Web Crypto).
+Grew: game.ts's `made` copies a game's moves at every move, so a
+20,000-action log took 450 ms in Node; `gameOf` keeps the moves in one
+list and gives `made` a game of only the move before the place shown
+(all it reads), so game.ts still decides every merge: now about 5 ms
+(the worst refused record, 20,000 moves over the limit: parse 1.3 to 3
+ms, verify 4 to 6 ms) and 2 to 6 ms for 1000 counted moves in a
+20,000-action log, all checked by the rules (Node, warm to cold; stage 5
+measures in workerd and lowers `MAX_LOG` if the 10 ms do not hold).
+`web/src/challenge/names.ts`: `cleanName` → `{name}` or `{refused}`
+(`empty`, `long`, `characters`, `other`) with `NAME_REFUSALS`, the
+sentences the dialog shows ("Choose another name." for the block list and
+links); letters of any script (at most two marks on one), digits, spaces
+and `. _ - '`, with a letter or digit among them, counted in code points;
+the block list in two parts, strings refused anywhere in the folded name
+and words refused only whole (Matsushita, Scunthorpe and Dick stay
+allowed), folded with accents off, lower case and digits as letters (1
+read both as i and l), with `admin`, `mod`, `moderator` and `shapelogic`
+reserved. Tests: `web/tests/unit/challenge/solve-format.test.ts` (46:
+round trips, every limit and refusal of the form, Undo then a move drops
+the redo branch, merges in any order, a merge of no distance gone,
+Restart, the count equal to game.ts's on 2000 random actions on Board 1
+compared at every step, one hash for the movers in any order, each
+refusal of `verify` with its `at`, the 5-move solve of the test
+challenge recorded and a legal 6-move one refused as `over_limit` with no
+call to any of the rules module's functions (`vi.mock` spies), a 1001-move
+log on Board 1 the same, Undo back within the limit recorded,
+`toSlmoves` read by moves-file.ts's `parse`, `matchStart` and `remap`);
+`names.test.ts` (64: kept, refused and blocked names, Unicode, disguises);
+and one case in `web/tests/engine/challenge-snapshot.test.ts`: the moves
+file of a solve with an Undo and a merge fits `sliding.playStart`'s own
+board and pieces, and `sliding.playReplay` solves on its last move. Seen
+failing on 12 rules broken on purpose (the rules asked before the limit,
+undone moves counted, the limit off by one, movers unsorted in the hash,
+no floor, Undo ignored, the goal unchecked, the windowed game wrong two
+ways, names without digit folding, NFKC, or with words matched anywhere).
+Checks: `just app-check` passes (17 s); `just app-test` passes, 895 tests,
+49 s (48 s before; the two unit files 0.4 s alone). Differs from the
+stage: `verify`'s signature; the extra engine case; the linear `gameOf`.
 
 **Commit message.** `Challenge 3: the challenge solve record and name rules`
 

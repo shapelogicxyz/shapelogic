@@ -625,9 +625,11 @@ Files in `web/src/demo/`:
 
 Files in `web/src/challenge/`:
 - `challenges.ts`: the website challenge's registry (docs/CHALLENGE-PLAN.md): each challenge a problem of a puzzle version, every version's snapshot, `registryProblems` (ids, snapshots, limits, no two challenges one game); platform-free.
+- `names.ts`: the names a challenge solve may carry: `cleanName` (NFKC, trimmed, spaces collapsed; 1 to 24 letters, digits, spaces and `. _ - '`; no address or link; a short block list on a folded form), `NAME_REFUSALS`; the page and the API Worker both check with it; platform-free.
 - `puzzles/`: each puzzle version's rules snapshot (`<puzzle>.json`, `tools/challenge-snapshot.ts`, checked against the release engine by `tests/engine/challenge-snapshot.test.ts`); never edited once shipped.
 - `rules/board.ts`: the challenge's play rules, the board (decision 0051): a snapshot's problem made ready (`boardOf`: cells, the holes of each outline, the goals), a `Position` (`positionOf`, `startPosition`, `placesOf`, `movePieces`), `isGoalPosition`; ported from `slide_board.{h,cpp}`, `sliding_play.cpp` and `layoutRefusal`; platform-free.
 - `rules/play.ts`: the rules the challenge page plays by and the API Worker verifies with (decision 0051): `reach` (playReach's groups and stops, in its order), `checkMove`, `isGoal`, `replay` (playReplay's refusals, word for word), and the same of a `Position` (`reachAt`, `checkMoveAt`, `replayFrom`, `nestedGroup`); ported from `sliding_play.cpp` and `slide_board.cpp`; platform-free.
+- `solve-format.ts`: the challenge's solve record (`shapelogic-challenge-solve` 1): `parseRecord` (strict, with the limits), `pathOf` (the log through `renderer/play/game.ts`, so Undo, Redo, Restart and merges count as in the app), `isRecordable`, `verify` (the record limit before any rules call, then the 100 ms floor, the rules' replay and the goal; `pathHash`, SHA-256 by Web Crypto), `toSlmoves`; platform-free.
 - `snapshot.ts`: the snapshot's types, `sameGame`, `puzzleVersion`; platform-free.
 
 Files in `web/src/renderer/`:

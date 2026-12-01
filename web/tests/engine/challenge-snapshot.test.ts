@@ -5,7 +5,9 @@
 // snapshot.ts makes now from its file through sliding.playStart and the
 // problem's goals and rules. And the shipped 8 Heart is clean (no solve's
 // traces, every problem with its uid), and the tool refuses what the
-// challenge rules cannot play and two problems that are one game.
+// challenge rules cannot play and two problems that are one game. A
+// solve's moves file (solve-format.ts's toSlmoves) is taken by the app's
+// reader against the engine's own start, and the engine says it solves.
 
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -13,9 +15,13 @@ import { gunzipSync, gzipSync } from 'node:zlib';
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
+import { challengeById, problemOf, snapshotOf } from '../../src/challenge/challenges.ts';
+import { pathOf, toSlmoves } from '../../src/challenge/solve-format.ts';
+import { matchStart, parse, remap } from '../../src/renderer/play/moves-file.ts';
 import { notClean } from '../../tools/challenge-puzzle.ts';
 import {
   buildSnapshot,
+  problemUids,
   readSnapshot,
   snapshotFiles,
   snapshotText,
@@ -84,5 +90,39 @@ describe.skipIf(ENGINE === null)('the challenge snapshots', () => {
     await expect(
       buildSnapshot(s.client, { source: 'x', puzzle: 'Heart 8', bytes: readFileSync(HEART8) }),
     ).rejects.toThrow(/named like heart8-v1/);
+  });
+
+  it("writes a solve's moves file that fits the engine's start and solves", async () => {
+    const c = challengeById('test-nested', true);
+    const problem = c === undefined ? undefined : problemOf(c);
+    const snapshot = c === undefined ? undefined : snapshotOf(c.puzzle);
+    if (c === undefined || problem === undefined || snapshot === undefined) {
+      throw new Error('no test challenge');
+    }
+    await s.client.call('document.openBytes', {
+      data: readFileSync(resolve(ROOT, snapshot.source)).toString('base64'),
+    });
+    const ids = (await s.client.call('problem.list')).problems.map((p) => p.id);
+    const id = ids[(await problemUids(s.client)).indexOf(problem.uid)] ?? '';
+    const start = await s.client.call('sliding.playStart', { problem: id });
+    expect(start.error).toBeNull();
+    // the shortest solve, with a move undone and two that merge
+    const path = pathOf(problem, [[3, 0, 1], 'u', [1, 0, 2], [1, 0, 4], [2, -1, 1], [0, -6, 0]]);
+    const file = parse(toSlmoves(c, problem, path));
+    if (typeof file === 'string') {
+      throw new Error(file);
+    }
+    const map = matchStart(file, start.board ?? { size: [], cells: [] }, start.pieces);
+    if (typeof map === 'string') {
+      throw new Error(map);
+    }
+    const r = await s.client.call('sliding.playReplay', {
+      problem: id,
+      places: start.pieces.map((p) => p.at),
+      moves: remap(file.moves, map),
+      rules: { nestedSlides: true },
+    });
+    expect(r.illegal).toBeNull();
+    expect(r.steps.map((x) => x.solved)).toEqual([false, false, true]);
   });
 });

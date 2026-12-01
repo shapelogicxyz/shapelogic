@@ -19,7 +19,9 @@ site-demo` had no row. The rows marked † were measured on 2026-12-01 on
 `feature/challenge` (docs/CHALLENGE-PLAN.md stage 2): the challenge's
 rules tests add 18 s to `just app-test`, nearly all of it the parity test
 against the engine (`tests/engine/challenge-parity.test.ts`, 17.8 s
-alone). The gate's tables below are still those of 2026-11-27.
+alone); stage 3's solve record and name tests add under 1 s (0.4 s
+alone; `just app-test` 49 s with them). The gate's tables below are still
+those of 2026-11-27.
 
 ## The suites
 
