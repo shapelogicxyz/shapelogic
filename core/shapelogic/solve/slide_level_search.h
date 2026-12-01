@@ -269,6 +269,7 @@ class LevelSearch {
     search_.offloadedBytes = 0;
     search_.offloadWaitMs = 0;
     search_.offloadStoppedWhy.clear();
+    search_.diskStop.reset();
     goal_ = s_.singleGoal();
     // A window of levels, where the search goes from both ends from its
     // first level on (windowOf).
@@ -2589,6 +2590,41 @@ class LevelSearch {
     mover_.reset();
   }
 
+  // The bytes of the levels a search that keeps every level could move to
+  // the offload folder now (offloadable, in the folder's absence too).
+  std::uint64_t keptMovableBytes() const {
+    std::uint64_t bytes = 0;
+    for (const Side* side : {&fwd_, &bwd_}) {
+      for (const auto& [level, set] : side->stored) {
+        if (offloadable(*side, level, set)) {
+          bytes += set->bytes();
+        }
+      }
+    }
+    return bytes;
+  }
+
+  // The search stops before the level after `next` (of `side`) for the
+  // disk: SlideSearch::diskStop says why and whether the offload folder
+  // would let it go on (decision 0051). `need` is what making that level
+  // takes in `parts`; byLimit, held by the disk the search may take, else
+  // by `free`, the space free there; `used` what the sets take.
+  void noteDiskStop(const Side& side, const Set& next, std::uint64_t need, unsigned int parts,
+                    bool byLimit, std::pair<std::uint64_t, std::uint64_t> used,
+                    std::optional<std::uint64_t> free) {
+    SlideDiskStop d;
+    d.byLimit = byLimit;
+    d.needBytes = byLimit ? need : reserve() + used.first + need;
+    d.freeBytes = byLimit ? (disk_.bytes > used.second ? disk_.bytes - used.second : 0)
+                          : free.value_or(0);
+    d.movableBytes = window_ != 0 ? windowMovableBytes() : keptMovableBytes();
+    // the most parts the level may be made in once levels have moved
+    const unsigned int most = search_.parts != 0 ? parts : kSlideAutoParts;
+    d.offloadHelps = !offloadOn_ && search_.offloadStoppedWhy.empty() && d.movableBytes > 0 &&
+                     d.movableBytes >= roomLacking(nextLevelNeed(side, next, most));
+    search_.diskStop = d;
+  }
+
   // Takes note of what the making of a level of `level` bytes on the disk
   // took there at its most (`work`, the level itself among it): the
   // greatest of the last few levels, for each byte of the level, is what
@@ -3157,9 +3193,11 @@ class LevelSearch {
         std::snprintf(gb, sizeof(gb), "%.1f GB", static_cast<double>(disk_.bytes) / 1e9);
         const std::string reason = diskBudgetReason(disk_);
         search_.diskHeldToFree = disk_.heldToFree;
+        noteDiskStop(side, *next, need, nextParts, true, used, std::nullopt);
         search_.error = "The search filled the disk space it may use (" + std::string(gb) +
                         " in " + folder_.dir.parent_path().string() +
-                        (reason.empty() ? "" : ", " + reason) + ").";
+                        (reason.empty() ? "" : ", " + reason) + "): its next move needs about " +
+                        bytesText(search_.diskStop->needBytes) + " more.";
         return SlideOutcome::Disk;
       }
       // The disk itself: other programs take from it too, so the search
@@ -3178,12 +3216,12 @@ class LevelSearch {
                       (nextParts > 1 ? ", made in " + std::to_string(nextParts) + " parts"
                                      : std::string()) +
                       ").");
-          char gb[32];
-          std::snprintf(gb, sizeof(gb), "%.1f GB", static_cast<double>(*free) / 1e9);
           search_.diskHeldToFree = true;
-          search_.error = "The disk is nearly full (" + std::string(gb) + " free in " +
-                          folder_.dir.parent_path().string() +
-                          "): the search stopped while it could still save itself.";
+          noteDiskStop(side, *next, need, nextParts, false, used, free);
+          search_.error = "The disk is nearly full: the search's next move needs about " +
+                          bytesText(want) + " in " + folder_.dir.parent_path().string() +
+                          ", and the disk has " + bytesText(*free) +
+                          " free. The search stopped while it could still save itself.";
           return SlideOutcome::Disk;
         }
       }

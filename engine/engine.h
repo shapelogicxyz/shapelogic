@@ -55,13 +55,17 @@ struct Settings {
   /// none), and the free space a sliding search leaves there in GB (0: its
   /// own reserve); a folder on another disk its old levels go to (empty:
   /// none) and the most they may take there, in GB and in percent of that
-  /// disk, and the free space they leave there (each 0: none; decision 0050).
+  /// disk, and the free space they leave there (each 0: none; decision 0050);
+  /// whether a search with a window of levels (Efficiency mode) moves its
+  /// window's older levels there when slideFolder's disk is full (decision
+  /// 0051: SlideOffload::whenFull).
   double slideDiskPercent = 0;
   double slideMinFreeGB = 0;
   std::string slideOffloadFolder;
   double slideOffloadDiskGB = 0;
   double slideOffloadDiskPercent = 0;
   double slideOffloadMinFreeGB = 0;
+  bool slideOffloadWhenFull = false;
   /// Where a stacking solve's Panex search is saved (empty: nothing is
   /// saved, and a search that outgrows memory solves by halves), and the
   /// disk its levels may take in GB (0: automatic). The folder starts as

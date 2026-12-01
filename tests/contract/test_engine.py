@@ -224,27 +224,31 @@ def engine_info_and_settings(e):
     check(s == {"undoDepth": 25, "threads": 0, "solver": "classic", "slideDiskGB": 0,
                 "slideDiskPercent": 0, "slideMinFreeGB": 0, "slideOffloadFolder": "",
                 "slideOffloadDiskGB": 0, "slideOffloadDiskPercent": 0, "slideOffloadMinFreeGB": 0,
-                "panexDiskGB": 0, "searchMemoryGB": 0, "log": "off"}, f"default settings {s}")
+                "slideOffloadWhenFull": False, "panexDiskGB": 0, "searchMemoryGB": 0, "log": "off"},
+          f"default settings {s}")
     check(info["memoryBytes"] >= 0, f"the machine's memory {info['memoryBytes']}")
     s = e.call("settings.set", {"undoDepth": 2, "solver": "crowell", "slideFolder": "", "slideDiskGB": 1.5,
                                 "panexFolder": "", "panexDiskGB": 2, "searchMemoryGB": 3, "log": "info"})
     check(s == {"undoDepth": 2, "threads": 0, "solver": "crowell", "slideFolder": "", "slideDiskGB": 1.5,
                 "slideDiskPercent": 0, "slideMinFreeGB": 0, "slideOffloadFolder": "",
                 "slideOffloadDiskGB": 0, "slideOffloadDiskPercent": 0, "slideOffloadMinFreeGB": 0,
-                "panexFolder": "", "panexDiskGB": 2, "searchMemoryGB": 3, "log": "info"},
+                "slideOffloadWhenFull": False, "panexFolder": "", "panexDiskGB": 2, "searchMemoryGB": 3,
+                "log": "info"},
           f"settings after set {s}")
     # where a sliding search may write, and its offload folder (decision 0050): each set alone
     s = e.call("settings.set", {"slideDiskPercent": 40.5, "slideMinFreeGB": 20,
                                 "slideOffloadFolder": "/Volumes/NAS/ShapeLogic/sliding",
                                 "slideOffloadDiskGB": 1000, "slideOffloadDiskPercent": 90,
-                                "slideOffloadMinFreeGB": 50})
+                                "slideOffloadMinFreeGB": 50, "slideOffloadWhenFull": True})
     check(s["slideDiskPercent"] == 40.5 and s["slideMinFreeGB"] == 20 and
           s["slideOffloadFolder"] == "/Volumes/NAS/ShapeLogic/sliding" and s["slideOffloadDiskGB"] == 1000 and
-          s["slideOffloadDiskPercent"] == 90 and s["slideOffloadMinFreeGB"] == 50 and s["slideDiskGB"] == 1.5,
-          f"the storage settings {s}")
+          s["slideOffloadDiskPercent"] == 90 and s["slideOffloadMinFreeGB"] == 50 and s["slideDiskGB"] == 1.5 and
+          s["slideOffloadWhenFull"] is True, f"the storage settings {s}")
     s = e.call("settings.set", {"slideDiskPercent": 0, "slideMinFreeGB": 0, "slideOffloadFolder": "",
-                                "slideOffloadDiskGB": 0, "slideOffloadDiskPercent": 0, "slideOffloadMinFreeGB": 0})
-    check(s["slideOffloadFolder"] == "" and s["slideDiskPercent"] == 0, f"the storage settings off {s}")
+                                "slideOffloadDiskGB": 0, "slideOffloadDiskPercent": 0, "slideOffloadMinFreeGB": 0,
+                                "slideOffloadWhenFull": False})
+    check(s["slideOffloadFolder"] == "" and s["slideDiskPercent"] == 0 and s["slideOffloadWhenFull"] is False,
+          f"the storage settings off {s}")
     # with the log on, a file that cannot be opened is told on stderr, one line
     e.fails("document.open", {"path": "/no/such/puzzle.xmpuzzle"}, "io_error")
     e.call("settings.get")
@@ -300,7 +304,8 @@ def engine_info_and_settings(e):
     e.fails("settings.set", {"searchMemoryGB": -1}, "invalid_params")
     for key, bad in (("slideDiskPercent", 101), ("slideDiskPercent", -1), ("slideMinFreeGB", -1),
                      ("slideOffloadDiskGB", 2e6), ("slideOffloadDiskPercent", 100.5),
-                     ("slideOffloadMinFreeGB", -0.5), ("slideOffloadFolder", 3)):
+                     ("slideOffloadMinFreeGB", -0.5), ("slideOffloadFolder", 3),
+                     ("slideOffloadWhenFull", 1)):
         e.fails("settings.set", {key: bad}, "invalid_params")
     e.fails("settings.set", {"log": 1}, "invalid_params")
     e.fails("settings.set", {"log": True}, "invalid_params")
@@ -1485,6 +1490,33 @@ def sliding_continue_starts_over(e):
         check(e.call("solve.status", {"problem": q})["continueStartsOver"] is False, "another grid")
     finally:
         e.call("settings.set", {"slideFolder": was})
+
+
+@test
+def sliding_disk_stop(e):
+    # a search whose next level would not fit the disk it may take stops,
+    # saved, and solve.status says what that level needs (decision 0051)
+    was = e.call("settings.get")
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            e.call("settings.set", {"slideFolder": tmp, "slideDiskGB": 0.000001, "searchMemoryGB": 0.000001})
+            snap = e.call("document.open", {"path": str(FIXTURES / "test_sliding_solver.xmpuzzle")})
+            p = snap["problems"][0]["id"]
+            check(e.call("solve.status", {"problem": p})["slideDiskStop"] is None, "none before a run")
+            start = len(e.events)
+            e.call("solve.start", {"problem": p, "options": {"disassemble": True}})
+            check(wait_state(e, p, ["paused", "finished", "error"], start) == "paused", "paused for the disk")
+            st = e.call("solve.status", {"problem": p})
+            stop = st["slideDiskStop"]
+            check(stop is not None and stop["byLimit"] is True and stop["needBytes"] > 0 and
+                  stop["freeBytes"] == 0 and isinstance(stop["offload"], bool) and stop["movableBytes"] >= 0,
+                  f"the stop {stop}")
+            check(st["note"] is not None and "its next move needs about" in st["note"], f"the note {st['note']!r}")
+            e.call("solve.abort", {"problem": p})
+            check(e.call("solve.status", {"problem": p})["slideDiskStop"] is None, "none once aborted")
+    finally:
+        e.call("settings.set", {"slideFolder": was["slideFolder"], "slideDiskGB": was["slideDiskGB"],
+                                "searchMemoryGB": was["searchMemoryGB"]})
 
 
 @test

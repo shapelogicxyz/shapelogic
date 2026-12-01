@@ -92,7 +92,9 @@ std::string storageText(const Settings& t) {
                 gbText(t.slideOffloadMinFreeGB) + " free";
     }
     out += "; old levels moved to \"" + t.slideOffloadFolder + "\"" +
-           (limits.empty() ? std::string() : " (" + limits + " there)");
+           (limits.empty() ? std::string() : " (" + limits + " there)") +
+           (t.slideOffloadWhenFull ? ", and a window's levels when the disk is full"
+                                   : std::string());
   }
   return out;
 }

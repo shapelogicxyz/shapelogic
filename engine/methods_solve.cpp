@@ -101,6 +101,7 @@ Reply solveStatus(State& s, Params& p) {
   const std::optional<SolveFailure> failure = d.solveFailure(problem);
   const std::string note = d.solveNote(problem);
   const std::optional<FolderFailure> folder = d.solveFolderFailure(problem);
+  const std::optional<sliding::SlideDiskStop> diskStop = d.solveSlideDiskStop(problem);
   SLE_TRY(const std::optional<app::SavedSearchInfo> saved,
           d.savedSearch(problem, s.settings.panexFolder));
   SLE_TRY(const bool startsOver, d.continueStartsOver(problem, s.settings.slideFolder));
@@ -118,7 +119,13 @@ Reply solveStatus(State& s, Params& p) {
               {"folderFailure", folder ? Json{{"folder", folder->folder}, {"reason", folder->reason}}
                                        : Json(nullptr)},
               {"savedSearch", std::move(savedJson)},
-              {"continueStartsOver", startsOver}};
+              {"continueStartsOver", startsOver},
+              {"slideDiskStop", diskStop ? Json{{"needBytes", diskStop->needBytes},
+                                                {"freeBytes", diskStop->freeBytes},
+                                                {"byLimit", diskStop->byLimit},
+                                                {"movableBytes", diskStop->movableBytes},
+                                                {"offload", diskStop->offloadHelps}}
+                                         : Json(nullptr)}};
 }
 
 // The live preview: while it is on and a run is active, the poll sends

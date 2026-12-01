@@ -1147,6 +1147,14 @@ TEST_CASE("sliding session: a search out of disk pauses for Continue",
     CHECK(p.getProblem(0).getPending().size() == 1);
     CHECK(s.note().find("press Continue") != std::string::npos);
     CHECK_FALSE(std::filesystem::is_empty(dir));
+    // why, with the sizes (decision 0051): held by the disk it may take
+    const std::optional<sliding::SlideDiskStop> stop = s.slideDiskStop();
+    REQUIRE(stop.has_value());
+    CHECK(stop->byLimit);
+    CHECK(stop->needBytes > 0);
+    CHECK(stop->freeBytes == 0);
+    CHECK_FALSE(stop->offloadHelps);
+    CHECK(s.note().find("its next move needs about") != std::string::npos);
     // carried on with no more room: paused again, still pending
     REQUIRE(s.resume().has_value());
     s.wait();
@@ -1163,6 +1171,7 @@ TEST_CASE("sliding session: a search out of disk pauses for Continue",
   CHECK(p.getProblem(0).getPending().empty());
   CHECK(p.getProblem(0).getNumSolutions() == 0);
   CHECK(s.note().find("Every reachable arrangement was searched") != std::string::npos);
+  CHECK_FALSE(s.slideDiskStop().has_value());
   CHECK(std::filesystem::is_empty(dir));
   std::filesystem::remove_all(dir);
 }

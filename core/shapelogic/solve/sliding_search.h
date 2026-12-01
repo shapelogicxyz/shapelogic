@@ -476,6 +476,33 @@ struct SlideMeeting {
   std::string lastSave;
 };
 
+/// Why a level search stopped for the disk before a level (SlideOutcome::
+/// Disk, saved), told so that the offload folder can be offered (decision
+/// 0051): what the next level needs, the room there was, and what moving
+/// levels to the offload folder would give.
+struct SlideDiskStop {
+  /// The room the next level needs on the search's disk: what making it
+  /// takes (in the parts it would be made in) and, held by the free space,
+  /// the reserve and what memory holds.
+  std::uint64_t needBytes = 0;
+  /// The room there was for it: the free space, or (byLimit) what the disk
+  /// the search may take left (0 when the search took more).
+  std::uint64_t freeBytes = 0;
+  /// Held by the disk the search may take (diskBudget, diskPercent), not by
+  /// the free space.
+  bool byLimit = false;
+  /// What the offload folder could take off the search's disk now: a
+  /// window's levels before each end's newest, or the levels a search that
+  /// keeps every level keeps for tracing back, kOffloadKeepNewest old and in
+  /// no visited set, not moved yet.
+  std::uint64_t movableBytes = 0;
+  /// Whether the offload folder would let the search go on: moving those
+  /// gives the next level its room (in the most parts it may take), and the
+  /// search did not use the folder (none was set, or a window search
+  /// without SlideOffload::whenFull) nor found it unusable.
+  bool offloadHelps = false;
+};
+
 /// The settings of one slide search, and how it went.
 struct SlideSearch : SlideSettings {
   /// Arrangements' worth of memory the search may fill (memoryStates each)
@@ -754,6 +781,11 @@ struct SlideSearch : SlideSettings {
   std::uint64_t offloadedBytes = 0;
   std::uint64_t offloadWaitMs = 0;
   std::string offloadStoppedWhy;
+  /// Out, for Disk when the level search stopped before a level that would
+  /// not fit its disk (not for a failed write, nor a saved search that
+  /// could not be read): the sizes, and whether the offload folder would
+  /// let it go on (decision 0051). None otherwise.
+  std::optional<SlideDiskStop> diskStop;
   /// Out: what went wrong, for Disk.
   std::string error;
   /// Out, for Disk: the budget was held to the disk's free space, or a

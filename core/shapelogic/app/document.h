@@ -612,6 +612,9 @@ class Document {
   /// began: the search's folder could not be written
   /// (SolveSession::folderFailure); empty otherwise.
   [[nodiscard]] std::optional<FolderFailure> solveFolderFailure(Id problem) const;
+  /// Why the problem's last sliding run paused before a level that would
+  /// not fit the disk (SolveSession::slideDiskStop); empty otherwise.
+  [[nodiscard]] std::optional<sliding::SlideDiskStop> solveSlideDiskStop(Id problem) const;
   /// Whether any run, analysis or fit of the tray's placements is active
   /// (the guards of decision 0011 hold for all three).
   [[nodiscard]] bool solving() const;

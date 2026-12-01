@@ -1197,6 +1197,11 @@ std::optional<FolderFailure> Document::solveFolderFailure(Id problem) const {
   return it == sessions_.end() ? std::nullopt : it->second->folderFailure();
 }
 
+std::optional<sliding::SlideDiskStop> Document::solveSlideDiskStop(Id problem) const {
+  const auto it = sessions_.find(problem);
+  return it == sessions_.end() ? std::nullopt : it->second->slideDiskStop();
+}
+
 Result<std::optional<SavedSearchInfo>> Document::savedSearch(Id problem,
                                                              const std::string& workDir) const {
   const Result<unsigned int> p = problemIndex(problem);

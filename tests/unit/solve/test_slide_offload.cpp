@@ -567,6 +567,9 @@ TEST_CASE("slide offload: the search waits for the moves when its own disk is sh
     const SlideSearch with = onSmallDisk(fraction, 2000000, true);
     INFO("a disk of " << fraction << " of the search's most");
     if (with.depth > without.depth) {
+      // the stop told the kept levels the offload folder could take (decision 0051)
+      REQUIRE(without.diskStop.has_value());
+      CHECK(without.diskStop->movableBytes > 0);
       CHECK(with.offloadedFiles > 0);
       CHECK(with.offloadWaitMs > 0);
       CHECK((with.outcome == SlideOutcome::Found || with.outcome == SlideOutcome::Disk));
@@ -702,6 +705,15 @@ TEST_CASE("slide offload: a window search on a full disk moves its older levels 
   const SlideSearch without = onDiskOf(g, windowOnDisk(work, off, false), bytes);
   CHECK(without.outcome == SlideOutcome::Disk);
   CHECK(without.offloadedFiles == 0);
+  // why, with the sizes, and that the offload folder would let it go on
+  REQUIRE(without.diskStop.has_value());
+  INFO("need " << without.diskStop->needBytes << ", free " << without.diskStop->freeBytes
+               << ", movable " << without.diskStop->movableBytes);
+  CHECK_FALSE(without.diskStop->byLimit);
+  CHECK(without.diskStop->needBytes > without.diskStop->freeBytes);
+  CHECK(without.diskStop->movableBytes > 0);
+  CHECK(without.diskStop->offloadHelps);
+  CHECK(without.error.find("The disk is nearly full: the search's next move needs about ") == 0);
   CHECK(namesIn(off).empty());
   discardSaved(g.puz, g.pr(), work.string());
 

@@ -89,12 +89,31 @@
             ],
             "description": "Null while the problem's run is active, when there is none, and on other grids."
           },
+          "slideDiskStop": {
+            "oneOf": [
+              {
+                "type": "object",
+                "description": "The last run of a sliding solve paused because a start's search stopped, saved, before a level that would not fit the disk of the engine's slideFolder (decision 0051): what that level needs and the room there was, so that the Solver can offer to keep going with the offload folder. solve.continue carries the search on (with more room, or with slideOffloadFolder and slideOffloadWhenFull set first when offload says it would help).",
+                "properties": {
+                  "needBytes": {"type": "integer", "minimum": 0, "description": "The room the next level needs there: what making it takes (in the parts it would be made in) and, held by the free space, the reserve and what memory holds."},
+                  "freeBytes": {"type": "integer", "minimum": 0, "description": "The room there was for it: the free space there, or with byLimit what the disk the search may take (slideDiskGB, slideDiskPercent) left of it."},
+                  "byLimit": {"type": "boolean", "description": "Held by the disk the search may take, not by the free space."},
+                  "movableBytes": {"type": "integer", "minimum": 0, "description": "What the offload folder could take off that disk now: the window's levels before each end's newest (Efficiency mode), or the levels a search that keeps every level keeps for tracing its path back, 4 levels old and not moved yet."},
+                  "offload": {"type": "boolean", "description": "True when the offload folder would let the search go on: moving those gives the next level its room, and the search did not use one (none set, or Efficiency mode without slideOffloadWhenFull) nor found the one set unusable."}
+                },
+                "required": ["needBytes", "freeBytes", "byLimit", "movableBytes", "offload"],
+                "additionalProperties": false
+              },
+              {"type": "null"}
+            ],
+            "description": "Null otherwise: no such stop, another kind of puzzle, and once another run begins."
+          },
           "continueStartsOver": {
             "type": "boolean",
             "description": "True when solve.continue would search a sliding problem all over again, as solve.start would: its solve is paused (in memory, or left solving by a file) with its starts waiting, none of them searched to its end, and no search of them saved in slideFolder (deleted from the cache, say, or saved in another folder); the Solver then offers Solve. False otherwise: while the problem's run is active, after a run that found a start's saved search unreadable (solve.continue tries it again), and on other grids."
           }
         },
-        "required": ["state", "progress", "stats", "failure", "note", "folderFailure", "savedSearch", "continueStartsOver"],
+        "required": ["state", "progress", "stats", "failure", "note", "folderFailure", "savedSearch", "continueStartsOver", "slideDiskStop"],
         "additionalProperties": false
       },
       "errors": ["not_found"]

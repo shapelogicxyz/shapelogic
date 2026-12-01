@@ -562,6 +562,9 @@ struct JsonTotals {
   unsigned int slideCut = 0;
   std::string slideReason;
   bool slideSaved = false;
+  // The switches that would let a search stopped for the disk go on with
+  // an offload folder (decision 0051); empty when they would not.
+  std::string slideOffload;
   // Sliding with --slide-meeting-only: the starts whose search ended where its
   // two ends met, with no path made, and the depths of the one with the
   // fewest moves. "solutions":0 is then no proof either.
@@ -902,6 +905,7 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
     // why a start's search stopped short: the disk, the depth limit, or
     // (empty) its memory
     std::string slideCutReason;
+    std::string slideOffloadHint;
     // a start's search ran out of disk, or stopped at --slide-max-depth, and
     // was saved: the run stops there, and the same command carries it on
     bool slideSaved = false;
@@ -1059,6 +1063,16 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
             }
             if (search.outcome == sl::sliding::SlideOutcome::Disk) {
               slideCutReason = search.error;
+              // the offload folder would let it go on (decision 0051): the
+              // switches to carry it on with
+              slideOffloadHint.clear();
+              if (search.diskStop && search.diskStop->offloadHelps) {
+                slideOffloadHint = o.slideOffloadDir.empty() ? "--slide-offload-dir DIR" : "";
+                if (search.window != 0) {
+                  slideOffloadHint += std::string(slideOffloadHint.empty() ? "" : " ") +
+                                      "--slide-offload-when-full";
+                }
+              }
               if (search.saved || search.savedUnread) {
                 // the search waits in its folder: no other start is searched
                 slideSaved = true;
@@ -1161,6 +1175,9 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
                                ? "The search reached its memory limit."
                                : slideCutReason;
         json.slideSaved = json.slideSaved || slideSaved;
+        if (!slideOffloadHint.empty()) {
+          json.slideOffload = slideOffloadHint;
+        }
       }
       if (slideMet > 0) {
         if (json.slideMet == 0 ||
@@ -1202,6 +1219,11 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
                 "the search stopped there and is saved: free some disk space or raise "
                 "SHAPELOGIC_SLIDE_DISK_GB, then run the same command again to carry it on, or "
                 "add --restart to start over\n");
+            if (!slideOffloadHint.empty()) {
+              std::printf("or let it go on with its older levels in a folder on another disk "
+                          "(slower): run the same command with %s\n",
+                          slideOffloadHint.c_str());
+            }
           }
         } else if (slideMet > 0) {
           // not "no solution": the goal is reached, the path is not made
@@ -1251,6 +1273,10 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
     if (json.slideCut > 0) {
       std::printf(",\"cut\":%u,\"reason\":\"%s\",\"saved\":%s", json.slideCut,
                   jsonText(json.slideReason).c_str(), json.slideSaved ? "true" : "false");
+      // the switches that would let it go on with an offload folder (decision 0051)
+      if (!json.slideOffload.empty()) {
+        std::printf(",\"offload\":\"%s\"", jsonText(json.slideOffload).c_str());
+      }
     }
     // only when a search with --slide-meeting-only met: the fewest moves, by
     // end; "relaxed" only when they are the relaxed puzzle's (--slide-relaxed),

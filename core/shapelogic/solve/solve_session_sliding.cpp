@@ -114,6 +114,10 @@ void SolveSession::resetSlideRun(Mode mode) {
   slide_.diskError.clear();
   slide_.diskHeldToFree = false;
   slide_.diskSaved = false;
+  {
+    const std::lock_guard<std::mutex> lock(failureMutex_);
+    slideDiskStop_.reset();
+  }
   slide_.savedUnread.store(false, std::memory_order_release);
   slide_.fromSavedRefused = false;
   slide_.resume = mode == Mode::Resume;
@@ -284,6 +288,10 @@ bool SolveSession::onSlidingAssembly(Assembly assembly) {
           slide_.diskError = search.error;
           slide_.diskHeldToFree = search.diskHeldToFree;
           slide_.diskSaved = search.saved;
+          {
+            const std::lock_guard<std::mutex> stopLock(failureMutex_);
+            slideDiskStop_ = search.saved ? search.diskStop : std::nullopt;
+          }
           // refused before it searched: the saved search is read, and kept
           slide_.fromSavedRefused = search.fromSavedRefused;
           slide_.savedUnread.store(search.savedUnread && !search.fromSavedRefused,

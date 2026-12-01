@@ -494,6 +494,7 @@ SlideSearch halfSearch(const SlideSearch& whole, HalfMode mode, const std::strin
   half.saved = false;
   half.savedUnread = false;
   half.diskHeldToFree = false;
+  half.diskStop.reset();
   half.meeting.reset();
   half.convertedFrom.clear();
   half.fromSavedRefused = false;
@@ -625,6 +626,7 @@ bool searchHalf(const SlideBoard& whole, const SlideState& initial, const GoalCh
     search.saved = half.saved;
     search.savedUnread = half.savedUnread;
     search.diskHeldToFree = half.diskHeldToFree;
+    search.diskStop = half.diskStop;
     search.memoryStates = half.memoryStates;
     return false;
   }

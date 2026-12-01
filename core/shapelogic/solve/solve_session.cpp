@@ -1263,6 +1263,15 @@ std::optional<FolderFailure> SolveSession::folderFailure() const {
   return folderFailure_;
 }
 
+std::optional<sliding::SlideDiskStop> SolveSession::slideDiskStop() const {
+  // only while the solve waits for Continue (not once aborted or through)
+  if (state_.load() != SolveState::Paused) {
+    return std::nullopt;
+  }
+  const std::lock_guard<std::mutex> lock(failureMutex_);
+  return slideDiskStop_;
+}
+
 FileLock::Outcome SolveSession::lockSearches(FileLock& lock) const {
   std::string path;
   std::string folder;

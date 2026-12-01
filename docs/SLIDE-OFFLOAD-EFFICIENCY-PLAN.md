@@ -168,7 +168,7 @@ about 1.137 a move, so an end's levels about 1.29 apart.
 
 - [x] Stage 0: this plan
 - [x] Stage 1: window levels on the offload folder when the disk is full (core, CLI)
-- [ ] Stage 2: the disk stop's sizes and the offer (core, engine, API, CLI)
+- [x] Stage 2: the disk stop's sizes and the offer (core, engine, API, CLI)
 - [ ] Stage 3: the offer in the app (front end)
 - [ ] Stage 4: measured on Board 1, decision 0051, the guide, the demo
 
@@ -275,6 +275,39 @@ search on a small disk, with and without the folder); the session's
 status; contract (`slideDiskStop`, the setting); the CLI's printed switch.
 
 **Commit message.** `Engine: the disk stop's sizes and the offload offer (slideDiskStop, slideOffloadWhenFull)`
+
+Done (2026-11-30): `SlideDiskStop` (`needBytes`, `freeBytes`, `byLimit`,
+`movableBytes`, `offloadHelps`) is `SlideSearch::diskStop`, set by
+`noteDiskStop` at the two stops before a level (the disk the search may
+take, the free space) and passed up from a half; `movableBytes` is
+`windowMovableBytes` or `keptMovableBytes`, and `offloadHelps` asks that
+the folder was not in use nor found unusable and that moving them gives the
+level its room in the most parts it may take (`roomLacking`). The messages
+name the sizes: "The search filled the disk space it may use (...): its
+next move needs about X more." and "The disk is nearly full: the search's
+next move needs about X in DIR, and the disk has Y free. The search stopped
+while it could still save itself." (the start of the second kept for the
+checks that look for it). `SolveSession::slideDiskStop` (while paused;
+cleared as a run begins), `Document::solveSlideDiskStop`, `solve.status`
+`slideDiskStop`; the setting `slideOffloadWhenFull` (engine.h,
+settings.get/set, `convert_solve`, the log's line), `api/engine.json`,
+`api/solve.json`, the offloading phase's text in `types.json`, docs/API.md.
+CLI: at a disk stop that the folder would help, the text says "or let it go
+on with its older levels in a folder on another disk (slower): run the same
+command with --slide-offload-dir DIR --slide-offload-when-full" (only the
+switches not given), and `--json` adds `"offload"` with them.
+Tests: the window case checks the stop's numbers and `offloadHelps`, the
+wait case the kept levels a full search's stop could move; the session's
+out-of-disk case `slideDiskStop` (held by the limit, cleared once through);
+contract `sliding_disk_stop` (a real stop: 1 KB of disk and memory, its
+numbers and the note, null once aborted) and the setting set, cleared,
+refused. Not tested end to end: the CLI's hint (the tests' boards make
+files of a few hundred bytes, whose need is all margin, so no small board
+stops where moving would help); stage 4 shows it on Board 1.
+Runs: sliding shards 54 s; `[session]` 67 cases; `[api],[engine]` 36 cases
+11 s; `ctest -R ^(contract|cli|api-docs)` 42 s; `just regress --tier
+sliding` 25/25; `just check` on the changed sources clean (one
+`bugprone-optional-value-conversion` fixed).
 
 ## Stage 3: the offer in the app
 

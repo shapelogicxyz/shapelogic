@@ -360,6 +360,13 @@ class SolveSession {
   /// thread.
   [[nodiscard]] std::optional<FolderFailure> folderFailure() const;
 
+  /// Why the last run of a sliding solve paused on a start whose search
+  /// stopped, saved, before a level that would not fit its disk: the sizes,
+  /// and whether the offload folder would let it go on (decision 0051:
+  /// SlideSearch::diskStop), while the solve is paused. None otherwise,
+  /// and once another run begins. Any thread.
+  [[nodiscard]] std::optional<sliding::SlideDiskStop> slideDiskStop() const;
+
   /// Whether the last run of a sliding solve paused on a start whose saved
   /// search could not be read back (it is kept, decision 0041): Continue
   /// tries it again. Any thread.
@@ -667,6 +674,8 @@ class SolveSession {
   std::string note_;
   /// folderFailure(), under failureMutex_.
   std::optional<FolderFailure> folderFailure_;
+  /// slideDiskStop(), under failureMutex_.
+  std::optional<sliding::SlideDiskStop> slideDiskStop_;
   /// The lock of the problem's search folders while a run is under way
   /// (lockSearches): taken by launch() under controlMutex_ with no run
   /// active, let go by the run's thread as it ends (leave()).

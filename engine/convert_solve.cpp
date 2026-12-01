@@ -99,6 +99,7 @@ void searchSettingsInto(const State& s, SolveOptions& o) {
   o.sliding.offload.maxBytes = gbToBytes(s.settings.slideOffloadDiskGB).value_or(0);
   o.sliding.offload.maxPercent = s.settings.slideOffloadDiskPercent;
   o.sliding.offload.minFree = gbToBytes(s.settings.slideOffloadMinFreeGB).value_or(0);
+  o.sliding.offload.whenFull = s.settings.slideOffloadWhenFull;
   o.stacking.workDir = s.settings.panexFolder;
   o.stacking.diskBudget = gbToBytes(s.settings.panexDiskGB).value_or(0);
   // the memory of both: a share of what the searches running at once

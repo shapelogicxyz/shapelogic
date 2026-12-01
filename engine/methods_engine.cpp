@@ -122,6 +122,7 @@ Json settingsJson(const State& s) {
               {"slideOffloadDiskGB", s.settings.slideOffloadDiskGB},
               {"slideOffloadDiskPercent", s.settings.slideOffloadDiskPercent},
               {"slideOffloadMinFreeGB", s.settings.slideOffloadMinFreeGB},
+              {"slideOffloadWhenFull", s.settings.slideOffloadWhenFull},
               {"panexFolder", s.settings.panexFolder},
               {"panexDiskGB", s.settings.panexDiskGB},
               {"searchMemoryGB", s.settings.searchMemoryGB},
@@ -151,6 +152,9 @@ Reply settingsSet(State& s, Params& p) {
   const std::optional<double> slideOffloadDiskPercent = number("slideOffloadDiskPercent", 100);
   const std::optional<double> slideOffloadMinFreeGB =
       number("slideOffloadMinFreeGB", kMaxDiskBudgetGB);
+  const std::optional<bool> slideOffloadWhenFull =
+      p.has("slideOffloadWhenFull") ? std::optional<bool>(p.boolean("slideOffloadWhenFull"))
+                                    : std::nullopt;
   const std::optional<std::string> panexFolder = p.optString("panexFolder");
   const std::optional<double> panexDiskGB =
       p.has("panexDiskGB") ? std::optional<double>(p.number("panexDiskGB", 0, kMaxDiskBudgetGB)) : std::nullopt;
@@ -189,6 +193,9 @@ Reply settingsSet(State& s, Params& p) {
   }
   if (slideOffloadFolder) {
     s.settings.slideOffloadFolder = *slideOffloadFolder;
+  }
+  if (slideOffloadWhenFull) {
+    s.settings.slideOffloadWhenFull = *slideOffloadWhenFull;
   }
   if (panexFolder) {
     s.settings.panexFolder = *panexFolder;
