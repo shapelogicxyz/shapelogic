@@ -51,7 +51,7 @@ programs: nothing in the core calls it).
 | `cli/` | `shapelogic_cli`: the original's burrTxt (the same options and text, `--json`) and burrTxt2's solve-and-save mode (`--save`) |
 | `python/` | `shapelogic`, the Python module (pybind11, decision 0018): `src/` the bindings, `tests/` its tests, `pyproject.toml` its wheel; see `python/README.md` |
 | `api/` | the JSON Schema of the engine's methods and events, its validator (`apischema.py`) and the generator of `docs/API.md`; see `api/README.md` |
-| `web/` | the front end (decision 0013): `src/` (the map below), `tools/` (the API types' generator, packaging, the demo's build, the recorded sessions, the challenge's puzzle files and rules snapshots: `challenge-puzzle.ts`, `challenge-snapshot.ts`), `fake-engine/` (recorded sessions replayed as a transport), `tests/` (unit, engine, e2e, docs; `challenge/`, the test challenge's puzzle file); see `web/README.md`; Node 22, the packages pinned in `web/package.json` (three.js 0.186.1, Playwright 1.64.0, gltf-validator for the tests) |
+| `web/` | the front end (decision 0013): `src/` (the map below), `tools/` (the API types' generator, packaging, the demo's build, the recorded sessions, the challenge's puzzle files and rules snapshots: `challenge-puzzle.ts`, `challenge-snapshot.ts`, and how long its rules take to replay a game: `challenge-replay-time.ts`), `fake-engine/` (recorded sessions replayed as a transport), `tests/` (unit, engine, e2e, docs; `challenge/`, the test challenge's puzzle file); see `web/README.md`; Node 22, the packages pinned in `web/package.json` (three.js 0.186.1, Playwright 1.64.0, gltf-validator for the tests) |
 | `tests/unit/<module>/` | Catch2 tests, one binary `sl_tests` (`app`, `base`, `engine`, `grid`, `io`, `mesh`, `model`, `solve`): every `.cpp` under `tests/unit` is built (a glob), the helpers are headers; `tests/unit/scratch_dir.h`'s `ScratchDir` is the tests' one way to a temp folder (a name of the process's own) |
 | `tests/contract/` | the engine's contract tests: `shapelogic_engine` driven as a subprocess, every message checked against `api/` |
 | `tests/cli/` | `test_cli.py` (ctest `cli`): `shapelogic_cli`'s options, refusals and modes on the fixtures |
@@ -626,6 +626,8 @@ Files in `web/src/demo/`:
 Files in `web/src/challenge/`:
 - `challenges.ts`: the website challenge's registry (docs/CHALLENGE-PLAN.md): each challenge a problem of a puzzle version, every version's snapshot, `registryProblems` (ids, snapshots, limits, no two challenges one game); platform-free.
 - `puzzles/`: each puzzle version's rules snapshot (`<puzzle>.json`, `tools/challenge-snapshot.ts`, checked against the release engine by `tests/engine/challenge-snapshot.test.ts`); never edited once shipped.
+- `rules/board.ts`: the challenge's play rules, the board (decision 0051): a snapshot's problem made ready (`boardOf`: cells, the holes of each outline, the goals), a `Position` (`positionOf`, `startPosition`, `placesOf`, `movePieces`), `isGoalPosition`; ported from `slide_board.{h,cpp}`, `sliding_play.cpp` and `layoutRefusal`; platform-free.
+- `rules/play.ts`: the rules the challenge page plays by and the API Worker verifies with (decision 0051): `reach` (playReach's groups and stops, in its order), `checkMove`, `isGoal`, `replay` (playReplay's refusals, word for word), and the same of a `Position` (`reachAt`, `checkMoveAt`, `replayFrom`, `nestedGroup`); ported from `sliding_play.cpp` and `slide_board.cpp`; platform-free.
 - `snapshot.ts`: the snapshot's types, `sameGame`, `puzzleVersion`; platform-free.
 
 Files in `web/src/renderer/`:
@@ -805,13 +807,14 @@ Files in `web/src/renderer/play/`:
 - `stack-board.{ts,css}`, `stack-game.ts`, `stack-look.ts`, `stack-moves-file.ts`: a stacking game's board, moves, drawing (DOM-free) and `.slmoves` file.
 - `workspace.{ts,css}`: the Play workspace (shown only for a sliding or stacking puzzle).
 
-Rules (AGENTS.md's; decisions 0012, 0013, 0034, 0036, 0043):
+Rules (AGENTS.md's; decisions 0012, 0013, 0034, 0036, 0043, 0051):
 - The engine is the truth; the client computes only what the engine cannot
   be asked for in time (the cube planes' squares, the cube's faces, the
   preview's mirror and span cells, a space's size and its cells' spacing:
-  `view3d/extent.ts`), each checked against the engine by a test. Every
-  mutating call waits for its revision (a new document releases the waits);
-  an id kept across an await checks `Store.generation` again (ids repeat).
+  `view3d/extent.ts`), each checked against the engine by a test; and, with no engine to ask, the website
+  challenge's play rules (`challenge/rules/`, 0051), held to `sliding.playReach` and `playReplay` move by move
+  (`tests/engine/challenge-parity.test.ts`). Every mutating call waits for its revision (a new document
+  releases the waits); an id kept across an await checks `Store.generation` again (ids repeat).
 - `src/engine/` is platform-free (Node only in `node-transport.ts`). The
   renderer is sandboxed and reaches only `window.sl` and `window.slApp`.
 - Decision 0011's frozen parts are refused before any call ("Pause the

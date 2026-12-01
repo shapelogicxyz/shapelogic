@@ -1,0 +1,141 @@
+# 0051: The challenge's play rules in TypeScript
+
+**Status:** accepted; `web/src/challenge/rules/board.ts` (`boardOf`,
+`positionOf`, `startPosition`, `movePieces`, `isGoalPosition`),
+`web/src/challenge/rules/play.ts` (`reach`, `checkMove`, `isGoal`, `replay`,
+`reachAt`, `checkMoveAt`, `replayFrom`, `nestedGroup`, `REFUSALS`),
+`web/src/challenge/snapshot.ts` and `web/tools/challenge-snapshot.ts` (what
+a snapshot can hold), `web/tests/engine/challenge-parity.test.ts`,
+`web/tests/unit/challenge/rules.test.ts`, `web/tests/helpers/pictures.ts`,
+`web/tools/challenge-replay-time.ts`; the plan is docs/CHALLENGE-PLAN.md
+
+## Context
+The website's challenge (docs/CHALLENGE-PLAN.md) is a page on which a
+visitor plays one board of Minoru Abe's 8 Heart, and a Cloudflare Worker
+that checks every recorded solve move by move before it is listed. Both
+need the rules of a sliding game played by hand: where one move can take a
+piece, with what it carries; whether a move can be made; whether a
+position is the goal.
+
+Those rules live in the engine (decision 0039: `sliding.playStart`,
+`playReach`, `playReplay`, the slide search's own code), and AGENTS.md
+says the UI never computes what the engine can answer. But here there is
+no engine to ask:
+
+| Option | Size in a Worker | Drift from the app's rules | Verdict |
+|---|---|---|---|
+| The engine as WebAssembly (the demo's build) | 7 MB, over the free plan's Worker size limit; and 7 MB for a page that plays one board | none | no |
+| A small WebAssembly of `playReplay` alone | unknown until built: it pulls in the slide search, the XML reader, zlib | none | the fallback |
+| The command line program | cannot run in a Worker | none | no |
+| The rules in TypeScript, one module for the page and the Worker | 6 KB minified, under 3 KB gzipped | guarded by a test against the engine | **chosen** |
+
+## Decision
+**One TypeScript module is the rules of the page and of the server.**
+`web/src/challenge/rules/` is platform-free (no DOM, Node or Cloudflare
+types; ESLint holds it to that): the page answers a drag with `reach` and
+the Worker verifies a record with `replay`, so whatever the page lets a
+player do the server accepts, and nothing else.
+
+**It is a port, not a second set of rules.** Each function is the
+engine's, read from the code and cited at the top of the file:
+
+- `nestedGroup`: a piece and everything nested inside it, repeated inward
+  (`slide_board.cpp`). A piece is nested when all its cells lie in the
+  outline of a piece of the group: that piece's cells and every empty cell
+  with cells of it on both sides in the same row or the same column
+  (`outlineOf`), so the inside of a pocket, open or closed. The outer piece
+  comes first, then what each member holds in the pieces' order.
+- `reachAt` (`playReach`): the piece alone; with what is nested in it, when
+  anything is; then the groups of the pieces it is nested in, smallest
+  first, their movers starting with the outer piece. Each group's stops
+  are `reachableShifts`' flood, a step at a time in the engine's order of
+  steps, so nearest first and in the engine's order.
+- `checkMoveAt` and `replayFrom` (`playReplay`, `movesAsOne`): the movers
+  are pieces of the problem, each once; the move goes somewhere; they are a
+  group that moves as one, in any order; the shift is one they can reach.
+  The refusals are the engine's, in its order and word for word
+  (`REFUSALS`). One is the port's own: a shift that is not whole cells,
+  which the engine's API refuses before its rules see it.
+- `isGoalPosition` (`GoalCheck`): every copy of a shape with goals fills
+  one (any copy on any goal); of a shape with fewer goals than copies,
+  exactly as many copies as it has goals; a piece without a goal ends
+  anywhere; never without goals.
+- `positionOf` (`layoutRefusal`): places are a position when there is one
+  for each piece, every cell on the floor and no cell covered twice.
+
+A position is a corner for each piece, as decision 0039 has it. The page
+gets no `solved` marks on its stops (they would point at the winning
+drop): it asks `isGoal` of the position a move gave.
+
+**The subset is what a snapshot can hold.** The port covers one layer, no
+variable cells, whole nesting (nested slides on, partial nesting off) and
+no vertical moves, and the snapshot tool (`web/tools/challenge-snapshot.ts`)
+refuses a problem outside that, a goal that is no whole piece, and more
+goals than copies. So the port has no code for the engine's other cases
+rather than untested code for them.
+
+**The engine stays the truth; a test holds the port to it.**
+`web/tests/engine/challenge-parity.test.ts` (in `just app-test`, against
+the release engine) plays seeded random games of 150 moves and compares, at
+every step, every piece's reach with `sliding.playReach` (the groups, their
+movers and their stops, in order) and every stop's verdict with its
+`solved` mark, then the replay of the game with `sliding.playReplay` (the
+place of the first move refused, its words, whether the end is the goal),
+and the same for three mutations of it: a wrong shift, a group without a
+nested piece, a move through a piece. Some games start from the goal, the
+copies either way round, so the verdicts are not all "no". It plays:
+
+- the three boards of 8 Heart and the test challenge, ten games each (five
+  each on the boards below);
+- Board 1 with the goal of one Hole taken off (a shape with fewer goals
+  than copies);
+- eight sliding fixtures a snapshot can hold, with nested slides on: the
+  original's nested test, and boards with pieces without goals and uneven
+  pieces;
+- ten hand boards drawn as pictures and built in the engine through its
+  API (`web/tests/helpers/pictures.ts`): a group held together only
+  through a nested piece, cups in cups, a closed ring, the one-way move of
+  decision 0033, copies on either goal, goals side by side.
+
+`CHALLENGE_PARITY_GAMES=<n>` plays n games a board. The same hand boards
+are checked by hand in `web/tests/unit/challenge/rules.test.ts`, which
+runs without an engine.
+
+**The fallback.** If a rule the challenge needs cannot be brought to
+parity, the Worker verifies with a small WebAssembly build of
+`playReplay` instead, and the page keeps the port for its drags only.
+Nothing so far needs it.
+
+**Outside AGENTS.md's rule, and only here.** "The UI never computes what
+the engine can answer" keeps the app from growing a second opinion on
+cells, fits and counts while an engine is one call away. The challenge
+page and the Worker have no engine at all, the puzzles are fixed files
+frozen as snapshots, and the one thing computed is held to the engine by a
+test that fails the next front-end run after a drift. The app itself
+(`web/src/renderer/`) still asks the engine, and does not import
+`challenge/rules/`.
+
+## Consequences
+- A change to the sliding play rules in `core/` must be followed by the
+  port: the parity test fails in `just app-test` until it is. The Worker
+  keeps refused records for 30 days (stage 5), which shows a drift in
+  production.
+- A new challenge puzzle must be within the subset, or the port grows the
+  case together with a parity board that has it.
+- No route is ported (`fewestTurns` answers only whether a shift is
+  reached): the page follows a drag along the stops, as the app does. A
+  replay that should draw a move round its corners needs that port, and
+  the parity test's replays compared by route as well.
+- The goal is judged cell by cell, as the engine judges it. For whole
+  goals that is the same as "at a goal's corner": copies that fill every
+  goal cover the marked cells exactly, and pieces that only shift can do
+  that in one way.
+- Cost (`npm run challenge-replay-time`, plain Node, MacBook Air M4): a
+  random game of 20,000 moves of Board 1 replays in 12 ms, 3.0 ms per
+  5,000 moves and 0.6 ms for the 1,000 a record may count; on the test
+  challenge's open board 4.2 ms per 5,000. Under Vitest the same replay
+  takes about twice as long (transformed modules), so no test asserts on
+  time.
+- The module keeps working arrays on a board (made once for each
+  snapshot): its functions are not reentrant, which neither a page's event
+  loop nor a Worker's request needs.

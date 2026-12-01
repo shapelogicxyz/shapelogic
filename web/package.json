@@ -26,7 +26,8 @@
     "dist": "electron-vite build && node tools/dist.ts",
     "docs-shots": "electron-vite build && playwright test -c playwright.docs.config.ts",
     "demo": "node tools/build-demo.ts",
-    "challenge-snapshot": "node tools/challenge-snapshot.ts"
+    "challenge-snapshot": "node tools/challenge-snapshot.ts",
+    "challenge-replay-time": "node tools/challenge-replay-time.ts"
   },
   "devDependencies": {
     "@electron/asar": "3.4.1",

@@ -15,8 +15,11 @@ minutes beside the long ones. The rows marked * were measured again on
 2026-11-29 and 30 on `feature/slide-efficiency` (the runs its stages
 recorded in docs/SLIDE-EFFICIENCY-PLAN.md): its new `[window]`, `[cells]`,
 `[relaxed]` and `[parts]` cases made the unit suites longer, and `just
-site-demo` had no row. The gate's tables below are still those of
-2026-11-27.
+site-demo` had no row. The rows marked † were measured on 2026-12-01 on
+`feature/challenge` (docs/CHALLENGE-PLAN.md stage 2): the challenge's
+rules tests add 18 s to `just app-test`, nearly all of it the parity test
+against the engine (`tests/engine/challenge-parity.test.ts`, 17.8 s
+alone). The gate's tables below are still those of 2026-11-27.
 
 ## The suites
 
@@ -35,7 +38,8 @@ site-demo` had no row. The gate's tables below are still those of
 | Regression text | `just regress-text --tier all` | 18 s | the CLI's text output against the recorded runs, byte for byte |
 | Check | `just check` | 255 s (4.3 min) * | the names guard, then clang-tidy over every C++ source (226 files on 2026-11-27) |
 | Web static checks | `just app-check` | 16 s | tsc, ESLint, Prettier |
-| Web unit and engine tests | `just app-test` | 29 s | Vitest: the unit tests and the tests against the release engine |
+| Web unit and engine tests | `just app-test` | 48 s † | Vitest: the unit tests and the tests against the release engine |
+| Challenge rules parity, long | `cd web && CHALLENGE_PARITY_GAMES=200 npx vitest run tests/engine/challenge-parity.test.ts` | 354 s (5.9 min) † | on request: 200 games a board (10 in `just app-test`) of the challenge's TypeScript rules against the engine's; the time grows with the games |
 | End to end | `just app-e2e` | 150 s (2.5 min) | every Playwright spec, 161 tests, side by side |
 | End to end, timed | `just app-e2e-timed` | 6 s | the one perf test, alone |
 | Packaged app build | `just app-dist --dir` | 11 s | builds the unpacked app (needed by the smoke test) |

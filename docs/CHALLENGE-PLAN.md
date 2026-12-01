@@ -345,7 +345,7 @@ commands and waits.
 
 - [x] Stage 0: worktree; the user's Cloudflare account steps begin (Opus 5.5 High; **the user**). Account steps 1 to 4 done by the user on 2026-12-01 (see Stage 0)
 - [x] Stage 1: the puzzle frozen: shipped copy, snapshot, registry (Opus 5.5 High)
-- [ ] Stage 2: the play rules in TypeScript, parity with the engine (Fable 5.2 High)
+- [x] Stage 2: the play rules in TypeScript, parity with the engine (Fable 5.2 High)
 - [ ] Stage 3: the solve record, names, the log to a path (Opus 5.5 High)
 - [ ] Stage 4: the challenge page, play only (Opus 5.5 High)
 - [ ] Stage 5: the API Worker (Fable 5.2 High)
@@ -555,6 +555,78 @@ Node (target under 5 ms per 5,000 moves; record the number). Expected
 added time: under 20 s in `just app-test`.
 
 **Try it.** `cd web && CHALLENGE_PARITY_GAMES=200 npx vitest run tests/engine/challenge-parity.test.ts`.
+
+Done (2026-12-01): `web/src/challenge/rules/board.ts` (`boardOf`, a
+snapshot's problem made ready once: each piece's cells, the holes of its
+outline, the goals; a `Position` with what covers each cell, `positionOf`,
+`startPosition`, `placesOf`, `movePieces`, `isGoalPosition`) and
+`play.ts` (the stage's `reach(problem, places, piece, carryFirst)`,
+`checkMove`, `isGoal`, `replay`, and the same of a `Position` kept between
+moves: `reachAt`, `checkMoveAt`, `replayFrom`, `nestedGroup`); "snapshot"
+in the stage's signatures is a `ProblemSnapshot`. Followed the code, not
+the stage's file name: the play functions are in
+`core/shapelogic/solve/sliding_play.cpp` and what they use in
+`slide_board.{h,cpp}` (cleanup item 21.1 moved them out of
+`sliding_search.cpp`), `layoutRefusal` in `model/sliding.cpp`; each file
+cites them. "Nested in its outline", from `outlineOf` and `nestedGroup`:
+a piece's outline is its cells and every empty cell with cells of it on
+both sides in the same row or the same column, at any distance; a piece is
+nested when all its cells lie in the outline of a piece of the group, and
+the group is followed inward. Groups and stops come in the engine's order
+(steps up, down, left, right; outer groups smallest first), refusals in
+its order and word for word (`REFUSALS`; one of the port's own, a shift
+that is not whole cells). `replay` gives `{ok, at, why, solved}`: `solved`
+is whether the moves made end on the goal, for stage 3's "ends off the
+goal". `reach` and `isGoal` throw a `RangeError` for places that are no
+position (the engine's invalid_argument); `checkMove` gives the reason.
+`carryFirst` gives the groups reversed, the order `board.ts` tries with
+Shift. A move's `by` may be `[dx, dy]` or a game's `[dx, dy, 0]`, so
+`game.ts`'s `Move` and places go in as they are. `boardOf` refuses a
+snapshot whose rules are not the ones ported. Decision 0051
+(`docs/decisions/0051-challenge-rules-in-typescript.md`; 0050 was the
+newest on every branch committed). Tests:
+`web/tests/unit/challenge/rules.test.ts` (31, on hand boards drawn as
+pictures, `web/tests/helpers/pictures.ts`) and
+`web/tests/engine/challenge-parity.test.ts` (24): 10 games of 150 moves
+on each board and the test challenge, 5 on the others, two of every five
+games from the goal (the copies either way round); reach compared in
+order, not as sets, and every stop's verdict with the engine's `solved`
+mark; the replay and its three mutations (with `checkMove` on the mutated
+move), the refusals' words, places that are no position. Both seen
+failing on 16 rules broken on purpose (among them the step order, partial
+nesting, the group check skipped, counted goals, a copy held to its own
+goal, the pieces that stay, outer groups and their order, holes by row
+only, nesting not followed inward, the layer, movers named twice, the
+edge of the board, a wording); the 17th, goals judged at their corners
+instead of cell by cell, changes no verdict (decision 0051 says why). Measured (`npm run challenge-replay-time`, a new
+small tool, plain Node, nothing else running): 20,000 random moves of
+Board 1 replay in 12.0 ms, 3.0 ms per 5,000 (target under 5) and 0.6 ms
+per 1,000; the test challenge's open board 4.2 ms per 5,000; under Vitest
+about twice that, so no test asserts on time. The module is 6.3 KB
+minified, 2.9 KB gzipped. Checks: `just app-check` passes (17 s); `just
+app-test` passes, 784 tests, 48 s (30 s before: the parity test is 17.8 s
+alone, the unit test 0.4 s; docs/TEST-SUITES.md); 200 games a board (the
+Try it): 24 passed in 354 s, 405,000 steps. Differs from the stage:
+`slide_pocket_nested.xmpuzzle` cannot be played by the engine at all
+(its board is a tray with a goal shape, not a start/goal shape:
+`sliding.playStart` answers "The problem has no board"), so there is no
+`playReach` to compare with; in its place the test plays
+`test_sliding_nested.xmpuzzle` (the original's nested test) and seven
+more of the sliding fixtures a snapshot can hold (`slide_like_pieces`,
+`slide_klotski`, `slide_wide_keys`, `slide_fuzz_05`, `_08`, `_09`, `_10`,
+nested slides turned on through the engine; `slide_swapped_eight`,
+`_fifteen` and `slide_whole_piece`, unit pieces like the keys', are left
+out for the time they would add), Board 1 with the goal of one
+Hole taken off (fewer goals than copies, which nothing else has), and ten
+hand boards built in the engine through its API from the unit test's
+pictures (a group held together only through a nested piece, cups in
+cups, a ring, decision 0033's one-way move, copies and goals side by
+side). Left for later stages: stage 4's host adds the `solved` flag
+`board.ts`'s stops want and asks `isGoal` after a move; no route is ported
+(`fewestTurns`), so stage 7's replay moves pieces straight or ports it
+with a parity check of the routes; ARCHITECTURE.md's prose is at its cap
+of 500 lines exactly; the demo's staleness test still counts
+`web/src/challenge/` (stage 4 takes it out of `DEMO_INPUTS`).
 
 **Commit message.** `Challenge 2: the sliding play rules in TypeScript, equal to the engine's`
 
