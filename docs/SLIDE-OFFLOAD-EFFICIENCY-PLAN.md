@@ -167,7 +167,7 @@ about 1.137 a move, so an end's levels about 1.29 apart.
 ## Status
 
 - [x] Stage 0: this plan
-- [ ] Stage 1: window levels on the offload folder when the disk is full (core, CLI)
+- [x] Stage 1: window levels on the offload folder when the disk is full (core, CLI)
 - [ ] Stage 2: the disk stop's sizes and the offer (core, engine, API, CLI)
 - [ ] Stage 3: the offer in the app (front end)
 - [ ] Stage 4: measured on Board 1, decision 0051, the guide, the demo
@@ -213,6 +213,50 @@ moved levels; leftovers; with `whenFull` off nothing moves. CLI options.
 Shown to fail without the change where practical.
 
 **Commit message.** `Slide offload efficiency 1: window levels on the offload folder when the disk is full`
+
+Done (2026-11-30): as planned. `SlideOffload::whenFull`, `readBytesPerSecond`,
+`readLatencyMs` (no part of a name: `test_search_names.cpp`).
+`LevelSearch`: `offloadSetup` takes a window with `whenFull`; between two
+levels `roomLacking(need)` (over the disk the search may take, or under the
+free space it leaves) of the next level made at once (or in the parts asked
+for) is moved and waited for (`queueWindow`, `offloadWait` now given what to
+queue), and the room the level after will lack (the need and the newest
+level grown by a move) is moved without waiting, leaving out the levels that
+leave the window as the next level is made (`windowMovable(ahead)`: moving
+one only held its file while it was copied, measured as a higher local
+peak); then `partsFor` as before. `offloadCommit` keeps a window level's
+index (`KeySet::relocate(p, true)`), `placeAway` sets the read-ahead floor
+(`kOffloadReadAhead`, 4 MB) and the throttle, `awaySets_` and `offloadSweep`
+hand the mover the deletes (`OffloadMover::remove`, `drainRemoves`; at the
+run's end, after `offloadFinish`, a delete is done at once), and a job holds
+a window level while it is copied (`OffloadJob::hold`). `saveState`/`resume`:
+`SavedSide::prevAt`, `curAt`, `levelPath`, `BTSLSV07` (BTSLSV03's fields,
+the folders, each end's prev and cur places, then its stored ones); a moved
+window level is opened there (index read) on resume, and a missing or
+unreadable one refuses with why, kept. `convertToWindow` takes prev and cur
+through `levelPath`. CLI `--slide-offload-when-full`,
+`--slide-offload-read-mbps`, `--slide-offload-latency-ms` (need
+`--slide-offload-dir`), `-h sliding`.
+Tests: four new cases in `test_slide_offload.cpp` (`[offload][window]`: the
+read path with the index kept, `find` and `load` there, the throttle's rate
+and round trip, the mover's delete; a window search on a disk it stops on
+without the folder (Disk, saved, nothing moved: the case that fails without
+the change) meets with it at the same depth with the same count, within that
+disk, nothing left in either folder, and finds the same path with its
+halves; paused with levels moved (`BTSLSV07`, no end's newest moved) and
+carried on with and without the folder set, and with the folder unplugged
+(kept, `savedUnread`, carried on once back); a window of 3 and of 6 made
+from a full search with moved kept levels); `tests/cli/test_cli.py` (a
+window on a 20 KB budget stops, then is carried on with
+`--slide-offload-when-full` to the solution; the switches refused without
+the folder; the help). Runs: the sliding unit filter in 8 shards 52 s, all
+pass; the `[offload][slow]` and `[window][slow]` cases 3 to 6 s each, pass;
+ASan on `[offload]` 19 s and its slow cases 9 s, TSan on
+`[offload][parallel]` 27 s and the read case, clean; `ctest -R ^cli` 68 s;
+`just regress --tier sliding` 99 s, 25/25 match; `just check-names`;
+`just check` on the changed sources (57 s), clean. On the tests' small
+boards the need told before a level is a margin above what it takes, so the
+disk where the search without stops is 1.2 to 1.4 times its peak.
 
 ## Stage 2: the disk stop's sizes and the offer
 

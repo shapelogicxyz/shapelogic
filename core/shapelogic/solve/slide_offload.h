@@ -15,6 +15,7 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstddef>
 #include <cstdint>
 #include <deque>
 #include <filesystem>
@@ -31,6 +32,13 @@ namespace sl::sliding::detail {
 /// whole and checked (its name with this added); one left by a crash is no
 /// file of any saved search, and goes when the search is carried on.
 inline constexpr std::string_view kPartialSuffix = ".partial";
+
+/// What a reader of a window's level in the offload folder brings in at a
+/// time, at the least (decision 0051): such a level is read in key order,
+/// once a level, by each merge thread over its range, so pieces this large
+/// make every read a sequential one over a network share, whose small
+/// random reads cost a round trip each (19 ms over the user's NAS).
+inline constexpr std::size_t kOffloadReadAhead = std::size_t{4} << 20;
 
 /// Whether a name in a search's folder in the offload folder is one the
 /// search writes there: a level file (`000123.keys`) or one being copied
@@ -56,8 +64,10 @@ Result<std::uint64_t> offloadCopy(const std::filesystem::path& from,
 /// keeps busy, so they are no work for its ThreadPool, which lends only
 /// cores that are free. The search hands it jobs and takes what is done
 /// (take), between two levels; it never touches the search's sets, only
-/// paths. Destroyed, it stops the copy under way (its partial file goes)
-/// and drops the jobs left.
+/// paths. It also deletes files there (remove), before any copy: a window's
+/// level that has left the window (decision 0051), whose file a network
+/// share may take a while to let go of. Destroyed, it stops the copy under
+/// way (its partial file goes) and drops the jobs left.
 class OffloadMover {
  public:
   /// A file to copy, under the search's number for it.
@@ -83,6 +93,11 @@ class OffloadMover {
 
   /// Adds a job behind the others.
   void add(Job job);
+  /// Deletes `file` on the mover's thread, before the copies waiting.
+  void remove(std::filesystem::path file);
+  /// Waits until every file handed to remove is deleted (or the delete
+  /// failed: nothing is told of it).
+  void drainRemoves();
   /// The jobs done since the last call, in the order they were done.
   [[nodiscard]] std::vector<Done> take();
   /// The jobs added and not yet taken back as done, and their bytes.
@@ -93,8 +108,8 @@ class OffloadMover {
   /// stop (heard every tenth of a second).
   bool waitDone(const StopToken& stop);
   /// Drops the jobs not begun and stops the one under way (its partial
-  /// file removed); the jobs done before stay to be taken. Waits until the
-  /// copy under way has ended.
+  /// file removed); the jobs done before stay to be taken, and the deletes
+  /// stay to be done. Waits until the copy under way has ended.
   void cancel();
   /// The space free in the folder the last copy went to, read by this
   /// thread after it (a network share that hangs holds it up, never the
@@ -108,6 +123,8 @@ class OffloadMover {
   mutable std::mutex m_;
   std::condition_variable cv_;
   std::deque<Job> queue_;
+  std::deque<std::filesystem::path> removes_;
+  bool removing_ = false;
   std::vector<Done> done_;
   std::size_t pending_ = 0;
   std::uint64_t pendingBytes_ = 0;

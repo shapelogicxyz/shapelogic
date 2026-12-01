@@ -48,9 +48,12 @@
 #include <cstring>
 #include <filesystem>
 #include <functional>
+#include <chrono>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <system_error>
+#include <thread>
 #include <vector>
 
 // <windows.h> stays in base/system.cpp (readFileAt): included here it
@@ -173,6 +176,39 @@ inline const std::uint8_t* getVarint(const std::uint8_t* p, const std::uint8_t* 
   return nullptr;
 }
 
+/// A network link's pace for the reads of the files a search keeps in its
+/// offload folder (an A/B switch, decision 0051: SlideOffload's
+/// readBytesPerSecond and readLatencyMs, so that a NAS is emulated on a
+/// fast disk): every read takes its turn on one link at `bytesPerSecond`
+/// (0: no limit), whatever thread makes it, and then waits `latencyMs`, the
+/// time a request takes there before its bytes come.
+class ReadThrottle {
+ public:
+  ReadThrottle(std::uint64_t bytesPerSecond, unsigned int latencyMs)
+      : rate_(bytesPerSecond), latency_(latencyMs) {}
+
+  /// Waits until a read of `bytes` would have come over the link.
+  void pace(std::size_t bytes) const {
+    using Clock = std::chrono::steady_clock;
+    Clock::time_point done = Clock::now();
+    if (rate_ != 0) {
+      const auto takes = std::chrono::duration_cast<Clock::duration>(
+          std::chrono::duration<double>(static_cast<double>(bytes) / static_cast<double>(rate_)));
+      const std::lock_guard<std::mutex> lock(m_);
+      done = std::max(done, free_) + takes;
+      free_ = done;
+    }
+    std::this_thread::sleep_until(done + std::chrono::milliseconds(latency_));
+  }
+
+ private:
+  std::uint64_t rate_;
+  unsigned int latency_;
+  mutable std::mutex m_;
+  // when the link is free again: the last read's bytes have come
+  mutable std::chrono::steady_clock::time_point free_{};
+};
+
 /// A file open for reading at any offset from any thread at once (pread;
 /// on Windows ReadFile with an offset): one per set, shared by its readers.
 class ReadFile {
@@ -181,6 +217,9 @@ class ReadFile {
   ~ReadFile() { close(); }
   ReadFile(const ReadFile&) = delete;
   ReadFile& operator=(const ReadFile&) = delete;
+
+  /// Every read paced by `t` from now on (null: none); open and close keep it.
+  void throttle(const ReadThrottle* t) { throttle_ = t; }
 
   bool open(const std::filesystem::path& p) {
     close();
@@ -205,11 +244,15 @@ class ReadFile {
 
   /// Reads len bytes at offset; false when they are not all there.
   bool readAt(std::uint64_t offset, void* buf, std::size_t len) const {
+    if (throttle_ != nullptr) {
+      throttle_->pace(len);
+    }
     return readFileAt(fd_, offset, buf, len);
   }
 
  private:
   int fd_ = -1;
+  const ReadThrottle* throttle_ = nullptr;
 };
 
 /// Closes a FILE.
@@ -318,12 +361,32 @@ class KeySet {
   /// The set's file is now `p`, a whole copy of it (the offload folder's,
   /// decision 0050): it is read there from now on, its index read again
   /// when needed. The file it was in is left as it is, for the caller to
-  /// delete once no saved state names it.
-  void relocate(const std::filesystem::path& p) {
+  /// delete once no saved state names it. With `keepIndex` (a window's
+  /// level, read again at once, decision 0051) the index in memory stays,
+  /// being the copy's too, and the file is opened there now; one that
+  /// cannot be opened leaves the set released, so that its next read
+  /// reports why.
+  void relocate(const std::filesystem::path& p, bool keepIndex = false) {
     SL_ASSERT(!path_.empty() && !out_);
-    release();
+    if (!keepIndex || !indexed_) {
+      release();
+      path_ = p;
+      return;
+    }
+    file_.close();
     path_ = p;
+    if (!file_.open(path_)) {
+      release();
+    }
   }
+
+  /// The least each reader of the set brings in at a time (0: what the
+  /// reader asks for): a set in the offload folder is read in large pieces
+  /// in order, never a chunk at a time (decision 0051).
+  void setReadAhead(std::size_t bytes) { minReadAhead_ = bytes; }
+
+  /// The reads of the set's file paced by `t` (null: none).
+  void setThrottle(const ReadThrottle* t) { file_.throttle(t); }
 
   /// Appends a key greater than the last one added.
   bool add(Key k) {
@@ -694,7 +757,7 @@ class KeySet {
   class Reader {
    public:
     explicit Reader(const KeySet& s, std::size_t readAhead = std::size_t{1} << 18)
-        : set_(s), readAhead_(readAhead) {}
+        : set_(s), readAhead_(std::max(readAhead, s.minReadAhead_)) {}
     [[nodiscard]] bool ok() const { return set_.path_.empty() || set_.file_.isOpen(); }
 
     /// The keys of block b, into keys; false on a read error and on a block
@@ -1129,6 +1192,8 @@ class KeySet {
   FileOptions options_;
   FilePtr out_;
   ReadFile file_;
+  // The least a reader brings in at a time (setReadAhead).
+  std::size_t minReadAhead_ = 0;
   std::vector<std::uint8_t> mem_;
   // The first key of each block, and where each block starts, counted in
   // the bytes of the blocks as they are: offsets_ has one more entry, the

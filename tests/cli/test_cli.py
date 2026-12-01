@@ -640,8 +640,28 @@ def test_sliding_offload() -> None:
             "--slide-min-free-gb", "1", nested)
     check("--slide-disk-gb, --slide-disk-percent, --slide-min-free-gb", r.returncode == 0 and
           json.loads(r.stdout).get("dotlevel") == "47", f"{r.returncode} {r.stderr[-300:]!r}")
+    # a window of levels on a full disk (decision 0051): stopped, saved,
+    # without --slide-offload-when-full; carried on with it, its older
+    # levels moved there and read there, to the same solution
+    win = ("--json", "--nested-slides", "--slide-window", "3", "--slide-files", "--slide-trace",
+           "--slide-disk-gb", "0.00002")
+    r = run(*win, nested)
+    j = json.loads(r.stdout) if r.returncode == 0 else {}
+    check("a window on a full disk stops", j.get("cut") == 1 and j.get("saved") is True and
+          under(off) == [], f"{r.stdout!r} {r.stderr[-300:]!r}")
+    r = run(*win, *moved, "--slide-offload-when-full", nested)
+    check("--slide-offload-when-full", r.returncode == 0 and
+          json.loads(r.stdout).get("dotlevel") == "47" and
+          "INFO: Carried on the saved search in " in r.stderr and
+          "When the search's disk has no room for the next level, the window's older levels go to " in r.stderr and
+          "Waited " in r.stderr and under(off) == [] and under(slides) == [],
+          f"{r.returncode} {r.stderr[-400:]!r}")
     for args, text in ((["--slide-offload-max-gb", "1"], "need --slide-offload-dir"),
                        (["--slide-offload-mbps", "100"], "need --slide-offload-dir"),
+                       (["--slide-offload-when-full"], "need --slide-offload-dir"),
+                       (["--slide-offload-read-mbps", "9"], "need --slide-offload-dir"),
+                       (["--slide-offload-dir", off, "--slide-offload-latency-ms", "x"],
+                        "--slide-offload-latency-ms requires a number of ms from 0 to 10000"),
                        (["--slide-disk-percent", "101"], "--slide-disk-percent requires a percent from 0 to 100"),
                        (["--slide-offload-dir", off, "--slide-offload-max-percent", "x"],
                         "--slide-offload-max-percent requires a percent from 0 to 100"),
@@ -658,7 +678,8 @@ def test_sliding_offload() -> None:
         "--slide-offload-dir DIR", "--slide-offload-max-gb N", "--slide-offload-max-percent P",
         "--slide-offload-min-free-gb N", "--slide-disk-gb N", "--slide-disk-percent P",
         "--slide-min-free-gb N", "--slide-offload-mbps N", "--slide-offload-same-disk",
-        "--slide-files")), r.stdout[-300:])
+        "--slide-files", "--slide-offload-when-full", "--slide-offload-read-mbps N",
+        "--slide-offload-latency-ms N")), r.stdout[-300:])
     check("cleared", under(slides) == [] and under(off) == [], str(under(slides)))
 
 

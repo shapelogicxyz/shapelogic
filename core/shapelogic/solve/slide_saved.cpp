@@ -75,6 +75,14 @@ constexpr std::array<char, 8> kStateMagicMetBefore = {'B', 'T', 'S', 'L', 'S', '
 // state for none of its own rather than look for those levels in the
 // search's folder; a search with none moved is written as ever.
 constexpr std::array<char, 8> kStateMagicOffload = {'B', 'T', 'S', 'L', 'S', 'V', '0', '5'};
+// A search with a window of levels that moved some of its window's levels to
+// an offload folder because its own disk was full (decision 0051): written
+// as BTSLSV03 is, then the offload folders and where each window level is
+// (each end's level before the newest and its newest, then its stored
+// levels). A name of its own, so that a build from before takes the state
+// for none of its own rather than look for those levels in the search's
+// folder; a window search with none moved is written as BTSLSV03.
+constexpr std::array<char, 8> kStateMagicWindowOffload = {'B', 'T', 'S', 'L', 'S', 'V', '0', '7'};
 // The longest offload folder's path a state holds: more is a damaged file.
 constexpr std::uint32_t kMaxOffloadPath = 4096;
 // The most offload folders a state names: more is a damaged file.
@@ -115,8 +123,18 @@ bool ownOffloadDir(const std::string& dir, const std::filesystem::path& searchDi
 // Whether any level of a state is in an offload folder.
 bool anyOffloaded(const SavedSearch& st) {
   return std::ranges::any_of(st.side, [](const SavedSide& s) {
-    return std::ranges::any_of(s.storedAt, [](std::uint32_t at) { return at != 0; });
+    return s.prevAt != 0 || s.curAt != 0 ||
+           std::ranges::any_of(s.storedAt, [](std::uint32_t at) { return at != 0; });
   });
+}
+
+// The file `name` of a saved search in `dir`, at `at` (SavedSide::storedAt).
+std::filesystem::path placed(const std::filesystem::path& dir, const SavedSearch& st,
+                             const std::string& name, std::uint32_t at) {
+  if (at == 0 || at > st.offloadDirs.size()) {
+    return dir / name;
+  }
+  return std::filesystem::path(st.offloadDirs[at - 1]) / name;
 }
 
 // An arrangement of n pieces: each piece's x, y, z and orientation.
@@ -236,8 +254,11 @@ std::string savedText(const SavedSearch& st) {
         .append(std::to_string(s.depth))
         .append(" moves deep (newest level ")
         .append(s.cur.empty() ? "none" : s.cur)
+        .append(s.curAt != 0 ? "@" + std::to_string(s.curAt) : std::string())
         .append(", the one before ")
         .append(s.prev.empty() ? "none" : s.prev)
+        // moved to the offload folder of that number (decision 0051)
+        .append(s.prevAt != 0 ? "@" + std::to_string(s.prevAt) : std::string())
         .append("; kept levels");
     if (s.stored.empty()) {
       t.append(" none");
@@ -302,10 +323,11 @@ bool writeState(const std::filesystem::path& dir, const SavedSearch& st) {
   const Result<void> written = io::writeFileStreamed(dir / "state.bin", [&](std::ostream& out) {
     const bool window = st.window != 0;
     const bool bothNested = !window && st.nested && st.bidirectional;
-    // (a window's levels and a meeting are never moved)
-    const bool offloaded = !window && !st.met && anyOffloaded(st);
-    out.write(st.met       ? kStateMagicMet.data()
-              : window     ? kStateMagicWindow.data()
+    // (a meeting names no level)
+    const bool offloaded = !st.met && anyOffloaded(st);
+    out.write(st.met                   ? kStateMagicMet.data()
+              : window && offloaded    ? kStateMagicWindowOffload.data()
+              : window                 ? kStateMagicWindow.data()
               : offloaded  ? kStateMagicOffload.data()
               : bothNested ? kStateMagicBothNested.data()
                            : kStateMagic.data(),
@@ -349,7 +371,25 @@ bool writeState(const std::filesystem::path& dir, const SavedSearch& st) {
         putString(out, name);
       }
     }
+    const auto putOffload = [&]() {
+      put(out, static_cast<std::uint32_t>(st.offloadDirs.size()));
+      for (const std::string& dir : st.offloadDirs) {
+        putString(out, dir);
+      }
+      for (const SavedSide& s : st.side) {
+        if (window) {
+          put(out, s.prevAt);
+          put(out, s.curAt);
+        }
+        for (std::size_t k = 0; k < s.stored.size(); k++) {
+          put(out, k < s.storedAt.size() ? s.storedAt[k] : std::uint32_t{0});
+        }
+      }
+    };
     if (window) {
+      if (offloaded) {
+        putOffload();
+      }
       return static_cast<bool>(out);
     }
     put(out, static_cast<std::uint32_t>(st.visitedSets.size()));
@@ -363,15 +403,7 @@ bool writeState(const std::filesystem::path& dir, const SavedSearch& st) {
       }
     }
     if (offloaded) {
-      put(out, static_cast<std::uint32_t>(st.offloadDirs.size()));
-      for (const std::string& dir : st.offloadDirs) {
-        putString(out, dir);
-      }
-      for (const SavedSide& s : st.side) {
-        for (std::size_t k = 0; k < s.stored.size(); k++) {
-          put(out, k < s.storedAt.size() ? s.storedAt[k] : std::uint32_t{0});
-        }
-      }
+      putOffload();
     }
     return static_cast<bool>(out);
   });
@@ -382,11 +414,12 @@ bool readState(const std::filesystem::path& dir, SavedSearch& st, bool whole) {
   std::ifstream in(dir / "state.bin", std::ios::binary);
   std::array<char, kStateMagic.size()> magic{};
   in.read(magic.data(), magic.size());
-  const bool offloaded = magic == kStateMagicOffload;
+  const bool windowOffloaded = magic == kStateMagicWindowOffload;
+  const bool offloaded = magic == kStateMagicOffload || windowOffloaded;
   bool bothNested = magic == kStateMagicBothNested;
   const bool metBefore = magic == kStateMagicMetBefore;
   const bool met = magic == kStateMagicMet || metBefore;
-  const bool window = magic == kStateMagicWindow || met;
+  const bool window = magic == kStateMagicWindow || met || windowOffloaded;
   if (!in || (magic != kStateMagic && !bothNested && !window && !offloaded)) {
     return false;
   }
@@ -406,7 +439,7 @@ bool readState(const std::filesystem::path& dir, SavedSearch& st, bool whole) {
   get(in, bidirectional);
   st.nested = nested != 0;
   st.bidirectional = bidirectional != 0;
-  if (offloaded) {
+  if (offloaded && !window) {
     // written as BTSLSV02 is when both flags are on, else as BTSLSV01
     bothNested = st.nested && st.bidirectional;
   }
@@ -505,6 +538,15 @@ bool readState(const std::filesystem::path& dir, SavedSearch& st, bool whole) {
       }
     }
     for (SavedSide& s : st.side) {
+      s.prevAt = 0;
+      s.curAt = 0;
+      if (window) {
+        get(in, s.prevAt);
+        get(in, s.curAt);
+        if (!in || s.prevAt > dirs || s.curAt > dirs) {
+          return false;
+        }
+      }
       s.storedAt.assign(s.stored.size(), 0);
       for (std::uint32_t& at : s.storedAt) {
         get(in, at);
@@ -516,6 +558,8 @@ bool readState(const std::filesystem::path& dir, SavedSearch& st, bool whole) {
   } else {
     for (SavedSide& s : st.side) {
       s.storedAt.clear();
+      s.prevAt = 0;
+      s.curAt = 0;
     }
   }
   return static_cast<bool>(in) && st.interval != 0 &&
@@ -525,12 +569,14 @@ bool readState(const std::filesystem::path& dir, SavedSearch& st, bool whole) {
 std::filesystem::path storedPath(const std::filesystem::path& dir, const SavedSearch& st, int side,
                                  std::size_t i) {
   const SavedSide& s = st.side[side];
-  const std::string& name = s.stored[i].second;
-  const std::uint32_t at = i < s.storedAt.size() ? s.storedAt[i] : 0;
-  if (at == 0 || at > st.offloadDirs.size()) {
-    return dir / name;
-  }
-  return std::filesystem::path(st.offloadDirs[at - 1]) / name;
+  return placed(dir, st, s.stored[i].second, i < s.storedAt.size() ? s.storedAt[i] : 0);
+}
+
+std::filesystem::path levelPath(const std::filesystem::path& dir, const SavedSearch& st, int side,
+                                SavedLevel which) {
+  const SavedSide& s = st.side[side];
+  return which == SavedLevel::Prev ? placed(dir, st, s.prev, s.prevAt)
+                                   : placed(dir, st, s.cur, s.curAt);
 }
 
 std::vector<std::filesystem::path> offloadFoldersOf(const std::filesystem::path& dir) {
@@ -615,9 +661,9 @@ Result<WindowConversion> convertToWindow(const std::filesystem::path& full,
     }
     to.cur = s.cur;
     to.prev = s.prev;
-    files.emplace(s.cur, full / s.cur);
+    files.emplace(s.cur, levelPath(full, st, i, SavedLevel::Cur));
     if (!s.prev.empty()) {
-      files.emplace(s.prev, full / s.prev);
+      files.emplace(s.prev, levelPath(full, st, i, SavedLevel::Prev));
     }
     const unsigned int from = s.depth + 1 > window ? s.depth + 1 - window : 0;
     for (unsigned int level = from; level + 2 <= s.depth; level++) {

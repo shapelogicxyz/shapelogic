@@ -375,6 +375,9 @@ sl::sliding::SlidingOptions slidingOptions(const Options& o) {
   s.offload.maxPercent = o.slideOffloadMaxPercent;
   s.offload.minFree = sl::gbToBytes(o.slideOffloadMinFreeGB).value_or(0);
   s.offload.bytesPerSecond = static_cast<std::uint64_t>(o.slideOffloadMbps * 1e6);
+  s.offload.readBytesPerSecond = static_cast<std::uint64_t>(o.slideOffloadReadMbps * 1e6);
+  s.offload.readLatencyMs = o.slideOffloadLatencyMs;
+  s.offload.whenFull = o.slideOffloadWhenFull;
   s.offload.sameDiskOk = o.slideOffloadSameDisk;
   return s;
 }
@@ -1645,12 +1648,14 @@ int run(int argc, char** argv) {
     return kExitUsage;
   }
   // The offload folder's limits and switches are of an offload folder.
-  if (o.slideOffloadDir.empty() && (o.slideOffloadMaxGB > 0 || o.slideOffloadMaxPercent > 0 ||
-                                    o.slideOffloadMinFreeGB > 0 || o.slideOffloadMbps > 0 ||
-                                    o.slideOffloadSameDisk)) {
+  if (o.slideOffloadDir.empty() &&
+      (o.slideOffloadMaxGB > 0 || o.slideOffloadMaxPercent > 0 || o.slideOffloadMinFreeGB > 0 ||
+       o.slideOffloadMbps > 0 || o.slideOffloadReadMbps > 0 || o.slideOffloadLatencyMs > 0 ||
+       o.slideOffloadWhenFull || o.slideOffloadSameDisk)) {
     std::fputs("shapelogic_cli: --slide-offload-max-gb, --slide-offload-max-percent, "
-               "--slide-offload-min-free-gb, --slide-offload-mbps and --slide-offload-same-disk "
-               "need --slide-offload-dir\n",
+               "--slide-offload-min-free-gb, --slide-offload-when-full, --slide-offload-mbps, "
+               "--slide-offload-read-mbps, --slide-offload-latency-ms and "
+               "--slide-offload-same-disk need --slide-offload-dir\n",
                stderr);
     return kExitUsage;
   }

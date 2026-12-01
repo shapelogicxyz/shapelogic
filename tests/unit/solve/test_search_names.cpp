@@ -381,6 +381,9 @@ TEST_CASE("search names: every option of the naming list changes a search's name
   other.offload.minFree = 1000000;
   other.offload.bytesPerSecond = 1000000;
   other.offload.sameDiskOk = true;
+  other.offload.whenFull = true;
+  other.offload.readBytesPerSecond = 1000000;
+  other.offload.readLatencyMs = 19;
   other.compression = 1;
   other.oneEnd = true;
   other.maxDepth = 5;

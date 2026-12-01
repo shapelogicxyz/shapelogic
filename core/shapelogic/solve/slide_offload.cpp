@@ -209,6 +209,22 @@ void OffloadMover::add(Job job) {
   cv_.notify_all();
 }
 
+void OffloadMover::remove(std::filesystem::path file) {
+  {
+    const std::lock_guard<std::mutex> lock(m_);
+    removes_.push_back(std::move(file));
+    if (!thread_.joinable()) {
+      thread_ = std::thread([this] { main(); });
+    }
+  }
+  cv_.notify_all();
+}
+
+void OffloadMover::drainRemoves() {
+  std::unique_lock<std::mutex> lock(m_);
+  cv_.wait(lock, [this] { return quit_ || (removes_.empty() && !removing_); });
+}
+
 std::vector<OffloadMover::Done> OffloadMover::take() {
   const std::lock_guard<std::mutex> lock(m_);
   std::vector<Done> out = std::move(done_);
@@ -268,9 +284,22 @@ std::optional<std::uint64_t> OffloadMover::lastFree() const {
 void OffloadMover::main() {
   std::unique_lock<std::mutex> lock(m_);
   for (;;) {
-    cv_.wait(lock, [this] { return quit_ || !queue_.empty(); });
+    cv_.wait(lock, [this] { return quit_ || !queue_.empty() || !removes_.empty(); });
     if (quit_) {
       return;
+    }
+    if (!removes_.empty()) {
+      // deletes first: they give room back, and take no time of the link
+      const std::filesystem::path file = std::move(removes_.front());
+      removes_.pop_front();
+      removing_ = true;
+      lock.unlock();
+      std::error_code ec;
+      std::filesystem::remove(file, ec);
+      lock.lock();
+      removing_ = false;
+      cv_.notify_all();
+      continue;
     }
     Job job = std::move(queue_.front());
     queue_.pop_front();

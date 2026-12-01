@@ -174,7 +174,9 @@ enum class SlidePacking : std::uint8_t {
 /// a search that keeps every level keeps for tracing back, once they are
 /// kOffloadKeepNewest levels old and in no visited set. The levels the
 /// search compares against (its newest levels, its visited sets, a window
-/// of levels) stay in workDir. A file is copied there whole, synced and
+/// of levels) stay in workDir, but for a window's older levels when
+/// workDir's disk is full and whenFull asks for it (decision 0051). A file
+/// is copied there whole, synced and
 /// checked, then read there, and its first copy goes once no saved state
 /// names it. The limits there, each 0 for none, are held together; with
 /// none of maxBytes and maxPercent the files may fill the folder's disk but
@@ -189,9 +191,25 @@ struct SlideOffload {
   double maxPercent = 0;
   /// The space the files leave free on the folder's disk, in bytes.
   std::uint64_t minFree = 0;
+  /// A search with a window of levels (SlideSettings::window) moves the
+  /// window's older levels there when its own disk has no room for the next
+  /// level (decision 0051): each end's levels before its newest, only as
+  /// many as the room lacks (and those the level after will lack, started
+  /// early), read there in order from then on, which slows each level down
+  /// by what reading them over the network takes. Off, such a search moves
+  /// nothing and stops for the disk (SlideOutcome::Disk, saved), its
+  /// SlideSearch::diskStop telling whether this would let it go on. A
+  /// search that keeps every level moves its old levels whether or not.
+  bool whenFull = false;
   /// A/B and test switch: the copies held to this many bytes a second, as
   /// over a slow network (0: as fast as they go).
   std::uint64_t bytesPerSecond = 0;
+  /// A/B and test switches: the reads of the files there held to this many
+  /// bytes a second, one link for every thread (0: as fast as they go), and
+  /// each read waiting this many milliseconds more, a network's round trip
+  /// (decision 0051): a NAS emulated on a fast disk.
+  std::uint64_t readBytesPerSecond = 0;
+  unsigned int readLatencyMs = 0;
   /// For the tests and benchmarks: a folder on the disk workDir is on is
   /// used too. Without it such a folder moves nothing (it would free no
   /// room there, and it is what a network share's mount point is once the

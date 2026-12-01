@@ -308,7 +308,8 @@ void usage(HelpKind kind) {
         "          between two levels when its own disk is short and moves are\n"
         "          under way. What it compares against stays on its own disk; a\n"
         "          window of levels (--slide-window, --slide-efficiency) moves\n"
-        "          nothing. The saved search names each level where it is: run the\n"
+        "          nothing unless --slide-offload-when-full. The saved search names\n"
+        "          each level where it is: run the\n"
         "          same command, with or without the option, to carry it on (with\n"
         "          the folder not there, it is kept and nothing is searched). The\n"
         "          path is traced back reading the levels there. A folder on the\n"
@@ -319,6 +320,14 @@ void usage(HelpKind kind) {
         "          of that disk, and the space to leave free there (default: all\n"
         "          but 2 GB or a twentieth of its free space); once full, the rest\n"
         "          stay on the search's own disk\n"
+        "  --slide-offload-when-full\n"
+        "          with --slide-offload-dir, a window of levels (--slide-efficiency,\n"
+        "          --slide-window) whose own disk has no room for its next level\n"
+        "          moves the window's older levels there instead of stopping: only\n"
+        "          as many as the room lacks, each end's newest level never, read\n"
+        "          there in order from then on, so each level takes longer (about\n"
+        "          1.5 to 2 times over a 1 Gb network share, little more over a\n"
+        "          fast one). Without it such a search stops, saved, and says so\n"
         "\n  Switches for benchmarks and comparisons (the answers stay the same):\n"
         "  --slide-legacy   the original search over text keys\n"
         "  --slide-apart    like pieces told apart instead of searched as one\n"
@@ -345,6 +354,11 @@ void usage(HelpKind kind) {
         "                   with, 1 to 19 (9 unless told); 0 writes them as they are\n"
         "  --slide-offload-mbps N  the moves to --slide-offload-dir held to N MB/s, as\n"
         "                   over a slow network (0: as fast as they go)\n"
+        "  --slide-offload-read-mbps N  the reads of the levels in --slide-offload-dir\n"
+        "                   held to N MB/s in all, as over a slow network (0: as fast\n"
+        "                   as they go)\n"
+        "  --slide-offload-latency-ms N  each of those reads waiting N ms more, as a\n"
+        "                   network's round trip\n"
         "  --slide-offload-same-disk  use a --slide-offload-dir on the search's own\n"
         "                   disk too (it frees nothing there)\n"
         "  --slide-files    every level of the search in a file from the first, however\n"
@@ -637,8 +651,9 @@ std::optional<int> parseArgs(int argc, char** argv, Options& o) {
         return kExitUsage;
       }
       i++;
-    } else if (a == "--slide-offload-mbps") {
-      if (!hasValue || !parseNumber(argv[i + 1], 0, 1000000, &o.slideOffloadMbps)) {
+    } else if (a == "--slide-offload-mbps" || a == "--slide-offload-read-mbps") {
+      double* into = a == "--slide-offload-mbps" ? &o.slideOffloadMbps : &o.slideOffloadReadMbps;
+      if (!hasValue || !parseNumber(argv[i + 1], 0, 1000000, into)) {
         std::fprintf(stderr, "shapelogic_cli: %s requires a number of MB/s from 0 to 1000000\n",
                      argv[i]);
         return kExitUsage;
@@ -650,6 +665,16 @@ std::optional<int> parseArgs(int argc, char** argv, Options& o) {
         return kExitUsage;
       }
       o.slideOffloadDir = argv[++i];
+    } else if (a == "--slide-offload-latency-ms") {
+      if (!hasValue || !parseCount(argv[i + 1], &o.slideOffloadLatencyMs) ||
+          o.slideOffloadLatencyMs > 10000) {
+        std::fprintf(stderr, "shapelogic_cli: %s requires a number of ms from 0 to 10000\n",
+                     argv[i]);
+        return kExitUsage;
+      }
+      i++;
+    } else if (a == "--slide-offload-when-full") {
+      o.slideOffloadWhenFull = true;
     } else if (a == "--slide-offload-same-disk") {
       o.slideOffloadSameDisk = true;
     } else if (a == "--slide-files") {

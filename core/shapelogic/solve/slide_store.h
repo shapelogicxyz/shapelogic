@@ -976,6 +976,10 @@ struct SavedSide {
   // in the folder SavedSearch::offloadDirs[k - 1]. Empty: all in the
   // search's folder.
   std::vector<std::uint32_t> storedAt;
+  // Where `prev` and `cur` are, the same way: only a window's `prev` is
+  // ever moved (decision 0051), its newest level never; 0 otherwise.
+  std::uint32_t prevAt = 0;
+  std::uint32_t curAt = 0;
 };
 
 // What state.bin holds: whose search it is, its counts and its ends.
@@ -1017,15 +1021,24 @@ struct SavedSearch {
   std::vector<SlideState> relaxedFirstHalf;
   // The search's folders in offload folders that hold levels it keeps
   // (SavedSide::storedAt; decision 0050), as absolute paths, each named as
-  // the search's own folder is. A state that names one is BTSLSV05.
+  // the search's own folder is. A state that names one is BTSLSV05, or with
+  // a window of levels BTSLSV07 (decision 0051).
   std::vector<std::string> offloadDirs;
 };
+
+// Which level of an end a saved file is (levelPath).
+enum class SavedLevel : std::uint8_t { Prev, Cur };
 
 // The file of the level stored[i] of end `side` (0 the start's) of the
 // saved search in `dir`: in that folder, or in the offload folder its
 // state names for it (decision 0050).
 std::filesystem::path storedPath(const std::filesystem::path& dir, const SavedSearch& st, int side,
                                  std::size_t i);
+
+// The file of the newest level or the one before of end `side`, the same
+// way (a window's level before the newest may be moved: decision 0051).
+std::filesystem::path levelPath(const std::filesystem::path& dir, const SavedSearch& st, int side,
+                                SavedLevel which);
 
 // The search's folders in offload folders that the state of the saved
 // search in `dir` names (decision 0050); none when it cannot be read.

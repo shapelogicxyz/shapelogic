@@ -29,6 +29,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -218,6 +219,10 @@ class LevelSearch {
   // one kept leaves its folder there unless it is empty.
   ~LevelSearch() {
     mover_.reset();
+    // the moved window levels nothing holds go now (those a kept search
+    // names have let go of their files), so that the folder there is empty
+    // when it is looked at below
+    awaySets_.clear();
     std::error_code ec;
     if (!folder_.keep) {
       if (offloadMade_) {
@@ -651,7 +656,8 @@ class LevelSearch {
     std::string setWhy;
     // `away`: a level moved to the offload folder (decision 0050), that
     // file; it is not read here (only when the path is traced back), only
-    // found
+    // found; but a window's level, read at every level, is opened there
+    // (decision 0051)
     auto openSet = [&](const std::string& name, SetPtr<Key>& into,
                        const std::filesystem::path& away = {}) {
       if (name.empty()) {
@@ -666,15 +672,21 @@ class LevelSearch {
         return true;
       }
       auto set = std::make_shared<Set>();
-      if (!away.empty() && !set->openLater(file)) {
+      set->setThrottle(away.empty() ? nullptr : throttle_.get());
+      if (!away.empty() && !(window_ != 0 ? set->open(file) : set->openLater(file))) {
+        const levels::SetFault fault = set->fault();
         set->keepFile();
         std::error_code ec;
         const bool folder = std::filesystem::is_directory(file.parent_path(), ec);
+        const bool there = folder && std::filesystem::exists(file, ec);
         setWhy = name + ", moved to the offload folder " + file.parent_path().string() + ", " +
-                 (folder ? std::string("is not there")
-                         : std::string("cannot be found: that folder is not there (a drive or "
-                                       "network share that is not connected?). Connect it, "
-                                       "then carry the search on"));
+                 (there    ? std::string(fault == levels::SetFault::Unread
+                                             ? "could not be read there"
+                                             : "is not a whole level file there")
+                  : folder ? std::string("is not there")
+                           : std::string("cannot be found: that folder is not there (a drive or "
+                                         "network share that is not connected?). Connect it, "
+                                         "then carry the search on"));
         return false;
       }
       if (away.empty() && !set->open(file)) {
@@ -701,6 +713,9 @@ class LevelSearch {
         return false;
       }
       store_.adopt(set);
+      if (!away.empty()) {
+        placeAway(set);
+      }
       opened.emplace(key, set);
       into = set;
       return true;
@@ -712,7 +727,12 @@ class LevelSearch {
       const std::string end = i == 0 ? "the start end" : "the goal end";
       side.depth = saved.depth;
       const std::string deep = " (" + std::to_string(saved.depth) + " moves deep)";
-      if (!openSet(saved.prev, side.prev) || !openSet(saved.cur, side.cur)) {
+      // (only a window's level before the newest is ever moved: decision 0051)
+      const auto awayAt = [&](std::uint32_t at, SavedLevel which) {
+        return at != 0 ? levelPath(folder_.place(), st, i, which) : std::filesystem::path();
+      };
+      if (!openSet(saved.prev, side.prev, awayAt(saved.prevAt, SavedLevel::Prev)) ||
+          !openSet(saved.cur, side.cur, awayAt(saved.curAt, SavedLevel::Cur))) {
         std::string why = setWhy;
         why.append(", one of the two newest levels of ").append(end).append(deep);
         return fail(std::move(why));
@@ -1128,25 +1148,30 @@ class LevelSearch {
     auto nameOf = [](const SetPtr<Key>& set) {
       return set ? set->path().filename().string() : std::string();
     };
+    // where a level is: one moved to the offload folder by its folder
+    // there (decisions 0050, 0051), 0 for the search's own
+    const auto atOf = [&](const SetPtr<Key>& set) {
+      if (!set || !store_.away(*set)) {
+        return std::uint32_t{0};
+      }
+      const std::string dir = set->path().parent_path().string();
+      const auto it = std::ranges::find(st.offloadDirs, dir);
+      const auto at = static_cast<std::uint32_t>(it - st.offloadDirs.begin()) + 1;
+      if (it == st.offloadDirs.end()) {
+        st.offloadDirs.push_back(dir);
+      }
+      return at;
+    };
     Side* sides[2] = {&fwd_, &bwd_};
     for (int i = 0; i < 2; i++) {
       st.side[i].depth = sides[i]->depth;
       st.side[i].prev = nameOf(sides[i]->prev);
       st.side[i].cur = nameOf(sides[i]->cur);
+      st.side[i].prevAt = atOf(sides[i]->prev);
+      st.side[i].curAt = atOf(sides[i]->cur);
       for (const auto& [level, set] : sides[i]->stored) {
         st.side[i].stored.emplace_back(level, nameOf(set));
-        // where it is: a level moved to the offload folder by its folder
-        // there (decision 0050)
-        std::uint32_t at = 0;
-        if (set && store_.away(*set)) {
-          const std::string dir = set->path().parent_path().string();
-          const auto it = std::ranges::find(st.offloadDirs, dir);
-          at = static_cast<std::uint32_t>(it - st.offloadDirs.begin()) + 1;
-          if (it == st.offloadDirs.end()) {
-            st.offloadDirs.push_back(dir);
-          }
-        }
-        st.side[i].storedAt.push_back(at);
+        st.side[i].storedAt.push_back(atOf(set));
       }
     }
     for (const SetPtr<Key>& set : fwd_.visited) {
@@ -1165,6 +1190,7 @@ class LevelSearch {
     pin();
     // the files of levels moved since the last save: no state names them now
     offloadUnlink();
+    offloadSweep();
     return true;
   }
 
@@ -2099,7 +2125,12 @@ class LevelSearch {
   // an offload folder that is there, on another disk. Told once why not.
   void offloadSetup() {
     const SlideOffload& o = search_.offload;
-    if (o.dir.empty() || window_ != 0 || !folder_.hasBase()) {
+    if (o.readBytesPerSecond != 0 || o.readLatencyMs != 0) {
+      throttle_ = std::make_unique<levels::ReadThrottle>(o.readBytesPerSecond, o.readLatencyMs);
+    }
+    // (a window's levels go only when the disk is full and that is asked
+    // for: decision 0051)
+    if (o.dir.empty() || (window_ != 0 && !o.whenFull) || !folder_.hasBase()) {
       return;
     }
     std::error_code ec;
@@ -2145,9 +2176,13 @@ class LevelSearch {
     offloadFreeAtStart_ = free;
     offloadOn_ = true;
     tellLog(LogLevel::Debug,
-            "The levels kept for tracing the path back go to " + offloadPlace_.string() +
-                " once they are " + std::to_string(kOffloadKeepNewest) +
-                " levels old; there they may take " +
+            (window_ != 0
+                 ? "When the search's disk has no room for the next level, the window's older "
+                   "levels go to " + offloadPlace_.string() +
+                       " and are read there; there they may take "
+                 : "The levels kept for tracing the path back go to " + offloadPlace_.string() +
+                       " once they are " + std::to_string(kOffloadKeepNewest) +
+                       " levels old; there they may take ") +
                 (offloadCap_ == std::numeric_limits<std::uint64_t>::max()
                      ? std::string("the disk")
                      : bytesText(offloadCap_)) +
@@ -2197,16 +2232,8 @@ class LevelSearch {
           if (!offloadRoom(set->bytes())) {
             return;
           }
-          if (!offloadMade_) {
-            std::error_code ec;
-            std::filesystem::create_directory(offloadPlace_, ec);
-            if (!std::filesystem::is_directory(offloadPlace_, ec)) {
-              offloadStopped("its folder " + offloadPlace_.string() + " could not be made" +
-                                 (ec ? " (" + ec.message() + ")" : std::string()),
-                             LogLevel::Warning);
-              return;
-            }
-            offloadMade_ = true;
+          if (!offloadFolderMade()) {
+            return;
           }
           if (!mover_) {
             mover_ = std::make_unique<OffloadMover>(search_.offload.bytesPerSecond);
@@ -2214,7 +2241,7 @@ class LevelSearch {
           const std::uint64_t id = nextJob_++;
           const std::filesystem::path to = offloadPlace_ / set->path().filename();
           moving_.emplace(set.get(), id);
-          jobs_.emplace(id, OffloadJob{set, to});
+          jobs_.emplace(id, OffloadJob{set, to, nullptr});
           mover_->add({id, set->path(), to, set->bytes()});
         }
       }
@@ -2268,7 +2295,7 @@ class LevelSearch {
       if (it == jobs_.end()) {
         continue;
       }
-      const SetPtr<Key> set = it->second.set.lock();
+      SetPtr<Key> set = it->second.set.lock();
       const std::filesystem::path to = it->second.to;
       jobs_.erase(it);
       if (set) {
@@ -2280,14 +2307,21 @@ class LevelSearch {
         offloadStopped("a level could not be copied there: " + d.error, LogLevel::Warning);
         continue;
       }
+      // (a window's level that left the window meanwhile is held by the
+      // job alone: it goes, its file here with it)
+      if (set && window_ != 0 && !inWindow(set)) {
+        set.reset();
+      }
       if (!set || set->inMemory() || store_.away(*set)) {
-        // the level went meanwhile (thinned out): so does its copy
-        std::error_code ec;
-        std::filesystem::remove(to, ec);
+        // the level went meanwhile (thinned out, or out of the window): so
+        // does its copy, deleted by the mover
+        mover_->remove(to);
         continue;
       }
       const std::filesystem::path from = set->path();
-      set->relocate(to);
+      // a window's level is read again at once: its index stays (decision 0051)
+      set->relocate(to, window_ != 0);
+      placeAway(set);
       store_.refresh(set);
       took = true;
       search_.offloadedFiles++;
@@ -2300,6 +2334,166 @@ class LevelSearch {
       }
     }
     return took;
+  }
+
+  // Whether a set is one of a window's levels now (decision 0051).
+  [[nodiscard]] bool inWindow(const SetPtr<Key>& set) const {
+    for (const Side* side : {&fwd_, &bwd_}) {
+      if (set == side->cur || set == side->prev ||
+          std::ranges::any_of(side->stored, [&](const auto& e) { return e.second == set; })) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // A set whose file is in the offload folder now (moved, or taken up so
+  // by a search carried on): its reads paced as over the network when the
+  // A/B switch asks; a window's level also read in large pieces, and held
+  // in awaySets_ so that the mover deletes its file there (decision 0051).
+  void placeAway(const SetPtr<Key>& set) {
+    set->setThrottle(throttle_.get());
+    if (window_ != 0) {
+      set->setReadAhead(kOffloadReadAhead);
+      if (std::ranges::find(awaySets_, set) == awaySets_.end()) {
+        awaySets_.push_back(set);
+      }
+    }
+  }
+
+  // The window's levels in the offload folder that nothing else holds any
+  // more (they left the window, and no save names them) are deleted there
+  // by the mover, never on the search's thread (decision 0051).
+  void offloadSweep() {
+    std::erase_if(awaySets_, [&](SetPtr<Key>& set) {
+      if (set.use_count() != 1) {
+        return false;
+      }
+      if (!set->inMemory()) {
+        const std::filesystem::path file = set->path();
+        set->keepFile();
+        if (offloadEnded_) {
+          // the run's end: nothing waits for it any more
+          std::error_code ec;
+          std::filesystem::remove(file, ec);
+        } else {
+          if (!mover_) {
+            mover_ = std::make_unique<OffloadMover>(search_.offload.bytesPerSecond);
+          }
+          mover_->remove(file);
+        }
+      }
+      return true;
+    });
+  }
+
+  // The room the local disk lacks for the making of a level that needs
+  // `need` there: over the disk the search may take, or under the free
+  // space it leaves (the reserve, and what memory holds, which a save
+  // writes). 0 when it has room.
+  std::uint64_t roomLacking(std::uint64_t need) {
+    const std::pair<std::uint64_t, std::uint64_t> now = store_.used();
+    std::uint64_t lack = now.second + need > disk_.bytes ? now.second + need - disk_.bytes : 0;
+    if (const std::optional<std::uint64_t> free = freeDisk()) {
+      const std::uint64_t want = reserve() + now.first + need;
+      lack = std::max(lack, want > *free ? want - *free : 0);
+    }
+    return lack;
+  }
+
+  // The window's levels that may go to the offload folder (decision 0051),
+  // the first to go first: each end's levels before its newest, on the
+  // search's disk and not being copied; never an end's newest level (the
+  // next level's frontier, expanded once a pass, nor the other end's, the
+  // frontier after it). The stored levels, read once more, before the
+  // levels before the newest, read twice more; the larger first. With
+  // `ahead` (moves begun for the level after the next) not the levels that
+  // leave the window as the next level is made: they free their room then
+  // anyway.
+  std::vector<SetPtr<Key>> windowMovable(bool ahead = false) const {
+    std::vector<std::pair<int, SetPtr<Key>>> out;
+    // the end whose level is made next, as the loop picks it
+    const Side& next = (bidirectional_ && bwd_.cur && fwd_.cur && bwd_.cur->size() < fwd_.cur->size())
+                           ? bwd_
+                           : fwd_;
+    const auto take = [&](const SetPtr<Key>& set, int rank) {
+      if (set && !set->inMemory() && !store_.away(*set) && set != fwd_.cur && set != bwd_.cur &&
+          !moving_.contains(set.get()) &&
+          std::ranges::none_of(out, [&](const auto& e) { return e.second == set; })) {
+        out.emplace_back(rank, set);
+      }
+    };
+    for (const Side* side : {&fwd_, &bwd_}) {
+      for (const auto& [level, set] : side->stored) {
+        if (!ahead || side != &next || level + window_ > side->depth + 1) {
+          take(set, 0);
+        }
+      }
+      take(side->prev, 1);
+    }
+    std::ranges::stable_sort(out, [](const auto& a, const auto& b) {
+      return a.first != b.first ? a.first < b.first : a.second->bytes() > b.second->bytes();
+    });
+    std::vector<SetPtr<Key>> sets;
+    sets.reserve(out.size());
+    for (auto& e : out) {
+      sets.push_back(std::move(e.second));
+    }
+    return sets;
+  }
+
+  // The bytes of the window's levels windowMovable would hand over.
+  std::uint64_t windowMovableBytes() const {
+    std::uint64_t bytes = 0;
+    for (const SetPtr<Key>& set : windowMovable()) {
+      bytes += set->bytes();
+    }
+    return bytes;
+  }
+
+  // Hands the mover a window's levels until those being copied come to
+  // `lack` bytes, while the offload folder has room for them (`ahead`:
+  // see windowMovable).
+  void queueWindow(std::uint64_t lack, bool ahead = false) {
+    if (!offloadOn_ || window_ == 0) {
+      return;
+    }
+    std::uint64_t coming = mover_ ? mover_->pendingBytes() : 0;
+    for (const SetPtr<Key>& set : windowMovable(ahead)) {
+      if (coming >= lack) {
+        return;
+      }
+      if (!offloadRoom(set->bytes()) || !offloadFolderMade()) {
+        return;
+      }
+      if (!mover_) {
+        mover_ = std::make_unique<OffloadMover>(search_.offload.bytesPerSecond);
+      }
+      const std::uint64_t id = nextJob_++;
+      const std::filesystem::path to = offloadPlace_ / set->path().filename();
+      moving_.emplace(set.get(), id);
+      jobs_.emplace(id, OffloadJob{set, to, set});
+      mover_->add({id, set->path(), to, set->bytes()});
+      coming += set->bytes();
+    }
+  }
+
+  // The search's folder in the offload folder, made the first time a level
+  // goes there; false (the moves stopped for the run) when it cannot be.
+  bool offloadFolderMade() {
+    if (offloadMade_) {
+      return true;
+    }
+    std::error_code ec;
+    std::filesystem::create_directory(offloadPlace_, ec);
+    if (!std::filesystem::is_directory(offloadPlace_, ec)) {
+      offloadStopped("its folder " + offloadPlace_.string() + " could not be made" +
+                         (ec ? " (" + ec.message() + ")" : std::string()),
+                     LogLevel::Warning);
+      return false;
+    }
+    offloadMade_ = true;
+    return true;
   }
 
   // The files of moved levels that the last save named: the save that
@@ -2315,10 +2509,10 @@ class LevelSearch {
   // Between two levels, while the search's disk is short (`short` says),
   // the search waits for the copies to the offload folder, which give that
   // room back (a save first where the files they replace are ones the last
-  // save names). Told as the Offload phase. False when a stop came, or a
-  // save failed (`saveBroke`).
-  template <class Short>
-  bool offloadWait(Short isShort, SaveCadence& saves, bool& saveBroke) {
+  // save names), `queue` handing the mover more as it goes. Told as the
+  // Offload phase. False when a stop came, or a save failed (`saveBroke`).
+  template <class Short, class Queue>
+  bool offloadWait(Short isShort, Queue queue, SaveCadence& saves, bool& saveBroke) {
     saveBroke = false;
     if (offloadPlace_.empty() || !isShort()) {
       return true;
@@ -2343,7 +2537,7 @@ class LevelSearch {
       if (!isShort()) {
         break;
       }
-      offloadQueue();
+      queue();
       if (!mover_ || mover_->pending() == 0) {
         break;
       }
@@ -2380,6 +2574,7 @@ class LevelSearch {
   // The run ends: the copies done take their levels' places (not for an
   // abort, which throws everything away), the rest are dropped.
   void offloadFinish(bool abort) {
+    offloadEnded_ = true;
     if (!mover_) {
       return;
     }
@@ -2387,6 +2582,10 @@ class LevelSearch {
     if (!abort) {
       (void)offloadCommit();
     }
+    // the copies dropped hold their levels no longer
+    jobs_.clear();
+    moving_.clear();
+    mover_->drainRemoves();
     mover_.reset();
   }
 
@@ -2766,6 +2965,8 @@ class LevelSearch {
         (void)offloadCommit();
         offloadQueue();
       }
+      // (a search carried on with levels there may have none of its own)
+      offloadSweep();
       std::pair<std::uint64_t, std::uint64_t> used = store_.used();
       const std::uint64_t peak = store_.takePeakDisk();
       search_.diskBytes = std::max(search_.diskBytes, peak);
@@ -2816,9 +3017,41 @@ class LevelSearch {
         nextParts = partsFor(side);
         need = nextLevelNeed(side, *next, nextParts);
       }
+      // A window search whose disk has no room for the next level made at
+      // once moves the window's older levels to the offload folder, when
+      // asked to (SlideOffload::whenFull; decision 0051): what the room
+      // lacks, waited for, and what the level after will lack (its need
+      // and the level it adds, grown as this one grew), begun now so that
+      // it is moved while the next level is made. Moved before more parts:
+      // a pass costs a whole expansion, a move mostly the network beside
+      // the work. The parts the disk needs then, as ever.
+      if (window_ != 0 && offloadOn_ && diskChosen_) {
+        const std::uint64_t whole =
+            nextLevelNeed(side, *next, search_.parts != 0 ? std::min(search_.parts, kSlideMaxParts) : 1);
+        // a move's growth: an end's levels are two moves apart
+        double growth = 1;
+        if (side.prev && side.prev->size() != 0) {
+          growth = std::sqrt(std::clamp(
+              static_cast<double>(next->size()) / static_cast<double>(side.prev->size()), 1.0, 4.0));
+        }
+        const auto ahead = static_cast<std::uint64_t>(
+            (static_cast<double>(whole) + static_cast<double>(next->bytes())) * growth);
+        queueWindow(roomLacking(ahead), true);
+        bool saveBroke = false;
+        if (!offloadWait([&]() { return roomLacking(whole) > 0; },
+                         [&]() { queueWindow(roomLacking(whole)); }, saves, saveBroke)) {
+          return saveBroke ? saveFailed() : SlideOutcome::Stopped;
+        }
+        offloadSweep();
+        used = store_.used();
+        if (search_.parts == 0) {
+          nextParts = partsFor(side);
+          need = nextLevelNeed(side, *next, nextParts);
+        }
+      }
       // Short of room on its disk, the search waits for the copies to the
       // offload folder before it gives up on the disk below (decision 0050).
-      if (!offloadPlace_.empty() && diskChosen_) {
+      if (window_ == 0 && !offloadPlace_.empty() && diskChosen_) {
         bool saveBroke = false;
         const auto isShort = [&]() {
           const std::pair<std::uint64_t, std::uint64_t> now = store_.used();
@@ -2828,7 +3061,7 @@ class LevelSearch {
           const std::optional<std::uint64_t> free = freeDisk();
           return free && *free < reserve() + now.first + need;
         };
-        if (!offloadWait(isShort, saves, saveBroke)) {
+        if (!offloadWait(isShort, [this]() { offloadQueue(); }, saves, saveBroke)) {
           return saveBroke ? saveFailed() : SlideOutcome::Stopped;
         }
         used = store_.used();
@@ -3455,6 +3688,10 @@ class LevelSearch {
   struct OffloadJob {
     std::weak_ptr<Set> set;
     std::filesystem::path to;
+    // a window's level, held while it is copied (decision 0051), so that
+    // its file stays until the copy is done even when it leaves the window
+    // meanwhile (on some systems a file being read cannot be deleted)
+    SetPtr<Key> hold;
   };
   std::uint64_t nextJob_ = 1;
   std::map<std::uint64_t, OffloadJob> jobs_;
@@ -3465,6 +3702,17 @@ class LevelSearch {
   // The search's folders in offload folders that the saved search carried
   // on named: they go with the search when it is not kept.
   std::vector<std::filesystem::path> offloadSeen_;
+  // The reads of files in the offload folder paced as over a network (an
+  // A/B switch: SlideOffload::readBytesPerSecond, readLatencyMs); null for
+  // none.
+  std::unique_ptr<levels::ReadThrottle> throttle_;
+  // A window's levels in the offload folder (decision 0051), each held here
+  // too, so that one nothing else holds (it left the window, and no save
+  // names it) is deleted there by the mover (offloadSweep), not by its set
+  // on the search's thread.
+  std::vector<SetPtr<Key>> awaySets_;
+  // The run's moves are over (offloadFinish): a file there goes at once.
+  bool offloadEnded_ = false;
   // Last, so that it stops (and joins its thread) before anything else goes.
   std::unique_ptr<OffloadMover> mover_;
 };

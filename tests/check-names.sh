@@ -80,6 +80,7 @@ allow=(
   '*  BTSLSV04'      # and of one whose two ends met, before the halves were searched on the board
   '*  BTSLSV05'      # and of one with levels in an offload folder (decision 0050)
   '*  BTSLSV06'      # and of one whose two ends met, with the halves searched on the board
+  '*  BTSLSV07'      # and of a window of levels with levels in an offload folder (decision 0051)
   # signatures the readers must refuse
   'tests/unit/*  BTSOLVE1'
   'tests/unit/*  BTSLKEY4'

@@ -141,8 +141,11 @@ struct Options {
   /// SHAPELOGIC_SLIDE_DISK_GB; below 0: not given), --slide-disk-percent,
   /// --slide-min-free-gb; the offload folder --slide-offload-dir (empty:
   /// none) and its limits --slide-offload-max-gb, --slide-offload-max-percent,
-  /// --slide-offload-min-free-gb; and the A/B switches --slide-offload-mbps
-  /// (the moves held to that many MB/s) and --slide-offload-same-disk.
+  /// --slide-offload-min-free-gb; --slide-offload-when-full (a window's
+  /// levels moved there when the disk is full, decision 0051); and the A/B
+  /// switches --slide-offload-mbps (the moves held to that many MB/s),
+  /// --slide-offload-read-mbps and --slide-offload-latency-ms (the reads
+  /// there paced as over a network) and --slide-offload-same-disk.
   double slideDiskGB = -1;
   double slideDiskPercent = 0;
   double slideMinFreeGB = 0;
@@ -151,6 +154,9 @@ struct Options {
   double slideOffloadMaxPercent = 0;
   double slideOffloadMinFreeGB = 0;
   double slideOffloadMbps = 0;
+  double slideOffloadReadMbps = 0;
+  unsigned int slideOffloadLatencyMs = 0;
+  bool slideOffloadWhenFull = false;
   bool slideOffloadSameDisk = false;
   /// --slide-files: every level of a sliding search in a file from the
   /// first (SlideSearch::memoryLevelBytes 1), for tests on small boards.
@@ -160,7 +166,8 @@ struct Options {
   [[nodiscard]] bool slideStorageAsked() const {
     return slideDiskGB >= 0 || slideDiskPercent > 0 || slideMinFreeGB > 0 ||
            !slideOffloadDir.empty() || slideOffloadMaxGB > 0 || slideOffloadMaxPercent > 0 ||
-           slideOffloadMinFreeGB > 0 || slideOffloadMbps > 0 || slideOffloadSameDisk;
+           slideOffloadMinFreeGB > 0 || slideOffloadMbps > 0 || slideOffloadReadMbps > 0 ||
+           slideOffloadLatencyMs > 0 || slideOffloadWhenFull || slideOffloadSameDisk;
   }
   // the Panex search's (SHAPELOGIC_NO_TOWER_RULE, SHAPELOGIC_PANEX_LOG)
   bool noTowerRule = false;  ///< --no-tower-rule: the classic tower searched too

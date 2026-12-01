@@ -576,3 +576,278 @@ TEST_CASE("slide offload: the search waits for the moves when its own disk is sh
   CHECK(shown);
   CHECK(namesIn(off).empty());
 }
+
+// ---- A window of levels on a full disk (decision 0051) ----
+
+namespace {
+
+// A search from both ends with a window of 3 levels and nested slides, its
+// levels on the disk at once in `work`, the offload folder `off` (empty:
+// none) used when the disk is full with `whenFull`, ending where its two
+// ends meet.
+SlideSearch windowOnDisk(const std::filesystem::path& work, const std::filesystem::path& off,
+                         bool whenFull) {
+  SlideSearch s = onDisk(work, off);
+  s.window = 3;
+  s.meetingOnly = true;
+  s.measureLevelBytes = 1;
+  s.offload.whenFull = whenFull;
+  return s;
+}
+
+// Searched on a disk of `bytes` (all it holds is the search's), told
+// where its levels went.
+SlideSearch onDiskOf(const GridBoard& g, SlideSearch s, std::uint64_t bytes) {
+  s.diskReserve = 0;
+  s.pretendDiskBytes = bytes;
+  bool fromGoal = false;
+  (void)searched(g, s, fromGoal);
+  return s;
+}
+
+// The largest disk, in tenths of `most` (the most the search's files took
+// on a disk without a limit) up to twice that, on which a window search
+// without the offload folder stops for the disk (its need for the next
+// level is told with a margin); 0 when none is.
+std::uint64_t smallDisk(const GridBoard& g, const std::filesystem::path& work, std::uint64_t most) {
+  for (int tenths = 20; tenths >= 3; tenths--) {
+    const auto bytes = static_cast<std::uint64_t>(static_cast<double>(most) * tenths / 10.0);
+    const SlideSearch without = onDiskOf(g, windowOnDisk(work, {}, false), bytes);
+    discardSaved(g.puz, g.pr(), work.string());
+    if (without.outcome == SlideOutcome::Disk && without.saved) {
+      return bytes;
+    }
+  }
+  return 0;
+}
+
+}  // namespace
+
+TEST_CASE("slide offload: a level in the offload folder is read where it is, in large pieces",
+          "[sliding][offload][window]") {
+  const ScratchDir scratch("slideoffread");
+  using Set = levels::KeySet<std::uint64_t>;
+  const std::filesystem::path here = scratch.path() / "000001.keys";
+  std::filesystem::create_directories(scratch.path() / "nas");
+  const std::filesystem::path there = scratch.path() / "nas" / "000001.keys";
+  Set set;
+  REQUIRE(set.create(here, levels::FileOptions{9, levels::kLookupChunkBytes, nullptr}));
+  std::vector<std::uint64_t> keys;
+  for (std::uint64_t k = 0; k < 200000; k++) {
+    keys.push_back(k * 7 + (k % 5));
+    REQUIRE(set.add(keys.back()));
+  }
+  REQUIRE(set.finish());
+  REQUIRE(sliding::detail::offloadCopy(here, there, 0, std::atomic<bool>{false}).has_value());
+
+  // moved with its index kept: read there, the same keys; the file it was
+  // in no longer read
+  set.relocate(there, true);
+  REQUIRE(set.indexed());
+  std::filesystem::remove(here);
+  set.setReadAhead(sliding::detail::kOffloadReadAhead);
+  std::vector<std::uint64_t> back;
+  REQUIRE(set.load(back));
+  CHECK(back == keys);
+  std::vector<std::uint64_t> look = {keys[5], keys[5] + 1, keys[150000], keys.back() + 1};
+  std::vector<char> found(look.size(), 0);
+  Set::Reader reader(set, std::size_t{1} << 12);
+  REQUIRE(set.find(look.data(), look.size(), found.data(), reader));
+  CHECK(found == std::vector<char>{1, 0, 1, 0});
+
+  // paced as over a network: a whole read of it at 20 MB/s takes its time,
+  // and every read a round trip more
+  const levels::ReadThrottle link(20000000, 0);
+  set.setThrottle(&link);
+  set.release();
+  auto began = std::chrono::steady_clock::now();
+  REQUIRE(set.load(back));
+  const double seconds = static_cast<double>(std::filesystem::file_size(there)) / 20e6;
+  CHECK(std::chrono::steady_clock::now() - began >=
+        std::chrono::duration<double>(seconds * 0.9));
+  const levels::ReadThrottle slow(0, 30);
+  set.setThrottle(&slow);
+  began = std::chrono::steady_clock::now();
+  REQUIRE(set.load(back));
+  CHECK(std::chrono::steady_clock::now() - began >= std::chrono::milliseconds(25));
+  CHECK(back == keys);
+  set.setThrottle(nullptr);
+
+  // the mover deletes files there on its own thread, before its copies
+  sliding::detail::OffloadMover mover(0);
+  mover.remove(there);
+  mover.drainRemoves();
+  CHECK_FALSE(std::filesystem::exists(there));
+  set.keepFile();
+}
+
+TEST_CASE("slide offload: a window search on a full disk moves its older levels and meets as it would",
+          "[sliding][offload][window][parallel]") {
+  const ScratchDir scratch("slideoffwindow");
+  const std::filesystem::path work = scratch.path() / "work";
+  const std::filesystem::path off = scratch.path() / "nas";
+  std::filesystem::create_directories(off);
+  const GridBoard g = settledBoard(37);
+
+  SlideSearch plain = windowOnDisk(work, {}, false);
+  bool fromGoal = false;
+  (void)searched(g, plain, fromGoal);
+  REQUIRE(plain.outcome == SlideOutcome::Met);
+  REQUIRE(plain.meeting.has_value());
+  REQUIRE(plain.diskBytes > 0);
+
+  // a disk the search without the offload folder stops on, saved
+  const std::uint64_t bytes = smallDisk(g, work, plain.diskBytes);
+  REQUIRE(bytes > 0);
+  const SlideSearch without = onDiskOf(g, windowOnDisk(work, off, false), bytes);
+  CHECK(without.outcome == SlideOutcome::Disk);
+  CHECK(without.offloadedFiles == 0);
+  CHECK(namesIn(off).empty());
+  discardSaved(g.puz, g.pr(), work.string());
+
+  // with it the search goes on to the same meeting, level for level
+  SlideSearch with = windowOnDisk(work, off, true);
+  std::vector<std::string> told;
+  with.onLog = [&](LogLevel, const std::string& text) { told.push_back(text); };
+  with = onDiskOf(g, with, bytes);
+  REQUIRE(with.outcome == SlideOutcome::Met);
+  REQUIRE(with.meeting.has_value());
+  CHECK(with.meeting->fromStart == plain.meeting->fromStart);
+  CHECK(with.meeting->fromGoal == plain.meeting->fromGoal);
+  CHECK(with.visited == plain.visited);
+  CHECK(with.offloadedFiles > 0);
+  CHECK(with.offloadStoppedWhy.empty());
+  CHECK(with.diskBytes <= bytes);
+  CHECK(std::ranges::any_of(told, [](const std::string& t) {
+    return t.starts_with("When the search's disk has no room for the next level, the window's");
+  }));
+  // nothing left behind there
+  CHECK(namesIn(off).empty());
+  CHECK(namesIn(work).empty());
+
+  // and the whole path, its halves searched as ever
+  SlideSearch path = windowOnDisk(work, off, true);
+  path.meetingOnly = false;
+  SlideSearch whole = windowOnDisk(work, {}, false);
+  whole.meetingOnly = false;
+  const std::optional<Separation> a = searched(g, whole, fromGoal);
+  REQUIRE(a.has_value());
+  path.diskReserve = 0;
+  path.pretendDiskBytes = bytes;
+  const std::optional<Separation> b = searched(g, path, fromGoal);
+  REQUIRE(b.has_value());
+  CHECK(placesAlong(*b) == placesAlong(*a));
+  CHECK(namesIn(off).empty());
+}
+
+TEST_CASE("slide offload: a window search paused with levels moved names them and is carried on",
+          "[sliding][offload][window][resume][parallel]") {
+  const ScratchDir scratch("slideoffwinresume");
+  const std::filesystem::path work = scratch.path() / "work";
+  const std::filesystem::path off = scratch.path() / "nas";
+  const std::filesystem::path unplugged = scratch.path() / "unplugged";
+  std::filesystem::create_directories(off);
+  const GridBoard g = settledBoard(37);
+  SlideSearch plain = windowOnDisk(work, {}, false);
+  bool fromGoal = false;
+  (void)searched(g, plain, fromGoal);
+  REQUIRE(plain.outcome == SlideOutcome::Met);
+  const unsigned int moves = plain.meeting->fromStart + plain.meeting->fromGoal;
+  const std::uint64_t bytes = smallDisk(g, work, plain.diskBytes);
+  REQUIRE(bytes > 0);
+
+  // paused a move before the meeting, levels moved: named where they are,
+  // never an end's newest
+  const auto paused = [&]() {
+    SlideSearch first = windowOnDisk(work, off, true);
+    first.diskReserve = 0;
+    first.pretendDiskBytes = bytes;
+    first.maxDepth = moves - 1;
+    (void)searched(g, first, fromGoal);
+    REQUIRE(first.outcome == SlideOutcome::Stopped);
+    REQUIRE(first.saved);
+    REQUIRE(first.offloadedFiles > 0);
+    const std::filesystem::path main = searchFolder(work);
+    REQUIRE_FALSE(main.empty());
+    sliding::detail::SavedSearch st;
+    REQUIRE(sliding::detail::readState(main, st, true));
+    const bool moved = std::ranges::any_of(st.side, [](const sliding::detail::SavedSide& s) {
+      return s.prevAt != 0 || std::ranges::any_of(s.storedAt, [](std::uint32_t at) { return at != 0; });
+    });
+    if (moved) {
+      CHECK(stateMagicOf(main) == "BTSLSV07");
+      REQUIRE(st.offloadDirs.size() == 1);
+      CHECK(std::filesystem::equivalent(st.offloadDirs[0], off / main.filename()));
+    } else {
+      CHECK(stateMagicOf(main) == "BTSLSV03");
+    }
+    for (const sliding::detail::SavedSide& s : st.side) {
+      CHECK(s.curAt == 0);
+    }
+    return moved;
+  };
+
+  for (const bool setting : {true, false}) {
+    INFO("carried on with the offload folder set: " << setting);
+    REQUIRE(paused());
+    // carried on, with or without the setting: the levels are read there
+    SlideSearch second = windowOnDisk(work, setting ? off : std::filesystem::path(), setting);
+    (void)searched(g, second, fromGoal);
+    CHECK(second.resumed);
+    REQUIRE(second.outcome == SlideOutcome::Met);
+    CHECK(second.meeting->fromStart + second.meeting->fromGoal == moves);
+    CHECK(second.visited == plain.visited);
+    CHECK(namesIn(work).empty());
+    CHECK(namesIn(off).empty());
+  }
+
+  // the offload folder unplugged: kept, nothing searched; once back, carried on
+  REQUIRE(paused());
+  const std::filesystem::path main = searchFolder(work);
+  const std::vector<std::string> before = namesIn(main);
+  std::filesystem::rename(off, unplugged);
+  SlideSearch gone = windowOnDisk(work, off, true);
+  (void)searched(g, gone, fromGoal);
+  CHECK(gone.outcome == SlideOutcome::Disk);
+  CHECK(gone.savedUnread);
+  CHECK(gone.error.find("moved to the offload folder") != std::string::npos);
+  CHECK(namesIn(main) == before);
+  std::filesystem::rename(unplugged, off);
+  SlideSearch back = windowOnDisk(work, off, true);
+  (void)searched(g, back, fromGoal);
+  CHECK(back.resumed);
+  REQUIRE(back.outcome == SlideOutcome::Met);
+  CHECK(back.visited == plain.visited);
+  CHECK(namesIn(off).empty());
+}
+
+TEST_CASE("slide offload: a window made from a full search with moved levels carries it on",
+          "[sliding][offload][window][resume][parallel]") {
+  const ScratchDir scratch("slideoffwinfrom");
+  const std::filesystem::path work = scratch.path() / "work";
+  const std::filesystem::path off = scratch.path() / "nas";
+  std::filesystem::create_directories(off);
+  const GridBoard g = settledBoard(37);
+  bool fromGoal = false;
+  SlideSearch plain = onDisk(work, {});
+  const std::optional<Separation> whole = searched(g, plain, fromGoal);
+  REQUIRE(whole.has_value());
+
+  for (const unsigned int window : {3U, 6U}) {
+    INFO("a window of " << window);
+    SlideSearch full = onDisk(work, off);
+    stopAt(g, full, whole->getMoves() - 2);
+    REQUIRE(full.offloadedFiles > 0);
+    REQUIRE(stateMagicOf(searchFolder(work)) == "BTSLSV05");
+    SlideSearch carried = onDisk(work, off);
+    carried.window = window;
+    carried.windowFromSaved = true;
+    carried.offload.whenFull = true;
+    const std::optional<Separation> path = searched(g, carried, fromGoal);
+    REQUIRE(path.has_value());
+    CHECK_FALSE(carried.convertedFrom.empty());
+    CHECK(path->getMoves() == whole->getMoves());
+    discardSaved(g.puz, g.pr(), work.string());
+    CHECK(namesIn(off).empty());
+  }
+}
