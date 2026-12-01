@@ -1,7 +1,9 @@
 # 0052: The challenge's solves: the record, the checks, the leaderboard
 
 **Status:** accepted; amended 2026-12-01 by the Checkpoint's review (what
-a read costs, the resend key, the name limit, `over_limit` first: marked
+a read costs, the resend key, the name limit, `over_limit` first, and on
+the page the names' look-alikes and blank letters, the resend key sent,
+the one request of `/challenge/`, a game over a year old: marked
 "Checkpoint" below), and by the user's answer to its finding 10 (the
 earlier solve first among equal moves); `site/challenge-api/` (the Worker: `src/index.ts`,
 `solves.ts`, `leaderboard.ts`, `tokens.ts`, `http.ts`, `env.ts`,
@@ -11,7 +13,8 @@ earlier solve first among equal moves); `site/challenge-api/` (the Worker: `src/
 `scripts/cpu.ts`, `scripts/hide.ts`), `web/src/challenge/solve-format.ts`
 (`parseRecord`, `pathOf`, `verify`, `MAX_LOG`, `MAX_BODY_BYTES`),
 `web/src/challenge/names.ts` (`cleanName`), `web/src/challenge/progress.ts`
-(`logFull`); the plan is docs/CHALLENGE-PLAN.md; the rules a solve is
+(`gameFull`), `web/src/challenge/api.ts` (`newResendKey`, `untimed`),
+`web/src/challenge/my-solves.ts` (`withMemory`); the plan is docs/CHALLENGE-PLAN.md; the rules a solve is
 checked with are decision 0051's
 
 ## Context
@@ -136,12 +139,22 @@ lines so one never passes for the other.
   reply was lost came back as a `duplicate` of itself, with no edit
   token, and could never be named. Who shows the key is given the edit
   token again, no more: the token still expires a day after the solve. Any
-  other copy of a path is a `duplicate`.
+  other copy of a path is a `duplicate`. The page keeps the key with the
+  pending record and sends it every time, the untimed copy it sends after
+  a refused start token too (`untimed` keeps it).
 - The *edit token* is over the solve's id and expires a day after the
   solve. Who holds it may set the name. It proves only that its holder was
   given it.
 
-**Names** are `cleanName`'s (stage 3), checked again here; a hidden row
+**Names** are `cleanName`'s (stage 3), checked again here (Checkpoint: a
+name with a character drawn blank, a default-ignorable code point such
+as the Hangul fillers, is refused, so no name is invisible or passes for
+another with a blank at its end; a name mixing Latin letters with
+Cyrillic or Greek ones is refused, `mixed`; and the block list reads a
+name with the common look-alikes as Latin letters, small capitals,
+dotless i, Cyrillic а е о р с у х ѕ і and the like, Greek Α Β Ε Η Ι Κ Μ
+Ν Ο Ρ Τ Χ and the like, so "ᴀᴅᴍɪɴ" and an all-Cyrillic "ЅЕХ" are caught,
+while a name in one script, Cyrillic or Greek too, is kept); a hidden row
 (`just challenge-hide <id>`) keeps its place and its replay, gives no
 name, and takes no new one. Names are bound as values, never part of the
 SQL. A solve's name can be set five times (`MAX_RENAMES`; then 403
@@ -165,6 +178,9 @@ the rate limiters (an IPv6 address by its /64) and goes nowhere else: it
 is not stored and not logged. Workers Logs are off, since their request
 logs would carry addresses; the Worker itself logs only the words of an
 error it did not expect. The start token is read and never stored.
+`/challenge/#privacy` says what is published and (Checkpoint) that a
+refused record kept to catch a drift is kept unpublished for up to 30
+days, then deleted.
 
 **A read may be a minute behind, and costs no rows a client can
 multiply** (Checkpoint; it was: every reply cached a minute under the
@@ -203,7 +219,10 @@ address. Now:
 - *One request for the page of all leaderboards*: `GET /v1/leaderboard/all`
   gives every challenge's first ten rows and total, and with
   `?mine=<id>,…` where the visitor's solves stand, so `/challenge/` is one
-  request of the Worker's 100,000 a day where it was three to six.
+  request of the Worker's 100,000 a day where it was three to six. The
+  page sends its best solve on each board as `mine`; the leaderboard's
+  own page is its page of fifty, and a rank only when the best is not on
+  it.
 
 The entries are under paths of the Worker's own making (`/_kept/…`, which
 no route serves), without CORS headers, which are added for each caller.
@@ -254,7 +273,10 @@ there:
   the same as one of 4000; one of 2000 about 0.6 ms less here, which is
   the next step down if the live numbers ask for it. A game whose log
   passes the limit can no longer be recorded, so the page says so and
-  lets Restart begin a new game with a new log (`logFull`). The body limit
+  lets Restart begin a new game with a new log (`gameFull`; Checkpoint:
+  so does a game whose first move is further back than a record's times
+  reach, `MAX_MS`, a year and a day, which the page would otherwise send
+  to be refused as `bad_record`). The body limit
   follows, so that 512 KB of JSON that is no record cannot cost a parse of
   its own.
 - **The isolate is warmed up when it starts** (`src/warmup.ts`): a made-up
@@ -315,5 +337,8 @@ dashboard after go-live (the plan's stage 8).
   Rate limits, the cap and hiding a name by hand bound them; Turnstile is
   the next step if they are not enough.
 - Rules for the page (stage 6): a refusal's `reason` is a fixed word, so
-  the page maps it to its own sentence; `fetch(url, {cache: 'reload'})`
+  the page maps it to its own sentence (`name_changes` too: Checkpoint);
+  what localStorage refuses, the start token and the solve's answer, the
+  page keeps in memory for as long as it is open (Checkpoint), so a
+  browser without storage still times and names a solve; `fetch(url, {cache: 'reload'})`
   after its own solve; a body sent as `text/plain` needs no preflight.

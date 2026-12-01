@@ -199,10 +199,13 @@ dialog then lets the player set a name (one `PATCH`). Skip leaves it as
 published.
 
 **Names.** NFKC, trimmed, inner spaces collapsed; 1 to 24 characters of
-letters, digits, spaces and `. _ - '`; no `@`, no `://`, no `www.`; a short
-built-in block list checked on a folded form (lower case, common digit for
-letter swaps, spaces and punctuation removed); refused with "choose another
-name". Duplicates are allowed. Rows are drawn with `textContent`, never
+letters, digits, spaces and `. _ - '`, none drawn blank (the Hangul
+fillers and every default-ignorable code point: the Checkpoint's fixes);
+Latin letters not mixed with Cyrillic or Greek ones; no `@`, no `://`, no
+`www.`; a short built-in block list checked on a folded form (lower case,
+common digit for letter swaps, the common Cyrillic, Greek and small
+capital look-alikes as Latin letters, spaces and punctuation removed);
+refused with "choose another name". Duplicates are allowed. Rows are drawn with `textContent`, never
 HTML. Moderation is by hand: `just challenge-hide <id>` (a `wrangler d1
 execute --remote` that sets `hidden`; the row then shows "Anonymous" and
 its replay stays).
@@ -277,12 +280,16 @@ stores or logs IP addresses (the rate limiter keys on them in memory at
 Cloudflare); Workers Logs, if on, carry no request bodies or IPs.
 `localStorage` holds only conveniences: the game in progress (so a long
 solve survives a reload), the player's last name, their solve ids and
-edit tokens, a pending submission. The challenge page states, before play
+edit tokens, a pending submission; where the browser refuses it, the page
+keeps the start token and the solve's answer in memory while it is open
+(the Checkpoint's fixes). The challenge page states, before play
 and in `/challenge/#privacy`: what is published (the name typed, the
 moves and their timings, the date, the app version; a solve over 1000
 moves is neither sent nor published), that it is public
 and may be used for research under the data license (question 6), that
-nothing else is collected, that Cloudflare processes requests (link to its
+a refused record is kept unpublished for up to 30 days to catch mistakes
+in the checks, then deleted (the Checkpoint's fixes), that nothing else
+is collected, that Cloudflare processes requests (link to its
 policy), and how to ask for a name to be removed.
 
 **When the API is down.** The game never waits for it. The start token is
@@ -376,7 +383,7 @@ commands and waits.
 - [x] Stage 5: the API Worker (Fable 5.2 High)
 - [x] Stage 6: submit, the congratulations dialog, retries (Opus 5.5 High)
 - [x] Stage 7: the /challenge/ section, leaderboards, replays (Opus 5.5 High)
-- [ ] Checkpoint: security and parity review of stages 2, 3, 5, 6 (Fable 5.2 High)
+- [x] Checkpoint: security and parity review of stages 2, 3, 5, 6 (Fable 5.2 High), its fixes (Fable 5.2 High, then Opus 5.5 High)
 - [ ] Stage 8: go live (**the user**, with Opus 5.5 High)
 - [ ] Stage 9: research export, decision records, guide, release notes (Opus 5.5 High)
 
@@ -1527,6 +1534,128 @@ sentence for `name_changes` in the dialog (it says "The name was not
 saved." until then); `/challenge/#privacy` does not say that refused
 records are kept 30 days (finding 7's note).
 
+**Fixes (Opus, 2026-12-01)**, of the page's side: findings 3 and 5 (the
+page), 4, 6, 7's note, 8 and 9, the sentence for `name_changes`, and
+stage 9's spreadsheet cells.
+
+*Finding 3, `/challenge/` in one request.* `boards.ts` fills the boards
+of ten rows from one `GET /v1/leaderboard/all`, its `mine` the player's
+best recorded solve on each of those boards (`standings.ts`'s `bestIds`,
+one a board), read by `allStandingsOf` (a board of another version or not
+of the form left out, a rank that is none left out); "Your best" takes its
+rank from the rows shown, else from `mine`. A paged board
+(`/challenge/leaderboard/`) asks for its own page and, only when the best
+is not on it, the best's rank; its rows are always the API's pages (ten,
+or fifty from a multiple of fifty: `data-rows` is no longer read).
+`api.ts` gained `leaderboards`. So a view of `/challenge/` is one request
+(three to six before); the leaderboard spec counts them (the page and the
+combined reply, nothing else) and checks a rank taken from `mine` (the
+reply's rows cut by a routed reply).
+
+*Finding 4, names.* `names.ts` refuses a name with a character drawn blank
+(`\p{Default_Ignorable_Code_Point}` and the four Hangul fillers by name:
+U+115F, U+1160, U+3164, U+FFA0; enclosing marks too) as `characters`, so
+every name has a visible letter or digit; refuses a name mixing Latin
+letters with Cyrillic or Greek ones as `mixed` (a new refusal, "Use
+Latin, Cyrillic or Greek letters, not a mix of them.", which the Worker
+answers with the rest); and folds look-alikes before the block list:
+Latin small capitals, dotless i, ł, ø and the like, the common Cyrillic
+and Greek look-alikes by case (Greek Η is H, η is n), and the modifier
+letters that pass for an apostrophe (which part words, as `'` does). Both,
+not one: the mixed rule catches a homograph of a Latin word ("аdmin",
+"fuсk", "ShаpeLogic"), the folding a disguise in one script ("ᴀᴅᴍɪɴ",
+"admın", "ЅЕХ", "ΝΑΖΙ"). Every example of the finding is refused (of the
+review's `names.mts`, only ordinary names are kept now: "אב 12", "-2-3",
+"buy-pills.com", and two with odd spaces made plain), and names in one
+script are kept (Cyrillic, Greek, Arabic, Hebrew, Japanese, Korean, Vietnamese,
+Turkish, accented Latin: tested).
+
+*Finding 5, the resend key on the page.* `page.ts` makes a key at each
+solve (`api.ts`'s `newResendKey`: 16 random bytes, base64url, 22
+characters), keeps it in the pending record and sends it every time; the
+untimed copy sent after a refused start token keeps it (`untimed`). The
+submit spec loses the reply of an untimed solve (the request reaches the
+API, the browser's answer is cut off), then Retry: 200 with the first
+reply's id and edit token, and the solve is named. Without the key it
+was "These exact moves are on the leaderboard already".
+
+*Finding 6, no localStorage.* `my-solves.ts`'s `withMemory`: the page's
+store writes through to localStorage and keeps in memory what it refused
+(a key localStorage took is read from it again, so another tab's writes
+are seen); the start token, the solve's answer and the name last as long
+as the page. The submit spec makes `localStorage` throw: the solve is
+timed, named, and "Your solve" shows its rank without a second POST.
+
+*Finding 7's note.* `/challenge/#privacy` says that a solve the
+leaderboard refuses is not published and its record is kept, unpublished,
+for up to 30 days to catch mistakes in the checks, then deleted
+(`site/tests/challenge.test.mjs` checks the sentence).
+
+*Finding 8, right-to-left names.* The replay's header puts the name in a
+`<bdi>` of its own, as do a leaderboard row's name cell (before " (you)")
+and the dialog's notes ("Listed as …", "Saved: …"); the name field is
+`dir="auto"`.
+
+*Finding 9, a game over a year old.* `progress.ts`'s `gameFull(p, now)`
+(was `logFull`): `log` past `MAX_LOG`, or `time` when the game's time at
+`now` (its last action's once solved) is past `MAX_MS`; `recordable`
+takes `now`. The page treats `time` as a full log: the line "Begun over a
+year ago: this game will not be recorded. Restart begins a new one",
+Restart's confirm says so and begins a new game, and a solve of it shows
+"Games of over a year from the first move are not recorded on the
+leaderboard." and is never sent.
+
+*The rest.* `page.ts`'s `NAME_NOT_SAVED` has `name_changes` ("The name of
+this solve has been changed too often to change again."). Stage 9's Work
+says how `summary.csv` keeps a cell from being read as a formula. Decision
+0052 amended (names, the resend key on the page, the page's request,
+`gameFull`, memory, privacy).
+
+Tests: `names.test.ts` (49 more: the blank letters, the mixed names, the
+look-alikes, names of one script kept), `progress.test.ts` (the year),
+`my-solves.test.ts` (3: `withMemory` refused, null, working, full),
+`api.test.ts` (2: the key kept untimed, the key's form; the combined
+read's path), `standings.test.ts` (3: the combined reply, what it leaves
+out, `bestIds`), the API's `names.test.ts` (four names more through
+PATCH, among them `mixed`), the specs (5 more: the leaderboard's one
+request and a rank from `mine`; a game over a year old solved and begun
+again, and unsolved; the lost reply; no localStorage), and the site's
+sentence on refused records. Seen failing first: the names tests on the
+old `names.ts` (27, and "adminʼ" in the review's script); the year's unit
+test with `gameFull` blind to time; the untimed key's test on the old
+`untimed`; the site test on the old page; and the specs, all at once, on
+the old `boards.ts`, `replay.ts` and `dialog.ts` with the key, the memory
+and the year taken out of `page.ts` and `progress.ts` (8 failed: both
+leaderboard tests, the replay's `<bdi>`, the dialog's, both year specs,
+the lost reply and no localStorage), and the lost reply again with only
+the key left out of what is sent ("These exact moves are on the
+leaderboard already"). Checks: `just app-check` passes (18 s); `just
+app-test` passes, 1010 tests, 50 s; `just challenge-api-test` passes, 73
+tests, 5 s; `just challenge-e2e` 17 passed, 18 s; `just challenge-build`
+(the page and `boards.js` rebuilt and left in the tree: 29.8 KB of script
+gzipped, the budget 50); `just site-build` builds, and every site test
+passes but the demo's (stale since before this branch); `python3
+tests/docs/test_architecture_map.py` at 500 prose lines (map lines only).
+Nothing was run against the Cloudflare account.
+
+Done (2026-12-01): the review (Fable 5.2 High; findings in the session's
+scratch folder, not in the repo) found ten points: the rules' shared
+scratch (1), D1's rows read through the leaderboard (2), the Worker's
+requests unprotected (3), names bypassed by look-alike and blank letters
+(4), an untimed solve whose reply was lost never named (5), no naming
+without localStorage (6), a record over the limit kept as rejected (7),
+right-to-left names in the replay's header (8), a game over a year old
+refused unsaid (9), and a copy ranked above its original (10, the user's
+to decide); and, for stage 9, formulas in `summary.csv`. All are fixed:
+1, 2, 3's API, 5's server, 7 and 10 (the user's answer: the earlier solve
+first among equal moves) by Fable 5.2 High in 8078f3a and b1a95ac; 3's
+and 5's page sides, 4, 6, 7's note, 8 and 9, the `name_changes` sentence
+and stage 9's note by Opus 5.5 High (above). Left for stage 8: the zone's
+rate limiting rule, the CPU and 1102 checks on the live dashboard, the
+Worker deployed before the pages. Differs from the Checkpoint: its fixes
+went to two agents by the stages' models, as the table says; `data-rows`
+is no longer read; `names.ts` has a fifth refusal, `mixed`.
+
 ## Stage 8: go live
 
 **Model:** Opus 5.5 High prints and checks; **the user** runs the
@@ -1631,6 +1760,10 @@ after the API answers.
   (no keys needed), writes `export/<challenge>/<puzzle>/solves.jsonl`
   (each record with its counted path and per-move times) and `summary.csv`
   (id, moves, actions, duration, timed, date, app), hidden names blanked.
+  A cell of `summary.csv` that begins with `=`, `+`, `-` or `@` (a name
+  may begin with `-`, and `app` matches `[0-9A-Za-z.+-]{1,64}`, so `+1+1`
+  or `-2-3` would read as a formula) is quoted and prefixed with `'`, so
+  a spreadsheet never takes it for a formula (the Checkpoint's review).
   The README says what each field is and the license (question 6).
 - `docs/ARCHITECTURE.md` map lines checked; `docs/TEST-SUITES.md` rows for
   `just challenge-build`, `challenge-e2e`, `challenge-api-test`,

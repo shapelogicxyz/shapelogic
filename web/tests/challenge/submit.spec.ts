@@ -8,7 +8,10 @@
 // a saved one; the API out of reach (its calls failed by the browser), the
 // dialog's Retry and the pending solve sent once on the next visit; a
 // solve past the record limit neither sent nor named, its moves
-// downloaded. axe-core finds nothing wrong in the open dialog.
+// downloaded; an untimed solve whose reply was lost, sent again with its
+// resend key and named; a solve in a browser that refuses localStorage,
+// timed and named all the same (the Checkpoint's findings 5 and 6).
+// axe-core finds nothing wrong in the open dialog.
 
 import { readFileSync } from 'node:fs';
 
@@ -57,6 +60,26 @@ const SOLVE_4: Drag[] = [
   ],
   [6, 0, [[-5, 0]]],
 ];
+/** 3 moves another way: the piece straight into the Heart's pocket, then the Heart carrying it. */
+const SOLVE_3B: Drag[] = [
+  [0, 0, [[0, 6]]],
+  [
+    1,
+    0,
+    [
+      [0, 1],
+      [5, 1],
+    ],
+  ],
+  [6, 0, [[-6, 0]]],
+];
+/** 4 moves: the piece up a step, the Heart round it, then the Heart carrying it. */
+const SOLVE_4B: Drag[] = [
+  [0, 0, [[0, 6]]],
+  [1, 0, [[0, 1]]],
+  [6, 0, [[-5, 0]]],
+  [1, 0, [[-1, 0]]],
+];
 /** 6 moves, past the test challenge's record limit of 5. */
 const SOLVE_6: Drag[] = [
   [0, 0, [[0, 1]]],
@@ -72,7 +95,7 @@ interface Kept {
   state: string;
   id?: string;
   moves: number;
-  record?: { token?: string };
+  record?: { token?: string; resendKey?: string };
 }
 
 async function open(page: Page): Promise<void> {
@@ -115,6 +138,8 @@ async function axe(page: Page): Promise<string[]> {
 }
 
 const RANKED = /^\d+(st|nd|rd|th) of \d+ on Test: a cup and a heart\.$/;
+const RANKED_UNTIMED =
+  /^\d+(st|nd|rd|th) of \d+ on Test: a cup and a heart\. Recorded untimed: the leaderboard could not be reached at the first move\.$/;
 
 test('a solve is recorded and ranked, and named from the dialog', async ({ page, request }) => {
   const errors: string[] = [];
@@ -144,6 +169,8 @@ test('a solve is recorded and ranked, and named from the dialog', async ({ page,
   await expect(page.locator('#chNameNote')).toHaveText(
     'Saved: your solve is listed as Spec Player.',
   );
+  // the name apart in the sentence, so a right-to-left one keeps the sentence's order
+  await expect(page.locator('#chNameNote bdi')).toHaveText('Spec Player');
   await expect(page.locator('#chName')).toHaveAttribute('aria-invalid', 'false');
   await expect(page.locator('#chSkip')).toHaveText('Close');
   const [mine] = await kept(page);
@@ -244,4 +271,90 @@ test('a solve past the record limit is neither sent nor named; its moves downloa
   await page.waitForTimeout(500);
   expect(sent).toEqual([]);
   expect(await kept(page)).toEqual([]);
+});
+
+test('an untimed solve whose reply was lost is known again by its resend key, and named', async ({
+  page,
+  request,
+}) => {
+  // no start token: the solve is untimed
+  await page.route('**/v1/start', (route) => route.abort());
+  // the first solve sent reaches the API, and its reply is lost on the way back
+  let lost = false;
+  await page.route('**/v1/solves', async (route) => {
+    if (route.request().method() === 'POST' && !lost) {
+      lost = true;
+      await route.fetch();
+      await route.abort();
+      return;
+    }
+    await route.continue();
+  });
+  const sent = solvesSent(page);
+  await open(page);
+  await play(page, SOLVE_3B);
+  const status = page.locator('#chDoneStatus');
+  await expect(status).toHaveText(/^Could not reach the leaderboard\./);
+  const [pending] = await kept(page);
+  expect(pending?.state).toBe('pending');
+  expect(pending?.record?.token).toBeUndefined();
+  const key = pending?.record?.resendKey ?? '';
+  expect(key).toMatch(/^[A-Za-z0-9_-]{22}$/);
+  // Retry: the same record and key, answered as the first was, with its edit token
+  await page.locator('#chRetry').click();
+  await expect(status).toHaveText(RANKED_UNTIMED);
+  expect(sent).toHaveLength(2);
+  const keys = sent.map(
+    (r) => (JSON.parse(r.postData() ?? '{}') as { resendKey?: string }).resendKey,
+  );
+  expect(keys).toEqual([key, key]);
+  // so it can be named
+  await page.locator('#chName').fill('Lost Reply');
+  await page.locator('#chSaveName').click();
+  await expect(page.locator('#chNameNote')).toHaveText(
+    'Saved: your solve is listed as Lost Reply.',
+  );
+  const [mine] = await kept(page);
+  expect(mine?.state).toBe('recorded');
+  const stored = await request.get(`${API}/v1/solves/${mine?.id ?? ''}`);
+  expect(await stored.json()).toMatchObject({ name: 'Lost Reply', moves: 3, timed: false });
+});
+
+test('in a browser that refuses localStorage a solve is timed, named and shown again unsent', async ({
+  page,
+  request,
+}) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'localStorage', {
+      get() {
+        throw new DOMException('The operation is insecure.', 'SecurityError');
+      },
+    });
+  });
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  const sent = solvesSent(page);
+  await open(page);
+  await play(page, SOLVE_4B);
+  const status = page.locator('#chDoneStatus');
+  // timed: the start token was kept in memory
+  await expect(status).toHaveText(RANKED);
+  await page.locator('#chName').fill('No Storage');
+  await page.locator('#chSaveName').click();
+  await expect(page.locator('#chNameNote')).toHaveText(
+    'Saved: your solve is listed as No Storage.',
+  );
+  // "Your solve" shows the same answer, and sends nothing again
+  await page.keyboard.press('Escape');
+  await page.locator('#chYours').click();
+  await expect(page.locator('#chDone')).toBeVisible();
+  await expect(status).toHaveText(RANKED);
+  await expect(page.locator('#chName')).toHaveValue('No Storage');
+  await page.waitForTimeout(500);
+  expect(sent).toHaveLength(1);
+  const reply = (await sent[0]?.response())?.json() as Promise<{ id: string }> | undefined;
+  const id = (await reply)?.id ?? '';
+  const stored = await request.get(`${API}/v1/solves/${id}`);
+  expect(await stored.json()).toMatchObject({ name: 'No Storage', moves: 4, timed: true });
+  expect(errors).toEqual([]);
 });

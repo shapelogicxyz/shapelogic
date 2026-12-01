@@ -108,8 +108,13 @@ export class ReplayPage {
       return;
     }
     const time = `${clockText(solve.durationMs)}${solve.timed ? '' : ' (untimed)'}`;
-    byId('chReplayWho').textContent =
-      `${nameText(solve.name)} · ${movesText(play.path.length)} · ${time} · ${dateText(solve.created)}`;
+    // the name in a <bdi> of its own: a right-to-left name would reorder the line around it
+    const who = document.createElement('bdi');
+    who.textContent = nameText(solve.name);
+    byId('chReplayWho').replaceChildren(
+      who,
+      ` · ${movesText(play.path.length)} · ${time} · ${dateText(solve.created)}`,
+    );
     byId('chFrame').hidden = false;
     byId('chReplayBar').hidden = false;
     byId('chReplayLinks').hidden = false;

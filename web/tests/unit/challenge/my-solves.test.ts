@@ -18,10 +18,12 @@ import {
   keptSolves,
   keptToken,
   lastName,
+  NAME_KEY,
   MAX_KEPT,
   MAX_PENDING,
   SOLVES_KEY,
   tokenKey,
+  withMemory,
 } from '../../../src/challenge/my-solves.ts';
 import type { KeptSolve, KeyValue } from '../../../src/challenge/my-solves.ts';
 import { SOLVE_FORMAT, SOLVE_VERSION } from '../../../src/challenge/solve-format.ts';
@@ -192,5 +194,49 @@ describe('the last name and the start token', () => {
     expect(tokenKey(c)).toBe(`sl-challenge-token:${c.id}:${c.puzzle}`);
     store.setItem(tokenKey(c), '[1]');
     expect(keptToken(store, c, 2000)).toBeUndefined();
+  });
+});
+
+describe('a store that keeps in memory what storage refuses', () => {
+  it("keeps the start token and the solve's answer where storage refuses them", () => {
+    const c = testChallenge();
+    for (const backing of [refusing, null]) {
+      const store = withMemory(backing);
+      keepToken(store, c, 1, 'tok');
+      expect(keptToken(store, c, 1)).toBe('tok');
+      keepSolve(store, pending(1));
+      keepSolve(store, { ...pending(1), state: 'recorded', id: 'X', editToken: 'e', rank: 1 });
+      expect(keptSolve(store, c, 1)).toMatchObject({ state: 'recorded', id: 'X', editToken: 'e' });
+      keepName(store, 'Ann');
+      expect(lastName(store)).toBe('Ann');
+      store.removeItem(NAME_KEY);
+      expect(lastName(store)).toBe('');
+    }
+  });
+
+  it('writes through to storage that takes them, and reads what another tab wrote there', () => {
+    const backing = memory();
+    const store = withMemory(backing);
+    keepName(store, 'Ann');
+    expect(backing.map.get(NAME_KEY)).toBe('Ann');
+    backing.setItem(NAME_KEY, 'Bo');
+    expect(lastName(store)).toBe('Bo');
+  });
+
+  it('keeps a write storage refused once it is full, over what storage still holds', () => {
+    const backing = memory();
+    const store = withMemory(backing);
+    keepName(store, 'Ann');
+    const full: KeyValue = {
+      ...backing,
+      setItem: () => {
+        throw new Error('QuotaExceededError');
+      },
+    };
+    const later = withMemory(full);
+    keepName(later, 'Bo');
+    expect(lastName(later)).toBe('Bo');
+    expect(backing.map.get(NAME_KEY)).toBe('Ann');
+    expect(lastName(store)).toBe('Ann');
   });
 });

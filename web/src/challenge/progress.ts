@@ -14,7 +14,7 @@ import { made, newGame, placesAt, restarted, seek } from '../renderer/play/game.
 import type { Cell, Game } from '../renderer/play/game.ts';
 import type { Challenge } from './challenges.ts';
 import { isGoal, replay } from './rules/play.ts';
-import { actionMove, gameOf, isRecordable, MAX_LOG, MIN_MOVE_MS } from './solve-format.ts';
+import { actionMove, gameOf, isRecordable, MAX_LOG, MAX_MS, MIN_MOVE_MS } from './solve-format.ts';
 import type { Action } from './solve-format.ts';
 import type { ProblemSnapshot } from './snapshot.ts';
 
@@ -59,18 +59,28 @@ export function countedMoves(p: Progress): number {
   return p.game.at;
 }
 
+/** Why no solve of a game can be recorded any more (gameFull). */
+export type FullWhy = 'log' | 'time';
+
 /**
- * Whether the game's log is past what a record may hold (MAX_LOG). No
- * solve of this game can be recorded any more, whatever is undone: the
- * page then lets Restart begin a new game, with a new log.
+ * Why no solve of this game can be recorded any more, whatever is undone,
+ * or null while one can: its log is past what a record may hold (MAX_LOG,
+ * 'log'), or its time at the wall clock `now` is past a record's (MAX_MS,
+ * 'time': begun over a year ago, so its next action, or its solve, is
+ * further from its first than a record may say). The page then lets
+ * Restart begin a new game, with a new log and clock, and never sends a
+ * solve of it (the server would refuse it as bad_record).
  */
-export function logFull(p: Progress): boolean {
-  return p.log.length > MAX_LOG;
+export function gameFull(p: Progress, now: number): FullWhy | null {
+  if (p.log.length > MAX_LOG) {
+    return 'log';
+  }
+  return elapsed(p, now) > MAX_MS ? 'time' : null;
 }
 
-/** Whether a solve of this game, as it stands, would be recorded: within the record limit and the log's. */
-export function recordable(challenge: Challenge, p: Progress): boolean {
-  return isRecordable(challenge, countedMoves(p)) && !logFull(p);
+/** Whether a solve of this game, as it stands at `now`, would be recorded: within the record limit, the log's and the time's. */
+export function recordable(challenge: Challenge, p: Progress, now: number): boolean {
+  return isRecordable(challenge, countedMoves(p)) && gameFull(p, now) === null;
 }
 
 /** Whether an action would change the game now (Undo with nothing to undo, or anything after the solve, would not). */

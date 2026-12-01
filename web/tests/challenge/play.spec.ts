@@ -5,7 +5,7 @@
 // challenge's known solution dragged with the mouse, then with touch and
 // Carry; Solved, the counter and the timer; Undo, Redo and Restart; the
 // game kept over a reload; the line past the record limit; a game with too
-// many actions begun again; an unknown id. The API is out of reach here
+// many actions, or begun over a year ago, begun again; an unknown id. The API is out of reach here
 // (every call to it fails): what the page sends is submit.spec.ts's.
 
 import { expect, test } from '@playwright/test';
@@ -218,6 +218,82 @@ test('a game with too many actions to be recorded can be begun again with Restar
     return (JSON.parse(localStorage.getItem(key ?? '') ?? '{}') as { log: unknown[] }).log.length;
   });
   expect(kept).toBe(1);
+});
+
+test('a game begun over a year ago says it will not be recorded, and is begun again by Restart', async ({
+  page,
+}) => {
+  const sent: string[] = [];
+  page.on('request', (r) => {
+    if (new URL(r.url()).pathname === '/v1/solves') {
+      sent.push(r.url());
+    }
+  });
+  await open(page);
+  await drag(page, 0, 0, [[0, 6]]);
+  await expect(page.locator('#chMoves')).toHaveText('1 move');
+  // the game as the page keeps it, its first move a year and two days ago (a record's times
+  // reach 366 days: solve-format.ts's MAX_MS)
+  await page.evaluate(() => {
+    const key = Object.keys(localStorage).find((k) => k.startsWith('sl-challenge:test-nested:'));
+    if (key === undefined) {
+      throw new Error('the game is not kept');
+    }
+    const kept = JSON.parse(localStorage.getItem(key) ?? '{}') as { t0: number };
+    kept.t0 = Date.now() - 367 * 24 * 3600 * 1000;
+    localStorage.setItem(key, JSON.stringify(kept));
+  });
+  await page.reload();
+  await expect(page.locator('#chMoves')).toHaveText('1 move');
+  await expect(page.locator('#chOver')).toHaveText(
+    'Begun over a year ago: this game will not be recorded. Restart begins a new one',
+  );
+  // solved: the dialog says it is not recorded, and nothing is sent
+  await drag(page, 1, 0, [
+    [0, 1],
+    [-1, 1],
+  ]);
+  await drag(page, 6, 0, [[-6, 0]]);
+  await expect(page.locator('#chBoard')).toHaveAttribute('data-solved', '1');
+  await expect(page.locator('#chDone')).toBeVisible();
+  await expect(page.locator('#chDoneStatus')).toHaveText(
+    'Games of over a year from the first move are not recorded on the leaderboard.',
+  );
+  await expect(page.locator('#chName')).toBeHidden();
+  await page.keyboard.press('Escape');
+  // Restart begins a new game, which can be recorded
+  await page.locator('#chRestart').click();
+  await expect(page.locator('#chConfirmText')).toContainText('A new game');
+  await page.locator('#chConfirmYes').click();
+  await expect(page.locator('#chOver')).toBeHidden();
+  await expect(page.locator('#chMoves')).toHaveText('0 moves');
+  await expect(page.locator('#chTime')).toHaveText('0:00');
+  expect(sent).toEqual([]);
+});
+
+test('Restart of an unsolved game begun over a year ago says it begins a new one', async ({
+  page,
+}) => {
+  await open(page);
+  await drag(page, 0, 0, [[0, 1]]);
+  await expect(page.locator('#chMoves')).toHaveText('1 move');
+  await page.evaluate(() => {
+    const key = Object.keys(localStorage).find((k) => k.startsWith('sl-challenge:test-nested:'));
+    const kept = JSON.parse(localStorage.getItem(key ?? '') ?? '{}') as { t0: number };
+    kept.t0 = Date.now() - 367 * 24 * 3600 * 1000;
+    localStorage.setItem(key ?? '', JSON.stringify(kept));
+  });
+  await page.reload();
+  await expect(page.locator('#chOver')).toBeVisible();
+  await page.locator('#chUndo').click();
+  await expect(page.locator('#chMoves')).toHaveText('0 moves');
+  await expect(page.locator('#chOver')).toBeVisible();
+  await expect(page.locator('#chRestart')).toBeEnabled();
+  await page.locator('#chRestart').click();
+  await expect(page.locator('#chConfirmText')).toContainText('began over a year ago');
+  await page.locator('#chConfirmYes').click();
+  await expect(page.locator('#chOver')).toBeHidden();
+  await expect(page.locator('#chMoves')).toHaveText('0 moves');
 });
 
 test('an unknown challenge links to the challenges', async ({ page }) => {

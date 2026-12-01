@@ -5,7 +5,8 @@
 // reach and worth trying again), bodies sent as text with no cookies, the
 // time limit, the start token's tries within its window, and a refused
 // start token answered by sending the record again without it; the reads
-// (a leaderboard's page, a rank, a record) with no body, through the
+// (every leaderboard at once with the player's ranks, a leaderboard's
+// page, a rank, a record) with no body, through the
 // browser's cache unless a fresh answer is asked for.
 
 import { describe, expect, it } from 'vitest';
@@ -13,6 +14,7 @@ import { describe, expect, it } from 'vitest';
 import {
   challengeApi,
   fetchStartToken,
+  newResendKey,
   sendSolve,
   START_WINDOW_MS,
   untimed,
@@ -20,7 +22,7 @@ import {
 import type { ChallengeApi, Fetch, Reply } from '../../../src/challenge/api.ts';
 import { challengeById } from '../../../src/challenge/challenges.ts';
 import type { Challenge } from '../../../src/challenge/challenges.ts';
-import { SOLVE_FORMAT, SOLVE_VERSION } from '../../../src/challenge/solve-format.ts';
+import { RESEND_KEY, SOLVE_FORMAT, SOLVE_VERSION } from '../../../src/challenge/solve-format.ts';
 import type { SolveRecord } from '../../../src/challenge/solve-format.ts';
 
 const BASE = 'http://api.test';
@@ -114,6 +116,8 @@ describe('challengeApi', () => {
     const f = fakeFetch(
       json(200, { rows: [] }),
       json(200, { rows: [] }),
+      json(200, { boards: [] }),
+      json(200, { boards: [] }),
       json(200, { rank: 1 }),
       json(200, { rank: 1 }),
       json(404, { reason: 'not_found' }),
@@ -125,12 +129,16 @@ describe('challengeApi', () => {
       body: { rows: [] },
     });
     await api.leaderboard('a b', 10, 0, true);
+    await api.leaderboards([]);
+    await api.leaderboards(['ID1', 'ID2'], true);
     await api.rank('ID1');
     await api.rank('ID1', true);
     expect(await api.solve('x/y')).toMatchObject({ kind: 'refused', reason: 'not_found' });
     expect(f.calls.map((c) => [c.url.slice(BASE.length), c.init.method, c.init.cache])).toEqual([
       ['/v1/leaderboard/heart8-b1?limit=50&offset=100', 'GET', 'default'],
       ['/v1/leaderboard/a%20b?limit=10&offset=0', 'GET', 'reload'],
+      ['/v1/leaderboard/all', 'GET', 'default'],
+      ['/v1/leaderboard/all?mine=ID1,ID2', 'GET', 'reload'],
       ['/v1/solves/ID1/rank', 'GET', 'default'],
       ['/v1/solves/ID1/rank', 'GET', 'reload'],
       ['/v1/solves/x%2Fy', 'GET', 'default'],
@@ -189,6 +197,7 @@ function scripted(...replies: Reply[]): { api: ChallengeApi; sent: SolveRecord[]
       },
       rename: next,
       leaderboard: next,
+      leaderboards: next,
       rank: next,
       solve: next,
     },
@@ -278,6 +287,33 @@ describe('sendSolve', () => {
       expect(sent.map((r) => r.token)).toEqual(['start-token', undefined]);
       expect(sent[1]).toEqual(untimed(RECORD));
     }
+  });
+
+  it('keeps the resend key when it sends the record again untimed', async () => {
+    const keyed: SolveRecord = { ...RECORD, resendKey: 'k'.repeat(22) };
+    const { api, sent } = scripted(refused('token_used'), { kind: 'unreachable', status: 0 });
+    const result = await sendSolve(api, keyed);
+    expect(sent.map((r) => [r.token, r.resendKey])).toEqual([
+      ['start-token', 'k'.repeat(22)],
+      [undefined, 'k'.repeat(22)],
+    ]);
+    expect(result).toEqual({
+      kind: 'unreachable',
+      status: 0,
+      record: { ...untimed(RECORD), resendKey: 'k'.repeat(22) },
+    });
+    expect(untimed(RECORD)).not.toHaveProperty('resendKey');
+  });
+
+  it('makes resend keys of 16 random bytes that the record format takes', () => {
+    const keys = new Set(Array.from({ length: 50 }, () => newResendKey()));
+    expect(keys.size).toBe(50);
+    for (const key of keys) {
+      expect(key).toMatch(RESEND_KEY);
+      expect(key).toHaveLength(22);
+    }
+    expect(newResendKey((b) => b.fill(255))).toBe('_____________________w');
+    expect(newResendKey((b) => b.fill(0xfb))).toBe('-_v7-_v7-_v7-_v7-_v7-w');
   });
 
   it('keeps the record without its token when the second try finds no one', async () => {

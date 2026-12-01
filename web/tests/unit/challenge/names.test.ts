@@ -100,8 +100,80 @@ describe('a name', () => {
     expect(refusedAs(raw)).toBe('other');
   });
 
+  // the review's examples (the Checkpoint, finding 4): letters drawn blank, alone or after a name
+  it.each([
+    ['ㅤ', 'U+3164 alone'],
+    ['ﾠ', 'U+FFA0 alone'],
+    ['ᅠ', 'U+1160 alone'],
+    ['ᅟ', 'U+115F alone'],
+    ['adminㅤ', 'admin and U+3164'],
+    ['Adaᅠ', 'a name and U+1160'],
+    ['modᅠ', 'mod and U+1160'],
+    ['a͏b', 'the combining grapheme joiner'],
+    ['a឵', 'a Khmer vowel drawn blank'],
+    ['a️b', 'a variation selector'],
+    ['a⃣', 'an enclosing mark'],
+  ])('%j is refused as characters (%s)', (raw) => {
+    expect(refusedAs(raw)).toBe('characters');
+  });
+
+  // look-alikes of Latin letters: names mixing Latin with Cyrillic or Greek are refused, and
+  // look-alikes are read as the Latin letters before the block list
+  it.each([
+    ['аdmin', 'Cyrillic а'],
+    ['fuсk', 'Cyrillic с'],
+    ['ShаpeLogic', 'Cyrillic а'],
+    ['Ada Лена', 'a Latin and a Cyrillic word'],
+    ['Nίkos', 'Greek ί'],
+    ['Ηitler', 'Greek Η'],
+  ])('%j is refused as mixed (%s)', (raw) => {
+    expect(refusedAs(raw)).toBe('mixed');
+  });
+
+  it.each([
+    ['admın', 'dotless i'],
+    ['ᴀᴅᴍɪɴ', 'small capitals'],
+    ['ᴍᴏᴅ', 'small capitals'],
+    ['ꜱʜɪᴛ', 'small capitals'],
+    ['adminʼ', 'a modifier letter for the apostrophe'],
+    ['аԁміп', 'all Cyrillic'],
+    ['ѕех', 'all Cyrillic'],
+    ['ЅЕХ', 'all Cyrillic, upper case'],
+    ['АЅЅ', 'all Cyrillic, upper case'],
+    ['ΝΑΖΙ', 'all Greek'],
+    ['ΚΙΚΕ', 'all Greek'],
+  ])('%j is on the block list (%s)', (raw) => {
+    expect(refusedAs(raw)).toBe('other');
+  });
+
+  it.each([
+    'Иван Петров',
+    'Наташа',
+    'Сергей 2',
+    'Γιώργος',
+    'Ελένη Παπαδοπούλου',
+    'Αλέξανδρος',
+    'محمد',
+    'נועה כהן',
+    'א 3',
+    'さくら',
+    'スライダー',
+    '김민준',
+    'Łukasz',
+    'Søren',
+    'José Martínez',
+    'François',
+    'Ærøskøbing',
+    'Nguyễn Văn An',
+    'İlker',
+    'Kılıç',
+    'Ольга-Мария',
+  ])('%j in a single script is kept', (raw) => {
+    expect(cleanName(raw)).toEqual({ name: raw.normalize('NFKC') });
+  });
+
   it('says why in a sentence for each refusal', () => {
-    for (const why of ['empty', 'long', 'characters', 'other'] as const) {
+    for (const why of ['empty', 'long', 'characters', 'mixed', 'other'] as const) {
       expect(NAME_REFUSALS[why]).toMatch(/^[A-Z].*\.$/);
     }
     expect(NAME_REFUSALS.other).toBe('Choose another name.');

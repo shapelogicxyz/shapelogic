@@ -3,8 +3,11 @@
 // What the leaderboards show (docs/CHALLENGE-PLAN.md, stage 7), apart from
 // the page so Node's tests run it: a leaderboard's page as the API answers
 // it (GET /v1/leaderboard/:challenge, checked field by field, since the
-// rows are drawn from it), the player's best solve among those this
-// browser kept (my-solves.ts), and the words: a name or Anonymous, a date,
+// rows are drawn from it), the reply of GET /v1/leaderboard/all that fills
+// every board of /challenge/ in one request (each board's first rows, and
+// the ranks of the player's best solves, asked for by `mine`), the
+// player's best solve among those this browser kept (my-solves.ts), and
+// the words: a name or Anonymous, a date,
 // "Your best: #57, 412 moves". The order is the API's, never worked out
 // here. Platform-free: boards.ts draws it.
 
@@ -81,6 +84,50 @@ export function standingsOf(body: Record<string, unknown>, challenge: Challenge)
   return { challenge: challenge.id, puzzle: challenge.puzzle, total, offset, rows: read as Row[] };
 }
 
+/** GET /v1/leaderboard/all's reply read: what it holds of the challenges asked about. */
+export interface AllStandings {
+  /** Each challenge's first rows by its id (a board of another version, or not of the form, left out). */
+  boards: Map<string, Standings>;
+  /** The rank of each solve asked for by `mine` that the reply places, by its id. */
+  ranks: Map<string, number>;
+}
+
+/**
+ * The reply of GET /v1/leaderboard/all read for `challenges`, or null when
+ * it is not one. A board of a challenge not asked about, or of another
+ * puzzle version, is left out, as is a rank that is no rank.
+ */
+export function allStandingsOf(
+  body: Record<string, unknown>,
+  challenges: readonly Challenge[],
+): AllStandings | null {
+  const { boards, mine } = body;
+  if (!Array.isArray(boards) || (mine !== undefined && !Array.isArray(mine))) {
+    return null;
+  }
+  const out: AllStandings = { boards: new Map(), ranks: new Map() };
+  for (const b of boards as unknown[]) {
+    if (typeof b !== 'object' || b === null) {
+      continue;
+    }
+    const c = challenges.find((x) => x.id === (b as Record<string, unknown>).challenge);
+    const s = c === undefined ? null : standingsOf(b as Record<string, unknown>, c);
+    if (s !== null) {
+      out.boards.set(s.challenge, s);
+    }
+  }
+  for (const m of (mine ?? []) as unknown[]) {
+    if (typeof m !== 'object' || m === null) {
+      continue;
+    }
+    const { id, rank } = m as Record<string, unknown>;
+    if (typeof id === 'string' && isCount(rank) && rank > 0) {
+      out.ranks.set(id, rank);
+    }
+  }
+  return out;
+}
+
 /** The name a row shows. */
 export function nameText(name: string): string {
   return name === '' ? 'Anonymous' : name;
@@ -122,6 +169,21 @@ export function bestOf(kept: readonly KeptSolve[], challenge: Challenge): KeptSo
   );
   mine.sort((a, b) => a.moves - b.moves || a.solvedAt - b.solvedAt);
   return mine[0];
+}
+
+/**
+ * The ids of the player's best recorded solve on each of `challenges`
+ * (bestOf), one a challenge at most: GET /v1/leaderboard/all's `mine`.
+ */
+export function bestIds(kept: readonly KeptSolve[], challenges: readonly Challenge[]): string[] {
+  const ids: string[] = [];
+  for (const c of challenges) {
+    const id = bestOf(kept, c)?.id;
+    if (id !== undefined) {
+      ids.push(id);
+    }
+  }
+  return ids;
 }
 
 /** The ids of the player's recorded solves of a challenge's current version. */

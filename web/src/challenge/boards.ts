@@ -11,12 +11,18 @@
 //   <div data-ch-board="heart8-b1" data-rows="10"></div>   ten rows and a link to the rest
 //   <div data-ch-board="" data-rows="50" data-paged></div>  the board of ?c=, the page of ?page=
 //
-// Each fills in with "Your best" (the player's best recorded solve, from
-// the ids this browser kept: my-solves.ts), the rows (rank, name, moves,
-// time, date, a link to the replay; the player's own marked), and "No
-// solves recorded here yet" or "Leaderboard unavailable" when there are
-// none or the API cannot be reached. Every name is drawn as text, never
-// as HTML. On a paged board, the elements marked `data-ch-title` and
+// (`data-rows` says what the board shows: the API serves those two pages
+// only, the first ten rows and fifty from a multiple of fifty.) Each fills
+// in with "Your best" (the player's best recorded solve, from the ids this
+// browser kept: my-solves.ts), the rows (rank, name, moves, time, date, a
+// link to the replay; the player's own marked), and "No solves recorded
+// here yet" or "Leaderboard unavailable" when there are none or the API
+// cannot be reached. Every name is drawn as text, never as HTML, in a
+// <bdi>. The boards of ten rows are filled from one request, GET
+// /v1/leaderboard/all with the player's best solve on each as `mine`, so
+// a view of /challenge/ is one request (the Checkpoint's finding 3); a
+// paged board asks for its page, and for its best's rank when that is not
+// on the page. On a paged board, the elements marked `data-ch-title` and
 // `data-ch-play` get the challenge's title and its play link.
 
 import { challengeApi } from './api.ts';
@@ -27,6 +33,8 @@ import { keptSolves } from './my-solves.ts';
 import type { KeptSolve } from './my-solves.ts';
 import { clockText } from './progress.ts';
 import {
+  allStandingsOf,
+  bestIds,
   bestOf,
   bestText,
   dateText,
@@ -103,7 +111,9 @@ function table(c: Challenge, rows: readonly Row[], mine: ReadonlySet<string>): H
   for (const r of rows) {
     const tr = el('tr', mine.has(r.id) ? 'mine' : '');
     tr.dataset.id = r.id;
-    const name = el('td', 'name', nameText(r.name));
+    // the name in a <bdi>: a right-to-left name keeps " (you)" after it
+    const name = el('td', 'name');
+    name.append(el('bdi', '', nameText(r.name)));
     if (mine.has(r.id)) {
       name.append(el('span', 'you', ' (you)'));
     }
@@ -130,26 +140,31 @@ function table(c: Challenge, rows: readonly Row[], mine: ReadonlySet<string>): H
 
 /** One board's element filled in. */
 class Board {
+  readonly challenge: Challenge;
+  /** A board of fifty rows a page (data-paged), or of the first ten. */
+  readonly paged: boolean;
   private readonly root: HTMLElement;
-  private readonly challenge: Challenge;
   private readonly api: ChallengeApi;
   private readonly rows: number;
-  private readonly paged: boolean;
   private readonly page: number;
-  private readonly kept: KeptSolve[];
+  private readonly kept: readonly KeptSolve[];
   private readonly best: HTMLParagraphElement = el('p', 'ch-best');
   private readonly state: HTMLParagraphElement = el('p', 'ch-state');
 
-  constructor(root: HTMLElement, challenge: Challenge, api: ChallengeApi) {
+  constructor(
+    root: HTMLElement,
+    challenge: Challenge,
+    api: ChallengeApi,
+    kept: readonly KeptSolve[],
+  ) {
     this.root = root;
     this.challenge = challenge;
     this.api = api;
+    this.kept = kept;
     this.paged = root.hasAttribute('data-paged');
-    const asked = Number(root.dataset.rows);
-    this.rows =
-      Number.isInteger(asked) && asked > 0 ? asked : this.paged ? PAGE_ROWS : SUMMARY_ROWS;
+    // the API's pages: ten rows, or fifty from a multiple of fifty
+    this.rows = this.paged ? PAGE_ROWS : SUMMARY_ROWS;
     this.page = this.paged ? pageAsked(new URLSearchParams(location.search).get('page')) : 1;
-    this.kept = keptSolves(storage());
     this.best.hidden = true;
     this.state.setAttribute('role', 'status');
     this.state.textContent = 'Loading the leaderboard…';
@@ -157,19 +172,47 @@ class Board {
     root.dataset.state = 'loading';
   }
 
-  async load(): Promise<void> {
+  /** A paged board: its page asked for, then its best's rank when that is not on it. */
+  async loadPage(): Promise<void> {
     const c = this.challenge;
     const fresh = freshlySolved(this.kept, c, Date.now());
     const reply = await this.api.leaderboard(c.id, this.rows, (this.page - 1) * this.rows, fresh);
     const standings = reply.kind === 'ok' ? standingsOf(reply.body, c) : null;
+    this.fill(standings);
+    if (standings === null) {
+      return;
+    }
+    const best = bestOf(this.kept, c);
+    if (best?.id === undefined || standings.rows.some((r) => r.id === best.id)) {
+      return;
+    }
+    const ranked = await this.api.rank(best.id, fresh);
+    const rank = ranked.kind === 'ok' ? ranked.body.rank : undefined;
+    if (typeof rank === 'number' && Number.isSafeInteger(rank) && rank > 0) {
+      this.best.textContent = bestText(best.moves, rank);
+    }
+  }
+
+  /**
+   * The board drawn from its rows (null: the leaderboard could not be
+   * read), and "Your best" with its rank: from the rows shown, else from
+   * `rank` (the combined reply's), else without one.
+   */
+  fill(standings: Standings | null, rank?: number): void {
     if (standings === null) {
       this.state.textContent = 'Leaderboard unavailable';
       this.root.dataset.state = 'unavailable';
-      await this.showBest(undefined);
+    } else {
+      this.show(standings);
+    }
+    const best = bestOf(this.kept, this.challenge);
+    if (best?.id === undefined) {
       return;
     }
-    this.show(standings);
-    await this.showBest(standings);
+    this.best.hidden = false;
+    const row = standings?.rows.find((r) => r.id === best.id);
+    const known = row?.rank ?? (standings === null ? undefined : rank);
+    this.best.textContent = bestText(row?.moves ?? best.moves, known);
   }
 
   private show(s: Standings): void {
@@ -205,36 +248,37 @@ class Board {
       this.root.append(all);
     }
   }
+}
 
-  // "Your best", with its rank: from the rows shown, else asked for
-  private async showBest(s: Standings | undefined): Promise<void> {
-    const best = bestOf(this.kept, this.challenge);
-    if (best?.id === undefined) {
-      return;
-    }
-    this.best.hidden = false;
-    this.best.textContent = bestText(best.moves);
-    const row = s?.rows.find((r) => r.id === best.id);
-    if (row !== undefined) {
-      this.best.textContent = bestText(row.moves, row.rank);
-      return;
-    }
-    if (s === undefined) {
-      return;
-    }
-    const fresh = freshlySolved(this.kept, this.challenge, Date.now());
-    const reply = await this.api.rank(best.id, fresh);
-    const rank = reply.kind === 'ok' ? reply.body.rank : undefined;
-    if (typeof rank === 'number' && Number.isSafeInteger(rank) && rank > 0) {
-      this.best.textContent = bestText(best.moves, rank);
-    }
+/**
+ * The boards of ten rows filled from one request: every leaderboard's
+ * first rows, and the ranks of the player's best solves on them.
+ */
+async function fillSummaries(
+  api: ChallengeApi,
+  boards: readonly Board[],
+  kept: readonly KeptSolve[],
+): Promise<void> {
+  const challenges = [...new Set(boards.map((b) => b.challenge))];
+  const now = Date.now();
+  const fresh = challenges.some((c) => freshlySolved(kept, c, now));
+  const reply = await api.leaderboards(bestIds(kept, challenges), fresh);
+  const all = reply.kind === 'ok' ? allStandingsOf(reply.body, challenges) : null;
+  for (const b of boards) {
+    const best = bestOf(kept, b.challenge)?.id;
+    b.fill(
+      all?.boards.get(b.challenge.id) ?? null,
+      best === undefined ? undefined : all?.ranks.get(best),
+    );
   }
 }
 
 /** Every board of the page filled in. */
 export function fillBoards(doc: Document = document): void {
   const api = challengeApi(__SL_CHALLENGE_API__);
+  const kept = keptSolves(storage());
   const asked = new URLSearchParams(location.search).get('c') ?? '';
+  const summaries: Board[] = [];
   for (const root of doc.querySelectorAll<HTMLElement>('[data-ch-board]')) {
     const id = root.dataset.chBoard === '' ? asked : (root.dataset.chBoard ?? '');
     const challenge = challengeById(id, __SL_CHALLENGE_TEST__);
@@ -254,7 +298,15 @@ export function fillBoards(doc: Document = document): void {
       }
       doc.title = `${challenge.title} leaderboard · ShapeLogic challenge`;
     }
-    void new Board(root, challenge, api).load();
+    const board = new Board(root, challenge, api, kept);
+    if (board.paged) {
+      void board.loadPage();
+    } else {
+      summaries.push(board);
+    }
+  }
+  if (summaries.length > 0) {
+    void fillSummaries(api, summaries, kept);
   }
 }
 

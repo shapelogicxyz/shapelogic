@@ -3,8 +3,9 @@
 // The challenge page's calls to the challenge API (docs/CHALLENGE-PLAN.md,
 // stage 6; site/challenge-api/README.md, "What a client should know"): a
 // start token at a game's first move, the solve record at its end, a name
-// after it; and the reads of stage 7: a leaderboard's page, a solve's rank
-// and a solve's record (the replay), which the browser may answer from its
+// after it; and the reads of stage 7: every leaderboard's first rows with
+// the player's ranks in one request (/challenge/), a leaderboard's page, a
+// solve's rank and a solve's record (the replay), which the browser may answer from its
 // cache for the API's minute unless asked for a fresh one. Every call has a time limit and never throws: it answers with
 // what the server said, or that it could not be reached (no answer, a
 // timeout, 429 or a 5xx, all worth trying again later). Bodies go as
@@ -58,6 +59,11 @@ export interface ChallengeApi {
    * asks past the browser's cache (the player's own solve is newer than it).
    */
   leaderboard(challenge: string, limit: number, offset: number, fresh?: boolean): Promise<Reply>;
+  /**
+   * GET /v1/leaderboard/all: every leaderboard's first ten rows, and where
+   * the solves `mine` (one a challenge at most) stand; `fresh` as above.
+   */
+  leaderboards(mine: readonly string[], fresh?: boolean): Promise<Reply>;
   /** GET /v1/solves/:id/rank. */
   rank(id: string, fresh?: boolean): Promise<Reply>;
   /** GET /v1/solves/:id: the stored record, with what the server added and the name. */
@@ -133,6 +139,14 @@ export function challengeApi(
       call(
         'GET',
         `/v1/leaderboard/${encodeURIComponent(challenge)}?limit=${String(limit)}&offset=${String(offset)}`,
+        null,
+        TIMEOUTS.read,
+        fresh ? 'reload' : 'default',
+      ),
+    leaderboards: (mine, fresh = false) =>
+      call(
+        'GET',
+        `/v1/leaderboard/all${mine.length > 0 ? `?mine=${mine.map(encodeURIComponent).join(',')}` : ''}`,
         null,
         TIMEOUTS.read,
         fresh ? 'reload' : 'default',
@@ -231,17 +245,46 @@ function acceptedOf(body: Record<string, unknown>): Accepted | null {
   };
 }
 
-/** The record without its start token: what is sent when the token was refused. */
+/**
+ * The record without its start token: what is sent when the token was
+ * refused. Its resend key stays, so the untimed record sent again after a
+ * lost reply is still known as this one (the Checkpoint's finding 5).
+ */
 export function untimed(record: SolveRecord): SolveRecord {
-  const { format, version, challenge, puzzle, app, log, t } = record;
-  return { format, version, challenge, puzzle, app, log, t };
+  const { format, version, challenge, puzzle, app, log, t, resendKey } = record;
+  const out: SolveRecord = { format, version, challenge, puzzle, app, log, t };
+  if (resendKey !== undefined) {
+    out.resendKey = resendKey;
+  }
+  return out;
+}
+
+/**
+ * A new resend key for a solve (solve-format.ts's RESEND_KEY): 16 random
+ * bytes as base64url, 22 characters. The page makes one at each solve and
+ * keeps it with the pending record, so whichever reply is lost, the server
+ * knows the record sent again as the one it took and answers with its id
+ * and edit token, untimed or timed.
+ */
+export function newResendKey(
+  random: (bytes: Uint8Array<ArrayBuffer>) => void = (b) => {
+    crypto.getRandomValues(b);
+  },
+): string {
+  const bytes = new Uint8Array(16);
+  random(bytes);
+  return btoa(String.fromCharCode(...bytes))
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/, '');
 }
 
 /**
  * Sends a solve record. A refused start token (`bad_token`, `token_time`,
  * `token_used`) sends it again at once without the token, as untimed; the
- * same record sent again with its token after a lost reply is answered as
- * the first time (200), so a retry never makes a second row.
+ * same record sent again with its token or its resend key after a lost
+ * reply is answered as the first time (200), so a retry never makes a
+ * second row and the solve can still be named.
  */
 export async function sendSolve(api: ChallengeApi, record: SolveRecord): Promise<Sent> {
   let sent = record;

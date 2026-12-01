@@ -95,6 +95,8 @@ test("/challenge/ shows each board's leaderboard, links its play page, and says 
   assert.ok(text.includes("Minoru Abe</strong> (Puzzle Designer): A Japanese sliding block puzzle designer and craftsman"));
   assert.ok(html.includes('href="https://puzzleworld.org/SlidingBlockPuzzles/gallery.htm"'));
   assert.ok(html.includes('id="privacy"'));
+  // refused records are kept a while (the Checkpoint's finding 7), and said to be
+  assert.ok(text.includes("kept, unpublished, for up to 30 days"));
   assert.equal((html.match(/<svg[^>]*class="ch-goal"/g) ?? []).length, BOARDS.length);
 });
 

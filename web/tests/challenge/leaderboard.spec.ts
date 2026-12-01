@@ -11,7 +11,8 @@
 // site/tests/challenge.test.mjs checks the built page has it), filled by
 // the build's boards.js. The seeded rows come in rank order, the hidden name as
 // Anonymous, the untimed time marked, the player's own solve marked and
-// "Your best" with its rank; a board with no solves says so; a replay
+// "Your best" with its rank; the boards of /challenge/ filled from one
+// request; a board with no solves says so; a replay
 // plays a seeded solve to the goal, steps back and forth and downloads its
 // moves; an unknown solve and an API out of reach say so. The submit spec
 // records solves of the test challenge beside this one (3 and 4 moves,
@@ -85,6 +86,13 @@ test('the rows in rank order, the hidden name Anonymous, and the best solve of m
   page.on('pageerror', (e) => errors.push(e.message));
   const { cy, ada, dan } = await seeded();
   await keep(page, [adaKept(ada)]);
+  const asked: string[] = [];
+  page.on('request', (r) => {
+    const url = new URL(r.url());
+    if (url.origin === API) {
+      asked.push(url.pathname + url.search);
+    }
+  });
   await page.goto(`${BOARDS}?c=test-nested`);
   const paged = page.locator('#paged');
   await expect(paged).toHaveAttribute('data-state', 'shown');
@@ -127,7 +135,41 @@ test('the rows in rank order, the hidden name Anonymous, and the best solve of m
   await expect(page.locator('#empty')).toHaveAttribute('data-state', 'empty');
   await expect(page.locator('#empty .ch-state')).toHaveText('No solves recorded here yet');
   await expect(page.locator('#empty .ch-best')).toBeHidden();
+  // a request for the paged board, and one for both boards of ten with the best solve's rank
+  expect(asked.sort()).toEqual(
+    [`/v1/leaderboard/all?mine=${ada.id}`, '/v1/leaderboard/test-nested?limit=50&offset=0'].sort(),
+  );
   expect(errors).toEqual([]);
+});
+
+test("the boards of ten take the best solve's rank from the one request when it is not among their rows", async ({
+  page,
+}) => {
+  const { ada } = await seeded();
+  // the best solve kept here: Ada's, as if it had more moves than the rows shown
+  await keep(page, [adaKept(ada)]);
+  const asked: string[] = [];
+  page.on('request', (r) => {
+    const url = new URL(r.url());
+    if (url.origin === API) {
+      asked.push(url.pathname);
+    }
+  });
+  // the reply's rows cut to none, its ranks left as the API gave them
+  await page.route(`${API}/v1/leaderboard/all**`, async (route) => {
+    const res = await route.fetch();
+    const body = (await res.json()) as { boards: { rows: unknown[] }[]; mine: { rank: number }[] };
+    expect(body.mine).toHaveLength(1);
+    for (const b of body.boards) {
+      b.rows = [];
+    }
+    await route.fulfill({ response: res, json: body });
+  });
+  await page.goto(`${BOARDS}?c=nothing`);
+  const summary = page.locator('#summary');
+  await expect(summary).toHaveAttribute('data-state', 'shown');
+  await expect(summary.locator('.ch-best')).toHaveText(/^Your best: #\d+, 5 moves$/);
+  expect(asked).toEqual(['/v1/leaderboard/all']);
 });
 
 test('a replay plays the solve to the goal, steps back and forth, and downloads its moves', async ({
@@ -149,6 +191,8 @@ test('a replay plays the solve to the goal, steps back and forth, and downloads 
   await expect(page).toHaveURL(`/challenge/play/?c=test-nested&replay=${ada.id}`);
   await expect(page.locator('#chTitle')).toHaveText('Test: a cup and a heart replay');
   await expect(page.locator('#chReplayWho')).toHaveText('Ada · 5 moves · 0:04 · 1 December 2026');
+  // the name in a <bdi> of its own, so a right-to-left one keeps the line's order
+  await expect(page.locator('#chReplayWho bdi')).toHaveText('Ada');
   await expect(page.locator('#chRpAt')).toHaveText('Move 0 of 5');
   await expect(page.locator('#chPlayBar')).toBeHidden();
   expect(await places(page)).toBe(at(0));

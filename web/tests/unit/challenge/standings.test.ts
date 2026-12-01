@@ -19,6 +19,8 @@ import { routes } from '../../../src/challenge/rules/play.ts';
 import { recordText, SOLVE_FORMAT, SOLVE_VERSION } from '../../../src/challenge/solve-format.ts';
 import type { SolveRecord } from '../../../src/challenge/solve-format.ts';
 import {
+  allStandingsOf,
+  bestIds,
   bestOf,
   bestText,
   dateText,
@@ -119,6 +121,66 @@ describe('a leaderboard reply', () => {
     for (const bad of ['0', '-1', 'x', '1.5', '9999999']) {
       expect(pageAsked(bad), bad).toBe(1);
     }
+  });
+});
+
+describe('the reply of every leaderboard at once', () => {
+  const B1 = challenge('heart8-b1');
+  const b1 = (rows: unknown[]): Record<string, unknown> =>
+    reply(rows, { challenge: B1.id, puzzle: B1.puzzle });
+
+  it("is read board by board, with the ranks of the player's solves", () => {
+    const all = allStandingsOf(
+      {
+        boards: [b1([]), reply([ROW])],
+        mine: [{ id: ROW.id, challenge: TEST.id, puzzle: TEST.puzzle, rank: 1, total: 1 }],
+      },
+      [B1, TEST],
+    );
+    expect(all?.boards.get(TEST.id)?.rows).toEqual([ROW]);
+    expect(all?.boards.get(B1.id)?.total).toBe(0);
+    expect([...(all?.ranks ?? [])]).toEqual([[ROW.id, 1]]);
+    // without mine: no ranks
+    expect(allStandingsOf({ boards: [reply([ROW])] }, [TEST])?.ranks.size).toBe(0);
+  });
+
+  it('leaves out the boards not asked about, of another version or not of the form, and ranks that are none', () => {
+    const all = allStandingsOf(
+      {
+        boards: [
+          b1([]),
+          reply([ROW], { puzzle: 'test-nested-v0-0' }),
+          reply([{ ...ROW, rank: 'first' }]),
+          null,
+          7,
+        ],
+        mine: [
+          { id: 'a', rank: 0 },
+          { id: 'b', rank: 1.5 },
+          { rank: 3 },
+          null,
+          { id: 'c', rank: 4 },
+        ],
+      },
+      [TEST],
+    );
+    expect([...(all?.boards.keys() ?? [])]).toEqual([]);
+    expect([...(all?.ranks ?? [])]).toEqual([['c', 4]]);
+    expect(allStandingsOf({ boards: 'none' }, [TEST])).toBeNull();
+    expect(allStandingsOf({}, [TEST])).toBeNull();
+    expect(allStandingsOf({ boards: [], mine: {} }, [TEST])).toBeNull();
+  });
+
+  it("asks for the player's best solve on each board, one a board", () => {
+    const list = [
+      kept({ id: 'long', moves: 9 }),
+      kept({ id: 'best', moves: 5 }),
+      kept({ id: 'b1', challenge: B1.id, puzzle: B1.puzzle, moves: 400 }),
+      kept({ id: 'b1-old', challenge: B1.id, puzzle: 'heart8-v0-0', moves: 300 }),
+      kept({ id: 'pending', state: 'pending', moves: 1 }),
+    ];
+    expect(bestIds(list, [B1, challenge('heart8-b2'), TEST])).toEqual(['b1', 'best']);
+    expect(bestIds([], CHALLENGES)).toEqual([]);
   });
 });
 

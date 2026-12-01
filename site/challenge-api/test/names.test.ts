@@ -75,6 +75,11 @@ describe('PATCH /v1/solves/:id', () => {
       ['www.example.com', 'other', 'Choose another name.'],
       ['sh1t', 'other', 'Choose another name.'],
       ['ShapeLogic', 'other', 'Choose another name.'],
+      // the Checkpoint's finding 4: look-alikes and letters drawn blank
+      ['\u0430dmin', 'mixed', 'Use Latin, Cyrillic or Greek letters, not a mix of them.'],
+      ['\u1D00\u1D05\u1D0D\u026A\u0274', 'other', 'Choose another name.'],
+      ['admin\u3164', 'characters', "Use letters, digits, spaces and . _ - ' only."],
+      ['\uFFA0', 'characters', "Use letters, digits, spaces and . _ - ' only."],
     ];
     for (const [name, refused, message] of cases) {
       const reply = await call('PATCH', `/v1/solves/${solved.id}`, {

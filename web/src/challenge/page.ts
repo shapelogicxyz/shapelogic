@@ -10,8 +10,10 @@
 // and the solve: the board says Solved, the timer stops, and a live region
 // announces it. The game is kept in localStorage after every action
 // (progress.ts), each access in a try/catch: a browser that refuses it
-// only loses the game on a reload. The page follows the system's light or
-// dark theme.
+// only loses the game on a reload. A game that can no longer be recorded
+// (its log past MAX_LOG, or begun over a year ago: progress.ts's gameFull)
+// says so under the counter, and Restart then begins a new one. The page
+// follows the system's light or dark theme.
 //
 // Stage 6, the solves recorded: at a game's first move a start token is
 // asked for in the background (api.ts; kept with the game, my-solves.ts),
@@ -21,7 +23,12 @@
 // stays pending and is sent again by Retry and on the next visit (every
 // pending solve, of any challenge, once a load); the dialog opens again for
 // this game's. A solve past the limit is neither sent nor kept: the dialog
-// says it is not recorded. "Your solve" opens the dialog again.
+// says it is not recorded. "Your solve" opens the dialog again. Each solve
+// gets a resend key (api.ts), kept and sent with its record every time, so
+// a record sent again after a lost reply is answered with its id and edit
+// token, timed or not. What localStorage refuses is kept in memory
+// (my-solves.ts's withMemory): the start token and the solve's answer last
+// as long as the page.
 
 import { PlayBoard } from '../renderer/play/board.ts';
 import { movesText, placesAt } from '../renderer/play/game.ts';
@@ -29,7 +36,7 @@ import type { Move } from '../renderer/play/game.ts';
 import { byId } from '../renderer/shell/dom.ts';
 import { setBoardColor } from '../renderer/shell/piece-colors.ts';
 import { isDarkTheme } from '../renderer/shell/dark-theme.ts';
-import { challengeApi, fetchStartToken, sendSolve } from './api.ts';
+import { challengeApi, fetchStartToken, newResendKey, sendSolve } from './api.ts';
 import type { Challenge } from './challenges.ts';
 import { SolveDialog } from './dialog.ts';
 import type { DialogView } from './dialog.ts';
@@ -42,6 +49,7 @@ import {
   keptSolves,
   keptToken,
   lastName,
+  withMemory,
 } from './my-solves.ts';
 import type { KeptSolve } from './my-solves.ts';
 import { cleanName, NAME_REFUSALS } from './names.ts';
@@ -52,7 +60,7 @@ import {
   countedMoves,
   elapsed,
   freshProgress,
-  logFull,
+  gameFull,
   progressText,
   recordable,
   restoreProgress,
@@ -84,6 +92,7 @@ const NAME_NOT_SAVED: Readonly<Record<string, string>> = {
   edit_token_expired: 'A name can be set only within a day of the solve.',
   bad_edit_token: 'This device cannot name that solve any more.',
   hidden: 'The name of this solve was taken down: it stays Anonymous.',
+  name_changes: 'The name of this solve has been changed too often to change again.',
 };
 
 /** One challenge played on the page. */
@@ -92,7 +101,8 @@ export class ChallengePage {
   private readonly problem: ProblemSnapshot;
   private readonly board: PlayBoard;
   private readonly dialog: SolveDialog;
-  private readonly store = storage();
+  /** The player's solves, name and start token: localStorage, and memory for what it refuses. */
+  private readonly store = withMemory(storage());
   private readonly api = challengeApi(__SL_CHALLENGE_API__);
   private progress: Progress;
   private carry = false;
@@ -223,9 +233,10 @@ export class ChallengePage {
   }
 
   // whether Restart begins a new game (a new log and timer) instead of going on with this
-  // one: after a solve, and once the log is too long for any solve of it to be recorded
+  // one: after a solve, and once no solve of it can be recorded (its log too long, or begun
+  // too long ago)
   private restartIsNewGame(): boolean {
-    return this.progress.solved || logFull(this.progress);
+    return this.progress.solved || gameFull(this.progress, Date.now()) !== null;
   }
 
   // Restart, once the player says so
@@ -234,11 +245,16 @@ export class ChallengePage {
     if (!this.restartIsNewGame() && !canAct(p, '0')) {
       return;
     }
+    const newGame =
+      'A new game: the pieces go back to the start, and the timer starts again at the first move.';
+    const full = p.solved ? null : gameFull(p, Date.now());
     byId('chConfirmText').textContent = p.solved
-      ? 'A new game: the pieces go back to the start, and the timer starts again at the first move.'
-      : logFull(p)
-        ? 'A new game: the pieces go back to the start, and the timer starts again at the first move. This game has too many actions to be recorded; the new one can be.'
-        : 'The pieces go back to the start. The timer keeps running, and the moves so far stay in this game’s record.';
+      ? newGame
+      : full === 'log'
+        ? `${newGame} This game has too many actions to be recorded; the new one can be.`
+        : full === 'time'
+          ? `${newGame} This game began over a year ago, too long ago to be recorded; the new one can be.`
+          : 'The pieces go back to the start. The timer keeps running, and the moves so far stay in this game’s record.';
     byId<HTMLDialogElement>('chConfirm').showModal();
   }
 
@@ -287,9 +303,10 @@ export class ChallengePage {
   // the dialog's view of the game on the board, whose solve is `kept` (undefined: none kept)
   private viewOf(kept: KeptSolve | undefined): DialogView {
     const p = this.progress;
-    const base = { moves: countedMoves(p), ms: elapsed(p, Date.now()) };
-    if (!recordable(this.challenge, p)) {
-      return { ...base, state: { kind: 'unrecorded', why: logFull(p) ? 'log' : 'moves' } };
+    const now = Date.now();
+    const base = { moves: countedMoves(p), ms: elapsed(p, now) };
+    if (!recordable(this.challenge, p, now)) {
+      return { ...base, state: { kind: 'unrecorded', why: gameFull(p, now) ?? 'moves' } };
     }
     if (kept === undefined) {
       return { ...base, state: { kind: 'sending' } };
@@ -332,7 +349,7 @@ export class ChallengePage {
       return;
     }
     this.dialog.open(this.viewOf(undefined), lastName(this.store));
-    if (!recordable(this.challenge, p)) {
+    if (!recordable(this.challenge, p, Date.now())) {
       return;
     }
     // a solve in the first seconds waits for the start token asked for at the first move
@@ -345,6 +362,8 @@ export class ChallengePage {
       app: __SL_CHALLENGE_APP__,
       log: [...p.log],
       t: [...p.t],
+      // kept with the pending record and sent every time, untimed too (api.ts)
+      resendKey: newResendKey(),
     };
     const token = keptToken(this.store, this.challenge, game);
     if (token !== undefined) {
@@ -446,8 +465,8 @@ export class ChallengePage {
       return;
     }
     const mine = this.current();
-    if (mine === undefined && recordable(this.challenge, this.progress)) {
-      // solved here but never kept (storage refused it): sent now
+    if (mine === undefined && recordable(this.challenge, this.progress, Date.now())) {
+      // solved here but never kept: sent now
       void this.solvedNow();
       return;
     }
@@ -501,15 +520,19 @@ export class ChallengePage {
   private render(): void {
     const p = this.progress;
     const moves = countedMoves(p);
+    const full = gameFull(p, Date.now());
     byId('chMoves').innerHTML = `<b>${String(moves)}</b> ${moves === 1 ? 'move' : 'moves'}`;
     byId<HTMLButtonElement>('chUndo').disabled = !canAct(p, 'u');
     byId<HTMLButtonElement>('chRedo').disabled = !canAct(p, 'r');
     byId<HTMLButtonElement>('chRestart').disabled = !this.restartIsNewGame() && !canAct(p, '0');
     const over = byId('chOver');
-    over.hidden = recordable(this.challenge, p);
-    over.textContent = logFull(p)
-      ? `Over ${MAX_LOG.toLocaleString('en-US')} actions: this game will not be recorded. Restart begins a new one`
-      : `Over ${String(this.challenge.recordLimit)} moves: this solve will not be recorded`;
+    over.hidden = recordable(this.challenge, p, Date.now());
+    over.textContent =
+      full === 'log'
+        ? `Over ${MAX_LOG.toLocaleString('en-US')} actions: this game will not be recorded. Restart begins a new one`
+        : full === 'time'
+          ? 'Begun over a year ago: this game will not be recorded. Restart begins a new one'
+          : `Over ${String(this.challenge.recordLimit)} moves: this solve will not be recorded`;
     byId('chYours').hidden = !p.solved;
     const solved = byId('chSolved');
     solved.hidden = !p.solved;

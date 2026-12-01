@@ -34,7 +34,8 @@ tests), and its leaderboard spec, with the API's three seeded solves
 (about 2 s more before it answers), brings `just challenge-e2e` to 14 s
 (12 tests; 7 s for the leaderboard spec alone); the Checkpoint's fixes
 add 7 unit tests (`just app-test` 50 s, 952 tests) and 15 of the API's
-(73, still 5 s). The gate's tables below are still those of
+(73, still 5 s), then the page's side 58 unit tests (`just app-test` 50
+s, 1010 tests) and 5 specs (`just challenge-e2e` 18 s, 17 tests). The gate's tables below are still those of
 2026-11-27.
 
 ## The suites
@@ -54,7 +55,7 @@ add 7 unit tests (`just app-test` 50 s, 952 tests) and 15 of the API's
 | Regression text | `just regress-text --tier all` | 18 s | the CLI's text output against the recorded runs, byte for byte |
 | Check | `just check` | 255 s (4.3 min) * | the names guard, then clang-tidy over every C++ source (226 files on 2026-11-27) |
 | Web static checks | `just app-check` | 16 s | tsc, ESLint, Prettier |
-| Web unit and engine tests | `just app-test` | 48 s † | Vitest: the unit tests and the tests against the release engine |
+| Web unit and engine tests | `just app-test` | 50 s † | Vitest: the unit tests and the tests against the release engine |
 | Challenge rules parity, long | `cd web && CHALLENGE_PARITY_GAMES=200 npx vitest run tests/engine/challenge-parity.test.ts` | 354 s (5.9 min) † | on request: 200 games a board (10 in `just app-test`) of the challenge's TypeScript rules against the engine's; the time grows with the games |
 | End to end | `just app-e2e` | 150 s (2.5 min) | every Playwright spec, 161 tests, side by side |
 | End to end, timed | `just app-e2e-timed` | 6 s | the one perf test, alone |
@@ -64,7 +65,7 @@ add 7 unit tests (`just app-test` 50 s, 952 tests) and 15 of the API's
 | Site demo | `just site-demo` | 35 s * | the demo rebuilt: the engine as WebAssembly under the renderer (needs Emscripten); after any change to `core/`, `engine/`, `api/` or `web/src` |
 | Site demo, check | `just site-demo --check` | 41 s * | the demo built, then driven in Chrome through its tabs and every puzzle type's example, failing on a page error |
 | Challenge page | `just challenge-build` | 0.4 s † | the website's challenge page built into `site/public/challenge/play/` with its manifest; after any change to what its entry imports (`--test`: the specs' build, in `web/out-challenge-test/`) |
-| Challenge page specs | `just challenge-e2e` | 14 s † | a `--test` build of the page in Chrome beside an API of its own (`wrangler dev --local`, scratch state; `just challenge-api-install` first): the test challenge solved with the mouse, and with touch and Carry; Undo, Redo, Restart, a reload; the record limit's line; a game with a full log begun again; an unknown id; a solve recorded, ranked and named in the congratulations dialog, the API out of reach and the pending solve sent once on the next visit, a solve past the limit not sent; axe-core on the dialog; the leaderboards over three seeded solves (their order, a hidden name, "Your best", an empty board, the API out of reach) and a replay played to the goal, stepped and downloaded |
+| Challenge page specs | `just challenge-e2e` | 18 s † | a `--test` build of the page in Chrome beside an API of its own (`wrangler dev --local`, scratch state; `just challenge-api-install` first): the test challenge solved with the mouse, and with touch and Carry; Undo, Redo, Restart, a reload; the record limit's line; a game with a full log, or begun over a year ago, begun again; an unknown id; a solve recorded, ranked and named in the congratulations dialog, the API out of reach and the pending solve sent once on the next visit, a solve past the limit not sent, an untimed solve's lost reply sent again with its resend key, a browser without localStorage; axe-core on the dialog; the leaderboards over three seeded solves (their order, a hidden name, "Your best", one request for the boards of ten, an empty board, the API out of reach) and a replay played to the goal, stepped and downloaded |
 | Challenge API | `just challenge-api-test` | 5 s † | `site/challenge-api`: tsc, ESLint, Prettier (3 s), then 73 tests inside workerd with a local D1 and R2 (1 s): solves verified and stored, every refusal, the tokens, names, the leaderboards' order and what a read costs in rows of D1, CORS, the limits; nothing of Cloudflare's is reached (`just challenge-api-install` first, once) |
 | Challenge API, CPU | `just challenge-api-cpu` | 52 s † | on request, alone: the longest records the format allows timed in new workerd isolates against the free plan's 10 ms of CPU a request (decision 0052); after a change to the challenge's rules, `solve-format.ts` or the API's `solves.ts`, and a wrangler upgrade |
 | BurrTools comparison | `just burrtools-compare` | 7 s | speed and counts against upstream on every puzzle both can solve, best of 3, 1 and 10 threads |

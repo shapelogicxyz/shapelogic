@@ -7,9 +7,12 @@
 // refused), the last name typed, and the start token of the game in
 // progress. A pending entry holds its record, so a solve that could not be
 // sent is sent again on the next visit. A game is known by the wall clock
-// of its first move (progress.ts's t0). Every access is in a try/catch: a
-// browser that refuses storage keeps nothing and loses nothing else. Stage
-// 7's "Your best" reads the recorded entries. Platform-free: the store is
+// of its first move (progress.ts's t0). Every access is in a try/catch,
+// and the page's store keeps in memory what storage refused (withMemory):
+// in a browser that refuses localStorage the start token and the solve's
+// answer last as long as the page, so a solve is timed and can be named
+// (the Checkpoint's finding 6), and only a reload loses them. Stage 7's
+// "Your best" reads the recorded entries. Platform-free: the store is
 // passed in.
 
 import type { Challenge } from './challenges.ts';
@@ -58,6 +61,53 @@ export const MAX_KEPT = 200;
 export const MAX_PENDING = 10;
 
 const STATES = new Set(['pending', 'recorded', 'refused']);
+
+/**
+ * A store over `backing` (the page's localStorage, or null where the
+ * browser refuses it) that keeps in memory what `backing` refused to
+ * write, and reads it back from there: so a page whose storage is refused
+ * or full still knows, until it is left, the start token it was given and
+ * what became of its solve. A key `backing` took is read from `backing`
+ * again (another tab may write it).
+ */
+export function withMemory(backing: KeyValue | null): KeyValue {
+  // what backing refused: a value, or null for a key removed
+  const kept = new Map<string, string | null>();
+  return {
+    getItem(key) {
+      if (kept.has(key)) {
+        return kept.get(key) ?? null;
+      }
+      try {
+        return backing?.getItem(key) ?? null;
+      } catch {
+        return null;
+      }
+    },
+    setItem(key, value) {
+      try {
+        if (backing === null) {
+          throw new Error('no storage');
+        }
+        backing.setItem(key, value);
+        kept.delete(key);
+      } catch {
+        kept.set(key, value);
+      }
+    },
+    removeItem(key) {
+      try {
+        if (backing === null) {
+          throw new Error('no storage');
+        }
+        backing.removeItem(key);
+        kept.delete(key);
+      } catch {
+        kept.set(key, null);
+      }
+    },
+  };
+}
 
 const isNumber = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 const optional = (v: unknown, type: 'string' | 'number' | 'boolean'): boolean =>

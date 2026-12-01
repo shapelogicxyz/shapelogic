@@ -16,7 +16,7 @@ import {
   countedMoves,
   elapsed,
   freshProgress,
-  logFull,
+  gameFull,
   ordinal,
   progressText,
   recordable,
@@ -26,6 +26,7 @@ import {
 import type { Progress } from '../../../src/challenge/progress.ts';
 import {
   MAX_LOG,
+  MAX_MS,
   MIN_MOVE_MS,
   parseRecord,
   pathOf,
@@ -136,20 +137,54 @@ describe('progress', () => {
       actions.push(actions.length % 2 === 1 ? 'u' : 'r');
     }
     let p = play(actions);
+    const now = T0 + 1000 * MAX_LOG;
     expect(p.log.length).toBe(MAX_LOG);
-    expect(logFull(p)).toBe(false);
-    expect(recordable(challenge, p)).toBe(true);
+    expect(gameFull(p, now)).toBe(null);
+    expect(recordable(challenge, p, now)).toBe(true);
     const last = actions.length % 2 === 1 ? 'u' : 'r';
-    p = act(problem, p, last, T0 + 1000 * MAX_LOG);
+    p = act(problem, p, last, now);
     expect(p.log.length).toBe(MAX_LOG + 1);
-    expect(logFull(p)).toBe(true);
-    expect(recordable(challenge, p)).toBe(false);
+    expect(gameFull(p, now)).toBe('log');
+    expect(recordable(challenge, p, now)).toBe(false);
     // the counted moves are within the limit all the while, and Undo does not help
     expect(countedMoves(p)).toBeLessThanOrEqual(1);
-    const undone = act(problem, p, canAct(p, 'u') ? 'u' : 'r', T0 + 1000 * (MAX_LOG + 1));
-    expect(recordable(challenge, undone)).toBe(false);
+    const undone = act(problem, p, canAct(p, 'u') ? 'u' : 'r', now + 1000);
+    expect(recordable(challenge, undone, now + 1000)).toBe(false);
     // a game begun again has room
-    expect(logFull(freshProgress(problem))).toBe(false);
+    expect(gameFull(freshProgress(problem), now)).toBe(null);
+  });
+
+  it('is full once its first move is further back than a record may reach (MAX_MS)', () => {
+    // two moves of the solution, the game left open
+    const p = play(SOLUTION.slice(0, 2));
+    const last = T0 + 1000;
+    expect(gameFull(p, last + 60_000)).toBe(null);
+    expect(gameFull(p, T0 + MAX_MS)).toBe(null);
+    // a year and a day on: not recordable before any action, nor after one
+    const late = T0 + MAX_MS + 1;
+    expect(gameFull(p, late)).toBe('time');
+    expect(recordable(challenge, p, late)).toBe(false);
+    const solved = act(problem, p, SOLUTION[2] ?? 'u', late);
+    expect(solved.solved).toBe(true);
+    expect(solved.t.at(-1)).toBe(MAX_MS + 1);
+    expect(gameFull(solved, late)).toBe('time');
+    expect(recordable(challenge, solved, late + 5000)).toBe(false);
+    // as the server would have it: the record is no record
+    const record = parseRecord({
+      format: 'shapelogic-challenge-solve',
+      version: 1,
+      challenge: challenge.id,
+      puzzle: challenge.puzzle,
+      app: '0.0.0',
+      log: solved.log,
+      t: solved.t,
+    });
+    expect(record).toMatchObject({ reason: 'bad_record' });
+    // a solve within the year is recordable, whenever it is looked at after
+    const inTime = act(problem, p, SOLUTION[2] ?? 'u', T0 + MAX_MS);
+    expect(recordable(challenge, inTime, T0 + 3 * MAX_MS)).toBe(true);
+    // a game begun again has its year
+    expect(gameFull(freshProgress(problem), late)).toBe(null);
   });
 
   it('is recordable within the record limit, and again after Undo', () => {
@@ -163,11 +198,11 @@ describe('progress', () => {
       [2, 0, 1],
     ];
     const p = play(six.slice(0, 5));
-    expect(recordable(challenge, p)).toBe(true);
+    expect(recordable(challenge, p, T0 + 9000)).toBe(true);
     const over = play(six);
     expect(countedMoves(over)).toBe(6);
-    expect(recordable(challenge, over)).toBe(false);
-    expect(recordable(challenge, act(problem, over, 'u', T0 + 9000))).toBe(true);
+    expect(recordable(challenge, over, T0 + 9000)).toBe(false);
+    expect(recordable(challenge, act(problem, over, 'u', T0 + 9000), T0 + 9000)).toBe(true);
   });
 
   it('is kept as text and read back, solved or not', () => {

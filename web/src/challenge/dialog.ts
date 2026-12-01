@@ -16,6 +16,7 @@ import { movesText } from '../renderer/play/game.ts';
 import { byId } from '../renderer/shell/dom.ts';
 import type { Challenge } from './challenges.ts';
 import { clockText, ordinal } from './progress.ts';
+import type { FullWhy } from './progress.ts';
 import { MAX_LOG } from './solve-format.ts';
 
 /** What became of the solve, as the dialog says it. */
@@ -28,8 +29,8 @@ export type DialogState =
   | { kind: 'unreachable'; status: number }
   /** Refused for good. */
   | { kind: 'refused'; reason: string }
-  /** Past the record limit (`moves`) or the log's (`log`): never sent. */
-  | { kind: 'unrecorded'; why: 'moves' | 'log' };
+  /** Past the record limit (`moves`), the log's (`log`) or the time's (`time`): never sent. */
+  | { kind: 'unrecorded'; why: 'moves' | FullWhy };
 
 /** What the dialog shows. */
 export interface DialogView {
@@ -65,11 +66,19 @@ export function refusalText(reason: string): string {
 }
 
 /** The dialog's line for an unrecorded solve. */
-function unrecordedText(challenge: Challenge, why: 'moves' | 'log'): string {
-  return why === 'log'
-    ? `Games of over ${MAX_LOG.toLocaleString('en-US')} actions are not recorded on the leaderboard.`
-    : `Solves over ${challenge.recordLimit.toLocaleString('en-US')} moves are not recorded on the leaderboard.`;
+function unrecordedText(challenge: Challenge, why: 'moves' | FullWhy): string {
+  switch (why) {
+    case 'log':
+      return `Games of over ${MAX_LOG.toLocaleString('en-US')} actions are not recorded on the leaderboard.`;
+    case 'time':
+      return 'Games of over a year from the first move are not recorded on the leaderboard.';
+    case 'moves':
+      return `Solves over ${challenge.recordLimit.toLocaleString('en-US')} moves are not recorded on the leaderboard.`;
+  }
 }
+
+/** A note's text: a sentence, or its parts with a name apart. */
+type NoteText = string | readonly (string | { name: string })[];
 
 /** The note under the name field when nothing is wrong. */
 const NAME_NOTE =
@@ -150,8 +159,9 @@ export class SolveDialog {
       state.kind === 'refused' || state.kind === 'unrecorded' || this.saved ? 'Close' : 'Skip';
   }
 
-  // the note under the name field when nothing is wrong
-  private nameNote(state: DialogState): string {
+  // the note under the name field when nothing is wrong; a name in it is its own part, drawn
+  // in a <bdi> so a right-to-left name keeps the sentence around it in its order
+  private nameNote(state: DialogState): NoteText {
     if (state.kind !== 'recorded') {
       return `${NAME_NOTE} It can be saved once the solve is recorded.`;
     }
@@ -159,8 +169,8 @@ export class SolveDialog {
       return NAME_NOTE;
     }
     return this.saved
-      ? `Saved: your solve is listed as ${state.name}.`
-      : `Listed as ${state.name}. You can change it for a day.`;
+      ? ['Saved: your solve is listed as ', { name: state.name }, '.']
+      : ['Listed as ', { name: state.name }, '. You can change it for a day.'];
   }
 
   // the line that says what became of the solve
@@ -186,9 +196,18 @@ export class SolveDialog {
   }
 
   // the line under the name field; `bad` marks the field invalid
-  private note(text: string, bad: boolean): void {
+  private note(text: NoteText, bad: boolean): void {
     const note = byId('chNameNote');
-    note.textContent = text;
+    note.replaceChildren(
+      ...(typeof text === 'string' ? [text] : text).map((part) => {
+        if (typeof part === 'string') {
+          return part;
+        }
+        const bdi = document.createElement('bdi');
+        bdi.textContent = part.name;
+        return bdi;
+      }),
+    );
     note.dataset.bad = bad ? '1' : '0';
     byId('chName').setAttribute('aria-invalid', String(bad));
   }
