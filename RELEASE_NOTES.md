@@ -4,6 +4,19 @@ The changes in each ShapeLogic release, newest first. The installers for every
 release are on the [GitHub releases page](https://github.com/shapelogicxyz/shapelogic/releases),
 and [Install](https://shapelogic.xyz/docs/install/) says which file to download.
 
+## [ShapeLogic v2.2](https://github.com/shapelogicxyz/shapelogic/releases/tag/v2.2) (1 December 2026)
+
+### What's new
+
+- **The 8 Heart challenge.** The website has a new [challenge](https://shapelogic.xyz/challenge/): the three boards of Minoru Abe's 8 Heart, a nested sliding puzzle, to play in your browser with nothing to install, with the puzzle's own pictures and wooden tray. People have solved these boards by hand; no computer has found an optimal solution with a breadth-first search. Moves are counted as the Solver counts them, and each board has a leaderboard of the fewest moves: every solve of up to 1,000 moves is recorded, and any solve on a leaderboard can be replayed move by move or downloaded as a `.slmoves` file to watch in the Play tab. Read the [guide page](https://shapelogic.xyz/docs/challenge/).
+- **Efficiency mode for long sliding searches.** Some sliding puzzles have so many pieces and moves that a search fills the disk long before it reaches the goal. Turn on **Efficiency mode** in the Solver tab (with **Allow Nested Slides**, on a puzzle whose every piece has a goal) and the search keeps only its newest three moves at each end on disk; when the two ends meet, it finds the shortest path through that point as two smaller searches. On boards made of whole cells each arrangement takes half the memory. A search paused without the mode can be carried on in it.
+- **An offload folder for the oldest moves.** Choose a folder on a second disk in **Settings ▸ General ▸ Offload folder**, and a big sliding search moves its older moves there once the cache folder's disk is full. When the next move won't fit and no offload folder is set, ShapeLogic offers to choose one instead of stopping.
+- **A signed Windows installer.** The Windows installer and the app are now signed through Microsoft's Artifact Signing, so Windows shows ShapeLogic's publisher when you install it.
+- **Help when ShapeLogic can't start.** If its engine can't start, the window now says why and what to try, with **Try Again**, **Copy Details** and **View Logs**. **Help ▸ Copy Diagnostics** puts a report on the clipboard for a bug report (on Windows, with what Microsoft Defender and Smart App Control recorded about ShapeLogic's files), and a new [guide page](https://shapelogic.xyz/docs/windows-troubleshooting/) covers problems on Windows.
+- **Steadier windows.** A window whose page crashes reloads and opens its puzzle again, and one that stops responding asks what to do. The step-by-step explorer's **Placements** and **Step** views show a long preparation with a **Cancel**, and **Pause** and **Abort** now stop a matrix build at once.
+
+Many small bug fixes and improvements.
+
 ## [ShapeLogic v2.1](https://github.com/shapelogicxyz/shapelogic/releases/tag/v2.1) (23 November 2026)
 
 ### What's new
