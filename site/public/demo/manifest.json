@@ -1,5 +1,5 @@
 {
-  "version": "2.1.0",
+  "version": "2.2.0",
   "inputs": [
     "CMakeLists.txt",
     "CMakePresets.json",
@@ -14,5 +14,5 @@
     "site/public/examples/demo"
   ],
   "hash": "4b204f8c1ad6066d5ffc296d730263dc35b21b87d11546c986b0dd7aaf8233b3",
-  "built": "2026-12-02T07:12:26.931Z"
+  "built": "2026-12-02T08:34:09.359Z"
 }
