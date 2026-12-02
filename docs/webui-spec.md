@@ -519,9 +519,11 @@ where the problem's counts are.
   mirrored); above the Solver type, **Automatically use optimized paths**
   (decision 0029), off, which the original did not have: with it the
   stops are held to the grid a board of blocks fits; with it off, Solve
-  asks first when the board fits one (`sliding.gridAdvice`: the grid and
-  the stops it leaves; **Use Optimized Paths** for that solve, **Full
-  Search**, **Cancel** or Escape solves nothing), a result found so is "(optimized)" in
+  asks first when the board fits one (**Choose Search Type**,
+  `sliding.gridAdvice`: the grid and the stops it leaves, and each type
+  explained; for that solve **Full Search**, **Optimized Paths**, and with
+  nested slides **Efficiency Mode**, the default when its box is on;
+  **Cancel** or Escape solves nothing), a result found so is "(optimized)" in
   the problems list, and when it finds no solution the note offers **Full
   Search**; Continue goes on with optimized paths when the paused problem
   keeps a grid (`slideGrid`), whatever the switch says now, and asks first

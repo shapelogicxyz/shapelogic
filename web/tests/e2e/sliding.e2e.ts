@@ -1383,10 +1383,11 @@ test('optimized paths: asked about before a solve, the full search offered when 
     // Solve asks; with optimized paths there is no solution, and the full
     // search offered in its place finds the four moves
     await runButton(page, 'start');
-    const ask = page.locator('#optimizedPaths');
-    await expect(ask).toContainText('This board fits a 2-cell grid.');
+    const ask = page.locator('#searchType');
+    await expect(ask.locator('h3')).toHaveText('Choose Search Type');
+    await expect(ask).toContainText('This board fits a 2-cell grid');
     await expect(ask).toContainText('Automatically use optimized paths');
-    await page.click('#optimizedPaths [data-x="optimized"]');
+    await page.click('#searchType [data-x="optimized"]');
     const none = page.locator('#optimizedNoPath');
     await expect(none).toContainText('2-cell grid, none reaches the goal');
     await page.click('#optimizedNoPath [data-x="full"]');
@@ -1406,7 +1407,7 @@ test('optimized paths: asked about before a solve, the full search offered when 
     // and so with its Cancel button, the first
     await runButton(page, 'start');
     await expect(ask.locator('[data-x]').first()).toHaveAttribute('data-x', 'cancel');
-    await page.click('#optimizedPaths [data-x="cancel"]');
+    await page.click('#searchType [data-x="cancel"]');
     await expect(ask).toHaveCount(0);
     await solverSettled(page);
     expect((await found()).solutions).toBe(1);
@@ -1501,7 +1502,7 @@ test('a search paused in v1.8.1: Continue asks first, Abort then Solve searches 
     // unsolved again: no solution count (the folder stays until Solve replaces it)
     expect(await found(p)).toMatchObject({ solutions: null });
     await runButton(page, 'start');
-    await page.click('#optimizedPaths [data-x="optimized"]');
+    await page.click('#searchType [data-x="optimized"]');
     await runEnded(page, 'finished');
     await expect(page.locator(`#slvProbs .row[data-id="${p}"] .st`)).toHaveText(
       '3 moves (optimized)',
@@ -1592,7 +1593,7 @@ test('a paused search whose saved search is deleted: Continue becomes Solve', as
     p = await open(false);
     await startsOver();
     await runButton(page, 'start');
-    await page.click('#optimizedPaths [data-x="optimized"]');
+    await page.click('#searchType [data-x="optimized"]');
     await runEnded(page, 'finished');
     await expect(page.locator(`#slvProbs .row[data-id="${p}"] .st`)).toHaveText(
       '3 moves (optimized)',

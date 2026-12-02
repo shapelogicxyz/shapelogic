@@ -2,8 +2,8 @@
 //
 // The Solver's questions and notes around a run (cleanup item 13.2): a
 // sliding or stacking run's note at its end, with Full Search after
-// optimized paths found nothing (decision 0029); at Solve, whether to use
-// optimized paths; at Continue, the mode the paused search was saved in
+// optimized paths found nothing (decision 0029); at Solve, the search type
+// (full, optimized paths, Efficiency mode); at Continue, the mode the paused search was saved in
 // (Efficiency mode), whether to carry one saved with it off on in it, and
 // whether to carry on a search an earlier version saved from the start
 // alone (decision 0033); after a run's end,
@@ -18,6 +18,7 @@ import type { Methods, SolveOptions } from '../../engine/api.generated.ts';
 import { EngineError } from '../../engine/errors.ts';
 import type { Store } from '../state/store.ts';
 import { askChoice, tell, VIEW_LOGS } from '../shell/dialog.ts';
+import type { DialogButton } from '../shell/dialog.ts';
 import { prefs } from '../shell/prefs.ts';
 import { chooseCacheFolder, chooseOffloadFolder, useOffloadWhenFull } from '../shell/settings.ts';
 import { flash, reportError } from '../shell/status.ts';
@@ -25,6 +26,8 @@ import { LABEL } from './option-text.ts';
 import { offloadOfferText } from './offload-offer.ts';
 import type { OffloadPlace, SlideDiskStop } from './offload-offer.ts';
 import { noteIsTrouble } from './problem-note.ts';
+import { searchTypeText } from './search-type.ts';
+import type { SearchType } from './search-type.ts';
 import { continueMode, withEfficiency } from './settings.ts';
 import type { Family } from './settings.ts';
 
@@ -343,42 +346,59 @@ export class RunQuestions {
   /**
    * Solve on a sliding puzzle whose Automatically use optimized paths is
    * off (decision 0029): when the board fits a grid (sliding.gridAdvice),
-   * whether this solve should hold the stops to it. True to use it, false
-   * for the full search (and when the board fits none), null when the
-   * question was canceled.
+   * which search this solve makes: every stop, the grid's stops, or, with
+   * nested slides, Efficiency mode (decision 0049) on the grid's stops.
+   * 'full' too when the board fits no grid; null when the question was
+   * canceled. `options` are the Solver's: nested slides decide whether
+   * Efficiency mode is offered, and its box which choice is the default.
    */
-  async askOptimizedPaths(problem: string): Promise<boolean | null> {
+  async askSearchType(problem: string, options: SolveOptions): Promise<SearchType | null> {
     let advice;
     try {
       advice = await this.host.store.engine.call('sliding.gridAdvice', { problem });
     } catch (e) {
       reportError(e, 'The board could not be looked at for optimized paths');
-      return false;
+      return 'full';
     }
     if (advice.grid === 0) {
-      return false;
+      return 'full';
+    }
+    const nested = options.sliding?.nestedSlides === true;
+    const pick: SearchType =
+      nested && options.sliding?.efficiency === true ? 'efficiency' : 'optimized';
+    const buttons: DialogButton[] = [
+      { key: 'cancel', label: 'Cancel', tip: 'Solve nothing' },
+      {
+        key: 'full',
+        label: 'Full Search',
+        tip: 'Search every stop: the fewest moves, or proof that there is no solution',
+      },
+      {
+        key: 'optimized',
+        label: 'Optimized Paths',
+        tip: 'Search only the stops on the grid, for this solve',
+      },
+    ];
+    if (nested) {
+      buttons.push({
+        key: 'efficiency',
+        label: 'Efficiency Mode',
+        tip: 'Search the stops on the grid in Efficiency mode, for this solve',
+      });
+    }
+    for (const b of buttons) {
+      if (b.key === pick) {
+        b.kind = 'pri';
+        b.default = true;
+      }
     }
     const k = await askChoice(
-      'optimizedPaths',
-      'Use Optimized Paths?',
-      `This board fits a ${String(advice.grid)}-cell grid. With optimized paths every piece stops only on it: blocks on its lines, smaller pieces where they fit in a block’s hole or where they start or end. The pieces can then stop in ${advice.gridStops.toLocaleString('en-US')} places instead of ${advice.stops.toLocaleString('en-US')}.\n\nThe search is far smaller and faster, but a solution it finds may have more moves than the fewest, and if it finds none a full search may still find one.\n\nTo use optimized paths without being asked, turn on ${LABEL.optimizedPaths} in the Search Options.`,
-      [
-        { key: 'cancel', label: 'Cancel', tip: 'Solve nothing' },
-        {
-          key: 'full',
-          label: 'Full Search',
-          tip: 'Search every stop: the fewest moves, or proof that there is no solution',
-        },
-        {
-          key: 'optimized',
-          label: 'Use Optimized Paths',
-          kind: 'pri',
-          default: true,
-          tip: 'Search only the stops on the grid, for this solve',
-        },
-      ],
+      'searchType',
+      'Choose Search Type',
+      searchTypeText(advice.grid, advice.stops, advice.gridStops, nested),
+      buttons,
     );
-    return k === null || k === 'cancel' ? null : k === 'optimized';
+    return k === 'full' || k === 'optimized' || k === 'efficiency' ? k : null;
   }
 
   /**

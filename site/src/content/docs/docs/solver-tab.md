@@ -224,10 +224,14 @@ symmetry and color ones:
   hours can take seconds. The cost is that a solution it finds may have more
   moves than the fewest. And when it finds none, a full search may still
   find one, since some puzzles need a block parked part of the way. Off (the
-  default), **Solve** first asks whenever the board fits such a grid. It
-  names the grid and how many places the pieces can stop in with it and
-  without it. **Use Optimized Paths** uses the grid for that solve only, and
-  **Full Search** searches every stop; **Cancel** solves nothing. A result found this way is marked
+  default), **Solve** first asks whenever the board fits such a grid, in
+  **Choose Search Type**. It names the grid and how many places the pieces
+  can stop in with it and without it, and explains each type, for that
+  solve only: **Full Search** searches every stop, **Optimized Paths** uses
+  the grid, and, with **Allow Nested Slides**, **Efficiency Mode** uses the
+  grid in Efficiency mode (below); **Cancel** solves nothing. The button
+  picked first is Efficiency Mode when its box is on, else Optimized
+  Paths. A result found this way is marked
   *(optimized)* in the problems list, and is saved that way. When optimized
   paths find no solution, the message offers **Full Search**. A board that
   fits no grid is always searched in full.

@@ -62,6 +62,7 @@ import { Player } from './player.ts';
 import type { SlideHalf, SlidePhase } from './performance.ts';
 import { RunCard } from './run-card.ts';
 import { RunQuestions } from './run-questions.ts';
+import { withSearchType } from './search-type.ts';
 import { emptyText, statusLine, tagHtml } from './run-text.ts';
 import { openPlacements } from '../entities/placements-dialog.ts';
 import {
@@ -1159,13 +1160,11 @@ export class SolverWorkspace {
           options = withOptimizedPaths(options, true);
         }
       } else {
-        const use = await this.questions.askOptimizedPaths(problem);
-        if (use === null || problem !== this.current || this.busyNow()) {
+        const type = await this.questions.askSearchType(problem, options);
+        if (type === null || problem !== this.current || this.busyNow()) {
           return;
         }
-        if (use) {
-          options = withOptimizedPaths(options, true);
-        }
+        options = withSearchType(options, type);
       }
     }
     if (this.sliding && kind === 'continue') {

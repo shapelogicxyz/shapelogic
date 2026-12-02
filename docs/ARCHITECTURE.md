@@ -789,6 +789,7 @@ Files in `web/src/renderer/solver/`:
 - `player.ts`: `Player`, the disassembly player.
 - `poses.ts`: `PoseTrack`, a playback's poses in chunks, interpolated (DOM-free).
 - `offload-offer.ts`: the words of the offer to keep a sliding search going with the offload folder when its next move does not fit the cache disk (decision 0051).
+- `search-type.ts`: the words of Choose Search Type, Solve's question on a sliding board that fits a grid (full search, optimized paths, and with nested slides Efficiency mode), and the options each choice sends.
 - `problem-note.ts`: the note beside each problem in the Solver's list.
 - `run-card.{ts,css}`: the left card: problems, options, the run.
 - `run-questions.ts`: `RunQuestions`: a run's note at its end, Full Search, optimized paths, Continue in the mode the search was saved in (Efficiency mode, `askContinue`), a search from the start alone, a cache folder that cannot be written, the offload folder offered at a disk stop and at Continue after it (`offerOffload`, decision 0051).
