@@ -8,10 +8,11 @@
     "engine",
     "api",
     "web/src",
+    ":(exclude)web/src/challenge",
     "web/demo.vite.config.ts",
     "web/package-lock.json",
     "site/public/examples/demo"
   ],
-  "hash": "3aa5f63be2aa4362ae2735e975fcd8a6bbad58357e828e65a1ba6373bc23bb6e",
-  "built": "2026-12-01T06:26:22.697Z"
+  "hash": "4b204f8c1ad6066d5ffc296d730263dc35b21b87d11546c986b0dd7aaf8233b3",
+  "built": "2026-12-02T07:12:26.931Z"
 }
