@@ -81,6 +81,49 @@ import '../styles/landing.css';
 
       <section class="blog" aria-labeledby="news-heading">
         <h2 class="blog-heading" id="news-heading">News</h2>
+        <article class="post" aria-labeledby="post-v2-2">
+          <p class="post-meta">
+            <time datetime="2026-12-01">1 December 2026</time> · Release
+          </p>
+          <h3 id="post-v2-2">ShapeLogic v2.2: the 8 Heart challenge and Efficiency mode</h3>
+          <p>
+            Version 2.2 comes with a puzzle challenge on this website, a way through sliding searches
+            too big for the disk, and the first signed Windows installer.
+          </p>
+          <ul>
+            <li>
+              <strong>The 8 Heart challenge.</strong> Three sliding block puzzles by Minoru Abe to play
+              in your browser, each with a leaderboard of the fewest moves. People have solved these
+              boards by hand; no computer has found an optimal solution with a breadth-first search.
+              How few moves does each one take? <a href="/challenge/">Take the challenge</a>.
+            </li>
+            <li>
+              <strong>Efficiency mode.</strong> A sliding search that would fill the disk long before
+              the goal keeps only its newest moves at each end, and finds the path through the point
+              where they meet as two smaller searches.
+            </li>
+            <li>
+              <strong>An offload folder.</strong> Point ShapeLogic at a second disk, and a big sliding
+              search moves its older moves there once the first disk is full.
+            </li>
+            <li>
+              <strong>A signed Windows installer.</strong> The installer and the app are signed, so
+              Windows shows who published them.
+            </li>
+            <li>
+              <strong>Help when it won't start.</strong> The window says why the engine could not
+              start and what to try, and <strong>Help ▸ Copy Diagnostics</strong> gathers a report.
+            </li>
+          </ul>
+          <p>
+            Read more in <a href="/docs/solver-tab/">Solver Tab</a> and
+            <a href="/docs/challenge/">8 Heart Challenge</a>. Many small bug fixes and
+            improvements.
+          </p>
+          <p>
+            <a href="https://github.com/shapelogicxyz/shapelogic/releases/latest">Release notes and downloads on GitHub</a>
+          </p>
+        </article>
         <article class="post" aria-labeledby="post-v2-1">
           <p class="post-meta">
             <time datetime="2026-11-23">23 November 2026</time> · Release
