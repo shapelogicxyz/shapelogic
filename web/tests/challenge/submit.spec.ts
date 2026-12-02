@@ -149,7 +149,7 @@ test('a solve is recorded and ranked, and named from the dialog', async ({ page,
   const dialog = page.locator('#chDone');
   await expect(dialog).toBeVisible();
   await expect(page.locator('#chDoneTitle')).toHaveText('Solved in 3 moves');
-  await expect(page.locator('#chDoneTime')).toHaveText(/^Your time: \d+:\d\d\.$/);
+  await expect(page.locator('#chDoneTime')).toHaveText(/^Solve time: \d+:\d\d$/);
   await expect(page.locator('#chName')).toBeFocused();
   // timed: the start token came at the first move
   await expect(page.locator('#chDoneStatus')).toHaveText(RANKED);
@@ -246,6 +246,8 @@ test('a solve past the record limit is neither sent nor named; its moves downloa
   await play(page, SOLVE_6);
   await expect(page.locator('#chDone')).toBeVisible();
   await expect(page.locator('#chDoneTitle')).toHaveText('Solved in 6 moves');
+  // not sent, but its solve time is said as for any solve
+  await expect(page.locator('#chDoneTime')).toHaveText(/^Solve time: \d+:\d\d$/);
   await expect(page.locator('#chDoneStatus')).toHaveText(
     'Solves over 5 moves are not recorded on the leaderboard.',
   );

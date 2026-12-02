@@ -28,6 +28,8 @@
     "demo": "node tools/build-demo.ts",
     "challenge": "node tools/build-challenge.ts",
     "challenge-snapshot": "node tools/challenge-snapshot.ts",
+    "challenge-look": "node tools/challenge-look.ts",
+    "challenge-goals": "node tools/challenge-goals.ts",
     "challenge-replay-time": "node tools/challenge-replay-time.ts"
   },
   "devDependencies": {

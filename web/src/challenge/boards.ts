@@ -14,8 +14,9 @@
 // (`data-rows` says what the board shows: the API serves those two pages
 // only, the first ten rows and fifty from a multiple of fifty.) Each fills
 // in with "Your best" (the player's best recorded solve, from the ids this
-// browser kept: my-solves.ts), the rows (rank, name, moves, time, date, a
-// link to the replay; the player's own marked), and "No solves recorded
+// browser kept: my-solves.ts), the rows (rank, name, moves, date, a link
+// to the replay; the player's own marked; no time, which the API still
+// sends and the record keeps: stage 11), and "No solves recorded
 // here yet" or "Leaderboard unavailable" when there are none or the API
 // cannot be reached. Every name is drawn as text, never as HTML, in a
 // <bdi>. The boards of ten rows are filled from one request, GET
@@ -31,7 +32,6 @@ import { challengeById } from './challenges.ts';
 import type { Challenge } from './challenges.ts';
 import { keptSolves } from './my-solves.ts';
 import type { KeptSolve } from './my-solves.ts';
-import { clockText } from './progress.ts';
 import {
   allStandingsOf,
   bestIds,
@@ -98,7 +98,6 @@ function table(c: Challenge, rows: readonly Row[], mine: ReadonlySet<string>): H
     ['Rank', 'num'],
     ['Name', ''],
     ['Moves', 'num'],
-    ['Time', 'num'],
     ['Date', 'date'],
     ['Replay', 'go'],
   ] as const) {
@@ -117,18 +116,12 @@ function table(c: Challenge, rows: readonly Row[], mine: ReadonlySet<string>): H
     if (mine.has(r.id)) {
       name.append(el('span', 'you', ' (you)'));
     }
-    const time = el('td', r.timed ? 'num' : 'num untimed', clockText(r.durationMs));
-    if (!r.timed) {
-      time.title = 'Untimed: the server could not time this solve';
-      time.append(el('span', 'ch-sr', ' (untimed)'));
-    }
     const go = el('td', 'go');
     go.append(link(replayUrl(c.id, r.id), 'Replay'));
     tr.append(
       el('td', 'num', String(r.rank)),
       name,
       el('td', 'num', String(r.moves)),
-      time,
       el('td', 'date', dateText(r.created)),
       go,
     );

@@ -129,6 +129,22 @@ async function ask(
   return { status: response.status, headers: response.headers, body };
 }
 
+// a reply's body as a failed check shows it: a page of Cloudflare's own
+// (the Worker did not answer: 1101 it threw, 1102 over its CPU limit) by
+// its title and error code, anything else as JSON, cut short
+function shown(body: unknown): string {
+  if (typeof body === 'string' && body.includes('<html')) {
+    const title = /<title>([^<]*)<\/title>/i.exec(body)?.[1]?.trim() ?? 'no title';
+    const code =
+      /Error code:?\s*(?:<[^>]*>\s*)*([0-9]{3,4})|cf-error-code[^>]*>\s*([0-9]{3,4})|Error\s+([0-9]{4})/i.exec(
+        body,
+      );
+    const n = code?.[1] ?? code?.[2] ?? code?.[3];
+    return `a Cloudflare page, "${title}"${n === undefined ? '' : `, error ${n}`}`;
+  }
+  return JSON.stringify(body).slice(0, 200);
+}
+
 // a reply's status and `reason`, against what was expected
 function expect(reply: Reply | null, what: string, status: number, reason?: string): boolean {
   if (reply === null) {
@@ -139,7 +155,7 @@ function expect(reply: Reply | null, what: string, status: number, reason?: stri
   check(
     ok,
     `${what}: ${String(status)}${reason === undefined ? '' : ` ${reason}`}`,
-    `${String(reply.status)} ${JSON.stringify(reply.body).slice(0, 200)}`,
+    `${String(reply.status)} ${shown(reply.body)}`,
   );
   if (reply.status === 201) {
     // a refusal accepted: say so loudly, with the row's id, so it can be found and taken off
@@ -211,11 +227,11 @@ async function main(): Promise<void> {
   // the Worker answers, with its secret set
   const health = await go('/v1/health');
   if (expect(health, 'health', 200) && health !== null) {
-    check(field(health.body, 'ok') === true, 'health: ok', JSON.stringify(health.body));
+    check(field(health.body, 'ok') === true, 'health: ok', shown(health.body));
     check(
       field(health.body, 'tokens') === true,
       'health: tokens (TOKEN_SECRET is set)',
-      JSON.stringify(health.body),
+      shown(health.body),
     );
   }
 

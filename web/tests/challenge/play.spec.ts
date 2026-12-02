@@ -2,8 +2,10 @@
 //
 // The challenge page played (docs/CHALLENGE-PLAN.md, stage 4), in Google
 // Chrome over a --test build (playwright.challenge.config.ts): the test
-// challenge's known solution dragged with the mouse, then with touch and
-// Carry; Solved, the counter and the timer; Undo, Redo and Restart; the
+// challenge's known solution dragged with the mouse, then with touch (no
+// Carry button since stage 11: look.spec.ts carries with Shift); Solved, the counter, no clock on
+// the page and the solve time in the dialog (the game's time kept from its first move); Undo, Redo
+// and Restart; the
 // game kept over a reload; the line past the record limit; a game with too
 // many actions, or begun over a year ago, begun again; an unknown id. The API is out of reach here
 // (every call to it fails): what the page sends is submit.spec.ts's.
@@ -32,6 +34,17 @@ test.beforeEach(async ({ context }) => {
 // Heart at (6,0), 1 the cup at (0,0), 2 the piece in the cup at (1,0)
 const START = '6,0,0 0,0,0 1,0,0 6,6,0 12,6,0';
 
+/** The game kept for the test challenge: when it began (null before its first move) and its log. */
+async function keptGame(page: Page): Promise<{ t0: number | null; log: unknown[] }> {
+  return page.evaluate(() => {
+    const key = Object.keys(localStorage).find((k) => k.startsWith('sl-challenge:test-nested:'));
+    return JSON.parse(localStorage.getItem(key ?? '') ?? '{"t0":null,"log":[]}') as {
+      t0: number | null;
+      log: unknown[];
+    };
+  });
+}
+
 async function open(page: Page): Promise<void> {
   await page.goto(PLAY);
   await expect(page.locator('#chBoard .pl-piece')).toHaveCount(5);
@@ -39,19 +52,18 @@ async function open(page: Page): Promise<void> {
 }
 
 async function solved(page: Page): Promise<void> {
-  await expect(page.locator('#chSolved')).toHaveText(/^Solved in 3 moves, in \d+:\d\d$/);
+  await expect(page.locator('#chSolved')).toHaveText('Solved in 3 moves');
   await expect(page.locator('#chBoard')).toHaveAttribute('data-solved', '1');
-  await expect(page.locator('#chLive')).toHaveText(/^Solved in 3 moves, in \d+:\d\d\.$/);
+  await expect(page.locator('#chLive')).toHaveText('Solved in 3 moves.');
   await expect(page.locator('#chMoves')).toHaveText('3 moves');
   await expect(page.locator('#chOver')).toBeHidden();
-  // the congratulations dialog (submit.spec.ts), closed with Esc
+  // the congratulations dialog (submit.spec.ts) says the solve time, the one place it shows;
+  // closed with Esc
   await expect(page.locator('#chDone')).toBeVisible();
+  await expect(page.locator('#chDoneTime')).toHaveText(/^Solve time: \d+:\d\d$/);
   await page.keyboard.press('Escape');
   await expect(page.locator('#chDone')).toBeHidden();
-  // the timer stopped at the solve; nothing moves any more
-  const time = await page.locator('#chTime').textContent();
-  await page.waitForTimeout(1100);
-  await expect(page.locator('#chTime')).toHaveText(time ?? '');
+  // nothing moves any more
   await expect(page.locator('#chUndo')).toBeDisabled();
   await expect(page.locator('#chRedo')).toBeDisabled();
   const before = await places(page);
@@ -64,12 +76,17 @@ test('the known solution dragged with the mouse solves the test challenge', asyn
   page.on('pageerror', (e) => errors.push(e.message));
   await open(page);
   expect(await places(page)).toBe(START);
-  await expect(page.locator('#chTime')).toHaveText('0:00');
+  // no clock on the page; the game is timed from its first move
+  await expect(page.locator('#chTime')).toHaveCount(0);
+  await expect(page.getByText(/\b\d+:\d\d\b/)).toHaveCount(0);
+  expect((await keptGame(page)).t0).toBeNull();
   // the cup up alone, leaving its piece
   await drag(page, 0, 0, [[0, 6]]);
   await expect(page.locator('#chMoves')).toHaveText('1 move');
-  // the timer runs from the first move
-  await expect(page.locator('#chTime')).toHaveText('0:01', { timeout: 3000 });
+  expect((await keptGame(page)).t0).not.toBeNull();
+  // still no clock on the page while the game runs
+  await page.waitForTimeout(1100);
+  await expect(page.getByText(/\b\d+:\d\d\b/)).toHaveCount(0);
   // the piece up and round the corner into the Heart's pocket's place
   await drag(page, 1, 0, [
     [0, 1],
@@ -82,7 +99,7 @@ test('the known solution dragged with the mouse solves the test challenge', asyn
   expect(errors).toEqual([]);
 });
 
-test('with touch and Carry the cup carries its piece', async ({ browser }) => {
+test('with touch the known solution solves it; there is no Carry button', async ({ browser }) => {
   const context = await browser.newContext({
     hasTouch: true,
     viewport: { width: 900, height: 700 },
@@ -90,23 +107,22 @@ test('with touch and Carry the cup carries its piece', async ({ browser }) => {
   await offline(context);
   const page = await context.newPage();
   await open(page);
-  await page.locator('#chCarry').tap();
-  await expect(page.locator('#chCarry')).toHaveAttribute('aria-pressed', 'true');
-  // the cup up with its piece in it
+  // carrying first is Shift's, as in the app (stage 11 took the touch toggle away)
+  await expect(page.locator('#chCarry')).toHaveCount(0);
   await touchDrag(page, 0, 0, [[0, 6]]);
-  expect(await places(page)).toBe('6,0,0 0,6,0 1,6,0 6,6,0 12,6,0');
-  await page.locator('#chCarry').tap();
-  // the piece down out of the cup and left, then the Heart left
-  await touchDrag(page, 2, 7, [
-    [0, -5],
-    [-1, -5],
+  expect(await places(page)).toBe('6,0,0 0,6,0 1,0,0 6,6,0 12,6,0');
+  await touchDrag(page, 1, 0, [
+    [0, 1],
+    [-1, 1],
   ]);
   await touchDrag(page, 6, 0, [[-6, 0]]);
   await solved(page);
   await context.close();
 });
 
-test('Undo, Redo and Restart; the game kept over a reload', async ({ page }) => {
+test('Undo, Redo and Restart (a new game, timed from its first move); the game kept over a reload', async ({
+  page,
+}) => {
   await open(page);
   await expect(page.locator('#chUndo')).toBeDisabled();
   await expect(page.locator('#chRestart')).toBeDisabled();
@@ -124,13 +140,15 @@ test('Undo, Redo and Restart; the game kept over a reload', async ({ page }) => 
   await drag(page, 1, 1, [[-1, 0]]);
   await expect(page.locator('#chMoves')).toHaveText('2 moves');
   const kept = await places(page);
-  // a reload keeps the game, its timer running
+  // a reload keeps the game, still timed from its first move
+  const began = (await keptGame(page)).t0;
+  expect(began).not.toBeNull();
   await page.reload();
   await expect(page.locator('#chBoard .pl-piece')).toHaveCount(5);
   await expect(page.locator('#chMoves')).toHaveText('2 moves');
   expect(await places(page)).toBe(kept);
   await expect(page.locator('#chUndo')).toBeEnabled();
-  await expect(page.locator('#chTime')).not.toHaveText('0:00', { timeout: 3000 });
+  expect((await keptGame(page)).t0).toBe(began);
   // Restart asks first; Cancel keeps the game
   await page.locator('#chRestart').click();
   await expect(page.locator('#chConfirm')).toBeVisible();
@@ -138,14 +156,35 @@ test('Undo, Redo and Restart; the game kept over a reload', async ({ page }) => 
   await expect(page.locator('#chConfirm')).toBeHidden();
   expect(await places(page)).toBe(kept);
   await page.locator('#chRestart').click();
+  await expect(page.locator('#chConfirmText')).toHaveText(
+    'A new game: the pieces go back to the start, and the time starts again at the first move.',
+  );
   await page.locator('#chConfirmYes').click();
   await expect(page.locator('#chMoves')).toHaveText('0 moves');
   expect(await places(page)).toBe(START);
   await expect(page.locator('#chRestart')).toBeDisabled();
+  await expect(page.locator('#chUndo')).toBeDisabled();
+  // a new game: not begun, an empty log, until the first move
+  expect(await keptGame(page)).toEqual(expect.objectContaining({ t0: null, log: [] }));
+  await page.waitForTimeout(1500);
+  expect((await keptGame(page)).t0).toBeNull();
   // the Restart is kept too
   await page.reload();
   await expect(page.locator('#chBoard .pl-piece')).toHaveCount(5);
   expect(await places(page)).toBe(START);
+  expect((await keptGame(page)).t0).toBeNull();
+  // the first move begins its time, the log's first action at 0 ms
+  const before = Date.now();
+  await drag(page, 0, 0, [[0, 6]]);
+  await expect(page.locator('#chMoves')).toHaveText('1 move');
+  const game = await keptGame(page);
+  expect(game.t0 ?? 0).toBeGreaterThanOrEqual(before);
+  expect(game.log).toHaveLength(1);
+  const t = await page.evaluate(() => {
+    const key = Object.keys(localStorage).find((k) => k.startsWith('sl-challenge:test-nested:'));
+    return (JSON.parse(localStorage.getItem(key ?? '') ?? '{}') as { t: number[] }).t;
+  });
+  expect(t).toEqual([0]);
 });
 
 test('past the record limit a line says the solve will not be recorded', async ({ page }) => {
@@ -207,7 +246,7 @@ test('a game with too many actions to be recorded can be begun again with Restar
   await page.locator('#chConfirmYes').click();
   await expect(page.locator('#chOver')).toBeHidden();
   await expect(page.locator('#chMoves')).toHaveText('0 moves');
-  await expect(page.locator('#chTime')).toHaveText('0:00');
+  expect((await keptGame(page)).t0).toBeNull();
   await expect(page.locator('#chRestart')).toBeDisabled();
   // the new game has a log of its own
   await drag(page, 0, 0, [[0, 1]]);
@@ -267,7 +306,7 @@ test('a game begun over a year ago says it will not be recorded, and is begun ag
   await page.locator('#chConfirmYes').click();
   await expect(page.locator('#chOver')).toBeHidden();
   await expect(page.locator('#chMoves')).toHaveText('0 moves');
-  await expect(page.locator('#chTime')).toHaveText('0:00');
+  expect((await keptGame(page)).t0).toBeNull();
   expect(sent).toEqual([]);
 });
 

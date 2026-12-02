@@ -113,8 +113,10 @@ Verification options compared:
 **What the page keeps and drops.** Kept: the board (drag, touch), the move
 counter (the Solver's count), a timer (from the first move to the solve,
 wall clock), Undo, Redo, Restart (asks first), Show goal (the goal's
-outlines on the board: it is part of the puzzle, not a solution), a Carry
-toggle for touch (Shift's job: choose the carrying group first), a short
+outlines on the board: it is part of the puzzle, not a solution; since
+stage 11 the finished tray beside the board), a Carry toggle for touch
+(Shift's job: choose the carrying group first; taken away in stage 11,
+Shift alone), a short
 how-to, the puzzle's credit, a link back to `/challenge/`. Dropped: the
 sidebar, tabs, menus, the problem chooser, settings and themes (the page
 follows the system's light or dark), the Solver and any solution or
@@ -387,6 +389,7 @@ commands and waits.
 - [ ] Stage 8: go live (**the user**, with Opus 5.5 High)
 - [x] Stage 9: research export, decision records, guide, release notes (Opus 5.5 High; done before stage 8, whose live steps are the user's)
 - [x] Stage 10: staging, a second API for the site's preview copies (Opus 5.5 High; the code; its Cloudflare setup is the user's)
+- [x] Stage 11: the puzzle's pictures and the goal beside the board (Opus 5.5 High)
 
 | Stage | Complexity | Model | Why |
 |---|---|---|---|
@@ -402,6 +405,7 @@ commands and waits.
 | 8 | Low | Opus 5.5 High | commands and a smoke test |
 | 9 | Low | Opus 5.5 High | docs and a script |
 | 10 | Low | Opus 5.5 High | configuration, a CORS rule and an origin chosen by host |
+| 11 | Medium | Opus 5.5 High | a presentation layer and a layout on the shared board; the rules must not move |
 
 ---
 
@@ -1694,7 +1698,8 @@ before it applies and takes a backup. Then in the dashboard: Workers & Pages ▸
 `shapelogic-challenge` ▸ Settings ▸ Builds, after the merge to main (main
 has no `site/challenge-api` before it): connect the repository
 (production branch `main`), build command `npm ci`, deploy command
-`npx wrangler deploy`, "Enable Preview builds" unticked (a preview would
+`npx wrangler deploy --env=""` (the top level: with `env.staging` in the
+file a bare deploy warns), "Enable Preview builds" unticked (a preview would
 use the live D1 and R2), Advanced settings ▸ Path `site/challenge-api`,
 API token left for Cloudflare to make, no build variables (`TOKEN_SECRET`
 is a Worker secret, not a build variable); then, once connected, build
@@ -2001,7 +2006,7 @@ production database.
 **The user's part.** In `site/challenge-api`, after `npm ci`:
 
 ```bash
-npx wrangler d1 create shapelogic-challenge-staging     # its database_id replaces STAGING_D1_ID in env.staging
+npx wrangler d1 create shapelogic-challenge-staging     # done 2026-12-01: database_id a44c4cd2-… in env.staging
 npx wrangler r2 bucket create shapelogic-challenge-staging
 npx wrangler d1 migrations apply shapelogic-challenge-staging --env staging --remote   # asks to confirm
 openssl rand -base64 32 | npx wrangler secret put TOKEN_SECRET --env staging
@@ -2011,7 +2016,10 @@ cd ../.. && just challenge-smoke --api https://api-staging.shapelogic.xyz
 ```
 
 Done (2026-12-01, the code; the user's part above not yet run, so
-`database_id` is still `STAGING_D1_ID`): as listed. `npx wrangler deploy
+`database_id` was `STAGING_D1_ID` until the user made the database the
+same day: `a44c4cd2-cf2f-4b49-ad06-23fe98b1e0ff`, put in `env.staging` by
+hand after wrangler's own edit, which added it at the top level and
+reformatted the file, was undone): as listed. `npx wrangler deploy
 --dry-run` builds both, the top level with production's bindings
 unchanged and `--env staging` with staging's (D1 and R2
 `shapelogic-challenge-staging`, `ALLOW_PREVIEW_ORIGIN` and
@@ -2027,7 +2035,240 @@ challenge-api-test` (89), `just app-check`, the challenge unit tests (269),
 after `astro build` (9), the spelling test and the architecture map test
 pass.
 
+Live (2026-12-01, the user): the D1 database (wrangler's offer to add the
+binding put it at the top level and reformatted the file: undone, the id
+put in `env.staging`; README.md now says to answer no), the R2 bucket, the
+three migrations, `TOKEN_SECRET`, `wrangler deploy --env staging`, the
+lifecycle rule; `just challenge-smoke --api
+https://api-staging.shapelogic.xyz` failed 2 checks on the first run (two
+1101 pages right after the first deploy, read as the empty Worker `secret
+put` made still answering in some locations; README.md's note) and passed
+every check a few minutes later (15 requests, 22.4 s). The smoke test now
+names a Cloudflare error page by its title and code. With `env.staging` in
+the file a bare `wrangler deploy` warns, so production's deploy command is
+`npx wrangler deploy --env=""` (README.md, stage 8's Builds settings).
+
 **Commit message.** `Challenge 10: staging, a second API for the site's preview copies`
+
+## Stage 11: the puzzle's pictures and the goal beside the board
+
+**Model:** Opus 5.5 High. Asked for by the user on 2026-12-01: the user
+put pictures on every piece of `tmp/Abe.1 to 8 Heart.xmpuzzle`, a floor
+picture on its tray and a tray border two cells thick whose top rim
+carries the puzzle's logo; the website's game is to wear them.
+
+**Work.**
+- The rules and the puzzle version stay as they are: the challenges'
+  `heart8-v1-0ee0214ab0b291e5`, the rules snapshot, the shipped
+  `heart8-v1.xmpuzzle` and everything the API Worker bundles, so the
+  deployed Workers and their leaderboards need nothing. The pictures are a
+  look, a presentation layer the rules never read.
+- `web/tools/challenge-look.ts` (`just challenge-look <file> <name>`;
+  `--check`): from the user's file, through the release engine as the app
+  reads it (ShapeImage, TrayBorder, `shape.imageData`), the pictures as
+  WebP sized for the web in `site/public/challenge/puzzles/<name>/`, and
+  `web/src/challenge/looks/<name>.json` (the source's SHA-256, each
+  file's, its fit, box and turn; the border's corners, material, color and
+  thickness); a stack of pictures drawn into one as the app's
+  `stackPicture` does. It refuses a file whose problems are not the
+  version's games.
+- The play page and its replays: the pieces, the floor and the border
+  with their pictures (the board's own drawing, `play/board.ts`); no goal
+  outlines or tint, no names, no lines between the floor's cells (the
+  user's later request of the same day, also on the goal's board, the
+  replays and the `/challenge/` goal pictures), no Carry button. Show goal: the finished
+  tray as a second, still board beside the playable one, a third of the
+  width with a gap; under it on a phone held upright.
+- `/challenge/`: the three cards' goal pictures are that board, taken
+  from the built page (`web/tools/challenge-goals.ts`, `just
+  challenge-goals`).
+
+**Tests.** `web/tests/unit/challenge/look.test.ts`; the play specs
+without Carry and `web/tests/challenge/look.spec.ts`;
+`site/tests/challenge.test.mjs`.
+
+Done (2026-12-01): the source is the user's file as the orchestrator
+last sent it (the pictures halved, then JPEG at quality 85: 2.0 MB,
+SHA-256 `f706713f…`, recorded in the manifest; earlier copies of 43 and
+9.3 MB were used and replaced as they came). **The games are unchanged**:
+the file cleaned as `challenge-puzzle.ts` cleans (Board 1's paused solve
+aborted) and opened again, then the rules snapshot built from it by
+`challenge-snapshot.ts`'s `buildSnapshot`: its three problems equal the
+shipped snapshot's field for field (uids, pieces in order, colors, floor,
+goals), for each of the three copies of the file; the look tool makes the
+same check before it writes. `git diff --stat` shows nothing under
+`web/src/challenge/puzzles/`, `rules/`, `site/challenge-api/` (beyond
+stage 10's notes already in the tree) nor in `challenges.ts`, and
+`site/public/challenge/puzzles/heart8-v1.xmpuzzle` is unchanged.
+`web/src/challenge/look.ts` (the format, `LOOKS`, `lookOf`, `lookFiles`;
+platform-free) and `looks/heart8-v1.json`; `host.ts` turns it into the
+board (`boardPicture`, `boardBorder`, `boardModel(problem, look)`, and
+`goalBoard`, every piece on its goal, copies in order, as the old
+`goal-picture.ts` placed them). Each picture is named by its URL (the
+CSP's `img-src 'self'`; nothing else of the CSP changed), so a picture
+still loading shows the piece's color, as the app's does. 21 pictures,
+510,506 bytes (budget 700,000, `LOOK_BUDGET`): the blocks 512 x 512 (12 to
+36 KB), the Heart 768 x 384 (13 KB), the pieces 384 x 384 (6 to 28 KB),
+the floor 608 x 456 (3 KB), the border 1568 x 1232 (76 KB); at most 96 px a
+cell (48 CSS px at 2x; 40 for the floor, 56 for the border), never more
+than the source has: the blocks get their own 85 px a cell, the Heart 64,
+the border's logo 55; on a 1400 x 900 window the board draws 26 to 31 CSS
+px a cell, so the halved pictures are enough. With the scripts and the
+sheet the play page loads about 0.62 MB (the test's budget 1.5 MB). The
+tool's output is byte for byte the same on a second run. **Carry**:
+the toggle only made `reach` give the groups the other way round
+(`carryFirst`), which is what the board does itself while Shift is held;
+both at once canceled. Without it the rules' groups and stops are the
+same, so what is legal and how a move is logged (`moveAction`, the
+record, `verify`, replays, the parity test) do not change; only a touch
+screen loses the carry-first order (a block and its piece moved together
+where the block could go alone: two moves there instead of one). Shift
+still works; it had no key of its own. The PlayBoard gained
+`PlayBoardOptions` (`cellMin`, so a tray with a thick border fits a phone
+held upright at 10 px a cell, and the goal's board at 4; `ids`, a prefix
+for its drawing's ids, so two boards share a page: the goal's is `chg-`);
+`grid`, false to leave out the lines between the floor's cells, which the
+page's boards, its goal's board and its replays all pass, so the
+`/challenge/` pictures taken from it have none either; the floor's own
+edge, the foot of its walls, stays); the defaults are the app's (14, '',
+true), so the app draws as before. The
+goal's board is a second PlayBoard whose host gives no reach, in
+`#chGoalFrame` beside `#chFrame` in `.ch-boards` (flex 2 : 1, 24 px gap);
+Show goal is `aria-expanded`, its label Show goal / Hide goal. Phone held
+upright: the goal under the board, about half its width (40vw high);
+held sideways, beside it as on a desktop. The Vite dev and preview servers
+serve `site/public/challenge/puzzles/` at `/challenge/puzzles/`, as the
+site does, so the specs and the goals tool see the pictures.
+`/challenge/`: `<img class="ch-goal">` of
+`/challenge/puzzles/heart8-v1/goals/heart8-b{1,2,3}.webp` (800 x 630, 43
+KB each, transparent round the tray, the light theme's drawing; listed in
+`web/src/challenge/goals.json` with the look's SHA-256 they were drawn
+in); `web/src/challenge/goal-picture.ts` and its tests removed. The guide's
+challenge page says Shift and the new Show goal. Tests:
+`web/tests/unit/challenge/look.test.ts` (5: every manifest in `LOOKS`, a
+registered version, every piece's shape named as the rules name it, the
+files against the manifest and the budget, the page within 1.5 MB, the
+goal pictures of the current look; seen failing with a picture changed by
+a byte; what `host.ts` draws needs the DOM's types, so the spec checks
+it); `look.spec.ts` (4: the 22 pictures loaded with no failed request, the
+border's picture and the logo's two-cell rim, the floor's picture, no
+names, goals, cell lines or Carry; Show goal at 0.28 to 0.38 of the width with a gap
+of 16 px or more, no cell lines, its 22 pictures loaded, the board beside it still
+playing, Hide goal back to the full width; a phone held upright, the goal
+under the board; with the goal shown, the test challenge solved with a
+Shift carry and recorded by the specs' API, its first move two movers);
+`play.spec.ts`'s Carry spec now solves with touch and checks there is no
+Carry button; the leaderboard spec's replay draws no cell lines;
+`site/tests/challenge.test.mjs` (the goal pictures, the
+look's files and budget, the CSP). Checks: listed in the report of the
+stage (`just app-check`, the challenge unit tests and the spelling test,
+`just challenge-api-test`, `just challenge-e2e` 23 in about 20 s, the
+site's challenge test after `npm run build`, the map test, `just
+app-test` 1015, and the app's play-board specs `play.e2e.ts`,
+`piece-images.e2e.ts`, `keymap.e2e.ts`, `tray-border.e2e.ts`, 14).
+Screenshots of the play page at 1400 x 900 and 390 x 844, light and dark,
+the goal shown and hidden, and of `/challenge/`, looked at. Differs from
+the stage as asked: the goal pictures are taken from the page, not drawn
+by the site's build; the source file is not committed (`tmp/`).
+
+Then, asked by the user the same day: Restart always begins a new game
+(`page.ts`'s `restart`: a fresh progress, the pieces at the start, the
+timer back at 0:00 until the first move), not only after a solve or once a
+game can no longer be recorded; the page no longer sends the record's
+in-game restart (`'0'`, which the format and `verify` still take). Restart
+is enabled once the game has begun. The confirm text, the button's title,
+/challenge/'s how-to and privacy lines and the guide say so (a record now
+holds moves and undos). `play.spec.ts` checks the timer at 0:00 after
+Restart, still 0:00 1.5 s later and after a reload, and running again
+after the first move. Checks: `just app-check`, the challenge unit tests
+(272), `just challenge-e2e` (23), the site's challenge test (10) pass.
+
+Then, asked by the user the same day, the page's layout. **Header**: the
+line "All challenges", the board's title and the credit centered on the
+page as one line, twice its size (40 px title, 28 px link and credit;
+wrapped, still centered, where it does not fit). The site's `/challenge/`
+and `/challenge/leaderboard/` have a banner, breadcrumb and title of their
+own, not this line, so they are unchanged there. **Buttons**: as in the
+app's Play, a side panel at the board's top right inside the board's frame
+(`room.ts` takes its width from the board's room; the two are centered
+together, the board at the top of its room, level with the buttons):
+Moves, Undo, Redo, Restart, Show goal, one column, each 132 px wide (the
+counter a readout in the same width). Show goal on: the side takes a third
+of the width, the buttons in columns of three filled top to bottom and
+added to the right (`grid-auto-flow: column`, three rows: a sixth button
+would go under Hide goal, a seventh start a third column; nothing is
+wired to five), and the goal's board under them, sized to the room left
+there; the board drawn again after the side changed width, since the
+frame's size, which its ResizeObserver follows, stays the same. The line
+past the record limit, Solved and Your solve sit under the buttons, never
+widening the side (`contain: inline-size`); a replay's Solved goes over its
+board as before (`replay.ts` moves the line there, hides the side, and
+gives its board the room its transport leaves). **A phone**
+(`web/src/challenge/layout.ts`, `PageLayout`, moving the parts, not
+copying them, so the page's order is the order seen): the page is the
+screen (`100dvh`, the safe areas' insets), no header, no notes on it.
+Held upright, or any window held so no wider than 640 px: the move
+counter left and a Menu button right above the board at the full width,
+and "Goal" with the goal's board under it, always shown, in the room left
+(the board's frame as high as the board at that width, from its drawing's
+proportion measured into `--ch-aspect`, at most 66 % of the height): all of
+it in the screen at 390 x 844 and at 375 x 667. Held sideways (a coarse
+pointer, landscape, at most 640 px high: every phone, no tablet, no
+desktop): the board as high as the screen, the counter and Menu as dark
+translucent pills on the tray's top rim, as far in as the floor (above the
+tray, or over its top, for a tray with no thick border; the counter lets a
+drag through), and the goal's board with its label in the width left
+beside the board (16 px gap) when that draws it at 8 px a cell or more
+(the board's columns, 28 for 8 Heart, times 8: so at 844 x 390 and 852 x
+393, 334 and 340 px), else in the menu (at 667 x 375 the width left is
+176 px: the goal goes in the menu; a phone whose browser bars leave less
+height has more width left, e.g. 667 x 320 leaves 246 px). The menu, a
+modal `<dialog>` (Close, Escape or a tap on the backdrop close it; the
+focus goes in and back to Menu): the board's title, Undo, Redo, Restart
+(its confirm opens over the menu), the goal held sideways when it is not
+beside the board, the link to all the challenges, How to play (closed) and
+the line on what is recorded; held upright a sheet at the foot of the
+screen with full-width buttons. The line past the limit, Solved and Your
+solve go over the foot of a phone's screen. Turning the phone lays the
+page out again and keeps the game. **No clock**: the game is timed as
+before (the record's times, `durationMs`, the start token; nothing in the
+record or the API changed) but the page shows no timer and its interval
+is gone; Solved and the live region say "Solved in N moves"; the
+congratulations dialog says "Solve time: 1:23" (`#chDoneTime`, a solve past
+the limit too). Restart's confirm text and title, the how-to,
+`/challenge/`'s how-to and the guide say so. **Leaderboards**: no time
+column (rank, name, moves, date, replay; no untimed styling, the leaderboard
+page's note on it gone) and no time in a replay's header; the API, the
+database, the record and the research export keep the time. **`/challenge/`**:
+the research paragraph under the three cards; no "The boards" heading or
+its line; the cards titled "Board 1 Goal" and so on (the buttons stay
+"Play Board 1": they name the board, not its goal); no download link on
+the cards; a "Download the puzzle" section in the credit's box style
+between "The puzzle" and "What is recorded and published", the link
+(`heart8-v1.xmpuzzle`, unchanged, with `download`) then what it is. Tests:
+`look.spec.ts` (the header centered on one line at 40 px; the five in one
+column right of the board, level with its top; with the goal shown the
+two columns, the side a third of the width, the goal's board under the
+buttons in the side, two buttons added for the test landing under Hide
+goal and at the top of a third column, the computed grid a column flow of
+three rows; Hide goal back to one column); the new `phone.spec.ts` (6:
+held upright, sideways, sideways on a small phone, a touch drag, Undo,
+Redo and Restart from the menu held either way, turning the phone);
+`play.spec.ts` (no clock, the game's begin time kept from its first move
+and back to none after Restart, its first time 0 ms, the dialog's solve
+time); `submit.spec.ts` (the solve time, a solve past the limit too);
+`leaderboard.spec.ts` (the columns, no time in the replay's header);
+`site/tests/challenge.test.mjs` (the download once, in its section; the
+card titles; the research line under the cards). Checks: `just
+app-check`; the challenge unit tests and the spelling test (274); `just
+challenge-e2e` (29); `just challenge-look --check`; the site's build and
+its challenge test (10); the map test. No shared renderer code changed.
+Screenshots of the play page at 1400 x 900, 390 x 844, 375 x 667, 844 x
+390, 852 x 393 and 667 x 375, light and dark, the goal or menu shown and
+not; the solved, past-the-limit and replay states; and `/challenge/` at
+1400 x 900 and 390 x 844, looked at.
+
+**Commit message.** `Challenge 11: the puzzle's pictures, its tray border and the goal beside the board`
 
 ## Setup (the user's part, in one place)
 

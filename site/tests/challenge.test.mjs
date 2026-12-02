@@ -17,7 +17,10 @@
 // breadth-first search, never that no one has solved them; with the
 // puzzle's credit and what is published (#privacy). The guide's page on
 // the challenge (src/content/docs/docs/challenge.md, stage 9) says the
-// same, links /challenge/, and is in the guide's sidebar.
+// same, links /challenge/, and is in the guide's sidebar. Since stage 11
+// the /challenge/ cards show the goal pictures web/tools/challenge-goals.ts
+// made, and the play page's look (its pictures) is served beside the
+// puzzle file.
 
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -89,8 +92,22 @@ test("/challenge/ shows each board's leaderboard, links its play page, and says 
     assert.ok(html.includes(`href="/challenge/play/?c=${id}"`), `no play link for ${id}`);
   }
   assert.ok(scriptsOf(html).includes("/challenge/play/boards.js"));
-  assert.ok(html.includes('href="/challenge/puzzles/heart8-v1.xmpuzzle" download'));
+  // the puzzle file once, in its own section above what is published (not on each card)
+  assert.equal(html.split('href="/challenge/puzzles/heart8-v1.xmpuzzle"').length - 1, 1);
+  const download = html.indexOf('href="/challenge/puzzles/heart8-v1.xmpuzzle" download');
+  assert.ok(download > html.indexOf('id="download-heading"'));
+  assert.ok(download < html.indexOf('id="privacy"'));
+  assert.ok(html.indexOf('id="download-heading"') > html.indexOf('id="credit-heading"'));
   const text = html.replace(/\s+/g, " ");
+  // the cards: each board's goal, titled so; no "The boards" heading
+  for (const n of [1, 2, 3]) {
+    assert.ok(text.includes(`>Board ${n} Goal</h3>`), `no card titled Board ${n} Goal`);
+  }
+  assert.doesNotMatch(text, /The boards<\/h2>|All three start from the same position/);
+  // the research line under the cards
+  assert.ok(
+    text.indexOf("each board's leaderboard is a race for the fewest") > text.indexOf('class="boards"'),
+  );
   assert.ok(text.includes("People have solved these boards by hand"));
   assert.ok(text.includes("no computer has found an optimal solution with a breadth-first search"));
   assert.doesNotMatch(text, /no one|nobody|unsolved|never been solved/i);
@@ -99,7 +116,42 @@ test("/challenge/ shows each board's leaderboard, links its play page, and says 
   assert.ok(html.includes('id="privacy"'));
   // refused records are kept a while (the Checkpoint's finding 7), and said to be
   assert.ok(text.includes("kept, unpublished, for up to 30 days"));
-  assert.equal((html.match(/<svg[^>]*class="ch-goal"/g) ?? []).length, BOARDS.length);
+  // the goal pictures (stage 11): the finished trays in the puzzle's pictures, files of the site
+  const goals = [...html.matchAll(/<img class="ch-goal" src="([^"]+)" width="(\d+)" height="(\d+)" alt="([^"]+)"/g)];
+  assert.deepEqual(
+    goals.map((m) => m[1]),
+    BOARDS.map((id) => `/challenge/puzzles/heart8-v1/goals/${id}.webp`),
+  );
+  for (const [, src, , , alt] of goals) {
+    assert.ok(existsSync(resolve(SITE, "public", src.slice(1))), `${src} is missing: run just challenge-goals`);
+    assert.match(alt, /^The goal of 8 Heart: Board \d: the tray with every piece where it must end$/);
+  }
+  assert.doesNotMatch(html, /<svg[^>]*class="ch-goal"/);
+  // the CSP lets the page show them: images from the site itself
+  assert.match(html, /http-equiv="Content-Security-Policy" content="[^"]*img-src 'self' data:;/);
+});
+
+test("the play page's look is served: every picture its manifest names (stage 11)", () => {
+  const look = JSON.parse(readFileSync(resolve(ROOT, "web/src/challenge/looks/heart8-v1.json"), "utf8"));
+  assert.equal(look.base, "/challenge/puzzles/heart8-v1/");
+  const files = [
+    ...look.shapes.map((s) => s.picture.file),
+    look.floor.file,
+    look.border.picture.file,
+  ];
+  assert.equal(files.length, 21);
+  let total = 0;
+  for (const f of files) {
+    const path = resolve(SITE, "public/challenge/puzzles/heart8-v1", f);
+    assert.ok(existsSync(path), `${f} is missing: run just challenge-look`);
+    total += readFileSync(path).length;
+  }
+  // the budget the look's unit test holds (web/tools/challenge-look.ts's LOOK_BUDGET)
+  assert.ok(total <= 700_000, `the look's pictures take ${total} bytes`);
+  // the page may show them: its CSP takes images from the site itself, nothing else changed
+  const page = readFileSync(resolve(PAGE, "index.html"), "utf8");
+  assert.match(page, /img-src 'self' data:;/);
+  assert.match(page, /default-src 'none';/);
 });
 
 test("/challenge/leaderboard/ is one board's leaderboard, paged, its board from the address", () => {

@@ -6,6 +6,8 @@ package-lock.json
 src/engine/api.generated.ts
 # the challenges' rules snapshots, as tools/challenge-snapshot.ts writes them
 src/challenge/puzzles/*.json
+# the challenges' looks, as tools/challenge-look.ts writes them
+src/challenge/looks/*.json
 fake-engine/recordings/
 # the engine for the browser, as Emscripten generates it
 src/demo/engine/*.js

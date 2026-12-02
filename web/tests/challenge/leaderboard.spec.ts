@@ -10,7 +10,7 @@
 // so here it is its markup served beside the build (leaderboard.html;
 // site/tests/challenge.test.mjs checks the built page has it), filled by
 // the build's boards.js. The seeded rows come in rank order, the hidden name as
-// Anonymous, the untimed time marked, the player's own solve marked and
+// Anonymous, no time column (stage 11), the player's own solve marked and
 // "Your best" with its rank; the boards of /challenge/ filled from one
 // request; a board with no solves says so; a replay
 // plays a seeded solve to the goal, steps back and forth and downloads its
@@ -114,9 +114,11 @@ test('the rows in rank order, the hidden name Anonymous, and the best solve of m
   await expect(row(ada)).toHaveClass('mine');
   await expect(row(dan).locator('td.name')).toHaveText('Dan');
   await expect(row(cy).locator('td').nth(2)).toHaveText('5');
-  await expect(row(cy).locator('td').nth(3)).toHaveText('0:03');
-  await expect(row(dan).locator('td').nth(3)).toHaveText('0:02 (untimed)');
-  await expect(row(dan).locator('td').nth(3)).toHaveClass(/untimed/);
+  // rank, name, moves, date, replay: no time (stage 11), though the API sends it
+  await expect(paged.locator('thead th')).toHaveText(['Rank', 'Name', 'Moves', 'Date', 'Replay']);
+  await expect(row(cy).locator('td')).toHaveCount(5);
+  await expect(row(dan).locator('td').nth(3)).toHaveText(/^\d{1,2} [A-Z][a-z]+ \d{4}$/);
+  await expect(paged.locator('.untimed')).toHaveCount(0);
   await expect(row(ada).locator('a')).toHaveAttribute(
     'href',
     `/challenge/play/?c=test-nested&replay=${ada.id}`,
@@ -190,12 +192,15 @@ test('a replay plays the solve to the goal, steps back and forth, and downloads 
   await page.locator(`#paged tr[data-id="${ada.id}"] a`).click();
   await expect(page).toHaveURL(`/challenge/play/?c=test-nested&replay=${ada.id}`);
   await expect(page.locator('#chTitle')).toHaveText('Test: a cup and a heart replay');
-  await expect(page.locator('#chReplayWho')).toHaveText('Ada · 5 moves · 0:04 · 1 December 2026');
+  await expect(page.locator('#chReplayWho')).toHaveText('Ada · 5 moves · 1 December 2026');
   // the name in a <bdi> of its own, so a right-to-left one keeps the line's order
   await expect(page.locator('#chReplayWho bdi')).toHaveText('Ada');
   await expect(page.locator('#chRpAt')).toHaveText('Move 0 of 5');
   await expect(page.locator('#chPlayBar')).toBeHidden();
   expect(await places(page)).toBe(at(0));
+  // drawn as the play page draws it: no lines between the floor's cells (stage 11)
+  await expect(page.locator('#chBoard .pl-cell').first()).toBeAttached();
+  await expect(page.locator('#chBoard .pl-floor g .pl-grid')).toHaveCount(0);
   // read only: a drag moves nothing
   const piece = page.locator('#chBoard .pl-piece').first();
   const box = await piece.boundingBox();

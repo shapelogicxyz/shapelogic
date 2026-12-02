@@ -3,43 +3,51 @@
  * The challenge page's look (docs/CHALLENGE-PLAN.md, stage 4): the app's
  * light and dark tokens (renderer/styles.css), following the system's
  * theme; the Play board's rules from styles.css that board.css leaves to
- * it; the toolbar above the board, the board fitted to the viewport (touch
- * moves pieces, never the page), the notes under it, the
- * congratulations dialog (stage 6), and the replay's transport (stage 7).
+ * it; the header line centered above; the board fitted to the viewport
+ * (touch moves pieces, never the page) with its buttons at its top right as
+ * in the app's Play, the goal under them (stage 11); the notes under it, the
+ * congratulations dialog (stage 6), and the replay's transport (stage 7). On
+ * a phone (body.ch-phone, layout.ts) the board alone fills the screen, the
+ * move counter and the Menu button over its tray's corners, and the menu
+ * holds the rest.
  */
 
 :root {
-  --bg: #eceff4;
-  --panel: #ffffff;
-  --panel2: #f3f5f8;
-  --line: #dde1e8;
-  --line2: #c6ccd7;
-  --text: #1a1f29;
-  --muted: #667085;
-  --accent: #2f6df6;
-  --accentSoft: rgba(47, 109, 246, 0.12);
-  --canvas: #e4e8ef;
+  /* the site's colors (site/src/styles/landing.css: --bg, --fg, --muted,
+     --accent, --card, --border), so the play page matches /challenge/ */
+  --bg: #ffffff;
+  --panel: #f3f6fb;
+  --panel2: #e9eef7;
+  --line: #dde4ef;
+  --line2: #c5d0e2;
+  --text: #0f1b2d;
+  --muted: #55627a;
+  --accent: #1a73e8;
+  --accentSoft: rgba(26, 115, 232, 0.12);
+  --canvas: #ffffff;
   --okFill: #2e8b57;
   --bad: #b42318;
   --onAccent: #ffffff;
-  --shadow: 0 1px 2px rgba(16, 24, 40, 0.06), 0 4px 14px rgba(16, 24, 40, 0.06);
+  --shadow: 0 1px 2px rgba(15, 27, 45, 0.06), 0 4px 14px rgba(15, 27, 45, 0.06);
+  /* the width of a button of the game's column, its readouts' too */
+  --btn: 132px;
   color-scheme: light;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #111318;
-    --panel: #1a1d24;
-    --panel2: #222630;
-    --line: #2b303b;
-    --line2: #3a4150;
-    --text: #e7eaf0;
-    --muted: #8d96a6;
-    --accent: #5b9bff;
-    --accentSoft: rgba(91, 155, 255, 0.16);
-    --canvas: #0f1115;
+    --bg: #0d1420;
+    --panel: #162033;
+    --panel2: #1d2a42;
+    --line: #25324a;
+    --line2: #34455f;
+    --text: #e8eef8;
+    --muted: #9aa8c0;
+    --accent: #5b9dff;
+    --accentSoft: rgba(91, 157, 255, 0.16);
+    --canvas: #0d1420;
     --bad: #ff8a80;
-    --onAccent: #0b1220;
+    --onAccent: #0d1420;
     --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 4px 14px rgba(0, 0, 0, 0.35);
     color-scheme: dark;
   }
@@ -65,21 +73,26 @@ a {
   color: var(--accent);
 }
 
+/* one line centered on the page, the link, the title and the credit twice
+   their first size (wrapped, still centered, where it does not fit) */
 .ch-top {
   display: flex;
   flex-wrap: wrap;
+  justify-content: center;
   align-items: baseline;
-  gap: 4px 16px;
-  padding: 10px 16px 0;
+  gap: 4px 32px;
+  padding: 12px 16px 0;
+  text-align: center;
 }
 
 .ch-top h1 {
   margin: 0;
-  font-size: 20px;
+  font-size: 40px;
+  line-height: 1.2;
 }
 
 .ch-back {
-  font-size: 14px;
+  font-size: 28px;
 }
 
 .ch-back::before {
@@ -89,7 +102,7 @@ a {
 .ch-credit {
   margin: 0;
   color: var(--muted);
-  font-size: 14px;
+  font-size: 28px;
 }
 
 .ch-main {
@@ -136,10 +149,29 @@ a {
   cursor: default;
 }
 
-.ch-bar button[aria-pressed='true'] {
+.ch-bar button[aria-pressed='true'],
+.ch-bar button[aria-expanded='true'] {
   border-color: var(--accent);
   background: var(--accentSoft);
   color: var(--accent);
+}
+
+/* the game's buttons, a column at the board's top right: one column with
+   the goal hidden; with it shown, columns of three filled top to bottom and
+   added to the right, however many buttons there are */
+.ch-play {
+  display: grid;
+  grid-template-columns: var(--btn);
+  grid-auto-flow: row;
+  align-content: start;
+  gap: 8px;
+}
+
+.ch-main.goal .ch-play {
+  grid-template-columns: none;
+  grid-template-rows: repeat(3, auto);
+  grid-auto-flow: column;
+  grid-auto-columns: var(--btn);
 }
 
 .ch-stat {
@@ -158,6 +190,36 @@ a {
 
 .ch-stat b {
   font-size: 18px;
+}
+
+/* past the record limit, Solved and Your solve: under the game's buttons,
+   their width (a replay's centered over the board) */
+.ch-lines {
+  text-align: center;
+}
+
+/* never wider than the buttons make the side (the board's room counts the
+   side's width only when the frame changes size) */
+.ch-side .ch-lines {
+  contain: inline-size;
+  width: 100%;
+  max-width: calc(2 * var(--btn) + 8px);
+  text-align: left;
+}
+
+.ch-side .ch-lines:not(:has(> :not([hidden]))) {
+  display: none;
+}
+
+.ch-side .ch-over {
+  margin: 0 0 8px;
+}
+
+.ch-side .ch-solved:not([hidden]),
+.ch-side .ch-yours:not([hidden]) {
+  display: block;
+  width: 100%;
+  margin: 0 0 8px;
 }
 
 .ch-over {
@@ -201,15 +263,67 @@ a {
   white-space: nowrap;
 }
 
-/* the board's room: what the viewport leaves under the toolbar */
+/* the boards' room: what the viewport leaves under the header. The board
+   and the buttons beside it share the frame, as in the app's Play
+   (room.ts takes the buttons' width from the board's room), the two
+   centered together; with the goal shown (stage 11) the buttons' side
+   takes the last third of the width, the goal under the buttons, and the
+   playable board the rest, a gap between them; the board at the top of its
+   room, level with the buttons (insetBoard's margin below it moves nothing) */
+.ch-boards {
+  height: max(300px, calc(100dvh - 100px));
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+}
+
+/* a replay has its transport and links over the board as well */
+.ch-replaying .ch-boards {
+  height: max(300px, calc(100dvh - 250px));
+}
+
 .ch-frame {
-  height: max(300px, calc(100dvh - 150px));
-  margin-top: 10px;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
   padding: 4px;
   display: flex;
   justify-content: center;
-  align-items: flex-end;
+  align-items: flex-start;
+  column-gap: 24px;
   overflow-x: auto;
+}
+
+.ch-side {
+  flex: none;
+  align-self: stretch;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.ch-main.goal .ch-side {
+  flex: 0 0 calc((100% - 24px) / 3);
+}
+
+/* the goal's board in the room under the buttons, at its top */
+.ch-goalframe {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  overflow: hidden;
+}
+
+/* the goal is a picture: nothing on it takes the pointer */
+.ch-goalboard {
+  pointer-events: none;
+}
+
+.ch-goalboard .pl-face {
+  fill: url(#chg-pl-sheen);
 }
 
 .ch-turn {
@@ -231,22 +345,56 @@ a {
     padding-right: 8px;
   }
 
-  /* the width limits the board: no more height than it takes */
+  /* the header smaller, on two lines at most */
+  .ch-top {
+    gap: 2px 16px;
+    padding-top: 8px;
+  }
+
+  .ch-top h1 {
+    font-size: 24px;
+  }
+
+  .ch-back,
+  .ch-credit {
+    font-size: 18px;
+  }
+
+  /* a replay's board (the play page is layout.ts's here): the width limits
+     it, no more height than it takes */
+  .ch-boards,
+  .ch-replaying .ch-boards {
+    height: auto;
+    gap: 16px;
+  }
+
   .ch-frame {
-    height: min(calc(100dvh - 150px), calc(75vw + 24px));
+    flex: none;
+    height: min(calc(100dvh - 190px), calc(75vw + 24px));
     min-height: 240px;
     padding: 0;
+    align-items: flex-end;
   }
 }
 
-/* a phone held sideways: the header and the toolbar take less of its height */
+/* a short window held sideways (a replay on a phone; the play page on a
+   phone is layout.ts's): the header and the buttons take less of its height */
 @media (orientation: landscape) and (max-height: 520px) {
+  :root {
+    --btn: 112px;
+  }
+
   .ch-top {
     padding-top: 4px;
   }
 
   .ch-top h1 {
-    font-size: 16px;
+    font-size: 26px;
+  }
+
+  .ch-back,
+  .ch-credit {
+    font-size: 20px;
   }
 
   .ch-main {
@@ -258,9 +406,16 @@ a {
     min-height: 32px;
   }
 
-  .ch-frame {
-    height: max(200px, calc(100dvh - 96px));
+  .ch-play {
+    gap: 6px;
+  }
+
+  .ch-boards {
+    height: max(200px, calc(100dvh - 56px));
     margin-top: 4px;
+  }
+
+  .ch-frame {
     padding: 0;
   }
 }
@@ -429,16 +584,6 @@ a {
   opacity: 0.34;
 }
 
-.pl-board.noshades .pl-goals,
-.pl-board.nolines .pl-marks,
-.pl-board.nolabels .pl-labels {
-  display: none;
-}
-
-.pl-marks {
-  pointer-events: none;
-}
-
 .pl-piece,
 .pl-label {
   cursor: grab;
@@ -556,7 +701,350 @@ a {
 
 .ch-notes[hidden],
 .ch-frame[hidden],
+.ch-side[hidden],
+.ch-goalframe[hidden],
+.ch-boards[hidden],
 .ch-bar[hidden],
 .ch-turn[hidden] {
   display: none;
+}
+
+/* a phone (body.ch-phone, set by layout.ts): the page is the screen, less
+   its notch and bars; no header, no notes, no buttons beside the board.
+   Held upright (body.ch-upright): the move counter and Menu above the board
+   at the full width, the goal under it in the room left. Held sideways
+   (body.ch-sideways): the board alone, as large as the screen allows, the
+   counter and Menu over its tray's top corners */
+.ch-tag,
+.ch-menubtn,
+.ch-goalbox {
+  display: none;
+}
+
+body.ch-phone {
+  overflow: hidden;
+}
+
+body.ch-phone .ch-top,
+body.ch-phone .ch-turn {
+  display: none;
+}
+
+body.ch-phone .ch-main {
+  padding: 0;
+}
+
+body.ch-phone .ch-boards {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100vh;
+  height: 100dvh;
+  margin: 0;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
+    env(safe-area-inset-left);
+  gap: 0;
+}
+
+body.ch-phone .ch-frame {
+  flex: 1 1 0;
+  height: auto;
+  min-height: 0;
+  padding: 4px;
+  align-items: flex-end;
+}
+
+body.ch-phone .ch-tag,
+body.ch-phone .ch-menubtn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font: inherit;
+  font-weight: 600;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+body.ch-phone .ch-tag {
+  gap: 0.3em;
+}
+
+body.ch-phone .ch-menubtn {
+  cursor: pointer;
+}
+
+/* held upright: the counter and Menu in a row above the board, the board's
+   frame as high as the board at the full width (layout.ts measures its
+   proportion into --ch-aspect; a third of the height is left at least for
+   the goal), and the goal under it, its label first */
+body.ch-upright .ch-boards {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: auto auto minmax(0, 1fr);
+  grid-template-areas: 'tag menu' 'frame frame' 'goal goal';
+  padding-top: calc(env(safe-area-inset-top) + 8px);
+}
+
+body.ch-upright .ch-tag {
+  grid-area: tag;
+  justify-self: start;
+  margin-left: 8px;
+  min-height: 40px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel2);
+}
+
+body.ch-upright .ch-tag b {
+  font-size: 18px;
+}
+
+body.ch-upright .ch-menubtn {
+  grid-area: menu;
+  margin-right: 8px;
+  min-height: 40px;
+  padding: 0 18px;
+  border: 1px solid var(--line2);
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--text);
+}
+
+body.ch-upright .ch-menubtn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+body.ch-upright .ch-frame {
+  grid-area: frame;
+  height: min(
+    calc(
+      (100vw - env(safe-area-inset-left) - env(safe-area-inset-right) - 8px) *
+        var(--ch-aspect, 0.8) + 16px
+    ),
+    calc(66dvh - 48px)
+  );
+  margin-top: 4px;
+  align-items: flex-start;
+}
+
+body.ch-upright .ch-goalbox {
+  grid-area: goal;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 0 4px 4px;
+}
+
+.ch-goallabel {
+  margin: 4px 0 2px;
+  font-size: 15px;
+  text-align: center;
+  color: var(--muted);
+}
+
+body.ch-upright .ch-goalbox .ch-goalframe {
+  flex: 1 1 0;
+  min-height: 0;
+  align-items: flex-start;
+}
+
+/* held sideways with room for it (body.ch-goalside, layout.ts): the board's
+   frame as wide as the board at the full height, the goal with its label
+   in the width left, a gap between */
+body.ch-goalside .ch-boards {
+  flex-direction: row;
+  column-gap: 16px;
+}
+
+body.ch-goalside .ch-frame {
+  flex: none;
+  width: calc(
+    (100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 8px) /
+      var(--ch-aspect, 0.8) + 8px
+  );
+}
+
+body.ch-goalside .ch-goalbox {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 8px 4px 4px 0;
+}
+
+body.ch-goalside .ch-goallabel {
+  margin: 0 0 4px;
+  font-size: 13px;
+}
+
+body.ch-goalside .ch-goalbox .ch-goalframe {
+  flex: 1 1 0;
+  min-height: 0;
+  align-items: flex-start;
+}
+
+/* held sideways: over the tray's top corners (layout.ts sets their place
+   and size), dark and translucent, readable over the wood in either theme;
+   the counter lets a drag through */
+body.ch-sideways .ch-tag,
+body.ch-sideways .ch-menubtn {
+  position: absolute;
+  z-index: 2;
+  padding: 0 0.9em;
+  border-radius: 999px;
+  background: rgba(24, 16, 8, 0.62);
+  color: #fff;
+}
+
+body.ch-sideways .ch-tag {
+  pointer-events: none;
+}
+
+body.ch-sideways .ch-menubtn {
+  border: 1px solid rgba(255, 255, 255, 0.45);
+}
+
+body.ch-phone .ch-menubtn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* past the record limit, Solved and Your solve: over the foot of the screen */
+body.ch-phone .ch-lines {
+  position: fixed;
+  left: 8px;
+  right: 8px;
+  bottom: calc(env(safe-area-inset-bottom) + 10px);
+  z-index: 3;
+  pointer-events: none;
+}
+
+body.ch-phone .ch-lines > * {
+  pointer-events: auto;
+}
+
+body.ch-phone .ch-over:not([hidden]) {
+  display: inline-block;
+  margin: 0 0 6px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: rgba(24, 16, 8, 0.72);
+  color: #fff;
+}
+
+/* the menu: Undo, Redo, Restart, the way back and the notes;
+   held sideways the goal too, beside them. Held upright a sheet at the
+   foot of the screen, its buttons the full width */
+.ch-menu {
+  width: min(520px, calc(100vw - 24px));
+  max-width: none;
+  max-height: calc(100dvh - 24px);
+  padding: 0;
+  overflow: auto;
+}
+
+.ch-menuin {
+  padding: 12px 16px 16px;
+  display: grid;
+  grid-template-areas: 'head' 'game' 'goal' 'links' 'notes';
+  gap: 12px;
+}
+
+.ch-menuhead {
+  grid-area: head;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.ch-menuhead h2 {
+  margin: 0;
+}
+
+.ch-menugame {
+  grid-area: game;
+}
+
+.ch-menugoal {
+  grid-area: goal;
+}
+
+.ch-menulinks {
+  grid-area: links;
+  margin: 0;
+}
+
+.ch-menulinks .ch-back {
+  font-size: 16px;
+}
+
+.ch-menunotes {
+  grid-area: notes;
+}
+
+.ch-menu .ch-notes {
+  margin: 0;
+}
+
+.ch-menu .ch-play {
+  margin: 0;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-rows: none;
+  grid-auto-flow: row;
+}
+
+/* the counter is on the page; the goal is under the board or in the menu */
+.ch-menu #chMoves,
+.ch-menu #chGoal {
+  display: none;
+}
+
+body.ch-upright .ch-menu {
+  width: calc(100vw - 16px);
+  margin: auto auto calc(env(safe-area-inset-bottom) + 8px);
+}
+
+body.ch-upright .ch-menuin {
+  grid-template-areas: 'head' 'game' 'links' 'notes';
+}
+
+body.ch-upright .ch-menugoal {
+  display: none;
+}
+
+body.ch-upright .ch-menu .ch-play {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+body.ch-upright .ch-menu .ch-play button {
+  min-height: 48px;
+}
+
+body.ch-sideways:not(.ch-goalside) .ch-menu {
+  width: min(760px, calc(100vw - 24px));
+}
+
+/* the goal beside the board: the menu without it, one column */
+body.ch-goalside .ch-menuin {
+  grid-template-areas: 'head' 'game' 'links' 'notes';
+}
+
+body.ch-goalside .ch-menugoal {
+  display: none;
+}
+
+body.ch-sideways:not(.ch-goalside) .ch-menuin {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-areas: 'head goal' 'game goal' 'links goal' 'notes goal';
+  grid-template-rows: auto auto auto 1fr;
+}
+
+body.ch-sideways .ch-menu .ch-goalframe {
+  flex: none;
+  height: min(calc(100dvh - 56px), 340px);
+  align-items: center;
 }

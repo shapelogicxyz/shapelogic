@@ -196,6 +196,14 @@ site-demo *args:
 challenge-build *args:
     cd web && npm run challenge -- {{args}}
 
+# A challenge puzzle's look (docs/CHALLENGE-PLAN.md, stage 11): from the user's puzzle file with its pictures, put in the git-ignored tmp/ (path from the repository's root), the web-sized pictures in site/public/challenge/puzzles/<name>/ and web/src/challenge/looks/<name>.json (web/tools/challenge-look.ts; refuses a file whose games are not the version's); `--check` checks every look's pictures against its manifest
+challenge-look *args:
+    cd web && npm run challenge-look -- {{args}}
+
+# The /challenge/ page's goal pictures, taken in Google Chrome from the built play page's Show goal (web/tools/challenge-goals.ts; just challenge-build first): site/public/challenge/puzzles/<name>/goals/ and web/src/challenge/goals.json
+challenge-goals:
+    cd web && npm run challenge-goals
+
 # The challenge with live reload: the site on http://localhost:4321/challenge/ (its leaderboards; /challenge/leaderboard/?c=test-nested), the play page and its replays from their own dev server on :5173 (http://localhost:4321/challenge/play/?c=heart8-b1, the test challenge too: ?c=test-nested), and the API of `just challenge-api-dev` on :8787, so solves are recorded (`just challenge-seed` first for three on the test challenge's leaderboard)
 challenge-dev:
     #!/usr/bin/env bash

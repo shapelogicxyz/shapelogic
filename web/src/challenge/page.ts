@@ -2,18 +2,29 @@
 //
 // The challenge page (docs/CHALLENGE-PLAN.md, stage 4): one challenge's
 // board (renderer/play/board.ts over host.ts) and what is around it: the
-// move counter (the Solver's count: the record's counted path), the timer
-// (from the first move to the solve, wall clock), Undo, Redo, Restart
-// (asked first), Show goal (the goal's tint and outlines), Carry (Shift's
-// job, for touch), the line that says a solve past the record limit will
+// move counter (the Solver's count: the record's counted path), Undo, Redo,
+// Restart (asked first; always a new game, timed from its first move), Show goal
+// (the finished tray, a board of its own beside this one, about a third of
+// the width), stacked at the board's top right as in the app's Play (one
+// column; columns of three with the goal shown, the goal under them); on a
+// phone the counter and a Menu above the board (held upright, the goal
+// always under it) or over its tray's corners (held sideways), the rest in
+// the menu (layout.ts),
+// the line that says a solve past the record limit will
 // not be recorded, the line that says solves are recorded and published,
-// and the solve: the board says Solved, the timer stops, and a live region
-// announces it. The game is kept in localStorage after every action
+// and the solve: the board says Solved and a live region announces it. The
+// game is timed (from the first move to the solve, wall clock, kept in the
+// record) but no clock is shown: the congratulations dialog says the solve
+// time. The game is kept in localStorage after every action
 // (progress.ts), each access in a try/catch: a browser that refuses it
 // only loses the game on a reload. A game that can no longer be recorded
 // (its log past MAX_LOG, or begun over a year ago: progress.ts's gameFull)
 // says so under the counter, and Restart then begins a new one. The page
-// follows the system's light or dark theme.
+// follows the system's light or dark theme. The boards wear the puzzle
+// version's look when it has one (look.ts, stage 11: the pieces' pictures,
+// the tray's floor and border), with no goal outlines and no names; a drag
+// carries first while Shift is held, as in the app (there is no Carry
+// button since stage 11).
 //
 // Stage 6, the solves recorded: at a game's first move a start token is
 // asked for in the background (api.ts; kept with the game, my-solves.ts),
@@ -40,7 +51,10 @@ import { apiOriginFor, challengeApi, fetchStartToken, newResendKey, sendSolve } 
 import type { Challenge } from './challenges.ts';
 import { SolveDialog } from './dialog.ts';
 import type { DialogView } from './dialog.ts';
-import { boardModel, challengeHost } from './host.ts';
+import { boardModel, challengeHost, GOAL_CELL_MIN, goalBoard, PLAY_CELL_MIN } from './host.ts';
+import { PageLayout } from './layout.ts';
+import { lookOf } from './look.ts';
+import type { PuzzleLook } from './look.ts';
 import {
   keepName,
   keepSolve,
@@ -56,7 +70,6 @@ import { cleanName, NAME_REFUSALS } from './names.ts';
 import {
   act,
   canAct,
-  clockText,
   countedMoves,
   elapsed,
   freshProgress,
@@ -100,6 +113,12 @@ export class ChallengePage {
   private readonly challenge: Challenge;
   private readonly problem: ProblemSnapshot;
   private readonly board: PlayBoard;
+  /** The goal beside it (Show goal), drawn only while shown. */
+  private readonly goal: PlayBoard;
+  private readonly look: PuzzleLook | undefined;
+  private goalShown = false;
+  /** Where the buttons, the goal and the notes go on this screen. */
+  private readonly layout: PageLayout;
   private readonly dialog: SolveDialog;
   /** The player's solves, name and start token: localStorage, and memory for what it refuses. */
   private readonly store = withMemory(storage());
@@ -107,8 +126,6 @@ export class ChallengePage {
     apiOriginFor(location.hostname, __SL_CHALLENGE_API__, __SL_CHALLENGE_API_STAGING__),
   );
   private progress: Progress;
-  private carry = false;
-  private timer = 0;
   /** The start token being asked for, for the game in progress. */
   private tokenWork: Promise<void> = Promise.resolve();
   /** The solves being sent now (gameKey), and what the last try of each came to (status). */
@@ -118,6 +135,7 @@ export class ChallengePage {
   constructor(challenge: Challenge, problem: ProblemSnapshot) {
     this.challenge = challenge;
     this.problem = problem;
+    this.look = lookOf(challenge.puzzle);
     this.progress = this.load();
     byId('chMain').hidden = false;
     byId('chTitle').textContent = challenge.title;
@@ -131,11 +149,21 @@ export class ChallengePage {
       byId('chFrame'),
       challengeHost(problem, {
         places: () => (this.progress.solved ? null : placesAt(this.progress.game)),
-        carry: () => this.carry,
         moved: (move: Move) => {
           this.act(moveAction(move));
         },
       }),
+      { cellMin: PLAY_CELL_MIN, grid: false },
+    );
+    // nothing on the goal's board moves; its drawing's ids are its own
+    this.goal = new PlayBoard(
+      byId('chGoalBoard'),
+      byId('chGoalFrame'),
+      {
+        reach: () => Promise.resolve(null),
+        moved: () => undefined,
+      },
+      { cellMin: GOAL_CELL_MIN, ids: 'chg-', grid: false },
     );
     this.dialog = new SolveDialog(challenge, {
       saveName: (name) => this.saveName(name),
@@ -147,6 +175,11 @@ export class ChallengePage {
       },
     });
     this.wire();
+    byId('chMenuTitle').textContent = challenge.title;
+    this.layout = new PageLayout(() => {
+      this.showBoards();
+    });
+    this.layout.apply();
     this.theme();
     matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
       this.theme();
@@ -177,10 +210,28 @@ export class ChallengePage {
     }
   }
 
-  // the board drawn again in the theme's colors
+  // the boards drawn again in the theme's colors
   private theme(): void {
     setBoardColor(isDarkTheme() ? BOARD_DARK : BOARD_LIGHT);
-    this.board.show(boardModel(this.problem), placesAt(this.progress.game), 0);
+    this.showBoards();
+  }
+
+  // the board, and the goal's board while Show goal is on (on a phone
+  // always: under the board held upright, in the menu held sideways); the board drawn after the goal's side changed
+  // width, which leaves the frame's size as it was (its ResizeObserver would
+  // not see it)
+  private showBoards(): void {
+    const phone = this.layout.mode !== 'wide';
+    const shown = this.goalShown || phone;
+    byId('chGoalFrame').hidden = !shown;
+    byId('chMain').classList.toggle('goal', this.goalShown && !phone);
+    this.board.show(boardModel(this.problem, this.look), placesAt(this.progress.game), 0);
+    if (shown) {
+      const { model, places } = goalBoard(this.problem, this.look);
+      this.goal.show(model, places, 0);
+    } else {
+      this.goal.show(null, [], 0);
+    }
   }
 
   private wire(): void {
@@ -195,17 +246,13 @@ export class ChallengePage {
     });
     byId('chGoal').addEventListener('click', (e) => {
       const b = e.currentTarget as HTMLElement;
-      const on = b.getAttribute('aria-pressed') !== 'true';
-      b.setAttribute('aria-pressed', String(on));
-      byId('chBoard').classList.toggle('noshades', !on);
-      byId('chBoard').classList.toggle('nolines', !on);
+      this.goalShown = !this.goalShown;
+      b.setAttribute('aria-expanded', String(this.goalShown));
+      b.textContent = this.goalShown ? 'Hide goal' : 'Show goal';
+      this.showBoards();
     });
     byId('chYours').addEventListener('click', () => {
       this.openDialog();
-    });
-    byId('chCarry').addEventListener('click', (e) => {
-      this.carry = !this.carry;
-      (e.currentTarget as HTMLElement).setAttribute('aria-pressed', String(this.carry));
     });
     const dialog = byId<HTMLDialogElement>('chConfirm');
     byId('chConfirmNo').addEventListener('click', () => {
@@ -234,42 +281,36 @@ export class ChallengePage {
     });
   }
 
-  // whether Restart begins a new game (a new log and timer) instead of going on with this
-  // one: after a solve, and once no solve of it can be recorded (its log too long, or begun
-  // too long ago)
-  private restartIsNewGame(): boolean {
-    return this.progress.solved || gameFull(this.progress, Date.now()) !== null;
+  // Restart always begins a new game: the pieces at the start, a new log, and the time
+  // measured again from its first move (the record format's in-game restart, '0', is
+  // no longer sent). It has something to do once the game has begun.
+  private canRestart(): boolean {
+    return this.progress.t0 !== null || this.progress.solved;
   }
 
   // Restart, once the player says so
   private askRestart(): void {
     const p = this.progress;
-    if (!this.restartIsNewGame() && !canAct(p, '0')) {
+    if (!this.canRestart()) {
       return;
     }
     const newGame =
-      'A new game: the pieces go back to the start, and the timer starts again at the first move.';
+      'A new game: the pieces go back to the start, and the time starts again at the first move.';
     const full = p.solved ? null : gameFull(p, Date.now());
-    byId('chConfirmText').textContent = p.solved
-      ? newGame
-      : full === 'log'
+    byId('chConfirmText').textContent =
+      full === 'log'
         ? `${newGame} This game has too many actions to be recorded; the new one can be.`
         : full === 'time'
           ? `${newGame} This game began over a year ago, too long ago to be recorded; the new one can be.`
-          : 'The pieces go back to the start. The timer keeps running, and the moves so far stay in this game’s record.';
+          : newGame;
     byId<HTMLDialogElement>('chConfirm').showModal();
   }
 
   private restart(): void {
-    if (this.restartIsNewGame()) {
-      // the solved game is over, and one with a full log can never be recorded: a new one
-      this.progress = freshProgress(this.problem);
-      this.save();
-      this.board.place(placesAt(this.progress.game));
-      this.render();
-      return;
-    }
-    this.act('0');
+    this.progress = freshProgress(this.problem);
+    this.save();
+    this.board.place(placesAt(this.progress.game));
+    this.render();
   }
 
   // an action of the player's, logged and kept
@@ -287,8 +328,7 @@ export class ChallengePage {
       this.askToken(game);
     }
     if (this.progress.solved) {
-      byId('chLive').textContent =
-        `Solved in ${movesText(countedMoves(this.progress))}, in ${clockText(elapsed(this.progress, Date.now()))}.`;
+      byId('chLive').textContent = `Solved in ${movesText(countedMoves(this.progress))}.`;
       void this.solvedNow();
     }
   }
@@ -523,10 +563,12 @@ export class ChallengePage {
     const p = this.progress;
     const moves = countedMoves(p);
     const full = gameFull(p, Date.now());
-    byId('chMoves').innerHTML = `<b>${String(moves)}</b> ${moves === 1 ? 'move' : 'moves'}`;
+    const count = `<b>${String(moves)}</b> ${moves === 1 ? 'move' : 'moves'}`;
+    byId('chMoves').innerHTML = count;
+    byId('chMovesTag').innerHTML = count;
     byId<HTMLButtonElement>('chUndo').disabled = !canAct(p, 'u');
     byId<HTMLButtonElement>('chRedo').disabled = !canAct(p, 'r');
-    byId<HTMLButtonElement>('chRestart').disabled = !this.restartIsNewGame() && !canAct(p, '0');
+    byId<HTMLButtonElement>('chRestart').disabled = !this.canRestart();
     const over = byId('chOver');
     over.hidden = recordable(this.challenge, p, Date.now());
     over.textContent =
@@ -538,24 +580,9 @@ export class ChallengePage {
     byId('chYours').hidden = !p.solved;
     const solved = byId('chSolved');
     solved.hidden = !p.solved;
-    solved.textContent = p.solved
-      ? `Solved in ${movesText(moves)}, in ${clockText(elapsed(p, Date.now()))}`
-      : '';
+    solved.textContent = p.solved ? `Solved in ${movesText(moves)}` : '';
     const board = byId('chBoard');
     board.classList.toggle('solved', p.solved);
     board.dataset.solved = p.solved ? '1' : '0';
-    this.tick();
-    window.clearInterval(this.timer);
-    this.timer = 0;
-    if (p.t0 !== null && !p.solved) {
-      this.timer = window.setInterval(() => {
-        this.tick();
-      }, 250);
-    }
-  }
-
-  // the timer's text, now
-  private tick(): void {
-    byId('chTime').textContent = clockText(elapsed(this.progress, Date.now()));
   }
 }

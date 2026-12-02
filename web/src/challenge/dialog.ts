@@ -3,7 +3,7 @@
 // The challenge page's congratulations dialog (docs/CHALLENGE-PLAN.md,
 // stage 6): a native <dialog> opened with showModal(), so focus moves into
 // it and stays there, and Esc is Skip. It says "Solved in N moves" with the
-// time, then what became of the solve: being recorded, its rank once the
+// solve time ("Solve time: 1:23", the one place the page shows it), then what became of the solve: being recorded, its rank once the
 // API answered ("12th of 40 on 8 Heart: Board 1"), that the leaderboard
 // could not be reached (with Retry), that it was refused, or, for a solve
 // past the record limit, that it is not recorded. While the solve can be
@@ -142,7 +142,7 @@ export class SolveDialog {
     this.view = view;
     const { state } = view;
     byId('chDoneTitle').textContent = `Solved in ${movesText(view.moves)}`;
-    byId('chDoneTime').textContent = `Your time: ${clockText(view.ms)}.`;
+    byId('chDoneTime').textContent = `Solve time: ${clockText(view.ms)}`;
     const status = byId('chDoneStatus');
     status.textContent = this.statusText(state);
     status.dataset.state = state.kind;

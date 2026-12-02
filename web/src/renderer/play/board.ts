@@ -90,6 +90,16 @@ export interface BoardHost {
 const CELL_MIN = 14;
 const CELL_MAX = 120;
 
+/** How a board is set up beyond its defaults (the challenge page's; the app takes the defaults). */
+export interface PlayBoardOptions {
+  /** The smallest cells it is drawn at, in pixels (14 by default). */
+  cellMin?: number;
+  /** Put before every id in its drawing, so that two boards can share a page ('' by default). */
+  ids?: string;
+  /** The lines between the floor's cells (true by default; the challenge page draws none). */
+  grid?: boolean;
+}
+
 /** The tray's measures at a cell size, in pixels. */
 interface TrayLook {
   /** Its rim's width. */
@@ -173,9 +183,24 @@ export class PlayBoard extends BoardShell<Drag> {
   /** Simple Pieces is on. */
   private simple = false;
 
-  constructor(root: HTMLElement, frame: HTMLElement, host: BoardHost) {
+  /** The smallest cells, in pixels. */
+  private readonly cellMin: number;
+  /** Put before every id in the drawing. */
+  private readonly ids: string;
+  /** The lines between the floor's cells are drawn. */
+  private readonly grid: boolean;
+
+  constructor(
+    root: HTMLElement,
+    frame: HTMLElement,
+    host: BoardHost,
+    options: PlayBoardOptions = {},
+  ) {
     super(root, frame);
     this.host = host;
+    this.cellMin = options.cellMin ?? CELL_MIN;
+    this.ids = options.ids ?? '';
+    this.grid = options.grid ?? true;
   }
 
   protected fit(): void {
@@ -281,14 +306,14 @@ export class PlayBoard extends BoardShell<Drag> {
     // the largest cells the board fits at, with its tray round them
     const [X, Y] = m.size;
     let sc = Math.min(CELL_MAX, Math.floor(Math.min(w / X, h / Y)));
-    for (; sc > CELL_MIN; sc--) {
+    for (; sc > this.cellMin; sc--) {
       const t = trayLook(sc, this.simple, m.border?.thickness ?? 0);
       const room = 2 * t.at + t.depth;
       if (X * sc + room <= w && Y * sc + room <= h) {
         break;
       }
     }
-    return Math.max(CELL_MIN, sc);
+    return Math.max(this.cellMin, sc);
   }
 
   // the board's room in its frame (room.ts)
@@ -396,7 +421,7 @@ export class PlayBoard extends BoardShell<Drag> {
         return;
       }
       const own = cells.map((c): Square => [c[0], Y - 1 - c[1]]);
-      const id = `pl-goal${String(k)}`;
+      const id = `${this.ids}pl-goal${String(k)}`;
       goalClips += `<clipPath id="${id}"><path d="${outlineOf(own, 0, floorRadius)}"/></clipPath>`;
       let rects = '';
       for (const c of cells) {
@@ -416,16 +441,16 @@ export class PlayBoard extends BoardShell<Drag> {
     const h = Y * sc + 2 * at + look.depth;
     const defs =
       // a fine grain of light and dark specks
-      `<filter id="pl-grain" x="0" y="0" width="100%" height="100%"><feTurbulence type="fractalNoise" baseFrequency="0.85" numOctaves="3" seed="7" stitchTiles="stitch" result="n"/>` +
+      `<filter id="${this.ids}pl-grain" x="0" y="0" width="100%" height="100%"><feTurbulence type="fractalNoise" baseFrequency="0.85" numOctaves="3" seed="7" stitchTiles="stitch" result="n"/>` +
       `<feColorMatrix in="n" type="matrix" values="0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 2.6 0 -1.25" result="w"/>` +
       `<feColorMatrix in="n" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 -2.6 0 0 1.25" result="k"/>` +
       `<feMerge><feMergeNode in="w"/><feMergeNode in="k"/></feMerge></filter>` +
-      `<filter id="pl-soft"><feGaussianBlur stdDeviation="${fmt(fall * 0.9)}"/></filter>` +
-      `<linearGradient id="pl-sheen" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".3"/><stop offset=".5" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".08"/></linearGradient>` +
-      `<clipPath id="pl-hollow"><path d="${hollow}"/></clipPath>` +
-      `<clipPath id="pl-bottom"><path d="${hollow}" transform="translate(${String(wall)} ${String(wall)})"/></clipPath>` +
+      `<filter id="${this.ids}pl-soft"><feGaussianBlur stdDeviation="${fmt(fall * 0.9)}"/></filter>` +
+      `<linearGradient id="${this.ids}pl-sheen" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".3"/><stop offset=".5" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".08"/></linearGradient>` +
+      `<clipPath id="${this.ids}pl-hollow"><path d="${hollow}"/></clipPath>` +
+      `<clipPath id="${this.ids}pl-bottom"><path d="${hollow}" transform="translate(${String(wall)} ${String(wall)})"/></clipPath>` +
       // the walls: the floor less its bottom
-      `<mask id="pl-walls" maskUnits="userSpaceOnUse" x="0" y="0" width="${String(w)}" height="${String(h)}"><path d="${hollow}" fill="#fff"/><path d="${hollow}" transform="translate(${String(wall)} ${String(wall)})" fill="#000"/></mask>` +
+      `<mask id="${this.ids}pl-walls" maskUnits="userSpaceOnUse" x="0" y="0" width="${String(w)}" height="${String(h)}"><path d="${hollow}" fill="#fff"/><path d="${hollow}" transform="translate(${String(wall)} ${String(wall)})" fill="#000"/></mask>` +
       goalClips;
     const gridColor = lightTray ? 'rgba(0,0,0,.16)' : 'rgba(255,255,255,.1)';
     root.innerHTML =
@@ -433,14 +458,14 @@ export class PlayBoard extends BoardShell<Drag> {
       tray.under +
       // the floor's bottom with its grid, and the bottom's edge: the foot of
       // the walls, its corners rounded as the floor's are
-      `<g class="pl-floor" clip-path="url(#pl-hollow)"><g clip-path="url(#pl-bottom)">${floor}${this.floorPicture(m, at, sc)}<path class="pl-grid" d="${grid}"/></g>` +
+      `<g class="pl-floor" clip-path="url(#${this.ids}pl-hollow)"><g clip-path="url(#${this.ids}pl-bottom)">${floor}${this.floorPicture(m, at, sc)}${this.grid ? `<path class="pl-grid" d="${grid}"/>` : ''}</g>` +
       `<path class="pl-grid" d="${hollow}" transform="translate(${String(wall)} ${String(wall)})"/></g>${tray.over}` +
-      `<g class="pl-goals" clip-path="url(#pl-hollow)"><g clip-path="url(#pl-bottom)">${goals}</g></g>` +
+      `<g class="pl-goals" clip-path="url(#${this.ids}pl-hollow)"><g clip-path="url(#${this.ids}pl-bottom)">${goals}</g></g>` +
       // the walls: the band between the floor's edge and its bottom, and
       // their shadow a little way onto the bottom
       (wall > 0
-        ? `<g class="pl-sunk" clip-path="url(#pl-hollow)"><path class="pl-shadow" d="${hollow}" transform="translate(${fmt(wall + fall / 2)} ${fmt(wall + fall / 2)})" stroke-width="${fmt(2 * fall)}" filter="url(#pl-soft)"/>` +
-          `<path class="pl-wall" d="${hollow}" mask="url(#pl-walls)"/></g>`
+        ? `<g class="pl-sunk" clip-path="url(#${this.ids}pl-hollow)"><path class="pl-shadow" d="${hollow}" transform="translate(${fmt(wall + fall / 2)} ${fmt(wall + fall / 2)})" stroke-width="${fmt(2 * fall)}" filter="url(#${this.ids}pl-soft)"/>` +
+          `<path class="pl-wall" d="${hollow}" mask="url(#${this.ids}pl-walls)"/></g>`
         : '') +
       `<path class="pl-hollow" d="${hollow}"/>` +
       `<g class="pl-pieces">${pieces}</g><g class="pl-marks">${marks}</g><g class="pl-labels">${labels}</g></svg>`;
@@ -496,29 +521,29 @@ export class PlayBoard extends BoardShell<Drag> {
         .map((n) => n.toFixed(4))
         .join(' ');
       const [sx, sy, sw, sh] = image.src;
-      picture = `<g class="pl-borderpic" clip-path="url(#pl-trayclip)" pointer-events="none"><clipPath id="pl-borderpicsrc"><rect x="${String(sx)}" y="${String(sy)}" width="${String(sw)}" height="${String(sh)}"/></clipPath><g transform="matrix(${t})"><image href="${p.dataUrl}" width="${String(p.width)}" height="${String(p.height)}" preserveAspectRatio="none" clip-path="url(#pl-borderpicsrc)"/></g></g>`;
+      picture = `<g class="pl-borderpic" clip-path="url(#${this.ids}pl-trayclip)" pointer-events="none"><clipPath id="${this.ids}pl-borderpicsrc"><rect x="${String(sx)}" y="${String(sy)}" width="${String(sw)}" height="${String(sh)}"/></clipPath><g transform="matrix(${t})"><image href="${p.dataUrl}" width="${String(p.width)}" height="${String(p.height)}" preserveAspectRatio="none" clip-path="url(#${this.ids}pl-borderpicsrc)"/></g></g>`;
     }
     const under =
-      `<clipPath id="pl-trayclip">${rect(0, 0, '')}</clipPath>` +
+      `<clipPath id="${this.ids}pl-trayclip">${rect(0, 0, '')}</clipPath>` +
       `<g class="pl-tray" data-border="${border === null ? '' : `${border.round ? 'round' : 'sharp'}:${border.material}:${hex(color)}:${p === null ? '-' : 'image'}${border.thickness > 0 ? `:${String(border.thickness)}` : ''}`}"><g fill="${hex(shade(color, 0.6))}">${sides}</g>${rect(0, 0, ` fill="${hex(color)}"`)}</g>` +
       picture;
     let surface: string;
     if (border === null) {
-      surface = `<g class="pl-grain" clip-path="url(#pl-trayclip)">${rect(0, 0, ' filter="url(#pl-grain)"')}</g>`;
+      surface = `<g class="pl-grain" clip-path="url(#${this.ids}pl-trayclip)">${rect(0, 0, ' filter="url(#${this.ids}pl-grain)"')}</g>`;
     } else if (border.material === 'smooth') {
       surface = '';
     } else {
       // on the body only: the tray less the floor
       const wood = border.material === 'wood';
       surface =
-        `<mask id="pl-body" maskUnits="userSpaceOnUse" x="${fmt(x)}" y="${fmt(y)}" width="${fmt(ow)}" height="${fmt(oh)}">${rect(0, 0, ' fill="#fff"')}<path d="${hollow}" fill="#000"/></mask>` +
+        `<mask id="${this.ids}pl-body" maskUnits="userSpaceOnUse" x="${fmt(x)}" y="${fmt(y)}" width="${fmt(ow)}" height="${fmt(oh)}">${rect(0, 0, ' fill="#fff"')}<path d="${hollow}" fill="#000"/></mask>` +
         (wood
-          ? `<filter id="pl-woodgrain" x="0" y="0" width="100%" height="100%"><feTurbulence type="fractalNoise" baseFrequency="${(0.5 / sc).toFixed(4)} ${(6 / sc).toFixed(4)}" numOctaves="4" seed="11" result="n"/>` +
+          ? `<filter id="${this.ids}pl-woodgrain" x="0" y="0" width="100%" height="100%"><feTurbulence type="fractalNoise" baseFrequency="${(0.5 / sc).toFixed(4)} ${(6 / sc).toFixed(4)}" numOctaves="4" seed="11" result="n"/>` +
             `<feColorMatrix in="n" type="matrix" values="0 0 0 0 0.24 0 0 0 0 0.12 0 0 0 0 0.03 0 3.2 0 0 -1.25" result="k"/>` +
             `<feColorMatrix in="n" type="matrix" values="0 0 0 0 1 0 0 0 0 0.93 0 0 0 0 0.8 0 -3.2 0 0 1.35" result="w"/>` +
             `<feMerge><feMergeNode in="w"/><feMergeNode in="k"/></feMerge></filter>`
           : '') +
-        `<g class="${wood ? 'pl-wood' : 'pl-grain tex'}" mask="url(#pl-body)">${rect(0, 0, ` filter="url(#${wood ? 'pl-woodgrain' : 'pl-grain'})"`)}</g>`;
+        `<g class="${wood ? 'pl-wood' : 'pl-grain tex'}" mask="url(#${this.ids}pl-body)">${rect(0, 0, ` filter="url(#${this.ids}${wood ? 'pl-woodgrain' : 'pl-grain'})"`)}</g>`;
     }
     const over =
       surface + rect(0, -1, ' class="pl-trayedge"') + rect(0, 0.5, ' class="pl-trayline"');
@@ -540,14 +565,14 @@ export class PlayBoard extends BoardShell<Drag> {
       .map((n) => n.toFixed(4))
       .join(' ');
     const [sx, sy, sw, sh] = p.image.src;
-    return `<g class="pl-picture" pointer-events="none"><clipPath id="pl-floorpic"><rect x="${String(sx)}" y="${String(sy)}" width="${String(sw)}" height="${String(sh)}"/></clipPath><g transform="matrix(${t})"><image href="${p.dataUrl}" width="${String(p.width)}" height="${String(p.height)}" preserveAspectRatio="none" clip-path="url(#pl-floorpic)"/></g></g>`;
+    return `<g class="pl-picture" pointer-events="none"><clipPath id="${this.ids}pl-floorpic"><rect x="${String(sx)}" y="${String(sy)}" width="${String(sw)}" height="${String(sh)}"/></clipPath><g transform="matrix(${t})"><image href="${p.dataUrl}" width="${String(p.width)}" height="${String(p.height)}" preserveAspectRatio="none" clip-path="url(#${this.ids}pl-floorpic)"/></g></g>`;
   }
 
   private pieceSvg(p: BoardPiece, i: number): { body: string; label: string } {
     const sc = this.sc;
     const at = this.places[i] ?? [0, 0, 0];
     const cells = p.cells.filter((c) => at[2] + c[2] === this.layer);
-    const id = `plc${String(i)}`;
+    const id = `${this.ids}plc${String(i)}`;
     // a small gap between tiles; the top face sits up and left of the
     // cells by its sides' depth
     const { gap, lift, radius } = tileLook(sc, this.simple);

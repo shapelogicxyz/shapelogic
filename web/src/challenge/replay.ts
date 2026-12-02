@@ -2,7 +2,8 @@
 //
 // The play page's replay (docs/CHALLENGE-PLAN.md, stage 7), at
 // /challenge/play/?c=<id>&replay=<solve id>: a recorded solve fetched from
-// the API (GET /v1/solves/:id), its name, moves, time and date, and its
+// the API (GET /v1/solves/:id), its name, moves and date (not its time, as
+// the leaderboards show none: stage 11), and its
 // counted path played on the same board, read only (no piece can be
 // dragged), with a transport: Start, Back, Play or Pause, Step, End, a
 // slider over the moves and the speed. Each move is drawn along its route
@@ -18,8 +19,8 @@ import { isDarkTheme } from '../renderer/shell/dark-theme.ts';
 import { setBoardColor } from '../renderer/shell/piece-colors.ts';
 import { apiOriginFor, challengeApi } from './api.ts';
 import type { Challenge } from './challenges.ts';
-import { boardModel } from './host.ts';
-import { clockText } from './progress.ts';
+import { boardModel, PLAY_CELL_MIN } from './host.ts';
+import { lookOf } from './look.ts';
 import { toSlmoves } from './solve-format.ts';
 import { dateText, nameText } from './standings.ts';
 import { replayableOf, storedSolveOf } from './stored-solve.ts';
@@ -58,8 +59,13 @@ export class ReplayPage {
     this.solveId = solveId;
     byId('chMain').hidden = false;
     byId('chPlayBar').hidden = true;
+    // the game's buttons and goal beside the board are the game's: the board has the frame,
+    // and the Solved line goes over it
+    byId('chSide').hidden = true;
+    byId('chMain').classList.add('ch-replaying');
+    byId('chBoards').before(byId('chLines'));
     byId('chNotes').hidden = true;
-    byId('chFrame').hidden = true;
+    byId('chBoards').hidden = true;
     byId('chReplay').hidden = false;
     byId('chTitle').textContent = `${challenge.title} replay`;
     document.title = `${challenge.title} replay · ShapeLogic challenge`;
@@ -109,24 +115,28 @@ export class ReplayPage {
     if (solve === null || play === null) {
       return;
     }
-    const time = `${clockText(solve.durationMs)}${solve.timed ? '' : ' (untimed)'}`;
     // the name in a <bdi> of its own: a right-to-left name would reorder the line around it
     const who = document.createElement('bdi');
     who.textContent = nameText(solve.name);
     byId('chReplayWho').replaceChildren(
       who,
-      ` · ${movesText(play.path.length)} · ${time} · ${dateText(solve.created)}`,
+      ` · ${movesText(play.path.length)} · ${dateText(solve.created)}`,
     );
-    byId('chFrame').hidden = false;
+    byId('chBoards').hidden = false;
     byId('chReplayBar').hidden = false;
     byId('chReplayLinks').hidden = false;
     const slider = byId<HTMLInputElement>('chRpSlider');
     slider.max = String(play.path.length);
-    this.board = new PlayBoard(byId('chBoard'), byId('chFrame'), {
-      // read only: no piece can be picked up
-      reach: () => Promise.resolve(null),
-      moved: () => undefined,
-    });
+    this.board = new PlayBoard(
+      byId('chBoard'),
+      byId('chFrame'),
+      {
+        // read only: no piece can be picked up
+        reach: () => Promise.resolve(null),
+        moved: () => undefined,
+      },
+      { cellMin: PLAY_CELL_MIN, grid: false },
+    );
     byId('chBoard').setAttribute('aria-label', 'Board: the solve played back');
     this.theme();
     matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
@@ -142,7 +152,9 @@ export class ReplayPage {
       return;
     }
     setBoardColor(isDarkTheme() ? BOARD_DARK : BOARD_LIGHT);
-    this.board.show(boardModel(this.play.problem), this.play.places[this.at] ?? [], 0);
+    // in the look of the solve's own puzzle version (stage 11), if it has one
+    const look = this.solve === null ? undefined : lookOf(this.solve.record.puzzle);
+    this.board.show(boardModel(this.play.problem, look), this.play.places[this.at] ?? [], 0);
   }
 
   private wire(): void {

@@ -12,6 +12,9 @@
     "web/src/challenge/challenges.ts",
     "web/src/challenge/dialog.ts",
     "web/src/challenge/host.ts",
+    "web/src/challenge/layout.ts",
+    "web/src/challenge/look.ts",
+    "web/src/challenge/looks/heart8-v1.json",
     "web/src/challenge/main.ts",
     "web/src/challenge/my-solves.ts",
     "web/src/challenge/names.ts",
@@ -42,5 +45,5 @@
     "web/src/renderer/shell/piece-colors.ts",
     "web/src/renderer/shell/tray-border.ts"
   ],
-  "hash": "9131f866f02b0154e6d08a54038af0e97204ae55bf408bf00f7525fe9920a3dc"
+  "hash": "962ef7d48f4436b181de50e209d7ec26a9cf74aa34368c9133f2791ad6ae7345"
 }

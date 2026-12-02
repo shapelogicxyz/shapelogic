@@ -41,8 +41,13 @@ specs (`just challenge-e2e` 19 s, 19 tests; the export spec 1.6 s), and
 the gate's `challenge` group is new (26 s); stage 8's `just
 challenge-smoke` row is new, its 21 s measured against a local `wrangler
 dev --local` with production's settings (its time is its pace: 15
-requests 1.5 s apart). The gate's other tables below are still those of
-2026-11-27.
+requests 1.5 s apart); stage 11 adds 4 specs and changes one (`just
+challenge-e2e` 20 s, 23 tests), 5 unit tests (`just app-test` 48 s, 1015
+tests) and the `challenge-look` and `challenge-goals` rows; its layout
+work (the buttons beside the board, a phone's screen, no clock) adds
+`phone.spec.ts` and a spec to `look.spec.ts` (`just challenge-e2e` 21 s,
+29 tests). The gate's
+other tables below are still those of 2026-11-27.
 
 ## The suites
 
@@ -70,8 +75,10 @@ requests 1.5 s apart). The gate's other tables below are still those of
 | Site | `just site-build` | 8 s | the site and guide build, link check, Help URLs, the tests that the demo and the challenge page are current and that the challenge's pages mark up their leaderboards and say what the plan says |
 | Site demo | `just site-demo` | 35 s * | the demo rebuilt: the engine as WebAssembly under the renderer (needs Emscripten); after any change to `core/`, `engine/`, `api/` or `web/src` |
 | Site demo, check | `just site-demo --check` | 41 s * | the demo built, then driven in Chrome through its tabs and every puzzle type's example, failing on a page error |
+| Challenge look | `just challenge-look <file> <name>`, `--check` | 3 s †, 0.2 s | stage 11: a puzzle version's web pictures and manifest from the user's file (in `tmp/`, through the release engine; it checks the file's games are the version's first); `--check`: the pictures against the manifest (also in the unit tests) |
+| Challenge goal pictures | `just challenge-goals` | 3 s † | stage 11: the `/challenge/` cards' goal pictures taken in Chrome from the built page's Show goal (after `just challenge-build`), and `web/src/challenge/goals.json` |
 | Challenge page | `just challenge-build` | 0.4 s † | the website's challenge page built into `site/public/challenge/play/` with its manifest; after any change to what its entry imports (`--test`: the specs' build, in `web/out-challenge-test/`) |
-| Challenge page specs | `just challenge-e2e` | 19 s † | a `--test` build of the page in Chrome beside an API of its own (`wrangler dev --local`, scratch state; `just challenge-api-install` first): the test challenge solved with the mouse, and with touch and Carry; Undo, Redo, Restart, a reload; the record limit's line; a game with a full log, or begun over a year ago, begun again; an unknown id; a solve recorded, ranked and named in the congratulations dialog, the API out of reach and the pending solve sent once on the next visit, a solve past the limit not sent, an untimed solve's lost reply sent again with its resend key, a browser without localStorage; axe-core on the dialog; the leaderboards over three seeded solves (their order, a hidden name, "Your best", one request for the boards of ten, an empty board, the API out of reach) and a replay played to the goal, stepped and downloaded; the research export (`site/challenge-api/scripts/export.ts`) run against the specs' API: the seeded solves with their paths, ranks and times, the hidden name blank, the CSV, a second run fetching nothing |
+| Challenge page specs | `just challenge-e2e` | 21 s † | a `--test` build of the page in Chrome beside an API of its own (`wrangler dev --local`, scratch state; `just challenge-api-install` first): the test challenge solved with the mouse, and with touch (no Carry button); 8 Heart in its look (stage 11: the pictures loaded, the border's logo, no names, goal outlines or cell lines; the header line centered, the buttons at the board's top right in one column and in columns of three with Show goal's finished tray under them at a third of the width; a phone held upright and sideways (`phone.spec.ts`: the counter and Menu, the goal under or beside the board, the menu, touch drags, Restart, turning); no clock on the page, the solve time in the dialog; a game carried with Shift and recorded with the goal shown); Undo, Redo, Restart, a reload; the record limit's line; a game with a full log, or begun over a year ago, begun again; an unknown id; a solve recorded, ranked and named in the congratulations dialog, the API out of reach and the pending solve sent once on the next visit, a solve past the limit not sent, an untimed solve's lost reply sent again with its resend key, a browser without localStorage; axe-core on the dialog; the leaderboards over three seeded solves (their order, a hidden name, "Your best", one request for the boards of ten, an empty board, the API out of reach) and a replay played to the goal, stepped and downloaded; the research export (`site/challenge-api/scripts/export.ts`) run against the specs' API: the seeded solves with their paths, ranks and times, the hidden name blank, the CSV, a second run fetching nothing |
 | Challenge API | `just challenge-api-test` | 5 s † | `site/challenge-api`: tsc, ESLint, Prettier (3 s), then 88 tests inside workerd with a local D1 and R2 (1 s): solves verified and stored, every refusal, the tokens, names, the leaderboards' order and what a read costs in rows of D1, CORS, the limits, what the research export writes; nothing of Cloudflare's is reached (`just challenge-api-install` first, once) |
 | Challenge API, CPU | `just challenge-api-cpu` | 52 s † | on request, alone: the longest records the format allows timed in new workerd isolates against the free plan's 10 ms of CPU a request (decision 0052); after a change to the challenge's rules, `solve-format.ts` or the API's `solves.ts`, and a wrangler upgrade |
 | Challenge API, live smoke | `just challenge-smoke` | 21 s † | after a deploy, against the live API (`--api <origin>` for another): health with its secret, each leaderboard and the combined one, a page not served, no test challenge, CORS for the site only, refused records (one the longest log over the record limit), a 413, no cookie; only refused requests, so nothing is stored; 1.5 s between requests (`--pace`), under the zone's 10 in 10 s |
@@ -128,7 +135,7 @@ The gate's groups and what each one takes (in the gate, seconds):
 | `e2e` | 146 s | `just app-e2e` (the gate does not run the timed test) |
 | `site` | 7 s | `just site-build` |
 | `dist` | 15 s | `just app-dist --dir` 11, `just app-smoke` 4 |
-| `challenge` | 26 s † | `just challenge-api-test` 6, `just challenge-e2e` 20 (off unless named, as `e2e`, `site` and `dist` are) |
+| `challenge` | 27 s † | `just challenge-api-test` 6, `just challenge-e2e` 21 (off unless named, as `e2e`, `site` and `dist` are) |
 | `burrtools` | 7 s | `just burrtools-compare` (on the build it finds; the gate does not rebuild upstream) |
 
 A full gate on a cold tree is longer: the first builds of the dev,

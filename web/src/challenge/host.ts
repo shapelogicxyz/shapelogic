@@ -2,43 +2,117 @@
 //
 // The challenge page's side of the Play board (renderer/play/board.ts):
 // what the board draws, made from the puzzle version's snapshot instead of
-// the engine's sliding.playStart (the floor, each goal's cells in its
-// shape's color, each piece in its color with its name; no pictures, no
-// border), and a BoardHost over the TypeScript rules (rules/play.ts,
+// the engine's sliding.playStart (the floor and each piece in its color),
+// dressed in the version's look when it has one (look.ts: the pieces'
+// pictures, the tray's floor picture and its border; stage 11), with no
+// goals and no names (the goal is a board of its own beside this one:
+// goalBoard); and a BoardHost over the TypeScript rules (rules/play.ts,
 // decision 0051) in place of sliding.playReach: `reach` answers at once.
 // The rules give no `solved` marks of stops (they would point at the
 // winning drop), so every stop is unmarked and the page asks isGoal after
 // each move instead (progress.ts).
 
-import type { BoardHost, BoardModel, ReachGroup as BoardReach } from '../renderer/play/board.ts';
+import type { ShapeImage } from '../engine/api.generated.ts';
+import type {
+  BoardBorder,
+  BoardHost,
+  BoardModel,
+  BoardPiece,
+  ReachGroup as BoardReach,
+} from '../renderer/play/board.ts';
 import type { Cell, Move } from '../renderer/play/game.ts';
 import { fromHex } from '../renderer/shell/piece-colors.ts';
+import type { LookPicture, PuzzleLook } from './look.ts';
 import { reach } from './rules/play.ts';
 import type { ProblemSnapshot, Xy } from './snapshot.ts';
 
 const cell = (c: Xy): Cell => [c[0], c[1], 0];
 
-/** The board a problem's snapshot draws: one layer, the theme's tray color. */
-export function boardModel(problem: ProblemSnapshot): BoardModel {
+/** The playable board's smallest cells, in pixels: a tray with a thick border fits a phone held upright. */
+export const PLAY_CELL_MIN = 10;
+
+/** The goal's board (Show goal) takes a third of the width or less: its cells may be small. */
+export const GOAL_CELL_MIN = 4;
+
+/** A look's picture as the board draws it, named by its URL. */
+export function boardPicture(look: PuzzleLook, p: LookPicture): NonNullable<BoardPiece['picture']> {
+  const image: ShapeImage = {
+    image: 0,
+    hash: p.sha256,
+    width: p.width,
+    height: p.height,
+    fit: p.fit,
+    src: [0, 0, p.width, p.height],
+    box: [...p.box],
+    turn: p.turn,
+  };
+  return { image, dataUrl: `${look.base}${p.file}`, width: p.width, height: p.height };
+}
+
+/** A look's border as the board draws it. */
+export function boardBorder(look: PuzzleLook): BoardBorder | null {
+  const b = look.border;
+  if (b === null) {
+    return null;
+  }
+  return {
+    round: b.round,
+    material: b.material,
+    color: b.color === null ? null : fromHex(b.color),
+    thickness: b.thickness,
+    picture: b.picture === null ? null : boardPicture(look, b.picture),
+  };
+}
+
+/**
+ * The board a problem's snapshot draws: one layer, the theme's tray color,
+ * no goals and no names; with `look`, its pictures and its tray's border.
+ */
+export function boardModel(problem: ProblemSnapshot, look?: PuzzleLook): BoardModel {
+  const shapes = new Map((look?.shapes ?? []).map((s) => [s.shape, s]));
   return {
     size: [problem.size[0], problem.size[1], 1],
     color: null,
     floor: problem.floor.map((at) => ({ at: cell(at), variable: false })),
-    border: null,
-    goals: problem.goals.flatMap((g) => {
-      const shape = problem.pieces[g.pieces[0] ?? -1]?.cells ?? [];
-      return g.at.map((at) => ({
-        color: fromHex(g.color),
-        cells: shape.map((c): Cell => [at[0] + c[0], at[1] + c[1], 0]),
-      }));
+    picture: look?.floor == null ? null : boardPicture(look, look.floor),
+    border: look === undefined ? null : boardBorder(look),
+    goals: [],
+    pieces: problem.pieces.map((p) => {
+      const s = look === undefined ? undefined : shapes.get(p.shape);
+      return {
+        cells: p.cells.map(cell),
+        origin: s === undefined ? [0, 0, 0] : cell(s.origin),
+        color: fromHex(p.color),
+        name: '',
+        picture: look === undefined || s === undefined ? null : boardPicture(look, s.picture),
+      };
     }),
-    pieces: problem.pieces.map((p) => ({
-      cells: p.cells.map(cell),
-      origin: [0, 0, 0],
-      color: fromHex(p.color),
-      name: p.name,
-      picture: null,
-    })),
+  };
+}
+
+/**
+ * The goal as a board of its own (Show goal): the problem's board with
+ * each piece on its goal, copies taking their shape's goals in order, and
+ * the places to show it at. A piece with no goal is left out.
+ */
+export function goalBoard(
+  problem: ProblemSnapshot,
+  look?: PuzzleLook,
+): { model: BoardModel; places: Cell[] } {
+  const all = boardModel(problem, look);
+  const at = new Map<number, Xy>();
+  for (const g of problem.goals) {
+    g.pieces.forEach((pi, k) => {
+      const corner = g.at[k];
+      if (corner !== undefined) {
+        at.set(pi, corner);
+      }
+    });
+  }
+  const kept = [...at.keys()].sort((a, b) => a - b);
+  return {
+    model: { ...all, pieces: kept.flatMap((i) => all.pieces[i] ?? []) },
+    places: kept.map((i) => cell(at.get(i) ?? [0, 0])),
   };
 }
 
@@ -46,16 +120,15 @@ export function boardModel(problem: ProblemSnapshot): BoardModel {
 export interface ChallengeBoard {
   /** Where each piece is now; null when nothing may move (the game is solved). */
   places(): readonly Cell[] | null;
-  /** The Carry toggle: try the carrying groups first, as Shift does. */
-  carry(): boolean;
   /** A drag ended somewhere new: the move made. */
   moved(move: Move): void;
 }
 
 /**
- * A BoardHost over the rules: `reach` gives the rules' groups (with Carry
- * the other way round, so a drag carries first) and unmarked stops; a
- * move goes to the page, which logs it and asks the goal.
+ * A BoardHost over the rules: `reach` gives the rules' groups in their
+ * order (the board tries them the other way round while Shift is held, so
+ * a drag carries first) and unmarked stops; a move goes to the page, which
+ * logs it and asks the goal.
  */
 export function challengeHost(problem: ProblemSnapshot, page: ChallengeBoard): BoardHost {
   return {
@@ -66,7 +139,7 @@ export function challengeHost(problem: ProblemSnapshot, page: ChallengeBoard): B
       }
       let groups;
       try {
-        groups = reach(problem, places, piece, page.carry());
+        groups = reach(problem, places, piece);
       } catch {
         // places that are no position: nothing moves (the board drops the drag)
         return Promise.resolve(null);

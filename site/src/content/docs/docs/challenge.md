@@ -24,21 +24,26 @@ Puzzle by Minoru Abe: browse his designs in the
 ## Playing
 
 Choose **Play** under a board on [the challenge page](/challenge/). The play
-page has the board, the move counter, a timer and these buttons:
+page has the board, the move counter and these buttons:
 
 | Button | What it does |
 | --- | --- |
 | **Undo**, **Redo** | Take a move back, or make it again (`Ctrl+Z`, `Ctrl+Y`) |
-| **Restart** | Asks first, then puts the pieces back at the start |
-| **Show goal** | Outlines where each piece must end |
-| **Carry** | On a touch screen, does what `Shift` does: a drag moves a piece together with what it carries, or with the piece it sits in, even when it could move alone |
+| **Restart** | Asks first, then begins a new game: the pieces back at the start, the time measured again from the first move |
+| **Show goal** | Shows the finished tray beside the board, under the buttons, every piece where it must end; **Hide goal** takes it away |
 
 Drag a piece to slide it, as on the app's [Play tab](/docs/play-tab/) with
 nested slides on: a piece that cannot move alone carries the pieces nested
-in it, or moves with the piece it is nested in. The board is solved when
-every piece is on its goal; the two Holes may take either goal.
+in it, or moves with the piece it is nested in. Hold `Shift` as you drag to
+move a piece together with what it carries, or with the piece it sits in,
+even when it could move alone. The board is solved when every piece is on
+its goal; the two Holes may take either goal.
 
-On a phone, turn it sideways for a larger board. Your browser keeps the
+On a phone the board fills the screen. Held upright, the move counter and
+a **Menu** button are above the board and the goal is shown under it; held
+sideways, they sit on the tray's top corners and the goal is shown beside
+the board (in the menu on a small phone). The menu has Undo, Redo, Restart,
+the way back to all the challenges and these notes. Your browser keeps the
 game in progress, so a reload or a later visit carries on where you left
 off.
 
@@ -51,17 +56,20 @@ Moves are counted as the app's Solver counts them:
   move.
 - A block that slides with the pieces in its pockets is one move, as is a
   piece that slides alone.
-- Undo is free: moves undone are not counted. **Restart** sends the pieces
-  back to the start.
-- The timer runs from the first move to the solve.
+- Undo is free: moves undone are not counted. **Restart** begins a new
+  game: the pieces go back to the start, and the time starts again at the
+  first move.
+- The solve time is measured from the first move to the solve. No clock is
+  shown while you play; the time is shown when the board is solved, and
+  recorded with the solve.
 
 ## Leaderboards
 
 A solve of up to 1,000 moves is sent to its board's leaderboard as soon as
 you reach the goal. Then you can give it a name; skip it and the solve is
 listed as Anonymous. Solves are ranked by the fewest moves; between solves
-of the same length the earlier one comes first, so the time is shown but
-ranks nothing. A solve of over 1,000 moves still counts as solved on the
+of the same length the earlier one comes first. The solve time is recorded
+with the solve but ranks nothing, and the leaderboards do not show it. A solve of over 1,000 moves still counts as solved on the
 page, but it is not recorded.
 
 Each row of a leaderboard has a **Replay** link that plays that solve move
@@ -79,7 +87,7 @@ the app are not sent to the leaderboards.
 
 ## What is published
 
-A recorded solve is public: every move, undo and restart with its timing,
+A recorded solve is public: every move and undo with its timing,
 the date, the version of the page, and the name you give. The move lists
 and times are released under
 [CC0](https://creativecommons.org/publicdomain/zero/1.0/) for research;

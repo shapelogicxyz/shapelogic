@@ -134,7 +134,7 @@ export function act(problem: ProblemSnapshot, p: Progress, action: Action, now: 
   };
 }
 
-/** The milliseconds the timer shows at `now`: from the first action, stopped at the solve. */
+/** The game's time at `now`, in milliseconds: from the first action, stopped at the solve (the solve time). */
 export function elapsed(p: Progress, now: number): number {
   const last = p.t.at(-1) ?? 0;
   if (p.t0 === null || p.solved) {

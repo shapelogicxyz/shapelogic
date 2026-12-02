@@ -13,6 +13,7 @@ main h3 { margin: 0 0 8px; font-size: 19px; }
 .prose li { margin-bottom: 6px; }
 .credit { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 18px 22px; }
 .credit p { margin: 0; }
+.credit p + p { margin-top: 10px; }
 
 .boards { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; margin: 28px 0; }
 .board-card {
@@ -21,7 +22,7 @@ main h3 { margin: 0 0 8px; font-size: 19px; }
 }
 .board-card h3 { margin: 0; }
 .board-card p { margin: 0; color: var(--muted); font-size: 15px; }
-.board-card .ch-goal { display: block; width: 100%; height: auto; border-radius: 6px; }
+.board-card .ch-goal { display: block; width: 100%; height: auto; }
 .board-card .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin-top: auto; }
 .play {
   display: inline-flex; align-items: center; gap: 8px;
@@ -29,10 +30,6 @@ main h3 { margin: 0 0 8px; font-size: 19px; }
   font-weight: 600; text-decoration: none;
 }
 .play:hover { filter: brightness(1.08); }
-.ch-goal .floor { fill: #d9dee7; }
-@media (prefers-color-scheme: dark) {
-  .ch-goal .floor { fill: #3a4458; }
-}
 
 /* the leaderboards */
 .ladders { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
@@ -46,7 +43,6 @@ main h3 { margin: 0 0 8px; font-size: 19px; }
 .ch-rows td { padding: 5px 8px; border-bottom: 1px solid var(--border); }
 .ch-rows .num { text-align: right; }
 .ch-rows .name { overflow-wrap: anywhere; }
-.ch-rows .untimed { color: var(--muted); font-style: italic; }
 .ch-rows tr.mine td { background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .ch-rows .you { color: var(--muted); font-weight: 400; }
 .ch-all { margin: 10px 0 0; font-size: 15px; }

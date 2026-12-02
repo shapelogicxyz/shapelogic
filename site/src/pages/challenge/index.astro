@@ -1,18 +1,19 @@
 ---
 // The 8 Heart challenge (docs/CHALLENGE-PLAN.md, stage 7): what it is, the
-// three boards with a picture of each goal (drawn here when the site is
-// built, from the rules snapshot: web/src/challenge/goal-picture.ts), how
+// three boards with a picture of each goal (the finished tray in the
+// puzzle's pictures, as the play page's Show goal draws it: made by
+// web/tools/challenge-goals.ts, listed in web/src/challenge/goals.json), how
 // moves are counted, the leaderboards (filled on the page by
 // /challenge/play/boards.js, built from web/src/challenge/boards.ts with the
-// play page, which calls the challenge API), the puzzle's credit and what
-// is published (#privacy). In the landing page's style, not a guide page.
+// play page, which calls the challenge API), the puzzle's credit, its file
+// to download for the desktop app and what is published (#privacy). In the landing page's style, not a guide page.
 // The wording on the solver is the user's: people have solved these boards
 // by hand, and no computer has found an optimal solution with a
 // breadth-first search; never that no one has solved them.
 import '../../styles/landing.css';
 import '../../styles/challenge.css';
 import { CHALLENGES, problemOf } from '../../../../web/src/challenge/challenges.ts';
-import { goalPicture } from '../../../../web/src/challenge/goal-picture.ts';
+import goalPictures from '../../../../web/src/challenge/goals.json';
 
 /** The challenge API's origin, as boards.js is built with it (site/tests/challenge.test.mjs). */
 const API = 'https://api.shapelogic.xyz';
@@ -32,15 +33,17 @@ const GOALS: Record<string, string> = {
 
 const boards = CHALLENGES.filter((c) => c.test !== true).map((c) => {
   const problem = problemOf(c);
-  if (problem === undefined) {
-    throw new Error(`no snapshot for ${c.id}`);
+  const picture = goalPictures.goals.find((g) => g.challenge === c.id);
+  if (problem === undefined || picture === undefined) {
+    throw new Error(`no snapshot or no goal picture for ${c.id} (just challenge-goals)`);
   }
   return {
     id: c.id,
     title: c.title.replace(/^8 Heart: /, ''),
     limit: c.recordLimit,
     goal: GOALS[c.id] ?? '',
-    picture: goalPicture(problem, `The goal of ${c.title}`),
+    picture,
+    alt: `The goal of ${c.title}: the tray with every piece where it must end`,
     play: `/challenge/play/?c=${c.id}`,
   };
 });
@@ -79,57 +82,27 @@ const limit = (boards[0]?.limit ?? 1000).toLocaleString('en-US');
         these boards by hand; no computer has found an optimal solution with a breadth-first
         search. How few moves does each one take?
       </p>
-      <p class="prose">
-        Every solve of up to {limit} moves is recorded with its moves, and each board's
-        leaderboard is a race for the fewest. The shortest solves are research: the move lists are
-        published for anyone to study, and each new record tells us more about how short a solve
-        of these boards can be.
-      </p>
-
-      <section aria-labelledby="boards-heading">
-        <h2 id="boards-heading">The boards</h2>
-        <p class="prose">
-          All three start from the same position and end in a different goal. The pictures show
-          each goal.
-        </p>
+      <section aria-label="The boards">
         <div class="boards">
           {boards.map((b) => (
             <article class="board-card" aria-labelledby={`card-${b.id}`}>
-              <h3 id={`card-${b.id}`}>{b.title}</h3>
-              <Fragment set:html={b.picture} />
+              <h3 id={`card-${b.id}`}>{b.title} Goal</h3>
+              <img
+                class="ch-goal"
+                src={b.picture.src}
+                width={b.picture.width}
+                height={b.picture.height}
+                alt={b.alt}
+                loading="lazy"
+                decoding="async"
+              />
               <p>{b.goal}</p>
               <div class="actions">
                 <a class="play" href={b.play}>Play {b.title}</a>
-                <a href="/challenge/puzzles/heart8-v1.xmpuzzle" download>Download the puzzle</a>
               </div>
             </article>
           ))}
         </div>
-        <p class="prose">
-          The download is the puzzle file all three boards come from (puzzle by Minoru Abe, below),
-          for the desktop app: open it in ShapeLogic to play the boards there.
-        </p>
-      </section>
-
-      <section aria-labelledby="count-heading">
-        <h2 id="count-heading">How moves are counted</h2>
-        <ul class="prose">
-          <li>
-            One drag is one move, however far the piece goes and round however many corners.
-            Dragging the same pieces again straight away goes on with that move.
-          </li>
-          <li>
-            A block that slides with the pieces in its pockets is one move, as is a piece that slides
-            alone.
-          </li>
-          <li>Undo is free: moves undone are not counted. Restart sends the pieces back to the start.</li>
-          <li>
-            The timer runs from the first move to the solve. Solves are ranked by fewest moves;
-            between solves of the same length the earlier one comes first, so the time is shown but
-            ranks nothing.
-          </li>
-          <li>Solves of over {limit} moves are not recorded on the leaderboard.</li>
-        </ul>
       </section>
 
       <section aria-labelledby="ladders-heading">
@@ -146,6 +119,37 @@ const limit = (boards[0]?.limit ?? 1000).toLocaleString('en-US');
         </div>
       </section>
 
+      <section aria-label="Research">
+        <p class="prose">
+          Every solve of up to {limit} moves is recorded with its moves, and each board's
+          leaderboard is a race for the fewest. The shortest solves are research: the move lists are
+          published for anyone to study, and each new record tells us more about how short a solve
+          of these boards can be.
+        </p>
+      </section>
+
+      <section aria-labelledby="count-heading">
+        <h2 id="count-heading">How moves are counted</h2>
+        <ul class="prose">
+          <li>
+            One drag is one move, however far the piece goes and round however many corners.
+            Dragging the same pieces again straight away goes on with that move.
+          </li>
+          <li>
+            A block that slides with the pieces in its pockets is one move, as is a piece that slides
+            alone.
+          </li>
+          <li>Undo is free: moves undone are not counted. Restart begins a new game: the pieces go back to the start, and the time starts again at the first move.</li>
+          <li>
+            Solves are ranked by fewest moves; between solves of the same length the earlier one
+            comes first. The solve time is measured from the first move to the solve and shown to
+            you when you solve a board; it is recorded with the solve but ranks nothing and is not
+            shown on the leaderboards.
+          </li>
+          <li>Solves of over {limit} moves are not recorded on the leaderboard.</li>
+        </ul>
+      </section>
+
       <section aria-labelledby="credit-heading">
         <h2 id="credit-heading">The puzzle</h2>
         <div class="credit">
@@ -158,12 +162,27 @@ const limit = (boards[0]?.limit ?? 1000).toLocaleString('en-US');
         </div>
       </section>
 
+      <section aria-labelledby="download-heading">
+        <h2 id="download-heading">Download the puzzle</h2>
+        <div class="credit">
+          <p>
+            <a href="/challenge/puzzles/heart8-v1.xmpuzzle" download
+              >Download the 8 Heart puzzle file (heart8-v1.xmpuzzle)</a
+            >
+          </p>
+          <p>
+            The puzzle file all three boards come from, for the ShapeLogic desktop app: open it there
+            to play the boards.
+          </p>
+        </div>
+      </section>
+
       <section id="privacy" aria-labelledby="privacy-heading">
         <h2 id="privacy-heading">What is recorded and published</h2>
         <ul class="prose">
           <li>
             When you solve a board in {limit} moves or fewer, the solve is sent to the leaderboard at
-            once and published: every move, undo and restart with its timing, the date, the version of the
+            once and published: every move and undo with its timing, the date, the version of the
             page, and the name you give (or Anonymous if you skip it). A solve of over {limit} moves is
             neither sent nor published.
           </li>

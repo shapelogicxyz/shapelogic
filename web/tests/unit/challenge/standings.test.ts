@@ -6,14 +6,12 @@
 // the page), the player's best solve among those kept and its words, the
 // pages; a stored solve read back as the record that was sent and made
 // ready to replay (its path, routes and places), and refused when it is of
-// another board or version or is no solve; and the goal pictures of the
-// /challenge/ page (src/challenge/goal-picture.ts).
+// another board or version or is no solve.
 
 import { describe, expect, it } from 'vitest';
 
-import { CHALLENGES, challengeById, problemOf } from '../../../src/challenge/challenges.ts';
+import { CHALLENGES, challengeById } from '../../../src/challenge/challenges.ts';
 import type { Challenge } from '../../../src/challenge/challenges.ts';
-import { goalPicture } from '../../../src/challenge/goal-picture.ts';
 import type { KeptSolve } from '../../../src/challenge/my-solves.ts';
 import { routes } from '../../../src/challenge/rules/play.ts';
 import { recordText, SOLVE_FORMAT, SOLVE_VERSION } from '../../../src/challenge/solve-format.ts';
@@ -306,41 +304,5 @@ describe('a stored solve', () => {
     );
     expect(replayableOf(TEST, { ...RECORD, log: LOG.slice(0, 2), t: [0, 300] })).toBe('broken');
     expect(replayableOf(TEST, { ...RECORD, log: [[0, 5, 5]], t: [0] })).toBe('broken');
-  });
-});
-
-describe('the goal pictures', () => {
-  it('draw the floor and every piece on its goal, named, y up', () => {
-    const c = challenge('heart8-b1');
-    const problem = problemOf(c);
-    if (problem === undefined) {
-      throw new Error('no problem');
-    }
-    const svg = goalPicture(problem, 'The goal of <Board 1>');
-    expect(svg).toMatch(
-      /^<svg [^>]*viewBox="0 0 240 180" role="img" aria-label="The goal of &#60;Board 1&#62;">/,
-    );
-    expect(svg).toContain('<path class="floor" d="M0 170h240v10h-240z');
-    // every piece filled in its color, the blocks first, so the pieces show in their pockets
-    const fills = [...svg.matchAll(/<path fill="(#[0-9a-f]{6})"/g)].map((m) => m[1]);
-    expect(fills).toHaveLength(problem.pieces.length);
-    const sizeOf = new Map(problem.pieces.map((p) => [p.color, p.cells.length]));
-    const sizes = fills.map((f) => sizeOf.get(f ?? '') ?? 0);
-    expect(sizes).toEqual([...sizes].sort((a, b) => b - a));
-    expect(new Set(fills)).toEqual(new Set(problem.pieces.map((p) => p.color)));
-    // names by their first word: the Holes twice, a block on its rim
-    expect([...svg.matchAll(/>Hole</g)]).toHaveLength(2);
-    expect(svg).toContain('>Blank<');
-    // the 1 block's goal is its lowest corner (0, 12): its rim's middle, near the top as drawn
-    expect(svg).toMatch(/<text x="30" y="55"[^>]*>1<\/text>/);
-  });
-
-  it('give each board its own goal, and draw unnamed pieces without names', () => {
-    const pictures = CHALLENGES.map((c) => {
-      const p = problemOf(c);
-      return p === undefined ? '' : goalPicture(p, c.title);
-    });
-    expect(new Set(pictures).size).toBe(CHALLENGES.length);
-    expect(pictures.at(-1)).not.toContain('<text');
   });
 });

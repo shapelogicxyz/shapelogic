@@ -266,7 +266,7 @@ npm ci
 npx wrangler deploy --dry-run --outdir "$(mktemp -d)"  # optional: builds and lists the bindings; no account call
 npx wrangler d1 migrations apply shapelogic-challenge --remote   # 0001 to 0003; again after any new migration, before the deploy; asks to confirm
 openssl rand -base64 32 | npx wrangler secret put TOKEN_SECRET  # no Worker yet: wrangler makes an empty one to hold it
-npx wrangler deploy                                    # the Worker on api.shapelogic.xyz; the secret stays
+npx wrangler deploy --env=""                           # the Worker on api.shapelogic.xyz (the top level, not staging); the secret stays
 npx wrangler r2 bucket lifecycle add shapelogic-challenge rejected-30d rejected/ --expire-days 30   # asks to confirm
 just challenge-smoke                                   # from the repository's root: the live API checked, nothing stored
 ```
@@ -367,12 +367,14 @@ they call staging, everywhere else `api.shapelogic.xyz`; both origins are in
 their CSP. So a branch pushed to GitHub gets a preview of the site from the
 site's Workers Builds whose challenge records to staging.
 
-Set it up once, in this folder (the user; both `create`s print what they
-made, and the D1 one its `database_id`, which goes in place of
-`STAGING_D1_ID` in `env.staging`):
+Set it up once, in this folder after `npm ci` (the user). The D1 database
+is made (2026-12-01; its `database_id` is in `env.staging`). Should it be
+made again, answer `d1 create`'s questions no: adding the binding for you
+puts it at the top level, under production (and reformats the file), and
+the remote resource for local dev would point `wrangler dev` at it; put
+the printed `database_id` in `env.staging` by hand.
 
 ```bash
-npx wrangler d1 create shapelogic-challenge-staging
 npx wrangler r2 bucket create shapelogic-challenge-staging
 npx wrangler d1 migrations apply shapelogic-challenge-staging --env staging --remote
 openssl rand -base64 32 | npx wrangler secret put TOKEN_SECRET --env staging
@@ -380,6 +382,13 @@ npx wrangler deploy --env staging
 npx wrangler r2 bucket lifecycle add shapelogic-challenge-staging rejected-30d rejected/ --expire-days 30
 cd ../.. && just challenge-smoke --api https://api-staging.shapelogic.xyz
 ```
+
+Right after a Worker's first deploy, a request or two can fail with
+Cloudflare's own error page (1101, "Uncaught Exception" in Metrics): `secret
+put` made an empty Worker to hold the secret, and until the deploy has
+reached every location some still run it. Staging's first smoke test met
+two (2026-12-01); a run a few minutes later passed, and later deploys
+replace a real version, so this happens only once.
 
 To try a change: `npx wrangler deploy --env staging` from its branch, and a
 new migration `d1 migrations apply shapelogic-challenge-staging --env

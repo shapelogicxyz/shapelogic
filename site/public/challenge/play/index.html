@@ -3,7 +3,12 @@
 <!--
   The website's challenge page (docs/CHALLENGE-PLAN.md, stage 4), served at
   /challenge/play/?c=<id>: one board of a challenge that only plays, with
-  its move counter, timer, Undo, Redo, Restart, Show goal and Carry, and
+  its move counter, Undo, Redo, Restart and Show goal stacked at the
+  board's top right as in the app's Play (the finished tray under them,
+  stage 11), the puzzle's pictures on it; on a phone the page is the
+  screen: the move counter and a Menu button above the board and the goal
+  under it held upright, over the tray's top corners held sideways, the
+  menu holding the rest (layout.ts); and
   the congratulations dialog that records a solve (stage 6); with
   &replay=<solve id>, a recorded solve played back on the same board, read
   only (stage 7, replay.ts). Built
@@ -22,9 +27,9 @@
     <meta name="referrer" content="strict-origin-when-cross-origin" />
     <title>8 Heart challenge · ShapeLogic</title>
     <link rel="icon" href="/favicon.jpg" />
-    <script type="module" crossorigin src="/challenge/play/assets/index-C3Dm070p.js"></script>
-    <link rel="modulepreload" crossorigin href="/challenge/play/assets/standings-SD5NQIzS.js">
-    <link rel="stylesheet" crossorigin href="/challenge/play/assets/index-UW8ZEo4k.css">
+    <script type="module" crossorigin src="/challenge/play/assets/index-BGw6poPd.js"></script>
+    <link rel="modulepreload" crossorigin href="/challenge/play/assets/standings-B3Kujh1-.js">
+    <link rel="stylesheet" crossorigin href="/challenge/play/assets/index-CIalJitc.css">
   </head>
   <body>
     <header class="ch-top">
@@ -39,31 +44,6 @@
     </header>
 
     <main class="ch-main" id="chMain" hidden>
-      <div class="ch-bar" id="chPlayBar" role="toolbar" aria-label="Game">
-        <div class="ch-stat" id="chMoves"><b>0</b> moves</div>
-        <div class="ch-stat ch-time" id="chTime" title="From the first move">0:00</div>
-        <button type="button" id="chUndo" title="Undo (Ctrl+Z): moves undone are not counted">
-          Undo
-        </button>
-        <button type="button" id="chRedo" title="Redo (Ctrl+Y)">Redo</button>
-        <button type="button" id="chRestart" title="The pieces back at the start">Restart</button>
-        <button
-          type="button"
-          id="chGoal"
-          aria-pressed="true"
-          title="Outline where each piece must end"
-        >
-          Show goal
-        </button>
-        <button
-          type="button"
-          id="chCarry"
-          aria-pressed="false"
-          title="A drag carries what is nested in the piece first, as Shift does"
-        >
-          Carry
-        </button>
-      </div>
       <section class="ch-replay" id="chReplay" hidden aria-label="Replay">
         <p class="ch-who" id="chReplayWho"></p>
         <p class="ch-state" id="chReplayState" role="status">Loading the solve…</p>
@@ -101,17 +81,75 @@
           <a class="ch-button" id="chRpPlayIt" href="/challenge/">Play this board</a>
         </div>
       </section>
-      <p class="ch-over" id="chOver" hidden></p>
-      <p class="ch-solved" id="chSolved" hidden></p>
-      <button type="button" class="ch-yours" id="chYours" hidden>Your solve</button>
       <p class="ch-sr" id="chLive" role="status" aria-live="polite"></p>
-      <div class="ch-frame" id="chFrame">
-        <div
-          class="pl-board"
-          id="chBoard"
-          tabindex="-1"
-          aria-label="Board: drag a piece to slide it"
-        ></div>
+      <div class="ch-boards" id="chBoards">
+        <!-- on a phone only: above the board held upright, over its tray's top corners held
+             sideways (layout.ts) -->
+        <div class="ch-tag" id="chMovesTag"><b>0</b> moves</div>
+        <button
+          type="button"
+          class="ch-menubtn"
+          id="chMenuBtn"
+          aria-haspopup="dialog"
+          aria-controls="chMenu"
+        >
+          Menu
+        </button>
+        <div class="ch-frame" id="chFrame">
+          <div
+            class="pl-board"
+            id="chBoard"
+            tabindex="-1"
+            aria-label="Board: drag a piece to slide it"
+          ></div>
+          <!-- beside the board, at its top right as in the app's Play: the buttons, then the goal
+               under them (on a phone layout.ts moves them: the buttons into the menu, the goal
+               under the board or into the menu) -->
+          <div class="ch-side" id="chSide">
+            <div class="ch-bar ch-play" id="chPlayBar" role="toolbar" aria-label="Game">
+              <div class="ch-stat" id="chMoves"><b>0</b> moves</div>
+              <button type="button" id="chUndo" title="Undo (Ctrl+Z): moves undone are not counted">
+                Undo
+              </button>
+              <button type="button" id="chRedo" title="Redo (Ctrl+Y)">Redo</button>
+              <button
+                type="button"
+                id="chRestart"
+                title="A new game: the pieces back at the start, the time from the next first move"
+              >
+                Restart
+              </button>
+              <button
+                type="button"
+                id="chGoal"
+                aria-expanded="false"
+                aria-controls="chGoalFrame"
+                title="The finished tray beside the board: where each piece must end"
+              >
+                Show goal
+              </button>
+            </div>
+            <!-- past the record limit, Solved and Your solve, under the buttons as in the app's
+                 Play (a phone's and a replay's over the boards' foot, layout.ts, replay.ts) -->
+            <div class="ch-lines" id="chLines">
+              <p class="ch-over" id="chOver" hidden></p>
+              <p class="ch-solved" id="chSolved" hidden></p>
+              <button type="button" class="ch-yours" id="chYours" hidden>Your solve</button>
+            </div>
+            <div class="ch-goalframe" id="chGoalFrame" hidden>
+              <div
+                class="pl-board ch-goalboard"
+                id="chGoalBoard"
+                role="img"
+                aria-label="The goal: the tray with every piece where it must end"
+              ></div>
+            </div>
+          </div>
+        </div>
+        <!-- on a phone held upright only: the goal under the board (layout.ts moves its frame here) -->
+        <section class="ch-goalbox" id="chGoalBox" aria-labelledby="chGoalLabel">
+          <h2 class="ch-goallabel" id="chGoalLabel">Goal</h2>
+        </section>
       </div>
       <p class="ch-turn">Turn your phone sideways for a larger board.</p>
       <section class="ch-notes" id="chNotes">
@@ -125,14 +163,17 @@
             </li>
             <li>
               A piece that cannot move alone carries the pieces nested in it, or moves with the
-              piece it is nested in. To carry first, hold Shift as you drag, or turn on
-              <b>Carry</b> on a touch screen.
+              piece it is nested in. To carry first, hold Shift as you drag.
             </li>
             <li>
-              The board is solved when every piece is on its goal; <b>Show goal</b> outlines where
-              each one must end. Copies of a piece, such as the two Holes, may take either goal.
+              The board is solved when every piece is on its goal; <b>Show goal</b> shows the
+              finished tray beside the board (on a phone it is under the board, or in the Menu).
+              Copies of a piece, such as the two Holes, may take either goal.
             </li>
-            <li>Undo is free: moves undone are not counted. The timer runs from the first move.</li>
+            <li>
+              Undo is free: moves undone are not counted. The solve time is measured from the first
+              move and shown when the board is solved.
+            </li>
           </ul>
         </details>
         <p class="ch-recorded" id="chRecorded"></p>
@@ -143,6 +184,20 @@
       <p>There is no such challenge here.</p>
       <p><a href="/challenge/">See the challenges</a></p>
     </main>
+
+    <!-- a phone's menu (layout.ts moves the game's buttons, the notes and, held sideways, the goal into it) -->
+    <dialog class="ch-dialog ch-menu" id="chMenu" aria-labelledby="chMenuTitle">
+      <div class="ch-menuin">
+        <div class="ch-menuhead">
+          <h2 id="chMenuTitle">Menu</h2>
+          <button type="button" id="chMenuClose">Close</button>
+        </div>
+        <div class="ch-menugame" id="chMenuGame"></div>
+        <div class="ch-menugoal" id="chMenuGoal"></div>
+        <p class="ch-menulinks"><a class="ch-back" href="/challenge/">All challenges</a></p>
+        <div class="ch-menunotes" id="chMenuNotes"></div>
+      </div>
+    </dialog>
 
     <dialog class="ch-dialog" id="chConfirm" aria-labelledby="chConfirmTitle">
       <h2 id="chConfirmTitle">Restart?</h2>

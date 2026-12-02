@@ -18,8 +18,12 @@
 // staging API (stage 10): the page calls it when served from the site's
 // preview copies (*.workers.dev; api.ts's apiOriginFor), so both origins
 // are in its CSP; a test build, or one given SL_CHALLENGE_API, has none.
+// The dev and preview servers also serve the site's puzzle folder, where
+// the looks' pictures are (stage 11).
 
-import { resolve } from 'node:path';
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import { extname, relative, resolve } from 'node:path';
 
 import { defineConfig } from 'vite';
 
@@ -34,6 +38,45 @@ export const CHALLENGE_TEST_OUT = resolve(import.meta.dirname, 'out-challenge-te
 
 /** The leaderboards' script, as the site's pages name it under CHALLENGE_BASE. */
 export const BOARDS_SCRIPT = 'boards.js';
+
+/** The site's puzzle files and their looks' pictures (stage 11), served at PUZZLES_PATH. */
+export const PUZZLES_DIR = resolve(import.meta.dirname, '../site/public/challenge/puzzles');
+
+/** Where the site serves PUZZLES_DIR. */
+export const PUZZLES_PATH = '/challenge/puzzles/';
+
+const TYPES: Readonly<Record<string, string>> = {
+  '.webp': 'image/webp',
+  '.png': 'image/png',
+  '.xmpuzzle': 'application/octet-stream',
+};
+
+/**
+ * Serves PUZZLES_DIR at PUZZLES_PATH, as the site does, to the dev server
+ * and the preview server (the specs' and tools/challenge-goals.ts's), which
+ * otherwise serve only the page under its base: the pictures a look names
+ * are the site's files, not the page's.
+ */
+function servePuzzles(req: IncomingMessage, res: ServerResponse, next: () => void): void {
+  const path = decodeURIComponent((req.url ?? '').split('?')[0] ?? '');
+  if (!path.startsWith(PUZZLES_PATH)) {
+    next();
+    return;
+  }
+  const file = resolve(PUZZLES_DIR, path.slice(PUZZLES_PATH.length));
+  const type = TYPES[extname(file)];
+  if (
+    relative(PUZZLES_DIR, file).startsWith('..') ||
+    type === undefined ||
+    !existsSync(file) ||
+    !statSync(file).isFile()
+  ) {
+    next();
+    return;
+  }
+  res.setHeader('Content-Type', type);
+  res.end(readFileSync(file));
+}
 
 /** The challenge API's origin on the site (stage 5's Worker). */
 export const CHALLENGE_API = 'https://api.shapelogic.xyz';
@@ -63,6 +106,17 @@ export default defineConfig(({ command }) => {
       __SL_CHALLENGE_APP__: JSON.stringify(process.env.SL_CHALLENGE_APP ?? '0.0.0+dev'),
     },
     plugins: [
+      {
+        name: 'sl-challenge-puzzles',
+        configureServer(server: { middlewares: { use(f: typeof servePuzzles): void } }): void {
+          server.middlewares.use(servePuzzles);
+        },
+        configurePreviewServer(server: {
+          middlewares: { use(f: typeof servePuzzles): void };
+        }): void {
+          server.middlewares.use(servePuzzles);
+        },
+      },
       {
         name: 'sl-challenge-page',
         transformIndexHtml: {
