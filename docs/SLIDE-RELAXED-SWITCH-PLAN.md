@@ -553,7 +553,7 @@ stage that wrote the code at issue, never to the auditor or the writer.
 
 - [x] Stage 0: this plan
 - [x] Stage 1: the oracle (core, tests) — Fable 5.2, high
-- [ ] Stage 2: levels written relaxed (core) — Opus 5.5, high
+- [x] Stage 2: levels written relaxed (core) — Opus 5.5, high
 - [ ] Stage 3: the switch: folder and state (core, CLI) — Fable 5.2, high
 - [ ] Stage 4: the first level, the wall, carrying on (core) — Fable 5.2, xhigh
 - [ ] Audit A: stages 1 to 4 — Fable 5.2, a fresh agent, high
@@ -1063,6 +1063,76 @@ unchanged.
 tried; no other target's output changed by a byte.
 
 **Commit message.** `Relaxed switch 2: a saved level written again in the relaxed puzzle's keys`
+
+Done (2026-12-03): as planned. `recodeLevel` (`slide_level_search.h`)
+returns `RecodedLevel` (`slide_store.h`: the file's bytes and its
+arrangements); with a relaxed target (`to.relaxed`) the count check is
+"no more than went in, and some from a level that has any", for every
+other target `==` as before, with the same messages. The merge already
+dropped equal keys (`RunBuilder::settle` within a piece, `runMerge` across
+runs), so nothing else changed. `LevelRecode::write` returns `RecodedLevel`,
+and `WindowConversion::recodedArrangements` sums them (stage 3 tells them).
+A key the relaxed model cannot rank is refused as before ("it holds an
+arrangement the ranked keys cannot tell"). `recodeDiskNeed` unchanged, its
+comment saying why it bounds a relaxed level. One addition the plan did not
+name, for the tests: `detail::recodeSavedLevels` (declared in
+`slide_store.h`, defined in `sliding_search.cpp`), level files of a saved
+full search written again by `recodeLevel` in the relaxed puzzle's keys or
+in ranked keys, the board's spaces made as the search makes them (no test
+can reach `recodeLevel`, a template in a header the tests do not include).
+
+Tests (`test_sliding_saved.cpp`, `[sliding][cells][window][carry][parallel]`):
+- "a saved level is written again in the relaxed puzzle's keys": a full
+  search saved a move short of its fewest (cell board 14, which has no
+  path, 12 moves deep), every level of both ends written again relaxed on
+  1, 2 and 8 threads, each file read back key by key: exactly the oracle's
+  set for that level (`checkSlideCarriedOn` with `keepSets`, cut at the
+  saved depths), rising, each once, the count returned the file's; in
+  ranked keys the board's count, as ever; the saved folder identical after
+  (bytes and modification times). Nine boards: walked cell boards 4 (one
+  empty cell) and 125 (two), cell boards 4 and 14, mini hearts 1 and 3
+  (with copies), the two-stop unit, `wideHeartBoard(true, 3)` (new: the
+  heart, eight cups and three small pieces on four cells by three, levels
+  of thousands, so several runs merged on 8 threads), and the fixture
+  `slide_relaxed_heart.xmpuzzle`: 95 levels, 51 with fewer arrangements than
+  the board's (4,322 of 6,406). A stop before anything is written (a pause,
+  an abort): `Errc::InvalidState`, nothing left, the saved folder as it
+  was. A file of a key the model cannot tell: refused, relaxed and ranked.
+  Shown to fail with the old check (`made == source.size()` for every
+  target): the first relaxed level with fewer arrangements is refused.
+- "a large saved level is written again in the relaxed puzzle's keys"
+  (`[slow]`): `wideHeartBoard(false, 2)` saved 9 and 10 moves deep (the
+  goal end's level 10 205,657 arrangements, so in the least memory, a
+  budget of 1 byte, one thread writes it in two runs or more); one thread
+  in the least memory and 8 in 64 MB give the same files, rising, no more
+  than the board's; the levels to 8 moves (the oracle makes three levels
+  past its cut, so 8:8 is what it affords) are the oracle's sets. A pause
+  and an abort from another thread once the first keys are read (tried
+  again if the level was written whole first; it never was in the runs):
+  nothing left, the saved folder as it was.
+The byte-for-byte check for the other targets, by hand: the ranked switch
+(`--slide-window 3 --slide-ranked --slide-window-from-saved`, one thread,
+so that its files are the same run to run; four threads' files differ run
+to run in block layout) on 8 Heart's Board 1 at 50 moves and 6 Heart's
+problems 1 and 3 at 44 and 40 (`tmp/`), with the CLI built before this
+stage and after it: every level file and `state.bin` identical (6 files
+and the state each, 14 MB).
+
+Runs (2026-12-03, MacBook Air M4):
+- the sliding unit filter of rule 4 in 8 shards, dev: 53 s (50 to 80
+  expected), 232 cases, all passed;
+- the two new cases, dev: 21 s (the slow one 20 s, a ctest test of its
+  own); under the Address and UB sanitizers: 72 s, clean; under
+  ThreadSanitizer (a tsan build made for it): 62 s, clean;
+- `ctest --preset dev -R "^(contract|cli|api-docs)"`: 54 s, 3 of 3 passed;
+- `just regress --tier sliding`: 52 s (54 expected), 25 of 25 match;
+- `just check` on `slide_saved.cpp`, `sliding_search.cpp`,
+  `sliding_search_64.cpp` and `test_sliding_saved.cpp` (the names check,
+  then clang-tidy): clean, 112 s.
+Not run: `just test-all`, the whole of `just test-asan` and `just
+test-tsan` (rule 4), so docs/TEST-SUITES.md's rows are not measured again:
+the slow case adds a ctest test of about 20 s; `just app-check` and `just
+app-test` (nothing of the front end or the engine's API changed).
 
 ## Stage 3: the switch: folder and state
 

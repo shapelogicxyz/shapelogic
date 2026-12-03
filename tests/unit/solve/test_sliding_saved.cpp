@@ -33,6 +33,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cerrno>
 #include <chrono>
@@ -4063,6 +4064,504 @@ TEST_CASE("sliding: a saved search's levels written again in ranked keys: a stop
   CHECK(rest.visited == fresh.visited);
   // the saved search that keeps every level is still as it was
   CHECK(folderFiles(dir) == saved);
+}
+
+namespace {
+
+// The pieces of "1 to 8 Heart" (miniHeartBoard's) on four cells by three of
+// 6 x 6: the heart, eight cups and `smalls` small pieces (1 to 4), two
+// cells empty. Start and goal:
+//   H H C C     C C C C
+//   C C . C     C . C C
+//   C . C C     C . H H
+// The small pieces in a cup's pocket, the heart's left one and the empty
+// cells. With `copies` the cups are the copies of one piece and the small
+// pieces of another: a few thousand arrangements a level at 8 to 10 moves
+// an end (19 moves in all with three small pieces); without, the levels
+// grow by about 2.5 a move (two small pieces: 129,148 at the start end's
+// level 9, 205,657 at the goal end's level 10, the ends not met).
+GridBoard wideHeartBoard(bool copies, int smalls) {
+  const auto without = [](int w, const std::vector<std::array<int, 2>>& pockets) {
+    BoardCells cells;
+    for (int cy = 0; cy < 6; cy++) {
+      for (int cx = 0; cx < w; cx++) {
+        const bool hole = std::ranges::any_of(pockets, [&](std::array<int, 2> p) {
+          return cx >= p[0] && cx < p[0] + 4 && cy >= p[1] && cy < p[1] + 4;
+        });
+        if (!hole) {
+          cells.emplace_back(cx, cy);
+        }
+      }
+    }
+    return cells;
+  };
+  const BoardCells cup = without(6, {{1, 0}});
+  const BoardCells heart = without(12, {{0, 1}, {8, 1}});
+  BoardCells small;
+  for (int cy = 0; cy < 4; cy++) {
+    for (int cx = 0; cx < 4; cx++) {
+      small.emplace_back(cx, cy);
+    }
+  }
+  std::vector<BoardCells> shapes{heart};
+  std::vector<GridBoard::Place> places{{0, 0, 12, 12, true}};
+  const std::array<std::array<int, 2>, 8> from = {
+      {{2, 0}, {3, 0}, {0, 1}, {1, 1}, {3, 1}, {0, 2}, {2, 2}, {3, 2}}};
+  const std::array<std::array<int, 2>, 8> to = {
+      {{0, 2}, {3, 1}, {2, 1}, {0, 1}, {3, 0}, {2, 0}, {1, 0}, {0, 0}}};
+  for (std::size_t i = 0; i < from.size(); i++) {
+    shapes.push_back(cup);
+    places.push_back({6 * from[i][0], 6 * from[i][1], 6 * to[i][0], 6 * to[i][1], true});
+  }
+  const std::array<GridBoard::Place, 4> smallPlaces = {{{13, 0, 19, 0, false},
+                                                        {0, 1, 12, 13, false},
+                                                        {13, 6, 7, 6, false},
+                                                        {7, 12, 7, 12, false}}};
+  for (int i = 0; i < smalls; i++) {
+    shapes.push_back(small);
+    places.push_back(smallPlaces.at(static_cast<std::size_t>(i)));
+  }
+  return gridBoardOf(24, 18, shapes, places, copies);
+}
+
+// A fixture's first start layout, as a solve of its problem finds it.
+Assembly fixtureStart(Puzzle& puzzle, unsigned int problem) {
+  Problem& pr = puzzle.getProblem(problem);
+  (void)prepareForSolving(puzzle, pr);
+  const SolveSetup setup =
+      solveSetup(puzzle, pr, MatrixOptions{}, SolverType::Classic, SetupFlags{});
+  const std::unique_ptr<Assembler> a = makeAssembler(puzzle, pr, setup.solver);
+  REQUIRE(a->createMatrix(setup.matrix, StopToken()) == AssemblerError::None);
+  std::optional<Assembly> found;
+  (void)a->assemble(
+      [&found](Assembly one) {
+        found = std::move(one);
+        return false;
+      },
+      SearchOptions{}, StopToken{});
+  REQUIRE(found.has_value());
+  return *std::move(found);
+}
+
+// The keys of a level file of the relaxed puzzle, as it holds them.
+std::vector<std::uint64_t> relaxedKeysOf(const std::filesystem::path& file) {
+  levels::KeySet<std::uint64_t> set;
+  REQUIRE(set.open(file));
+  std::vector<std::uint64_t> keys;
+  {
+    levels::KeySet<std::uint64_t>::Cursor at(set, 0);
+    std::uint64_t k = 0;
+    while (at.next(k)) {
+      keys.push_back(k);
+    }
+    CHECK_FALSE(at.failed());
+  }
+  CHECK(keys.size() == set.size());
+  set.keepFile();
+  return keys;
+}
+
+// The level files of the saved search in `folder` that keeps every level,
+// for each end (the start end's first) by level.
+std::array<std::vector<std::filesystem::path>, 2> savedLevelFiles(
+    const std::filesystem::path& folder) {
+  sliding::detail::SavedSearch st;
+  REQUIRE(sliding::detail::readState(folder, st, true));
+  REQUIRE(st.window == 0);
+  REQUIRE(st.bidirectional);
+  std::array<std::vector<std::filesystem::path>, 2> out;
+  for (int i = 0; i < 2; i++) {
+    const sliding::detail::SavedSide& side = st.side[i];
+    std::vector<std::filesystem::path>& files = out.at(static_cast<std::size_t>(i));
+    files.resize(side.depth + 1);
+    files[side.depth] = sliding::detail::levelPath(folder, st, i, sliding::detail::SavedLevel::Cur);
+    if (side.depth >= 1) {
+      files[side.depth - 1] =
+          sliding::detail::levelPath(folder, st, i, sliding::detail::SavedLevel::Prev);
+    }
+    for (std::size_t k = 0; k < side.stored.size(); k++) {
+      REQUIRE(side.stored[k].first < side.depth);
+      files[side.stored[k].first] = sliding::detail::storedPath(folder, st, i, k);
+    }
+    for (const std::filesystem::path& f : files) {
+      REQUIRE(std::filesystem::is_regular_file(f));
+    }
+  }
+  return out;
+}
+
+// What the levels written again relaxed came to.
+struct RecodedTally {
+  int boards = 0;
+  int levels = 0;
+  // levels whose relaxed arrangements were fewer than the board's
+  int fewer = 0;
+  std::uint64_t board = 0;
+  std::uint64_t relaxed = 0;
+};
+
+// A full search of the board saved `depth` moves deep (0: a move short of
+// its fewest), each level of both ends written again in the relaxed
+// puzzle's keys (recodeLevel) on each of `threads`, in `budget` bytes of
+// memory: each file holds exactly the oracle's level told relaxed
+// (checkSlideCarriedOn, cut at the saved search's depths), sorted, each
+// once; and in ranked keys, as many arrangements as the board's level, as
+// ever. The saved search's files are only read.
+void recodedAsOracle(const Puzzle& puz, const Problem& pr, const Assembly& start, int grid,
+                     unsigned int depth, const std::vector<unsigned int>& threads,
+                     std::uint64_t budget, const std::filesystem::path& dir, RecodedTally& t) {
+  const std::filesystem::path work = dir / "work";
+  const std::filesystem::path out = dir / "out";
+  std::filesystem::remove_all(work);
+  std::filesystem::remove_all(out);
+  std::filesystem::create_directories(out);
+  const SlideSearch base = nestedSearch(grid);
+  if (depth == 0) {
+    SlideCarriedAsk ask;
+    ask.limit = 2000000;
+    const SlideCarriedCheck c = checkSlideCarriedOn(puz, pr, start, base, ask);
+    REQUIRE(c.checked);
+    REQUIRE(c.fewestBoard.has_value());
+    REQUIRE(*c.fewestBoard >= 2);
+    depth = *c.fewestBoard - 1;
+  }
+  SlideSearch full = base;
+  full.workDir = work.string();
+  full.maxDepth = depth;
+  full.threads = 2;
+  CHECK_FALSE(findSlidePath(puz, pr, start, full).has_value());
+  REQUIRE(full.outcome == SlideOutcome::Stopped);
+  REQUIRE(full.saved);
+  REQUIRE_FALSE(full.rankedKeys);
+  REQUIRE_FALSE(full.relaxedSearch);
+  const std::filesystem::path folder = work / searchName(puz, pr, start, full).folder;
+  const std::array<std::vector<std::filesystem::path>, 2> files = savedLevelFiles(folder);
+  const std::map<std::string, FileSnapshot> was = snapshot(folder);
+
+  SlideCarriedAsk ask;
+  ask.limit = 4000000;
+  ask.fewest = false;
+  ask.steps = 1;
+  ask.keepSets = true;
+  ask.cuts.push_back({static_cast<unsigned int>(files[0].size() - 1),
+                      static_cast<unsigned int>(files[1].size() - 1)});
+  const SlideCarriedCheck c = checkSlideCarriedOn(puz, pr, start, base, ask);
+  REQUIRE(c.checked);
+  REQUIRE(c.runs.size() == 1);
+  REQUIRE(c.runs[0].refused.empty());
+  t.boards++;
+  // every level of both ends, the start end's first, each to a file of its own
+  std::vector<std::pair<std::filesystem::path, std::filesystem::path>> asked;
+  std::vector<const std::vector<std::uint64_t>*> told;
+  std::vector<std::uint64_t> boardSizes;
+  for (int end = 0; end < 2; end++) {
+    const std::vector<std::filesystem::path>& levelsOf = files.at(static_cast<std::size_t>(end));
+    const SlideCarriedEnd& oracle = end == 0 ? c.runs[0].start : c.runs[0].goal;
+    const std::vector<std::uint64_t>& sizes = end == 0 ? c.boardStart : c.boardGoal;
+    REQUIRE(oracle.told.size() == levelsOf.size());
+    REQUIRE(sizes.size() >= levelsOf.size());
+    for (std::size_t level = 0; level < levelsOf.size(); level++) {
+      asked.emplace_back(levelsOf[level], out / ((end == 0 ? "start-" : "goal-") +
+                                                 std::to_string(level) + ".keys"));
+      told.push_back(&oracle.told[level]);
+      boardSizes.push_back(sizes[level]);
+    }
+  }
+  for (const unsigned int n : threads) {
+    INFO(n << " threads");
+    SlideSearch s = base;
+    s.threads = n;
+    const Result<std::vector<sliding::detail::RecodedLevel>> made =
+        sliding::detail::recodeSavedLevels(puz, pr, start, s, asked, true, budget);
+    REQUIRE(made.has_value());
+    REQUIRE(made->size() == asked.size());
+    for (std::size_t i = 0; i < asked.size(); i++) {
+      INFO(asked[i].second.filename().string());
+      const std::vector<std::uint64_t> keys = relaxedKeysOf(asked[i].second);
+      CHECK(keys == *told[i]);
+      CHECK(std::ranges::adjacent_find(keys, std::greater_equal<>()) == keys.end());
+      CHECK((*made)[i].arrangements == keys.size());
+      CHECK((*made)[i].bytes == std::filesystem::file_size(asked[i].second));
+      // the runs went with the level
+      std::filesystem::path runs = asked[i].second;
+      runs += ".runs";
+      CHECK_FALSE(std::filesystem::exists(runs));
+      std::filesystem::remove(asked[i].second);
+    }
+  }
+  for (std::size_t i = 0; i < asked.size(); i++) {
+    t.levels++;
+    t.fewer += told[i]->size() < boardSizes[i] ? 1 : 0;
+    t.board += boardSizes[i];
+    t.relaxed += told[i]->size();
+  }
+  // in ranked keys: the board's arrangements, every one, as ever
+  SlideSearch s = base;
+  s.threads = threads.back();
+  const Result<std::vector<sliding::detail::RecodedLevel>> ranked =
+      sliding::detail::recodeSavedLevels(puz, pr, start, s, asked, false, budget);
+  REQUIRE(ranked.has_value());
+  REQUIRE(ranked->size() == asked.size());
+  for (std::size_t i = 0; i < asked.size(); i++) {
+    CHECK((*ranked)[i].arrangements == boardSizes[i]);
+    std::filesystem::remove(asked[i].second);
+  }
+  CHECK(snapshot(folder) == was);
+  std::filesystem::remove_all(work);
+}
+
+// recodedAsOracle on a board of the tests.
+void recodedAsOracleOf(const GridBoard& g, int grid, unsigned int depth,
+                       const std::vector<unsigned int>& threads, std::uint64_t budget,
+                       const std::filesystem::path& dir, RecodedTally& t) {
+  recodedAsOracle(g.puz, g.pr(), *g.start, grid, depth, threads, budget, dir, t);
+}
+
+}  // namespace
+
+// The levels of the board's full search written again in the relaxed
+// puzzle's keys (docs/SLIDE-RELAXED-SWITCH-PLAN.md, stage 2), the switch's
+// first step: a level told relaxed holds fewer arrangements than the
+// board's where a small piece alone in a cell was at two of its stops, and
+// recodeLevel, which insisted on as many, merges them once. Every level of
+// both ends on cell boards with one and two empty cells, with and without
+// copies, with and without a path, and the fixture of the relaxed puzzle,
+// on 1, 2 and 8 threads, against the oracle's sets. A stop before anything
+// is written leaves nothing, and the saved search as it was; a key the
+// relaxed model cannot tell is refused as it is in ranked keys.
+TEST_CASE("sliding: a saved level is written again in the relaxed puzzle's keys",
+          "[sliding][cells][window][carry][parallel]") {
+  const ScratchDir scratch("sliderelaxed_recode");
+  const std::vector<unsigned int> threads = {1, 2, 8};
+  const std::uint64_t budget = std::uint64_t{64} << 20;
+  RecodedTally t;
+  {
+    INFO("walked cell board 4 (one empty cell)");
+    recodedAsOracleOf(walkedCellBoard(4, 8), 3, 0, threads, budget, scratch.path(), t);
+  }
+  {
+    INFO("walked cell board 125 (two empty cells)");
+    recodedAsOracleOf(walkedCellBoard(125, 8), 3, 0, threads, budget, scratch.path(), t);
+  }
+  {
+    INFO("cell board 4");
+    recodedAsOracleOf(cellBoard(4, true), 3, 0, threads, budget, scratch.path(), t);
+  }
+  {
+    INFO("cell board 14 (no path)");
+    recodedAsOracleOf(cellBoard(14, true), 3, 12, threads, budget, scratch.path(), t);
+  }
+  {
+    INFO("mini heart 1");
+    recodedAsOracleOf(miniHeartBoard(1, 4), 6, 0, threads, budget, scratch.path(), t);
+  }
+  {
+    INFO("mini heart 3 with copies");
+    recodedAsOracleOf(miniHeartBoard(3, 4, true), 6, 0, threads, budget, scratch.path(), t);
+  }
+  {
+    INFO("two-stop unit");
+    recodedAsOracleOf(twoStopUnitBoard(true), 3, 0, threads, budget, scratch.path(), t);
+  }
+  {
+    // levels of several blocks: more than one thread's runs, merged
+    INFO("wide heart with copies");
+    recodedAsOracleOf(wideHeartBoard(true, 3), 6, 14, threads, budget, scratch.path(), t);
+  }
+  {
+    INFO("the fixture slide_relaxed_heart");
+    Puzzle heart = test::loadFixture("sliding/slide_relaxed_heart.xmpuzzle");
+    const Assembly start = fixtureStart(heart, 0);
+    recodedAsOracle(heart, heart.getProblem(0), start, 6, 0, threads, budget, scratch.path(), t);
+  }
+  WARN("written again relaxed: " << t.boards << " boards, " << t.levels << " levels, " << t.fewer
+                                 << " of them with fewer arrangements than the board's; "
+                                 << t.relaxed << " arrangements of " << t.board);
+  CHECK(t.boards == 9);
+  CHECK(t.fewer >= 10);
+  CHECK(t.relaxed < t.board);
+
+  // a stop before anything is written, a pause as an abort: nothing left,
+  // the saved level as it was
+  const GridBoard g = wideHeartBoard(true, 3);
+  const std::filesystem::path work = scratch.path() / "work";
+  const std::filesystem::path out = scratch.path() / "out";
+  std::filesystem::remove_all(out);
+  std::filesystem::create_directories(out);
+  SlideSearch full = nestedSearch(6);
+  full.workDir = work.string();
+  full.maxDepth = 14;
+  CHECK_FALSE(findSlidePath(g.puz, g.pr(), *g.start, full).has_value());
+  REQUIRE(full.saved);
+  const std::filesystem::path folder = work / searchName(g.puz, g.pr(), *g.start, full).folder;
+  const std::filesystem::path level = savedLevelFiles(folder)[1].back();
+  const std::map<std::string, FileSnapshot> was = snapshot(folder);
+  for (const StopKind kind : {StopKind::Pause, StopKind::Abort}) {
+    INFO((kind == StopKind::Pause ? "a pause" : "an abort"));
+    const StopSource stop;
+    stop.request(kind);
+    SlideSearch s = nestedSearch(6);
+    s.threads = 2;
+    s.stop = stop.token();
+    const Result<std::vector<sliding::detail::RecodedLevel>> made =
+        sliding::detail::recodeSavedLevels(g.puz, g.pr(), *g.start, s,
+                                           {{level, out / "relaxed.keys"}}, true, budget);
+    REQUIRE_FALSE(made.has_value());
+    CHECK(made.error().code == Errc::InvalidState);
+    CHECK(std::filesystem::is_empty(out));
+    CHECK(snapshot(folder) == was);
+  }
+
+  // a file the relaxed model cannot tell (every piece at its first
+  // position, on one another): refused, as in ranked keys
+  {
+    levels::KeySet<std::uint64_t> bad;
+    REQUIRE(bad.create(out / "bad.keys"));
+    REQUIRE(bad.add(0));
+    REQUIRE(bad.finish());
+    bad.keepFile();
+  }
+  for (const bool relaxed : {true, false}) {
+    INFO((relaxed ? "relaxed" : "ranked"));
+    SlideSearch s = nestedSearch(6);
+    s.threads = 2;
+    const Result<std::vector<sliding::detail::RecodedLevel>> made =
+        sliding::detail::recodeSavedLevels(g.puz, g.pr(), *g.start, s,
+                                           {{out / "bad.keys", out / "made.keys"}}, relaxed, budget);
+    REQUIRE_FALSE(made.has_value());
+    CHECK(made.error().code == Errc::InvalidArgument);
+    CHECK(made.error().message == "it holds an arrangement the ranked keys cannot tell");
+    CHECK_FALSE(std::filesystem::exists(out / "made.keys"));
+    CHECK_FALSE(std::filesystem::exists(out / "made.keys.runs"));
+  }
+  std::filesystem::remove_all(work);
+}
+
+// The same on levels of a hundred thousand arrangements and more: on one
+// thread in the least memory a level is written in (a piece of 65,536 keys,
+// so the goal end's level 10, 205,657 arrangements, in two runs or more,
+// merged), and on 8 threads in plenty (a run each), the same files; the
+// levels the oracle can afford (8 moves an end: it makes three levels past
+// the cut) its sets. And stopped while a level is written (a pause, an
+// abort, once its first keys are read): nothing of it left, the saved
+// search as it was.
+TEST_CASE("sliding: a large saved level is written again in the relaxed puzzle's keys",
+          "[sliding][cells][window][carry][parallel][slow]") {
+  const ScratchDir scratch("sliderelaxed_recode_large");
+  const GridBoard g = wideHeartBoard(false, 2);
+  const std::filesystem::path work = scratch.path() / "work";
+  const std::filesystem::path out = scratch.path() / "out";
+  std::filesystem::create_directories(out);
+  // the start end 9 moves deep, the goal end 10
+  SlideSearch full = nestedSearch(6);
+  full.workDir = work.string();
+  full.maxDepth = 19;
+  full.threads = 4;
+  CHECK_FALSE(findSlidePath(g.puz, g.pr(), *g.start, full).has_value());
+  REQUIRE(full.outcome == SlideOutcome::Stopped);
+  REQUIRE(full.saved);
+  const std::filesystem::path folder = work / searchName(g.puz, g.pr(), *g.start, full).folder;
+  const std::array<std::vector<std::filesystem::path>, 2> files = savedLevelFiles(folder);
+  REQUIRE(files[0].size() == 10);
+  REQUIRE(files[1].size() == 11);
+  const std::map<std::string, FileSnapshot> was = snapshot(folder);
+
+  const unsigned int cut = 8;
+  SlideCarriedAsk ask;
+  ask.limit = 4000000;
+  ask.fewest = false;
+  ask.steps = 1;
+  ask.keepSets = true;
+  ask.cuts.push_back({cut, cut});
+  const SlideCarriedCheck c = checkSlideCarriedOn(g.puz, g.pr(), *g.start, nestedSearch(6), ask);
+  REQUIRE(c.checked);
+  REQUIRE(c.runs.size() == 1);
+  REQUIRE(c.runs[0].refused.empty());
+
+  std::vector<std::pair<std::filesystem::path, std::filesystem::path>> asked;
+  std::vector<const std::vector<std::uint64_t>*> told;
+  for (int end = 0; end < 2; end++) {
+    const std::vector<std::filesystem::path>& levelsOf = files.at(static_cast<std::size_t>(end));
+    const SlideCarriedEnd& oracle = end == 0 ? c.runs[0].start : c.runs[0].goal;
+    REQUIRE(oracle.told.size() == cut + 1);
+    for (std::size_t level = 0; level < levelsOf.size(); level++) {
+      asked.emplace_back(levelsOf[level], out / ((end == 0 ? "start-" : "goal-") +
+                                                 std::to_string(level) + ".keys"));
+      told.push_back(level <= cut ? &oracle.told[level] : nullptr);
+    }
+  }
+  const auto written = [&](unsigned int threads, std::uint64_t budget, bool relaxed) {
+    SlideSearch s = nestedSearch(6);
+    s.threads = threads;
+    const Result<std::vector<sliding::detail::RecodedLevel>> made =
+        sliding::detail::recodeSavedLevels(g.puz, g.pr(), *g.start, s, asked, relaxed, budget);
+    REQUIRE(made.has_value());
+    REQUIRE(made->size() == asked.size());
+    std::vector<std::vector<std::uint64_t>> keys;
+    for (std::size_t i = 0; i < asked.size(); i++) {
+      keys.push_back(relaxedKeysOf(asked[i].second));
+      CHECK((*made)[i].arrangements == keys.back().size());
+      std::filesystem::remove(asked[i].second);
+    }
+    return keys;
+  };
+  // the board's arrangements, each level's: in ranked keys every one
+  const std::vector<std::vector<std::uint64_t>> board = written(8, std::uint64_t{64} << 20, false);
+  const std::vector<std::vector<std::uint64_t>> least = written(1, 1, true);
+  const std::vector<std::vector<std::uint64_t>> many = written(8, std::uint64_t{64} << 20, true);
+  std::uint64_t large = 0;
+  for (std::size_t i = 0; i < asked.size(); i++) {
+    INFO(asked[i].second.filename().string());
+    CHECK(least[i] == many[i]);
+    CHECK(std::ranges::adjacent_find(least[i], std::greater_equal<>()) == least[i].end());
+    CHECK(!least[i].empty());
+    CHECK(least[i].size() <= board[i].size());
+    if (told[i] != nullptr) {
+      CHECK(least[i] == *told[i]);
+    }
+    large += board[i].size() > 2 * std::uint64_t{65536} ? 1 : 0;
+  }
+  CHECK(large >= 1);
+  CHECK(least.back().size() < board.back().size());
+  CHECK(snapshot(folder) == was);
+
+  const std::filesystem::path level = files[1].back();
+  for (const StopKind kind : {StopKind::Pause, StopKind::Abort}) {
+    INFO((kind == StopKind::Pause ? "a pause" : "an abort"));
+    // the stop comes from another thread once the first keys are read; a
+    // level written whole before it is heard is tried again
+    int stopped = 0;
+    for (int tries = 0; tries < 20 && stopped == 0; tries++) {
+      const StopSource stop;
+      SlidePhaseProgress phase;
+      SlideSearch s = nestedSearch(6);
+      s.threads = 1;
+      s.stop = stop.token();
+      s.phase = &phase;
+      std::atomic<bool> ended{false};
+      std::thread watch([&] {
+        while (phase.done.load() == 0 && !ended.load()) {
+          std::this_thread::yield();
+        }
+        stop.request(kind);
+      });
+      const Result<std::vector<sliding::detail::RecodedLevel>> made =
+          sliding::detail::recodeSavedLevels(g.puz, g.pr(), *g.start, s,
+                                             {{level, out / "relaxed.keys"}}, true, 1);
+      ended.store(true);
+      watch.join();
+      if (made) {
+        std::filesystem::remove(out / "relaxed.keys");
+        continue;
+      }
+      stopped++;
+      CHECK(made.error().code == Errc::InvalidState);
+    }
+    CHECK(stopped == 1);
+    CHECK(std::filesystem::is_empty(out));
+    CHECK(snapshot(folder) == was);
+  }
+  std::filesystem::remove_all(work);
 }
 
 // The relaxed puzzle (SlideSettings::relaxed) names a search of its own:

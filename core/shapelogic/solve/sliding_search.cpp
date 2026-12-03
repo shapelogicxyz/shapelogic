@@ -2671,6 +2671,68 @@ SlideCarriedCheck checkSlideCarriedOn(const Puzzle& puzzle, const Problem& probl
   return out;
 }
 
+Result<std::vector<RecodedLevel>> detail::recodeSavedLevels(
+    const Puzzle& puzzle, const Problem& problem, const Assembly& start, const SlideSearch& search,
+    const std::vector<std::pair<std::filesystem::path, std::filesystem::path>>& levels,
+    bool relaxed, std::uint64_t budget) {
+  if (!problem.resultValid()) {
+    return fail(Errc::InvalidArgument, "the problem has no tray");
+  }
+  const SlideNaming naming = slideNaming(search, search.grid);
+  const Voxel& tray = problem.resultShape(puzzle);
+  SlideSetup setup;
+  if (!setup.place(puzzle, problem, start)) {
+    return fail(Errc::InvalidArgument, "the start does not place every piece");
+  }
+  setup.shapes(tray, naming.nested, naming.grid);
+  // NOLINTNEXTLINE(bugprone-unchecked-optional-access): a setup that was placed has its goals
+  const GoalCheck& goals = *setup.goals;
+  const SlideBoard board{puzzle, problem,       tray,  setup.cells, setup.outlines,
+                         naming, setup.initial, goals, setup.stops};
+  // the keys written: the relaxed puzzle's, or the board's ranked
+  NamedSpace<std::uint64_t> target;
+  if (nameSpace(board,
+                TableForm{.plainKeys = search.plainKeys, .bothEnds = true, .ranked = true,
+                          .relaxed = relaxed},
+                target)) {
+    return fail(Errc::InvalidArgument,
+                relaxed ? "the board has no relaxed puzzle: " + target.space.unrelaxedWhy
+                        : "the board has no ranked keys: " + target.space.unrankedWhy);
+  }
+  const unsigned int threads =
+      search.threads != 0 ? std::min(search.threads, kMaxThreads) : hardwareThreads();
+  ThreadPool pool(threads);
+  // the saved search's own tables and key: the first that holds them, as
+  // the search from both ends tried them (slideAttempts, eachKey)
+  std::optional<Result<std::vector<RecodedLevel>>> written;
+  (void)eachKey(
+      search, false, false, false, [&]<class Key>(std::type_identity<Key>, bool pack, bool, bool) {
+        NamedSpace<Key> full;
+        if (const std::optional<Tabled> no = nameSpace(
+                board, TableForm{.plainKeys = search.plainKeys, .pack = pack, .bothEnds = true},
+                full)) {
+          return *no;
+        }
+        std::vector<RecodedLevel> each;
+        for (const auto& [in, out] : levels) {
+          Result<RecodedLevel> one = recodeLevel(full.space, target.space, in, out, pool, threads,
+                                                 budget, search.compression, search.stop,
+                                                 search.phase);
+          if (!one) {
+            written = std::unexpected(std::move(one).error());
+            return Tabled::Searched;
+          }
+          each.push_back(*one);
+        }
+        written = std::move(each);
+        return Tabled::Searched;
+      });
+  if (!written) {
+    return fail(Errc::InvalidArgument, "the board is not searched from both ends in any key");
+  }
+  return *std::move(written);
+}
+
 namespace {
 
 // checkCellRanks in one key: false when the arrangements do not fit it.

@@ -722,7 +722,7 @@ Result<WindowConversion> convertToWindow(const std::filesystem::path& full,
     const std::uintmax_t bytes = sizes[at++];
     if (recode) {
       // in the window search's keys: a file of its own
-      const Result<std::uint64_t> written = recode.write(from, to);
+      const Result<RecodedLevel> written = recode.write(from, to);
       if (!written) {
         // (stopped: Errc::InvalidState, for the caller to tell from a failure)
         return undo(from.string() + " could not be written again in " + windowed.string() +
@@ -731,8 +731,9 @@ Result<WindowConversion> convertToWindow(const std::filesystem::path& full,
                                                                : Errc::IoError);
       }
       out.recoded++;
+      out.recodedArrangements += written->arrangements;
       out.files++;
-      out.bytes += *written;
+      out.bytes += written->bytes;
       continue;
     }
     // a link where the volume has them; a copy where it has not

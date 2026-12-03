@@ -1084,20 +1084,31 @@ struct WindowConversion {
   std::uint64_t bytes = 0;
   unsigned int copied = 0;
   // How many of them were written again in the window search's keys
-  // (LevelRecode): neither links nor copies.
+  // (LevelRecode): neither links nor copies; and the arrangements those
+  // came to (in the relaxed puzzle's keys fewer than they were: the stops
+  // of a small piece alone in a cell are one arrangement).
   unsigned int recoded = 0;
+  std::uint64_t recodedArrangements = 0;
+};
+
+// A level file written again in other keys (LevelSearch's recodeLevel): the
+// bytes of the file and the arrangements in it.
+struct RecodedLevel {
+  std::uint64_t bytes = 0;
+  std::uint64_t arrangements = 0;
 };
 
 // How convertToWindow writes the levels of a saved search that keeps every
 // level again in the keys of the search with a window of levels made from
-// it (ranked keys, from a search that is not ranked: LevelSearch's
-// recodeLevel). Empty (no `write`): the levels are linked or copied.
+// it (ranked keys, from a search that is not ranked; the relaxed puzzle's,
+// from the board's own search: LevelSearch's recodeLevel). Empty (no
+// `write`): the levels are linked or copied.
 struct LevelRecode {
-  // Writes the level file `from` again as `to`: the bytes `to` came to, or
-  // why it could not be written (Errc::InvalidState: the search was
-  // stopped). `from` is never written to.
-  std::function<Result<std::uint64_t>(const std::filesystem::path& from,
-                                      const std::filesystem::path& to)>
+  // Writes the level file `from` again as `to`: what `to` came to, or why
+  // it could not be written (Errc::InvalidState: the search was stopped).
+  // `from` is never written to.
+  std::function<Result<RecodedLevel>(const std::filesystem::path& from,
+                                     const std::filesystem::path& to)>
       write;
   // When set, asked once before any level is written, with the bytes the
   // levels to write again take as they are and those of the largest of
@@ -1133,5 +1144,21 @@ Result<WindowConversion> convertToWindow(const std::filesystem::path& full,
 // link to a file of another folder, convertToWindow): deleting them frees
 // nothing on the disk.
 std::uint64_t sharedFileBytes(const std::filesystem::path& dir);
+
+// For the tests (defined in sliding_search.cpp): level files of the saved
+// search that keeps every level of `start`, as findSlidePath saved it with
+// `search`'s options (from both ends, nested slides, a grid: the board's own
+// puzzle, every stop told apart, in the narrowest key that holds it), each
+// `in` written again as its `out` by recodeLevel, in turn: in the keys of
+// the relaxed puzzle (SlideSettings::relaxed), or with `relaxed` false in
+// ranked keys. On search.threads threads (0: every core) in `budget` bytes
+// of memory, stopped by search.stop, told through search.phase. What each
+// came to, or why one could not be written (those before it are): the
+// board has no such keys (Errc::InvalidArgument), or recodeLevel's own
+// refusals.
+Result<std::vector<RecodedLevel>> recodeSavedLevels(
+    const Puzzle& puzzle, const Problem& problem, const Assembly& start, const SlideSearch& search,
+    const std::vector<std::pair<std::filesystem::path, std::filesystem::path>>& levels,
+    bool relaxed, std::uint64_t budget);
 
 }  // namespace sl::sliding::detail

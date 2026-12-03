@@ -4076,23 +4076,28 @@ bool unrankedFullSaved(const SlideBoard& b, const TableForm& form, const SlideSe
 }
 
 // The level file `in` of a saved search over the tables `from`, written
-// again as the file `out` in the keys of `to` (ranked keys, from a search
-// that is not ranked; convertToWindow's LevelRecode): every key taken apart
-// into the pieces' positions and made whole in `to`'s keys, on `threads` of
-// `pool`, sorted again in runs (in a folder of their own beside `out`, gone
-// once the level is whole: they take what the level takes again, and
-// more) and merged. The bytes `out` came to, or why it could not be made.
-// `in` is only read. A stop of `stop`, a pause as an abort, ends it between
-// two grabs of the level's blocks, in its merge or between the merge's
-// parts (Errc::InvalidState): nothing of `out` or its runs is left. `tell`,
-// when set, hears the level's arrangements as they are made whole and then
-// merged (SlidePhase::Merging).
+// again as the file `out` in the keys of `to` (convertToWindow's
+// LevelRecode): ranked keys, from a search that is not ranked; or the
+// relaxed puzzle's, from the board's own search (`to.relaxed`; the tables
+// with and without loose stops number the stops alike). Every key taken
+// apart into the pieces' positions and made whole in `to`'s keys, on
+// `threads` of `pool`, sorted again in runs (in a folder of their own
+// beside `out`, gone once the level is whole: they take what the level
+// takes again, and more) and merged, equal keys once. What `out` came to,
+// or why it could not be made: as many arrangements as `in` holds, or for
+// the relaxed puzzle no more and, from a level that has any, at least one
+// (the stops of a small piece alone in a cell are one arrangement of it, so
+// fewer is right). `in` is only read. A stop of `stop`, a pause as an
+// abort, ends it between two grabs of the level's blocks, in its merge or
+// between the merge's parts (Errc::InvalidState): nothing of `out` or its
+// runs is left. `tell`, when set, hears the level's arrangements as they
+// are made whole and then merged (SlidePhase::Merging).
 template <class From, class To>
-Result<std::uint64_t> recodeLevel(const SlideSpace<From>& from, const SlideSpace<To>& to,
-                                  const std::filesystem::path& in, const std::filesystem::path& out,
-                                  ThreadPool& pool, unsigned int threads, std::uint64_t budget,
-                                  int compression, const StopToken& stop,
-                                  SlidePhaseProgress* tell) {
+Result<RecodedLevel> recodeLevel(const SlideSpace<From>& from, const SlideSpace<To>& to,
+                                 const std::filesystem::path& in, const std::filesystem::path& out,
+                                 ThreadPool& pool, unsigned int threads, std::uint64_t budget,
+                                 int compression, const StopToken& stop,
+                                 SlidePhaseProgress* tell) {
   const auto stopped = [] { return fail(Errc::InvalidState, "the search was stopped"); };
   if (stop.stopRequested()) {
     return stopped();
@@ -4241,14 +4246,22 @@ Result<std::uint64_t> recodeLevel(const SlideSpace<From>& from, const SlideSpace
     }
     part.reset();
   }
-  if (!level.finish() || level.size() != source.size()) {
-    return fail(Errc::IoError, level.size() != source.size()
-                                   ? std::string("its keys did not come to as many arrangements")
-                                   : std::string("the file could not be written"));
+  const bool finished = level.finish();
+  const std::uint64_t made = level.size();
+  // (in the relaxed puzzle's keys the stops of one of its arrangements are
+  // one key, merged once: fewer keys, never more, and some from any)
+  const bool counted = to.relaxed ? made <= source.size() && (made != 0 || source.size() == 0)
+                                  : made == source.size();
+  if (!finished || !counted) {
+    return fail(Errc::IoError,
+                counted      ? std::string("the file could not be written")
+                : to.relaxed ? std::string("its keys did not come to the arrangements of the "
+                                           "relaxed puzzle they stand for")
+                             : std::string("its keys did not come to as many arrangements"));
   }
-  const std::uint64_t bytes = level.bytes();
+  const RecodedLevel written{level.bytes(), made};
   level.keepFile();
-  return bytes;
+  return written;
 }
 
 // Ends a search asked to begin from a saved search that keeps every level
@@ -4343,7 +4356,10 @@ bool windowFromSaved(const NamedSpace<Key>& named, std::uint64_t fullKey, SlideS
 // those of the largest: the files written (ranked keys take fewer bytes
 // than the keys they are made from, so no more than the files as they are)
 // and, while a level is written, its sorted runs and their merge, about
-// the level twice again.
+// the level twice again. It bounds the relaxed puzzle's keys as well: they
+// are ranks too, of fewer arrangements (CellModel's relaxed model numbers
+// the arrangements with a small piece alone in a cell as one), and a level
+// written in them holds no more keys than went in, often fewer.
 inline std::uint64_t recodeDiskNeed(std::uint64_t bytes, std::uint64_t largest) {
   return bytes + 2 * largest;
 }
@@ -4386,19 +4402,18 @@ bool windowFromUnranked(const NamedSpace<Full>& full, const NamedSpace<Key>& nam
            search.workDir + (reason.empty() ? "" : " (" + reason + ")");
   };
   recode.write = [&](const std::filesystem::path& from,
-                     const std::filesystem::path& to) -> Result<std::uint64_t> {
-    Result<std::uint64_t> written = recodeLevel(full.space, named.space, from, to, *pool, threads,
-                                                budget, search.compression, search.stop,
-                                                search.phase);
+                     const std::filesystem::path& to) -> Result<RecodedLevel> {
+    Result<RecodedLevel> written = recodeLevel(full.space, named.space, from, to, *pool, threads,
+                                               budget, search.compression, search.stop,
+                                               search.phase);
     if (written && search.onLog) {
       std::error_code ec;
       const std::uintmax_t was = std::filesystem::file_size(from, ec);
       search.onLog(LogLevel::Debug,
                    "The level " + from.filename().string() +
                        " of the saved search is written again in ranked keys: " +
-                       bytesText(*written) + (ec ? std::string() : ", " + bytesText(was) +
-                                                                       " as it was") +
-                       ".");
+                       bytesText(written->bytes) +
+                       (ec ? std::string() : ", " + bytesText(was) + " as it was") + ".");
     }
     return written;
   };
