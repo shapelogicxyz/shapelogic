@@ -8,11 +8,14 @@
 // the moves exported to a file, imported again and played back; a file of
 // another board refused; the position saved as the Start and as the Goal;
 // with nested slides a piece carrying what is nested in it, and moving
-// what it is nested in when pushed into its walls.
+// what it is nested in when pushed into its walls; the game saved with the
+// puzzle, offered back when the Play tab is shown, and left out of the
+// next save after Start Over.
 
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { gunzipSync } from 'node:zlib';
 
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
@@ -23,6 +26,7 @@ import {
   ENGINE,
   engineCall,
   launch,
+  menu,
   newDocument,
   openFixture,
 } from './app.ts';
@@ -454,5 +458,103 @@ test('Show Goal Image opens the board with each piece on its goal in a window of
     expect(a.app.windows()).toHaveLength(2);
   } finally {
     await a.close();
+  }
+});
+
+test('File ▸ Save keeps the game; it is offered back on the Play tab, or left out after Start Over', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sl-e2e-play-save-'));
+  const file = join(dir, 'played.xmpuzzle');
+  const a = await launch();
+  const page = a.page;
+  const stage = page.locator('#stage');
+  const plays = (): string[] =>
+    [
+      ...gunzipSync(readFileSync(file))
+        .toString('utf8')
+        .matchAll(/<play>([^<]*)<\/play>/g),
+    ].map((m) => m[1] ?? '');
+  // File ▸ Save, waited for: a save has a revision of its own
+  const save = async (): Promise<void> => {
+    const before = await stage.getAttribute('data-revision');
+    await menu(page, 'save');
+    await expect(stage).not.toHaveAttribute('data-revision', before ?? '');
+    await expect(stage).toHaveAttribute('data-dirty', '0');
+  };
+  // the file opened again, from another tab: no question until Play is shown
+  const reopen = async (): Promise<void> => {
+    await page.click('.rbtn[data-tab=puzzle]');
+    const before = await stage.getAttribute('data-generation');
+    const dirty = (await stage.getAttribute('data-dirty')) === '1';
+    await answerDialogs(page, { open: file });
+    await menu(page, 'open');
+    if (dirty) {
+      await page.click('#discard [data-x="drop"]');
+    }
+    await expect(stage).not.toHaveAttribute('data-generation', before ?? '');
+    await expect(stage).toHaveAttribute('data-dirty', '0');
+  };
+  try {
+    await build(page);
+    await toPlay(page);
+    // the unit to its goal, then the domino along
+    await drag(page, '0,1,0', [[2, 0]]);
+    await drag(page, '0,0,0', [[1, 0]]);
+    await expectGame(page, 2, 2, true);
+    await page.click('#plUndo');
+    await expectGame(page, 2, 1, true);
+    // saved with the puzzle: the moves and the one shown
+    await answerDialogs(page, { save: file });
+    await menu(page, 'saveAs');
+    await expect(stage).toHaveAttribute('data-dirty', '0');
+    const saved = plays();
+    expect(saved).toHaveLength(1);
+    expect(saved[0]).toContain('&quot;at&quot;:1');
+    // a move is an unsaved change, and Save takes it
+    await page.click('#plRedo');
+    await expectGame(page, 2, 2, true);
+    await expect(stage).toHaveAttribute('data-dirty', '1');
+    await page.click('#plUndo');
+    await expectGame(page, 2, 1, true);
+    await expect(stage).toHaveAttribute('data-dirty', '0');
+
+    // opened again: asked only once the Play tab is shown, and Restore gives the game back
+    await reopen();
+    await expect(page.locator('#playRestore')).toHaveCount(0);
+    await page.click('.rbtn[data-tab=play]');
+    await expect(page.locator('#playRestore')).toBeVisible();
+    await expect(page.locator('#playRestore')).toContainText('2 moves');
+    await page.click('#playRestore [data-x="restore"]');
+    await expectGame(page, 2, 1, true);
+    await expect(stage).toHaveAttribute('data-dirty', '0');
+    await page.click('#plRedo');
+    await expectGame(page, 2, 2, true);
+
+    // opened again, closed unanswered: a save keeps the file's game, and it is asked again
+    await reopen();
+    await page.click('.rbtn[data-tab=play]');
+    await expect(page.locator('#playRestore')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#playRestore')).toHaveCount(0);
+    await expectGame(page, 0, 0, false);
+    await save();
+    expect(plays()).toEqual(saved);
+    await page.click('.rbtn[data-tab=puzzle]');
+    await page.click('.rbtn[data-tab=play]');
+    await expect(page.locator('#playRestore')).toBeVisible();
+
+    // Start Over: the game from the Start, nothing unsaved, and the next save leaves it out
+    await page.click('#playRestore [data-x="fresh"]');
+    await expectGame(page, 0, 0, false);
+    await expect(stage).toHaveAttribute('data-dirty', '0');
+    await save();
+    expect(plays()).toEqual([]);
+    // and opened again, nothing is asked
+    await reopen();
+    await toPlay(page);
+    await expectGame(page, 0, 0, false);
+    await expect(page.locator('#playRestore')).toHaveCount(0);
+  } finally {
+    await a.close();
+    rmSync(dir, { recursive: true, force: true });
   }
 });

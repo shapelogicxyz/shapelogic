@@ -126,7 +126,7 @@ the original has no such grids, so the oracle harness cannot cover them.
 - **Difficulty: low to medium** for the oracle test (self-contained, no
   product code). **High** for new grids.
 
-### 3. An arbitrary cutting-plane editor with snaps
+### 3. An arbitrary cutting-plane editor with snaps (SKIPPED: built on an unmerged branch, not used)
 - **We have:** the 2D editor draws one z-layer per grid from the engine's
   layer geometry (`core/shapelogic/app/layer_geometry.cpp`); XZ and YZ
   planes exist for the cube grids only. On the rhombic and tetra-octa
@@ -310,7 +310,7 @@ pointed elsewhere.
 |---|---|---|
 | 1 Generic mesher | Medium | Better bevels, fast STL, bumpy mode |
 | 2 Grid oracle test | Low | None now; confidence and a path to new grids |
-| 3 Cutting-plane editor | High | Large, especially rhombic and tetra-octa |
+| 3 Cutting-plane editor | Skipped | Built on branch feature/v2-idea-3-cutting-plane-editor (decision 0026) but never merged; the user chose not to use it (2026-12-01) |
 | 4 Derived movement | Done | Disassembly on four more grids: rhombic, tetra-octa, hexagonal prism, cairo prism |
 | 5a Storage | Done (other way) | No database, no journal file: a running solve is kept in the rescue copy every minute or two, always, at no cost to the search and without touching the puzzle's file |
 | 5b Dancing cells | Done (other way) | Not built: no faster. The rotation check on matrix rows instead: identical-piece puzzles 4 to 6 times faster |

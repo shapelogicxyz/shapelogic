@@ -99,6 +99,39 @@ TEST_CASE("document: new, open, save, and the ids of what it holds", "[app][docu
   std::filesystem::remove(tmp);
 }
 
+TEST_CASE("document: the games played by hand go with the next save, as no edit",
+          "[app][document]") {
+  Document d = openFixture("PelikanBurr.xmpuzzle");
+  REQUIRE_FALSE(d.problemIds().empty());
+  CHECK(d.playStates().empty());
+  const Id p = firstProblem(d);
+  const std::uint64_t rev = d.revision();
+  REQUIRE(d.setPlayStates({{p, "a game"}}).has_value());
+  CHECK(d.revision() == rev);
+  CHECK_FALSE(d.dirty());
+  CHECK(d.history().undo.empty());
+  REQUIRE(d.playStates().size() == 1);
+  CHECK(d.playStates()[0].problem == p);
+  CHECK(d.playStates()[0].text == "a game");
+  // saved, and read back with the file
+  Result<std::string> bytes = d.saveBytes();
+  REQUIRE(bytes.has_value());
+  Result<Document> back = Document::openBytes(*bytes);
+  REQUIRE(back.has_value());
+  REQUIRE(back->playStates().size() == 1);
+  CHECK(back->playStates()[0].text == "a game");
+  // refused whole: nothing is set
+  CHECK(d.setPlayStates({{p, "x"}, {p, "y"}}).error().code == Errc::InvalidArgument);
+  CHECK(d.setPlayStates({{p, std::string("a\x01")}}).error().code == Errc::InvalidArgument);
+  CHECK(d.setPlayStates({{p, std::string(Problem::kMaxPlayStateBytes + 1, 'x')}}).error().code ==
+        Errc::InvalidArgument);
+  CHECK(d.setPlayStates({{12345, "x"}}).error().code == Errc::NotFound);
+  CHECK(d.playStates()[0].text == "a game");
+  // a problem left out has none
+  REQUIRE(d.setPlayStates({}).has_value());
+  CHECK(d.playStates().empty());
+}
+
 TEST_CASE("document: notes", "[app][document]") {
   Document d = openFixture("PelikanBurr.xmpuzzle");
   roundTrip(d, [](Document& x) { return x.setNotes("a note"); });

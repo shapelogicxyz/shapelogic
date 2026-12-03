@@ -152,20 +152,56 @@ Reply documentConvertGrid(State& s, Params& p) {
   return snapshot(s);
 }
 
+// document.save's and saveBytes's `play`: the problems' games, each problem once
+std::optional<std::vector<app::Document::PlayState>> readPlay(Params& p) {
+  if (!p.has("play")) {
+    return std::nullopt;
+  }
+  const Json& list = p.value("play");
+  std::vector<app::Document::PlayState> out;
+  if (!list.is_array() || list.size() > kMaxPlayList) {
+    p.fail("'play' must be a list of at most " + std::to_string(kMaxPlayList) + " games");
+    return out;
+  }
+  for (const Json& v : list) {
+    const Json* problem = v.is_object() && v.contains("problem") ? &v.at("problem") : nullptr;
+    const Json* text = v.is_object() && v.contains("text") ? &v.at("text") : nullptr;
+    const std::optional<std::uint64_t> id =
+        problem != nullptr && problem->is_string()
+            ? parseId(IdKind::Problem, problem->get<std::string>())
+            : std::nullopt;
+    if (!id || text == nullptr || !text->is_string() || text->get<std::string>().empty() ||
+        v.size() != 2) {
+      p.fail("each of 'play' must be {problem, text}: a problem id and its game's text");
+      return {};
+    }
+    out.push_back(app::Document::PlayState{*id, text->get<std::string>()});
+  }
+  return out;
+}
+
 Reply documentSave(State& s, Params& p) {
   const std::optional<std::string> given = p.optString("path");
+  const std::optional<std::vector<app::Document::PlayState>> play = readPlay(p);
   SLE_CHECK(p.finish());
   if (!given && !s.path) {
     return coreError(Errc::InvalidArgument, "the document has no file yet: give a path");
   }
   const std::filesystem::path path = given ? std::filesystem::path(*given) : *s.path;
+  if (play) {
+    SLE_CHECK(s.document().setPlayStates(*play));
+  }
   SLE_CHECK(s.document().save(path));
   s.path = path;
   return Json{{"revision", s.revision()}, {"path", path.string()}};
 }
 
 Reply documentSaveBytes(State& s, Params& p) {
+  const std::optional<std::vector<app::Document::PlayState>> play = readPlay(p);
   SLE_CHECK(p.finish());
+  if (play) {
+    SLE_CHECK(s.document().setPlayStates(*play));
+  }
   SLE_TRY(const std::string bytes, s.document().saveBytes());
   return Json{{"data", base64Encode(bytes)}};
 }
@@ -193,6 +229,16 @@ Reply documentSaveRescue(State& s, Params& p) {
 Reply documentGet(State& s, Params& p) {
   SLE_CHECK(p.finish());
   return snapshot(s);
+}
+
+Reply documentPlayStates(State& s, Params& p) {
+  SLE_CHECK(p.finish());
+  Json list = Json::array();
+  for (app::Document::PlayState& st : s.document().playStates()) {
+    list.push_back(Json{{"problem", formatId(IdKind::Problem, st.problem)},
+                        {"text", std::move(st.text)}});
+  }
+  return Json{{"play", std::move(list)}};
 }
 
 Reply documentSetNotes(State& s, Params& p) {
@@ -246,6 +292,7 @@ void addDocumentMethods(MethodTable& t) {
   t["document.saveBytes"] = documentSaveBytes;
   t["document.saveRescue"] = documentSaveRescue;
   t["document.get"] = documentGet;
+  t["document.playStates"] = documentPlayStates;
   t["document.setNotes"] = documentSetNotes;
   t["edit.undo"] = editUndo;
   t["edit.redo"] = editRedo;

@@ -171,6 +171,7 @@ enum ProblemSlot : unsigned int {
   kSlotAssembler,
   kSlotPending,
   kSlotSolutions,
+  kSlotPlay,
 };
 
 // ---- the puzzle -----------------------------------------------------------------

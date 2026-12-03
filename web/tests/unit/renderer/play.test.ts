@@ -3,7 +3,8 @@
 // The Play workspace's DOM-free parts (decision 0039): the game (the moves
 // made, the place in them, the merge of a piece moved again), the drag that
 // follows the pointer over the places the engine gave, a route's points
-// for the playback, and the moves file written, read and matched.
+// for the playback, the moves file written, read and matched, and a game
+// as the puzzle's file keeps it.
 
 import { describe, expect, it } from 'vitest';
 
@@ -37,6 +38,11 @@ import {
   remap,
   serialize,
 } from '../../../src/renderer/play/moves-file.ts';
+import {
+  savedGameAt,
+  savedGameMoves,
+  savedGameText,
+} from '../../../src/renderer/play/saved-game.ts';
 
 const START: Cell[] = [
   [0, 0, 0],
@@ -395,6 +401,35 @@ describe('the moves file', () => {
         partialNested: false,
         verticalMoves: false,
       });
+    }
+  });
+});
+
+describe('a game as the file keeps it', () => {
+  const text = serialize({
+    puzzle: 'p.xmpuzzle',
+    problem: 'P1',
+    board: { size: [3, 2, 1], cells: '111111' },
+    rules: { nestedSlides: false, partialNested: false, verticalMoves: false },
+    pieces: [{ cells: [[0, 0, 0]], at: [0, 1, 0] }],
+    moves: [move(0, 1, 0), move(0, 0, -1)],
+  });
+
+  it('is the moves file with the move shown, read back as a moves file', () => {
+    const kept = savedGameText(text, 1);
+    expect(kept).not.toContain('\n');
+    expect(savedGameAt(kept)).toBe(1);
+    expect(savedGameMoves(kept)).toBe(2);
+    const file = parse(kept);
+    expect(typeof file === 'string' ? file : file.moves).toEqual(
+      (parse(text) as { moves: Move[] }).moves,
+    );
+  });
+
+  it('says none for a text that is not one', () => {
+    for (const bad of ['', 'nonsense', '[]', '{"at":-3,"moves":4}', '{"at":1.5}']) {
+      expect(savedGameAt(bad)).toBe(0);
+      expect(savedGameMoves(bad)).toBe(0);
     }
   });
 });

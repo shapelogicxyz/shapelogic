@@ -88,6 +88,47 @@ Result<void> Document::setNotes(const std::string& text) {
   return {};
 }
 
+// ---- games played by hand ------------------------------------------------------------
+
+std::vector<Document::PlayState> Document::playStates() const {
+  std::vector<PlayState> out;
+  for (unsigned int i = 0; i < ids_.problems.size(); i++) {
+    std::string text = readProblem(i, [](const Problem& p) { return p.getPlayState(); });
+    if (!text.empty()) {
+      out.push_back(PlayState{ids_.problems[i], std::move(text)});
+    }
+  }
+  return out;
+}
+
+Result<void> Document::setPlayStates(const std::vector<PlayState>& states) {
+  if (Result<void> r = checkNotSolving(); !r) {
+    return r;
+  }
+  // all checked before any is set
+  std::vector<const std::string*> texts(ids_.problems.size(), nullptr);
+  for (const PlayState& st : states) {
+    Result<unsigned int> index = problemIndex(st.problem);
+    if (!index) {
+      return std::unexpected(index.error());
+    }
+    if (texts[*index] != nullptr) {
+      return fail(Errc::InvalidArgument, "a problem's game is given twice");
+    }
+    if (st.text.size() > Problem::kMaxPlayStateBytes) {
+      return fail(Errc::InvalidArgument, "a game is too long to save");
+    }
+    if (Result<void> r = checkText(st.text, false, "a game"); !r) {
+      return r;
+    }
+    texts[*index] = &st.text;
+  }
+  for (unsigned int i = 0; i < texts.size(); i++) {
+    puzzle_->getProblem(i).setPlayState(texts[i] != nullptr ? *texts[i] : std::string());
+  }
+  return {};
+}
+
 // ---- shapes ------------------------------------------------------------------------
 
 Result<Id> Document::createShape(std::optional<std::array<unsigned int, 3>> size) {

@@ -219,8 +219,8 @@ Rules (decisions 0006, 0008, 0017, 0038, 0044, 0045, 0046):
   keeps none so that its saved search, named without one, is still found.
 - What this program adds is written only when present, so other files are
   written as before: pictures (`<images>`, a PNG or JPEG in base64 each, and
-  `image…` attributes on a `<voxel>`), a tray's border (`border…` attributes
-  on the board's `<voxel>`, only where they differ from none), the tilted
+  `image…` attributes on a `<voxel>`), a game played by hand (`<play>` last in a `<problem>`, the front end's text,
+  dropped past `Problem::kMaxPlayStateBytes`), a tray's border (`border…` attributes on the board's `<voxel>`, only where they differ from none), the tilted
   tray (`<tray>` after `<gridType>`: `size` for a square, else `width` and
   `height`, `over`, `down`, `allowance`, `placement`, `shiftX`, `shiftY` in
   as few digits as read back alike, `walls` row by row, `#` a wall). A
@@ -661,7 +661,7 @@ Files in `web/src/renderer/state/`:
 - `revision-waits.ts`: `RevisionWaits` and `whenShown`: calls waiting for a view to show a revision, released by a newer document too (DOM-free).
 - `solves.ts`: `Solves`, the solve records, one per problem (DOM-free).
 - `stacking.ts`: what the stacking screens work out (DOM-free).
-- `store.ts`: `Store`, the mirror of the engine: status, info, settings, `Snapshot`, `generation`, `whenRevision`, the documents' replacements, `save`, `wantedSettings`.
+- `store.ts`: `Store`, the mirror of the engine: status, info, settings, `Snapshot`, `generation`, `whenRevision`, the documents' replacements, `save` (with `playSource`'s games), `unsaved` (the engine's changes or the Play tab's games), `wantedSettings`.
 - `tilted.ts`: a Tilted Square puzzle's words and `trayPicture`.
 
 Files in `web/src/renderer/shell/`:
@@ -824,9 +824,10 @@ Files in `web/src/renderer/play/`:
 - `moves-file.ts`: the `.slmoves` file of a sliding game.
 - `outline.ts`: a set of cells' outline as one SVG path.
 - `room.ts`: where a board stands in its frame.
+- `saved-game.ts`: a game as the puzzle's file keeps it (a problem's `<play>`, `document.save`'s `play`): its moves file's text with `at`, the move shown (`savedGameText`, `savedGameAt`, `savedGameMoves`).
 - `sliding.ts`, `stacking.{ts,css}`: the two kinds (decisions 0039 and 0042).
 - `stack-board.{ts,css}`, `stack-game.ts`, `stack-look.ts`, `stack-moves-file.ts`: a stacking game's board, moves, drawing (DOM-free) and `.slmoves` file.
-- `workspace.{ts,css}`: the Play workspace (shown only for a sliding or stacking puzzle).
+- `workspace.{ts,css}`: the Play workspace (shown only for a sliding or stacking puzzle); its games saved with the puzzle (`Store.playSource`) and offered back the first time the tab is shown after a file with games opens (Restore, Start Over).
 
 Rules (AGENTS.md's; decisions 0012, 0013, 0034, 0036, 0043, 0051):
 - The engine is the truth; the client computes only what the engine cannot

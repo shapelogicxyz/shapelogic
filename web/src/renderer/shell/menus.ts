@@ -151,6 +151,9 @@ export class Menus {
       if (c.kind === 'document' || c.kind === 'status') {
         this.loadHistory();
         this.update();
+      } else if (c.kind === 'unsaved') {
+        // the window's edited mark (macOS) follows the Play tab's games too
+        this.update();
       }
     });
     view.onDisplay(() => {
@@ -191,7 +194,7 @@ export class Menus {
     const allowed = exportsAllowed(snap, snap !== null && this.q.animation());
     return {
       document: snap !== null,
-      dirty: snap?.dirty ?? false,
+      dirty: snap !== null && this.store.unsaved,
       path: snap?.path ?? null,
       undo:
         game !== null

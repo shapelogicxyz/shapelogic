@@ -13,6 +13,16 @@
     "AssemblyExplorerHandle": {"type": "string", "pattern": "^ax[1-9][0-9]*$", "description": "An assembly explorer opened by explore.openAssembly."},
     "MovementExplorerHandle": {"type": "string", "pattern": "^mx[1-9][0-9]*$", "description": "A movement explorer opened by explore.openMovements."},
     "Revision": {"type": "integer", "minimum": 0, "description": "The document's revision; every change increments it."},
+    "PlayState": {
+      "type": "object",
+      "description": "A problem's game played by hand as the file keeps it (the problem's <play> element): the front end's text, which the engine only keeps and writes. At most 16 MiB; no control characters other than tab and line breaks.",
+      "properties": {
+        "problem": {"$ref": "#/$defs/ProblemId"},
+        "text": {"type": "string", "minLength": 1}
+      },
+      "required": ["problem", "text"],
+      "additionalProperties": false
+    },
     "Changed": {
       "type": "object",
       "description": "The result of a mutating call: the revision after it (unchanged when the call changed nothing).",

@@ -12,8 +12,15 @@
 // what every game shares. The engine is asked what a position allows and
 // keeps no game; the game is this page's (game.ts): the start, the moves
 // and the place in them shown, kept for each problem while the document is
-// open and not saved in the puzzle's file (the moves file is how a game is
-// kept). After every change of the document the start is read again: a
+// open. File ▸ Save writes each problem's game into the puzzle's file (its
+// moves file's text and the move shown, saved-game.ts; document.save's
+// `play`, through Store.playSource), and the games count as unsaved
+// changes until then. A file opened with games is asked about the first
+// time the tab is shown: Restore gives each problem its game back as it is
+// played (imported as a moves file is, so a game the puzzle no longer
+// allows starts again), Start Over leaves them out of the next save, and a
+// question closed unanswered is asked again; until it is answered a save
+// keeps them. After every change of the document the start is read again: a
 // game of the same start is checked move by move and goes on, any other
 // starts anew. Ctrl+Z and Shift+Ctrl+Z are the game's here, never the
 // document's. A position saved as the Start or the Goal is a change of the
@@ -21,13 +28,13 @@
 
 import './workspace.css';
 import { puzzleStem } from '../shell/paths.ts';
-import type { ProblemSummary } from '../../engine/api.generated.ts';
+import type { PlayState, ProblemSummary } from '../../engine/api.generated.ts';
 import type { SlApp } from '../../engine/app-bridge.ts';
 import type { Edits } from '../state/edits.ts';
-import type { Store } from '../state/store.ts';
+import type { PlaySource, Store } from '../state/store.ts';
 import { problemChipStyle } from '../puzzle/counts.ts';
 import { askConfirm } from '../shell/confirm.ts';
-import { tell } from '../shell/dialog.ts';
+import { askChoice, tell } from '../shell/dialog.ts';
 import { byId, esc, markSelected, setHtml } from '../shell/dom.ts';
 import { addEscapeStep, ESC_ORDER } from '../shell/escape.ts';
 import { ic, TRANSPORT } from '../shell/icons.ts';
@@ -37,6 +44,7 @@ import { flash, reportError, updateStatus } from '../shell/status.ts';
 import { movesText, restarted, seek, solvedAt } from './game.ts';
 import type { AnyGame } from './game.ts';
 import type { PlayKind } from './kind.ts';
+import { savedGameAt, savedGameMoves, savedGameText } from './saved-game.ts';
 import { SlidingPlay } from './sliding.ts';
 import { StackingPlay } from './stacking.ts';
 
@@ -49,7 +57,7 @@ export interface PlayHost {
   readonly name: string;
 }
 
-export class PlayWorkspace {
+export class PlayWorkspace implements PlaySource {
   /** The problem played, or null. */
   current: string | null = null;
   private readonly store: Store;
@@ -64,6 +72,18 @@ export class PlayWorkspace {
   private game: AnyGame | null = null;
   /** Each problem's game, while the document is open. */
   private readonly games = new Map<string, AnyGame>();
+  /** Each problem's game as a save writes it (saved-game.ts), for the games with moves. */
+  private readonly texts = new Map<string, string>();
+  /** The file's games not made into games yet: unanswered, or Restored and not played yet. */
+  private readonly held = new Map<string, string>();
+  /** The games the file has (as opened, or as last saved), by problem. */
+  private inFile = new Map<string, string>();
+  /** The file's games wait for the question (Restore or Start Over). */
+  private unanswered = false;
+  /** The question is on screen. */
+  private asking = false;
+  /** What `unsaved()` said last, so the top bar is told only of a change. */
+  private wasUnsaved = false;
   private generation = -1;
   private loads = 0;
   /** The document changed while the tab was out of sight. */
@@ -111,6 +131,7 @@ export class PlayWorkspace {
     });
     onLayout(() => {
       if (tab === 'play') {
+        this.ask();
         if (this.stale) {
           this.load();
         }
@@ -121,6 +142,7 @@ export class PlayWorkspace {
       }
     });
     this.installKeys();
+    store.playSource = this;
     this.documentChanged();
   }
 
@@ -153,10 +175,18 @@ export class PlayWorkspace {
     if (this.store.generation !== this.generation) {
       this.generation = this.store.generation;
       this.games.clear();
+      this.texts.clear();
+      this.held.clear();
+      this.inFile = new Map();
+      this.unanswered = false;
       this.current = null;
       this.game = null;
       kind?.clear();
       this.pause();
+      if (kind !== null) {
+        this.readSaved();
+      }
+      this.noteUnsaved();
     }
     const problems = snap?.problems ?? [];
     if (!problems.some((p) => p.id === this.current)) {
@@ -217,16 +247,35 @@ export class PlayWorkspace {
       return;
     }
     const revision = store.snapshot?.revision ?? 0;
+    const had = this.games.get(problem);
     kind
-      .load(problem, this.games.get(problem), () => n === this.loads)
-      .then((loaded) => {
+      .load(problem, had, () => n === this.loads)
+      .then(async (loaded) => {
         if (loaded === null || n !== this.loads) {
           return;
         }
         if (loaded.dropped) {
           flash('The puzzle changed: the game starts again', 4000);
         }
-        this.setGame(loaded.game);
+        let game = loaded.game;
+        // the file's game of this problem, once Restore was chosen, unless it was played meanwhile
+        const fresh = (had?.moves.length ?? 0) === 0;
+        const kept = fresh && !this.unanswered ? this.held.get(problem) : undefined;
+        if (kept !== undefined && game !== null && kind.error === null) {
+          const back = await kind.importMoves(kept, problem);
+          if (back === null || n !== this.loads) {
+            return;
+          }
+          this.held.delete(problem);
+          const label = this.problem?.label ?? 'the problem';
+          if (typeof back === 'string') {
+            flash(`The game saved with ${label} no longer fits the puzzle: it starts again`, 5000);
+          } else {
+            game = seek(back, savedGameAt(kept));
+            flash(`The game of ${label} restored: ${movesText(game.moves.length)}`, 3500);
+          }
+        }
+        this.setGame(game);
         stage.dataset.revision = String(revision);
         stage.dataset.loaded = String(n);
         kind.show(this.game);
@@ -248,6 +297,158 @@ export class PlayWorkspace {
       } else {
         this.games.set(this.current, game);
       }
+      this.keepText(this.current, game);
+    }
+  }
+
+  // the game of the problem played as a save writes it: the kind writes the
+  // start it read, so only the problem played is written
+  private keepText(problem: string, game: AnyGame | null): void {
+    const kind = this.kind;
+    const p = this.problem;
+    if (game === null || kind === null || p?.id !== problem) {
+      // a problem that cannot be played keeps the file's game, if it had one
+      this.texts.delete(problem);
+    } else if (game.moves.length === 0) {
+      this.texts.delete(problem);
+    } else {
+      // without names: the file is the puzzle and the problem holds it, so a
+      // rename or Save As leaves the text as it was
+      const names = { puzzle: '', problem: '' };
+      this.texts.set(problem, savedGameText(kind.exportText(game, names), game.at));
+    }
+    this.noteUnsaved();
+  }
+
+  // the names a moves file is written with (for its reader, not checked)
+  private namesOf(p: ProblemSummary): { puzzle: string; problem: string } {
+    return { puzzle: this.host.name, problem: p.name === '' ? p.label : `${p.label} ${p.name}` };
+  }
+
+  // the games the file holds, read once a document is opened
+  private readSaved(): void {
+    const generation = this.store.generation;
+    this.store.engine.call('document.playStates').then(
+      (r) => {
+        if (generation !== this.store.generation || r.play.length === 0) {
+          return;
+        }
+        for (const s of r.play) {
+          this.held.set(s.problem, s.text);
+        }
+        this.inFile = new Map(this.held);
+        this.unanswered = true;
+        this.ask();
+      },
+      () => {
+        // none read (the engine went): the document is another's by then
+      },
+    );
+  }
+
+  // the question about the file's games, while the tab is shown
+  private ask(): void {
+    const snap = this.store.snapshot;
+    if (!this.unanswered || this.asking || tab !== 'play' || snap === null) {
+      return;
+    }
+    const lines = snap.problems
+      .filter((p) => this.held.has(p.id))
+      .map(
+        (p) =>
+          `${p.label}${p.name === '' ? '' : ` ${p.name}`}: ${movesText(savedGameMoves(this.held.get(p.id) ?? ''))}`,
+      );
+    if (lines.length === 0) {
+      return;
+    }
+    const generation = this.store.generation;
+    this.asking = true;
+    void askChoice(
+      'playRestore',
+      'Play session in progress',
+      `This file was saved with a game in progress:\n${lines.join('\n')}\nDo you want to restore the session?`,
+      [
+        {
+          key: 'fresh',
+          label: 'Start Over',
+          tip: 'Play from the Start; the next save leaves the saved game out of the file',
+        },
+        {
+          key: 'restore',
+          label: 'Restore',
+          kind: 'pri',
+          default: true,
+          tip: 'Go on with the game where it was saved',
+        },
+      ],
+    ).then((k) => {
+      this.asking = false;
+      if (generation !== this.store.generation || k === null) {
+        // another document, or closed unanswered: asked again when the tab is shown next
+        return;
+      }
+      this.unanswered = false;
+      if (k === 'restore') {
+        this.restoreShown();
+      } else {
+        // the next save leaves them out; until then the file is as it was
+        this.held.clear();
+        this.inFile = new Map();
+        this.noteUnsaved();
+      }
+    });
+  }
+
+  // Restore: the problem shown takes its game now (the others as they are played)
+  private restoreShown(): void {
+    const problem = this.current;
+    if (problem !== null && this.held.has(problem) && (this.game?.moves.length ?? 0) === 0) {
+      this.load();
+    }
+  }
+
+  /** The games a save writes: the games played, and the file's not played yet. */
+  toSave(): PlayState[] | null {
+    const snap = this.store.snapshot;
+    if (this.kind === null || snap === null) {
+      // not a puzzle that is played: the file's games stay
+      return null;
+    }
+    const out: PlayState[] = [];
+    for (const p of snap.problems) {
+      const text = this.texts.get(p.id) ?? this.held.get(p.id);
+      if (text !== undefined) {
+        out.push({ problem: p.id, text });
+      }
+    }
+    return out;
+  }
+
+  /** A save wrote these games: they are the file's now. */
+  saved(play: PlayState[] | null): void {
+    if (play !== null) {
+      this.inFile = new Map(play.map((s) => [s.problem, s.text]));
+    }
+    this.noteUnsaved();
+  }
+
+  /** The games differ from the file's. */
+  unsaved(): boolean {
+    const play = this.toSave();
+    if (play === null) {
+      return false;
+    }
+    return (
+      play.length !== this.inFile.size || play.some((s) => this.inFile.get(s.problem) !== s.text)
+    );
+  }
+
+  // the top bar and the menus are told when the games became unsaved or saved
+  private noteUnsaved(): void {
+    const now = this.unsaved();
+    if (now !== this.wasUnsaved) {
+      this.wasUnsaved = now;
+      this.store.unsavedChanged();
     }
   }
 
@@ -461,10 +662,7 @@ export class PlayWorkspace {
     if (path === null) {
       return;
     }
-    const text = kind.exportText(g, {
-      puzzle: this.host.name,
-      problem: p.name === '' ? p.label : `${p.label} ${p.name}`,
-    });
+    const text = kind.exportText(g, this.namesOf(p));
     try {
       await this.app.writeExport(path, new TextEncoder().encode(text));
       const stage = byId('playStage');

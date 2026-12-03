@@ -224,6 +224,7 @@ export class ChallengePage {
     const phone = this.layout.mode !== 'wide';
     const shown = this.goalShown || phone;
     byId('chGoalFrame').hidden = !shown;
+    byId('chSideGoal').hidden = !this.goalShown || phone;
     byId('chMain').classList.toggle('goal', this.goalShown && !phone);
     this.board.show(boardModel(this.problem, this.look), placesAt(this.progress.game), 0);
     if (shown) {

@@ -121,6 +121,8 @@ inline constexpr std::int64_t kMaxExploreSteps = 1000000;
 
 /// The most shapes one call names (a Puzzlecad export, STL file names).
 inline constexpr std::size_t kMaxShapeList = 65536;
+/// The most games document.save's and saveBytes's `play` may list.
+inline constexpr std::size_t kMaxPlayList = 65536;
 /// A list of 1 to kMaxShapeList shape ids, read from `list`; what is no
 /// such list fails the params (and gives none).
 [[nodiscard]] std::vector<app::Id> readShapeIds(Params& p, const Json& list);

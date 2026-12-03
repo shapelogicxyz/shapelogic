@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // The top bar: the brand, the file's name (its path on hover, a mark when
-// it has unsaved changes; as wide as the bar lets it be) and the Settings
+// it has unsaved changes, the Play tab's games too; as wide as the bar lets it be) and the Settings
 // button. From docs/mockup/index.html: `.top`. The window's title says the same (the
 // name, a mark when changed). The temporary New…, Open… and Status…
 // buttons of the earlier stages are the menus' items since stage 6
@@ -30,16 +30,18 @@ function render(store: Store): void {
   }
   const name = store.documentName;
   const ro = readOnly && snap.path !== null;
+  // the engine's changes, or the Play tab's games
+  const dirty = store.unsaved;
   el.innerHTML =
     esc(name) +
     (ro
       ? '<span class="ro" title="Open in another window: Save As keeps the changes under another name">(read-only)</span>'
       : '') +
-    (snap.dirty ? '<span class="dirty" title="Unsaved changes">●</span>' : '');
+    (dirty ? '<span class="dirty" title="Unsaved changes">●</span>' : '');
   el.title = snap.path ?? name;
-  document.title = `${snap.dirty ? '• ' : ''}${name}${ro ? ' (read-only)' : ''} — ShapeLogic`;
+  document.title = `${dirty ? '• ' : ''}${name}${ro ? ' (read-only)' : ''} — ShapeLogic`;
   // what the page shows, readable from outside (the e2e tests)
-  stage.dataset.dirty = snap.dirty ? '1' : '0';
+  stage.dataset.dirty = dirty ? '1' : '0';
   stage.dataset.path = snap.path ?? '';
   stage.dataset.readOnly = ro ? '1' : '0';
 }
@@ -67,7 +69,7 @@ function fitName(): void {
 /** Wires the top bar to the store. */
 export function installTopBar(store: Store, app: SlApp): void {
   store.subscribe((c) => {
-    if (c.kind === 'document') {
+    if (c.kind === 'document' || c.kind === 'unsaved') {
       render(store);
     }
   });

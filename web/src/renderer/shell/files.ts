@@ -108,7 +108,7 @@ export class Files {
 
   // read through a call: the checker keeps a narrowing of the snapshot across awaits
   private clean(): boolean {
-    return this.store.snapshot?.dirty === false;
+    return this.store.snapshot !== null && !this.store.unsaved;
   }
 
   private ready(): boolean {
@@ -124,7 +124,7 @@ export class Files {
    * Don't Save, Cancel); true when it may go.
    */
   async confirmDiscard(action: string): Promise<boolean> {
-    if (this.store.snapshot?.dirty !== true) {
+    if (!this.store.unsaved) {
       return true;
     }
     const k = await this.askSave('discard', action);
@@ -402,8 +402,9 @@ export class Files {
     this.app.closeTaken();
     this.closing = true;
     try {
-      const snap = this.store.snapshot;
-      if (snap?.dirty === true && !this.store.running) {
+      // the engine's changes, or the Play tab's games
+      const unsaved = this.store.unsaved;
+      if (unsaved && !this.store.running) {
         // the engine is not running (it died, or could not be kept running):
         // nothing can be saved now, and the rescue copy keeps the last changes
         const k = await askChoice(
@@ -424,7 +425,7 @@ export class Files {
           this.app.closeCanceled();
           return;
         }
-      } else if (snap?.dirty === true) {
+      } else if (unsaved) {
         const k = await this.askSave('closeAsk', 'close the window');
         if (k === 'save') {
           if (!(await this.save()) || !this.clean()) {

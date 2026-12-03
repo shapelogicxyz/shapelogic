@@ -328,13 +328,14 @@ Errors: `unsupported`, `invalid_argument`, `invalid_state`
 
 ### `document.save`
 
-Saves (gzip, as the original) to the path given, or to the document's path; the document is clean afterwards. Refused while a solve runs: save at a save point (solve.savePoint).
+Saves (gzip, as the original) to the path given, or to the document's path; the document is clean afterwards. Refused while a solve runs: save at a save point (solve.savePoint). With `play`, the problems' games are those listed (none for the others) from this save on; without it each problem keeps the game the file had or the last save gave. Setting them is no edit: no undo step, and the document is no dirtier for them.
 
 Params:
 
 | name | type | | description |
 |---|---|---|---|
 | `path` | string |  |  |
+| `play` | PlayList |  | The problems' games to save (each problem at most once); the problems left out are saved with none, so an empty list saves no game. |
 
 Result:
 
@@ -343,15 +344,17 @@ Result:
 | `revision` | [Revision](#revision) | required | The document's revision; every change increments it. |
 | `path` | string | required |  |
 
-Errors: `invalid_state`, `io_error`, `invalid_argument`
+Errors: `invalid_state`, `io_error`, `invalid_argument`, `not_found`
 
 ### `document.saveBytes`
 
-The file's bytes as plain XML, base64, without marking the document clean. document.openBytes takes them (or gzip-compressed bytes, as a .xmpuzzle file is).
+The file's bytes as plain XML, base64, without marking the document clean. document.openBytes takes them (or gzip-compressed bytes, as a .xmpuzzle file is). `play` as for document.save.
 
 Params:
 
-(none)
+| name | type | | description |
+|---|---|---|---|
+| `play` | PlayList |  | The problems' games to save (each problem at most once); the problems left out are saved with none, so an empty list saves no game. |
 
 Result:
 
@@ -359,7 +362,7 @@ Result:
 |---|---|---|---|
 | `data` | string | required |  |
 
-Errors: `invalid_state`
+Errors: `invalid_state`, `invalid_argument`, `not_found`
 
 ### `document.saveRescue`
 
@@ -389,6 +392,20 @@ Params:
 (none)
 
 Result: [Snapshot](#snapshot)
+
+### `document.playStates`
+
+The games played by hand the problems hold (each problem's <play> element, as the file had it or the last save's `play` gave it), in the problems' order; problems without one are left out. Allowed while solving.
+
+Params:
+
+(none)
+
+Result:
+
+| name | type | | description |
+|---|---|---|---|
+| `play` | [PlayState](#playstate)[] | required |  |
 
 ### `document.setNotes`
 
@@ -3357,6 +3374,15 @@ string matching `^mx[1-9][0-9]*$`
 The document's revision; every change increments it.
 
 integer
+
+### PlayState
+
+A problem's game played by hand as the file keeps it (the problem's <play> element): the front end's text, which the engine only keeps and writes. At most 16 MiB; no control characters other than tab and line breaks.
+
+| name | type | | description |
+|---|---|---|---|
+| `problem` | [ProblemId](#problemid) | required | A problem; also names its solve and its analysis. |
+| `text` | string | required |  |
 
 ### Changed
 

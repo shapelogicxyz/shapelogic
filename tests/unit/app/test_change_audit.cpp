@@ -809,6 +809,9 @@ TEST_CASE("change audit: every command tells what it changed", "[app][audit]") {
   // Commands that are not audited by a call of the table, each with why.
   const std::map<std::string, std::string> leftOut = {
       {"save", "writes the file; the document's content stays (test_document.cpp)"},
+      {"setPlayStates",
+       "the Play tab's games for the next save, which the page holds: no edit, so it tells "
+       "nothing (test_document.cpp)"},
       {"undo", "audited after every command below"},
       {"redo", "audited after every command below"},
       {"beginGroup", "opens a group; the commands inside tell their own changes"},

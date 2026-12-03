@@ -14,6 +14,7 @@ import { baseName } from '../shell/paths.ts';
 import type {
   Grid,
   Methods,
+  PlayState,
   Settings,
   ShapeSummary,
   Snapshot,
@@ -44,7 +45,22 @@ export type StoreChange =
   /** The engine said the document changed (after the call that changed it). */
   | { kind: 'changed'; change: EventParams<'document.changed'> }
   | { kind: 'selection' }
-  | { kind: 'settings' };
+  | { kind: 'settings' }
+  /** What the file would hold beyond the engine's document changed (`PlaySource`): unsaved or saved. */
+  | { kind: 'unsaved' };
+
+/**
+ * What a save writes beside the engine's document: the Play tab's games,
+ * which the page holds (play/workspace.ts), in each problem's <play>.
+ */
+export interface PlaySource {
+  /** The games to save (each problem's at most once), or null to keep those the file had. */
+  toSave(): PlayState[] | null;
+  /** A save wrote `play` (toSave's list, taken just before). */
+  saved(play: PlayState[] | null): void;
+  /** The games differ from those the file has. */
+  unsaved(): boolean;
+}
 
 export class Store {
   readonly engine: EngineLink;
@@ -70,6 +86,8 @@ export class Store {
   generation = 0;
   /** The engine settings each engine is given when it starts (the stored ones). */
   wantedSettings: () => Partial<Settings> = () => ({});
+  /** What a save writes beside the document (the Play tab's games), or null. */
+  playSource: PlaySource | null = null;
   /** Problems the store met (calls that failed), for the status bar. */
   private readonly errorHandlers = new Set<(e: unknown) => void>();
   /** What a change or an opened file did beyond what was asked (the original's message boxes). */
@@ -124,6 +142,20 @@ export class Store {
     return () => {
       this.noticeHandlers.delete(handler);
     };
+  }
+
+  /**
+   * The document has changes no file holds: the engine's (`Snapshot.dirty`)
+   * or the Play tab's games since they were saved.
+   */
+  get unsaved(): boolean {
+    const snap = this.snapshot;
+    return snap !== null && (snap.dirty || this.playSource?.unsaved() === true);
+  }
+
+  /** What the file would hold beyond the engine's document changed: the top bar and menus look again. */
+  unsavedChanged(): void {
+    this.emit({ kind: 'unsaved' });
   }
 
   /** Whether calls can be made now. */
@@ -227,7 +259,14 @@ export class Store {
    * Returns the file's path.
    */
   async save(path?: string): Promise<string> {
-    const r = await this.engine.call('document.save', path === undefined ? {} : { path });
+    // the Play tab's games go with it (null: the file's stay as they were)
+    const source = this.playSource;
+    const play = source?.toSave() ?? null;
+    const r = await this.engine.call('document.save', {
+      ...(path === undefined ? {} : { path }),
+      ...(play === null ? {} : { play }),
+    });
+    source?.saved(play);
     // the save has a revision of its own; the snapshot read after it shows the document clean
     this.reloadSnapshot();
     await this.whenRevision(r.revision);

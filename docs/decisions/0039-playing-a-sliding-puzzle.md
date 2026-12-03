@@ -69,7 +69,7 @@ and the playback. A move made from a place before the end drops the moves
 after it. A move merges with the one before it when the same pieces move
 (`canMerge`), and a merged move of no distance is taken off. Games are
 kept for each problem while the document is open and are not written to
-the `.xmpuzzle`: the moves file is how a game is kept or shared. After a
+the `.xmpuzzle` (amended below: Save writes them): the moves file is how a game is kept or shared. After a
 change of the document the start is read again: a game of the same start
 is replayed and goes on (or starts anew when a move can no longer be
 made); any other start is a new game, which is also how Save position as
@@ -115,3 +115,26 @@ chosen in the page.
   says which piece is missing one and offers the Puzzle tab.
 - The website's demo has the tab (it is the same renderer); its Export
   does nothing there, as the demo has no save dialog.
+
+## Amendment (2026-12-02): the games are saved with the puzzle
+
+The user asked that File ▸ Save keep a game in progress, and that a file
+opened with one ask whether to restore it, only once the Play tab is
+shown. Each problem's game is written in the problem's `<play>` element
+(`core/shapelogic/io/puzzle_file_problem.cpp`; `Problem::getPlayState`),
+as the front end's text, which the engine never reads: the game's moves
+file with `at`, the move shown (`web/src/renderer/play/saved-game.ts`).
+The engine takes the games with the save (`document.save`'s and
+`saveBytes`'s `play`: the problems listed get theirs, the others none;
+without it the file's stay) and gives them back with `document.playStates`.
+Setting them is no edit (no undo step, no revision, no dirtier document):
+the page holds the games, and `Store.unsaved` counts a game changed since
+the last save as an unsaved change of its own (the top bar's mark, the
+close question). The question (Restore, Start Over) comes the first time
+the Play tab is shown after the file opens; Restore gives each problem its
+game back as it is played, read as a moves file is imported, so a game the
+puzzle no longer allows starts again; Start Over leaves the games out of
+the next save; a question closed unanswered is asked again, and a save
+until then keeps the file's games. The rescue copy holds the games the
+file had or the last save gave (the main process writes it, without the
+page's games).

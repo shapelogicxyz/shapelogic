@@ -307,6 +307,15 @@ a {
   flex: 0 0 calc((100% - 24px) / 3);
 }
 
+/* "Goal" centered over the goal's board beside the board: one button's height
+   (40px) under the buttons, counting the side's two 16px gaps */
+.ch-sidegoal {
+  margin: 8px 0 -8px;
+  font-size: 15px;
+  text-align: center;
+  color: var(--muted);
+}
+
 /* the goal's board in the room under the buttons, at its top */
 .ch-goalframe {
   flex: 1 1 0;
@@ -703,6 +712,7 @@ a {
 .ch-frame[hidden],
 .ch-side[hidden],
 .ch-goalframe[hidden],
+.ch-sidegoal[hidden],
 .ch-boards[hidden],
 .ch-bar[hidden],
 .ch-turn[hidden] {

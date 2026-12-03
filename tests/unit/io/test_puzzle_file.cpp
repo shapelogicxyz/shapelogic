@@ -211,6 +211,26 @@ TEST_CASE("puzzle file: an attribute kept beside the writer's own is never writt
   CHECK_FALSE(io::parsePuzzle(twice).has_value());
 }
 
+TEST_CASE("puzzle file: a problem's game played by hand is kept in its <play>", "[io][file]") {
+  // the front end's text, written last in the problem, after content it does not know
+  const std::string game = R"({"format":"shapelogic-moves","at":1,"x":"<&>"})";
+  Puzzle p = parse(withProblem(" state=\"0\"", "<bitmap/><later/>"));
+  CHECK(p.getProblem(0).getPlayState().empty());
+  CHECK_THAT(io::writePuzzle(p), !ContainsSubstring("<play>"));
+  p.getProblem(0).setPlayState(game);
+  const std::string out = io::writePuzzle(p);
+  CHECK_THAT(out, ContainsSubstring("<later/>\n   <play>{&quot;format&quot;"));
+  const Puzzle back = parse(out);
+  CHECK(back.getProblem(0).getPlayState() == game);
+  CHECK(back.getProblem(0).preserved().children.size() == 1);
+  CHECK(io::writePuzzle(back) == out);
+  // one longer than any game is dropped as the file is read
+  const std::string longer(Problem::kMaxPlayStateBytes + 1, 'x');
+  const Puzzle dropped = parse(withProblem("", "<bitmap/><play>" + longer + "</play>"));
+  CHECK(dropped.getProblem(0).getPlayState().empty());
+  CHECK(dropped.getProblem(0).preserved().children.empty());
+}
+
 TEST_CASE("puzzle file: unknown solution content is kept", "[io][file]") {
   const Puzzle p = parse(withProblem(
       " state=\"2\" assemblies=\"1\" solutions=\"1\"",

@@ -425,6 +425,12 @@ Problem readProblem(const XmlElement& e, const Puzzle& puzzle) {
         A::assemblerVersion(prob) = str;
         A::assemblerState(prob) = c.text;
       }
+    } else if (c.name == "play") {
+      keep.known(kSlotPlay);
+      // the front end's text; a longer one than any game is dropped
+      if (c.text.size() <= Problem::kMaxPlayStateBytes) {
+        prob.setPlayState(c.text);
+      }
     } else {
       keep.unknown(c);
     }
@@ -716,7 +722,13 @@ void writeProblem(XmlWriter& xml, const Puzzle& puzzle, const Problem& prob) {
     }
     xml.endTag(tag);
   }
-  writeKept(xml, kept, kSlotSolutions + 1);
+  writeKept(xml, kept, kSlotPlay);
+  if (!prob.getPlayState().empty()) {
+    xml.newTag("play");
+    xml.addContent(prob.getPlayState());
+    xml.endTag("play");
+  }
+  writeKept(xml, kept, kSlotPlay + 1);
 
   xml.endTag("problem");
 }

@@ -9,6 +9,15 @@
 // its params, result and errors. Constraints the types cannot say (patterns,
 // ranges) are in the doc comments.
 
+// ---- document.json: Document and history ----
+
+/**
+ * The problems' games to save (each problem at most once); the problems left out are saved with
+ * none, so an empty list saves no game.
+ * @maxItems 65536
+ */
+export type PlayList = PlayState[];
+
 // ---- engine.json: Engine and settings ----
 
 /**
@@ -563,6 +572,17 @@ export type MovementExplorerHandle = string;
  * @minimum 0
  */
 export type Revision = number;
+
+/**
+ * A problem's game played by hand as the file keeps it (the problem's <play> element): the front
+ * end's text, which the engine only keeps and writes. At most 16 MiB; no control characters other
+ * than tab and line breaks.
+ */
+export interface PlayState {
+  problem: ProblemId;
+  /** @minLength 1 */
+  text: string;
+}
 
 /**
  * The result of a mutating call: the revision after it (unchanged when the call changed nothing).
@@ -2329,31 +2349,37 @@ export interface Methods {
   };
   /**
    * Saves (gzip, as the original) to the path given, or to the document's path; the document is
-   * clean afterwards. Refused while a solve runs: save at a save point (solve.savePoint).
+   * clean afterwards. Refused while a solve runs: save at a save point (solve.savePoint). With
+   * `play`, the problems' games are those listed (none for the others) from this save on; without
+   * it each problem keeps the game the file had or the last save gave. Setting them is no edit: no
+   * undo step, and the document is no dirtier for them.
    * (document.json)
    */
   'document.save': {
     params: {
       /** @minLength 1 */
       path?: string;
+      play?: PlayList;
     };
     result: {
       revision: Revision;
       path: string;
     };
-    errors: 'invalid_state' | 'io_error' | 'invalid_argument';
+    errors: 'invalid_state' | 'io_error' | 'invalid_argument' | 'not_found';
   };
   /**
    * The file's bytes as plain XML, base64, without marking the document clean. document.openBytes
-   * takes them (or gzip-compressed bytes, as a .xmpuzzle file is).
+   * takes them (or gzip-compressed bytes, as a .xmpuzzle file is). `play` as for document.save.
    * (document.json)
    */
   'document.saveBytes': {
-    params: Record<string, never>;
+    params: {
+      play?: PlayList;
+    };
     result: {
       data: string;
     };
-    errors: 'invalid_state';
+    errors: 'invalid_state' | 'invalid_argument' | 'not_found';
   };
   /**
    * Writes the rescue copy (the app's crash copy of a document with unsaved changes, as the
@@ -2388,6 +2414,19 @@ export interface Methods {
   'document.get': {
     params: Record<string, never>;
     result: Snapshot;
+    errors: never;
+  };
+  /**
+   * The games played by hand the problems hold (each problem's <play> element, as the file had it
+   * or the last save's `play` gave it), in the problems' order; problems without one are left out.
+   * Allowed while solving.
+   * (document.json)
+   */
+  'document.playStates': {
+    params: Record<string, never>;
+    result: {
+      play: PlayState[];
+    };
     errors: never;
   };
   /**
@@ -5392,6 +5431,7 @@ export const METHOD_NAMES = [
   'document.new',
   'document.open',
   'document.openBytes',
+  'document.playStates',
   'document.save',
   'document.saveBytes',
   'document.saveRescue',

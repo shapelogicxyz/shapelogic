@@ -471,6 +471,17 @@ class Problem {
   }
   void setSolverOptions(const std::map<std::string, std::string>& o) { solverOptions_ = o; }
 
+  /// The game played by hand on this problem that the file keeps (the
+  /// front end's Play tab: its text, which only the front end reads),
+  /// saved as the problem's <play> element; empty for none. Not part of
+  /// what the problem is: no edit drops it, and setting it is no edit.
+  [[nodiscard]] const std::string& getPlayState() const { return playState_; }
+  void setPlayState(std::string text) { playState_ = std::move(text); }
+  /// The longest play state a file's reader keeps (a longer one is
+  /// dropped) and the engine takes. A game's moves file is a few bytes a
+  /// cell of the board and a few dozen a move.
+  static constexpr std::size_t kMaxPlayStateBytes = std::size_t{16} << 20;
+
   /// File content of the problem element this version does not model
   /// (e.g. <stacking>).
   [[nodiscard]] const PreservedXml& preserved() const { return preserved_; }
@@ -510,6 +521,7 @@ class Problem {
   std::vector<PendingAssembly> pending_;
   bool solutionsWithRotations_ = false;
   std::map<std::string, std::string> solverOptions_;
+  std::string playState_;
   std::set<std::uint32_t> colorConstraints_;
 
   ProblemState state_ = ProblemState::Unsolved;

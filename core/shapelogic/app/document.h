@@ -329,6 +329,25 @@ class Document {
   /// The puzzle's comment (document.setNotes).
   Result<void> setNotes(const std::string& text);
 
+  // ---- games played by hand -----------------------------------------------------
+
+  /// A problem's game as the file keeps it (Problem::getPlayState).
+  struct PlayState {
+    Id problem;
+    std::string text;
+  };
+  /// The games the problems hold, in list order; problems without one are
+  /// left out (document.playStates).
+  [[nodiscard]] std::vector<PlayState> playStates() const;
+  /// Gives the problems listed these games and every other problem none,
+  /// for the next save (document.save's `play`). No edit: no undo step, no
+  /// revision, the document no more or less dirty. NotFound for an unknown
+  /// problem, InvalidArgument for one listed twice, a text with control
+  /// characters other than tab and line breaks (the file is XML 1.0) or
+  /// one longer than Problem::kMaxPlayStateBytes; refused while a solve
+  /// runs, as a save is. Nothing is set when it fails.
+  Result<void> setPlayStates(const std::vector<PlayState>& states);
+
   // ---- shapes -----------------------------------------------------------------
 
   /// Adds an empty shape (shape.create): of the given size in cells, or of

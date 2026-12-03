@@ -465,6 +465,46 @@ def document_files(e):
 
     e.fails("document.open", {"path": str(FIXTURES / "no such file.xmpuzzle")}, "io_error")
     e.fails("document.open", {"path": str(ROOT / "api" / "types.json")}, "parse_error")
+
+
+@test
+def document_play_states(e):
+    # the Play tab's games, kept in the file and given back as they were saved
+    snap = e.call("document.new", {"grid": "sliding"})
+    check(e.call("document.playStates") == {"play": []}, "a new puzzle has no game")
+    e.call("problem.create")
+    e.call("problem.create")
+    snap = e.call("document.get")
+    p1, p2 = (p["id"] for p in snap["problems"])
+    with tempfile.TemporaryDirectory() as tmp:
+        path = pathlib.Path(tmp) / "played.xmpuzzle"
+        game = '{"format":"shapelogic-moves","at":2,"text":"<&>"}'
+        e.call("document.save", {"path": str(path), "play": [{"problem": p2, "text": game}]})
+        check(not e.call("document.get")["dirty"], "clean after a save with games")
+        check(e.call("document.playStates") == {"play": [{"problem": p2, "text": game}]},
+              "the game given to the save")
+        # reopened: the problem's game as saved
+        reopened = e.call("document.open", {"path": str(path)})
+        q2 = reopened["problems"][1]["id"]
+        check(e.call("document.playStates") == {"play": [{"problem": q2, "text": game}]},
+              "the game read back")
+        # a save without play keeps them; an empty list drops them
+        e.call("document.save")
+        check(len(e.call("document.playStates")["play"]) == 1, "kept without play")
+        data = e.call("document.saveBytes", {"play": []})["data"]
+        check(b"<play>" not in base64.b64decode(data), "saveBytes with no games")
+        e.call("document.save", {"play": []})
+        e.call("document.open", {"path": str(path)})
+        check(e.call("document.playStates") == {"play": []}, "dropped by an empty list")
+        q1 = e.call("document.get")["problems"][0]["id"]
+        e.fails("document.save", {"play": [{"problem": "p999", "text": "x"}]}, "not_found")
+        e.fails("document.save", {"play": [{"problem": q1, "text": "x"}, {"problem": q1, "text": "y"}]},
+                "invalid_argument")
+        e.fails("document.save", {"play": [{"problem": q1, "text": "a\x01b"}]}, "invalid_argument")
+        e.fails("document.save", {"play": [{"problem": q1}]}, "invalid_params")
+        e.fails("document.save", {"play": [{"problem": q1, "text": ""}]}, "invalid_params")
+        e.fails("document.save", {"play": {"problem": q1, "text": "x"}}, "invalid_params")
+        check(e.call("document.playStates") == {"play": []}, "a refused list sets nothing")
     e.fails("document.openBytes", {"data": "%%%"}, "invalid_argument")
     e.fails("document.openBytes", {"data": base64.b64encode(b"<puzzle").decode()}, "parse_error")
     e.call("document.new", {"grid": "bricks"})

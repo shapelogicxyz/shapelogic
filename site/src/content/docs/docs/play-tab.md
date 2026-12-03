@@ -213,4 +213,16 @@ press **Play** to watch the moves.
 A sliding puzzle's moves file can't be read by a stacking puzzle, or the
 other way round; ShapeLogic says which kind the file is for.
 
-Your moves are not saved in the puzzle file. Export them to keep them.
+## Your game is saved with the puzzle
+
+**File ▸ Save** saves the game of each problem you played with the puzzle:
+its moves and the move the board shows. A move counts as an unsaved change,
+so ShapeLogic asks before you close a puzzle with a game you haven't saved.
+
+When you open a puzzle that was saved with a game, ShapeLogic asks the
+first time you go to the Play tab: **Restore** brings each problem's game
+back, where you left it; **Start Over** starts from the Start, and the next
+save leaves the old game out of the file. If you close the question without
+answering, it comes back the next time you open the Play tab, and saving
+in the meantime keeps the saved game. A game whose moves the puzzle no
+longer allows (you changed the board since) starts again.
