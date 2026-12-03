@@ -34,6 +34,7 @@
 #include <set>
 #include <sstream>
 #include <type_traits>
+#include <unordered_map>
 
 namespace sl::sliding {
 
@@ -2036,6 +2037,635 @@ SlideRelaxedCheck checkSlideRelaxed(const Puzzle& puzzle, const Problem& problem
   levels(relaxed.startCanon, truth, out.startLevels, true);
   if (goal) {
     levels(*goal, into, out.goalLevels, false);
+  }
+  out.checked = true;
+  return out;
+}
+
+namespace {
+
+// checkSlideCarriedOn's keys: the board's own with every stop told apart
+// (128 bits hold "1 to 8 Heart"), and the relaxed puzzle's ranks.
+using BoardKey = WideKey;
+using RelaxedKey = std::uint64_t;
+
+struct CarriedHash {
+  static std::uint64_t mix(std::uint64_t h) {
+    h ^= h >> 31;
+    h *= 0xBF58476D1CE4E5B9ULL;
+    h ^= h >> 29;
+    return h;
+  }
+  std::size_t operator()(RelaxedKey k) const noexcept {
+    return static_cast<std::size_t>(mix(k * 0x9E3779B97F4A7C15ULL));
+  }
+  std::size_t operator()(BoardKey k) const noexcept {
+    const auto a = static_cast<std::uint64_t>(k);
+    const auto b = static_cast<std::uint64_t>(k >> 64);
+    return static_cast<std::size_t>(
+        mix(a * 0x9E3779B97F4A7C15ULL ^ (b + 0x632BE59BD9B4E019ULL + (a << 6) + (a >> 2))));
+  }
+};
+
+// One end of a breadth-first search held in memory: the level of every
+// arrangement reached, and the levels.
+template <class Key>
+struct CarriedBfs {
+  std::unordered_map<Key, std::uint32_t, CarriedHash> depth;
+  std::vector<std::vector<Key>> levels;
+
+  void root(Key k) {
+    depth.emplace(k, 0U);
+    levels.push_back({k});
+  }
+  // The next level: what a move from the newest reaches that no level
+  // holds. moves(k, f) calls f(to) for every move of k.
+  template <class Moves>
+  void step(Moves&& moves) {
+    const auto d = static_cast<std::uint32_t>(levels.size());
+    std::vector<Key> next;
+    for (const Key k : levels.back()) {
+      moves(k, [&](Key to) {
+        if (depth.try_emplace(to, d).second) {
+          next.push_back(to);
+        }
+      });
+    }
+    levels.push_back(std::move(next));
+  }
+  // Levels until level `to` is made or one comes out empty.
+  template <class Moves>
+  void reach(std::size_t to, Moves&& moves) {
+    while (levels.size() <= to && !levels.back().empty()) {
+      step(moves);
+    }
+  }
+  [[nodiscard]] bool has(std::size_t level) const {
+    return level < levels.size() && !levels[level].empty();
+  }
+  [[nodiscard]] std::vector<std::uint64_t> sizes() const {
+    std::vector<std::uint64_t> out;
+    for (const std::vector<Key>& level : levels) {
+      if (!level.empty()) {
+        out.push_back(level.size());
+      }
+    }
+    return out;
+  }
+};
+
+// The fewest moves between two ends, each searched a level at a time in
+// turn (the levels are kept); none when a level comes out empty first, or
+// with `over` when the two hold more than `limit` arrangements.
+template <class Key, class Fwd, class Back>
+std::optional<unsigned int> carriedFewest(CarriedBfs<Key>& s, CarriedBfs<Key>& g, Fwd&& fwd,
+                                          Back&& back, std::uint64_t limit, bool& over) {
+  if (g.depth.contains(s.levels[0][0])) {
+    return 0;
+  }
+  for (;;) {
+    for (const bool goalEnd : {false, true}) {
+      CarriedBfs<Key>& a = goalEnd ? g : s;
+      const CarriedBfs<Key>& b = goalEnd ? s : g;
+      if (goalEnd) {
+        a.step(back);
+      } else {
+        a.step(fwd);
+      }
+      if (a.levels.back().empty()) {
+        return std::nullopt;
+      }
+      if (s.depth.size() + g.depth.size() > limit) {
+        over = true;
+        return std::nullopt;
+      }
+      std::optional<unsigned int> best;
+      for (const Key k : a.levels.back()) {
+        if (const auto it = b.depth.find(k); it != b.depth.end()) {
+          const auto sum = static_cast<unsigned int>(a.levels.size() - 1) + it->second;
+          best = best ? std::min(*best, sum) : sum;
+        }
+      }
+      if (best) {
+        return best;
+      }
+    }
+  }
+}
+
+// The board in both tellings: its own arrangements and moves, and the
+// relaxed puzzle's.
+struct CarriedLab {
+  SlideSpace<BoardKey> exact;
+  SlideSpace<RelaxedKey> relaxed;
+  std::unique_ptr<SlideMover<BoardKey>> boardMover;
+  std::unique_ptr<SlideMover<RelaxedKey>> relaxedMover;
+  std::vector<int> rows;
+  // An arrangement of the board the relaxed model could not tell.
+  bool untold = false;
+
+  // An arrangement of the board told relaxed.
+  RelaxedKey tell(BoardKey k) {
+    exact.positions(k, rows.data());
+    const std::optional<RelaxedKey> r = relaxed.rankOf(rows.data());
+    untold = untold || !r;
+    return r.value_or(0);
+  }
+  // f(to) for every move of the board from k, or with `back` every
+  // arrangement k is one move from.
+  template <class F>
+  void boardMoves(BoardKey k, bool back, F&& f) {
+    const auto emit = [&](BoardKey raw, bool) {
+      f(exact.canon(raw));
+      return false;
+    };
+    if (back) {
+      boardMover->movesBack(k, emit);
+    } else {
+      boardMover->moves(k, emit);
+    }
+  }
+  // The same of the relaxed puzzle: f(to, oneWay), as the level search is
+  // told them.
+  template <class F>
+  void relaxedMoves(RelaxedKey k, bool back, F&& f) {
+    const auto emit = [&](RelaxedKey raw, bool oneWay) {
+      const RelaxedKey to = relaxed.canon(raw);
+      if (to != k) {
+        f(to, oneWay);
+      }
+      return false;
+    };
+    if (back) {
+      relaxedMover->movesBack(k, emit);
+    } else {
+      relaxedMover->moves(k, emit);
+    }
+  }
+};
+
+// One end of the board's search, cut at a level and carried on as the
+// relaxed puzzle's: the searched region, and the levels made past it, each
+// against everything seen.
+struct CarriedEnd {
+  bool back = false;
+  unsigned int cut = 0;
+  // An arrangement of K: the oldest and the newest level that holds one of
+  // its stops, and which of the newest 64 levels do (bit a: the cut - a).
+  struct Held {
+    std::uint32_t oldest = 0;
+    std::uint32_t newest = 0;
+    std::uint64_t levels = 0;
+  };
+  // The most levels below the cut that a repeat is told apart by.
+  static constexpr unsigned int kMaxAge = 63;
+  // K: every relaxed arrangement of the board's levels 0 to the cut.
+  std::unordered_map<RelaxedKey, Held, CarriedHash> region;
+  // The arrangements found past K: the level each is of (1 on).
+  std::unordered_map<RelaxedKey, std::uint32_t, CarriedHash> found;
+  // made[0] is E; made[s] the level s moves past the cut, sorted. What
+  // making made[s] found is stats[s - 1].
+  std::vector<std::vector<RelaxedKey>> made;
+  std::vector<SlideCarriedLevel> stats;
+  unsigned int stopSpread = 0;
+  std::uint64_t missedByEdge = 0;
+
+  // `told` are the board's levels of this end, each told relaxed.
+  void begin(const std::vector<std::vector<RelaxedKey>>& told, unsigned int d, bool backwards) {
+    back = backwards;
+    cut = d;
+    for (std::uint32_t level = 0; level <= d; level++) {
+      for (const RelaxedKey r : told[level]) {
+        Held& held = region.try_emplace(r, Held{.oldest = level}).first->second;
+        held.newest = level;
+        if (d - level <= kMaxAge) {
+          held.levels |= std::uint64_t{1} << (d - level);
+        }
+      }
+    }
+    made.push_back(told[d]);
+    for (const auto& [r, held] : region) {
+      // (one with a stop in level d may have deeper ones, not searched)
+      if (held.newest < d) {
+        stopSpread = std::max(stopSpread, held.newest - held.oldest);
+      }
+    }
+  }
+
+  // The next level: the moves of the newest, less everything seen. What a
+  // level search with a window of three levels would have looked the
+  // repeats up in is counted beside (SlideCarriedLevel::outsideWindow): the
+  // newest two levels for an arrangement some two-way move reached, the one
+  // before them as well for one that only one-way moves reached, where the
+  // levels are ..., the cut - 1, E, made[1], made[2], ...
+  void step(CarriedLab& lab) {
+    const auto from = static_cast<unsigned int>(made.size()) - 1;
+    struct Reach {
+      std::uint64_t moves = 0;
+      bool twoWay = false;
+    };
+    std::unordered_map<RelaxedKey, Reach, CarriedHash> reached;
+    for (const RelaxedKey r : made[from]) {
+      lab.relaxedMoves(r, back, [&](RelaxedKey to, bool oneWay) {
+        Reach& at = reached[to];
+        at.moves++;
+        at.twoWay = at.twoWay || !oneWay;
+      });
+    }
+    SlideCarriedLevel level;
+    std::vector<RelaxedKey> next;
+    for (const auto& [to, how] : reached) {
+      if (const auto in = region.find(to); in != region.end()) {
+        const Held& held = in->second;
+        const unsigned int age = std::min(cut - held.newest, kMaxAge);
+        const unsigned int oldest = std::min(cut - held.oldest, kMaxAge);
+        if (level.repeats.size() <= oldest) {
+          level.repeats.resize(oldest + 1);
+        }
+        SlideCarriedRepeats& repeats = level.repeats[age];
+        (how.twoWay ? repeats.twoWay : repeats.oneWay)++;
+        repeats.moves += how.moves;
+        for (unsigned int a = age; a <= oldest; a++) {
+          level.repeats[a].inLevel += (held.levels >> a) & 1;
+        }
+        // (the first level made is looked up in the wall, not the window)
+        if (from >= 1) {
+          const bool inWindow = how.twoWay ? from == 1 && age == 0 : age + from <= 2;
+          level.outsideWindow += inWindow ? 0 : 1;
+        }
+        continue;
+      }
+      if (const auto seen = found.find(to); seen != found.end()) {
+        // 0: of the level expanded, 1: the one before, 2: the third
+        const unsigned int levelsBack = from - seen->second;
+        level.outsideWindow += levelsBack <= (how.twoWay ? 1U : 2U) ? 0 : 1;
+        continue;
+      }
+      next.push_back(to);
+    }
+    std::sort(next.begin(), next.end());
+    for (const RelaxedKey to : next) {
+      found.emplace(to, from + 1);
+    }
+    level.size = next.size();
+    made.push_back(std::move(next));
+    stats.push_back(std::move(level));
+  }
+
+  // Makes the levels to made[s]; false when the end ran out before it.
+  bool reach(CarriedLab& lab, unsigned int s) {
+    while (made.size() <= s && !made.back().empty()) {
+      step(lab);
+    }
+    return made.size() > s;
+  }
+
+  // C1, after the first level is made: the moves from K outside E that
+  // leave K for an arrangement the first level does not hold.
+  void edgeCheck(CarriedLab& lab) {
+    for (const auto& [r, held] : region) {
+      if (held.newest == cut) {
+        continue;
+      }
+      lab.relaxedMoves(r, back, [&](RelaxedKey to, bool) {
+        if (region.contains(to)) {
+          return;
+        }
+        const auto seen = found.find(to);
+        missedByEdge += seen != found.end() && seen->second == 1 ? 0 : 1;
+      });
+    }
+  }
+};
+
+// Which end makes the next level.
+enum class CarriedOrder : std::uint8_t {
+  // the level search's: the end whose newest level is the smaller, the
+  // start end when they are as large (LevelSearch::loop)
+  Narrower,
+  Wider,
+  StartAlone,
+  GoalAlone,
+};
+
+struct CarriedMeeting {
+  std::optional<unsigned int> met;
+  RelaxedKey where = 0;
+  unsigned int startLevels = 0;
+  unsigned int goalLevels = 0;
+  bool noPath = false;
+  bool over = false;
+};
+
+// The two ends carried on a level at a time until a new level holds an
+// arrangement of the other end's newest (LevelSearch::step's intersect),
+// one runs out, or each has made `steps` levels (0: no such end).
+CarriedMeeting carriedMeet(CarriedLab& lab, CarriedEnd& s, CarriedEnd& g, CarriedOrder order,
+                           unsigned int steps, std::uint64_t limit) {
+  CarriedMeeting out;
+  for (;;) {
+    const std::size_t startSize = s.made[out.startLevels].size();
+    const std::size_t goalSize = g.made[out.goalLevels].size();
+    bool goalEnd = order == CarriedOrder::GoalAlone ||
+                   (order == CarriedOrder::Narrower && goalSize < startSize) ||
+                   (order == CarriedOrder::Wider && goalSize > startSize);
+    if (steps != 0) {
+      const bool startDone = out.startLevels >= steps;
+      const bool goalDone = out.goalLevels >= steps;
+      const bool alone = order == CarriedOrder::StartAlone || order == CarriedOrder::GoalAlone;
+      if ((goalEnd ? goalDone : startDone) && (alone || (startDone && goalDone))) {
+        return out;
+      }
+      // (an end with its levels made leaves the turn to the other)
+      if (goalEnd ? goalDone : startDone) {
+        goalEnd = !goalEnd;
+      }
+    }
+    CarriedEnd& side = goalEnd ? g : s;
+    const CarriedEnd& other = goalEnd ? s : g;
+    unsigned int& levels = goalEnd ? out.goalLevels : out.startLevels;
+    const unsigned int theirLevels = goalEnd ? out.startLevels : out.goalLevels;
+    side.reach(lab, levels + 1);
+    levels++;
+    const std::vector<RelaxedKey>& fresh = side.made[levels];
+    if (fresh.empty()) {
+      out.noPath = true;
+      return out;
+    }
+    if (s.found.size() + g.found.size() > limit) {
+      out.over = true;
+      return out;
+    }
+    const std::vector<RelaxedKey>& theirs = other.made[theirLevels];
+    for (std::size_t a = 0, b = 0; a < fresh.size() && b < theirs.size();) {
+      if (fresh[a] == theirs[b]) {
+        out.met = s.cut + out.startLevels + g.cut + out.goalLevels;
+        out.where = fresh[a];
+        return out;
+      }
+      if (fresh[a] < theirs[b]) {
+        a++;
+      } else {
+        b++;
+      }
+    }
+  }
+}
+
+// What a run tells of one of its ends: the first `levels` made, or three.
+SlideCarriedEnd carriedEndOf(const CarriedEnd& end,
+                             const std::vector<std::vector<RelaxedKey>>& told,
+                             const CarriedBfs<BoardKey>& board, unsigned int levels,
+                             unsigned int show, const SlideCarriedAsk& ask,
+                             unsigned int wallLevels) {
+  SlideCarriedEnd out;
+  out.cut = end.cut;
+  out.boardEdge = board.levels[end.cut].size();
+  for (unsigned int level = 0; level <= end.cut; level++) {
+    out.boardRegion += board.levels[level].size();
+  }
+  out.region = end.region.size();
+  out.edge = end.made[0].size();
+  out.stopSpread = end.stopSpread;
+  out.missedByEdge = end.missedByEdge;
+  out.levels = levels;
+  const std::size_t count = std::min<std::size_t>(std::max(show, 3U), end.stats.size());
+  for (std::size_t s = 0; s < count; s++) {
+    out.made.push_back(end.stats[s]);
+    if (ask.keepSets) {
+      out.made.back().keys = end.made[s + 1];
+    }
+  }
+  if (!out.made.empty()) {
+    const std::vector<SlideCarriedRepeats>& first = out.made[0].repeats;
+    for (std::size_t age = wallLevels; age < first.size(); age++) {
+      out.leaked += first[age].twoWay + first[age].oneWay;
+    }
+  }
+  if (ask.keepSets) {
+    out.told.assign(told.begin(), told.begin() + end.cut + 1);
+  }
+  return out;
+}
+
+}  // namespace
+
+SlideCarriedCheck checkSlideCarriedOn(const Puzzle& puzzle, const Problem& problem,
+                                      const Assembly& start, const SlideSearch& search,
+                                      const SlideCarriedAsk& ask) {
+  SlideCarriedCheck out;
+  if (!problem.resultValid()) {
+    out.why = "the problem has no tray";
+    return out;
+  }
+  const bool nested = search.nested || search.partialNested;
+  const Voxel& tray = problem.resultShape(puzzle);
+  SlideSetup setup;
+  if (!setup.place(puzzle, problem, start)) {
+    out.why = "the start does not place every piece";
+    return out;
+  }
+  setup.shapes(tray, nested, search.grid);
+  // NOLINTNEXTLINE(bugprone-unchecked-optional-access): a setup that was placed has its goals
+  const GoalCheck& goals = *setup.goals;
+  const auto build = [&](auto& space, bool relax) {
+    return space.build(tray, setup.cells, setup.outlines, nested, search.partialNested,
+                       setup.initial, goals, search.likePiecesApart, search.verticalMoves,
+                       setup.stops, false, search.plainKeys, false, false, relax);
+  };
+  CarriedLab lab;
+  if (!build(lab.relaxed, true)) {
+    out.why = lab.relaxed.unrelaxedWhy.empty() ? "the tables fit no key" : lab.relaxed.unrelaxedWhy;
+    return out;
+  }
+  if (!build(lab.exact, false)) {
+    out.why = "the arrangements with every stop told apart do not fit 128 bits";
+    return out;
+  }
+  const std::optional<BoardKey> goal = lab.exact.singleGoal();
+  const std::optional<RelaxedKey> relaxedGoal = lab.relaxed.singleGoal();
+  if (!goal || !relaxedGoal || !lab.exact.backMoves || !lab.relaxed.model) {
+    out.why = "the board is not searched from both ends";
+    return out;
+  }
+  const CellModel& model = *lab.relaxed.model;
+  out.emptyCells = static_cast<unsigned int>(model.emptyCells());
+  out.wallAsked = wallLevelsFor(model, 0);
+  out.wallLevels = ask.wallLevels != 0 ? ask.wallLevels : wallLevelsFor(model, 1);
+  lab.boardMover = std::make_unique<SlideMover<BoardKey>>(lab.exact);
+  lab.relaxedMover = std::make_unique<SlideMover<RelaxedKey>>(lab.relaxed);
+  lab.rows.resize(lab.exact.n);
+  out.endsAgree = lab.tell(lab.exact.startCanon) == lab.relaxed.startCanon &&
+                  lab.tell(*goal) == *relaxedGoal;
+
+  const auto boardFwd = [&](BoardKey k, auto f) { lab.boardMoves(k, false, f); };
+  const auto boardBack = [&](BoardKey k, auto f) { lab.boardMoves(k, true, f); };
+  const auto relaxedFwd = [&](RelaxedKey k, auto f) {
+    lab.relaxedMoves(k, false, [&](RelaxedKey to, bool) { f(to); });
+  };
+  const auto relaxedBack = [&](RelaxedKey k, auto f) {
+    lab.relaxedMoves(k, true, [&](RelaxedKey to, bool) { f(to); });
+  };
+  CarriedBfs<BoardKey> boardStart;
+  CarriedBfs<BoardKey> boardGoal;
+  boardStart.root(lab.exact.startCanon);
+  boardGoal.root(*goal);
+  CarriedBfs<RelaxedKey> relaxedStart;
+  CarriedBfs<RelaxedKey> relaxedEnd;
+  relaxedStart.root(lab.relaxed.startCanon);
+  relaxedEnd.root(*relaxedGoal);
+  const auto tooMany = [&]() {
+    out.why = "the search holds more arrangements than the limit";
+    return out;
+  };
+
+  // DB and DR; then each search to the deepest cut asked of its end
+  if (ask.fewest) {
+    bool over = false;
+    out.fewestBoard = carriedFewest(boardStart, boardGoal, boardFwd, boardBack, ask.limit, over);
+    if (!over) {
+      out.fewestRelaxed =
+          carriedFewest(relaxedStart, relaxedEnd, relaxedFwd, relaxedBack, ask.limit, over);
+    }
+    if (over) {
+      return tooMany();
+    }
+  }
+  std::size_t deepStart = 0;
+  std::size_t deepGoal = 0;
+  for (const SlideCarriedCuts& cuts : ask.cuts) {
+    deepStart = std::max<std::size_t>(deepStart, cuts.start);
+    deepGoal = std::max<std::size_t>(deepGoal, cuts.goal);
+  }
+  for (std::size_t level = 1; level <= std::max(deepStart, deepGoal); level++) {
+    boardStart.reach(std::min(level, deepStart), boardFwd);
+    boardGoal.reach(std::min(level, deepGoal), boardBack);
+    if (boardStart.depth.size() + boardGoal.depth.size() > ask.limit) {
+      return tooMany();
+    }
+  }
+  relaxedStart.reach(deepStart, relaxedFwd);
+  relaxedEnd.reach(deepGoal, relaxedBack);
+  out.boardStart = boardStart.sizes();
+  out.boardGoal = boardGoal.sizes();
+  out.relaxedStart = relaxedStart.sizes();
+  out.relaxedGoal = relaxedEnd.sizes();
+
+  // the board's levels told relaxed, as far as a cut asks
+  const auto tellLevels = [&](const CarriedBfs<BoardKey>& board, std::size_t deepest) {
+    std::vector<std::vector<RelaxedKey>> told;
+    for (std::size_t level = 0; level <= deepest && board.has(level); level++) {
+      std::vector<RelaxedKey>& into = told.emplace_back();
+      for (const BoardKey k : board.levels[level]) {
+        into.push_back(lab.tell(k));
+      }
+      std::sort(into.begin(), into.end());
+      into.erase(std::unique(into.begin(), into.end()), into.end());
+    }
+    return told;
+  };
+  const std::vector<std::vector<RelaxedKey>> toldStart = tellLevels(boardStart, deepStart);
+  const std::vector<std::vector<RelaxedKey>> toldGoal = tellLevels(boardGoal, deepGoal);
+  if (lab.untold) {
+    out.why = "the relaxed model cannot tell an arrangement of the board";
+    return out;
+  }
+
+  // An end's levels past a cut are the same whatever the other end's cut
+  // is: each is made once, for every run that has the cut.
+  std::map<unsigned int, CarriedEnd> startEnds;
+  std::map<unsigned int, CarriedEnd> goalEnds;
+  const auto endAt = [&](std::map<unsigned int, CarriedEnd>& ends,
+                         const std::vector<std::vector<RelaxedKey>>& told, unsigned int cut,
+                         bool back) -> CarriedEnd& {
+    const auto [it, fresh] = ends.try_emplace(cut);
+    CarriedEnd& end = it->second;
+    if (fresh) {
+      end.begin(told, cut, back);
+      // the first three levels, which C2 and C3 are of, and C1's check
+      end.reach(lab, 3);
+      end.edgeCheck(lab);
+    }
+    return end;
+  };
+  for (const SlideCarriedCuts& cuts : ask.cuts) {
+    SlideCarriedRun& run = out.runs.emplace_back();
+    run.cuts = cuts;
+    if (!boardStart.has(cuts.start) || !boardGoal.has(cuts.goal)) {
+      run.refused = "a cut is deeper than its end's levels";
+      continue;
+    }
+    // an arrangement in the levels of both ends: the board's search has met
+    bool metOnBoard = out.fewestBoard && cuts.start + cuts.goal >= *out.fewestBoard;
+    for (unsigned int level = 0; !ask.fewest && !metOnBoard && level <= cuts.start; level++) {
+      for (const BoardKey k : boardStart.levels[level]) {
+        const auto there = boardGoal.depth.find(k);
+        metOnBoard = metOnBoard || (there != boardGoal.depth.end() && there->second <= cuts.goal);
+      }
+    }
+    if (metOnBoard) {
+      run.refused = "the ends have met on the board";
+      continue;
+    }
+    CarriedEnd& s = endAt(startEnds, toldStart, cuts.start, false);
+    CarriedEnd& g = endAt(goalEnds, toldGoal, cuts.goal, true);
+
+    // C5: an arrangement both regions hold already
+    for (const auto& [r, held] : s.region) {
+      if (const auto there = g.region.find(r); there != g.region.end()) {
+        run.common.push_back(r);
+        run.commonSlack = std::max(run.commonSlack, (cuts.start - held.oldest) +
+                                                        (cuts.goal - there->second.oldest));
+      }
+    }
+    std::sort(run.common.begin(), run.common.end());
+    run.commonBefore = run.common.size();
+    unsigned int startShow = 0;
+    unsigned int goalShow = 0;
+    if (run.commonBefore != 0) {
+      run.met = cuts.start + cuts.goal;
+      run.meeting = run.common.front();
+      run.commonStartLevel = s.region.at(run.meeting).newest;
+      run.commonGoalLevel = g.region.at(run.meeting).newest;
+      if (ask.orders) {
+        run.metWider = run.metStartAlone = run.metGoalAlone = run.met;
+      }
+    } else {
+      const CarriedMeeting first =
+          carriedMeet(lab, s, g, CarriedOrder::Narrower, ask.steps, ask.limit);
+      bool over = first.over;
+      run.met = first.met;
+      run.meeting = first.where;
+      run.noPath = first.noPath;
+      run.start.levels = first.startLevels;
+      run.goal.levels = first.goalLevels;
+      startShow = first.startLevels;
+      goalShow = first.goalLevels;
+      const auto another = [&](CarriedOrder order, std::optional<unsigned int>& met) {
+        const CarriedMeeting m = carriedMeet(lab, s, g, order, ask.steps, ask.limit);
+        over = over || m.over;
+        met = m.met;
+        startShow = std::max(startShow, m.startLevels);
+        goalShow = std::max(goalShow, m.goalLevels);
+      };
+      if (ask.orders && !over) {
+        another(CarriedOrder::Wider, run.metWider);
+        another(CarriedOrder::StartAlone, run.metStartAlone);
+        another(CarriedOrder::GoalAlone, run.metGoalAlone);
+      }
+      if (over) {
+        out.runs.clear();
+        return tooMany();
+      }
+    }
+    if (!ask.keepSets) {
+      run.common.clear();
+    }
+    const unsigned int startLevels = run.start.levels;
+    const unsigned int goalLevels = run.goal.levels;
+    run.start =
+        carriedEndOf(s, toldStart, boardStart, startLevels, startShow, ask, out.wallLevels);
+    run.goal = carriedEndOf(g, toldGoal, boardGoal, goalLevels, goalShow, ask, out.wallLevels);
   }
   out.checked = true;
   return out;

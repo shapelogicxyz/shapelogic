@@ -1107,6 +1107,196 @@ struct SlideRelaxedCheck {
                                                   const Assembly& start,
                                                   const SlideSearch& search, std::uint64_t limit);
 
+/// How deep the board's own search is at each end when checkSlideCarriedOn
+/// carries it on: its levels 0 to `start` from the start and 0 to `goal`
+/// before the goal are searched, and no more (the cuts).
+struct SlideCarriedCuts {
+  unsigned int start = 0;
+  unsigned int goal = 0;
+};
+
+/// What checkSlideCarriedOn is asked for.
+struct SlideCarriedAsk {
+  /// The pairs of cuts, one run each (the board is searched once for all).
+  std::vector<SlideCarriedCuts> cuts;
+  /// The levels of an end the first level made is looked up in, counted
+  /// from the cut downwards (the cut itself is one); 0 for what a switch
+  /// takes, the empty cells + 4 (SlideCarriedCheck::wallLevels).
+  unsigned int wallLevels = 0;
+  /// The most arrangements of the board held at once, both ends' together.
+  std::uint64_t limit = 0;
+  /// The most levels made past a cut at an end; 0 for as many as it takes
+  /// until the ends meet or one runs out.
+  unsigned int steps = 0;
+  /// Whether the fewest moves of the board and of the relaxed puzzle are
+  /// searched (off for a board too large to search to its end: then the
+  /// runs say only what the levels made tell, `steps` of them).
+  bool fewest = true;
+  /// Whether each run also meets its ends in other orders than the level
+  /// search's (SlideCarriedRun::metWider and the two after it).
+  bool orders = false;
+  /// Whether the levels themselves are given (SlideCarriedEnd::told,
+  /// SlideCarriedLevel::keys, SlideCarriedRun::common), not only their sizes.
+  bool keepSets = false;
+};
+
+/// The arrangements of an end's searched region that the moves of one level
+/// reached again, of one age (SlideCarriedLevel::repeats).
+struct SlideCarriedRepeats {
+  /// Those reached by a move that a move undoes (told two-way), and those
+  /// reached by one-way moves alone: the level search looks the first up
+  /// in its newest two levels only.
+  std::uint64_t twoWay = 0;
+  std::uint64_t oneWay = 0;
+  /// The moves that reached them (an arrangement once for each).
+  std::uint64_t moves = 0;
+  /// The arrangements reached, of either kind and of any age, that have a
+  /// stop in this level itself: what a lookup of the level alone finds
+  /// (Merge::droppedIn counts a key in each set that holds it), so the
+  /// count a carried-on search tells of each level of its wall.
+  std::uint64_t inLevel = 0;
+};
+
+/// One level a carried-on end made past its cut.
+struct SlideCarriedLevel {
+  /// Its arrangements: one move from the level before, in no level before.
+  std::uint64_t size = 0;
+  /// The arrangements of the searched region its moves reached, by age:
+  /// repeats[a] are those whose newest level is the cut - a (an arrangement
+  /// is of every level that holds one of its stops), and inLevel those
+  /// with a stop in level cut - a. Ages of 64 and more are counted as 63.
+  std::vector<SlideCarriedRepeats> repeats;
+  /// The arrangements seen before that a level search with a window of
+  /// three levels would take for new: a two-way move's found in neither of
+  /// the two levels before this one, a one-way move's in none of the three
+  /// (the levels being ..., cut - 1, the edge, the first made, ...). Not
+  /// counted for the first level made, which is looked up in the wall
+  /// (SlideCarriedEnd::leaked).
+  std::uint64_t outsideWindow = 0;
+  /// With keepSets: the arrangements, relaxed keys in rising order.
+  std::vector<std::uint64_t> keys;
+};
+
+/// One end of a run of checkSlideCarriedOn.
+struct SlideCarriedEnd {
+  /// The cut d: the board's levels 0 to d of this end are the searched ones.
+  unsigned int cut = 0;
+  /// The arrangements of the board's level d, and of its levels 0 to d.
+  std::uint64_t boardEdge = 0;
+  std::uint64_t boardRegion = 0;
+  /// The searched region K (the levels 0 to d told relaxed) and the edge E
+  /// (level d told relaxed): how many relaxed arrangements each is.
+  std::uint64_t region = 0;
+  std::uint64_t edge = 0;
+  /// R2: the most levels between two stops of one relaxed arrangement,
+  /// over those of K with no stop in level d (whose stops are all known).
+  unsigned int stopSpread = 0;
+  /// C1: moves from an arrangement of K outside E that leave K for an
+  /// arrangement no move from E reaches. 0 when the edge is enough.
+  std::uint64_t missedByEdge = 0;
+  /// The arrangements of K the first level made would take for new when it
+  /// is looked up in `wallLevels` levels: those its moves reach whose
+  /// newest level is older than the cut - (wallLevels - 1). 0 with the
+  /// levels C2 asks for; the control is a thinner wall.
+  std::uint64_t leaked = 0;
+  /// The levels the search made at this end before its ends met (or one
+  /// ran out, or `steps` were made), in the level search's order.
+  unsigned int levels = 0;
+  /// The levels made past the cut, the first one move from E: those the
+  /// search made and, where the end goes on, the first three whatever the
+  /// search needed (the claims C2 and C3 are of them), and what the other
+  /// orders made.
+  std::vector<SlideCarriedLevel> made;
+  /// With keepSets: the board's levels 0 to d told relaxed, each a set of
+  /// relaxed keys in rising order (told[d] is E).
+  std::vector<std::vector<std::uint64_t>> told;
+};
+
+/// One run of checkSlideCarriedOn: the board's search cut at a pair of
+/// depths and carried on as the relaxed puzzle's.
+struct SlideCarriedRun {
+  SlideCarriedCuts cuts;
+  /// Why the run was refused, or empty: the ends have met on the board at
+  /// these cuts, or a cut is deeper than its end's levels.
+  std::string refused;
+  SlideCarriedEnd start;
+  SlideCarriedEnd goal;
+  /// C5: the relaxed arrangements both ends' regions hold before a level is
+  /// made (0: none). Then, of those: the most levels below the cuts that a
+  /// pair of their stops lies, (start cut - i) + (goal cut - j) over the
+  /// levels i and j of the two ends that hold one (C5: at most the empty
+  /// cells - 1); and the newest level of each end that holds the meeting
+  /// arrangement, the lowest key of them.
+  std::uint64_t commonBefore = 0;
+  unsigned int commonSlack = 0;
+  unsigned int commonStartLevel = 0;
+  unsigned int commonGoalLevel = 0;
+  /// With keepSets: those arrangements, in rising order.
+  std::vector<std::uint64_t> common;
+  /// H: the moves at the meeting, the start end's depth and the goal end's
+  /// together; none when the ends did not meet. With commonBefore the two
+  /// cuts together. `meeting` is the arrangement: the lowest key the new
+  /// level shares with the other end's newest, as the level search tells.
+  std::optional<unsigned int> met;
+  std::uint64_t meeting = 0;
+  /// An end's level came out empty before the ends met: no path.
+  bool noPath = false;
+  /// With SlideCarriedAsk::orders, H where the wider end is grown each
+  /// time, the start end alone, and the goal end alone (C6: all are `met`).
+  std::optional<unsigned int> metWider;
+  std::optional<unsigned int> metStartAlone;
+  std::optional<unsigned int> metGoalAlone;
+};
+
+/// What checkSlideCarriedOn found.
+struct SlideCarriedCheck {
+  /// False when nothing was checked, and why: the board has no relaxed
+  /// puzzle (SlideSettings::relaxed), is not searched from both ends, its
+  /// arrangements with every stop told apart do not fit 128 bits, or the
+  /// search holds more of them than the limit.
+  bool checked = false;
+  std::string why;
+  /// e: the cells of the board no block fills (CellModel::emptyCells).
+  unsigned int emptyCells = 0;
+  /// The levels of an end the first level made was looked up in (the ask's,
+  /// or e + 4), and those C2 asks for (e + 3).
+  unsigned int wallLevels = 0;
+  unsigned int wallAsked = 0;
+  /// Whether the start and the goal of the board, told relaxed, are the
+  /// relaxed puzzle's own (C4's lower bound rests on it).
+  bool endsAgree = false;
+  /// DB and DR: the fewest moves of the board and of the relaxed puzzle
+  /// (with SlideCarriedAsk::fewest; none without a path).
+  std::optional<unsigned int> fewestBoard;
+  std::optional<unsigned int> fewestRelaxed;
+  /// The arrangements in each level of the board's search from the start
+  /// and before the goal, and of the relaxed puzzle's own, as far as each
+  /// was searched (level 0 is the start, or the goal).
+  std::vector<std::uint64_t> boardStart;
+  std::vector<std::uint64_t> boardGoal;
+  std::vector<std::uint64_t> relaxedStart;
+  std::vector<std::uint64_t> relaxedGoal;
+  /// One for each pair of cuts asked, in order.
+  std::vector<SlideCarriedRun> runs;
+};
+
+/// For the tests, the judge of a full search carried on as the relaxed
+/// puzzle's (docs/SLIDE-RELAXED-SWITCH-PLAN.md, the claims C1 to C6), in
+/// memory by the plainest means: the board's own search from both ends to
+/// each pair of cuts (nested slides, every stop told apart); its levels
+/// told relaxed (the searched region K of each end and its edge E); and the
+/// relaxed puzzle searched outward from K, a level at a time from the
+/// narrower end as the level search goes, until the ends meet. Every level
+/// is made against everything seen (no window, no wall), so its sets are
+/// what a carried-on search must make, and the counts say what a window of
+/// three levels and a wall of `wallLevels` would have missed. `search`
+/// gives the options, as for findSlidePath (nested slides, the grid).
+/// Nothing is saved.
+[[nodiscard]] SlideCarriedCheck checkSlideCarriedOn(const Puzzle& puzzle, const Problem& problem,
+                                                    const Assembly& start,
+                                                    const SlideSearch& search,
+                                                    const SlideCarriedAsk& ask);
+
 /// Which arrangements checkCellRanks ranks.
 struct SlideRankSet {
   /// Every arrangement of the pieces at their stops, none on another (for

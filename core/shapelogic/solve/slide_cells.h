@@ -144,6 +144,10 @@ class CellModel {
   [[nodiscard]] unsigned int bits() const { return bits_; }
   [[nodiscard]] unsigned int relaxedBits() const { return relaxedBits_; }
   [[nodiscard]] std::size_t cells() const { return cells_; }
+  // The cells no block fills, as many in every arrangement: the most small
+  // pieces that are alone in a cell at once, so the most moves between two
+  // arrangements the relaxed model tells as one.
+  [[nodiscard]] std::size_t emptyCells() const { return empty_; }
   [[nodiscard]] Kind kind(unsigned int piece) const { return kind_[piece]; }
   // Whether this is the relaxed model.
   [[nodiscard]] bool relaxed() const { return relaxed_; }
@@ -241,6 +245,17 @@ class CellModel {
   unsigned int bits_ = 0;
   unsigned int relaxedBits_ = 0;
 };
+
+// The levels of an end that a full search carried on as the relaxed puzzle's
+// takes with it (docs/SLIDE-RELAXED-SWITCH-PLAN.md, C2), counted from its
+// newest, level d: the first level made after the switch comes back to
+// arrangements of the levels d to d - e - 2 (e the model's empty cells: an
+// arrangement's stops are at most e levels apart, and a move is undone in two
+// at most), which is e + 3 levels, and `extra` more are taken past them (1:
+// the guard, in which nothing may be found).
+[[nodiscard]] inline unsigned int wallLevelsFor(const CellModel& model, unsigned int extra) {
+  return static_cast<unsigned int>(model.emptyCells()) + 3 + extra;
+}
 
 // The corner of the tray's floor (buildTables counts the cells of loose
 // stops from it).

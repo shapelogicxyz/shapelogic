@@ -3,14 +3,19 @@
 // (shapelogic/solve/slide_cells.h; docs/SLIDE-EFFICIENCY-PLAN.md, stage 5):
 // which boards have one, and on those every arrangement has a rank of its
 // own that gives it back; the searches in ranked keys (stage 6), of the
-// relaxed puzzle (stage 7), and its path replayed on the board (stage 8).
+// relaxed puzzle (stage 7), and its path replayed on the board (stage 8);
+// a full search carried on as the relaxed puzzle's, its claims checked on
+// small boards (docs/SLIDE-RELAXED-SWITCH-PLAN.md, stage 1).
 #include "sliding_test_helpers.h"
+
+#include "shapelogic/io/puzzle_file.h"
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
+#include <filesystem>
 #include <optional>
 #include <string>
 #include <utility>
@@ -1220,5 +1225,677 @@ TEST_CASE("sliding: a search that cannot be the relaxed puzzle's runs as it is a
                                      {0, 7, 7, 0, false}});
     unrelaxed(g.puz, g.pr(), *g.start, nestedSearch(6),
               "piece 3 has stops in one cell that are not searched as one");
+  }
+}
+
+namespace {
+
+// What the checks of carried-on searches came to (checkSlideCarriedOn).
+struct CarriedTally {
+  int boards = 0;
+  int unchecked = 0;
+  // boards with one empty cell, with more, and without a path
+  int oneEmpty = 0;
+  int moreEmpty = 0;
+  int noPath = 0;
+  std::uint64_t runs = 0;
+  std::uint64_t refused = 0;
+  // runs whose ends held an arrangement in common at once (C5), whose H
+  // was under the board's fewest moves, and over the relaxed puzzle's
+  std::uint64_t common = 0;
+  std::uint64_t underBoard = 0;
+  std::uint64_t overRelaxed = 0;
+  // the first level's repeats in K: all of them, those only one-way moves
+  // reached, those older than the level before the edge, and the oldest
+  // (levels below the cut)
+  std::uint64_t repeats = 0;
+  std::uint64_t oneWay = 0;
+  std::uint64_t older = 0;
+  unsigned int oldest = 0;
+  // the most levels between two stops of a relaxed arrangement (R2)
+  unsigned int spread = 0;
+  // arrangements a window of three levels would have taken for new (C3)
+  std::uint64_t outsideWindow = 0;
+  // arrangements of K the first level took for new through the wall, and
+  // those it reached that have a stop in the wall's last level, the guard
+  std::uint64_t leaked = 0;
+  std::uint64_t guard = 0;
+};
+
+// The oldest of a level's repeats in K, in levels below the cut; -1: none.
+int oldestRepeat(const SlideCarriedLevel& level) {
+  int oldest = -1;
+  for (std::size_t age = 0; age < level.repeats.size(); age++) {
+    if (level.repeats[age].twoWay + level.repeats[age].oneWay != 0) {
+      oldest = static_cast<int>(age);
+    }
+  }
+  return oldest;
+}
+
+// One end of a run: C1, C2 and R2, and C3. `undoneInTwo` is R3, which C2's
+// depth and C3's one-way moves rest on: on a board where a move takes more
+// to undo, what follows from it is counted and not checked.
+void checkCarriedEnd(const SlideCarriedCheck& c, const SlideCarriedEnd& end, bool undoneInTwo,
+                     CarriedTally& t) {
+  const unsigned int e = c.emptyCells;
+  // C1: the edge is enough
+  CHECK(end.missedByEdge == 0);
+  // R2: the stops of a relaxed arrangement are a move apart, a piece each
+  CHECK(end.stopSpread <= e);
+  t.spread = std::max(t.spread, end.stopSpread);
+  t.leaked += end.leaked;
+  for (std::size_t made = 0; made < end.made.size(); made++) {
+    const SlideCarriedLevel& level = end.made[made];
+    INFO("level " << made + 1 << " past the cut");
+    t.outsideWindow += level.outsideWindow;
+    if (undoneInTwo) {
+      CHECK(level.outsideWindow == 0);
+    }
+    for (std::size_t age = 0; age < level.repeats.size(); age++) {
+      const SlideCarriedRepeats& found = level.repeats[age];
+      INFO("repeats " << age << " levels below the cut");
+      // (a count of the guard level alone, as a search tells it: C2 does
+      // not forbid a stop there of an arrangement that a newer level holds
+      // too, but none was ever found)
+      if (made == 0 && age + 1 == c.wallLevels) {
+        t.guard += found.inLevel;
+      }
+      CHECK(found.inLevel >= (age + 1 < level.repeats.size() ? 0 : 1));
+      if (found.twoWay + found.oneWay == 0) {
+        continue;
+      }
+      CHECK(found.inLevel >= found.twoWay + found.oneWay);
+      if (made == 0) {
+        // C2: the first level's repeats are no older than d - e - 2, those
+        // of two-way moves no older than d - e - 1
+        t.repeats += found.twoWay + found.oneWay;
+        t.oneWay += found.oneWay;
+        t.older += age >= 2 ? found.twoWay + found.oneWay : 0;
+        t.oldest = std::max(t.oldest, static_cast<unsigned int>(age));
+        if (undoneInTwo) {
+          CHECK(age <= e + 2);
+        }
+        CHECK((found.twoWay == 0 || age <= e + 1));
+        continue;
+      }
+      // C3: the second level's two-way moves come back to K only on E, its
+      // one-way moves at d - 1 or newer; the third's one-way moves only on
+      // E; no later level's at all
+      CHECK((found.twoWay == 0 || (made == 1 && age == 0)));
+      if (undoneInTwo) {
+        CHECK(age + made <= 2);
+      }
+    }
+  }
+}
+
+// One run: every claim, over the cuts it was made at.
+void checkCarriedRun(const SlideCarriedCheck& c, const SlideCarriedRun& r, bool undoneInTwo,
+                     CarriedTally& t) {
+  INFO("cuts " << r.cuts.start << ":" << r.cuts.goal);
+  const unsigned int e = c.emptyCells;
+  // cuts at which the board's own search has met are refused
+  if (c.fewestBoard && r.cuts.start + r.cuts.goal >= *c.fewestBoard) {
+    CHECK(r.refused == "the ends have met on the board");
+    CHECK_FALSE(r.met.has_value());
+    t.refused++;
+    return;
+  }
+  if (r.cuts.start >= c.boardStart.size() || r.cuts.goal >= c.boardGoal.size()) {
+    CHECK(r.refused == "a cut is deeper than its end's levels");
+    t.refused++;
+    return;
+  }
+  REQUIRE(r.refused.empty());
+  t.runs++;
+  checkCarriedEnd(c, r.start, undoneInTwo, t);
+  checkCarriedEnd(c, r.goal, undoneInTwo, t);
+  // C5: the ends hold an arrangement in common only in levels within e - 1
+  // of the cuts, and it is a meeting at the cuts
+  if (r.commonBefore != 0) {
+    t.common++;
+    CHECK(r.commonSlack + 1 <= e);
+    CHECK(r.commonStartLevel <= r.cuts.start);
+    CHECK(r.commonGoalLevel <= r.cuts.goal);
+    CHECK(r.met == r.cuts.start + r.cuts.goal);
+    CHECK(r.start.levels == 0);
+    CHECK(r.goal.levels == 0);
+  }
+  // C4: DR <= H <= DB; without a path an end runs out
+  if (c.fewestBoard) {
+    REQUIRE(c.fewestRelaxed.has_value());
+    REQUIRE(r.met.has_value());
+    CHECK_FALSE(r.noPath);
+    CHECK(*r.met >= *c.fewestRelaxed);
+    CHECK(*r.met <= *c.fewestBoard);
+    CHECK(*r.met == r.cuts.start + r.start.levels + r.cuts.goal + r.goal.levels);
+    t.underBoard += *r.met < *c.fewestBoard ? 1 : 0;
+    t.overRelaxed += *r.met > *c.fewestRelaxed ? 1 : 0;
+  } else {
+    CHECK_FALSE(c.fewestRelaxed.has_value());
+    CHECK_FALSE(r.met.has_value());
+    CHECK(r.noPath);
+  }
+  // C6: the ends meet at the same number of moves whichever is expanded
+  CHECK(r.metWider == r.met);
+  CHECK(r.metStartAlone == r.met);
+  CHECK(r.metGoalAlone == r.met);
+  // an end not searched at all is the relaxed puzzle's own
+  if (r.cuts.start == 0 && r.cuts.goal == 0) {
+    CHECK(r.met == c.fewestRelaxed);
+  }
+}
+
+// An end cut at 0 makes the relaxed puzzle's own levels: checkSlideRelaxed's,
+// which come from every arrangement of the board and its own moves.
+void checkOwnLevels(const SlideCarriedEnd& end, const std::vector<std::uint64_t>& levels) {
+  REQUIRE(end.cut == 0);
+  CHECK(end.edge == 1);
+  CHECK(end.region == 1);
+  for (std::size_t made = 0; made < end.made.size(); made++) {
+    INFO("level " << made + 1);
+    CHECK(end.made[made].size == (made + 1 < levels.size() ? levels[made + 1] : 0));
+  }
+}
+
+// Every claim on a board, over every pair of cuts from 0 to where its ends
+// meet (and the pairs at the meeting, which are refused); on a board
+// without a path, over the first levels of each end. False when the board
+// was not checked (no relaxed puzzle, not from both ends, too large).
+bool carriedOn(const GridBoard& g, int grid, CarriedTally& t, bool undoneInTwo = true,
+               std::uint64_t limit = 300000) {
+  const SlideSearch search = nestedSearch(grid);
+  SlideCarriedAsk ask;
+  ask.limit = limit;
+  ask.orders = true;
+  SlideCarriedCheck c = checkSlideCarriedOn(g.puz, g.pr(), *g.start, search, ask);
+  if (!c.checked) {
+    t.unchecked++;
+    return false;
+  }
+  const unsigned int most = c.fewestBoard.value_or(6);
+  for (unsigned int s = 0; s <= most; s++) {
+    for (unsigned int back = 0; back <= (c.fewestBoard ? most - s : most); back++) {
+      ask.cuts.push_back({s, back});
+    }
+  }
+  c = checkSlideCarriedOn(g.puz, g.pr(), *g.start, search, ask);
+  if (!c.checked) {
+    t.unchecked++;
+    return false;
+  }
+  t.boards++;
+  (c.emptyCells == 1 ? t.oneEmpty : t.moreEmpty)++;
+  t.noPath += c.fewestBoard ? 0 : 1;
+  CHECK(c.wallAsked == c.emptyCells + 3);
+  CHECK(c.wallLevels == c.emptyCells + 4);
+  // C4's lower bound rests on it
+  CHECK(c.endsAgree);
+  REQUIRE(c.runs.size() == ask.cuts.size());
+  for (const SlideCarriedRun& r : c.runs) {
+    checkCarriedRun(c, r, undoneInTwo, t);
+  }
+  // the fewest moves are the level search's own
+  SlideSearch own = search;
+  const std::optional<Separation> path = findSlidePath(g.puz, g.pr(), *g.start, own);
+  if (own.outcome != SlideOutcome::Memory) {
+    REQUIRE(path.has_value() == c.fewestBoard.has_value());
+    if (path) {
+      CHECK(path->getMoves() == *c.fewestBoard);
+    }
+  }
+  return true;
+}
+
+// carriedOn, and against every arrangement of the board (checkSlideRelaxed):
+// the relaxed puzzle's fewest moves, and its levels where an end is cut at 0.
+void carriedOnWithTruth(const GridBoard& g, int grid, CarriedTally& t) {
+  const SlideSearch search = nestedSearch(grid);
+  const SlideRelaxedCheck truth = checkSlideRelaxed(g.puz, g.pr(), *g.start, search, 400000);
+  REQUIRE(truth.checked);
+  REQUIRE(carriedOn(g, grid, t));
+  SlideCarriedAsk ask;
+  ask.limit = 300000;
+  ask.cuts.push_back({0, 0});
+  const SlideCarriedCheck c = checkSlideCarriedOn(g.puz, g.pr(), *g.start, search, ask);
+  REQUIRE(c.checked);
+  REQUIRE(c.runs.size() == 1);
+  CHECK(c.fewestRelaxed == truth.fewest);
+  if (!c.fewestBoard) {
+    return;
+  }
+  // (a start that is the goal is no search)
+  if (*c.fewestBoard == 0) {
+    CHECK_FALSE(c.runs[0].refused.empty());
+    return;
+  }
+  CHECK(c.runs[0].met == truth.fewest);
+  checkOwnLevels(c.runs[0].start, truth.startLevels);
+  checkOwnLevels(c.runs[0].goal, truth.goalLevels);
+}
+
+void tellCarried(const CarriedTally& t) {
+  WARN("carried on: " << t.boards << " boards (" << t.oneEmpty << " with one empty cell, "
+                      << t.moreEmpty << " with more, " << t.noPath << " without a path, "
+                      << t.unchecked << " not checked), " << t.runs << " runs, " << t.refused
+                      << " refused, " << t.common << " with an arrangement in common at once, "
+                      << t.underBoard << " under the board's fewest, " << t.overRelaxed
+                      << " over the relaxed puzzle's; the first level's repeats: " << t.repeats
+                      << ", " << t.oneWay << " by one-way moves alone, " << t.older
+                      << " older than the level before the edge, the oldest " << t.oldest
+                      << " levels below it; stops at most " << t.spread
+                      << " levels apart; outside a window of three: " << t.outsideWindow
+                      << "; in the guard level: " << t.guard);
+}
+
+}  // namespace
+
+// A full search carried on as the relaxed puzzle's
+// (docs/SLIDE-RELAXED-SWITCH-PLAN.md, stage 1, "Why it is right"): the
+// board's own search cut at every pair of depths short of its meeting, its
+// levels told relaxed, and the relaxed puzzle searched outward from them.
+// C1: no move leaves the searched region but from its edge. C2: the first
+// level made comes back only to the levels d to d - e - 2, by two-way moves
+// to d - e - 1 at the oldest. C3: from the second level on a window of
+// three levels holds every repeat. C4: the moves at the meeting are no
+// fewer than the relaxed puzzle's fewest and no more than the board's. C5:
+// the ends hold an arrangement in common before a level is made only
+// within e - 1 levels of the cuts. C6: the ends meet at the same number of
+// moves whichever end is expanded.
+TEST_CASE("sliding: a full search carried on as the relaxed puzzle's keeps its claims",
+          "[sliding][cells][carry]") {
+  CarriedTally t;
+  // cell boards with the goals of a second layout, which few of them reach
+  // (an end runs out), and with goals they come to (walkedCellBoard: one
+  // empty cell and 11 moves, two and 5, the relaxed puzzle's a move fewer)
+  for (std::uint64_t seed = 1; seed <= 4; seed++) {
+    INFO("cell board " << seed);
+    carriedOnWithTruth(cellBoard(seed, true), 3, t);
+  }
+  for (const std::uint64_t seed : {4U, 125U}) {
+    INFO("walked cell board " << seed);
+    carriedOnWithTruth(walkedCellBoard(seed, 8), 3, t);
+  }
+  // a small "1 to 8 Heart"; a small piece whose two stops in a cell share
+  // no cell of the board; the relaxed puzzle's path a move short of the
+  // board's
+  {
+    INFO("mini heart 3");
+    carriedOnWithTruth(miniHeartBoard(3, 4), 6, t);
+  }
+  {
+    INFO("two-stop unit");
+    carriedOnWithTruth(twoStopUnitBoard(false), 3, t);
+  }
+  {
+    INFO("relaxed heart");
+    carriedOnWithTruth(relaxedHeartBoard(), 6, t);
+  }
+  tellCarried(t);
+  CHECK(t.boards == 9);
+  CHECK(t.unchecked == 0);
+  CHECK(t.oneEmpty >= 3);
+  CHECK(t.moreEmpty >= 3);
+  CHECK(t.noPath >= 1);
+  CHECK(t.runs >= 200);
+  CHECK(t.refused >= 40);
+  CHECK(t.common >= 2);
+  CHECK(t.underBoard >= 10);
+  CHECK(t.overRelaxed >= 10);
+  CHECK(t.repeats >= 5000);
+  CHECK(t.older >= 100);
+  CHECK(t.oldest == 2);
+  CHECK(t.outsideWindow == 0);
+  CHECK(t.leaked == 0);
+  CHECK(t.guard == 0);
+}
+
+TEST_CASE("sliding: more full searches carried on as the relaxed puzzle's keep their claims",
+          "[sliding][cells][carry][slow]") {
+  CarriedTally t;
+  SECTION("against every arrangement of the board") {
+    for (std::uint64_t seed = 5; seed <= 16; seed++) {
+      INFO("cell board " << seed);
+      carriedOnWithTruth(cellBoard(seed, true), 3, t);
+    }
+    // goals 5 to 15 moves off
+    for (const std::uint64_t seed : {5U, 14U, 44U, 60U, 126U, 151U, 174U, 197U}) {
+      INFO("walked cell board " << seed);
+      carriedOnWithTruth(walkedCellBoard(seed, 8), 3, t);
+    }
+    {
+      INFO("mini heart 20, copies");
+      carriedOnWithTruth(miniHeartBoard(20, 4, true), 6, t);
+    }
+    {
+      INFO("two-stop unit, far");
+      carriedOnWithTruth(twoStopUnitBoard(true), 3, t);
+    }
+    tellCarried(t);
+    CHECK(t.boards == 22);
+    CHECK(t.runs >= 700);
+    CHECK(t.oneWay >= 5);
+  }
+  SECTION("cell boards") {
+    for (std::uint64_t seed = 17; seed <= 400; seed++) {
+      INFO("seed " << seed);
+      carriedOn(cellBoard(seed, true), 3, t);
+    }
+    tellCarried(t);
+    CHECK(t.boards >= 350);
+    CHECK(t.oneEmpty >= 50);
+    CHECK(t.moreEmpty >= 50);
+    CHECK(t.common >= 10);
+    CHECK(t.underBoard >= 10);
+  }
+  SECTION("cell boards with goals they come to") {
+    for (std::uint64_t seed = 1; seed <= 400; seed++) {
+      INFO("seed " << seed);
+      carriedOn(walkedCellBoard(seed, 8), 3, t);
+    }
+    tellCarried(t);
+    CHECK(t.boards >= 350);
+    CHECK(t.noPath == 0);
+    CHECK(t.runs >= 1000);
+    CHECK(t.underBoard >= 10);
+  }
+  SECTION("small hearts") {
+    // each of the four kinds (two or three cups, two or three small
+    // pieces), goals 2, 4 and 6 legs off, with and without copies
+    for (std::uint64_t seed = 1; seed <= 40; seed++) {
+      for (const int legs : {2, 4, 6}) {
+        for (const bool copies : {false, true}) {
+          INFO("mini heart " << seed << ", " << legs << " legs, copies " << copies);
+          carriedOn(miniHeartBoard(seed, legs, copies), 6, t);
+        }
+      }
+    }
+    tellCarried(t);
+    CHECK(t.boards >= 200);
+    CHECK(t.oneEmpty >= 50);
+    CHECK(t.moreEmpty >= 50);
+    CHECK(t.oneWay >= 1);
+  }
+  SECTION("boards with blocks of any shape") {
+    for (std::uint64_t seed = 1; seed <= 1500; seed++) {
+      INFO("pocket board " << seed);
+      bool made = false;
+      const GridBoard g = pocketBoard(seed, made);
+      if (made) {
+        carriedOn(g, 3, t, true, 100000);
+      }
+    }
+    tellCarried(t);
+    CHECK(t.boards >= 400);
+    CHECK(t.moreEmpty >= 300);
+  }
+  CHECK(t.outsideWindow == 0);
+  CHECK(t.leaked == 0);
+  CHECK(t.guard == 0);
+}
+
+// The control: a wall of fewer levels than C2 asks is seen. With the edge
+// and the level before it alone (as an ordinary level is looked up: its
+// two-way moves in the newest two levels), the first level made takes
+// arrangements of the searched region for new on these boards; with the
+// levels C2 asks for, none.
+TEST_CASE("sliding: a carried-on search's first level leaks through a wall of two levels",
+          "[sliding][cells][carry]") {
+  const auto control = [](const char* name, const GridBoard& g, int grid) {
+    INFO(name);
+    const SlideSearch search = nestedSearch(grid);
+    SlideCarriedAsk ask;
+    ask.limit = 300000;
+    SlideCarriedCheck c = checkSlideCarriedOn(g.puz, g.pr(), *g.start, search, ask);
+    REQUIRE(c.checked);
+    REQUIRE(c.fewestBoard.has_value());
+    for (unsigned int s = 0; s < *c.fewestBoard; s++) {
+      for (unsigned int back = 0; s + back < *c.fewestBoard; back++) {
+        ask.cuts.push_back({s, back});
+      }
+    }
+    // what leaks through a wall of so many levels, and how much of it
+    // two-way moves reached two levels or more below the cut
+    const auto leaked = [&](unsigned int wallLevels, std::uint64_t& twoWay) {
+      ask.wallLevels = wallLevels;
+      c = checkSlideCarriedOn(g.puz, g.pr(), *g.start, search, ask);
+      REQUIRE(c.checked);
+      std::uint64_t sum = 0;
+      twoWay = 0;
+      for (const SlideCarriedRun& r : c.runs) {
+        REQUIRE(r.refused.empty());
+        for (const SlideCarriedEnd* end : {&r.start, &r.goal}) {
+          sum += end->leaked;
+          const std::vector<SlideCarriedRepeats>& first = end->made.at(0).repeats;
+          for (std::size_t age = 2; age < first.size(); age++) {
+            twoWay += first[age].twoWay;
+          }
+        }
+      }
+      return sum;
+    };
+    std::uint64_t twoWay = 0;
+    const std::uint64_t thin = leaked(2, twoWay);
+    WARN(name << ": " << thin << " arrangements leak through a wall of two levels, " << twoWay
+              << " of them reached by two-way moves");
+    CHECK(c.wallLevels == 2);
+    CHECK(thin > 0);
+    // (what an ordinary level's lookup misses whatever its window: a
+    // two-way move's repeat is looked up in the newest two levels only)
+    CHECK(twoWay > 0);
+    const unsigned int asked = c.wallAsked;
+    CHECK(leaked(asked, twoWay) == 0);
+    CHECK(leaked(0, twoWay) == 0);
+    CHECK(c.wallLevels == asked + 1);
+  };
+  control("two-stop unit", twoStopUnitBoard(true), 3);
+  control("relaxed heart", relaxedHeartBoard(), 6);
+  control("mini heart 3", miniHeartBoard(3, 4), 6);
+  control("walked cell board 4", walkedCellBoard(4, 8), 3);
+}
+
+// R3 (a move is undone in two moves at most) is measured, not proven, and
+// false where a block that holds a piece turns a corner and closes round
+// another (turningHeartBoard: three empty cells): the move back takes
+// three. C3 rests on it, and so does the window of three levels of every
+// search that has one: here a repeat lies three levels back. What does not
+// rest on it holds: C1, C2's two-way moves, C4, C5, C6.
+TEST_CASE("sliding: a board where a move takes three to undo breaks the window, not the meeting",
+          "[sliding][cells][carry]") {
+  const GridBoard g = turningHeartBoard();
+  CarriedTally t;
+  REQUIRE(carriedOn(g, 3, t, false));
+  tellCarried(t);
+  CHECK(t.moreEmpty == 1);
+  CHECK(t.runs == 105);
+  CHECK(t.outsideWindow > 0);
+  CHECK(t.leaked == 0);
+  // the relaxed puzzle's own search (cuts of 0): the start end's fourth
+  // level comes back to the start by a one-way move, three levels back
+  SlideCarriedAsk ask;
+  ask.limit = 300000;
+  ask.cuts.push_back({0, 0});
+  ask.steps = 5;
+  const SlideSearch search = nestedSearch(3);
+  const SlideCarriedCheck c = checkSlideCarriedOn(g.puz, g.pr(), *g.start, search, ask);
+  REQUIRE(c.checked);
+  CHECK(c.emptyCells == 3);
+  CHECK(c.fewestBoard == 14U);
+  CHECK(c.fewestRelaxed == 14U);
+  const SlideCarriedEnd& end = c.runs.at(0).start;
+  REQUIRE(end.made.size() >= 4);
+  for (std::size_t made = 0; made < 3; made++) {
+    CHECK(end.made[made].outsideWindow == 0);
+  }
+  CHECK(end.made[3].outsideWindow == 1);
+  REQUIRE(oldestRepeat(end.made[3]) == 0);
+  CHECK(end.made[3].repeats[0].oneWay == 1);
+  CHECK(end.made[3].repeats[0].twoWay == 0);
+  // the level search itself: a window of four levels finds that repeat in
+  // its oldest level, the guard of decision 0049, which a window of three
+  // has not got
+  SlideSearch four = search;
+  four.relaxed = true;
+  four.window = 4;
+  four.meetingOnly = true;
+  CHECK_FALSE(findSlidePath(g.puz, g.pr(), *g.start, four).has_value());
+  CHECK(four.outcome == SlideOutcome::Met);
+  CHECK(four.relaxedSearch);
+  CHECK(four.windowEdgeRepeats >= 1);
+}
+
+namespace {
+
+// One line of a carried-on end's level, as tmp/slide-relax-convert's logs
+// have it: the repeats in the board's levels by (cut - newest level), in
+// moves.
+std::string repeatsText(const SlideCarriedLevel& level) {
+  std::string text;
+  for (std::size_t age = 0; age < level.repeats.size(); age++) {
+    if (level.repeats[age].moves + level.repeats[age].inLevel != 0) {
+      text += " " + std::to_string(age) + ":" + std::to_string(level.repeats[age].moves) + " (" +
+              std::to_string(level.repeats[age].twoWay) + " two-way, " +
+              std::to_string(level.repeats[age].oneWay) + " one-way, " +
+              std::to_string(level.repeats[age].inLevel) + " with a stop in the level)";
+    }
+  }
+  return text.empty() ? " none" : text;
+}
+
+// The user's puzzle file in tmp/ (git-ignored), a problem of it checked at
+// these cuts; what came out is printed and its claims checked.
+SlideCarriedCheck measureCarried(const std::string& file, unsigned int problem,
+                                 SlideCarriedAsk ask) {
+  Result<Puzzle> loaded = io::loadPuzzle(std::filesystem::path("tmp") / file);
+  REQUIRE(loaded.has_value());
+  const Puzzle& puzzle = *loaded;
+  const Problem& pr = puzzle.getProblem(problem);
+  const Assembly& start = !pr.getPending().empty() ? pr.getPending().at(0).assembly
+                                                   : pr.getSavedSolution(0).getAssembly();
+  SlidingOptions options;
+  options.optimizedPaths = true;
+  options.nested = true;
+  const SlideSearch search = slideSearchFor(options, searchGrid(puzzle, pr, options));
+  ask.limit = 200000000;
+  const SlideCarriedCheck c = checkSlideCarriedOn(puzzle, pr, start, search, ask);
+  INFO(c.why);
+  REQUIRE(c.checked);
+  CHECK(c.endsAgree);
+  std::printf("%s, problem %u: %u empty cells, DB %d, DR %d\n", file.c_str(), problem + 1,
+              c.emptyCells, c.fewestBoard ? static_cast<int>(*c.fewestBoard) : -1,
+              c.fewestRelaxed ? static_cast<int>(*c.fewestRelaxed) : -1);
+  CarriedTally t;
+  for (const SlideCarriedRun& r : c.runs) {
+    REQUIRE(r.refused.empty());
+    std::printf("  cuts %u:%u: H %d (the start end %u levels past its cut, the goal end %u)\n",
+                r.cuts.start, r.cuts.goal, r.met ? static_cast<int>(*r.met) : -1, r.start.levels,
+                r.goal.levels);
+    for (const SlideCarriedEnd* end : {&r.start, &r.goal}) {
+      const auto own = end == &r.start ? c.relaxedStart : c.relaxedGoal;
+      std::printf("    %s end: the board's level %llu, E %llu, the relaxed puzzle's own level "
+                  "%llu, K %llu; stops at most %u levels apart; missed by the edge %llu\n",
+                  end == &r.start ? "start" : "goal",
+                  static_cast<unsigned long long>(end->boardEdge),
+                  static_cast<unsigned long long>(end->edge),
+                  static_cast<unsigned long long>(end->cut < own.size() ? own[end->cut] : 0),
+                  static_cast<unsigned long long>(end->region), end->stopSpread,
+                  static_cast<unsigned long long>(end->missedByEdge));
+      for (std::size_t made = 0; made < end->made.size() && made < 4; made++) {
+        std::printf("      level %zu: %llu new; repeats in the board's levels:%s; outside a "
+                    "window of three %llu\n",
+                    made + 1, static_cast<unsigned long long>(end->made[made].size),
+                    repeatsText(end->made[made]).c_str(),
+                    static_cast<unsigned long long>(end->made[made].outsideWindow));
+      }
+      checkCarriedEnd(c, *end, true, t);
+      for (const SlideCarriedLevel& level : end->made) {
+        CHECK(level.outsideWindow == 0);
+      }
+    }
+    if (c.fewestBoard) {
+      REQUIRE(r.met.has_value());
+      CHECK(*r.met >= c.fewestRelaxed.value_or(0));
+      CHECK(*r.met <= *c.fewestBoard);
+    }
+    std::fflush(stdout);
+  }
+  CHECK(t.leaked == 0);
+  return c;
+}
+
+}  // namespace
+
+// The measurements of docs/SLIDE-RELAXED-SWITCH-PLAN.md ("What was
+// measured"), from the scratch copies of the user's files in tmp/, which
+// are no fixtures: run by hand from the repository's folder, by no suite.
+// About 18 minutes in the release build, a section at a time (Board 1 two,
+// 6 Heart's problems five, nine and three), and 12 GB at its most (6
+// Heart's problem 2).
+TEST_CASE("sliding: the carried-on check gives the plan's measurements on 6 Heart and Board 1",
+          "[.][carry-measured]") {
+  const std::string six = "Abe.1 to 6 Heart.xmpuzzle";
+  const auto h = [](const SlideCarriedCheck& c, std::size_t run) { return c.runs.at(run).met; };
+  SECTION("6 Heart, problem 1") {
+    SlideCarriedAsk ask;
+    ask.cuts = {{8, 8}, {14, 14}, {20, 20}, {24, 24}, {12, 22}};
+    const SlideCarriedCheck c = measureCarried(six, 0, ask);
+    CHECK(c.emptyCells == 2);
+    CHECK(c.fewestBoard == 50U);
+    CHECK(c.fewestRelaxed == 50U);
+    for (std::size_t run = 0; run < c.runs.size(); run++) {
+      CHECK(h(c, run) == 50U);
+    }
+  }
+  SECTION("6 Heart, problem 2") {
+    SlideCarriedAsk ask;
+    ask.cuts = {{10, 10}, {18, 18}, {24, 24}, {27, 27}, {14, 25}};
+    const SlideCarriedCheck c = measureCarried(six, 1, ask);
+    CHECK(c.fewestBoard == 56U);
+    CHECK(c.fewestRelaxed == 55U);
+    CHECK(h(c, 0) == 55U);
+    for (std::size_t run = 1; run < c.runs.size(); run++) {
+      CHECK(h(c, run) == 56U);
+    }
+  }
+  SECTION("6 Heart, problem 3") {
+    SlideCarriedAsk ask;
+    ask.cuts = {{10, 10}, {16, 16}, {22, 22}, {9, 20}};
+    const SlideCarriedCheck c = measureCarried(six, 2, ask);
+    CHECK(c.fewestBoard == 47U);
+    CHECK(c.fewestRelaxed == 47U);
+    for (std::size_t run = 0; run < c.runs.size(); run++) {
+      CHECK(h(c, run) == 47U);
+    }
+  }
+  SECTION("8 Heart, Board 1, to 38 moves an end") {
+    SlideCarriedAsk ask;
+    ask.cuts = {{10, 10}, {14, 14}, {18, 18}, {21, 21}, {26, 26},
+                {32, 32}, {36, 36}, {38, 38}, {30, 38}};
+    ask.steps = 5;
+    ask.fewest = false;
+    const SlideCarriedCheck c = measureCarried("Abe.1 to 8 Heart.xmpuzzle", 0, ask);
+    CHECK(c.emptyCells == 1);
+    // the plan's numbers at 38 moves an end: E 0.70 of the board's level
+    // and 1.06 of the relaxed puzzle's own, the first level 1.15 of E
+    const SlideCarriedRun& deep = c.runs.at(7);
+    CHECK_FALSE(deep.met.has_value());
+    CHECK(deep.start.boardEdge == 661008);
+    CHECK(deep.start.edge == 465567);
+    CHECK(deep.goal.edge == 477108);
+    CHECK(c.relaxedStart.at(38) == 440166);
+    CHECK(deep.start.region == 1894594);
+    REQUIRE(deep.start.made.size() == 5);
+    CHECK(deep.start.made[0].size == 533223);
+    CHECK(deep.start.made[4].size == 1259722);
+    CHECK(deep.goal.made[4].size == 1267871);
+    // the first level's repeats, in moves: levels d, d - 1 and d - 2 only
+    REQUIRE(oldestRepeat(deep.start.made[0]) == 2);
+    CHECK(deep.start.made[0].repeats[0].moves == 246328);
+    CHECK(deep.start.made[0].repeats[1].moves == 499178);
+    CHECK(deep.start.made[0].repeats[2].moves == 57741);
+    REQUIRE(oldestRepeat(deep.goal.made[0]) == 2);
+    CHECK(deep.goal.made[0].repeats[2].moves == 46677);
+    CHECK(deep.start.stopSpread == 1);
   }
 }

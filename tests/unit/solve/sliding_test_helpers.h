@@ -670,6 +670,63 @@ inline GridBoard cellBoard(std::uint64_t seed, bool goals) {
   return gridBoardOf(W, H, placed, places);
 }
 
+// cellBoard(seed, true) with a goal the board comes to (few of cellBoard's
+// own goals are reached): where `legs` searches one after another leave the
+// pieces, each from where the one before ended to a cell drawn for one
+// block (a leg with no path is left out), as miniHeartBoard's are.
+inline GridBoard walkedCellBoard(std::uint64_t seed, int legs) {
+  const GridBoard from = cellBoard(seed, true);
+  std::uint64_t x = seed * 0xd1342543de82ef95ULL + 0x2545f4914f6cdd1dULL;
+  auto rnd = [&x](int n) {
+    x ^= x << 13;
+    x ^= x >> 7;
+    x ^= x << 17;
+    return static_cast<int>((x >> 11) % static_cast<std::uint64_t>(n));
+  };
+  const std::size_t n = from.places.size();
+  std::vector<std::size_t> blocks;
+  for (std::size_t i = 0; i < n; i++) {
+    if (from.places[i].block) {
+      blocks.push_back(i);
+    }
+  }
+  std::vector<GridBoard::Place> at = from.places;
+  for (int leg = 0; leg < legs && !blocks.empty(); leg++) {
+    for (GridBoard::Place& p : at) {
+      p.goalX = -1;
+      p.goalY = -1;
+    }
+    const std::size_t mover = blocks[static_cast<std::size_t>(rnd(static_cast<int>(blocks.size())))];
+    int across = 1;
+    for (const std::pair<int, int> c : from.shapes[mover]) {
+      across = std::max(across, c.first / 3 + 1);
+    }
+    at[mover].goalX = 3 * rnd(from.W / 3 - across + 1);
+    at[mover].goalY = 3 * rnd(from.H / 3);
+    const GridBoard g = gridBoardOf(from.W, from.H, from.shapes, at);
+    SlideSearch one;
+    one.nested = true;
+    one.grid = 3;
+    one.oneEnd = true;
+    one.gridStopsApart = true;
+    const std::optional<Separation> path = findSlidePath(g.puz, g.pr(), *g.start, one);
+    if (!path) {
+      continue;
+    }
+    const State& last = path->getState(path->getMoves());
+    for (unsigned int i = 0; i < n; i++) {
+      at[i].x = last.getX(i);
+      at[i].y = last.getY(i);
+    }
+  }
+  std::vector<GridBoard::Place> places = from.places;
+  for (std::size_t i = 0; i < n; i++) {
+    places[i].goalX = at[i].x;
+    places[i].goalY = at[i].y;
+  }
+  return gridBoardOf(from.W, from.H, from.shapes, places);
+}
+
 // A small "1 to 8 Heart" on a grid of 6 (the relaxed puzzle's tests,
 // test_slide_cells.cpp): three cells by two of 6 x 6. Cups of one cell with
 // a 4 x 4 pocket open at the top; a heart of two cells side by side with a
@@ -898,6 +955,30 @@ inline GridBoard groupOverLooseBoard() {
   }
   return gridBoardOf(12, 3, {block, {{0, 0}, {1, 0}, {2, 0}}, {{0, 0}, {0, 1}}},
                      {{0, 0, 0, 0, true}, {0, 1, 0, 1, false}, {6, 0, 11, 0, false}});
+}
+
+// A cell board on a grid of 3 where a move takes three moves to undo
+// (docs/SLIDE-RELAXED-SWITCH-PLAN.md, stage 1: R3 is false on it), three
+// cells by two with three of them empty:
+//   . . W      W: a whole block; H: the heart, a domino in each pocket.
+//   . H H
+// From the arrangement with the heart at the top left, a domino in its left
+// pocket, and the other domino alone at the right of the bottom right cell,
+// the heart goes down and then right with the one domino and closes round
+// the other: one move, and the start. Back there takes three: the heart
+// with both dominoes to the left (straight up from where it is the whole
+// block is in the second domino's way out), that domino out to the right,
+// the heart up. So a one-way move leads from the start end's level 3 to
+// its level 0, which a window of three levels does not hold. A wide block
+// turns a corner only with three empty cells: "1 to 6 Heart" has two and
+// "1 to 8 Heart" one. The goal is 14 moves off: the heart at the top left
+// with the dominoes in each other's pockets, the whole block one cell down.
+inline GridBoard turningHeartBoard() {
+  return gridBoardOf(9, 6, {heartCells(), blockWithout({}), kDomino, kDomino},
+                     {{3, 3, 0, 0, true},
+                      {6, 0, 6, 3, true},
+                      {3, 4, 4, 1, false},
+                      {7, 4, 0, 1, false}});
 }
 
 // A cell board made from `seed`, on a grid of 3, for the relaxed puzzle's

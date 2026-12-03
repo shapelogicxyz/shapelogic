@@ -552,7 +552,7 @@ stage that wrote the code at issue, never to the auditor or the writer.
 ## Status
 
 - [x] Stage 0: this plan
-- [ ] Stage 1: the oracle (core, tests) — Fable 5.2, high
+- [x] Stage 1: the oracle (core, tests) — Fable 5.2, high
 - [ ] Stage 2: levels written relaxed (core) — Opus 5.5, high
 - [ ] Stage 3: the switch: folder and state (core, CLI) — Fable 5.2, high
 - [ ] Stage 4: the first level, the wall, carrying on (core) — Fable 5.2, xhigh
@@ -865,6 +865,176 @@ is compared with.
   out again.
 
 **Commit message.** `Relaxed switch 1: the oracle, a carried-on search checked on small boards (checkSlideCarriedOn)`
+
+Decided (2026-12-03, by the coordinator, the user having asked for the plan
+to go on without input): option (1) and (2) first: R3's wording is as the
+finding says, the switch does nothing different on a board where it is not
+known to hold (a window that misses a repeat is slow, never wrong, as
+today), the stage 4 tests that compare set for set run on boards whose
+`outsideWindow` is 0, and the guard counts only arrangements found in no
+newer level (the oracle's `twoWay`/`oneWay` by newest level, not
+`inLevel`). 6 Heart and 8 Heart are not such boards.
+
+Built (2026-12-03): the stage's work and tests are whole and pass; it
+stopped at a finding, decided above.
+
+**The finding: R3 is false on boards the plan does not name.** A move can
+take three moves to undo on a cell board that has a relaxed puzzle:
+`turningHeartBoard` (`sliding_test_helpers.h`), three cells by two, a
+heart, a whole block, two dominoes, three empty cells. The heart, a domino
+in one pocket, goes down and then right in one move and closes round the
+other domino. The way back is three moves (the heart with both dominoes
+one cell back, the second domino out, the heart round the corner): straight
+back, the whole block stands in that domino's way out. So a one-way move
+leads from the start end's level 3 to its level 0.
+- What it breaks: C3's one-way moves (`outsideWindow` 74 over that board's
+  105 pairs of cuts; with cuts of 0, the relaxed puzzle's own search, the
+  start end's level 4 comes back to the start), and with them the window
+  of three levels of decision 0049 on such a board, whatever this plan
+  does. The level search itself (a scratch run, relaxed, one thread): with
+  a window of 3 its start level 4 has 26 arrangements where the search
+  that keeps every level has 25, and it visits 257 arrangements for 243
+  (the board's own puzzle 598 for 552); a window of 4 finds the repeat in
+  its oldest level (`windowEdgeRepeats` 1) and makes the full search's
+  levels. The moves found are right with each (14).
+- What it does not break: C1, C2 (the oldest repeat of a first level is 3
+  levels below the cut where the wall goes 5 deep; nothing leaks and
+  nothing is in the guard), C4, C5, C6 and R2, on that board and on 41
+  generated boards with hearts and three or four empty cells (a scratch
+  sweep, 1,827 pairs of cuts: 7 boards had repeats outside the window,
+  none any other finding).
+- Why 6 Heart and 8 Heart are not such boards. A one-way move is a block
+  that holds a piece closing round another, so a block with two pockets:
+  on these boards the heart alone, of two cells side by side (a cup holds
+  one piece). It turns a corner only with three empty cells (two to go up
+  or down, a third to go on sideways), and 6 Heart has 2 and 8 Heart 1
+  (`CellModel::describe`: 9 cells, 5 blocks of one cell, 1 of several, 2
+  empty; 12 cells, 9, 1, 1 empty). A straight move that closes round a
+  piece is undone in two: the block back with both pieces, then that
+  piece out the way the block came, through the cells the block left.
+  This is an argument, not code; measured, no repeat lay outside the
+  window on 6 Heart's three problems at the plan's cuts, on Board 1 to 38
+  moves an end, or on the 1,782 boards of the tests (1,055 of them, all
+  but the boards with blocks of any shape, have two empty cells at most).
+- Not settled: whether a block of three or more cells with three pockets
+  breaks R3 with two empty cells (it closes round two pieces at once: one
+  hand-made board tried, no repeat outside the window found).
+- For the user to decide. (1) R3's wording: true where no block that
+  holds a piece can turn a corner within a move, which is argued for
+  blocks of one or two cells with fewer than three empty cells, and false
+  elsewhere. (2) What the switch does on a board where it is not known to
+  hold: nothing different (the guard watches the first level, and a window
+  that misses a repeat is slow, never wrong, as it is today), or the
+  relaxed switch offered only where a check of the model says the window
+  is safe. (3) Stage 4's tests ("the engine's levels equal the oracle's,
+  set for set") can hold only on boards where the oracle's
+  `outsideWindow` is 0, which it tells of each board. (4) Apart from this
+  plan: decision 0049's "the guard of the window is measured, not proven"
+  has a counterexample now, and a search with no path on such a board,
+  with a window of 3, need not end.
+
+Built: `checkSlideCarriedOn(puzzle, problem, start, search, ask)` and
+`SlideCarriedCheck` (`sliding_search.{h,cpp}`), from
+`tmp/slide-relax-convert/hybrid.cpp`. The plan's `cuts, wallLevels, limit`
+are fields of `SlideCarriedAsk`, with `steps`, `fewest`, `orders` and
+`keepSets`: a list of pairs of cuts is checked in one call, the board
+searched once and each end's levels past a cut made once for every pair
+that has the cut. The board's own search is in 128-bit keys in memory
+(DB, then each end to its deepest cut), the relaxed puzzle's beside it
+(DR, and its own levels' sizes). Of each run (`SlideCarriedRun`): refused
+when the ends have met on the board or a cut is deeper than its end's
+levels; each end's K, E, R2's spread, C1's `missedByEdge`, `leaked`
+through a wall of `wallLevels`, and of each level made (the first three
+whatever the search needed) its size, its repeats in K by (d - newest
+level) as two-way, one-way and moves, `inLevel` (those with a stop in the
+level itself, as a lookup of that level alone counts them), and
+`outsideWindow` (what a window of three levels would take for new, the
+level search's own lookups: a two-way move's repeat in the newest two
+levels, a one-way move's in the third as well); C5's `commonBefore` with
+the levels and the slack; H (`met`), the meeting arrangement (the lowest
+key shared with the other end's newest level, as `step`'s `intersect`
+tells), `noPath`; with `orders` H again growing the wider end, the start
+end alone and the goal end alone (C6); with `keepSets` every level told
+relaxed and every level made, as sorted relaxed keys (what stages 2 and 4
+compare with). The ends are grown in the level search's order (the
+narrower, the start end on a tie). `CellModel::emptyCells`,
+`wallLevelsFor(model, extra)` = e + 3 + extra (`slide_cells.h`).
+
+Tests (`test_slide_cells.cpp`, `[cells][carry]`; boards
+`walkedCellBoard` and `turningHeartBoard` in `sliding_test_helpers.h`):
+- "a full search carried on as the relaxed puzzle's keeps its claims": 9
+  boards (cell boards 1 to 4, of which 3 have no path; two with goals they
+  come to, `walkedCellBoard`, since few of `cellBoard`'s own goals are
+  reached; a small heart; the two-stop unit; the relaxed heart), each over
+  every pair of cuts short of its meeting and the pairs at it: 252 runs
+  and 181 refused, 4 with an arrangement in common at once, 28 with H
+  under DB, 95 over DR. C1 to C6 and R2 are assertions on each run; DB is
+  the level search's own number of moves, DR and the levels of an end cut
+  at 0 are `checkSlideRelaxed`'s.
+- "more full searches ... keep their claims" (`[slow]`, five sections):
+  22 more boards against every arrangement; cell boards 17 to 400 (384,
+  292 without a path); 400 with goals they come to; 240 small hearts (40
+  seeds, 2, 4 and 6 legs, with and without copies); 727 boards with
+  blocks of any shape (`pocketBoard` 1 to 1,500, the others having no
+  relaxed puzzle). In all 1,773 boards, 14,227 runs, 0 outside the
+  window, 0 leaked, 0 in the guard level; first-level repeats 2 levels
+  below the cut at the oldest (C2 allows e + 2), by two-way moves too.
+- "a carried-on search's first level leaks through a wall of two levels"
+  (the control): the two-stop unit 96 arrangements, the relaxed heart 2,
+  small heart 3 19, walked cell board 4 43, all reached by two-way moves
+  (which an ordinary level's lookup leaves to the newest two levels, so a
+  first level made as an ordinary one takes them for new); 0 with the
+  levels C2 asks for and with the guard.
+- "a board where a move takes three to undo breaks the window, not the
+  meeting": the finding, pinned on `turningHeartBoard`.
+- "the carried-on check gives the plan's measurements on 6 Heart and
+  Board 1" (`[.][carry-measured]`, reads `tmp/`, run by hand from the
+  repository's folder with the release build).
+Each claim is an assertion that ran on boards with e = 1 and with e >= 2;
+C3's one-way claims and C2's depth are left out on `turningHeartBoard`
+alone, where R3 does not hold. Shown to fail: the control, where the wall
+is narrowed; the oracle itself on `turningHeartBoard`. The oracle is new
+code beside the searches, so no case fails without a change to one.
+
+For stage 4 and for answer 2 of "The direction after this plan": a count
+of each wall level alone (`Merge::droppedIn` counts a key in every set
+that holds it) is not the count by newest level that "What was measured"
+gives. On Board 1 at 38 moves an end, 462 of the first level's repeats
+have a stop in level d - 3, each with a newer stop at d - 2 (6 Heart's
+problem 3: up to 2,912 at d - 3); none has a stop at d - 4 or older, so
+the guard (d - 4 on 8 Heart, d - 5 on 6 Heart) is untouched either way.
+The oracle gives both counts (`twoWay` and `oneWay` by newest level,
+`inLevel` by level). C2 itself does not forbid a stop in the guard level
+of an arrangement that a newer level holds too, so a guard that must stay
+0 is best counted over the arrangements found in no newer level.
+
+Runs (2026-12-03, MacBook Air M4):
+- the sliding unit filter of rule 4 in 8 shards, dev: 55 s (50 to 80
+  expected), 231 cases, all passed;
+- the `[carry]` cases alone, dev: 61 s, 638,722 assertions in 4 cases (the
+  quick three 1.4 s; the slow one 58 s over its five sections, a ctest
+  test of its own);
+- the same under the Address and UB sanitizers: 209 s, clean;
+- the measured case, release, one section at a time: Board 1 to 38 moves
+  an end 130 s and 2.3 GB (the plan's numbers to the arrangement: E
+  465,567 of the board's 661,008, the relaxed puzzle's own level 440,166,
+  the first level 533,223, its repeats 246,328, 499,178 and 57,741 moves
+  in levels d, d - 1 and d - 2, the goal end's 46,677 at d - 2 all by
+  two-way moves; stops 0 or 1 levels apart); 6 Heart's problem 1 304 s and
+  6.1 GB (DB 50, DR 50, H 50 at 8, 14, 20, 24 and 12:22), problem 2
+  518 s and 11.7 GB (56, 55, H 55 at 10 and 56 at 18, 24, 27 and 14:25),
+  problem 3 144 s and 3.5 GB (47, 47, H 47 at 10, 16, 22 and 9:20); nothing missed by the edge, no repeat older than d - 2 or
+  outside the window, stops at most 2 levels apart on 6 Heart;
+- clang-tidy on `sliding_search.cpp` and `test_slide_cells.cpp` (the
+  recipe's own command): clean, 110 s.
+Not run: `just check-names` fails on main as it stands, on two files this
+stage did not touch (this plan's line "the next free `BTSLSV` number", and
+the built `site/public/challenge/play/assets/index-BGw6poPd.js`), so
+`just check`, which runs it first, was run as its clang-tidy command; the
+ThreadSanitizer (the oracle runs on one thread); the contract, CLI and
+regression suites (a function for the tests was added, no search
+changed); `just test-all` (rule 4), so docs/TEST-SUITES.md's rows are
+not measured again: the slow case adds a ctest test of about a minute.
 
 ## Stage 2: levels written relaxed
 
