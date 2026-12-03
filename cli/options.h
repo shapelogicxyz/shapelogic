@@ -129,6 +129,10 @@ struct Options {
   /// --slide-parts N: each level made in N passes, each a range of the keys
   /// (1: at once; 0: as many as the free disk space asks for)
   unsigned int slideParts = 1;
+  /// --slide-wall-extra N: with --slide-window-from-saved, where a saved
+  /// search is carried on as the relaxed puzzle's: the levels each end
+  /// takes past those its first level can come back to (1: the guard)
+  unsigned int slideWallExtra = 1;
   /// --slide-efficiency: Efficiency mode (SlidingOptions::efficiency): with
   /// --nested-slides on a grid, a window of 3 levels, ranked keys, the
   /// relaxed puzzle and levels made in parts as the disk needs

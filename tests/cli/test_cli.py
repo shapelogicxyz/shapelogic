@@ -485,6 +485,44 @@ def test_sliding() -> None:
         check("--slide-efficiency --slide-window-from-saved with nothing saved", r.returncode == 1 and
               "--slide-window-from-saved: There is no saved search of this start" in r.stderr and
               "needs --slide-window" not in r.stderr, r.stderr)
+        # a search saved with every level kept, carried on in the mode: on this
+        # board, which has the relaxed puzzle, as the relaxed puzzle's search
+        # (docs/SLIDE-RELAXED-SWITCH-PLAN.md), each end's newest levels written
+        # again relaxed in a folder of the mode's own; the saved search is
+        # left as it is, every file of it
+        def folders() -> dict[str, list[tuple[str, int, int]]]:
+            return {d.name: sorted((f.name, f.stat().st_size, f.stat().st_mtime_ns) for f in d.iterdir())
+                    for d in Path(tmp).iterdir() if d.is_dir()}
+
+        def slide(*args: str) -> subprocess.CompletedProcess[str]:
+            return subprocess.run([str(CLI), "--json", "--nested-slides", "--optimized-paths", *args,
+                                   str(heart)], capture_output=True, text=True, timeout=300, env=env)
+
+        r = slide("--slide-max-depth", "2")
+        j = json.loads(r.stdout) if r.returncode == 0 else {}
+        kept = folders()
+        check("a board of cells saved with every level kept", j.get("cut") == 1 and
+              j.get("saved") is True and len(kept) == 1, f"{r.returncode} {r.stdout!r}")
+        r = slide("--slide-efficiency", "--slide-window-from-saved", "--slide-wall-extra", "0",
+                  "--slide-max-depth", "2", "--slide-trace")
+        j = json.loads(r.stdout) if r.returncode == 0 else {}
+        now = folders()
+        made = [name for name in now if name not in kept]
+        check("--slide-efficiency --slide-window-from-saved, the relaxed puzzle's search made",
+              j.get("cut") == 1 and j.get("saved") is True and j.get("fromSaved") == 1 and
+              "is carried on as the relaxed puzzle's search with a window of 3 levels in " in r.stderr and
+              ", from move 2: " in r.stderr and len(made) == 1 and
+              all(now[name] == kept[name] for name in kept) and
+              (Path(tmp) / made[0] / "state.bin").read_bytes()[:8] == b"BTSLSV08",
+              f"{r.returncode} {r.stdout!r} {r.stderr[-600:]!r} {now}")
+    for bad in ("17", "x"):
+        r = run("--slide-wall-extra", bad, heart)
+        check(f"--slide-wall-extra {bad}", r.returncode == 2 and
+              "--slide-wall-extra requires a number from 0 to 16" in r.stderr, r.stderr)
+    r = run("--slide-wall-extra", "2", CUBE)
+    check("--slide-wall-extra on a brick puzzle", r.returncode == 2 and
+          "--slide-wall-extra is for sliding puzzles; this is a brick puzzle" in r.stderr, r.stderr)
+    check("--slide-wall-extra in the help", "--slide-wall-extra N\n" in run("-h", "sliding").stdout)
     r = run("--slide-efficiency", CUBE)
     check("--slide-efficiency on a brick puzzle", r.returncode == 2 and
           "--slide-efficiency is for sliding puzzles; this is a brick puzzle" in r.stderr, r.stderr)

@@ -219,7 +219,8 @@ void usage(HelpKind kind) {
         "          fewest (the line \"relaxed:\" says how many at most). Without\n"
         "          nested slides or a grid it plays no part. Its saved search is its\n"
         "          own; with --slide-window-from-saved a search saved without it is\n"
-        "          carried on in the mode (not as the relaxed puzzle).\n"
+        "          carried on in the mode (as the relaxed puzzle's search where the\n"
+        "          board has one: see there).\n"
         "  --slide-max-depth N\n"
         "          stop the search before it goes past N moves (both ends together;\n"
         "          0 = no limit), so that test runs end at the same depth. It is saved\n"
@@ -251,7 +252,23 @@ void usage(HelpKind kind) {
         "          search, or with one that cannot be carried on so, nothing is\n"
         "          searched and the tool says why. With --slide-ranked, a search saved\n"
         "          without it is taken too: its levels are written again in ranked\n"
-        "          keys (that takes the disk they take, and a while).\n"
+        "          keys (that takes the disk they take, and a while). With\n"
+        "          --slide-relaxed (or --slide-efficiency), on a board that has the\n"
+        "          relaxed puzzle, a search saved without --slide-ranked or\n"
+        "          --slide-relaxed is carried on as the relaxed puzzle's search: the\n"
+        "          newest levels of each end are written again in the relaxed\n"
+        "          puzzle's keys (the window's, and below them a few more that the\n"
+        "          first level made after is looked up in: --slide-wall-extra), and\n"
+        "          the search goes on from there under the relaxed search's own name.\n"
+        "          That needs room for those levels as they are and twice the\n"
+        "          largest; without it nothing is written.\n"
+        "  --slide-wall-extra N\n"
+        "          with --slide-window-from-saved, where a saved search is carried on\n"
+        "          as the relaxed puzzle's: each end takes its window's levels and,\n"
+        "          below them, the levels the first one made after can come back to\n"
+        "          (as many as the board has cells with no block), and N more (0 to\n"
+        "          16; 1, the default: one level as a guard, in which nothing may be\n"
+        "          found).\n"
         "  --slide-ranked\n"
         "          with --optimized-paths, on a board of grid cells (blocks that fill\n"
         "          whole cells, small pieces that sit inside one cell each): an\n"
@@ -621,6 +638,14 @@ std::optional<int> parseArgs(int argc, char** argv, Options& o) {
           o.slideParts > sl::sliding::kSlideMaxParts) {
         std::fprintf(stderr, "shapelogic_cli: %s requires a number from 0 to %u\n", argv[i],
                      sl::sliding::kSlideMaxParts);
+        return kExitUsage;
+      }
+      i++;
+    } else if (a == "--slide-wall-extra") {
+      if (!hasValue || !parseCount(argv[i + 1], &o.slideWallExtra) ||
+          o.slideWallExtra > sl::sliding::kSlideMaxWallExtra) {
+        std::fprintf(stderr, "shapelogic_cli: %s requires a number from 0 to %u\n", argv[i],
+                     sl::sliding::kSlideMaxWallExtra);
         return kExitUsage;
       }
       i++;

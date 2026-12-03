@@ -360,6 +360,7 @@ sl::sliding::SlidingOptions slidingOptions(const Options& o) {
   s.ranked = o.slideRanked;
   s.relaxed = o.slideRelaxed;
   s.parts = o.slideParts;
+  s.wallExtra = o.slideWallExtra;
   s.efficiency = o.slideEfficiency;
   if (o.slideMemoryMb != 0) {
     s.memoryBytes = std::uint64_t{o.slideMemoryMb} * 1000000;
@@ -1653,7 +1654,7 @@ int run(int argc, char** argv) {
   if ((o.verticalMoves || o.anyOrientation || o.optimizedPaths || o.slideGrid > 1 ||
        o.slideMaxDepth > 0 || o.slideWindow > 0 || o.slideWindowFromSaved || o.slideRanked ||
        o.slideRelaxed || o.slideParts != 1 || o.slideMemoryMb != 0 || o.slideEfficiency ||
-       o.slideStorageAsked() || o.slideFiles) &&
+       o.slideWallExtra != 1 || o.slideStorageAsked() || o.slideFiles) &&
       kind != PuzzleKind::Sliding) {
     std::fprintf(stderr, "shapelogic_cli: %s is for sliding puzzles; this is a %s puzzle\n",
                  o.verticalMoves       ? "--vertical-moves"
@@ -1665,6 +1666,7 @@ int run(int argc, char** argv) {
                  : o.slideRanked       ? "--slide-ranked"
                  : o.slideRelaxed      ? "--slide-relaxed"
                  : o.slideParts != 1   ? "--slide-parts"
+                 : o.slideWallExtra != 1 ? "--slide-wall-extra"
                  : o.slideMemoryMb != 0 ? "--slide-memory-mb"
                  : o.slideEfficiency    ? "--slide-efficiency"
                  : o.slideFiles         ? "--slide-files"

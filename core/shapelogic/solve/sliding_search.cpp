@@ -328,12 +328,27 @@ struct SlideSetup {
   }
 };
 
+// Whether the search of `board` as `search` names it is saved in the work
+// folder: one of the attempts that only carry a saved search on finds its
+// own (not one it would be made from: windowFromSaved plays no part).
+bool savedAsNamed(const SlideBoard& board, const SlideSearch& search) {
+  SlideSearch own = search;
+  own.windowFromSaved = false;
+  return std::ranges::any_of(
+      slideAttempts(own, board.naming.nested, true), [&](const SlideAttempt& a) {
+        return a.savedOnly &&
+               eachKey(own, a.loose, own.ranked, triesRelaxed(own),
+                       [&]<class Key>(std::type_identity<Key>, bool pack, bool ranked,
+                                      bool relaxed) {
+                         return tableProbe<Key>(board, a.form(pack, ranked, relaxed), true, own);
+                       }) == Tabled::Searched;
+      });
+}
+
 // The table searches of one board, in the order slideAttempts gives, until
 // one searches: false when none does (the tables fit no key).
-bool searchTables(const SlideBoard& board, SlideSearch& search, std::vector<SlideState>& path) {
-  // a grid, `resume`, and saved searches of the problem in the work folder
-  const bool resumeSaved = board.naming.grid > 1 && search.resume &&
-                           !savedFolders(board.puzzle, board.problem, search.workDir).empty();
+bool searchAttempts(const SlideBoard& board, SlideSearch& search, bool resumeSaved,
+                    std::vector<SlideState>& path) {
   for (const SlideAttempt& a : slideAttempts(search, board.naming.nested, resumeSaved)) {
     const Tabled done =
         eachKey(search, a.loose, search.ranked, triesRelaxed(search),
@@ -346,6 +361,55 @@ bool searchTables(const SlideBoard& board, SlideSearch& search, std::vector<Slid
     }
   }
   return false;
+}
+
+// The table searches of one board (searchAttempts).
+//
+// A search with a window of levels made from a saved search that keeps
+// every level before such a search was carried on as the relaxed puzzle's
+// (windowFromSaved as it was: a ranked or a linked window, named without
+// the relaxed puzzle; SlideSavedAs::Window) is carried on as it is: asked
+// for the relaxed puzzle and windowFromSaved, where this start has that
+// search saved and not the one these options name, the run is that
+// search's, as if the relaxed puzzle had not been asked for.
+bool searchTables(const SlideBoard& board, SlideSearch& search, std::vector<SlideState>& path) {
+  // a grid, `resume`, and saved searches of the problem in the work folder
+  const bool resumeSaved = board.naming.grid > 1 && search.resume &&
+                           !savedFolders(board.puzzle, board.problem, search.workDir).empty();
+  if (resumeSaved && search.windowFromSaved && board.naming.relaxed && board.naming.window != 0 &&
+      !board.part && !savedAsNamed(board, search)) {
+    SlideNaming earlierNaming = board.naming;
+    earlierNaming.relaxed = false;
+    const SlideBoard earlier{board.puzzle,  board.problem, board.tray,  board.cells,
+                             board.outlines, earlierNaming, board.initial, board.goals,
+                             board.stops,    board.part};
+    SlideSearch asEarlier = search;
+    asEarlier.relaxed = false;
+    if (savedAsNamed(earlier, asEarlier)) {
+      if (search.onLog) {
+        search.onLog(LogLevel::Info,
+                     "This start has a search saved that was carried on with a window of levels "
+                     "from one that keeps every level, not as the relaxed puzzle's: it is "
+                     "carried on as it is.");
+      }
+      // the option is the caller's again once the search has run
+      class Restore {
+       public:
+        explicit Restore(SlideSearch& s) : s_(s), relaxed_(s.relaxed) {}
+        Restore(const Restore&) = delete;
+        Restore& operator=(const Restore&) = delete;
+        ~Restore() { s_.relaxed = relaxed_; }
+
+       private:
+        SlideSearch& s_;
+        bool relaxed_;
+      };
+      const Restore restore(search);
+      search.relaxed = false;
+      return searchAttempts(earlier, search, resumeSaved, path);
+    }
+  }
+  return searchAttempts(board, search, resumeSaved, path);
 }
 
 // What the search the attempts would begin for a board is saved as, with
@@ -1169,7 +1233,7 @@ SlideNaming slideNaming(const SlideSettings& settings, int grid) {
   const auto& [highMemory, memoryBytes, nested, partialNested, verticalMoves, workDir, diskBudget,
                diskPercent, diskMinFree, offload, compression, failWriteAt, failWriteOnce, oneEnd,
                legacy, likePiecesApart, packing, minKeyBits, gridStopsApart, plainKeys, maxDepth,
-               window, meetingOnly, windowFromSaved, ranked, relaxed, parts] = settings;
+               window, meetingOnly, windowFromSaved, ranked, relaxed, parts, wallExtra] = settings;
   SlideNaming n;
   n.nested = nested || partialNested;
   n.partialNested = partialNested;
@@ -1206,7 +1270,10 @@ SlideNaming slideNaming(const SlideSettings& settings, int grid) {
   // - windowFromSaved: where the search with a window begins (made from a saved search that
   //   keeps every level), not which search it is: it is saved under the window's name.
   // - parts: how many passes a level is made in; the levels are the same, so a saved
-  //   search is carried on with any number.
+  //   search is carried on with any number;
+  // - wallExtra: how many levels of a saved search that keeps every level are taken
+  //   along when the relaxed puzzle's search is made from it (windowFromSaved), not
+  //   which search that is.
   return n;
 }
 
@@ -1269,9 +1336,9 @@ SlideSettings slideSettingsFor(const SlidingOptions& options, int grid) {
       s.window = kSlideEfficiencyWindow;
     }
     s.ranked = true;
-    // a search made from a saved one that tells every stop apart is not
-    // the relaxed puzzle's (its levels are other arrangements)
-    s.relaxed = !options.windowFromSaved;
+    // with windowFromSaved too: the board's own saved search is carried on
+    // as the relaxed puzzle's (docs/SLIDE-RELAXED-SWITCH-PLAN.md)
+    s.relaxed = true;
     if (s.parts == 1) {
       s.parts = 0;
     }
@@ -1632,11 +1699,17 @@ SlideSavedAs pendingSavedAs(const Puzzle& puzzle, const Problem& problem,
     return SlideSavedAs::None;
   }
   const int grid = searchGrid(puzzle, problem, options);
-  const auto saved = [&](bool efficiency, bool fromSaved) {
+  // `earlier`: the mode's window and keys named without the relaxed puzzle,
+  // as a search made from a saved one was before it was carried on as the
+  // relaxed puzzle's (SlideSavedAs::Window)
+  const auto saved = [&](bool efficiency, bool earlier) {
     SlidingOptions o = options;
     o.efficiency = efficiency;
-    o.windowFromSaved = fromSaved;
+    o.windowFromSaved = false;
     SlideSearch search = slideSearchFor(o, grid);
+    if (earlier) {
+      search.relaxed = false;
+    }
     // the search's own saved search only: not one it would be made from
     search.windowFromSaved = false;
     search.resume = true;

@@ -83,6 +83,20 @@ constexpr std::array<char, 8> kStateMagicOffload = {'B', 'T', 'S', 'L', 'S', 'V'
 // for none of its own rather than look for those levels in the search's
 // folder; a window search with none moved is written as BTSLSV03.
 constexpr std::array<char, 8> kStateMagicWindowOffload = {'B', 'T', 'S', 'L', 'S', 'V', '0', '7'};
+// A search with a window of levels carried on as the relaxed puzzle's from a
+// saved search that keeps every level and tells every stop apart
+// (docs/SLIDE-RELAXED-SWITCH-PLAN.md; SavedSide::carriedFrom above 0 at an
+// end): written as BTSLSV03 is, then for each end the depth it was carried
+// on from and its wall (a count, then each level and its file's name, the
+// oldest first), then the offload folders as BTSLSV07 has them, here a
+// count that may be 0 with nothing after it (such a search moves its
+// window's levels as any does; the wall is never moved). A name of its own,
+// so that a build from before takes the state for none of its own rather
+// than carry it on as a search of the relaxed puzzle from its first move,
+// whose first levels need no wall.
+constexpr std::array<char, 8> kStateMagicCarried = {'B', 'T', 'S', 'L', 'S', 'V', '0', '8'};
+// The most levels a wall is taken to have: more is a damaged file.
+constexpr std::uint32_t kMaxWallLevels = 4096;
 // The longest offload folder's path a state holds: more is a damaged file.
 constexpr std::uint32_t kMaxOffloadPath = 4096;
 // The most offload folders a state names: more is a damaged file.
@@ -118,6 +132,13 @@ bool ownOffloadDir(const std::string& dir, const std::filesystem::path& searchDi
   const std::filesystem::path p(dir);
   return p.is_absolute() && p.filename() == searchDir.filename() && p.has_parent_path() &&
          p.parent_path() != p.root_path();
+}
+
+// Whether a state is of a search carried on as the relaxed puzzle's
+// (SavedSide::carriedFrom).
+bool carriedOn(const SavedSearch& st) {
+  return st.window != 0 && !st.met &&
+         std::ranges::any_of(st.side, [](const SavedSide& s) { return s.carriedFrom != 0; });
 }
 
 // Whether any level of a state is in an offload folder.
@@ -271,6 +292,18 @@ std::string savedText(const SavedSearch& st) {
         t.append("@").append(std::to_string(s.storedAt[k]));
       }
     }
+    if (s.carriedFrom != 0 || !s.wall.empty()) {
+      // carried on as the relaxed puzzle's (docs/SLIDE-RELAXED-SWITCH-PLAN.md)
+      t.append("; carried on from ")
+          .append(std::to_string(s.carriedFrom))
+          .append(" moves deep, wall");
+      if (s.wall.empty()) {
+        t.append(" none");
+      }
+      for (const auto& [level, name] : s.wall) {
+        t.append(" ").append(std::to_string(level)).append("=").append(name);
+      }
+    }
     t.append(")");
   }
   for (int i = 0; i < 2; i++) {
@@ -325,7 +358,9 @@ bool writeState(const std::filesystem::path& dir, const SavedSearch& st) {
     const bool bothNested = !window && st.nested && st.bidirectional;
     // (a meeting names no level)
     const bool offloaded = !st.met && anyOffloaded(st);
+    const bool carried = carriedOn(st);
     out.write(st.met                   ? kStateMagicMet.data()
+              : carried                ? kStateMagicCarried.data()
               : window && offloaded    ? kStateMagicWindowOffload.data()
               : window                 ? kStateMagicWindow.data()
               : offloaded  ? kStateMagicOffload.data()
@@ -387,6 +422,20 @@ bool writeState(const std::filesystem::path& dir, const SavedSearch& st) {
       }
     };
     if (window) {
+      if (carried) {
+        for (const SavedSide& s : st.side) {
+          put(out, static_cast<std::uint32_t>(s.carriedFrom));
+          put(out, static_cast<std::uint32_t>(s.wall.size()));
+          for (const auto& [level, name] : s.wall) {
+            put(out, level);
+            putString(out, name);
+          }
+        }
+        if (!offloaded) {
+          // no offload folder: the count alone
+          put(out, std::uint32_t{0});
+        }
+      }
       if (offloaded) {
         putOffload();
       }
@@ -414,12 +463,13 @@ bool readState(const std::filesystem::path& dir, SavedSearch& st, bool whole) {
   std::ifstream in(dir / "state.bin", std::ios::binary);
   std::array<char, kStateMagic.size()> magic{};
   in.read(magic.data(), magic.size());
+  const bool carried = magic == kStateMagicCarried;
   const bool windowOffloaded = magic == kStateMagicWindowOffload;
   const bool offloaded = magic == kStateMagicOffload || windowOffloaded;
   bool bothNested = magic == kStateMagicBothNested;
   const bool metBefore = magic == kStateMagicMetBefore;
   const bool met = magic == kStateMagicMet || metBefore;
-  const bool window = magic == kStateMagicWindow || met || windowOffloaded;
+  const bool window = magic == kStateMagicWindow || met || windowOffloaded || carried;
   if (!in || (magic != kStateMagic && !bothNested && !window && !offloaded)) {
     return false;
   }
@@ -524,13 +574,46 @@ bool readState(const std::filesystem::path& dir, SavedSearch& st, bool whole) {
       }
     }
   }
-  st.offloadDirs.clear();
-  if (offloaded) {
-    std::uint32_t dirs = 0;
-    get(in, dirs);
-    if (!in || dirs == 0 || dirs > kMaxOffloadDirs) {
+  for (SavedSide& s : st.side) {
+    s.carriedFrom = 0;
+    s.wall.clear();
+  }
+  if (carried) {
+    // each end's cut and its wall: levels below the depth, rising
+    for (SavedSide& s : st.side) {
+      std::uint32_t from = 0;
+      std::uint32_t n = 0;
+      get(in, from);
+      get(in, n);
+      if (!in || from > s.depth || n > kMaxWallLevels) {
+        return false;
+      }
+      s.carriedFrom = from;
+      s.wall.resize(n);
+      for (std::size_t k = 0; k < s.wall.size(); k++) {
+        auto& [level, name] = s.wall[k];
+        get(in, level);
+        if (!getString(in, name) || name.empty() || level >= s.depth ||
+            (k > 0 && s.wall[k - 1].first >= level)) {
+          return false;
+        }
+      }
+    }
+    // (written only for a search carried on: one end at least has a cut)
+    if (std::ranges::none_of(st.side, [](const SavedSide& s) { return s.carriedFrom != 0; })) {
       return false;
     }
+  }
+  st.offloadDirs.clear();
+  std::uint32_t dirs = 0;
+  if (offloaded || carried) {
+    get(in, dirs);
+    // (a carried-on search's state has the count with or without folders)
+    if (!in || (dirs == 0 && !carried) || dirs > kMaxOffloadDirs) {
+      return false;
+    }
+  }
+  if (dirs != 0) {
     st.offloadDirs.resize(dirs);
     for (std::string& d : st.offloadDirs) {
       if (!getString(in, d, kMaxOffloadPath) || !ownOffloadDir(d, dir)) {
@@ -599,19 +682,13 @@ void removeSearchFolder(const std::filesystem::path& dir) {
   std::filesystem::remove_all(dir, ec);
 }
 
-Result<WindowConversion> convertToWindow(const std::filesystem::path& full,
-                                         const std::filesystem::path& windowed,
-                                         unsigned int window, std::uint64_t problemKey,
-                                         std::uint64_t fullKey, std::uint64_t windowKey,
-                                         bool copy, const LevelRecode& recode) {
+Result<WindowPlan> planWindow(const std::filesystem::path& full, unsigned int window,
+                              unsigned int wallLevels, std::uint64_t problemKey,
+                              std::uint64_t fullKey, std::uint64_t windowKey) {
   const auto refuse = [&](const std::string& why) {
     return fail(Errc::InvalidArgument, "the saved search in " + full.string() + " " + why);
   };
   SL_ASSERT(window >= kSlideMinWindow);
-  std::error_code ec;
-  if (std::filesystem::exists(windowed, ec) || ec) {
-    return fail(Errc::IoError, "the folder " + windowed.string() + " is there already");
-  }
   SavedSearch st;
   if (!readState(full, st, true)) {
     return refuse("could not be read: its state.bin is missing, damaged, or of another version");
@@ -632,8 +709,10 @@ Result<WindowConversion> convertToWindow(const std::filesystem::path& full,
 
   // Each end's newest `window` levels: the newest two as they are, the
   // ones before them from the levels it keeps for tracing the path back
-  // (every level but the newest two, from the first).
-  SavedSearch w;
+  // (every level but the newest two, from the first). With a wall, the
+  // levels below those too, to `wallLevels` in all.
+  WindowPlan plan;
+  SavedSearch& w = plan.state;
   w.problemKey = problemKey;
   w.searchKey = windowKey;
   w.visited = st.visited;
@@ -646,26 +725,29 @@ Result<WindowConversion> convertToWindow(const std::filesystem::path& full,
   // (the search that kept every level looked its repeats up in all of
   // them: none was found at the edge of a window)
   w.windowEdgeRepeats = 0;
-  // each level's file by its name: in the folder, or one the search moved
-  // to the offload folder (decision 0050), copied from there
-  std::map<std::string, std::filesystem::path> files;
-  WindowConversion out;
+  // each level's file where it is: in the folder, or one the search moved
+  // to the offload folder (decision 0050), taken from there
+  const auto take = [&](int side, unsigned int level, const std::string& name,
+                        const std::filesystem::path& from, bool wall) {
+    // (a file two levels name is taken once)
+    if (std::ranges::none_of(plan.levels, [&](const WindowLevel& l) { return l.name == name; })) {
+      plan.levels.push_back(WindowLevel{side, level, name, from, 0, wall});
+    }
+  };
   for (int i = 0; i < 2; i++) {
     const SavedSide& s = st.side[i];
     const std::string end = i == 0 ? "the start end" : "the goal end";
     SavedSide& to = w.side[i];
     to.depth = s.depth;
-    out.depth[i] = s.depth;
     if (s.cur.empty() || (s.depth >= 1) == s.prev.empty()) {
       return refuse("names no newest level of " + end);
     }
     to.cur = s.cur;
     to.prev = s.prev;
-    files.emplace(s.cur, levelPath(full, st, i, SavedLevel::Cur));
-    if (!s.prev.empty()) {
-      files.emplace(s.prev, levelPath(full, st, i, SavedLevel::Prev));
-    }
-    const unsigned int from = s.depth + 1 > window ? s.depth + 1 - window : 0;
+    // carried on as the relaxed puzzle's from here: the end's cut
+    to.carriedFrom = wallLevels != 0 ? s.depth : 0;
+    const unsigned int taken = std::max(window, wallLevels);
+    const unsigned int from = s.depth + 1 > taken ? s.depth + 1 - taken : 0;
     for (unsigned int level = from; level + 2 <= s.depth; level++) {
       const auto it = std::ranges::find_if(
           s.stored, [&](const std::pair<unsigned int, std::string>& e) { return e.first == level; });
@@ -673,18 +755,86 @@ Result<WindowConversion> convertToWindow(const std::filesystem::path& full,
         return refuse("does not keep level " + std::to_string(level) + " of " + end + " (" +
                       std::to_string(s.depth) + " moves deep)");
       }
-      to.stored.emplace_back(level, it->second);
-      files.emplace(it->second,
-                    storedPath(full, st, i, static_cast<std::size_t>(it - s.stored.begin())));
+      // below the window: a level of the wall
+      const bool wall = level + window <= s.depth;
+      (wall ? to.wall : to.stored).emplace_back(level, it->second);
+      take(i, level, it->second,
+           storedPath(full, st, i, static_cast<std::size_t>(it - s.stored.begin())), wall);
+    }
+    if (!s.prev.empty()) {
+      take(i, s.depth - 1, s.prev, levelPath(full, st, i, SavedLevel::Prev), false);
+    }
+    take(i, s.depth, s.cur, levelPath(full, st, i, SavedLevel::Cur), false);
+  }
+  // the oldest first: by how far below its end's newest level, the start
+  // end's before the goal end's (a stop then loses the least work)
+  std::ranges::stable_sort(plan.levels, [&](const WindowLevel& a, const WindowLevel& b) {
+    const unsigned int ageA = st.side[a.side].depth - a.level;
+    const unsigned int ageB = st.side[b.side].depth - b.level;
+    return ageA != ageB ? ageA > ageB : a.side < b.side;
+  });
+  // A level's name is a file's in the search's own folder, as every search
+  // writes it: one with a folder in it (a damaged state) could make the
+  // file written under that name in the new folder a file of another, of
+  // the saved search itself.
+  for (const WindowLevel& level : plan.levels) {
+    const std::filesystem::path name(level.name);
+    if (name.filename() != name || name == "." || name == "..") {
+      return refuse("names a level, " + level.name + ", that is no file of its own folder");
     }
   }
+  // the levels' files as they are: all there, and how much they take
+  std::error_code ec;
+  for (WindowLevel& level : plan.levels) {
+    if (!std::filesystem::is_regular_file(level.from, ec)) {
+      return fail(Errc::IoError, level.from.string() + ", a level the search names, is missing");
+    }
+    const std::uintmax_t bytes = std::filesystem::file_size(level.from, ec);
+    if (ec) {
+      return fail(Errc::IoError, level.from.string() + " could not be read: " + ec.message());
+    }
+    level.bytes = bytes;
+    plan.bytes += bytes;
+    plan.largest = std::max<std::uint64_t>(plan.largest, bytes);
+  }
+  return plan;
+}
 
+Result<WindowConversion> convertToWindow(const std::filesystem::path& full,
+                                         const std::filesystem::path& windowed,
+                                         unsigned int window, std::uint64_t problemKey,
+                                         std::uint64_t fullKey, std::uint64_t windowKey,
+                                         bool copy, const LevelRecode& recode,
+                                         unsigned int wallLevels) {
+  // (a wall is of levels told in other keys: never of links or copies)
+  SL_ASSERT(wallLevels == 0 || recode);
+  std::error_code ec;
+  if (std::filesystem::exists(windowed, ec) || ec) {
+    return fail(Errc::IoError, "the folder " + windowed.string() + " is there already");
+  }
   // Made under a name of its own and renamed into place once whole, so
   // that a search folder is never there half made (a run cut short leaves
-  // only that, which no search takes for its own).
+  // only that, which no search takes for its own; one left so goes first).
   std::filesystem::path making = windowed;
   making += ".making";
   std::filesystem::remove_all(making, ec);
+  // What the saved search gives, nothing written yet.
+  Result<WindowPlan> planned = planWindow(full, window, wallLevels, problemKey, fullKey, windowKey);
+  if (!planned) {
+    return std::unexpected(std::move(planned).error());
+  }
+  const WindowPlan& plan = *planned;
+  WindowConversion out;
+  out.depth[0] = plan.state.side[0].depth;
+  out.depth[1] = plan.state.side[1].depth;
+  out.carried = wallLevels != 0;
+  if (recode && recode.room) {
+    // written again they take disk of their own: is there room?
+    if (const std::optional<std::string> no = recode.room(plan.bytes, plan.largest)) {
+      return fail(Errc::IoError, *no);
+    }
+  }
+  // (only ever the folder being made: never anything of `full`)
   const auto undo = [&](const std::string& why, Errc code = Errc::IoError) {
     std::error_code ignored;
     std::filesystem::remove_all(making, ignored);
@@ -694,32 +844,11 @@ Result<WindowConversion> convertToWindow(const std::filesystem::path& full,
     return undo("the folder " + windowed.string() + " could not be made" +
                 (ec ? ": " + ec.message() : std::string()));
   }
-  // the levels' files as they are: all there, and how much they take
-  std::vector<std::uintmax_t> sizes;
-  std::uint64_t allBytes = 0;
-  std::uint64_t largest = 0;
-  for (const auto& [name, from] : files) {
-    if (!std::filesystem::is_regular_file(from, ec)) {
-      return undo(from.string() + ", a level the search names, is missing");
-    }
-    const std::uintmax_t bytes = std::filesystem::file_size(from, ec);
-    if (ec) {
-      return undo(from.string() + " could not be read: " + ec.message());
-    }
-    sizes.push_back(bytes);
-    allBytes += bytes;
-    largest = std::max<std::uint64_t>(largest, bytes);
-  }
-  if (recode && recode.room) {
-    // written again they take disk of their own: is there room?
-    if (const std::optional<std::string> no = recode.room(allBytes, largest)) {
-      return undo(*no);
-    }
-  }
-  std::size_t at = 0;
-  for (const auto& [name, from] : files) {
-    const std::filesystem::path to = making / name;
-    const std::uintmax_t bytes = sizes[at++];
+  std::size_t done = 0;
+  for (const WindowLevel& level : plan.levels) {
+    const std::filesystem::path& from = level.from;
+    const std::filesystem::path to = making / level.name;
+    out.wall += level.wall ? 1 : 0;
     if (recode) {
       // in the window search's keys: a file of its own
       const Result<RecodedLevel> written = recode.write(from, to);
@@ -732,8 +861,13 @@ Result<WindowConversion> convertToWindow(const std::filesystem::path& full,
       }
       out.recoded++;
       out.recodedArrangements += written->arrangements;
+      out.sourceArrangements += written->sourceArrangements;
+      out.sourceBytes += level.bytes;
       out.files++;
       out.bytes += written->bytes;
+      if (recode.wrote) {
+        recode.wrote(level, *written, ++done, plan.levels.size());
+      }
       continue;
     }
     // a link where the volume has them; a copy where it has not
@@ -751,9 +885,9 @@ Result<WindowConversion> convertToWindow(const std::filesystem::path& full,
       out.copied++;
     }
     out.files++;
-    out.bytes += bytes;
+    out.bytes += level.bytes;
   }
-  if (!writeState(making, w)) {
+  if (!writeState(making, plan.state)) {
     return undo("the state of the search with a window of levels could not be written in " +
                 windowed.string());
   }

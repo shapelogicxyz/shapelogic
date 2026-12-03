@@ -219,7 +219,9 @@ struct SlideOffload {
 
 /// The levels a search keeps newest of each end in workDir however old the
 /// others are (SlideOffload): the newest two and those a window of levels
-/// made from the saved search (windowFromSaved) takes, and a margin.
+/// made from the saved search (windowFromSaved) takes, and a margin. (The
+/// wall of a search carried on as the relaxed puzzle's reaches a level or
+/// two further back: those are read where they are, in the offload folder.)
 inline constexpr unsigned int kOffloadKeepNewest = 4;
 
 /// What a slide search and a sliding solve's options both hold: the
@@ -361,6 +363,19 @@ struct SlideSettings {
   /// With ranked, a saved search that keeps every level and is not ranked
   /// is taken too: the window's levels are written again in ranked keys (a
   /// copy, never a link), and the saved search is left as it was.
+  /// With relaxed, on a board that has the relaxed puzzle, the board's own
+  /// saved search (every level kept, every stop told apart, saved without
+  /// ranked keys or the relaxed puzzle) is carried on as the relaxed
+  /// puzzle's search (docs/SLIDE-RELAXED-SWITCH-PLAN.md): each end's newest
+  /// levels are written again in the relaxed puzzle's keys, the window's
+  /// and below them the wall the first level made after is looked up in
+  /// (wallExtra), under the relaxed search's own name, which is carried on
+  /// from then on as any; its state tells where each end was carried on
+  /// from. That switch comes before the ranked one, and where it is
+  /// refused or stopped the run ends: the saved search is never made into
+  /// both. A search with a window made from a saved one before the relaxed
+  /// switch was built (named without the relaxed puzzle) is carried on as
+  /// it is.
   bool windowFromSaved = false;
   /// Ranked keys (docs/SLIDE-EFFICIENCY-PLAN.md, stage 6): a board made of
   /// the cells of its grid (optimized paths), with blocks that fill whole
@@ -425,6 +440,14 @@ struct SlideSettings {
   /// only when the most passes do not fit. No part of a search's name: a
   /// saved search is carried on with any number of parts.
   unsigned int parts = 1;
+  /// With windowFromSaved, where the relaxed puzzle's search is made from
+  /// the board's own saved search (see there): the levels each end takes
+  /// past those the first level made after can come back to (the model's
+  /// empty cells and three: wallLevelsFor, docs/SLIDE-RELAXED-SWITCH-PLAN.md,
+  /// C2). 1, the default, is the guard: one level more, in which nothing may
+  /// be found. No part of a search's name: it says how much of the saved
+  /// search is taken along, not which search is made.
+  unsigned int wallExtra = 1;
 };
 
 /// The most passes a level is made in when asked for by number
@@ -433,6 +456,9 @@ struct SlideSettings {
 /// what is left is the level itself.
 inline constexpr unsigned int kSlideMaxParts = 64;
 inline constexpr unsigned int kSlideAutoParts = 8;
+
+/// The most levels SlideSettings::wallExtra takes past the wall's own.
+inline constexpr unsigned int kSlideMaxWallExtra = 16;
 
 /// The least window of levels (SlideSettings::window): the level being
 /// expanded and the one before it, which every level is made from.
@@ -823,9 +849,10 @@ struct SlidingOptions : SlideSettings {
   /// kSlideEfficiencyWindow levels and makes its path of two halves
   /// (SlideSettings::window), keys an arrangement by its rank where the
   /// board has a cell model (ranked), searches the relaxed puzzle where it
-  /// has one (relaxed; not with windowFromSaved, whose saved search tells
-  /// every stop apart), and makes each level in as many parts as the disk
-  /// needs (parts 0). A window or a number of parts set as well is kept.
+  /// has one (relaxed; with windowFromSaved too, where the board's own
+  /// saved search is carried on as the relaxed puzzle's), and makes each
+  /// level in as many parts as the disk needs (parts 0). A window or a
+  /// number of parts set as well is kept.
   /// Without nested slides or a grid it plays no part
   /// (efficiencyApplies), and a search that cannot go from both ends runs
   /// as it does without it (each option says so of itself). slideSettingsFor
@@ -1005,9 +1032,10 @@ enum class SlideSavedAs : std::uint8_t {
   Full,
   /// A search of Efficiency mode, begun so.
   Efficiency,
-  /// A search of Efficiency mode made from a saved search of Efficiency
-  /// mode off (windowFromSaved): carried on with both, since it is no
-  /// search of the relaxed puzzle.
+  /// A search of Efficiency mode's window and keys that is no search of
+  /// the relaxed puzzle, named without it: made from a saved search of
+  /// Efficiency mode off (windowFromSaved) before such a search was carried
+  /// on as the relaxed puzzle's. Carried on with both, as it is.
   Window,
 };
 

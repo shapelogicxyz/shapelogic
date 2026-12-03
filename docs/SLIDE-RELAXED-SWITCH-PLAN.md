@@ -554,7 +554,7 @@ stage that wrote the code at issue, never to the auditor or the writer.
 - [x] Stage 0: this plan
 - [x] Stage 1: the oracle (core, tests) — Fable 5.2, high
 - [x] Stage 2: levels written relaxed (core) — Opus 5.5, high
-- [ ] Stage 3: the switch: folder and state (core, CLI) — Fable 5.2, high
+- [x] Stage 3: the switch: folder and state (core, CLI) — Fable 5.2, high
 - [ ] Stage 4: the first level, the wall, carrying on (core) — Fable 5.2, xhigh
 - [ ] Audit A: stages 1 to 4 — Fable 5.2, a fresh agent, high
 - [ ] Stage 5: the meeting, the halves, the words (core, session) — Opus 5.5, high
@@ -1196,6 +1196,194 @@ that open its files, each read-only); with `windowFromSaved` off, `just
 regress --tier sliding` and the `[window]` cases are unchanged.
 
 **Commit message.** `Relaxed switch 3: a full search made into the relaxed puzzle's window, with its wall`
+
+Done (2026-12-03): as planned, with what the plan did not spell out said
+below. Efficiency mode's Continue (`windowFromSaved` with the relaxed
+puzzle asked for) on a paused full search of a board that has the relaxed
+puzzle now makes the Efficiency mode search itself, in a folder of that
+search's own name: each end's newest e + 3 + `wallExtra` levels written
+again relaxed, the window's and the wall, and the state `BTSLSV08`. No
+level is made from it yet: stage 4.
+- `slide_store.h`, `slide_saved.cpp`: `SavedSide::carriedFrom` and `wall`;
+  `BTSLSV08` (what `BTSLSV03` holds, then each end's cut and wall, then the
+  offload folders as `BTSLSV07` has them, here a count that may be 0),
+  written only when an end has a cut, every earlier signature written and
+  read as it was. `planWindow` (`WindowPlan`, `WindowLevel`): what a
+  conversion takes, worked out from the saved search's state and its
+  files' sizes with nothing written (stage 6's `--slide-carry-check` and
+  `resumeAdvice` can call it); `convertToWindow` takes `wallLevels`, asks
+  for room before it makes anything, and writes the levels the oldest
+  first (by how far below their end's newest, the start end's before the
+  goal end's). `WindowConversion` tells the wall's files and the bytes and
+  arrangements before and after; `RecodedLevel::sourceArrangements`;
+  `LevelRecode::wrote`, told each level as it is written.
+- `slide_level_search.h`: `boardFullSaved` and `unrankedFullSaved` over
+  one `fullSavedAs`; `windowFromBoard` and `windowFromUnranked` over one
+  `windowWrittenAgain` (the room check, which for the relaxed switch says
+  what it lacks; the log lines of item 9; `SlideSearch::failWriteAt`
+  counted over every level of the relaxed switch, through `recodeLevel`'s
+  new `gate`); `tableSearch` and `tableProbe` take the relaxed switch
+  first, and a relaxed switch refused or stopped ends the run. `LevelSearch`:
+  `Side::carriedFrom` and `wall`, read by `resume` (opened, checked to be
+  the levels just below the window, their indexes let go), saved again by
+  `saveState`, pinned and kept as the other sets are, never offloaded; the
+  loop ends before it makes a level from such a state (`SlideOutcome::Disk`
+  with `savedUnread`, "that is not built yet", the search saved again as
+  it is; a refusal, not an assert, which would end the program).
+- `sliding_search.{h,cpp}`: `slideSettingsFor` keeps `relaxed` on with
+  `windowFromSaved`; `SlideSettings::wallExtra` (`kSlideMaxWallExtra`), no
+  part of a name. CLI: `--slide-wall-extra N` (0 to 16), `-h sliding`.
+- Decided here, the plan being silent:
+  1. **Names.** With the relaxed puzzle kept on, Efficiency mode's
+     Continue names its search as the mode's own on every board. On a
+     board with ranked keys and no relaxed puzzle the switch is the ranked
+     one, as before, but its folder is now the Efficiency mode search's
+     own there (ranked keys asked for and used, the relaxed puzzle asked
+     for and not used), which it is level for level, so a later Solve in
+     the mode finds it and `savedAs` is `efficiency`; before, it was the
+     name without the relaxed puzzle (`savedAs` `window`).
+     `unrankedFullSaved` looks for the full search named without the
+     relaxed puzzle as well for that. The CLI's switches without
+     `--slide-relaxed` make the folders they made.
+  2. **A search made by the switch as it was** (named without the relaxed
+     puzzle, `SlideSavedAs::Window`) is carried on as it is: with
+     `windowFromSaved` and the relaxed puzzle asked for, where the start
+     has that search saved and not the mode's own, the run is that
+     search's (`searchTables`, `savedAsNamed`). `pendingSavedAs` tells
+     `Window` by that name.
+  3. **Continue's refusal** (`resumeRefusal`): a run with `windowFromSaved`
+     and the mode alone now name the same search, so after such a run the
+     mode alone is refused only where what is saved is not the mode's own
+     search (`pendingSavedAs` Full or Window: the switch was refused or
+     stopped, or carried on an earlier one), as it was refused before.
+  4. **A state that names a level by a path** (a damaged one) is refused
+     by `planWindow`: without that, the file written again under such a
+     name could be the saved search's own (shown: with the check taken
+     out, the test's saved level is overwritten).
+  5. **Only the search saved without ranked keys is taken.** A full search
+     saved with `--slide-ranked` is not carried on as the relaxed
+     puzzle's: stage 11 builds that (`windowFromRanked`).
+  6. **An abort in the session** is not changed: the search-level abort
+     during the rewrite leaves the saved search (tested), but the
+     session's Abort throws every saved search of the problem away, the
+     full one too, as it always has (`SolveSession::abort`,
+     `discardSaved`). "The one saved search to carry over" lists an abort
+     among the endings that leave the problem paused; making Abort keep
+     the paused search while a switch runs is a change of what Abort
+     means that this stage did not make. For the user to decide (stage 4
+     or 7).
+- The saved search is only read. The paths that touch it: `readState`
+  (an input stream); `planWindow` (`is_regular_file`, `file_size`);
+  `recodeLevel` (`KeySet::open` and its readers, `ReadFile` opened
+  read-only; the `Keep` guard makes the set forget the file before it is
+  destroyed, on every way out); for the other switches `create_hard_link`
+  and `copy_file` from it. Every file made is `<name>.making/<a level's
+  own name>` or under `<that>.runs`, then `state.bin` there, then the one
+  rename of `.making`; what a switch cut short deletes is `.making` alone.
+  Checked by the tests: the saved folder's names, bytes and modification
+  times after every switch, stop, refusal and failure; link counts of 1 on
+  both sides; and the whole switch on a saved search whose folder and
+  files have no write permission.
+- Each point of the switch, what is left and what Continue does (the
+  tests cover each): refused for a state that is not such a search, a
+  missing level, or no room: nothing made, the saved search as it was,
+  Continue asks again or carries the full search on; a stop (pause or
+  abort) or a failing disk in any level's rewrite, the state's write or
+  the rename: `.making` removed, the same; a run killed: `.making` left,
+  removed by the next switch; a stop after the rename: the carried-on
+  folder whole (a pause keeps it, an abort deletes it, being this search's
+  own, and leaves the full one); then, until stage 4, the run ends before
+  any level, the folder kept.
+
+Tests (`test_sliding_saved.cpp`, `[window][carry]`, eight new cases and one
+changed; `tests/cli/test_cli.py`):
+- "a saved search that keeps every level is carried on as the relaxed
+  puzzle's" and "more saved searches ..." (`[slow]`): 28 switches on 9
+  boards (one and two empty cells, copies, no path, the fixture, levels of
+  thousands; ends 0 to 12 deep, 31 of them not as deep as their wall, 22
+  deeper; `wallExtra` 0, 1 and 3; windows of 3, 5 and 6): the folder's
+  name is the Efficiency mode search's, `state.bin` is byte for byte the
+  state worked out in the test from the saved search's own (a serializer
+  written there, not `writeState`), each of the 227 level files (69 of a
+  wall) holds exactly the oracle's level told relaxed, nothing else is in
+  the folder, the levels are told the oldest first, the saved search is as
+  it was; carried on again it refuses ("not built yet") and stays as it is.
+- "... is stopped or refused and made again": no room (the bytes it lacks
+  in the message, nothing written); a pause before each of the 12 levels
+  and an abort before three; a pause and an abort once all are written; a
+  disk failing at 16 marks through the writing; a `.making` folder left
+  behind; a state naming a level by a path; the saved search read-only;
+  its older levels in an offload folder (read there, nothing changed
+  there). After each the saved search is as it was and the switch made
+  again gives the same folder.
+- "the switches to a window of the board's own keys are what they were":
+  the linked and the ranked window, windows of 3 and 4, `state.bin` byte
+  for byte `BTSLSV03` as worked out in the test; Efficiency mode's switch
+  on a board with ranked keys and no relaxed puzzle (`pocketBoard(1132)`)
+  is the ranked one, says why it is not the relaxed puzzle's, and is
+  carried on to the board's fewest moves.
+- "the state of a search carried on as the relaxed puzzle's": `BTSLSV08`
+  byte for byte, with and without offload folders, cut short at every
+  byte, six damaged forms refused; `BTSLSV01` to `07` written and read
+  with no cut and no wall.
+- Session: "a paused solve is carried on in Efficiency mode from its saved
+  search" (changed: the relaxed switch, `savedAs` `efficiency`, the mode
+  alone allowed after it; it ends at "not built yet" until stage 4, then
+  the full search is carried on to the fewest moves); "a problem paused
+  before uids stays paused through a switch cut short" (no room, a failing
+  disk, a pause, the whole switch: paused, its start pending, no uid, and
+  the file saved and loaded again finds the full search, then the
+  carried-on one too); "a search carried on before the relaxed switch is
+  carried on as it is".
+- Shown to fail without the change each covers (ten changes undone one at
+  a time, each failing its case): the wall's levels not taken; the state
+  written as `BTSLSV03`; the newest level first; `relaxed` off with
+  `windowFromSaved`; the earlier switch's search not looked for; the
+  refusal's look at what is saved; the gate not given; no refusal before a
+  level; the full search named without the relaxed puzzle not looked for;
+  the path check.
+- By hand, the CLI built before this stage against the one built now, one
+  thread: the full search, the ranked window and the linked window made
+  from it on 6 Heart's problems 1 and 3 (44 and 40 moves) and Board 1 (50
+  moves): every file of every folder identical. And the relaxed switch
+  through the CLI on that Board 1 search: levels 21 to 25 of each end, 10
+  files, 132,933 arrangements written again as 95,253, in the folder a
+  search begun in Efficiency mode has, the saved search's names, sizes and
+  modification times as they were.
+
+Runs (2026-12-03, MacBook Air M4, one at a time):
+- the sliding unit filter of rule 4 in 8 shards, dev: 53 s (50 to 80
+  expected), 238 cases, all passed;
+- the `[slow]` cases the stage touches (`[window][slow]`, `[carry][slow]`,
+  `[offload][slow]`), one process: 110 s, 8 cases, all passed (the new one
+  3.4 s, a ctest test of its own);
+- the `[carry][window]` cases under the Address and UB sanitizers: 88 s,
+  10 cases, clean; the `[carry][parallel]` cases under ThreadSanitizer:
+  77 s, 9 cases, clean; the quick new cases eight times over in random
+  order: the same each time;
+- `ctest --preset dev -R "^(contract|cli|api-docs)"`: 54 s, 3 of 3 passed;
+- `just regress --tier sliding`: 55 s (54 expected), 25 of 25 match (95 s
+  the first time, the release build made again first);
+- `just check` on `slide_saved.cpp`, `sliding_search.cpp`,
+  `sliding_search_64.cpp`, `solve_session_sliding.cpp`, `cli/main.cpp`,
+  `cli/options.cpp` and `test_sliding_saved.cpp` (the names check, with
+  `BTSLSV08` in its list, then clang-tidy): clean, 115 s.
+Not run: `just test-all`, the whole of `just test-asan` and `just
+test-tsan` (rule 4); `just app-check`, `just app-test` and the e2e specs
+(nothing of `web/` or the API changed, and no spec carries a search from
+both ends on in the mode). Not done here: the API's descriptions of
+`efficiency` and `windowFromSaved`, the guide's command-line page and
+decision 0049's sentence that a relaxed window search is never made from a
+search that tells every stop apart (stages 6 and 9); the cache manager's
+list of window states (`cache-files.ts` knows `BTSLSV03`, `04`, `06`, `07`,
+not `08`: stage 7).
+
+Decided (2026-12-03, coordinator): Abort during the switch must only cancel
+the switch and leave the paused full search (the user's 851 GB one) in
+place; today `SolveSession::abort` deletes every saved search of the
+problem. Stage 6 (session) makes it so and tests it; stage 7 words it in
+the app. Stage 3's other decisions (names on boards without a relaxed
+puzzle, earlier-switch searches carried on as they are) stand.
 
 ## Stage 4: the first level, the wall, carrying on
 

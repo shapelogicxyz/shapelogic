@@ -38,9 +38,12 @@ std::string SolveSession::resumeRefusal(const SolveOptions& options) const {
   // Efficiency mode asked to carry a paused search that keeps every level
   // on with a window of levels (windowFromSaved): that search is made into
   // the one with the window, its window and keys the mode's
+  // (as the relaxed puzzle's where the board has one, else with ranked keys
+  // or its levels linked: the search made is the mode's own either way)
   if (nowEfficient && options.sliding.windowFromSaved && before.window == 0) {
     before.window = now.window;
     before.ranked = now.ranked;
+    before.relaxed = now.relaxed;
   }
   std::vector<std::string_view> names = sliding::namesDiffer(before, now);
   // A run that did so left the search that keeps every level as it was (or
@@ -51,6 +54,20 @@ std::string SolveSession::resumeRefusal(const SolveOptions& options) const {
     full.windowFromSaved = false;
     if (sliding::namesDiffer(sliding::slideNaming(full, slide_.grid), now).empty()) {
       names.clear();
+    }
+  }
+  // Such a run is named as the mode's own search, which it made where it
+  // could. Where it could not (refused, or stopped before the search was
+  // made), or where it carried on a search made from a saved one before
+  // that was done as the relaxed puzzle's (SlideSavedAs::Window), what is
+  // saved is not the mode's own search: the mode alone, without
+  // windowFromSaved, would begin at the first move beside it.
+  if (names.empty() && wasEfficient && was.windowFromSaved && nowEfficient &&
+      !options.sliding.windowFromSaved) {
+    const sliding::SlideSavedAs as =
+        sliding::pendingSavedAs(puzzle_, problem_, options.sliding);
+    if (as == sliding::SlideSavedAs::Full || as == sliding::SlideSavedAs::Window) {
+      names.emplace_back("the relaxed puzzle");
     }
   }
   // nothing saved: a search with other options leaves nothing behind

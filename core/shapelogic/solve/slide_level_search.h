@@ -409,6 +409,15 @@ class LevelSearch {
     // first, to look in; and the level to merge in next.
     std::vector<SetPtr<Key>> visited;
     SetPtr<Key> pending;
+    // Of a search carried on as the relaxed puzzle's from one that keeps
+    // every level (docs/SLIDE-RELAXED-SWITCH-PLAN.md): the depth this end
+    // was carried on from (0: it was not, or from its first level), and its
+    // wall, the levels below the window by level, the oldest first, which
+    // the first level made after is looked up in. Read from the state and
+    // saved again with it (SavedSide::carriedFrom, wall); never moved to an
+    // offload folder (offloadable looks at `stored` alone).
+    unsigned int carriedFrom = 0;
+    std::vector<std::pair<unsigned int, SetPtr<Key>>> wall;
   };
 
   enum class StepEnd : std::uint8_t { Next, Hit, Stopped, Failed };
@@ -768,6 +777,44 @@ class LevelSearch {
         return fail(end + deep + " does not name every level of its window of " +
                     std::to_string(window_));
       }
+      // Carried on as the relaxed puzzle's from a search that keeps every
+      // level: the cut, and the wall while the first level after it is not
+      // made, the levels just below the window, each once, in order.
+      if ((saved.carriedFrom != 0 || !saved.wall.empty()) && (window_ == 0 || !s_.relaxed)) {
+        return fail("it was carried on as the relaxed puzzle's search with a window of levels, "
+                    "which this search is not");
+      }
+      side.carriedFrom = saved.carriedFrom;
+      for (std::size_t k = 0; k < saved.wall.size(); k++) {
+        const auto& [level, name] = saved.wall[k];
+        SetPtr<Key> set;
+        if (!openSet(name, set)) {
+          std::string why = setWhy;
+          why.append(", level ")
+              .append(std::to_string(level))
+              .append(" of the wall of ")
+              .append(end)
+              .append(deep);
+          return fail(std::move(why));
+        }
+        if (saved.depth != saved.carriedFrom ||
+            level + window_ + (saved.wall.size() - 1 - k) != saved.depth) {
+          std::string why = "level ";
+          why.append(std::to_string(level))
+              .append(" of ")
+              .append(end)
+              .append(deep)
+              .append(" is not a level of its wall, below its window of ")
+              .append(std::to_string(window_));
+          return fail(std::move(why));
+        }
+        // (looked up when the end's first level is made: no index till then)
+        if (set.use_count() == 2) {
+          set->release();
+          store_.refresh(set);
+        }
+        side.wall.emplace_back(level, set);
+      }
     }
     for (int i = 0; i < 2; i++) {
       for (const std::string& name : i == 0 ? st.visitedSets : st.goalVisitedSets) {
@@ -1083,6 +1130,9 @@ class LevelSearch {
       for (SetPtr<Key>& set : side->visited) {
         f(set);
       }
+      for (auto& [level, set] : side->wall) {
+        f(set);
+      }
     }
   }
 
@@ -1173,6 +1223,10 @@ class LevelSearch {
       for (const auto& [level, set] : sides[i]->stored) {
         st.side[i].stored.emplace_back(level, nameOf(set));
         st.side[i].storedAt.push_back(atOf(set));
+      }
+      st.side[i].carriedFrom = sides[i]->carriedFrom;
+      for (const auto& [level, set] : sides[i]->wall) {
+        st.side[i].wall.emplace_back(level, nameOf(set));
       }
     }
     for (const SetPtr<Key>& set : fwd_.visited) {
@@ -2850,6 +2904,25 @@ class LevelSearch {
       if (search_.stop.stopRequested()) {
         return SlideOutcome::Stopped;
       }
+      // A search carried on as the relaxed puzzle's from one that keeps
+      // every level: the first level of each end is looked up, every
+      // arrangement of it, in the end's wall, and the ends may hold an
+      // arrangement in common already (docs/SLIDE-RELAXED-SWITCH-PLAN.md,
+      // C2 and C5), which stage 4 of that plan builds. Until then no level
+      // is made from such a state, since one made as any other is would
+      // take arrangements already searched for new: the search ends here,
+      // saved again as it is.
+      if (fwd_.carriedFrom != 0 || bwd_.carriedFrom != 0) {
+        search_.error = "The search in " + folder_.place().string() +
+                        ", carried on as the relaxed puzzle's from a saved search that keeps "
+                        "every level (the start end from " +
+                        std::to_string(fwd_.carriedFrom) + " moves deep, the goal end from " +
+                        std::to_string(bwd_.carriedFrom) +
+                        "), cannot make its next level: that is not built yet. It is kept as it "
+                        "is.";
+        search_.savedUnread = true;
+        return SlideOutcome::Disk;
+      }
       Side& side = (bidirectional_ && bwd_.cur->size() < fwd_.cur->size()) ? bwd_ : fwd_;
       Side& other = (&side == &fwd_) ? bwd_ : fwd_;
       // the levels that left the two newest, either end's, into its
@@ -4040,18 +4113,15 @@ FromSaved savedForWindow(const SlideBoard& b, const NamedSpace<Key>& named,
   return SearchFolder(search.workDir, fullKey).exists() ? FromSaved::Full : FromSaved::None;
 }
 
-// For a search with ranked keys and a window of levels asked to begin from
-// a saved search that keeps every level (FromSaved::None in its own keys):
-// the search that keeps every level of the same start without ranked keys,
-// in the tables and the key it would have run in (eachKey, the attempt's
+// The search that keeps every level of `b`'s start as `keeping` names it
+// (no window), where it is saved: in the tables and the key it would have
+// run in, without ranked keys or the relaxed puzzle (eachKey, the attempt's
 // form). With it saved, found(its NamedSpace) is told and true returned;
 // false when it is not saved.
 template <class F>
-bool unrankedFullSaved(const SlideBoard& b, const TableForm& form, const SlideSearch& search,
-                       F&& found) {
-  SlideNaming keeping = b.naming;
-  keeping.window = 0;
-  keeping.ranked = false;
+bool fullSavedAs(const SlideBoard& b, const SlideNaming& keeping, const TableForm& form,
+                 const SlideSearch& search, F&& found) {
+  SL_ASSERT(keeping.window == 0 && !keeping.ranked);
   const SlideBoard full{b.puzzle,  b.problem, b.tray,  b.cells, b.outlines,
                         keeping,   b.initial, b.goals, b.stops, b.part};
   bool saved = false;
@@ -4075,6 +4145,45 @@ bool unrankedFullSaved(const SlideBoard& b, const TableForm& form, const SlideSe
   return saved;
 }
 
+// For a search with ranked keys and a window of levels asked to begin from
+// a saved search that keeps every level (FromSaved::None in its own keys):
+// the search that keeps every level of the same start without ranked keys
+// (fullSavedAs). Where the relaxed puzzle was asked for as well and this
+// search is not its (the board has none: Efficiency mode asks for both),
+// the search saved without that option is taken too, the one a solve
+// without the mode saves; the one named with it comes first.
+template <class F>
+bool unrankedFullSaved(const SlideBoard& b, const TableForm& form, const SlideSearch& search,
+                       F&& found) {
+  SlideNaming keeping = b.naming;
+  keeping.window = 0;
+  keeping.ranked = false;
+  if (fullSavedAs(b, keeping, form, search, found)) {
+    return true;
+  }
+  if (!keeping.relaxed) {
+    return false;
+  }
+  keeping.relaxed = false;
+  return fullSavedAs(b, keeping, form, search, found);
+}
+
+// For the relaxed puzzle's search with a window of levels asked to begin
+// from a saved search that keeps every level (FromSaved::None in its own
+// keys; docs/SLIDE-RELAXED-SWITCH-PLAN.md): the board's own search of the
+// same start, which tells every stop apart, saved without a window, ranked
+// keys or the relaxed puzzle (what a solve without Efficiency mode saves),
+// in the tables and the key it ran in (fullSavedAs).
+template <class F>
+bool boardFullSaved(const SlideBoard& b, const TableForm& form, const SlideSearch& search,
+                    F&& found) {
+  SlideNaming keeping = b.naming;
+  keeping.window = 0;
+  keeping.ranked = false;
+  keeping.relaxed = false;
+  return fullSavedAs(b, keeping, form, search, std::forward<F>(found));
+}
+
 // The level file `in` of a saved search over the tables `from`, written
 // again as the file `out` in the keys of `to` (convertToWindow's
 // LevelRecode): ranked keys, from a search that is not ranked; or the
@@ -4091,13 +4200,14 @@ bool unrankedFullSaved(const SlideBoard& b, const TableForm& form, const SlideSe
 // abort, ends it between two grabs of the level's blocks, in its merge or
 // between the merge's parts (Errc::InvalidState): nothing of `out` or its
 // runs is left. `tell`, when set, hears the level's arrangements as they
-// are made whole and then merged (SlidePhase::Merging).
+// are made whole and then merged (SlidePhase::Merging). `gate`, when set,
+// is the tests' full disk for every file written here (the runs and `out`).
 template <class From, class To>
 Result<RecodedLevel> recodeLevel(const SlideSpace<From>& from, const SlideSpace<To>& to,
                                  const std::filesystem::path& in, const std::filesystem::path& out,
                                  ThreadPool& pool, unsigned int threads, std::uint64_t budget,
                                  int compression, const StopToken& stop,
-                                 SlidePhaseProgress* tell) {
+                                 SlidePhaseProgress* tell, levels::WriteGate* gate = nullptr) {
   const auto stopped = [] { return fail(Errc::InvalidState, "the search was stopped"); };
   if (stop.stopRequested()) {
     return stopped();
@@ -4148,7 +4258,7 @@ Result<RecodedLevel> recodeLevel(const SlideSpace<From>& from, const SlideSpace<
     return fail(Errc::IoError, "no folder could be made for its runs");
   }
   const levels::FileOptions options{std::clamp(compression, 0, kMaxCompression),
-                                    levels::kLookupChunkBytes, nullptr};
+                                    levels::kLookupChunkBytes, gate};
   SetStore<To> store(runs, budget, 0, nullptr, options);
   const std::uint64_t cap =
       std::max<std::uint64_t>(kPiece * sizeof(To), budget / 2 / (threads + 1));
@@ -4259,7 +4369,7 @@ Result<RecodedLevel> recodeLevel(const SlideSpace<From>& from, const SlideSpace<
                                            "relaxed puzzle they stand for")
                              : std::string("its keys did not come to as many arrangements"));
   }
-  const RecodedLevel written{level.bytes(), made};
+  const RecodedLevel written{level.bytes(), made, source.size()};
   level.keepFile();
   return written;
 }
@@ -4280,11 +4390,14 @@ inline void refuseFromSaved(SlideSearch& search, const std::string& why, bool sa
 // The search with a window of levels made from the saved search that keeps
 // every level of the name `fullKey` (FromSaved::Full; convertToWindow), in
 // its own folder, for the level search to carry on: its levels linked or
-// copied, or with `recode` written again in this search's keys. False when
-// it is refused (refuseFromSaved).
+// copied, or with `recode` written again in this search's keys; with
+// `wallLevels` above 0 carried on as the relaxed puzzle's, each end with
+// its wall (convertToWindow says how). False when it is refused
+// (refuseFromSaved) or stopped; then nothing of the search with the window
+// is left, and the saved search is as it was.
 template <class Key>
 bool windowFromSaved(const NamedSpace<Key>& named, std::uint64_t fullKey, SlideSearch& search,
-                     const LevelRecode& recode = {}) {
+                     const LevelRecode& recode = {}, unsigned int wallLevels = 0) {
   const SearchFolder fullFolder(search.workDir, fullKey);
   const SearchFolder windowFolder(search.workDir, named.name);
   const std::filesystem::path full = fullFolder.place();
@@ -4303,7 +4416,7 @@ bool windowFromSaved(const NamedSpace<Key>& named, std::uint64_t fullKey, SlideS
   const auto began = std::chrono::steady_clock::now();
   const Result<WindowConversion> made =
       convertToWindow(full, windowFolder.place(), window, named.problemKey, fullKey, named.name,
-                      search.copySavedLevels, recode);
+                      search.copySavedLevels, recode, wallLevels);
   if (!made && made.error().code == Errc::InvalidState) {
     // Stopped while its levels were written again (recodeLevel): nothing of
     // the search with the window is left, and the saved search that keeps
@@ -4330,7 +4443,28 @@ bool windowFromSaved(const NamedSpace<Key>& named, std::uint64_t fullKey, SlideS
     return false;
   }
   search.convertedFrom = full.string();
-  if (search.onLog) {
+  if (search.onLog && made->carried) {
+    // the relaxed puzzle's search, carried on from the board's own
+    // (docs/SLIDE-RELAXED-SWITCH-PLAN.md, item 9)
+    const WindowConversion& c = *made;
+    search.onLog(
+        LogLevel::Info,
+        "The saved search in " + full.string() +
+            ", which keeps every level and tells every stop apart (the start end " +
+            std::to_string(c.depth[0]) + " moves deep, the goal end " + std::to_string(c.depth[1]) +
+            "), is carried on as the relaxed puzzle's search with a window of " +
+            std::to_string(window) + " levels in " + windowFolder.place().string() +
+            ", from move " + std::to_string(c.depth[0] + c.depth[1]) +
+            ": the newest levels of each end, " +
+            std::to_string(wallLevels) + " at most (" + std::to_string(c.files) +
+            (c.files == 1 ? " file, " : " files, ") + std::to_string(c.wall) +
+            " of them the wall that the first level made at each end is looked up in), " +
+            bytesText(c.sourceBytes) + " and " + std::to_string(c.sourceArrangements) +
+            " arrangements as they were, written again in the relaxed puzzle's keys as " +
+            std::to_string(c.recodedArrangements) + " arrangements, " + bytesText(c.bytes) +
+            ", in " + secondsText(std::chrono::steady_clock::now() - began) +
+            ". The saved search that keeps every level is left as it was.");
+  } else if (search.onLog) {
     const WindowConversion& c = *made;
     search.onLog(
         LogLevel::Info,
@@ -4364,17 +4498,22 @@ inline std::uint64_t recodeDiskNeed(std::uint64_t bytes, std::uint64_t largest) 
   return bytes + 2 * largest;
 }
 
-// windowFromSaved from the saved search `full` without ranked keys
-// (unrankedFullSaved), its levels written again in `named`'s ranked keys
-// (recodeLevel) on the search's threads: refused before anything is
-// written when the disk the search may take has no room for them
-// (recodeDiskNeed against diskBudgetFor), told as the taking up of a saved
-// search (SlideSearch::pickingUpSince, and each level as a merge), and
-// ended by the search's stop token, a pause or an abort, with nothing
-// left of it and the saved search as it was.
+// windowFromSaved from the saved search `full` in other keys, its levels
+// written again in `named`'s keys (recodeLevel) on the search's threads:
+// refused before anything is written when the disk the search may take has
+// no room for them (recodeDiskNeed against diskBudgetFor), told as the
+// taking up of a saved search (SlideSearch::pickingUpSince, and each level
+// as a merge), and ended by the search's stop token, a pause or an abort,
+// with nothing left of it and the saved search as it was. `wallLevels` 0:
+// ranked keys, from a search without them (windowFromUnranked); above 0:
+// the relaxed puzzle's, from the board's own search, with that many levels
+// an end (windowFromBoard), and SlideSearch::failWriteAt, the tests' full
+// disk, counted over all the levels written.
 template <class Full, class Key>
-bool windowFromUnranked(const NamedSpace<Full>& full, const NamedSpace<Key>& named,
-                        SlideSearch& search) {
+bool windowWrittenAgain(const NamedSpace<Full>& full, const NamedSpace<Key>& named,
+                        SlideSearch& search, unsigned int wallLevels) {
+  const bool relaxed = wallLevels != 0;
+  const std::string keys = relaxed ? "the relaxed puzzle's keys" : "ranked keys";
   std::unique_ptr<ThreadPool> own;
   ThreadPool* pool = search.pool;
   if (pool == nullptr) {
@@ -4387,6 +4526,10 @@ bool windowFromUnranked(const NamedSpace<Full>& full, const NamedSpace<Key>& nam
   const std::uint64_t budget =
       search.maxMemoryStates != 0 ? search.maxMemoryStates * kLevelStateKeys * sizeof(Key)
                                   : memoryBudget(search.memoryBytes, search.highMemory);
+  // the tests' full disk, over every level of the relaxed switch
+  levels::WriteGate gate;
+  gate.failAt = search.failWriteAt;
+  gate.once = search.failWriteOnce;
   LevelRecode recode;
   recode.room = [&](std::uint64_t bytes, std::uint64_t largest) -> std::optional<std::string> {
     const std::uint64_t need = recodeDiskNeed(bytes, largest);
@@ -4396,36 +4539,73 @@ bool windowFromUnranked(const NamedSpace<Full>& full, const NamedSpace<Key>& nam
     }
     const std::string reason = diskBudgetReason(disk);
     search.diskHeldToFree = disk.heldToFree;
-    return "its newest levels, " + bytesText(bytes) +
-           ", have to be written again in ranked keys, which takes up to " + bytesText(need) +
-           " on the disk, more than the " + bytesText(disk.bytes) + " the search may use in " +
-           search.workDir + (reason.empty() ? "" : " (" + reason + ")");
+    return "its newest levels, " + bytesText(bytes) + ", have to be written again in " + keys +
+           ", which takes up to " + bytesText(need) + " on the disk, " +
+           (relaxed ? bytesText(need - disk.bytes) + " " : std::string()) + "more than the " +
+           bytesText(disk.bytes) + " the search may use in " + search.workDir +
+           (reason.empty() ? "" : " (" + reason + ")");
   };
   recode.write = [&](const std::filesystem::path& from,
                      const std::filesystem::path& to) -> Result<RecodedLevel> {
-    Result<RecodedLevel> written = recodeLevel(full.space, named.space, from, to, *pool, threads,
-                                               budget, search.compression, search.stop,
-                                               search.phase);
-    if (written && search.onLog) {
-      std::error_code ec;
-      const std::uintmax_t was = std::filesystem::file_size(from, ec);
-      search.onLog(LogLevel::Debug,
-                   "The level " + from.filename().string() +
-                       " of the saved search is written again in ranked keys: " +
-                       bytesText(written->bytes) +
-                       (ec ? std::string() : ", " + bytesText(was) + " as it was") + ".");
+    return recodeLevel(full.space, named.space, from, to, *pool, threads, budget,
+                       search.compression, search.stop, search.phase,
+                       relaxed && gate.failAt != 0 ? &gate : nullptr);
+  };
+  recode.wrote = [&](const WindowLevel& level, const RecodedLevel& written, std::size_t done,
+                     std::size_t of) {
+    if (!search.onLog) {
+      return;
     }
-    return written;
+    if (!relaxed) {
+      search.onLog(LogLevel::Debug, "The level " + level.name +
+                                        " of the saved search is written again in ranked keys: " +
+                                        bytesText(written.bytes) + ", " + bytesText(level.bytes) +
+                                        " as it was.");
+      return;
+    }
+    search.onLog(LogLevel::Debug,
+                 "Level " + std::to_string(level.level) + " of the " +
+                     (level.side == 0 ? "start" : "goal") + " end of the saved search (" +
+                     level.name + (level.wall ? ", for the wall" : "") +
+                     ") is written again in the relaxed puzzle's keys: " +
+                     std::to_string(written.arrangements) + " arrangements, " +
+                     bytesText(written.bytes) + "; " + std::to_string(written.sourceArrangements) +
+                     " arrangements, " + bytesText(level.bytes) + " as it was (" +
+                     std::to_string(done) + " of " + std::to_string(of) + " levels).");
   };
   // (taking up a saved search: no move is searched yet)
   if (search.pickingUpSince != nullptr) {
     search.pickingUpSince->store(slideClockMs(), std::memory_order_relaxed);
   }
-  const bool made = windowFromSaved(named, full.name, search, recode);
+  const bool made = windowFromSaved(named, full.name, search, recode, wallLevels);
   if (search.pickingUpSince != nullptr) {
     search.pickingUpSince->store(0, std::memory_order_relaxed);
   }
   return made;
+}
+
+// windowFromSaved from the saved search `full` without ranked keys
+// (unrankedFullSaved), its levels written again in `named`'s ranked keys
+// (windowWrittenAgain).
+template <class Full, class Key>
+bool windowFromUnranked(const NamedSpace<Full>& full, const NamedSpace<Key>& named,
+                        SlideSearch& search) {
+  return windowWrittenAgain(full, named, search, 0);
+}
+
+// windowFromSaved from the board's own saved search `full`, which tells
+// every stop apart (boardFullSaved), carried on as the relaxed puzzle's
+// search `named` (docs/SLIDE-RELAXED-SWITCH-PLAN.md): each end's newest
+// levels, wallLevelsFor of them with SlideSettings::wallExtra (the window's
+// and, below them, the wall), written again in the relaxed puzzle's keys
+// (windowWrittenAgain), the stops of one relaxed arrangement as one key.
+template <class Full, class Key>
+bool windowFromBoard(const NamedSpace<Full>& full, const NamedSpace<Key>& named,
+                     SlideSearch& search) {
+  SL_ASSERT(named.space.relaxed && named.space.model.has_value());
+  // NOLINTNEXTLINE(bugprone-unchecked-optional-access): a relaxed space has its model (asserted)
+  const unsigned int wallLevels = wallLevelsFor(*named.space.model, search.wallExtra);
+  return windowWrittenAgain(full, named, search, wallLevels);
 }
 
 // The slide search over position tables: a move is a flood fill over the
@@ -4459,13 +4639,29 @@ Tabled tableSearch(const SlideBoard& b, const TableForm& form, bool savedOnly,
       }
       break;
     case FromSaved::None: {
-      // ranked keys: the search that keeps every level may be saved without
-      // them, its levels to be written again in these keys
-      // (never the relaxed puzzle's: its levels are not those of a search
-      // that tells every stop)
+      // The relaxed puzzle: the board's own search, which tells every stop
+      // apart, may be saved with every level kept; this search is then
+      // carried on from it (docs/SLIDE-RELAXED-SWITCH-PLAN.md). Its levels
+      // are not the relaxed puzzle's levels, but told relaxed they are
+      // what this search goes outward from: each end's newest, written
+      // again in these keys, those below the window as the wall its first
+      // level is looked up in. Refused (no room, a file that cannot be
+      // written) or stopped, the run ends here: it never goes on to the
+      // ranked keys below, which would make another search of that saved
+      // one.
+      // Ranked keys: the search that keeps every level may be saved without
+      // them, its levels to be written again in these keys.
       bool recoded = false;
       if constexpr (std::is_same_v<Key, std::uint64_t>) {
-        if (space.ranked && !space.relaxed) {
+        if (space.relaxed) {
+          bool made = false;
+          recoded = boardFullSaved(b, form, search, [&](const auto& full) {
+            made = windowFromBoard(full, named, search);
+          });
+          if (recoded && !made) {
+            return Tabled::Searched;
+          }
+        } else if (space.ranked) {
           bool made = false;
           recoded = unrankedFullSaved(b, form, search, [&](const auto& full) {
             made = windowFromUnranked(full, named, search);
@@ -4568,7 +4764,8 @@ Tabled tableProbe(const SlideBoard& b, const TableForm& form, bool savedOnly,
     return *no;
   }
   // (a saved search that keeps every level, made into one with a window:
-  // with ranked keys also one saved without them)
+  // with ranked keys also one saved without them, and for the relaxed
+  // puzzle the board's own)
   std::uint64_t fullKey = 0;
   if (savedOnly) {
     const FromSaved saved = savedForWindow(b, named, search, fullKey);
@@ -4576,8 +4773,10 @@ Tabled tableProbe(const SlideBoard& b, const TableForm& form, bool savedOnly,
       return Tabled::Searched;
     }
     if constexpr (std::is_same_v<Key, std::uint64_t>) {
-      if (saved == FromSaved::None && named.space.ranked && !named.space.relaxed &&
-          unrankedFullSaved(b, form, search, [](const auto&) {})) {
+      if (saved == FromSaved::None &&
+          (named.space.relaxed ? boardFullSaved(b, form, search, [](const auto&) {})
+                               : named.space.ranked &&
+                                     unrankedFullSaved(b, form, search, [](const auto&) {}))) {
         return Tabled::Searched;
       }
     }

@@ -980,6 +980,19 @@ struct SavedSide {
   // ever moved (decision 0051), its newest level never; 0 otherwise.
   std::uint32_t prevAt = 0;
   std::uint32_t curAt = 0;
+  // Of a search with a window of levels carried on, as the relaxed puzzle's,
+  // from a saved search that keeps every level and tells every stop apart
+  // (docs/SLIDE-RELAXED-SWITCH-PLAN.md; convertToWindow's `wallLevels`): how
+  // deep this end was when it was carried on (its cut; 0 for a search that
+  // was not carried on so, and for an end carried on before its first
+  // move), and the wall: the levels below its window, told relaxed, that
+  // the first level made after is looked up in, by level and file name, the
+  // oldest first, kept until that level is whole. They are never in an
+  // offload folder. A state with a cut is BTSLSV08.
+  unsigned int carriedFrom = 0;
+  // (initialized here so that a side made from its first fields alone,
+  // as the tests make one, leaves it out without a warning)
+  std::vector<std::pair<unsigned int, std::string>> wall{};
 };
 
 // What state.bin holds: whose search it is, its counts and its ends.
@@ -1022,7 +1035,8 @@ struct SavedSearch {
   // The search's folders in offload folders that hold levels it keeps
   // (SavedSide::storedAt; decision 0050), as absolute paths, each named as
   // the search's own folder is. A state that names one is BTSLSV05, or with
-  // a window of levels BTSLSV07 (decision 0051).
+  // a window of levels BTSLSV07 (decision 0051); a carried-on search's
+  // (SavedSide::carriedFrom) is BTSLSV08 with them or without.
   std::vector<std::string> offloadDirs;
 };
 
@@ -1072,6 +1086,43 @@ bool writeState(const std::filesystem::path& dir, const SavedSearch& st);
 // search it is.
 bool readState(const std::filesystem::path& dir, SavedSearch& st, bool whole);
 
+// One level file that a search with a window of levels takes from the saved
+// search it is made from (planWindow).
+struct WindowLevel {
+  // The end it is a level of (0 the start's), and which level.
+  int side = 0;
+  unsigned int level = 0;
+  // Its file's name, in the saved search and in the search made from it;
+  // where the file is (the saved search's folder, or an offload folder its
+  // state names); its bytes.
+  std::string name;
+  std::filesystem::path from;
+  std::uint64_t bytes = 0;
+  // A level of the wall (SavedSide::wall), not of the window.
+  bool wall = false;
+};
+
+// What convertToWindow would make of a saved search that keeps every level
+// (planWindow): the state the search with the window begins with, and the
+// level files it takes, the oldest first (by how far each lies below its
+// end's newest level, the start end's before the goal end's), with what
+// they take as they are and the largest of them.
+struct WindowPlan {
+  SavedSearch state;
+  std::vector<WindowLevel> levels;
+  std::uint64_t bytes = 0;
+  std::uint64_t largest = 0;
+};
+
+// The plan of convertToWindow for the saved search in `full`, nothing
+// written: `full`'s state.bin is read and its level files are looked at
+// (that they are there, and their sizes), no more. Refused as convertToWindow
+// says (Errc::InvalidArgument: not such a search; Errc::IoError: a level it
+// names is missing or cannot be looked at).
+Result<WindowPlan> planWindow(const std::filesystem::path& full, unsigned int window,
+                              unsigned int wallLevels, std::uint64_t problemKey,
+                              std::uint64_t fullKey, std::uint64_t windowKey);
+
 // What convertToWindow put in the folder of the search with a window of
 // levels.
 struct WindowConversion {
@@ -1089,13 +1140,24 @@ struct WindowConversion {
   // of a small piece alone in a cell are one arrangement).
   unsigned int recoded = 0;
   std::uint64_t recodedArrangements = 0;
+  // What the levels written again were in the saved search: their bytes
+  // and their arrangements.
+  std::uint64_t sourceBytes = 0;
+  std::uint64_t sourceArrangements = 0;
+  // How many of the files are levels of the wall (SavedSide::wall), and
+  // whether the search is carried on as the relaxed puzzle's (`wallLevels`
+  // given: each end's SavedSide::carriedFrom is its depth).
+  unsigned int wall = 0;
+  bool carried = false;
 };
 
 // A level file written again in other keys (LevelSearch's recodeLevel): the
-// bytes of the file and the arrangements in it.
+// bytes of the file and the arrangements in it, and the arrangements of the
+// file it was written from.
 struct RecodedLevel {
   std::uint64_t bytes = 0;
   std::uint64_t arrangements = 0;
+  std::uint64_t sourceArrangements = 0;
 };
 
 // How convertToWindow writes the levels of a saved search that keeps every
@@ -1114,6 +1176,11 @@ struct LevelRecode {
   // levels to write again take as they are and those of the largest of
   // them: why they cannot be written (no room on the disk), or nothing.
   std::function<std::optional<std::string>(std::uint64_t bytes, std::uint64_t largest)> room;
+  // When set, told each level once it is written again: which it is, what
+  // it came to, and how many of the levels are written now, of how many.
+  std::function<void(const WindowLevel& level, const RecodedLevel& written, std::size_t done,
+                     std::size_t of)>
+      wrote;
 
   explicit operator bool() const { return static_cast<bool>(write); }
 };
@@ -1132,13 +1199,30 @@ struct LevelRecode {
 // linked or copied, or a state that could not be written); then `windowed`
 // is not left behind. With `recode` each level is written again by it in
 // the window search's keys, neither linked nor copied, once it says there
-// is room for them; a recode that was stopped ends the conversion with
-// Errc::InvalidState, `windowed` not left behind either.
+// is room for them (asked before anything is written); a recode that was
+// stopped ends the conversion with Errc::InvalidState, `windowed` not left
+// behind either.
+//
+// With `wallLevels` (above 0 only with `recode`, into the relaxed puzzle's
+// keys: docs/SLIDE-RELAXED-SWITCH-PLAN.md) the search made is one carried
+// on as the relaxed puzzle's: each end takes its newest `wallLevels` levels
+// in all, or every level it has when it is not that deep, those below the
+// window as its wall (SavedSide::wall), and its SavedSide::carriedFrom is
+// its depth; the state is then BTSLSV08. The levels are taken the oldest
+// first (WindowPlan), so that a stop loses the least work.
+//
+// Nothing of `full` or of its folders in offload folders is ever written,
+// renamed or deleted: its state.bin is read, its level files are looked at,
+// and read (recode), linked or copied from. Every file made is a file of
+// `windowed`.making itself, under a level's own name (a state that names a
+// level by a path is refused: planWindow), and what a conversion that does
+// not end well takes away again is `windowed`.making alone.
 Result<WindowConversion> convertToWindow(const std::filesystem::path& full,
                                          const std::filesystem::path& windowed,
                                          unsigned int window, std::uint64_t problemKey,
                                          std::uint64_t fullKey, std::uint64_t windowKey,
-                                         bool copy, const LevelRecode& recode = {});
+                                         bool copy, const LevelRecode& recode = {},
+                                         unsigned int wallLevels = 0);
 
 // The bytes of the files in `dir` that have another name as well (a hard
 // link to a file of another folder, convertToWindow): deleting them frees
