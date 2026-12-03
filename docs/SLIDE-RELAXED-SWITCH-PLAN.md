@@ -286,6 +286,34 @@ is. Stage 11 is the one change of a default: a new search of the kind it
 names is saved under the ranked search's name, in other files; its moves
 and its answers are the same.
 
+### The one saved search to carry over
+
+The only saved search this plan must carry into the next release is the
+user's Board 1 search (Context). Searches other users saved are not
+considered here; the user will ask when one needs it. That search needs no
+conversion beyond the switch itself: written again whole in ranked keys it
+would read all 851 GB to save about a quarter of the bytes of levels only
+read to trace the path, and it would need room the disk does not have or
+writes into the saved search, which this plan never does.
+
+Two things the stages must keep true for it:
+1. **Board 1 stays paused** (stages 3 and 4). It has no uid (paused before
+   uids), and its folders keep their names only while the file says it is
+   paused (`giveUids`, decision 0044). Every way the switch can end short
+   (refused for room, the guard, a failure, a stop, an abort during the
+   rewrite or the first level) leaves the problem paused with its start
+   pending, as `SlideOutcome::Disk` does today. Otherwise a save of the
+   file and a load give Board 1 a uid, and the 851 GB search is never found
+   again. The carried-on search is named without a uid too (`problemKeyOf`
+   reads uid 0), so the same rule finds it. A test: a problem paused with
+   no uid (made as decision 0044's test makes one) and its full search,
+   through each short ending: still paused, and the file saved and loaded
+   again finds the full search; after a whole switch, the carried-on one.
+2. **The carried-on state can name an offload folder** (stage 3). The run
+   may fill the disk: a carried-on search moves its window's levels as
+   `BTSLSV07` does, so the new signature holds the offload folders too, or
+   one more signature does. The wall is never moved (stage 4).
+
 ## How the search types fit together
 
 The three types Solve offers on a board that fits a grid (`search-type.ts`)
@@ -774,6 +802,11 @@ changed and the runs. Commit message: "Relaxed switch: fixes from audit
 Done (2026-12-02): this file, and the scratch test it rests on
 (`tmp/slide-relax-convert/`, not in the repo).
 
+Amended (2026-12-03): "The one saved search to carry over" under "What is
+built": only the user's Board 1 search is carried over, Board 1 kept paused
+through every short ending of the switch, the offload folder in the new
+state; and the stage 3, 4 and 10 lines that carry it out.
+
 ## Stage 1: the oracle
 
 The claims as a check of the engine's own moves on real boards, in
@@ -895,6 +928,8 @@ tried; no other target's output changed by a byte.
   from such a state refuses with "not built yet" (an assert in dev), so
   that no half-built search can run on such a folder.
 - CLI: `--slide-wall-extra N`; `-h sliding`.
+- "The one saved search to carry over": item 1's paused problem for the
+  switch's own refusals, and item 2's offload folders in the new state.
 
 **Tests** (`test_sliding_saved.cpp`, `[window][carry]`):
 - The folder a switch makes: its name is the Efficiency mode search's
@@ -969,6 +1004,9 @@ regress --tier sliding` and the `[window]` cases are unchanged.
   each end; after the first end's first level and before the second's;
   each carried on to the same levels and meeting. An abort deletes the
   carried-on search and leaves the full one.
+- "The one saved search to carry over", item 1's test: each short ending
+  of the switch and the first level leaves a problem with no uid paused,
+  its search found after a save and a load.
 - The wall's files are gone after each end's first level, and the folder
   then holds what an Efficiency mode search's holds (names and count).
 - ASan on the new cases; TSan on the `[parallel]` ones.
@@ -1339,7 +1377,9 @@ been paused and continued once, the full search can be deleted in the
 Cache Manager: that frees 851 GB, and the carried-on search never reads
 it again. Until then both are kept. If anything is refused or looks
 wrong: pause, delete nothing, and the full search is still the search it
-was.
+was. Board 1 then still shows as paused (it has no uid, and only a paused
+problem keeps its search's name); if it does not, do not save the file,
+and tell the plan's coordinator.
 
 **If the guard is not 0.** The search refuses and deletes only its own
 new folder. Carry on from the CLI with `--slide-wall-extra 2` (one more
