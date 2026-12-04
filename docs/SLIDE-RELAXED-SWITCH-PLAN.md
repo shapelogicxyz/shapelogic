@@ -589,7 +589,7 @@ stage that wrote the code at issue, never to the auditor or the writer.
 - [x] Stage 6b: the saved search deleted once no longer needed (core, engine, API, CLI) — Fable 5.2, xhigh
 - [x] Audit B: stages 5, 6 and 6b — Opus 5.5, a fresh agent, `/code-review high`
 - [x] Stage 7: the app (front end) — Opus 5.5, high
-- [ ] Stage 8: rehearsal at scale; the forecast — Opus 5.5, medium
+- [x] Stage 8: rehearsal at scale; the forecast — Opus 5.5, medium
 - [ ] Audit C: stages 7 and 8; go or no-go — Fable 5.2, a fresh agent, high
 - [ ] Stage 9: decision record, docs, SLIDE-SWITCH-PLAN amended — Opus 5.5, medium
 - [ ] Stage 10: the user's run on the saved search — the user
@@ -2861,6 +2861,148 @@ few percent of Efficiency mode's own at the same depth (or the report
 says what they were and why that is right).
 
 **Commit message.** `Relaxed switch 8: rehearsed on Board 1 and 6 Heart, the forecast for a search 208 moves deep`
+
+Done (2026-12-04): every item run, the guard 0 on every run, no repeat in
+a level older than d - 2 in any run. Release CLI of HEAD 847b611 (`just
+build release`: no work to do), MacBook Air M4, ten threads, the default 2
+GB of memory for the sets and the default disk budget (200 GB); `-d -q
+--solver sliding -o N --nested-slides --optimized-paths --slide-trace`,
+`--slide-max-depth` to stop, each run its own `SHAPELOGIC_SLIDE_DIR` under
+`tmp/slide-relaxed-switch/dirs/`, one run at a time with nothing heavy
+beside it (checked with `ps` before each timed run; the user's idle VM at
+5 to 15% of one core throughout; the App Store agent took one core twice,
+once before item 1, waited out, and once during item 6's first run, which
+is not a timing). Logs, the folder's `du` and the free disk every 5 s, and
+the scripts (`run.sh`, `item1.sh`, `sum1.py`, `levels.py`, `item8.sh`,
+`item8b.sh`, `sum8.py`, `forecast.py`) in `tmp/slide-relaxed-switch/`. The
+folder sizes are `du -sk` divided by 10^6 (a "GB" of 1.024 x 10^9 bytes),
+the level files' sizes the trace's.
+Board 1's search at 140 is named `slide-a331fd2424d070ab`, the name of the
+user's search (the same problem), and its switch makes
+`slide-41a0908a6b7b1e3d`.
+
+| Item | Run | Result |
+|---|---|---|
+| 1 | 6 Heart problem 1 (50), cuts 14, 24, 34, 44 and 25 (start:goal 7:7, 12:12, 17:17, 22:22, 13:12) | H 50 (25 + 25) and a 50-move path proven fewest at every cut; full search 0.03 to 3.8 s, carried on to the path 3.2 to 5.2 s |
+| 1 | problem 2 (56), cuts 16, 28, 38, 50, 29 (8:8, 14:14, 19:19, 24:26, 14:15) | at 8:8 H 55, path 56 ("at most 1 more"); at every other cut H 56, path 56 proven fewest; carried on 6.1 to 9.9 s |
+| 1 | problem 3 (47), cuts 14, 24, 32, 42, 23 (7:7, 12:12, 16:16, 21:21, 12:11) | H 47, path 47 proven fewest at every cut; carried on 2.2 to 4.0 s |
+| 1 | the wall (all 15 runs, both ends; e = 2: d - 2 to d - 5, the guard) | found only at d - 2 (problem 1 at 22:22: start 40,314 two-way + 7,371 one-way, goal 40,316 + 0); d - 3, d - 4 and the guard 0 + 0 every time; the 15 runs 135 s in all |
+| 2 | Board 1, the full search to 140 | 1,099 s (decision 0049: 1,144), 1.63 x 10^9 visited, the folder at its most 14.6 GB (16.4), 12.8 GB at the end, RSS 5.2 GB |
+| 3 | `--slide-carry-check` on it | 10 levels (66 to 70 an end, 66 and 67 the wall), 4.50 GB, room needed 5.64 GB; the folder's listing (names, sizes, times) identical after |
+| 3 | the switch | 57.9 s: 948,469,339 arrangements (4.50 GB) written again as 676,742,064 (2.16 GB), 16.4 million arrangements and 77.7 MB read a second; each level 0.71 (start) or 0.72 (goal) of its arrangements and 0.46 to 0.49 of its bytes (level 70 start: 121,641,768, 567.1 MB to 85,806,673, 271.4 MB); the disk at its most during it the saved search + 2.2 GB |
+| 4 | carried on to 160 | 2,179 s with the switch (levels 2,120 s); levels in the table below; the wall at each end's first level: level 68 (d - 2) start 9,418,147 two-way + 2,071,593 one-way, goal 9,418,147 + 0; level 67 (d - 3) 0 + 0 and the guard (66) 0 + 0 at both ends; the full search deleted by itself at 226 s, after the goal end's first level (13.10 GB freed: the run's folder from 14.8 to 1.7 GB); the folder at its most 15.2 GB with the full search, 6.1 GB after it; RSS 6.3 GB. From the first move to 160: 3,278 s |
+| 5 | Efficiency mode from the start to 160 | 3,336 s (decision 0049: 3,441), the folder at its most 7.5 GB (7.7), RSS 6.6 GB; its levels 141 to 160 2,536 s against the carried-on search's 2,120 s |
+| 6 | a stop and Continue on an APFS clone of the 140 search (`cp -c`) | first run: Ctrl-C does not stop a `-d` sliding run (no handler there; and a background job ignores SIGINT), so it ran to its limit of 142: the switch, the start end's first level (the same counts as 4), stopped between levels with the goal end's first level not made, wall kept, the clone kept. Second run: SIGTERM 30 s into the goal end's first level (the level lost, a stale lock file left). Continue (60 s): the lock taken over, the goal level 71 made again, 87,406,015 arrangements and 1,890,240,492 visited, as in 4; the wall's counts as in 4, the guard 0; the clone deleted by itself (13.10 GB) |
+| 8 | window 4, full search (no `--optimized-paths`), nested slides, both ends: fixtures `layers_blocks` (104 moves, met 72 + 32), `test_sliding_nested` (47), `carried_cells` (10), `relaxed_heart` (3), `shorter_path`, `caterpillar` (2); `swapped_eight` (no solution: the window search ended at 31 an end, as the full one says); `swapped_fifteen` to 60 (30 + 30, 305 s); 6 Heart problems 1, 2, 3 to 34 (17 + 17, 241, 227, 249 s; their full search would meet near 25 an end at about 1.65 a level, beyond any time limit) | the edge count (the trace's `oldest`) 0 at every level of every run; the moves the full search's on every fixture that has a path; switched by links from a full search stopped at 60 (`layers_blocks`, 50:10) and 24 (`test_sliding_nested`, 12:12) with `--slide-window 4 --slide-window-from-saved`: the same meeting (72 + 32, 24 + 23), 104 and 47 moves, the edge 0 |
+
+The carried-on levels from 141 on against Efficiency mode's own at the same
+depth (arrangements; each level's time):
+
+| Level | start: carried / own | goal: carried / own |
+|---|---|---|
+| 71 | 87,542,637 / 100,955,001 = 0.867 (53 / 62 s) | 87,406,015 / 101,644,043 = 0.860 |
+| 72 | 99,959,664 / 115,605,268 = 0.865 | 99,740,787 / 116,518,939 = 0.856 |
+| 74 | 129,811,348 / 151,866,713 = 0.855 | 129,883,073 / 152,890,994 = 0.850 |
+| 76 | 169,625,572 / 199,333,830 = 0.851 | 170,443,740 / 200,553,456 = 0.850 |
+| 78 | 221,470,345 / 261,266,149 = 0.848 | 222,709,523 / 262,801,827 = 0.847 |
+| 80 | 288,980,196 / 342,115,765 = 0.845 (181 / 214 s) | 290,514,625 / 344,164,123 = 0.844 (188 / 222 s) |
+
+Not within a few percent: the carried-on levels are 13 to 16% smaller, a
+little more so with depth, about one level behind the mode's own (a level
+grows 1.14). The edge itself matches: level 70 told relaxed is 0.974
+(start) and 0.992 (goal) of the mode's own level 70 (66 to 69: 0.978 to
+1.008); the first level after it is only 1.02 and 0.99 of the edge, where
+the mode's own grows 1.15. Why that is right: K holds the board's levels
+told relaxed, every arrangement within d moves on the board; the mode's own
+search has every arrangement within d relaxed moves, more of them (relaxed
+moves are shortcuts), so its frontier is further out, and the
+carried-on level n holds arrangements of relaxed distance n or less that
+the mode found earlier, and misses some of relaxed distance n that it finds
+later. That is C4 (DR <= H <= DB) level by level: the carried-on search
+lies between the relaxed puzzle's and the board's, and what it costs a
+level is less than the mode's (2,120 against 2,536 s for 141 to 160), with
+a meeting that may come a move or two later than the mode's own would. A
+filter dropping too much cannot be the cause: it drops only what the wall's
+levels (inside K) hold, the guard was 0, and 6 Heart's paths and H were
+right at every cut. The plan's measurement at 38 (E 1.06 of the mode's
+level, N1 1.15 of E) was at a depth where the two regions differ less.
+
+The first level's repeats in levels older than d - 2: 0 in every run of 1
+(15 runs, both ends: d - 3, d - 4 and the guard d - 5 all 0 + 0) and of 4
+(d - 3 and the guard d - 4 0 + 0 at both ends), and again in 6. All of
+them at d - 2, which a window of 3 (d, d - 1, d - 2) holds: the data
+answer 2 of "The direction after this plan" waits on is in, and allows the
+later switch with the window's 3 levels as its wall on these boards.
+
+**The forecast for the user's search** (`tmp/slide-relaxed-switch/forecast.py`,
+each factor with a low and a high value; mid, then the range):
+- *Arrangements*: the user's levels 100 to 104 are 259.3 GB; at decision
+  0049's 3.87 bytes an arrangement (Board 1 at 70 here: 4.66, falling with
+  depth; taken 3.6 to 4.0) that is 67 x 10^9 (65 to 72), level 104 about
+  8.3 x 10^9 an end. Checked against the user's count: 1.41 x 10^11 visited
+  at growth 1.13 gives 8.1 x 10^9 at level 104.
+- *The switch*: written again about 141 GB (129 to 163): 0.715 of the
+  arrangements stay (stage 8: 0.705 and 0.721, flat from 66 to 70; taken
+  0.70 to 0.73) at about 2.95 bytes (3.16 at 70 here, 2.98 at 90 in 0049).
+  Time 1.1 h at the rate measured here (16.4 million arrangements a
+  second); the levels measured sorted in memory, the user's (20 to 32 GB)
+  sort in runs on the disk, so 1.7 h if that costs half again and 3.7 h if
+  it costs three times: 1 to 4 hours, not measured at that size. The room
+  the switch asks: 259 + 2 x 32.1 = 323 GB (`carryRoomFor`).
+- *Levels 105 and 106*: level 105 about 6.0 x 10^9 an end (5.5 to 6.7):
+  the edge 0.715 of level 104, the first level 1.01 of the edge (0.99 to
+  1.03, measured 1.02 and 0.99), 17.7 GB (15.8 to 20.8), 1.1 h an end (0.95
+  to 1.4) at 0.65 microseconds an arrangement (0.61 to 0.625 measured here
+  at 71 to 80, 0.65 at 90 in 0049; up to 0.75 taken); level 106 about 6.8 x
+  10^9 an end (growth 1.133, 1.125 to 1.14; measured 1.139 to 1.142 at 72
+  to 80), 1.2 h an end (1.1 to 1.6). So the switch and the two first levels
+  of each end take about 6 hours (4 to 10).
+- *The disk*: with the full search kept, the two searches hold about 1,047
+  GB (1,029 to 1,078: 851 + the levels written again + making level 105
+  at 3.1 times its bytes), so the free disk falls from 412 GB to about 216
+  GB (185 to 234) at its lowest, plus the sort's scratch while the switch
+  writes its largest level (under the room check's 64 GB). After both first
+  levels the full search is deleted by itself (851 GB freed) and the folder
+  is about 100 GB (92 to 117: levels 105, 104, 103 of each end).
+- *Depth the disk then allows* (the disk the search may take 412 + 851 -
+  50 GB kept free = about 1,210 GB; the window 5.26 times its newest level
+  and making a level 3.1 times its bytes, or 1 + 2.1/k in k parts, as
+  0049's model): about 242 moves with levels made at once (238 to 246),
+  about 5 days of levels past 208; about 246 with up to 8 parts (242 to
+  250), about 9 days. Two moves an end of uncertainty from the growth alone
+  (0.005 a level moves it 2 to 4 moves, as 0049 says). Decision 0049's
+  model from the first move gave about 234 at 1 TB and 246 at 2 TB; this is
+  deeper for the disk because it starts from the user's real level sizes
+  (below 0049's trend: its "growth 0.005 lower") and the carried-on levels
+  are about 15% under the mode's own. Whether the ends meet before then is
+  not known: H is at most the board's fewest, more than 208.
+
+Item 9: every search folder of the stage deleted (`tmp/slide-relaxed-switch/dirs/`,
+45 folders), each as soon as its numbers were taken: the carried-on search
+of 4 (4.9 GB; its full search, 13.1 GB, deleted by itself), Efficiency
+mode's of 5 (5.6 GB), the clone of 6 with its carried-on search (the clone's
+13.1 GB deleted by itself; the clone shared its blocks with item 2's
+search, so it never took the disk a copy would), the window-4 folders of 8
+(none bigger than a few GB, each deleted after its run), 6 Heart's and the
+fixtures' (deleted by the searches themselves once solved). Free disk (`df`)
+402 GiB at the start, 404 GiB at the end, never below 384 GiB (60 GB was
+the floor kept). The logs and
+scripts in `tmp/slide-relaxed-switch/` stay.
+
+Found on the way, for audit C:
+- The two ends' wall counts on Board 1 are equal: 9,418,147 two-way at
+  level 68 at both ends, and 135,790 found in level 67 at both, though the
+  levels themselves differ (level 71: 87,542,637 and 87,406,015). The
+  counts are made afresh for each end (`SlideWallRepeats`, filled in
+  `step`), and 6 Heart's ends differ (1,229 and 1,232 at 12:12), so
+  probably a symmetry of Board 1's start and goal in the two-way moves;
+  not proven here.
+- `shapelogic_cli -d` has no Ctrl-C pause for a sliding search (only the
+  Panex and `--save` paths install the handler): Ctrl-C kills it, the level
+  under way is lost and a lock file is left (taken over by the next run).
+  The app's Pause is unaffected.
+- The free disk did not rise when item 4 deleted the full search, because
+  item 6's clone shared its blocks; the folder's own `du` shows the 13.1 GB.
 
 ## Audit C: stages 7 and 8; go or no-go
 
