@@ -590,7 +590,7 @@ stage that wrote the code at issue, never to the auditor or the writer.
 - [x] Audit B: stages 5, 6 and 6b — Opus 5.5, a fresh agent, `/code-review high`
 - [x] Stage 7: the app (front end) — Opus 5.5, high
 - [x] Stage 8: rehearsal at scale; the forecast — Opus 5.5, medium
-- [ ] Audit C: stages 7 and 8; go or no-go — Fable 5.2, a fresh agent, high
+- [x] Audit C: stages 7 and 8; go or no-go — Fable 5.2, a fresh agent, high
 - [ ] Stage 9: decision record, docs, SLIDE-SWITCH-PLAN amended — Opus 5.5, medium
 - [ ] Stage 10: the user's run on the saved search — the user
 - [ ] Stage 11: optimized paths in compact keys; the switch as one pass (core, CLI, docs) — Fable 5.2, high
@@ -3040,6 +3040,22 @@ leave to read the user's cache folder.
 **Verdict.** Go, go with fixes, or no-go, with the checklist of stage 10
 corrected to what it found (the room, the times, what to watch).
 
+Audit C (2026-12-04): GO. The carried-on search equals the oracle on Board 1
+(six levels past a 42:42 cut, wall counts included); the equal wall counts at
+both ends and the 13 to 16% gap to Efficiency mode's own levels are properties
+of the board and of C4, not missing arrangements. The real folder was read
+only (carry-check, listing identical before and after). Stage 10 is
+corrected above. Notes for the later stages: sizes in this plan's Context
+are GiB where it says GB (the saved search is 913 GB / 851 GiB; 412 GB
+free was GiB; level 104 is start 31.91 / goal 32.06 GB); the stage 8
+forecast is a little high (level 104 about 7.75 billion an end, 4.19 bytes
+an arrangement; the switch writes about 124 GB; the disk allows about 250
+moves). Low code finding, not fixed: the room advice
+(`carryRoomFor`, `planCarry`) counts a leftover `<name>.making` folder that
+the switch deletes first, so a leftover over about 60 GB grays the question
+though the switch would go through; workaround: delete it in the Cache
+Manager (listed there).
+
 ## Stage 9: decision record, docs, the other plan
 
 **Work.**
@@ -3085,50 +3101,122 @@ the relaxed puzzle").
 ## Stage 10: the user's run on the saved search
 
 No agent runs this. It is done after the branch is merged, the app
-rebuilt (`just build dev` and `release`), and audit C said go. Audit C
-corrects the numbers below.
+rebuilt (`just build dev` and `release`), and audit C said go (it did, on
+2026-12-04). Sizes here are GB of 10^9 bytes, as the app, the engine and
+Finder count them; `du -h` and `df -h` count GiB (the saved search is
+913 GB, 851 GiB).
 
 **Before.**
-1. Nothing else heavy running; the laptop on power; sleep off for the
-   run.
-2. Free disk: at least 330 GB (the plan's sum; audit C's number rules).
-   Today 412 GB.
-3. In a terminal, read only: `SHAPELOGIC_SLIDE_DIR="$HOME/Library/Application
-   Support/ShapeLogic/sliding" build/release/cli/shapelogic_cli
-   --slide-carry-check ... "tmp/Abe.1 to 8 Heart.xmpuzzle"` (audit C gives
-   the full line). Expect: `slide-a331fd2424d070ab`, both ends 104, ten
-   levels to write again, 259 GB.
-4. A copy of `state.bin` of that folder somewhere else (4 KB). The switch
-   never writes there; the copy is for peace of mind.
+1. Nothing else heavy running (the VM shut down: the first levels are
+   expected to take 8 to 12 GB of memory); the laptop on power; sleep off
+   for the run (`caffeinate -dims` in a terminal left open, or the system
+   setting): the app does not hold the computer awake.
+2. Free disk: at least 375 GB (323 GB for the switch and 50 GB left
+   free). On 2026-12-04: 433 GB by `df`, 440 to 444 GB as the app counts
+   it (it counts what macOS frees on demand, as Finder does).
+3. In a terminal, read only, from the repo base:
+   SHAPELOGIC_SLIDE_DIR="$HOME/Library/Application Support/ShapeLogic/sliding" \
+     build/release/cli/shapelogic_cli -d -q --solver sliding -o 0 \
+     --nested-slides --optimized-paths --slide-efficiency \
+     --slide-disk-gb 1000000 --slide-min-free-gb 50 \
+     --slide-carry-check "tmp/Abe.1 to 8 Heart.xmpuzzle"
+   Expect: the saved search in `.../slide-a331fd2424d070ab` (the start end
+   104 moves deep, the goal end 104) carried on from move 208 as the
+   relaxed puzzle's search, in `.../slide-41a0908a6b7b1e3d`; ten levels,
+   100 to 104 of each end (100 and 101 "for the wall"; 104: start 31.91
+   GB, goal 32.06 GB); "10 levels, 259.16 GB as they are, written again:
+   up to 323.28 GB on the disk, of the 390 GB the search may use" (the
+   last number is the free disk less 50 GB); "nothing was searched or
+   written"; no line "no room". Without the two disk options the CLI
+   answers "no room" against its own 200 GB, which is not the app's
+   limit. Audit C ran this line on a copy of the file; anything else from
+   the user's own file: stop, and tell the plan's coordinator.
+4. A copy of that folder's `state.bin` somewhere else (4,108 bytes, of
+   2026-11-24 14:02). The switch never writes there; the copy is for
+   peace of mind.
+5. In the app: View > Manage Cache and Autosave Files lists the paused
+   sliding solve of the puzzle (913 GB), and Problem 1 shows as paused,
+   with Continue. If either is missing, stop: the app is looking at
+   another cache folder, or the file no longer says Board 1 is paused (do
+   not save the file).
 
 **The run.** Open the puzzle in the app, Problem 1, tick Efficiency mode,
-Continue, answer "Carry On in Efficiency Mode". Then, in order:
-- the levels written again, ten of them (stage 8's forecast gives the
-  time; hours, not a day);
-- each end's first level (105): the log's wall counts, the guard 0;
-- from then on an Efficiency mode search, a level at a time.
+and press Continue (never Solve: Solve throws the saved search away).
+The question "Carry On in Efficiency Mode?" says: from move 208 as the
+relaxed puzzle, its 10 newest levels (259 GB) written again, up to 323 GB
+of disk. If Efficiency Mode is grayed for room, press Use Free Space (the
+sliding disk is then held by the free space left, 50 GB, and stays so in
+Settings > Solver); the question comes again with "the search may use
+390 GB". Answer Efficiency Mode. Then, in order:
+- the ten levels written again: "Writing level k of 10 again ...", about
+  1.5 hours (1 to 3). A Pause here throws all of it away: avoid it;
+- about a minute looking for an arrangement both ends hold already;
+- the start end's first level (209 moves): about 1.1 hours (1 to 1.5),
+  about 5.5 billion arrangements, 15 to 16 GB;
+- then the goal end's first level (about 1.1 hours), or first the start
+  end's second (about 1.2 hours: the narrower end goes first, as in the
+  rehearsal);
+- right after the goal end's first level is saved, at 210 or 211 moves,
+  3.5 to 5 hours after Continue (7 at the outside): the full search is
+  deleted by itself;
+- from then on an Efficiency mode search: each level about 1.12 times the
+  one before in size and time (level 106 about 1.2 hours). The disk has
+  room to about 250 moves with levels made at once, about a week of
+  levels; whether the ends meet before that is not known.
 
-**What to check.**
-- The log line of the switch names both ends at 104 and ten files.
-- After the first level of each end, the Details line says 210 moves and
-  "carried on from move 208".
-- Until each end's first level is made, the full search's folder is as
-  it was (851 GB, `state.bin` equal to the copy).
-- After it, the note says the full search was deleted and 851 GB freed,
-  and the Cache Manager no longer lists it.
+**What to check** (View Logs for the lines).
+- The switch's line: "... (the start end 104 moves deep, the goal end
+  104), is carried on as the relaxed puzzle's search with a window of 3
+  levels in .../slide-41a0908a6b7b1e3d, from move 208: ... (10 files, 4
+  of them the wall ...), 259.16 GB and ... arrangements as they were,
+  written again ... as ... arrangements, about 115 to 140 GB".
+- Each end's first-level line: "... looked up, every arrangement of it,
+  in 3 levels below its newest two. Found again ...: level 102: A + B
+  (C); level 101: 0 + 0 (D); level 100, the guard: 0 + 0 (0)". A is
+  several hundred million and has been the same number at both ends at
+  every depth tried on this board (a symmetry of the board); B is 0 at
+  the goal end; D may be any number. What matters: level 101 reads
+  0 + 0, and the guard 0 + 0.
+- The Details line: "N moves deep, carried on in Efficiency mode from
+  move 208. Scanned ... arrangements: the board's to move 208, the
+  relaxed puzzle's after it."
+- Until the goal end's first level is saved, the full search's folder is
+  as it was (913 GB, `state.bin` equal to the copy).
+- The free disk before the deletion: about 265 GB while the last level is
+  written again, about 310 GB after the rewrite, about 260 GB while a
+  first level is made. Under about 150 GB, something is off: Pause.
+- After it: the flash "The search that kept every level is no longer
+  needed: deleted, 913 GB freed"; the note names the folder with 913.37
+  GB; the Cache Manager no longer lists it; about 1,230 GB free, the new
+  search's folder 90 to 115 GB. (With Time Machine's local snapshots the
+  space may show as purgeable for a day; the app counts it as free.)
 
-**After.** Nothing to delete by hand: the carried-on search deletes the
-full search itself once each end has made its first level (stage 6b).
-Until then Abort goes back to it. If anything is refused or looks wrong
-before that point: pause, delete nothing, and the full search is still
-the search it was. Board 1 then still shows as paused (it has no uid, and only a paused
-problem keeps its search's name); if it does not, do not save the file,
+**If it goes wrong.** Before the deletion the full search is the search
+it was, whatever happens below; delete nothing by hand while a solve
+runs.
+
+| What is seen | What it means | What to do |
+|---|---|---|
+| Efficiency Mode grayed, "no room" | the disk limit, or under 375 GB free | Use Free Space, or free disk; then Continue again |
+| The note: "could not be carried on in Efficiency mode ... Nothing was searched" | the switch was refused (room, a file) | paused as before; fix what it names; Continue |
+| A Pause during the rewrite | nothing of the rewrite is kept | Continue asks again and writes all ten again |
+| The app killed, a crash or a power cut during the rewrite | `slide-41a0908a6b7b1e3d.making` is left (up to about 170 GB), and the question counts it against the room | delete it in the Cache Manager (a leftover; safe), then Continue |
+| The same during a first level | the new search is as last saved, the level under way lost | Continue: it goes on in the mode by itself |
+| The note: the guard, "found at least N arrangements in level 100 ... which should hold none" | the wall may be too thin (never seen on a board of 1 or 2 empty cells); the new search is deleted, the paused one kept | do not Abort; tell the plan's coordinator; with the app closed, the line of Before 3 with `--slide-window-from-saved --slide-trace --slide-wall-extra 2` in place of `--slide-carry-check` (levels 99 too: 36.5 GB more read, 360 GB of room, so 410 GB free or less left free; Ctrl-C there kills, it does not pause) |
+| "not searched completely ... disk", paused | a disk stop; the search is saved | free disk or raise the limit; Continue |
+| An error box ("The solver ran out of memory", or other) | the run ended badly | do not save the file, do not press Solve; quit, open the file again (Board 1 paused), Continue; tell the coordinator |
+| The note: the full search "was not deleted: <why>. It is kept as it is" | the new search goes on beside it, to about 226 moves on today's disk | tell the coordinator; once the note has said so, the old folder may be deleted in the Cache Manager |
+
+**Abort.** While the carried-on search is running and the full search is
+still there, Abort throws away only the new search and leaves the solve
+paused with the full search (the question says so). While the solve is
+paused, or after the deletion, Abort throws everything away, as ever.
+Solve instead of Continue, and a solve that finishes, also throw the full
+search away.
+
+**After.** Nothing to delete by hand. Board 1 has no uid: it shows as
+paused or solving throughout; if it ever does not, do not save the file,
 and tell the plan's coordinator.
-
-**If the guard is not 0.** The search refuses and deletes only its own
-new folder. Carry on from the CLI with `--slide-wall-extra 2` (one more
-level an end, 41 GB more read), and tell the plan's coordinator: the
-decision record's measurements then need that line.
 
 ## Stage 11: optimized paths in compact keys; the switch as one pass
 
