@@ -1646,6 +1646,10 @@ class LevelSearch {
     if (carried()) {
       search_.carriedFrom = {fwd_.carriedFrom, bwd_.carriedFrom};
       search_.carriedVisited = carriedVisited_;
+      if (search_.carry != nullptr) {
+        search_.carry->from[0].store(fwd_.carriedFrom, std::memory_order_relaxed);
+        search_.carry->from[1].store(bwd_.carriedFrom, std::memory_order_relaxed);
+      }
     }
   }
 
@@ -4897,6 +4901,15 @@ inline void refuseFromSaved(SlideSearch& search, const std::string& why, bool sa
   }
 }
 
+// Why the saved search in `full` cannot be carried on with a window of
+// levels where a search of its tables goes from the start alone
+// (windowFromSaved's refusal, and slideCarryPlan's).
+inline std::string fromStartAloneWhy(const std::filesystem::path& full) {
+  return "The saved search in " + full.string() +
+         " cannot be carried on with a window of levels: it goes from the start alone, and a "
+         "window needs a search from both ends. It is kept as it is.";
+}
+
 // The search with a window of levels made from the saved search that keeps
 // every level of the name `fullKey` (FromSaved::Full; convertToWindow), in
 // its own folder, for the level search to carry on: its levels linked or
@@ -4916,11 +4929,7 @@ bool windowFromSaved(const NamedSpace<Key>& named, std::uint64_t fullKey, SlideS
     // a search of these tables goes from the start alone, as the saved one
     // did (loose stops, a goal of more than one arrangement, no moves
     // made backwards)
-    refuseFromSaved(search,
-                    "The saved search in " + full.string() +
-                        " cannot be carried on with a window of levels: it goes from the start "
-                        "alone, and a window needs a search from both ends. It is kept as it is.",
-                    true);
+    refuseFromSaved(search, fromStartAloneWhy(full), true);
     return false;
   }
   const auto began = std::chrono::steady_clock::now();
@@ -5008,6 +5017,41 @@ inline std::uint64_t recodeDiskNeed(std::uint64_t bytes, std::uint64_t largest) 
   return bytes + 2 * largest;
 }
 
+// The room check of a switch that writes a saved search's levels again
+// (windowWrittenAgain), and the same sums for the advice Continue gives
+// before it (slideCarryPlan, sliding.resumeAdvice): the disk the levels
+// take while they are written (recodeDiskNeed of their bytes as they are
+// and of the largest), against the disk the search may use in its work
+// folder.
+struct CarryRoom {
+  std::uint64_t need = 0;
+  DiskBudget disk;
+
+  [[nodiscard]] bool fits() const { return need <= disk.bytes; }
+};
+
+inline CarryRoom carryRoomFor(const SlideSearch& search, std::uint64_t bytes,
+                              std::uint64_t largest) {
+  return CarryRoom{recodeDiskNeed(bytes, largest), diskBudgetFor(search.workDir, search.diskBudget)};
+}
+
+// Why a switch that writes levels of `bytes` again in the relaxed puzzle's
+// keys (`relaxed`) or in ranked keys has no room (carryRoomFor), in the
+// words the refusal gives; nothing when it has.
+inline std::optional<std::string> carryRoomWhy(const SlideSearch& search, const CarryRoom& room,
+                                               std::uint64_t bytes, bool relaxed) {
+  if (room.fits()) {
+    return std::nullopt;
+  }
+  const std::string reason = diskBudgetReason(room.disk);
+  return "its newest levels, " + bytesText(bytes) + ", have to be written again in " +
+         (relaxed ? "the relaxed puzzle's keys" : "ranked keys") + ", which takes up to " +
+         bytesText(room.need) + " on the disk, " +
+         (relaxed ? bytesText(room.need - room.disk.bytes) + " " : std::string()) +
+         "more than the " + bytesText(room.disk.bytes) + " the search may use in " +
+         search.workDir + (reason.empty() ? "" : " (" + reason + ")");
+}
+
 // windowFromSaved from the saved search `full` in other keys, its levels
 // written again in `named`'s keys (recodeLevel) on the search's threads:
 // refused before anything is written when the disk the search may take has
@@ -5023,7 +5067,6 @@ template <class Full, class Key>
 bool windowWrittenAgain(const NamedSpace<Full>& full, const NamedSpace<Key>& named,
                         SlideSearch& search, unsigned int wallLevels) {
   const bool relaxed = wallLevels != 0;
-  const std::string keys = relaxed ? "the relaxed puzzle's keys" : "ranked keys";
   std::unique_ptr<ThreadPool> own;
   ThreadPool* pool = search.pool;
   if (pool == nullptr) {
@@ -5041,19 +5084,21 @@ bool windowWrittenAgain(const NamedSpace<Full>& full, const NamedSpace<Key>& nam
   gate.failAt = search.failWriteAt;
   gate.once = search.failWriteOnce;
   LevelRecode recode;
+  // (slideCarryPlan asks the same, for the advice before Continue)
   recode.room = [&](std::uint64_t bytes, std::uint64_t largest) -> std::optional<std::string> {
-    const std::uint64_t need = recodeDiskNeed(bytes, largest);
-    const DiskBudget disk = diskBudgetFor(search.workDir, search.diskBudget);
-    if (need <= disk.bytes) {
-      return std::nullopt;
+    const CarryRoom room = carryRoomFor(search, bytes, largest);
+    std::optional<std::string> why = carryRoomWhy(search, room, bytes, relaxed);
+    if (why) {
+      search.diskHeldToFree = room.disk.heldToFree;
     }
-    const std::string reason = diskBudgetReason(disk);
-    search.diskHeldToFree = disk.heldToFree;
-    return "its newest levels, " + bytesText(bytes) + ", have to be written again in " + keys +
-           ", which takes up to " + bytesText(need) + " on the disk, " +
-           (relaxed ? bytesText(need - disk.bytes) + " " : std::string()) + "more than the " +
-           bytesText(disk.bytes) + " the search may use in " + search.workDir +
-           (reason.empty() ? "" : " (" + reason + ")");
+    return why;
+  };
+  // the level written again, for the progress
+  recode.writing = [&](const WindowLevel& level, std::size_t done, std::size_t of) {
+    if (search.carry != nullptr) {
+      search.carry->writing(static_cast<unsigned int>(level.side), level.level,
+                            static_cast<unsigned int>(done), static_cast<unsigned int>(of));
+    }
   };
   recode.write = [&](const std::filesystem::path& from,
                      const std::filesystem::path& to) -> Result<RecodedLevel> {
@@ -5090,6 +5135,9 @@ bool windowWrittenAgain(const NamedSpace<Full>& full, const NamedSpace<Key>& nam
   const bool made = windowFromSaved(named, full.name, search, recode, wallLevels);
   if (search.pickingUpSince != nullptr) {
     search.pickingUpSince->store(0, std::memory_order_relaxed);
+  }
+  if (search.carry != nullptr) {
+    search.carry->wroteAll();
   }
   return made;
 }
@@ -5297,6 +5345,98 @@ Tabled tableProbe(const SlideBoard& b, const TableForm& form, bool savedOnly,
   return Tabled::Searched;
 }
 
+// What windowFromSaved would make of the saved search `fullKey` for
+// `named`'s search, nothing written (slideCarryPlan): the window, the plan
+// convertToWindow makes (planWindow) and, for levels written again
+// (`recode`), the room check windowWrittenAgain makes, each by the same
+// function. `wallLevels` as windowFromSaved takes it.
+template <class Key>
+void planCarry(const NamedSpace<Key>& named, std::uint64_t fullKey, const SlideSearch& search,
+               SlideCarryOn kind, bool recode, unsigned int wallLevels, SlideCarryPlan& plan) {
+  const std::filesystem::path full = SearchFolder(search.workDir, fullKey).place();
+  plan = SlideCarryPlan{};
+  const unsigned int window = windowOf(named.space, search);
+  if (window == 0) {
+    plan.why = fromStartAloneWhy(full);
+    return;
+  }
+  const Result<WindowPlan> made = planWindow(full, window, wallLevels, named.problemKey, fullKey,
+                                             named.name);
+  if (!made) {
+    plan.why = "The saved search could not be carried on with a window of levels: " +
+               made.error().message + ". It is kept as it is.";
+    return;
+  }
+  plan.carryOn = kind;
+  plan.from = full.string();
+  plan.into = SearchFolder(search.workDir, named.name).place().string();
+  plan.depth = {made->state.side[0].depth, made->state.side[1].depth};
+  plan.bytes = made->bytes;
+  for (const WindowLevel& level : made->levels) {
+    plan.levels.push_back(SlideCarryLevel{level.side, level.level, level.bytes, level.wall});
+  }
+  if (recode) {
+    const CarryRoom room = carryRoomFor(search, made->bytes, made->largest);
+    plan.room = room.need;
+    plan.roomFree = room.disk.bytes;
+    plan.roomWhy = carryRoomWhy(search, room, made->bytes, kind == SlideCarryOn::Relaxed)
+                       .value_or(std::string());
+  }
+}
+
+// What tableSearch with the same arguments would make of a saved search
+// that keeps every level (SlideSettings::windowFromSaved), nothing searched
+// or written: `plan` told where it would make the search with a window from
+// one, and Searched returned where tableSearch would search (carry a saved
+// search on, make one from a saved one, refuse, or begin afresh), as
+// tableProbe answers. Each branch is tableSearch's.
+template <class Key>
+Tabled tableCarry(const SlideBoard& b, const TableForm& form, bool savedOnly,
+                  const SlideSearch& search, SlideCarryPlan& plan) {
+  NamedSpace<Key> named;
+  if (const std::optional<Tabled> no = nameSpace(b, form, named)) {
+    return *no;
+  }
+  std::uint64_t fullKey = 0;
+  switch (savedForWindow(b, named, search, fullKey)) {
+    case FromSaved::Full:
+      planCarry(named, fullKey, search, SlideCarryOn::Linked, false, 0, plan);
+      return Tabled::Searched;
+    case FromSaved::None: {
+      if constexpr (std::is_same_v<Key, std::uint64_t>) {
+        const SlideSpace<Key>& space = named.space;
+        bool found = false;
+        if (space.relaxed) {
+          // NOLINTNEXTLINE(bugprone-unchecked-optional-access): a relaxed space has its model
+          const unsigned int wallLevels = wallLevelsFor(*space.model, search.wallExtra);
+          found = boardFullSaved(b, form, search, [&](const auto& full) {
+            planCarry(named, full.name, search, SlideCarryOn::Relaxed, true, wallLevels, plan);
+          });
+        } else if (space.ranked) {
+          found = unrankedFullSaved(b, form, search, [&](const auto& full) {
+            planCarry(named, full.name, search, SlideCarryOn::Ranked, true, 0, plan);
+          });
+        }
+        if (found) {
+          return Tabled::Searched;
+        }
+      }
+      if (savedOnly) {
+        return Tabled::NoFit;
+      }
+      // refused: nothing saved to carry on
+      return Tabled::Searched;
+    }
+    case FromSaved::Off:
+    case FromSaved::Own:
+      break;
+  }
+  if (savedOnly && !SearchFolder(search.workDir, named.name).exists()) {
+    return Tabled::NoFit;
+  }
+  return Tabled::Searched;
+}
+
 // The 128-bit key: the compiler's own where it has one.
 #ifdef __SIZEOF_INT128__
 using Key128 = WideKey;
@@ -5309,30 +5449,40 @@ extern template Tabled tableSearch<std::uint64_t>(const SlideBoard&, const Table
                                             SlideSearch&, std::vector<SlideState>&);
 extern template Tabled tableProbe<std::uint64_t>(const SlideBoard&, const TableForm&, bool,
                                            const SlideSearch&);
+extern template Tabled tableCarry<std::uint64_t>(const SlideBoard&, const TableForm&, bool,
+                                           const SlideSearch&, SlideCarryPlan&);
 extern template std::optional<Tabled> nameSpace<std::uint64_t>(const SlideBoard&, const TableForm&,
                                                          NamedSpace<std::uint64_t>&);
 extern template Tabled tableSearch<Key128>(const SlideBoard&, const TableForm&, bool,
                                             SlideSearch&, std::vector<SlideState>&);
 extern template Tabled tableProbe<Key128>(const SlideBoard&, const TableForm&, bool,
                                            const SlideSearch&);
+extern template Tabled tableCarry<Key128>(const SlideBoard&, const TableForm&, bool,
+                                           const SlideSearch&, SlideCarryPlan&);
 extern template std::optional<Tabled> nameSpace<Key128>(const SlideBoard&, const TableForm&,
                                                          NamedSpace<Key128>&);
 extern template Tabled tableSearch<BigKey<3>>(const SlideBoard&, const TableForm&, bool,
                                             SlideSearch&, std::vector<SlideState>&);
 extern template Tabled tableProbe<BigKey<3>>(const SlideBoard&, const TableForm&, bool,
                                            const SlideSearch&);
+extern template Tabled tableCarry<BigKey<3>>(const SlideBoard&, const TableForm&, bool,
+                                           const SlideSearch&, SlideCarryPlan&);
 extern template std::optional<Tabled> nameSpace<BigKey<3>>(const SlideBoard&, const TableForm&,
                                                          NamedSpace<BigKey<3>>&);
 extern template Tabled tableSearch<BigKey<4>>(const SlideBoard&, const TableForm&, bool,
                                             SlideSearch&, std::vector<SlideState>&);
 extern template Tabled tableProbe<BigKey<4>>(const SlideBoard&, const TableForm&, bool,
                                            const SlideSearch&);
+extern template Tabled tableCarry<BigKey<4>>(const SlideBoard&, const TableForm&, bool,
+                                           const SlideSearch&, SlideCarryPlan&);
 extern template std::optional<Tabled> nameSpace<BigKey<4>>(const SlideBoard&, const TableForm&,
                                                          NamedSpace<BigKey<4>>&);
 extern template Tabled tableSearch<BigKey<8>>(const SlideBoard&, const TableForm&, bool,
                                             SlideSearch&, std::vector<SlideState>&);
 extern template Tabled tableProbe<BigKey<8>>(const SlideBoard&, const TableForm&, bool,
                                            const SlideSearch&);
+extern template Tabled tableCarry<BigKey<8>>(const SlideBoard&, const TableForm&, bool,
+                                           const SlideSearch&, SlideCarryPlan&);
 extern template std::optional<Tabled> nameSpace<BigKey<8>>(const SlideBoard&, const TableForm&,
                                                          NamedSpace<BigKey<8>>&);
 

@@ -548,8 +548,9 @@ SlideSearch halfSearch(const SlideSearch& whole, HalfMode mode, const std::strin
   half.maxDepth = 0;
   half.onDepth = nullptr;
   half.depthProgress = nullptr;
-  // the whole's halves are told, not a half's
+  // the whole's halves are told, not a half's; nor is a half carried on
   half.halves = nullptr;
+  half.carry = nullptr;
   if (whole.onLevel) {
     half.onLevel = [trace = whole.onLevel, prefix = which + ": "](const std::string& line) {
       trace(prefix + line);
@@ -916,21 +917,31 @@ void joinHalves(const SlideBoard& board, SlideSearch& search, const SlideMeeting
   // resume can check its depths only so far without a search, and a damaged
   // file may still name wrong ones. That saved search is then not carried
   // on: it is kept as it is, as one that cannot be read is (decision 0041).
+  //
+  // A search carried on as the relaxed puzzle's rests on a bound that is
+  // argued, not proven by the search itself (C4, and R3 behind it): a half
+  // or a path that breaks it ends the search in the same way, never the
+  // program, so that the user's long search and its meeting are kept.
+  const auto refuseJoin = [&](const std::string& what) {
+    search.outcome = SlideOutcome::Disk;
+    search.savedUnread = true;
+    search.saved = false;
+    search.error = (folder.empty() ? std::string("The search could not be carried on: ")
+                                   : "The saved search in " + folder +
+                                         " could not be carried on: ") +
+                   what + ". It is kept as it is.";
+    tellLog(search, LogLevel::Error, search.error);
+  };
   const auto asMet = [&](const std::vector<SlideState>& half, bool firstHalf, bool onBoard) {
     const std::size_t moves = firstHalf ? met.fromStart : met.fromGoal;
     if (movesFit(half.size(), moves, onBoard)) {
       return true;
     }
-    SL_ASSERT(search.resumed && !folder.empty());
-    search.outcome = SlideOutcome::Disk;
-    search.savedUnread = true;
-    search.saved = false;
-    search.error = "The saved search in " + folder + " could not be carried on: its two ends met " +
-                   std::to_string(moves) + " moves from the " + (firstHalf ? "start" : "goal") +
-                   ", as its state says, and the " + (firstHalf ? "first" : "second") +
-                   " half of the path has " + std::to_string(half.size() - 1) +
-                   ". It is kept as it is.";
-    tellLog(search, LogLevel::Error, search.error);
+    SL_ASSERT(carried || (search.resumed && !folder.empty()));
+    refuseJoin("its two ends met " + std::to_string(moves) + " moves from the " +
+               (firstHalf ? "start" : "goal") + ", as its state says, and the " +
+               (firstHalf ? "first" : "second") + " half of the path has " +
+               std::to_string(half.size() - 1));
     return false;
   };
 
@@ -1048,10 +1059,18 @@ void joinHalves(const SlideBoard& board, SlideSearch& search, const SlideMeeting
 
   if (!relaxed) {
     SL_ASSERT(onBoard.size() == std::size_t{fewest} + 1);
-  } else if (carried) {
-    // (a path of the board: no fewer than its fewest moves, which H is no
-    // more than, C4)
-    SL_ASSERT(onBoard.size() >= std::size_t{fewest} + 1);
+  } else if (carried && onBoard.size() < std::size_t{fewest} + 1) {
+    // A path of the board has no fewer moves than the board's fewest, which
+    // H is no more than (C4). One shorter breaks that bound: the search ends
+    // with the meeting kept in its folder, and the first half with it, as
+    // the saved search it was carried on from is (refuseJoin).
+    refuseJoin("its two ends met after " + std::to_string(fewest) +
+               " moves, carried on as the relaxed puzzle's from move " +
+               std::to_string(met.carriedFrom[0] + met.carriedFrom[1]) +
+               ", which should be no more than the board's fewest, and the path searched on the "
+               "board through the arrangement they met at has " +
+               std::to_string(onBoard.size() - 1));
+    return;
   }
   if (relaxed && onBoard.size() > std::size_t{fewest} + 1) {
     // More moves than the relaxed puzzle's: the path need not be the
@@ -1216,6 +1235,23 @@ void SlideHalfProgress::begin(unsigned int which, unsigned int ofMoves) {
   depth.store(0, std::memory_order_relaxed);
   since.store(slideClockMs(), std::memory_order_relaxed);
   half.store(which, std::memory_order_release);
+}
+
+void SlideCarryProgress::writing(unsigned int ofSide, unsigned int which, unsigned int done,
+                                 unsigned int of) {
+  side.store(ofSide, std::memory_order_relaxed);
+  level.store(which, std::memory_order_relaxed);
+  written.store(done, std::memory_order_relaxed);
+  levels.store(of, std::memory_order_release);
+}
+
+void SlideCarryProgress::wroteAll() { levels.store(0, std::memory_order_release); }
+
+void SlideCarryProgress::clear() {
+  wroteAll();
+  for (std::atomic<unsigned int>& cut : from) {
+    cut.store(0, std::memory_order_relaxed);
+  }
 }
 
 void SlideHalfProgress::end() {
@@ -1799,6 +1835,81 @@ SlideSavedAs pendingSavedAs(const Puzzle& puzzle, const Problem& problem,
     }
   }
   return saved(false, false) ? SlideSavedAs::Full : SlideSavedAs::None;
+}
+
+SlideCarryPlan slideCarryPlan(const Puzzle& puzzle, const Problem& problem, const Assembly& start,
+                              const SlideSearch& search) {
+  SlideCarryPlan out;
+  const SlideNaming naming = slideNaming(search, search.grid);
+  // what findSlidePath asks before its table searches
+  if (!search.windowFromSaved || search.legacy || !search.resume || !problem.resultValid()) {
+    return out;
+  }
+  const Voxel& tray = problem.resultShape(puzzle);
+  SlideSetup setup;
+  // NOLINTNEXTLINE(bugprone-unchecked-optional-access): a setup that was placed has its goals
+  if (!setup.place(puzzle, problem, start) || setup.goals->all(setup.initial)) {
+    return out;
+  }
+  setup.shapes(tray, naming.nested, naming.grid);
+  // NOLINTNEXTLINE(bugprone-unchecked-optional-access): a setup that was placed has its goals
+  const GoalCheck& goals = *setup.goals;
+  const SlideBoard board{puzzle, problem,       tray,  setup.cells, setup.outlines,
+                         naming, setup.initial, goals, setup.stops};
+  // searchTables, step by step
+  const bool resumeSaved = naming.grid > 1 && !savedFolders(puzzle, problem, search.workDir).empty();
+  if (resumeSaved && naming.relaxed && naming.window != 0 && !savedAsNamed(board, search)) {
+    // a search made from a saved one before such a search was carried on as
+    // the relaxed puzzle's is carried on as it is: nothing is made
+    SlideNaming earlierNaming = naming;
+    earlierNaming.relaxed = false;
+    const SlideBoard earlier{puzzle,  problem,       tray,  setup.cells, setup.outlines,
+                             earlierNaming, setup.initial, goals, setup.stops};
+    SlideSearch asEarlier = search;
+    asEarlier.relaxed = false;
+    if (savedAsNamed(earlier, asEarlier)) {
+      return out;
+    }
+  }
+  for (const SlideAttempt& a : slideAttempts(search, naming.nested, resumeSaved)) {
+    const Tabled done =
+        eachKey(search, a.loose, search.ranked, triesRelaxed(search),
+                [&]<class Key>(std::type_identity<Key>, bool pack, bool ranked, bool relaxed) {
+                  return tableCarry<Key>(board, a.form(pack, ranked, relaxed), a.savedOnly,
+                                         search, out);
+                });
+    if (done == Tabled::Searched) {
+      break;
+    }
+  }
+  return out;
+}
+
+SlideCarryPlan pendingCarryPlan(const Puzzle& puzzle, const Problem& problem,
+                                const SlidingOptions& options) {
+  SlideCarryPlan out;
+  if (problem.getPending().empty() || savedFolders(puzzle, problem, options.workDir).empty()) {
+    return out;
+  }
+  SlidingOptions mode = options;
+  mode.efficiency = true;
+  mode.windowFromSaved = true;
+  const int grid = searchGrid(puzzle, problem, mode);
+  if (!efficiencyApplies(mode, grid)) {
+    return out;
+  }
+  SlideSearch search = slideSearchFor(mode, grid);
+  search.resume = true;
+  for (const PendingAssembly& p : problem.getPending()) {
+    SlideCarryPlan plan = slideCarryPlan(puzzle, problem, p.assembly, search);
+    if (plan.carryOn != SlideCarryOn::None) {
+      return plan;
+    }
+    if (out.why.empty()) {
+      out.why = std::move(plan.why);
+    }
+  }
+  return out;
 }
 
 SlideSearchName searchName(const Puzzle& puzzle, const Problem& problem, const Assembly& start,

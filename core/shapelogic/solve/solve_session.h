@@ -41,6 +41,7 @@
 #include <cstdint>
 #include <deque>
 #include <exception>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -343,6 +344,19 @@ class SolveSession {
   /// the paused state and the saved position, and a stacking search's
   /// saved search (Abort in the original); the problem is unsolved and the
   /// session Idle. Waits for the run to end.
+  ///
+  /// But for one run: a sliding solve carried on in Efficiency mode after a
+  /// pause while a search of it that keeps every level is saved (the switch
+  /// to the window of levels, Continue with efficiency and windowFromSaved,
+  /// or the search it made, carried on). An abort of that run, while it is
+  /// active, cancels only the search with the window (the switch, or the
+  /// search carried on, with what it saved) and keeps the search that keeps
+  /// every level as it was: the solve stays Paused with its start pending,
+  /// as the run would leave it after a pause, and the note says so
+  /// (docs/SLIDE-RELAXED-SWITCH-PLAN.md: a problem paused without a uid
+  /// keeps its saved searches' names only while it is paused). An abort of
+  /// a solve that is paused, with no run active, throws everything away as
+  /// ever, the search that keeps every level too.
   void abort();
 
   /// Waits until the run (if any) has ended.
@@ -502,6 +516,13 @@ class SolveSession {
   void prepareSlideRun(const SolveOptions& o);
   void resetSlideRun(Mode mode);
   void noteSlideRun(const SolveOptions& o);
+  /// Whether an abort that ends this run keeps the problem's saved searches
+  /// that keep every level (SlideRun::keptFull), its start still pending;
+  /// under resultsMutex_.
+  [[nodiscard]] bool abortKeepsFull() const;
+  /// abort() after a run that ended on such an abort: what is left of the
+  /// search with a window goes, the note says what Abort did.
+  void abortKeptFull();
   void slidingProgress(SolveProgress& p, SolveState st, bool stopping) const;
 
   // what is found
@@ -584,6 +605,10 @@ class SolveSession {
   mutable std::mutex logMutex_;
   std::vector<LogLine> log_;
   void addLog(LogLevel level, std::string text);
+  /// For the tests (SolveSessionTestAccess): told each line as it is
+  /// logged, on the thread that logs it, outside logMutex_; set only while
+  /// no run is active. Empty for none.
+  std::function<void(LogLevel, const std::string&)> logHook_;
   mutable std::mutex failureMutex_;
   std::optional<SolveFailure> failure_;
 
@@ -613,6 +638,20 @@ class SolveSession {
     /// The half of its path the run's slide search makes once its two ends
     /// met (SlideSearch::halves).
     sliding::SlideHalfProgress halves;
+    /// The levels the switch of a search carried on as the relaxed puzzle's
+    /// writes again, and that search's cuts (SlideSearch::carry). Cleared
+    /// as a run begins.
+    sliding::SlideCarryProgress carry;
+    /// The problem's saved searches that keep every level, as a run in
+    /// Efficiency mode carried on after a pause found them (a search with a
+    /// window made, or to be made, from one: the switch, or the search it
+    /// made); empty for any other run. An abort of such a run cancels that
+    /// search and keeps these (endRun, abort()). Written by launch() before
+    /// the run's thread starts.
+    std::vector<std::string> keptFull;
+    /// The run ended on an abort that kept `keptFull` (endRun): paused, its
+    /// start pending, for abort() to tidy up after.
+    std::atomic<bool> abortKept{false};
     /// The slide searches under way, and what one does once the run is
     /// stopped (what it writes as it saves itself).
     std::atomic<unsigned int> searching{0};

@@ -215,8 +215,16 @@ void SolveSession::abort() {
 
   const std::lock_guard<std::mutex> control(controlMutex_);
   joinRunner();
+  // The run was carried on in Efficiency mode beside the problem's saved
+  // search that keeps every level, and ended on this abort as after a
+  // pause (endRun): only the search with a window is thrown away.
+  if (slide_.abortKept.exchange(false, std::memory_order_acq_rel)) {
+    abortKeptFull();
+    return;
+  }
   // A run that ended on its own before it saw the request ends Paused,
   // Finished or Error: it is thrown away all the same.
+  slide_.carry.clear();
   {
     const std::lock_guard<std::mutex> lock(resultsMutex_);
     problem_.removeAllSolutions();
@@ -758,7 +766,23 @@ void SolveSession::assembleAndTakeApart(const Plan& plan) {
 
 void SolveSession::endRun(RunEnd end) {
   const std::uint64_t ms = runMs();
-  const StopKind stop = runStopKind();
+  StopKind stop = runStopKind();
+
+  // A sliding solve carried on in Efficiency mode beside its saved search
+  // that keeps every level: the abort canceled the search with a window
+  // (the level search threw it away), and the solve ends as after a pause,
+  // its start pending and that saved search kept (abort() tidies up).
+  if (stop == StopKind::Abort) {
+    bool keep = false;
+    {
+      const std::lock_guard<std::mutex> lock(resultsMutex_);
+      keep = abortKeepsFull();
+    }
+    if (keep) {
+      slide_.abortKept.store(true, std::memory_order_release);
+      stop = StopKind::Pause;
+    }
+  }
 
   if (stop == StopKind::Abort) {
     {
@@ -1237,6 +1261,9 @@ std::optional<SolveFailure> SolveSession::failure() const {
 }
 
 void SolveSession::addLog(LogLevel level, std::string text) {
+  if (logHook_) {
+    logHook_(level, text);
+  }
   const std::lock_guard<std::mutex> lock(logMutex_);
   // a caller that never takes them keeps the newest few thousand
   constexpr std::size_t kMaxLogLines = 4096;

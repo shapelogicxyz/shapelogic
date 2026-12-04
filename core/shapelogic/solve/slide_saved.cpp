@@ -905,6 +905,9 @@ Result<WindowConversion> convertToWindow(const std::filesystem::path& full,
     out.wall += level.wall ? 1 : 0;
     if (recode) {
       // in the window search's keys: a file of its own
+      if (recode.writing) {
+        recode.writing(level, done, plan.levels.size());
+      }
       const Result<RecodedLevel> written = recode.write(from, to);
       if (!written) {
         // (stopped: Errc::InvalidState, for the caller to tell from a failure)

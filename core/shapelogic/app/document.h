@@ -678,6 +678,14 @@ class Document {
   [[nodiscard]] Result<sliding::SlideSavedAs> slideSavedAs(
       Id problem, const sliding::SlidingOptions& options) const;
 
+  /// What Continue in Efficiency mode (efficiency and windowFromSaved) would
+  /// make of a sliding problem's paused search that keeps every level
+  /// (sliding::pendingCarryPlan, sliding.resumeAdvice), nothing written.
+  /// `options` are the solve's. Nothing (SlideCarryOn::None) while the
+  /// problem's run is active, and on the other grids.
+  [[nodiscard]] Result<sliding::SlideCarryPlan> slideCarryPlan(
+      Id problem, const sliding::SlidingOptions& options) const;
+
   /// Whether Continue would search a sliding problem all over again, as
   /// Solve would (sliding::pausedWithNothingSaved): paused with its starts
   /// waiting, none searched to its end, and no search of them saved in

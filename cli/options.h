@@ -133,6 +133,11 @@ struct Options {
   /// search is carried on as the relaxed puzzle's: the levels each end
   /// takes past those its first level can come back to (1: the guard)
   unsigned int slideWallExtra = 1;
+  /// --slide-carry-check: with --slide-window N or --slide-efficiency, what
+  /// --slide-window-from-saved would make of each start's saved search
+  /// that keeps every level, told and nothing more: nothing searched or
+  /// written (implies -d)
+  bool slideCarryCheck = false;
   /// --slide-efficiency: Efficiency mode (SlidingOptions::efficiency): with
   /// --nested-slides on a grid, a window of 3 levels, ranked keys, the
   /// relaxed puzzle and levels made in parts as the disk needs

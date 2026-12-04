@@ -503,12 +503,53 @@ def test_sliding() -> None:
         kept = folders()
         check("a board of cells saved with every level kept", j.get("cut") == 1 and
               j.get("saved") is True and len(kept) == 1, f"{r.returncode} {r.stdout!r}")
+
+        # (stage 6) --slide-carry-check: what --slide-window-from-saved would
+        # make of it, told, in text and in JSON, and nothing written: every
+        # file and folder under the work folder, the folder itself too, by
+        # name, size and modification time, as it was
+        def tree() -> list[tuple[str, int, int]]:
+            root = Path(tmp)
+            return sorted([(".", 0, root.stat().st_mtime_ns)] +
+                          [(str(f.relative_to(root)), f.stat().st_size if f.is_file() else 0,
+                            f.stat().st_mtime_ns) for f in root.rglob("*")])
+
+        before = tree()
+        name = next(iter(kept))
+        r = slide("--slide-efficiency", "--slide-carry-check")
+        j = json.loads(r.stdout) if r.returncode == 0 else {}
+        plan = (j.get("carryCheck") or [{}])[0]
+        check("--slide-carry-check --json", plan.get("carryOn") == "relaxed" and
+              plan.get("from") == str(Path(tmp) / name) and plan.get("depth") == [1, 1] and
+              len(plan.get("levels", [])) == 4 and
+              plan.get("bytes") == sum(level["bytes"] for level in plan["levels"]) and
+              plan.get("room", 0) > plan.get("bytes", 0) and plan.get("roomWhy") is None and
+              plan.get("why") is None, f"{r.returncode} {r.stdout!r} {r.stderr[-400:]!r}")
+        r = subprocess.run([str(CLI), "-q", "--nested-slides", "--optimized-paths", "--slide-efficiency",
+                            "--slide-carry-check", str(heart)], capture_output=True, text=True,
+                           timeout=300, env=env)
+        check("--slide-carry-check told", r.returncode == 0 and
+              f"carry check: the saved search in {Path(tmp) / name} (the start end 1 moves deep, the "
+              "goal end 1) would be carried on from move 2 as the relaxed puzzle's search, its "
+              "newest levels written again in the relaxed puzzle's keys, in " in r.stdout and
+              "carry check: level 1 of the goal end, " in r.stdout and
+              "carry check: 4 levels, " in r.stdout and
+              "carry check: nothing was searched or written\n" in r.stdout and
+              "solutions" not in r.stdout, f"{r.returncode} {r.stdout!r} {r.stderr[-400:]!r}")
+        r = slide("--slide-efficiency", "--slide-carry-check", "--slide-disk-gb", "0.0000001")
+        j = json.loads(r.stdout) if r.returncode == 0 else {}
+        plan = (j.get("carryCheck") or [{}])[0]
+        check("--slide-carry-check, no room", plan.get("carryOn") == "relaxed" and
+              "have to be written again in the relaxed puzzle's keys" in (plan.get("roomWhy") or ""),
+              f"{r.returncode} {r.stdout!r}")
+        check("--slide-carry-check writes nothing", tree() == before, f"{before} {tree()}")
         r = slide("--slide-efficiency", "--slide-window-from-saved", "--slide-wall-extra", "0",
                   "--slide-max-depth", "2", "--slide-trace")
         j = json.loads(r.stdout) if r.returncode == 0 else {}
         now = folders()
         made = [name for name in now if name not in kept]
         check("--slide-efficiency --slide-window-from-saved, the relaxed puzzle's search made",
+              j.get("carriedFrom") == [1, 1] and "wall" not in j and
               j.get("cut") == 1 and j.get("saved") is True and j.get("fromSaved") == 1 and
               "is carried on as the relaxed puzzle's search with a window of 3 levels in " in r.stderr and
               ", from move 2: " in r.stderr and len(made) == 1 and
@@ -554,6 +595,64 @@ def test_sliding() -> None:
               in r.stdout and "1 solutions" in r.stdout and
               "moves in the relaxed puzzle" not in r.stdout,
               f"{r.returncode} {r.stdout!r} {r.stderr[-600:]!r}")
+    # (stage 6) the switch's lines: a deeper board of cells (the unit tests'
+    # deep cell board, 10 moves), saved 3 moves deep at each end, carried on
+    # as the relaxed puzzle's from move 6 and a level more at each end: the
+    # line that says so, and what each end's first level found again in the
+    # levels taken along (the wall's counts by level), in text and in JSON
+    cells = PUZZLES / "sliding" / "slide_carried_cells.xmpuzzle"
+    for as_json in (False, True):
+        with tempfile.TemporaryDirectory() as tmp:
+            env = {**ENV, "SHAPELOGIC_SLIDE_DIR": tmp}
+
+            def deep(*args: str) -> subprocess.CompletedProcess[str]:
+                return subprocess.run([str(CLI), "--json" if as_json else "-d", "--nested-slides",
+                                       "--slide-grid", "3", *args, str(cells)],
+                                      capture_output=True, text=True, timeout=300, env=env)
+
+            r = deep("--slide-max-depth", "6")
+            full = [d.name for d in Path(tmp).iterdir() if d.is_dir()]
+            check("the deep cell board saved 6 moves deep", r.returncode == 0 and len(full) == 1,
+                  f"{r.returncode} {r.stdout!r} {r.stderr[-400:]!r}")
+            r = deep("--slide-efficiency", "--slide-window-from-saved", "--slide-max-depth", "8")
+            if as_json:
+                j = json.loads(r.stdout) if r.returncode == 0 else {}
+                wall = j.get("wall") or []
+                check("the switch's JSON", j.get("fromSaved") == 1 and j.get("carriedFrom") == [3, 3] and
+                      sorted(w["end"] for w in wall) == ["goal", "start"] and
+                      all(w["cut"] == 3 and [lv["level"] for lv in w["levels"]] == [1, 0] and
+                          all(set(lv) == {"level", "twoWay", "oneWay", "inLevel"} for lv in w["levels"])
+                          for w in wall), f"{r.returncode} {r.stdout!r} {r.stderr[-400:]!r}")
+            else:
+                check("the switch's lines", r.returncode == 0 and
+                      "carried on as the relaxed puzzle's search with a window of 3 levels from move "
+                      f"6 (the start end 3 moves deep, the goal end 3) of the saved search in "
+                      f"{Path(tmp) / full[0]}, which is left as it is\n" in r.stdout and
+                      "wall: the start end's first level, 4 moves deep there, found again in the "
+                      "levels taken along: level 1: " in r.stdout and
+                      "wall: the goal end's first level, 4 moves deep there, found again in the "
+                      "levels taken along: level 1: " in r.stdout and
+                      " two-way, " in r.stdout and " one-way; level 0: " in r.stdout,
+                      f"{r.returncode} {r.stdout!r} {r.stderr[-400:]!r}")
+    # what --slide-carry-check asks for, and what it refuses
+    with tempfile.TemporaryDirectory() as tmp:
+        env = {**ENV, "SHAPELOGIC_SLIDE_DIR": tmp}
+        r = subprocess.run([str(CLI), "-q", "--nested-slides", "--optimized-paths", "--slide-efficiency",
+                            "--slide-carry-check", str(heart)], capture_output=True, text=True,
+                           timeout=300, env=env)
+        check("--slide-carry-check with nothing saved", r.returncode == 0 and
+              "carry check: nothing to carry on: no search of this start is saved" in r.stdout and
+              not any(Path(tmp).iterdir()), f"{r.returncode} {r.stdout!r}")
+    for args, text in ((["--slide-carry-check"], "--slide-carry-check needs --slide-window N or "
+                                                  "--slide-efficiency"),
+                       (["--slide-efficiency", "--slide-carry-check", "--restart"],
+                        "--slide-carry-check writes nothing, and --restart and --save do")):
+        r = run(*args, heart)
+        check(f"refused: {args}", r.returncode == 2 and text in r.stderr, r.stderr)
+    r = run("--slide-carry-check", CUBE)
+    check("--slide-carry-check on a brick puzzle", r.returncode == 2 and
+          "--slide-carry-check is for sliding puzzles; this is a brick puzzle" in r.stderr, r.stderr)
+    check("--slide-carry-check in the help", "--slide-carry-check\n" in run("-h", "sliding").stdout)
     for bad in ("17", "x"):
         r = run("--slide-wall-extra", bad, heart)
         check(f"--slide-wall-extra {bad}", r.returncode == 2 and

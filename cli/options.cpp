@@ -276,6 +276,16 @@ void usage(HelpKind kind) {
         "          and in no newer level ends the search before that level is kept:\n"
         "          the carried-on search is deleted, the saved search is left as it\n"
         "          is, and the tool says to carry it on with N one higher.\n"
+        "  --slide-carry-check\n"
+        "          with --slide-window N or --slide-efficiency, in place of\n"
+        "          --slide-window-from-saved: what that would make of each start's\n"
+        "          search saved keeping every level, and nothing more (implies -d):\n"
+        "          the folder found, how deep each end is, what it would be carried\n"
+        "          on as (the relaxed puzzle's search, ranked keys, or links to its\n"
+        "          files), the levels it would take with their bytes, and the room\n"
+        "          writing them again needs against the disk the search may use.\n"
+        "          Nothing is searched or written, not even the lock of the\n"
+        "          problem's searches; with --json one object, \"carryCheck\".\n"
         "  --slide-ranked\n"
         "          with --optimized-paths, on a board of grid cells (blocks that fill\n"
         "          whole cells, small pieces that sit inside one cell each): an\n"
@@ -618,6 +628,9 @@ std::optional<int> parseArgs(int argc, char** argv, Options& o) {
       o.slideMeetingOnly = true;
     } else if (a == "--slide-window-from-saved") {
       o.slideWindowFromSaved = true;
+    } else if (a == "--slide-carry-check") {
+      o.slideCarryCheck = true;
+      o.disassemble = true;
     } else if (a == "--slide-ranked") {
       o.slideRanked = true;
     } else if (a == "--slide-relaxed") {

@@ -290,6 +290,11 @@ TEST_CASE("api tables: every Names table is the schema's enum", "[engine][api]")
       "types.json#/$defs/ArrayRef/properties/type",
       // a paused search's mode, from one switch (methods_sliding.cpp's slideSavedAsName)
       "sliding.json#/methods/sliding.resumeAdvice/result/properties/savedAs",
+      // what Continue in Efficiency mode would make of it, from one switch
+      // (methods_sliding.cpp's slideCarryOnName)
+      "sliding.json#/methods/sliding.resumeAdvice/result/properties/carryOn",
+      // progressJson's slideRewrite: an end, from a number (convert_solve.cpp)
+      "types.json#/$defs/SolveProgress/properties/slideRewrite/oneOf/0/properties/end",
       // fitJson, progressJson's stopKind, slidePhaseJson and slideHalf, failureJson,
       // solutionRow (convert.cpp)
       "types.json#/$defs/FitStats/properties/verdict",

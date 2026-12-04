@@ -10,6 +10,9 @@
 
 #include <atomic>
 #include <cstdint>
+#include <functional>
+#include <mutex>
+#include <string>
 #include <utility>
 
 namespace sl {
@@ -36,6 +39,24 @@ struct SolveSessionTestAccess {
   // clock and never cleared it (between two runs only).
   static void resumeThrew(SolveSession& s) {
     s.slide_.pickingUpSince.store(1, std::memory_order_relaxed);
+  }
+
+  // Told each line the session logs, on the thread that logs it (between
+  // two runs only; empty for none).
+  static void onLog(SolveSession& s, std::function<void(LogLevel, const std::string&)> hook) {
+    s.logHook_ = std::move(hook);
+  }
+
+  // An abort asked of the run under way as abort() asks it, from any
+  // thread, without waiting for the run to end: abort() called once it has
+  // ended does the rest.
+  static void requestAbort(SolveSession& s) {
+    StopSource stop;
+    {
+      const std::lock_guard<std::mutex> lock(s.runMutex_);
+      stop = s.runStop_;
+    }
+    stop.request(StopKind::Abort);
   }
 };
 

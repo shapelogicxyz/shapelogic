@@ -558,7 +558,7 @@ stage that wrote the code at issue, never to the auditor or the writer.
 - [x] Stage 4: the first level, the wall, carrying on (core) — Fable 5.2, xhigh
 - [x] Audit A: stages 1 to 4 — Fable 5.2, a fresh agent, high
 - [x] Stage 5: the meeting, the halves, the words (core, session) — Opus 5.5, high
-- [ ] Stage 6: engine, API, CLI — Opus 5.5, high
+- [x] Stage 6: engine, API, CLI — Opus 5.5, high
 - [ ] Audit B: stages 5 and 6 — Opus 5.5, a fresh agent, `/code-review high`
 - [ ] Stage 7: the app (front end) — Opus 5.5, high
 - [ ] Stage 8: rehearsal at scale; the forecast — Opus 5.5, medium
@@ -1938,6 +1938,161 @@ regress-text --tier sliding` unchanged.
 is fresh; the contract's coverage check passes.
 
 **Commit message.** `Engine: a full search carried on as the relaxed puzzle's (resumeAdvice.carryOn, slideCarriedFrom, --slide-carry-check)`
+
+Done (2026-12-03): as planned, with the coordinator's two additions (an
+Abort that keeps the paused search; the bound of the halves a refusal, not
+an assert) and what the plan left open said below.
+- The advice, by the switch's own sums: `slideCarryPlan` (and
+  `pendingCarryPlan` for a paused solve, `Document::slideCarryPlan`) goes
+  through `findSlidePath`'s attempts as `searchTables` does (the earlier
+  switch's search, `slideAttempts`, `eachKey`) with `tableCarry`, which takes
+  each of `tableSearch`'s branches and, where it would make the window,
+  `planCarry`: the same `planWindow` and, for levels written again, the room
+  check the switch makes, now one function both call (`carryRoomFor`,
+  `carryRoomWhy`, `recode.room` in `windowWrittenAgain`). Nothing is written:
+  the state is read, the level files looked at. `SlideCarryPlan`: `carryOn`
+  (`SlideCarryOn` none, relaxed, ranked, linked), the saved search and the
+  folder it would make, the depths, the levels in the order written (end,
+  level, bytes, wall), their bytes, the room needed and free, why it lacks
+  room (the refusal's own words) and, with none, why (a refusal's words).
+- API: `sliding.resumeAdvice` gets `carryOn` (with the options' efficiency
+  and windowFromSaved taken as on) and `carry` (`from`, `levels`,
+  `wallLevels`, `bytes`, `room`, `roomFree`, `roomWhy`; null with none);
+  `SolveProgress.slideCarriedFrom` (the cuts, from the search's take-up, kept
+  while paused, cleared by an abort, a guard refusal and a new run) and
+  `slideRewrite` (`end`, `level`, `written`, `levels`: the level the switch
+  writes again, `SlideCarryProgress` told through `LevelRecode::writing`);
+  the descriptions of `efficiency` and `windowFromSaved` rewritten (the
+  relaxed switch, the room refusal, Abort). `test_api_tables` lists the two
+  new enums (each from one switch). `web/src/demo/main.ts` gets the two new
+  progress fields as null: the generated type requires them and
+  `just app-check` failed without (the one change in `web/` beside the
+  generated file).
+- CLI: `--slide-carry-check` (with `--slide-window N` or
+  `--slide-efficiency`; implies `-d`; refused with `--restart` or `--save`):
+  for each start, the folder found, the depths, what it would be carried on
+  as, each level with its bytes (the wall's marked), the bytes and the room
+  against the disk the search may use, why not; `--json` one object
+  `{"carryCheck":[...]}`. It takes no lock file (the only write a solve's
+  setup makes) and the search writes nothing. The switch's lines: "carried
+  on as the relaxed puzzle's search ... from move N (the start end a moves
+  deep, the goal end b)" and a `wall:` line for each end's first level (each
+  level looked in, two-way and one-way, the guard marked); `--json`
+  `"carriedFrom"` and `"wall"` (end, cut, guard, levels with `twoWay`,
+  `oneWay`, `inLevel`). `-h sliding` has the option.
+- (a) Abort. `SlideRun::keptFull`: at a Continue (Mode::Resume) of a sliding
+  solve with Efficiency mode applying, the problem's saved searches that
+  keep every level (state with no window and no meeting). An abort that ends
+  such a run, the start still pending, ends it as a pause (`endRun`:
+  `abortKeepsFull`, `abortKept`), and `abort()` then deletes the problem's
+  other saved searches (what is left of the search with the window: the
+  level search already deleted its own on the abort) and keeps those, the
+  solve Paused with its position and start, the note "The search carried on
+  in Efficiency mode was aborted and deleted. The paused search it was
+  carried on from is kept as it was, and the solve stays paused: Continue
+  carries it on, and Abort now throws it away." What Abort means now:
+  1. a run carried on in Efficiency mode after a pause while a search of
+     the problem that keeps every level is saved (the switch's run, at any
+     moment: before the switch, while its levels are written again, in the
+     levels of the search carried on, in its halves; and any later run of
+     that search while the full one is saved): cancels that run's search
+     with a window, keeps the full search, the solve stays paused;
+  2. a solve merely paused (no run active), whatever is saved beside it:
+     throws everything away as ever, the full search too;
+  3. any other run: as ever.
+  A run that ended on its own before it saw the abort (finished, or paused
+  for the disk) is thrown away as ever. `SolveSessionTestAccess` gets
+  `onLog` (a hook in `addLog`, set only between runs) and `requestAbort`.
+- (b) `joinHalves`: a carried-on path on the board shorter than H (C4) is now
+  the refusal a saved search that cannot be carried on gets (`refuseJoin`:
+  Disk, `savedUnread`, the meeting and its first half kept, "... could not
+  be carried on: its two ends met after H moves, carried on as the relaxed
+  puzzle's from move M, which should be no more than the board's fewest, and
+  the path searched on the board through the arrangement they met at has
+  P. It is kept as it is."); `asMet`'s own assert is held to searches not
+  carried on (a carried-on half that breaks its bound takes the same
+  refusal). An `SL_ASSERT` there threw `InternalError`, which the session
+  takes for a failed run (`failRun`): the solve thrown away, so a problem
+  without a uid would lose its saved searches' names.
+- Decided here, the plan being silent: `carryOn` for linked and ranked
+  switches too (the plan named them); `roomWhy` the refusal's reason text;
+  the cuts in the progress kept while paused (the Details line of stage 7
+  can read them while a run has taken the search up since the app started;
+  before that, `resumeAdvice`'s `savedAs` efficiency); the new fixture
+  `tests/data/puzzles/sliding/slide_carried_cells.xmpuzzle` (the unit tests'
+  deep cell board, written by `savePuzzle`), the only fixture whose carried-on
+  search makes a first level at each end, for the CLI's `wall:` lines (it is
+  in no regression corpus and no sweep). docs/ARCHITECTURE.md was 506 prose
+  lines (over the map test's 500, from stages 4 and 5: the web unit test
+  failed on it); the halves' rule is now two long items, 497.
+
+Tests (`[carry]`; three new cases in `test_sliding_saved.cpp`, contract and
+CLI checks):
+- "what a switch would make of a saved search is told before it with
+  nothing written": the deep cell board's relaxed switch (the plan's
+  folder, depths, levels with a wall, bytes, room; then the switch itself:
+  the levels its log says it writes are the plan's, in the plan's order, its
+  folder holds the plan's files and `state.bin`, `SlideCarryProgress` the
+  cuts), no room (the plan's `roomWhy` is the refusal's reason, word for
+  word), the linked window, the ranked window on `pocketBoard(1132)`, a
+  level missing (the plan's `why` is the refusal's error), nothing saved,
+  nothing once made; the whole work folder (names, sizes, modification
+  times, folders' too) as it was after every look.
+- "a carried-on meeting whose path on the board is shorter than its moves
+  is refused": mini heart 20 from 7 moves, paused in its first half, the
+  meeting's state made to say 24 moves: refused with the words, the meeting
+  and the full search kept, refused the same again.
+- Session: "abort while a paused search is carried on in Efficiency mode
+  keeps it" (a problem without a uid): an abort right after Continue asked
+  for the switch, while the levels are written again (after the first,
+  through a log hook), in the first levels of the search carried on (the run
+  that made it, and a later run in the mode alone): each time paused, the
+  start pending, no uid, the note, the full search's folder identical, the
+  file saved and loaded finding it alone (`pendingCarryPlan` relaxed again);
+  then the solve merely paused with both searches saved: Abort throws both
+  away, Idle.
+- Contract: `sliding_carried_on_as_relaxed` (the heart paused out of disk
+  with both ends a move deep: `carryOn` relaxed, `carry` with no room and
+  then with room, the same with windowFromSaved, none without nested slides,
+  the folder's files as they were; carried on to the board's 3 moves,
+  `slideCarriedFrom` the cuts, `slideRewrite` as told); the earlier
+  `resumeAdvice` checks with `carryOn` none and `carry` null (nothing paused,
+  the search v1.8.1 saved from the start alone). CLI: the check in text and
+  JSON, no room, the work folder's every file and folder (and itself) by
+  name, size and modification time before and after the three checks; with
+  nothing saved; refusals; help; the switch's JSON `carriedFrom`; on
+  `slide_carried_cells` the switch's line and the `wall:` lines, and in JSON
+  `wall`.
+- Shown to fail without the change: `abortKeepsFull` false (the abort case:
+  the full search gone, the problem unsolved); the old `SL_ASSERT` (the
+  refusal case: `InternalError` thrown out of `findSlidePath`); the plan
+  taking one wall level fewer (the plan case: the levels and the order
+  differ).
+
+Runs (2026-12-03, MacBook Air M4, one at a time):
+- the sliding unit filter of rule 4 in 8 shards, dev: 62 s (50 to 80
+  expected), 249 cases, all passed; `[api]` and `[session]~[slow]`: 5 and 72
+  cases, passed; the abort case 15 times in dev and 5 under TSan: passed;
+- the `[slow]` cases of `[window]`, `[carry]`, `[offload]`, `[parts]`,
+  `[relaxed]`, `[cells]`, one process: 297 s, 16 cases, all passed;
+- the three new cases and `[api]` under the Address and UB sanitizers: 5 s,
+  clean; the three new cases (all `[parallel]`) under ThreadSanitizer: 5 s,
+  clean;
+- `ctest --preset dev -R "^(contract|cli|api-docs)"`: 56 s (54 expected), 3
+  of 3 passed;
+- `just regress --tier sliding`: 57 s (54 expected), 25 of 25 match; `just
+  regress-text --tier sliding`: 261 s (255 expected), 170 of 170 match;
+- `just check-names` and `just check` on the 13 changed sources: clean,
+  133 s;
+- `just app-check` (after `just app-install`, the worktree had no packages):
+  20 s (16 expected), clean; `just app-test`: 50 s (50 expected), 1020
+  passed (the first run failed on a British spelling in a comment and the map's
+  prose count, both fixed).
+Not run: `just test-all`, the whole of `just test-asan` and `just
+test-tsan`, the e2e specs (rule 4; nothing of the app's screens changed).
+Left for stage 7: the app's words for `carryOn`, `slideRewrite`, the cuts
+and Abort; `cache-files.ts` and `BTSLSV08`, `09`; the site's demo is stale
+by this stage's change of `api/` and `web/src` (`just site-demo`).
 
 ## Audit B: stages 5 and 6
 

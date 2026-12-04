@@ -10,6 +10,7 @@
 #include "shapelogic/model/puzzle.h"
 #include "shapelogic/model/sliding.h"
 #include "shapelogic/model/solution.h"
+#include "shapelogic/solve/slide_store.h"
 #include "shapelogic/solve/solve_session_internal.h"
 
 #include <algorithm>
@@ -209,6 +210,55 @@ void SolveSession::resetSlideRun(Mode mode) {
   slide_.resume = mode == Mode::Resume;
   slide_.diskHalted = false;
   slide_.savePointCut = false;
+  slide_.carry.clear();
+  slide_.abortKept.store(false, std::memory_order_relaxed);
+  // Carried on in Efficiency mode after a pause: the saved searches of the
+  // problem that keep every level, which such a run makes its search with
+  // a window from (or made it from), and which its abort keeps (abort()).
+  slide_.keptFull.clear();
+  if (sliding_ && mode == Mode::Resume &&
+      sliding::efficiencyApplies(runOptions_.sliding, slide_.grid)) {
+    for (const std::string& dir :
+         sliding::savedFolders(puzzle_, problem_, runOptions_.sliding.workDir)) {
+      sliding::detail::SavedSearch st;
+      if (sliding::detail::readState(dir, st, true) && !st.met && st.window == 0) {
+        slide_.keptFull.push_back(dir);
+      }
+    }
+  }
+}
+
+// The run's end, of a run whose abort keeps the problem's saved searches
+// that keep every level (SlideRun::keptFull): whether this abort does, the
+// problem having its start pending still. Under resultsMutex_.
+bool SolveSession::abortKeepsFull() const {
+  return sliding_ && !slide_.keptFull.empty() && !problem_.getPending().empty() &&
+         problem_.getSolveState() == ProblemState::Solving;
+}
+
+// abort() after a run that ended on an abort that kept the problem's saved
+// searches that keep every level (abortKeepsFull): what is left of the
+// search with a window goes (the level search deleted its own folder, and
+// its halves theirs), those it was made from stay, and the solve stays
+// paused, its note saying so.
+void SolveSession::abortKeptFull() {
+  slide_.carry.clear();
+  FileLock lock;
+  if (lockSearches(lock) != FileLock::Outcome::Busy) {
+    for (const std::string& dir :
+         sliding::savedFolders(puzzle_, problem_, options_.sliding.workDir)) {
+      if (std::ranges::find(slide_.keptFull, dir) == slide_.keptFull.end()) {
+        sliding::detail::removeSearchFolder(dir);
+      }
+    }
+  }
+  const std::string why =
+      "The search carried on in Efficiency mode was aborted and deleted. The paused search it "
+      "was carried on from is kept as it was, and the solve stays paused: Continue carries it "
+      "on, and Abort now throws it away.";
+  addLog(LogLevel::Info, why);
+  const std::lock_guard<std::mutex> lock2(failureMutex_);
+  note_ = why;
 }
 
 // On the run's thread, as its assembly search and take-aparts are over.
@@ -248,6 +298,18 @@ void SolveSession::slidingProgress(SolveProgress& p, SolveState st, bool stoppin
       p.slidePhaseMs =
           static_cast<std::uint64_t>(std::max<std::int64_t>(sliding::slideClockMs() - since, 0));
     }
+  }
+  // carried on as the relaxed puzzle's: its cuts, while it runs and once it
+  // paused; and while the switch writes the saved search's levels again,
+  // which one of how many
+  p.slideCarriedFrom[0] = slide_.carry.from[0].load(std::memory_order_relaxed);
+  p.slideCarriedFrom[1] = slide_.carry.from[1].load(std::memory_order_relaxed);
+  if (const unsigned int levels = slide_.carry.levels.load(std::memory_order_acquire);
+      isActive(st) && levels != 0) {
+    p.slideRewriteLevels = levels;
+    p.slideRewriteWritten = slide_.carry.written.load(std::memory_order_relaxed);
+    p.slideRewriteSide = slide_.carry.side.load(std::memory_order_relaxed);
+    p.slideRewriteLevel = slide_.carry.level.load(std::memory_order_relaxed);
   }
   // the path's halves, once the two ends met: the depth stays where they did
   if (const unsigned int half = slide_.halves.half.load(std::memory_order_acquire);
@@ -291,6 +353,7 @@ bool SolveSession::onSlidingAssembly(Assembly assembly) {
       search.pickingUpSince = &slide_.pickingUpSince;
       search.phase = &slide_.phase;
       search.halves = &slide_.halves;
+      search.carry = &slide_.carry;
       search.sample = &sample_;
       search.pool = slide_.pool.get();
       search.memoryShare = o.memoryShare.get();
@@ -389,6 +452,10 @@ bool SolveSession::onSlidingAssembly(Assembly assembly) {
           }
           // refused before it searched: the saved search is read, and kept
           slide_.fromSavedRefused = search.fromSavedRefused;
+          if (search.fromSavedRefused) {
+            // (a search its guard refused is deleted: no cut to tell)
+            slide_.carry.clear();
+          }
           slide_.guardWhy = search.fromSavedRefused ? guardWords(search) : std::string();
           slide_.savedUnread.store(search.savedUnread && !search.fromSavedRefused,
                                    std::memory_order_release);

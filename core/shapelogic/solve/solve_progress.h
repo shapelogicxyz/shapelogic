@@ -108,6 +108,21 @@ struct SolveProgress {
   unsigned int slideHalfMoves = 0;
   std::uint64_t slideHalfDepth = 0;
   std::uint64_t slideHalfMs = 0;
+  /// A sliding solve whose slide search was carried on as the relaxed
+  /// puzzle's from a saved search that keeps every level
+  /// (SlideCarryProgress): how deep the start end and the goal end were
+  /// then, once this run (or the last, while paused) took such a search up;
+  /// both 0 otherwise.
+  std::uint64_t slideCarriedFrom[2] = {0, 0};
+  /// While the switch to such a search writes the saved search's levels
+  /// again: of slideRewriteLevels levels, slideRewriteWritten are written,
+  /// and the one under way is level slideRewriteLevel of the start end
+  /// (slideRewriteSide 0) or the goal end (1). slideRewriteLevels 0
+  /// otherwise.
+  unsigned int slideRewriteLevels = 0;
+  unsigned int slideRewriteWritten = 0;
+  unsigned int slideRewriteSide = 0;
+  unsigned int slideRewriteLevel = 0;
   bool panexSearch = false;
   /// Stage Stopping: the stop is a pause (the solve is kept, to be
   /// continued), not an abort.

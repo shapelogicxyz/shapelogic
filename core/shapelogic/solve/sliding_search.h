@@ -155,6 +155,34 @@ struct SlideHalfProgress {
   void end();
 };
 
+/// A search carried on as the relaxed puzzle's from a saved search that
+/// keeps every level (docs/SLIDE-RELAXED-SWITCH-PLAN.md), for the solve's
+/// progress (SlideSearch::carry; read on other threads while the search
+/// writes it): while the switch writes the saved search's levels again, which
+/// one and how many of them; and once the search is taken up, how deep each
+/// end was when it was carried on (SlideSearch::carriedFrom).
+struct SlideCarryProgress {
+  /// The levels written again so far and how many there are; `levels` 0
+  /// while none is written.
+  std::atomic<unsigned int> written{0};
+  std::atomic<unsigned int> levels{0};
+  /// The level being written again: of which end (0 the start's), and
+  /// which level of it.
+  std::atomic<unsigned int> side{0};
+  std::atomic<unsigned int> level{0};
+  /// The cut of each end, the start end's first; both 0 until a search
+  /// carried on so is taken up.
+  std::array<std::atomic<unsigned int>, 2> from{};
+
+  /// Level `which` of end `ofSide` being written again, `done` of `of`
+  /// written before it.
+  void writing(unsigned int ofSide, unsigned int which, unsigned int done, unsigned int of);
+  /// No level written again any more.
+  void wroteAll();
+  /// Nothing told: no level written again, and no cut.
+  void clear();
+};
+
 /// How the level search keeps the copies of a piece in its keys
 /// (SlideSearch::packing).
 enum class SlidePacking : std::uint8_t {
@@ -650,6 +678,10 @@ struct SlideSearch : SlideSettings {
   /// its path it is making once its two ends have met, and how deep that
   /// half's search is (findSlidePath). A half of a half tells nothing more.
   SlideHalfProgress* halves = nullptr;
+  /// When set, a search carried on as the relaxed puzzle's tells here the
+  /// levels its switch writes again, and its cuts once it is taken up. A
+  /// half of its path tells nothing.
+  SlideCarryProgress* carry = nullptr;
   /// When set, counts the levels searched out while the path is traced back
   /// across thinned levels.
   std::atomic<std::uint64_t>* traced = nullptr;
@@ -1148,6 +1180,89 @@ enum class SlideSavedAs : std::uint8_t {
 /// Nothing is searched or changed.
 [[nodiscard]] SlideSavedAs pendingSavedAs(const Puzzle& puzzle, const Problem& problem,
                                           const SlidingOptions& options);
+
+/// What a search with a window of levels asked to begin from a saved search
+/// that keeps every level (SlideSettings::windowFromSaved, Efficiency mode's
+/// Continue) would make of that saved search (slideCarryPlan).
+enum class SlideCarryOn : std::uint8_t {
+  /// Nothing: no such saved search of the start, the search with the window
+  /// is saved already (it is carried on as it is), or the search could not
+  /// be made from it (SlideCarryPlan::why).
+  None,
+  /// The relaxed puzzle's search, carried on from the board's own: each
+  /// end's newest levels written again in the relaxed puzzle's keys, with
+  /// the wall (docs/SLIDE-RELAXED-SWITCH-PLAN.md).
+  Relaxed,
+  /// A search of the board's own puzzle in ranked keys: the window's levels
+  /// written again in them.
+  Ranked,
+  /// A search in the saved search's own keys: the window's levels linked
+  /// to its files (copied where the volume has no links).
+  Linked,
+};
+
+/// One level file a switch takes from the saved search (SlideCarryPlan).
+struct SlideCarryLevel {
+  /// The end it is a level of (0 the start's), which level, its bytes as
+  /// they are, and whether it is a level of the wall (looked up by the
+  /// first level made at its end, then deleted) rather than of the window.
+  int side = 0;
+  unsigned int level = 0;
+  std::uint64_t bytes = 0;
+  bool wall = false;
+};
+
+/// What a switch would do, worked out with nothing written
+/// (slideCarryPlan): the same plan and room check the switch itself makes
+/// (convertToWindow's planWindow, and for levels written again the room
+/// check of windowFromBoard and windowFromUnranked).
+struct SlideCarryPlan {
+  SlideCarryOn carryOn = SlideCarryOn::None;
+  /// The saved search it takes from, and the folder it would make; empty
+  /// with None.
+  std::string from;
+  std::string into;
+  /// How deep each end of the saved search is, the start end's first.
+  std::array<unsigned int, 2> depth{};
+  /// The level files it takes, the oldest first (as written), and their
+  /// bytes as they are.
+  std::vector<SlideCarryLevel> levels;
+  std::uint64_t bytes = 0;
+  /// Levels written again (Relaxed, Ranked): the disk that takes at its
+  /// most (the files written and, while one is written, its runs), and the
+  /// disk the search may use in its work folder. Both 0 for Linked, which
+  /// takes none (or the files' bytes where it copies).
+  std::uint64_t room = 0;
+  std::uint64_t roomFree = 0;
+  /// Why the switch would be refused for room (the switch's own words),
+  /// else empty: then it writes nothing.
+  std::string roomWhy;
+  /// With None: why nothing would be made, where something is saved that
+  /// the switch would take from but could not (planWindow's refusal, a
+  /// search that goes from the start alone); empty where nothing of the
+  /// kind is saved.
+  std::string why;
+};
+
+/// What findSlidePath with `search` (its windowFromSaved on) would make of
+/// the saved search of `start` that keeps every level, worked out as
+/// findSlidePath goes through its attempts and with the same functions,
+/// nothing searched, written or changed: its state is read and its level
+/// files looked at, no more. carryOn None where the search would not be
+/// made from one (nothing saved, the search with the window saved already,
+/// the search held to one end, a refusal: `why`).
+[[nodiscard]] SlideCarryPlan slideCarryPlan(const Puzzle& puzzle, const Problem& problem,
+                                            const Assembly& start, const SlideSearch& search);
+
+/// slideCarryPlan of a paused solve, for Continue in Efficiency mode
+/// (sliding.resumeAdvice): the first start the problem keeps for the next
+/// run (Problem::getPending) whose saved search would be made into one with
+/// a window, searched as a solve with these options and Efficiency mode and
+/// windowFromSaved on would be (slideSearchFor, the grid searchGrid finds).
+/// carryOn None where Efficiency mode plays no part (efficiencyApplies),
+/// where nothing is paused, or where no start has such a saved search.
+[[nodiscard]] SlideCarryPlan pendingCarryPlan(const Puzzle& puzzle, const Problem& problem,
+                                              const SlidingOptions& options);
 
 /// What checkSlideMovesBack found.
 struct SlideBackCheck {

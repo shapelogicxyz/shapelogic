@@ -228,6 +228,41 @@ const char* slideSavedAsName(sliding::SlideSavedAs as) {
   return "none";
 }
 
+// The API's name of what Continue in Efficiency mode would make of a saved
+// search that keeps every level (sliding.resumeAdvice's carryOn).
+const char* slideCarryOnName(sliding::SlideCarryOn on) {
+  switch (on) {
+    case sliding::SlideCarryOn::None:
+      return "none";
+    case sliding::SlideCarryOn::Relaxed:
+      return "relaxed";
+    case sliding::SlideCarryOn::Ranked:
+      return "ranked";
+    case sliding::SlideCarryOn::Linked:
+      return "linked";
+  }
+  return "none";
+}
+
+// sliding.resumeAdvice's carry: what the switch takes and the room it needs
+// (sliding::SlideCarryPlan); null where it makes nothing.
+Json slideCarryJson(const sliding::SlideCarryPlan& plan) {
+  if (plan.carryOn == sliding::SlideCarryOn::None) {
+    return nullptr;
+  }
+  unsigned int wall = 0;
+  for (const sliding::SlideCarryLevel& level : plan.levels) {
+    wall += level.wall ? 1 : 0;
+  }
+  return Json{{"from", Json::array({plan.depth[0], plan.depth[1]})},
+              {"levels", plan.levels.size()},
+              {"wallLevels", wall},
+              {"bytes", plan.bytes},
+              {"room", plan.room},
+              {"roomFree", plan.roomFree},
+              {"roomWhy", plan.roomWhy.empty() ? Json(nullptr) : Json(plan.roomWhy)}};
+}
+
 Reply slidingResumeAdvice(State& s, Params& p) {
   const app::Id problem = p.id("problem", IdKind::Problem);
   const Json given = p.has("options") ? p.value("options") : Json(nullptr);
@@ -239,7 +274,12 @@ Reply slidingResumeAdvice(State& s, Params& p) {
   }
   SLE_TRY(const bool alone, s.document().slideFromStartAlone(problem, options.sliding));
   SLE_TRY(const sliding::SlideSavedAs as, s.document().slideSavedAs(problem, options.sliding));
-  return Json{{"fromStartAlone", alone}, {"savedAs", slideSavedAsName(as)}};
+  SLE_TRY(const sliding::SlideCarryPlan carry,
+          s.document().slideCarryPlan(problem, options.sliding));
+  return Json{{"fromStartAlone", alone},
+              {"savedAs", slideSavedAsName(as)},
+              {"carryOn", slideCarryOnName(carry.carryOn)},
+              {"carry", slideCarryJson(carry)}};
 }
 
 // The play calls (sliding.play*, sliding.setLayout): a sliding puzzle

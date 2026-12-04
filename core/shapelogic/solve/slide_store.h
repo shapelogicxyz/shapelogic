@@ -1206,6 +1206,9 @@ struct LevelRecode {
   std::function<void(const WindowLevel& level, const RecodedLevel& written, std::size_t done,
                      std::size_t of)>
       wrote;
+  // When set, told each level as it begins to be written again: which it
+  // is, how many of the levels are written before it, and of how many.
+  std::function<void(const WindowLevel& level, std::size_t done, std::size_t of)> writing;
 
   explicit operator bool() const { return static_cast<bool>(write); }
 };

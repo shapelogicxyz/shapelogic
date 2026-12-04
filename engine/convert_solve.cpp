@@ -338,6 +338,15 @@ Json progressJson(const SolveProgress& g) {
                                            {"moves", g.slideHalfMoves},
                                            {"depth", g.slideHalfDepth},
                                            {"ms", g.slideHalfMs}};
+  j["slideCarriedFrom"] = g.slideCarriedFrom[0] == 0 && g.slideCarriedFrom[1] == 0
+                              ? Json(nullptr)
+                              : Json::array({g.slideCarriedFrom[0], g.slideCarriedFrom[1]});
+  j["slideRewrite"] = g.slideRewriteLevels == 0
+                          ? Json(nullptr)
+                          : Json{{"end", g.slideRewriteSide == 0 ? "start" : "goal"},
+                                 {"level", g.slideRewriteLevel},
+                                 {"written", g.slideRewriteWritten},
+                                 {"levels", g.slideRewriteLevels}};
   return j;
 }
 

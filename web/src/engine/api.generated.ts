@@ -1659,20 +1659,29 @@ export interface SlidingOptions {
    * each level in as many passes as the free disk needs. Without nested slides or a grid it plays
    * no part, nor for a search that cannot go from both ends. Its saved searches are its own: a
    * paused search is carried on in the mode it was saved in (sliding.resumeAdvice's savedAs;
-   * solve.continue refuses another), or one saved with it off is carried on in it with
-   * windowFromSaved. Off (the default), every search is as it was.
+   * solve.continue refuses another), or one saved with it off (keeping every level, from both
+   * ends) is carried on in it with windowFromSaved, as the relaxed puzzle where the board has one
+   * (sliding.resumeAdvice's carryOn). Off (the default), every search is as it was.
    */
   efficiency?: boolean;
   /**
    * With efficiency, at solve.continue: a start whose search was saved with Efficiency mode off
    * (keeping every level, from both ends) is carried on in Efficiency mode from the depth it
-   * reached, its newest 3 levels at each end taken from that saved search (hard links where the
-   * volume has them, or written again in ranked keys), and not as the relaxed puzzle (those levels
-   * tell every stop apart); the saved search is left as it is, for the user to delete (the cache
-   * manager lists it). A start whose Efficiency mode search was made so is carried on with this
-   * too (sliding.resumeAdvice's savedAs window). A start with neither is refused before anything
-   * is searched: the run pauses, the solve's note says why, and the saved search is kept. Ignored
-   * without efficiency.
+   * reached, the search the mode would make of it (sliding.resumeAdvice's carryOn tells which,
+   * with the levels it takes and the room it needs): where the board has the relaxed puzzle, the
+   * relaxed puzzle's search, each end's newest levels (the window's and, below them, the wall its
+   * first level is looked up in) written again in the relaxed puzzle's keys, the moves counted on
+   * from that depth (SolveProgress.slideCarriedFrom; docs/SLIDE-RELAXED-SWITCH-PLAN.md), so that
+   * the solution's note says the board's fewest moves are at least the moves where its ends met;
+   * else the window's levels written again in ranked keys, or hard links to the saved search's
+   * files. Refused before anything is written where the disk has no room for the levels written
+   * again. The saved search is left as it is, for the user to delete (the cache manager lists it),
+   * and solve.abort while such a run is under way cancels only the search made from it: the solve
+   * stays paused with that saved search. A start whose Efficiency mode search was made so is
+   * carried on with this too, and so is one made before such a search was carried on as the
+   * relaxed puzzle's (sliding.resumeAdvice's savedAs window). A start with neither is refused
+   * before anything is searched: the run pauses, the solve's note says why, and the saved search
+   * is kept. Ignored without efficiency.
    */
   windowFromSaved?: boolean;
   /**
@@ -1934,6 +1943,31 @@ export interface SolveProgress {
     depth: number;
     /** @minimum 0 */
     ms: number;
+  } | null;
+  /**
+   * A sliding solve whose search was carried on as the relaxed puzzle's from a saved search that
+   * keeps every level (SlidingOptions.efficiency with windowFromSaved, where
+   * sliding.resumeAdvice's carryOn is relaxed; docs/SLIDE-RELAXED-SWITCH-PLAN.md): how many moves
+   * deep the start end and the goal end of that saved search were, the move it was carried on from
+   * being their sum. Told once this run (or, while paused, the last run) has taken such a search
+   * up; null before, for any other search, after an abort or a refusal, and on other grids.
+   */
+  slideCarriedFrom: [number, number] | null;
+  /**
+   * While a sliding solve's run carries a saved search that keeps every level on in Efficiency
+   * mode and writes its newest levels again in the keys of the search it makes (carryOn relaxed or
+   * ranked; slidePickingUp is true meanwhile, and slidePhase merging tells the level's
+   * arrangements): the level under way, level of the start or goal end of the saved search, with
+   * written of levels written before it. Null otherwise.
+   */
+  slideRewrite: {
+    end: 'start' | 'goal';
+    /** @minimum 0 */
+    level: number;
+    /** @minimum 0 */
+    written: number;
+    /** @minimum 1 */
+    levels: number;
   } | null;
 }
 
@@ -4080,7 +4114,10 @@ export interface Methods {
    * that a version before the two ends saved. Such a search is carried on as it was begun, so the
    * Solver asks before Continue whether to solve again from the start instead. And which mode the
    * saved search was made in (savedAs), so that Continue carries it on in that mode, or offers to
-   * carry one of Efficiency mode off on in it. Changes nothing.
+   * carry one of Efficiency mode off on in it; and what that would make of it (carryOn: the
+   * relaxed puzzle's search where the board has one), with the levels it takes and the room it
+   * needs (carry), so that the Solver can say so before it asks. Changes nothing: the saved
+   * search's state is read and its files looked at.
    * (sliding.json)
    */
   'sliding.resumeAdvice': {
@@ -4110,6 +4147,53 @@ export interface Methods {
        * no part (no nested slides, no grid) full or none.
        */
       savedAs: 'none' | 'full' | 'efficiency' | 'window';
+      /**
+       * What solve.continue in Efficiency mode (these options with SlidingOptions.efficiency and
+       * windowFromSaved on, whatever they say) would make of the paused solve's saved search that
+       * keeps every level (savedAs full), worked out with the switch's own plan and room check,
+       * nothing written: relaxed, the relaxed puzzle's search carried on from it (each end's
+       * newest levels written again in the relaxed puzzle's keys, the moves counted on from its
+       * depth: SolveProgress.slideCarriedFrom; docs/SLIDE-RELAXED-SWITCH-PLAN.md); ranked, the
+       * board's own search with a window in ranked keys (the window's levels written again in
+       * them: a board with ranked keys and no relaxed puzzle); linked, the board's own search with
+       * a window whose levels are hard links to the saved search's files (no disk taken; copies
+       * where the volume has no links); none, nothing that would be made: nothing paused or saved,
+       * a search with the window saved already (carried on as it is), Efficiency mode playing no
+       * part (no nested slides, no grid), a saved search the switch would refuse (not from both
+       * ends, a level missing), and while the problem's run is active.
+       */
+      carryOn: 'none' | 'relaxed' | 'ranked' | 'linked';
+      /**
+       * With carryOn other than none: the saved search's depths and what the switch takes of it.
+       * from: how many moves deep its start end and goal end are (the move carried on from is
+       * their sum); levels: the level files it takes (each end's newest; for relaxed the window's
+       * and, below them, the wall's: wallLevels of them, looked up by the first level made at each
+       * end and then deleted); bytes: what they take as they are, read and written again (for
+       * linked, linked); room: the disk the switch takes at its most while it writes them again
+       * (the files written, and the runs of the one under way), roomFree: the disk the search may
+       * use in the engine's slideFolder (slideDiskGB, or the automatic share), both 0 for linked;
+       * roomWhy: why the switch would be refused for room, in its own words (null when it has
+       * room: the switch then writes room bytes at most and nothing of the saved search). Null
+       * with carryOn none.
+       */
+      carry: {
+        /**
+         * @minItems 2
+         * @maxItems 2
+         */
+        from: [number, number];
+        /** @minimum 1 */
+        levels: number;
+        /** @minimum 0 */
+        wallLevels: number;
+        /** @minimum 0 */
+        bytes: number;
+        /** @minimum 0 */
+        room: number;
+        /** @minimum 0 */
+        roomFree: number;
+        roomWhy: string | null;
+      } | null;
     };
     errors: 'not_found' | 'unsupported' | 'invalid_argument';
   };

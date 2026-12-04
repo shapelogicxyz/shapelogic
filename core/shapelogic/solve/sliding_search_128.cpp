@@ -10,6 +10,8 @@ namespace sl::sliding::detail {
 template Tabled tableSearch<Key128>(const SlideBoard&, const TableForm&, bool, SlideSearch&,
                                  std::vector<SlideState>&);
 template Tabled tableProbe<Key128>(const SlideBoard&, const TableForm&, bool, const SlideSearch&);
+template Tabled tableCarry<Key128>(const SlideBoard&, const TableForm&, bool, const SlideSearch&,
+                                 SlideCarryPlan&);
 template std::optional<Tabled> nameSpace<Key128>(const SlideBoard&, const TableForm&,
                                               NamedSpace<Key128>&);
 
