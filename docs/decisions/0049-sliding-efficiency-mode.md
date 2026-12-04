@@ -1,6 +1,8 @@
 # 0049: Efficiency mode for long sliding searches
 
-**Status:** accepted; `core/shapelogic/solve/slide_level_search.h`
+**Status:** accepted; amended 2026-12-04 by decision 0053 (a full search
+carried on as the relaxed puzzle's, and deleted once no longer needed);
+`core/shapelogic/solve/slide_level_search.h`
 (`LevelSearch`'s window, `ageOut`, `SlideOutcome::Met`, `saveMeeting`,
 `partsFor`, `partCuts`, `joinParts`, `eachKey`, `tableSearch`'s
 `savedForWindow`), `core/shapelogic/solve/sliding_search.{h,cpp}`
@@ -89,9 +91,14 @@ the reverse; earlier saves stay readable (decisions 0040, 0041). A full
 search paused without the mode is carried on in it (Continue asks; CLI
 `--slide-window-from-saved`): its newest levels become the window's, hard
 links where the volume has them (written again in ranked keys for a
-ranked window), and the full search's folder is left as it was until the
-solve ends or the user deletes it. A relaxed window search is never made
-from a search that tells every stop apart.
+ranked window), and the full search's folder is left as it was through the
+switch. (Amended 2026-12-04 by decision 0053: on a board with the relaxed
+puzzle the switch makes the relaxed window search itself, each end's newest
+levels written again relaxed with a wall below them that the first level
+made is looked up in; and the full search is deleted by the search made
+from it once that no longer needs it, for every switch. Before, a relaxed
+window search was never made from a search that tells every stop apart, and
+the full search was left until the solve ended or the user deleted it.)
 
 **The window stays 3.** It looks a one-way move up in the one level
 before the newest two, which is where every repeat measured comes. A window
@@ -211,7 +218,9 @@ relaxed puzzle's may be fewer).
   options, the session's Continue and notes, the contract calls and the
   Solver's e2e spec. Board 1 itself is no fixture: these runs are scratch.
 - Soft spots: the guard of the window is measured, not proven, and on
-  Board 1 to 75 moves an end; the relaxed puzzle's gain shrinks with depth;
+  Board 1 to 75 moves an end (it has a counterexample since 2026-12-03, a
+  board with three empty cells and a block of two whose move takes three to
+  undo: decision 0053, R3); the relaxed puzzle's gain shrinks with depth;
   a level made in 8 parts takes 8 times its moves' time, so parts buy about
   4 moves; Efficiency mode's memory is a little higher while its levels
   are in memory.
@@ -255,6 +264,11 @@ need not lie on a shortest path of the board). The rule:
 - So the solution is never longer than the earlier builds' (the relaxed
   halves replayed): equal to it where both are made, and D, which no path
   is under, where P alone is.
+- (Amended 2026-12-04.) A search carried on as the relaxed puzzle's from a
+  full search (decision 0053) meets at H moves, with DR <= H <= DB: H takes
+  the place of D in this rule, a relaxed half has no more moves than its
+  end's depth, and what is said of H is that the board's fewest are at
+  least H, never that the relaxed puzzle's fewest are H.
 
 Why both and not one: on the generated cell boards the path through x and
 the replayed relaxed path each win on some boards. Over the quick and slow

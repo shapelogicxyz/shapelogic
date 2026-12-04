@@ -591,7 +591,7 @@ stage that wrote the code at issue, never to the auditor or the writer.
 - [x] Stage 7: the app (front end) — Opus 5.5, high
 - [x] Stage 8: rehearsal at scale; the forecast — Opus 5.5, medium
 - [x] Audit C: stages 7 and 8; go or no-go — Fable 5.2, a fresh agent, high
-- [ ] Stage 9: decision record, docs, SLIDE-SWITCH-PLAN amended — Opus 5.5, medium
+- [x] Stage 9: decision record, docs, SLIDE-SWITCH-PLAN amended — Opus 5.5, medium
 - [ ] Stage 10: the user's run on the saved search — the user
 - [ ] Stage 11: optimized paths in compact keys; the switch as one pass (core, CLI, docs) — Fable 5.2, high
 - [ ] Audit D: stage 11 — Opus 5.5, a fresh agent, `/code-review high`
@@ -3097,6 +3097,80 @@ never relaxed (grep "tells every stop apart", "never made from", "not as
 the relaxed puzzle").
 
 **Commit message.** `Relaxed switch 9: the decision record, the guide, the switch plan amended`
+
+Done (2026-12-04): as planned; nothing of the code changed.
+- `docs/decisions/0053-full-search-carried-on-as-the-relaxed-puzzle.md`
+  (0053 the next free number, on every branch): the decision as built
+  (the switch, the levels taken, the room, C5, the wall and its guard, the
+  meeting and H, the deletion by itself, Abort, Board 1 kept paused); R1 to
+  R3 and C1 to C6 in full with what each rests on, R3's condition as the
+  oracle and audit A found it (never broken on 1 or 2 empty cells, broken
+  with 3 or more and a block of more than one cell); the measurements (the
+  oracle's sweeps, audit A, 6 Heart's 15 runs, Board 1 at 140 to 160, the
+  13 to 16% gap and why it is C4, audit C's check on Board 1, the user's
+  forecast with audit C's corrections); the consequences (no dead end, the
+  late switch's cost, H's bracket, R3 measured with a counterexample, the
+  soft spots, the states).
+- Decision 0049 amended in place: its Status, "Saved searches" (the relaxed
+  switch and the deletion, the old sentences quoted as what they were), the
+  follow-up's rule (H for D at a carried-on meeting), the soft spot (the
+  counterexample). Its halves' "never the relaxed puzzle" stays: still true.
+- `docs/ARCHITECTURE.md`: the slide rules cite 0053; the wall's rule says R3's
+  condition; the map lines name decision 0053 in place of this plan (464
+  lines besides the map, as before: one rule grew, no line added).
+- `docs/SLIDE-SWITCH-PLAN.md` rewritten around "The direction after this
+  plan": the model (Relaxed a third type and a box; the storage never a
+  type; the Efficiency mode box read as Relaxed with newest moves only),
+  the five answers with the data, the stages reworked (1 parts by
+  themselves, 2 Free Disk and Continue with what it frees and one rule for
+  the deletion, its review, 3 the disk stop's fields, 4 the full search's
+  switch with a window of 4, 5 the later relaxed switch, 6 the app, 7
+  measured and the record), its Status saying it follows this plan and
+  stage 11. Answer 2: allowed with the window's 3 levels as the wall and no
+  guard where the board has 1 or 2 empty cells (no repeat older than d - 2
+  in any run of stage 8, the oracle's boards or audit A's on such boards);
+  with 3 or more the data does not decide (audit A's 3 repeats at d - 3),
+  so the safe default, not offered. Answer 4: measured safe on the fixtures
+  and 6 Heart to 34 moves (the edge 0 at every level); not covered, a full
+  search to its meeting on a large board, so the edge count is told at
+  every level and in the note when above 0. "Start Over in Efficiency Mode"
+  goes (Board 1 switched at 140 reached 160 in 3,278 s against 3,336 s in
+  the mode from the first move). The first version's `replaceSaved` order is
+  replaced (it deleted the levels the wall needs). Its record number is no
+  longer 0053.
+- The guide: `puzzle-types/sliding.md` "Which search to use" (the table and
+  the steps of "How the search types fit together", in the guide's words);
+  `solver-tab.md` (Carry On in Efficiency Mode as it is now: the relaxed
+  puzzle from move N, the rewrite, the room and Use Free Space, the saved
+  search deleted by itself, Abort's meaning, the Abort row and the Solver
+  type's line); `command-line.md` (the rows of `--slide-carry-check`,
+  `--slide-wall-extra`, `--slide-keep-saved`, `--slide-window-from-saved`
+  and `--slide-efficiency`; "A full search carried on as the relaxed
+  puzzle's" with the switch's, `wall:`, `freed:` and carry check's lines;
+  the deletion in "A window of levels"; the JSON's `carriedFrom`, `wall`,
+  `freed`).
+- `docs/SLIDE-EFFICIENCY-PLAN.md`: a "Later (2026-12-04)" line after its
+  stage 7 and stage 10 records. `docs/TEST-SUITES.md`: the two sliding rows
+  (‡: the quick shards 66 to 69 s, the slow cases 298 s) and why `test-all`
+  grew. `RELEASE_NOTES.md` untouched (a release's).
+- The grep of the Done-when: what is left is dated records (this plan's
+  stages, decision 0049's amendment quoting the old sentence, the
+  efficiency plan's stages 7 and 10, decision 0031's own term) and code
+  comments where "tells every stop apart" names the full search, which is
+  true.
+Runs (2026-12-04, MacBook Air M4): `just check-names` 0.1 s, clean (after
+the rewritten plan's two bare signature prefixes were written as "after
+`BTSLSV09`"); `tests/docs/test_architecture_map.py` passed (622 paths in 406
+map lines, 464 other lines); `npx vitest run tests/unit/spelling.test.ts
+tests/unit/architecture-map.test.ts` in `web/` 1 s, 3 passed; `just
+site-build` 7 s (8 expected): the site and guide built, "All internal links
+are valid" (the new anchors among them), 16 of 18 site tests passed, 2
+failed that this stage cannot touch: "the demo is the current app" (stale
+since stage 6's change of `api/` and `web/src`; `just site-demo`, left to
+the release as the brief says) and "the challenge page is the current one"
+(its sources `web/src/challenge/index.html`, `challenge.css`, `page.ts`
+changed in 749dcee, on main before this plan, without `just
+challenge-build`). No C++ suite (no code changed).
 
 ## Stage 10: the user's run on the saved search
 

@@ -165,8 +165,45 @@ before the search reaches the goal. For such a puzzle turn on
 search keeps far less on disk and in memory, so it can go much deeper. A
 solution it finds may then have a few more moves than the fewest, and the
 message at the end says how many at most. A search paused without it can be
-carried on in it. See [Options for sliding
+carried on in it from where it is, at little cost. See [Options for sliding
 puzzles](/docs/solver-tab/#options-for-sliding-puzzles).
+
+### Which search to use
+
+On a board that fits a grid of cells, **Solve** offers three searches
+(**Choose Search Type**). They are not three alternatives so much as
+layers, and only some of them can change the answer:
+
+| What it changes | What it costs the answer |
+|---|---|
+| **Optimized paths**: pieces stop only on the grid, far fewer arrangements than a full search | a solution may have more moves than the full search's fewest, and finding none does not prove there is none |
+| **Less disk** (part of Efficiency mode): only the newest moves kept, each arrangement in fewer bytes, a move made in passes when the disk is short, the path found as two halves where the ends meet | nothing: the same arrangements, the same number of moves |
+| **The relaxed puzzle** (part of Efficiency mode): a small piece alone in a cell with no block may be anywhere in it, about a fifth fewer arrangements at depth | a solution may be a few moves longer than optimized paths' fewest; the message says how many at most |
+
+Efficiency mode is optimized paths with the other two. Keeping less on
+disk is the large gain (on a long search about a sixth of the disk, and
+some 30 moves deeper on the same disk) and costs no moves; but a search
+that keeps only its newest moves cannot prove that a start has no
+solution, and may never end on one that has none. The relaxed puzzle adds
+a few moves of depth for its price in moves. Carrying a search on in
+Efficiency mode costs little however late it is done: on a long search the
+moves before the switch are a small share of the work, and the moves the
+two ends meet at come closer to the board's fewest the later the switch.
+The switch goes one way: a search in Efficiency mode can't go back to
+keeping every move.
+
+So, for a board with **Allow Nested Slides** on a grid:
+
+1. Start with **Optimized Paths**. While the search is small it costs
+   little to keep every move, it ends and says so when the start has no
+   solution on the grid, and it gives the path at once.
+2. When it grows large (the disk fills, or the moves take hours), pause it,
+   tick **Efficiency mode** and press **Continue**: it is carried on from
+   where it is, as the relaxed puzzle where the board has one, and the
+   saved search it came from is deleted by itself once the new search no
+   longer needs it.
+3. Start in **Efficiency Mode** only when the search is known beforehand to
+   be very long: it never makes the large folder of every move.
 
 Without Efficiency mode the search keeps every move it has made, to trace
 the solution back at the end, and those older moves are about half of what

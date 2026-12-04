@@ -46,7 +46,12 @@ challenge-e2e` 20 s, 23 tests), 5 unit tests (`just app-test` 48 s, 1015
 tests) and the `challenge-look` and `challenge-goals` rows; its layout
 work (the buttons beside the board, a phone's screen, no clock) adds
 `phone.spec.ts` and a spec to `look.spec.ts` (`just challenge-e2e` 21 s,
-29 tests). The gate's
+29 tests). The rows marked ‡ were measured on 2026-12-03 and 04 on
+`feature/slide-relaxed-switch` (docs/SLIDE-RELAXED-SWITCH-PLAN.md, the
+runs its stages recorded): its `[carry]` cases made the sliding unit
+shards 62 to 69 s (53 s before), and add ctest tests of their own to `just
+test-all` and `just test-asan` (the slow ones about 74, 30, 28, 20 and 58
+s; those two rows not measured again). The gate's
 other tables below are still those of 2026-11-27.
 
 ## The suites
@@ -63,6 +68,8 @@ other tables below are still those of 2026-11-27.
 | Python wheel | `just python-wheel` | 40 s | the wheel built, installed in a fresh venv, tested there |
 | Regression, all tiers | `just regress --tier all` | 5 s | the solver's answers against the recorded ones, all threads |
 | Regression, sliding tier | `just regress --tier sliding` | 54 s | the sliding-game solver, all threads |
+| Sliding unit cases, quick | `build/dev/tests/sl_tests "[sliding]~[slow]~[.],[window]~[slow]~[.],[cells]~[slow]~[.],[offload]~[slow]~[.],[parts]~[slow]~[.],[relaxed]~[slow]~[.],[carry]~[slow]~[.]"` in 8 shards (`--order rand --rng-seed 1`) | 66 to 69 s ‡ | the sliding plans' rule-4 filter: 265 cases, the dev build |
+| Sliding unit cases, slow | the `[slow]` cases of `[window]`, `[carry]`, `[offload]`, `[parts]`, `[relaxed]`, `[cells]`, one process | 298 s (5.0 min) ‡ | 16 cases: the oracle's sweeps, the carried-on searches against it, the halves, the deletion |
 | Regression text | `just regress-text --tier all` | 18 s | the CLI's text output against the recorded runs, byte for byte |
 | Check | `just check` | 255 s (4.3 min) * | the names guard, then clang-tidy over every C++ source (226 files on 2026-11-27) |
 | Web static checks | `just app-check` | 16 s | tsc, ESLint, Prettier |

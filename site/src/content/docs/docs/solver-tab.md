@@ -266,7 +266,10 @@ symmetry and color ones:
   needs, the message at the end of the solve says how many: the solution is
   at most that many moves longer than the shortest. When it has no more,
   nothing is said, and the solution has the fewest moves (on the grid's
-  stops, as with optimized paths).
+  stops, as with optimized paths). A search begun with optimized paths can
+  be carried on in Efficiency mode later, from where it is (below), so the
+  mode is the one to start in only for a search expected to be very long:
+  see [Which search to use](/docs/puzzle-types/sliding/#which-search-to-use).
 - **Solver type**: the **Sliding Puzzle Solver**, the only one. Each start
   is searched for the fewest moves to the goal with no limit on the
   arrangements it looks at: it either finds the fewest moves or proves there
@@ -285,7 +288,8 @@ symmetry and color ones:
   last complete move, and the solve pauses: free some disk space, then
   press **Continue**. If it could not be saved at all, **Continue**
   searches that start again from the beginning.
-  **Abort** throws saved searches away.
+  **Abort** throws saved searches away (for a search carried on in
+  Efficiency mode, see below).
   A search with **Allow Nested Slides** and optimized paths that was paused
   in version 1.8.1 or earlier was saved from the start alone, and can only
   be carried on that way. **Continue** then asks first: **Continue**
@@ -334,20 +338,53 @@ A paused search goes on in the mode it was saved in: **Continue** turns
 says so in the status bar. One exception: a search paused with
 **Efficiency mode** off, continued with it on, makes **Continue** ask
 **Carry On in Efficiency Mode?** **Efficiency Mode** carries the saved
-search on in the mode from where it is: its newest moves start the new
-search (linked to the saved files where the disk allows, otherwise written
-again, which takes a while), and it is not searched as the relaxed puzzle,
-so the solution has as many moves as the saved search would have found.
-The saved search is kept as it was, beside the new one, until the solve
-ends or you delete it in **View ▸ Manage Cache and Autosave Files**, where
-it is listed as *kept with Efficiency mode off*; deleting it frees its disk
-space. **Carry On as It Was** continues it with the mode off, and
-**Cancel** leaves the solve paused. A search an earlier version saved from
-the start alone cannot be carried on in the mode; it goes on as it was. If
-the saved search cannot be taken up in the mode, nothing is searched and
-the message says why: turn **Efficiency mode** off and press **Continue**
-to carry it on as it was, or **Abort**, then **Solve**, to search in
-**Efficiency mode** from the first move.
+search on in the mode from where it is, so the hours it took are not
+searched again (see [Which search to
+use](/docs/puzzle-types/sliding/#which-search-to-use)):
+
+- On a board that has the relaxed puzzle, it goes on from move N as the
+  relaxed puzzle. The newest moves of each end (the three the mode keeps,
+  and a few below them that the next move is checked against) are first
+  written again in the relaxed puzzle's numbering. The question says how
+  much that reads and how much disk it takes at its most, against what the
+  search may use; on a big search it takes hours, and the status line and
+  the **Performance Analysis** say **Writing level 3 of 10 again…** with the
+  time so far. The moves where the two ends meet are then no more than the
+  board's fewest and no fewer than the relaxed puzzle's: the message says
+  the board's fewest are at least that many, and how many more the
+  solution has at most. The Details line says *carried on in Efficiency
+  mode from move N*.
+- On a board with no relaxed puzzle, the newest moves are written again in
+  fewer bytes, or linked to the saved files where the board's own numbering
+  is kept, and the solution has as many moves as the saved search would
+  have found.
+
+Without the disk room for that, **Efficiency Mode** is grayed with the room
+it needs; where the disk has it, **Use Free Space** lets the sliding search
+fill the disk but for the free space to leave (**Settings ▸ Solver**) and
+asks again. The saved search is kept as it was, beside the new one, until
+the new search has made its first move at each end (or found its path,
+where its ends meet first), and is then deleted by itself, freeing its
+disk: a flash says how much. Until then **View ▸ Manage Cache and Autosave
+Files** lists it as *kept with Efficiency mode off, deleted by itself once
+the new search has made its first moves*. **Carry On as It Was** continues
+it with the mode off, and **Cancel** leaves the solve paused.
+
+While the saved search is still there, **Abort** during the new search
+throws away only the new search: the saved search is kept as it was and
+the solve stays paused, so **Continue** can carry it on again (with the
+mode off, or on). After it is deleted, and for a solve that is merely
+paused, **Abort** throws the whole solve away as ever. **Solve**, and a
+solve that ends, also throw the saved search away.
+
+A search an earlier version saved from the start alone cannot be carried
+on in the mode; it goes on as it was. If the saved search cannot be taken
+up in the mode (no room, a level missing, or the rare check of the first
+move after the switch finding what it should not), nothing of the new
+search is kept and the message says why: turn **Efficiency mode** off and
+press **Continue** to carry it on as it was, or **Abort**, then **Solve**,
+to search in **Efficiency mode** from the first move or in another search
+type.
 
 In **Efficiency mode** the two ends of the search meet before there is a
 path. The search then goes no deeper: the **Performance Analysis** shows,
@@ -468,7 +505,7 @@ Closing the question leaves the solve paused; **Continue** tries again.
 | **Solve** | Runs the search from the start. Old results of this problem are removed. |
 | **Continue** | Shown in place of Solve while the solve runs or is paused, a paused solve opened from a file and a saved search included. Carries on the paused search. To start over instead, press **Abort**, then **Solve**. |
 | **Pause** | Stops the search where it can be carried on. Save the puzzle to keep the paused search in the file. |
-| **Abort** | Shown while the solve runs or is paused, a paused solve opened from a file included. Stops at once and throws away everything kept of this problem's solve: its results, the paused state and any saved search. This can't be undone. |
+| **Abort** | Shown while the solve runs or is paused, a paused solve opened from a file included. Stops at once and throws away everything kept of this problem's solve: its results, the paused state and any saved search. This can't be undone. One exception: during a sliding search carried on in Efficiency mode from a paused search that is still kept, it throws away only the new search and leaves the solve paused (see [Options for sliding puzzles](#options-for-sliding-puzzles)). |
 | **Reset** | Shown in place of Abort once the solve is over. Throws away this problem's results, so it is unsolved again; **Undo** brings them back. |
 
 A solve is a step of its own in **Edit ▸ Undo** (**Undo Solve P1**), and so

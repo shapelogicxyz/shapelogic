@@ -1427,6 +1427,10 @@ third; beyond the stage, `unrelaxedWhy` and `relaxedSearch`, the CLI's
 `relaxed` line and JSON field, the relaxed puzzle whose start is its goal,
 and the conversion from a saved relaxed search.
 
+Later (2026-12-04): a full search that tells every stop apart is now carried
+on as the relaxed puzzle's (decision 0053, docs/SLIDE-RELAXED-SWITCH-PLAN.md);
+this record is left as it was.
+
 ## Stage 8: replaying a relaxed path
 
 **Model:** Opus 5.5 High.
@@ -2071,6 +2075,12 @@ a `BTSLSV04` meeting read without its half; the existing texts and the
 replay case's window branch updated. Seen failing with the three core
 files of HEAD in place (71, 2 and 1 failed checks). Numbers in decision
 0049's Follow-up and the commit's report.
+
+Later (2026-12-04): Continue in the mode now carries a full search on as the
+relaxed puzzle's where the board has one, and the saved search is deleted by
+the search made from it once that no longer needs it, not kept until the
+solve ends (decision 0053, docs/SLIDE-RELAXED-SWITCH-PLAN.md); this record is
+left as it was.
 
 ## Stage 11: a long run on 8 Heart, the decision record
 
