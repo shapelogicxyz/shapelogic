@@ -249,7 +249,9 @@ symmetry and color ones:
     met.
   - numbers each arrangement in 64 bits where the board is made of the
     grid's cells, with blocks that fill whole cells and small pieces that
-    sit in one cell each: half the memory and smaller files.
+    sit in one cell each: half the memory and smaller files. (A search
+    with **Allow Nested Slides** and optimized paths on such a board does
+    this without Efficiency mode too.)
   - lets a small piece that is alone in a cell, with no block there, be
     anywhere in that cell (the *relaxed puzzle*): about a third fewer
     arrangements. The two smaller searches are made on the board itself,

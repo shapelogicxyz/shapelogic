@@ -1552,7 +1552,9 @@ def sliding_carried_on_as_relaxed(e):
             check(advice["savedAs"] == "full" and advice["carryOn"] == "relaxed" and
                   sum(carry.get("from", [])) >= 1 and carry.get("levels", 0) >= 2 and
                   carry.get("wallLevels") == 0 and carry.get("bytes", 0) > 0 and
-                  carry.get("room", 0) > carry.get("bytes", 0) and
+                  # (saved in ranked keys, as a solve without the mode saves it on
+                  # this board: the switch is one pass, its room the levels' bytes)
+                  carry.get("room", 0) == carry.get("bytes", 0) and
                   carry.get("roomFree", 0) < carry.get("room", 0) and
                   "have to be written again in the relaxed puzzle's keys" in (carry.get("roomWhy") or ""),
                   f"the relaxed switch, no room for it {advice}")

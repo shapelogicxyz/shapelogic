@@ -1398,6 +1398,42 @@ Result<WindowPlan> planWindow(const std::filesystem::path& full, unsigned int wi
   return plan;
 }
 
+namespace {
+
+// The folder a search with a window of levels is made in before it is put
+// in place as `windowed` (convertToWindow).
+std::filesystem::path makingFolderOf(const std::filesystem::path& windowed) {
+  std::filesystem::path making = windowed;
+  making += ".making";
+  return making;
+}
+
+}  // namespace
+
+std::uint64_t leftoverMakingBytes(const std::filesystem::path& windowed) {
+  const std::filesystem::path making = makingFolderOf(windowed);
+  std::error_code ec;
+  // (a link under that name is removed as a link: nothing behind it goes)
+  if (!std::filesystem::is_directory(std::filesystem::symlink_status(making, ec)) || ec) {
+    return 0;
+  }
+  std::uint64_t bytes = 0;
+  for (std::filesystem::recursive_directory_iterator
+           it(making, std::filesystem::directory_options::skip_permission_denied, ec),
+       end;
+       !ec && it != end; it.increment(ec)) {
+    std::error_code fileEc;
+    // a file with one name: removing a link to another folder's file frees
+    // nothing (a linked switch cut short)
+    if (it->is_regular_file(fileEc) && !it->is_symlink(fileEc) &&
+        it->hard_link_count(fileEc) == 1 && !fileEc) {
+      const std::uintmax_t n = it->file_size(fileEc);
+      bytes += fileEc ? 0 : n;
+    }
+  }
+  return bytes;
+}
+
 Result<WindowConversion> convertToWindow(const std::filesystem::path& full,
                                          const std::filesystem::path& windowed,
                                          unsigned int window, std::uint64_t problemKey,
@@ -1412,9 +1448,9 @@ Result<WindowConversion> convertToWindow(const std::filesystem::path& full,
   }
   // Made under a name of its own and renamed into place once whole, so
   // that a search folder is never there half made (a run cut short leaves
-  // only that, which no search takes for its own; one left so goes first).
-  std::filesystem::path making = windowed;
-  making += ".making";
+  // only that, which no search takes for its own; one left so goes first:
+  // what it takes is room for this one, leftoverMakingBytes).
+  const std::filesystem::path making = makingFolderOf(windowed);
   std::filesystem::remove_all(making, ec);
   // What the saved search gives, nothing written yet.
   Result<WindowPlan> planned = planWindow(full, window, wallLevels, problemKey, fullKey, windowKey);

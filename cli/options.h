@@ -96,6 +96,9 @@ struct Options {
   bool slideStopsApart = false;
   /// --slide-plain-keys: with a grid, every position numbered in the keys
   bool slidePlainKeys = false;
+  /// --slide-packed-keys: with nested slides on a grid, a new search keeps
+  /// the keys it had before ranked keys were its default
+  bool slidePackedKeys = false;
   /// --slide-packing auto|always|never: how the search's keys keep the
   /// copies of a piece (sl::sliding::SlidePacking)
   sl::sliding::SlidePacking slidePacking = sl::sliding::SlidePacking::Auto;

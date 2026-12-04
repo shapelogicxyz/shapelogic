@@ -178,7 +178,7 @@ The tool has four modes. Which one runs depends on the options:
 | `--slide-carry-check` | With `--slide-window N` or `--slide-efficiency`, in place of `--slide-window-from-saved`: say what that would make of each start's saved search, and search and write nothing. Implies `-d`. See [A full search carried on as the relaxed puzzle's](#a-full-search-carried-on-as-the-relaxed-puzzles). |
 | `--slide-wall-extra N` | With `--slide-window-from-saved`, where a saved search is carried on as the relaxed puzzle's: take `N` more levels below the window than the first level made after can come back to (0 to 16; 1, the default: a guard level that must hold nothing). |
 | `--slide-keep-saved` | With `--slide-window N` or `--slide-efficiency`: keep the saved search a search with the window is made from (`--slide-window-from-saved`), in this run and after it, for comparisons. |
-| `--slide-ranked` | With `--optimized-paths`, on a board made of the grid's cells (blocks that fill whole cells, small pieces that sit inside one cell each, as in "1 to 8 Heart"): keep each arrangement as its number among all the arrangements the cells can hold, in 64 bits, instead of a number for each piece's place (63 bits against 100 for "1 to 8 Heart"). The same search, level for level, in about half the memory and with smaller files. Any other board, and a search from the start alone with the stops of a grid cell searched as one, runs as without the option, and `--slide-trace` says why. A search with the option is saved under its own name. |
+| `--slide-ranked` | With `--optimized-paths`, on a board made of the grid's cells (blocks that fill whole cells, small pieces that sit inside one cell each, as in "1 to 8 Heart"): keep each arrangement as its number among all the arrangements the cells can hold, in 64 bits, instead of a number for each piece's place (63 bits against 100 for "1 to 8 Heart"). The same search, level for level, in about half the memory and with smaller files. Any other board, and a search from the start alone with the stops of a grid cell searched as one, runs as without the option, and `--slide-trace` says why. With `--nested-slides`, a search from the start and the goal on such a board is kept so without the option: it is the default there, under the same name, so either carries on the other's saved search (`--slide-packed-keys` keeps the keys of before). A search saved in the keys of before is carried on in them. What the option still changes: on any other board, or from the start alone, a search with it is saved under a name of its own. |
 | `--slide-relaxed` | With `--optimized-paths` and `--nested-slides`, on such a board whose every piece has a goal: search the relaxed puzzle. A small piece that is alone in a cell of the grid, with no block there, counts as anywhere in that cell, whichever of its stops it reached or was left at; so an arrangement is where the blocks are and which cell each small piece is in. That is about a third fewer arrangements at each level on "1 to 8 Heart", kept in ranked keys (61 bits). The number of moves the search finds is the relaxed puzzle's: never more than the board needs, and fewer where a path has to move a small piece from one stop to another inside an empty cell. Its path is then replayed on the board, each small piece kept at the stop it is really at, and a move added wherever the next move needs it at another stop: the solution printed is the board's, every step a move you can make. The line `relaxed:` before it says how many moves the relaxed puzzle took and how many more the solution has: none means it has the fewest moves; otherwise the fewest are at most that many fewer (`relaxedMoves` and `addedMoves` in the JSON). Any other board or search runs as without the option, and `--slide-trace` says why: a board that is not made of cells, small pieces whose stops in a cell are not one move apart, a block that goes round a cell it does not fill (a U or a ring) where a small piece fits, a goal that is more than one arrangement, a search from the start alone. A search with the option is saved under its own name. It goes with `--slide-window`: the two halves of the path are then searched on the board itself (not relaxed, and without ranked keys), through the arrangement where the relaxed puzzle's two ends met. That path is the shortest through that arrangement, which need not lie on a shortest path of the board: where it has more moves than the relaxed puzzle's, the relaxed puzzle's own halves are searched too, their path replayed on the board, and the shorter of the two is the solution. |
 | `--slide-parts N` | Make each level of the search in `N` passes (1 to 64; 1, the default, makes it at once), so that making a level takes less disk and more time; `0` lets the free disk space decide. The same levels and the same solution. See [Levels made in parts](#levels-made-in-parts). |
 | `--slide-disk-gb N` | The disk the search may take in its folder, in GB, in place of `SHAPELOGIC_SLIDE_DISK_GB` (`0`: half the free space, at most 200 GB). |
@@ -662,9 +662,14 @@ through the switch, and deleted later as above. If the
 disk the search may use has no room for the levels written again, nothing
 is written and the tool says how much they need.
 
+Without `--slide-ranked`, a window on a board of the grid's cells is in
+ranked keys where the saved search is (the default with `--nested-slides`),
+and in the keys of before where that search was saved in them: linked
+either way, nothing written again.
+
 With `--slide-relaxed` (or `--slide-efficiency`), on a board that has the
-relaxed puzzle, a search saved without `--slide-ranked` and `--slide-relaxed`
-is carried on as the relaxed puzzle's search: see the next section.
+relaxed puzzle, a search saved without `--slide-relaxed` is carried on as
+the relaxed puzzle's search: see the next section.
 
 ### A full search carried on as the relaxed puzzle's
 
@@ -728,9 +733,25 @@ carry check: 10 levels, 4.50 GB as they are, written again: up to 5.64 GB on the
 carry check: nothing was searched or written
 ```
 
+A search saved in ranked keys (the default with `--nested-slides` on such a
+board, or `--slide-ranked`) is carried on so in one pass: a rank without
+its last digits, the stops of the small pieces in cells with no block, is
+the relaxed puzzle's rank, and dropping them keeps the order. Each level is
+read once in order and written, with no sorting, and the room asked is the
+levels' bytes as they are ("1 to 8 Heart" at 140 moves: 38 seconds on one
+thread, where sorting the same levels again takes a minute on ten). The
+lines are the same but for "in one pass" in `--slide-trace`'s line for
+each level, and the check's room:
+
+```text
+carry check: 10 levels, 2.54 GB as they are, written again: up to 2.54 GB on the disk, of the 200.00 GB the search may use
+```
+
+A search saved in the keys of before (by an earlier version, or with
+`--slide-packed-keys`) has its levels sorted again as above.
+
 Ctrl-C ends a `-d` sliding run at once: the level under way is lost, and
-the search goes on from its last save the next time. A full search saved
-with `--slide-ranked` is not carried on as the relaxed puzzle's.
+the search goes on from its last save the next time.
 
 `--slide-meeting-only` ends the search where the two ends meet: the tool
 says how many moves the goal is from the start, and prints no solution.
@@ -1265,6 +1286,7 @@ don't need them to solve puzzles.
 | `--slide-apart` | Treat identical pieces as different, instead of searching them as one. |
 | `--slide-stops-apart` | With `--optimized-paths` and `--nested-slides`: search each place a small piece can stop inside a grid cell on its own, instead of all of them as one. |
 | `--slide-plain-keys` | With `--optimized-paths`: number every position of a piece in the search's keys, as a full search does, instead of only the places it can stop. The same search in more memory; a large board may then need a wider key. |
+| `--slide-packed-keys` | With `--optimized-paths` and `--nested-slides`: a new search keeps a number for each piece's place in its keys, as every such search did before ranked keys became the default from both ends on a board of the grid's cells (`--slide-ranked`). The same search, level for level, in larger keys and files; it does not carry on a search saved in ranked keys. No effect with `--slide-efficiency`. |
 | `--slide-packing auto\|always\|never` | How the search's keys hold identical pieces. A key has a number for each piece's place, in 64 or 128 bits. `auto` (the default): a board that needs more keeps the identical pieces together as one number, which takes fewer bits, and then goes to wider keys. `always`: keep them together whenever a board has identical pieces. `never`: a number for each piece, in as wide a key as that takes. The same search each way. |
 | `--slide-key-bits N` | The narrowest key the search tries: `64`, `128`, `192`, `256` or `512` bits. A wider key costs more memory for each arrangement. |
 | `--slide-one-end` | Search from the start only, instead of from the start and the goal until they meet. The same number of moves, usually after far more arrangements. A saved search that already runs from both ends is carried on as it is. |

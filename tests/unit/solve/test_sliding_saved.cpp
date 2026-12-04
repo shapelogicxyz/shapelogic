@@ -12,6 +12,7 @@
 
 #include "shapelogic/base/memory_share.h"
 #include "shapelogic/base/stop.h"
+#include "shapelogic/base/system.h"
 #include "shapelogic/base/thread_pool.h"
 #include "shapelogic/grid/grid_type.h"
 #include "shapelogic/grid/voxel.h"
@@ -31,6 +32,7 @@
 #include "shapelogic/solve/solver_type.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <array>
@@ -4205,7 +4207,14 @@ struct RecodedTally {
   int fewer = 0;
   std::uint64_t board = 0;
   std::uint64_t relaxed = 0;
+  // levels of the same search saved in ranked keys made relaxed in one
+  // pass, and those of them that are the sorted rewrite's file to the byte
+  int onePass = 0;
+  int sameBytes = 0;
 };
+
+// A file's bytes (defined below).
+std::string bytesOf(const std::filesystem::path& file);
 
 // A full search of the board saved `depth` moves deep (0: a move short of
 // its fewest), each level of both ends written again in the relaxed
@@ -4214,6 +4223,12 @@ struct RecodedTally {
 // (checkSlideCarriedOn, cut at the saved search's depths), sorted, each
 // once; and in ranked keys, as many arrangements as the board's level, as
 // ever. The saved search's files are only read.
+//
+// And the same search saved in ranked keys (docs/SLIDE-RELAXED-SWITCH-PLAN.md,
+// stage 11): each of its levels made relaxed in one pass (relaxedLevel: each
+// rank divided, equal neighbors dropped) is the oracle's set too, and, byte
+// for byte, the file the sorted rewrite makes on one thread of the same
+// level saved in the other keys.
 void recodedAsOracle(const Puzzle& puz, const Problem& pr, const Assembly& start, int grid,
                      unsigned int depth, const std::vector<unsigned int>& threads,
                      std::uint64_t budget, const std::filesystem::path& dir, RecodedTally& t) {
@@ -4313,6 +4328,72 @@ void recodedAsOracle(const Puzzle& puz, const Problem& pr, const Assembly& start
     CHECK((*ranked)[i].arrangements == boardSizes[i]);
     std::filesystem::remove(asked[i].second);
   }
+
+  // the same search saved in ranked keys, level for level, in one pass
+  {
+    INFO("saved in ranked keys, each level in one pass");
+    const std::filesystem::path rankedWork = dir / "work-ranked";
+    std::filesystem::remove_all(rankedWork);
+    SlideSearch saved = base;
+    saved.ranked = true;
+    saved.workDir = rankedWork.string();
+    saved.maxDepth = depth;
+    saved.threads = 2;
+    CHECK_FALSE(findSlidePath(puz, pr, start, saved).has_value());
+    REQUIRE(saved.outcome == SlideOutcome::Stopped);
+    REQUIRE(saved.saved);
+    REQUIRE(saved.rankedKeys);
+    const std::filesystem::path rankedFolder = rankedWork / searchName(puz, pr, start, saved).folder;
+    REQUIRE(rankedFolder.filename() != folder.filename());
+    const std::array<std::vector<std::filesystem::path>, 2> rankedFiles =
+        savedLevelFiles(rankedFolder);
+    REQUIRE(rankedFiles[0].size() == files[0].size());
+    REQUIRE(rankedFiles[1].size() == files[1].size());
+    const std::map<std::string, FileSnapshot> rankedWas = snapshot(rankedFolder);
+    std::vector<std::pair<std::filesystem::path, std::filesystem::path>> once;
+    std::vector<std::pair<std::filesystem::path, std::filesystem::path>> sorted;
+    for (std::size_t i = 0; i < asked.size(); i++) {
+      const std::size_t inStart = files[0].size();
+      const std::filesystem::path& from =
+          i < inStart ? rankedFiles[0][i] : rankedFiles[1][i - inStart];
+      std::filesystem::path one = asked[i].second;
+      one += ".once";
+      once.emplace_back(from, one);
+      std::filesystem::path again = asked[i].second;
+      again += ".sorted";
+      sorted.emplace_back(asked[i].first, again);
+    }
+    SlideSearch one = base;
+    one.threads = 1;
+    const Result<std::vector<sliding::detail::RecodedLevel>> made =
+        sliding::detail::recodeSavedLevels(puz, pr, start, one, once, true, budget, true);
+    REQUIRE(made.has_value());
+    REQUIRE(made->size() == once.size());
+    const Result<std::vector<sliding::detail::RecodedLevel>> rewritten =
+        sliding::detail::recodeSavedLevels(puz, pr, start, one, sorted, true, budget);
+    REQUIRE(rewritten.has_value());
+    for (std::size_t i = 0; i < once.size(); i++) {
+      INFO(once[i].second.filename().string());
+      const std::vector<std::uint64_t> keys = relaxedKeysOf(once[i].second);
+      CHECK(keys == *told[i]);
+      CHECK((*made)[i].arrangements == keys.size());
+      CHECK((*made)[i].sourceArrangements == boardSizes[i]);
+      CHECK((*made)[i].bytes == std::filesystem::file_size(once[i].second));
+      CHECK((*made)[i].arrangements == (*rewritten)[i].arrangements);
+      const bool same = bytesOf(once[i].second) == bytesOf(sorted[i].second);
+      CHECK(same);
+      t.onePass++;
+      t.sameBytes += same ? 1 : 0;
+      // no runs were made
+      std::filesystem::path runs = once[i].second;
+      runs += ".runs";
+      CHECK_FALSE(std::filesystem::exists(runs));
+      std::filesystem::remove(once[i].second);
+      std::filesystem::remove(sorted[i].second);
+    }
+    CHECK(snapshot(rankedFolder) == rankedWas);
+    std::filesystem::remove_all(rankedWork);
+  }
   CHECK(snapshot(folder) == was);
   std::filesystem::remove_all(work);
 }
@@ -4387,6 +4468,10 @@ TEST_CASE("sliding: a saved level is written again in the relaxed puzzle's keys"
   CHECK(t.boards == 9);
   CHECK(t.fewer >= 10);
   CHECK(t.relaxed < t.board);
+  // (stage 11) every level, from ranked keys in one pass: the sorted
+  // rewrite's file
+  CHECK(t.onePass == t.levels);
+  CHECK(t.sameBytes == t.levels);
 
   // a stop before anything is written, a pause as an abort: nothing left,
   // the saved level as it was
@@ -5691,6 +5776,69 @@ TEST_CASE("sliding: what a switch would make of a saved search is told before it
       (void)refused(keepFree, "what leaves the " + sliding::bytesText(keepFree.diskMinFree) +
                                   " asked to be kept free there");
     }
+    // What a switch that was cut short left behind (the program killed: a
+    // folder `<into>.making` with a level and its runs) counts as room: the
+    // switch removes it before it asks for room, so the advice, which looks
+    // while it is still there, credits its bytes (audit C's finding: the
+    // question said "no room" where the switch would go through). The free
+    // space to leave is set so that the room lacks half the leftover's
+    // bytes without it and has half of them to spare with it, far more
+    // either way than the disk's free space moves meanwhile.
+    {
+      const std::filesystem::path making = std::filesystem::path(p.into + ".making");
+      const std::uint64_t left = 8000000000ULL;
+      const auto held = [&]() {
+        SlideSearch s = efficiencySearch(3, dir, true);
+        const std::optional<std::uint64_t> free = availableDiskBytes(dir);
+        REQUIRE(free.has_value());
+        REQUIRE(*free > left);
+        s.diskMinFree = *free + left / 2 - p.room;
+        return s;
+      };
+      // nothing left behind: no room
+      const SlideCarryPlan without = plan(g, held());
+      CHECK(without.carryOn == SlideCarryOn::Relaxed);
+      CHECK(without.roomFree < without.room);
+      CHECK_FALSE(without.roomWhy.empty());
+      // a level and a run of it left behind (their sizes are what counts:
+      // the files here take no disk)
+      std::filesystem::create_directories(making / "f-7.keys.runs");
+      { const std::ofstream level(making / "f-7.keys"); }
+      { const std::ofstream run(making / "f-7.keys.runs" / "run-1"); }
+      std::filesystem::resize_file(making / "f-7.keys", left / 4);
+      std::filesystem::resize_file(making / "f-7.keys.runs" / "run-1", left - left / 4);
+      CHECK(sliding::detail::leftoverMakingBytes(p.into) == left);
+      const SlideCarryPlan with = plan(g, held());
+      INFO(with.roomWhy);
+      CHECK(with.carryOn == SlideCarryOn::Relaxed);
+      CHECK(with.room == p.room);
+      CHECK(with.roomFree >= with.room);
+      CHECK(with.roomWhy.empty());
+      // a file with another name too frees nothing when it goes (a linked
+      // switch cut short), and is not counted
+      std::filesystem::create_hard_link(making / "f-7.keys", dir / "elsewhere.keys");
+      CHECK(sliding::detail::leftoverMakingBytes(p.into) == left - left / 4);
+      std::filesystem::remove(dir / "elsewhere.keys");
+      // nor is what a link under that name points at (the switch removes
+      // the link alone)
+      std::filesystem::rename(making, dir / "kept-apart");
+      std::filesystem::create_directory_symlink(dir / "kept-apart", making);
+      CHECK(sliding::detail::leftoverMakingBytes(p.into) == 0);
+      std::filesystem::remove(making);
+      std::filesystem::rename(dir / "kept-apart", making);
+      // the switch takes it away first and goes through (with the disk it
+      // has here: these files freed none)
+      SlideSearch through = efficiencySearch(3, dir, true);
+      through.maxDepth = 7;
+      CHECK_FALSE(findSlidePath(g.puz, g.pr(), *g.start, through).has_value());
+      REQUIRE(through.outcome == SlideOutcome::Stopped);
+      CHECK(through.convertedFrom == p.from);
+      CHECK_FALSE(std::filesystem::exists(making));
+      CHECK(sliding::detail::leftoverMakingBytes(p.into) == 0);
+      // (made again below, from nothing)
+      std::filesystem::remove_all(p.into);
+      CHECK(snapshot(fullFolder) == was);
+    }
     // the switch: the plan's levels in the plan's order, the plan's folder
     SlideSearch made = efficiencySearch(3, dir, true);
     made.maxDepth = 7;
@@ -6253,6 +6401,10 @@ struct CarryRun {
   // Before that level is made, runs whose disk fails at marks further and
   // further into what the level writes, until one gets through.
   int failIn = -1;
+  // The saved search is in ranked keys (SlideSettings::ranked; what a solve
+  // without Efficiency mode saves by default): the switch is made in one
+  // pass a level (docs/SLIDE-RELAXED-SWITCH-PLAN.md, stage 11).
+  bool ranked = false;
 };
 
 // What carrying full searches on came to.
@@ -6506,11 +6658,13 @@ bool carriedOnAsOracle(const Puzzle& puz, const Problem& pr, const Assembly& sta
     REQUIRE(*board.fewestBoard >= 2);
     depth = *board.fewestBoard - 1;
   }
-  INFO("saved " << depth << " moves deep; parts " << how.parts << ", threads " << how.threads
+  INFO("saved " << depth << " moves deep" << (how.ranked ? " in ranked keys" : "") << "; parts "
+                << how.parts << ", threads " << how.threads
                 << (how.onDisk ? ", on the disk" : "") << ", wall extra " << how.wallExtra
                 << ", window " << how.window << (how.stepped ? ", stepped" : ", in one run"));
   std::filesystem::remove_all(dir);
   SlideSearch full = base;
+  full.ranked = how.ranked;
   full.workDir = dir.string();
   full.maxDepth = depth;
   full.threads = 2;
@@ -6522,6 +6676,7 @@ bool carriedOnAsOracle(const Puzzle& puz, const Problem& pr, const Assembly& sta
   }
   REQUIRE(full.outcome == SlideOutcome::Stopped);
   REQUIRE(full.saved);
+  REQUIRE(full.rankedKeys == how.ranked);
   const std::filesystem::path fullFolder = dir / searchName(puz, pr, start, full).folder;
   const std::array<std::vector<std::filesystem::path>, 2> files = savedLevelFiles(fullFolder);
   const std::array<unsigned int, 2> cuts = {static_cast<unsigned int>(files[0].size() - 1),
@@ -6953,9 +7108,30 @@ TEST_CASE("sliding: a search carried on as the relaxed puzzle's makes the oracle
     INFO("wide heart with copies");
     CHECK(carriedOnAsOracleOf(wideHeartBoard(true, 3), 6, 12, once, dir, t));
   }
+  {
+    // (stage 11) the saved search in ranked keys, switched in one pass a
+    // level: the same levels, walls and meetings
+    CarryRun rankedStepped = stepped;
+    rankedStepped.ranked = true;
+    CarryRun rankedOnce = once;
+    rankedOnce.ranked = true;
+    CarryRun rankedParts = parts;
+    rankedParts.ranked = true;
+    INFO("saved in ranked keys");
+    CHECK(carriedOnAsOracleOf(walkedCellBoard(4, 8), 3, 9, rankedStepped, dir, t));
+    CHECK(carriedOnAsOracleOf(walkedCellBoard(125, 8), 3, 0, rankedStepped, dir, t));
+    CHECK(carriedOnAsOracleOf(miniHeartBoard(1, 4), 6, 7, rankedParts, dir, t));
+    CHECK(carriedOnAsOracleOf(deepCellBoard(10), 3, 5, rankedStepped, dir, t));
+    CHECK(carriedOnAsOracleOf(miniHeartBoard(3, 4, true), 6, 5, rankedOnce, dir, t));
+    CHECK(carriedOnAsOracleOf(miniHeartBoard(24, 4), 6, 0, rankedStepped, dir, t));
+    CHECK(carriedOnAsOracleOf(wideHeartBoard(true, 3), 6, 12, rankedOnce, dir, t));
+    Puzzle heart = test::loadFixture("sliding/slide_relaxed_heart.xmpuzzle");
+    const Assembly start = fixtureStart(heart, 0);
+    CHECK(carriedOnAsOracle(heart, heart.getProblem(0), start, 6, 2, rankedStepped, dir, t));
+  }
   tellCarry(t);
   CHECK(t.outside == 0);
-  CHECK(t.runs == 17);
+  CHECK(t.runs == 25);
   CHECK(t.levels >= 30);
   CHECK(t.inWall >= 1);
   CHECK(t.walled >= 8);
@@ -7112,6 +7288,8 @@ struct PathRun {
   // second in the relaxed puzzle) a run is stopped in by a pause, then
   // carried on; -1: none
   int stopIn = -1;
+  // the saved search is in ranked keys (CarryRun::ranked)
+  bool ranked = false;
 };
 
 // A full search of the board saved `depth` moves deep (0: a move short of
@@ -7146,10 +7324,12 @@ bool carriedToPath(const Puzzle& puz, const Problem& pr, const Assembly& start, 
   if (depth == 0) {
     depth = db - 1;
   }
-  INFO("saved " << depth << " moves deep; the board's fewest " << db << ", the relaxed puzzle's "
-                << dr << "; stopped in half " << how.stopIn);
+  INFO("saved " << depth << " moves deep" << (how.ranked ? " in ranked keys" : "")
+                << "; the board's fewest " << db << ", the relaxed puzzle's " << dr
+                << "; stopped in half " << how.stopIn);
   std::filesystem::remove_all(dir);
   SlideSearch full = base;
+  full.ranked = how.ranked;
   full.workDir = dir.string();
   full.maxDepth = depth;
   full.threads = 2;
@@ -7355,6 +7535,24 @@ TEST_CASE("sliding: a search carried on as the relaxed puzzle's is taken to its 
   }
   CHECK(stops.runs == 4);
   CHECK(stops.relaxedHalves == 4);
+
+  // (stage 11) the saved search in ranked keys, switched in one pass a
+  // level: the same paths, by the same checks
+  PathTally ranked;
+  PathRun rankedOnce;
+  rankedOnce.ranked = true;
+  CHECK(carriedToPathOf(walkedCellBoard(4, 8), 3, 10, rankedOnce, dir, ranked));
+  CHECK(carriedToPathOf(miniHeartBoard(20, 4), 6, 7, rankedOnce, dir, ranked));
+  CHECK(carriedToPathOf(walkedCellBoard(23, 8), 3, 3, rankedOnce, dir, ranked));
+  CHECK(carriedToPathOf(walkedCellBoard(125, 12), 3, 1, rankedOnce, dir, ranked));
+  CHECK(carriedToPathOf(deepCellBoard(10), 3, 5, rankedOnce, dir, ranked));
+  PathRun rankedStopped = rankedOnce;
+  rankedStopped.stopIn = 2;
+  CHECK(carriedToPathOf(miniHeartBoard(20, 4), 6, 7, rankedStopped, dir, ranked));
+  CHECK(ranked.runs == 6);
+  CHECK(ranked.between >= 2);
+  CHECK(ranked.common >= 1);
+  CHECK(ranked.added >= 1);
 }
 
 // The same over generated boards, each from a move short of its fewest and
@@ -8225,7 +8423,7 @@ const std::string kTwoHalves = "The path is made of two halves";
 // mover's pace).
 std::filesystem::path fullSavedAt(const GridBoard& g, int grid, unsigned int depth,
                                   const std::filesystem::path& dir,
-                                  const std::filesystem::path& nas = {}) {
+                                  const std::filesystem::path& nas = {}, bool ranked = false) {
   std::filesystem::remove_all(dir);
   if (depth == 0) {
     SlideSearch memory = nestedSearch(grid);
@@ -8235,12 +8433,16 @@ std::filesystem::path fullSavedAt(const GridBoard& g, int grid, unsigned int dep
     depth = path->getMoves() - 1;
   }
   SlideSearch full = nestedSearch(grid);
+  // (in ranked keys: what a solve without Efficiency mode saves by default,
+  // carried on in one pass a level)
+  full.ranked = ranked;
   full.workDir = dir.string();
   full.maxDepth = depth;
   full.threads = 2;
   CHECK_FALSE(findSlidePath(g.puz, g.pr(), *g.start, full).has_value());
   REQUIRE(full.outcome == SlideOutcome::Stopped);
   REQUIRE(full.saved);
+  REQUIRE(full.rankedKeys == ranked);
   const std::filesystem::path folder = dir / searchName(g.puz, g.pr(), *g.start, full).folder;
   REQUIRE(stateMagic(folder) == "BTSLSV02");
   if (!nas.empty()) {
@@ -8420,11 +8622,12 @@ FreedRun freedRun(const GridBoard& g, const std::filesystem::path& fullFolder,
 // a move short of its fewest; with `offload` its older levels in an offload
 // folder), carried on in Efficiency mode as the relaxed puzzle's.
 FreedRun freedAtItsPoint(const GridBoard& g, int grid, unsigned int depth, bool toPath,
-                         bool offload, const std::filesystem::path& scratch) {
+                         bool offload, const std::filesystem::path& scratch,
+                         bool ranked = false) {
   const std::filesystem::path dir = scratch / "work";
   const std::filesystem::path nas = scratch / "nas";
   const std::filesystem::path fullFolder =
-      fullSavedAt(g, grid, depth, dir, offload ? nas : std::filesystem::path());
+      fullSavedAt(g, grid, depth, dir, offload ? nas : std::filesystem::path(), ranked);
   return freedRun(g, fullFolder, dir, nas, toPath, false, [&](bool keep) {
     SlideSearch s = efficiencySearch(grid, dir, true);
     s.keepSaved = keep;
@@ -8483,6 +8686,36 @@ TEST_CASE("sliding: a search carried on from a saved search deletes it once each
     CHECK(r.cuts == Made{6, 6});
     CHECK_FALSE(r.atMeeting);
     CHECK(r.made[0] + r.made[1] == 3);
+  }
+  // (stage 11) the saved search in ranked keys, switched in one pass: the
+  // same points
+  {
+    INFO("the deep cell board saved in ranked keys, 3 + 3 moves deep");
+    const FreedRun r = freedAtItsPoint(deep, 3, 6, false, false, scratch.path(), true);
+    CHECK(r.cuts == Made{3, 3});
+    CHECK_FALSE(r.atMeeting);
+    CHECK(r.made == Made{1, 1});
+    CHECK(r.bytes > 1000);
+  }
+  {
+    INFO("the deep cell board saved in ranked keys, 3 + 1 moves deep");
+    const FreedRun r = freedAtItsPoint(deep, 3, 4, false, false, scratch.path(), true);
+    CHECK(r.cuts == Made{3, 1});
+    CHECK_FALSE(r.atMeeting);
+    CHECK(std::max(r.made[0], r.made[1]) == 3);
+  }
+  {
+    INFO("the deep cell board saved in ranked keys, 3 + 3 moves deep, its older levels in an "
+         "offload folder");
+    const FreedRun r = freedAtItsPoint(deep, 3, 6, false, true, scratch.path(), true);
+    CHECK_FALSE(r.atMeeting);
+    CHECK(r.made == Made{1, 1});
+  }
+  {
+    INFO("the deep cell board saved in ranked keys, a move short of its fewest: to the path");
+    const FreedRun r = freedAtItsPoint(deep, 3, 0, true, false, scratch.path(), true);
+    CHECK(r.atMeeting);
+    CHECK(r.afterHalves);
   }
 }
 
@@ -10543,6 +10776,732 @@ TEST_CASE("sliding: a carried-on meeting that gave its saved search up for the d
   CHECK(std::filesystem::is_empty(c.dir));
 }
 
+namespace {
+
+// What a search with a window of levels in the relaxed puzzle's keys holds,
+// by what it means and not by its files' names: the fields of its state
+// that a switch sets, and the keys of each level it names, by end and
+// level (the window's and the wall's).
+struct CarriedHeld {
+  std::array<unsigned int, 2> depth{};
+  std::array<unsigned int, 2> carriedFrom{};
+  std::array<std::vector<unsigned int>, 2> wall;
+  unsigned int window = 0;
+  std::uint64_t visited = 0;
+  std::uint64_t carriedVisited = 0;
+  std::map<std::pair<int, unsigned int>, std::vector<std::uint64_t>> levels;
+  bool operator==(const CarriedHeld&) const = default;
+};
+
+CarriedHeld carriedHeld(const std::filesystem::path& folder) {
+  CarriedHeld out;
+  sliding::detail::SavedSearch st;
+  REQUIRE(sliding::detail::readState(folder, st, true));
+  out.window = st.window;
+  out.visited = st.visited;
+  out.carriedVisited = st.carriedVisited;
+  std::size_t named = 0;
+  for (int i = 0; i < 2; i++) {
+    const sliding::detail::SavedSide& side = st.side[i];
+    const auto at = static_cast<std::size_t>(i);
+    out.depth.at(at) = side.depth;
+    out.carriedFrom.at(at) = side.carriedFrom;
+    const auto keep = [&](unsigned int level, const std::filesystem::path& file) {
+      named++;
+      out.levels[{i, level}] = relaxedKeysOf(file);
+    };
+    keep(side.depth, sliding::detail::levelPath(folder, st, i, sliding::detail::SavedLevel::Cur));
+    if (side.depth >= 1) {
+      keep(side.depth - 1,
+           sliding::detail::levelPath(folder, st, i, sliding::detail::SavedLevel::Prev));
+    }
+    for (std::size_t k = 0; k < side.stored.size(); k++) {
+      keep(side.stored[k].first, sliding::detail::storedPath(folder, st, i, k));
+    }
+    for (const auto& [level, name] : side.wall) {
+      out.wall.at(at).push_back(level);
+      keep(level, folder / name);
+    }
+  }
+  // nothing but the levels named and the state
+  CHECK(filesIn(folder) == named + 1);
+  return out;
+}
+
+// What the two switches of one search came to (onePassAsSorted).
+struct OnePassTally {
+  int boards = 0;
+  int levels = 0;
+  int walled = 0;
+  int added = 0;
+};
+
+// The board's full search saved `depth` moves deep twice, in the keys it
+// has without ranked keys and in ranked keys, each in a work folder of its
+// own, and each carried on in Efficiency mode as the relaxed puzzle's: the
+// first by the sorted rewrite of its levels (windowFromBoard), the second
+// in one pass a level (windowFromRanked). The plan told before either is
+// the same but for the room (the levels' bytes alone for one pass); the
+// search each switch makes holds the same state and, level for level, the
+// same keys, the wall among them; carried on, the two are the same search
+// to the same path. Each saved search is as it was all the while (it is
+// kept: SlideSettings::keepSaved, as efficiencySearch sets it).
+void onePassAsSorted(const Puzzle& puz, const Problem& pr, const Assembly& start, int grid,
+                     unsigned int depth, const std::filesystem::path& scratch, OnePassTally& t) {
+  struct Made {
+    SlideCarryPlan plan;
+    CarriedHeld held;
+    std::size_t onePassLines = 0;
+    std::size_t rewrittenLines = 0;
+    std::vector<std::string> levels;
+    std::optional<unsigned int> moves;
+    std::vector<int> places;
+    unsigned int relaxedMoves = 0;
+    unsigned int addedMoves = 0;
+    std::uint64_t visited = 0;
+  };
+  std::array<Made, 2> made;
+  for (const bool ranked : {false, true}) {
+    INFO((ranked ? "saved in ranked keys" : "saved without ranked keys"));
+    Made& m = made.at(ranked ? 1 : 0);
+    const std::filesystem::path dir = scratch / (ranked ? "ranked" : "packed");
+    std::filesystem::remove_all(dir);
+    SlideSearch full = nestedSearch(grid);
+    full.ranked = ranked;
+    full.workDir = dir.string();
+    full.maxDepth = depth;
+    full.threads = 2;
+    CHECK_FALSE(findSlidePath(puz, pr, start, full).has_value());
+    REQUIRE(full.outcome == SlideOutcome::Stopped);
+    REQUIRE(full.saved);
+    REQUIRE(full.rankedKeys == ranked);
+    const std::filesystem::path fullFolder = dir / searchName(puz, pr, start, full).folder;
+    const std::map<std::string, FileSnapshot> was = snapshot(fullFolder);
+
+    m.plan = slideCarryPlan(puz, pr, start, efficiencySearch(grid, dir, true));
+    INFO(m.plan.why);
+    REQUIRE(m.plan.carryOn == SlideCarryOn::Relaxed);
+    CHECK(m.plan.from == fullFolder.string());
+    CHECK(m.plan.roomWhy.empty());
+
+    // the switch alone: stopped by the depth before any level is made
+    SlideSearch s = efficiencySearch(grid, dir, true);
+    s.maxDepth = depth;
+    SlideLog log;
+    log.watch(s);
+    CHECK_FALSE(findSlidePath(puz, pr, start, s).has_value());
+    REQUIRE(s.outcome == SlideOutcome::Stopped);
+    CHECK(s.convertedFrom == fullFolder.string());
+    CHECK(s.relaxedSearch);
+    {
+      const std::lock_guard<std::mutex> lock(log.m);
+      for (const std::string& line : log.lines) {
+        if (line.find(" is written again in the relaxed puzzle's keys in one pass: ") !=
+            std::string::npos) {
+          m.onePassLines++;
+        } else if (line.find(" is written again in the relaxed puzzle's keys: ") !=
+                   std::string::npos) {
+          m.rewrittenLines++;
+        }
+      }
+    }
+    REQUIRE(std::filesystem::is_directory(m.plan.into));
+    CHECK(stateMagic(m.plan.into) == "BTSLSV08");
+    m.held = carriedHeld(m.plan.into);
+    CHECK(snapshot(fullFolder) == was);
+
+    // carried on to its path
+    SlideSearch rest = efficiencySearch(grid, dir, true);
+    LevelSizes levels;
+    levels.watch(rest);
+    const std::optional<Separation> path = findSlidePath(puz, pr, start, rest);
+    CHECK(rest.outcome != SlideOutcome::Disk);
+    CHECK(rest.error.empty());
+    m.levels = levels.lines;
+    m.visited = rest.visited;
+    m.relaxedMoves = rest.relaxedMoves;
+    m.addedMoves = rest.addedMoves;
+    if (path) {
+      m.moves = path->getMoves();
+      m.places = placesAlong(*path);
+    }
+    CHECK(snapshot(fullFolder) == was);
+    CHECK(foldersIn(dir) == std::set<std::string>{fullFolder.filename().string()});
+    std::filesystem::remove_all(dir);
+  }
+  const Made& sorted = made[0];
+  const Made& once = made[1];
+  // the plan: the same levels in the same order; the room of the sorted
+  // rewrite its runs too, of the one pass the levels' bytes alone
+  REQUIRE(once.plan.levels.size() == sorted.plan.levels.size());
+  std::uint64_t largest = 0;
+  for (std::size_t i = 0; i < once.plan.levels.size(); i++) {
+    CHECK(once.plan.levels[i].side == sorted.plan.levels[i].side);
+    CHECK(once.plan.levels[i].level == sorted.plan.levels[i].level);
+    CHECK(once.plan.levels[i].wall == sorted.plan.levels[i].wall);
+    largest = std::max(largest, sorted.plan.levels[i].bytes);
+  }
+  CHECK(once.plan.depth == sorted.plan.depth);
+  CHECK(sorted.plan.room == sorted.plan.bytes + 2 * largest);
+  CHECK(once.plan.room == once.plan.bytes);
+  CHECK(std::filesystem::path(once.plan.into).filename() ==
+        std::filesystem::path(sorted.plan.into).filename());
+  // each level written the one way or the other, every one
+  CHECK(sorted.onePassLines == 0);
+  CHECK(sorted.rewrittenLines == sorted.plan.levels.size());
+  CHECK(once.rewrittenLines == 0);
+  CHECK(once.onePassLines == once.plan.levels.size());
+  // what the switch made, and the search from there on
+  CHECK(once.held == sorted.held);
+  CHECK(once.levels == sorted.levels);
+  CHECK(once.visited == sorted.visited);
+  CHECK(once.moves == sorted.moves);
+  CHECK(once.places == sorted.places);
+  CHECK(once.relaxedMoves == sorted.relaxedMoves);
+  CHECK(once.addedMoves == sorted.addedMoves);
+  t.boards++;
+  t.levels += static_cast<int>(once.plan.levels.size());
+  t.walled += std::ranges::any_of(once.plan.levels, &SlideCarryLevel::wall) ? 1 : 0;
+  t.added += once.addedMoves != 0 ? 1 : 0;
+}
+
+}  // namespace
+
+// The switch of a saved search in ranked keys (docs/SLIDE-RELAXED-SWITCH-
+// PLAN.md, stage 11; what a solve without Efficiency mode saves where the
+// board has a cell model): each level it takes is read once in order, each
+// rank divided by the values of the stops in the empty cells and equal
+// neighbors dropped (CellModel::relaxedOf), with no runs, no sort and no
+// merge; the room asked is the levels' bytes. It makes the search the
+// sorted rewrite makes of the same search saved in other keys: the same
+// state, the same levels and wall key for key, the same search from there
+// to the same path. Boards with one and two empty cells, copies, a block of
+// two cells, levels of hundreds, the fixture; cuts with a wall and ends
+// too shallow for one.
+TEST_CASE("sliding: a saved search in ranked keys is carried on as the relaxed puzzle's in one "
+          "pass",
+          "[sliding][cells][window][carry][resume][parallel]") {
+  const ScratchDir scratch("slidecarried_onepass");
+  OnePassTally t;
+  const auto of = [&](const GridBoard& g, int grid, unsigned int depth) {
+    onePassAsSorted(g.puz, g.pr(), *g.start, grid, depth, scratch.path(), t);
+  };
+  {
+    INFO("the deep cell board (one empty cell)");
+    of(deepCellBoard(10), 3, 7);
+    of(deepCellBoard(10), 3, 2);
+  }
+  {
+    INFO("walked cell board 4 (one empty cell)");
+    of(walkedCellBoard(4, 8), 3, 9);
+  }
+  {
+    INFO("walked cell board 125 (two empty cells)");
+    of(walkedCellBoard(125, 8), 3, 4);
+  }
+  {
+    INFO("mini heart 20 (the relaxed puzzle a move short)");
+    of(miniHeartBoard(20, 4), 6, 7);
+  }
+  {
+    INFO("mini heart 3 with copies");
+    of(miniHeartBoard(3, 4, true), 6, 5);
+  }
+  {
+    INFO("wide heart with copies");
+    of(wideHeartBoard(true, 3), 6, 12);
+  }
+  {
+    INFO("the fixture slide_relaxed_heart");
+    Puzzle heart = test::loadFixture("sliding/slide_relaxed_heart.xmpuzzle");
+    const Assembly start = fixtureStart(heart, 0);
+    onePassAsSorted(heart, heart.getProblem(0), start, 6, 2, scratch.path(), t);
+  }
+  WARN("switched in one pass as by the sorted rewrite: " << t.boards << " searches, " << t.levels
+                                                        << " levels, " << t.walled
+                                                        << " with a wall, " << t.added
+                                                        << " with moves added to the path");
+  CHECK(t.boards == 8);
+  CHECK(t.levels >= 40);
+  CHECK(t.walled >= 5);
+  CHECK(t.added >= 1);
+
+  // A level file that is no level of the board's ranks, and a stop: refused
+  // with nothing left, the saved search as it was.
+  const GridBoard g = deepCellBoard(10);
+  const std::filesystem::path work = scratch.path() / "work";
+  const std::filesystem::path out = scratch.path() / "out";
+  std::filesystem::create_directories(out);
+  SlideSearch full = nestedSearch(3);
+  full.ranked = true;
+  full.workDir = work.string();
+  full.maxDepth = 7;
+  CHECK_FALSE(findSlidePath(g.puz, g.pr(), *g.start, full).has_value());
+  REQUIRE(full.saved);
+  const std::filesystem::path folder = work / searchName(g.puz, g.pr(), *g.start, full).folder;
+  const std::filesystem::path level = savedLevelFiles(folder)[0].back();
+  const std::map<std::string, FileSnapshot> was = snapshot(folder);
+  const std::uint64_t budget = std::uint64_t{64} << 20;
+  for (const StopKind kind : {StopKind::Pause, StopKind::Abort}) {
+    INFO((kind == StopKind::Pause ? "a pause" : "an abort"));
+    const StopSource stop;
+    stop.request(kind);
+    SlideSearch s = nestedSearch(3);
+    s.stop = stop.token();
+    const Result<std::vector<sliding::detail::RecodedLevel>> made =
+        sliding::detail::recodeSavedLevels(g.puz, g.pr(), *g.start, s,
+                                           {{level, out / "relaxed.keys"}}, true, budget, true);
+    REQUIRE_FALSE(made.has_value());
+    CHECK(made.error().code == Errc::InvalidState);
+    CHECK(std::filesystem::is_empty(out));
+    CHECK(snapshot(folder) == was);
+  }
+  {
+    // a key past every rank of the board
+    levels::KeySet<std::uint64_t> bad;
+    REQUIRE(bad.create(out / "bad.keys"));
+    REQUIRE(bad.add(1));
+    REQUIRE(bad.add(~std::uint64_t{0} - 1));
+    REQUIRE(bad.finish());
+    bad.keepFile();
+    const Result<std::vector<sliding::detail::RecodedLevel>> made =
+        sliding::detail::recodeSavedLevels(g.puz, g.pr(), *g.start, nestedSearch(3),
+                                           {{out / "bad.keys", out / "made.keys"}}, true, budget,
+                                           true);
+    REQUIRE_FALSE(made.has_value());
+    CHECK(made.error().code == Errc::InvalidArgument);
+    CHECK(made.error().message == "it holds a key that is no rank of the board");
+    CHECK_FALSE(std::filesystem::exists(out / "made.keys"));
+  }
+  // the switch itself stopped before its first level is written, and as its
+  // disk fails: nothing of the search made is left, the saved search is as
+  // it was, and the switch made again goes through
+  for (const StopKind kind : {StopKind::Pause, StopKind::Abort}) {
+    INFO((kind == StopKind::Pause ? "a pause" : "an abort"));
+    const StopSource stop;
+    stop.request(kind);
+    SlideSearch s = efficiencySearch(3, work, true);
+    s.stop = stop.token();
+    CHECK_FALSE(findSlidePath(g.puz, g.pr(), *g.start, s).has_value());
+    CHECK(s.outcome == SlideOutcome::Stopped);
+    CHECK(foldersIn(work) == std::set<std::string>{folder.filename().string()});
+    CHECK(snapshot(folder) == was);
+  }
+  // (marks within what the switch writes: fewer bytes than the levels take
+  // as they are)
+  const std::uint64_t taken =
+      slideCarryPlan(g.puz, g.pr(), *g.start, efficiencySearch(3, work, true)).bytes;
+  REQUIRE(taken >= 64);
+  for (const std::uint64_t failAt : {std::uint64_t{1}, taken / 8, taken / 3}) {
+    INFO("the disk fails after " << failAt << " bytes");
+    SlideSearch s = efficiencySearch(3, work, true);
+    s.maxDepth = 7;
+    s.failWriteAt = failAt;
+    CHECK_FALSE(findSlidePath(g.puz, g.pr(), *g.start, s).has_value());
+    CHECK(s.outcome == SlideOutcome::Disk);
+    CHECK(s.fromSavedRefused);
+    CHECK(foldersIn(work) == std::set<std::string>{folder.filename().string()});
+    CHECK(snapshot(folder) == was);
+  }
+  SlideSearch again = efficiencySearch(3, work, true);
+  const std::optional<Separation> path = findSlidePath(g.puz, g.pr(), *g.start, again);
+  REQUIRE(path.has_value());
+  CHECK(again.convertedFrom == folder.string());
+  checkGridPath(g, *path);
+  CHECK(snapshot(folder) == was);
+  std::filesystem::remove_all(work);
+}
+
+namespace {
+
+// The search a solve's options make of a start (slideSearchFor, as the
+// session and the command line make it), on one thread so that its files
+// are the same from run to run.
+SlideSearch solveSearch(const SlidingOptions& options, const std::filesystem::path& dir) {
+  SlideSearch s = slideSearchFor(options, options.grid);
+  s.workDir = dir.string();
+  s.threads = 1;
+  return s;
+}
+
+}  // namespace
+
+// Ranked keys by default (docs/SLIDE-RELAXED-SWITCH-PLAN.md, stage 11;
+// SlideSettings::rankedDefault, which slideSettingsFor sets for a solve
+// with nested slides on a grid without Efficiency mode): a new search from
+// both ends on a board with a cell model runs in ranked keys under the
+// ranked search's name, level for level the search in the keys of before
+// (SlidingOptions::packedKeys), to the same path; either of the two names
+// is found and carried on, in the keys it was saved in.
+TEST_CASE("sliding: a solve's searches from both ends of a cell board are in ranked keys by default",
+          "[sliding][cells][window][carry][resume][parallel]") {
+  const ScratchDir scratch("slideranked_default");
+  const std::filesystem::path dir = scratch.path() / "work";
+  const auto options = [](int grid, bool packed) {
+    SlidingOptions o;
+    o.nested = true;
+    o.grid = grid;
+    o.packedKeys = packed;
+    return o;
+  };
+  // the settings: where Efficiency mode would apply but for its box
+  {
+    const SlideSettings byDefault = slideSettingsFor(options(3, false), 3);
+    CHECK(byDefault.rankedDefault);
+    CHECK_FALSE(byDefault.ranked);
+    CHECK_FALSE(byDefault.relaxed);
+    CHECK(byDefault.window == 0);
+    CHECK_FALSE(slideSettingsFor(options(3, true), 3).rankedDefault);
+    // (the grid a solve found for the board counts as one asked for)
+    CHECK(slideSettingsFor(options(0, false), 3).rankedDefault);
+    CHECK_FALSE(slideSettingsFor(options(0, false), 0).rankedDefault);
+    SlidingOptions flat = options(3, false);
+    flat.nested = false;
+    CHECK_FALSE(slideSettingsFor(flat, 3).rankedDefault);
+    SlidingOptions mode = options(3, false);
+    mode.efficiency = true;
+    CHECK_FALSE(slideSettingsFor(mode, 3).rankedDefault);
+    CHECK(slideSettingsFor(mode, 3).ranked);
+    // no part of what Continue's refusal compares
+    CHECK(namesDiffer(slideNaming(options(3, false), 3), slideNaming(options(3, true), 3)).empty());
+  }
+  int boards = 0;
+  const auto both = [&](const Puzzle& puz, const Problem& pr, const Assembly& start, int grid,
+                        unsigned int depth) {
+    std::filesystem::remove_all(dir);
+    const SlideSearch byDefault = solveSearch(options(grid, false), dir);
+    const SlideSearch packed = solveSearch(options(grid, true), dir);
+    // the names: the ranked search's, and the one a search always had
+    SlideSearch asked = nestedSearch(grid);
+    asked.ranked = true;
+    const SlideSearchName rankedName = searchName(puz, pr, start, byDefault);
+    const SlideSearchName packedName = searchName(puz, pr, start, packed);
+    REQUIRE(rankedName.rankedKeys);
+    CHECK(rankedName.keyWidth == 64);
+    CHECK_FALSE(rankedName.relaxed);
+    CHECK_FALSE(packedName.rankedKeys);
+    CHECK(rankedName.folder == searchName(puz, pr, start, asked).folder);
+    CHECK(packedName.folder == searchName(puz, pr, start, nestedSearch(grid)).folder);
+    REQUIRE(rankedName.folder != packedName.folder);
+
+    // in memory: the same levels, the same path
+    SlideSearch a = byDefault;
+    a.workDir.clear();
+    LevelSizes rankedLevels;
+    rankedLevels.watch(a);
+    const std::optional<Separation> rankedPath = findSlidePath(puz, pr, start, a);
+    SlideSearch b = packed;
+    b.workDir.clear();
+    LevelSizes packedLevels;
+    packedLevels.watch(b);
+    const std::optional<Separation> packedPath = findSlidePath(puz, pr, start, b);
+    CHECK(a.rankedKeys);
+    CHECK(a.unrankedWhy.empty());
+    CHECK_FALSE(b.rankedKeys);
+    CHECK(b.unrankedWhy.empty());
+    CHECK(rankedLevels.fromGoal());
+    CHECK(rankedLevels.lines == packedLevels.lines);
+    CHECK(a.visited == b.visited);
+    CHECK(a.outcome == b.outcome);
+    REQUIRE(rankedPath.has_value() == packedPath.has_value());
+    if (rankedPath) {
+      CHECK(rankedPath->getMoves() == packedPath->getMoves());
+    }
+
+    // saved in the keys of before: found before anything is begun, and
+    // carried on in them
+    SlideSearch first = packed;
+    first.maxDepth = depth;
+    CHECK_FALSE(findSlidePath(puz, pr, start, first).has_value());
+    REQUIRE(first.saved);
+    REQUIRE(foldersIn(dir) == std::set<std::string>{packedName.folder});
+    SlideSearch rest = byDefault;
+    LevelSizes restLevels;
+    restLevels.watch(rest);
+    const std::optional<Separation> restPath = findSlidePath(puz, pr, start, rest);
+    CHECK(rest.resumed);
+    CHECK_FALSE(rest.rankedKeys);
+    REQUIRE(restPath.has_value() == packedPath.has_value());
+    if (restPath) {
+      CHECK(restPath->getMoves() == packedPath->getMoves());
+    }
+    CHECK(rest.visited == b.visited);
+    CHECK(std::filesystem::is_empty(dir));
+
+    // saved by default: under the ranked search's name, carried on by the
+    // default and by a search asked for ranked keys alike; the keys of
+    // before asked for begin beside it
+    for (const bool byAsked : {false, true}) {
+      INFO((byAsked ? "carried on with ranked keys asked for" : "carried on by default"));
+      SlideSearch saved = byDefault;
+      saved.maxDepth = depth;
+      CHECK_FALSE(findSlidePath(puz, pr, start, saved).has_value());
+      REQUIRE(saved.saved);
+      CHECK(saved.rankedKeys);
+      REQUIRE(foldersIn(dir) == std::set<std::string>{rankedName.folder});
+      const std::map<std::string, FileSnapshot> was = snapshot(dir / rankedName.folder);
+      SlideSearch beside = packed;
+      beside.maxDepth = 1;
+      CHECK_FALSE(findSlidePath(puz, pr, start, beside).has_value());
+      CHECK_FALSE(beside.resumed);
+      CHECK(snapshot(dir / rankedName.folder) == was);
+      // (both saved now: the ranked one is the one carried on)
+      SlideSearch on = byDefault;
+      if (byAsked) {
+        on = asked;
+        on.workDir = dir.string();
+        on.threads = 1;
+      }
+      const std::optional<Separation> onPath = findSlidePath(puz, pr, start, on);
+      CHECK(on.resumed);
+      CHECK(on.rankedKeys);
+      CHECK(on.visited == a.visited);
+      REQUIRE(onPath.has_value() == rankedPath.has_value());
+      if (onPath) {
+        CHECK(onPath->getMoves() == rankedPath->getMoves());
+      }
+      CHECK_FALSE(std::filesystem::exists(dir / rankedName.folder));
+      std::filesystem::remove_all(dir);
+    }
+    boards++;
+  };
+  {
+    INFO("the deep cell board");
+    const GridBoard g = deepCellBoard(10);
+    both(g.puz, g.pr(), *g.start, 3, 5);
+  }
+  {
+    INFO("mini heart 20");
+    const GridBoard g = miniHeartBoard(20, 4);
+    both(g.puz, g.pr(), *g.start, 6, 7);
+  }
+  {
+    INFO("walked cell board 125");
+    const GridBoard g = walkedCellBoard(125, 8);
+    both(g.puz, g.pr(), *g.start, 3, 3);
+  }
+  {
+    INFO("cell board 14 (no path)");
+    const GridBoard g = cellBoard(14, true);
+    both(g.puz, g.pr(), *g.start, 3, 12);
+  }
+  {
+    INFO("wide heart with copies");
+    const GridBoard g = wideHeartBoard(true, 3);
+    both(g.puz, g.pr(), *g.start, 6, 12);
+  }
+  {
+    INFO("the fixture slide_relaxed_heart");
+    Puzzle heart = test::loadFixture("sliding/slide_relaxed_heart.xmpuzzle");
+    const Assembly start = fixtureStart(heart, 0);
+    both(heart, heart.getProblem(0), start, 6, 2);
+  }
+  {
+    INFO("the fixture slide_carried_cells");
+    Puzzle cells = test::loadFixture("sliding/slide_carried_cells.xmpuzzle");
+    const Assembly start = fixtureStart(cells, 0);
+    both(cells, cells.getProblem(0), start, 3, 5);
+  }
+  CHECK(boards == 7);
+
+  // With a window of levels and windowFromSaved, not Efficiency mode (the
+  // command line's switches): the window of a search saved in the keys of
+  // before is linked in those keys, as it was, never written again (only
+  // ranked keys asked for by name do that); of one saved in ranked keys,
+  // linked in ranked keys.
+  {
+    const GridBoard g = deepCellBoard(10);
+    for (const bool packedSaved : {true, false}) {
+      INFO((packedSaved ? "saved in the keys of before" : "saved in ranked keys"));
+      std::filesystem::remove_all(dir);
+      SlideSearch first = solveSearch(options(3, packedSaved), dir);
+      first.maxDepth = 6;
+      CHECK_FALSE(findSlidePath(g.puz, g.pr(), *g.start, first).has_value());
+      REQUIRE(first.saved);
+      const std::string fullName = searchName(g.puz, g.pr(), *g.start, first).folder;
+      SlidingOptions windowed = options(3, false);
+      windowed.window = 3;
+      windowed.windowFromSaved = true;
+      SlideSearch w = solveSearch(windowed, dir);
+      w.keepSaved = true;
+      const SlideCarryPlan plan = slideCarryPlan(g.puz, g.pr(), *g.start, w);
+      CHECK(plan.carryOn == SlideCarryOn::Linked);
+      CHECK(plan.from == (dir / fullName).string());
+      SlideLog log;
+      log.watch(w);
+      const std::optional<Separation> path = findSlidePath(g.puz, g.pr(), *g.start, w);
+      REQUIRE(path.has_value());
+      CHECK(w.convertedFrom == (dir / fullName).string());
+      CHECK(w.rankedKeys == !packedSaved);
+      CHECK(log.says("linked to its files"));
+      CHECK_FALSE(log.says("written again"));
+      checkGridPath(g, *path);
+    }
+  }
+  // Efficiency mode on a board that has ranked keys and no relaxed puzzle,
+  // its search saved in ranked keys by default: the mode's window is linked
+  // to it (the same keys), where one saved in the keys of before is written
+  // again in ranked keys.
+  {
+    bool boardMade = false;
+    const GridBoard g = pocketBoard(1132, boardMade);
+    REQUIRE(boardMade);
+    for (const bool packedSaved : {true, false}) {
+      INFO((packedSaved ? "saved in the keys of before" : "saved in ranked keys"));
+      std::filesystem::remove_all(dir);
+      SlideSearch first = solveSearch(options(3, packedSaved), dir);
+      first.maxDepth = 4;
+      CHECK_FALSE(findSlidePath(g.puz, g.pr(), *g.start, first).has_value());
+      REQUIRE(first.saved);
+      CHECK(first.rankedKeys == !packedSaved);
+      const std::string fullName = searchName(g.puz, g.pr(), *g.start, first).folder;
+      SlideSearch mode = efficiencySearch(3, dir, true);
+      const SlideCarryPlan plan = slideCarryPlan(g.puz, g.pr(), *g.start, mode);
+      INFO(plan.why);
+      CHECK(plan.carryOn == (packedSaved ? SlideCarryOn::Ranked : SlideCarryOn::Linked));
+      CHECK(plan.from == (dir / fullName).string());
+      SlideLog log;
+      log.watch(mode);
+      const std::optional<Separation> path = findSlidePath(g.puz, g.pr(), *g.start, mode);
+      REQUIRE(path.has_value());
+      CHECK(mode.convertedFrom == (dir / fullName).string());
+      CHECK(mode.rankedKeys);
+      CHECK_FALSE(mode.relaxedSearch);
+      CHECK(log.says(packedSaved ? "written again in ranked keys" : "linked to its files"));
+      checkGridPath(g, *path);
+    }
+  }
+  std::filesystem::remove_all(dir);
+}
+
+// What the default does not reach is named, saved and searched as before,
+// to the byte (docs/SLIDE-RELAXED-SWITCH-PLAN.md, stage 11): a board with
+// no cell model, a search held to the start alone, a search whose goal is
+// more than one arrangement (from the start alone, the stops of a cell as
+// one), a search with the stops apart that cannot go from the goal, and
+// searches without nested slides or without a grid. Each is run with the
+// default's settings and with the keys of before asked for
+// (SlidingOptions::packedKeys), on one thread, stopped at a depth: one
+// name, and folders alike in every byte, state.bin and level files.
+TEST_CASE("sliding: a search the ranked default does not reach is named and saved as before",
+          "[sliding][cells][window][carry][resume]") {
+  const ScratchDir scratch("slideranked_unreached");
+  int searches = 0;
+  int looseOnes = 0;
+  int fromBoth = 0;
+  const auto same = [&](const Puzzle& puz, const Problem& pr, const Assembly& start,
+                        SlidingOptions o, unsigned int depth) {
+    std::array<std::map<std::string, std::string>, 2> files;
+    std::array<SlideSearchName, 2> names;
+    std::array<std::vector<std::string>, 2> levels;
+    std::array<std::uint64_t, 2> visited{};
+    bool loose = false;
+    bool goalEnd = false;
+    for (const bool packed : {false, true}) {
+      const auto k = static_cast<std::size_t>(packed ? 1 : 0);
+      const std::filesystem::path dir = scratch.path() / (packed ? "packed" : "default");
+      std::filesystem::remove_all(dir);
+      o.packedKeys = packed;
+      SlideSearch s = solveSearch(o, dir);
+      names.at(k) = searchName(puz, pr, start, s);
+      s.maxDepth = depth;
+      LevelSizes sizes;
+      sizes.watch(s);
+      SlideLog log;
+      log.watch(s);
+      (void)findSlidePath(puz, pr, start, s);
+      REQUIRE(s.outcome == SlideOutcome::Stopped);
+      REQUIRE(s.saved);
+      CHECK_FALSE(s.rankedKeys);
+      // (said to who reads the debug lines, where the default applied)
+      CHECK(log.says("The keys are not ranked, as they are where a board of grid cells is "
+                     "searched from both ends: ") == (!packed && s.rankedDefault));
+      CHECK_FALSE(log.says("The keys are not ranked: "));
+      files.at(k) = folderFiles(dir);
+      levels.at(k) = sizes.lines;
+      visited.at(k) = s.visited;
+      loose = s.looseStops;
+      goalEnd = sizes.fromGoal();
+      std::filesystem::remove_all(dir);
+    }
+    CHECK_FALSE(names[0].rankedKeys);
+    CHECK(names[0].folder == names[1].folder);
+    CHECK(names[0].keyWidth == names[1].keyWidth);
+    CHECK(names[0].looseStops == names[1].looseStops);
+    CHECK(levels[0] == levels[1]);
+    CHECK(visited[0] == visited[1]);
+    REQUIRE(files[0].size() >= 2);
+    CHECK(files[0].contains(names[0].folder + "/state.bin"));
+    CHECK(files[0] == files[1]);
+    searches++;
+    looseOnes += loose ? 1 : 0;
+    fromBoth += goalEnd ? 1 : 0;
+  };
+  const auto nested = [](int grid) {
+    SlidingOptions o;
+    o.nested = true;
+    o.grid = grid;
+    return o;
+  };
+  {
+    // (decision 0033's boards: two small pieces fit one cell together)
+    INFO("a board with no cell model, from both ends");
+    const GridBoard g = settledHeartBoard(kHeartSeeds[0]);
+    same(g.puz, g.pr(), *g.start, nested(3), 4);
+  }
+  {
+    INFO("a cell board held to the start alone");
+    const GridBoard g = deepCellBoard(10);
+    SlidingOptions o = nested(3);
+    o.oneEnd = true;
+    same(g.puz, g.pr(), *g.start, o, 4);
+  }
+  {
+    // the first such board with a path of four moves or more, either way
+    INFO("a cell board whose goal is more than one arrangement");
+    bool found = false;
+    for (std::uint64_t seed = 1; seed <= 60 && !found; seed++) {
+      const GridBoard g = cellBoard(seed, false);
+      SlidingOptions apart = nested(3);
+      apart.gridStopsApart = true;
+      std::array<unsigned int, 2> moves{};
+      bool startAlone = true;
+      for (const bool stopsApart : {false, true}) {
+        SlideSearch memory = solveSearch(stopsApart ? apart : nested(3), {});
+        LevelSizes sizes;
+        sizes.watch(memory);
+        const std::optional<Separation> path = findSlidePath(g.puz, g.pr(), *g.start, memory);
+        moves.at(stopsApart ? 1 : 0) = path ? path->getMoves() : 0;
+        startAlone = startAlone && !sizes.fromGoal() && !memory.rankedKeys;
+      }
+      if (!startAlone || moves[0] < 4 || moves[1] < 4) {
+        continue;
+      }
+      found = true;
+      INFO("cell board " << seed);
+      same(g.puz, g.pr(), *g.start, nested(3), moves[0] - 2);
+      // the same with the stops of a cell told apart
+      same(g.puz, g.pr(), *g.start, apart, moves[1] - 2);
+    }
+    CHECK(found);
+  }
+  {
+    INFO("a cell board without nested slides");
+    const GridBoard g = deepCellBoard(10);
+    SlidingOptions o = nested(3);
+    o.nested = false;
+    same(g.puz, g.pr(), *g.start, o, 3);
+  }
+  {
+    INFO("a cell board without a grid");
+    const GridBoard g = deepCellBoard(10);
+    same(g.puz, g.pr(), *g.start, nested(0), 3);
+  }
+  CHECK(searches == 6);
+  CHECK(looseOnes >= 1);
+  CHECK(fromBoth >= 1);
+}
+
 // The relaxed puzzle (SlideSettings::relaxed) names a search of its own:
 // stopped and carried on, it goes on where it stopped, to the relaxed
 // puzzle's moves; a search that tells every stop apart never takes it up,
@@ -10650,19 +11609,25 @@ TEST_CASE("sliding: a relaxed search is saved and carried on by itself alone",
     CHECK(snapshot(apartFolder) == was);
 
     // a relaxed search with a window of levels asked to begin from a saved
-    // search that keeps every level: not from this one, which tells every
-    // stop apart in ranked keys (nothing searched, the saved search left as
-    // it is); the board's own search saved without ranked keys is the one
-    // carried on as the relaxed puzzle's (the cases above)
+    // search that keeps every level: from this one, which tells every stop
+    // apart in ranked keys, as from the board's own search saved without
+    // them (the cases above), its levels written in one pass
+    // (docs/SLIDE-RELAXED-SWITCH-PLAN.md, stage 11; the cases of the switch
+    // in one pass, below); the saved search left as it is
     if (window == 0) {
       SlideSearch from = search(true);
       from.window = 3;
       from.windowFromSaved = true;
       // (the saved search kept, to be looked at after: SlideSettings::keepSaved)
       from.keepSaved = true;
-      CHECK_FALSE(findSlidePath(g.puz, g.pr(), *g.start, from).has_value());
-      CHECK(from.fromSavedRefused);
-      CHECK(from.outcome == SlideOutcome::Disk);
+      const std::optional<Separation> carried = findSlidePath(g.puz, g.pr(), *g.start, from);
+      REQUIRE(carried.has_value());
+      CHECK_FALSE(from.fromSavedRefused);
+      CHECK(from.convertedFrom == apartFolder.string());
+      CHECK(from.relaxedSearch);
+      CHECK(from.carriedFrom[0] + from.carriedFrom[1] == 3);
+      CHECK(carried->getMoves() >= realMoves);
+      checkGridPath(g, *carried);
       CHECK(snapshot(apartFolder) == was);
     }
     SlideSearch plain = search(false);
@@ -11025,6 +11990,12 @@ TEST_CASE("sliding session: a paused solve is carried on in Efficiency mode from
   o.solutionLimit = 0;
   o.sliding.nested = true;
   o.sliding.grid = 3;
+  // (stage 11) the paused search in ranked keys, as a solve saves it by
+  // default (switched in one pass), and in the keys of before (the sorted
+  // rewrite)
+  const bool packedKeys = GENERATE(false, true);
+  INFO((packedKeys ? "paused in the keys of before" : "paused in ranked keys"));
+  o.sliding.packedKeys = packedKeys;
   o.sliding.workDir = dir.string();
   SolveOptions efficient = o;
   efficient.sliding.efficiency = true;
@@ -11090,6 +12061,21 @@ TEST_CASE("sliding session: a paused solve is carried on in Efficiency mode from
   REQUIRE(savedFolders(g.puz, pr, dir.string()).size() == 1);
   const std::string full = savedFolders(g.puz, pr, dir.string()).front();
   CHECK(stateMagic(full) == "BTSLSV02");
+  {
+    // in ranked keys by default, under the ranked search's name
+    REQUIRE(pr.getPending().size() == 1);
+    SlideSearch named = nestedSearch(3);
+    named.ranked = !packedKeys;
+    const SlideSearchName name = searchName(g.puz, pr, pr.getPending().front().assembly, named);
+    CHECK(name.rankedKeys == !packedKeys);
+    CHECK(std::filesystem::path(full).filename().string() == name.folder);
+    // told to Continue the same either way, with the room of its switch:
+    // the levels' bytes alone for one pass
+    const SlideCarryPlan plan = pendingCarryPlan(g.puz, pr, o.sliding);
+    CHECK(plan.carryOn == SlideCarryOn::Relaxed);
+    CHECK(plan.from == full);
+    CHECK((plan.room == plan.bytes) == !packedKeys);
+  }
   const std::map<std::string, FileSnapshot> was = snapshot(full);
   CHECK(pendingSavedAs(g.puz, pr, efficient.sliding) == SlideSavedAs::Full);
   CHECK(pendingSavedAs(g.puz, pr, o.sliding) == SlideSavedAs::Full);
@@ -11617,6 +12603,12 @@ TEST_CASE("sliding session: abort while a paused search is carried on in Efficie
   o.solutionLimit = 0;
   o.sliding.nested = true;
   o.sliding.grid = 3;
+  // (stage 11) the paused search in ranked keys, as a solve saves it by
+  // default (switched in one pass), and in the keys of before (the sorted
+  // rewrite)
+  const bool packedKeys = GENERATE(false, true);
+  INFO((packedKeys ? "paused in the keys of before" : "paused in ranked keys"));
+  o.sliding.packedKeys = packedKeys;
   o.sliding.workDir = dir.string();
   SolveOptions efficient = o;
   efficient.sliding.efficiency = true;
@@ -12015,6 +13007,12 @@ TEST_CASE("sliding session: a solve carried on in Efficiency mode deletes the pa
   o.solutionLimit = 0;
   o.sliding.nested = true;
   o.sliding.grid = 3;
+  // (stage 11) the paused search in ranked keys, as a solve saves it by
+  // default (switched in one pass), and in the keys of before (the sorted
+  // rewrite)
+  const bool packedKeys = GENERATE(false, true);
+  INFO((packedKeys ? "paused in the keys of before" : "paused in ranked keys"));
+  o.sliding.packedKeys = packedKeys;
   o.sliding.workDir = dir.string();
   SolveOptions efficient = o;
   efficient.sliding.efficiency = true;
@@ -12358,6 +13356,12 @@ TEST_CASE("sliding session: a solve carried on in Efficiency mode whose ends mee
   o.solutionLimit = 0;
   o.sliding.nested = true;
   o.sliding.grid = 3;
+  // (stage 11) the paused search in ranked keys, as a solve saves it by
+  // default (switched in one pass), and in the keys of before (the sorted
+  // rewrite)
+  const bool packedKeys = GENERATE(false, true);
+  INFO((packedKeys ? "paused in the keys of before" : "paused in ranked keys"));
+  o.sliding.packedKeys = packedKeys;
   o.sliding.workDir = dir.string();
   SolveOptions efficient = o;
   efficient.sliding.efficiency = true;

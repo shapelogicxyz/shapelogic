@@ -115,7 +115,27 @@ class CellModel {
   // The rank of the arrangement with the pieces at rows[n]; none when it is
   // not one the model can tell (two blocks in one cell, a small piece in a
   // block's cell away from its pocket, a position that is no stop).
+  //
+  // The order of the rank's digits is relied on (relaxedOf): the stops in
+  // the empty cells are its last digits, and everything above them is the
+  // relaxed model's rank of the same arrangement, digit for digit (the
+  // blocks' places, the permutation, the small pieces' cells: none of them
+  // reads a stop inside a cell, and the tables with loose stops, which the
+  // relaxed model is made over, number the cells, the blocks' places and
+  // the copies as the tables without them do). A digit added below the
+  // small pieces' cells must stay below them, or relaxedOf changes with it.
   [[nodiscard]] std::optional<std::uint64_t> rank(const int* rows) const;
+  // Of the model that is not relaxed: the relaxed model's rank of the
+  // arrangement of rank `rank` (decision 0053's follow-up), which is the
+  // rank without its last digits, the stops in the empty cells: `rank`
+  // divided by relaxedDivisor. Dividing keeps the order, so a sorted level
+  // of ranks becomes the relaxed puzzle's sorted level in one pass, each
+  // rank divided and equal neighbors dropped (relaxedLevel). On the relaxed
+  // model the rank itself.
+  [[nodiscard]] std::uint64_t relaxedOf(std::uint64_t rank) const { return rank / relaxedDiv_; }
+  // What relaxedOf divides by: the values an empty cell's digit takes to
+  // the power of the empty cells (1 on the relaxed model).
+  [[nodiscard]] std::uint64_t relaxedDivisor() const { return relaxedDiv_; }
   // What the blocks of an arrangement tell of its rank: its digits above
   // the small pieces', and for each cell the place of the block in it (-1:
   // none) or the empty cell it is (-1: not one). The same whatever the
@@ -235,6 +255,9 @@ class CellModel {
   // piece has in a cell), and the empty cells.
   std::uint64_t stopBase_ = 1;
   std::size_t empty_ = 0;
+  // stopBase_ to the power of empty_: the rank's digits for the stops in the
+  // empty cells (relaxedOf); 1 on the relaxed model, whose rank has none.
+  std::uint64_t relaxedDiv_ = 1;
 
   // Each piece's first cell at each of its positions (firstCell; -1 for no
   // stop).

@@ -660,7 +660,8 @@ std::expected<CellModel, std::string> CellModel::make(const CellBoard& board, bo
     return m;
   }
   for (std::size_t e = 0; e < m.empty_; e++) {
-    if (!times(count, m.stopBase_)) {
+    // (the divisor is no more than the count, so it fits where that does)
+    if (!times(count, m.stopBase_) || !times(m.relaxedDiv_, m.stopBase_)) {
       return none(tooMany);
     }
   }

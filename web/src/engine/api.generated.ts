@@ -4180,12 +4180,14 @@ export interface Methods {
        * newest levels written again in the relaxed puzzle's keys, the moves counted on from its
        * depth: SolveProgress.slideCarriedFrom; docs/SLIDE-RELAXED-SWITCH-PLAN.md); ranked, the
        * board's own search with a window in ranked keys (the window's levels written again in
-       * them: a board with ranked keys and no relaxed puzzle); linked, the board's own search with
-       * a window whose levels are hard links to the saved search's files (no disk taken; copies
-       * where the volume has no links); none, nothing that would be made: nothing paused or saved,
-       * a search with the window saved already (carried on as it is), Efficiency mode playing no
-       * part (no nested slides, no grid), a saved search the switch would refuse (not from both
-       * ends, a level missing), and while the problem's run is active.
+       * them: a board with ranked keys and no relaxed puzzle, its search saved in other keys by an
+       * earlier version); linked, the board's own search with a window whose levels are hard links
+       * to the saved search's files (no disk taken; copies where the volume has no links: such a
+       * board's search saved in ranked keys, as a solve with nested slides on a grid saves it
+       * there); none, nothing that would be made: nothing paused or saved, a search with the
+       * window saved already (carried on as it is), Efficiency mode playing no part (no nested
+       * slides, no grid), a saved search the switch would refuse (not from both ends, a level
+       * missing), and while the problem's run is active.
        */
       carryOn: 'none' | 'relaxed' | 'ranked' | 'linked';
       /**
@@ -4195,14 +4197,16 @@ export interface Methods {
        * and, below them, the wall's: wallLevels of them, looked up by the first level made at each
        * end and then deleted); bytes: what they take as they are, read and written again (for
        * linked, linked); room: the disk the switch takes at its most while it writes them again
-       * (the files written, and the runs of the one under way), roomFree: the disk the search may
-       * use in the engine's slideFolder (slideDiskGB and slideDiskPercent, the smaller counting,
-       * or the automatic share; held to leave slideMinFreeGB free there), both 0 for linked;
-       * roomWhy: why the switch would be refused for room, in its own words, which name the limit
-       * that holds it (null when it has room: the switch then writes room bytes at most and
-       * nothing of the saved search). The saved search is kept through the switch and deleted by
-       * the search made from it once each end of that search has made its first level, or, where
-       * its ends meet before that, once the path through their meeting is joined
+       * (the files written, and the runs of the one under way; of a saved search in ranked keys,
+       * which is written in one pass with no runs, bytes itself), roomFree: the disk the search
+       * may use in the engine's slideFolder (slideDiskGB and slideDiskPercent, the smaller
+       * counting, or the automatic share; held to leave slideMinFreeGB free there), both 0 for
+       * linked; roomWhy: why the switch would be refused for room, in its own words, which name
+       * the limit that holds it (null when it has room: the switch then writes room bytes at most
+       * and nothing of the saved search). What an earlier switch that was cut short left behind
+       * counts as free: the switch removes it first. The saved search is kept through the switch
+       * and deleted by the search made from it once each end of that search has made its first
+       * level, or, where its ends meet before that, once the path through their meeting is joined
        * (SolveProgress.slideFreed; SlidingOptions.windowFromSaved says when exactly): the disk it
        * takes is free for the search from then on. Null with carryOn none.
        */

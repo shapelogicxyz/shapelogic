@@ -208,6 +208,8 @@ namespace {
 struct RankedTally {
   int compared = 0;
   int ranked = 0;
+  // in ranked keys by default (SlideSettings::rankedDefault)
+  int byDefault = 0;
   int found = 0;
   int fromGoal = 0;
   int halves = 0;
@@ -260,6 +262,42 @@ void compareRanked(const GridBoard& g, const SlideSearch& base, unsigned int thr
   CHECK(ranked.oneWayRepeats == plain.oneWayRepeats);
   CHECK(ranked.outcome == plain.outcome);
   REQUIRE(made.has_value() == path.has_value());
+  // Ranked keys where they fit, not asked for by name (SlideSettings::
+  // rankedDefault; docs/SLIDE-RELAXED-SWITCH-PLAN.md, stage 11): the ranked
+  // search, under its name, where the search goes from both ends; else the
+  // search in the keys it has, under the name it has. The same levels
+  // either way.
+  {
+    SlideSearch byDefault = base;
+    byDefault.threads = threads;
+    byDefault.rankedDefault = true;
+    LevelSizes defaultLevels;
+    defaultLevels.watch(byDefault);
+    const std::optional<Separation> third = findSlidePath(g.puz, g.pr(), *g.start, byDefault);
+    CHECK(defaultLevels.lines == plainLevels.lines);
+    CHECK(byDefault.visited == plain.visited);
+    CHECK(byDefault.outcome == plain.outcome);
+    REQUIRE(third.has_value() == path.has_value());
+    if (third) {
+      CHECK(third->getMoves() == path->getMoves());
+    }
+    SlideSearch defaultNamed = base;
+    defaultNamed.rankedDefault = true;
+    SlideSearch rankedNamed = base;
+    rankedNamed.ranked = true;
+    const std::string name = searchName(g.puz, g.pr(), *g.start, defaultNamed).folder;
+    if (byDefault.rankedKeys) {
+      // (a search from both ends, though its goal end may never have had
+      // its turn: the start end ran out, or met the goal itself)
+      CHECK(ranked.rankedKeys);
+      CHECK(name == searchName(g.puz, g.pr(), *g.start, rankedNamed).folder);
+      t.byDefault++;
+    } else {
+      CHECK(name == searchName(g.puz, g.pr(), *g.start, base).folder);
+      // (never left out where the ranked search went from the goal too)
+      CHECK_FALSE((ranked.rankedKeys && rankedLevels.fromGoal()));
+    }
+  }
   t.fromGoal += plainLevels.fromGoal() ? 1 : 0;
   t.halves += ranked.meeting.has_value() ? 1 : 0;
   if (path) {
@@ -308,6 +346,8 @@ TEST_CASE("sliding: ranked keys search a cell board level for level as its own k
                              << " made of halves, longest " << t.longest);
   CHECK(t.ranked == t.compared);
   CHECK(t.fromGoal > t.compared / 2);
+  // by default: every one of them, a goal for every piece (from both ends)
+  CHECK(t.byDefault == t.compared);
   CHECK(t.found >= 20);
   CHECK(t.halves >= 8);
   CHECK(t.longest >= 12);
@@ -332,6 +372,11 @@ TEST_CASE("sliding: ranked keys search a cell board level for level as its own k
   CHECK(apart.found >= 3);
   // (a board whose every piece has a goal goes from both ends, ranked)
   CHECK(loose.ranked < loose.compared / 2);
+  // by default: only those, where asked for by name the search from the
+  // start alone with the stops apart is ranked too
+  CHECK(apart.byDefault >= apart.fromGoal);
+  CHECK(apart.byDefault < apart.ranked);
+  CHECK(loose.byDefault == loose.ranked);
 
   // a board without a cell model: its own keys, and why
   const SlideFixture k = slideFixture(4, 5, kKlotski);
@@ -1825,6 +1870,223 @@ SlideCarriedCheck measureCarried(const std::string& file, unsigned int problem,
 }
 
 }  // namespace
+
+namespace {
+
+// What the identity's check went over.
+struct RelaxedOfTally {
+  int boards = 0;
+  int unchecked = 0;
+  int every = 0;
+  int oneEmpty = 0;
+  int moreEmpty = 0;
+  int threeEmpty = 0;
+  std::uint64_t arrangements = 0;
+  std::uint64_t relaxed = 0;
+  // boards on which some relaxed rank stands for several arrangements
+  int folded = 0;
+};
+
+// The identity on one board (checkRelaxedOf): over every rank of the board
+// where they are few, else over what the moves reach from both ends. False
+// when the board has no ranked search from both ends or no relaxed puzzle.
+bool relaxedOfHolds(const GridBoard& g, int grid, RelaxedOfTally& t,
+                    std::uint64_t everyLimit = 3000000) {
+  const SlideSearch search = nestedSearch(grid);
+  SlideRankSet set;
+  set.every = true;
+  set.limit = everyLimit;
+  SlideRelaxedOfCheck c = checkRelaxedOf(g.puz, g.pr(), *g.start, search, set);
+  bool every = c.checked;
+  if (!c.checked && c.count > everyLimit) {
+    set = SlideRankSet{};
+    set.fromGoal = SlideRankSet::kAllMoves;
+    set.limit = 400000;
+    c = checkRelaxedOf(g.puz, g.pr(), *g.start, search, set);
+    every = false;
+  }
+  if (!c.checked) {
+    t.unchecked++;
+    return false;
+  }
+  INFO(c.count << " ranks, divided by " << c.divisor << ", " << c.arrangements
+               << " arrangements, " << c.relaxed << " relaxed");
+  t.boards++;
+  t.every += every ? 1 : 0;
+  (c.emptyCells == 1 ? t.oneEmpty : t.moreEmpty)++;
+  t.threeEmpty += c.emptyCells >= 3 ? 1 : 0;
+  t.arrangements += c.arrangements;
+  t.relaxed += c.relaxed;
+  t.folded += c.relaxed < c.arrangements ? 1 : 0;
+  CHECK(c.arrangements >= 1);
+  CHECK(c.refused == 0);
+  CHECK(c.differ == 0);
+  CHECK(c.outOfOrder == 0);
+  CHECK(c.relaxed <= c.arrangements);
+  // the count is the relaxed puzzle's count times the divisor: the stops
+  // in the empty cells are the rank's last digits and nothing else
+  CHECK(c.divisor >= 1);
+  CHECK(c.count / c.divisor == c.relaxedCount);
+  CHECK(c.count % c.divisor == 0);
+  return true;
+}
+
+}  // namespace
+
+// The identity the switch of a ranked search in one pass rests on
+// (docs/SLIDE-RELAXED-SWITCH-PLAN.md, stage 11; CellModel::relaxedOf): for
+// every arrangement the board's cell model tells, its rank divided by the
+// values of the stops in the empty cells is the rank the relaxed puzzle's
+// search gives it, and dividing keeps the order. The two ranks come from
+// two models over two sets of tables (the relaxed puzzle's have the loose
+// stops), each made as its search makes it. Boards with one empty cell and
+// with several, a block of several cells, copies of a small piece and of a
+// block, blocks of any shape; every rank of the board where they are few.
+TEST_CASE("sliding: a rank without its stops is the relaxed puzzle's rank",
+          "[sliding][cells][relaxed][carry]") {
+  RelaxedOfTally t;
+  for (std::uint64_t seed = 1; seed <= 40; seed++) {
+    INFO("cell board " << seed);
+    (void)relaxedOfHolds(cellBoard(seed, true), 3, t);
+  }
+  for (const std::uint64_t seed : {4U, 125U}) {
+    INFO("walked cell board " << seed);
+    CHECK(relaxedOfHolds(walkedCellBoard(seed, 8), 3, t));
+  }
+  // a small "1 to 8 Heart" (a block of two cells), with copies and without
+  for (std::uint64_t seed = 1; seed <= 12; seed++) {
+    INFO("mini heart " << seed);
+    (void)relaxedOfHolds(miniHeartBoard(seed, 4, seed % 2 == 0), 6, t);
+  }
+  {
+    INFO("two-stop units");
+    CHECK(relaxedOfHolds(twoStopUnitBoard(false), 3, t));
+    CHECK(relaxedOfHolds(twoStopUnitBoard(true), 3, t));
+  }
+  {
+    INFO("relaxed heart");
+    CHECK(relaxedOfHolds(relaxedHeartBoard(), 6, t));
+  }
+  {
+    INFO("turning heart (three empty cells)");
+    CHECK(relaxedOfHolds(turningHeartBoard(), 3, t));
+  }
+  // blocks of any shape, three empty cells and more among them
+  for (std::uint64_t seed = 1; seed <= 150; seed++) {
+    bool made = false;
+    const GridBoard g = pocketBoard(seed, made);
+    INFO("pocket board " << seed);
+    if (made) {
+      (void)relaxedOfHolds(g, 3, t);
+    }
+  }
+  std::printf("the identity: %d boards (%d over every rank, %d with one empty cell, %d with "
+              "more, %d with three or more, %d not ranked from both ends or not relaxed), %llu "
+              "arrangements as %llu relaxed, fewer on %d boards\n",
+              t.boards, t.every, t.oneEmpty, t.moreEmpty, t.threeEmpty, t.unchecked,
+              static_cast<unsigned long long>(t.arrangements),
+              static_cast<unsigned long long>(t.relaxed), t.folded);
+  CHECK(t.boards >= 60);
+  CHECK(t.every >= 30);
+  CHECK(t.oneEmpty >= 10);
+  CHECK(t.moreEmpty >= 10);
+  CHECK(t.threeEmpty >= 3);
+  CHECK(t.folded >= 30);
+  CHECK(t.arrangements > 100000);
+}
+
+TEST_CASE("sliding: a rank without its stops is the relaxed puzzle's rank on more boards",
+          "[sliding][cells][relaxed][carry][slow]") {
+  RelaxedOfTally t;
+  for (std::uint64_t seed = 41; seed <= 400; seed++) {
+    INFO("cell board " << seed);
+    (void)relaxedOfHolds(cellBoard(seed, true), 3, t);
+  }
+  for (std::uint64_t seed = 1; seed <= 60; seed++) {
+    for (const int legs : {2, 6}) {
+      INFO("walked cell board " << seed << ", " << legs << " legs");
+      (void)relaxedOfHolds(walkedCellBoard(seed, legs), 3, t);
+    }
+  }
+  for (std::uint64_t seed = 13; seed <= 60; seed++) {
+    for (const bool copies : {false, true}) {
+      INFO("mini heart " << seed << (copies ? " with copies" : ""));
+      (void)relaxedOfHolds(miniHeartBoard(seed, 4, copies), 6, t);
+    }
+  }
+  for (std::uint64_t seed = 151; seed <= 1500; seed++) {
+    bool made = false;
+    const GridBoard g = pocketBoard(seed, made);
+    INFO("pocket board " << seed);
+    if (made) {
+      (void)relaxedOfHolds(g, 3, t);
+    }
+  }
+  std::printf("the identity: %d boards (%d over every rank, %d with one empty cell, %d with "
+              "more, %d with three or more, %d not ranked from both ends or not relaxed), %llu "
+              "arrangements as %llu relaxed, fewer on %d boards\n",
+              t.boards, t.every, t.oneEmpty, t.moreEmpty, t.threeEmpty, t.unchecked,
+              static_cast<unsigned long long>(t.arrangements),
+              static_cast<unsigned long long>(t.relaxed), t.folded);
+  CHECK(t.boards >= 600);
+  CHECK(t.threeEmpty >= 50);
+  CHECK(t.arrangements > 2000000);
+}
+
+// The identity on the user's boards, sampled (tmp/, git-ignored; run by
+// hand from the repository's folder with the release build): what the moves
+// reach from each end to a depth.
+TEST_CASE("sliding: a rank without its stops is the relaxed puzzle's rank on 6 Heart and Board 1",
+          "[.][carry-measured]") {
+  const auto sampled = [](const std::string& file, unsigned int problem, unsigned int depth) {
+    Result<Puzzle> loaded = io::loadPuzzle(std::filesystem::path("tmp") / file);
+    REQUIRE(loaded.has_value());
+    const Puzzle& puzzle = *loaded;
+    const Problem& pr = puzzle.getProblem(problem);
+    const Assembly& start = !pr.getPending().empty() ? pr.getPending().at(0).assembly
+                                                     : pr.getSavedSolution(0).getAssembly();
+    SlidingOptions options;
+    options.optimizedPaths = true;
+    options.nested = true;
+    const SlideSearch search = slideSearchFor(options, searchGrid(puzzle, pr, options));
+    SlideRankSet set;
+    set.fromStart = depth;
+    set.fromGoal = depth;
+    set.limit = 200000000;
+    const SlideRelaxedOfCheck c = checkRelaxedOf(puzzle, pr, start, search, set);
+    INFO(c.why);
+    REQUIRE(c.checked);
+    std::printf("%s, problem %u, %u moves from each end: %llu ranks, divided by %llu (%zu empty "
+                "cells), %llu arrangements as %llu relaxed; %llu refused, %llu differ, %llu out "
+                "of order\n",
+                file.c_str(), problem + 1, depth, static_cast<unsigned long long>(c.count),
+                static_cast<unsigned long long>(c.divisor), c.emptyCells,
+                static_cast<unsigned long long>(c.arrangements),
+                static_cast<unsigned long long>(c.relaxed),
+                static_cast<unsigned long long>(c.refused),
+                static_cast<unsigned long long>(c.differ),
+                static_cast<unsigned long long>(c.outOfOrder));
+    CHECK(c.complete);
+    CHECK(c.refused == 0);
+    CHECK(c.differ == 0);
+    CHECK(c.outOfOrder == 0);
+    CHECK(c.count / c.divisor == c.relaxedCount);
+    CHECK(c.count % c.divisor == 0);
+    CHECK(c.relaxed < c.arrangements);
+    return c;
+  };
+  SECTION("6 Heart") {
+    for (unsigned int problem = 0; problem < 3; problem++) {
+      CHECK(sampled("Abe.1 to 6 Heart.xmpuzzle", problem, 16).emptyCells == 2);
+    }
+  }
+  SECTION("8 Heart, Board 1") {
+    const SlideRelaxedOfCheck c = sampled("Abe.1 to 8 Heart.xmpuzzle", 0, 36);
+    CHECK(c.emptyCells == 1);
+    CHECK(c.arrangements > 1000000);
+  }
+}
+
 
 // The measurements of docs/SLIDE-RELAXED-SWITCH-PLAN.md ("What was
 // measured"), from the scratch copies of the user's files in tmp/, which

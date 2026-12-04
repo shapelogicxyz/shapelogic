@@ -593,7 +593,7 @@ stage that wrote the code at issue, never to the auditor or the writer.
 - [x] Audit C: stages 7 and 8; go or no-go — Fable 5.2, a fresh agent, high
 - [x] Stage 9: decision record, docs, SLIDE-SWITCH-PLAN amended — Opus 5.5, medium
 - [ ] Stage 10: the user's run on the saved search — the user
-- [ ] Stage 11: optimized paths in compact keys; the switch as one pass (core, CLI, docs) — Fable 5.2, high
+- [x] Stage 11: optimized paths in compact keys; the switch as one pass (core, CLI, docs) — Fable 5.2, high
 - [ ] Audit D: stage 11 — Opus 5.5, a fresh agent, `/code-review high`
 
 ## Running the plan: the coordinator
@@ -3372,6 +3372,162 @@ the levels it takes. It does nothing for a search saved in the old keys.
 - The report lists each name, file or text that differs by default.
 
 **Commit message.** `Relaxed switch 11: optimized paths in ranked keys, and their switch to the relaxed puzzle in one pass`
+
+Done (2026-12-04): as planned, the default on; what the plan left open is
+said below. Decision 0053's follow-up has the identity, the table and what
+changed by default.
+- **The identity first, and it holds.** `CellModel::relaxedOf` (the rank
+  divided by `relaxedDivisor`, `stopBase_` to the power of the empty cells)
+  against the relaxed search's own rank of the same positions, the two
+  models made over the two searches' own tables (`checkRelaxedOf`): over
+  every rank of the model on 135 generated boards (quick) and 1,221 of
+  1,228 (slow; the other 7 over what the moves reach), one empty cell and
+  several, three or more on 26 and 197, a block of two cells, copies,
+  blocks of any shape, 232,195 and 2,226,813 arrangements; sampled on 6
+  Heart's three problems to 16 moves an end and on Board 1 to 36 (3,605,473
+  arrangements as 2,305,305): 0 differ, 0 refused, 0 out of order, and the
+  board's count is the relaxed count times the divisor on every board.
+- **The default** (`SlideSettings::rankedDefault`, set by `slideSettingsFor`
+  for nested slides on a grid without Efficiency mode; `SlidingOptions::
+  packedKeys`, `--slide-packed-keys`, keeps the keys of before;
+  `kSlideRankedByDefault`). Not `ranked` itself: `ranked` names a search of
+  its own whether used or not, which would have renamed every search with
+  nested slides on a grid, those from the start alone and on boards with no
+  cell model too. Instead the ranked form is tried where it was not asked
+  for by name (`triesRanked`), fits only a search from both ends
+  (`nameSpace`), and the name follows the keys (`searchKeyOf`: in ranked
+  keys the ranked search's name, in any other the name the search always
+  had). So no name changed, and the savedOnly pass finds a start's search
+  under the ranked name first, then under the one of before, and carries it
+  on in its keys. Decided here, the plan being silent: the halves of a path
+  searched with every level kept (`HalfMode::Full`) run without the
+  default, as they did (Efficiency mode's searches are not changed); a
+  window that is ranked by default links to a search saved in other keys in
+  those keys and never writes it again (only `ranked` by name does); where
+  a ranked and an unranked full search of a start are both saved the ranked
+  one is taken; with `--slide-packed-keys` a search saved in ranked keys is
+  not carried on (an A/B switch, as `--slide-ranked` never took up a search
+  without it).
+- **The switch in one pass** (`windowFromRanked`, `relaxedLevel`,
+  `rankedFullSaved`; `windowWrittenAgain`'s `onePass`): each level read once
+  in order, each rank divided, equal neighbors dropped, written; one
+  thread, no runs folder, the room the levels' bytes (`carryDiskNeed`). The
+  plan, wall, state, deletion of the saved search (stage 6b) and Abort are
+  `convertToWindow`'s and the session's, unchanged. A window of ranked keys
+  is linked to a ranked full search, also for Efficiency mode on a board
+  with no relaxed puzzle (`rankedFullLinked`: the advice there is `linked`).
+  A key that is no rank of the board's count is refused; two models whose
+  counts are not in the divisor's ratio are refused.
+- **Audit C's low finding fixed**: `leftoverMakingBytes` (`slide_saved.cpp`:
+  the files with one name in `<into>.making`; a link under that name counts
+  nothing) is credited as free by `planCarry` through `carryRoomFor`, in the
+  budget and in the free space to leave; the switch itself asks after it
+  has removed the folder.
+- **Measured** (release build of this tree, MacBook Air M4, ten threads, one
+  run at a time, `ps` looked at before each; the user's VM at 7 to 15% of a
+  core, the App Store agent at one core for a few seconds between runs,
+  waited out; each run its own folder under `tmp/slide-relaxed-switch/dirs/`,
+  16.9 GB deleted once the numbers were taken, free disk never under 385
+  GiB; logs `tmp/slide-relaxed-switch/s11-*`, the sums `s11.py`):
+
+  | Board 1 to 140 moves | Keys of before (`--slide-packed-keys`) | Ranked (the default) |
+  |---|---|---|
+  | Time | 1,092 s (stage 8: 1,099) | 1,008 s: 7.7% faster |
+  | Visited | 1,628,861,364 | the same, every level the same |
+  | Folder at its most, at 140 | 14.76 GB, 13.10 GB | 7.07 GB, 7.08 GB |
+  | Level files | 9.08 GB, 5.57 bytes an arrangement | 5.10 GB, 3.13 |
+  | Visited sets | 4.03 GB, 2.47 bytes an arrangement visited | 1.98 GB, 1.21 |
+  | Memory at its most (resident) | 5.88 GB | 5.44 GB |
+  | Carry check: levels, room | 4.50 GB, 5.64 GB | 2.54 GB, 2.54 GB |
+  | The switch | 60 s on ten threads, 2.81 GB resident | 38 s on one thread, 0.11 GB |
+  | Written by the switch | 676,742,064 arrangements, 2.16 GB | the same |
+
+  The ten levels of the two switches have the same arrangements and
+  megabytes, and the three both still held (250,747,771 keys) were compared
+  key for key by a throwaway case: equal. Carried on from the one-pass
+  switch to 143 moves (118 and 61 s): each end's first level stage 8's
+  (87,542,637 and 87,406,015), the wall's counts stage 8's (9,418,147
+  two-way at d - 2 at each end, 2,071,593 one-way at the start end; d - 3
+  and the guard 0), and the ranked full search deleted by itself after the
+  goal end's first level (7.08 GB freed).
+- **Tests** (`[carry]`; `test_slide_cells.cpp`, `test_sliding_saved.cpp`,
+  `test_search_names.cpp`, the contract and CLI tests):
+  - "a rank without its stops is the relaxed puzzle's rank", "... on more
+    boards" (`[slow]`), "... on 6 Heart and Board 1" (`[.][carry-measured]`).
+  - "a saved level is written again in the relaxed puzzle's keys" (grown):
+    each of 95 levels on 9 boards, saved in ranked keys and made relaxed in
+    one pass, is the oracle's set and byte for byte the sorted rewrite's
+    file on one thread.
+  - "a saved search in ranked keys is carried on as the relaxed puzzle's in
+    one pass": 8 searches, 61 levels: the same plan but for the room, the
+    same state, levels and wall key for key, the same search to the same
+    path as the switch of the search saved without ranked keys; a stop, a
+    key past the board's ranks, a failing disk. The oracle's and the path's
+    cases run eight and six searches more from a ranked saved search
+    (`CarryRun::ranked`, `PathRun::ranked`); the deletion's case three.
+  - "a solve's searches from both ends of a cell board are in ranked keys
+    by default": 7 boards, the default against `packedKeys` level for
+    level, the names, each saved search found and carried on in its keys,
+    the linked windows. The ranked sweep (`compareRanked`) runs each of its
+    178 searches a third time by default.
+  - "a search the ranked default does not reach is named and saved as
+    before": six searches (no cell model, held to the start alone, a goal
+    of more than one arrangement with and without the stops apart, no
+    nested slides, no grid), the folders alike in every byte.
+  - "what a switch would make ..." (grown): the leftover's credit.
+  - Names: every pinned name unchanged with the default on; the ranked and
+    the earlier name of two fixtures pinned.
+  - Session: four cases run in both keys (`GENERATE`): Continue, Abort
+    while carried on, the deletion, the ends meeting.
+  - Shown to fail without the change each covers (one undone at a time): the
+    rank numbered otherwise (137 assertions), equal neighbors kept (154), the
+    name as before (24), a saved ranked search not looked for (14), the
+    ranked search not taken by the switch, the restriction to both ends,
+    the leftover's credit. Not shown: the halves kept out of the default
+    (no test tells a half's keys).
+- **No recorded answer, name or size changed**: `just regress --tier
+  sliding` and `just regress-text --tier sliding` match as they were,
+  nothing recorded again. Changed on purpose in the tests: the contract's
+  heart (its advice's room is the levels' bytes, the search being ranked
+  now) and the CLI's heart block (saved with `--slide-packed-keys` so that
+  stage 6's lines stay, with a block beside it for the default).
+- Docs: decision 0053's follow-up (and its soft spots); `docs/
+  ARCHITECTURE.md` (465 lines besides the map: one rule added); the guide's
+  command-line page (`--slide-ranked`, `--slide-packed-keys`, the one-pass
+  paragraph) and a sentence in `solver-tab.md`; `api/sliding.json`'s
+  descriptions of `carryOn` and `carry` (no field changed), `docs/API.md`
+  and `api.generated.ts` made again; `docs/TEST-SUITES.md`.
+Runs (2026-12-04, MacBook Air M4, one at a time, after the last change to
+what each covers):
+- the sliding unit filter of rule 4 in 8 shards, dev: 78 s (66 to 69
+  expected before the new cases), 270 cases, all passed; with `--rng-seed`
+  2 and 3: 94 and 84 s;
+- the `[slow]` cases of `[window]`, `[carry]`, `[offload]`, `[parts]`,
+  `[relaxed]`, `[cells]`, one process: 330 s (298 expected, and the new
+  one), 17 cases, all passed;
+- `[api]`, `[session]~[slow]`, `[names]`, `[engine]~[slow]`: 119 cases, 36
+  s, passed;
+- the 17 new and changed cases under the Address and UB sanitizers: 106 s,
+  clean; the 13 `[parallel]` ones of them under ThreadSanitizer: 88 s,
+  clean;
+- `ctest --preset dev -R "^(contract|cli|api-docs)"`: 60 s (57 expected), 3
+  of 3 passed;
+- `just regress --tier sliding`: 60 s (54 expected), 25 of 25 match; `just
+  regress-text --tier sliding`: 259 s (258 expected), 170 of 170 match;
+- `just check` on the nine changed C++ sources: 133 s, clean; `just
+  check-names`: clean;
+- `just app-check`: 19 s (16 expected), clean; `just app-test`: 51 s (50
+  expected), 1031 passed; `sliding.e2e.ts`'s carry spec: passed (2 s);
+- `just site-build`: 7 s, the links valid, the two tests of stage 9 still
+  failing (the demo and the challenge page not current).
+Not run: `just test-all`, the whole of `just test-asan` and `just
+test-tsan`, the other e2e specs (rule 4). For audit D and after: the app's
+question still says "and hours on a big search" of every switch that
+writes levels again (the API does not tell the one-pass switch apart; a
+field would let it say minutes); the one-pass switch writes its levels one
+after the other on one thread (side by side they would take about the
+largest level's time); `--slide-carry-check` and the advice count a
+leftover's files by their size, not the disk they take.
 
 ## Audit D: stage 11
 

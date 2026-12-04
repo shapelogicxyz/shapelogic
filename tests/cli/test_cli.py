@@ -520,7 +520,10 @@ def test_sliding() -> None:
             return subprocess.run([str(CLI), "--json", "--nested-slides", "--optimized-paths", *args,
                                    str(heart)], capture_output=True, text=True, timeout=300, env=env)
 
-        r = slide("--slide-max-depth", "2")
+        # (saved in the keys of before, --slide-packed-keys: its levels are
+        # sorted again as they are written relaxed; the same search saved in
+        # ranked keys, the default, is switched in one pass: below)
+        r = slide("--slide-max-depth", "2", "--slide-packed-keys")
         j = json.loads(r.stdout) if r.returncode == 0 else {}
         kept = folders()
         check("a board of cells saved with every level kept", j.get("cut") == 1 and
@@ -627,6 +630,68 @@ def test_sliding() -> None:
               "level and which the search made from it no longer needs, is deleted\n" in r.stdout and
               folders() == {},
               f"{r.returncode} {r.stdout!r} {r.stderr[-600:]!r}")
+    # (stage 11) The same board saved by default: a search with nested slides
+    # on a grid, from both ends of a board of cells, is keyed by rank
+    # (--slide-trace's "key:" line), under the name --slide-ranked gives it;
+    # --slide-packed-keys keeps the keys and the name of before. Carried on in
+    # the mode, its levels are written relaxed in one pass: the room the
+    # check tells is the levels' bytes alone, each level's line says "in one
+    # pass", and the path, the lines and the deletion are as above.
+    with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as tmp_packed:
+        env = {**ENV, "SHAPELOGIC_SLIDE_DIR": tmp}
+
+        def ranked(*args: str, into: str = tmp) -> subprocess.CompletedProcess[str]:
+            return subprocess.run([str(CLI), "--json", "--nested-slides", "--optimized-paths", *args,
+                                   str(heart)], capture_output=True, text=True, timeout=300,
+                                  env={**ENV, "SHAPELOGIC_SLIDE_DIR": into})
+
+        def names(folder: str) -> list[str]:
+            return sorted(d.name for d in Path(folder).iterdir() if d.is_dir())
+
+        r = ranked("--slide-max-depth", "2", "--slide-trace")
+        j = json.loads(r.stdout) if r.returncode == 0 else {}
+        by_default = names(tmp)
+        check("saved in ranked keys by default", j.get("cut") == 1 and j.get("saved") is True and
+              len(by_default) == 1 and " of 64 bits, ranked\n" in r.stderr,
+              f"{r.returncode} {r.stdout!r} {r.stderr[-400:]!r}")
+        r = ranked("--slide-max-depth", "2", "--slide-trace", "--slide-packed-keys", into=tmp_packed)
+        packed = names(tmp_packed)
+        check("--slide-packed-keys keeps the keys of before", r.returncode == 0 and
+              len(packed) == 1 and packed != by_default and ", ranked\n" not in r.stderr,
+              f"{r.returncode} {r.stderr[-400:]!r} {packed} {by_default}")
+        r = ranked("--slide-max-depth", "2", "--slide-ranked", into=tmp_packed)
+        check("--slide-ranked names the same search", r.returncode == 0 and
+              sorted(names(tmp_packed)) == sorted(packed + by_default),
+              f"{r.returncode} {names(tmp_packed)} {by_default}")
+        # carried on by default from where it stopped, and --slide-packed-keys
+        # begins beside it
+        r = ranked("--slide-max-depth", "2", "--slide-trace")
+        check("the default carries its ranked search on", r.returncode == 0 and
+              "Carried on the saved search in " in r.stderr and names(tmp) == by_default,
+              f"{r.returncode} {r.stderr[-400:]!r}")
+        r = ranked("--slide-efficiency", "--slide-carry-check")
+        j = json.loads(r.stdout) if r.returncode == 0 else {}
+        plan = (j.get("carryCheck") or [{}])[0]
+        check("--slide-carry-check of a search in ranked keys", plan.get("carryOn") == "relaxed" and
+              plan.get("from") == str(Path(tmp) / by_default[0]) and plan.get("depth") == [1, 1] and
+              len(plan.get("levels", [])) == 4 and plan.get("bytes", 0) > 0 and
+              plan.get("room") == plan.get("bytes") and plan.get("roomWhy") is None,
+              f"{r.returncode} {r.stdout!r} {r.stderr[-400:]!r}")
+        saved_bytes = sum(f.stat().st_size for f in (Path(tmp) / by_default[0]).iterdir())
+        r = subprocess.run([str(CLI), "-d", "-p", "--nested-slides", "--optimized-paths",
+                            "--slide-efficiency", "--slide-window-from-saved", "--slide-trace",
+                            str(heart)], capture_output=True, text=True, timeout=300, env=env)
+        check("a search in ranked keys carried on in one pass, to its path", r.returncode == 0 and
+              r.stderr.count(" is written again in the relaxed puzzle's keys in one pass: ") == 4 and
+              "relaxed: carried on from move 2 as the relaxed puzzle; the board's fewest moves are "
+              "at least 2, and this path has 3: at most 1 more than the fewest\nlevel: 3\n"
+              in r.stdout and
+              f"freed: {saved_bytes} bytes: the saved search in {Path(tmp) / by_default[0]}, which "
+              "kept every level and which the search made from it no longer needs, is deleted\n"
+              in r.stdout and names(tmp) == [],
+              f"{r.returncode} {r.stdout!r} {r.stderr[-800:]!r}")
+    check("--slide-packed-keys in the help",
+          "--slide-packed-keys  with --optimized-paths" in run("-h", "sliding").stdout)
     # (stage 6) the switch's lines: a deeper board of cells (the unit tests'
     # deep cell board, 10 moves), saved 3 moves deep at each end, carried on
     # as the relaxed puzzle's from move 6 and a level more at each end: the
@@ -636,9 +701,13 @@ def test_sliding() -> None:
     # deletes the saved search it was made from: the line "freed:" and in
     # JSON "freed", with the folder and the bytes its files took. With
     # --slide-keep-saved nothing is deleted and nothing else differs.
+    # (stage 11) The saved search in ranked keys, the default (switched in
+    # one pass), and with --slide-packed-keys in the keys of before: the
+    # same lines either way.
     cells = PUZZLES / "sliding" / "slide_carried_cells.xmpuzzle"
-    for as_json in (False, True):
-        for keep in (False, True):
+    for as_json, keep, packed_keys in ((a, k, p) for a in (False, True) for k in (False, True)
+                                       for p in (False, True)):
+        if True:
             with tempfile.TemporaryDirectory() as tmp:
                 env = {**ENV, "SHAPELOGIC_SLIDE_DIR": tmp}
 
@@ -652,7 +721,7 @@ def test_sliding() -> None:
                                            for f in d.iterdir())
                             for d in Path(tmp).iterdir() if d.is_dir()}
 
-                r = deep("--slide-max-depth", "6")
+                r = deep("--slide-max-depth", "6", *(["--slide-packed-keys"] if packed_keys else []))
                 before = saved()
                 full = list(before)
                 check("the deep cell board saved 6 moves deep", r.returncode == 0 and len(full) == 1,

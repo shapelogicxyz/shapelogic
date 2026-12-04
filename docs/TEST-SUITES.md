@@ -51,7 +51,10 @@ work (the buttons beside the board, a phone's screen, no clock) adds
 runs its stages recorded): its `[carry]` cases made the sliding unit
 shards 62 to 69 s (53 s before), and add ctest tests of their own to `just
 test-all` and `just test-asan` (the slow ones about 74, 30, 28, 20 and 58
-s; those two rows not measured again). The gate's
+s; those two rows not measured again); its stage 11 (ranked keys by
+default, the switch in one pass) brought the shards to 79 s (270 cases) and
+the slow cases to 330 s (17: one more, the identity on more boards, about
+30 s). The gate's
 other tables below are still those of 2026-11-27.
 
 ## The suites
@@ -68,8 +71,8 @@ other tables below are still those of 2026-11-27.
 | Python wheel | `just python-wheel` | 40 s | the wheel built, installed in a fresh venv, tested there |
 | Regression, all tiers | `just regress --tier all` | 5 s | the solver's answers against the recorded ones, all threads |
 | Regression, sliding tier | `just regress --tier sliding` | 54 s | the sliding-game solver, all threads |
-| Sliding unit cases, quick | `build/dev/tests/sl_tests "[sliding]~[slow]~[.],[window]~[slow]~[.],[cells]~[slow]~[.],[offload]~[slow]~[.],[parts]~[slow]~[.],[relaxed]~[slow]~[.],[carry]~[slow]~[.]"` in 8 shards (`--order rand --rng-seed 1`) | 66 to 69 s ‡ | the sliding plans' rule-4 filter: 265 cases, the dev build |
-| Sliding unit cases, slow | the `[slow]` cases of `[window]`, `[carry]`, `[offload]`, `[parts]`, `[relaxed]`, `[cells]`, one process | 298 s (5.0 min) ‡ | 16 cases: the oracle's sweeps, the carried-on searches against it, the halves, the deletion |
+| Sliding unit cases, quick | `build/dev/tests/sl_tests "[sliding]~[slow]~[.],[window]~[slow]~[.],[cells]~[slow]~[.],[offload]~[slow]~[.],[parts]~[slow]~[.],[relaxed]~[slow]~[.],[carry]~[slow]~[.]"` in 8 shards (`--order rand --rng-seed 1`) | 79 s ‡ | the sliding plans' rule-4 filter: 270 cases, the dev build |
+| Sliding unit cases, slow | the `[slow]` cases of `[window]`, `[carry]`, `[offload]`, `[parts]`, `[relaxed]`, `[cells]`, one process | 330 s (5.5 min) ‡ | 17 cases: the oracle's sweeps, the carried-on searches against it, the halves, the deletion, the ranks' identity |
 | Regression text | `just regress-text --tier all` | 18 s | the CLI's text output against the recorded runs, byte for byte |
 | Check | `just check` | 255 s (4.3 min) * | the names guard, then clang-tidy over every C++ source (226 files on 2026-11-27) |
 | Web static checks | `just app-check` | 16 s | tsc, ESLint, Prettier |

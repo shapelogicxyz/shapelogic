@@ -269,7 +269,10 @@ void usage(HelpKind kind) {
         "          first level made after is looked up in: --slide-wall-extra), and\n"
         "          the search goes on from there under the relaxed search's own name.\n"
         "          That needs room for those levels as they are and twice the\n"
-        "          largest; without it nothing is written. Where the two ends meet,\n"
+        "          largest; without it nothing is written. A search saved in ranked\n"
+        "          keys (the default with --nested-slides on such a board) is carried\n"
+        "          on so in one pass: each level read once in order, no sorting, and\n"
+        "          room for the levels as they are. Where the two ends meet,\n"
         "          their moves are no more than the board's fewest and no fewer than\n"
         "          the relaxed puzzle's: the lines \"met:\" and \"relaxed:\" say the\n"
         "          board's fewest are at least that many, and how many more the\n"
@@ -306,7 +309,13 @@ void usage(HelpKind kind) {
         "          can hold, in 64 bits, not a code for each piece (63 bits for \"1 to\n"
         "          8 Heart\" against 100): half the memory and smaller level files\n"
         "          for the same search. Any other board runs as without it, and\n"
-        "          --slide-trace says why. Its saved search is its own.\n"
+        "          --slide-trace says why. With --nested-slides a search from the\n"
+        "          start and the goal on such a board is keyed so without it (the\n"
+        "          default; --slide-packed-keys keeps the keys of before), under\n"
+        "          the same name: either carries the other's saved search on. A\n"
+        "          search saved in the keys of before is carried on in them. What\n"
+        "          the option still changes: on any other board, or from the\n"
+        "          start alone, its search is saved under a name of its own.\n"
         "  --slide-relaxed\n"
         "          with --optimized-paths and --nested-slides, on such a board whose\n"
         "          every piece has a goal: the relaxed puzzle is searched. A small\n"
@@ -382,6 +391,11 @@ void usage(HelpKind kind) {
         "                   inside a grid cell told apart instead of searched as one\n"
         "  --slide-plain-keys  with --optimized-paths: every position of a piece\n"
         "                   numbered in the search's keys, not only its stops\n"
+        "  --slide-packed-keys  with --optimized-paths and --nested-slides: a new\n"
+        "                   search keeps a code for each piece in its keys, as before\n"
+        "                   ranked keys were the default from both ends on a board of\n"
+        "                   grid cells (--slide-ranked); it carries on no search\n"
+        "                   saved in ranked keys. No part with --slide-efficiency\n"
         "  --slide-packing auto|always|never  how the search's keys keep the copies\n"
         "                   of a piece: as one number where a code for each does not\n"
         "                   fit 128 bits (auto), wherever there are copies, or never\n"
@@ -602,6 +616,8 @@ std::optional<int> parseArgs(int argc, char** argv, Options& o) {
       o.slideStopsApart = true;
     } else if (a == "--slide-plain-keys") {
       o.slidePlainKeys = true;
+    } else if (a == "--slide-packed-keys") {
+      o.slidePackedKeys = true;
     } else if (a == "--flip") {
       const std::string_view how = hasValue ? std::string_view(argv[i + 1]) : std::string_view();
       if (how == "on") {

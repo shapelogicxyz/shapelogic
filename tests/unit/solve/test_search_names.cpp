@@ -195,6 +195,77 @@ TEST_CASE("search names: a slide search's folder is named as it ever was", "[sli
     CHECK(name.keyWidth == n.keyWidth);
     CHECK(name.packedKeys == n.packed);
     CHECK(name.looseStops == n.loose);
+    // Ranked keys where they fit (SlideSettings::rankedDefault, what a solve
+    // with nested slides on a grid gives its searches): none of these
+    // boards is one of grid cells searched from both ends, so each has the
+    // name it ever had.
+    search.rankedDefault = true;
+    sliding::SlideSearchName byDefault;
+    for (const Assembly& start : starts(p, 0)) {
+      byDefault = sliding::searchName(p, p.getProblem(0), start, search);
+      if (!byDefault.folder.empty()) {
+        break;
+      }
+    }
+    CHECK(byDefault.folder == n.folder);
+    CHECK_FALSE(byDefault.rankedKeys);
+  }
+}
+
+// Ranked keys (SlideSettings::ranked) on boards of grid cells searched from
+// both ends: the name of the ranked search, which a solve's search with
+// nested slides on a grid has there without asking (rankedDefault), and
+// beside it the name that search had before, which a search saved by an
+// earlier version is still found under.
+TEST_CASE("search names: a search in ranked keys by default has the ranked search's name",
+          "[sliding][names]") {
+  struct RankedSearch {
+    const char* fixture;
+    int grid;
+    const char* ranked;
+    const char* before;
+  };
+  const std::vector<RankedSearch> searches = {
+      {"sliding/slide_relaxed_heart.xmpuzzle", 6, "slide-89a446445be2c857", "slide-1db09cfd8c16bd9e"},
+      {"sliding/slide_carried_cells.xmpuzzle", 3, "slide-1c8df40b0e50275c", "slide-384cdd1a3270edbf"},
+  };
+  for (const RankedSearch& n : searches) {
+    INFO(n.fixture);
+    Puzzle p = test::loadFixture(n.fixture);
+    const std::vector<Assembly> all = starts(p, 0, 1);
+    const Assembly& start = all.front();
+    sliding::SlideSearch before;
+    before.nested = true;
+    before.grid = n.grid;
+    sliding::SlideSearch asked = before;
+    asked.ranked = true;
+    sliding::SlideSearch byDefault = before;
+    byDefault.rankedDefault = true;
+    const sliding::SlideSearchName was = sliding::searchName(p, p.getProblem(0), start, before);
+    CHECK(was.folder == n.before);
+    CHECK_FALSE(was.rankedKeys);
+    for (const sliding::SlideSearch* search : {&asked, &byDefault}) {
+      const sliding::SlideSearchName name =
+          sliding::searchName(p, p.getProblem(0), start, *search);
+      CHECK(name.folder == n.ranked);
+      CHECK(name.rankedKeys);
+      CHECK(name.keyWidth == 64);
+      CHECK_FALSE(name.relaxed);
+    }
+    // what a solve's options come to (slideSearchFor), each way
+    sliding::SlidingOptions options;
+    options.nested = true;
+    options.grid = n.grid;
+    CHECK(sliding::searchName(p, p.getProblem(0), start, sliding::slideSearchFor(options, n.grid))
+              .folder == n.ranked);
+    options.packedKeys = true;
+    CHECK(sliding::searchName(p, p.getProblem(0), start, sliding::slideSearchFor(options, n.grid))
+              .folder == n.before);
+    // held to the start alone: the name such a search had, either way
+    byDefault.oneEnd = true;
+    before.oneEnd = true;
+    CHECK(sliding::searchName(p, p.getProblem(0), start, byDefault).folder ==
+          sliding::searchName(p, p.getProblem(0), start, before).folder);
   }
 }
 

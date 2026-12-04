@@ -1,7 +1,9 @@
 # 0053: A full sliding search carried on as the relaxed puzzle's
 
 **Status:** accepted (2026-12-04); amends decision 0049 ("Saved
-searches"). `core/shapelogic/solve/slide_cells.{h,cpp}` (`CellModel::
+searches"); the follow-up at the end (2026-12-04) makes ranked keys the
+default of a search with nested slides on a grid and switches such a
+search in one pass. `core/shapelogic/solve/slide_cells.{h,cpp}` (`CellModel::
 emptyCells`, `wallLevelsFor`), `core/shapelogic/solve/slide_level_search.h`
 (`boardFullSaved`, `windowFromBoard`, `windowWrittenAgain`, `recodeLevel`'s
 relaxed target, `tableSearch`'s order of the switches, `tableCarry`,
@@ -317,14 +319,13 @@ known: H is at most the board's fewest, which are more than 208.
   no path on such a board, with a window of 3, need not end). The guard
   watches the first step; nothing watches the window after it but the
   window of 4's count where it is run.
-- Soft spots: the switch's time at the user's size is a forecast; the room
-  advice counts a leftover `<name>.making` that the switch deletes first, so
-  a large leftover grays the question though the switch would go through
-  (delete it in the Cache Manager, where it is listed); `shapelogic_cli -d`
-  has no Ctrl-C pause for a sliding search (Ctrl-C kills it, the level under
-  way is lost, the lock file is taken over by the next run); a full search
-  saved with `--slide-ranked` is not carried on as the relaxed puzzle's yet
-  (the plan's stage 11, `windowFromRanked`).
+- Soft spots: the switch's time at the user's size is a forecast;
+  `shapelogic_cli -d` has no Ctrl-C pause for a sliding search (Ctrl-C kills
+  it, the level under way is lost, the lock file is taken over by the next
+  run). Two that were listed here are gone with the follow-up below: the
+  room advice now counts a leftover `<name>.making` as free, as the switch
+  removes it first; and a full search saved in ranked keys is carried on as
+  the relaxed puzzle's (`windowFromRanked`).
 - Saved states: `BTSLSV08` and `BTSLSV09` are new; the record of the saved
   search to delete is their last field, there only while there is one. A
   window of the board's own keys is written as `BTSLSV08` (`09` once met)
@@ -343,3 +344,156 @@ known: H is at most the board's fewest, which are more than 208.
   `tests/data/puzzles/sliding/slide_carried_cells.xmpuzzle` makes a first
   level at each end for the CLI's lines. Board 1 and 6 Heart are scratch
   runs, not fixtures.
+
+## Follow-up (2026-12-04): ranked keys by default, and their switch in one pass
+The plan's stage 11, after the switch above and apart from it: for searches
+begun from here on. It does nothing for a search saved in other keys (the
+user's Board 1 search is switched as above). `slide_cells.{h,cpp}`
+(`CellModel::relaxedOf`, `relaxedDivisor`), `slide_level_search.h`
+(`triesRanked`, `searchKeyOf`'s ranked row, `nameSpace`, `rankedFullSaved`,
+`rankedFullLinked`, `relaxedLevel`, `windowFromRanked`, `carryDiskNeed`,
+`carryRoomFor`'s leftover), `slide_saved.cpp` (`leftoverMakingBytes`),
+`sliding_search.{h,cpp}` (`SlideSettings::rankedDefault`,
+`SlidingOptions::packedKeys`, `kSlideRankedByDefault`, `slideSettingsFor`,
+`checkRelaxedOf`), `cli/` (`--slide-packed-keys`).
+
+**The identity.** For every arrangement the board's cell model tells, the
+relaxed puzzle's rank is the board's rank divided by the values an empty
+cell's digit takes to the power of the empty cells (`stopBase^e`,
+`relaxedDivisor`: 4 on 8 Heart, 16 on 6 Heart). `CellModel::rank` numbers,
+most significant first, the blocks of several cells, the permutation of the
+other cells, each small piece's cell, and last the stop of the small piece
+in each empty cell; the relaxed model's rank is the same number without
+those last digits. It is not one model read twice: the relaxed puzzle's
+search has its own model over its own tables (they hold the loose stops,
+decision 0031), and the two agree because nothing above the stops reads a
+stop inside a cell, and the tables with and without loose stops number the
+cells, the blocks' places and the copies alike. Dividing keeps the order,
+so a sorted level of ranks becomes the relaxed puzzle's sorted level with
+each key divided and equal neighbors dropped.
+Proven by the tests, not argued alone (`checkRelaxedOf`, each rank against
+the relaxed search's own `rankOf` of the same positions): over every rank
+of the model on 135 generated boards in the quick case and on 1,221 of
+1,228 in the slow one (the other 7 over what the moves reach; one empty
+cell and several, three and more on 26 and 197 of them, a block of two
+cells, copies of blocks and of small pieces, blocks of any shape; 232,195
+and 2,226,813 arrangements), 0 differ, 0 refused, 0 out of order, and the
+board's count is the relaxed count times the divisor on each; sampled
+on the user's boards by what the moves reach from both ends: 6 Heart's
+three problems to 16 moves an end (1.57 to 1.74 million arrangements each,
+as 0.44 to 0.49 million relaxed) and Board 1 to 36 moves an end (3,605,473
+arrangements as 2,305,305): 0 differ. A digit added to `rank` below the
+small pieces' cells would break it: the comment at `rank` says so, and
+`relaxedLevel` refuses two models whose counts are not in that ratio.
+
+**Decided.**
+- *Ranked keys where they fit, by default.* A solve's search with nested
+  slides on a grid, without Efficiency mode (`slideSettingsFor` sets
+  `SlideSettings::rankedDefault`), keys its arrangements by their rank where
+  it goes from both ends on a board with a cell model, from its first move.
+  It is then the ranked search by name too: the name `--slide-ranked` gives
+  on that board, so either carries the other on. Everywhere else (no cell
+  model, a search from the start alone: loose stops, a goal of more than
+  one arrangement, moves that cannot be made backwards, `oneEnd`; no nested
+  slides; no grid) the search runs and is named exactly as before, to the
+  byte: the name follows the keys the search runs in (`searchKeyOf`), where
+  `ranked` asked for and not used still names a search of its own.
+  `SlidingOptions::packedKeys` (`--slide-packed-keys`) keeps the keys of
+  before, for comparisons.
+- *A saved search is found first, in the keys it has.* Before anything new
+  is begun the attempts look for the start's search under the ranked name
+  and then under the name it had before (`triesRanked`, `eachKey`): one
+  paused in an earlier version, or with `packedKeys`, is carried on in its
+  keys. No name changed, so nothing saved is orphaned.
+- *The halves of a path stay as they were.* A half searched with every
+  level kept (`HalfMode::Full`, decision 0049's follow-up) runs without the
+  default, in the keys and under the names it had: Efficiency mode's
+  searches are not changed by this.
+- *The switch in one pass* (`windowFromRanked`, `relaxedLevel`). A full
+  search in ranked keys is carried on as the relaxed puzzle's by reading
+  each of its e + 4 levels an end once, in order: no runs folder, no sort,
+  no merge, one thread, a few megabytes of memory, and the room asked is
+  the levels' bytes as they are (`carryDiskNeed`). The plan, the wall, the
+  state, the deletion of the saved search and Abort are those of the
+  switch above, the same code (`convertToWindow`). Where both a ranked and
+  an unranked full search of a start are saved, the ranked one is taken, as
+  it is where a saved search is carried on as it is.
+- *Windows of the board's own keys.* A window of ranked keys is linked to a
+  full search in ranked keys (the same keys), also where Efficiency mode
+  runs on a board with ranked keys and no relaxed puzzle
+  (`rankedFullLinked`). Levels are written again in ranked keys only where
+  ranked keys were asked for by name; a window search that is ranked by
+  default leaves a search saved in other keys to its keys, linked, as
+  `--slide-window N --slide-window-from-saved` always did.
+- *The room advice credits what a switch cut short left* (audit C's low
+  finding). `convertToWindow` removes a leftover `<name>.making` before it
+  asks for room; the advice (`planCarry`, so `sliding.resumeAdvice` and
+  `--slide-carry-check`) now counts its bytes as free
+  (`leftoverMakingBytes`: files with one name; a link under that name
+  counts nothing), so the question no longer says "no room" where the
+  switch would go through.
+
+**Measured** (2026-12-04, release build, MacBook Air M4, ten threads, one
+run at a time, nothing heavy beside them; Board 1 from its first move to
+140 moves with optimized paths and nested slides, `--slide-packed-keys`
+against the default; logs `tmp/slide-relaxed-switch/s11-*`; GB are 10^9
+bytes):
+
+| | Keys of before (128-bit) | Ranked keys (the default) | |
+|---|---|---|---|
+| Time to 140 moves | 1,092 s | 1,008 s | 0.92 |
+| Arrangements visited, levels | 1,628,861,364 | the same, level for level | |
+| The folder at its most | 14.76 GB | 7.07 GB | 0.48 |
+| The folder at 140 | 13.10 GB | 7.08 GB | 0.54 |
+| Level files (bytes an arrangement) | 9.08 GB (5.57) | 5.10 GB (3.13) | 0.56 |
+| Visited sets (bytes an arrangement visited) | 4.03 GB (2.47) | 1.98 GB (1.21) | 0.49 |
+| Level 70 of the start end | 567.1 MB (4.66) | 320.3 MB (2.63) | 0.56 |
+| Memory at its most (resident) | 5.88 GB | 5.44 GB | 0.93 |
+| The switch at 140: time | 60 s (57.9 in stage 8), ten threads | 38 s, one thread | 0.63 |
+| The switch: processor time | 1,168 x 10^9 cycles | 154 x 10^9 cycles | 0.13 |
+| The switch: memory (resident) | 2.81 GB | 0.11 GB | |
+| The switch: read, and room asked | 4.50 GB, 5.64 GB | 2.54 GB, 2.54 GB | |
+| The switch: written | 676,742,064 arrangements, 2.16 GB | the same | |
+
+The search in ranked keys is faster, not slower (the plan's limit was 3%
+slower), so the default is on. The two switches wrote the same levels: each
+of the ten files has the same arrangements and megabytes in both logs, and
+the three levels both searches still held afterwards (250,747,771 keys)
+were compared key for key: equal. Carried on from the one-pass switch,
+each end's first level was stage 8's to the arrangement (87,542,637 and
+87,406,015; found again at d - 2: 9,418,147 two-way at each end and
+2,071,593 one-way at the start end; d - 3 and the guard 0), and the ranked
+full search was deleted by itself after the goal end's first level (7.08 GB
+freed). In the unit tests a level made in one pass is, byte for byte, the
+file the sorted rewrite makes on one thread of the same level saved in the
+other keys (95 levels on 9 boards), and the two switches give the same
+state, levels, wall, search and path (8 searches, 61 levels), the oracle's.
+Not measured: the one-pass switch on levels of tens of gigabytes (at Board
+1's rate, 25 million arrangements a second on one thread, a level of 8
+billion takes about five minutes; the levels of an end could be written
+side by side, which is not built).
+
+**What changed by default** (for a solve that did not ask for it):
+- A new search with nested slides on a grid, from both ends, on a board
+  with a cell model, without Efficiency mode: saved under the ranked
+  search's name (Board 1: `slide-b3cb7816159081dc`, before
+  `slide-a331fd2424d070ab`), its level files and visited sets in 64-bit
+  ranks (about half the bytes), its log line "The slide search runs in
+  64-bit keys (... ranked: ...)" where it said 128-bit (or 64-bit) keys,
+  and the debug line of the board's cell model. Its levels, its moves and
+  its path are the same.
+- Efficiency mode's Continue on such a search: the switch in one pass (the
+  log's "... is written again in the relaxed puzzle's keys in one pass:
+  ..." for each level), and `sliding.resumeAdvice`'s `carry.room` (the
+  CLI's carry check) is the levels' bytes, not those and twice the
+  largest; on a board with ranked keys and no relaxed puzzle the advice is
+  `linked` where it was `ranked`.
+- `--slide-window N` without `--slide-ranked` (the command line alone): on
+  such a board the window search is in ranked keys under the name
+  `--slide-window N --slide-ranked` gave; its halves as before.
+- A search with the default that is not ranked says why in a debug line
+  ("The keys are not ranked, as they are where a board of grid cells is
+  searched from both ends: ..."); nothing else of it differs.
+- Not changed: every search saved before (found and carried on in its
+  keys), every search the default does not reach, Efficiency mode's own
+  searches and the halves of their paths, the API, the app's words.

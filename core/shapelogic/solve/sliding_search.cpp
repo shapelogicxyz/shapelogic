@@ -337,7 +337,7 @@ bool savedAsNamed(const SlideBoard& board, const SlideSearch& search) {
   return std::ranges::any_of(
       slideAttempts(own, board.naming.nested, true), [&](const SlideAttempt& a) {
         return a.savedOnly &&
-               eachKey(own, a.loose, own.ranked, triesRelaxed(own),
+               eachKey(own, a.loose, triesRanked(own, a.savedOnly), triesRelaxed(own),
                        [&]<class Key>(std::type_identity<Key>, bool pack, bool ranked,
                                       bool relaxed) {
                          return tableProbe<Key>(board, a.form(pack, ranked, relaxed), true, own);
@@ -351,7 +351,7 @@ bool searchAttempts(const SlideBoard& board, SlideSearch& search, bool resumeSav
                     std::vector<SlideState>& path) {
   for (const SlideAttempt& a : slideAttempts(search, board.naming.nested, resumeSaved)) {
     const Tabled done =
-        eachKey(search, a.loose, search.ranked, triesRelaxed(search),
+        eachKey(search, a.loose, triesRanked(search, a.savedOnly), triesRelaxed(search),
                 [&]<class Key>(std::type_identity<Key>, bool pack, bool ranked, bool relaxed) {
                   return tableSearch<Key>(board, a.form(pack, ranked, relaxed), a.savedOnly,
                                           search, path);
@@ -418,7 +418,7 @@ SlideSearchName nameOf(const SlideBoard& board, const SlideSearch& search) {
   SlideSearchName out;
   for (const SlideAttempt& a : slideAttempts(search, board.naming.nested, false)) {
     const Tabled done =
-        eachKey(search, a.loose, search.ranked, triesRelaxed(search),
+        eachKey(search, a.loose, triesRanked(search, a.savedOnly), triesRelaxed(search),
                 [&]<class Key>(std::type_identity<Key>, bool pack, bool ranked, bool relaxed) {
                   NamedSpace<Key> named;
                   if (const std::optional<Tabled> no =
@@ -552,6 +552,9 @@ SlideSearch halfSearch(const SlideSearch& whole, HalfMode mode, const std::strin
   }
   if (mode == HalfMode::Full) {
     half.ranked = false;
+    // (nor ranked keys where they fit: a half searched with every level
+    // kept runs in the keys it always had)
+    half.rankedDefault = false;
     // (a number asked for is kept: the levels are the same in any)
     if (half.parts == 0) {
       half.parts = 1;
@@ -1498,7 +1501,7 @@ SlideNaming slideNaming(const SlideSettings& settings, int grid) {
                diskPercent, diskMinFree, offload, compression, failWriteAt, failWriteOnce, oneEnd,
                legacy, likePiecesApart, packing, minKeyBits, gridStopsApart, plainKeys, maxDepth,
                window, meetingOnly, windowFromSaved, ranked, relaxed, parts, wallExtra,
-               thinWall, keepSaved] = settings;
+               thinWall, keepSaved, rankedDefault] = settings;
   SlideNaming n;
   n.nested = nested || partialNested;
   n.partialNested = partialNested;
@@ -1543,6 +1546,11 @@ SlideNaming slideNaming(const SlideSettings& settings, int grid) {
   // - keepSaved: whether the saved search a search with a window was made from is
   //   kept or deleted once no longer needed: what becomes of that search, not which
   //   this one is.
+  // - rankedDefault: ranked keys where they fit. The name follows the keys the search
+  //   runs in (searchKeyOf: in ranked keys the ranked search's name, in any other the
+  //   name it had without this), and a saved search is found under either
+  //   (triesRanked), so Continue with the same options never begins beside one. Only
+  //   SlidingOptions::packedKeys turns it off, an A/B switch of the command line.
   return n;
 }
 
@@ -1611,6 +1619,12 @@ SlideSettings slideSettingsFor(const SlidingOptions& options, int grid) {
     if (s.parts == 1) {
       s.parts = 0;
     }
+  } else if (kSlideRankedByDefault && (options.nested || options.partialNested) &&
+             (options.grid > 1 || grid > 1) && !options.packedKeys) {
+    // where Efficiency mode would apply but for its box: ranked keys where
+    // the search goes from both ends on a board with a cell model, and the
+    // search named as before everywhere else (decision 0053's follow-up)
+    s.rankedDefault = true;
   }
   return s;
 }
@@ -1904,7 +1918,7 @@ bool savedFromStartAlone(const Puzzle& puzzle, const Problem& problem, const Ass
   const SlideBoard board{puzzle, problem,       tray,  setup.cells, setup.outlines,
                          naming, setup.initial, goals, setup.stops};
   auto would = [&](const SlideAttempt& a) {
-    return eachKey(search, a.loose, search.ranked, triesRelaxed(search),
+    return eachKey(search, a.loose, triesRanked(search, a.savedOnly), triesRelaxed(search),
                    [&]<class Key>(std::type_identity<Key>, bool pack, bool ranked, bool relaxed) {
                      return tableProbe<Key>(board, a.form(pack, ranked, relaxed), a.savedOnly,
                                             search);
@@ -1957,7 +1971,7 @@ bool savedSearchOf(const Puzzle& puzzle, const Problem& problem, const Assembly&
                          naming, setup.initial, goals, setup.stops};
   return std::ranges::any_of(slideAttempts(search, naming.nested, true), [&](const SlideAttempt& a) {
     return a.savedOnly &&
-           eachKey(search, a.loose, search.ranked, triesRelaxed(search),
+           eachKey(search, a.loose, triesRanked(search, a.savedOnly), triesRelaxed(search),
                    [&]<class Key>(std::type_identity<Key>, bool pack, bool ranked, bool relaxed) {
                      return tableProbe<Key>(board, a.form(pack, ranked, relaxed), true, search);
                    }) == Tabled::Searched;
@@ -2042,7 +2056,7 @@ SlideCarryPlan slideCarryPlan(const Puzzle& puzzle, const Problem& problem, cons
   const auto attempts = [&](const SlideBoard& b, const SlideSearch& s, SlideCarryPlan& plan) {
     for (const SlideAttempt& a : slideAttempts(s, naming.nested, resumeSaved)) {
       const Tabled done =
-          eachKey(s, a.loose, s.ranked, triesRelaxed(s),
+          eachKey(s, a.loose, triesRanked(s, a.savedOnly), triesRelaxed(s),
                   [&]<class Key>(std::type_identity<Key>, bool pack, bool ranked, bool relaxed) {
                     return tableCarry<Key>(b, a.form(pack, ranked, relaxed), a.savedOnly, s,
                                            plan);
@@ -3158,7 +3172,7 @@ SlideCarriedCheck checkSlideCarriedOn(const Puzzle& puzzle, const Problem& probl
 Result<std::vector<RecodedLevel>> detail::recodeSavedLevels(
     const Puzzle& puzzle, const Problem& problem, const Assembly& start, const SlideSearch& search,
     const std::vector<std::pair<std::filesystem::path, std::filesystem::path>>& levels,
-    bool relaxed, std::uint64_t budget) {
+    bool relaxed, std::uint64_t budget, bool fromRanked) {
   if (!problem.resultValid()) {
     return fail(Errc::InvalidArgument, "the problem has no tray");
   }
@@ -3182,6 +3196,27 @@ Result<std::vector<RecodedLevel>> detail::recodeSavedLevels(
     return fail(Errc::InvalidArgument,
                 relaxed ? "the board has no relaxed puzzle: " + target.space.unrelaxedWhy
                         : "the board has no ranked keys: " + target.space.unrankedWhy);
+  }
+  if (fromRanked) {
+    // the saved search in ranked keys: one pass a level
+    SL_ASSERT(relaxed);
+    NamedSpace<std::uint64_t> full;
+    if (nameSpace(board,
+                  TableForm{.plainKeys = search.plainKeys, .bothEnds = true, .ranked = true},
+                  full)) {
+      return fail(Errc::InvalidArgument,
+                  "the board has no ranked keys: " + full.space.unrankedWhy);
+    }
+    std::vector<RecodedLevel> each;
+    for (const auto& [in, out] : levels) {
+      Result<RecodedLevel> one = relaxedLevel(full.space, target.space, in, out,
+                                              search.compression, search.stop, search.phase);
+      if (!one) {
+        return std::unexpected(std::move(one).error());
+      }
+      each.push_back(*one);
+    }
+    return each;
   }
   const unsigned int threads =
       search.threads != 0 ? std::min(search.threads, kMaxThreads) : hardwareThreads();
@@ -3393,6 +3428,141 @@ SlideRankCheck checkCellRanks(const Puzzle& puzzle, const Problem& problem,
   if (!fits) {
     out.why = "the tables fit no key";
   }
+  return out;
+}
+
+SlideRelaxedOfCheck checkRelaxedOf(const Puzzle& puzzle, const Problem& problem,
+                                   const Assembly& start, const SlideSearch& search,
+                                   const SlideRankSet& set) {
+  using Key = std::uint64_t;
+  SlideRelaxedOfCheck out;
+  if (!problem.resultValid()) {
+    out.why = "the problem has no tray";
+    return out;
+  }
+  const SlideNaming naming = slideNaming(search, search.grid);
+  const Voxel& tray = problem.resultShape(puzzle);
+  SlideSetup setup;
+  if (!setup.place(puzzle, problem, start)) {
+    out.why = "the start does not place every piece";
+    return out;
+  }
+  setup.shapes(tray, naming.nested, naming.grid);
+  // NOLINTNEXTLINE(bugprone-unchecked-optional-access): a setup that was placed has its goals
+  const GoalCheck& goals = *setup.goals;
+  const SlideBoard board{puzzle, problem,       tray,  setup.cells, setup.outlines,
+                         naming, setup.initial, goals, setup.stops};
+  // the two searches' tables, each made as its search makes them
+  NamedSpace<Key> ranked;
+  if (nameSpace(board, TableForm{.plainKeys = search.plainKeys, .bothEnds = true, .ranked = true},
+                ranked)) {
+    out.why = "the board has no ranked keys from both ends: " + ranked.space.unrankedWhy;
+    return out;
+  }
+  NamedSpace<Key> relaxed;
+  if (nameSpace(board,
+                TableForm{.plainKeys = search.plainKeys, .bothEnds = true, .ranked = true,
+                          .relaxed = true},
+                relaxed)) {
+    out.why = "the board has no relaxed puzzle: " + relaxed.space.unrelaxedWhy;
+    return out;
+  }
+  const SlideSpace<Key>& space = ranked.space;
+  // NOLINTNEXTLINE(bugprone-unchecked-optional-access): a ranked space has its model
+  const CellModel& model = *space.model;
+  // NOLINTNEXTLINE(bugprone-unchecked-optional-access): a relaxed space has its model
+  const CellModel& relaxedModel = *relaxed.space.model;
+  out.count = model.count();
+  out.divisor = model.relaxedDivisor();
+  out.relaxedCount = relaxedModel.count();
+  out.emptyCells = model.emptyCells();
+  const unsigned int n = space.n;
+  std::vector<int> rows(n);
+
+  // one arrangement of rank r, at rows
+  std::vector<Key> told;
+  const auto one = [&](Key r) {
+    out.arrangements++;
+    const std::optional<Key> real = relaxed.space.rankOf(rows.data());
+    if (!real) {
+      out.refused++;
+      return;
+    }
+    const Key divided = model.relaxedOf(r);
+    if (divided != *real || divided >= relaxedModel.count()) {
+      out.differ++;
+    }
+    // (in the order of the ranks: each no less than the one before)
+    if (!told.empty() && divided < told.back()) {
+      out.outOfOrder++;
+    }
+    if (told.empty() || divided != told.back()) {
+      told.push_back(divided);
+    }
+  };
+  out.complete = true;
+  if (set.every) {
+    if (model.count() > set.limit) {
+      out.why = "the board has more ranks than the limit";
+      return out;
+    }
+    for (Key r = 0; r < model.count(); r++) {
+      // an arrangement's rank: the one its unrank is ranked as
+      if (model.unrank(r, rows.data()) && model.rank(rows.data()) == r) {
+        one(r);
+      }
+    }
+  } else {
+    // breadth-first from each end, every level kept (as checkCellRanks)
+    std::vector<Key> keys;
+    SlideMover<Key> mover(space);
+    const auto sorted = [](std::vector<Key>& v) {
+      std::sort(v.begin(), v.end());
+      v.erase(std::unique(v.begin(), v.end()), v.end());
+    };
+    const auto reach = [&](Key from, unsigned int depth, bool back) {
+      std::vector<Key> seen{from};
+      std::vector<Key> level{from};
+      for (unsigned int d = 0; d < depth && !level.empty() && out.complete; d++) {
+        std::vector<Key> next;
+        for (const Key k : level) {
+          const auto emit = [&](Key raw, bool) {
+            next.push_back(space.canon(raw));
+            return false;
+          };
+          if (back) {
+            mover.movesBack(k, emit);
+          } else {
+            mover.moves(k, emit);
+          }
+        }
+        sorted(next);
+        std::vector<Key> fresh;
+        std::set_difference(next.begin(), next.end(), seen.begin(), seen.end(),
+                            std::back_inserter(fresh));
+        std::vector<Key> all;
+        std::merge(seen.begin(), seen.end(), fresh.begin(), fresh.end(), std::back_inserter(all));
+        seen.swap(all);
+        level.swap(fresh);
+        if (seen.size() + keys.size() >= set.limit) {
+          out.complete = false;
+        }
+      }
+      keys.insert(keys.end(), seen.begin(), seen.end());
+    };
+    reach(space.startCanon, set.fromStart, false);
+    const std::optional<Key> goal = space.singleGoal();
+    if (set.fromGoal > 0 && goal) {
+      reach(*goal, set.fromGoal, true);
+    }
+    sorted(keys);
+    for (const Key k : keys) {
+      space.positions(k, rows.data());
+      one(k);
+    }
+  }
+  out.relaxed = told.size();
+  out.checked = true;
   return out;
 }
 

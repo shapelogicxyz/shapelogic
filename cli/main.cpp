@@ -347,6 +347,7 @@ sl::sliding::SlidingOptions slidingOptions(const Options& o) {
   s.likePiecesApart = o.slideApart;
   s.gridStopsApart = o.slideStopsApart;
   s.plainKeys = o.slidePlainKeys;
+  s.packedKeys = o.slidePackedKeys;
   s.packing = o.slidePacking;
   s.minKeyBits = o.slideKeyBits;
   s.oneEnd = o.slideOneEnd;

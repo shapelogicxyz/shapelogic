@@ -1429,6 +1429,15 @@ Result<WindowConversion> convertToWindow(const std::filesystem::path& full,
 // nothing on the disk.
 std::uint64_t sharedFileBytes(const std::filesystem::path& dir);
 
+// The bytes convertToWindow frees before it makes the search in `windowed`:
+// those of the files in `windowed`.making, the folder a conversion into
+// `windowed` that was cut short (the program killed) left behind, which the
+// next one removes first, before it asks whether there is room. Files with
+// one name only (a link frees nothing); 0 where there is no such folder.
+// Nothing is changed. For the advice before a switch (slideCarryPlan), so
+// that it says what the switch would then say.
+std::uint64_t leftoverMakingBytes(const std::filesystem::path& windowed);
+
 // For the tests (defined in sliding_search.cpp): level files of the saved
 // search that keeps every level of `start`, as findSlidePath saved it with
 // `search`'s options (from both ends, nested slides, a grid: the board's own
@@ -1439,10 +1448,12 @@ std::uint64_t sharedFileBytes(const std::filesystem::path& dir);
 // of memory, stopped by search.stop, told through search.phase. What each
 // came to, or why one could not be written (those before it are): the
 // board has no such keys (Errc::InvalidArgument), or recodeLevel's own
-// refusals.
+// refusals. With `fromRanked` (only with `relaxed`) the level files are
+// those of that search saved in ranked keys (SlideSettings::ranked or
+// rankedDefault), each written in one pass by relaxedLevel.
 Result<std::vector<RecodedLevel>> recodeSavedLevels(
     const Puzzle& puzzle, const Problem& problem, const Assembly& start, const SlideSearch& search,
     const std::vector<std::pair<std::filesystem::path, std::filesystem::path>>& levels,
-    bool relaxed, std::uint64_t budget);
+    bool relaxed, std::uint64_t budget, bool fromRanked = false);
 
 }  // namespace sl::sliding::detail

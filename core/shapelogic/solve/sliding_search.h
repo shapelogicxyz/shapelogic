@@ -401,7 +401,11 @@ struct SlideSettings {
   /// and below them the wall the first level made after is looked up in
   /// (wallExtra), under the relaxed search's own name, which is carried on
   /// from then on as any; its state tells where each end was carried on
-  /// from. That switch comes before the ranked one, and where it is
+  /// from. The same saved search in ranked keys (ranked, or rankedDefault's)
+  /// is carried on so too, and first where both are saved: each level read
+  /// once in order and written, no runs and no sort (CellModel::relaxedOf),
+  /// in room for the levels as they are. That switch comes before the
+  /// ranked one, and where it is
   /// refused or stopped the run ends: the saved search is never made into
   /// both. Two ends that hold an arrangement in common as they are carried
   /// on have met there, at their depths (Met, before any level is made).
@@ -424,9 +428,10 @@ struct SlideSettings {
   /// level. Any other board, and a search with loose stops (from the start
   /// alone), runs in the keys it has without it (the log says why). Part of
   /// a search's name whenever it is asked for, used or not, so a search
-  /// with it never takes up one without it, nor the reverse; but no part of
-  /// the name of the relaxed puzzle's search (see relaxed), whose keys are
-  /// the relaxed ranks either way.
+  /// with it never takes up one without it, nor the reverse (but see
+  /// rankedDefault, whose search in ranked keys has the same name); but no
+  /// part of the name of the relaxed puzzle's search (see relaxed), whose
+  /// keys are the relaxed ranks either way.
   bool ranked = false;
   /// The relaxed puzzle (docs/SLIDE-EFFICIENCY-PLAN.md, stage 7), for a
   /// board with a cell model (see ranked) searched from both ends with
@@ -532,6 +537,27 @@ struct SlideSettings {
   /// taken up that has one recorded forgets it. No part of a search's name:
   /// it says what becomes of another search, not which this one is.
   bool keepSaved = false;
+  /// Ranked keys where they fit, and only there (decision 0053's follow-up;
+  /// what a solve's searches with nested slides on a grid get without
+  /// Efficiency mode: slideSettingsFor): a new search that goes from both
+  /// ends on a board with a cell model keys its arrangements by their rank,
+  /// as with `ranked`, and is then the ranked search by name too (a search
+  /// with `ranked` on that board carries it on, and it one of theirs). Every
+  /// other search, a board with no cell model, one searched from the start
+  /// alone (oneEnd, loose stops, a goal of more than one arrangement, moves
+  /// that cannot be made backwards), runs, and is named, exactly as without
+  /// it: nothing of this is part of such a search's name, where `ranked`
+  /// asked for and not used is. A search saved for the start is found
+  /// before a new one is begun, in ranked keys or in those a search had
+  /// without this (one saved by an earlier version, or with
+  /// SlidingOptions::packedKeys), and carried on in the keys it has. With
+  /// windowFromSaved, a window of the board's own keys is made from a saved
+  /// search without ranked keys by links, in that search's keys (only
+  /// `ranked` itself has its levels written again in ranked keys). The
+  /// halves of a path (findSlidePath) that are searched with every level
+  /// kept run without it, as they did. No part of a search's name by
+  /// itself: the name follows the keys the search runs in (searchKeyOf).
+  bool rankedDefault = false;
 };
 
 /// The most passes a level is made in when asked for by number
@@ -912,9 +938,10 @@ struct SlideSearch : SlideSettings {
   unsigned int keyWidth = 0;
   unsigned int keyBits = 0;
   bool packedKeys = false;
-  /// Out, for the level search: the keys were ranked (SlideSettings::ranked);
-  /// and, asked for and not used, why not (the board has no cell model, or
-  /// the search has loose stops), else empty.
+  /// Out, for the level search: the keys were ranked (SlideSettings::ranked,
+  /// or rankedDefault where they fit); and, asked for either way and not
+  /// used, why not (the board has no cell model, the search has loose stops
+  /// or, of rankedDefault, goes from the start alone), else empty.
   bool rankedKeys = false;
   std::string unrankedWhy;
   /// Out, for the level search: it searched the relaxed puzzle
@@ -1062,15 +1089,33 @@ struct SlidingOptions : SlideSettings {
   /// as it does without it (each option says so of itself). slideSettingsFor
   /// gives the settings it makes.
   bool efficiency = false;
+  /// A/B switch, for comparisons and the tests that compare the two: a
+  /// search with nested slides on a grid keeps the keys it had before
+  /// ranked keys were its default (a field for each piece, the copies of a
+  /// piece packed where that takes fewer bits), so slideSettingsFor does not
+  /// set SlideSettings::rankedDefault. Such a solve neither begins a search
+  /// in ranked keys nor carries on one saved in them by the default
+  /// (`ranked` asks for them as ever). No part with Efficiency mode, whose
+  /// keys are ranked by `ranked`.
+  bool packedKeys = false;
 };
+
+/// Whether a solve's searches with nested slides on a grid run in ranked
+/// keys where they fit without being asked (slideSettingsFor sets
+/// SlideSettings::rankedDefault): decision 0053's follow-up, which measured
+/// them no slower and smaller.
+inline constexpr bool kSlideRankedByDefault = true;
 
 /// Whether Efficiency mode changes the searches of a solve with these
 /// options on a grid of `grid` (searchGrid's answer): asked for, with
 /// nested slides, on a grid.
 [[nodiscard]] bool efficiencyApplies(const SlidingOptions& options, int grid);
 
-/// The settings a solve's searches run with: the options' own, and those
-/// Efficiency mode sets where it applies (SlidingOptions::efficiency).
+/// The settings a solve's searches run with: the options' own, those
+/// Efficiency mode sets where it applies (SlidingOptions::efficiency), and,
+/// without the mode, ranked keys where they fit for a search with nested
+/// slides on a grid (SlideSettings::rankedDefault; SlidingOptions::packedKeys
+/// keeps the keys of before).
 [[nodiscard]] SlideSettings slideSettingsFor(const SlidingOptions& options, int grid);
 
 /// The grid optimized paths would hold a sliding problem's stops to, and
@@ -1121,7 +1166,9 @@ struct SlideNaming {
   unsigned int window = 0;
   /// Ranked keys asked for (SlideSettings::ranked), whether or not the
   /// board has them. (The name of a search that is the relaxed puzzle's
-  /// leaves it out: searchKeyOf.)
+  /// leaves it out, and a search that runs in ranked keys without having
+  /// been asked for them by this, SlideSettings::rankedDefault's, is named
+  /// as if it had: searchKeyOf.)
   bool ranked = false;
   /// The relaxed puzzle asked for (SlideSettings::relaxed), whether or not
   /// the board has it; off with oneEnd, whose search is never relaxed.
@@ -1273,13 +1320,17 @@ enum class SlideCarryOn : std::uint8_t {
   None,
   /// The relaxed puzzle's search, carried on from the board's own: each
   /// end's newest levels written again in the relaxed puzzle's keys, with
-  /// the wall (docs/SLIDE-RELAXED-SWITCH-PLAN.md).
+  /// the wall (docs/SLIDE-RELAXED-SWITCH-PLAN.md); sorted again from a
+  /// search saved without ranked keys, in one pass from one saved in them.
   Relaxed,
   /// A search of the board's own puzzle in ranked keys: the window's levels
-  /// written again in them.
+  /// written again in them (from a search saved without them, where ranked
+  /// keys were asked for by name).
   Ranked,
   /// A search in the saved search's own keys: the window's levels linked
-  /// to its files (copied where the volume has no links).
+  /// to its files (copied where the volume has no links). Also Efficiency
+  /// mode's window of ranked keys on a board with no relaxed puzzle, from
+  /// the search saved in ranked keys.
   Linked,
 };
 
@@ -1311,9 +1362,12 @@ struct SlideCarryPlan {
   std::vector<SlideCarryLevel> levels;
   std::uint64_t bytes = 0;
   /// Levels written again (Relaxed, Ranked): the disk that takes at its
-  /// most (the files written and, while one is written, its runs), and the
-  /// disk the search may use in its work folder. Both 0 for Linked, which
-  /// takes none (or the files' bytes where it copies).
+  /// most (the files written and, while one is written, its runs; from a
+  /// saved search in ranked keys, written in one pass, `bytes` itself), and
+  /// the disk the search may use in its work folder, what an earlier switch
+  /// that was cut short left behind counted as free (the switch removes it
+  /// first). Both 0 for Linked, which takes none (or the files' bytes where
+  /// it copies).
   std::uint64_t room = 0;
   std::uint64_t roomFree = 0;
   /// Why the switch would be refused for room (the switch's own words),
@@ -1328,7 +1382,8 @@ struct SlideCarryPlan {
   /// `madeInto`): the saved search that keeps every level it was made from,
   /// where that is still saved beside it, found as the switch finds it
   /// (the same tables without the window, else the board's own search for
-  /// the relaxed puzzle's, the one without ranked keys for ranked keys);
+  /// the relaxed puzzle's, in ranked keys first, the one without ranked
+  /// keys for ranked keys);
   /// both empty otherwise. Not told by sliding.resumeAdvice: what a run of
   /// that search carries on beside (carrySource).
   std::string madeFrom;
@@ -1721,6 +1776,50 @@ struct SlideRankCheck {
 [[nodiscard]] SlideRankCheck checkCellRanks(const Puzzle& puzzle, const Problem& problem,
                                             const Assembly& start, const SlideSearch& search,
                                             const SlideRankSet& set);
+
+/// What checkRelaxedOf found.
+struct SlideRelaxedOfCheck {
+  /// False when nothing was checked, and why: the board has no ranked keys
+  /// or no relaxed puzzle, or (with SlideRankSet::every) more ranks than the
+  /// limit.
+  bool checked = false;
+  std::string why;
+  /// The count the board's ranks are below, what a rank is divided by
+  /// (CellModel::relaxedDivisor), the count the relaxed puzzle's ranks are
+  /// below, and the board's empty cells.
+  std::uint64_t count = 0;
+  std::uint64_t divisor = 0;
+  std::uint64_t relaxedCount = 0;
+  std::size_t emptyCells = 0;
+  /// Whether every arrangement asked for was tried (none left out by the
+  /// limit); how many were, and how many relaxed ranks they came to.
+  bool complete = false;
+  std::uint64_t arrangements = 0;
+  std::uint64_t relaxed = 0;
+  /// Arrangements the relaxed puzzle's keys could not tell; those whose
+  /// rank divided is not the relaxed puzzle's rank of them; and neighbors,
+  /// in the order of their ranks, whose divided ranks are out of order. All
+  /// 0 where the identity holds.
+  std::uint64_t refused = 0;
+  std::uint64_t differ = 0;
+  std::uint64_t outOfOrder = 0;
+};
+
+/// For the tests (docs/SLIDE-RELAXED-SWITCH-PLAN.md, stage 11): the identity
+/// the switch of a ranked search in one pass rests on. Over arrangements of
+/// the board in ranked keys, as a search from both ends has them: the rank
+/// divided by CellModel::relaxedDivisor is the rank the relaxed puzzle's
+/// search gives the same arrangement (its own tables and model, made as the
+/// search makes them), and the divided ranks of sorted ranks are in order.
+/// `set`: with `every`, every rank below the model's count that is an
+/// arrangement's (its unrank ranked gives it back), whether the start leads
+/// to it or not; else the arrangements the moves reach from the start and,
+/// made backwards, from the goal, `limit` at most (looseStops plays no
+/// part). `search` gives the options, as for findSlidePath; nothing is
+/// searched or saved.
+[[nodiscard]] SlideRelaxedOfCheck checkRelaxedOf(const Puzzle& puzzle, const Problem& problem,
+                                                 const Assembly& start, const SlideSearch& search,
+                                                 const SlideRankSet& set);
 
 /// What a new search of a start would be saved as (searchName).
 struct SlideSearchName {
