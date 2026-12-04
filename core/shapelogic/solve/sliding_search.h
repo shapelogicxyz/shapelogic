@@ -373,9 +373,16 @@ struct SlideSettings {
   /// from then on as any; its state tells where each end was carried on
   /// from. That switch comes before the ranked one, and where it is
   /// refused or stopped the run ends: the saved search is never made into
-  /// both. A search with a window made from a saved one before the relaxed
-  /// switch was built (named without the relaxed puzzle) is carried on as
-  /// it is.
+  /// both. Two ends that hold an arrangement in common as they are carried
+  /// on have met there, at their depths (Met, before any level is made).
+  /// Else the first level made at each end is looked up, every arrangement
+  /// of it, in the levels taken along (SlideSearch::wallRepeats tells what
+  /// was found where), after which the wall's files go and the search is a
+  /// search with a window as any other; where the moves of its two ends
+  /// meet, they are no fewer than the relaxed puzzle's fewest and no more
+  /// than the board's. A search with a window made from a saved one before
+  /// the relaxed switch was built (named without the relaxed puzzle) is
+  /// carried on as it is.
   bool windowFromSaved = false;
   /// Ranked keys (docs/SLIDE-EFFICIENCY-PLAN.md, stage 6): a board made of
   /// the cells of its grid (optimized paths), with blocks that fill whole
@@ -447,7 +454,27 @@ struct SlideSettings {
   /// C2). 1, the default, is the guard: one level more, in which nothing may
   /// be found. No part of a search's name: it says how much of the saved
   /// search is taken along, not which search is made.
+  /// When an end's first level is made, it is looked up in the levels it
+  /// can come back to and this many more, as far as the end holds them (a
+  /// search made with more looks in no more than this run asks, one made
+  /// with fewer in what it has). Where that is more than it can come back
+  /// to, and not the end's every level, the oldest level looked in is the
+  /// guard: an arrangement of the first level found there and in no newer
+  /// level says that older levels, not taken along, may hold more, which
+  /// would be searched again. The search then ends before the level is kept
+  /// (Disk, SlideSearch::fromSavedRefused, the carried-on search deleted,
+  /// the saved search it was made from as it was), and says to carry on
+  /// with one level more.
   unsigned int wallExtra = 1;
+  /// For the tests, never set by an option: where a search carried on as
+  /// the relaxed puzzle's makes the first level of an end (windowFromSaved,
+  /// wallExtra), the levels that level can come back to are taken to be
+  /// this many (the newest two at least), not the model's empty cells and
+  /// three. With 2 and wallExtra 0 the level is looked up as any other
+  /// level is, and takes for new what the wall would have found; with one
+  /// fewer than the model's and wallExtra 1 the guard is a level the first
+  /// level may come back to. 0: off. No part of a search's name.
+  unsigned int thinWall = 0;
 };
 
 /// The most passes a level is made in when asked for by number
@@ -500,6 +527,40 @@ struct SlideMeeting {
   /// on takes that save up, meets again and saves the meeting then; the
   /// folder goes once the path is whole. Empty otherwise.
   std::string lastSave;
+};
+
+/// One level that the first level made at an end of a search carried on as
+/// the relaxed puzzle's was looked up in (SlideWallRepeats::levels).
+struct SlideWallLevel {
+  /// The level: so many moves from the end's start (or before its goal).
+  unsigned int level = 0;
+  /// The arrangements of the first level's moves found in this level and in
+  /// no newer one: those a move that can be made backwards reached, and
+  /// those a one-way move reached (an arrangement that both kinds reached
+  /// is counted in each).
+  std::uint64_t twoWay = 0;
+  std::uint64_t oneWay = 0;
+  /// Those found in this level, whether a newer of the levels looked in
+  /// holds them too or not, counted the same way (never an arrangement of
+  /// the end's newest two levels: those are taken out before the lookup).
+  std::uint64_t inLevel = 0;
+};
+
+/// What the first level made at one end of a search carried on as the
+/// relaxed puzzle's (SlideSettings::windowFromSaved) found again in the
+/// levels taken along from the saved search (SlideSearch::wallRepeats).
+struct SlideWallRepeats {
+  /// The end: false the start's, true the goal's; and the depth it was
+  /// carried on from (its cut).
+  bool goalEnd = false;
+  unsigned int cut = 0;
+  /// The levels below the end's newest two that every arrangement of the
+  /// level was looked up in, the newest first (the cut - 2, then older);
+  /// none where the end is only two levels deep.
+  std::vector<SlideWallLevel> levels;
+  /// Whether the oldest of them was the guard (SlideSettings::wallExtra):
+  /// its twoWay and oneWay are then 0, or the search ended there.
+  bool guard = false;
 };
 
 /// Why a level search stopped for the disk before a level (SlideOutcome::
@@ -796,8 +857,17 @@ struct SlideSearch : SlideSettings {
   /// this run (left as it was); empty when none was.
   std::string convertedFrom;
   /// Out, with windowFromSaved: the search was refused (see there), and
-  /// nothing was searched or changed; error says why.
+  /// nothing was searched or changed; error says why. Also of a search
+  /// carried on as the relaxed puzzle's that found an arrangement of an
+  /// end's first level in its guard level (SlideSettings::wallExtra): the
+  /// carried-on search is deleted, the saved search it was made from is as
+  /// it was.
   bool fromSavedRefused = false;
+  /// Out, for a search carried on as the relaxed puzzle's from a saved
+  /// search that keeps every level: of each end whose first level this run
+  /// made (or began, where the guard ended it), what that level found again
+  /// in the levels taken along, in the order the levels were made.
+  std::vector<SlideWallRepeats> wallRepeats;
   /// Out, with an offload folder (SlideSettings::offload): the level files
   /// moved there in this run and their bytes; the time the search waited
   /// between two levels for the moves to catch up (the disk it works on
@@ -1180,9 +1250,20 @@ struct SlideCarriedRepeats {
   std::uint64_t moves = 0;
   /// The arrangements reached, of either kind and of any age, that have a
   /// stop in this level itself: what a lookup of the level alone finds
-  /// (Merge::droppedIn counts a key in each set that holds it), so the
-  /// count a carried-on search tells of each level of its wall.
+  /// (Merge::droppedIn counts a key in each set that holds it).
   std::uint64_t inLevel = 0;
+  /// What a carried-on search tells of this level when it makes the first
+  /// level (SlideWallLevel), which looks the arrangements a move that can
+  /// be made backwards reached and those a one-way move reached up apart,
+  /// each once the cut's level and the one before are taken out: of the
+  /// arrangements of this age, those a one-way move reached, another move
+  /// as well or not (SlideWallLevel::oneWay; twoWay is its other count);
+  /// and, of the arrangements two levels or more below the cut that have a
+  /// stop in this level, those a move that can be made backwards reached
+  /// and those a one-way move reached, one reached by both counted twice
+  /// (SlideWallLevel::inLevel).
+  std::uint64_t byOneWay = 0;
+  std::uint64_t lookedUp = 0;
 };
 
 /// One level a carried-on end made past its cut.
@@ -1264,9 +1345,12 @@ struct SlideCarriedRun {
   /// H: the moves at the meeting, the start end's depth and the goal end's
   /// together; none when the ends did not meet. With commonBefore the two
   /// cuts together. `meeting` is the arrangement: the lowest key the new
-  /// level shares with the other end's newest, as the level search tells.
+  /// level shares with the other end's newest, as the level search tells;
+  /// `meetingPlaces` where it has each piece (x, y, z), as the level search
+  /// tells a meeting (SlideMeeting::board).
   std::optional<unsigned int> met;
   std::uint64_t meeting = 0;
+  std::vector<std::array<int, 3>> meetingPlaces;
   /// An end's level came out empty before the ends met: no path.
   bool noPath = false;
   /// With SlideCarriedAsk::orders, H where the wider end is grown each

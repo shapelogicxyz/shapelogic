@@ -4734,8 +4734,8 @@ struct CarriedTally {
 // every level of an end not that deep); each file it names holds exactly
 // the oracle's level told relaxed (checkSlideCarriedOn), written again, no
 // link; nothing else is in it. The saved search is as it was: names, bytes,
-// modification times. Carried on again, no level is made of it yet
-// (stage 4), and it stays as it is.
+// modification times. Carried on again it is its own saved search (what it
+// then makes: carriedOnAsOracle).
 void carriedAsOracle(const Puzzle& puz, const Problem& pr, const Assembly& start, int grid,
                      const std::vector<unsigned int>& depths, unsigned int wallExtra,
                      const std::filesystem::path& dir, CarriedTally& t, unsigned int window = 3) {
@@ -4906,22 +4906,24 @@ void carriedAsOracle(const Puzzle& puz, const Problem& pr, const Assembly& start
     }
 
     // Carried on, with the mode alone or asked to begin from the saved
-    // search again: its own saved search now, of which no level is made yet
-    // (the first is looked up in the wall: stage 4). It stays as it is.
+    // search again: its own saved search now, taken up as any is (stopped
+    // at once again, at its depth: it stays as it is).
     const std::map<std::string, FileSnapshot> held = snapshot(carried);
     for (const bool fromSaved : {false, true}) {
       INFO((fromSaved ? "carried on with windowFromSaved" : "carried on with the mode alone"));
       SlideSearch rest = mode(fromSaved);
+      rest.wallExtra = wallExtra;
+      rest.maxDepth = depth;
       CHECK_FALSE(findSlidePath(puz, pr, start, rest).has_value());
-      CHECK(rest.outcome == SlideOutcome::Disk);
+      CHECK(rest.outcome == SlideOutcome::Stopped);
       CHECK(rest.resumed);
       CHECK(rest.saved);
-      CHECK(rest.savedUnread);
+      CHECK_FALSE(rest.savedUnread);
       CHECK_FALSE(rest.fromSavedRefused);
       CHECK(rest.convertedFrom.empty());
+      CHECK(rest.wallRepeats.empty());
       CHECK(rest.visited == full.visited);
-      CHECK(rest.error.find("cannot make its next level: that is not built yet") !=
-            std::string::npos);
+      CHECK(rest.depth == depth);
       std::map<std::string, FileSnapshot> now = snapshot(carried);
       // (state.bin is written again, the same)
       REQUIRE(now.contains("state.bin"));
@@ -5762,6 +5764,1451 @@ TEST_CASE("sliding: the state of a search carried on as the relaxed puzzle's",
   CHECK_FALSE(readState(dir, back, true));
 }
 
+namespace {
+
+// How a full search carried on as the relaxed puzzle's is run against the
+// oracle (carriedOnAsOracle).
+struct CarryRun {
+  // SlideSettings::parts, the threads, and whether every set goes to a file
+  // as it is made (the levels and their runs on the disk)
+  unsigned int parts = 1;
+  unsigned int threads = 3;
+  bool onDisk = false;
+  unsigned int wallExtra = 1;
+  unsigned int window = 3;
+  // Stopped after every level by the depth limit and carried on; else in
+  // one run, saved at every level.
+  bool stepped = true;
+  // Before the level of this number is made (0: the first after the
+  // switch; -1: never), a run that makes it in three parts is stopped in
+  // its second pass, by a pause (the search saved as it was) or an abort
+  // (the search thrown away, and the switch made again).
+  int stopIn = -1;
+  StopKind stopKind = StopKind::Pause;
+  // Before that level is made, runs whose disk fails at marks further and
+  // further into what the level writes, until one gets through.
+  int failIn = -1;
+};
+
+// What carrying full searches on came to.
+struct CarryTally {
+  // the searches carried on (one for each board and cut), and the boards of
+  // a sweep that had one
+  int runs = 0;
+  int boards = 0;
+  // the levels made after the switch whose sets were compared, the first
+  // levels of an end among them, and those of them looked up in a wall,
+  // with a guard level, with something found below the newest two levels
+  int levels = 0;
+  int first = 0;
+  int walled = 0;
+  int guarded = 0;
+  int repeated = 0;
+  std::uint64_t repeats = 0;
+  // what the lookups found in the levels of a wall (below the window's),
+  // arrangements a newer level holds too
+  std::uint64_t inWall = 0;
+  // how the searches ended
+  int met = 0;
+  int noPath = 0;
+  int common = 0;
+  // met with fewer moves than the board's fewest, and with more than the
+  // relaxed puzzle's
+  int underBoard = 0;
+  int overRelaxed = 0;
+  // stops and failing disks gone through
+  int stops = 0;
+  int failures = 0;
+  // cuts left out: the oracle's window of three levels misses a repeat
+  int outside = 0;
+};
+
+void tellCarry(const CarryTally& t) {
+  WARN("carried on to the meeting: " << t.runs << " searches"
+                                     << (t.boards != 0
+                                             ? " on " + std::to_string(t.boards) + " boards"
+                                             : std::string())
+                                     << ", " << t.levels
+                                     << " levels compared with the oracle's, " << t.first
+                                     << " of them an end's first (" << t.walled
+                                     << " looked up in a wall, " << t.guarded << " with a guard, "
+                                     << t.repeated << " with " << t.repeats
+                                     << " arrangements found below the newest two levels, "
+                                     << t.inWall << " found in the walls' own levels); "
+                                     << t.met << " met (" << t.underBoard
+                                     << " under the board's fewest, " << t.overRelaxed
+                                     << " over the relaxed puzzle's), " << t.common
+                                     << " of them at once, " << t.noPath << " without a path; "
+                                     << t.stops << " stops and " << t.failures
+                                     << " failing disks inside a level; " << t.outside
+                                     << " cuts left out");
+}
+
+// The oracle's set for level `level` of an end: one of the board's levels
+// told relaxed, or one made past the cut; null where it made none.
+const std::vector<std::uint64_t>* oracleLevel(const SlideCarriedEnd& end, unsigned int level) {
+  if (level <= end.cut) {
+    return &end.told.at(level);
+  }
+  const std::size_t past = level - end.cut - 1;
+  return past < end.made.size() ? &end.made[past].keys : nullptr;
+}
+
+// Whether every file the state of the saved search in `folder` names is
+// there: its window's levels where the state says they are (the search's
+// folder or an offload folder), its wall's in the search's own.
+bool namedFilesThere(const std::filesystem::path& folder) {
+  sliding::detail::SavedSearch st;
+  if (!sliding::detail::readState(folder, st, true)) {
+    return false;
+  }
+  bool there = true;
+  const auto has = [&](const std::filesystem::path& file) {
+    there = there && std::filesystem::is_regular_file(file);
+  };
+  for (int i = 0; i < 2; i++) {
+    const sliding::detail::SavedSide& side = st.side[i];
+    has(sliding::detail::levelPath(folder, st, i, sliding::detail::SavedLevel::Cur));
+    if (!side.prev.empty()) {
+      has(sliding::detail::levelPath(folder, st, i, sliding::detail::SavedLevel::Prev));
+    }
+    for (std::size_t k = 0; k < side.stored.size(); k++) {
+      has(sliding::detail::storedPath(folder, st, i, k));
+    }
+    for (const auto& [level, name] : side.wall) {
+      has(folder / name);
+    }
+  }
+  return there;
+}
+
+// The state of a carried-on search in `carried` against the oracle's run:
+// each end's cut; its window whole; a wall only while the end stands at
+// its cut, its files the search's own folder's; every level file it names
+// the oracle's set for that level, read where the state says it is
+// (`compared`: the files read so far, each once, with the end and level it
+// stood for); with `only`, nothing else in the folder. The ends' depths.
+std::array<unsigned int, 2> carriedStateAsOracle(
+    const std::filesystem::path& carried, const SlideCarriedRun& run, unsigned int window,
+    bool only, std::map<std::string, std::pair<int, unsigned int>>& compared) {
+  sliding::detail::SavedSearch st;
+  REQUIRE(sliding::detail::readState(carried, st, true));
+  CHECK(stateMagic(carried) == "BTSLSV08");
+  CHECK_FALSE(st.met);
+  CHECK(st.window == window);
+  CHECK(st.bidirectional);
+  std::size_t named = 0;
+  for (int i = 0; i < 2; i++) {
+    INFO((i == 0 ? "the start end" : "the goal end"));
+    const sliding::detail::SavedSide& side = st.side[i];
+    const SlideCarriedEnd& oracle = i == 0 ? run.start : run.goal;
+    CHECK(side.carriedFrom == oracle.cut);
+    REQUIRE(side.depth >= oracle.cut);
+    // each level with the file it is in
+    std::vector<std::pair<unsigned int, std::filesystem::path>> levels;
+    levels.emplace_back(
+        side.depth, sliding::detail::levelPath(carried, st, i, sliding::detail::SavedLevel::Cur));
+    if (side.depth >= 1) {
+      levels.emplace_back(side.depth - 1, sliding::detail::levelPath(
+                                              carried, st, i, sliding::detail::SavedLevel::Prev));
+    }
+    // (the newest level is never moved)
+    CHECK(side.curAt == 0);
+    // the window's levels before the newest two, each once, in order
+    const unsigned int inWindow = std::min(window, side.depth + 1);
+    CHECK(side.stored.size() == inWindow - std::min(2U, side.depth + 1));
+    for (std::size_t k = 0; k < side.stored.size(); k++) {
+      CHECK(side.stored[k].first == side.depth + 1 - inWindow + k);
+      levels.emplace_back(side.stored[k].first, sliding::detail::storedPath(carried, st, i, k));
+    }
+    // the wall: just below the window, in the search's own folder, and gone
+    // with the end's first level
+    if (side.depth != oracle.cut) {
+      CHECK(side.wall.empty());
+    }
+    for (std::size_t k = 0; k < side.wall.size(); k++) {
+      CHECK(side.wall[k].first + window + (side.wall.size() - 1 - k) == side.depth);
+      CHECK(std::filesystem::path(side.wall[k].second).filename().string() ==
+            side.wall[k].second);
+      levels.emplace_back(side.wall[k].first, carried / side.wall[k].second);
+    }
+    for (const auto& [level, file] : levels) {
+      const std::string name = file.filename().string();
+      INFO("level " << level << ", " << file.string());
+      named++;
+      const auto [seen, fresh] = compared.try_emplace(name, i, level);
+      CHECK(seen->second == std::pair<int, unsigned int>(i, level));
+      if (!fresh) {
+        continue;
+      }
+      const std::vector<std::uint64_t>* expected = oracleLevel(oracle, level);
+      REQUIRE(expected != nullptr);
+      const std::vector<std::uint64_t> keys = relaxedKeysOf(file);
+      CHECK(keys == *expected);
+    }
+  }
+  if (only) {
+    CHECK(filesIn(carried) == named + 1);
+  }
+  return {st.side[0].depth, st.side[1].depth};
+}
+
+// What an end's first level found in the levels below its newest two
+// (SlideSearch::wallRepeats) against the oracle: the levels looked in (the
+// end's own, as many as the first level can come back to and `wallExtra`
+// more, or all it has), the guard where there are more than it can come
+// back to and they are not the end's every level, and for each level
+// exactly the oracle's counts: the arrangements found there and in no
+// newer level, those a move that can be made backwards reached and those a
+// one-way move reached, and all that each of the two lookups found in the
+// level itself, the wall's levels among them.
+void wallRepeatsAsOracle(const SlideWallRepeats& found, const SlideCarriedCheck& c,
+                         const SlideCarriedRun& run, unsigned int window, unsigned int wallExtra,
+                         CarryTally& t) {
+  INFO("the first level of the " << (found.goalEnd ? "goal" : "start") << " end");
+  const SlideCarriedEnd& oracle = found.goalEnd ? run.goal : run.start;
+  CHECK(found.cut == oracle.cut);
+  REQUIRE(found.cut >= 1);
+  REQUIRE_FALSE(oracle.made.empty());
+  const unsigned int back = c.emptyCells + 3;
+  const unsigned int held = std::min(found.cut + 1, std::max(window, back + wallExtra));
+  const unsigned int looked = std::min(held, back + wallExtra);
+  REQUIRE(found.levels.size() == looked - 2);
+  CHECK(found.guard == (looked > back && looked <= found.cut));
+  const std::vector<SlideCarriedRepeats>& repeats = oracle.made[0].repeats;
+  std::uint64_t all = 0;
+  for (std::size_t k = 0; k < found.levels.size(); k++) {
+    const SlideWallLevel& level = found.levels[k];
+    const unsigned int age = static_cast<unsigned int>(k) + 2;
+    INFO("level " << level.level << ", " << age << " below the cut");
+    CHECK(level.level == found.cut - age);
+    const SlideCarriedRepeats told = age < repeats.size() ? repeats[age] : SlideCarriedRepeats{};
+    CHECK(level.twoWay == told.twoWay);
+    CHECK(level.oneWay == told.byOneWay);
+    CHECK(level.inLevel == told.lookedUp);
+    all += level.twoWay + level.oneWay;
+    // found in a level of the wall proper: below the window's three
+    t.inWall += age >= window ? level.inLevel : 0;
+  }
+  if (found.guard) {
+    CHECK(found.levels.back().twoWay + found.levels.back().oneWay == 0);
+  }
+  t.first++;
+  t.walled += found.levels.empty() ? 0 : 1;
+  t.guarded += found.guard ? 1 : 0;
+  t.repeated += all != 0 ? 1 : 0;
+  t.repeats += all;
+}
+
+// A full search of the board saved `depth` moves deep (0: a move short of
+// its fewest), carried on in Efficiency mode as the relaxed puzzle's
+// (docs/SLIDE-RELAXED-SWITCH-PLAN.md, stage 4) and searched on until its
+// ends meet, against the oracle (checkSlideCarriedOn, cut at the saved
+// search's depths):
+//  - every state the search saves on the way names, for each end, exactly
+//    the oracle's sets: the board's levels told relaxed up to the cut, and
+//    past it the levels the oracle made, each every arrangement one move
+//    from the level before that nothing older holds;
+//  - an end's wall is there until its first level is whole and gone after,
+//    and the folder then holds the window's levels and the state alone;
+//  - the levels are made in the oracle's order, as many at each end;
+//  - what each end's first level found in its older levels is what the
+//    oracle counts there, the guard's level holding nothing;
+//  - the ends meet after the oracle's moves at the oracle's arrangement
+//    (at once where the ends hold one in common as they are carried on;
+//    or an end runs out where the oracle's does), the moves no more than
+//    the board's fewest and no fewer than the relaxed puzzle's;
+//  - the saved search that keeps every level is as it was at every stop.
+// Only where the oracle's window of three levels sees every repeat (stage
+// 1's finding: not on a board where a move takes three to undo). False
+// when the cut was left out for that, or the board's search is over before
+// `depth` moves. `orderMade` gets the end that made each level a state
+// told, in order; `known`, when set, is the oracle's word on the board
+// with no cuts asked (its fewest moves), had already.
+bool carriedOnAsOracle(const Puzzle& puz, const Problem& pr, const Assembly& start, int grid,
+                       unsigned int depth, const CarryRun& asked, const std::filesystem::path& dir,
+                       CarryTally& t, std::vector<int>* orderMade = nullptr,
+                       const SlideCarriedCheck* known = nullptr) {
+  CarryRun how = asked;
+  const SlideSearch base = nestedSearch(grid);
+  SlideCarriedAsk whole;
+  whole.limit = 4000000;
+  const SlideCarriedCheck board =
+      known != nullptr ? *known : checkSlideCarriedOn(puz, pr, start, base, whole);
+  REQUIRE(board.checked);
+  if (depth == 0) {
+    REQUIRE(board.fewestBoard.has_value());
+    REQUIRE(*board.fewestBoard >= 2);
+    depth = *board.fewestBoard - 1;
+  }
+  INFO("saved " << depth << " moves deep; parts " << how.parts << ", threads " << how.threads
+                << (how.onDisk ? ", on the disk" : "") << ", wall extra " << how.wallExtra
+                << ", window " << how.window << (how.stepped ? ", stepped" : ", in one run"));
+  std::filesystem::remove_all(dir);
+  SlideSearch full = base;
+  full.workDir = dir.string();
+  full.maxDepth = depth;
+  full.threads = 2;
+  CHECK_FALSE(findSlidePath(puz, pr, start, full).has_value());
+  if (full.outcome == SlideOutcome::NoPath) {
+    // (a board without a path, searched to its end before that depth)
+    std::filesystem::remove_all(dir);
+    return false;
+  }
+  REQUIRE(full.outcome == SlideOutcome::Stopped);
+  REQUIRE(full.saved);
+  const std::filesystem::path fullFolder = dir / searchName(puz, pr, start, full).folder;
+  const std::array<std::vector<std::filesystem::path>, 2> files = savedLevelFiles(fullFolder);
+  const std::array<unsigned int, 2> cuts = {static_cast<unsigned int>(files[0].size() - 1),
+                                            static_cast<unsigned int>(files[1].size() - 1)};
+  const std::map<std::string, FileSnapshot> was = snapshot(fullFolder);
+  INFO("cut " << cuts[0] << " moves from the start, " << cuts[1] << " before the goal");
+
+  SlideCarriedAsk ask;
+  ask.limit = 4000000;
+  ask.fewest = false;
+  ask.keepSets = true;
+  ask.cuts.push_back({cuts[0], cuts[1]});
+  const SlideCarriedCheck c = checkSlideCarriedOn(puz, pr, start, base, ask);
+  REQUIRE(c.checked);
+  REQUIRE(c.runs.size() == 1);
+  const SlideCarriedRun& run = c.runs[0];
+  REQUIRE(run.refused.empty());
+  for (const SlideCarriedEnd* end : {&run.start, &run.goal}) {
+    for (const SlideCarriedLevel& level : end->made) {
+      if (level.outsideWindow != 0) {
+        t.outside++;
+        std::filesystem::remove_all(dir);
+        return false;
+      }
+    }
+    // (the wall the switch takes is enough)
+    REQUIRE(end->leaked == 0);
+  }
+  const unsigned int levelsToMake = run.start.levels + run.goal.levels;
+
+  // the search, as Efficiency mode's Continue makes it, to the meeting alone
+  const auto mode = [&](unsigned int maxDepth) {
+    SlideSearch s = efficiencySearch(grid, dir, true);
+    s.window = how.window;
+    s.wallExtra = how.wallExtra;
+    s.parts = how.parts;
+    s.threads = how.threads;
+    s.meetingOnly = true;
+    s.maxDepth = maxDepth;
+    if (how.onDisk) {
+      s.memoryLevelBytes = 1;
+    }
+    return s;
+  };
+  const std::filesystem::path carried = dir / searchName(puz, pr, start, mode(0)).folder;
+  REQUIRE(carried != fullFolder);
+  std::map<std::string, std::pair<int, unsigned int>> compared;
+  std::array<unsigned int, 2> depths = cuts;
+  // Which end made each level, as the states tell: one level at the most
+  // between two states read, made by the end the oracle's order gives (the
+  // end whose newest level is the smaller, the start end's when they are
+  // as large).
+  std::vector<int> order;
+  const auto newest = [&](const SlideCarriedEnd& end, unsigned int made) {
+    return made == 0 ? end.edge : end.made.at(made - 1).size;
+  };
+  const auto grown = [&](const std::array<unsigned int, 2>& now) {
+    if (now == depths) {
+      return;
+    }
+    const int end = now[0] > depths[0] ? 0 : 1;
+    CHECK(end == (newest(run.goal, depths[1] - cuts[1]) < newest(run.start, depths[0] - cuts[0])
+                      ? 1
+                      : 0));
+    order.push_back(end);
+    depths.at(static_cast<std::size_t>(end))++;
+    CHECK(now == depths);
+  };
+  // how the search ended, against the oracle
+  const auto ended = [&](const SlideSearch& s) {
+    CHECK(snapshot(fullFolder) == was);
+    // (asked for the meeting alone, or run out: the search is over)
+    CHECK_FALSE(std::filesystem::exists(carried));
+    CHECK(foldersIn(dir) == std::set<std::string>{fullFolder.filename().string()});
+    if (run.noPath) {
+      CHECK(s.outcome == SlideOutcome::NoPath);
+      CHECK_FALSE(s.meeting.has_value());
+      CHECK(s.depth == depth + levelsToMake);
+      t.noPath++;
+      return;
+    }
+    REQUIRE(run.met.has_value());
+    REQUIRE(s.outcome == SlideOutcome::Met);
+    REQUIRE(s.meeting.has_value());
+    CHECK(s.depth == *run.met);
+    CHECK(s.meeting->fromStart == cuts[0] + run.start.levels);
+    CHECK(s.meeting->fromGoal == cuts[1] + run.goal.levels);
+    CHECK(s.meeting->relaxed);
+    REQUIRE(run.meetingPlaces.size() == s.meeting->board.xs().size());
+    for (unsigned int piece = 0; piece < run.meetingPlaces.size(); piece++) {
+      INFO("piece " << piece);
+      CHECK(s.meeting->board.getX(piece) == run.meetingPlaces[piece][0]);
+      CHECK(s.meeting->board.getY(piece) == run.meetingPlaces[piece][1]);
+      CHECK(s.meeting->board.getZ(piece) == run.meetingPlaces[piece][2]);
+    }
+    // the bracket (C4): no fewer than the relaxed puzzle's, no more than the board's
+    if (board.fewestBoard) {
+      CHECK(*run.met <= *board.fewestBoard);
+      t.underBoard += *run.met < *board.fewestBoard ? 1 : 0;
+    }
+    if (board.fewestRelaxed) {
+      CHECK(*run.met >= *board.fewestRelaxed);
+      t.overRelaxed += *run.met > *board.fewestRelaxed ? 1 : 0;
+    }
+    t.met++;
+    if (run.commonBefore != 0) {
+      CHECK(levelsToMake == 0);
+      CHECK(s.visited == full.visited);
+      t.common++;
+    }
+  };
+  // each end's first level, as the run that made it tells it
+  std::vector<SlideWallRepeats> firsts;
+  const auto firstLevels = [&](const SlideSearch& s) {
+    for (const SlideWallRepeats& found : s.wallRepeats) {
+      wallRepeatsAsOracle(found, c, run, how.window, how.wallExtra, t);
+      firsts.push_back(found);
+    }
+  };
+  bool over = false;
+
+  if (!how.stepped) {
+    // in one run, saved at every level: each save read as it is written
+    SlideSearch s = mode(0);
+    s.autosaveEveryLevel = true;
+    bool told = false;
+    unsigned int lines = 0;
+    unsigned int gone = 0;
+    s.onLog = [&](LogLevel, const std::string& line) {
+      if (line.starts_with("Saved the search's state in ")) {
+        grown(carriedStateAsOracle(carried, run, how.window, false, compared));
+      }
+      told = told || line.find(" is carried on as the relaxed puzzle's search with a window of ") !=
+                         std::string::npos;
+      // Whatever the search is doing as it tells a line (a level made and
+      // its wall let go, a level out of the window, a save under way), the
+      // state on the disk names only files that are there: a run killed
+      // here is carried on. (Until the meeting, which takes the levels.)
+      if (told && std::filesystem::exists(carried / "state.bin") &&
+          line.find("The two ends of the search") == std::string::npos) {
+        lines++;
+        gone += namedFilesThere(carried) ? 0 : 1;
+      }
+    };
+    CHECK_FALSE(findSlidePath(puz, pr, start, s).has_value());
+    CHECK(told);
+    CHECK(lines >= 2);
+    CHECK(gone == 0);
+    CHECK(s.relaxedSearch);
+    CHECK(s.convertedFrom == fullFolder.string());
+    firstLevels(s);
+    ended(s);
+    over = true;
+  }
+  for (unsigned int k = 0; !over; k++) {
+    INFO("carried on to " << depth + k << " moves");
+    const unsigned int making = static_cast<unsigned int>(order.size());
+    // The level about to be made is cut short first, or its disk fails: the
+    // search is as it was after, and goes on to the same levels.
+    if (k > 0 && how.stopIn >= 0 && making == static_cast<unsigned int>(how.stopIn)) {
+      const StopSource stop;
+      SlideSearch s = mode(depth + k);
+      s.parts = 3;
+      s.stop = stop.token();
+      unsigned int passes = 0;
+      s.onPart = [&](unsigned int pass, unsigned int) {
+        passes++;
+        if (pass == 1) {
+          stop.request(how.stopKind);
+        }
+      };
+      CHECK_FALSE(findSlidePath(puz, pr, start, s).has_value());
+      // (a level of too few arrangements is made at once: no pass to stop in)
+      if (passes >= 2) {
+        const bool abort = how.stopKind == StopKind::Abort;
+        CHECK(s.outcome == SlideOutcome::Stopped);
+        CHECK(s.saved == !abort);
+        CHECK(s.depth == depth + k - 1);
+        CHECK(snapshot(fullFolder) == was);
+        t.stops++;
+        if (abort) {
+          // thrown away, the search it was made from kept: made again
+          CHECK(foldersIn(dir) == std::set<std::string>{fullFolder.filename().string()});
+          compared.clear();
+          depths = cuts;
+          order.clear();
+          firsts.clear();
+          k = static_cast<unsigned int>(-1);
+          // (stopped once: the levels are made whole from here)
+          how.stopIn = -1;
+          continue;
+        }
+        CHECK(carriedStateAsOracle(carried, run, how.window, true, compared) == depths);
+      } else if (s.outcome != SlideOutcome::Stopped) {
+        firstLevels(s);
+        ended(s);
+        break;
+      } else {
+        grown(carriedStateAsOracle(carried, run, how.window, true, compared));
+        firstLevels(s);
+        continue;
+      }
+    }
+    if (k > 0 && how.failIn >= 0 && making == static_cast<unsigned int>(how.failIn)) {
+      bool through = false;
+      for (std::uint64_t mark = 1; !through && mark < (std::uint64_t{1} << 30);
+           mark += mark / 2 + 1) {
+        INFO("the disk fails after " << mark << " bytes");
+        SlideSearch s = mode(depth + k);
+        s.memoryLevelBytes = 1;
+        s.failWriteAt = mark;
+        CHECK_FALSE(findSlidePath(puz, pr, start, s).has_value());
+        CHECK(snapshot(fullFolder) == was);
+        if (s.outcome != SlideOutcome::Disk) {
+          through = true;
+          if (s.outcome == SlideOutcome::Stopped) {
+            grown(carriedStateAsOracle(carried, run, how.window, true, compared));
+            firstLevels(s);
+          } else {
+            firstLevels(s);
+            ended(s);
+            over = true;
+          }
+          break;
+        }
+        // saved at its last whole level, or left as it was last saved: the
+        // state names what is there, the levels before the one that failed
+        CHECK(s.saved);
+        CHECK_FALSE(s.fromSavedRefused);
+        CHECK(carriedStateAsOracle(carried, run, how.window, false, compared) == depths);
+        t.failures++;
+      }
+      CHECK(through);
+      continue;
+    }
+    SlideSearch s = mode(depth + k);
+    SlideLog log;
+    log.watch(s);
+    CHECK_FALSE(findSlidePath(puz, pr, start, s).has_value());
+    CHECK(s.relaxedSearch);
+    CHECK(s.resumed);
+    CHECK(s.convertedFrom == (k == 0 ? fullFolder.string() : std::string()));
+    firstLevels(s);
+    if (s.outcome != SlideOutcome::Stopped) {
+      ended(s);
+      break;
+    }
+    REQUIRE(s.saved);
+    CHECK(s.depth == depth + k);
+    CHECK(snapshot(fullFolder) == was);
+    const std::array<unsigned int, 2> before = depths;
+    grown(carriedStateAsOracle(carried, run, how.window, true, compared));
+    CHECK(depths[0] + depths[1] == depth + k);
+    if (k == 0) {
+      CHECK(depths == cuts);
+      CHECK(s.wallRepeats.empty());
+      CHECK(s.visited == full.visited);
+      continue;
+    }
+    // one level more, at one end; its first, where it stood at its cut
+    REQUIRE(order.size() == making + 1);
+    const auto end = static_cast<std::size_t>(order.back());
+    const bool first = before.at(end) == cuts.at(end) && cuts.at(end) != 0;
+    REQUIRE(s.wallRepeats.size() == (first ? 1U : 0U));
+    if (first) {
+      CHECK(s.wallRepeats[0].goalEnd == (end == 1));
+      CHECK(log.says(std::string("The first level the ") + (end == 1 ? "goal" : "start") +
+                     " end made after it was carried on from " + std::to_string(cuts.at(end)) +
+                     " moves deep was looked up, every arrangement of it, in "));
+    }
+  }
+
+  // the levels the states told: the oracle's order, as many at each end,
+  // all but the last made (the one that met or came out empty)
+  const std::array<unsigned int, 2> toMake = {run.start.levels, run.goal.levels};
+  CHECK(order.size() + (levelsToMake == 0 ? 0 : 1) == levelsToMake);
+  CHECK(depths[0] <= cuts[0] + toMake[0]);
+  CHECK(depths[1] <= cuts[1] + toMake[1]);
+  // each end's first level told once, where it made one past a cut
+  for (int end = 0; end < 2; end++) {
+    const auto of = static_cast<std::size_t>(end);
+    const auto told = std::ranges::count_if(
+        firsts, [&](const SlideWallRepeats& f) { return f.goalEnd == (end == 1); });
+    CHECK(told == (toMake.at(of) > 0 && cuts.at(of) > 0 ? 1 : 0));
+  }
+  t.runs++;
+  t.levels += static_cast<int>(order.size());
+  if (orderMade != nullptr) {
+    *orderMade = order;
+  }
+  CHECK(snapshot(fullFolder) == was);
+  std::filesystem::remove_all(dir);
+  return true;
+}
+
+// carriedOnAsOracle on a board of the tests.
+bool carriedOnAsOracleOf(const GridBoard& g, int grid, unsigned int depth, const CarryRun& how,
+                         const std::filesystem::path& dir, CarryTally& t,
+                         std::vector<int>* orderMade = nullptr) {
+  return carriedOnAsOracle(g.puz, g.pr(), *g.start, grid, depth, how, dir, t, orderMade);
+}
+
+// A generated board carried on from depths of its own: a move short of its
+// fewest and about half of them (a board without a path: `deep` and half of
+// it), each run another way (stopped after every level or in one run, in 1
+// to 3 parts, on one thread or several, in memory or on the disk, by
+// `turn`). Nothing where the board has no relaxed puzzle or too many
+// arrangements. How many searches were carried on.
+int sweptAsOracle(const GridBoard& g, int grid, unsigned int deep, unsigned int turn,
+                  const std::filesystem::path& dir, CarryTally& t) {
+  SlideCarriedAsk whole;
+  whole.limit = 300000;
+  const SlideCarriedCheck board =
+      checkSlideCarriedOn(g.puz, g.pr(), *g.start, nestedSearch(grid), whole);
+  // (nor where a move or none takes the start to the goal: nothing to carry on)
+  if (!board.checked || (board.fewestBoard && *board.fewestBoard < 2)) {
+    return 0;
+  }
+  const unsigned int most = board.fewestBoard ? *board.fewestBoard - 1 : deep;
+  int runs = 0;
+  for (const unsigned int depth : {most, (most + 1) / 2}) {
+    if (depth == 0 || (depth != most && runs == 0)) {
+      continue;
+    }
+    CarryRun how;
+    how.stepped = (turn + depth) % 2 == 0;
+    how.parts = 1 + (turn + depth) % 3;
+    how.threads = (turn / 2) % 2 == 0 ? 3 : 1;
+    how.onDisk = (turn / 4) % 2 == 1;
+    runs += carriedOnAsOracle(g.puz, g.pr(), *g.start, grid, depth, how, dir, t, nullptr, &board)
+                ? 1
+                : 0;
+    if (depth == (most + 1) / 2) {
+      break;
+    }
+  }
+  t.boards += runs != 0 ? 1 : 0;
+  return runs;
+}
+
+}  // namespace
+
+// A paused search that keeps every level, carried on in Efficiency mode as
+// the relaxed puzzle's, is searched on to its meeting (docs/SLIDE-RELAXED-
+// SWITCH-PLAN.md, stage 4): the first level made at each end is looked up
+// in the levels taken along, the wall's among them, every arrangement of
+// it; the wall goes; and every level made is the oracle's, set for set, to
+// the oracle's meeting. On boards with one and two empty cells, with
+// copies, with and without a path, cut at their first moves (ends that
+// hold their every level), where the first level comes back two levels
+// below the cut by a move that can be made backwards (what an ordinary
+// level's lookup would take for new), a move short of the fewest, and
+// where the two ends hold an arrangement in common as they are carried on
+// (a meeting at once); stopped after every level and in one run, in parts,
+// with the levels on the disk.
+TEST_CASE("sliding: a search carried on as the relaxed puzzle's makes the oracle's levels to "
+          "its meeting",
+          "[sliding][cells][window][carry][resume][parallel]") {
+  const ScratchDir scratch("slidecarriedon");
+  const std::filesystem::path dir = scratch.path() / "work";
+  CarryTally t;
+  const CarryRun stepped;
+  CarryRun once;
+  once.stepped = false;
+  CarryRun parts = once;
+  parts.parts = 3;
+  parts.onDisk = true;
+  {
+    INFO("walked cell board 4 (one empty cell)");
+    const GridBoard g = walkedCellBoard(4, 8);
+    CHECK(carriedOnAsOracleOf(g, 3, 3, stepped, dir, t));
+    // (the goal end's first level comes back two levels below its cut)
+    CHECK(carriedOnAsOracleOf(g, 3, 9, stepped, dir, t));
+    CHECK(carriedOnAsOracleOf(g, 3, 9, parts, dir, t));
+    CHECK(carriedOnAsOracleOf(g, 3, 0, once, dir, t));
+  }
+  {
+    INFO("walked cell board 125 (two empty cells)");
+    const GridBoard g = walkedCellBoard(125, 8);
+    CHECK(carriedOnAsOracleOf(g, 3, 1, stepped, dir, t));
+    CHECK(carriedOnAsOracleOf(g, 3, 0, stepped, dir, t));
+  }
+  {
+    INFO("mini heart 1 (two empty cells)");
+    const GridBoard g = miniHeartBoard(1, 4);
+    CHECK(carriedOnAsOracleOf(g, 6, 7, stepped, dir, t));
+    CHECK(carriedOnAsOracleOf(g, 6, 0, parts, dir, t));
+  }
+  {
+    INFO("cell board 14 (no path, two empty cells)");
+    const GridBoard g = cellBoard(14, true);
+    CHECK(carriedOnAsOracleOf(g, 3, 15, stepped, dir, t));
+    // no guard
+    CarryRun bare = once;
+    bare.wallExtra = 0;
+    CHECK(carriedOnAsOracleOf(g, 3, 18, bare, dir, t));
+  }
+  {
+    INFO("the deep cell board (one empty cell)");
+    const GridBoard g = deepCellBoard(10);
+    CHECK(carriedOnAsOracleOf(g, 3, 5, stepped, dir, t));
+  }
+  {
+    INFO("mini heart 3 with copies");
+    CHECK(carriedOnAsOracleOf(miniHeartBoard(3, 4, true), 6, 5, once, dir, t));
+  }
+  {
+    // an arrangement in both ends as they are carried on: met at once
+    INFO("mini heart 24 (two empty cells), a move short of its fewest");
+    CHECK(carriedOnAsOracleOf(miniHeartBoard(24, 4), 6, 0, stepped, dir, t));
+    INFO("walked cell board 125 with 12 legs, a move short of its fewest");
+    CHECK(carriedOnAsOracleOf(walkedCellBoard(125, 12), 3, 0, once, dir, t));
+  }
+  {
+    INFO("the fixture slide_relaxed_heart");
+    Puzzle heart = test::loadFixture("sliding/slide_relaxed_heart.xmpuzzle");
+    const Assembly start = fixtureStart(heart, 0);
+    CHECK(carriedOnAsOracle(heart, heart.getProblem(0), start, 6, 1, stepped, dir, t));
+    CHECK(carriedOnAsOracle(heart, heart.getProblem(0), start, 6, 2, stepped, dir, t));
+  }
+  {
+    // levels of hundreds: arrangements found two levels below the cut that
+    // the wall's own levels hold too (what its lookups find there is told)
+    INFO("wide heart with copies");
+    CHECK(carriedOnAsOracleOf(wideHeartBoard(true, 3), 6, 12, once, dir, t));
+  }
+  tellCarry(t);
+  CHECK(t.outside == 0);
+  CHECK(t.runs == 17);
+  CHECK(t.levels >= 30);
+  CHECK(t.inWall >= 1);
+  CHECK(t.walled >= 8);
+  CHECK(t.guarded >= 1);
+  CHECK(t.repeated >= 4);
+  CHECK(t.met >= 12);
+  CHECK(t.common >= 3);
+  CHECK(t.noPath >= 1);
+  CHECK(t.underBoard >= 2);
+  CHECK(t.overRelaxed >= 2);
+}
+
+// The same on more boards and cuts (stage 4's sweeps): a board with levels
+// of hundreds to thousands of arrangements, its levels made in 1 to 5
+// parts, on one thread and on eight, in memory and on the disk, with no
+// guard, with three levels past the wall's own, with wider windows; then
+// generated boards, each from a move short of its fewest and from half of
+// them: cell boards with goals they come to, small hearts with and without
+// copies, cell boards without a path, boards with blocks of any shape.
+TEST_CASE("sliding: more searches carried on as the relaxed puzzle's make the oracle's levels "
+          "to their meetings",
+          "[sliding][cells][window][carry][resume][parallel][slow]") {
+  const ScratchDir scratch("slidecarriedon_more");
+  const std::filesystem::path dir = scratch.path() / "work";
+  CarryTally t;
+  SECTION("levels of hundreds, in parts, on the disk, walls and windows") {
+    const GridBoard g = wideHeartBoard(true, 3);
+    for (unsigned int parts = 1; parts <= 5; parts++) {
+      CarryRun how;
+      how.parts = parts;
+      how.threads = parts % 2 == 1 ? 1 : 8;
+      how.onDisk = parts >= 3;
+      how.stepped = parts % 2 == 0;
+      CHECK(carriedOnAsOracleOf(g, 6, parts % 2 == 0 ? 15 : 12, how, dir, t));
+    }
+    CarryRun bare;
+    bare.wallExtra = 0;
+    bare.threads = 8;
+    CHECK(carriedOnAsOracleOf(g, 6, 17, bare, dir, t));
+    CarryRun thick;
+    thick.wallExtra = 3;
+    thick.stepped = false;
+    thick.parts = 2;
+    CHECK(carriedOnAsOracleOf(g, 6, 17, thick, dir, t));
+    for (const unsigned int window : {5U, 6U}) {
+      CarryRun wide;
+      wide.window = window;
+      wide.stepped = window == 5;
+      CHECK(carriedOnAsOracleOf(g, 6, 16, wide, dir, t));
+    }
+    CHECK(carriedOnAsOracleOf(g, 6, 9, CarryRun{}, dir, t));
+    tellCarry(t);
+    CHECK(t.runs == 10);
+    CHECK(t.guarded >= 6);
+    CHECK(t.repeats >= 500);
+    CHECK(t.inWall >= 20);
+  }
+  SECTION("cell boards with goals they come to") {
+    int runs = 0;
+    for (unsigned int seed = 1; seed <= 300; seed++) {
+      INFO("walked cell board " << seed);
+      runs += sweptAsOracle(walkedCellBoard(seed, 8), 3, 0, seed, dir, t);
+    }
+    tellCarry(t);
+    CHECK(runs >= 80);
+    CHECK(t.boards >= 50);
+    CHECK(t.common >= 1);
+    CHECK(t.guarded >= 5);
+  }
+  SECTION("small hearts") {
+    int runs = 0;
+    for (unsigned int seed = 1; seed <= 24; seed++) {
+      for (const bool copies : {false, true}) {
+        INFO("mini heart " << seed << ", copies " << copies);
+        runs += sweptAsOracle(miniHeartBoard(seed, 4, copies), 6, 0, seed + (copies ? 1 : 0), dir,
+                              t);
+      }
+    }
+    tellCarry(t);
+    CHECK(runs >= 60);
+    CHECK(t.repeated >= 10);
+  }
+  SECTION("cell boards without a path, and with one") {
+    int runs = 0;
+    for (unsigned int seed = 1; seed <= 240; seed++) {
+      INFO("cell board " << seed);
+      runs += sweptAsOracle(cellBoard(seed, true), 3, 12, seed, dir, t);
+    }
+    tellCarry(t);
+    CHECK(runs >= 35);
+    CHECK(t.noPath >= 15);
+    CHECK(t.guarded >= 10);
+    CHECK(t.repeated >= 10);
+  }
+  SECTION("boards with blocks of any shape") {
+    int runs = 0;
+    for (unsigned int seed = 1; seed <= 800; seed++) {
+      INFO("pocket board " << seed);
+      bool made = false;
+      const GridBoard g = pocketBoard(seed, made);
+      if (made) {
+        runs += sweptAsOracle(g, 3, 8, seed, dir, t);
+      }
+    }
+    tellCarry(t);
+    CHECK(runs >= 90);
+    CHECK(t.common >= 5);
+  }
+  CHECK(t.outside == 0);
+}
+
+namespace {
+
+// A board's full search saved `depth` moves deep in `dir`, and the oracle's
+// run at its cuts, with every set (checkSlideCarriedOn).
+struct SavedCut {
+  std::filesystem::path fullFolder;
+  std::filesystem::path carried;
+  std::array<unsigned int, 2> cuts{};
+  std::map<std::string, FileSnapshot> was;
+  SlideSearch full;
+  SlideCarriedCheck oracle;
+  [[nodiscard]] const SlideCarriedRun& run() const { return oracle.runs.at(0); }
+  [[nodiscard]] const SlideCarriedEnd& end(int which) const {
+    return which == 0 ? run().start : run().goal;
+  }
+};
+
+SavedCut savedCut(const GridBoard& g, int grid, unsigned int depth,
+                  const std::filesystem::path& dir) {
+  SavedCut out;
+  std::filesystem::remove_all(dir);
+  out.full = nestedSearch(grid);
+  out.full.workDir = dir.string();
+  out.full.maxDepth = depth;
+  out.full.threads = 2;
+  CHECK_FALSE(findSlidePath(g.puz, g.pr(), *g.start, out.full).has_value());
+  REQUIRE(out.full.outcome == SlideOutcome::Stopped);
+  REQUIRE(out.full.saved);
+  out.fullFolder = dir / searchName(g.puz, g.pr(), *g.start, out.full).folder;
+  out.carried =
+      dir / searchName(g.puz, g.pr(), *g.start, efficiencySearch(grid, dir, false)).folder;
+  const std::array<std::vector<std::filesystem::path>, 2> files = savedLevelFiles(out.fullFolder);
+  out.cuts = {static_cast<unsigned int>(files[0].size() - 1),
+              static_cast<unsigned int>(files[1].size() - 1)};
+  out.was = snapshot(out.fullFolder);
+  SlideCarriedAsk ask;
+  ask.limit = 4000000;
+  ask.fewest = false;
+  ask.keepSets = true;
+  ask.cuts.push_back({out.cuts[0], out.cuts[1]});
+  out.oracle = checkSlideCarriedOn(g.puz, g.pr(), *g.start, nestedSearch(grid), ask);
+  REQUIRE(out.oracle.checked);
+  REQUIRE(out.oracle.runs.size() == 1);
+  REQUIRE(out.run().refused.empty());
+  return out;
+}
+
+// The search of `cut` carried on in Efficiency mode, stopped after every
+// level, until `end` (0 the start's) has made its first level: that
+// level's arrangements, as its file holds them; nothing when the search
+// ended before (`last` is the run it ended in). `thinWall` and `wallExtra`
+// as SlideSettings has them; the carried-on search made anew.
+std::optional<std::vector<std::uint64_t>> firstLevelMade(const GridBoard& g, int grid,
+                                                         const SavedCut& cut, int end,
+                                                         unsigned int thinWall,
+                                                         unsigned int wallExtra,
+                                                         const std::filesystem::path& dir,
+                                                         SlideSearch& last) {
+  std::filesystem::remove_all(cut.carried);
+  const unsigned int depth = cut.cuts[0] + cut.cuts[1];
+  for (unsigned int k = 0; k < 64; k++) {
+    last = efficiencySearch(grid, dir, true);
+    last.parts = 1;
+    last.wallExtra = wallExtra;
+    last.thinWall = thinWall;
+    last.meetingOnly = true;
+    last.maxDepth = depth + k;
+    CHECK_FALSE(findSlidePath(g.puz, g.pr(), *g.start, last).has_value());
+    if (last.outcome != SlideOutcome::Stopped) {
+      return std::nullopt;
+    }
+    sliding::detail::SavedSearch st;
+    REQUIRE(sliding::detail::readState(cut.carried, st, true));
+    const sliding::detail::SavedSide& side = st.side[end];
+    if (side.depth == cut.cuts.at(static_cast<std::size_t>(end)) + 1) {
+      return relaxedKeysOf(cut.carried / side.cur);
+    }
+  }
+  FAIL("the end never made its first level");
+  return std::nullopt;
+}
+
+}  // namespace
+
+// The control (docs/SLIDE-RELAXED-SWITCH-PLAN.md, stage 4): what the wall
+// is for. With the first level of an end looked up as any other level is
+// (SlideSettings::thinWall 2 and no guard: the arrangements a move that can
+// be made backwards reaches in the newest two levels alone, a one-way
+// move's in the window), the level is not the oracle's: it holds, besides,
+// the arrangements of the end's older levels that the oracle counts two
+// levels or more below the cut, taken for new. Looked up in the wall, it is
+// the oracle's set. On boards with one and two empty cells, with and
+// without a path, with levels of hundreds, and where a one-way move comes
+// back two levels as well (which any level's lookup finds). (Of the boards
+// the oracle's own control names, walked cell board 4 alone leaks at a
+// depth a search stops at, and there in the level that meets, which no
+// state holds: the guard's case below is that arrangement.)
+TEST_CASE("sliding: the first level of a carried-on search made as any other takes searched "
+          "arrangements for new",
+          "[sliding][cells][window][carry][resume][parallel]") {
+  const ScratchDir scratch("slidecarried_control");
+  const std::filesystem::path dir = scratch.path() / "work";
+  std::uint64_t leakedInAll = 0;
+  const auto control = [&](const char* name, const GridBoard& g, int grid, unsigned int depth,
+                           int end, bool oneWayToo) {
+    INFO(name << ", saved " << depth << " moves deep, the "
+              << (end == 0 ? "start" : "goal") << " end");
+    const SavedCut cut = savedCut(g, grid, depth, dir);
+    const SlideCarriedEnd& oracle = cut.end(end);
+    REQUIRE_FALSE(oracle.made.empty());
+    const std::vector<std::uint64_t>& expected = oracle.made[0].keys;
+    // what a level looked up as any other misses: found two levels or more
+    // below the cut by a move that can be made backwards, three or more by
+    // one-way moves alone (the window's third level is looked in for those)
+    const std::vector<SlideCarriedRepeats>& repeats = oracle.made[0].repeats;
+    std::uint64_t leak = 0;
+    std::uint64_t oneWayAtTwo = 0;
+    for (std::size_t age = 2; age < repeats.size(); age++) {
+      leak += repeats[age].twoWay + (age >= 3 ? repeats[age].oneWay : 0);
+      oneWayAtTwo += age == 2 ? repeats[age].oneWay : 0;
+    }
+    REQUIRE(leak > 0);
+    CHECK((oneWayAtTwo > 0) == oneWayToo);
+    // (what the oracle's own control counts through a wall of two levels)
+    SlideCarriedAsk thin;
+    thin.limit = 4000000;
+    thin.fewest = false;
+    thin.wallLevels = 2;
+    thin.cuts.push_back({cut.cuts[0], cut.cuts[1]});
+    const SlideCarriedCheck c = checkSlideCarriedOn(g.puz, g.pr(), *g.start, nestedSearch(grid),
+                                                    thin);
+    REQUIRE(c.checked);
+    CHECK((end == 0 ? c.runs[0].start : c.runs[0].goal).leaked == leak + oneWayAtTwo);
+
+    // looked up in the wall: the oracle's level
+    SlideSearch last;
+    const std::optional<std::vector<std::uint64_t>> walled =
+        firstLevelMade(g, grid, cut, end, 0, 1, dir, last);
+    REQUIRE(walled.has_value());
+    CHECK(*walled == expected);
+    // as any other level: the oracle's, and what leaked beside
+    const std::optional<std::vector<std::uint64_t>> plain =
+        firstLevelMade(g, grid, cut, end, 2, 0, dir, last);
+    REQUIRE(plain.has_value());
+    CHECK(*plain != expected);
+    CHECK(plain->size() == expected.size() + leak);
+    CHECK(std::ranges::includes(*plain, expected));
+    std::vector<std::uint64_t> extra;
+    std::ranges::set_difference(*plain, expected, std::back_inserter(extra));
+    CHECK(extra.size() == leak);
+    for (const std::uint64_t key : extra) {
+      // an arrangement the end had searched, two levels or more below its cut
+      bool searched = false;
+      for (unsigned int level = 0; level + 2 <= oracle.cut && !searched; level++) {
+        searched = std::ranges::binary_search(oracle.told.at(level), key);
+      }
+      CHECK(searched);
+      CHECK_FALSE(std::ranges::binary_search(oracle.told.at(oracle.cut), key));
+      CHECK_FALSE(std::ranges::binary_search(oracle.told.at(oracle.cut - 1), key));
+    }
+    // (told of that run: nothing looked in below the newest two)
+    REQUIRE_FALSE(last.wallRepeats.empty());
+    CHECK(last.wallRepeats.back().levels.empty());
+    CHECK_FALSE(last.wallRepeats.back().guard);
+    leakedInAll += leak;
+    CHECK(snapshot(cut.fullFolder) == cut.was);
+    std::filesystem::remove_all(dir);
+  };
+  control("the deep cell board", deepCellBoard(10), 3, 5, 1, false);
+  control("mini heart 1", miniHeartBoard(1, 4), 6, 6, 0, false);
+  control("cell board 14", cellBoard(14, true), 3, 15, 0, false);
+  control("wide heart with copies", wideHeartBoard(true, 3), 6, 12, 0, true);
+  control("wide heart with copies", wideHeartBoard(true, 3), 6, 12, 1, false);
+  WARN("first levels made as any other took " << leakedInAll
+                                              << " searched arrangements for new");
+  CHECK(leakedInAll >= 50);
+}
+
+// The guard (docs/SLIDE-RELAXED-SWITCH-PLAN.md, stage 4): the oldest level
+// an end's first level is looked up in, where that is a level more than the
+// first level can come back to, must hold none of its arrangements that no
+// newer level holds. Forced here on a board with one empty cell: the first
+// level is taken to come back two levels (thinWall 2, where it comes back
+// three), so with wallExtra 1 the guard is the level two below the cut,
+// which the goal end's first level does come back to. The search refuses
+// there: nothing of the carried-on search is left, the search that keeps
+// every level is as it was, and the words say how to carry on. Carried on
+// again as it is meant, the switch is made again and goes to the oracle's
+// meeting. With wallExtra 0 no level is a guard.
+TEST_CASE("sliding: a carried-on search whose guard level holds an arrangement refuses and "
+          "leaves the saved search",
+          "[sliding][cells][window][carry][resume][parallel]") {
+  const ScratchDir scratch("slidecarried_guard");
+  const std::filesystem::path dir = scratch.path() / "work";
+  const GridBoard g = walkedCellBoard(4, 8);
+  const SavedCut cut = savedCut(g, 3, 9, dir);
+  REQUIRE(cut.oracle.emptyCells == 1);
+  REQUIRE(cut.cuts == std::array<unsigned int, 2>{5, 4});
+  // (the goal end's first level: one arrangement two levels below its cut)
+  REQUIRE(cut.end(1).made.at(0).repeats.size() == 3);
+  REQUIRE(cut.end(1).made[0].repeats[2].twoWay == 1);
+  REQUIRE(cut.end(0).made.at(0).repeats.size() == 2);
+
+  // the start end's first level is made (its guard, level 3, holds none);
+  // the goal end's finds its guard, level 2, held
+  SlideSearch refused;
+  CHECK_FALSE(firstLevelMade(g, 3, cut, 1, 2, 1, dir, refused).has_value());
+  CHECK(refused.outcome == SlideOutcome::Disk);
+  CHECK(refused.fromSavedRefused);
+  CHECK(refused.savedUnread);
+  CHECK_FALSE(refused.saved);
+  CHECK(refused.resumed);
+  CHECK(refused.meeting == std::nullopt);
+  INFO(refused.error);
+  CHECK(refused.error.starts_with(
+      "The search carried on as the relaxed puzzle's from a saved search that keeps every level "
+      "found 1 arrangement of the first level it made at the goal end in level 2 of that search "
+      "and in no newer one: the oldest of the 3 levels the level was looked up in (4 down to 2), "
+      "a guard that should hold none"));
+  CHECK(refused.error.find("The carried-on search in " + cut.carried.string() +
+                           " is deleted, and the saved search it was made from is kept as it "
+                           "is: carry it on again with --slide-wall-extra 2, one level more at "
+                           "each end.") != std::string::npos);
+  REQUIRE(refused.wallRepeats.size() == 1);
+  CHECK(refused.wallRepeats[0].goalEnd);
+  CHECK(refused.wallRepeats[0].cut == 4);
+  CHECK(refused.wallRepeats[0].guard);
+  REQUIRE(refused.wallRepeats[0].levels.size() == 1);
+  CHECK(refused.wallRepeats[0].levels[0].level == 2);
+  CHECK(refused.wallRepeats[0].levels[0].twoWay == 1);
+  CHECK(refused.wallRepeats[0].levels[0].oneWay == 0);
+  // nothing of the carried-on search, the saved search as it was
+  CHECK(foldersIn(dir) == std::set<std::string>{cut.fullFolder.filename().string()});
+  CHECK(snapshot(cut.fullFolder) == cut.was);
+
+  // in one run too, the switch and the refusal together, and in parts
+  for (const unsigned int parts : {1U, 3U}) {
+    INFO(parts << " parts");
+    SlideSearch once = efficiencySearch(3, dir, true);
+    once.parts = parts;
+    once.thinWall = 2;
+    once.meetingOnly = true;
+    SlideLog log;
+    log.watch(once);
+    CHECK_FALSE(findSlidePath(g.puz, g.pr(), *g.start, once).has_value());
+    CHECK(once.outcome == SlideOutcome::Disk);
+    CHECK(once.fromSavedRefused);
+    CHECK_FALSE(once.saved);
+    CHECK(once.convertedFrom == cut.fullFolder.string());
+    // (the start end's first level, then the goal end's)
+    REQUIRE(once.wallRepeats.size() == 2);
+    CHECK_FALSE(once.wallRepeats[0].goalEnd);
+    CHECK(once.wallRepeats[0].guard);
+    CHECK(once.wallRepeats[1].goalEnd);
+    CHECK(log.says("a guard that should hold none"));
+    CHECK_FALSE(log.says("The search is saved"));
+    CHECK_FALSE(log.says("could not be saved"));
+    CHECK(foldersIn(dir) == std::set<std::string>{cut.fullFolder.filename().string()});
+    CHECK(snapshot(cut.fullFolder) == cut.was);
+  }
+
+  // no guard asked for: the same thin wall, and the search goes on to its
+  // meeting (taking that arrangement for new: the control's case)
+  {
+    SlideSearch once = efficiencySearch(3, dir, true);
+    once.thinWall = 2;
+    once.wallExtra = 0;
+    once.meetingOnly = true;
+    CHECK_FALSE(findSlidePath(g.puz, g.pr(), *g.start, once).has_value());
+    CHECK(once.outcome == SlideOutcome::Met);
+    CHECK_FALSE(once.fromSavedRefused);
+    REQUIRE(once.wallRepeats.size() == 2);
+    for (const SlideWallRepeats& found : once.wallRepeats) {
+      CHECK_FALSE(found.guard);
+      CHECK(found.levels.empty());
+    }
+    CHECK(foldersIn(dir) == std::set<std::string>{cut.fullFolder.filename().string()});
+  }
+
+  // as it is meant: the levels the first level can come back to and the
+  // guard below them, which holds none
+  {
+    SlideSearch last;
+    const std::optional<std::vector<std::uint64_t>> walled =
+        firstLevelMade(g, 3, cut, 0, 0, 1, dir, last);
+    REQUIRE(walled.has_value());
+    CHECK(*walled == cut.end(0).made.at(0).keys);
+    REQUIRE(last.wallRepeats.size() == 1);
+    // the start end, five deep: levels 3, 2 and 1, the last the guard
+    CHECK(last.wallRepeats[0].guard);
+    CHECK(last.wallRepeats[0].levels.size() == 3);
+    // with no guard asked for: levels 3 and 2
+    const std::optional<std::vector<std::uint64_t>> bare =
+        firstLevelMade(g, 3, cut, 0, 0, 0, dir, last);
+    REQUIRE(bare.has_value());
+    CHECK(*bare == cut.end(0).made.at(0).keys);
+    REQUIRE(last.wallRepeats.size() == 1);
+    CHECK_FALSE(last.wallRepeats[0].guard);
+    CHECK(last.wallRepeats[0].levels.size() == 2);
+  }
+  // The run's wallExtra and what the search holds decide together: made
+  // with a guard level and carried on with none asked for, that level is
+  // not looked in; made without one and carried on asking for one, there is
+  // none to look in. No guard either way, and no refusal.
+  for (const unsigned int madeWith : {1U, 0U}) {
+    INFO("made with wallExtra " << madeWith << ", carried on with " << 1 - madeWith);
+    std::filesystem::remove_all(cut.carried);
+    SlideSearch made = efficiencySearch(3, dir, true);
+    made.wallExtra = madeWith;
+    made.maxDepth = 9;
+    CHECK_FALSE(findSlidePath(g.puz, g.pr(), *g.start, made).has_value());
+    REQUIRE(made.outcome == SlideOutcome::Stopped);
+    sliding::detail::SavedSearch st;
+    REQUIRE(sliding::detail::readState(cut.carried, st, true));
+    // (the start end, five deep: its window's three levels and one or two
+    // of a wall)
+    CHECK(st.side[0].wall.size() == 1 + madeWith);
+    SlideSearch on = efficiencySearch(3, dir, false);
+    on.wallExtra = 1 - madeWith;
+    on.maxDepth = 10;
+    CHECK_FALSE(findSlidePath(g.puz, g.pr(), *g.start, on).has_value());
+    REQUIRE(on.outcome == SlideOutcome::Stopped);
+    REQUIRE(on.wallRepeats.size() == 1);
+    CHECK_FALSE(on.wallRepeats[0].goalEnd);
+    CHECK_FALSE(on.wallRepeats[0].guard);
+    CHECK(on.wallRepeats[0].levels.size() == 2);
+    REQUIRE(sliding::detail::readState(cut.carried, st, true));
+    CHECK(st.side[0].wall.empty());
+    CHECK(relaxedKeysOf(cut.carried / st.side[0].cur) == cut.end(0).made.at(0).keys);
+  }
+  CHECK(snapshot(cut.fullFolder) == cut.was);
+  std::filesystem::remove_all(dir);
+
+  // Two empty cells, levels of hundreds made in parts: the first level made
+  // (the goal end's) comes back two levels below its cut for ten
+  // arrangements, where the guard is forced to stand.
+  {
+    const GridBoard wide = wideHeartBoard(true, 3);
+    const SavedCut deep = savedCut(wide, 6, 12, dir);
+    REQUIRE(deep.oracle.emptyCells == 2);
+    REQUIRE(deep.cuts == std::array<unsigned int, 2>{6, 6});
+    REQUIRE(deep.end(1).edge < deep.end(0).edge);
+    REQUIRE(deep.end(1).made.at(0).repeats.at(2).twoWay == 10);
+    // (in parts the level ends at the first part that finds one: so many
+    // or more)
+    for (const unsigned int parts : {1U, 4U}) {
+      INFO(parts << " parts");
+      SlideSearch once = efficiencySearch(6, dir, true);
+      once.parts = parts;
+      once.thinWall = 2;
+      once.meetingOnly = true;
+      CHECK_FALSE(findSlidePath(wide.puz, wide.pr(), *wide.start, once).has_value());
+      CHECK(once.outcome == SlideOutcome::Disk);
+      CHECK(once.fromSavedRefused);
+      CHECK_FALSE(once.saved);
+      INFO(once.error);
+      REQUIRE(once.wallRepeats.size() == 1);
+      CHECK(once.wallRepeats[0].goalEnd);
+      CHECK(once.wallRepeats[0].guard);
+      const std::uint64_t held = once.wallRepeats[0].levels.at(0).twoWay +
+                                 once.wallRepeats[0].levels.at(0).oneWay;
+      if (parts == 1) {
+        CHECK(held == 10);
+      } else {
+        CHECK(held >= 1);
+        CHECK(held < 10);
+      }
+      CHECK(once.error.find(" found " + std::to_string(held) +
+                            (parts == 1 ? " arrangements" : " or more arrangements") +
+                            " of the first level it made at the goal end in level 4 of that "
+                            "search and in no newer one") != std::string::npos);
+      CHECK(foldersIn(dir) == std::set<std::string>{deep.fullFolder.filename().string()});
+      CHECK(snapshot(deep.fullFolder) == deep.was);
+    }
+    // The guard counts what no newer level holds. With the guard a level
+    // lower (the first level taken to come back three levels: the level
+    // three below the cut), it holds stops of arrangements found again, each
+    // of which the level above holds too: nothing is counted against it, and
+    // the search goes on to the oracle's meeting.
+    {
+      SlideSearch once = efficiencySearch(6, dir, true);
+      once.parts = 1;
+      once.thinWall = 3;
+      once.meetingOnly = true;
+      CHECK_FALSE(findSlidePath(wide.puz, wide.pr(), *wide.start, once).has_value());
+      CHECK(once.outcome == SlideOutcome::Met);
+      CHECK_FALSE(once.fromSavedRefused);
+      REQUIRE(deep.run().met.has_value());
+      CHECK(once.depth == *deep.run().met);
+      REQUIRE(once.wallRepeats.size() == 2);
+      std::uint64_t held = 0;
+      for (const SlideWallRepeats& found : once.wallRepeats) {
+        CHECK(found.guard);
+        REQUIRE(found.levels.size() == 2);
+        CHECK(found.levels[1].level == 3);
+        CHECK(found.levels[1].twoWay + found.levels[1].oneWay == 0);
+        held += found.levels[1].inLevel;
+      }
+      CHECK(held > 0);
+      CHECK(foldersIn(dir) == std::set<std::string>{deep.fullFolder.filename().string()});
+      CHECK(snapshot(deep.fullFolder) == deep.was);
+    }
+    std::filesystem::remove_all(dir);
+  }
+}
+
+// Stops inside a carried-on search's first levels (docs/SLIDE-RELAXED-
+// SWITCH-PLAN.md, stage 4): a pause in the middle of the first level of
+// each end leaves the search as it was, its wall with it, and carried on it
+// makes the same levels to the same meeting; an abort there throws the
+// carried-on search away and leaves the search that keeps every level, from
+// which it is made again; a disk that fails at each of many points of the
+// level's writing leaves the search saved at its last whole level. (A stop
+// after the switch and before any level, and between any two levels, is
+// what every stepped run of carriedOnAsOracle goes through.)
+// The wall is never moved to an offload folder (docs/SLIDE-RELAXED-SWITCH-
+// PLAN.md, stage 4; decision 0051 moves a window's older levels there when
+// the disk is full): a carried-on search on disks too small for it moves
+// its window's levels before the newest, which it then reads there, and
+// keeps each end's wall in its own folder until the end's first level is
+// whole. Every state it saves names its files where they are, the oracle's
+// sets, and the ends meet as on a disk with room.
+TEST_CASE("sliding: a carried-on search on a full disk moves its window's levels and never its "
+          "wall",
+          "[sliding][cells][window][carry][offload][resume][parallel]") {
+  const ScratchDir scratch("slidecarried_offload");
+  const std::filesystem::path dir = scratch.path() / "work";
+  const std::filesystem::path off = scratch.path() / "nas";
+  std::filesystem::create_directories(off);
+  const GridBoard g = wideHeartBoard(true, 3);
+  const SavedCut cut = savedCut(g, 6, 12, dir);
+  const SlideCarriedRun& run = cut.run();
+  REQUIRE(run.met.has_value());
+  const auto mode = [&]() {
+    SlideSearch s = efficiencySearch(6, dir, true);
+    s.parts = 1;
+    s.meetingOnly = true;
+    s.memoryLevelBytes = 1;
+    s.measureLevelBytes = 1;
+    s.autosaveEveryLevel = true;
+    return s;
+  };
+  // on a disk with room: what its files take at their most, and what they
+  // take as the search is made (the window's levels and the walls)
+  SlideSearch plain = mode();
+  CHECK_FALSE(findSlidePath(g.puz, g.pr(), *g.start, plain).has_value());
+  REQUIRE(plain.outcome == SlideOutcome::Met);
+  CHECK(plain.offloadedFiles == 0);
+  REQUIRE(plain.diskBytes > 0);
+  CHECK(snapshot(cut.fullFolder) == cut.was);
+  std::uint64_t made = 0;
+  {
+    SlideSearch only = mode();
+    only.maxDepth = cut.cuts[0] + cut.cuts[1];
+    CHECK_FALSE(findSlidePath(g.puz, g.pr(), *g.start, only).has_value());
+    REQUIRE(only.outcome == SlideOutcome::Stopped);
+    for (const auto& e : std::filesystem::directory_iterator(cut.carried)) {
+      made += e.file_size();
+    }
+    std::filesystem::remove_all(cut.carried);
+  }
+  REQUIRE(made > 0);
+  // disks a little larger than the search as it is made (short of room
+  // from its first level on, while an end still has its wall), and of the
+  // most it takes and more (short of room later)
+  const std::vector<std::uint64_t> disks = {made + made / 20,
+                                            made + made / 3,
+                                            plain.diskBytes + plain.diskBytes / 5,
+                                            plain.diskBytes + 2 * plain.diskBytes / 5,
+                                            plain.diskBytes + 7 * plain.diskBytes / 10};
+
+  int moved = 0;
+  unsigned int movedFiles = 0;
+  unsigned int wallsSeen = 0;
+  // states that name a wall beside levels in the offload folder
+  unsigned int wallBesideMoved = 0;
+  for (const std::uint64_t disk : disks) {
+    INFO("a disk of " << disk << " bytes (the search as it is made " << made
+                      << ", at its most " << plain.diskBytes << ")");
+    SlideSearch s = mode();
+    s.offload.dir = off.string();
+    s.offload.whenFull = true;
+    s.offload.sameDiskOk = true;
+    s.diskReserve = 0;
+    s.pretendDiskBytes = disk;
+    std::map<std::string, std::pair<int, unsigned int>> compared;
+    unsigned int away = 0;
+    s.onLog = [&](LogLevel, const std::string& line) {
+      if (!line.starts_with("Saved the search's state in ")) {
+        return;
+      }
+      (void)carriedStateAsOracle(cut.carried, run, 3, false, compared);
+      CHECK(namedFilesThere(cut.carried));
+      sliding::detail::SavedSearch st;
+      REQUIRE(sliding::detail::readState(cut.carried, st, true));
+      wallBesideMoved +=
+          !st.offloadDirs.empty() && (!st.side[0].wall.empty() || !st.side[1].wall.empty()) ? 1 : 0;
+      for (const sliding::detail::SavedSide& side : st.side) {
+        away += side.prevAt != 0 ? 1 : 0;
+        for (const std::uint32_t at : side.storedAt) {
+          away += at != 0 ? 1 : 0;
+        }
+        // a wall's level: a file of the search's own folder, none of its
+        // name in the offload folder
+        for (const auto& [level, name] : side.wall) {
+          wallsSeen++;
+          CHECK(std::filesystem::is_regular_file(cut.carried / name));
+          CHECK_FALSE(std::filesystem::exists(off / cut.carried.filename() / name));
+        }
+      }
+    };
+    CHECK_FALSE(findSlidePath(g.puz, g.pr(), *g.start, s).has_value());
+    CHECK(snapshot(cut.fullFolder) == cut.was);
+    if (s.outcome == SlideOutcome::Met) {
+      REQUIRE(s.meeting.has_value());
+      CHECK(s.depth == *run.met);
+      for (unsigned int piece = 0; piece < run.meetingPlaces.size(); piece++) {
+        CHECK(s.meeting->board.getX(piece) == run.meetingPlaces[piece][0]);
+        CHECK(s.meeting->board.getY(piece) == run.meetingPlaces[piece][1]);
+      }
+      moved += s.offloadedFiles > 0 ? 1 : 0;
+      movedFiles += s.offloadedFiles;
+      // levels named in the offload folder by a state, where any moved
+      CHECK((away > 0) == (s.offloadedFiles > 0));
+      // (the search is over: nothing of it in either place)
+      CHECK_FALSE(std::filesystem::exists(cut.carried));
+      CHECK(std::filesystem::is_empty(off));
+    } else {
+      // too small even so: stopped for the disk, saved as it stands
+      CHECK(s.outcome == SlideOutcome::Disk);
+      CHECK(s.saved);
+      CHECK(namedFilesThere(cut.carried));
+      sliding::detail::removeSearchFolder(cut.carried);
+      CHECK(std::filesystem::is_empty(off));
+    }
+  }
+  WARN("carried on full disks: " << moved << " searches moved " << movedFiles
+                                 << " levels of their windows and met; walls told in "
+                                 << wallsSeen << " states, " << wallBesideMoved
+                                 << " of them beside levels in the offload folder");
+  CHECK(moved >= 2);
+  CHECK(wallsSeen >= 5);
+  CHECK(wallBesideMoved >= 1);
+  std::filesystem::remove_all(dir);
+}
+
+namespace {
+
+// A board's search carried on from `depth` moves, cut short inside the
+// first level of each end (carriedOnAsOracle's stopIn and failIn): by a
+// pause, by an abort, and by a disk that fails at marks through the
+// level's writing. How many ends made a first level that a state told.
+int stoppedInFirstLevels(const char* name, const GridBoard& g, int grid, unsigned int depth,
+                         const std::filesystem::path& dir, CarryTally& t) {
+  INFO(name << ", saved " << depth << " moves deep");
+  // the levels in the order they are made, and each end's first among them
+  std::vector<int> order;
+  REQUIRE(carriedOnAsOracleOf(g, grid, depth, CarryRun{}, dir, t, &order));
+  int firsts = 0;
+  for (int end = 0; end < 2; end++) {
+    const auto at = std::ranges::find(order, end);
+    if (at == order.end()) {
+      continue;
+    }
+    firsts++;
+    INFO("stopped in the first level of the " << (end == 0 ? "start" : "goal") << " end");
+    CarryRun how;
+    how.stopIn = static_cast<int>(at - order.begin());
+    CHECK(carriedOnAsOracleOf(g, grid, depth, how, dir, t));
+    how.stopKind = StopKind::Abort;
+    CHECK(carriedOnAsOracleOf(g, grid, depth, how, dir, t));
+    CarryRun failing;
+    failing.failIn = how.stopIn;
+    CHECK(carriedOnAsOracleOf(g, grid, depth, failing, dir, t));
+  }
+  return firsts;
+}
+
+}  // namespace
+
+TEST_CASE("sliding: a carried-on search stopped inside its first levels is carried on to the "
+          "same meeting",
+          "[sliding][cells][window][carry][resume][parallel]") {
+  const ScratchDir scratch("slidecarried_inside");
+  const std::filesystem::path dir = scratch.path() / "work";
+  CarryTally t;
+  CHECK(stoppedInFirstLevels("walked cell board 4", walkedCellBoard(4, 8), 3, 7, dir, t) == 2);
+  // (first levels that come back into their wall)
+  CHECK(stoppedInFirstLevels("mini heart 1", miniHeartBoard(1, 4), 6, 6, dir, t) == 2);
+  tellCarry(t);
+  CHECK(t.stops == 8);
+  CHECK(t.failures >= 8);
+  CHECK(t.repeated >= 4);
+  CHECK(t.outside == 0);
+}
+
+// The same with levels of hundreds of arrangements, each pass of a level
+// its own share of them.
+TEST_CASE("sliding: a carried-on search with larger levels stopped inside its first levels is "
+          "carried on to the same meeting",
+          "[sliding][cells][window][carry][resume][parallel][slow]") {
+  const ScratchDir scratch("slidecarried_inside_more");
+  const std::filesystem::path dir = scratch.path() / "work";
+  CarryTally t;
+  CHECK(stoppedInFirstLevels("wide heart with copies", wideHeartBoard(true, 3), 6, 12, dir, t) ==
+        2);
+  tellCarry(t);
+  CHECK(t.stops == 4);
+  CHECK(t.failures >= 20);
+  CHECK(t.outside == 0);
+}
+
 // The relaxed puzzle (SlideSettings::relaxed) names a search of its own:
 // stopped and carried on, it goes on where it stopped, to the relaxed
 // puzzle's moves; a search that tells every stop apart never takes it up,
@@ -6221,10 +7668,12 @@ TEST_CASE("sliding: left to the disk, a level is made in as many parts as its ro
 // mode's own search, the relaxed puzzle's, in a folder of that search's
 // name (docs/SLIDE-RELAXED-SWITCH-PLAN.md, stage 3); the saved search is
 // left as it is, and may be carried on as it was all the while. The
-// carried-on search is told as the mode's from then on. Until the first
-// level of such a search is built (stage 4) the run that made it pauses
-// there with a note, the search kept. Paused by the depth limit: a Stopped
-// search the session takes for a save point's cut.
+// carried-on search is told as the mode's from then on, and goes on from
+// the move it was carried on at (stage 4), with the mode alone too; the
+// search that keeps every level carried on as it was finds the fewest
+// moves, and the solve's end leaves no saved search. Carried on in the
+// mode to its end, the solve finds a path of the board. Paused by the depth
+// limit: a Stopped search the session takes for a save point's cut.
 TEST_CASE("sliding session: a paused solve is carried on in Efficiency mode from its saved search",
           "[sliding][session][cells][window][carry][resume][parallel]") {
   const ScratchDir scratch("slide_efficiency_continue");
@@ -6315,7 +7764,10 @@ TEST_CASE("sliding session: a paused solve is carried on in Efficiency mode from
   CHECK(s.resumeRefusal(fromSaved).empty());
   CHECK(s.resumeRefusal(o).empty());
 
-  REQUIRE(s.setOptions(fromSaved).has_value());
+  // carried on, and a level made: the first of one of its ends
+  SolveOptions aLevel = fromSaved;
+  aLevel.sliding.maxDepth = 5;
+  REQUIRE(s.setOptions(aLevel).has_value());
   REQUIRE(s.resume().has_value());
   s.wait();
   REQUIRE(s.state() == SolveState::Paused);
@@ -6328,6 +7780,12 @@ TEST_CASE("sliding session: a paused solve is carried on in Efficiency mode from
   CHECK_FALSE(std::ranges::any_of(log, [](const LogLine& l) {
     return l.text.find("written again in ranked keys") != std::string::npos;
   }));
+  CHECK(std::ranges::count_if(log, [](const LogLine& l) {
+          return l.text.find(" end made after it was carried on from ") != std::string::npos &&
+                 l.text.find(" moves deep was looked up, every arrangement of it, in ") !=
+                     std::string::npos;
+        }) == 1);
+  CHECK(s.note().empty());
   const std::vector<std::string> both = savedFolders(g.puz, pr, dir.string());
   REQUIRE(both.size() == 2);
   CHECK(std::ranges::find(both, full) != both.end());
@@ -6342,17 +7800,24 @@ TEST_CASE("sliding session: a paused solve is carried on in Efficiency mode from
   CHECK(s.resumeRefusal(fromSaved).empty());
   // and the search that keeps every level may be carried on as it was
   CHECK(s.resumeRefusal(o).empty());
-  // (stage 4 builds the first level of a carried-on search: until then the
-  // run stops here, the search kept, and says so)
-  CHECK(s.note().find("cannot make its next level: that is not built yet") != std::string::npos);
-  CHECK(s.note().find("Continue tries to carry the saved search on again") != std::string::npos);
-  REQUIRE(s.setOptions(efficient).has_value());
+  // with the mode alone it goes on: two levels more
+  SolveOptions further = efficient;
+  further.sliding.maxDepth = 7;
+  REQUIRE(s.setOptions(further).has_value());
   REQUIRE(s.resume().has_value());
   s.wait();
   REQUIRE(s.state() == SolveState::Paused);
+  CHECK(s.note().empty());
   CHECK(savedFolders(g.puz, pr, dir.string()) == both);
   CHECK(stateMagic(carried) == "BTSLSV08");
+  {
+    sliding::detail::SavedSearch st;
+    REQUIRE(sliding::detail::readState(carried, st, true));
+    CHECK(st.side[0].depth + st.side[1].depth == 7);
+    CHECK(st.side[0].carriedFrom + st.side[1].carriedFrom == 4);
+  }
   CHECK(snapshot(full) == was);
+  CHECK(pendingSavedAs(g.puz, pr, efficient.sliding) == SlideSavedAs::Efficiency);
 
   REQUIRE(s.setOptions(o).has_value());
   REQUIRE(s.resume().has_value());
@@ -6363,6 +7828,28 @@ TEST_CASE("sliding session: a paused solve is carried on in Efficiency mode from
   CHECK(s.slideRelaxedPaths().paths == 0);
   // a finished solve leaves no saved search of its problem
   CHECK(savedFolders(g.puz, pr, dir.string()).empty());
+
+  // Carried on in the mode to its end: the ends meet, the path is made of
+  // its halves on the board, and nothing stays saved.
+  pr.removeAllSolutions();
+  {
+    SolveSession again(g.puz, pr, stop);
+    REQUIRE(again.start().has_value());
+    again.wait();
+    REQUIRE(again.state() == SolveState::Paused);
+    REQUIRE(again.setOptions(fromSaved).has_value());
+    REQUIRE(again.resume().has_value());
+    again.wait();
+    INFO(again.note());
+    for (const LogLine& l : again.takeLog()) {
+      UNSCOPED_INFO(l.text);
+    }
+    REQUIRE(again.state() == SolveState::Finished);
+    // (the board's fewest: this board's relaxed puzzle takes as many)
+    CHECK(moves() == fewest);
+    CHECK(again.slideRelaxedPaths().paths == 1);
+    CHECK(savedFolders(g.puz, pr, dir.string()).empty());
+  }
   std::filesystem::remove_all(dir);
 }
 
@@ -6370,11 +7857,12 @@ TEST_CASE("sliding session: a paused solve is carried on in Efficiency mode from
 // search to carry over"): a problem paused by a version before uids has
 // none, and its saved searches keep their names only while its file says
 // it is paused (decision 0044). Through every way the switch ends short of
-// a search that goes on (no room, a disk that fails, a pause, and, until
-// stage 4, the first level that is not built) the problem stays paused
-// with its start pending and no uid, and the file saved and loaded again
-// finds the search that keeps every level; after a whole switch, the
-// carried-on one beside it, told as the mode's.
+// a search that goes on to its end (no room, a disk that fails, a pause;
+// then, the switch whole, a stop before any level, a disk that fails in
+// the first level, a stop after it) the problem stays paused with its
+// start pending and no uid, and the file saved and loaded again finds the
+// search that keeps every level; after a whole switch, the carried-on one
+// beside it, told as the mode's.
 TEST_CASE("sliding session: a problem paused before uids stays paused through a switch cut short",
           "[sliding][session][cells][window][carry][resume][parallel]") {
   const ScratchDir scratch("slide_carried_no_uid");
@@ -6486,20 +7974,153 @@ TEST_CASE("sliding session: a problem paused before uids stays paused through a 
     const bool made = savedFolders(p, pr, dir.string()).size() == 2;
     stillPaused(made ? SlideSavedAs::Efficiency : SlideSavedAs::Full, made ? 2 : 1);
   }
+  std::string carried;
+  const auto depthsOf = [&]() {
+    sliding::detail::SavedSearch st;
+    REQUIRE(sliding::detail::readState(carried, st, true));
+    return st.side[0].depth + st.side[1].depth;
+  };
   {
-    INFO("the whole switch");
-    REQUIRE(s.setOptions(fromSaved).has_value());
+    INFO("the whole switch, stopped before any level");
+    SolveOptions made = fromSaved;
+    made.sliding.maxDepth = 6;
+    REQUIRE(s.setOptions(made).has_value());
     REQUIRE(s.resume().has_value());
     s.wait();
     stillPaused(SlideSavedAs::Efficiency, 2);
     const std::vector<std::string> both = savedFolders(p, pr, dir.string());
     REQUIRE(both.size() == 2);
-    CHECK(stateMagic(both[0] == full ? both[1] : both[0]) == "BTSLSV08");
+    carried = both[0] == full ? both[1] : both[0];
+    CHECK(stateMagic(carried) == "BTSLSV08");
+    CHECK(depthsOf() == 6);
+  }
+  {
+    INFO("a disk that fails as the first level is made");
+    SolveOptions failing = fromSaved;
+    failing.sliding.failWriteAt = 1;
+    // (every set a file, so that the level's first write is the disk's)
+    failing.sliding.memoryBytes = 1;
+    REQUIRE(s.setOptions(failing).has_value());
+    REQUIRE(s.resume().has_value());
+    s.wait();
+    const std::string note = s.note();
+    INFO(note);
+    CHECK(note.find("Could not write the search's files in ") != std::string::npos);
+    stillPaused(SlideSavedAs::Efficiency, 2);
+    CHECK(stateMagic(carried) == "BTSLSV08");
+    CHECK(depthsOf() == 6);
+  }
+  {
+    INFO("stopped after the first level");
+    SolveOptions aLevel = efficient;
+    aLevel.sliding.maxDepth = 7;
+    REQUIRE(s.setOptions(aLevel).has_value());
+    REQUIRE(s.resume().has_value());
+    s.wait();
+    CHECK(s.note().empty());
+    stillPaused(SlideSavedAs::Efficiency, 2);
+    CHECK(depthsOf() == 7);
   }
   // carried on as it was, to its end: nothing of the problem stays saved
   REQUIRE(s.setOptions(o).has_value());
   REQUIRE(s.resume().has_value());
   s.wait();
+  REQUIRE(s.state() == SolveState::Finished);
+  CHECK(pr.getNumSolutions() == 1);
+  CHECK(savedFolders(p, pr, dir.string()).empty());
+  std::filesystem::remove_all(dir);
+}
+
+// "Board 1 stays paused", the guard's ending: a carried-on search whose
+// guard level holds an arrangement of an end's first level refuses
+// (forced here: SlideSettings::thinWall, on a board with one empty cell).
+// The carried-on search is deleted; the problem, which has no uid, stays
+// paused with its start pending, and its file saved and loaded again finds
+// the search that keeps every level, as it was. The note says why and how
+// to carry on; carried on again as it is meant, the solve goes on.
+TEST_CASE("sliding session: a problem paused before uids stays paused when the guard refuses",
+          "[sliding][session][cells][window][carry][resume][parallel]") {
+  const ScratchDir scratch("slide_carried_guard_no_uid");
+  const std::filesystem::path dir = scratch.path() / "work";
+  const GridBoard g = walkedCellBoard(4, 8);
+  std::string xml = test::withoutUids(io::writePuzzle(g.puz));
+  const std::size_t problem = xml.find("<problem ");
+  REQUIRE(problem != std::string::npos);
+  const std::size_t state = xml.find("state=\"0\"", problem);
+  REQUIRE(state != std::string::npos);
+  REQUIRE(state < xml.find('>', problem));
+  xml.replace(state, 9, "state=\"1\"");
+  Result<Puzzle> loaded = io::parsePuzzle(xml);
+  REQUIRE(loaded.has_value());
+  Puzzle& p = *loaded;
+  Problem& pr = p.getProblem(0);
+  REQUIRE(pr.getUid() == 0);
+
+  SolveOptions o;
+  o.disassemble = true;
+  o.reduce = false;
+  o.threads = 2;
+  o.solutionLimit = 0;
+  o.sliding.nested = true;
+  o.sliding.grid = 3;
+  o.sliding.workDir = dir.string();
+  SolveOptions efficient = o;
+  efficient.sliding.efficiency = true;
+  SolveOptions fromSaved = efficient;
+  fromSaved.sliding.windowFromSaved = true;
+  SolveOptions stop = o;
+  stop.sliding.maxDepth = 9;
+  SolveSession s(p, pr, stop);
+  REQUIRE(s.start().has_value());
+  s.wait();
+  REQUIRE(s.state() == SolveState::Paused);
+  REQUIRE(savedFolders(p, pr, dir.string()).size() == 1);
+  const std::string full = savedFolders(p, pr, dir.string()).front();
+  const std::map<std::string, FileSnapshot> was = snapshot(full);
+
+  // the goal end's first level comes back two levels below its cut, where
+  // the guard is made to stand
+  SolveOptions thin = fromSaved;
+  thin.sliding.thinWall = 2;
+  REQUIRE(s.setOptions(thin).has_value());
+  REQUIRE(s.resume().has_value());
+  s.wait();
+  const std::string note = s.note();
+  INFO(note);
+  CHECK(note.starts_with("The paused search could not be carried on in Efficiency mode. The "
+                         "search carried on as the relaxed puzzle's from a saved search that "
+                         "keeps every level found 1 arrangement of the first level it made at the "
+                         "goal end in level 2 of that search and in no newer one"));
+  CHECK(note.find("is deleted, and the saved search it was made from is kept as it is: carry it "
+                  "on again with --slide-wall-extra 2, one level more at each end.") !=
+        std::string::npos);
+  CHECK(s.state() == SolveState::Paused);
+  CHECK(pr.getSolveState() == ProblemState::Solving);
+  CHECK(pr.getPending().size() == 1);
+  CHECK(pr.getUid() == 0);
+  // the carried-on search is gone, the saved search as it was, and found
+  // again by the file saved and loaded
+  CHECK(savedFolders(p, pr, dir.string()) == std::vector<std::string>{full});
+  CHECK(snapshot(full) == was);
+  {
+    Result<Puzzle> again = io::parsePuzzle(io::writePuzzle(p));
+    REQUIRE(again.has_value());
+    const Problem& read = again->getProblem(0);
+    CHECK(read.getUid() == 0);
+    CHECK(read.getSolveState() == ProblemState::Solving);
+    CHECK(savedFolders(*again, read, dir.string()) == std::vector<std::string>{full});
+    CHECK(pendingSavedAs(*again, read, efficient.sliding) == SlideSavedAs::Full);
+  }
+  // what is saved is the search that keeps every level: the mode alone
+  // would begin at the first move beside it
+  CHECK(s.resumeRefusal(efficient).find("(Efficiency mode)") != std::string::npos);
+  CHECK(s.resumeRefusal(fromSaved).empty());
+
+  // as it is meant: made again, and on to the path
+  REQUIRE(s.setOptions(fromSaved).has_value());
+  REQUIRE(s.resume().has_value());
+  s.wait();
+  INFO(s.note());
   REQUIRE(s.state() == SolveState::Finished);
   CHECK(pr.getNumSolutions() == 1);
   CHECK(savedFolders(p, pr, dir.string()).empty());

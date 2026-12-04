@@ -181,6 +181,21 @@ inline constexpr std::size_t kPartSampleBlocks = 64;
 //    levels for the copies when its own disk is short (offloadWait), never
 //    reads those levels again before the path is traced, and its state
 //    names each where it is.
+//  - A search with a window of levels carried on as the relaxed puzzle's
+//    from a saved search that keeps every level and tells every stop apart
+//    (SlideSettings::windowFromSaved; docs/SLIDE-RELAXED-SWITCH-PLAN.md)
+//    begins with that search's newest levels told relaxed, which are not
+//    the relaxed puzzle's levels: each end's window and, below it, its wall
+//    (Side::wall). The relaxed puzzle is searched outward from them all the
+//    same. Before any level is made the two ends are looked through for an
+//    arrangement both hold (commonAtCuts): one found is the meeting. The
+//    first level made at an end is then looked up, every arrangement of it
+//    and not only those of one-way moves, in the end's older levels, the
+//    wall's among them (wallLook; step): a move from the edge can land as
+//    far back as the wall is deep, a move that can be made backwards too,
+//    since the levels below the edge are levels of the board's search. The
+//    wall goes once that level is whole, and from the second level on the
+//    window is looked in as in any search.
 //
 // It finds a path with the fewest moves, the same every run (legacySearch
 // finds one as short, though not always the same one).
@@ -270,6 +285,7 @@ class LevelSearch {
     search_.offloadWaitMs = 0;
     search_.offloadStoppedWhy.clear();
     search_.diskStop.reset();
+    search_.wallRepeats.clear();
     goal_ = s_.singleGoal();
     // A window of levels, where the search goes from both ends from its
     // first level on (windowOf).
@@ -337,8 +353,10 @@ class LevelSearch {
     // first.
     const bool stopped = end == SlideOutcome::Stopped;
     const bool writeFailed = end == SlideOutcome::Disk && store_.failure == SlideOutcome::Disk;
-    const bool save = (stopped && search_.stop.kind() != StopKind::Abort) ||
-                      (end == SlideOutcome::Disk && (diskChosen_ || !folder_.dir.empty()));
+    // (nor is a search that its guard level ended: guardRefused)
+    const bool save = !guardRefused_ &&
+                      ((stopped && search_.stop.kind() != StopKind::Abort) ||
+                       (end == SlideOutcome::Disk && (diskChosen_ || !folder_.dir.empty())));
     if (writeFailed) {
       // more room on the disk is what helps, not a larger budget
       search_.diskHeldToFree = true;
@@ -376,7 +394,9 @@ class LevelSearch {
     const std::string where = folder_.dir.empty() ? std::string() : " in " + folder_.dir.string();
     const std::string deep = asLastSaved ? "as it was last saved while it ran, " + pinnedDeep_
                                          : deepText();
-    if (end == SlideOutcome::Disk) {
+    if (guardRefused_) {
+      tellLog(LogLevel::Error, search_.error);
+    } else if (end == SlideOutcome::Disk) {
       tellLog(save && search_.saved ? LogLevel::Warning : LogLevel::Error,
               search_.error + (search_.saved ? " The search is saved" + where + ", " + deep + "."
                                              : " The search could not be saved."));
@@ -413,14 +433,35 @@ class LevelSearch {
     // every level (docs/SLIDE-RELAXED-SWITCH-PLAN.md): the depth this end
     // was carried on from (0: it was not, or from its first level), and its
     // wall, the levels below the window by level, the oldest first, which
-    // the first level made after is looked up in. Read from the state and
-    // saved again with it (SavedSide::carriedFrom, wall); never moved to an
-    // offload folder (offloadable looks at `stored` alone).
+    // the first level made after is looked up in (wallLook) and which goes
+    // once that level is whole (loop). Read from the state and saved again
+    // with it (SavedSide::carriedFrom, wall); never moved to an offload
+    // folder (offloadable and windowMovable look at `stored` alone).
     unsigned int carriedFrom = 0;
     std::vector<std::pair<unsigned int, SetPtr<Key>>> wall;
   };
 
-  enum class StepEnd : std::uint8_t { Next, Hit, Stopped, Failed };
+  // (Guard: the first level of an end carried on found an arrangement in
+  // its guard level; the level is not kept)
+  enum class StepEnd : std::uint8_t { Next, Hit, Stopped, Failed, Guard };
+
+  // What the first level made at an end carried on as the relaxed puzzle's
+  // is looked up in besides its newest two levels (wallLook).
+  struct WallLook {
+    // Every arrangement of the level: in these, the newest first (the
+    // level two below the end's newest, then older), and which levels they
+    // are.
+    std::vector<SetPtr<Key>> every;
+    std::vector<unsigned int> levels;
+    // The arrangements one-way moves reach: in these, the newest first
+    // (`every`, and no fewer than the window's levels before the newest
+    // two, which any level looks them up in).
+    std::vector<SetPtr<Key>> oneWay;
+    // The levels the first level can come back to (C2), the newest two
+    // among them, and whether the oldest of `every` is the guard.
+    unsigned int back = 0;
+    bool guard = false;
+  };
 
   // A set of one key.
   SetPtr<Key> single(Key k) {
@@ -432,6 +473,261 @@ class LevelSearch {
       return nullptr;
     }
     return set;
+  }
+
+  // Whether the level made next at `side` is the first since the end was
+  // carried on as the relaxed puzzle's from a saved search that keeps every
+  // level: the end stands at its cut still (an end carried on from its
+  // first arrangement, cut 0, has nothing below it: its levels are made as
+  // any).
+  [[nodiscard]] static bool atCut(const Side& side) {
+    return side.carriedFrom != 0 && side.depth == side.carriedFrom;
+  }
+
+  // What the first level made at `side`, an end at its cut d (atCut), is
+  // looked up in (docs/SLIDE-RELAXED-SWITCH-PLAN.md, C2).
+  //
+  // The level is every arrangement one relaxed move from the edge (level d
+  // told relaxed) that the end's searched region does not hold. A move
+  // from the edge that lands in the region lands on an arrangement whose
+  // newest level is d - e - 2 or newer, e being the board's empty cells:
+  // the stop moved from is at most e levels below d (a small piece alone in
+  // a cell changes stops in one move, and e cells have such pieces), and a
+  // move is undone in two. That holds for a move that can be made backwards
+  // as for a one-way move, since the levels below the edge are the board's
+  // levels, not the relaxed puzzle's. So every arrangement of the level is
+  // looked up in the levels d to d - e - 2 (e + 3 of them: wallLevelsFor),
+  // the newest two as any level's are (step's `subtract`), the others here:
+  // the window's levels before the newest two, then the wall's.
+  //
+  // SlideSettings::wallExtra levels more are looked in where the end holds
+  // them (it took as many along when it was made with the same setting).
+  // Where that is more than the level can come back to, and not the end's
+  // every level, the oldest looked in is the guard: what is found there and
+  // in no newer level says the wall may be too thin (step ends with Guard).
+  // An end not that deep holds its every level, and nothing can be missed.
+  [[nodiscard]] WallLook wallLook(const Side& side) const {
+    WallLook look;
+    // the levels the end holds below its newest two, the newest first
+    std::vector<std::pair<unsigned int, SetPtr<Key>>> below(side.stored.rbegin(),
+                                                           side.stored.rend());
+    below.insert(below.end(), side.wall.rbegin(), side.wall.rend());
+    SL_ASSERT(s_.model.has_value());
+    // NOLINTNEXTLINE(bugprone-unchecked-optional-access): a relaxed space has its model (asserted)
+    look.back = search_.thinWall != 0 ? std::max(search_.thinWall, kSlideMinWindow)
+                                      : wallLevelsFor(*s_.model, 0);
+    const std::size_t held = below.size() + 2;
+    const std::size_t looked = std::min<std::size_t>(
+        held, std::size_t{look.back} + std::min(search_.wallExtra, kSlideMaxWallExtra));
+    for (std::size_t k = 0; k + 2 < looked; k++) {
+      look.every.push_back(below[k].second);
+      look.levels.push_back(below[k].first);
+    }
+    for (std::size_t k = 0; k < std::max(look.every.size(), side.stored.size()); k++) {
+      look.oneWay.push_back(below[k].second);
+    }
+    look.guard = looked > look.back && looked <= side.depth;
+    return look;
+  }
+
+  // The level `level` of an end among those it holds: its newest two, its
+  // window's, its wall's.
+  [[nodiscard]] SetPtr<Key> heldLevel(const Side& side, unsigned int level) const {
+    if (SetPtr<Key> set = levelAt(side, level)) {
+      return set;
+    }
+    for (const auto& [l, set] : side.wall) {
+      if (l == level) {
+        return set;
+      }
+    }
+    return nullptr;
+  }
+
+  // The lowest key two sets both hold, into `common` (none when they share
+  // none): each thread a range of the keys, cut where the first set's block
+  // index says, both sets read through once and nothing written. Stopped
+  // when the stop token asks (a pause too: nothing is lost by it).
+  StepEnd firstCommon(Set& a, Set& b, std::optional<Key>& common) {
+    common.reset();
+    if (!a.reload() || !b.reload()) {
+      store_.ioFailed();
+      return StepEnd::Failed;
+    }
+    if (a.size() == 0 || b.size() == 0) {
+      return StepEnd::Next;
+    }
+    std::vector<Key> cuts;
+    const auto ranges = static_cast<std::size_t>(
+        std::clamp<std::uint64_t>(a.size() / kTellEvery, 1, threads_));
+    for (std::size_t r = 1; r < ranges; r++) {
+      const Key cut = a.firstKey(a.blocks() * r / ranges);
+      if (cuts.empty() || cuts.back() < cut) {
+        cuts.push_back(cut);
+      }
+    }
+    std::vector<std::optional<Key>> hit(cuts.size() + 1);
+    // the lowest range that holds a common key so far: those above it end
+    std::atomic<std::size_t> lowest{hit.size()};
+    std::atomic<bool> failed{false};
+    std::atomic<bool> stopped{false};
+    SlidePhaseProgress* tell = search_.phase;
+    forEachIndex(*pool_, threads_, hit.size(), [&](std::size_t r) {
+      const bool hasHi = r + 1 < hit.size();
+      const Key hi = hasHi ? cuts[r] : Key{0};
+      typename Set::Cursor ca(a);
+      typename Set::Cursor cb(b);
+      if (r > 0) {
+        ca.seek(cuts[r - 1]);
+        cb.seek(cuts[r - 1]);
+      }
+      Key ka = 0;
+      Key kb = 0;
+      bool ha = ca.next(ka);
+      bool hb = cb.next(kb);
+      std::uint64_t taken = 0;
+      while (ha && hb && (!hasHi || ka < hi)) {
+        if (++taken == kTellEvery) {
+          if (tell != nullptr) {
+            tell->done.fetch_add(taken, std::memory_order_relaxed);
+          }
+          taken = 0;
+          if (search_.stop.stopRequested()) {
+            stopped.store(true, std::memory_order_relaxed);
+            break;
+          }
+          if (failed.load(std::memory_order_relaxed) ||
+              lowest.load(std::memory_order_relaxed) < r) {
+            break;
+          }
+        }
+        if (ka == kb) {
+          hit[r] = ka;
+          std::size_t was = lowest.load(std::memory_order_relaxed);
+          while (r < was && !lowest.compare_exchange_weak(was, r, std::memory_order_relaxed)) {
+          }
+          break;
+        }
+        if (ka < kb) {
+          ha = ca.next(ka);
+        } else {
+          hb = cb.next(kb);
+        }
+      }
+      if (tell != nullptr) {
+        tell->done.fetch_add(taken, std::memory_order_relaxed);
+      }
+      if (ca.failed() || cb.failed()) {
+        failed.store(true, std::memory_order_relaxed);
+      }
+    });
+    if (failed.load()) {
+      store_.ioFailed();
+      return StepEnd::Failed;
+    }
+    if (stopped.load()) {
+      return StepEnd::Stopped;
+    }
+    for (const std::optional<Key>& one : hit) {
+      if (one) {
+        common = one;
+        break;
+      }
+    }
+    return StepEnd::Next;
+  }
+
+  // A search carried on as the relaxed puzzle's from a saved search that
+  // keeps every level, before it makes a level: the lowest arrangement both
+  // ends hold already, into `common` (docs/SLIDE-RELAXED-SWITCH-PLAN.md,
+  // C5). The board's search had not met, so its fewest moves are more than
+  // the two cuts d and d' together; two stops of one relaxed arrangement,
+  // one i deep at the start end and one j deep at the goal end, are at most
+  // e moves apart (e the board's empty cells: a small piece alone in a cell
+  // changes stops in one move), so the fewest moves are at most i + j + e.
+  // Hence only levels with (d - i) + (d' - j) <= e - 1 can hold one in
+  // common: each such pair is gone through (firstCommon), the levels of
+  // each end its newest e, which it always holds. One found is a meeting
+  // at the depths d and d' (loop).
+  StepEnd commonAtCuts(std::optional<Key>& common) {
+    common.reset();
+    SL_ASSERT(s_.model.has_value());
+    // NOLINTNEXTLINE(bugprone-unchecked-optional-access): a relaxed space has its model (asserted)
+    const auto e = static_cast<unsigned int>(s_.model->emptyCells());
+    std::vector<std::pair<SetPtr<Key>, SetPtr<Key>>> pairs;
+    std::uint64_t keys = 0;
+    for (unsigned int a = 0; a < e && a <= fwd_.depth; a++) {
+      for (unsigned int b = 0; a + b < e && b <= bwd_.depth; b++) {
+        const SetPtr<Key> ours = heldLevel(fwd_, fwd_.depth - a);
+        const SetPtr<Key> theirs = heldLevel(bwd_, bwd_.depth - b);
+        if (ours && theirs) {
+          keys += ours->size() + theirs->size();
+          pairs.emplace_back(ours, theirs);
+        }
+      }
+    }
+    if (search_.phase != nullptr) {
+      search_.phase->begin(SlidePhase::Merging, keys);
+    }
+    const auto began = std::chrono::steady_clock::now();
+    StepEnd end = StepEnd::Next;
+    for (const auto& [ours, theirs] : pairs) {
+      std::optional<Key> one;
+      end = firstCommon(*ours, *theirs, one);
+      if (end != StepEnd::Next) {
+        break;
+      }
+      if (one && (!common || *one < *common)) {
+        common = one;
+      }
+    }
+    // (a wall's level is looked up again when its end's first level is
+    // made: no index till then)
+    for (Side* side : {&fwd_, &bwd_}) {
+      for (auto& [level, set] : side->wall) {
+        set->release();
+        store_.refresh(set);
+      }
+    }
+    if (search_.phase != nullptr) {
+      search_.phase->end();
+    }
+    if (end == StepEnd::Next) {
+      tellLog(LogLevel::Debug,
+              "The two ends as they were carried on (the start end " +
+                  std::to_string(fwd_.depth) + " moves deep, the goal end " +
+                  std::to_string(bwd_.depth) + ") were looked through for an arrangement both "
+                  "hold, " + std::to_string(pairs.size()) +
+                  (pairs.size() == 1 ? " pair" : " pairs") + " of their levels (" +
+                  std::to_string(e) + (e == 1 ? " empty cell" : " empty cells") + "), in " +
+                  secondsText(std::chrono::steady_clock::now() - began) + ": " +
+                  (common ? "one found." : "none."));
+    }
+    return end;
+  }
+
+  // The words for the levels an end's first level was looked up in, and
+  // what it found there (SlideWallRepeats), for the log.
+  [[nodiscard]] static std::string wallText(const SlideWallRepeats& found) {
+    std::string text = std::string("The first level the ") + (found.goalEnd ? "goal" : "start") +
+                       " end made after it was carried on from " + std::to_string(found.cut) +
+                       " moves deep was looked up, every arrangement of it, in ";
+    if (found.levels.empty()) {
+      return text + "its newest two levels alone.";
+    }
+    text += std::to_string(found.levels.size()) +
+            (found.levels.size() == 1 ? " level" : " levels") +
+            " below its newest two. Found again, by the newest level that holds each (those a "
+            "move that can be made backwards reached + those a one-way move reached; and all "
+            "found in the level):";
+    for (std::size_t k = 0; k < found.levels.size(); k++) {
+      const SlideWallLevel& l = found.levels[k];
+      text += std::string(k == 0 ? " " : "; ") + "level " + std::to_string(l.level) +
+              (found.guard && k + 1 == found.levels.size() ? ", the guard" : "") + ": " +
+              std::to_string(l.twoWay) + " + " + std::to_string(l.oneWay) + " (" +
+              std::to_string(l.inLevel) + ")";
+    }
+    return text + (found.guard ? "." : "; no guard level.");
   }
 
   // The search's beginning: the saved search carried on, or the start.
@@ -1695,10 +1991,20 @@ class LevelSearch {
   // pass when the search is carried on). The arrangements expanded are
   // counted once, in the first pass, which also checks every move for the
   // goal; `extra` runs beside the first.
+  //
+  // With `wall` (the first level of an end carried on as the relaxed
+  // puzzle's: wallLook) every arrangement of the level is looked up in
+  // wall->every besides the newest two levels, in each pass, and the
+  // one-way moves' in wall->oneWay; `found` (its levels wall->levels) gets
+  // what was found in each, and where the guard's level held an arrangement
+  // no newer level holds the level ends there, not kept (Guard). The
+  // arrangement met is one of the level as it is kept.
   StepEnd step(Side& side, const SetPtr<Key>& intersect, bool checkGoal, bool mayStop,
                const std::function<VisitedEnd()>& extra, unsigned int parts, SetPtr<Key>& next,
                std::optional<Key>& met, std::uint64_t& oneWayReached, std::uint64_t& oneWayNew,
-               std::uint64_t& edgeRepeats, unsigned int* madeIn = nullptr) {
+               std::uint64_t& edgeRepeats, unsigned int* madeIn = nullptr,
+               const WallLook* wall = nullptr, SlideWallRepeats* found = nullptr) {
+    SL_ASSERT(wall == nullptr || (found != nullptr && found->levels.size() == wall->every.size()));
     std::vector<Key> cuts;
     if (!partCuts(*side.cur, parts, cuts)) {
       return StepEnd::Failed;
@@ -1773,7 +2079,11 @@ class LevelSearch {
         one.inputs = std::move(e.oneWay);
         one.subtract = {side.cur, side.prev};
         one.filter = &side.visited;
-        if (window_ != 0) {
+        if (wall != nullptr) {
+          // (the window's levels and the wall's, the newest first)
+          one.filter = wall->oneWay.empty() ? nullptr : &wall->oneWay;
+          one.perFilter = true;
+        } else if (window_ != 0) {
           // (none yet, or a window of two: nothing to look in)
           one.filter = older.empty() ? nullptr : &older;
           one.perFilter = true;
@@ -1789,7 +2099,18 @@ class LevelSearch {
         // whole (before that its oldest level is the end's first: nothing is
         // older). The level is the window's edge only when others are looked
         // in too (a window of 4 or more: SlideSearch::windowEdgeRepeats).
-        if (window_ > 2 && older.size() == window_ - 2 && !one.droppedIn.empty()) {
+        // Never counted from a wall's level: with a wall the window's oldest
+        // is the last of its own levels in the list, which has the newest
+        // first.
+        if (wall != nullptr) {
+          if (window_ > 2 && older.size() == window_ - 2 && one.droppedIn.size() >= older.size()) {
+            edgeRepeats += one.droppedIn[older.size() - 1];
+          }
+          for (std::size_t k = 0; k < found->levels.size() && k < one.droppedIn.size(); k++) {
+            found->levels[k].oneWay += one.droppedFirst[k];
+            found->levels[k].inLevel += one.droppedIn[k];
+          }
+        } else if (window_ > 2 && older.size() == window_ - 2 && !one.droppedIn.empty()) {
           edgeRepeats += one.droppedIn.front();
         }
         if (tell != nullptr) {
@@ -1809,8 +2130,27 @@ class LevelSearch {
       m.abort = &search_.stop;
       // with loose stops the level is what dropCovered leaves of the parts
       m.kept = !s_.loose;
+      // The first level of an end carried on: every arrangement of it may
+      // be one of the end's older levels (wallLook).
+      if (wall != nullptr && !wall->every.empty()) {
+        m.filter = &wall->every;
+        m.perFilter = true;
+      }
       if (!runMerge(m, store_, *pool_, threads_)) {
         return stepFailed();
+      }
+      if (wall != nullptr && !wall->every.empty()) {
+        for (std::size_t k = 0; k < found->levels.size(); k++) {
+          found->levels[k].twoWay += m.droppedFirst[k];
+          found->levels[k].inLevel += m.droppedIn[k];
+        }
+        // the guard's level holds an arrangement that no newer level does:
+        // older levels, not looked in, may hold more (a level made in parts
+        // ends at the first part that finds one: the count is so far)
+        if (wall->guard && found->levels.back().twoWay + found->levels.back().oneWay != 0) {
+          guardPartial_ = pass + 1 < passes;
+          return StepEnd::Guard;
+        }
       }
       // (the ranges rise: the first pass that meets has the lowest)
       if (!first) {
@@ -2863,6 +3203,59 @@ class LevelSearch {
     }
   }
 
+  // What the moves at the meeting of a search carried on as the relaxed
+  // puzzle's say (docs/SLIDE-RELAXED-SWITCH-PLAN.md, C4): they are no more
+  // than the board's fewest and no fewer than the relaxed puzzle's, of
+  // which they are not said to be the fewest.
+  [[nodiscard]] std::string carriedMovesText() const {
+    return "the board's goal is at least " +
+           std::to_string(std::uint64_t{fwd_.depth} + bwd_.depth) +
+           " moves from its start: the search was carried on as the relaxed puzzle's from a "
+           "search of the board (the start end from " +
+           std::to_string(fwd_.carriedFrom) + " moves deep, the goal end from " +
+           std::to_string(bwd_.carriedFrom) +
+           "), so the relaxed puzzle's own fewest moves may be fewer still";
+  }
+
+  // What a search with a window of levels says of its path as its ends meet.
+  [[nodiscard]] std::string meetingPathText() const {
+    return search_.meetingOnly ? "With a window of levels there is no path to give."
+                               : "The path is made of two halves that join at the arrangement "
+                                 "they met at.";
+  }
+
+  // The first level of an end carried on as the relaxed puzzle's found an
+  // arrangement in its guard level that no newer level holds (step's
+  // Guard): the levels taken along may be too few, and older ones, which
+  // this search does not have, may hold more, which it would take for new
+  // and search again. The search ends before the level is kept: it is not
+  // saved, its folder goes (run), and the saved search it was made from
+  // is as it was, to be carried on again with a level more.
+  SlideOutcome guardRefused(const WallLook& look, const SlideWallRepeats& found) {
+    const SlideWallLevel& guard = found.levels.back();
+    const std::size_t looked = found.levels.size() + 2;
+    guardRefused_ = true;
+    search_.fromSavedRefused = true;
+    search_.savedUnread = true;
+    search_.error =
+        "The search carried on as the relaxed puzzle's from a saved search that keeps every "
+        "level found " + std::to_string(guard.twoWay + guard.oneWay) +
+        (guardPartial_ ? " or more arrangements"
+         : guard.twoWay + guard.oneWay == 1 ? " arrangement"
+                                            : " arrangements") +
+        " of the first level it made at the " + (found.goalEnd ? "goal" : "start") +
+        " end in level " + std::to_string(guard.level) + " of that search and in no newer one: "
+        "the oldest of the " + std::to_string(looked) + " levels the level was looked up in (" +
+        std::to_string(found.cut) + " down to " + std::to_string(guard.level) +
+        "), a guard that should hold none (a first level comes back to " +
+        std::to_string(look.back) + " levels). Older levels, which were not taken along, may "
+        "hold more, and those would be searched again. The carried-on search in " +
+        folder_.place().string() + " is deleted, and the saved search it was made from is kept "
+        "as it is: carry it on again with --slide-wall-extra " +
+        std::to_string(looked - look.back + 1) + ", one level more at each end.";
+    return SlideOutcome::Disk;
+  }
+
   // The main loop: a level at a time, from the narrower end.
   SlideOutcome loop(std::vector<Key>& chain) {
     const auto started = std::chrono::steady_clock::now();
@@ -2905,26 +3298,52 @@ class LevelSearch {
         return SlideOutcome::Stopped;
       }
       // A search carried on as the relaxed puzzle's from one that keeps
-      // every level: the first level of each end is looked up, every
-      // arrangement of it, in the end's wall, and the ends may hold an
-      // arrangement in common already (docs/SLIDE-RELAXED-SWITCH-PLAN.md,
-      // C2 and C5), which stage 4 of that plan builds. Until then no level
-      // is made from such a state, since one made as any other is would
-      // take arrangements already searched for new: the search ends here,
-      // saved again as it is.
-      if (fwd_.carriedFrom != 0 || bwd_.carriedFrom != 0) {
-        search_.error = "The search in " + folder_.place().string() +
-                        ", carried on as the relaxed puzzle's from a saved search that keeps "
-                        "every level (the start end from " +
-                        std::to_string(fwd_.carriedFrom) + " moves deep, the goal end from " +
-                        std::to_string(bwd_.carriedFrom) +
-                        "), cannot make its next level: that is not built yet. It is kept as it "
-                        "is.";
-        search_.savedUnread = true;
-        return SlideOutcome::Disk;
+      // every level, no level made since (each end stands at its cut): the
+      // ends may hold an arrangement in common already, which is a meeting
+      // at their depths (commonAtCuts). Looked for here and never again
+      // once a level is made: nothing says it was looked for but the ends
+      // standing at their cuts, so a search stopped before its first level
+      // is whole looks again when it is carried on, through the same
+      // levels (the state is as it was), and finds the same.
+      if (bidirectional_ && (fwd_.carriedFrom != 0 || bwd_.carriedFrom != 0) &&
+          fwd_.depth == fwd_.carriedFrom && bwd_.depth == bwd_.carriedFrom) {
+        std::optional<Key> common;
+        switch (commonAtCuts(common)) {
+          case StepEnd::Stopped:
+            return SlideOutcome::Stopped;
+          case StepEnd::Failed:
+            return failed();
+          default:
+            break;
+        }
+        if (common) {
+          metAt_ = s_.decode(*common);
+          search_.meeting = meetingAt(metAt_);
+          tellLog(LogLevel::Info,
+                  "The two ends of the search hold an arrangement in common as they were carried "
+                  "on, the start end " + std::to_string(fwd_.depth) + " moves deep and the goal "
+                  "end " + std::to_string(bwd_.depth) + ": they have met, and " +
+                      carriedMovesText() + " (" + std::to_string(visited_.load()) +
+                      " arrangements visited). " + meetingPathText());
+          return SlideOutcome::Met;
+        }
       }
       Side& side = (bidirectional_ && bwd_.cur->size() < fwd_.cur->size()) ? bwd_ : fwd_;
       Side& other = (&side == &fwd_) ? bwd_ : fwd_;
+      // the first level of an end carried on as the relaxed puzzle's: what
+      // every arrangement of it is looked up in, and what is found there
+      const bool first = atCut(side);
+      WallLook look;
+      SlideWallRepeats found;
+      if (first) {
+        look = wallLook(side);
+        found.goalEnd = &side == &bwd_;
+        found.cut = side.carriedFrom;
+        found.guard = look.guard;
+        for (const unsigned int level : look.levels) {
+          found.levels.push_back(SlideWallLevel{.level = level});
+        }
+      }
       // the levels that left the two newest, either end's, into its
       // visited sets while this level is expanded
       std::function<VisitedEnd()> extra;
@@ -2967,10 +3386,20 @@ class LevelSearch {
       unsigned int madeIn = 1;
       const StepEnd end =
           step(side, bidirectional_ ? other.cur : nullptr, !bidirectional_, true, extra, parts,
-               next, met, oneWayReached, oneWayNew, edgeRepeats, &madeIn);
+               next, met, oneWayReached, oneWayNew, edgeRepeats, &madeIn,
+               first ? &look : nullptr, first ? &found : nullptr);
+      // (the levels looked in are held here no longer: those that go now,
+      // the wall's and the one that leaves the window, free their room)
+      look.every.clear();
+      look.oneWay.clear();
       if (end == StepEnd::Failed) {
         uncount(visitedBefore);
         return failed();
+      }
+      if (end == StepEnd::Guard) {
+        uncount(visitedBefore);
+        search_.wallRepeats.push_back(found);
+        return guardRefused(look, found);
       }
       if (end == StepEnd::Stopped) {
         uncount(visitedBefore);
@@ -3006,6 +3435,20 @@ class LevelSearch {
           namedLeft = ageOut(side, old, side.depth - 2);
         }
       }
+      // The first level of an end carried on is whole: its wall has done
+      // its work. The levels go as a level that leaves the window does:
+      // their files at once, or, where the last save names them (pin), once
+      // the search is saved again below, so that the state on the disk
+      // never names a file that is gone.
+      std::vector<std::pair<unsigned int, SetPtr<Key>>> wallGone;
+      if (first) {
+        wallGone.swap(side.wall);
+        for (const auto& [level, set] : wallGone) {
+          namedLeft = namedLeft || std::ranges::find(pinned_, set) != pinned_.end();
+        }
+        search_.wallRepeats.push_back(found);
+        tellLog(LogLevel::Info, wallText(found));
+      }
       if (search_.depthProgress != nullptr) {
         search_.depthProgress->store(depthNow(), std::memory_order_relaxed);
       }
@@ -3021,19 +3464,20 @@ class LevelSearch {
         // no levels to trace a path back through: where the ends met
         metAt_ = s_.decode(*met);
         search_.meeting = meetingAt(metAt_);
-        // (the relaxed puzzle's moves are a lower bound of the board's)
+        // (the relaxed puzzle's moves are a lower bound of the board's; of
+        // a search carried on, the moves at the meeting are)
+        const bool carried = fwd_.carriedFrom != 0 || bwd_.carriedFrom != 0;
         tellLog(LogLevel::Info,
                 "The two ends of the search met: the start end " + std::to_string(fwd_.depth) +
                     " moves deep, the goal end " + std::to_string(bwd_.depth) +
-                    (s_.relaxed ? ", so the relaxed puzzle's goal is " + std::to_string(depthNow()) +
-                                      " moves from its start, and the board's no fewer ("
-                                : ", so the goal is " + std::to_string(depthNow()) +
-                                      " moves from the start (") +
+                    (carried      ? ", and " + carriedMovesText() + " ("
+                     : s_.relaxed ? ", so the relaxed puzzle's goal is " +
+                                        std::to_string(depthNow()) +
+                                        " moves from its start, and the board's no fewer ("
+                                  : ", so the goal is " + std::to_string(depthNow()) +
+                                        " moves from the start (") +
                     std::to_string(visited_.load()) + " arrangements visited). " +
-                    (search_.meetingOnly
-                         ? "With a window of levels there is no path to give."
-                         : "The path is made of two halves that join at the arrangement they "
-                           "met at."));
+                    meetingPathText());
         return SlideOutcome::Met;
       }
       if (met) {
@@ -3067,6 +3511,8 @@ class LevelSearch {
         }
         saves.saved(saveBegan);
       }
+      // (no state names the wall now: its files go)
+      wallGone.clear();
       // The old levels' copies done take their places, and the levels now
       // old enough go to the offload folder (decision 0050), while the
       // next level is made.
@@ -3767,6 +4213,12 @@ class LevelSearch {
   unsigned int window_ = 0;
   // The arrangement the two ends met at (SlideOutcome::Met).
   SlideState metAt_;
+  // The search ended because the first level of an end carried on as the
+  // relaxed puzzle's found an arrangement in its guard level (guardRefused):
+  // it is not saved, and its folder goes. And whether the level, made in
+  // parts, ended before its last part (what was found is no full count).
+  bool guardRefused_ = false;
+  bool guardPartial_ = false;
   unsigned int interval_ = 1;
   std::atomic<std::uint64_t> visited_{0};
   // The sets the last save named (see pin), and how far the search was.

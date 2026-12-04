@@ -563,6 +563,7 @@ SlideSearch halfSearch(const SlideSearch& whole, HalfMode mode, const std::strin
   half.meeting.reset();
   half.convertedFrom.clear();
   half.fromSavedRefused = false;
+  half.wallRepeats.clear();
   half.error.clear();
   return half;
 }
@@ -1233,7 +1234,8 @@ SlideNaming slideNaming(const SlideSettings& settings, int grid) {
   const auto& [highMemory, memoryBytes, nested, partialNested, verticalMoves, workDir, diskBudget,
                diskPercent, diskMinFree, offload, compression, failWriteAt, failWriteOnce, oneEnd,
                legacy, likePiecesApart, packing, minKeyBits, gridStopsApart, plainKeys, maxDepth,
-               window, meetingOnly, windowFromSaved, ranked, relaxed, parts, wallExtra] = settings;
+               window, meetingOnly, windowFromSaved, ranked, relaxed, parts, wallExtra,
+               thinWall] = settings;
   SlideNaming n;
   n.nested = nested || partialNested;
   n.partialNested = partialNested;
@@ -1273,7 +1275,8 @@ SlideNaming slideNaming(const SlideSettings& settings, int grid) {
   //   search is carried on with any number;
   // - wallExtra: how many levels of a saved search that keeps every level are taken
   //   along when the relaxed puzzle's search is made from it (windowFromSaved), not
-  //   which search that is.
+  //   which search that is;
+  // - thinWall: the tests' thinner wall for the first level of such a search.
   return n;
 }
 
@@ -1519,6 +1522,7 @@ std::optional<Separation> findSlidePath(const Puzzle& puzzle, const Problem& pro
   search.windowEdgeRepeats = 0;
   search.convertedFrom.clear();
   search.fromSavedRefused = false;
+  search.wallRepeats.clear();
   if (!problem.resultValid()) {
     return std::nullopt;
   }
@@ -2336,6 +2340,7 @@ struct CarriedEnd {
     struct Reach {
       std::uint64_t moves = 0;
       bool twoWay = false;
+      bool oneWay = false;
     };
     std::unordered_map<RelaxedKey, Reach, CarriedHash> reached;
     for (const RelaxedKey r : made[from]) {
@@ -2343,6 +2348,7 @@ struct CarriedEnd {
         Reach& at = reached[to];
         at.moves++;
         at.twoWay = at.twoWay || !oneWay;
+        at.oneWay = at.oneWay || oneWay;
       });
     }
     SlideCarriedLevel level;
@@ -2357,9 +2363,15 @@ struct CarriedEnd {
         }
         SlideCarriedRepeats& repeats = level.repeats[age];
         (how.twoWay ? repeats.twoWay : repeats.oneWay)++;
+        repeats.byOneWay += how.oneWay ? 1 : 0;
         repeats.moves += how.moves;
+        // (as the level search's two lookups count them, the newest two
+        // levels taken out first: SlideCarriedRepeats::lookedUp)
+        const std::uint64_t lookups = age >= 2 ? (how.twoWay ? 1U : 0U) + (how.oneWay ? 1U : 0U) : 0;
         for (unsigned int a = age; a <= oldest; a++) {
-          level.repeats[a].inLevel += (held.levels >> a) & 1;
+          const std::uint64_t has = (held.levels >> a) & 1;
+          level.repeats[a].inLevel += has;
+          level.repeats[a].lookedUp += has * lookups;
         }
         // (the first level made is looked up in the wall, not the window)
         if (from >= 1) {
@@ -2729,6 +2741,11 @@ SlideCarriedCheck checkSlideCarriedOn(const Puzzle& puzzle, const Problem& probl
       if (over) {
         out.runs.clear();
         return tooMany();
+      }
+    }
+    if (run.met) {
+      for (const Place& place : lab.relaxed.decode(run.meeting).places) {
+        run.meetingPlaces.push_back({place.x, place.y, place.z});
       }
     }
     if (!ask.keepSets) {

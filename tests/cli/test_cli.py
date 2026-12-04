@@ -515,6 +515,21 @@ def test_sliding() -> None:
               all(now[name] == kept[name] for name in kept) and
               (Path(tmp) / made[0] / "state.bin").read_bytes()[:8] == b"BTSLSV08",
               f"{r.returncode} {r.stdout!r} {r.stderr[-600:]!r} {now}")
+        # carried on with the mode alone, to the meeting: on this board the
+        # two ends hold an arrangement in common as they are carried on, so
+        # they have met at their depths (1 and 1) before any level is made;
+        # asked for the meeting alone, the carried-on search goes, and the
+        # saved search is still as it was
+        r = slide("--slide-efficiency", "--slide-meeting-only", "--slide-trace")
+        j = json.loads(r.stdout) if r.returncode == 0 else {}
+        met = j.get("met") or {}
+        now = folders()
+        check("--slide-efficiency, the carried-on search to its meeting",
+              met.get("starts") == 1 and met.get("moves") == 2 and met.get("fromStart") == 1 and
+              met.get("fromGoal") == 1 and
+              "The two ends of the search hold an arrangement in common as they were carried on"
+              in r.stderr and "the board's goal is at least 2 moves from its start" in r.stderr and
+              now == kept, f"{r.returncode} {r.stdout!r} {r.stderr[-800:]!r} {now}")
     for bad in ("17", "x"):
         r = run("--slide-wall-extra", bad, heart)
         check(f"--slide-wall-extra {bad}", r.returncode == 2 and

@@ -555,7 +555,7 @@ stage that wrote the code at issue, never to the auditor or the writer.
 - [x] Stage 1: the oracle (core, tests) — Fable 5.2, high
 - [x] Stage 2: levels written relaxed (core) — Opus 5.5, high
 - [x] Stage 3: the switch: folder and state (core, CLI) — Fable 5.2, high
-- [ ] Stage 4: the first level, the wall, carrying on (core) — Fable 5.2, xhigh
+- [x] Stage 4: the first level, the wall, carrying on (core) — Fable 5.2, xhigh
 - [ ] Audit A: stages 1 to 4 — Fable 5.2, a fresh agent, high
 - [ ] Stage 5: the meeting, the halves, the words (core, session) — Opus 5.5, high
 - [ ] Stage 6: engine, API, CLI — Opus 5.5, high
@@ -1447,6 +1447,255 @@ puzzle, earlier-switch searches carried on as they are) stand.
 - `just regress --tier sliding` unchanged.
 
 **Commit message.** `Relaxed switch 4: the first level looked up in the wall, and the search carried on to its meeting`
+
+Done (2026-12-03): as planned, with what the plan left open said below. A
+search carried on as the relaxed puzzle's now goes on from its state: the
+"not built yet" refusal of stage 3 is gone. Its levels are the oracle's,
+set for set, to the oracle's meeting.
+- Written down before the code, for one end with cut d, e empty cells and
+  a window of 3 (the other end the same; `step`'s `subtract` is the newest
+  two levels, its filters the older ones):
+
+  | Level made | Every arrangement looked up in | One-way moves' also in | Why that is enough |
+  |---|---|---|---|
+  | the first, from E | d and d - 1 (`subtract`); d - 2 (the window's) and the wall d - 3 to d - e - 2, then the guard d - e - 3 (`wallLook`) | the same | C2: a move from E lands in K at d - e - 2 or newer, a move that can be made backwards too |
+  | the second | the first and E | d - 1 | C3: a two-way move from the first level into K is a move from K that leaves it, so from E (C1); a one-way move goes back two at most (R3), and the first level's stops are deeper than d |
+  | the third | the second and the first | E | C3: the second level's stops are d + 2 deep or more |
+  | from the fourth on | the newest two | the third | R3, as in any search: past K it is a search from one source |
+
+  After the first level `ageOut` takes d - 2 out of the window and the
+  wall is let go, so the second level's `stored` is d - 1 and the third's
+  E: exactly the table. With a wider window the wall begins below it and
+  the one-way moves are looked up in more levels than they need. C6: the
+  loop's `intersect` is the other end's newest level whichever end it
+  makes (E', or a level made), as the oracle's `carriedMeet`.
+- `slide_level_search.h`, `LevelSearch`:
+  - `commonAtCuts` (C5), at the top of the loop while both ends stand at
+    their cuts (`depth == carriedFrom` at each, one of them carried on):
+    the pairs of levels (i, j) with (d - i) + (d' - j) <= e - 1, each gone
+    through once by `firstCommon` (two cursors a range of the keys, every
+    thread a range, nothing written: a merge with `intersect` would write
+    a copy of the level), the lowest key of all pairs the meeting, `Met` at
+    depths d and d'. **Whether it was looked for is told by the ends
+    standing at their cuts, not by the state**: no field was added to
+    `BTSLSV08`. It is safe across a stop because the check reads only the
+    levels the state names, which do not change until a level is whole; a
+    search stopped before its first level is whole looks again when it is
+    carried on and finds the same, and once either end has made a level
+    the question is closed (a common arrangement would have been the
+    meeting). It costs a pass over the pairs' levels each time such a
+    search is taken up.
+  - `wallLook`, `step`: the first level of an end at its cut (`atCut`) has
+    every arrangement looked up in the end's levels below the newest two,
+    the window's and the wall's, the newest first, by `Merge::filter` with
+    `perFilter` on the level's own merge and on the one-way merge, in each
+    pass of a level made in parts. `Merge::droppedFirst` (new,
+    `slide_store.h`) counts each key by the first filter set that holds
+    it, so by the newest level: what "What was measured" tells and the
+    guard needs (stage 1's note). With a filter the arrangement met is one
+    the filter leaves (`runMerge`; no merge had both before).
+  - The counts, `SlideSearch::wallRepeats` (`SlideWallRepeats`,
+    `SlideWallLevel`): for each end's first level and each level looked
+    in, the arrangements found there and in no newer level, those a move
+    that can be made backwards reached (exactly the oracle's `twoWay`) and
+    those a one-way move reached (the oracle's `oneWay` and, besides, those
+    both kinds reached, which are counted in each), and all found in the
+    level. Logged at each end's first level.
+  - The guard. The levels looked in are those the first level can come
+    back to (e + 3) and `wallExtra` more, as far as the end holds them;
+    where that is more than e + 3 and not the end's every level, the
+    oldest is the guard. An arrangement found there and in no newer level
+    ends the search before the level is kept (`StepEnd::Guard`,
+    `guardRefused`): `SlideOutcome::Disk` with `fromSavedRefused` and
+    `savedUnread`, not saved, its folder (and its folders in offload
+    folders) deleted as the search ends, the full search untouched; the
+    words name the level, the count and `--slide-wall-extra` one higher. A
+    level made in parts ends at the first part that finds one ("N or
+    more"). It follows the run's `wallExtra` and what the state holds, so
+    a search made with `wallExtra` 0 and carried on with 1 has no guard
+    and is not refused, and one made with 1 and carried on with 0 looks in
+    e + 3 levels and asks none.
+  - After the level is whole the wall leaves `Side::wall`; where the last
+    save names its files (`pin`: always, with autosave) the search is
+    saved at once (the forced save of decision 0049, `namedLeft`) and the
+    files go only then. A stop, an abort or a failure before the level is
+    whole keeps the wall and the state as they were. Without autosave
+    (the tests' switch; no program sets it) nothing is pinned and the
+    wall's files go at once, as a level that leaves the window does.
+  - The wall is never offloaded (`windowMovable`, `offloadable` look at
+    `stored` and `prev`), counts in the disk the search holds
+    (`SetStore::used`), and is never counted in `windowEdgeRepeats` (of a
+    first level that count is the one-way merge's in the window's own
+    oldest level).
+  - The meeting's log line of a carried-on search: "the board's goal is at
+    least H moves from its start: the search was carried on as the relaxed
+    puzzle's from a search of the board (the start end from a moves deep,
+    the goal end from b), so the relaxed puzzle's own fewest moves may be
+    fewer still"; every other search's line is as it was.
+- `sliding_search.{h,cpp}`: `SlideSettings::thinWall` (a test switch, no
+  option sets it, no part of a name): the levels a first level is taken to
+  come back to, in place of e + 3. With 2 and `wallExtra` 0 the first
+  level is looked up as any other level; with 2 and `wallExtra` 1 on a
+  board with one empty cell the guard is the level d - 2. The oracle tells
+  where the meeting has each piece (`SlideCarriedRun::meetingPlaces`).
+  CLI: `-h sliding` says what the guard does.
+- **For stage 5, found here** (`joinHalves`'s `asMet`): a half searched in
+  the relaxed puzzle must have exactly the moves of its end of the
+  meeting, and a half on the board no fewer. Of a carried-on meeting a
+  relaxed half can have fewer: an end's depth is an upper bound of the
+  relaxed puzzle's distance, not the distance (C4: DR <= H). And at a
+  meeting found by C5 the arrangement lies in the board's own levels, at
+  its end's cut or above it, so a half on the board may have fewer too
+  (argued; the run below does not tell the two apart). Such a search ends
+  "could not be carried on: its two ends met N moves from the start, as
+  its state says, and the first half of the path has M", the meeting
+  kept. A scratch run of 358 carried-on searches taken to their paths
+  (150 walked cell boards, 30 small hearts, walked cell board 125 with 12
+  legs, the relaxed heart, 600 boards with blocks of any shape, every
+  depth a search stops at): 345 found a path (344 of the board's fewest
+  moves, one of one move more, told so), 13 ended there (walked cell
+  boards 23 and 125, mini heart 5, pocket board 534). So stage 5's "no
+  logic of the halves changes" does not hold as written: `asMet` has to
+  take "no more than" for a carried-on meeting, which the meeting's state
+  must tell (`carriedFrom`, as stage 5 plans). Until then Efficiency
+  mode's Continue can end so on such a board once its ends have met;
+  nothing is lost (the meeting and the full search stay), and the tests
+  here that go on to a path use boards where it does not happen.
+
+Tests (`test_sliding_saved.cpp`, `[sliding][cells][window][carry]`, eight
+new cases and four changed; `tests/cli/test_cli.py`):
+- "a search carried on as the relaxed puzzle's makes the oracle's levels
+  to its meeting" and "more searches ..." (`[slow]`, five sections), by
+  `carriedOnAsOracle`: a full search stopped by `maxDepth`, the switch,
+  the search to its meeting (`meetingOnly`), against `checkSlideCarriedOn`
+  cut at the saved depths. Every state saved on the way names, for each
+  end, exactly the oracle's sets (the board's levels told relaxed and
+  each level made, read back key by key); the wall is there until its
+  end's first level is whole and gone after, and the folder then holds the
+  window's files and `state.bin` alone; the levels are made in the
+  oracle's order; each first level's `wallRepeats` are the oracle's counts
+  exactly (two fields added to the oracle for it,
+  `SlideCarriedRepeats::byOneWay` and `lookedUp`); the ends meet after the
+  oracle's H at the oracle's arrangement, at once where they hold one in
+  common, or an end runs out where the oracle's does; DR <= H <= DB; the
+  full search's folder is identical after every run. Stopped after every
+  level and carried on (so: a stop after the switch, between the two ends'
+  first levels, between any two levels), and in one run (every save read
+  as it is written, and at every line the search logs the state on the
+  disk names only files that are there). Only cuts whose oracle
+  `outsideWindow` is 0 (stage 1's decision): none had to be left out.
+  - Quick: 17 searches on 10 boards (one and two empty cells, copies, no
+    path, the fixture, levels of hundreds), 43 levels compared; 3 met at
+    once (C5), 2 ran out, 4 met under DB and 7 over DR.
+  - Slow: 330 searches on 185 boards, 761 levels: the wide heart from 9,
+    12, 15, 16 and 17 moves in 1 to 5 parts, on 1 and 8 threads, with
+    every set on the disk, `wallExtra` 0 and 3, windows of 5 and 6 (1,023
+    arrangements found below the newest two levels, 49 of them also in the
+    walls' own levels); 56 walked cell boards, 32 small hearts, 25 cell
+    boards (22 searches without a path), 71 boards with blocks of any
+    shape (three and more empty cells, 10 met at once), each from a move
+    short of its fewest and from half of them, each run another way.
+  With the stop cases below: 368 searches, 342 pairs of board and cut on
+  about 190 boards, 895 levels compared set for set, 393 first levels
+  counted against the oracle.
+- "the first level of a carried-on search made as any other takes
+  searched arrangements for new" (the control): `thinWall` 2 and
+  `wallExtra` 0 on five first levels (the deep cell board, mini heart 1,
+  cell board 14, the wide heart at both ends): the level is the oracle's
+  and, beside, exactly the arrangements the oracle counts two levels or
+  more below the cut (60 in all; a one-way move's at d - 2 not among
+  them, which any level finds), each one of the end's older levels; with
+  the wall it is the oracle's set. Of the boards stage 1's control names
+  only walked cell board 4 leaks at a depth a search stops at, and there
+  in the level that meets, which no state holds: the guard's case is that
+  arrangement.
+- "a carried-on search whose guard level holds an arrangement refuses and
+  leaves the saved search": walked cell board 4 (one empty cell) with
+  `thinWall` 2 and `wallExtra` 1 (a wall one level thinner than C2 asks,
+  the guard on): refused at the goal end's first level with the words,
+  nothing of the carried-on search left, the full search as it was; in
+  one run and in parts; with `wallExtra` 0 no guard and no refusal; as it
+  is meant, the guard a level lower holds none. The wide heart (two empty
+  cells): refused for 10 arrangements (in parts: "or more"); and with the
+  guard a level lower, which holds stops of arrangements that the level
+  above holds too, nothing counts against it (the count by newest level).
+- "a carried-on search stopped inside its first levels is carried on to
+  the same meeting" and "... with larger levels ..." (`[slow]`): in the
+  first level of each end, a pause in a later pass (the search as it was,
+  its wall kept), an abort (the carried-on search gone, the full one
+  kept, the switch made again) and a disk failing at marks through the
+  level's writing (saved at its last whole level each time), then on to
+  the oracle's levels and meeting: 12 stops and 84 failing disks on three
+  boards.
+- "a carried-on search on a full disk moves its window's levels and never
+  its wall": with an offload folder and disks too small, the window's
+  levels before the newest go there and are read there, each wall stays in
+  the search's folder (10 states name a wall beside moved levels), every
+  state the oracle's sets, the meeting the oracle's.
+- Session: "a paused solve is carried on in Efficiency mode from its saved
+  search" (changed: a level made, two more with the mode alone, the full
+  search carried on as it was to the fewest moves; and carried on in the
+  mode to its end, a path of the fewest moves); "a problem paused before
+  uids stays paused through a switch cut short" (changed: also the switch
+  whole and stopped before any level, a disk failing in the first level,
+  a stop after it); "a problem paused before uids stays paused when the
+  guard refuses" (new: paused, its start pending, no uid, the carried-on
+  search gone, the full search found by the file saved and loaded, the
+  note with the words; then carried on as meant to a solution). An abort
+  in the session is stage 6's (stage 3's decision).
+- Stage 3's cases: the "not built yet" checks are a search taken up and
+  stopped at once again. CLI: the carried-on search of the heart fixture
+  taken to its meeting (the ends hold an arrangement in common: met at
+  once), the full search's folder as it was.
+- Shown to fail without the change each covers (one change undone at a
+  time): the first level made as any other (the level sets, the counts
+  and the meeting all differ); the ends not looked through for a common
+  arrangement; the guard never ending the search; the wall kept after the
+  first level; the wall's files deleted while the last save names them;
+  the guard counting what its level holds whatever newer levels hold; the
+  wall's own levels not looked in (only the window's); the wall handed to
+  the offload mover (that case does not end: stopped by hand). Not shown:
+  the arrangement met taken before the filter (C1 and C5 say no board can
+  tell the two apart), and a common arrangement found only in a pair of
+  levels below the edges (on every board found the lowest lay in the
+  edges' pair too).
+
+Runs (2026-12-03, MacBook Air M4, one at a time):
+- the sliding unit filter of rule 4 in 8 shards, dev: 62 s (50 to 80
+  expected), 244 cases, all passed; in two other orders (`--rng-seed` 2
+  and 3): 72 and 65 s, the same;
+- the `[slow]` cases the stage touches (`[window]`, `[carry]`,
+  `[offload]`, `[parts]`, `[relaxed]` and `[cells]` with `[slow]`), one
+  process: 271 s, 15 cases, all passed (the two new ones 74 s over their
+  five sections and 30 s, each a ctest test of its own);
+- the `[carry][window]` cases under the Address and UB sanitizers: 426 s,
+  18 cases, clean; under ThreadSanitizer the quick `[parallel]` ones 69 s,
+  13 cases, and the slow ones 303 s, 4 cases, clean;
+- `ctest --preset dev -R "^(contract|cli|api-docs)"`: 54 s, 3 of 3 passed;
+- `just regress --tier sliding`: 62 s (54 expected; the release build's
+  tests made again first), 25 of 25 match; the quick `[carry][window]`
+  cases in the release build as well: 14 cases, all passed;
+- `just check` on `sliding_search.cpp`, `sliding_search_64.cpp`,
+  `cli/options.cpp` and `test_sliding_saved.cpp` (the names check, then
+  clang-tidy): clean, 121 s.
+Not run: `just test-all`, the whole of `just test-asan` and `just
+test-tsan` (rule 4), so docs/TEST-SUITES.md's rows are not measured again:
+the six new quick cases take about 26 s of one core between them (the
+shards' wall time went from 53 to 62 s), the two slow ones are ctest tests
+of 74 and 30 s; `just app-check`, `just app-test` and the e2e specs
+(nothing of `web/` or the API changed). Not measured: anything at scale
+(the first level's lookup of every arrangement in e + 2 or e + 3 levels,
+the pass over the edges for C5): stage 8. Not done here: the meeting's
+state with `carriedFrom` and the halves of a carried-on meeting (stage 5,
+with the finding above), the API and the CLI's lines (stage 6), the
+session's Abort (stage 6), decision 0049's sentence (stage 9).
+
+Decided (2026-12-03, coordinator): stage 5 does change one piece of the
+halves' logic: `joinHalves`'s `asMet` takes "no more than the meeting's
+depth" for a carried-on meeting (H is an upper bound of the relaxed half,
+C4), and the path kept is the shorter. Stage 4's "For stage 5, found here"
+paragraph says what was measured. The session's note after a guard refusal
+("Nothing was searched") is reworded in stage 5 or 6.
 
 ## Audit A: stages 1 to 4
 

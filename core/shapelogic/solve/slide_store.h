@@ -405,11 +405,11 @@ class SetStore {
 };
 
 // Sets merged into one sorted stream, written as parts: a merge of
-// `inputs` less what is in any of `subtract`; the first key also in
-// `intersect` is reported (met); keys found in any of `filter` are dropped
-// (the one-way arrangements found in the levels on disk). Each of the
-// threads merges a range of keys, cut where the inputs' block index says,
-// into a part of its own; the parts are sorted and disjoint, in order.
+// `inputs` less what is in any of `subtract`; keys found in any of `filter`
+// are dropped (the one-way arrangements found in the levels on disk); the
+// first key written that is also in `intersect` is reported (met). Each of
+// the threads merges a range of keys, cut where the inputs' block index
+// says, into a part of its own; the parts are sorted and disjoint, in order.
 // The inputs are let go as soon as they are merged (a run's file goes with
 // the last hold on it), so that a level's runs and the stages of its merge
 // are not all on the disk at once. `kept` when the parts are to stay (a
@@ -445,8 +445,12 @@ struct Merge {
   std::uint64_t produced = 0;
   std::uint64_t dropped = 0;
   // With perFilter: the keys found in each set of `filter`, a key that is
-  // in several counted in each.
+  // in several counted in each; and the keys by the first of the sets, in
+  // `filter`'s order, that holds each, a key counted once (with the sets
+  // the levels of a search, the newest first: by the newest level that
+  // holds it).
   std::vector<std::uint64_t> droppedIn;
+  std::vector<std::uint64_t> droppedFirst;
 };
 
 // Inputs a merge takes at once: more are merged in stages first, so that a
@@ -549,6 +553,7 @@ bool runMerge(Merge<Key>& m, SetStore<Key>& store, ThreadPool& pool, unsigned in
     m.inputs.clear();
     if (m.perFilter && m.filter != nullptr) {
       m.droppedIn.assign(m.filter->size(), 0);
+      m.droppedFirst.assign(m.filter->size(), 0);
     }
     return true;
   }
@@ -576,6 +581,8 @@ bool runMerge(Merge<Key>& m, SetStore<Key>& store, ThreadPool& pool, unsigned in
   std::vector<std::uint64_t> dropped(parts, 0);
   const std::size_t filters = m.perFilter && m.filter != nullptr ? m.filter->size() : 0;
   std::vector<std::vector<std::uint64_t>> droppedIn(parts, std::vector<std::uint64_t>(filters, 0));
+  std::vector<std::vector<std::uint64_t>> droppedFirst(parts,
+                                                       std::vector<std::uint64_t>(filters, 0));
   std::atomic<bool> failed{false};
   std::atomic<bool> aborted{false};
   const std::uint64_t estimate = bytes / parts + 1;
@@ -672,6 +679,10 @@ bool runMerge(Merge<Key>& m, SetStore<Key>& store, ThreadPool& pool, unsigned in
         if (each) {
           for (std::size_t i = 0; i < batch.size(); i++) {
             if (foundIn[i] != 0) {
+              // (the sets go in order: the first to hold the key)
+              if (found[i] == 0) {
+                droppedFirst[p][f]++;
+              }
               found[i] = 1;
               droppedIn[p][f]++;
             }
@@ -682,6 +693,10 @@ bool runMerge(Merge<Key>& m, SetStore<Key>& store, ThreadPool& pool, unsigned in
         if (found[i] != 0) {
           dropped[p]++;
         } else {
+          // (the keys kept rise, batch after batch: the stream follows)
+          if (inter.c && !met[p] && inter.holds(batch[i])) {
+            met[p] = batch[i];
+          }
           produced[p]++;
           if (!set->add(batch[i])) {
             return false;
@@ -733,15 +748,16 @@ bool runMerge(Merge<Key>& m, SetStore<Key>& store, ThreadPool& pool, unsigned in
       if (drop) {
         continue;
       }
-      if (inter.c && !met[p] && inter.holds(k)) {
-        met[p] = k;
-      }
       if (m.filter != nullptr) {
+        // (met among the keys the filter leaves: flushBatch)
         batch.push_back(k);
         if (batch.size() >= kFilterBatch) {
           ok = flushBatch();
         }
       } else {
+        if (inter.c && !met[p] && inter.holds(k)) {
+          met[p] = k;
+        }
         produced[p]++;
         ok = set->add(k);
       }
@@ -788,9 +804,11 @@ bool runMerge(Merge<Key>& m, SetStore<Key>& store, ThreadPool& pool, unsigned in
     m.dropped += dropped[p];
   }
   m.droppedIn.assign(filters, 0);
+  m.droppedFirst.assign(filters, 0);
   for (unsigned int p = 0; p < parts; p++) {
     for (std::size_t f = 0; f < filters; f++) {
       m.droppedIn[f] += droppedIn[p][f];
+      m.droppedFirst[f] += droppedFirst[p][f];
     }
   }
   m.inputs.clear();
