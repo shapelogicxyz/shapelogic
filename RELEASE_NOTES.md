@@ -4,6 +4,18 @@ The changes in each ShapeLogic release, newest first. The installers for every
 release are on the [GitHub releases page](https://github.com/shapelogicxyz/shapelogic/releases),
 and [Install](https://shapelogic.xyz/docs/install/) says which file to download.
 
+## [ShapeLogic v2.3](https://github.com/shapelogicxyz/shapelogic/releases/tag/v2.3) (4 December 2026)
+
+### What's new
+
+- **Carry a full search on in Efficiency mode, without starting over.** A sliding search that keeps every move can grow past what the disk holds. Pause it, tick **Efficiency mode** and press **Continue**: ShapeLogic asks, tells how much disk the switch needs, and carries the search on from where it is, with only the newest moves kept at each end. The search is then a search of the relaxed puzzle, where a small piece alone in an empty cell may sit anywhere in it, so a solution may take a few more moves than the fewest, and the note says how many at most. The search that kept every move is deleted by itself once the new search no longer needs it, and the app says how much disk that freed. **Abort** during the switch keeps the paused search.
+- **Optimized paths searches take about half the disk.** A new search with **Allow Nested Slides** on a board of whole cells now stores each arrangement more compactly, and finishes a little sooner. A search paused in an earlier version is carried on as it was.
+- **A clearer Choose Search Type.** The dialog says how Optimized Paths and Efficiency Mode fit together: Efficiency mode is Optimized Paths stored in far less disk, a search begun in Optimized Paths can be switched later, and Efficiency mode is the one to start in only for a search expected to be very long.
+- **Play tab games are saved with the puzzle.** A sliding or stacking game you were playing comes back when you open the file again.
+- **The Cache Manager knows the new searches.** A carried-on search is listed as the problem's Efficiency mode search, and the search it was made from is marked as deleted by itself.
+
+Many small bug fixes and improvements.
+
 ## [ShapeLogic v2.2](https://github.com/shapelogicxyz/shapelogic/releases/tag/v2.2) (1 December 2026)
 
 ### What's new
