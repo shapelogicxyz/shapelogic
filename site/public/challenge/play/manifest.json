@@ -1,5 +1,5 @@
 {
-  "version": "2.1.0",
+  "version": "2.2.0",
   "test": false,
   "inputs": [
     "web/src/challenge/index.html",
@@ -45,5 +45,5 @@
     "web/src/renderer/shell/piece-colors.ts",
     "web/src/renderer/shell/tray-border.ts"
   ],
-  "hash": "962ef7d48f4436b181de50e209d7ec26a9cf74aa34368c9133f2791ad6ae7345"
+  "hash": "866562e3ef7452b305bc7e6fea7838fd614d120b9c5b890e4864e5466b219773"
 }
