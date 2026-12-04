@@ -594,7 +594,7 @@ stage that wrote the code at issue, never to the auditor or the writer.
 - [x] Stage 9: decision record, docs, SLIDE-SWITCH-PLAN amended — Opus 5.5, medium
 - [ ] Stage 10: the user's run on the saved search — the user
 - [x] Stage 11: optimized paths in compact keys; the switch as one pass (core, CLI, docs) — Fable 5.2, high
-- [ ] Audit D: stage 11 — Opus 5.5, a fresh agent, `/code-review high`
+- [x] Audit D: stage 11 — Opus 5.5, a fresh agent, `/code-review high`
 
 ## Running the plan: the coordinator
 
@@ -2798,6 +2798,18 @@ Runs (2026-12-03, MacBook Air M4, one at a time):
   reference screenshots unchanged; no reference screenshot changed.
 Not run: `just app-e2e` (the other specs), the C++ suites (no engine change).
 
+Audit fixes (2026-12-04, audit D): Abort's question no longer trusts what
+the app saw: after a restart the progress tells the cuts again but not the
+deletion, so a deleted paused search was promised kept. `abort()` asks
+`solve.status` for a sliding run under way and words the question by its
+`abortKeepsPaused` (`carry-text.ts` `abortKeeps`: kept, thrown, or, when
+the engine cannot be read and the app took the run for one that may keep,
+words that promise nothing: "kept only if it has not been deleted yet").
+Continue goes back to the search kept beside a refused one only while
+`resumeAdvice`'s `fullSaved` says it is saved, not on the note's words
+alone (`backToKept`). Unit tests in `carry-text.test.ts`; the runs are in
+stage 11's audit line.
+
 ## Stage 8: rehearsal at scale; the forecast
 
 The real search cannot be copied (851 GB against 412 GB free), so the
@@ -3528,6 +3540,50 @@ field would let it say minutes); the one-pass switch writes its levels one
 after the other on one thread (side by side they would take about the
 largest level's time); `--slide-carry-check` and the advice count a
 leftover's files by their size, not the disk they take.
+
+Audit fixes (2026-12-04, audit D; Opus 5.5, high): four of its findings.
+- `relaxedLevel` refuses keys that do not rise ("it could not be read, or
+  is not a whole level file", `Errc::IoError`) and a block whose first key
+  is no rank of the board's model (unrank, and the rank given back: "it
+  holds an arrangement the ranked keys cannot tell"); nothing is made and
+  the saved search is as it was. Only each block's first key is ranked:
+  every key would make the pass five times as long (Board 1 to 110 moves,
+  its switch of 117.7 million keys: 5.6 s, 28.5 s with every key, 5.9 s as
+  done), and the block's other keys are gaps that the compressed file's
+  checksum covers.
+- A search saved in the keys of before and carried on under the default
+  says why its keys are not ranked truly ("the search was saved in the
+  keys of before, and is carried on in them"), not "the board has no cell
+  model".
+- `--slide-packed-keys` (`SlideSearch::packedKeysAsked`, set by
+  `slideSearchFor`) says at Info, where the start has a search saved in
+  ranked keys, that it leaves that one alone and to carry it on without
+  the option (`--slide-trace` prints it).
+- The engine tells what Abort would do now (`solve.status`'s
+  `abortKeepsPaused`: `SolveSession::slideAbortKeepsPaused`, the run's
+  `keptFull` still saved as one, `keptFullSaved`, split from
+  `abortKeepsFull`) and whether the search that keeps every level is still
+  saved (`sliding.resumeAdvice`'s `fullSaved`: `pendingSavedNamed` with the
+  mode off); stage 7's audit line has the app's side. `docs/API.md` and
+  `api.generated.ts` made again; the contract test checks both fields.
+- Tests: the one-pass case (a level with two keys the other way round, and
+  one with key 0 before its keys: both refused, the saved search as it
+  was), the ranked default's case (the reason; the line said once beside a
+  ranked saved search, never without one), the session's Abort and
+  deletion cases (what the session says just before the abort; a session of
+  the file read again after the deletion, as after a restart: the cuts
+  told, an abort would not keep). Shown to fail without each: the rising
+  check, the rank check, the reason (7 assertions), the line (14).
+- Runs (MacBook Air M4, one at a time): the rule 4 filter in 8 shards 79 s
+  (79 expected), 270 cases passed; the `[slow]` set 328 s (330), 17 passed;
+  the 4 changed cases under the Address and UB sanitizers 40 s, clean;
+  `ctest --preset dev -R "^(contract|cli|api-docs)"` 60 s (57), 3 of 3;
+  `just regress --tier sliding` 59 s (54), 25 of 25 match; `just check` on
+  the 7 changed C++ sources 132 s, clean (with `check-names`); `just
+  app-check` 18 s (16), clean; `just app-test` 50 s (50), 1033 passed;
+  `sliding.e2e.ts` 23 s, 22 passed. Not run: TSan (no threaded code
+  changed; the new session call takes `resultsMutex_` as the run's end
+  does), `just regress-text` (no text the CLI prints by default changed).
 
 ## Audit D: stage 11
 

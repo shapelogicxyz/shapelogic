@@ -1202,6 +1202,11 @@ std::optional<sliding::SlideDiskStop> Document::solveSlideDiskStop(Id problem) c
   return it == sessions_.end() ? std::nullopt : it->second->slideDiskStop();
 }
 
+bool Document::solveAbortKeepsPaused(Id problem) const {
+  const auto it = sessions_.find(problem);
+  return it != sessions_.end() && it->second->slideAbortKeepsPaused();
+}
+
 Result<std::optional<SavedSearchInfo>> Document::savedSearch(Id problem,
                                                              const std::string& workDir) const {
   const Result<unsigned int> p = problemIndex(problem);
@@ -1250,6 +1255,21 @@ Result<sliding::SlideSavedAs> Document::slideSavedAs(
     return sliding::SlideSavedAs::None;
   }
   return sliding::pendingSavedAs(*puzzle_, puzzle_->getProblem(*p), options);
+}
+
+Result<bool> Document::slideFullSaved(Id problem, const sliding::SlidingOptions& options) const {
+  const Result<unsigned int> p = problemIndex(problem);
+  if (!p) {
+    return std::unexpected(p.error());
+  }
+  // a run writes the starts it keeps for the next one, and its search's files
+  if (!sliding::isSliding(*puzzle_) || isActive(solveState(problem))) {
+    return false;
+  }
+  sliding::SlidingOptions off = options;
+  off.efficiency = false;
+  off.windowFromSaved = false;
+  return sliding::pendingSavedNamed(*puzzle_, puzzle_->getProblem(*p), off);
 }
 
 Result<sliding::SlideCarryPlan> Document::slideCarryPlan(

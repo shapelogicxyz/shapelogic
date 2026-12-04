@@ -11060,7 +11060,7 @@ TEST_CASE("sliding: a saved search in ranked keys is carried on as the relaxed p
     // a key past every rank of the board
     levels::KeySet<std::uint64_t> bad;
     REQUIRE(bad.create(out / "bad.keys"));
-    REQUIRE(bad.add(1));
+    REQUIRE(bad.add(relaxedKeysOf(level).front()));
     REQUIRE(bad.add(~std::uint64_t{0} - 1));
     REQUIRE(bad.finish());
     bad.keepFile();
@@ -11072,6 +11072,50 @@ TEST_CASE("sliding: a saved search in ranked keys is carried on as the relaxed p
     CHECK(made.error().code == Errc::InvalidArgument);
     CHECK(made.error().message == "it holds a key that is no rank of the board");
     CHECK_FALSE(std::filesystem::exists(out / "made.keys"));
+  }
+  {
+    // (audit D) the saved level damaged: two of its keys the other way
+    // round, or a key below the board's count that is the rank of no
+    // arrangement (0: every small piece in the first cell) before its
+    // keys: refused as the sorted rewrite refuses them, nothing made, the
+    // saved search as it was
+    const std::vector<std::uint64_t> keys = relaxedKeysOf(level);
+    REQUIRE(keys.size() >= 3);
+    REQUIRE(keys.front() != 0);
+    std::vector<std::uint64_t> swapped = keys;
+    std::swap(swapped[1], swapped[2]);
+    std::vector<std::uint64_t> noRank = keys;
+    noRank.insert(noRank.begin(), 0);
+    for (const auto& [file, written, code, message] :
+         {std::tuple{"swapped.keys", swapped, Errc::IoError,
+                     "it could not be read, or is not a whole level file"},
+          std::tuple{"norank.keys", noRank, Errc::InvalidArgument,
+                     "it holds an arrangement the ranked keys cannot tell"}}) {
+      INFO(file);
+      levels::KeySet<std::uint64_t> bad;
+      REQUIRE(bad.create(out / file));
+      for (const std::uint64_t k : written) {
+        REQUIRE(bad.add(k));
+      }
+      REQUIRE(bad.finish());
+      bad.keepFile();
+      const Result<std::vector<sliding::detail::RecodedLevel>> made =
+          sliding::detail::recodeSavedLevels(g.puz, g.pr(), *g.start, nestedSearch(3),
+                                             {{out / file, out / "made.keys"}}, true, budget,
+                                             true);
+      REQUIRE_FALSE(made.has_value());
+      CHECK(made.error().code == code);
+      CHECK(made.error().message == message);
+      CHECK_FALSE(std::filesystem::exists(out / "made.keys"));
+      CHECK(snapshot(folder) == was);
+    }
+    // (the level as it is goes through)
+    const Result<std::vector<sliding::detail::RecodedLevel>> made =
+        sliding::detail::recodeSavedLevels(g.puz, g.pr(), *g.start, nestedSearch(3),
+                                           {{level, out / "made.keys"}}, true, budget, true);
+    REQUIRE(made.has_value());
+    std::filesystem::remove(out / "made.keys");
+    CHECK(snapshot(folder) == was);
   }
   // the switch itself stopped before its first level is written, and as its
   // disk fails: nothing of the search made is left, the saved search is as
@@ -11212,15 +11256,28 @@ TEST_CASE("sliding: a solve's searches from both ends of a cell board are in ran
     // carried on in them
     SlideSearch first = packed;
     first.maxDepth = depth;
+    // (audit D) with nothing saved in ranked keys, nothing said of one
+    std::vector<std::string> firstSaid;
+    first.onLog = [&](LogLevel level, const std::string& line) {
+      if (level == LogLevel::Info) {
+        firstSaid.push_back(line);
+      }
+    };
     CHECK_FALSE(findSlidePath(puz, pr, start, first).has_value());
     REQUIRE(first.saved);
     REQUIRE(foldersIn(dir) == std::set<std::string>{packedName.folder});
+    CHECK_FALSE(std::ranges::any_of(firstSaid, [](const std::string& line) {
+      return line.find("saved in ranked keys") != std::string::npos;
+    }));
     SlideSearch rest = byDefault;
     LevelSizes restLevels;
     restLevels.watch(rest);
     const std::optional<Separation> restPath = findSlidePath(puz, pr, start, rest);
     CHECK(rest.resumed);
     CHECK_FALSE(rest.rankedKeys);
+    // (audit D) why not, truly: the board has a cell model
+    CHECK(rest.unrankedWhy == "the search was saved in the keys of before, and is carried on in "
+                              "them");
     REQUIRE(restPath.has_value() == packedPath.has_value());
     if (restPath) {
       CHECK(restPath->getMoves() == packedPath->getMoves());
@@ -11242,8 +11299,22 @@ TEST_CASE("sliding: a solve's searches from both ends of a cell board are in ran
       const std::map<std::string, FileSnapshot> was = snapshot(dir / rankedName.folder);
       SlideSearch beside = packed;
       beside.maxDepth = 1;
+      // (audit D) and says so, with how to carry the saved one on
+      std::vector<std::string> besideSaid;
+      beside.onLog = [&](LogLevel level, const std::string& line) {
+        if (level == LogLevel::Info) {
+          besideSaid.push_back(line);
+        }
+      };
       CHECK_FALSE(findSlidePath(puz, pr, start, beside).has_value());
       CHECK_FALSE(beside.resumed);
+      CHECK(std::ranges::count(besideSaid,
+                               "This start has a search saved in ranked keys (" +
+                                   rankedName.folder +
+                                   "), which a search with --slide-packed-keys leaves as it is "
+                                   "and does not carry on: this one is in the keys of before, "
+                                   "beside it. Carry the saved one on without "
+                                   "--slide-packed-keys.") == 1);
       CHECK(snapshot(dir / rankedName.folder) == was);
       // (both saved now: the ranked one is the one carried on)
       SlideSearch on = byDefault;
@@ -12652,11 +12723,17 @@ TEST_CASE("sliding session: abort while a paused search is carried on in Efficie
     CHECK(pendingCarryPlan(*again, read, o.sliding).carryOn == SlideCarryOn::Relaxed);
   };
   // an abort asked of the run as the session logs a line that `starts`
-  // (on the search's thread), then abort() once the run has ended
+  // (on the search's thread), then abort() once the run has ended; what
+  // the session said an abort would do just before it was asked (audit D:
+  // solve.status's abortKeepsPaused)
   const auto abortAt = [&](const SolveOptions& options, const std::string& starts) {
     std::atomic<bool> asked{false};
+    std::atomic<bool> keeps{false};
     SolveSessionTestAccess::onLog(s, [&](LogLevel, const std::string& line) {
       if (line.find(starts) != std::string::npos) {
+        if (!asked.load()) {
+          keeps.store(s.slideAbortKeepsPaused());
+        }
         asked.store(true);
         SolveSessionTestAccess::requestAbort(s);
       }
@@ -12666,7 +12743,10 @@ TEST_CASE("sliding session: abort while a paused search is carried on in Efficie
     s.wait();
     SolveSessionTestAccess::onLog(s, nullptr);
     CHECK(asked.load());
+    CHECK(keeps.load());
     s.abort();
+    // (paused now: an abort would throw the solve away)
+    CHECK_FALSE(s.slideAbortKeepsPaused());
   };
 
   {
@@ -13041,11 +13121,15 @@ TEST_CASE("sliding session: a solve carried on in Efficiency mode deletes the pa
   // A run of `options` (Continue) with a stop asked for as the session logs
   // the first line that holds `at`: an abort (abort() once the run ended)
   // or a pause.
+  // What the session said an abort would do as the line was logged
+  // (audit D: solve.status's abortKeepsPaused) is returned.
   const auto runTo = [&](const SolveOptions& options, const std::string& at, bool abort) {
     std::atomic<bool> asked{false};
+    std::atomic<bool> keeps{false};
     SolveSessionTestAccess::onLog(s, [&](LogLevel, const std::string& line) {
       if (!asked.load() && line.find(at) != std::string::npos) {
         asked.store(true);
+        keeps.store(s.slideAbortKeepsPaused());
         if (abort) {
           SolveSessionTestAccess::requestAbort(s);
         } else {
@@ -13061,6 +13145,7 @@ TEST_CASE("sliding session: a solve carried on in Efficiency mode deletes the pa
     if (abort) {
       s.abort();
     }
+    return keeps.load();
   };
   // the problem as the file saved and read again has it
   const auto reread = [&]() {
@@ -13081,7 +13166,7 @@ TEST_CASE("sliding session: a solve carried on in Efficiency mode deletes the pa
     INFO("abort with the save that frees it written, the deletion not begun");
     const std::string full = pausedFull();
     const SavedFull was = savedFullIn(full);
-    runTo(fromSaved, kNoLongerNeeds, true);
+    CHECK(runTo(fromSaved, kNoLongerNeeds, true));
     CHECK(s.state() == SolveState::Paused);
     CHECK(s.note() == keptNote);
     CHECK(pr.getSolveState() == ProblemState::Solving);
@@ -13106,7 +13191,7 @@ TEST_CASE("sliding session: a solve carried on in Efficiency mode deletes the pa
   {
     INFO("abort after the deletion");
     const std::string full = pausedFull();
-    runTo(fromSaved, kIsDeleted, true);
+    CHECK_FALSE(runTo(fromSaved, kIsDeleted, true));
     CHECK_FALSE(std::filesystem::exists(full));
     CHECK(s.note().find("is kept as it was") == std::string::npos);
     thrownAway();
@@ -13195,6 +13280,37 @@ TEST_CASE("sliding session: a solve carried on in Efficiency mode deletes the pa
     CHECK(s.resumeRefusal(o).find("(Efficiency mode)") != std::string::npos);
     CHECK(s.resumeRefusal(efficient).empty());
     CHECK(s.resumeRefusal(fromSaved).empty());
+
+    {
+      // (audit D) the engine started again: a session of the file read
+      // again, which knows nothing of the deletion and is told again where
+      // the search made was carried on from; an abort while it runs throws
+      // the solve away, and the session says so
+      Puzzle again = reread();
+      Problem& read = again.getProblem(0);
+      SolveSession later(again, read, efficient);
+      std::atomic<bool> asked{false};
+      std::atomic<bool> carriedTold{false};
+      std::atomic<bool> keeps{true};
+      SolveSessionTestAccess::onLog(later, [&](LogLevel, const std::string& line) {
+        if (!asked.load() && line.starts_with("Carried on the saved search in ")) {
+          asked.store(true);
+          const SolveProgress now = later.progress();
+          carriedTold.store(now.slideCarriedFrom[0] + now.slideCarriedFrom[1] != 0);
+          keeps.store(later.slideAbortKeepsPaused());
+          later.pause();
+        }
+      });
+      REQUIRE(later.resume().has_value());
+      later.wait();
+      SolveSessionTestAccess::onLog(later, nullptr);
+      CHECK(asked.load());
+      CHECK(carriedTold.load());
+      CHECK(later.progress().slideFreedFolder.empty());
+      CHECK_FALSE(keeps.load());
+      REQUIRE(later.state() == SolveState::Paused);
+      CHECK(savedFolders(again, read, dir.string()) == std::vector<std::string>{carried});
+    }
 
     // on to the solution: nothing more said of it in the note, and the
     // progress still tells what was deleted

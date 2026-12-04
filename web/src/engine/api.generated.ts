@@ -1685,13 +1685,13 @@ export interface SlidingOptions {
    * a half of the path that stops for the disk (SolveProgress.slideFreed tells it, and the run's
    * note; a folder that no longer holds that saved search as it was is kept, and the note says
    * why). Until then solve.abort while such a run is under way cancels only the search made from
-   * it: the solve stays paused with that saved search. Once it is deleted solve.abort throws the
-   * solve away as ever, and solve.continue with Efficiency mode off is refused (the search it
-   * would carry on is gone). A start whose Efficiency mode search was made so is carried on with
-   * this too, and so is one made before such a search was carried on as the relaxed puzzle's
-   * (sliding.resumeAdvice's savedAs window). A start with neither is refused before anything is
-   * searched: the run pauses, the solve's note says why, and the saved search is kept. Ignored
-   * without efficiency.
+   * it: the solve stays paused with that saved search (solve.status's abortKeepsPaused tells which
+   * an abort would do). Once it is deleted solve.abort throws the solve away as ever, and
+   * solve.continue with Efficiency mode off is refused (the search it would carry on is gone). A
+   * start whose Efficiency mode search was made so is carried on with this too, and so is one made
+   * before such a search was carried on as the relaxed puzzle's (sliding.resumeAdvice's savedAs
+   * window). A start with neither is refused before anything is searched: the run pauses, the
+   * solve's note says why, and the saved search is kept. Ignored without efficiency.
    */
   windowFromSaved?: boolean;
   /**
@@ -4173,6 +4173,17 @@ export interface Methods {
        */
       savedAs: 'none' | 'full' | 'efficiency' | 'window';
       /**
+       * True when a start the paused solve keeps for its next run has a search saved with
+       * Efficiency mode off, one that keeps every level, under the name these options give it with
+       * the mode off (SlidingOptions.efficiency and windowFromSaved off, whatever they say): what
+       * solve.continue with Efficiency mode off carries on, beside whatever else is saved (savedAs
+       * full, or efficiency where a search of the mode was refused at its meeting with that saved
+       * search kept beside it: the solve's note says so). False otherwise: nothing paused or saved
+       * so, the saved search deleted (by the search made from it in Efficiency mode, or from the
+       * cache), and while the problem's run is active.
+       */
+      fullSaved: boolean;
+      /**
        * What solve.continue in Efficiency mode (these options with SlidingOptions.efficiency and
        * windowFromSaved on, whatever they say) would make of the paused solve's saved search that
        * keeps every level (savedAs full), worked out with the switch's own plan and room check,
@@ -4759,6 +4770,16 @@ export interface Methods {
        * search unreadable (solve.continue tries it again), and on other grids.
        */
       continueStartsOver: boolean;
+      /**
+       * True when solve.abort now would cancel only the search a sliding run carries on in
+       * Efficiency mode from a saved search that keeps every level, and leave the solve paused
+       * with that saved search (SlidingOptions.windowFromSaved): the run is active, its search
+       * carries such a saved search on, and that search is still saved as one, not yet deleted by
+       * the search made from it (SolveProgress.slideFreed, which a restart of the engine does not
+       * keep). What the run's end judges at the abort itself, read now: the saved search may be
+       * deleted between the two. False otherwise: solve.abort throws the solve away.
+       */
+      abortKeepsPaused: boolean;
     };
     errors: 'not_found';
   };

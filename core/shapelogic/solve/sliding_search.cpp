@@ -440,6 +440,28 @@ SlideSearchName nameOf(const SlideBoard& board, const SlideSearch& search) {
   return out;
 }
 
+// SlidingOptions::packedKeys (SlideSearch::packedKeysAsked): where the
+// start has a search saved in ranked keys, which this search neither
+// carries on nor deletes, the log says so, and how to carry it on.
+void sayRankedLeftAlone(const SlideBoard& board, const SlideSearch& search) {
+  if (!search.packedKeysAsked || !search.onLog || search.workDir.empty() || board.part) {
+    return;
+  }
+  SlideSearch byDefault = search;
+  byDefault.rankedDefault = true;
+  const SlideSearchName ranked = nameOf(board, byDefault);
+  std::error_code ec;
+  if (!ranked.rankedKeys ||
+      !std::filesystem::is_directory(std::filesystem::path(search.workDir) / ranked.folder, ec)) {
+    return;
+  }
+  search.onLog(LogLevel::Info,
+               "This start has a search saved in ranked keys (" + ranked.folder +
+                   "), which a search with --slide-packed-keys leaves as it is and does not "
+                   "carry on: this one is in the keys of before, beside it. Carry the saved "
+                   "one on without --slide-packed-keys.");
+}
+
 // ---------------------------------------------------------------------------
 // The path of a search with a window of levels (SlideSettings::window).
 //
@@ -1633,6 +1655,11 @@ SlideSearch slideSearchFor(const SlidingOptions& options, int grid) {
   SlideSearch s;
   static_cast<SlideSettings&>(s) = slideSettingsFor(options, grid);
   s.grid = options.grid > 1 ? options.grid : grid > 1 ? grid : 0;
+  if (options.packedKeys) {
+    SlidingOptions byDefault = options;
+    byDefault.packedKeys = false;
+    s.packedKeysAsked = slideSettingsFor(byDefault, grid).rankedDefault;
+  }
   return s;
 }
 
@@ -1849,6 +1876,7 @@ std::optional<Separation> findSlidePath(const Puzzle& puzzle, const Problem& pro
     // order slideAttempts gives; where a search with a window of levels
     // met, the path made of its two halves.
     const SlideBoard board{puzzle, problem, tray, cells, outlines, naming, initial, goals, stops};
+    sayRankedLeftAlone(board, search);
     searched = searchSplit(board, search, kMaxSplits, path);
     // the relaxed puzzle's path, replayed as the board's (a path made of
     // the halves of a meeting is the board's already: joinHalves)

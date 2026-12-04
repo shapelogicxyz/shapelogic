@@ -797,6 +797,12 @@ struct SlideSearch : SlideSettings {
   /// is left as it is and nothing is searched (savedUnread). Off, a saved
   /// search is thrown away.
   bool resume = true;
+  /// SlidingOptions::packedKeys took away ranked keys where they would fit
+  /// (slideSearchFor sets it where slideSettingsFor would otherwise have set
+  /// SlideSettings::rankedDefault). findSlidePath then says in the log, at
+  /// LogLevel::Info, when the start has a search saved in ranked keys, which
+  /// such a search leaves alone and does not carry on.
+  bool packedKeysAsked = false;
   /// Save the search as it runs, so that a crash loses little: a minute
   /// in, then as often as saving stays cheap (SaveCadence). Off, it is
   /// saved only when it stops. autosaveFloorSeconds is the least time

@@ -634,6 +634,10 @@ class Document {
   /// Why the problem's last sliding run paused before a level that would
   /// not fit the disk (SolveSession::slideDiskStop); empty otherwise.
   [[nodiscard]] std::optional<sliding::SlideDiskStop> solveSlideDiskStop(Id problem) const;
+  /// Whether solveAbort now would keep the paused search that keeps every
+  /// level which the problem's sliding run carries on in Efficiency mode
+  /// (SolveSession::slideAbortKeepsPaused); false without such a run.
+  [[nodiscard]] bool solveAbortKeepsPaused(Id problem) const;
   /// Whether any run, analysis or fit of the tray's placements is active
   /// (the guards of decision 0011 hold for all three).
   [[nodiscard]] bool solving() const;
@@ -677,6 +681,15 @@ class Document {
   /// problem's run is active, and on the other grids.
   [[nodiscard]] Result<sliding::SlideSavedAs> slideSavedAs(
       Id problem, const sliding::SlidingOptions& options) const;
+
+  /// Whether a start of a sliding problem's paused solve has a search saved
+  /// with Efficiency mode off, one that keeps every level, under the name
+  /// these options give it with the mode off (sliding::pendingSavedNamed,
+  /// sliding.resumeAdvice's fullSaved): what Continue with the mode off
+  /// carries on, beside whatever else is saved. False while the problem's
+  /// run is active, and on the other grids.
+  [[nodiscard]] Result<bool> slideFullSaved(Id problem,
+                                            const sliding::SlidingOptions& options) const;
 
   /// What Continue in Efficiency mode (efficiency and windowFromSaved) would
   /// make of a sliding problem's paused search that keeps every level

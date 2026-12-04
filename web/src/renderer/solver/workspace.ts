@@ -55,7 +55,8 @@ import type { View3D } from '../view3d/view.ts';
 import { problemChipStyle } from '../puzzle/counts.ts';
 import { Explorer } from '../explore/explorer.ts';
 import { Autosave } from './autosave.ts';
-import { ABORT_KEPT_FLASH, abortText, carriedFlash, freedFlash } from './carry-text.ts';
+import { ABORT_KEPT_FLASH, abortKeeps, abortText, carriedFlash, freedFlash } from './carry-text.ts';
+import type { AbortKeeps } from './carry-text.ts';
 import { LivePreview } from './live-preview.ts';
 import { SolutionPager } from './pager.ts';
 import type { SortKey } from './pager.ts';
@@ -532,11 +533,14 @@ export class SolverWorkspace {
   }
 
   /**
-   * Whether an Abort of the problem shown keeps its paused search (stage 6
-   * of docs/SLIDE-RELAXED-SWITCH-PLAN.md): a run under way carries on in
-   * Efficiency mode a saved search that keeps every level, not yet deleted
+   * Whether an Abort of the problem shown may keep its paused search (stage
+   * 6 of docs/SLIDE-RELAXED-SWITCH-PLAN.md), as the app sees it: a run under
+   * way carries on in Efficiency mode a saved search that keeps every level
    * (the run Continue launched with windowFromSaved, or one whose search was
-   * carried on so); the engine then throws only the new search away.
+   * carried on so), its deletion not seen; the engine then throws only the
+   * new search away. Only the engine knows whether that search is still
+   * there (a deletion before a restart is not told again): abort() asks it,
+   * and takes this only when it cannot.
    */
   private get abortKeepsPaused(): boolean {
     const problem = this.current;
@@ -1385,9 +1389,27 @@ export class SolverWorkspace {
     if (problem === null || !this.abortable) {
       return;
     }
-    askConfirm('Abort the solve?', abortText(this.abortKeepsPaused), 'Abort', () => {
-      void this.doAbort(problem);
-    });
+    const ask = (keeps: AbortKeeps): void => {
+      askConfirm('Abort the solve?', abortText(keeps), 'Abort', () => {
+        void this.doAbort(problem);
+      });
+    };
+    const r = this.record;
+    if (!this.sliding || r?.phase !== 'active' || !isActive(this.stateOf(problem))) {
+      ask('thrown');
+      return;
+    }
+    // a sliding run under way: whether its paused search would be kept is
+    // the engine's word
+    const mayKeep = this.abortKeepsPaused;
+    void this.store.engine.call('solve.status', { problem }).then(
+      (st) => {
+        ask(abortKeeps(st.abortKeepsPaused, mayKeep));
+      },
+      () => {
+        ask(abortKeeps(null, mayKeep));
+      },
+    );
   }
 
   private async doAbort(problem: string): Promise<void> {

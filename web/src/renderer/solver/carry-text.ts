@@ -213,14 +213,37 @@ export function freedFlash(bytes: number): string {
 }
 
 /**
- * Abort's question: `keepsPaused`, the run under way carries on in
- * Efficiency mode a saved search that keeps every level, still there,
- * which the engine keeps (stage 6's Abort): only the new search goes.
+ * What an Abort would do to the paused search a run under way carries on in
+ * Efficiency mode: keep it (only the new search goes, stage 6's Abort),
+ * throw the whole solve away, or not known (the engine could not be asked,
+ * while the app took the run for one that may keep it).
  */
-export function abortText(keepsPaused: boolean): string {
-  return keepsPaused
-    ? `Stop the search carried on in ${LABEL.efficiency} and throw it away. The paused search it was carried on from is kept as it was, and the solve stays paused: Continue carries it on again, and Abort then throws the whole solve away.`
-    : 'Stop the solve of this problem if it is running and throw away all of it: its solutions, the paused state and any saved search. This cannot be undone. Solve then starts it again from the beginning.';
+export type AbortKeeps = 'kept' | 'thrown' | 'unknown';
+
+/**
+ * Abort's answer from the engine's word (solve.status's abortKeepsPaused:
+ * the saved search still there, which the app cannot tell itself, as the
+ * deletion it saw is not told again after a restart; null: not read) and,
+ * failing that, the app's own guess (`mayKeep`: a run it launched or saw
+ * carried on so, no deletion seen).
+ */
+export function abortKeeps(engineSays: boolean | null, mayKeep: boolean): AbortKeeps {
+  if (engineSays !== null) {
+    return engineSays ? 'kept' : 'thrown';
+  }
+  return mayKeep ? 'unknown' : 'thrown';
+}
+
+/** Abort's question, by what it would do (abortKeeps). */
+export function abortText(keeps: AbortKeeps): string {
+  switch (keeps) {
+    case 'kept':
+      return `Stop the search carried on in ${LABEL.efficiency} and throw it away. The paused search it was carried on from is kept as it was, and the solve stays paused: Continue carries it on again, and Abort then throws the whole solve away.`;
+    case 'unknown':
+      return `Stop the search carried on in ${LABEL.efficiency} and throw it away. The paused search it was carried on from is kept only if it has not been deleted yet (the new search deletes it once it no longer needs it), and the solve then stays paused; if it has been, the whole solve may be thrown away. This cannot be undone.`;
+    case 'thrown':
+      return 'Stop the solve of this problem if it is running and throw away all of it: its solutions, the paused state and any saved search. This cannot be undone. Solve then starts it again from the beginning.';
+  }
 }
 
 /**
@@ -234,6 +257,23 @@ const KEPT_BESIDE = 'and so is the saved search it was made from';
 /** Whether a solve's note says the search that kept every level is kept beside a refused one. */
 export function keptBeside(note: string): boolean {
   return note.includes(KEPT_BESIDE);
+}
+
+/**
+ * Whether Continue goes back to the saved search that kept every level with
+ * Efficiency mode off: the paused solve's search is the mode's (`mode`
+ * efficiency, continueMode), the box is off, its note says that search was
+ * kept beside the refused one, and the engine says it is still saved
+ * (resumeAdvice's fullSaved: the note is not changed when it is deleted
+ * from the cache, say).
+ */
+export function backToKept(
+  mode: 'efficiency' | 'window' | 'off' | 'ask' | 'asIs',
+  boxOn: boolean,
+  note: string | null,
+  advice: Pick<ResumeAdvice, 'fullSaved'>,
+): boolean {
+  return mode === 'efficiency' && !boxOn && note !== null && keptBeside(note) && advice.fullSaved;
 }
 
 /**

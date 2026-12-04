@@ -11,7 +11,9 @@ import { describe, expect, it } from 'vitest';
 
 import {
   ABORT_KEPT_FLASH,
+  abortKeeps,
   abortText,
+  backToKept,
   carriedFlash,
   carriedMove,
   carryButtons,
@@ -46,6 +48,7 @@ const advice = (
 ): ResumeAdvice => ({
   fromStartAlone: false,
   savedAs: 'full',
+  fullSaved: true,
   carryOn,
   carry: carryOn === 'none' ? null : carry,
 });
@@ -161,9 +164,28 @@ describe('Carry On in Efficiency Mode?', () => {
     expect(freedFlash(851e9)).toBe(
       'The search that kept every level is no longer needed: deleted, 851 GB freed',
     );
-    expect(abortText(true)).toContain('The paused search it was carried on from is kept as it was');
-    expect(abortText(false)).toContain('throw away all of it');
+    expect(abortText('kept')).toContain(
+      'The paused search it was carried on from is kept as it was',
+    );
+    expect(abortText('thrown')).toContain('throw away all of it');
+    // (audit D) not known: no promise that the paused search is kept
+    const unknown = abortText('unknown');
+    expect(unknown).toContain('is kept only if it has not been deleted yet');
+    expect(unknown).toContain('the whole solve may be thrown away');
+    expect(unknown).not.toContain('is kept as it was');
     expect(ABORT_KEPT_FLASH).toContain('the paused search it was made from is kept');
+  });
+
+  it('words Abort by the engine’s word, not by what the app saw (audit D)', () => {
+    // after a restart the app sees the run carried on (slideCarriedFrom) and
+    // no deletion (slideFreed is not told again): the engine says it was
+    expect(abortKeeps(false, true)).toBe('thrown');
+    expect(abortKeeps(true, true)).toBe('kept');
+    // (the engine is the truth even where the app saw nothing to keep)
+    expect(abortKeeps(true, false)).toBe('kept');
+    // the engine not read: no promise where the app took it for one that keeps
+    expect(abortKeeps(null, true)).toBe('unknown');
+    expect(abortKeeps(null, false)).toBe('thrown');
   });
 
   it('adds to a refusal at the meeting how the kept search is carried on', () => {
@@ -176,5 +198,19 @@ describe('Carry On in Efficiency Mode?', () => {
     const other = 'Paused 12 moves deep.';
     expect(keptBeside(other)).toBe(false);
     expect(noteWithAdvice(other)).toBe(other);
+  });
+
+  it('goes back to the kept search only while the engine says it is saved (audit D)', () => {
+    const note =
+      'The saved search in /c/slide-1 could not be carried on: … It is kept as it is, and so is the saved search it was made from, in /c/slide-2.';
+    const saved = { fullSaved: true };
+    const gone = { fullSaved: false };
+    expect(backToKept('efficiency', false, note, saved)).toBe(true);
+    // the note outlives the search it names (deleted from the cache, say)
+    expect(backToKept('efficiency', false, note, gone)).toBe(false);
+    expect(backToKept('efficiency', true, note, saved)).toBe(false);
+    expect(backToKept('efficiency', false, 'Paused 12 moves deep.', saved)).toBe(false);
+    expect(backToKept('efficiency', false, null, saved)).toBe(false);
+    expect(backToKept('window', false, note, saved)).toBe(false);
   });
 });

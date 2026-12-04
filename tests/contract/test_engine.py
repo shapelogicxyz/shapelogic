@@ -1376,7 +1376,8 @@ def sliding_grid_advice(e):
     e.fails("sliding.gridAdvice", {"problem": "p999"}, "not_found")
     # no paused solve, so no saved search to carry on from the start alone
     nested = {"disassemble": True, "sliding": {"nestedSlides": True, "optimizedPaths": True}}
-    nothing = {"fromStartAlone": False, "savedAs": "none", "carryOn": "none", "carry": None}
+    nothing = {"fromStartAlone": False, "savedAs": "none", "fullSaved": False, "carryOn": "none",
+               "carry": None}
     check(e.call("sliding.resumeAdvice", {"problem": p}) == nothing, "nothing paused")
     check(e.call("sliding.resumeAdvice", {"problem": p, "options": nested}) == nothing,
           "nothing paused, with nested slides on the grid")
@@ -1444,11 +1445,13 @@ def sliding_resume_advice(e):
             p = snap["problems"][0]["id"]
             check(snap["problems"][0]["slideGrid"] == 3, "the grid it was paused with")
             check(e.call("sliding.resumeAdvice", {"problem": p, "options": nested}) ==
-                  {"fromStartAlone": True, "savedAs": "full", "carryOn": "none", "carry": None},
+                  {"fromStartAlone": True, "savedAs": "full", "fullSaved": True, "carryOn": "none",
+                   "carry": None},
                   "saved from the start alone")
             # not the search a solve without the grid looks for
             check(e.call("sliding.resumeAdvice", {"problem": p, "options": {"disassemble": True}}) ==
-                  {"fromStartAlone": False, "savedAs": "none", "carryOn": "none", "carry": None},
+                  {"fromStartAlone": False, "savedAs": "none", "fullSaved": False, "carryOn": "none",
+                   "carry": None},
                   "another search without optimized paths")
             # Efficiency mode: saved with it off; carried on in it, the search from
             # the start alone is refused (it needs one from both ends that keeps
@@ -1461,7 +1464,8 @@ def sliding_resume_advice(e):
                                                            "windowFromSaved": True}}
             for options in (efficient, from_saved):
                 check(e.call("sliding.resumeAdvice", {"problem": p, "options": options}) ==
-                      {"fromStartAlone": False, "savedAs": "full", "carryOn": "none", "carry": None},
+                      {"fromStartAlone": False, "savedAs": "full", "fullSaved": True,
+                       "carryOn": "none", "carry": None},
                       f"saved with it off {options}")
             if not again:
                 start = len(e.events)
@@ -1482,7 +1486,8 @@ def sliding_resume_advice(e):
             check(len(page["rows"]) == 1 and page["rows"][0]["moves"] == 3, f"the solution {page['rows']}")
             check(not os.listdir(tmp), "no saved search left")
             check(e.call("sliding.resumeAdvice", {"problem": p, "options": nested}) ==
-                  {"fromStartAlone": False, "savedAs": "none", "carryOn": "none", "carry": None},
+                  {"fromStartAlone": False, "savedAs": "none", "fullSaved": False, "carryOn": "none",
+                   "carry": None},
                   "nothing paused any more")
             if again:
                 # solved again in Efficiency mode: the same moves, its halves told
@@ -1544,12 +1549,14 @@ def sliding_carried_on_as_relaxed(e):
             status = e.call("solve.status", {"problem": p})
             check(status["progress"]["slideCarriedFrom"] is None and
                   status["progress"]["slideFreed"] is None, "not carried on, nothing deleted")
+            check(status["abortKeepsPaused"] is False, "paused: an abort throws it away")
             before = tree()
             full_bytes = sum(size for name, size, _ in before
                              if os.path.dirname(name) == saved[0])
             advice = e.call("sliding.resumeAdvice", {"problem": p, "options": efficient})
             carry = advice["carry"] or {}
-            check(advice["savedAs"] == "full" and advice["carryOn"] == "relaxed" and
+            check(advice["savedAs"] == "full" and advice["fullSaved"] is True and
+                  advice["carryOn"] == "relaxed" and
                   sum(carry.get("from", [])) >= 1 and carry.get("levels", 0) >= 2 and
                   carry.get("wallLevels") == 0 and carry.get("bytes", 0) > 0 and
                   # (saved in ranked keys, as a solve without the mode saves it on
@@ -1582,6 +1589,9 @@ def sliding_carried_on_as_relaxed(e):
                   f"carried on from the saved search's depths {progress['slideCarriedFrom']}")
             check(progress["slideFreed"] == {"folder": os.path.join(tmp, saved[0]), "bytes": full_bytes}
                   and full_bytes > 0, f"the saved search deleted, and told {progress['slideFreed']}")
+            check(status["abortKeepsPaused"] is False, "finished: nothing to keep")
+            check(e.call("sliding.resumeAdvice", {"problem": p, "options": nested})["fullSaved"] is False,
+                  "nothing saved with Efficiency mode off any more")
             check((status["note"] or "").endswith(
                 f" in {os.path.join(tmp, saved[0])}) is no longer needed and was deleted."),
                 f"and in the note {status['note']!r}")

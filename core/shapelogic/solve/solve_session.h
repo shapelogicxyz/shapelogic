@@ -394,6 +394,14 @@ class SolveSession {
     return slide_.savedUnread.load(std::memory_order_acquire);
   }
 
+  /// Whether an abort now would keep the paused search that keeps every
+  /// level which the run's search carries on in Efficiency mode, as the
+  /// run's end would judge it (abortKeepsFull): a run under way whose
+  /// search carries such a saved search on, that search still saved as one
+  /// (not deleted by the search made from it). False otherwise. Any thread;
+  /// it reads that search's state from the disk.
+  [[nodiscard]] bool slideAbortKeepsPaused() const;
+
   /// The solutions of the sliding solve's runs that are relaxed paths
   /// replayed on the board (as the starts met, counted since Solve). Any
   /// thread.
@@ -521,6 +529,10 @@ class SolveSession {
   /// keptFull: still there, still such a search), its start still pending;
   /// under resultsMutex_.
   [[nodiscard]] bool abortKeepsFull() const;
+  /// The part of it that holds while the run goes on: the run's search
+  /// carries such a saved search on, and it is still saved as one. Under
+  /// resultsMutex_.
+  [[nodiscard]] bool keptFullSaved() const;
   /// abort() after a run that ended on such an abort: what is left of the
   /// search with a window goes, the note says what Abort did.
   void abortKeptFull();

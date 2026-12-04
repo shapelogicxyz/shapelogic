@@ -290,14 +290,28 @@ void SolveSession::trackCarried(const Assembly& start, bool begins,
 // as one (no window, no meeting) and the problem having its start pending
 // still. Under resultsMutex_.
 bool SolveSession::abortKeepsFull() const {
-  if (!sliding_ || slide_.keptFull.empty() || problem_.getPending().empty() ||
-      problem_.getSolveState() != ProblemState::Solving) {
+  return !problem_.getPending().empty() && problem_.getSolveState() == ProblemState::Solving &&
+         keptFullSaved();
+}
+
+bool SolveSession::keptFullSaved() const {
+  if (!sliding_ || slide_.keptFull.empty()) {
     return false;
   }
   return std::ranges::all_of(slide_.keptFull, [](const sliding::SlideCarrySource& s) {
     sliding::detail::SavedSearch st;
     return sliding::detail::readState(s.full, st, true) && !st.met && st.window == 0;
   });
+}
+
+bool SolveSession::slideAbortKeepsPaused() const {
+  if (!isActive(state_.load())) {
+    return false;
+  }
+  // (not abortKeepsFull: while the run searches a start it is not pending,
+  // and the stop puts it back before the run's end judges)
+  const std::lock_guard<std::mutex> lock(resultsMutex_);
+  return keptFullSaved();
 }
 
 // abort() after a run that ended on an abort that kept the saved search

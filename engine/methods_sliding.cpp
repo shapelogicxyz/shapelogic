@@ -276,8 +276,10 @@ Reply slidingResumeAdvice(State& s, Params& p) {
   SLE_TRY(const sliding::SlideSavedAs as, s.document().slideSavedAs(problem, options.sliding));
   SLE_TRY(const sliding::SlideCarryPlan carry,
           s.document().slideCarryPlan(problem, options.sliding));
+  SLE_TRY(const bool full, s.document().slideFullSaved(problem, options.sliding));
   return Json{{"fromStartAlone", alone},
               {"savedAs", slideSavedAsName(as)},
+              {"fullSaved", full},
               {"carryOn", slideCarryOnName(carry.carryOn)},
               {"carry", slideCarryJson(carry)}};
 }

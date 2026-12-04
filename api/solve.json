@@ -111,9 +111,13 @@
           "continueStartsOver": {
             "type": "boolean",
             "description": "True when solve.continue would search a sliding problem all over again, as solve.start would: its solve is paused (in memory, or left solving by a file) with its starts waiting, none of them searched to its end, and no search of them saved in slideFolder (deleted from the cache, say, or saved in another folder); the Solver then offers Solve. False otherwise: while the problem's run is active, after a run that found a start's saved search unreadable (solve.continue tries it again), and on other grids."
+          },
+          "abortKeepsPaused": {
+            "type": "boolean",
+            "description": "True when solve.abort now would cancel only the search a sliding run carries on in Efficiency mode from a saved search that keeps every level, and leave the solve paused with that saved search (SlidingOptions.windowFromSaved): the run is active, its search carries such a saved search on, and that search is still saved as one, not yet deleted by the search made from it (SolveProgress.slideFreed, which a restart of the engine does not keep). What the run's end judges at the abort itself, read now: the saved search may be deleted between the two. False otherwise: solve.abort throws the solve away."
           }
         },
-        "required": ["state", "progress", "stats", "failure", "note", "folderFailure", "savedSearch", "continueStartsOver", "slideDiskStop"],
+        "required": ["state", "progress", "stats", "failure", "note", "folderFailure", "savedSearch", "continueStartsOver", "slideDiskStop", "abortKeepsPaused"],
         "additionalProperties": false
       },
       "errors": ["not_found"]

@@ -4974,9 +4974,11 @@ class RecodeKeep {
 // more keys than `in`. What recodeLevel makes of the same level saved in
 // other keys, to the byte where the two are written alike. On one thread.
 // What `out` came to, or why it could not be made (as recodeLevel: a stop
-// is Errc::InvalidState; a key that is no rank of the board's count is a
-// file that is not that search's). `in` is only read; nothing of `out` is
-// left where it fails. `tell` and `gate` as recodeLevel's.
+// is Errc::InvalidState; a key past the board's count, or one that is not
+// the rank of an arrangement, is a file that is not that search's,
+// Errc::InvalidArgument; keys that do not rise are a damaged file's,
+// Errc::IoError). `in` is only read; nothing of `out` is left where it
+// fails. `tell` and `gate` as recodeLevel's.
 inline Result<RecodedLevel> relaxedLevel(const SlideSpace<std::uint64_t>& from,
                                          const SlideSpace<std::uint64_t>& to,
                                          const std::filesystem::path& in,
@@ -5023,6 +5025,18 @@ inline Result<RecodedLevel> relaxedLevel(const SlideSpace<std::uint64_t>& from,
   const std::uint64_t count = board.count();
   levels::KeySet<Key>::Reader reader(source);
   std::vector<Key> keys;
+  // Each key above the one before it, as a level holds them; and the first
+  // of each block the rank of an arrangement, its rank given back (what
+  // recodeLevel's taking apart and making whole checks of every key of a
+  // file in other keys). Every key so would take five times the pass (some
+  // 200 ns a key against 50, measured on Board 1); a block's keys are its
+  // first and the gaps after it, which the file's checksum covers where it
+  // is compressed (as it is by default), so a file of another search shows
+  // at its first keys, and a damaged one fails that checksum or does not
+  // rise.
+  std::vector<int> rows(from.n);
+  bool read = false;
+  Key before = 0;
   bool any = false;
   Key last = 0;
   const std::size_t blocks = source.blocks();
@@ -5036,10 +5050,19 @@ inline Result<RecodedLevel> relaxedLevel(const SlideSpace<std::uint64_t>& from,
     if (tell != nullptr) {
       tell->done.fetch_add(keys.size(), std::memory_order_relaxed);
     }
+    if (!keys.empty() && keys[0] < count &&
+        (!board.unrank(keys[0], rows.data()) || board.rank(rows.data()) != keys[0])) {
+      return fail(Errc::InvalidArgument, "it holds an arrangement the ranked keys cannot tell");
+    }
     for (const Key k : keys) {
       if (k >= count) {
         return fail(Errc::InvalidArgument, "it holds a key that is no rank of the board");
       }
+      if (read && k <= before) {
+        return fail(Errc::IoError, "it could not be read, or is not a whole level file");
+      }
+      read = true;
+      before = k;
       const Key r = shifts ? k >> shift : k / divisor;
       if (!any || r != last) {
         if (!level.add(r)) {
@@ -5715,11 +5738,18 @@ Tabled tableSearch(const SlideBoard& b, const TableForm& form, bool savedOnly,
                                         : "the board has no cell model";
   }
   if ((search.ranked || search.rankedDefault) && !space.ranked && search.unrankedWhy.empty()) {
-    // (the tables a search from the start alone has: never ranked)
+    // (the tables a search from the start alone has: never ranked). Of the
+    // default alone, with nothing said yet: the ranked keys before these
+    // were made (a board with no cell model, or a search from the start
+    // alone, says so in nameSpace), and found nothing saved in them, so
+    // this is a search saved in the keys of before, carried on in them.
     search.unrankedWhy = space.loose ? "the stops inside a grid cell are searched as one "
                                        "(loose stops), from the start alone"
                          : search.oneEnd && !search.ranked
                              ? "the search goes from the start alone"
+                         : !search.ranked
+                             ? "the search was saved in the keys of before, and is carried on in "
+                               "them"
                              : "the board has no cell model";
   }
   if (search.onLog) {

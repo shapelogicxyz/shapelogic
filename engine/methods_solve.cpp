@@ -120,6 +120,7 @@ Reply solveStatus(State& s, Params& p) {
                                        : Json(nullptr)},
               {"savedSearch", std::move(savedJson)},
               {"continueStartsOver", startsOver},
+              {"abortKeepsPaused", d.solveAbortKeepsPaused(problem)},
               {"slideDiskStop", diskStop ? Json{{"needBytes", diskStop->needBytes},
                                                 {"freeBytes", diskStop->freeBytes},
                                                 {"byLimit", diskStop->byLimit},

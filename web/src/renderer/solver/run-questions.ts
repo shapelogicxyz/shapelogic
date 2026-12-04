@@ -29,7 +29,7 @@ import {
   useOffloadWhenFull,
 } from '../shell/settings.ts';
 import { flash, reportError } from '../shell/status.ts';
-import { carryButtons, carryQuestion, keptBeside, noteWithAdvice } from './carry-text.ts';
+import { backToKept, carryButtons, carryQuestion, noteWithAdvice } from './carry-text.ts';
 import type { ResumeAdvice } from './carry-text.ts';
 import { LABEL } from './option-text.ts';
 import { offloadOfferText } from './offload-offer.ts';
@@ -263,10 +263,11 @@ export class RunQuestions {
     const boxOn = options.sliding?.efficiency === true && options.sliding.optimizedPaths === true;
     const mode = continueMode(advice.savedAs, boxOn);
     // a search of the mode refused at its meeting while the search that kept
-    // every level it was made from is still there (its note says so): with
-    // the box off that one is carried on, as the engine allows
-    const backToKept = mode === 'efficiency' && !boxOn && note !== null && keptBeside(note);
-    if (backToKept) {
+    // every level it was made from is still there (its note says so, and
+    // the engine that it is saved): with the box off that one is carried
+    // on, as the engine allows
+    const toKept = backToKept(mode, boxOn, note, advice);
+    if (toKept) {
       o = withEfficiency(options, false);
       flash(
         `Carried on with ${LABEL.efficiency} off: the paused search that kept every level`,
@@ -296,7 +297,7 @@ export class RunQuestions {
       }
     }
     if (
-      !backToKept &&
+      !toKept &&
       o.sliding?.efficiency !== options.sliding?.efficiency &&
       advice.savedAs !== 'full'
     ) {
