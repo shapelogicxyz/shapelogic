@@ -21,8 +21,11 @@
 // met (Efficiency mode), it goes no deeper: the row of the move under way
 // says which half of the path is being made, how deep that half's search
 // is and for how long it has run (SolveProgress.slideHalf), and no moves
-// to come are estimated. It goes when the solve is through and the
-// solution shows.
+// to come are estimated. A search carried on in Efficiency mode from one
+// that kept every level says from which move (SolveProgress.
+// slideCarriedFrom), and while that switch writes the saved search's levels
+// again, the row of the move under way says which (slideRewrite). It goes
+// when the solve is through and the solution shows.
 // DOM-free (HTML strings of numbers and fixed words, nothing to escape),
 // for the unit tests.
 
@@ -122,9 +125,40 @@ export const PICKING_UP = 'Picking up the saved search…';
 export const PICKING_UP_NOTE =
   'This usually takes only a few seconds. In the later moves of a big solve it can occasionally take 2 to 10 minutes or more.';
 
-/** "Picking up the saved search… 47 s": with how long it has taken so far, counted in seconds. */
-export function pickingUpText(ms: number): string {
-  return `${PICKING_UP} ${counterText(ms)}`;
+/** The level a Continue in Efficiency mode writes again from a search that keeps every level (SolveProgress.slideRewrite). */
+export type SlideRewrite = NonNullable<SolveProgress['slideRewrite']>;
+
+/**
+ * "Writing level 3 of 10 again (level 102 of the saved search’s start
+ * end)…": the switch to Efficiency mode writing the saved search's newest
+ * levels again in the keys of the search it makes.
+ */
+export function rewriteText(r: SlideRewrite): string {
+  return `Writing level ${String(Math.min(r.written + 1, r.levels))} of ${String(r.levels)} again (level ${String(r.level)} of the saved search’s ${r.end} end)…`;
+}
+
+/** What is said beside it. */
+export const REWRITE_NOTE =
+  'Before a search that kept every level goes on in Efficiency mode, its newest levels are read and written again in the keys of the new search. Deep in a big solve this can take hours.';
+
+/**
+ * "Picking up the saved search… 47 s": with how long it has taken so far,
+ * counted in seconds; while the switch to Efficiency mode writes the saved
+ * search's levels again (`rewrite`), which level.
+ */
+export function pickingUpText(ms: number, rewrite: SlideRewrite | null = null): string {
+  return `${rewrite === null ? PICKING_UP : rewriteText(rewrite)} ${counterText(ms)}`;
+}
+
+/**
+ * " Carried on in Efficiency mode from move 208.": a search carried on as
+ * the relaxed puzzle's from a saved search that kept every level, so many
+ * moves deep at each end (SolveProgress.slideCarriedFrom); empty otherwise.
+ */
+export function carriedText(from: readonly [number, number] | null): string {
+  return from === null
+    ? ''
+    : ` Carried on in Efficiency mode from move ${(from[0] + from[1]).toLocaleString('en-US')}.`;
 }
 
 /** The part of the move under way that visits no arrangement (SolveProgress.slidePhase). */
@@ -222,7 +256,10 @@ export function performanceHtml(
   pickingUpMs: number | null = null,
   phase: SlidePhase | null = null,
   half: SlideHalf | null = null,
+  rewrite: SlideRewrite | null = null,
+  carriedFrom: readonly [number, number] | null = null,
 ): string {
+  const carried = carriedText(carriedFrom);
   // the moves searched before the times were kept (a paused solve opened
   // from a file without them): no time, and no part in the estimates
   const firstTimed = f.levelMs.findIndex((ms) => ms !== null);
@@ -246,10 +283,10 @@ export function performanceHtml(
     if (half !== null) {
       // the ends met: no move runs, the path's halves are searched
       const part = phase === null ? '' : ` ${phaseText(phase, f.depth + 1, true)}`;
-      return `<b>Performance Analysis</b>${done}${notKept} ${halfText(half, f.depth)}${part}`;
+      return `<b>Performance Analysis</b>${done}${carried}${notKept} ${halfText(half, f.depth)}${part}`;
     }
     const part = phase === null ? '' : ` ${phaseText(phase, f.depth + 1)}`;
-    return `<b>Performance Analysis</b>${done}${notKept}${running}${part}${pickingUpMs === null ? '' : ` ${pickingUpText(pickingUpMs)}`}${why}`;
+    return `<b>Performance Analysis</b>${done}${carried}${notKept}${running}${part}${pickingUpMs === null ? '' : ` ${pickingUpText(pickingUpMs, rewrite)}`}${why}`;
   }
   const growth = `Each move takes about ${f.growth.toFixed(2)}× as long as the one before.`;
   const from = paused ? 'Once continued' : 'Remaining';
@@ -268,14 +305,14 @@ export function performanceHtml(
         ? ''
         : `<tr class="slv-perf-phase" title="${PHASE_NOTE}"><td></td><td colspan="2">${phaseText(phase, f.depth + 1, true)}</td></tr>`;
     return (
-      `<b>Performance Analysis</b>${growth}${notKept}` +
+      `<b>Performance Analysis</b>${growth}${carried}${notKept}` +
       `<table class="slv-perf-t"><thead><tr><th title="How many moves deep">Move</th><th title="How long that one move took">Time</th><th title="How long until the search is that deep">${from}</th></tr></thead><tbody>${done}${now}${part}</tbody></table>`
     );
   }
   const [time, left] = liveCells(f, elapsedMs);
   const now =
     pickingUpMs !== null
-      ? `<tr class="slv-perf-now picking" data-depth="${String(f.depth + 1)}"><td>${String(f.depth + 1)}</td><td colspan="2">${pickingUpText(pickingUpMs)}</td></tr>`
+      ? `<tr class="slv-perf-now picking" data-depth="${String(f.depth + 1)}"><td>${String(f.depth + 1)}</td><td colspan="2">${pickingUpText(pickingUpMs, rewrite)}</td></tr>`
       : row(
           `slv-perf-now${left.startsWith('−') ? ' over' : ''}${phase === null ? '' : ' phased'}`,
           f.depth + 1,
@@ -294,7 +331,7 @@ export function performanceHtml(
     .map((e) => row('', e.depth, durationText(e.levelMs), durationText(e.fromNowMs)))
     .join('');
   return (
-    `<b>Performance Analysis</b>${growth}${notKept}` +
+    `<b>Performance Analysis</b>${growth}${carried}${notKept}` +
     `<table class="slv-perf-t"><thead><tr><th title="How many moves deep">Move</th><th title="How long that one move will take">Time</th><th title="How long until the search is that deep">${from}</th></tr></thead><tbody>${done}${now}${part}${rows}</tbody></table>`
   );
 }

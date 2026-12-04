@@ -4,7 +4,8 @@
 // sliding or stacking run's note at its end, with Full Search after
 // optimized paths found nothing (decision 0029); at Solve, the search type
 // (full, optimized paths, Efficiency mode); at Continue, the mode the paused search was saved in
-// (Efficiency mode), whether to carry one saved with it off on in it, and
+// (Efficiency mode), whether to carry one saved with it off on in it (as
+// the relaxed puzzle where the board has one, carry-text.ts), and
 // whether to carry on a search an earlier version saved from the start
 // alone (decision 0033); after a run's end,
 // what to do when the cache folder cannot be written (decision 0028); and
@@ -14,14 +15,22 @@
 // What an answer does (a new run, Continue, Abort) is the workspace's,
 // through `RunQuestionsHost`.
 
-import type { Methods, SolveOptions } from '../../engine/api.generated.ts';
+import type { SolveOptions } from '../../engine/api.generated.ts';
 import { EngineError } from '../../engine/errors.ts';
 import type { Store } from '../state/store.ts';
 import { askChoice, tell, VIEW_LOGS } from '../shell/dialog.ts';
 import type { DialogButton } from '../shell/dialog.ts';
 import { prefs } from '../shell/prefs.ts';
-import { chooseCacheFolder, chooseOffloadFolder, useOffloadWhenFull } from '../shell/settings.ts';
+import {
+  chooseCacheFolder,
+  chooseOffloadFolder,
+  openSettings,
+  useCacheFreeSpace,
+  useOffloadWhenFull,
+} from '../shell/settings.ts';
 import { flash, reportError } from '../shell/status.ts';
+import { carryButtons, carryQuestion, keptBeside, noteWithAdvice } from './carry-text.ts';
+import type { ResumeAdvice } from './carry-text.ts';
 import { LABEL } from './option-text.ts';
 import { offloadOfferText } from './offload-offer.ts';
 import type { OffloadPlace, SlideDiskStop } from './offload-offer.ts';
@@ -30,9 +39,6 @@ import { searchTypeText } from './search-type.ts';
 import type { SearchType } from './search-type.ts';
 import { continueMode, withEfficiency } from './settings.ts';
 import type { Family } from './settings.ts';
-
-/** What sliding.resumeAdvice says of a paused solve's saved search. */
-type ResumeAdvice = Methods['sliding.resumeAdvice']['result'];
 
 /** What the questions read of the workspace, and the runs an answer starts. */
 export interface RunQuestionsHost {
@@ -96,7 +102,7 @@ export class RunQuestions {
           return;
         }
       }
-      tell(st.note, noteIsTrouble(st.note));
+      tell(noteWithAdvice(st.note), noteIsTrouble(st.note));
     } catch (e) {
       if (!(e instanceof EngineError) || e.errc !== 'not_found') {
         reportError(e, 'The solver’s note could not be read');
@@ -209,18 +215,23 @@ export class RunQuestions {
    * it was saved in: Efficiency mode on or off as its saved search was made,
    * whatever the box says now. One saved with the mode off, Continue with
    * the box on, asks whether to carry it on in the mode (windowFromSaved:
-   * made from the saved search, which is kept) or as it was; not one an
-   * earlier version saved from the start alone, which the mode cannot take
-   * up. And a search an earlier version saved from the start alone, where a
-   * new search would go from both ends (decision 0033), asks whether to
-   * carry it on so, saying that Abort, then Solve, uses the far faster
-   * search.
+   * made from the saved search, as the relaxed puzzle where the board has
+   * one, the saved search deleted by the new search once it no longer
+   * needs it: askEfficiency) or as it was; not one an earlier version saved
+   * from the start alone, which the mode cannot take up. One of the mode
+   * whose path was refused with that saved search still beside it (its
+   * note says so) goes back to that one with the box off. And a search an
+   * earlier version saved from the start alone, where a new search would go
+   * from both ends (decision 0033), asks whether to carry it on so, saying
+   * that Abort, then Solve, uses the far faster search.
    */
   async askContinue(problem: string, options: SolveOptions): Promise<SolveOptions | null> {
     // paused because the next move did not fit the cache disk, and the
     // offload folder is not used for it yet: offered first (decision 0051)
+    let note: string | null = null;
     try {
       const st = await this.host.store.engine.call('solve.status', { problem });
+      note = st.note;
       const info = st.slideDiskStop?.offload === true ? await window.slApp.offloadFolder() : null;
       if (
         st.slideDiskStop?.offload === true &&
@@ -249,11 +260,19 @@ export class RunQuestions {
     let o = options;
     // (the mode plays a part only with nested slides, which solveOptions
     // asks of it, and on a grid: optimized paths)
-    const mode = continueMode(
-      advice.savedAs,
-      options.sliding?.efficiency === true && options.sliding.optimizedPaths === true,
-    );
-    if (mode === 'efficiency' || mode === 'window') {
+    const boxOn = options.sliding?.efficiency === true && options.sliding.optimizedPaths === true;
+    const mode = continueMode(advice.savedAs, boxOn);
+    // a search of the mode refused at its meeting while the search that kept
+    // every level it was made from is still there (its note says so): with
+    // the box off that one is carried on, as the engine allows
+    const backToKept = mode === 'efficiency' && !boxOn && note !== null && keptBeside(note);
+    if (backToKept) {
+      o = withEfficiency(options, false);
+      flash(
+        `Carried on with ${LABEL.efficiency} off: the paused search that kept every level`,
+        4000,
+      );
+    } else if (mode === 'efficiency' || mode === 'window') {
       o = withEfficiency(options, true, mode === 'window');
     } else if (mode === 'off' || mode === 'ask') {
       o = withEfficiency(options, false);
@@ -267,7 +286,7 @@ export class RunQuestions {
       }
       advice = off;
       if (!off.fromStartAlone) {
-        const inMode = await this.askEfficiency();
+        const inMode = await this.askEfficiency(off, () => advise(o));
         if (inMode === null) {
           return null;
         }
@@ -276,7 +295,11 @@ export class RunQuestions {
         }
       }
     }
-    if (o.sliding?.efficiency !== options.sliding?.efficiency && advice.savedAs !== 'full') {
+    if (
+      !backToKept &&
+      o.sliding?.efficiency !== options.sliding?.efficiency &&
+      advice.savedAs !== 'full'
+    ) {
       flash(
         `Carried on with ${LABEL.efficiency} ${o.sliding?.efficiency === true ? 'on' : 'off'}, as the paused search was saved`,
         4000,
@@ -315,32 +338,48 @@ export class RunQuestions {
   }
 
   /**
-   * Continue with Efficiency mode on, of a search saved with it off: true to
-   * carry it on in the mode (made from the saved search, which is kept),
-   * false to carry it on as it was, null when canceled.
+   * Continue with Efficiency mode on, of a search saved with it off
+   * (docs/SLIDE-RELAXED-SWITCH-PLAN.md, stage 7): what the mode would make
+   * of it, from resumeAdvice's carryOn and carry (`first`; `again` asks
+   * once more): true to carry it on in the mode, false to carry it on as it
+   * was, null when canceled. With no room for the levels it writes again,
+   * the mode is grayed and, where the disk has the room, Use Free Space
+   * holds the cache disk by the free space left and asks again, or Disk
+   * Settings… opens the disk's settings.
    */
-  private async askEfficiency(): Promise<boolean | null> {
-    const k = await askChoice(
-      'efficiencyFromSaved',
-      'Carry On in Efficiency Mode?',
-      `This solve was paused with ${LABEL.efficiency} off. Its saved search can be carried on in ${LABEL.efficiency} from where it is: its newest moves start the new search (linked to their files where the disk allows, else written again, which takes a while), and from then on the search keeps only its newest moves on disk and finds the path in two halves. A small piece is not let be anywhere in its cell, since the saved moves tell every stop apart, so the solution has as many moves as the saved search would find.\n\nThe saved search is kept as it is, beside the new one, until the solve ends or you delete it in View ▸ Manage Cache and Autosave Files, which frees its disk space.\n\nCarry On as It Was continues the saved search with ${LABEL.efficiency} off.`,
-      [
-        { key: 'cancel', label: 'Cancel', tip: 'Leave the solve paused' },
-        {
-          key: 'asItWas',
-          label: 'Carry On as It Was',
-          tip: `Continue the saved search with ${LABEL.efficiency} off`,
-        },
-        {
-          key: 'efficiency',
-          label: LABEL.efficiency,
-          kind: 'pri',
-          default: true,
-          tip: `Carry the saved search on in ${LABEL.efficiency}, keeping it as it is`,
-        },
-      ],
-    );
-    return k === null || k === 'cancel' ? null : k === 'efficiency';
+  private async askEfficiency(
+    first: ResumeAdvice,
+    again: () => Promise<ResumeAdvice | null>,
+  ): Promise<boolean | null> {
+    let advice = first;
+    for (;;) {
+      const gen = this.host.store.generation;
+      const use = await window.slApp.cacheUse().catch(() => null);
+      const q = carryQuestion(advice, { by: prefs.slideDiskBy, free: use?.free ?? null });
+      const k = await askChoice('efficiencyFromSaved', q.title, q.text, carryButtons(q));
+      if (gen !== this.host.store.generation) {
+        return null;
+      }
+      if (k === 'freeSpace') {
+        try {
+          await useCacheFreeSpace();
+        } catch (e) {
+          reportError(e, 'The setting was not taken');
+          return null;
+        }
+        const next = await again();
+        if (next === null) {
+          return null;
+        }
+        advice = next;
+        continue;
+      }
+      if (k === 'settings') {
+        openSettings('perf');
+        return null;
+      }
+      return k === null || k === 'cancel' ? null : k === 'efficiency';
+    }
   }
 
   /**

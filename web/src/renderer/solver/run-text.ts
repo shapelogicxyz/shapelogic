@@ -28,6 +28,8 @@ import {
   phaseText,
   PICKING_UP_NOTE,
   pickingUpText,
+  REWRITE_NOTE,
+  rewriteText,
 } from './performance.ts';
 import type { SlideHalf, SlidePhase } from './performance.ts';
 import { solverLabel } from './settings.ts';
@@ -120,7 +122,10 @@ export function emptyText(v: RunView): string {
   if (isActive(state)) {
     const picking = v.pickingUpMs;
     if (picking !== null) {
-      return `${pickingUpText(picking)}\n${PICKING_UP_NOTE}`;
+      const rewrite = v.record?.progress?.slideRewrite ?? null;
+      return rewrite !== null
+        ? `${pickingUpText(picking, rewrite)}\n${REWRITE_NOTE}`
+        : `${pickingUpText(picking)}\n${PICKING_UP_NOTE}`;
     }
     const phase = v.slidePhase;
     const half = v.slideHalf;
@@ -277,9 +282,20 @@ export function details(v: RunView): string {
     // what keeps it from stopping at once
     const stopping = g.stage === 'stopping';
     if (g.stage === 'search' || (stopping && v.family !== 'brick')) {
+      // the switch to Efficiency mode writing the saved search's levels again
+      // (`?? null`: a progress recorded before the field)
+      const rewrite = g.slideRewrite ?? null;
+      if (v.sliding && rewrite !== null) {
+        const rw = rewriteText(rewrite);
+        return stopping ? `${rw} ${stopDetails(g, v.family, savingFor(v, r))}` : rw;
+      }
       const what = v.stacking
         ? stackingDetails(g.panexSearch, g.searched, g.searchDepth, g.searchTraced)
-        : slidingDetails(g.searched, g.searchDepth);
+        : slidingDetails(
+            g.searched,
+            g.searchDepth,
+            v.sliding ? (g.slideCarriedFrom ?? null) : null,
+          );
       // between moves: what the search does that visits nothing; once the
       // two ends met, the half of the path it makes
       const half = v.sliding ? g.slideHalf : null;
@@ -308,7 +324,14 @@ export function details(v: RunView): string {
   const p = v.problem;
   return p === null
     ? ''
-    : savedDetails(v.family, p.searched, p.searchDepth, p.triedApart, p.state === 'solving');
+    : savedDetails(
+        v.family,
+        p.searched,
+        p.searchDepth,
+        p.triedApart,
+        p.state === 'solving',
+        g?.slideCarriedFrom ?? null,
+      );
 }
 
 /** A count for the Details line: "999,999", then "125.3 million", "23.53 billion"… (mainwindow.cpp's shortCount). */
@@ -396,9 +419,21 @@ export function prepareDetails(
  * The Details line while a sliding search runs (the engine's activity is
  * empty there): the original's "N moves deep. Scanned N arrangements."
  * without the search's name, and without the depth before the full
- * search's first move.
+ * search's first move. A search carried on in Efficiency mode as the
+ * relaxed puzzle's from a saved search that kept every level (`carriedFrom`,
+ * SolveProgress.slideCarriedFrom: each end's depth there) says from which
+ * move, and that its count is of two kinds: the board's arrangements up to
+ * that move, the relaxed puzzle's after it.
  */
-export function slidingDetails(searched: number, depth: number): string {
+export function slidingDetails(
+  searched: number,
+  depth: number,
+  carriedFrom: readonly [number, number] | null = null,
+): string {
+  if (carriedFrom !== null) {
+    const from = shortCount(carriedFrom[0] + carriedFrom[1]);
+    return `${shortCount(depth)} moves deep, carried on in Efficiency mode from move ${from}. Scanned ${shortCount(searched)} arrangements: the board’s to move ${from}, the relaxed puzzle’s after it.`;
+  }
   return depth > 0
     ? `${shortCount(depth)} moves deep. Scanned ${shortCount(searched)} arrangements.`
     : `Scanned ${shortCount(searched)} arrangements.`;
@@ -449,7 +484,9 @@ export function stopDetails(
  * through, as kept in the file (mainwindow.cpp's finishedActivity without
  * its "Finished.", a stacking search's as it shows while it runs); empty
  * when nothing is known. `open`: the solve is not through (paused, or so
- * in the file), and a sliding one says what it said while it ran.
+ * in the file), and a sliding one says what it said while it ran (with the
+ * move it was carried on in Efficiency mode from, `carriedFrom`, while the
+ * last run's progress tells it).
  */
 export function savedDetails(
   family: Family,
@@ -457,12 +494,13 @@ export function savedDetails(
   depth: number,
   apart: number,
   open = false,
+  carriedFrom: readonly [number, number] | null = null,
 ): string {
   if (family === 'stacking') {
     return searched > 0 || depth > 0 ? stackingSearched(searched, depth) : '';
   }
   if (family === 'sliding' && open) {
-    return searched > 0 || depth > 0 ? slidingDetails(searched, depth) : '';
+    return searched > 0 || depth > 0 ? slidingDetails(searched, depth, carriedFrom) : '';
   }
   const what = family === 'sliding' ? 'arrangements' : 'search steps';
   const parts: string[] = [];

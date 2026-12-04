@@ -222,7 +222,10 @@
      "slidePickingUp": false,
      "slidePickingUpMs": 0,
      "slidePhase": null,
-     "slideHalf": null
+     "slideHalf": null,
+     "slideCarriedFrom": null,
+     "slideRewrite": null,
+     "slideFreed": null
     }
    }
   },
@@ -250,7 +253,7 @@
     "state": "finished",
     "progress": {
      "stage": "done",
-     "elapsedMs": 59,
+     "elapsedMs": 60,
      "usedMs": 0,
      "piece": 0,
      "pieces": 0,
@@ -280,7 +283,10 @@
      "slidePickingUp": false,
      "slidePickingUpMs": 0,
      "slidePhase": null,
-     "slideHalf": null
+     "slideHalf": null,
+     "slideCarriedFrom": null,
+     "slideRewrite": null,
+     "slideFreed": null
     }
    }
   },

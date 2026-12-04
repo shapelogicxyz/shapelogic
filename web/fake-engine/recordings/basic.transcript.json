@@ -1695,7 +1695,7 @@
    "assemblies": 1,
    "solutions": 1,
    "saved": 1,
-   "timeMs": 29,
+   "timeMs": 21,
    "searched": 1866,
    "searchDepth": 0,
    "triedApart": 1,
@@ -2341,7 +2341,10 @@
      "slidePickingUp": false,
      "slidePickingUpMs": 0,
      "slidePhase": null,
-     "slideHalf": null
+     "slideHalf": null,
+     "slideCarriedFrom": null,
+     "slideRewrite": null,
+     "slideFreed": null
     }
    }
   },
@@ -2369,8 +2372,8 @@
     "state": "finished",
     "progress": {
      "stage": "done",
-     "elapsedMs": 60,
-     "usedMs": 29,
+     "elapsedMs": 56,
+     "usedMs": 21,
      "piece": 0,
      "pieces": 0,
      "prepare": null,
@@ -2399,7 +2402,10 @@
      "slidePickingUp": false,
      "slidePickingUpMs": 0,
      "slidePhase": null,
-     "slideHalf": null
+     "slideHalf": null,
+     "slideCarriedFrom": null,
+     "slideRewrite": null,
+     "slideFreed": null
     }
    }
   },

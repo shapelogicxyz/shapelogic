@@ -443,7 +443,7 @@ kbd{font:calc(11px + var(--fs))/1 ui-monospace,Menlo,Consolas,monospace;border:1
 .sdrawer .tree{display:flex;gap:4px;flex-wrap:wrap}.sdrawer .tree i{display:block;height:calc(20px + var(--fh));border-radius:5px;background:var(--panel2);border:1px solid var(--line);min-width:22px;padding:0 6px;font-size:calc(10.5px + var(--fs));font-style:normal;line-height:18px;color:var(--muted)}.sdrawer .tree i.on{background:var(--accent);border-color:var(--accent);color:#fff}
 .cfm-scrim{position:absolute;inset:0;background:rgba(15,20,30,.38);display:grid;place-items:center;z-index:80}
 .cfm{width:400px;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px 18px 14px;box-shadow:0 18px 50px rgba(15,20,30,.3)}
-.cfm h3{margin:0 0 6px;font-size:calc(15px + var(--fs))}.cfm p{margin:0 0 14px;color:var(--muted);line-height:1.5}.cfm .bt{display:flex;justify-content:flex-end;gap:8px}
+.cfm h3{margin:0 0 6px;font-size:calc(15px + var(--fs))}.cfm p{margin:0 0 14px;color:var(--muted);line-height:1.5;overflow-wrap:break-word}.cfm .bt{display:flex;justify-content:flex-end;gap:8px}
 /* View Logs (dialog.ts: VIEW_LOGS) at the left of a warning's buttons; a dialog's line at the bottom left (`foot`) */
 .cfm .bt [data-x="viewLogs"]{margin-right:auto}
 .cfm .bt:has(.dlg-foot){flex-wrap:wrap;align-items:center}

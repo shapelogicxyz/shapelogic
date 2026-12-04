@@ -20,8 +20,15 @@ describe('Choose Search Type', () => {
     );
     expect(t).toContain('Optimized Paths: every piece stops only on the grid');
     expect(t).toContain('(678 places)');
-    expect(t).toContain('Efficiency Mode: optimized paths, made for long searches');
+    // how the types fit together: the mode is optimized paths in less disk,
+    // with the relaxed puzzle, switched to later from where a search is
+    expect(t).toContain(
+      'Efficiency Mode: optimized paths stored in far less disk, for a puzzle whose every piece has a goal, with the relaxed puzzle for a little more depth.',
+    );
     expect(t).toContain('the note says how many at most');
+    expect(t).toContain(
+      'A search begun with Optimized Paths can be carried on in Efficiency mode later from where it is (Continue with Efficiency mode ticked), at little cost: so Efficiency mode is the one to start in only for a search expected to be very long. Once in it, a search cannot go back.',
+    );
     expect(t).toContain('Automatically use optimized paths');
     expect(t).not.toContain('needs Allow Nested Slides');
   });
@@ -32,6 +39,7 @@ describe('Choose Search Type', () => {
       true,
     );
     expect(t).not.toContain('Efficiency Mode:');
+    expect(t).not.toContain('carried on in Efficiency mode later');
     expect(t).toContain(
       'Efficiency mode, for long searches that would fill the disk, needs Allow Nested Slides.',
     );

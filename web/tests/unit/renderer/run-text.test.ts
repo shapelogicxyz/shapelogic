@@ -182,6 +182,67 @@ describe('run-text', () => {
     );
   });
 
+  it('says a search carried on in Efficiency mode, and the levels its switch writes again', () => {
+    // carried on as the relaxed puzzle's from 104 + 104 moves: the move, and
+    // the count's two kinds
+    const record = running({
+      stage: 'search',
+      searched: 141_000_000_000,
+      searchDepth: 212,
+      slidePhase: null,
+      slideHalf: null,
+      slideRewrite: null,
+      slideCarriedFrom: [104, 104],
+    });
+    expect(details(view({ sliding: true, family: 'sliding', record }))).toBe(
+      '212 moves deep, carried on in Efficiency mode from move 208. Scanned 141.00 billion arrangements: the board’s to move 208, the relaxed puzzle’s after it.',
+    );
+    // paused: the last run's progress still tells it
+    const paused = { ...record, phase: 'none', state: 'paused' } as SolveRecord;
+    expect(
+      details(
+        view({
+          sliding: true,
+          family: 'sliding',
+          record: paused,
+          problem: summary({ state: 'solving', searched: 141_000_000_000, searchDepth: 212 }),
+        }),
+      ),
+    ).toBe(
+      '212 moves deep, carried on in Efficiency mode from move 208. Scanned 141.00 billion arrangements: the board’s to move 208, the relaxed puzzle’s after it.',
+    );
+    // the switch writing the saved search's levels again
+    const rewrite = { end: 'start' as const, level: 104, written: 0, levels: 10 };
+    const writing = running({
+      stage: 'search',
+      searched: 140_954_178_084,
+      searchDepth: 208,
+      slidePhase: null,
+      slideHalf: null,
+      slideRewrite: rewrite,
+      slideCarriedFrom: null,
+    });
+    expect(details(view({ sliding: true, family: 'sliding', record: writing }))).toBe(
+      'Writing level 1 of 10 again (level 104 of the saved search’s start end)…',
+    );
+    expect(
+      emptyText(view({ record: writing, pickingUpMs: 12_000, stateOf: () => 'assembling' })),
+    ).toBe(
+      'Writing level 1 of 10 again (level 104 of the saved search’s start end)… 12 s\nBefore a search that kept every level goes on in Efficiency mode, its newest levels are read and written again in the keys of the new search. Deep in a big solve this can take hours.',
+    );
+    // a progress recorded before the fields (the fake engine's): as before
+    const older = running({
+      stage: 'search',
+      searched: 5_000,
+      searchDepth: 58,
+      slidePhase: null,
+      slideHalf: null,
+    });
+    expect(details(view({ sliding: true, family: 'sliding', record: older }))).toBe(
+      '58 moves deep. Scanned 5,000 arrangements.',
+    );
+  });
+
   it('draws the tag and the empty scene', () => {
     expect(emptyText(view())).toBe('Run the solver to see solutions here');
     expect(emptyText(view({ pager: { total: 3 } }))).toBe(

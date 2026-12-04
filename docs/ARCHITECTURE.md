@@ -542,7 +542,7 @@ Files in `web/src/engine/`:
 Files in `web/src/main/`:
 - `app-ipc.ts`: `window.slApp`'s main side: `installAppIpc` over the groups in `ipc/`, `AppIpcHost` their interfaces joined.
 - `app-log.ts`: the app's log file (`logs/shapelogic.log`; one handle, a tick's lines written together), its rotation and the Log File Manager's pages; the engines' stderr and protocol problems in it.
-- `cache-files.ts`: View ▸ Manage Cache and Autosave Files: the items (a search kept with Efficiency mode off an item apart from the mode's, by their `state.bin` signatures; a search's folders in offload folders part of its item, or one of their own when it is gone), `CacheLinks`.
+- `cache-files.ts`: View ▸ Manage Cache and Autosave Files: the items (a search kept with Efficiency mode off an item apart from the mode's, by their `state.bin` signatures, said to be deleted by itself while the mode's state names it, `sourceNamed`; a deletion of it cut short, `state.deleting`; a search's folders in offload folders part of its item, or one of their own when it is gone), `CacheLinks`.
 - `cache-folder.ts`: the cache folder (`CacheFolderManager`): the engines' `slideFolder` and `panexFolder`, moves and deletes.
 - `offload-folder.ts`: the offload folder (`OffloadFolderManager`, decision 0050): the engines' `slideOffloadFolder`, chosen or turned off, the folders used before (the cache manager lists them), `diskUse`.
 - `cli-tool.ts`: the command line tool the app ships, and its install.
@@ -746,17 +746,18 @@ Files in `web/src/renderer/solver/`:
 - `boxes.ts`: the Search Options' check boxes in one ordered table (`BOXES`): where each shows, what stores it, its default and setting (DOM-free).
 - `cache-links.ts`: tells the main process which puzzle and problem each search folder belongs to.
 - `cadence.ts`: when the journal saves (base/save_cadence.h's rule).
+- `carry-text.ts`: the words of a search that keeps every level carried on in Efficiency mode (docs/SLIDE-RELAXED-SWITCH-PLAN.md): Continue's question by `resumeAdvice`'s carryOn and carry (the mode grayed without room, Use Free Space or Disk Settings… where the disk has it), the flashes of the switch and the deletion, Abort's words, a refusal's advice (DOM-free).
 - `live-preview.ts`: `LivePreview`, the newest `solve.preview` on the view's preview layer.
 - `option-text.ts`: the Search Options' names and help.
 - `pager.ts`: `SolutionPager`, `solution.page` in pages of 100 by `solutionsVersion` (DOM-free).
-- `performance.ts`: the Performance Analysis of a sliding solve (once the ends of an Efficiency mode search met, the half of the path being made).
+- `performance.ts`: the Performance Analysis of a sliding solve (once the ends of an Efficiency mode search met, the half of the path being made; the move a search was carried on in the mode from, the level its switch writes again).
 - `player.ts`: `Player`, the disassembly player.
 - `poses.ts`: `PoseTrack`, a playback's poses in chunks, interpolated (DOM-free).
 - `offload-offer.ts`: the words of the offer to keep a sliding search going with the offload folder when its next move does not fit the cache disk (decision 0051).
-- `search-type.ts`: the words of Choose Search Type, Solve's question on a sliding board that fits a grid (full search, optimized paths, and with nested slides Efficiency mode), and the options each choice sends.
+- `search-type.ts`: the words of Choose Search Type, Solve's question on a sliding board that fits a grid (full search, optimized paths, and with nested slides Efficiency mode, which a search begun with optimized paths can be carried on in later), and the options each choice sends.
 - `problem-note.ts`: the note beside each problem in the Solver's list.
 - `run-card.{ts,css}`: the left card: problems, options, the run.
-- `run-questions.ts`: `RunQuestions`: a run's note at its end, Full Search, optimized paths, Continue in the mode the search was saved in (Efficiency mode, `askContinue`), a search from the start alone, a cache folder that cannot be written, the offload folder offered at a disk stop and at Continue after it (`offerOffload`, decision 0051).
+- `run-questions.ts`: `RunQuestions`: a run's note at its end, Full Search, optimized paths, Continue in the mode the search was saved in (Efficiency mode, `askContinue`; one saved with it off carried on in it, `askEfficiency`), a search from the start alone, a cache folder that cannot be written, the offload folder offered at a disk stop and at Continue after it (`offerOffload`, decision 0051).
 - `run-text.ts`: a run's words over `RunView`: the tag, the empty scene, the status bar, the counters, Activity and Details (DOM-free).
 - `settings.ts`: the options over a problem's stored `SolverSettings`; `defaultsOf`; the solvers' names.
 - `solutions-card.{ts,css}`: the right card: the list, the player's controls, analysis, Manage.

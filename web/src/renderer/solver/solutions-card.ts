@@ -26,7 +26,13 @@ import { isActive } from '../state/solves.ts';
 import type { SortKey } from './pager.ts';
 import type { Family } from './settings.ts';
 import type { SlideForecast } from '../../engine/api.generated.ts';
-import { liveCells, performanceHtml, PICKING_UP_NOTE, pickingUpText } from './performance.ts';
+import {
+  liveCells,
+  performanceHtml,
+  PICKING_UP_NOTE,
+  pickingUpText,
+  REWRITE_NOTE,
+} from './performance.ts';
 import type { RemoveWhich, SolverWorkspace } from './workspace.ts';
 import { animationOf, exportsAllowed } from '../export/exports.ts';
 import type { FileExport } from '../export/exports.ts';
@@ -319,7 +325,9 @@ export class SolutionsCard {
     }
     const phase = live !== null ? ws.slidePhase : null;
     const half = live !== null ? ws.slideHalf : null;
-    return `<div class="slv-empty slv-perf" id="slvPerf">${performanceHtml(f, !active, elapsed, picking, phase, half)}</div>`;
+    const g = ws.solves.peek(id)?.progress ?? null;
+    const rewrite = active ? (g?.slideRewrite ?? null) : null;
+    return `<div class="slv-empty slv-perf" id="slvPerf">${performanceHtml(f, !active, elapsed, picking, phase, half, rewrite, g?.slideCarriedFrom ?? null)}</div>`;
   }
 
   /**
@@ -368,7 +376,11 @@ export class SolutionsCard {
     if (s === 'preparing' || s === 'assembling' || s === 'draining') {
       const picking = ws.pickingUpMs;
       if (picking !== null) {
-        return `<b>${pickingUpText(picking)}</b>The search reads the moves it saved back in, then goes on with the next move. ${PICKING_UP_NOTE}`;
+        const rewrite =
+          ws.current === null ? null : (ws.solves.peek(ws.current)?.progress?.slideRewrite ?? null);
+        return rewrite !== null
+          ? `<b>${pickingUpText(picking, rewrite)}</b>${REWRITE_NOTE}`
+          : `<b>${pickingUpText(picking)}</b>The search reads the moves it saved back in, then goes on with the next move. ${PICKING_UP_NOTE}`;
       }
       return '<b>Searching…</b>Solutions appear here as they are found.';
     }

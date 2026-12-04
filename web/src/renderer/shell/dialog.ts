@@ -26,6 +26,8 @@ export interface DialogButton {
   default?: boolean;
   /** Its tooltip; Cancel, Close and OK have one of their own when it is left out. */
   tip?: string;
+  /** Grayed: shown, never pressed (its tooltip says why). */
+  disabled?: boolean;
 }
 
 /** The tooltips of the buttons most dialogs share. */
@@ -188,7 +190,7 @@ export function openDialog(options: DialogOptions): Promise<string | null> {
     el.id = options.id;
     const buttons = options.buttons.filter((b) => b.key !== VIEW_LOGS.key || logViewer !== null);
     const foot = options.foot === undefined ? '' : `<div class="dlg-foot">${options.foot}</div>`;
-    el.innerHTML = `<div class="cfm${options.wide === true ? ' wide' : ''}" role="dialog" aria-modal="true" aria-label="${esc(options.title)}">${options.head === undefined ? `<h3>${esc(options.title)}</h3>` : `<div class="cfm-head"><h3>${esc(options.title)}</h3>${options.head}</div>`}<div class="cb">${options.body}</div><div class="bt">${foot}${buttons.map((b) => `<button class="btn${b.kind === undefined ? '' : ` ${b.kind}`}" data-x="${esc(b.key)}" title="${esc(tipOf(b))}">${esc(b.label)}</button>`).join('')}</div></div>`;
+    el.innerHTML = `<div class="cfm${options.wide === true ? ' wide' : ''}" role="dialog" aria-modal="true" aria-label="${esc(options.title)}">${options.head === undefined ? `<h3>${esc(options.title)}</h3>` : `<div class="cfm-head"><h3>${esc(options.title)}</h3>${options.head}</div>`}<div class="cb">${options.body}</div><div class="bt">${foot}${buttons.map((b) => `<button class="btn${b.kind === undefined ? '' : ` ${b.kind}`}" data-x="${esc(b.key)}" title="${esc(tipOf(b))}"${b.disabled === true ? ' disabled' : ''}>${esc(b.label)}</button>`).join('')}</div></div>`;
     byId('stage').appendChild(el);
     const o: Open = {
       el,
@@ -214,7 +216,7 @@ export function openDialog(options: DialogOptions): Promise<string | null> {
         e.target.type !== 'checkbox' &&
         e.target.type !== 'radio'
       ) {
-        const def = options.buttons.find((b) => b.default === true);
+        const def = options.buttons.find((b) => b.default === true && b.disabled !== true);
         if (def !== undefined) {
           e.preventDefault();
           close(o, def.key);
@@ -222,7 +224,9 @@ export function openDialog(options: DialogOptions): Promise<string | null> {
       }
     });
     const field = el.querySelector<HTMLElement>('[data-focus]');
-    const def = options.buttons.find((b) => b.default === true) ?? options.buttons[0];
+    const def =
+      options.buttons.find((b) => b.default === true && b.disabled !== true) ??
+      options.buttons.find((b) => b.disabled !== true);
     (
       field ??
       (def === undefined

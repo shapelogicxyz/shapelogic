@@ -843,8 +843,8 @@ export function settingsOpen(): boolean {
 
 let returnFocus: HTMLElement | null = null;
 
-/** Opens the dialog, on a page if given. */
-export function openSettings(on?: 'keys'): void {
+/** Opens the dialog, on a page if given (`perf`: Solver, with the disk's rows). */
+export function openSettings(on?: 'keys' | 'perf'): void {
   if (on !== undefined) {
     page = on;
     query = '';
@@ -960,6 +960,23 @@ export async function useOffloadWhenFull(): Promise<void> {
   }
   if (store !== null) {
     await store.setEngineSettings({ slideOffloadWhenFull: true });
+  }
+}
+
+/**
+ * Holds the cache folder's disk by the free space left (Sliding disk limit
+ * ▸ Free space, as the settings dialog's choice sets it), resolved once the
+ * engine has it: the Solver's question when Continue in Efficiency mode
+ * has no room for the levels it writes again under the disk limit chosen.
+ */
+export async function useCacheFreeSpace(): Promise<void> {
+  const c = diskLimitChange(CACHE_DISK, 'Free space');
+  setPrefs(c);
+  if (settingsOpen()) {
+    renderSettings();
+  }
+  if (store !== null) {
+    await store.setEngineSettings(engineSettingsOf(c));
   }
 }
 

@@ -100,14 +100,48 @@ export function problemNote(
 }
 
 /**
+ * The beginnings of the notes that are information, not trouble: a search's
+ * end (`Every reachable …`, or how far a solution of Efficiency mode may be
+ * from the fewest moves: `Efficiency mode found …`), a pause (`Paused …`,
+ * `Stopped before …`), and a paused search that keeps every level carried
+ * on in Efficiency mode (docs/SLIDE-RELAXED-SWITCH-PLAN.md): the saved
+ * search deleted by the new search once it no longer needs it, or being
+ * deleted (`The search that kept every level (…` and `… is no longer needed
+ * and is being deleted, but …`); the search carried on aborted, the paused
+ * search kept (`The search carried on in Efficiency mode was aborted`).
+ */
+const INFORMATION = new RegExp(
+  '^(?:' +
+    [
+      'Paused ',
+      'Stopped before the search was complete',
+      'Every ',
+      'Efficiency mode found ',
+      'The search that kept every level \\(',
+      'The search that kept every level is no longer needed and is being deleted, but ',
+      'The search carried on in Efficiency mode was aborted',
+    ].join('|') +
+    ')',
+);
+
+/**
+ * The switch to Efficiency mode refused before the search carried on was
+ * kept, the paused search kept as it was and the note saying how to carry
+ * it on: for room for the levels it writes again (`… have to be written
+ * again in …`), or because the first level made found arrangements in its
+ * guard (`… a guard that should hold none …`). Not one refused for want of
+ * a search it can take up, which is trouble.
+ */
+const SWITCH_REFUSED =
+  /^The paused search could not be carried on in Efficiency mode\. .*(?:have to be written again in |a guard that should hold none)/s;
+
+/**
  * Whether a solver's note tells of a search cut short or gone wrong (a
  * memory or disk limit, an error): its message box has View Logs. The
- * others tell of its end (`Every reachable …`, or how far a solution of
- * Efficiency mode may be from the fewest moves: `Efficiency mode found …`)
- * or a pause (`Paused …`, `Stopped before …`).
+ * others (INFORMATION, SWITCH_REFUSED) tell of its end, a pause, or a
+ * search carried on in Efficiency mode. A note that is the run's note
+ * followed by the saved search's deletion is judged by the run's.
  */
 export function noteIsTrouble(note: string): boolean {
-  return !/^(?:Paused |Stopped before the search was complete|Every |Efficiency mode found )/.test(
-    note,
-  );
+  return !INFORMATION.test(note) && !SWITCH_REFUSED.test(note);
 }

@@ -588,7 +588,7 @@ stage that wrote the code at issue, never to the auditor or the writer.
 - [x] Stage 6: engine, API, CLI — Opus 5.5, high
 - [x] Stage 6b: the saved search deleted once no longer needed (core, engine, API, CLI) — Fable 5.2, xhigh
 - [x] Audit B: stages 5, 6 and 6b — Opus 5.5, a fresh agent, `/code-review high`
-- [ ] Stage 7: the app (front end) — Opus 5.5, high
+- [x] Stage 7: the app (front end) — Opus 5.5, high
 - [ ] Stage 8: rehearsal at scale; the forecast — Opus 5.5, medium
 - [ ] Audit C: stages 7 and 8; go or no-go — Fable 5.2, a fresh agent, high
 - [ ] Stage 9: decision record, docs, SLIDE-SWITCH-PLAN amended — Opus 5.5, medium
@@ -2692,6 +2692,111 @@ gone once the first levels are made. `just app-check`, `just app-test`.
 screenshots that changed are reviewed and listed.
 
 **Commit message.** `Relaxed switch 7: Continue carries a full search on in Efficiency mode as the relaxed puzzle`
+
+Done (2026-12-03): as planned, with the coordinator's items, and what the
+plan left open said below. Nothing of the engine changed.
+- Continue's question (`run-questions.ts` `askEfficiency`, its words in the
+  new DOM-free `carry-text.ts`): from `resumeAdvice`'s `carryOn` and `carry`
+  of the advice with Efficiency mode off. Relaxed: the move N carried on
+  from, the relaxed puzzle, the newest levels and their bytes written
+  again, the disk it takes against the disk the search may use, hours on a
+  big search, the saved search deleted by itself once the new search has
+  made its first move at each end (or found its path), Abort going back to
+  it until then and not after, the solution maybe a few moves longer (the
+  note says how many). Ranked and linked: the same moves as the saved
+  search would find; the deletion the same. `carryOn` none: the mode grayed,
+  Abort then Solve to search in it. Without room the mode's button is grayed
+  (`DialogButton.disabled`, new) with the room it needs, the text says the
+  room needed, what may be used and the limit (the trailing words of
+  `roomWhy`), and, where the cache disk has that much free
+  (`slApp.cacheUse`), Use Free Space (the cache disk held by the free space
+  left, as Settings ▸ Solver's choice does: `useCacheFreeSpace`; then the
+  advice is asked again and the question shown again) or, with the disk held
+  so already, Disk Settings… (`openSettings('perf')`); else free some disk
+  or another cache folder. For the user's Board 1 (323 GB needed, 412 GB
+  free) the automatic share (206 GB) refuses it and Use Free Space lets it
+  through (412 less the 50 GB left free, and less the engine's reserve).
+- `settings.ts` (`continueMode`) needed no change: after the switch the
+  saved search is the mode's (`savedAs` efficiency) and Continue goes on in
+  it. One addition in `askContinue`: a search of the mode whose path was
+  refused at its meeting with the full search still beside it (stage 6b's
+  audit fix 1; the note ends "... and so is the saved search it was made
+  from, in ...") is carried on with the mode off when the box is off, as the
+  engine allows; the note's message box says so (`noteWithAdvice`).
+- The flashes (`workspace.ts` `followCarry`): "Carried on in Efficiency mode
+  from move N" when the run Continue launched with windowFromSaved tells
+  `slideCarriedFrom`; "The search that kept every level is no longer needed:
+  deleted, N GB freed" when `slideFreed` is told (each once; a deletion the
+  run before told is not flashed again). The solve's note is the engine's
+  (its words, not the plan's), shown at the run's end as ever.
+- The status words: while the levels are written again (`slideRewrite`) the
+  Details line, the empty scene and the Performance Analysis's row say
+  "Writing level 3 of 10 again (level 102 of the saved search's goal end)…"
+  with the time so far; a search carried on as the relaxed puzzle's says
+  "carried on in Efficiency mode from move N" in the Details line (with the
+  count's two kinds: "the board's to move N, the relaxed puzzle's after it")
+  and the Performance Analysis, while the run's progress tells the cuts
+  (kept while paused; not after a restart of the app, as the API has it).
+- Abort: the question says that only the search carried on is thrown away
+  and the paused search kept, while a run under way carries on in the mode a
+  full search not yet deleted (launched with windowFromSaved, or its
+  progress tells the cuts, and no `slideFreed`); otherwise today's words.
+  After an Abort that left the solve paused the flash says the paused search
+  is kept.
+- `noteIsTrouble` (`problem-note.ts`): information, not trouble: "The search
+  that kept every level (" and its "is being deleted, but" form, "The search
+  carried on in Efficiency mode was aborted", and a refusal of the switch
+  for room or by its guard (both say how to carry the paused search on with
+  the mode off); a refusal for want of a search it can take up, a folder not
+  deleted, and a run's trouble followed by the deletion stay trouble.
+- `cache-files.ts`: `BTSLSV08` a window state and `BTSLSV09` a meeting, so a
+  carried-on search is the problem's Efficiency mode item; the full search
+  beside it, while the mode's state names it as still to delete
+  (`sourceNamed`: the record at the state's end, taken for one only when its
+  key is a folder beside it), is "kept with Efficiency mode off, deleted by
+  itself once the new search has made its first moves"; one the state no
+  longer names (a deletion refused) keeps today's words; a folder whose
+  deletion was cut short (`state.deleting`) is "being deleted".
+- Choose Search Type and the Efficiency mode box's tooltip: Efficiency mode
+  is optimized paths stored in far less disk with the relaxed puzzle for a
+  little more depth; a search begun with optimized paths can be carried on
+  in it later from where it is, so it is the one to start in only for a
+  search expected to be very long; once in it a search cannot go back.
+- `styles.css`: a dialog's paragraph wraps a long path (`overflow-wrap:
+  break-word`; the deletion's note names the folder). The fake engine's
+  sessions recorded again (the three new progress fields).
+- Decided here, the plan being silent: no time estimate for the rewrite
+  (stage 8 measures its rate: "hours on a big search" until then); the
+  question's text kept short (the first draft did not fit the window).
+- Not done: the site's demo (`site/public/demo`) is stale since stage 6's
+  change of `api/` (needs Emscripten: `just site-demo`, stage 9 or the
+  release); the guide (`site/src/content/docs/docs/solver-tab.md`) still
+  says the saved search is kept until deleted by hand (stage 9).
+
+Tests: unit, `carry-text.test.ts` (new: the question's words and buttons for
+relaxed, ranked, linked and none, with room, without room and each remedy;
+the flashes; Abort's words; a refusal's advice), `problem-note.test.ts` (the
+new notes, trouble or not), `performance.test.ts` (the rewrite's row, the
+move carried on from), `run-text.test.ts` (the Details line carried on and
+paused, the rewrite in the Details line and the empty scene, a progress
+recorded before the fields), `cache-files.test.ts` (`BTSLSV08` and `09` with
+the record, begun or not, without it, the full search gone; `sourceNamed`;
+a deletion cut short), `search-type.test.ts` (the new words). E2e,
+`sliding.e2e.ts` (new): the heart fixture's full search paused out of disk
+with both ends a move deep, the Cache Manager's row of it, Continue with the
+box ticked: the question grayed without room, Use Free Space, the question
+again with room, Efficiency Mode, finished in 3 moves, the deletion's flash,
+the note's box (not trouble) naming the folder, `slideCarriedFrom` the cuts
+and `slideFreed` the folder, nothing left in the cache folder or its list.
+
+Runs (2026-12-03, MacBook Air M4, one at a time):
+- `just app-check`: 18 s (16 expected), clean;
+- `just app-test`: 49 s (50 expected), 1031 passed;
+- `npx playwright test tests/e2e/sliding.e2e.ts`: 22 s, 22 passed (the new
+  test 5 times more, passed); `tests/e2e/cache.e2e.ts`: 5 s, 6 passed;
+  `tests/e2e/dialogs.e2e.ts` (the dialog sheet's rule): 2 s, 3 passed, its
+  reference screenshots unchanged; no reference screenshot changed.
+Not run: `just app-e2e` (the other specs), the C++ suites (no engine change).
 
 ## Stage 8: rehearsal at scale; the forecast
 

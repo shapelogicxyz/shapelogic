@@ -85,6 +85,10 @@ describe('the solver’s notes of a finished run', () => {
       'The search reached its memory limit of 9 stackings. There may be a solution the solver did not find.',
       'The search files could not be written: No space left on device.',
       'The paused search could not be carried on in Efficiency mode. There is no saved search of this start to carry on with a window of levels. Nothing was searched.',
+      // the search that kept every level found to be another, kept
+      'The search that kept every level is no longer needed, but its folder /c/slide-0123456789abcdef was not deleted: its state is of another problem. It is kept as it is.',
+      // a deletion told after a run's note of trouble is judged by the run's
+      '1 start layout was not searched completely. The search stopped at its disk space. There may be solutions the solver did not find. The search that kept every level (851 GB in /c/slide-0123456789abcdef) is no longer needed and was deleted.',
     ]) {
       expect(noteIsTrouble(note)).toBe(true);
     }
@@ -95,6 +99,15 @@ describe('the solver’s notes of a finished run', () => {
       'Every reachable arrangement was searched: this puzzle has no solution with the current settings.',
       'Every arrangement optimized paths reach was searched: with the pieces stopping only on a 2-cell grid, none reaches the goal.',
       'Efficiency mode found the solution through the relaxed puzzle, where a small piece alone in a cell may be anywhere in it: the goal is 55 moves from the start there, and the solution, every step a move of the board, has 56, so it may be up to 1 move longer than the shortest.',
+      // a paused search that keeps every level carried on in Efficiency mode
+      // (docs/SLIDE-RELAXED-SWITCH-PLAN.md): deleted, or being deleted, once
+      // no longer needed; the switch refused for room or by its guard; the
+      // search carried on aborted
+      'The search that kept every level (851 GB in /c/slide-0123456789abcdef) is no longer needed and was deleted.',
+      'The search that kept every level is no longer needed and is being deleted, but a file could not be deleted (12 GB of /c/slide-0123456789abcdef freed so far). What is left is deleted when the search is next carried on.',
+      "The paused search could not be carried on in Efficiency mode. Its newest levels, 259 GB, have to be written again in the relaxed puzzle's keys, which takes up to 323 GB on the disk. Nothing was searched. To carry it on as it was, turn Efficiency mode off, then Continue; to search in Efficiency mode from the first move, Abort, then Solve.",
+      "The paused search could not be carried on in Efficiency mode. The search carried on as the relaxed puzzle's from a saved search that keeps every level found 3 arrangements of the first level it made at the start end in level 99 of that search and in no newer one: the oldest of the 6 levels the level was looked up in (104 down to 99), a guard that should hold none (a first level comes back to 5 levels). That level was searched and dropped.",
+      'The search carried on in Efficiency mode was aborted and deleted. The paused search it was carried on from is kept as it was, and the solve stays paused: Continue carries it on, and Abort now throws it away.',
     ]) {
       expect(noteIsTrouble(note)).toBe(false);
     }

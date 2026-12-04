@@ -28,6 +28,7 @@ import {
   kindOf,
   listItems,
   OTHER_MAX_AGE,
+  sourceNamed,
   sweepOther,
 } from '../../src/main/cache-files.ts';
 import type { RescueFiles } from '../../src/main/cache-files.ts';
@@ -211,6 +212,83 @@ describe('the cache items', () => {
       ]);
     },
   );
+
+  it('lists a search carried on as the relaxed puzzle’s as the mode’s, and the search it was made from as deleted by itself while its state names it (BTSLSV08, 09)', async () => {
+    // docs/SLIDE-RELAXED-SWITCH-PLAN.md: the full search (BTSLSV02) and the
+    // search carried on from it (BTSLSV08), whose state ends with the full
+    // search still to delete: a byte of 1, its key, its ends' depths, its count
+    const kept = search(f.slide, S1, 10);
+    const carried = search(f.slide, S2, 20);
+    const state = (sig: string, source: string | null, begun = false): Buffer => {
+      const body = Buffer.concat([Buffer.from(sig, 'latin1'), Buffer.alloc(40, 7)]);
+      if (source === null) {
+        return body;
+      }
+      const record = Buffer.alloc(begun ? 33 : 25);
+      record[0] = begun ? 2 : 1;
+      record.writeBigUInt64LE(BigInt(`0x${source.slice('slide-'.length)}`), 1);
+      record.writeUInt32LE(104, 9);
+      record.writeUInt32LE(104, 13);
+      record.writeBigUInt64LE(140_954_178_084n, 17);
+      if (begun) {
+        record.writeBigUInt64LE(851_000_000_000n, 25);
+      }
+      return Buffer.concat([body, record]);
+    };
+    expect(sourceNamed(state('BTSLSV08', S1), [S1])).toBe(S1);
+    expect(sourceNamed(state('BTSLSV08', S1, true), [S1])).toBe(S1);
+    expect(sourceNamed(state('BTSLSV08', S1), [S3])).toBeNull();
+    expect(sourceNamed(state('BTSLSV08', null), [S1])).toBeNull();
+    expect(sourceNamed(Buffer.from('BTSLSV08'), [S1])).toBeNull();
+    writeFileSync(join(carried, 'state.bin'), state('BTSLSV08', S1));
+    const links = new CacheLinks(dir);
+    await links.record(
+      { folders: [kept, carried], path: '/p/Heart.xmpuzzle', name: 'Heart', problem: 'B1' },
+      f,
+    );
+    const going =
+      'Paused sliding solve of Heart.xmpuzzle, B1, kept with Efficiency mode off, deleted by itself once the new search has made its first moves';
+    let items = await listItems(f, rescue, links);
+    expect(items.map((i) => i.title).sort()).toEqual([
+      'Paused sliding solve of Heart.xmpuzzle, B1, in Efficiency mode',
+      going,
+    ]);
+    const off = items.find((i) => i.title === going);
+    expect(off?.files).toEqual([join(kept, 'f1.lvl'), join(kept, 'state.bin')]);
+    expect(off?.about).toContain('Until then Abort while the new search runs goes back to it');
+    // its ends met (BTSLSV09), its deletion begun: the same
+    writeFileSync(join(carried, 'state.bin'), state('BTSLSV09', S1, true));
+    items = await listItems(f, rescue, links);
+    expect(items.map((i) => i.title)).toContain(going);
+    // a state that names none (deletion refused, so kept for good): kept as before
+    writeFileSync(join(carried, 'state.bin'), state('BTSLSV08', null));
+    items = await listItems(f, rescue, links);
+    expect(items.map((i) => i.title).sort()).toEqual([
+      'Paused sliding solve of Heart.xmpuzzle, B1, in Efficiency mode',
+      'Paused sliding solve of Heart.xmpuzzle, B1, kept with Efficiency mode off',
+    ]);
+    // the full search deleted by the carried-on one: the mode's search alone
+    rmSync(kept, { recursive: true });
+    items = await listItems(f, rescue, links);
+    expect(items.map((i) => i.title)).toEqual(['Paused sliding solve of Heart.xmpuzzle, B1']);
+  });
+
+  it('names a search whose deletion by the search carried on from it was cut short', async () => {
+    // removeSearchFolder renames state.bin to state.deleting first and
+    // deletes it last
+    const p = search(f.slide, S1, 10, false);
+    writeFileSync(join(p, 'state.deleting'), 'BTSLSV02');
+    const links = new CacheLinks(dir);
+    await links.record({ folders: [p], path: null, name: 'Heart', problem: 'B1' }, f);
+    const items = await listItems(f, rescue, links);
+    expect(items.map((i) => i.title)).toEqual(['Sliding search of Heart, B1 being deleted']);
+    expect(items[0]?.about).toContain(
+      'finishes deleting it when the Efficiency mode search is next carried on',
+    );
+    const r = await deleteItem(items[0]?.id ?? '', f, rescue, links, never);
+    expect(r.ok).toBe(true);
+    expect(existsSync(p)).toBe(false);
+  });
 
   it('names the rescue copy from its record', async () => {
     writeFileSync(rescue.file, '<puzzle/>');

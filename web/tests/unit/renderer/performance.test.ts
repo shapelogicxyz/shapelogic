@@ -18,6 +18,7 @@ import {
   phaseText,
   PICKING_UP_NOTE,
   pickingUpText,
+  rewriteText,
 } from '../../../src/renderer/solver/performance.ts';
 
 const forecast = (f: Partial<SlideForecast>): SlideForecast => ({
@@ -122,6 +123,41 @@ describe('the Performance Analysis', () => {
       'Searched 3 moves deep; move 3 took under a second. Picking up the saved search… 3 s',
     );
     expect(early).not.toContain('<table');
+  });
+
+  it('says which level a switch to Efficiency mode writes again, and the move it carried on from', () => {
+    // Continue in Efficiency mode on a search that kept every level: its
+    // newest levels written again before any move (slideRewrite)
+    const rewrite = { end: 'goal' as const, level: 102, written: 2, levels: 10 };
+    expect(rewriteText(rewrite)).toBe(
+      'Writing level 3 of 10 again (level 102 of the saved search’s goal end)…',
+    );
+    expect(pickingUpText(65_000, rewrite)).toBe(
+      'Writing level 3 of 10 again (level 102 of the saved search’s goal end)… 1 min 5 s',
+    );
+    const html = performanceHtml(forecast({ runningMs: 0 }), false, 0, 65_000, null, null, rewrite);
+    expect(html).toContain(
+      '<td colspan="2">Writing level 3 of 10 again (level 102 of the saved search’s goal end)… 1 min 5 s</td>',
+    );
+    // carried on as the relaxed puzzle's from 104 + 104 moves (slideCarriedFrom)
+    const carried = performanceHtml(forecast({}), true, 0, null, null, null, null, [104, 104]);
+    expect(carried).toMatch(
+      /^<b>Performance Analysis<\/b>Each move takes about 1\.32× as long as the one before\. Carried on in Efficiency mode from move 208\.<table/,
+    );
+    expect(performanceHtml(forecast({}), true)).not.toContain('Carried on');
+    const early = performanceHtml(
+      forecast({ depth: 3, levelMs: [0, 1, 4], growth: null, estimates: [] }),
+      true,
+      0,
+      null,
+      null,
+      null,
+      null,
+      [1, 2],
+    );
+    expect(early).toContain(
+      'Searched 3 moves deep; move 3 took under a second. Carried on in Efficiency mode from move 3.',
+    );
   });
 
   it('says which part of a move runs while the search visits nothing, and how far it has got', () => {

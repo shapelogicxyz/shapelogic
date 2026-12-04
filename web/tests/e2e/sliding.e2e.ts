@@ -42,6 +42,7 @@ import {
   engineCall,
   FIXTURES,
   launch,
+  menu,
   newDocument,
   openFixture,
   readCallLog,
@@ -1538,6 +1539,155 @@ test('a search paused in v1.8.1: Continue asks first, Abort then Solve searches 
     expect(await found(p)).toMatchObject({ slideGrid: 3, solutions: 1 });
     expect(existsSync(saved)).toBe(false);
     expect(calls()).toContain('solve.continue');
+    expect(readCallLog(log).filter(counted)).toEqual([]);
+  } finally {
+    await a.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a full search paused, carried on in Efficiency mode as the relaxed puzzle: the question, its room, the switch, the deletion', async () => {
+  test.setTimeout(180_000);
+  const { dir, log } = tmpLog();
+  const a = await launch({ callLog: log });
+  const page = a.page;
+  try {
+    // docs/SLIDE-RELAXED-SWITCH-PLAN.md, stage 7, on the heart that has the
+    // relaxed puzzle (the contract's sliding_carried_on_as_relaxed): a full
+    // search with optimized paths, paused out of disk once both ends have a
+    // move (budgets of a few hundred bytes, as the contract finds them)
+    const { slideFolder } = await engineCall<{ slideFolder: string }>(page, 'settings.get');
+    await openFixture(page, 'sliding/slide_relaxed_heart.xmpuzzle');
+    await toSolver(page);
+    await page.click('#slvMode [data-m="dis"]');
+    await expect(page.locator('#slvMode .mcard[data-m="dis"]')).toHaveClass(/on/);
+    await page.click('#slvOptHead');
+    const box = (o: string) => page.locator(`#slvOpts [data-o="${o}"]`);
+    await box('nestedSlides').click();
+    await expect(box('nestedSlides')).toHaveAttribute('aria-checked', 'true');
+    await solverSettled(page);
+    const p = await shownProblem(page);
+    const efficient = {
+      disassemble: true,
+      sliding: { nestedSlides: true, optimizedPaths: true, efficiency: true },
+    };
+    type Advice = {
+      savedAs: string;
+      carryOn: string;
+      carry: { from: [number, number]; room: number; roomWhy: string | null } | null;
+    };
+    /** The note's message box at a run's end, answered (a disk stop may offer the offload folder). */
+    const answerNote = async (): Promise<string> => {
+      const box = page.locator('#notice, #offloadOffer');
+      await expect(box).toHaveCount(1);
+      const text = (await box.locator('.cb').textContent()) ?? '';
+      await box.locator('[data-x="ok"], [data-x="stop"]').click();
+      await expect(box).toHaveCount(0);
+      return text;
+    };
+    let advice: Advice | null = null;
+    for (const budget of [3.5e-7, 3e-7, 4e-7, 2.5e-7, 4.5e-7]) {
+      await engineCall(page, 'settings.set', { slideDiskGB: budget, searchMemoryGB: 1e-9 });
+      await runButton(page, 'start');
+      await page.click('#searchType [data-x="optimized"]');
+      await runEnded(page, 'paused');
+      await answerNote();
+      advice = await engineCall<Advice>(page, 'sliding.resumeAdvice', {
+        problem: p,
+        options: efficient,
+      });
+      if (advice.carryOn !== 'none') {
+        break;
+      }
+      // merely paused: Abort throws it all away, as ever
+      await runButton(page, 'abort');
+      await expect(page.locator('#confirm')).toContainText('throw away all of it');
+      await confirm(page, /^Abort the solve\?$/, true);
+      await solverSettled(page);
+    }
+    expect(advice).toMatchObject({ savedAs: 'full', carryOn: 'relaxed' });
+    const from = advice?.carry?.from ?? [0, 0];
+    expect(advice?.carry?.roomWhy).toContain('have to be written again in the relaxed puzzle');
+    const saved = readdirSync(slideFolder).filter((n) => n.startsWith('slide-'));
+    expect(saved).toHaveLength(1);
+
+    // the Cache Manager lists the paused full search (beside the crash
+    // recovery copy of the options changed, once it is written)
+    await menu(page, 'cacheFiles');
+    const files = page.locator('#cacheFiles');
+    const searches = files.locator('.cf-row', { hasText: 'sliding' });
+    await expect(searches).toHaveCount(1);
+    await expect(searches).toContainText('Paused sliding solve of slide_relaxed_heart.xmpuzzle');
+    await files.locator('[data-x="close"]').click();
+    await expect(files).toHaveCount(0);
+
+    // Continue with Efficiency mode ticked: what the switch does, grayed
+    // with the room it lacks under the disk limit set
+    await box('efficiency').click();
+    await expect(box('efficiency')).toHaveAttribute('aria-checked', 'true');
+    await solverSettled(page);
+    const ask = page.locator('#efficiencyFromSaved');
+    await runButton(page, 'continue');
+    await expect(ask.locator('h3')).toHaveText('Carry On in Efficiency Mode?');
+    const move = String(from[0] + from[1]);
+    await expect(ask).toContainText(`carries it on from move ${move} as the relaxed puzzle`);
+    await expect(ask).toContainText(
+      'The saved search is deleted by itself once the new search has made its first move at each end',
+    );
+    await expect(ask).toContainText('so it can’t be carried on in Efficiency mode now');
+    await expect(ask.locator('[data-x="efficiency"]')).toBeDisabled();
+    const free = await page.evaluate(() =>
+      window.slApp.cacheUse().then((u) => (u === null ? null : u.free)),
+    );
+    if (free !== null && free > 60e9) {
+      // the disk has the room: Use Free Space holds it by the free space
+      // left, and the question comes again with room
+      await expect(ask.locator('[data-x="freeSpace"]')).toBeEnabled();
+      await ask.locator('[data-x="freeSpace"]').click();
+      await expect(ask.locator('[data-x="efficiency"]')).toBeEnabled();
+      const settings = await engineCall<{ slideDiskGB: number; slideMinFreeGB: number }>(
+        page,
+        'settings.get',
+      );
+      expect(settings).toMatchObject({ slideDiskGB: 1_000_000, slideMinFreeGB: 50 });
+    } else {
+      await ask.locator('[data-x="cancel"]').click();
+      await expect(ask).toHaveCount(0);
+      await engineCall(page, 'settings.set', { slideDiskGB: 0 });
+      await runButton(page, 'continue');
+    }
+    await expect(ask).toContainText('That takes up to');
+    await expect(ask).not.toContainText('can’t be carried on');
+    // carried on as the relaxed puzzle's: the search made, the saved search
+    // deleted by it once no longer needed, flashed and told in the note
+    await ask.locator('[data-x="efficiency"]').click();
+    await runEnded(page, 'finished');
+    await expect(page.locator('#stText')).toContainText(
+      'The search that kept every level is no longer needed: deleted,',
+    );
+    const note = await answerNote();
+    expect(note).toContain(
+      `${join(slideFolder, saved[0] ?? '')}) is no longer needed and was deleted.`,
+    );
+    const status = await engineCall<{
+      note: string;
+      progress: {
+        slideCarriedFrom: [number, number] | null;
+        slideFreed: { folder: string; bytes: number } | null;
+      };
+    }>(page, 'solve.status', { problem: p });
+    expect(status.progress.slideCarriedFrom).toEqual(from);
+    expect(status.progress.slideFreed?.folder).toBe(join(slideFolder, saved[0] ?? ''));
+    await expect(page.locator(`#slvProbs .row[data-id="${p}"] .st`)).toHaveText(
+      '3 moves (optimized)',
+    );
+    expect(readdirSync(slideFolder).filter((n) => n.startsWith('slide-'))).toEqual([]);
+    // the Cache Manager's list: the old search's row gone
+    const titles = await page.evaluate(() =>
+      window.slApp.cacheItems().then((items) => (items ?? []).map((i) => i.title)),
+    );
+    expect(titles.filter((t) => t.includes('sliding'))).toEqual([]);
+    expect(readCallLog(log).map((c) => c.method)).toContain('solve.continue');
     expect(readCallLog(log).filter(counted)).toEqual([]);
   } finally {
     await a.close();

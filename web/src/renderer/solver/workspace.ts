@@ -55,6 +55,7 @@ import type { View3D } from '../view3d/view.ts';
 import { problemChipStyle } from '../puzzle/counts.ts';
 import { Explorer } from '../explore/explorer.ts';
 import { Autosave } from './autosave.ts';
+import { ABORT_KEPT_FLASH, abortText, carriedFlash, freedFlash } from './carry-text.ts';
 import { LivePreview } from './live-preview.ts';
 import { SolutionPager } from './pager.ts';
 import type { SortKey } from './pager.ts';
@@ -163,6 +164,12 @@ export class SolverWorkspace {
   /** Waiting for a document.changed of a problem's solutions. */
   private changeWaiters: { problem: string; done: () => void }[] = [];
   private generation = -1;
+  /**
+   * What each problem's progress last told of a search carried on in
+   * Efficiency mode from one that keeps every level (slideCarriedFrom,
+   * slideFreed), so that the switch and the deletion are each flashed once.
+   */
+  private readonly carrySeen = new Map<string, { carried: boolean; freed: boolean }>();
   /** The progress that last told the saved search is taken up, and when it came (`pickingUpMs`). */
   private pickSeen: { progress: SolveProgress; at: number } | null = null;
   private pickTimer: number | null = null;
@@ -331,6 +338,9 @@ export class SolverWorkspace {
       if (c.kind === 'analysis' && c.problem !== null) {
         this.analysisChanged(c.problem);
       }
+      if (c.kind === 'progress' && c.problem !== null) {
+        this.followCarry(c.problem);
+      }
       if (c.kind === 'error' && c.problem !== null && c.problem === this.current) {
         const f = solves.peek(c.problem)?.failure;
         if (f !== null && f !== undefined) {
@@ -486,6 +496,63 @@ export class SolverWorkspace {
       }
       this.followPickingUp();
     }, 1000);
+  }
+
+  /**
+   * Flashes a run's switch to Efficiency mode from a search that keeps
+   * every level (slideCarriedFrom told in the run Continue launched with
+   * windowFromSaved) and the deletion of that search once the new one no
+   * longer needs it (slideFreed told), each once: a problem's first
+   * progress after a restart of the page is taken as seen.
+   */
+  private followCarry(problem: string): void {
+    const g = this.solves.peek(problem)?.progress ?? null;
+    if (g === null) {
+      return;
+    }
+    const was = this.carrySeen.get(problem);
+    // (`?? null`: a progress recorded before the fields)
+    const carried = g.slideCarriedFrom ?? null;
+    const freed = g.slideFreed ?? null;
+    const now = { carried: carried !== null, freed: freed !== null };
+    this.carrySeen.set(problem, now);
+    if (was === undefined) {
+      return;
+    }
+    if (
+      carried !== null &&
+      !was.carried &&
+      this.launched.get(problem)?.sliding?.windowFromSaved === true
+    ) {
+      flash(carriedFlash(carried), 5000);
+    }
+    if (freed !== null && !was.freed) {
+      flash(freedFlash(freed.bytes), 6000);
+    }
+  }
+
+  /**
+   * Whether an Abort of the problem shown keeps its paused search (stage 6
+   * of docs/SLIDE-RELAXED-SWITCH-PLAN.md): a run under way carries on in
+   * Efficiency mode a saved search that keeps every level, not yet deleted
+   * (the run Continue launched with windowFromSaved, or one whose search was
+   * carried on so); the engine then throws only the new search away.
+   */
+  private get abortKeepsPaused(): boolean {
+    const problem = this.current;
+    const r = this.record;
+    const g = r?.progress ?? null;
+    if (problem === null || r?.phase !== 'active' || !isActive(this.stateOf(problem))) {
+      return false;
+    }
+    // (a run just launched may show the run before's progress, or none)
+    if ((g?.slideFreed ?? null) !== null) {
+      return false;
+    }
+    return (
+      this.launched.get(problem)?.sliding?.windowFromSaved === true ||
+      (g?.slideCarriedFrom ?? null) !== null
+    );
   }
 
   /** Whether the problem shown is analysed now. */
@@ -1207,7 +1274,13 @@ export class SolverWorkspace {
     try {
       await this.edits.track(
         this.store.engine.call(method, { problem, options }).then((r) => {
-          // before the run's events (decision 0012: the reply first)
+          // before the run's events (decision 0012: the reply first); a
+          // deletion the run before told is not flashed again
+          const was = this.solves.peek(problem)?.progress ?? null;
+          this.carrySeen.set(problem, {
+            carried: false,
+            freed: (was?.slideFreed ?? null) !== null,
+          });
           this.solves.launch(problem);
           this.launched.set(problem, options);
           if (this.family !== 'brick') {
@@ -1312,14 +1385,9 @@ export class SolverWorkspace {
     if (problem === null || !this.abortable) {
       return;
     }
-    askConfirm(
-      'Abort the solve?',
-      'Stop the solve of this problem if it is running and throw away all of it: its solutions, the paused state and any saved search. This cannot be undone. Solve then starts it again from the beginning.',
-      'Abort',
-      () => {
-        void this.doAbort(problem);
-      },
-    );
+    askConfirm('Abort the solve?', abortText(this.abortKeepsPaused), 'Abort', () => {
+      void this.doAbort(problem);
+    });
   }
 
   private async doAbort(problem: string): Promise<void> {
@@ -1373,7 +1441,10 @@ export class SolverWorkspace {
     try {
       const r = await this.edits.track(this.store.engine.call('solve.abort', { problem }));
       await this.whenShown(r.revision);
-      flash('Solve aborted');
+      // paused after it: the run carried a search that keeps every level on
+      // in Efficiency mode, and only the new search went
+      const st = await this.store.engine.call('solve.status', { problem }).catch(() => null);
+      flash(st?.state === 'paused' ? ABORT_KEPT_FLASH : 'Solve aborted', 5000);
     } catch (e) {
       reportError(e, 'Abort');
     } finally {
