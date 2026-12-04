@@ -23,6 +23,73 @@ namespace sl {
 
 using namespace session_detail;
 
+namespace {
+
+// Of a search carried on as the relaxed puzzle's from a paused search of
+// the board (SlideSearch::carriedFrom): the move it was carried on from,
+// both ends' cuts together; 0 for any other search.
+unsigned int carriedMove(const sliding::SlideSearch& search) {
+  return search.carriedFrom[0] + search.carriedFrom[1];
+}
+
+// The arrangements a search visited, for the log: of a search carried on as
+// the relaxed puzzle's, a sum of two kinds, told as such.
+std::string visitedWords(const sliding::SlideSearch& search) {
+  std::string t = withCommas(search.visited) + " arrangements visited";
+  if (carriedMove(search) != 0) {
+    t += " (" + withCommas(search.carriedVisited) + " of them before move " +
+         std::to_string(carriedMove(search)) + ", with every stop told apart)";
+  }
+  return t;
+}
+
+// What the path of a search carried on as the relaxed puzzle's says of its
+// moves (docs/SLIDE-RELAXED-SWITCH-PLAN.md, C4): the moves at its meeting,
+// H, are a lower bound of the board's fewest, never said to be the relaxed
+// puzzle's fewest; a path of H moves has the fewest.
+std::string carriedWords(const sliding::SlideSearch& search) {
+  const unsigned int h = search.relaxedMoves;
+  const unsigned int r = search.addedMoves;
+  return "carried on from move " + std::to_string(carriedMove(search)) +
+         " as the relaxed puzzle: the board's fewest moves are at least " + std::to_string(h) +
+         ", and this solution has " + std::to_string(h + r) +
+         (r == 0 ? ": the fewest moves"
+                 : ", at most " + std::to_string(r) + " more than the fewest");
+}
+
+// Of a search carried on as the relaxed puzzle's that its guard ended
+// (SlideSettings::wallExtra: SlideSearch::fromSavedRefused, the last of its
+// wallRepeats the guard with a count): what was found, in words for the
+// app, which cannot take more levels along (the search's own error says
+// how the command line can). Empty for any other refusal.
+std::string guardWords(const sliding::SlideSearch& search) {
+  if (search.wallRepeats.empty()) {
+    return "";
+  }
+  const sliding::SlideWallRepeats& r = search.wallRepeats.back();
+  if (!r.guard || r.levels.empty()) {
+    return "";
+  }
+  const sliding::SlideWallLevel& guard = r.levels.back();
+  // (counted in each kind where both reached one: the larger is no more
+  // than were found, and a level made in parts stops at the first part
+  // that finds one)
+  const std::uint64_t found = std::max(guard.twoWay, guard.oneWay);
+  if (found == 0) {
+    return "";
+  }
+  return "The first level it made as the relaxed puzzle at the " +
+         std::string(r.goalEnd ? "goal" : "start") + " end (" + std::to_string(r.cut + 1) +
+         " moves deep there) found at least " + withCommas(found) +
+         (found == 1 ? " arrangement" : " arrangements") + " in level " +
+         std::to_string(guard.level) +
+         " of that end of the paused search, the oldest level taken along, which should hold "
+         "none: older levels, which were not taken along, may hold more, and those would be "
+         "searched again.";
+}
+
+}  // namespace
+
 std::string SolveSession::resumeRefusal(const SolveOptions& options) const {
   if (!sliding_ || stacking_ || state_.load() != SolveState::Paused) {
     return "";
@@ -122,6 +189,7 @@ void SolveSession::resetSlideRun(Mode mode) {
     slide_.startsMet = 0;
     slide_.metMoves = 0;
     slide_.relaxedMet = false;
+    slide_.carriedMet = 0;
     slide_.relaxed = SlideRelaxedPaths{};
     slide_.memoryCut = false;
     slide_.memoryStates = 0;
@@ -137,6 +205,7 @@ void SolveSession::resetSlideRun(Mode mode) {
   }
   slide_.savedUnread.store(false, std::memory_order_release);
   slide_.fromSavedRefused = false;
+  slide_.guardWhy.clear();
   slide_.resume = mode == Mode::Resume;
   slide_.diskHalted = false;
   slide_.savePointCut = false;
@@ -250,8 +319,9 @@ bool SolveSession::onSlidingAssembly(Assembly assembly) {
       if (path) {
         addLog(LogLevel::Info,
                "A start layout slides to the goal in " + std::to_string(path->getMoves()) +
-                   " moves (" + withCommas(search.visited) + " arrangements visited" +
-                   (search.relaxedSearch
+                   " moves (" + visitedWords(search) +
+                   (carriedMove(search) != 0 ? "; " + carriedWords(search)
+                    : search.relaxedSearch
                         ? std::string(", relaxed; ") + std::to_string(search.relaxedMoves) +
                               " moves in the relaxed puzzle, " +
                               std::to_string(search.addedMoves) + " more on the board"
@@ -265,9 +335,14 @@ bool SolveSession::onSlidingAssembly(Assembly assembly) {
         addLog(LogLevel::Info,
                "A start layout slides to the goal in " +
                    std::to_string(search.meeting->fromStart + search.meeting->fromGoal) +
-                   " moves (" + withCommas(search.visited) +
-                   " arrangements visited): the two ends of its search met. The search was "
-                   "asked for the meeting alone, so it made no path.");
+                   (carriedMove(search) != 0 ? " or more" : "") + " moves (" +
+                   visitedWords(search) + "): the two ends of its search met" +
+                   (carriedMove(search) != 0
+                        ? ", carried on as the relaxed puzzle from move " +
+                              std::to_string(carriedMove(search)) +
+                              ", and the board's fewest moves are at least as many"
+                        : std::string()) +
+                   ". The search was asked for the meeting alone, so it made no path.");
       }
 
       const std::lock_guard<std::mutex> lock(resultsMutex_);
@@ -294,6 +369,9 @@ bool SolveSession::onSlidingAssembly(Assembly assembly) {
         slide_.startsMet++;
         if (search.meeting) {
           const unsigned int moves = search.meeting->fromStart + search.meeting->fromGoal;
+          if (slide_.startsMet == 1 || moves < slide_.metMoves) {
+            slide_.carriedMet = carriedMove(search);
+          }
           slide_.metMoves = slide_.startsMet == 1 ? moves : std::min(slide_.metMoves, moves);
           slide_.relaxedMet = slide_.relaxedMet || search.meeting->relaxed;
         }
@@ -311,6 +389,7 @@ bool SolveSession::onSlidingAssembly(Assembly assembly) {
           }
           // refused before it searched: the saved search is read, and kept
           slide_.fromSavedRefused = search.fromSavedRefused;
+          slide_.guardWhy = search.fromSavedRefused ? guardWords(search) : std::string();
           slide_.savedUnread.store(search.savedUnread && !search.fromSavedRefused,
                                    std::memory_order_release);
         }
@@ -372,6 +451,7 @@ bool SolveSession::onSlidingAssembly(Assembly assembly) {
             if (r.paths == 0 || search.addedMoves > r.addedMoves) {
               r.relaxedMoves = search.relaxedMoves;
               r.addedMoves = search.addedMoves;
+              r.carriedFrom = carriedMove(search);
             }
             r.paths++;
           }
@@ -424,6 +504,15 @@ void SolveSession::onSlideDepth(std::uint64_t depth) {
 std::string SolveSession::slidingSummary(const SolveOptions& o) const {
   // Efficiency mode asked to carry a search that keeps every level on with
   // a window of levels, and it could not: why, and the two ways on
+  if (slide_.fromSavedRefused && !slide_.guardWhy.empty()) {
+    // carried on as the relaxed puzzle's, its guard ended it: a level was
+    // searched (and dropped); the app cannot take more levels along
+    return "The paused search could not be carried on in Efficiency mode. " + slide_.guardWhy +
+           " That level was searched and dropped, and the search carried on is deleted; the "
+           "paused search is kept as it was unless you abort. To carry it on as it was, turn "
+           "Efficiency mode off, then Continue; to search afresh, Abort, then Solve again, in "
+           "Efficiency mode from the first move or in another search type.";
+  }
   if (slide_.fromSavedRefused) {
     return "The paused search could not be carried on in Efficiency mode. " + slide_.diskError +
            " Nothing was searched. To carry it on as it was, turn Efficiency mode off, then "
@@ -466,6 +555,14 @@ std::string SolveSession::slidingSummary(const SolveOptions& o) const {
         " to the goal, in " + std::to_string(slide_.metMoves);
     const std::string alone = " The search was asked for the meeting alone, so no path was made "
                               "and no solution is kept for it.";
+    if (slide_.carriedMet != 0) {
+      // carried on as the relaxed puzzle's: the moves at the meeting are a
+      // lower bound of the board's fewest, not the relaxed puzzle's fewest
+      return starts + " or more moves: the two ends of the search carried on from move " +
+             std::to_string(slide_.carriedMet) + " as the relaxed puzzle met after " +
+             std::to_string(slide_.metMoves) + (slide_.startsMet == 1 ? "" : " at the fewest") +
+             ", and the board's fewest moves are at least that." + alone;
+    }
     if (slide_.relaxedMet) {
       // the relaxed puzzle's moves: the board's fewest are no fewer
       return starts + " or more moves: the two ends of the relaxed puzzle's search met after " +
@@ -506,6 +603,23 @@ std::string SolveSession::slidingSummary(const SolveOptions& o) const {
     const std::string added =
         std::to_string(r.addedMoves) + (r.addedMoves == 1 ? " move" : " moves");
     const std::string moves = std::to_string(r.relaxedMoves) + " moves";
+    if (r.carriedFrom != 0) {
+      // carried on as the relaxed puzzle's: H is a lower bound of the
+      // board's fewest, not the relaxed puzzle's fewest (C4)
+      const std::string from = "carried on from move " + std::to_string(r.carriedFrom) +
+                               " of the paused search as the relaxed puzzle, where a small "
+                               "piece alone in a cell may be anywhere in it: the board's fewest "
+                               "moves are at least " +
+                               std::to_string(r.relaxedMoves);
+      if (r.paths == 1) {
+        return "Efficiency mode found the solution " + from + ", and the solution, every step a "
+               "move of the board, has " + std::to_string(r.relaxedMoves + r.addedMoves) +
+               ", at most " + added + " more than the fewest.";
+      }
+      return "Efficiency mode found the solutions through the relaxed puzzle, one of them " +
+             from + ", and that one, every step a move of the board, has " + added +
+             " more, so a solution may be up to " + added + " longer than the shortest.";
+    }
     if (r.paths == 1) {
       return "Efficiency mode found the solution through the relaxed puzzle, where a small piece "
              "alone in a cell may be anywhere in it: the goal is " +

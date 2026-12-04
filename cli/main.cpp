@@ -405,9 +405,18 @@ sl::sliding::SlideSearch slideSearch(const Options& o, sl::ThreadPool* pool, int
 // key).
 // The line for a search that ended where its two ends met
 // (--slide-meeting-only). The relaxed puzzle's moves (--slide-relaxed) are
-// said to be its own: the board takes no fewer, and may take more.
+// said to be its own: the board takes no fewer, and may take more; those of
+// a search carried on as the relaxed puzzle's, the board's least.
 void printMet(const sl::sliding::SlideMeeting& m) {
-  if (m.relaxed) {
+  if (const unsigned int cut = m.carriedFrom[0] + m.carriedFrom[1]; cut != 0) {
+    // carried on as the relaxed puzzle's (--slide-window-from-saved): the
+    // moves at the meeting are a lower bound of the board's fewest, not the
+    // relaxed puzzle's fewest
+    std::printf("met: %u moves (%u from the start, %u from the goal), carried on from move %u "
+                "as the relaxed puzzle: the board's fewest moves are at least %u\n",
+                m.fromStart + m.fromGoal, m.fromStart, m.fromGoal, cut,
+                m.fromStart + m.fromGoal);
+  } else if (m.relaxed) {
     std::printf("met: %u moves in the relaxed puzzle (%u from the start, %u from the goal): "
                 "the board takes no fewer\n",
                 m.fromStart + m.fromGoal, m.fromStart, m.fromGoal);
@@ -919,8 +928,11 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
     unsigned int slideMet = 0;
     unsigned int slideMetStart = 0;
     unsigned int slideMetGoal = 0;
-    // the search that met was the relaxed puzzle's (--slide-relaxed)
+    // the search that met was the relaxed puzzle's (--slide-relaxed); the
+    // move the one with the fewest moves was carried on from as the relaxed
+    // puzzle's (--slide-window-from-saved), 0 for none
     bool slideRelaxedMet = false;
+    unsigned int slideCarriedMet = 0;
     // --slide-window-from-saved: the starts carried on from a saved search
     // that keeps every level, and why one could not be (nothing searched)
     unsigned int slideFromSaved = 0;
@@ -1055,6 +1067,7 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
               if (slideMet == 0 || m.fromStart + m.fromGoal < slideMetStart + slideMetGoal) {
                 slideMetStart = m.fromStart;
                 slideMetGoal = m.fromGoal;
+                slideCarriedMet = m.carriedFrom[0] + m.carriedFrom[1];
               }
               slideMet++;
               slideRelaxedMet = slideRelaxedMet || m.relaxed;
@@ -1101,7 +1114,21 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
                 // (--slide-relaxed): how far it may be from the fewest moves
                 if (search.relaxedSearch) {
                   slideRelaxed++;
-                  if (!o.json && (!o.quiet || o.allProblems)) {
+                  const unsigned int cut = search.carriedFrom[0] + search.carriedFrom[1];
+                  if (!o.json && (!o.quiet || o.allProblems) && cut != 0) {
+                    // carried on as the relaxed puzzle's: the moves at its
+                    // meeting are the board's least, not the relaxed
+                    // puzzle's fewest
+                    const std::string verdict =
+                        search.addedMoves == 0
+                            ? std::string("the fewest moves")
+                            : "at most " + std::to_string(search.addedMoves) +
+                                  " more than the fewest";
+                    std::printf("relaxed: carried on from move %u as the relaxed puzzle; the "
+                                "board's fewest moves are at least %u, and this path has %u: %s\n",
+                                cut, search.relaxedMoves, search.relaxedMoves + search.addedMoves,
+                                verdict.c_str());
+                  } else if (!o.json && (!o.quiet || o.allProblems)) {
                     if (search.addedMoves == 0) {
                       std::printf("relaxed: %u moves in the relaxed puzzle, as many on the "
                                   "board: the fewest moves\n",
@@ -1229,7 +1256,14 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
         } else if (slideMet > 0) {
           // not "no solution": the goal is reached, the path is not made
           // (the relaxed puzzle's moves: the board's are no fewer)
-          if (slideRelaxedMet) {
+          if (slideCarriedMet != 0) {
+            std::printf("%u start layout(s) slide to the goal, in %u moves or more: the two "
+                        "ends of the search carried on from move %u as the relaxed puzzle met "
+                        "after %u%s, and the board's fewest moves are at least that. "
+                        "--slide-meeting-only ends the search there, so no path is made\n",
+                        slideMet, slideMetStart + slideMetGoal, slideCarriedMet,
+                        slideMetStart + slideMetGoal, slideMet > 1 ? " at the fewest" : "");
+          } else if (slideRelaxedMet) {
             std::printf("%u start layout(s) slide to the goal, in %u moves or more: the two "
                         "ends of the relaxed puzzle's search met after %u%s, and the board "
                         "takes no fewer. --slide-meeting-only ends the search there, so no "

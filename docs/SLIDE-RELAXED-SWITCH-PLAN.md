@@ -557,7 +557,7 @@ stage that wrote the code at issue, never to the auditor or the writer.
 - [x] Stage 3: the switch: folder and state (core, CLI) — Fable 5.2, high
 - [x] Stage 4: the first level, the wall, carrying on (core) — Fable 5.2, xhigh
 - [x] Audit A: stages 1 to 4 — Fable 5.2, a fresh agent, high
-- [ ] Stage 5: the meeting, the halves, the words (core, session) — Opus 5.5, high
+- [x] Stage 5: the meeting, the halves, the words (core, session) — Opus 5.5, high
 - [ ] Stage 6: engine, API, CLI — Opus 5.5, high
 - [ ] Audit B: stages 5 and 6 — Opus 5.5, a fresh agent, `/code-review high`
 - [ ] Stage 7: the app (front end) — Opus 5.5, high
@@ -1799,6 +1799,115 @@ no board tried does a text claim fewer moves than DB or call a path the
 fewest that is not.
 
 **Commit message.** `Relaxed switch 5: a carried-on search's meeting, its halves and what it says of its moves`
+
+Done (2026-12-03): as planned, with the one change of the halves' logic
+the coordinator decided after stage 4, and what the plan left open said
+below.
+- The meeting's state: `BTSLSV09`, `BTSLSV06` with each end's cut and
+  `SavedSearch::carriedVisited` after it, written when a meeting has a
+  cut; `BTSLSV06` and `BTSLSV04` are read as before (no cut). `LevelSearch`
+  writes it (`saveMeeting`) and takes it up (the cuts back into
+  `Side::carriedFrom`); `SlideMeeting::carriedFrom` and
+  `SlideSearch::carriedFrom`, `carriedVisited` tell them (set when such a
+  search is taken up; a half's search never has them). A meeting taken up
+  from the state may stand on an end's own arrangement at depths that are
+  the cuts (C5): its depth check allows that for a carried-on state alone.
+- **`BTSLSV08` changed in place** (unreleased): the count the saved search
+  had visited (`carriedVisited`) after the ends' cuts and walls, before the
+  offload folders, so that `visited` can be told as its two kinds. Folders
+  made by stages 3 and 4 builds are taken for damaged ones (scratch only:
+  no agent ran the switch on the user's search). `convertToWindow` sets it;
+  stage 3's serializer in the test writes it.
+- `joinHalves` (`movesFit`, used by `asMet` and by the paths read back
+  from the state): at a carried-on meeting a half in the relaxed puzzle may
+  have no more moves than its end's depth, and a half on the board any
+  number. The plan said only the relaxed half; the runs found the board's
+  half shorter too, and not only at a C5 meeting: where an end still stood
+  at its cut when the ends met, the meeting is an arrangement of its edge,
+  which may hold stops of older levels nearer that end (walked cell board
+  125 from 4 moves: two halves on the board under their depths, H the
+  board's fewest). The whole path on the board is no shorter than H (C4,
+  asserted); the rest of the rule is the same with H for D, and the path
+  kept is the shorter. The relaxed puzzle's halves of a carried-on meeting
+  tell 0 moves in the progress (not known until searched).
+- The words, every sentence found (the report lists each with its wording):
+  where a carried-on search would have said its moves are the relaxed
+  puzzle's, it now says "carried on from move M as the relaxed puzzle: the
+  board's fewest moves are at least H", and of the path "this solution has
+  H + r, at most r more than the fewest", or "the fewest moves" with r 0:
+  `joinHalves`' log lines, the session's path and meeting log lines, its
+  notes (the meeting alone, the relaxed paths' note), the CLI's `met:`,
+  `relaxed:` and summary lines, two `-h sliding` sentences. `visited` in the
+  level search's and the session's lines: "V arrangements visited (N of
+  them before move M, with every stop told apart)". With r 0 there is no
+  note, as for any relaxed search. The app's Details line and Performance
+  Analysis show nothing of a relaxed search's moves today (stage 7's).
+- The guard's note (`SolveSession`'s `guardWhy`, from `wallRepeats`): what
+  was found, in the app's words, "That level was searched and dropped, and
+  the search carried on is deleted; the paused search is kept as it was
+  unless you abort", then turn the mode off and Continue, or Abort and
+  Solve again in Efficiency mode from the first move or in another search
+  type. The search's own error, with `--slide-wall-extra`, stays for the
+  CLI and the log.
+
+Tests (`[carry]`; `test_sliding_saved.cpp`, `tests/cli/test_cli.py`):
+- "a search carried on as the relaxed puzzle's is taken to its path"
+  (`carriedToPath`): 10 searches on 9 boards, H the board's fewest on 4,
+  the relaxed puzzle's fewest under the board's on 2, above the relaxed
+  puzzle's on 7 (4 of them under the board's), met at once on 3, the
+  relaxed halves searched on 7 and under H on 4; the path a path of
+  the board (`checkGridPath`), H + r moves, DR <= H <= DB, no fewer than DB
+  and r 0 only with DB; the cuts and the count told; the log's words and
+  never the relaxed puzzle's; the full search as it was. Then a pause in
+  each of the four halves of mini heart 20's path (`BTSLSV09` saved) and
+  carried on there.
+- "more searches ... are taken to their paths" (`[slow]`, three
+  sections): 191 searches on 108 generated boards (walked cell boards,
+  small hearts with and without copies, boards with blocks of any shape),
+  each from a move short of its fewest and from half of them: 173 with H
+  the board's fewest, 15 at the relaxed puzzle's under the board's, 20
+  above the relaxed puzzle's, 12 met at once, the relaxed halves searched on 54 (4 under H),
+  19 with r above 0 (one of them H the board's fewest and the path a move
+  longer, told so). No text claimed fewer moves than DB, none called a path
+  the fewest that was not.
+- Session: "a solve carried on as the relaxed puzzle's says what its moves
+  are" (mini heart 20 from 7: the note's words, H 14, the solution 15, the
+  log line); "a paused solve is carried on ..." (changed: r 0, no note, the
+  log's words); "... stays paused when the guard refuses" (changed: the new
+  note, no "Nothing was searched", no `--slide-wall-extra`; the log has the
+  search's own words). The state test: `BTSLSV08` with the count, `BTSLSV09`
+  byte for byte, cut short in what it adds, two damaged forms;
+  `carriedOnAsOracle` checks the meeting's cuts and the count. CLI: the
+  heart fixture carried on, its `met:` line and summary, then its path and
+  `relaxed:` line.
+- Shown to fail without the change: with `asMet` as it was, 6 of the 10
+  quick searches end "could not be carried on" (walked cell boards 23 from
+  2 and 3, 125 from 4, 125 with 12 legs, pocket board 534 and one more);
+  with the board's half held to "no fewer", 2 of them and 5 of the sweep's.
+
+Runs (2026-12-03, MacBook Air M4, one at a time):
+- the sliding unit filter of rule 4 in 8 shards, dev: 62 s (50 to 80
+  expected), 246 cases, all passed; with `--rng-seed` 2 and 3: 72 and 65 s;
+- the `[slow]` cases the stage touches (`[window]`, `[carry]`, `[offload]`,
+  `[parts]`, `[relaxed]`, `[cells]` with `[slow]`), one process: 298 s, 16
+  cases, all passed (the new one 28 s, a ctest test of its own);
+- under the Address and UB sanitizers the six new and changed quick cases,
+  23 s, and the new slow one, 65 s: clean; under ThreadSanitizer the five
+  new and changed `[parallel]` cases: 66 s, clean;
+- `ctest --preset dev -R "^(contract|cli|api-docs)"`: 54 s, 3 of 3 passed;
+- `just regress --tier sliding`: 99 s (54 expected; the release build made
+  again first), 25 of 25 match;
+- `just check-names`, and `just check` on `slide_saved.cpp`,
+  `sliding_search.cpp`, `sliding_search_64.cpp`,
+  `solve_session_sliding.cpp`, `cli/main.cpp`, `cli/options.cpp`,
+  `test_sliding_saved.cpp`: clean, 122 s.
+Not run: `just test-all`, the whole of `just test-asan` and `just
+test-tsan` (rule 4); `just app-check`, `just app-test` and the e2e specs
+(nothing of `web/` or the API changed). Left for later stages: the API's
+`slideHalf.moves` description (0 for a carried-on meeting's relaxed halves
+too) and `slideCarriedFrom`, the CLI's `--json` `"carriedFrom"` (stage 6);
+the cache manager's list of meeting states (`cache-files.ts` knows
+`BTSLSV04` and `06`, not `09`; stage 7).
 
 ## Stage 6: engine, API, CLI
 

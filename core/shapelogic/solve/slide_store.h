@@ -1043,7 +1043,8 @@ struct SavedSearch {
   // half searched on the board itself, from the start to that arrangement;
   // of a meeting of the relaxed puzzle's search, the whole path made of the
   // two halves searched on the board, kept while the relaxed puzzle's halves
-  // are searched, and the relaxed puzzle's first half.
+  // are searched, and the relaxed puzzle's first half. Of a carried-on
+  // search's meeting the ends' cuts stay (SavedSide::carriedFrom; BTSLSV09).
   bool met = false;
   SlideState meeting;
   std::vector<unsigned int> alike;
@@ -1056,6 +1057,12 @@ struct SavedSearch {
   // a window of levels BTSLSV07 (decision 0051); a carried-on search's
   // (SavedSide::carriedFrom) is BTSLSV08 with them or without.
   std::vector<std::string> offloadDirs;
+  // Of a search carried on as the relaxed puzzle's (SavedSide::carriedFrom
+  // above 0 at an end): the arrangements the saved search it was made from
+  // had visited, every stop told apart (`visited` counts them, then the
+  // relaxed arrangements visited after). In BTSLSV08 and, once its ends
+  // have met, in BTSLSV09, which is BTSLSV06 with each end's cut and this.
+  std::uint64_t carriedVisited = 0;
 };
 
 // Which level of an end a saved file is (levelPath).

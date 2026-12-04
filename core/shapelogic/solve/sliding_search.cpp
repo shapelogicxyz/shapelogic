@@ -472,6 +472,13 @@ SlideSearchName nameOf(const SlideBoard& board, const SlideSearch& search) {
 //    one given. The relaxed puzzle's a + b is never more than the board's
 //    fewest moves, so a path of a + b moves has the fewest, and one of more
 //    has at most that many more (SlideSearch::relaxedMoves, addedMoves).
+//  - Where the whole was carried on as the relaxed puzzle's from a search of
+//    the board (SlideMeeting::carriedFrom; docs/SLIDE-RELAXED-SWITCH-
+//    PLAN.md), a + b = H is no fewer than the relaxed puzzle's fewest and no
+//    more than the board's (C4): the rule is the same with H for the
+//    relaxed puzzle's moves, but a relaxed half may come to fewer than its
+//    end's depth, a half on the board to fewer or more, and H is never said
+//    to be the relaxed puzzle's fewest (joinHalves, asMet).
 //  - The first half's goal is x as the search keeps it: the pieces the
 //    search does not tell apart may take one another's places there
 //    (SlideMeeting::alike, GoalCheck::endingAt).
@@ -553,6 +560,9 @@ SlideSearch halfSearch(const SlideSearch& whole, HalfMode mode, const std::strin
   half.relaxedSearch = false;
   half.relaxedMoves = 0;
   half.addedMoves = 0;
+  // (a half is a search of its own, from its own start: never carried on)
+  half.carriedFrom = {};
+  half.carriedVisited = 0;
   half.depth = 0;
   half.diskBytes = 0;
   half.resumed = false;
@@ -790,6 +800,11 @@ void joinHalves(const SlideBoard& board, SlideSearch& search, const SlideMeeting
   const std::size_t n = board.initial.places.size();
   SL_ASSERT(met.alike.size() == n);
   const bool relaxed = met.relaxed;
+  // (carried on as the relaxed puzzle's from a search of the board: then
+  // `fewest` is H, no more than the board's fewest moves and no fewer than
+  // the relaxed puzzle's, which a relaxed half may come to less than)
+  const bool carried = met.carriedFrom[0] != 0 || met.carriedFrom[1] != 0;
+  SL_ASSERT(!carried || relaxed);
   const unsigned int fewest = met.fromStart + met.fromGoal;
 
   // the arrangement the ends met at, and where each piece may end to make
@@ -835,14 +850,19 @@ void joinHalves(const SlideBoard& board, SlideSearch& search, const SlideMeeting
   const std::string a = std::to_string(met.fromStart);
   const std::string b = std::to_string(met.fromGoal);
   tellLog(search, LogLevel::Info,
-          relaxed ? "The path is made of two halves searched on the board itself, not in the "
+          carried ? "The path is made of two halves searched on the board itself, not in the "
                     "relaxed puzzle: from the start to the arrangement the two ends met at (" +
-                        a + " moves in the relaxed puzzle, as many or more on the board), and "
-                        "from it to the goal (" +
-                        b + " in the relaxed puzzle)."
-                  : "The path is made of two halves: " + a +
-                        " moves from the start to the arrangement the two ends met at, and " + b +
-                        " moves from it to the goal.");
+                        a + " moves deep in the search carried on as the relaxed puzzle's, "
+                        "fewer or more on the board), and from it to the goal (" +
+                        b + " moves deep there)."
+          : relaxed ? "The path is made of two halves searched on the board itself, not in the "
+                      "relaxed puzzle: from the start to the arrangement the two ends met at (" +
+                          a + " moves in the relaxed puzzle, as many or more on the board), and "
+                          "from it to the goal (" +
+                          b + " in the relaxed puzzle)."
+                    : "The path is made of two halves: " + a +
+                          " moves from the start to the arrangement the two ends met at, and " +
+                          b + " moves from it to the goal.");
 
   // The search's own folder: with the meeting, or, where that could not be
   // written, with the search as it was last saved while it ran.
@@ -871,15 +891,34 @@ void joinHalves(const SlideBoard& board, SlideSearch& search, const SlideMeeting
 
   // A half has as many moves as its end of the search was deep: no nearer
   // (see above), and no farther (the meeting is in that level); searched on
-  // the board at a relaxed meeting (`onBoard`), no fewer. So it is of a
-  // meeting this run found, always; one read back from a saved search is
-  // taken up only as what that search must have written, but resume can
-  // check its depths only so far without a search, and a damaged file may
-  // still name wrong ones. That saved search is then not carried on: it is
-  // kept as it is, as one that cannot be read is (decision 0041).
+  // the board at a relaxed meeting (`onBoard`), no fewer.
+  //
+  // Of a meeting carried on as the relaxed puzzle's (`carried`), an end's
+  // depth is only an upper bound of the relaxed puzzle's distance from that
+  // end to the meeting (docs/SLIDE-RELAXED-SWITCH-PLAN.md, C4: the levels
+  // taken along are the board's, told relaxed), so a half searched in the
+  // relaxed puzzle has no more moves than it, and may have fewer. A half on
+  // the board may have fewer or more: of an end that stood at its cut when
+  // the ends met (as they were carried on, C5, or that end making no level
+  // since), the meeting is an arrangement of that end's newest level taken
+  // along, which may hold stops of older levels too, nearer that end; of an
+  // end that made levels, the board takes no fewer. The two halves on the
+  // board still come to no fewer than H, which is no more than the board's
+  // fewest (C4).
+  const auto movesFit = [&](std::size_t states, std::size_t moves, bool onBoard) {
+    if (carried) {
+      return onBoard || states <= moves + 1;
+    }
+    return states == moves + 1 || (relaxed && onBoard && states > moves + 1);
+  };
+  // So it is of a meeting this run found, always; one read back from a saved
+  // search is taken up only as what that search must have written, but
+  // resume can check its depths only so far without a search, and a damaged
+  // file may still name wrong ones. That saved search is then not carried
+  // on: it is kept as it is, as one that cannot be read is (decision 0041).
   const auto asMet = [&](const std::vector<SlideState>& half, bool firstHalf, bool onBoard) {
     const std::size_t moves = firstHalf ? met.fromStart : met.fromGoal;
-    if (half.size() == moves + 1 || (relaxed && onBoard && half.size() > moves + 1)) {
+    if (movesFit(half.size(), moves, onBoard)) {
       return true;
     }
     SL_ASSERT(search.resumed && !folder.empty());
@@ -897,8 +936,9 @@ void joinHalves(const SlideBoard& board, SlideSearch& search, const SlideMeeting
 
   // A path read back from the meeting's state is taken only as what it must
   // be: as many states of as many pieces, from `from` to `to` (which copy of
-  // a piece sits where aside, at the meeting), of `moves` moves, or of at
-  // least so many (`atLeast`: searched on the board at a relaxed meeting).
+  // a piece sits where aside, at the meeting), of as many moves as it may
+  // have (`sized`: movesFit, or of the whole path on the board no fewer than the
+  // meeting's).
   const std::vector<unsigned int> each = [&] {
     std::vector<unsigned int> own(n);
     for (std::size_t i = 0; i < n; i++) {
@@ -907,8 +947,8 @@ void joinHalves(const SlideBoard& board, SlideSearch& search, const SlideMeeting
     return own;
   }();
   const auto made = [&](const std::vector<SlideState>& half, const SlideState& from,
-                        const std::optional<SlideState>& to, std::size_t moves, bool atLeast) {
-    return !half.empty() && (atLeast ? half.size() >= moves + 1 : half.size() == moves + 1) &&
+                        const std::optional<SlideState>& to, bool sized) {
+    return !half.empty() && sized &&
            std::ranges::all_of(half,
                                [&](const SlideState& st) { return st.places.size() == n; }) &&
            sameBut(from, half.front(), each).has_value() &&
@@ -959,7 +999,9 @@ void joinHalves(const SlideBoard& board, SlideSearch& search, const SlideMeeting
 
   // The path of the halves searched on the board itself.
   std::vector<SlideState> onBoard;
-  if (kept && relaxed && made(state.boardPath, board.initial, std::nullopt, fewest, true)) {
+  if (kept && relaxed &&
+      made(state.boardPath, board.initial, std::nullopt,
+           state.boardPath.size() >= std::size_t{fewest} + 1)) {
     onBoard = std::move(state.boardPath);
     tellLog(search, LogLevel::Info,
             "The path searched on the board was made by an earlier run: the search goes on with "
@@ -967,7 +1009,8 @@ void joinHalves(const SlideBoard& board, SlideSearch& search, const SlideMeeting
   } else {
     // The first half: made by an earlier run, or searched now and kept.
     std::vector<SlideState> first;
-    if (kept && made(state.firstHalf, board.initial, at, met.fromStart, relaxed)) {
+    if (kept && made(state.firstHalf, board.initial, at,
+                     movesFit(state.firstHalf.size(), met.fromStart, true))) {
       first = std::move(state.firstHalf);
       tellLog(search, LogLevel::Info,
               "The first half of the path was made by an earlier run: the search goes on with "
@@ -1005,7 +1048,12 @@ void joinHalves(const SlideBoard& board, SlideSearch& search, const SlideMeeting
 
   if (!relaxed) {
     SL_ASSERT(onBoard.size() == std::size_t{fewest} + 1);
-  } else if (onBoard.size() > std::size_t{fewest} + 1) {
+  } else if (carried) {
+    // (a path of the board: no fewer than its fewest moves, which H is no
+    // more than, C4)
+    SL_ASSERT(onBoard.size() >= std::size_t{fewest} + 1);
+  }
+  if (relaxed && onBoard.size() > std::size_t{fewest} + 1) {
     // More moves than the relaxed puzzle's: the path need not be the
     // board's shortest (the meeting may lie off every shortest path of the
     // board). The relaxed puzzle's own halves, replayed on the board, may
@@ -1015,7 +1063,11 @@ void joinHalves(const SlideBoard& board, SlideSearch& search, const SlideMeeting
     keep("path searched on the board");
     tellLog(search, LogLevel::Info,
             "The path searched on the board has " + std::to_string(onBoard.size() - 1) +
-                " moves, more than the relaxed puzzle's " + std::to_string(fewest) +
+                " moves, more than " +
+                (carried ? "the " + std::to_string(fewest) +
+                               " the board's fewest are at least (the moves at the meeting of "
+                               "the search carried on as the relaxed puzzle's)"
+                         : "the relaxed puzzle's " + std::to_string(fewest)) +
                 ": the relaxed puzzle's halves are searched as well, and their path replayed "
                 "on the board; the shorter path is kept.");
     // false when the relaxed puzzle's half was not made: cut short (the
@@ -1023,7 +1075,9 @@ void joinHalves(const SlideBoard& board, SlideSearch& search, const SlideMeeting
     bool fits = true;
     const auto relaxedHalf = [&](bool firstHalf, std::vector<SlideState>& out) {
       const unsigned int moves = firstHalf ? met.fromStart : met.fromGoal;
-      begin(firstHalf ? 1 : 2, moves);
+      // (carried on, the relaxed puzzle's half has no more moves than its
+      // end's depth, maybe fewer: known once it is searched)
+      begin(firstHalf ? 1 : 2, carried ? 0 : moves);
       if (searchHalf(board, firstHalf ? board.initial : at, firstHalf ? atMeeting : board.goals,
                      moves,
                      firstHalf ? "first half in the relaxed puzzle"
@@ -1048,7 +1102,8 @@ void joinHalves(const SlideBoard& board, SlideSearch& search, const SlideMeeting
       return false;
     };
     std::vector<SlideState> first;
-    if (kept && made(state.relaxedFirstHalf, board.initial, at, met.fromStart, false)) {
+    if (kept && made(state.relaxedFirstHalf, board.initial, at,
+                     movesFit(state.relaxedFirstHalf.size(), met.fromStart, false))) {
       first = std::move(state.relaxedFirstHalf);
     } else if (relaxedHalf(true, first)) {
       state.relaxedFirstHalf = first;
@@ -1069,7 +1124,7 @@ void joinHalves(const SlideBoard& board, SlideSearch& search, const SlideMeeting
     if (both) {
       RelaxedReplay replay = replayed(board, search, *both);
       tellLog(search, LogLevel::Info,
-              "The relaxed puzzle's path of " + std::to_string(fewest) +
+              "The relaxed puzzle's path of " + std::to_string(both->size() - 1) +
                   " moves is replayed on the board: " + std::to_string(replay.path.size() - 1) +
                   " moves, against " + std::to_string(onBoard.size() - 1) +
                   " searched on the board through the arrangement the ends met at.");
@@ -1095,16 +1150,26 @@ void joinHalves(const SlideBoard& board, SlideSearch& search, const SlideMeeting
       search.meeting->lastSave.clear();
     }
   }
+  // (carried on, H is not said to be the relaxed puzzle's fewest: C4)
+  const std::string added = std::to_string(search.addedMoves);
   tellLog(search, LogLevel::Info,
           "The two halves of the path are joined: " + std::to_string(path.size() - 1) +
               " moves from the start to the goal." +
               (!relaxed ? std::string()
+               : carried
+                   ? " The search was carried on as the relaxed puzzle's from move " +
+                         std::to_string(met.carriedFrom[0] + met.carriedFrom[1]) +
+                         ", and the board's fewest moves are at least " +
+                         std::to_string(fewest) +
+                         (search.addedMoves == 0
+                              ? ": a path with the fewest moves."
+                              : ": at most " + added + " more than the fewest.")
                : search.addedMoves == 0
                    ? " As many as the relaxed puzzle's, which no path of the board has fewer "
                      "than: a path with the fewest moves."
                    : " The relaxed puzzle's goal is " + std::to_string(fewest) +
                          " moves from its start, and no path of the board has fewer: at most " +
-                         std::to_string(search.addedMoves) + " more than the fewest."));
+                         added + " more than the fewest."));
 }
 
 // The search of one board: its table searches and, where one with a window
@@ -1518,6 +1583,8 @@ std::optional<Separation> findSlidePath(const Puzzle& puzzle, const Problem& pro
   search.unrelaxedWhy.clear();
   search.relaxedMoves = 0;
   search.addedMoves = 0;
+  search.carriedFrom = {};
+  search.carriedVisited = 0;
   search.meeting.reset();
   search.windowEdgeRepeats = 0;
   search.convertedFrom.clear();

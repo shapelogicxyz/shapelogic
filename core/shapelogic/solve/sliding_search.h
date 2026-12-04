@@ -503,7 +503,8 @@ struct SlideMeeting {
   /// piece sits where is not told (the search keeps copies as one).
   State board{0};
   /// The moves from the start to it, and from it to the goal: together the
-  /// fewest moves from the start to the goal.
+  /// fewest moves from the start to the goal (of a search carried on, see
+  /// carriedFrom: no more than the board's fewest).
   unsigned int fromStart = 0;
   unsigned int fromGoal = 0;
   /// The search was the relaxed puzzle's (SlideSettings::relaxed): the moves
@@ -512,6 +513,16 @@ struct SlideMeeting {
   /// path is made), and the board is told as a relaxed arrangement, a small
   /// piece alone in a cell at the first of its stops there.
   bool relaxed = false;
+  /// Of a search carried on as the relaxed puzzle's from a saved search that
+  /// keeps every level and tells every stop apart (SlideSettings::
+  /// windowFromSaved; docs/SLIDE-RELAXED-SWITCH-PLAN.md, C4): how deep the
+  /// start end and the goal end were when it was carried on (an end carried
+  /// on before its first move tells 0); both 0 for any other search. Then
+  /// the moves at the meeting, H = fromStart + fromGoal, are no fewer than
+  /// the relaxed puzzle's fewest and no more than the board's: a path of the
+  /// board of H moves has the fewest, and the relaxed puzzle's halves may
+  /// have fewer than their ends' depths (joinHalves).
+  std::array<unsigned int, 2> carriedFrom{};
   /// For each piece the first of the pieces the search kept as one with it
   /// (its copies; itself for a piece that has none): the board stands for
   /// every arrangement that swaps such pieces.
@@ -830,8 +841,28 @@ struct SlideSearch : SlideSettings {
   /// searched on the board where that is shorter). The board's fewest moves
   /// (on the grid's stops) are between D and D + r: with r 0 the path has
   /// the fewest. 0 otherwise.
+  ///
+  /// Of a search carried on as the relaxed puzzle's (carriedFrom), the first
+  /// is H, the moves at its meeting: a lower bound of the board's fewest and
+  /// no fewer than the relaxed puzzle's own fewest, which it is not said to
+  /// be (docs/SLIDE-RELAXED-SWITCH-PLAN.md, C4). The board's fewest are
+  /// still between it and it + r, and r 0 still says the path has the
+  /// fewest.
   unsigned int relaxedMoves = 0;
   unsigned int addedMoves = 0;
+  /// Out, for a search with a window of levels carried on as the relaxed
+  /// puzzle's from a saved search that keeps every level and tells every
+  /// stop apart (windowFromSaved; docs/SLIDE-RELAXED-SWITCH-PLAN.md): how
+  /// deep the start end and the goal end were when it was carried on, as
+  /// its state says (SlideMeeting::carriedFrom), and the arrangements that
+  /// saved search had visited by then, every stop told apart, which
+  /// `visited` counts beside the relaxed arrangements visited after. Told
+  /// once the level search has taken such a search up (its guard may still
+  /// end it: fromSavedRefused); both cuts 0 and no count for any other
+  /// search, and for a run that never took it up (the switch refused or
+  /// stopped before the search was made).
+  std::array<unsigned int, 2> carriedFrom{};
+  std::uint64_t carriedVisited = 0;
   /// Out, for the level search with nested slides: arrangements reached by a
   /// move that cannot be made backwards that had been reached two or more
   /// moves earlier, so had to be looked for on disk.

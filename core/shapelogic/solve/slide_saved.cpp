@@ -88,13 +88,20 @@ constexpr std::array<char, 8> kStateMagicWindowOffload = {'B', 'T', 'S', 'L', 'S
 // (docs/SLIDE-RELAXED-SWITCH-PLAN.md; SavedSide::carriedFrom above 0 at an
 // end): written as BTSLSV03 is, then for each end the depth it was carried
 // on from and its wall (a count, then each level and its file's name, the
-// oldest first), then the offload folders as BTSLSV07 has them, here a
-// count that may be 0 with nothing after it (such a search moves its
-// window's levels as any does; the wall is never moved). A name of its own,
-// so that a build from before takes the state for none of its own rather
-// than carry it on as a search of the relaxed puzzle from its first move,
-// whose first levels need no wall.
+// oldest first), then the arrangements the saved search had visited
+// (SavedSearch::carriedVisited), then the offload folders as BTSLSV07 has
+// them, here a count that may be 0 with nothing after it (such a search
+// moves its window's levels as any does; the wall is never moved). A name
+// of its own, so that a build from before takes the state for none of its
+// own rather than carry it on as a search of the relaxed puzzle from its
+// first move, whose first levels need no wall.
 constexpr std::array<char, 8> kStateMagicCarried = {'B', 'T', 'S', 'L', 'S', 'V', '0', '8'};
+// The meeting of such a search (SavedSearch::met with a cut): written as
+// BTSLSV06 is, then each end's cut and the arrangements the saved search had
+// visited. A name of its own, so that a build from before takes the state
+// for none of its own rather than take the moves at the meeting for the
+// relaxed puzzle's fewest, which its halves would be held to.
+constexpr std::array<char, 8> kStateMagicCarriedMet = {'B', 'T', 'S', 'L', 'S', 'V', '0', '9'};
 // The most levels a wall is taken to have: more is a damaged file.
 constexpr std::uint32_t kMaxWallLevels = 4096;
 // The longest offload folder's path a state holds: more is a damaged file.
@@ -135,10 +142,13 @@ bool ownOffloadDir(const std::string& dir, const std::filesystem::path& searchDi
 }
 
 // Whether a state is of a search carried on as the relaxed puzzle's
-// (SavedSide::carriedFrom).
-bool carriedOn(const SavedSearch& st) {
-  return st.window != 0 && !st.met &&
+// (SavedSide::carriedFrom), its ends met or not.
+bool anyCut(const SavedSearch& st) {
+  return st.window != 0 &&
          std::ranges::any_of(st.side, [](const SavedSide& s) { return s.carriedFrom != 0; });
+}
+bool carriedOn(const SavedSearch& st) {
+  return !st.met && anyCut(st);
 }
 
 // Whether any level of a state is in an offload folder.
@@ -259,6 +269,11 @@ std::string savedText(const SavedSearch& st) {
         .append(st.firstHalf.empty() && st.boardPath.empty() ? "not made yet" : "made")
         .append(st.boardPath.empty() ? "" : ", the path on the board made")
         .append(st.relaxedFirstHalf.empty() ? "" : ", the relaxed puzzle's first half made")
+        .append(anyCut(st) ? "; carried on as the relaxed puzzle's from " +
+                                 std::to_string(st.side[0].carriedFrom) + " + " +
+                                 std::to_string(st.side[1].carriedFrom) + " moves deep, " +
+                                 std::to_string(st.carriedVisited) + " arrangements visited before"
+                           : std::string())
         .append("; ")
         .append(std::to_string(st.visited))
         .append(" arrangements visited, a window of ")
@@ -326,6 +341,8 @@ std::string savedText(const SavedSearch& st) {
   t.append("; ")
       .append(std::to_string(st.visited))
       .append(" arrangements visited, ")
+      .append(carriedOn(st) ? std::to_string(st.carriedVisited) + " of them before it was carried on, "
+                            : std::string())
       .append(st.window != 0 ? "a window of " + std::to_string(st.window) + " levels, " : "")
       .append("interval ")
       .append(std::to_string(st.interval))
@@ -359,7 +376,9 @@ bool writeState(const std::filesystem::path& dir, const SavedSearch& st) {
     // (a meeting names no level)
     const bool offloaded = !st.met && anyOffloaded(st);
     const bool carried = carriedOn(st);
-    out.write(st.met                   ? kStateMagicMet.data()
+    const bool carriedMet = st.met && anyCut(st);
+    out.write(carriedMet               ? kStateMagicCarriedMet.data()
+              : st.met                 ? kStateMagicMet.data()
               : carried                ? kStateMagicCarried.data()
               : window && offloaded    ? kStateMagicWindowOffload.data()
               : window                 ? kStateMagicWindow.data()
@@ -393,6 +412,12 @@ bool writeState(const std::filesystem::path& dir, const SavedSearch& st) {
         for (const SlideState& state : *path) {
           putPlaces(out, state);
         }
+      }
+      if (carriedMet) {
+        for (const SavedSide& s : st.side) {
+          put(out, static_cast<std::uint32_t>(s.carriedFrom));
+        }
+        put(out, st.carriedVisited);
       }
       return static_cast<bool>(out);
     }
@@ -431,6 +456,7 @@ bool writeState(const std::filesystem::path& dir, const SavedSearch& st) {
             putString(out, name);
           }
         }
+        put(out, st.carriedVisited);
         if (!offloaded) {
           // no offload folder: the count alone
           put(out, std::uint32_t{0});
@@ -468,7 +494,8 @@ bool readState(const std::filesystem::path& dir, SavedSearch& st, bool whole) {
   const bool offloaded = magic == kStateMagicOffload || windowOffloaded;
   bool bothNested = magic == kStateMagicBothNested;
   const bool metBefore = magic == kStateMagicMetBefore;
-  const bool met = magic == kStateMagicMet || metBefore;
+  const bool carriedMet = magic == kStateMagicCarriedMet;
+  const bool met = magic == kStateMagicMet || metBefore || carriedMet;
   const bool window = magic == kStateMagicWindow || met || windowOffloaded || carried;
   if (!in || (magic != kStateMagic && !bothNested && !window && !offloaded)) {
     return false;
@@ -503,10 +530,15 @@ bool readState(const std::filesystem::path& dir, SavedSearch& st, bool whole) {
     st.window = levels;
     get(in, st.windowEdgeRepeats);
   }
+  st.carriedVisited = 0;
   if (met) {
     std::uint32_t n = 0;
     get(in, st.side[0].depth);
     get(in, st.side[1].depth);
+    for (SavedSide& s : st.side) {
+      s.carriedFrom = 0;
+      s.wall.clear();
+    }
     get(in, n);
     if (!in || n == 0 || n > kMaxSavedPieces || !getPlaces(in, n, st.meeting)) {
       return false;
@@ -538,7 +570,24 @@ bool readState(const std::filesystem::path& dir, SavedSearch& st, bool whole) {
         break;
       }
     }
-    return st.interval != 0;
+    if (carriedMet) {
+      // each end's cut, no deeper than the end (which the meeting may have
+      // found as it was carried on: C5), one at least; what was visited
+      // before, no more than all
+      for (SavedSide& s : st.side) {
+        std::uint32_t from = 0;
+        get(in, from);
+        if (!in || from > s.depth) {
+          return false;
+        }
+        s.carriedFrom = from;
+      }
+      get(in, st.carriedVisited);
+      if (!in || !anyCut(st) || st.carriedVisited > st.visited) {
+        return false;
+      }
+    }
+    return static_cast<bool>(in) && st.interval != 0;
   }
   for (SavedSide& s : st.side) {
     get(in, s.depth);
@@ -601,6 +650,10 @@ bool readState(const std::filesystem::path& dir, SavedSearch& st, bool whole) {
     }
     // (written only for a search carried on: one end at least has a cut)
     if (std::ranges::none_of(st.side, [](const SavedSide& s) { return s.carriedFrom != 0; })) {
+      return false;
+    }
+    get(in, st.carriedVisited);
+    if (!in || st.carriedVisited > st.visited) {
       return false;
     }
   }
@@ -746,6 +799,7 @@ Result<WindowPlan> planWindow(const std::filesystem::path& full, unsigned int wi
     to.prev = s.prev;
     // carried on as the relaxed puzzle's from here: the end's cut
     to.carriedFrom = wallLevels != 0 ? s.depth : 0;
+    w.carriedVisited = wallLevels != 0 ? st.visited : 0;
     const unsigned int taken = std::max(window, wallLevels);
     const unsigned int from = s.depth + 1 > taken ? s.depth + 1 - taken : 0;
     for (unsigned int level = from; level + 2 <= s.depth; level++) {

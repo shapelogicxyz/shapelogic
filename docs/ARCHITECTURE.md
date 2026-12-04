@@ -337,7 +337,7 @@ text and routes):
   `convertToWindow`), a new window folder gets the newest levels of a full
   one (`BTSLSV02`) as hard links or copies (written again for ranked keys from one without, where the disk has room; a stop ends that with no window folder made), the full one left as it was. The relaxed puzzle's window search is made so from the board's own full search, saved without ranked keys or the relaxed puzzle (`windowFromBoard`, docs/SLIDE-RELAXED-SWITCH-PLAN.md): each end's newest levels written again relaxed, `wallLevelsFor` of them (`SlideSettings::wallExtra`), the window's and below them the wall its first level is looked up in (`SavedSide::wall`), under the relaxed search's own name, its state `BTSLSV08` with each end's cut (`carriedFrom`), the wall never in an offload folder; that switch comes before the ranked one and never falls through to it; the full search's files are only read (`planWindow`, `recodeLevel`), a switch cut short takes away its own `.making` folder alone. The carried-on search (`LevelSearch`): while both ends stand at their cuts they are looked through for an arrangement in common (the levels within the board's empty cells less one of the two cuts together, C5), which is a meeting at those depths; the first level made at an end is looked up, every arrangement of it and not only those of one-way moves, in the end's newest two levels and the levels below them that it can come back to (the empty cells and three in all, C2) and `wallExtra` more, as far as the end holds them; where that is more than it can come back to and not the end's every level, the oldest is the guard, and an arrangement found there and in no newer level ends the search before the level is kept (`SlideOutcome::Disk` with `fromSavedRefused`: the carried-on folder deleted, the full search as it was); the wall's files go once that level is whole and the search is saved again (never while the last save names them: `pin`), and from the second level on the window is looked in as in any search; a stop or a failure before the level is whole keeps the wall, and the level is made again. Its levels are the oracle's (`checkSlideCarriedOn`), set for set, on every board where a window of three levels sees every repeat. A window search made from a full one before that switch (named without the relaxed puzzle, `SlideSavedAs::Window`) is carried on as it is (`searchTables`).
   Once its ends have met, its state is the meeting (`BTSLSV06`, `BTSLSV04` read without its half: the
-  arrangement, the depths, the paths of the halves made so far), no level named,
+  arrangement, the depths, the paths of the halves made so far; of a carried-on search `BTSLSV09`, with each end's cut and what the full search had visited, `SavedSearch::carriedVisited`), no level named,
   taken up only when its arrangement and depths can be the search's (else
   kept: 0041); unwritten, the last save stays (0040, `lastSave`). A half is
   a search of its own name (`SlideBoard::part`) and folder under the problem
@@ -346,7 +346,13 @@ text and routes):
   paths: the same pieces, stops and options in each half (searched as the board's own puzzle, never relaxed, 0049), the first half's
   goal the meeting arrangement with the pieces the search keeps as one free
   to swap (`SlideMeeting::alike`), and the second half's states told with
-  each copy of a piece where the first half left it.
+  each copy of a piece where the first half left it. Each half has its end's
+  depth in moves, or on the board at a relaxed meeting no fewer; at a
+  carried-on meeting (`SlideMeeting::carriedFrom`) the depths H are only an
+  upper bound of the relaxed puzzle's (C4): a relaxed half has no more, a
+  half on the board any number, and the path on the board no fewer than H.
+  What is said of H there is "the board's fewest are at least H", never the
+  relaxed puzzle's fewest (`SlideSearch::relaxedMoves`).
 
 Rules of the stacking searches (decision 0015; the `stacking` tier compares
 both solvers; `panex-resume` stops searches at a sweep of depths in one

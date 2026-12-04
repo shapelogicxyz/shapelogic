@@ -743,6 +743,7 @@ class LevelSearch {
       }
       if (resumed == Resumed::Yes) {
         search_.resumed = true;
+        tellCarried();
         // how long it took, and how much of that the visited sets: what a
         // save point followed by a continue costs a deep search (the level
         // that waited would have gone into them in the run that stopped)
@@ -750,7 +751,7 @@ class LevelSearch {
                 "Carried on the saved search in " + folder_.dir.string() + ": the start end " +
                     std::to_string(fwd_.depth) + " moves deep" +
                     (bidirectional_ ? ", the goal end " + std::to_string(bwd_.depth) : "") +
-                    ", " + std::to_string(visited_.load()) + " arrangements visited. Taken up in " +
+                    ", " + visitedText() + ". Taken up in " +
                     secondsText(std::chrono::steady_clock::now() - began) + ", of which " +
                     secondsText(restoreVisitedTime_) + " for the visited sets.");
         return true;
@@ -760,6 +761,7 @@ class LevelSearch {
         // search here. The folder stays, with the meeting, for the halves
         // of the path; asked for the meeting alone, the search is over.
         search_.resumed = true;
+        tellCarried();
         search_.visited = visited_;
         search_.depth = std::uint64_t{fwd_.depth} + bwd_.depth;
         search_.outcome = SlideOutcome::Met;
@@ -774,8 +776,12 @@ class LevelSearch {
         tellLog(LogLevel::Info,
                 "Carried on the saved search in " + folder_.place().string() +
                     ": its two ends had met, the start end " + std::to_string(fwd_.depth) +
-                    " moves deep and the goal end " + std::to_string(bwd_.depth) + " (" +
-                    std::to_string(visited_.load()) + " arrangements visited).");
+                    " moves deep and the goal end " + std::to_string(bwd_.depth) +
+                    (carried() ? " (carried on as the relaxed puzzle's from " +
+                                     std::to_string(fwd_.carriedFrom) + " and " +
+                                     std::to_string(bwd_.carriedFrom) + " moves deep; "
+                               : std::string(" (")) +
+                    visitedText() + ").");
         if (search_.meetingOnly) {
           folder_.wipe();
         } else {
@@ -791,6 +797,7 @@ class LevelSearch {
       bidirectional_ = false;
       interval_ = interval;
       visited_ = 0;
+      carriedVisited_ = 0;
       search_.oneWayRepeats = 0;
       search_.windowEdgeRepeats = 0;
       store_.fileNumber = fileNumber;
@@ -927,8 +934,21 @@ class LevelSearch {
           st.alike != meetingAt(st.meeting).alike) {
         return fail("the arrangement its two ends met at is not one this search can reach");
       }
-      if ((st.side[0].depth == 0) != (*at == s_.startCanon) ||
-          (st.side[1].depth == 0) != (goal_ && *at == *goal_)) {
+      // (carried on as the relaxed puzzle's, the ends may have met as they
+      // stood, at their cuts, on an arrangement of an end's own levels: the
+      // end itself among them, at depths that are no more than those cuts)
+      const bool cut = st.side[0].carriedFrom != 0 || st.side[1].carriedFrom != 0;
+      if (cut && (window_ == 0 || !s_.relaxed)) {
+        return fail("it was carried on as the relaxed puzzle's search with a window of levels, "
+                    "which this search is not");
+      }
+      const auto endAt = [&](int i, bool there) {
+        const SavedSide& side = st.side[i];
+        return (side.depth == 0) == there ||
+               (cut && there && side.depth == side.carriedFrom &&
+                st.side[1 - i].depth == st.side[1 - i].carriedFrom);
+      };
+      if (!endAt(0, *at == s_.startCanon) || !endAt(1, goal_ && *at == *goal_)) {
         return fail("the moves its two ends had made (" + std::to_string(st.side[0].depth) +
                     " and " + std::to_string(st.side[1].depth) +
                     ") are not those of the arrangement they met at");
@@ -944,6 +964,9 @@ class LevelSearch {
       }
       fwd_.depth = st.side[0].depth;
       bwd_.depth = st.side[1].depth;
+      fwd_.carriedFrom = st.side[0].carriedFrom;
+      bwd_.carriedFrom = st.side[1].carriedFrom;
+      carriedVisited_ = st.carriedVisited;
       bidirectional_ = true;
       visited_ = st.visited;
       search_.oneWayRepeats = st.oneWayRepeats;
@@ -1132,6 +1155,7 @@ class LevelSearch {
     }
     interval_ = st.interval;
     visited_ = st.visited;
+    carriedVisited_ = st.carriedVisited;
     search_.oneWayRepeats = st.oneWayRepeats;
     search_.windowEdgeRepeats = st.windowEdgeRepeats;
     store_.fileNumber = st.fileNumber;
@@ -1485,6 +1509,7 @@ class LevelSearch {
     st.problemKey = problemKey_;
     st.searchKey = searchKey_;
     st.visited = visited_;
+    st.carriedVisited = carriedVisited_;
     st.oneWayRepeats = search_.oneWayRepeats;
     st.interval = interval_;
     st.fileNumber = store_.fileNumber;
@@ -1607,7 +1632,35 @@ class LevelSearch {
     meeting.fromStart = fwd_.depth;
     meeting.fromGoal = bwd_.depth;
     meeting.relaxed = s_.relaxed;
+    meeting.carriedFrom = {fwd_.carriedFrom, bwd_.carriedFrom};
     return meeting;
+  }
+
+  // Whether this search was carried on as the relaxed puzzle's from a saved
+  // search that keeps every level (Side::carriedFrom).
+  [[nodiscard]] bool carried() const { return fwd_.carriedFrom != 0 || bwd_.carriedFrom != 0; }
+
+  // A search carried on so, taken up: told (SlideSearch::carriedFrom,
+  // carriedVisited).
+  void tellCarried() {
+    if (carried()) {
+      search_.carriedFrom = {fwd_.carriedFrom, bwd_.carriedFrom};
+      search_.carriedVisited = carriedVisited_;
+    }
+  }
+
+  // The arrangements visited, for the log: of a search carried on as the
+  // relaxed puzzle's, a sum of two kinds, told as such.
+  [[nodiscard]] std::string visitedText() const {
+    std::string t = std::to_string(visited_.load()) + " arrangements visited";
+    if (carried()) {
+      t.append(" (")
+          .append(std::to_string(carriedVisited_))
+          .append(" of them before move ")
+          .append(std::to_string(std::uint64_t{fwd_.carriedFrom} + bwd_.carriedFrom))
+          .append(", with every stop told apart)");
+    }
+    return t;
   }
 
   // The search's state once its two ends have met (SlideOutcome::Met): the
@@ -1657,6 +1710,7 @@ class LevelSearch {
     st.problemKey = problemKey_;
     st.searchKey = searchKey_;
     st.visited = visited_;
+    st.carriedVisited = carriedVisited_;
     st.oneWayRepeats = search_.oneWayRepeats;
     st.interval = interval_;
     st.fileNumber = store_.fileNumber;
@@ -1666,6 +1720,10 @@ class LevelSearch {
     st.windowEdgeRepeats = search_.windowEdgeRepeats;
     st.side[0].depth = fwd_.depth;
     st.side[1].depth = bwd_.depth;
+    // (carried on as the relaxed puzzle's: the cuts stay, BTSLSV09, for the
+    // halves and for what is said of the moves)
+    st.side[0].carriedFrom = fwd_.carriedFrom;
+    st.side[1].carriedFrom = bwd_.carriedFrom;
     st.met = true;
     st.meeting = metAt_;
     st.alike = search_.meeting->alike;
@@ -1750,7 +1808,7 @@ class LevelSearch {
   [[nodiscard]] std::string deepText() const {
     return std::to_string(fwd_.depth) +
            (bidirectional_ ? " + " + std::to_string(bwd_.depth) : "") + " moves deep, " +
-           std::to_string(visited_.load()) + " arrangements visited";
+           visitedText();
   }
 
   // The outcome when a set could not be made.
@@ -3305,8 +3363,8 @@ class LevelSearch {
       // standing at their cuts, so a search stopped before its first level
       // is whole looks again when it is carried on, through the same
       // levels (the state is as it was), and finds the same.
-      if (bidirectional_ && (fwd_.carriedFrom != 0 || bwd_.carriedFrom != 0) &&
-          fwd_.depth == fwd_.carriedFrom && bwd_.depth == bwd_.carriedFrom) {
+      if (bidirectional_ && carried() && fwd_.depth == fwd_.carriedFrom &&
+          bwd_.depth == bwd_.carriedFrom) {
         std::optional<Key> common;
         switch (commonAtCuts(common)) {
           case StepEnd::Stopped:
@@ -3323,8 +3381,7 @@ class LevelSearch {
                   "The two ends of the search hold an arrangement in common as they were carried "
                   "on, the start end " + std::to_string(fwd_.depth) + " moves deep and the goal "
                   "end " + std::to_string(bwd_.depth) + ": they have met, and " +
-                      carriedMovesText() + " (" + std::to_string(visited_.load()) +
-                      " arrangements visited). " + meetingPathText());
+                      carriedMovesText() + " (" + visitedText() + "). " + meetingPathText());
           return SlideOutcome::Met;
         }
       }
@@ -3466,18 +3523,16 @@ class LevelSearch {
         search_.meeting = meetingAt(metAt_);
         // (the relaxed puzzle's moves are a lower bound of the board's; of
         // a search carried on, the moves at the meeting are)
-        const bool carried = fwd_.carriedFrom != 0 || bwd_.carriedFrom != 0;
         tellLog(LogLevel::Info,
                 "The two ends of the search met: the start end " + std::to_string(fwd_.depth) +
                     " moves deep, the goal end " + std::to_string(bwd_.depth) +
-                    (carried      ? ", and " + carriedMovesText() + " ("
+                    (carried()    ? ", and " + carriedMovesText() + " ("
                      : s_.relaxed ? ", so the relaxed puzzle's goal is " +
                                         std::to_string(depthNow()) +
                                         " moves from its start, and the board's no fewer ("
                                   : ", so the goal is " + std::to_string(depthNow()) +
                                         " moves from the start (") +
-                    std::to_string(visited_.load()) + " arrangements visited). " +
-                    meetingPathText());
+                    visitedText() + "). " + meetingPathText());
         return SlideOutcome::Met;
       }
       if (met) {
@@ -4221,6 +4276,9 @@ class LevelSearch {
   bool guardPartial_ = false;
   unsigned int interval_ = 1;
   std::atomic<std::uint64_t> visited_{0};
+  // Of a search carried on as the relaxed puzzle's: what the saved search it
+  // was made from had visited (SavedSearch::carriedVisited), of visited_.
+  std::uint64_t carriedVisited_ = 0;
   // The sets the last save named (see pin), and how far the search was.
   std::vector<SetPtr<Key>> pinned_;
   std::string pinnedDeep_;

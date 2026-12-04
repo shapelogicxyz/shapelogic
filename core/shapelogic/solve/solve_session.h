@@ -229,6 +229,12 @@ struct SlideRelaxedPaths {
   /// moves added (r), so the board's fewest are between D and D + r.
   unsigned int relaxedMoves = 0;
   unsigned int addedMoves = 0;
+  /// Of that one, where its search was carried on as the relaxed puzzle's
+  /// from a paused search of the board (SlideSearch::carriedFrom): the move
+  /// it was carried on from, both ends' cuts together; D is then H, the
+  /// moves at its meeting, which the board's fewest are no fewer than but
+  /// which are not the relaxed puzzle's fewest. 0 otherwise.
+  unsigned int carriedFrom = 0;
 };
 
 /// Why a run ended in the Error state.
@@ -616,10 +622,15 @@ class SolveSession {
     /// the meeting alone, ended where its two ends met (SlideOutcome::Met):
     /// they slide to the goal, in metMoves at the fewest, and no path was
     /// made of them. relaxedMet: those are the relaxed puzzle's moves
-    /// (SlideMeeting::relaxed), which the board's are no fewer than.
+    /// (SlideMeeting::relaxed), which the board's are no fewer than;
+    /// carriedMet: the move the search that met at metMoves was carried on
+    /// from as the relaxed puzzle's (SlideMeeting::carriedFrom, both cuts
+    /// together), its moves then not the relaxed puzzle's fewest, 0 for
+    /// none.
     unsigned int startsMet = 0;
     unsigned int metMoves = 0;
     bool relaxedMet = false;
+    unsigned int carriedMet = 0;
     /// The solutions kept that are the relaxed puzzle's paths replayed on
     /// the board (slideRelaxedPaths).
     SlideRelaxedPaths relaxed;
@@ -645,8 +656,13 @@ class SolveSession {
     /// saved search that keeps every level on with a window of levels
     /// (Efficiency mode's Continue, windowFromSaved), it could not
     /// (SlideSearch::fromSavedRefused; diskError says why). The saved
-    /// search is kept as it was.
+    /// search is kept as it was. Or, carried on as the relaxed puzzle's, the
+    /// first level made at an end found an arrangement in its guard level
+    /// (SlideSettings::wallExtra): that level was searched and dropped, and
+    /// guardWhy says what was found, in the app's words (diskError has the
+    /// command line's); empty for any other refusal.
     bool fromSavedRefused = false;
+    std::string guardWhy;
     /// The run carries saved searches on (Continue). A solve begun anew has
     /// thrown the problem's saved searches away, and throws away what is
     /// left in a start's folder too: one whose state could not be read is

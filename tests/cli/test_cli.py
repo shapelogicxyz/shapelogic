@@ -530,6 +530,30 @@ def test_sliding() -> None:
               "The two ends of the search hold an arrangement in common as they were carried on"
               in r.stderr and "the board's goal is at least 2 moves from its start" in r.stderr and
               now == kept, f"{r.returncode} {r.stdout!r} {r.stderr[-800:]!r} {now}")
+        # (stage 5) what the lines say of the moves of a search carried on so:
+        # the moves at its meeting (2) are the board's least, never the
+        # relaxed puzzle's fewest; its path has the board's 3, at most 1 more
+        def told(*args: str) -> subprocess.CompletedProcess[str]:
+            return subprocess.run([str(CLI), "-d", "-p", "--nested-slides", "--optimized-paths",
+                                   "--slide-efficiency", "--slide-window-from-saved", *args,
+                                   str(heart)], capture_output=True, text=True, timeout=300, env=env)
+
+        r = told("--slide-meeting-only")
+        check("the carried-on search's meeting told", r.returncode == 0 and
+              "met: 2 moves (1 from the start, 1 from the goal), carried on from move 2 as the "
+              "relaxed puzzle: the board's fewest moves are at least 2\n" in r.stdout and
+              "1 start layout(s) slide to the goal, in 2 moves or more: the two ends of the search "
+              "carried on from move 2 as the relaxed puzzle met after 2, and the board's fewest "
+              "moves are at least that. --slide-meeting-only ends the search there, so no path is "
+              "made\n" in r.stdout and "moves in the relaxed puzzle" not in r.stdout and
+              folders() == kept, f"{r.returncode} {r.stdout!r} {r.stderr[-600:]!r}")
+        r = told()
+        check("the carried-on search's path told", r.returncode == 0 and
+              "relaxed: carried on from move 2 as the relaxed puzzle; the board's fewest moves are "
+              "at least 2, and this path has 3: at most 1 more than the fewest\nlevel: 3\n"
+              in r.stdout and "1 solutions" in r.stdout and
+              "moves in the relaxed puzzle" not in r.stdout,
+              f"{r.returncode} {r.stdout!r} {r.stderr[-600:]!r}")
     for bad in ("17", "x"):
         r = run("--slide-wall-extra", bad, heart)
         check(f"--slide-wall-extra {bad}", r.returncode == 2 and

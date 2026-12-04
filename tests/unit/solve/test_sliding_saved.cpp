@@ -4617,8 +4617,9 @@ RelaxedFolder relaxedFolder(const std::filesystem::path& folder) {
 
 // state.bin of a search with a window of levels, written here field by
 // field, not by writeState: as BTSLSV03 holds it, or with `carried` as
-// BTSLSV08 does (each end's cut and wall after the ends, then the count of
-// offload folders, none). What a switch must write, byte for byte.
+// BTSLSV08 does (each end's cut and wall after the ends, then what the
+// saved search had visited, then the count of offload folders, none). What
+// a switch must write, byte for byte.
 std::string windowStateBytes(const sliding::detail::SavedSearch& st, bool carried) {
   std::string out = carried ? "BTSLSV08" : "BTSLSV03";
   const auto put = [&out](const auto& v) {
@@ -4656,6 +4657,7 @@ std::string windowStateBytes(const sliding::detail::SavedSearch& st, bool carrie
       put(static_cast<std::uint32_t>(s.carriedFrom));
       putLevels(s.wall);
     }
+    put(st.carriedVisited);
     put(std::uint32_t{0});
   }
   return out;
@@ -4696,6 +4698,7 @@ sliding::detail::SavedSearch windowStateFrom(const std::filesystem::path& full,
     to.prev = from.prev;
     to.cur = from.cur;
     to.carriedFrom = wallLevels != 0 ? from.depth : 0;
+    w.carriedVisited = wallLevels != 0 ? f.visited : 0;
     for (const auto& [level, name] : from.stored) {
       // (the newest two are prev and cur)
       if (level + 2 > from.depth) {
@@ -5524,10 +5527,12 @@ TEST_CASE("sliding: the switches to a window of the board's own keys are what th
 }
 
 // The state of a carried-on search (BTSLSV08): what BTSLSV03 holds, then
-// each end's cut and wall, then the offload folders as BTSLSV07 has them
-// or a count of none. Written only for a search with a cut; a state that
-// is not what the switch or the search writes is a damaged one; and every
-// earlier state is written and read as it was, with no cut and no wall.
+// each end's cut and wall, then what the saved search had visited, then the
+// offload folders as BTSLSV07 has them or a count of none. Its meeting
+// (BTSLSV09): BTSLSV06, then each end's cut and that count. Written only for
+// a search with a cut; a state that is not what the switch or the search
+// writes is a damaged one; and every earlier state is written and read as
+// it was, with no cut and no wall.
 TEST_CASE("sliding: the state of a search carried on as the relaxed puzzle's",
           "[sliding][window][carry]") {
   const ScratchDir scratch("slidecarried_state");
@@ -5564,12 +5569,14 @@ TEST_CASE("sliding: the state of a search carried on as the relaxed puzzle's",
   st.side[0].wall = {{5, "000024.keys"}, {6, "000026.keys"}};
   st.side[1].carriedFrom = 8;
   st.side[1].wall = {{4, "000023.keys"}, {5, "000025.keys"}};
+  st.carriedVisited = 600;
   REQUIRE(writeState(dir, st));
   CHECK(stateMagic(dir) == "BTSLSV08");
   CHECK(bytesOf(dir / "state.bin") == windowStateBytes(st, true));
   REQUIRE(readState(dir, back, true));
   CHECK(back.window == 3);
   CHECK(back.visited == 1000);
+  CHECK(back.carriedVisited == 600);
   CHECK(back.oneWayRepeats == 3);
   CHECK(back.fileNumber == 40);
   for (int i = 0; i < 2; i++) {
@@ -5587,6 +5594,8 @@ TEST_CASE("sliding: the state of a search carried on as the relaxed puzzle's",
   CHECK(text.find("carried on from 9 moves deep, wall 5=000024.keys 6=000026.keys") !=
         std::string::npos);
   CHECK(text.find("carried on from 8 moves deep, wall 4=000023.keys 5=000025.keys") !=
+        std::string::npos);
+  CHECK(text.find("1000 arrangements visited, 600 of them before it was carried on") !=
         std::string::npos);
   // the keys alone, as a saved search's owner is told
   SavedSearch keys;
@@ -5679,6 +5688,7 @@ TEST_CASE("sliding: the state of a search carried on as the relaxed puzzle's",
   damaged("wall levels not rising", [](SavedSearch& s) { s.side[0].wall[1].first = 5; });
   damaged("a wall level without a file", [](SavedSearch& s) { s.side[0].wall[0].second.clear(); });
   damaged("a window of one level", [](SavedSearch& s) { s.window = 1; });
+  damaged("more visited before than in all", [](SavedSearch& s) { s.carriedVisited = 1001; });
 
   // every earlier state: written under its own signature and read back
   // with no cut and no wall
@@ -5703,6 +5713,7 @@ TEST_CASE("sliding: the state of a search carried on as the relaxed puzzle's",
       CHECK(read.side[i].carriedFrom == 0);
       CHECK(read.side[i].wall.empty());
     }
+    CHECK(read.carriedVisited == 0);
   };
   SavedSearch keeping;
   keeping.problemKey = 7;
@@ -5739,16 +5750,70 @@ TEST_CASE("sliding: the state of a search carried on as the relaxed puzzle's",
   met.meeting.places[1].y = 4;
   met.alike = {0, 1};
   earlier("BTSLSV06", met);
-  // (a meeting of a search with a cut is the meeting's state: stage 5 gives
-  // it the cut)
+  // The meeting of a search with a cut: BTSLSV09, the cuts and the count
+  // after what BTSLSV06 holds; the walls are not kept (none is used).
   SavedSearch carriedMet = st;
   carriedMet.met = true;
   carriedMet.meeting = met.meeting;
   carriedMet.alike = met.alike;
+  carriedMet.side[0].depth = 12;
+  carriedMet.firstHalf = {met.meeting, met.meeting};
   REQUIRE(writeState(dir, carriedMet));
+  CHECK(stateMagic(dir) == "BTSLSV09");
+  {
+    SavedSearch read;
+    REQUIRE(readState(dir, read, true));
+    CHECK(read.met);
+    CHECK(read.window == 3);
+    CHECK(read.visited == 1000);
+    CHECK(read.carriedVisited == 600);
+    CHECK(read.side[0].depth == 12);
+    CHECK(read.side[1].depth == 8);
+    CHECK(read.side[0].carriedFrom == 9);
+    CHECK(read.side[1].carriedFrom == 8);
+    CHECK(read.side[0].wall.empty());
+    CHECK(read.side[1].wall.empty());
+    CHECK(read.alike == met.alike);
+    CHECK(read.firstHalf.size() == 2);
+    CHECK(sliding::detail::savedText(read).find(
+              "carried on as the relaxed puzzle's from 9 + 8 moves deep, 600 arrangements "
+              "visited before") != std::string::npos);
+    // what BTSLSV06 holds, then the two cuts and the count
+    const std::string bytes = bytesOf(dir / "state.bin");
+    REQUIRE(writeState(dir, met));
+    const std::string plain = bytesOf(dir / "state.bin");
+    REQUIRE(bytes.size() == plain.size() + 2 * sizeof(std::uint32_t) + sizeof(std::uint64_t) +
+                                std::size_t{2} * 2 * (3 * sizeof(std::int32_t) + 1));
+    // cut short anywhere in what it adds, and damaged
+    const std::size_t tail = bytes.size() - 2 * sizeof(std::uint32_t) - sizeof(std::uint64_t);
+    for (std::size_t n = tail; n < bytes.size(); n++) {
+      write(bytes.substr(0, n));
+      INFO("cut to " << n << " bytes of " << bytes.size());
+      CHECK_FALSE(readState(dir, read, true));
+    }
+    const auto damagedMet = [&](const char* what, const std::function<void(SavedSearch&)>& change) {
+      INFO(what);
+      SavedSearch bad = carriedMet;
+      change(bad);
+      REQUIRE(writeState(dir, bad));
+      CHECK_FALSE(readState(dir, read, true));
+    };
+    damagedMet("a cut deeper than the end", [](SavedSearch& b) { b.side[1].carriedFrom = 9; });
+    damagedMet("more visited before than in all", [](SavedSearch& b) { b.carriedVisited = 1001; });
+    write(bytes);
+    REQUIRE(readState(dir, read, true));
+  }
+  // without the cuts it is BTSLSV06, as it was
+  SavedSearch plainMet = carriedMet;
+  for (sliding::detail::SavedSide& side : plainMet.side) {
+    side.carriedFrom = 0;
+  }
+  REQUIRE(writeState(dir, plainMet));
   CHECK(stateMagic(dir) == "BTSLSV06");
+  REQUIRE(writeState(dir, carriedMet));
   // BTSLSV04, which no build writes any more: the meeting, read
   {
+    REQUIRE(writeState(dir, met));
     std::string before = bytesOf(dir / "state.bin");
     // one path where BTSLSV06 has three counts: the first alone
     before.replace(0, 8, "BTSLSV04");
@@ -6145,6 +6210,11 @@ bool carriedOnAsOracle(const Puzzle& puz, const Problem& pr, const Assembly& sta
     CHECK(s.meeting->fromStart == cuts[0] + run.start.levels);
     CHECK(s.meeting->fromGoal == cuts[1] + run.goal.levels);
     CHECK(s.meeting->relaxed);
+    // the cuts it was carried on from, and what the board's search had
+    // visited by then (stage 5)
+    CHECK(s.meeting->carriedFrom == cuts);
+    CHECK(s.carriedFrom == cuts);
+    CHECK(s.carriedVisited == full.visited);
     REQUIRE(run.meetingPlaces.size() == s.meeting->board.xs().size());
     for (unsigned int piece = 0; piece < run.meetingPlaces.size(); piece++) {
       INFO("piece " << piece);
@@ -6595,6 +6665,362 @@ TEST_CASE("sliding: more searches carried on as the relaxed puzzle's make the or
     CHECK(t.common >= 5);
   }
   CHECK(t.outside == 0);
+}
+
+namespace {
+
+// What carried-on searches taken to their paths came to (carriedToPath).
+struct PathTally {
+  // the searches taken to a path, and the boards of a sweep that had one
+  int runs = 0;
+  int boards = 0;
+  // by the bracket of the moves at the meeting (C4): H the board's fewest;
+  // H the relaxed puzzle's fewest and fewer than the board's; H more than
+  // the relaxed puzzle's fewest (and no more than the board's)
+  int atBoard = 0;
+  int atRelaxed = 0;
+  int between = 0;
+  // the ends met as they were carried on (C5)
+  int common = 0;
+  // the relaxed puzzle's halves were searched (the path on the board had
+  // more than H), and of those, the ones whose path came to fewer moves
+  // than H: a relaxed half with fewer than its end's depth
+  int relaxedHalves = 0;
+  int shortRelaxed = 0;
+  // the path has the board's fewest moves; more (r above 0)
+  int fewest = 0;
+  int added = 0;
+};
+
+void tellPaths(const PathTally& t) {
+  WARN("taken to their paths: " << t.runs << " searches on " << t.boards
+                                         << " boards; H the board's fewest " << t.atBoard
+                                         << ", the relaxed puzzle's under the board's "
+                                         << t.atRelaxed << ", between " << t.between
+                                         << "; met at once " << t.common << "; relaxed halves "
+                                         << t.relaxedHalves << ", shorter than H "
+                                         << t.shortRelaxed << "; the fewest moves " << t.fewest
+                                         << ", more " << t.added);
+}
+
+// How a carried-on search is taken to its path (carriedToPath): in one run
+// from the switch, or stopped in each of the four halves of its path (by
+// what the half's trace says) and carried on there.
+struct PathRun {
+  unsigned int threads = 3;
+  // the half (0 to 3: the first and second on the board, the first and
+  // second in the relaxed puzzle) a run is stopped in by a pause, then
+  // carried on; -1: none
+  int stopIn = -1;
+};
+
+// A full search of the board saved `depth` moves deep (0: a move short of
+// its fewest), carried on in Efficiency mode as the relaxed puzzle's
+// (windowFromSaved) and taken to its path, made of the halves of its
+// meeting (docs/SLIDE-RELAXED-SWITCH-PLAN.md, stage 5). The path is the
+// board's, from its start to its goals, every step a move (checkGridPath,
+// where the board is a GridBoard); its moves are H + r, with H the moves at
+// the meeting (SlideSearch::relaxedMoves) and r as told (addedMoves); H
+// lies between the relaxed puzzle's fewest and the board's (C4); the path
+// has no fewer than the board's fewest moves, and r is 0 only where it has
+// exactly those. The search tells its cuts and what was visited before
+// them; the log says the carried-on words and never that H is the relaxed
+// puzzle's fewest; the full search is as it was, and nothing else stays.
+// False where the board has no path, or the cut ends without a meeting.
+bool carriedToPath(const Puzzle& puz, const Problem& pr, const Assembly& start, int grid,
+                   unsigned int depth, const PathRun& how, const std::filesystem::path& dir,
+                   PathTally& t, const GridBoard* g = nullptr,
+                   const SlideCarriedCheck* known = nullptr) {
+  const SlideSearch base = nestedSearch(grid);
+  SlideCarriedAsk whole;
+  whole.limit = 4000000;
+  const SlideCarriedCheck board =
+      known != nullptr ? *known : checkSlideCarriedOn(puz, pr, start, base, whole);
+  REQUIRE(board.checked);
+  if (!board.fewestBoard || *board.fewestBoard < 2) {
+    return false;
+  }
+  REQUIRE(board.fewestRelaxed.has_value());
+  const unsigned int db = *board.fewestBoard;
+  const unsigned int dr = *board.fewestRelaxed;
+  if (depth == 0) {
+    depth = db - 1;
+  }
+  INFO("saved " << depth << " moves deep; the board's fewest " << db << ", the relaxed puzzle's "
+                << dr << "; stopped in half " << how.stopIn);
+  std::filesystem::remove_all(dir);
+  SlideSearch full = base;
+  full.workDir = dir.string();
+  full.maxDepth = depth;
+  full.threads = 2;
+  CHECK_FALSE(findSlidePath(puz, pr, start, full).has_value());
+  REQUIRE(full.outcome == SlideOutcome::Stopped);
+  REQUIRE(full.saved);
+  const std::filesystem::path fullFolder = dir / searchName(puz, pr, start, full).folder;
+  const std::array<std::vector<std::filesystem::path>, 2> files = savedLevelFiles(fullFolder);
+  const std::array<unsigned int, 2> cuts = {static_cast<unsigned int>(files[0].size() - 1),
+                                            static_cast<unsigned int>(files[1].size() - 1)};
+  const std::map<std::string, FileSnapshot> was = snapshot(fullFolder);
+  INFO("cut " << cuts[0] << " moves from the start, " << cuts[1] << " before the goal");
+
+  const std::vector<std::string> halves = {"first half: ", "second half: ",
+                                           "first half in the relaxed puzzle: ",
+                                           "second half in the relaxed puzzle: "};
+  const auto mode = [&] {
+    SlideSearch s = efficiencySearch(grid, dir, true);
+    s.threads = how.threads;
+    return s;
+  };
+  SlideSearch s = mode();
+  SlideLog log;
+  log.watch(s);
+  StopSource stop;
+  bool stopped = false;
+  if (how.stopIn >= 0) {
+    s.stop = stop.token();
+    s.onLevel = [&](const std::string& line) {
+      if (line.starts_with(halves.at(static_cast<std::size_t>(how.stopIn)))) {
+        stop.request(StopKind::Pause);
+      }
+    };
+  }
+  std::optional<Separation> path = findSlidePath(puz, pr, start, s);
+  if (!path && s.outcome == SlideOutcome::Stopped) {
+    // stopped in the half asked for: the meeting (its cuts with it) and the
+    // half's own search saved, then carried on there
+    REQUIRE(s.meeting.has_value());
+    CHECK(s.saved);
+    CHECK(stateMagic(s.meeting->saved) == "BTSLSV09");
+    CHECK(s.meeting->carriedFrom == cuts);
+    CHECK(snapshot(fullFolder) == was);
+    stopped = true;
+    const std::uint64_t visited = s.visited;
+    s = mode();
+    log.watch(s);
+    std::vector<std::string> trace;
+    s.onLevel = [&trace](const std::string& line) { trace.push_back(line); };
+    path = findSlidePath(puz, pr, start, s);
+    CHECK(s.resumed);
+    CHECK(s.visited >= visited);
+    // the halves before the one stopped in are not searched again
+    for (int before = 0; before < how.stopIn; before++) {
+      CHECK(std::ranges::none_of(trace, [&](const std::string& l) {
+        return l.starts_with(halves.at(static_cast<std::size_t>(before)));
+      }));
+    }
+  }
+  CHECK(stopped == (how.stopIn >= 0));
+  if (!path) {
+    INFO(s.error);
+    CHECK(s.outcome == SlideOutcome::NoPath);
+    std::filesystem::remove_all(dir);
+    return false;
+  }
+  CHECK(s.outcome == SlideOutcome::Found);
+  CHECK(s.relaxedSearch);
+  CHECK(s.convertedFrom == (stopped ? std::string() : fullFolder.string()));
+  REQUIRE(s.meeting.has_value());
+  const unsigned int h = s.meeting->fromStart + s.meeting->fromGoal;
+  const unsigned int moves = path->getMoves();
+  INFO("met after " << h << " moves; the path has " << moves);
+  CHECK(s.meeting->relaxed);
+  CHECK(s.meeting->carriedFrom == cuts);
+  CHECK(s.carriedFrom == cuts);
+  CHECK(s.carriedVisited == full.visited);
+  CHECK(s.visited >= full.visited);
+  // the moves, and what is said of them
+  CHECK(s.relaxedMoves == h);
+  CHECK(moves == h + s.addedMoves);
+  CHECK(h >= dr);
+  CHECK(h <= db);
+  CHECK(moves >= db);
+  if (s.addedMoves == 0) {
+    CHECK(moves == db);
+  }
+  if (g != nullptr) {
+    checkGridPath(*g, *path);
+  }
+  const std::string from = std::to_string(cuts[0] + cuts[1]);
+  CHECK(log.says("The search was carried on as the relaxed puzzle's from move " + from +
+                 ", and the board's fewest moves are at least " + std::to_string(h) +
+                 (s.addedMoves == 0
+                      ? ": a path with the fewest moves."
+                      : ": at most " + std::to_string(s.addedMoves) + " more than the fewest.")));
+  CHECK(log.says(" moves deep in the search carried on as the relaxed puzzle's, fewer or more on "
+                 "the board)"));
+  CHECK_FALSE(log.says("The relaxed puzzle's goal is"));
+  CHECK_FALSE(log.says("As many as the relaxed puzzle's"));
+  CHECK_FALSE(log.says("moves in the relaxed puzzle, as many or more on the board"));
+  CHECK_FALSE(log.says("could not be carried on"));
+  // the relaxed puzzle's halves, where the path on the board had more than H
+  const bool relaxedToo = log.says(" the board's fewest are at least (the moves at the meeting of "
+                                   "the search carried on as the relaxed puzzle's): the relaxed "
+                                   "puzzle's halves are searched as well");
+  {
+    const std::lock_guard<std::mutex> lock(log.m);
+    for (const std::string& line : log.lines) {
+      const std::string replayed = "The relaxed puzzle's path of ";
+      if (line.starts_with(replayed)) {
+        const auto relaxedPath = static_cast<unsigned int>(std::stoul(line.substr(replayed.size())));
+        CHECK(relaxedPath <= h);
+        CHECK(relaxedPath >= dr);
+        t.shortRelaxed += relaxedPath < h ? 1 : 0;
+      }
+    }
+  }
+  t.relaxedHalves += relaxedToo ? 1 : 0;
+  // the full search as it was, and nothing else left
+  CHECK(foldersIn(dir) == std::set<std::string>{fullFolder.filename().string()});
+  CHECK(snapshot(fullFolder) == was);
+  std::filesystem::remove_all(dir);
+  t.runs++;
+  t.atBoard += h == db ? 1 : 0;
+  t.atRelaxed += h == dr && h < db ? 1 : 0;
+  t.between += h > dr ? 1 : 0;
+  t.common += h == depth ? 1 : 0;
+  t.fewest += s.addedMoves == 0 ? 1 : 0;
+  t.added += s.addedMoves != 0 ? 1 : 0;
+  return true;
+}
+
+// carriedToPath on a board of the tests.
+bool carriedToPathOf(const GridBoard& g, int grid, unsigned int depth, const PathRun& how,
+                     const std::filesystem::path& dir, PathTally& t) {
+  return carriedToPath(g.puz, g.pr(), *g.start, grid, depth, how, dir, t, &g);
+}
+
+}  // namespace
+
+// A paused search that keeps every level, carried on in Efficiency mode as
+// the relaxed puzzle's and taken to its path (docs/SLIDE-RELAXED-SWITCH-
+// PLAN.md, stage 5): the halves of its meeting are searched on the board
+// and, where their path has more moves than the meeting's H, in the relaxed
+// puzzle too, the shorter path kept. A relaxed half may have fewer moves
+// than its end's depth (H is an upper bound of the relaxed puzzle's moves,
+// C4), and a half on the board fewer where the ends met as they were
+// carried on (C5): each is taken, never refused as a saved search that
+// cannot be carried on. Boards where H is the board's fewest (walked cell
+// board 4, mini heart 5), where it is the relaxed puzzle's fewest and under
+// the board's (mini heart 20, pocket board 256), where it lies between the
+// two (walked cell board 23, pocket board 534, walked cell board 125 with
+// 12 legs), and where the relaxed puzzle's halves come to fewer than H
+// (walked cell boards 23 and 125, pocket board 534); the ends meeting as
+// they were carried on (walked cell board 23 from 3, pocket boards 534 and
+// 256 from 2); the deep cell board, where the relaxed puzzle takes as many
+// as the board. Then stopped in each of the four halves of mini heart 20's
+// path and carried on there.
+TEST_CASE("sliding: a search carried on as the relaxed puzzle's is taken to its path",
+          "[sliding][cells][window][carry][resume][parallel]") {
+  const ScratchDir scratch("slidecarriedpath");
+  const std::filesystem::path dir = scratch.path() / "work";
+  PathTally t;
+  const PathRun once;
+  CHECK(carriedToPathOf(walkedCellBoard(4, 8), 3, 10, once, dir, t));
+  CHECK(carriedToPathOf(miniHeartBoard(5, 4), 6, 4, once, dir, t));
+  CHECK(carriedToPathOf(miniHeartBoard(20, 4), 6, 7, once, dir, t));
+  CHECK(carriedToPathOf(walkedCellBoard(23, 8), 3, 2, once, dir, t));
+  CHECK(carriedToPathOf(walkedCellBoard(23, 8), 3, 3, once, dir, t));
+  CHECK(carriedToPathOf(walkedCellBoard(125, 8), 3, 4, once, dir, t));
+  CHECK(carriedToPathOf(walkedCellBoard(125, 12), 3, 1, once, dir, t));
+  CHECK(carriedToPathOf(deepCellBoard(10), 3, 5, once, dir, t));
+  {
+    bool made = false;
+    const GridBoard g = pocketBoard(534, made);
+    REQUIRE(made);
+    CHECK(carriedToPathOf(g, 3, 2, once, dir, t));
+  }
+  {
+    bool made = false;
+    const GridBoard g = pocketBoard(256, made);
+    REQUIRE(made);
+    CHECK(carriedToPathOf(g, 3, 2, once, dir, t));
+  }
+  tellPaths(t);
+  CHECK(t.runs == 10);
+  CHECK(t.atBoard >= 3);
+  CHECK(t.atRelaxed >= 2);
+  CHECK(t.between >= 6);
+  CHECK(t.common >= 3);
+  CHECK(t.shortRelaxed >= 4);
+  CHECK(t.fewest >= 3);
+  CHECK(t.added >= 4);
+
+  // stopped in each half, by a pause, and carried on there
+  PathTally stops;
+  for (int half = 0; half < 4; half++) {
+    PathRun stopped;
+    stopped.stopIn = half;
+    stopped.threads = half % 2 == 0 ? 1 : 3;
+    CHECK(carriedToPathOf(miniHeartBoard(20, 4), 6, 7, stopped, dir, stops));
+  }
+  CHECK(stops.runs == 4);
+  CHECK(stops.relaxedHalves == 4);
+}
+
+// The same over generated boards, each from a move short of its fewest and
+// from half of them: walked cell boards, small hearts with and without
+// copies, boards with blocks of any shape. No path claims fewer moves than
+// the board's fewest, and none is called the fewest that has more.
+TEST_CASE("sliding: more searches carried on as the relaxed puzzle's are taken to their paths",
+          "[sliding][cells][window][carry][resume][parallel][slow]") {
+  const ScratchDir scratch("slidecarriedpaths");
+  const std::filesystem::path dir = scratch.path() / "work";
+  PathTally t;
+  const auto swept = [&](const GridBoard& g, int grid, unsigned int turn) {
+    SlideCarriedAsk whole;
+    whole.limit = 300000;
+    const SlideCarriedCheck board =
+        checkSlideCarriedOn(g.puz, g.pr(), *g.start, nestedSearch(grid), whole);
+    if (!board.checked || !board.fewestBoard || *board.fewestBoard < 2) {
+      return;
+    }
+    const unsigned int most = *board.fewestBoard - 1;
+    std::vector<unsigned int> depths = {most};
+    if ((most + 1) / 2 != most) {
+      depths.push_back((most + 1) / 2);
+    }
+    int runs = 0;
+    for (const unsigned int depth : depths) {
+      PathRun how;
+      how.threads = (turn + depth) % 2 == 0 ? 3 : 1;
+      runs += carriedToPath(g.puz, g.pr(), *g.start, grid, depth, how, dir, t, &g, &board) ? 1 : 0;
+    }
+    t.boards += runs != 0 ? 1 : 0;
+  };
+  SECTION("cell boards with goals they come to") {
+    for (unsigned int seed = 1; seed <= 150; seed++) {
+      INFO("walked cell board " << seed);
+      swept(walkedCellBoard(seed, 8), 3, seed);
+    }
+    tellPaths(t);
+    CHECK(t.runs >= 40);
+    CHECK(t.shortRelaxed >= 2);
+  }
+  SECTION("small hearts") {
+    for (unsigned int seed = 1; seed <= 24; seed++) {
+      for (const bool copies : {false, true}) {
+        INFO("mini heart " << seed << ", copies " << copies);
+        swept(miniHeartBoard(seed, 4, copies), 6, seed + (copies ? 1 : 0));
+      }
+    }
+    tellPaths(t);
+    CHECK(t.runs >= 60);
+    CHECK(t.atRelaxed >= 4);
+  }
+  SECTION("boards with blocks of any shape") {
+    for (unsigned int seed = 1; seed <= 600; seed++) {
+      INFO("pocket board " << seed);
+      bool made = false;
+      const GridBoard g = pocketBoard(seed, made);
+      if (made) {
+        swept(g, 3, seed);
+      }
+    }
+    tellPaths(t);
+    CHECK(t.runs >= 75);
+    CHECK(t.common >= 5);
+    CHECK(t.relaxedHalves >= 20);
+  }
 }
 
 namespace {
@@ -7841,15 +8267,105 @@ TEST_CASE("sliding session: a paused solve is carried on in Efficiency mode from
     REQUIRE(again.resume().has_value());
     again.wait();
     INFO(again.note());
-    for (const LogLine& l : again.takeLog()) {
+    const std::vector<LogLine> told = again.takeLog();
+    for (const LogLine& l : told) {
       UNSCOPED_INFO(l.text);
     }
     REQUIRE(again.state() == SolveState::Finished);
     // (the board's fewest: this board's relaxed puzzle takes as many)
     CHECK(moves() == fewest);
     CHECK(again.slideRelaxedPaths().paths == 1);
+    CHECK(again.slideRelaxedPaths().carriedFrom == 4);
+    CHECK(again.slideRelaxedPaths().addedMoves == 0);
     CHECK(savedFolders(g.puz, pr, dir.string()).empty());
+    // (stage 5) the fewest moves: no note; the log says how they are known,
+    // and what was visited before the move it was carried on from
+    CHECK(again.note().empty());
+    const std::string f = std::to_string(fewest);
+    CHECK(std::ranges::any_of(told, [&](const LogLine& l) {
+      return l.text.starts_with("A start layout slides to the goal in " + f + " moves (") &&
+             l.text.find(" of them before move 4, with every stop told apart); carried on from "
+                         "move 4 as the relaxed puzzle: the board's fewest moves are at least " +
+                         f + ", and this solution has " + f + ": the fewest moves).") !=
+                 std::string::npos;
+    }));
+    CHECK_FALSE(std::ranges::any_of(told, [](const LogLine& l) {
+      return l.text.find("moves in the relaxed puzzle") != std::string::npos ||
+             l.text.find("The relaxed puzzle's goal is") != std::string::npos;
+    }));
   }
+  std::filesystem::remove_all(dir);
+}
+
+// A solve carried on in Efficiency mode as the relaxed puzzle's whose path
+// has more moves than its meeting (docs/SLIDE-RELAXED-SWITCH-PLAN.md, stage
+// 5): mini heart 20 cut 7 moves deep meets after 14 moves, the relaxed
+// puzzle's fewest, and its path has the board's 15. The note says the moves
+// at the meeting are a lower bound of the board's fewest, and the solution
+// at most one more; never that 14 are the relaxed puzzle's fewest moves.
+TEST_CASE("sliding session: a solve carried on as the relaxed puzzle's says what its moves are",
+          "[sliding][session][cells][window][carry][resume][parallel]") {
+  const ScratchDir scratch("slide_carried_note");
+  const std::filesystem::path dir = scratch.path() / "work";
+  GridBoard g = miniHeartBoard(20, 4);
+  Problem& pr = g.puz.getProblem(0);
+  SolveOptions o;
+  o.disassemble = true;
+  o.reduce = false;
+  o.threads = 2;
+  o.solutionLimit = 0;
+  o.sliding.nested = true;
+  o.sliding.grid = 6;
+  o.sliding.workDir = dir.string();
+  SolveOptions fromSaved = o;
+  fromSaved.sliding.efficiency = true;
+  fromSaved.sliding.windowFromSaved = true;
+  SolveOptions stop = o;
+  stop.sliding.maxDepth = 7;
+  SolveSession s(g.puz, pr, stop);
+  REQUIRE(s.start().has_value());
+  s.wait();
+  REQUIRE(s.state() == SolveState::Paused);
+  REQUIRE(savedFolders(g.puz, pr, dir.string()).size() == 1);
+  (void)s.takeLog();
+  REQUIRE(s.setOptions(fromSaved).has_value());
+  REQUIRE(s.resume().has_value());
+  s.wait();
+  const std::string note = s.note();
+  INFO(note);
+  REQUIRE(s.state() == SolveState::Finished);
+  REQUIRE(pr.getNumberOfSavedSolutions() == 1);
+  CHECK(pr.getSavedSolution(0).getDisassembly()->getMoves() == 15);
+  checkGridPath(g, *pr.getSavedSolution(0).getDisassembly());
+  const SlideRelaxedPaths r = s.slideRelaxedPaths();
+  CHECK(r.paths == 1);
+  CHECK(r.relaxedMoves == 14);
+  CHECK(r.addedMoves == 1);
+  CHECK(r.carriedFrom == 7);
+  CHECK(note == "Efficiency mode found the solution carried on from move 7 of the paused search "
+                "as the relaxed puzzle, where a small piece alone in a cell may be anywhere in it: "
+                "the board's fewest moves are at least 14, and the solution, every step a move of "
+                "the board, has 15, at most 1 move more than the fewest.");
+  // (a note of the solve's end, not of trouble: the app's noteIsTrouble)
+  CHECK(note.starts_with("Efficiency mode found "));
+  const std::vector<LogLine> told = s.takeLog();
+  CHECK(std::ranges::any_of(told, [](const LogLine& l) {
+    return l.text.starts_with("A start layout slides to the goal in 15 moves (") &&
+           l.text.ends_with(" of them before move 7, with every stop told apart); carried on from "
+                            "move 7 as the relaxed puzzle: the board's fewest moves are at least "
+                            "14, and this solution has 15, at most 1 more than the fewest).");
+  }));
+  CHECK(std::ranges::any_of(told, [](const LogLine& l) {
+    return l.text.find("The search was carried on as the relaxed puzzle's from move 7, and the "
+                       "board's fewest moves are at least 14: at most 1 more than the fewest.") !=
+           std::string::npos;
+  }));
+  CHECK_FALSE(std::ranges::any_of(told, [](const LogLine& l) {
+    return l.text.find("moves in the relaxed puzzle") != std::string::npos ||
+           l.text.find("The relaxed puzzle's goal is") != std::string::npos ||
+           l.text.find("the goal is 14 moves from the start there") != std::string::npos;
+  }));
+  CHECK(savedFolders(g.puz, pr, dir.string()).empty());
   std::filesystem::remove_all(dir);
 }
 
@@ -8087,13 +8603,26 @@ TEST_CASE("sliding session: a problem paused before uids stays paused when the g
   s.wait();
   const std::string note = s.note();
   INFO(note);
+  // (a level was searched and dropped; the app cannot take more levels
+  // along, so the note does not name the command line's switch)
   CHECK(note.starts_with("The paused search could not be carried on in Efficiency mode. The "
-                         "search carried on as the relaxed puzzle's from a saved search that "
-                         "keeps every level found 1 arrangement of the first level it made at the "
-                         "goal end in level 2 of that search and in no newer one"));
-  CHECK(note.find("is deleted, and the saved search it was made from is kept as it is: carry it "
-                  "on again with --slide-wall-extra 2, one level more at each end.") !=
-        std::string::npos);
+                         "first level it made as the relaxed puzzle at the goal end ("));
+  CHECK(note.find(" moves deep there) found at least 1 arrangement in level 2 of that end of the "
+                  "paused search, the oldest level taken along, which should hold none: older "
+                  "levels, which were not taken along, may hold more, and those would be "
+                  "searched again.") != std::string::npos);
+  CHECK(note.ends_with(" That level was searched and dropped, and the search carried on is "
+                       "deleted; the paused search is kept as it was unless you abort. To carry "
+                       "it on as it was, turn Efficiency mode off, then Continue; to search "
+                       "afresh, Abort, then Solve again, in Efficiency mode from the first move "
+                       "or in another search type."));
+  CHECK(note.find("Nothing was searched") == std::string::npos);
+  CHECK(note.find("--slide-wall-extra") == std::string::npos);
+  // the log has the search's own words, with the command line's switch
+  CHECK(std::ranges::any_of(s.takeLog(), [](const LogLine& l) {
+    return l.text.find("carry it on again with --slide-wall-extra 2, one level more at each "
+                       "end.") != std::string::npos;
+  }));
   CHECK(s.state() == SolveState::Paused);
   CHECK(pr.getSolveState() == ProblemState::Solving);
   CHECK(pr.getPending().size() == 1);
