@@ -587,7 +587,7 @@ stage that wrote the code at issue, never to the auditor or the writer.
 - [x] Stage 5: the meeting, the halves, the words (core, session) — Opus 5.5, high
 - [x] Stage 6: engine, API, CLI — Opus 5.5, high
 - [x] Stage 6b: the saved search deleted once no longer needed (core, engine, API, CLI) — Fable 5.2, xhigh
-- [ ] Audit B: stages 5, 6 and 6b — Opus 5.5, a fresh agent, `/code-review high`
+- [x] Audit B: stages 5, 6 and 6b — Opus 5.5, a fresh agent, `/code-review high`
 - [ ] Stage 7: the app (front end) — Opus 5.5, high
 - [ ] Stage 8: rehearsal at scale; the forecast — Opus 5.5, medium
 - [ ] Audit C: stages 7 and 8; go or no-go — Fable 5.2, a fresh agent, high
