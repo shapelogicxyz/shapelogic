@@ -1147,6 +1147,17 @@ void joinHalves(const SlideBoard& board, SlideSearch& search, const SlideMeeting
                   " moves is replayed on the board: " + std::to_string(replay.path.size() - 1) +
                   " moves, against " + std::to_string(onBoard.size() - 1) +
                   " searched on the board through the arrangement the ends met at.");
+      if (carried && replay.path.size() < std::size_t{fewest} + 1) {
+        // a path of the board, so no shorter than H either (C4): refused as
+        // the path searched on the board would be
+        refuseJoin("its two ends met after " + std::to_string(fewest) +
+                   " moves, carried on as the relaxed puzzle's from move " +
+                   std::to_string(met.carriedFrom[0] + met.carriedFrom[1]) +
+                   ", which should be no more than the board's fewest, and the relaxed puzzle's "
+                   "path replayed on the board has " +
+                   std::to_string(replay.path.size() - 1));
+        return;
+      }
       if (replay.path.size() < onBoard.size()) {
         onBoard = std::move(replay.path);
       }
@@ -1259,6 +1270,16 @@ void SlideHalfProgress::end() {
   since.store(0, std::memory_order_relaxed);
   moves.store(0, std::memory_order_relaxed);
   depth.store(0, std::memory_order_relaxed);
+}
+
+std::string bytesText(std::uint64_t bytes) {
+  char t[32];
+  if (bytes >= 1000000000ULL) {
+    std::snprintf(t, sizeof(t), "%.2f GB", static_cast<double>(bytes) / 1e9);
+  } else {
+    std::snprintf(t, sizeof(t), "%.1f MB", static_cast<double>(bytes) / 1e6);
+  }
+  return t;
 }
 
 std::vector<std::string> savedFolders(const Puzzle& puzzle, const Problem& problem,
@@ -1858,9 +1879,24 @@ SlideCarryPlan slideCarryPlan(const Puzzle& puzzle, const Problem& problem, cons
                          naming, setup.initial, goals, setup.stops};
   // searchTables, step by step
   const bool resumeSaved = naming.grid > 1 && !savedFolders(puzzle, problem, search.workDir).empty();
+  // what tableCarry goes through, as searchTables would
+  const auto attempts = [&](const SlideBoard& b, const SlideSearch& s, SlideCarryPlan& plan) {
+    for (const SlideAttempt& a : slideAttempts(s, naming.nested, resumeSaved)) {
+      const Tabled done =
+          eachKey(s, a.loose, s.ranked, triesRelaxed(s),
+                  [&]<class Key>(std::type_identity<Key>, bool pack, bool ranked, bool relaxed) {
+                    return tableCarry<Key>(b, a.form(pack, ranked, relaxed), a.savedOnly, s,
+                                           plan);
+                  });
+      if (done == Tabled::Searched) {
+        break;
+      }
+    }
+  };
   if (resumeSaved && naming.relaxed && naming.window != 0 && !savedAsNamed(board, search)) {
     // a search made from a saved one before such a search was carried on as
-    // the relaxed puzzle's is carried on as it is: nothing is made
+    // the relaxed puzzle's is carried on as it is: nothing is made (only
+    // what it was made from told, `madeFrom`)
     SlideNaming earlierNaming = naming;
     earlierNaming.relaxed = false;
     const SlideBoard earlier{puzzle,  problem,       tray,  setup.cells, setup.outlines,
@@ -1868,20 +1904,14 @@ SlideCarryPlan slideCarryPlan(const Puzzle& puzzle, const Problem& problem, cons
     SlideSearch asEarlier = search;
     asEarlier.relaxed = false;
     if (savedAsNamed(earlier, asEarlier)) {
+      SlideCarryPlan made;
+      attempts(earlier, asEarlier, made);
+      out.madeFrom = std::move(made.madeFrom);
+      out.madeInto = std::move(made.madeInto);
       return out;
     }
   }
-  for (const SlideAttempt& a : slideAttempts(search, naming.nested, resumeSaved)) {
-    const Tabled done =
-        eachKey(search, a.loose, search.ranked, triesRelaxed(search),
-                [&]<class Key>(std::type_identity<Key>, bool pack, bool ranked, bool relaxed) {
-                  return tableCarry<Key>(board, a.form(pack, ranked, relaxed), a.savedOnly,
-                                         search, out);
-                });
-    if (done == Tabled::Searched) {
-      break;
-    }
-  }
+  attempts(board, search, out);
   return out;
 }
 
@@ -1908,6 +1938,33 @@ SlideCarryPlan pendingCarryPlan(const Puzzle& puzzle, const Problem& problem,
     if (out.why.empty()) {
       out.why = std::move(plan.why);
     }
+  }
+  return out;
+}
+
+SlideCarrySource carrySource(const Puzzle& puzzle, const Problem& problem, const Assembly& start,
+                             const SlidingOptions& options) {
+  SlideCarrySource out;
+  const int grid = searchGrid(puzzle, problem, options);
+  if (!efficiencyApplies(options, grid) ||
+      savedFolders(puzzle, problem, options.workDir).empty()) {
+    return out;
+  }
+  // (the plan of the switch looks for the search with the window as well)
+  SlidingOptions mode = options;
+  mode.windowFromSaved = true;
+  SlideSearch search = slideSearchFor(mode, grid);
+  search.resume = true;
+  SlideCarryPlan plan = slideCarryPlan(puzzle, problem, start, search);
+  if (plan.carryOn != SlideCarryOn::None) {
+    // without windowFromSaved no switch is made (Continue refuses the run)
+    if (options.windowFromSaved) {
+      out.full = std::move(plan.from);
+      out.window = std::move(plan.into);
+    }
+  } else if (!plan.madeFrom.empty()) {
+    out.full = std::move(plan.madeFrom);
+    out.window = std::move(plan.madeInto);
   }
   return out;
 }

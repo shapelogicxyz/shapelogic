@@ -215,8 +215,8 @@ void SolveSession::abort() {
 
   const std::lock_guard<std::mutex> control(controlMutex_);
   joinRunner();
-  // The run was carried on in Efficiency mode beside the problem's saved
-  // search that keeps every level, and ended on this abort as after a
+  // The run's search was carried on in Efficiency mode from a saved search
+  // that keeps every level, and the run ended on this abort as after a
   // pause (endRun): only the search with a window is thrown away.
   if (slide_.abortKept.exchange(false, std::memory_order_acq_rel)) {
     abortKeptFull();
@@ -768,10 +768,11 @@ void SolveSession::endRun(RunEnd end) {
   const std::uint64_t ms = runMs();
   StopKind stop = runStopKind();
 
-  // A sliding solve carried on in Efficiency mode beside its saved search
-  // that keeps every level: the abort canceled the search with a window
-  // (the level search threw it away), and the solve ends as after a pause,
-  // its start pending and that saved search kept (abort() tidies up).
+  // A sliding search carried on in Efficiency mode from a saved search
+  // that keeps every level (SlideRun::keptFull): the abort canceled the
+  // search with a window (the level search threw it away), and the solve
+  // ends as after a pause, its start pending and that saved search kept
+  // (abort() tidies up).
   if (stop == StopKind::Abort) {
     bool keep = false;
     {

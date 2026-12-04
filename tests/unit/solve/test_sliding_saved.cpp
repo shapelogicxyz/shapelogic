@@ -5160,11 +5160,11 @@ TEST_CASE("sliding: a search carried on as the relaxed puzzle's is stopped or re
     CHECK_FALSE(tight.resumed);
     CHECK(tight.convertedFrom.empty());
     INFO(tight.error);
-    CHECK(tight.error.find("its newest levels, " + sliding::detail::bytesText(bytes) +
+    CHECK(tight.error.find("its newest levels, " + sliding::bytesText(bytes) +
                            ", have to be written again in the relaxed puzzle's keys, which takes "
                            "up to " +
-                           sliding::detail::bytesText(need) + " on the disk, " +
-                           sliding::detail::bytesText(need - 1) +
+                           sliding::bytesText(need) + " on the disk, " +
+                           sliding::bytesText(need - 1) +
                            " more than the 0.0 MB the search may use in " + dir.string()) !=
           std::string::npos);
     CHECK_FALSE(log.says(written));
@@ -5632,6 +5632,44 @@ TEST_CASE("sliding: what a switch would make of a saved search is told before it
     CHECK(tight.error == "The saved search could not be carried on with a window of levels: " +
                              none.roomWhy + ". It is kept as it is.");
     CHECK(foldersIn(dir) == std::set<std::string>{fullFolder.filename().string()});
+    // The level search's own budget (decision 0050, audit B): a share of the
+    // disk (diskPercent) half the room it needs refuses it, and so it does
+    // with a budget in bytes that has room beside it, the smaller counting;
+    // so does the free space asked to be left (diskMinFree). Each says which.
+    {
+      std::error_code ec;
+      const std::uintmax_t capacity = std::filesystem::space(dir, ec).capacity;
+      REQUIRE_FALSE(ec);
+      const auto refused = [&](SlideSearch s, const std::string& limit) {
+        const SlideCarryPlan q = plan(g, s);
+        INFO(q.roomWhy);
+        CHECK(q.carryOn == SlideCarryOn::Relaxed);
+        CHECK(q.room == p.room);
+        CHECK(q.roomFree < q.room);
+        CHECK(q.roomWhy.ends_with(" the search may use in " + dir.string() + " (" + limit + ")"));
+        CHECK_FALSE(findSlidePath(g.puz, g.pr(), *g.start, s).has_value());
+        CHECK(s.fromSavedRefused);
+        CHECK(s.error == "The saved search could not be carried on with a window of levels: " +
+                             q.roomWhy + ". It is kept as it is.");
+        CHECK(foldersIn(dir) == std::set<std::string>{fullFolder.filename().string()});
+        return q;
+      };
+      SlideSearch share = efficiencySearch(3, dir, true);
+      share.diskPercent = 50.0 * static_cast<double>(p.room) / static_cast<double>(capacity);
+      char percent[32];
+      std::snprintf(percent, sizeof(percent), "%g%%", share.diskPercent);
+      const std::string byShare =
+          std::string(percent) + " of the " + sliding::bytesText(capacity) + " disk, as asked";
+      const SlideCarryPlan small = refused(share, byShare);
+      CHECK(small.roomFree <= p.room / 2 + 1);
+      share.diskBudget = p.roomFree;
+      CHECK(refused(share, byShare).roomFree == small.roomFree);
+      SlideSearch keepFree = efficiencySearch(3, dir, true);
+      // (a terabyte past the free space: none of it left, however that moves)
+      keepFree.diskMinFree = std::filesystem::space(dir, ec).available + 1000000000000ULL;
+      (void)refused(keepFree, "what leaves the " + sliding::bytesText(keepFree.diskMinFree) +
+                                  " asked to be kept free there");
+    }
     // the switch: the plan's levels in the plan's order, the plan's folder
     SlideSearch made = efficiencySearch(3, dir, true);
     made.maxDepth = 7;
@@ -5654,9 +5692,12 @@ TEST_CASE("sliding: what a switch would make of a saved search is told before it
     CHECK(told.from[0].load() == p.depth[0]);
     CHECK(told.from[1].load() == p.depth[1]);
     CHECK(snapshot(fullFolder) == was);
-    // once made, it is carried on as it is: nothing more is made
+    // once made, it is carried on as it is: nothing more is made (what it
+    // was made from told beside it, for the session's Abort)
     const SlideCarryPlan after = plan(g, efficiencySearch(3, dir, true));
     CHECK(after.carryOn == SlideCarryOn::None);
+    CHECK(after.madeFrom == p.from);
+    CHECK(after.madeInto == p.into);
     CHECK(after.why.empty());
     std::filesystem::remove_all(dir);
   }
@@ -7233,6 +7274,72 @@ TEST_CASE("sliding: a carried-on meeting whose path on the board is shorter than
   CHECK_FALSE(findSlidePath(g.puz, g.pr(), *g.start, again).has_value());
   CHECK(again.outcome == SlideOutcome::Disk);
   CHECK(again.error == s.error);
+  CHECK(stateMagic(folder) == "BTSLSV09");
+  CHECK(snapshot(fullFolder) == was);
+}
+
+// The same of the relaxed puzzle's path replayed on the board (audit B): it
+// is a path of the board, so no shorter than H either, and one that is
+// breaks C4's bound as the path searched on the board would. Mini heart 20,
+// carried on from 7 moves, meets after 14 and is paused in its relaxed
+// first half, the path on the board (15 moves) kept in its state; the state
+// then says 17 and a path on the board of 18 (the start told four times),
+// so that the relaxed puzzle's halves are searched and replayed, to fewer
+// than 17. Without the check the shorter path was kept, its moves past H
+// counted below 0.
+TEST_CASE("sliding: a carried-on meeting whose relaxed path replayed on the board is shorter than "
+          "its moves is refused",
+          "[sliding][cells][window][carry][resume][parallel]") {
+  const ScratchDir scratch("slidecarriedreplay");
+  const std::filesystem::path dir = scratch.path() / "work";
+  const GridBoard g = miniHeartBoard(20, 4);
+  SlideSearch full = nestedSearch(6);
+  full.workDir = dir.string();
+  full.maxDepth = 7;
+  full.threads = 2;
+  CHECK_FALSE(findSlidePath(g.puz, g.pr(), *g.start, full).has_value());
+  REQUIRE(full.saved);
+  const std::filesystem::path fullFolder = dir / searchName(g.puz, g.pr(), *g.start, full).folder;
+  const std::map<std::string, FileSnapshot> was = snapshot(fullFolder);
+  SlideSearch meet = efficiencySearch(6, dir, true);
+  StopSource pause;
+  meet.stop = pause.token();
+  meet.onLevel = [&](const std::string& line) {
+    if (line.starts_with("first half in the relaxed puzzle: ")) {
+      pause.request(StopKind::Pause);
+    }
+  };
+  CHECK_FALSE(findSlidePath(g.puz, g.pr(), *g.start, meet).has_value());
+  REQUIRE(meet.outcome == SlideOutcome::Stopped);
+  REQUIRE(meet.meeting.has_value());
+  const std::filesystem::path folder = meet.meeting->saved;
+  REQUIRE(stateMagic(folder) == "BTSLSV09");
+  REQUIRE(meet.meeting->fromStart + meet.meeting->fromGoal == 14);
+  {
+    sliding::detail::SavedSearch st;
+    REQUIRE(sliding::detail::readState(folder, st, true));
+    REQUIRE(st.boardPath.size() == 16);
+    st.side[0].depth += 3;
+    st.boardPath.insert(st.boardPath.begin(), 3, st.boardPath.front());
+    REQUIRE(sliding::detail::writeState(folder, st));
+  }
+  SlideSearch s = efficiencySearch(6, dir, true);
+  SlideLog log;
+  log.watch(s);
+  const std::optional<Separation> path = findSlidePath(g.puz, g.pr(), *g.start, s);
+  INFO(s.error);
+  CHECK_FALSE(path.has_value());
+  CHECK(s.outcome == SlideOutcome::Disk);
+  CHECK(s.savedUnread);
+  CHECK(s.error.starts_with("The saved search in " + folder.string() +
+                            " could not be carried on: its two ends met after 17 moves, carried "
+                            "on as the relaxed puzzle's from move 7, which should be no more than "
+                            "the board's fewest, and the relaxed puzzle's path replayed on the "
+                            "board has "));
+  CHECK(s.error.ends_with(". It is kept as it is."));
+  CHECK(log.says(s.error));
+  CHECK(log.says("The relaxed puzzle's path of "));
+  // the meeting kept, the saved search as it was
   CHECK(stateMagic(folder) == "BTSLSV09");
   CHECK(snapshot(fullFolder) == was);
 }
@@ -9081,6 +9188,140 @@ TEST_CASE("sliding session: abort while a paused search is carried on in Efficie
     CHECK(pr.getPending().empty());
   }
   std::filesystem::remove_all(dir);
+}
+
+// Abort keeps only the saved search the run's search is carried on from
+// (sliding::carrySource; audit B), not any saved search of the problem that
+// names no window and no meeting: an abort of any other run in Efficiency
+// mode after a pause throws the solve away as ever. A search begun in the
+// mode from the first move, met and paused in its first half (its meeting
+// and the half's own search saved, the half's with no window), then
+// carried on and aborted in that half; and a problem with two starts, the
+// first carried on from its saved full search to its path (that search
+// still saved), the second then searched from the first move in the mode
+// and aborted.
+TEST_CASE("sliding session: abort keeps only the saved search the run carries on from",
+          "[sliding][session][cells][window][carry][resume][parallel]") {
+  const ScratchDir scratch("slide_carried_abort_only");
+  const std::filesystem::path dir = scratch.path() / "work";
+  SolveOptions o;
+  o.disassemble = true;
+  o.reduce = false;
+  o.threads = 2;
+  o.solutionLimit = 0;
+  o.sliding.nested = true;
+  o.sliding.grid = 3;
+  o.sliding.workDir = dir.string();
+  SolveOptions efficient = o;
+  efficient.sliding.efficiency = true;
+  SolveOptions fromSaved = efficient;
+  fromSaved.sliding.windowFromSaved = true;
+  const std::string kept = "The paused search it was carried on from is kept as it was";
+  // a run asked to abort (or pause) as the session logs a line holding `at`
+  const auto runTo = [](SolveSession& s, const std::string& at, bool abort) {
+    std::atomic<bool> asked{false};
+    SolveSessionTestAccess::onLog(s, [&](LogLevel, const std::string& line) {
+      if (!asked.load() && line.find(at) != std::string::npos) {
+        asked.store(true);
+        if (abort) {
+          SolveSessionTestAccess::requestAbort(s);
+        } else {
+          s.pause();
+        }
+      }
+    });
+    REQUIRE(s.resume().has_value());
+    s.wait();
+    SolveSessionTestAccess::onLog(s, nullptr);
+    CHECK(asked.load());
+  };
+  const auto thrownAway = [&](SolveSession& s, const Puzzle& p, const Problem& pr) {
+    CHECK(s.state() == SolveState::Idle);
+    CHECK(s.note().find(kept) == std::string::npos);
+    CHECK(savedFolders(p, pr, dir.string()).empty());
+    CHECK(pr.getSolveState() != ProblemState::Solving);
+    CHECK(pr.getPending().empty());
+  };
+  {
+    INFO("begun in the mode, aborted in the first half of its path");
+    GridBoard g = deepCellBoard(10);
+    Problem& pr = g.puz.getProblem(0);
+    SolveSession s(g.puz, pr, efficient);
+    std::atomic<bool> asked{false};
+    SolveSessionTestAccess::onLog(s, [&](LogLevel, const std::string& line) {
+      if (!asked.load() && line.find("The path is made of two halves") != std::string::npos) {
+        asked.store(true);
+        s.pause();
+      }
+    });
+    REQUIRE(s.start().has_value());
+    s.wait();
+    SolveSessionTestAccess::onLog(s, nullptr);
+    REQUIRE(asked.load());
+    REQUIRE(s.state() == SolveState::Paused);
+    const std::vector<std::string> saved = savedFolders(g.puz, pr, dir.string());
+    REQUIRE(saved.size() == 2);
+    // the meeting, and the half's search: no window, no meeting
+    std::size_t met = 0;
+    for (const std::string& f : saved) {
+      sliding::detail::SavedSearch st;
+      REQUIRE(sliding::detail::readState(f, st, true));
+      met += st.met ? 1 : 0;
+      CHECK((st.met || st.window == 0));
+    }
+    CHECK(met == 1);
+    REQUIRE(pr.getPending().size() == 1);
+    CHECK(carrySource(g.puz, pr, pr.getPending().front().assembly, efficient.sliding).full.empty());
+    runTo(s, "The path is made of two halves", true);
+    s.abort();
+    thrownAway(s, g.puz, pr);
+    std::filesystem::remove_all(dir);
+  }
+  {
+    INFO("two starts, the second searched from the first move in the mode");
+    GridBoard g = deepCellBoard(10);
+    Problem& pr = g.puz.getProblem(0);
+    // the second start: a move into the first's path
+    SlideSearch memory = nestedSearch(3);
+    const std::optional<Separation> path = findSlidePath(g.puz, pr, *g.start, memory);
+    REQUIRE(path.has_value());
+    REQUIRE(path->getMoves() >= 3);
+    const State& one = path->getState(1);
+    Assembly second(g.puz.getGridType());
+    for (unsigned int i = 0; i < g.places.size(); i++) {
+      second.addPlacement(0, one.getX(i), one.getY(i), 0);
+    }
+    SolveOptions stop = o;
+    stop.sliding.maxDepth = 6;
+    SolveSession s(g.puz, pr, stop);
+    REQUIRE(s.start().has_value());
+    s.wait();
+    REQUIRE(s.state() == SolveState::Paused);
+    REQUIRE(savedFolders(g.puz, pr, dir.string()).size() == 1);
+    const std::string full = savedFolders(g.puz, pr, dir.string()).front();
+    REQUIRE(pr.getPending().size() == 1);
+    pr.addPending(PendingAssembly{second, false, 0, 0});
+    CHECK(carrySource(g.puz, pr, pr.getPending().front().assembly, fromSaved.sliding).full == full);
+    CHECK(carrySource(g.puz, pr, second, fromSaved.sliding).full.empty());
+    // the first start carried on to its path, the second then refused (no
+    // saved search of it to carry on): paused, the full search kept
+    REQUIRE(s.setOptions(fromSaved).has_value());
+    REQUIRE(s.resume().has_value());
+    s.wait();
+    REQUIRE(s.state() == SolveState::Paused);
+    REQUIRE(pr.getPending().size() == 1);
+    CHECK(pr.getPending().front().assembly == second);
+    CHECK(pr.getNumSolutions() == 1);
+    REQUIRE(savedFolders(g.puz, pr, dir.string()) == std::vector<std::string>{full});
+    CHECK(carrySource(g.puz, pr, second, efficient.sliding).full.empty());
+    // the second searched in the mode from the first move, and aborted
+    REQUIRE(s.setOptions(efficient).has_value());
+    runTo(s, "The path is made of two halves", true);
+    s.abort();
+    thrownAway(s, g.puz, pr);
+    CHECK_FALSE(std::filesystem::exists(full));
+    std::filesystem::remove_all(dir);
+  }
 }
 
 // A search with the mode's window and keys made from a saved search before

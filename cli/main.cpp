@@ -633,23 +633,6 @@ std::string jsonText(const std::string& text) {
   return out;
 }
 
-// Bytes for the lines --slide-carry-check prints: "512 bytes", "3.4 MB",
-// "62.31 GB" (decimal, as the disk options read).
-std::string bytesWords(std::uint64_t bytes) {
-  char text[48];
-  const auto b = static_cast<double>(bytes);
-  if (bytes < 1000) {
-    std::snprintf(text, sizeof(text), "%llu bytes", static_cast<unsigned long long>(bytes));
-  } else if (bytes < 1000000) {
-    std::snprintf(text, sizeof(text), "%.1f KB", b / 1e3);
-  } else if (bytes < 1000000000) {
-    std::snprintf(text, sizeof(text), "%.1f MB", b / 1e6);
-  } else {
-    std::snprintf(text, sizeof(text), "%.2f GB", b / 1e9);
-  }
-  return text;
-}
-
 // What --slide-window-from-saved would make of a saved search, in words.
 const char* carryOnWords(sl::sliding::SlideCarryOn on) {
   switch (on) {
@@ -669,6 +652,7 @@ const char* carryOnWords(sl::sliding::SlideCarryOn on) {
 
 // --slide-carry-check of one start, in text.
 void printCarryCheck(const sl::sliding::SlideCarryPlan& p) {
+  using sl::sliding::bytesText;
   using sl::sliding::SlideCarryOn;
   if (p.carryOn == SlideCarryOn::None) {
     std::printf("carry check: nothing to carry on: %s\n",
@@ -686,18 +670,18 @@ void printCarryCheck(const sl::sliding::SlideCarryPlan& p) {
               carryOnWords(p.carryOn), p.into.c_str());
   for (const sl::sliding::SlideCarryLevel& level : p.levels) {
     std::printf("carry check: level %u of the %s end, %s%s\n", level.level,
-                level.side == 0 ? "start" : "goal", bytesWords(level.bytes).c_str(),
+                level.side == 0 ? "start" : "goal", bytesText(level.bytes).c_str(),
                 level.wall ? ", for the wall" : "");
   }
   if (p.carryOn == SlideCarryOn::Linked) {
     std::printf("carry check: %zu levels, %s, linked (no disk taken; copied where the volume has "
                 "no links)\n",
-                p.levels.size(), bytesWords(p.bytes).c_str());
+                p.levels.size(), bytesText(p.bytes).c_str());
   } else {
     std::printf("carry check: %zu levels, %s as they are, written again: up to %s on the disk, "
                 "of the %s the search may use\n",
-                p.levels.size(), bytesWords(p.bytes).c_str(), bytesWords(p.room).c_str(),
-                bytesWords(p.roomFree).c_str());
+                p.levels.size(), bytesText(p.bytes).c_str(), bytesText(p.room).c_str(),
+                bytesText(p.roomFree).c_str());
     if (!p.roomWhy.empty()) {
       std::printf("carry check: no room: %s\n", p.roomWhy.c_str());
     }
@@ -1176,7 +1160,9 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
             }
             const std::optional<sl::Separation> path =
                 sl::sliding::findSlidePath(puzzle, problem, assembly, search);
-            if (!search.convertedFrom.empty()) {
+            // (a search the guard refused was made and deleted again: the
+            // refusal says so, and nothing was carried on)
+            if (!search.convertedFrom.empty() && !search.fromSavedRefused) {
               slideFromSaved++;
               const unsigned int cut = search.carriedFrom[0] + search.carriedFrom[1];
               if (!o.json && cut != 0) {

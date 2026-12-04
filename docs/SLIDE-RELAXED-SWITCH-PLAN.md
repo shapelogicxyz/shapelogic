@@ -252,7 +252,7 @@ again relaxed; anything in the engine.
 10. **The app.** Continue's question on a paused full search with the box
     ticked says what the switch now is (the relaxed puzzle from move N,
     the levels written again, the disk and the time expected, the saved
-    search kept for the user to delete in the Cache Manager). After it the
+    search deleted by itself once it is no longer needed: item 13). After it the
     search is an Efficiency mode search everywhere (`savedAs`
     `efficiency`), with "carried on from move N" in its Details line and
     Performance Analysis.
@@ -277,6 +277,32 @@ again relaxed; anything in the engine.
     128-bit keys; ranked keys take about a quarter less). A search saved
     in the old keys is carried on in them, and switched as stages 2 to 4
     build it: this does nothing for the user's Board 1 search.
+13. **The saved search deleted once it is no longer needed** (stage 6b;
+    the user chose this over a prompt on 2026-12-03). The search that
+    kept every level is kept through the switch and the first levels, so
+    that a refusal, a guard hit, a stop or an Abort finds it as it was
+    (stage 6's Abort). It is deleted by the carried-on search itself, with
+    its offload folders, at the first save after which the carried-on
+    search's state names no file of it and holds no wall: each end has
+    made its first level after the switch with the guard at 0, or the
+    ends have met. From then on nothing reads it, and keeping it would
+    only hold its disk (851 GB for Board 1, more than twice the free disk
+    today) out of the search's reach. Before deleting, its `state.bin` is
+    read: the same problem, the name the switch recorded in the carried-on
+    state, no window, no meeting; anything else is kept and the log says
+    why. A crash between that save and the deletion is finished at the
+    next take-up. The same holds for every carry-on Continue makes (the
+    ranked and linked windows too: a linked window's files are its own
+    names of the same data, so deleting the old names frees only what the
+    window does not hold). `SlideSettings::keepSaved` (CLI
+    `--slide-keep-saved`) keeps it, for the tests and comparisons; the app
+    has no such choice. The log, the solve's note and the progress say
+    what was deleted and how much it freed; the app shows it (stage 7).
+    Abort after the deletion is Abort as ever: the paused search it went
+    back to is gone. On the earlier switch plan's branch
+    (`feature/slide-switch`, built and not merged) Free Disk and Continue
+    deletes the full search at the switch itself (`replaceSaved`); stage 9
+    makes the two one rule when the branches meet.
 
 With `windowFromSaved` off nothing changes through stage 10: every search,
 name, level, state and text is what it was (the regression suite and the
@@ -534,7 +560,8 @@ meaning per name") follows the model above.
 | **Audit A** (stages 1 to 4) | Fable 5.2, a fresh agent | high | Judges the argument against the code; told nothing of the writers' reports. |
 | 5 The meeting, the halves, the words | Opus 5.5 | high | The logic is decision 0049's; the work is that every sentence stays true for H. |
 | 6 Engine, API, CLI | Opus 5.5 | high | Plumbing along the paths the offload plan's stage 2 laid. |
-| **Audit B** (stages 5 and 6) | Opus 5.5, a fresh agent, `/code-review high` | high | A code review, and every user-facing claim read against C4. |
+| 6b The saved search deleted once no longer needed | Fable 5.2 | xhigh | It deletes the user's data (851 GB of a 35-hour search) by itself: the moment, the check of what is deleted, and a crash or stop at every point must be right. |
+| **Audit B** (stages 5, 6 and 6b) | Opus 5.5, a fresh agent, `/code-review high` | high | A code review, every user-facing claim read against C4, and the deletion tried at every point. |
 | 7 The app | Opus 5.5 | high | Standard UI work in a few touch points. |
 | 8 Rehearsal at scale; the forecast | Opus 5.5 | medium | Long runs in the right order, one at a time, written up. |
 | **Audit C** (stages 7 and 8; go or no-go) | Fable 5.2, a fresh agent | high | The last look before the user's 35-hour search is used: the measurements read again, the real folder's state read, the code that touches a saved search read once more. |
@@ -559,7 +586,8 @@ stage that wrote the code at issue, never to the auditor or the writer.
 - [x] Audit A: stages 1 to 4 — Fable 5.2, a fresh agent, high
 - [x] Stage 5: the meeting, the halves, the words (core, session) — Opus 5.5, high
 - [x] Stage 6: engine, API, CLI — Opus 5.5, high
-- [ ] Audit B: stages 5 and 6 — Opus 5.5, a fresh agent, `/code-review high`
+- [ ] Stage 6b: the saved search deleted once no longer needed (core, engine, API, CLI) — Fable 5.2, xhigh
+- [ ] Audit B: stages 5, 6 and 6b — Opus 5.5, a fresh agent, `/code-review high`
 - [ ] Stage 7: the app (front end) — Opus 5.5, high
 - [ ] Stage 8: rehearsal at scale; the forecast — Opus 5.5, medium
 - [ ] Audit C: stages 7 and 8; go or no-go — Fable 5.2, a fresh agent, high
@@ -716,6 +744,15 @@ says: its Work, its Tests, its Done when.` with the lines below added.
   file; nothing else of web/ changes here). --slide-carry-check must be
   shown to write nothing: a test compares the folder's listing and
   modification times before and after.`
+- **Stage 6b**: `This stage deletes the user's data by itself. Before the
+  code, write down for yourself every point from the switch to the
+  deletion and after it (the switch, each end's first level, the save
+  that frees the old search, the deletion, the next take-up), and for a
+  stop, a pause, an Abort, a failing disk and a crash at each: what is on
+  the disk, what Continue and Abort then do, and that the old search is
+  never deleted while anything could still need it. The tests cover each
+  point. Read stage 6's Done paragraph first: its Abort keeps the old
+  search, and must still where the old search is still there.`
 - **Stage 7**: `Read the web section of docs/ARCHITECTURE.md and decisions
   0012 and 0013 first. Setup in the worktree, once: just app-install. If
   Electron then fails to start (dyld: "Electron Framework" not loaded),
@@ -775,7 +812,7 @@ items you found nothing in, with what you did for each.
 
 Audit B adds: `Run the code-review skill with the arguments "high
 /Users/colin/git/shapelogic/feature_slide-relaxed-switch" for the commits
-of stages 5 and 6; if it cannot take that target, review the diff
+of stages 5, 6 and 6b; if it cannot take that target, review the diff
 yourself.` Audit D adds the same for stage 11's. Audit C adds: `You may read, and only read, the folder
 "/Users/colin/Library/Application Support/ShapeLogic/sliding/": list it and
 read its state.bin files through the worktree's CLI with
@@ -1909,6 +1946,19 @@ too) and `slideCarriedFrom`, the CLI's `--json` `"carriedFrom"` (stage 6);
 the cache manager's list of meeting states (`cache-files.ts` knows
 `BTSLSV04` and `06`, not `09`; stage 7).
 
+Audit fixes (2026-12-03): `joinHalves` now refuses a carried-on meeting
+whose relaxed puzzle's path, replayed on the board, comes to fewer moves
+than H, as it refuses the path searched on the board (`refuseJoin`, the
+meeting kept; before, that path was kept and `addedMoves` wrapped below 0).
+Test: "a carried-on meeting whose relaxed path replayed on the board is
+shorter than its moves is refused" (mini heart 20 from 7, paused in its
+relaxed first half, the state made to say 17 moves and a path on the board
+of 18), shown to fail without the check (a path returned, no refusal). The
+API's `slideHalf` description says 0 moves also for a carried-on meeting's
+halves (on the board fewer as well; in the relaxed puzzle no more than the
+end's depth); `docs/API.md` and `api.generated.ts` made again. Runs as in
+stage 6's audit fixes below.
+
 ## Stage 6: engine, API, CLI
 
 **Work.**
@@ -2094,13 +2144,153 @@ Left for stage 7: the app's words for `carryOn`, `slideRewrite`, the cuts
 and Abort; `cache-files.ts` and `BTSLSV08`, `09`; the site's demo is stale
 by this stage's change of `api/` and `web/src` (`just site-demo`).
 
-## Audit B: stages 5 and 6
+Audit fixes (2026-12-03):
+- Abort keeps only the saved search the run's search is carried on from.
+  `sliding::carrySource` (per start: the folder the switch reads,
+  `slideCarryPlan`'s `from`, or, the search with the window saved already,
+  the one it was made from and still saved beside it, `SlideCarryPlan::
+  madeFrom`, found as the switch finds it; with that search's folder).
+  `SlideRun::carrySources` holds it for each pending start at launch,
+  `keptFull` the ones whose search is under way or was stopped
+  (`trackCarried`; the first start's at launch, for an abort before any
+  search), and `abortKeepsFull` holds only while that folder still reads as
+  a search with no window and no meeting. `abortKeptFull` deletes only that
+  start's window folder (no longer every other saved search of the problem)
+  and works in `runOptions_`'s folder. Before, any saved folder of the
+  problem with no window and no meeting counted: a path half's search (a
+  search begun in the mode from the first move, paused in its first half,
+  then Continue and Abort left it Paused with nothing saved and a false
+  note), or another start's full search.
+- The switch's room check (`carryRoomFor`, so `resumeAdvice` too) takes the
+  level search's own budget (`searchDiskFor`, now shared with
+  `setDiskBudget`: the GB budget and `diskPercent`, the smaller counting,
+  held to the free space), held to leave `diskMinFree` free; `roomWhy` names
+  the limit ("P% of the S disk, as asked", "what leaves the N asked to be
+  kept free there", the automatic share or the free space, or "the disk
+  budget asked for"). `roomFree`'s API description says so.
+- CLI: the "carried on as the relaxed puzzle's search ..." line and the
+  `fromSaved` count only where the guard did not refuse (the search made
+  is deleted then; the refusal says so); `bytesWords` gone, the carry check
+  prints with `sliding::bytesText` (moved from `slide_store.h`'s `detail`
+  to `sliding_search.h`), the refusal's own unit.
+- docs/ARCHITECTURE.md: 463 lines besides the map (was 497 of 500): the
+  slide search's rules from stages 4 to 6 said in fewer words, and its and
+  the session's rules unwrapped (one line an item, the words unchanged), a
+  rule for the abort added.
+Tests: "abort keeps only the saved search the run carries on from" (new,
+two sections: begun in the mode and aborted in its first half; two starts,
+the first carried on to its path, the second searched from the first move
+in the mode and aborted: each Idle, nothing saved), both shown to fail
+without the session's change (Paused, the note); the plan case gains a
+share of the disk refusing the switch, the same with a GB budget that has
+room, and the free space to leave (each `roomWhy` and the switch's refusal
+word for word), shown to fail with the old room check, and `madeFrom` once
+made. Not tested: the CLI's guard line (no CLI option makes the guard
+refuse; `thinWall` is the tests').
+Runs (2026-12-03, MacBook Air M4, one at a time):
+- the sliding unit filter of rule 4 in 8 shards, dev: 62 s (50 to 80
+  expected), 251 cases, all passed;
+- the `[slow][carry]` cases (the switch, the halves), one process: 210 s, 6
+  cases, all passed;
+- the four new and changed cases under the Address and UB sanitizers: 6 s,
+  and under ThreadSanitizer: 7 s, clean;
+- `ctest --preset dev -R "^(contract|cli|api-docs)"`: 56 s (54 expected), 3
+  of 3 passed;
+- `just regress --tier sliding`: 98 s with the release build made again
+  (54 expected), 25 of 25 match;
+- `just check` on `cli/main.cpp`, `slide_saved.cpp`, `sliding_search.cpp`,
+  `sliding_search_64.cpp`, `solve_session.cpp`, `solve_session_sliding.cpp`,
+  `test_sliding_saved.cpp`: 123 s, one finding in the test (an integer
+  division), fixed and checked again clean, 67 s;
+- `just app-check`: 19 s (16 expected), clean; `just app-test`: 50 s (50
+  expected), 1020 passed.
+Not run: `just test-all`, the whole of `just test-asan` and `just test-tsan`,
+`just regress-text` (nothing it prints changed), the e2e specs (rule 4).
+
+## Stage 6b: the saved search deleted once no longer needed
+
+"What is built" item 13: the user chose, on 2026-12-03, that the search
+that kept every level goes by itself once the carried-on search no longer
+needs it, rather than the app asking.
+
+**Work.**
+- `slide_store.h`, `slide_saved.cpp`: the carried-on state records the
+  name (search key) of the search it was made from, and whether that
+  search is still to be deleted. The unreleased `BTSLSV08` is extended in
+  place or the next number taken: the agent's choice, said in the report
+  (no release has written `BTSLSV08`). A state written before this stage
+  (none outside the tests) reads as "nothing recorded": nothing is
+  deleted for it.
+- `slide_level_search.h` (`LevelSearch`): at the first save after which
+  the state holds no wall at either end (each end's first level made, the
+  guard at 0) or the ends have met, and only after that save is whole on
+  the disk:
+  - the old search's `state.bin` read: the same problem, the recorded
+    search key, no window, no meeting. Anything else (missing, damaged,
+    another search, a window) is not deleted, and the log says why;
+  - deleted with its offload folders (`removeSearchFolder`), its bytes
+    counted first (`sharedFileBytes` left out: a linked window's files
+    are not freed);
+  - the state saved again saying it is done, so it is never tried twice.
+  A take-up of a carried-on state that says the deletion is still to do
+  (a crash or stop between the save and the deletion) does it before the
+  next level, by the same checks.
+- With `SlideSettings::keepSaved` (CLI `--slide-keep-saved`) nothing is
+  deleted and the state says so; not part of the search's name.
+- The session (`solve_session_sliding.cpp`): stage 6's Abort keeps the old
+  search only while it is there; once deleted, Abort is as ever. The
+  solve's note: "The search that kept every level (N GB in <folder>) is no
+  longer needed and was deleted." Where the deletion was refused, the
+  note says the folder is kept and why.
+- API: `SolveProgress.slideFreed` (the folder and the bytes, null until
+  done), `sliding.resumeAdvice`'s carry description says the old search
+  is deleted once the first levels are made; `python3 api/gen_api_md.py`;
+  a contract call.
+- CLI: the deletion's line (text and `--json` `"freed"`); `-h sliding`.
+
+**Tests** (`test_sliding_saved.cpp`, `test_sliding_session.cpp`,
+`[window][carry]`; contract, `tests/cli`):
+- The relaxed switch on the deep cell board and on a board where one end
+  makes several levels before the other makes its first: the old search
+  is there after the switch, after the first end's first level, and gone
+  after the second's, with its offload folder (a test with the offload
+  folder set); the bytes told are its bytes.
+- Ends that meet before both have made a first level (C5, or a meeting at
+  the first level): deleted at the meeting's save.
+- The guard refused (the thin-wall control): the old search kept, the
+  carried-on folder gone.
+- A stop, a pause and an Abort at: during the rewrite; after the switch,
+  before any level; between the two ends' first levels; after the save
+  and before the deletion (a test hook); after the deletion. Each: what
+  is on the disk, and Continue and Abort do as the plan says (Abort keeps
+  the old search exactly while it is there).
+- A simulated crash after the save that frees it: the next take-up
+  deletes it.
+- The old folder replaced by another search's, damaged, or with a window:
+  not deleted, the log's reason.
+- The ranked and linked carry-ons: deleted the same way; the linked
+  window still reads every level after the old names are gone.
+- `--slide-keep-saved`: kept, the run otherwise identical.
+- With `windowFromSaved` off: nothing deleted, every name, state and text
+  as before (`just regress --tier sliding`, `just regress-text --tier
+  sliding`).
+- ASan on the new cases.
+
+**Done when.** The old search is deleted at exactly the point item 13
+names on every board tried and at no other; every stop, Abort and crash
+point leaves either the old search as it was or a carried-on search that
+needs nothing of it; the report says how it made sure nothing else is
+ever deleted (the code paths that call `removeSearchFolder`, each).
+
+**Commit message.** `Engine: a carried-on search deletes the search it was made from once it no longer needs it (slideFreed, --slide-keep-saved)`
+
+## Audit B: stages 5, 6 and 6b
 
 **Who.** A fresh Opus 5.5 agent at high, with the audits' brief and
 `/code-review high`.
 
 **What it checks.**
-1. The code review's findings on the two stages' diffs.
+1. The code review's findings on the three stages' diffs.
 2. **Every claim about moves is true.** Each sentence stage 5 listed, and
    any it missed (grep the diff and the session for "fewest", "at most",
    "relaxed"), against C4, on the three kinds of board (H = DB; DR = H <
@@ -2119,6 +2309,15 @@ by this stage's change of `api/` and `web/src` (`just site-demo`).
    `resumeAdvice` is the switch's own number (one function, called
    twice).
 7. Audit A's fixes, if any, are in and their tests pass.
+8. **The deletion (stage 6b), tried, not only read.** On scratch saved
+   searches: kill the process (`kill -9`) at each point from the switch to
+   the deletion and after, then Continue and Abort; the old search is
+   there exactly until each end has made its first level (or the ends
+   met) and the state saying so is on the disk, and gone after. Every
+   call of `removeSearchFolder` and `remove_all` in the diff: what it can
+   reach, and that the old search's folder is reached only through the
+   checked path. Replace the old folder with another problem's search,
+   and with a damaged one: neither is deleted.
 
 **Verdict.** Go, go with fixes, or no-go.
 
@@ -2128,8 +2327,9 @@ by this stage's change of `api/` and `web/src` (`just site-demo`).
 on a paused full search asks, from `resumeAdvice`: where `carryOn` is
 `relaxed`, "Carry On in Efficiency Mode?" with what it does (the relaxed
 puzzle from move N; the newest levels written again, the bytes read and
-the room needed; the saved search kept, for the user to delete in the
-Cache Manager once the new one runs; the solution may be a few moves
+the room needed; the saved search kept until the new search has made its
+first move at each end, then deleted by itself, freeing its size (Abort
+goes back to it until then, not after); the solution may be a few moves
 longer than the fewest, and the note will say how many at most), grayed
 with the room it lacks when there is none; otherwise today's question.
 `settings.ts` (`continueMode`): after the switch the search is an
@@ -2137,9 +2337,13 @@ Efficiency mode search (`savedAs` `efficiency`), and the flash says
 "Carried on in Efficiency mode from move N". The status line while the
 levels are written again ("Writing level 3 of 10 again ..."). The Details
 line and the Performance Analysis: "carried on from move N" and the
-visited count's two kinds. `cache-files.ts`: the carried-on search is
-listed as the problem's Efficiency mode search; the full search beside it
-as today. `search-type.ts` (Choose Search Type): the words of Optimized
+visited count's two kinds. When the old search is deleted
+(`slideFreed`): a flash and the solve's note, "The search that kept every
+level is no longer needed: deleted, N GB freed"; no button, no question.
+`cache-files.ts`: the carried-on search is listed as the problem's
+Efficiency mode search; the full search beside it until it is deleted,
+marked "deleted by itself once the new search has made its first moves".
+`search-type.ts` (Choose Search Type): the words of Optimized
 Paths and Efficiency Mode say how they fit together ("How the search
 types fit together"): Efficiency mode is optimized paths stored in far
 less disk, with the relaxed puzzle for a little more depth; a search
@@ -2152,10 +2356,11 @@ sessions recorded again.
 **Tests.** Unit: the question's text and choices by `resumeAdvice`'s
 fields (relaxed, ranked, linked, no room), what each choice sends, the
 flash, the status and Details words, the cache manager's rows, the Choose
-Search Type words with and without nested slides. The e2e
-specs the change touches (`sliding.e2e.ts`, `cache.e2e.ts`): a small
-board's full search paused, carried on in the mode, solved, its note
-read. `just app-check`, `just app-test`.
+Search Type words with and without nested slides, the deletion's flash
+and note. The e2e specs the change touches (`sliding.e2e.ts`,
+`cache.e2e.ts`): a small board's full search paused, carried on in the
+mode, solved, its note read; the old search's row in the Cache Manager
+gone once the first levels are made. `just app-check`, `just app-test`.
 
 **Done when.** The spec runs the whole flow in the app on a fixture; the
 screenshots that changed are reviewed and listed.
@@ -2185,12 +2390,14 @@ run's expected time told first; logs in `tmp/slide-relaxed-switch/`).
 4. **Carried on to 160 moves** (Efficiency mode from the start took 3,441
    s to 160, so about 45 minutes from 140): each level's time,
    arrangements and bytes; the wall's counts by level at each end's first
-   level; the guard; the disk.
+   level; the guard; the disk; when the full search was deleted by itself
+   (stage 6b) and the disk before and after.
 5. **Efficiency mode from the start to 160** (about 57 minutes), for the
    same build's numbers: level sizes at each depth beside the carried-on
    search's, time and disk.
 6. **A stop and Continue** inside the first level after the switch, on
-   the 140 search (a copy of the folder made first: 16 GB).
+   the 140 search (a copy of its folder made before 3's switch: 16 GB;
+   the original is deleted by itself in 4).
 7. **The forecast for the user's search**, from 3's rate and the level
    sizes read in this plan's Context: the time and the disk of the
    switch (5 levels an end, 259 GB read), the size and time of levels 105
@@ -2208,10 +2415,15 @@ run's expected time told first; logs in `tmp/slide-relaxed-switch/`).
    search stopped partway and switched with `--slide-window 4
    --slide-window-from-saved` (links), carried on to the same meeting.
    About half an hour in all.
+9. **Clean up.** Once the table and the forecast are written, delete
+   every search folder the stage made: each run's `SHAPELOGIC_SLIDE_DIR`
+   and the copy of 6 (about 45 to 50 GB). The logs in
+   `tmp/slide-relaxed-switch/` stay; nothing else of the stage does.
 
 **Done when.** The plan's Done paragraph holds a table of 1 to 6 and 8,
 and the forecast; every run's guard count was 0, or the stage stopped and
-said so; the first level's repeats in levels older than d - 2 are given
+said so; no search folder of the stage is left (the report gives what was
+deleted and how much), the logs kept; the first level's repeats in levels older than d - 2 are given
 for each run of 1 and 4 (answer 2 of "The direction after this plan"
 waits on them); the carried-on search's levels from 141 on are within a
 few percent of Efficiency mode's own at the same depth (or the report
@@ -2327,15 +2539,16 @@ Continue, answer "Carry On in Efficiency Mode". Then, in order:
 - The log line of the switch names both ends at 104 and ten files.
 - After the first level of each end, the Details line says 210 moves and
   "carried on from move 208".
-- The full search's folder is as it was (851 GB, `state.bin` equal to the
-  copy).
+- Until each end's first level is made, the full search's folder is as
+  it was (851 GB, `state.bin` equal to the copy).
+- After it, the note says the full search was deleted and 851 GB freed,
+  and the Cache Manager no longer lists it.
 
-**After.** Once the carried-on search has saved a level at each end and
-been paused and continued once, the full search can be deleted in the
-Cache Manager: that frees 851 GB, and the carried-on search never reads
-it again. Until then both are kept. If anything is refused or looks
-wrong: pause, delete nothing, and the full search is still the search it
-was. Board 1 then still shows as paused (it has no uid, and only a paused
+**After.** Nothing to delete by hand: the carried-on search deletes the
+full search itself once each end has made its first level (stage 6b).
+Until then Abort goes back to it. If anything is refused or looks wrong
+before that point: pause, delete nothing, and the full search is still
+the search it was. Board 1 then still shows as paused (it has no uid, and only a paused
 problem keeps its search's name); if it does not, do not save the file,
 and tell the plan's coordinator.
 

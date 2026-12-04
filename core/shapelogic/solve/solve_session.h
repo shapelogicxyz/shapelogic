@@ -516,13 +516,18 @@ class SolveSession {
   void prepareSlideRun(const SolveOptions& o);
   void resetSlideRun(Mode mode);
   void noteSlideRun(const SolveOptions& o);
-  /// Whether an abort that ends this run keeps the problem's saved searches
-  /// that keep every level (SlideRun::keptFull), its start still pending;
+  /// Whether an abort that ends this run keeps the saved search that keeps
+  /// every level which the search it stopped carries on from (SlideRun::
+  /// keptFull: still there, still such a search), its start still pending;
   /// under resultsMutex_.
   [[nodiscard]] bool abortKeepsFull() const;
   /// abort() after a run that ended on such an abort: what is left of the
   /// search with a window goes, the note says what Abort did.
   void abortKeptFull();
+  /// On the run's thread, as a slide search of `start` begins (`begins`) or
+  /// ends with `outcome`: SlideRun::keptFull follows the searches carried
+  /// on from a saved search that keeps every level.
+  void trackCarried(const Assembly& start, bool begins, sliding::SlideOutcome outcome);
   void slidingProgress(SolveProgress& p, SolveState st, bool stopping) const;
 
   // what is found
@@ -642,13 +647,18 @@ class SolveSession {
     /// writes again, and that search's cuts (SlideSearch::carry). Cleared
     /// as a run begins.
     sliding::SlideCarryProgress carry;
-    /// The problem's saved searches that keep every level, as a run in
-    /// Efficiency mode carried on after a pause found them (a search with a
-    /// window made, or to be made, from one: the switch, or the search it
-    /// made); empty for any other run. An abort of such a run cancels that
-    /// search and keeps these (endRun, abort()). Written by launch() before
-    /// the run's thread starts.
-    std::vector<std::string> keptFull;
+    /// Of a run in Efficiency mode carried on after a pause: each start
+    /// pending as it began whose search is carried on from a saved search
+    /// that keeps every level (sliding::carrySource: the switch from it, or
+    /// a later run of the search the switch made), with those folders; empty
+    /// for any other run. Written by launch() before the run's thread starts.
+    std::vector<std::pair<Assembly, sliding::SlideCarrySource>> carrySources;
+    /// Of those, the ones whose search is under way, or was stopped by the
+    /// run's stop (and, as the run begins, its first start's: an abort
+    /// before any search began): an abort of the run cancels that search and
+    /// keeps the saved search it carries on from (endRun, abort()). Under
+    /// resultsMutex_ while the run is active.
+    std::vector<sliding::SlideCarrySource> keptFull;
     /// The run ended on an abort that kept `keptFull` (endRun): paused, its
     /// start pending, for abort() to tidy up after.
     std::atomic<bool> abortKept{false};

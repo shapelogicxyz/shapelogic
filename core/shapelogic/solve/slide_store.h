@@ -1089,9 +1089,6 @@ std::vector<std::filesystem::path> offloadFoldersOf(const std::filesystem::path&
 // leaves such files where they are when it takes the meeting up.
 inline constexpr std::string_view kHalfMark = ".windowed";
 
-// Bytes for the log: "512.0 MB", "62.31 GB".
-std::string bytesText(std::uint64_t bytes);
-
 // Seconds for the log: "12.3 s".
 std::string secondsText(std::chrono::steady_clock::duration d);
 

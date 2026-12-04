@@ -628,7 +628,7 @@
           ]
         },
         "slideHalf": {
-          "description": "A sliding solve whose search keeps a window of levels (SlidingOptions.efficiency), once its two ends have met: which half of the path it is making (first: from the start to the arrangement the ends met at; second: from it to the goal), each a search of its own of so many moves (0 where they are not known until it is searched: a half searched on the board where the relaxed puzzle's search met, which takes that many or more), how deep that search has gone (both of its ends) and for how long it has run. searchDepth stays where the ends met meanwhile, and slidePhase and searched tell of the half's search. Null otherwise, and on other grids.",
+          "description": "A sliding solve whose search keeps a window of levels (SlidingOptions.efficiency), once its two ends have met: which half of the path it is making (first: from the start to the arrangement the ends met at; second: from it to the goal), each a search of its own of so many moves (0 where they are not known until it is searched: a half searched on the board where the relaxed puzzle's search met, which takes that many or more, or where a search carried on as the relaxed puzzle's met (slideCarriedFrom) fewer as well; and at such a meeting a half searched in the relaxed puzzle, which takes no more than its end's depth, maybe fewer), how deep that search has gone (both of its ends) and for how long it has run. searchDepth stays where the ends met meanwhile, and slidePhase and searched tell of the half's search. Null otherwise, and on other grids.",
           "oneOf": [
             {
               "type": "object",

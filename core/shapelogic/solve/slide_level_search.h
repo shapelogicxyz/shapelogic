@@ -102,6 +102,38 @@ unsigned int windowOf(const SlideSpace<Key>& space, const SlideSearch& search) {
   return space.nested ? std::max(search.window, kSlideMinWindow) : kSlideMinWindow;
 }
 
+// The disk a level search may take in `dir`, its files there already
+// taking `own` (decision 0050): the bytes asked for (SlideSettings::
+// diskBudget) and the share of the disk's size asked for (diskPercent) held
+// together, the smaller counting, then held to the room the disk has
+// (diskBudgetFor). The search's budget (LevelSearch::setDiskBudget) and the
+// room of a switch that writes a saved search's levels again
+// (carryRoomFor). `wanted`: what the two came to (0, none asked for);
+// `byPercent`: the share was the smaller, of a disk of `capacity` bytes.
+struct SearchDisk {
+  DiskBudget disk;
+  std::uint64_t wanted = 0;
+  bool byPercent = false;
+  std::uint64_t capacity = 0;
+};
+
+inline SearchDisk searchDiskFor(const SlideSearch& search, const std::filesystem::path& dir,
+                                std::uint64_t own) {
+  SearchDisk out;
+  out.wanted = search.diskBudget;
+  if (search.diskPercent > 0) {
+    if (const std::optional<std::uint64_t> size = diskCapacityBytes(dir)) {
+      const auto share = std::max<std::uint64_t>(
+          static_cast<std::uint64_t>(static_cast<double>(*size) * search.diskPercent / 100), 1);
+      out.byPercent = out.wanted == 0 || share < out.wanted;
+      out.capacity = *size;
+      out.wanted = out.wanted == 0 ? share : std::min(out.wanted, share);
+    }
+  }
+  out.disk = diskBudgetFor(dir, out.wanted, own);
+  return out;
+}
+
 // The keys one pass of a level made in parts keeps (LevelSearch::step,
 // SlideSettings::parts): from `lo` on, where the pass has keys below it,
 // and below `hi`, where it has keys above.
@@ -1771,16 +1803,9 @@ class LevelSearch {
       const std::uint64_t used = store_.used().second;
       const std::uint64_t own = used - std::min(used, sharedFileBytes(folder_.dir));
       // a share of the disk asked for, held together with the bytes asked for
-      std::uint64_t wanted = search_.diskBudget;
-      if (search_.diskPercent > 0) {
-        if (const std::optional<std::uint64_t> size = diskCapacityBytes(folder_.dir)) {
-          const auto share = std::max<std::uint64_t>(
-              static_cast<std::uint64_t>(static_cast<double>(*size) * search_.diskPercent / 100),
-              1);
-          wanted = wanted == 0 ? share : std::min(wanted, share);
-        }
-      }
-      disk_ = diskBudgetFor(folder_.dir, wanted, own);
+      const SearchDisk chosen = searchDiskFor(search_, folder_.dir, own);
+      const std::uint64_t wanted = chosen.wanted;
+      disk_ = chosen.disk;
       diskChosen_ = true;
       const std::string reason = diskBudgetReason(disk_);
       tellLog(LogLevel::Debug,
@@ -5022,34 +5047,65 @@ inline std::uint64_t recodeDiskNeed(std::uint64_t bytes, std::uint64_t largest) 
 // before it (slideCarryPlan, sliding.resumeAdvice): the disk the levels
 // take while they are written (recodeDiskNeed of their bytes as they are
 // and of the largest), against the disk the search may use in its work
-// folder.
+// folder: the level search's own budget (searchDiskFor, nothing of it
+// there yet), held to leave the free space asked for (SlideSettings::
+// diskMinFree) on the disk (`bytes`; `minFreeHeld` where that is smaller).
 struct CarryRoom {
   std::uint64_t need = 0;
-  DiskBudget disk;
+  SearchDisk budget;
+  std::uint64_t bytes = 1;
+  bool minFreeHeld = false;
 
-  [[nodiscard]] bool fits() const { return need <= disk.bytes; }
+  [[nodiscard]] bool fits() const { return need <= bytes; }
 };
 
 inline CarryRoom carryRoomFor(const SlideSearch& search, std::uint64_t bytes,
                               std::uint64_t largest) {
-  return CarryRoom{recodeDiskNeed(bytes, largest), diskBudgetFor(search.workDir, search.diskBudget)};
+  CarryRoom room;
+  room.need = recodeDiskNeed(bytes, largest);
+  room.budget = searchDiskFor(search, search.workDir, 0);
+  room.bytes = room.budget.disk.bytes;
+  if (search.diskMinFree > 0) {
+    if (const std::optional<std::uint64_t> free = availableDiskBytes(search.workDir)) {
+      const std::uint64_t left = *free > search.diskMinFree ? *free - search.diskMinFree : 0;
+      if (left < room.bytes) {
+        room.bytes = left;
+        room.minFreeHeld = true;
+      }
+    }
+  }
+  return room;
 }
 
 // Why a switch that writes levels of `bytes` again in the relaxed puzzle's
 // keys (`relaxed`) or in ranked keys has no room (carryRoomFor), in the
-// words the refusal gives; nothing when it has.
+// words the refusal gives, with the limit that holds it; nothing when it
+// has.
 inline std::optional<std::string> carryRoomWhy(const SlideSearch& search, const CarryRoom& room,
                                                std::uint64_t bytes, bool relaxed) {
   if (room.fits()) {
     return std::nullopt;
   }
-  const std::string reason = diskBudgetReason(room.disk);
+  const DiskBudget& disk = room.budget.disk;
+  std::string limit;
+  if (room.minFreeHeld) {
+    limit = "what leaves the " + bytesText(search.diskMinFree) + " asked to be kept free there";
+  } else if (disk.heldToFree || disk.automatic) {
+    limit = diskBudgetReason(disk);
+  } else if (room.budget.byPercent) {
+    char percent[32];
+    std::snprintf(percent, sizeof(percent), "%g%%", search.diskPercent);
+    limit = std::string(percent) + " of the " + bytesText(room.budget.capacity) +
+            " disk, as asked";
+  } else {
+    limit = "the disk budget asked for";
+  }
   return "its newest levels, " + bytesText(bytes) + ", have to be written again in " +
          (relaxed ? "the relaxed puzzle's keys" : "ranked keys") + ", which takes up to " +
          bytesText(room.need) + " on the disk, " +
-         (relaxed ? bytesText(room.need - room.disk.bytes) + " " : std::string()) +
-         "more than the " + bytesText(room.disk.bytes) + " the search may use in " +
-         search.workDir + (reason.empty() ? "" : " (" + reason + ")");
+         (relaxed ? bytesText(room.need - room.bytes) + " " : std::string()) + "more than the " +
+         bytesText(room.bytes) + " the search may use in " + search.workDir +
+         (limit.empty() ? "" : " (" + limit + ")");
 }
 
 // windowFromSaved from the saved search `full` in other keys, its levels
@@ -5089,7 +5145,8 @@ bool windowWrittenAgain(const NamedSpace<Full>& full, const NamedSpace<Key>& nam
     const CarryRoom room = carryRoomFor(search, bytes, largest);
     std::optional<std::string> why = carryRoomWhy(search, room, bytes, relaxed);
     if (why) {
-      search.diskHeldToFree = room.disk.heldToFree;
+      // (more room on the disk helps, not a larger budget)
+      search.diskHeldToFree = room.budget.disk.heldToFree || room.minFreeHeld;
     }
     return why;
   };
@@ -5378,7 +5435,7 @@ void planCarry(const NamedSpace<Key>& named, std::uint64_t fullKey, const SlideS
   if (recode) {
     const CarryRoom room = carryRoomFor(search, made->bytes, made->largest);
     plan.room = room.need;
-    plan.roomFree = room.disk.bytes;
+    plan.roomFree = room.bytes;
     plan.roomWhy = carryRoomWhy(search, room, made->bytes, kind == SlideCarryOn::Relaxed)
                        .value_or(std::string());
   }
@@ -5427,8 +5484,36 @@ Tabled tableCarry(const SlideBoard& b, const TableForm& form, bool savedOnly,
       // refused: nothing saved to carry on
       return Tabled::Searched;
     }
+    case FromSaved::Own: {
+      // the search with the window is saved, made from a saved search that
+      // keeps every level where that is still saved beside it: what the
+      // switch took it from (the same tables named without the window, or
+      // as tableSearch's FromSaved::None finds one)
+      const SearchFolder own(search.workDir, named.name);
+      SlideNaming keeping = b.naming;
+      keeping.window = 0;
+      const SlideBoard unwindowed{b.puzzle,  b.problem, b.tray,  b.cells, b.outlines,
+                                  keeping,   b.initial, b.goals, b.stops, b.part};
+      const SearchFolder same(search.workDir,
+                              searchKeyOf(unwindowed, named.space, named.problemKey));
+      std::string from = same.exists() ? same.place().string() : std::string();
+      if constexpr (std::is_same_v<Key, std::uint64_t>) {
+        const auto take = [&](const auto& full) {
+          from = SearchFolder(search.workDir, full.name).place().string();
+        };
+        if (from.empty() && named.space.relaxed) {
+          (void)boardFullSaved(b, form, search, take);
+        } else if (from.empty() && named.space.ranked) {
+          (void)unrankedFullSaved(b, form, search, take);
+        }
+      }
+      if (!from.empty()) {
+        plan.madeFrom = std::move(from);
+        plan.madeInto = own.place().string();
+      }
+      break;
+    }
     case FromSaved::Off:
-    case FromSaved::Own:
       break;
   }
   if (savedOnly && !SearchFolder(search.workDir, named.name).exists()) {

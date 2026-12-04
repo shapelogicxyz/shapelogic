@@ -1930,10 +1930,12 @@ export interface SolveProgress {
    * two ends have met: which half of the path it is making (first: from the start to the
    * arrangement the ends met at; second: from it to the goal), each a search of its own of so many
    * moves (0 where they are not known until it is searched: a half searched on the board where the
-   * relaxed puzzle's search met, which takes that many or more), how deep that search has gone
-   * (both of its ends) and for how long it has run. searchDepth stays where the ends met
-   * meanwhile, and slidePhase and searched tell of the half's search. Null otherwise, and on other
-   * grids.
+   * relaxed puzzle's search met, which takes that many or more, or where a search carried on as
+   * the relaxed puzzle's met (slideCarriedFrom) fewer as well; and at such a meeting a half
+   * searched in the relaxed puzzle, which takes no more than its end's depth, maybe fewer), how
+   * deep that search has gone (both of its ends) and for how long it has run. searchDepth stays
+   * where the ends met meanwhile, and slidePhase and searched tell of the half's search. Null
+   * otherwise, and on other grids.
    */
   slideHalf: {
     half: 'first' | 'second';
@@ -4171,10 +4173,11 @@ export interface Methods {
        * end and then deleted); bytes: what they take as they are, read and written again (for
        * linked, linked); room: the disk the switch takes at its most while it writes them again
        * (the files written, and the runs of the one under way), roomFree: the disk the search may
-       * use in the engine's slideFolder (slideDiskGB, or the automatic share), both 0 for linked;
-       * roomWhy: why the switch would be refused for room, in its own words (null when it has
-       * room: the switch then writes room bytes at most and nothing of the saved search). Null
-       * with carryOn none.
+       * use in the engine's slideFolder (slideDiskGB and slideDiskPercent, the smaller counting,
+       * or the automatic share; held to leave slideMinFreeGB free there), both 0 for linked;
+       * roomWhy: why the switch would be refused for room, in its own words, which name the limit
+       * that holds it (null when it has room: the switch then writes room bytes at most and
+       * nothing of the saved search). Null with carryOn none.
        */
       carry: {
         /**

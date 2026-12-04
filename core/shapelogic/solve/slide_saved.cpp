@@ -239,16 +239,6 @@ std::string folderName(std::uint64_t key) {
   return name;
 }
 
-std::string bytesText(std::uint64_t bytes) {
-  char t[32];
-  if (bytes >= 1000000000ULL) {
-    std::snprintf(t, sizeof(t), "%.2f GB", static_cast<double>(bytes) / 1e9);
-  } else {
-    std::snprintf(t, sizeof(t), "%.1f MB", static_cast<double>(bytes) / 1e6);
-  }
-  return t;
-}
-
 std::string secondsText(std::chrono::steady_clock::duration d) {
   char t[32];
   std::snprintf(t, sizeof(t), "%.1f s", std::chrono::duration<double>(d).count());

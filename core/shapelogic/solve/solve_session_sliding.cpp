@@ -212,46 +212,89 @@ void SolveSession::resetSlideRun(Mode mode) {
   slide_.savePointCut = false;
   slide_.carry.clear();
   slide_.abortKept.store(false, std::memory_order_relaxed);
-  // Carried on in Efficiency mode after a pause: the saved searches of the
-  // problem that keep every level, which such a run makes its search with
-  // a window from (or made it from), and which its abort keeps (abort()).
+  // Carried on in Efficiency mode after a pause: the starts whose search is
+  // carried on from a saved search that keeps every level (the switch reads
+  // it, or the search with the window was made from it), which an abort of
+  // the search keeps (abort()). Only those: not a path half's search, nor
+  // one of another start, nor anything of a search begun in the mode.
+  slide_.carrySources.clear();
   slide_.keptFull.clear();
   if (sliding_ && mode == Mode::Resume &&
       sliding::efficiencyApplies(runOptions_.sliding, slide_.grid)) {
-    for (const std::string& dir :
-         sliding::savedFolders(puzzle_, problem_, runOptions_.sliding.workDir)) {
-      sliding::detail::SavedSearch st;
-      if (sliding::detail::readState(dir, st, true) && !st.met && st.window == 0) {
-        slide_.keptFull.push_back(dir);
+    for (const PendingAssembly& p : problem_.getPending()) {
+      sliding::SlideCarrySource from =
+          sliding::carrySource(puzzle_, problem_, p.assembly, runOptions_.sliding);
+      if (!from.full.empty()) {
+        slide_.carrySources.emplace_back(p.assembly, std::move(from));
       }
+    }
+    // an abort before the first start's search begins stops that search
+    if (!problem_.getPending().empty() && !slide_.carrySources.empty() &&
+        slide_.carrySources.front().first == problem_.getPending().front().assembly) {
+      slide_.keptFull.push_back(slide_.carrySources.front().second);
     }
   }
 }
 
-// The run's end, of a run whose abort keeps the problem's saved searches
-// that keep every level (SlideRun::keptFull): whether this abort does, the
-// problem having its start pending still. Under resultsMutex_.
-bool SolveSession::abortKeepsFull() const {
-  return sliding_ && !slide_.keptFull.empty() && !problem_.getPending().empty() &&
-         problem_.getSolveState() == ProblemState::Solving;
+void SolveSession::trackCarried(const Assembly& start, bool begins,
+                                sliding::SlideOutcome outcome) {
+  if (slide_.carrySources.empty()) {
+    return;
+  }
+  const auto it = std::ranges::find_if(slide_.carrySources,
+                                       [&](const auto& s) { return s.first == start; });
+  if (it == slide_.carrySources.end()) {
+    return;
+  }
+  const std::lock_guard<std::mutex> lock(resultsMutex_);
+  const auto kept = std::ranges::find_if(
+      slide_.keptFull, [&](const sliding::SlideCarrySource& s) { return s.full == it->second.full; });
+  if (begins) {
+    if (kept == slide_.keptFull.end()) {
+      slide_.keptFull.push_back(it->second);
+    }
+  } else if (outcome != sliding::SlideOutcome::Stopped && kept != slide_.keptFull.end()) {
+    // over by itself (a path, a refusal, the disk): an abort later is not
+    // of this search
+    slide_.keptFull.erase(kept);
+  }
 }
 
-// abort() after a run that ended on an abort that kept the problem's saved
-// searches that keep every level (abortKeepsFull): what is left of the
-// search with a window goes (the level search deleted its own folder, and
-// its halves theirs), those it was made from stay, and the solve stays
+// The run's end, of a run whose abort keeps the saved search that keeps
+// every level which the search it stopped carries on from (SlideRun::
+// keptFull): whether this abort does, that saved search still being there
+// as one (no window, no meeting) and the problem having its start pending
+// still. Under resultsMutex_.
+bool SolveSession::abortKeepsFull() const {
+  if (!sliding_ || slide_.keptFull.empty() || problem_.getPending().empty() ||
+      problem_.getSolveState() != ProblemState::Solving) {
+    return false;
+  }
+  return std::ranges::all_of(slide_.keptFull, [](const sliding::SlideCarrySource& s) {
+    sliding::detail::SavedSearch st;
+    return sliding::detail::readState(s.full, st, true) && !st.met && st.window == 0;
+  });
+}
+
+// abort() after a run that ended on an abort that kept the saved search
+// that keeps every level its search carried on from (abortKeepsFull): what
+// is left of the search with a window goes (the level search deleted its
+// own folder, and its halves theirs), the saved search it was made from
+// stays, and so do the other starts' saved searches; the solve stays
 // paused, its note saying so.
 void SolveSession::abortKeptFull() {
   slide_.carry.clear();
   FileLock lock;
   if (lockSearches(lock) != FileLock::Outcome::Busy) {
-    for (const std::string& dir :
-         sliding::savedFolders(puzzle_, problem_, options_.sliding.workDir)) {
-      if (std::ranges::find(slide_.keptFull, dir) == slide_.keptFull.end()) {
-        sliding::detail::removeSearchFolder(dir);
+    const std::vector<std::string> saved =
+        sliding::savedFolders(puzzle_, problem_, runOptions_.sliding.workDir);
+    for (const sliding::SlideCarrySource& s : slide_.keptFull) {
+      if (std::ranges::find(saved, s.window) != saved.end()) {
+        sliding::detail::removeSearchFolder(s.window);
       }
     }
   }
+  slide_.keptFull.clear();
   const std::string why =
       "The search carried on in Efficiency mode was aborted and deleted. The paused search it "
       "was carried on from is kept as it was, and the solve stays paused: Continue carries it "
@@ -368,6 +411,7 @@ bool SolveSession::onSlidingAssembly(Assembly assembly) {
       // nothing changes while the run is active; the lock is for what the
       // run writes, and is not held over a search.
       std::optional<Separation> path;
+      trackCarried(assembly, true, sliding::SlideOutcome::Stopped);
       try {
         path = sliding::findSlidePath(puzzle_, problem_, assembly, search);
       } catch (...) {
@@ -375,6 +419,7 @@ bool SolveSession::onSlidingAssembly(Assembly assembly) {
         throw;
       }
       slide_.searching.fetch_sub(1, std::memory_order_relaxed);
+      trackCarried(assembly, false, search.outcome);
       // the progress counts the next start's depth afresh; the problem keeps
       // the deepest a search went (the run's end read the counter after it
       // was cleared, so a sliding problem kept none)

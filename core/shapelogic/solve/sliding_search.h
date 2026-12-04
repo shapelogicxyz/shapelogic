@@ -1242,6 +1242,15 @@ struct SlideCarryPlan {
   /// search that goes from the start alone); empty where nothing of the
   /// kind is saved.
   std::string why;
+  /// With None because the search with the window is saved already (in
+  /// `madeInto`): the saved search that keeps every level it was made from,
+  /// where that is still saved beside it, found as the switch finds it
+  /// (the same tables without the window, else the board's own search for
+  /// the relaxed puzzle's, the one without ranked keys for ranked keys);
+  /// both empty otherwise. Not told by sliding.resumeAdvice: what a run of
+  /// that search carries on beside (carrySource).
+  std::string madeFrom;
+  std::string madeInto;
 };
 
 /// What findSlidePath with `search` (its windowFromSaved on) would make of
@@ -1263,6 +1272,24 @@ struct SlideCarryPlan {
 /// where nothing is paused, or where no start has such a saved search.
 [[nodiscard]] SlideCarryPlan pendingCarryPlan(const Puzzle& puzzle, const Problem& problem,
                                               const SlidingOptions& options);
+
+/// The saved search a run of `start` with these options carries on from,
+/// as Continue in Efficiency mode does after a pause: `full`, the folder of
+/// the saved search that keeps every level which the switch reads
+/// (slideCarryPlan's `from`, with windowFromSaved on), or which the search
+/// with the window saved already was made from and is still saved beside
+/// it (its `madeFrom`); `window`, the folder of that search with the window
+/// (made, or to be made). Both empty where the run carries no such search
+/// on (Efficiency mode plays no part, nothing of the kind is saved, the
+/// search was begun in the mode from the first move). Nothing is written.
+/// What SolveSession's Abort keeps (docs/SLIDE-RELAXED-SWITCH-PLAN.md,
+/// stage 6).
+struct SlideCarrySource {
+  std::string full;
+  std::string window;
+};
+[[nodiscard]] SlideCarrySource carrySource(const Puzzle& puzzle, const Problem& problem,
+                                           const Assembly& start, const SlidingOptions& options);
 
 /// What checkSlideMovesBack found.
 struct SlideBackCheck {
@@ -1635,6 +1662,10 @@ struct SlideSearchName {
 /// or written.
 [[nodiscard]] SlideSearchName searchName(const Puzzle& puzzle, const Problem& problem,
                                          const Assembly& start, const SlideSearch& search);
+
+/// Bytes as the slide search's log and the CLI's lines tell them:
+/// "512.0 MB", "62.31 GB" (decimal, as the disk options read).
+[[nodiscard]] std::string bytesText(std::uint64_t bytes);
 
 /// The folders in workDir holding saved searches of this problem's starts
 /// (a folder each): what discardSaved deletes. Empty without a work folder.
