@@ -77,7 +77,7 @@ It rests on three things the code already has:
 - **R2.** The stops of a small piece in a cell with no block are one move
   apart, each way, with nothing else in the cell (`CellModel::make` proves
   it from the tables or the board has no relaxed model).
-- **R3.** A move is undone in at most two moves ("undoing a closing move
+- **R3.** (Condition found by audit A: never broken on 1 or 2 empty cells; broken only with 3 or more empty cells and a block of more than one cell.) A move is undone in at most two moves ("undoing a closing move
   takes two moves", decision 0033). Measured, not proven: it is what the
   window of 3 already rests on (decision 0049, "The window stays 3").
 
@@ -556,7 +556,7 @@ stage that wrote the code at issue, never to the auditor or the writer.
 - [x] Stage 2: levels written relaxed (core) — Opus 5.5, high
 - [x] Stage 3: the switch: folder and state (core, CLI) — Fable 5.2, high
 - [x] Stage 4: the first level, the wall, carrying on (core) — Fable 5.2, xhigh
-- [ ] Audit A: stages 1 to 4 — Fable 5.2, a fresh agent, high
+- [x] Audit A: stages 1 to 4 — Fable 5.2, a fresh agent, high
 - [ ] Stage 5: the meeting, the halves, the words (core, session) — Opus 5.5, high
 - [ ] Stage 6: engine, API, CLI — Opus 5.5, high
 - [ ] Audit B: stages 5 and 6 — Opus 5.5, a fresh agent, `/code-review high`
@@ -1746,6 +1746,23 @@ for findings only.
 
 **Verdict.** Go, go with fixes, or no-go. A claim found false is a no-go
 whatever else holds.
+
+Audit A (2026-12-03): go with fixes. Decided by the coordinator:
+- R3 and C3 hold with a condition: R3 was never broken on 1 or 2 empty cells
+  (about 1,000 boards, 6 Heart, Board 1), and breaks only with 3 or more empty
+  cells and a block of more than one cell (91 of 285 such boards; 3 repeats
+  at d - 3 were found on those only). Efficiency mode from the first move
+  has the same soft spot. The engine does nothing different there: slow,
+  never wrong (every engine run met at the oracle's H). "Why it is right"
+  states the condition.
+- Abort deleting the full search (finding 1) is stage 6's, as decided above,
+  with a session test that aborts at each moment of the switch. The finished
+  solve's discarding every saved search is by design; the app's words in
+  stage 7 say that the paused full search is deleted when the solve ends.
+- The guard refusal's note (finding 4): stage 5 rewords it (a level was
+  searched; the app cannot set `--slide-wall-extra`, so the app's note says
+  to Abort and Solve again in the other type, and says Abort now keeps
+  the full search).
 
 ## Stage 5: the meeting, the halves, the words
 
