@@ -737,9 +737,17 @@ void printWall(const sl::sliding::SlideWallRepeats& r) {
 }
 
 // What became of the saved search a search was made from, once that search
-// no longer needed it (SlideFreed): deleted, with the bytes that freed, or
+// no longer needed it (SlideFreed): deleted, with the bytes that freed;
+// deleted but for files that could not be, with the bytes freed so far; or
 // kept, with why.
 void printFreed(const sl::sliding::SlideFreed& f) {
+  if (f.left) {
+    std::printf("freed: %llu bytes so far: the saved search in %s, which kept every level and "
+                "which the search made from it no longer needs, is deleted but for what could "
+                "not be: %s\n",
+                static_cast<unsigned long long>(f.bytes), f.folder.c_str(), f.why.c_str());
+    return;
+  }
   if (!f.deleted) {
     std::printf("freed: nothing: the search no longer needs the saved search it was made from, "
                 "but what is in %s is kept as it is: %s\n",
@@ -754,7 +762,8 @@ void printFreed(const sl::sliding::SlideFreed& f) {
 
 std::string freedJson(const sl::sliding::SlideFreed& f) {
   return "{\"folder\":\"" + jsonText(f.folder) + "\",\"deleted\":" +
-         (f.deleted ? "true" : "false") + ",\"bytes\":" + std::to_string(f.bytes) +
+         (f.deleted ? "true" : "false") + (f.left ? ",\"left\":true" : "") +
+         ",\"bytes\":" + std::to_string(f.bytes) +
          (f.why.empty() ? std::string() : ",\"why\":\"" + jsonText(f.why) + "\"") + "}";
 }
 
@@ -1222,7 +1231,7 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
               }
             }
             // the saved search it was made from, deleted once it was no longer
-            // needed (each end's first level made, or the ends met), or kept
+            // needed (each end's first level made, or the path joined), or kept
             // and why
             if (search.freed) {
               if (o.json) {
@@ -1311,7 +1320,16 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
                 if (search.relaxedSearch) {
                   slideRelaxed++;
                   const unsigned int cut = search.carriedFrom[0] + search.carriedFrom[1];
-                  if (!o.json && (!o.quiet || o.allProblems) && cut != 0) {
+                  if (!o.json && (!o.quiet || o.allProblems) && cut != 0 &&
+                      search.relaxedMoves == 0) {
+                    // its path broke the search's bound, and the saved
+                    // search it was made from was not there to go back to:
+                    // given with no bound told (SlideSearch::relaxedMoves)
+                    std::printf("relaxed: carried on from move %u as the relaxed puzzle; its "
+                                "path broke the bound the search's moves are held to, so nothing "
+                                "is said of how near the fewest moves this path's %u are\n",
+                                cut, search.addedMoves);
+                  } else if (!o.json && (!o.quiet || o.allProblems) && cut != 0) {
                     // carried on as the relaxed puzzle's: the moves at its
                     // meeting are the board's least, not the relaxed
                     // puzzle's fewest

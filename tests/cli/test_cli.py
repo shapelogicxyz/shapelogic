@@ -610,9 +610,10 @@ def test_sliding() -> None:
               "moves are at least that. --slide-meeting-only ends the search there, so no path is "
               "made\n" in r.stdout and "moves in the relaxed puzzle" not in r.stdout and
               folders() == kept, f"{r.returncode} {r.stdout!r} {r.stderr[-600:]!r}")
-        # to its path: the ends have met, the meeting is saved, and the saved
-        # search, no longer needed, is deleted then (stage 6b): the line
-        # "freed:" with its bytes
+        # to its path: the ends have met before either made a level, so the
+        # saved search is kept through the path's halves and deleted once the
+        # path is joined (stage 6b, audit B's fix): the line "freed:" with its
+        # bytes
         kept_bytes = sum(size for files in kept.values() for _, size, _ in files)
         r = told()
         check("the carried-on search's path told", r.returncode == 0 and

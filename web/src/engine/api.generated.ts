@@ -1678,16 +1678,20 @@ export interface SlidingOptions {
    * again. The saved search is left as it is through the switch, and deleted by the search made
    * from it, with its files in the offload folder, once that search no longer needs it: at its
    * first save after each of its ends has made a level since the switch (for the relaxed puzzle's
-   * search its first level, looked up in the levels taken along) or its two ends have met, the
-   * save whole on the disk first (SolveProgress.slideFreed tells it, and the run's note; a folder
-   * that no longer holds that saved search as it was is kept, and the note says why). Until then
-   * solve.abort while such a run is under way cancels only the search made from it: the solve
-   * stays paused with that saved search. Once it is deleted solve.abort throws the solve away as
-   * ever, and solve.continue with Efficiency mode off is refused (the search it would carry on is
-   * gone). A start whose Efficiency mode search was made so is carried on with this too, and so is
-   * one made before such a search was carried on as the relaxed puzzle's (sliding.resumeAdvice's
-   * savedAs window). A start with neither is refused before anything is searched: the run pauses,
-   * the solve's note says why, and the saved search is kept. Ignored without efficiency.
+   * search its first level, looked up in the levels taken along), the save whole on the disk
+   * first; or, where its two ends meet before that, once the path through their meeting is joined
+   * (a path that breaks the bound of the relaxed puzzle's search is refused with the saved search
+   * still there: solve.continue with Efficiency mode off then carries that one on), or earlier for
+   * a half of the path that stops for the disk (SolveProgress.slideFreed tells it, and the run's
+   * note; a folder that no longer holds that saved search as it was is kept, and the note says
+   * why). Until then solve.abort while such a run is under way cancels only the search made from
+   * it: the solve stays paused with that saved search. Once it is deleted solve.abort throws the
+   * solve away as ever, and solve.continue with Efficiency mode off is refused (the search it
+   * would carry on is gone). A start whose Efficiency mode search was made so is carried on with
+   * this too, and so is one made before such a search was carried on as the relaxed puzzle's
+   * (sliding.resumeAdvice's savedAs window). A start with neither is refused before anything is
+   * searched: the run pauses, the solve's note says why, and the saved search is kept. Ignored
+   * without efficiency.
    */
   windowFromSaved?: boolean;
   /**
@@ -4197,9 +4201,10 @@ export interface Methods {
        * roomWhy: why the switch would be refused for room, in its own words, which name the limit
        * that holds it (null when it has room: the switch then writes room bytes at most and
        * nothing of the saved search). The saved search is kept through the switch and deleted by
-       * the search made from it once each end of that search has made its first level, or its ends
-       * have met (SolveProgress.slideFreed; SlidingOptions.windowFromSaved says when exactly): the
-       * disk it takes is free for the search from then on. Null with carryOn none.
+       * the search made from it once each end of that search has made its first level, or, where
+       * its ends meet before that, once the path through their meeting is joined
+       * (SolveProgress.slideFreed; SlidingOptions.windowFromSaved says when exactly): the disk it
+       * takes is free for the search from then on. Null with carryOn none.
        */
       carry: {
         /**
@@ -4685,7 +4690,9 @@ export interface Methods {
        * from, no longer needing it (SolveProgress.slideFreed: 'The search that kept every level
        * (…) is no longer needed and was deleted.'), or kept what it found in that folder and why
        * ('The search that kept every level is no longer needed, but its folder … was not deleted:
-       * …'), after the rest where there is one; null otherwise.
+       * …'), or could not delete some of its files yet ('The search that kept every level is no
+       * longer needed and is being deleted, but …': slideFreed stays null until they are gone),
+       * after the rest where there is one; null otherwise.
        */
       note: string | null;
       folderFailure: {

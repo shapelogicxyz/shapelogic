@@ -137,23 +137,10 @@ int dupFd(int fd) {
 }
 
 /// Syncs the folder `file` is in, so that a rename just made into it lasts
-/// a power cut (POSIX; Windows has no such call, and NTFS logs renames).
-/// Best effort: the file is already in place, and some file systems refuse
-/// to sync a folder.
+/// a power cut (syncFolder).
 void syncFolderOf(const std::filesystem::path& file) {
-#ifndef _WIN32
-  std::filesystem::path dir = file.parent_path();
-  if (dir.empty()) {
-    dir = ".";
-  }
-  const int fd = ::open(dir.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-  if (fd >= 0) {
-    (void)syncDescriptor(fd, Sync::Plain);
-    ::close(fd);
-  }
-#else
-  (void)file;
-#endif
+  const std::filesystem::path dir = file.parent_path();
+  syncFolder(dir.empty() ? std::filesystem::path(".") : dir);
 }
 
 /// Writes all of `data` to an open descriptor; false when the write failed.
@@ -186,6 +173,18 @@ Error tooLarge(std::size_t maxBytes) {
 }
 
 }  // namespace
+
+void syncFolder(const std::filesystem::path& dir) {
+#ifndef _WIN32
+  const int fd = ::open(dir.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  if (fd >= 0) {
+    (void)syncDescriptor(fd, Sync::Plain);
+    ::close(fd);
+  }
+#else
+  (void)dir;
+#endif
+}
 
 bool syncDescriptor(int fd, Sync how) {
 #ifdef _WIN32

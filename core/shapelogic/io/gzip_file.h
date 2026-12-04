@@ -56,6 +56,12 @@ enum class Sync : std::uint8_t {
 /// FlushFileBuffers, to the medium.
 [[nodiscard]] bool syncDescriptor(int fd, Sync how);
 
+/// Syncs the folder `dir`, so that a rename or a removal just made in it
+/// lasts a power cut (POSIX; Windows has no such call, and NTFS logs
+/// renames). Best effort: the change is already made, and some file systems
+/// refuse to sync a folder.
+void syncFolder(const std::filesystem::path& dir);
+
 /// Writes `data` gzip-compressed (level 9, as the original), replacing the
 /// file only once the new one is whole: it is written to `<file>.tmp` beside
 /// the file `path` names (saveTarget), synced (Sync::Full) and renamed over

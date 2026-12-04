@@ -284,19 +284,19 @@ again relaxed; anything in the engine.
     (stage 6's Abort). It is deleted by the carried-on search itself, with
     its offload folders, at the first save after which the carried-on
     search's state names no file of it and holds no wall: each end has
-    made its first level after the switch with the guard at 0, or the
-    ends have met. From then on nothing reads it, and keeping it would
-    only hold its disk (851 GB for Board 1, more than twice the free disk
-    today) out of the search's reach. Before deleting, its `state.bin` is
-    read: the same problem, the name the switch recorded in the carried-on
-    state, no window, no meeting; anything else is kept and the log says
-    why. A crash between that save and the deletion is finished at the
-    next take-up. The same holds for every carry-on Continue makes (the
-    ranked and linked windows too: a linked window's files are its own
-    names of the same data, so deleting the old names frees only what the
-    window does not hold). `SlideSettings::keepSaved` (CLI
-    `--slide-keep-saved`) keeps it, for the tests and comparisons; the app
-    has no such choice. The log, the solve's note and the progress say
+    made its first level after the switch with the guard at 0, or, at a
+    meeting, the path joined. From then on nothing reads it, and keeping
+    it would only hold its disk (851 GB for Board 1, more than twice the
+    free disk today) out of the search's reach. Before deleting, its
+    `state.bin` is read: the same problem, the name the switch recorded in
+    the carried-on state, no window, no meeting; anything else is kept and
+    the log says why. A crash between that save and the deletion is
+    finished at the next take-up. The same holds for every carry-on
+    Continue makes (the ranked and linked windows too: a linked window's
+    files are its own names of the same data, so deleting the old names
+    frees only what the window does not hold). `SlideSettings::keepSaved`
+    (CLI `--slide-keep-saved`) keeps it, for the tests and comparisons; the
+    app has no such choice. The log, the solve's note and the progress say
     what was deleted and how much it freed; the app shows it (stage 7).
     Abort after the deletion is Abort as ever: the paused search it went
     back to is gone. On the earlier switch plan's branch
@@ -2289,8 +2289,10 @@ search with a window of levels made from a saved search that keeps every
 level (Efficiency mode's Continue: the relaxed, the ranked and the linked
 switch) deletes that saved search by itself, with its folders in offload
 folders, at the first save after which each of its ends has made a level
-since the switch, or its ends have met, once that save is whole on the
-disk; `--slide-keep-saved` keeps it.
+since the switch, once that save is whole on the disk, or, where its ends
+meet before that, once the path through their meeting is joined (as built
+here: at the meeting's save; changed by the audit's fixes, last below);
+`--slide-keep-saved` keeps it.
 - Written down before the code, each point from the switch on (K the saved
   search, W the search made from it; the tests cover each row):
 
@@ -2306,7 +2308,8 @@ disk; `--slide-keep-saved` keeps it.
   | 8. After | W's state names none | W saved | as ever: nothing left | as any search | as any search |
 
   With the ends met before both made a first level, rows 5 to 8 are the
-  meeting's save and state. K is never deleted while W's state on the disk
+  meeting's save and state (since the audit's fixes: the path's end, with
+  the meeting's state). K is never deleted while W's state on the disk
   still needs it: the deletion's one caller runs only right after a state
   that says otherwise is written or read.
 - `slide_store.h`, `slide_saved.cpp`: `SavedSearch::source` (`SavedSource`:
@@ -2399,7 +2402,7 @@ disk; `--slide-keep-saved` keeps it.
   C4 is refused with the meeting kept (stage 6); from this stage on K is
   gone by then. The plan names the meeting as the moment, so it is built
   so; audit B may want the deletion held to the path's end in that one
-  case.
+  case. (It did: the audit's fixes, last below.)
 
 Tests (`[window][carry]`, nine new cases in `test_sliding_saved.cpp`; the
 state case, the guard case and two session cases changed; contract and
@@ -2484,6 +2487,128 @@ with the box ticked, and nothing of the app's screens changed), so
 docs/TEST-SUITES.md's rows are not measured again: the nine new quick
 cases take the shards' wall time from 62 to 66 s. The site's demo is stale
 by this stage's change of `api/` (`just site-demo`), as after stage 6.
+
+Audit fixes (2026-12-03): audit B's five findings on this stage, as the
+coordinator decided them (a fresh agent, Fable 5.2, xhigh; ready as the
+commit `Relaxed switch: fixes from audit B on stage 6b`).
+1. **K is held at a meeting until its path is taken** (high: K was deleted
+   at the meeting's save, so a path refused by stage 6's `refuseJoin` said
+   "It is kept as it is" with K gone and nothing to go on from; the two
+   refusal cases passed only because `efficiencySearch` set `keepSaved`,
+   which the app never does). `saveMeeting` and the take-up of a meeting no
+   longer delete: the meeting's state (`BTSLSV09`) keeps the record, and
+   `joinHalves` deletes K (`freeSourceTold`, the same checks) once the path
+   is whole and taken, right before the meeting's folder goes: K first, so
+   that a run killed between the two finds the meeting, which still names
+   K, makes its path again and deletes what is left. A stop does not hold
+   that deletion off (nothing goes back to K once the path is taken). A
+   half's search that stops for the disk while K is held asks first
+   (`MoreDisk`, through `searchHalf` and `searchSplit`, so for the halves of
+   a half too): K is deleted for it, the meeting's state written without
+   it, and the same search carried on where it stopped, before a window of
+   levels is tried. A path or a relaxed half that breaks the carried-on
+   bound is refused only while the meeting's state names K and K is a saved
+   search in its folder; the refusal then ends "It is kept as it is, and so
+   is the saved search it was made from, in <folder>." With none there (K
+   given up for a half's disk, deleted by hand, or kept apart by
+   `keepSaved`, whose states name none) the path found is given, with a
+   Warning ("... breaks the bound its moves are held to ...") and no bound:
+   `relaxedMoves` 0, `addedMoves` the path's moves; the session's log line
+   and note and the CLI's `relaxed:` line say that nothing is known of how
+   near the fewest it is. `SolveSession::resumeRefusal`: Continue with
+   Efficiency mode off is allowed after any run of the mode while K is
+   saved (before, only after the run that made the switch): it is how a
+   refusal is gone back from, and without it the app could only Abort,
+   which throws K away. Decided here: a meeting that could not be saved
+   (`lastSave`) leaves K, as stage 6b did; so does `--slide-meeting-only`;
+   a half's disk stop gives K up whatever limit stopped the half (a budget
+   asked for by number too, where the freed disk does not help).
+2. **The stop is looked at again right before the deletion** (low-medium).
+   `freeSavedSource` takes the stop: before the bytes are counted, between
+   the files counted (a slow share does not hold a pause up), and last
+   right before `removeSearchFolder` (`SourceEnd::Held`: K as it was).
+3. **A state that cannot be read is no other search** (medium).
+   `stateRead` tells a state.bin that cannot be looked at, opened or read
+   to its end (`SourceEnd::Later`: nothing deleted, the record kept, told
+   once a run, tried again at each save and take-up) from one read whole
+   that is no state (damaged: `Kept`, for good, as before).
+4. **What is told of a deletion carried on** (low). `SavedSource::bytes`:
+   the bytes the deletion frees, counted as it begins and written in W's
+   state before K's state is renamed (the record's first byte 2 with them,
+   1 without: a state of bd28ef0 reads as before). A deletion carried on
+   tells them, the whole of K, however much was left; one that had got to
+   its end before the state said so is told once ("A run before this one
+   deleted it ..."), with `slideFreed`; files that cannot be deleted are
+   `SlideFreed::left` with the bytes so far, not `deleted` (the note "...
+   is being deleted, but ...", `slideFreed` null until they are gone, the
+   CLI's `freed: N bytes so far` and `"left":true`).
+5. **The rename is checked and synced** (low). `removeSearchFolder(dir,
+   onlyRenamed)`: for `freeSavedSource`, a state.bin that is there and
+   cannot be renamed ends it before anything is deleted (`Later`: before,
+   the folders in offload folders went and left a saved search whose state
+   named them); what throws a search away for good (`discardSaved`, `wipe`,
+   a search's own folder) deletes on as ever. The folder is synced after
+   the rename (`io::syncFolder`, POSIX).
+
+Tests (`test_sliding_saved.cpp`; five cases new, eight changed): the two
+refusal cases run as the programs do (no `keepSaved`), each also with K
+gone and the path given, the first also with K kept apart and with K
+carried on to the board's fewest moves after the refusal; a third, a
+relaxed half longer than its end is deep; "holds it through the halves of
+its path" (a pause and an abort in the first half, a kill as the deletion
+begins at the path's end and after it, `keepSaved` at the take-up, a half
+that stops for the disk); "gave its saved search up for the disk gives a
+path that breaks its bound"; "whose state cannot be read or renamed is left
+for another time" (a state.bin that links to itself, one without read
+permission, a folder without write permission with levels in an offload
+folder; `discardSaved` there); the session case "whose ends meet keeps the
+paused search until its path is joined" (one run; Abort in the halves; a
+refusal, then Continue with the mode off; the same with K gone); the stops
+case with a stop as the deletion is about to begin; the killed case with
+the bytes told at each cut, and with a state without them; the left case
+and the session's deletion case with a file that cannot be deleted.
+`FreeWatch` holds a meeting's state that names K to K whole until the
+deletion has begun. Shown to fail
+without the change each covers (ten changes undone one at a time, each
+failing its cases): the deletion at the meeting's save; no disk for a
+half; a broken bound always refused; Continue with the mode off refused
+after a run of the mode alone; no look at the stop before the deletion; an
+unread state taken for another search; the bytes of what was left; a
+deletion that had got to its end not told; files left told as deleted; a
+state.bin that cannot be renamed deleted on. Not shown so: the stop looked
+at between the files counted, and the folder's sync (nothing to observe).
+The auditor's stuck folder (the heart fixture's meeting made to say 5
+moves, K gone) now gives its path of 3 moves with the warning.
+
+Runs (2026-12-03, MacBook Air M4, one at a time, after the last change):
+- the sliding unit filter of rule 4 in 8 shards, dev: 69 s (66 expected),
+  265 cases, all passed; `[api]` and `[session]~[slow]`: 80 cases, 22 s,
+  passed;
+- the `[slow]` cases of `[window]`, `[carry]`, `[offload]`, `[parts]`,
+  `[relaxed]`, `[cells]`, one process: 298 s (297 expected), 16 cases, all
+  passed;
+- the 25 new and changed cases and those around them under the Address and
+  UB sanitizers: 57 s, clean; under ThreadSanitizer: 49 s, clean;
+- `ctest --preset dev -R "^(contract|cli|api-docs)"`: 57 s (57 expected), 3
+  of 3 passed;
+- `just regress --tier sliding`: 75 s (54 expected, and the release test
+  binary linked again first), 25 of 25 match; `just regress-text --tier
+  sliding`: 258 s (264 expected), 170 of 170 match;
+- `just check-names` and `just check` on `gzip_file.cpp`,
+  `slide_saved.cpp`, `sliding_search.cpp`, `sliding_search_64.cpp`,
+  `solve_session_sliding.cpp`, `cli/main.cpp`, `cli/options.cpp`,
+  `test_sliding_saved.cpp`: clean, 120 s (and 94 s for the test source
+  again, after its one finding);
+- `just app-check`: 18 s (19 expected), clean; `just app-test`: 50 s (51
+  expected), 1020 passed (`api.generated.ts` made again: the descriptions
+  of `windowFromSaved`, `resumeAdvice`'s `carry` and `solve.status`'s
+  `note`).
+Not run, as before: `just test-all`, the whole of `just test-asan` and
+`just test-tsan`, the e2e specs; the site's demo is still stale. For stage
+7: the note has a third form ("The search that kept every level is no
+longer needed and is being deleted, but ..."), and a refusal's note now
+ends with where the paused search is kept; the app could say there that
+Continue with Efficiency mode off carries it on.
 
 ## Audit B: stages 5, 6 and 6b
 

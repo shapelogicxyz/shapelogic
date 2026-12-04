@@ -23,6 +23,7 @@
 #include <fstream>
 #include <map>
 #include <istream>
+#include <optional>
 #include <ostream>
 #include <string>
 #include <system_error>
@@ -172,14 +173,22 @@ bool madeFromSaved(const SavedSearch& st) {
 
 // The saved search a state names as still to be deleted (SavedSource), as
 // BTSLSV08 and BTSLSV09 hold it: the last thing in the state, and only
-// when there is one.
+// when there is one. A byte of 1, then its name, its ends' depths and what
+// it had visited; once its deletion is begun a byte of 2 in place of the 1,
+// and after those the bytes the deletion frees (SavedSource::bytes).
+constexpr std::uint8_t kSourceToFree = 1;
+constexpr std::uint8_t kSourceBegun = 2;
+
 void putSource(std::ostream& out, const SavedSource& source) {
   if (source.toFree) {
-    put(out, std::uint8_t{1});
+    put(out, source.bytes != 0 ? kSourceBegun : kSourceToFree);
     put(out, source.searchKey);
     put(out, static_cast<std::uint32_t>(source.depth[0]));
     put(out, static_cast<std::uint32_t>(source.depth[1]));
     put(out, source.visited);
+    if (source.bytes != 0) {
+      put(out, source.bytes);
+    }
   }
 }
 
@@ -219,7 +228,15 @@ bool getSource(std::istream& in, SavedSource& source) {
   get(in, start);
   get(in, goal);
   get(in, source.visited);
-  if (!in || toFree != 1 || in.peek() != std::istream::traits_type::eof()) {
+  if (in && toFree == kSourceBegun) {
+    // (a deletion begun frees something: its state at least)
+    get(in, source.bytes);
+    if (source.bytes == 0) {
+      return false;
+    }
+  }
+  if (!in || (toFree != kSourceToFree && toFree != kSourceBegun) ||
+      in.peek() != std::istream::traits_type::eof()) {
     return false;
   }
   source.toFree = true;
@@ -332,7 +349,9 @@ std::string sourceText(const SavedSource& source) {
   return "; made from the saved search " + folderName(source.searchKey) + " (" +
          std::to_string(source.depth[0]) + " + " + std::to_string(source.depth[1]) +
          " moves deep, " + std::to_string(source.visited) +
-         " arrangements visited), which is still to be deleted";
+         " arrangements visited), which is still to be deleted" +
+         (source.bytes != 0 ? " (its deletion begun: " + std::to_string(source.bytes) + " bytes)"
+                            : std::string());
 }
 
 }  // namespace
@@ -825,14 +844,28 @@ std::vector<std::filesystem::path> offloadFoldersOf(const std::filesystem::path&
   return out;
 }
 
-void removeSearchFolder(const std::filesystem::path& dir) {
+bool removeSearchFolder(const std::filesystem::path& dir, bool onlyRenamed) {
   std::error_code ec;
   // (read before the state is renamed: that of a deletion cut short too)
   const std::vector<std::filesystem::path> away = offloadFoldersOf(dir);
   // No saved search from here on, at one stroke: whoever reads the folder
-  // finds no state.bin, as in a folder whose search never saved itself. (No
-  // state.bin to rename: such a folder, or a deletion carried on.)
-  std::filesystem::rename(dir / "state.bin", dir / kStateDeleting, ec);
+  // finds no state.bin, as in a folder whose search never saved itself.
+  const std::filesystem::path state = dir / "state.bin";
+  std::filesystem::rename(state, dir / kStateDeleting, ec);
+  if (ec) {
+    // No state.bin to rename (such a folder, or a deletion carried on), or
+    // one that cannot be renamed: its folder would be left a saved search
+    // whose state names files that are gone.
+    std::error_code look;
+    const std::filesystem::file_status there = std::filesystem::symlink_status(state, look);
+    if (onlyRenamed && (std::filesystem::exists(there) || !std::filesystem::status_known(there))) {
+      return false;
+    }
+  } else {
+    // (the rename on the disk before any file goes: a power cut after it
+    // must not bring state.bin back beside files that are gone)
+    io::syncFolder(dir);
+  }
   for (const std::filesystem::path& d : away) {
     // (readStateFile took only folders of the search's own name)
     std::filesystem::remove_all(d, ec);
@@ -855,16 +888,21 @@ void removeSearchFolder(const std::filesystem::path& dir) {
   if (all) {
     std::filesystem::remove_all(dir, ec);
   }
+  return true;
 }
 
 namespace {
 
 // The bytes the files of a folder take that have no other name: what
-// deleting the folder frees (sharedFileBytes: the others).
-std::uint64_t ownFileBytes(const std::filesystem::path& dir) {
+// deleting the folder frees (sharedFileBytes: the others). Nothing when a
+// stop was asked for before they were all looked at.
+std::optional<std::uint64_t> ownFileBytes(const std::filesystem::path& dir, const StopToken& stop) {
   std::uint64_t bytes = 0;
   std::error_code ec;
   for (const auto& e : std::filesystem::directory_iterator(dir, ec)) {
+    if (stop.stopRequested()) {
+      return std::nullopt;
+    }
     std::error_code fileEc;
     if (e.is_regular_file(fileEc) && e.hard_link_count(fileEc) == 1 && !fileEc) {
       const std::uintmax_t n = e.file_size(fileEc);
@@ -885,57 +923,139 @@ std::size_t entriesIn(const std::filesystem::path& dir) {
   return n;
 }
 
+// How a state file read (stateRead).
+enum class StateRead : std::uint8_t {
+  Ok,
+  // no file of that name
+  Missing,
+  // there, and not read for an error of the disk (`why`): nothing is known
+  // of what it holds
+  Unread,
+  // read to its end, and no state this version knows
+  Damaged,
+};
+
+// Reads the state file `file` of the search folder `dir` (readStateFile),
+// and where that fails says which way: a file that is not there, one the
+// disk would not give (it could not be looked at or opened, or fewer bytes
+// came than it has), or one whose bytes are no state. Only the last says
+// what the folder holds.
+StateRead stateRead(const std::filesystem::path& file, const std::filesystem::path& dir,
+                    SavedSearch& st, std::string& why) {
+  std::error_code ec;
+  const std::filesystem::file_status status = std::filesystem::status(file, ec);
+  if (!std::filesystem::status_known(status)) {
+    why = ec.message();
+    return StateRead::Unread;
+  }
+  if (!std::filesystem::exists(status)) {
+    return StateRead::Missing;
+  }
+  if (readStateFile(file, dir, st, true)) {
+    return StateRead::Ok;
+  }
+  if (!std::filesystem::is_regular_file(status)) {
+    // (a folder of that name, say: nothing to read)
+    return StateRead::Damaged;
+  }
+  std::ifstream in(file, std::ios::binary);
+  if (!in.is_open()) {
+    why = "it could not be opened";
+    return StateRead::Unread;
+  }
+  std::uintmax_t read = 0;
+  std::array<char, 4096> block{};
+  while (in) {
+    in.read(block.data(), static_cast<std::streamsize>(block.size()));
+    read += static_cast<std::uintmax_t>(in.gcount());
+  }
+  const std::uintmax_t size = std::filesystem::file_size(file, ec);
+  if (ec || read != size) {
+    why = ec ? ec.message() : std::string("it could not be read to its end");
+    return StateRead::Unread;
+  }
+  return StateRead::Damaged;
+}
+
 }  // namespace
 
 SourceFreed freeSavedSource(const std::filesystem::path& dir, std::uint64_t problemKey,
-                            const SavedSource& source) {
+                            const SavedSource& source, const StopToken& stop,
+                            const std::function<void(std::uint64_t)>& begun) {
   SourceFreed out;
   out.dir = dir;
-  std::error_code ec;
-  if (!source.toFree || !std::filesystem::is_directory(dir, ec)) {
-    // deleted already (a run killed before its state said so), or by hand
+  if (!source.toFree) {
     return out;
   }
-  const auto kept = [&](std::string why) {
-    out.end = SourceEnd::Kept;
+  const auto ended = [&](SourceEnd end, std::string why) {
+    out.end = end;
     out.why = std::move(why);
     return out;
   };
+  std::error_code ec;
+  const std::filesystem::file_status folder = std::filesystem::status(dir, ec);
+  if (!std::filesystem::status_known(folder)) {
+    return ended(SourceEnd::Later, "its folder could not be looked at (" + ec.message() + ")");
+  }
+  if (!std::filesystem::is_directory(folder)) {
+    // deleted already (by a run killed before its state said so: what that
+    // deletion freed is in the record), or by hand
+    out.bytes = std::filesystem::exists(folder) ? 0 : source.bytes;
+    return out;
+  }
   // What is there: the saved search as it was when the search was made
   // from it, or what a deletion of it cut short left (its state renamed).
   SavedSearch st;
-  const std::filesystem::path state = dir / "state.bin";
-  const std::filesystem::path deleting = dir / kStateDeleting;
-  if (!readState(dir, st, true)) {
-    if (std::filesystem::exists(state, ec) || ec) {
-      return kept("its state.bin could not be read or is damaged");
-    }
-    if (!readStateFile(deleting, dir, st, true)) {
-      if (std::filesystem::exists(deleting, ec) || ec) {
-        return kept("it holds no state.bin, and what is left of one could not be read");
+  std::string unread;
+  bool cutShort = false;
+  switch (stateRead(dir / "state.bin", dir, st, unread)) {
+    case StateRead::Ok:
+      break;
+    case StateRead::Unread:
+      return ended(SourceEnd::Later, "its state.bin could not be read (" + unread + ")");
+    case StateRead::Damaged:
+      return ended(SourceEnd::Kept,
+                   "its state.bin is damaged, or of a version this one does not read");
+    case StateRead::Missing:
+      switch (stateRead(dir / kStateDeleting, dir, st, unread)) {
+        case StateRead::Ok:
+          cutShort = true;
+          break;
+        case StateRead::Unread:
+          return ended(SourceEnd::Later,
+                       "it holds no state.bin, and what is left of one could not be read (" +
+                           unread + ")");
+        case StateRead::Damaged:
+          return ended(SourceEnd::Kept,
+                       "it holds no state.bin, and what is left of one is damaged");
+        case StateRead::Missing:
+          // an empty folder is nothing to keep (the last step of a deletion
+          // cut short): it goes, and only when it is empty
+          if (std::filesystem::is_empty(dir, ec) && !ec && std::filesystem::remove(dir, ec) &&
+              !ec) {
+            out.bytes = source.bytes;
+            return out;
+          }
+          return ended(SourceEnd::Kept, "it holds no saved search: there is no state.bin in it");
       }
-      // an empty folder is nothing to keep (the last step of a deletion
-      // cut short): it goes, and only when it is empty
-      if (std::filesystem::is_empty(dir, ec) && !ec && std::filesystem::remove(dir, ec) && !ec) {
-        return out;
-      }
-      return kept("it holds no saved search: there is no state.bin in it");
-    }
+      break;
   }
   if (st.problemKey != problemKey || st.searchKey != source.searchKey) {
-    return kept("it holds the saved search of another problem or start");
+    return ended(SourceEnd::Kept, "it holds the saved search of another problem or start");
   }
   if (st.met || st.window != 0) {
-    return kept("the search in it keeps a window of levels: it is not one that keeps every level");
+    return ended(SourceEnd::Kept,
+                 "the search in it keeps a window of levels: it is not one that keeps every level");
   }
   if (st.side[0].depth != source.depth[0] || st.side[1].depth != source.depth[1] ||
       st.visited != source.visited) {
-    return kept("the search in it is not as it was when the search was made from it (then " +
-                std::to_string(source.depth[0]) + " + " + std::to_string(source.depth[1]) +
-                " moves deep with " + std::to_string(source.visited) +
-                " arrangements visited, now " + std::to_string(st.side[0].depth) + " + " +
-                std::to_string(st.side[1].depth) + " with " + std::to_string(st.visited) +
-                "): it was carried on since");
+    return ended(SourceEnd::Kept,
+                 "the search in it is not as it was when the search was made from it (then " +
+                     std::to_string(source.depth[0]) + " + " + std::to_string(source.depth[1]) +
+                     " moves deep with " + std::to_string(source.visited) +
+                     " arrangements visited, now " + std::to_string(st.side[0].depth) + " + " +
+                     std::to_string(st.side[1].depth) + " with " + std::to_string(st.visited) +
+                     "): it was carried on since");
   }
   // its bytes, counted first: its own folder's, and its folders' in offload
   // folders (a file with another name, a link a search with a window holds,
@@ -950,35 +1070,194 @@ SourceFreed freeSavedSource(const std::filesystem::path& dir, std::uint64_t prob
       unfound += (unfound.empty() ? "" : ", ") + d;
     }
   }
-  const auto held = [&] {
+  // (nothing when a stop is asked for meanwhile: a share that answers
+  // slowly must not hold a pause up for a number)
+  const auto held = [&](const StopToken& until) -> std::optional<std::uint64_t> {
     std::uint64_t bytes = 0;
-    for (const std::filesystem::path& folder : folders) {
-      bytes += ownFileBytes(folder);
+    for (const std::filesystem::path& f : folders) {
+      const std::optional<std::uint64_t> own = ownFileBytes(f, until);
+      if (!own) {
+        return std::nullopt;
+      }
+      bytes += *own;
     }
     return bytes;
   };
-  const std::uint64_t before = held();
-  removeSearchFolder(dir);
-  std::size_t left = 0;
-  for (const std::filesystem::path& folder : folders) {
-    left += entriesIn(folder);
+  const std::optional<std::uint64_t> before = stop.stopRequested() ? std::nullopt : held(stop);
+  if (!before) {
+    return ended(SourceEnd::Held, "");
   }
-  const std::uint64_t after = left == 0 ? 0 : held();
-  out.bytes = before - std::min(before, after);
+  // What the whole of it takes: counted now while it is whole, and told for
+  // the caller's state to hold before anything goes; of a deletion carried
+  // on, as the run that began it counted it (a state from before the count
+  // was kept has none: what is left then).
+  const std::uint64_t total = cutShort && source.bytes != 0 ? source.bytes : *before;
+  const bool tells = !cutShort && begun;
+  if (tells && total != source.bytes) {
+    begun(total);
+  }
+  // The last look at the stop, right before the stroke that makes it no
+  // saved search: one asked for while its state was read and its bytes
+  // counted leaves it as it was.
+  const bool stopped = stop.stopRequested();
+  if (stopped || !removeSearchFolder(dir, true)) {
+    if (tells) {
+      // not begun after all
+      begun(0);
+    }
+    return stopped ? ended(SourceEnd::Held, "")
+                   : ended(SourceEnd::Later,
+                           "its state.bin could not be renamed, which begins the deletion");
+  }
+  std::size_t left = 0;
+  for (const std::filesystem::path& f : folders) {
+    left += entriesIn(f);
+  }
+  const std::uint64_t after = left == 0 ? 0 : held(StopToken()).value_or(0);
   if (std::filesystem::exists(dir, ec) || left != 0) {
-    out.end = SourceEnd::Left;
-    out.why = left == 0 ? std::string("its folder could not be deleted")
-                        : std::to_string(left) + (left == 1 ? " file of it" : " files of it") +
-                              " could not be deleted";
-    return out;
+    out.bytes = total - std::min(total, after);
+    return ended(SourceEnd::Left,
+                 left == 0 ? std::string("its folder could not be deleted")
+                           : std::to_string(left) + (left == 1 ? " file of it" : " files of it") +
+                                 " could not be deleted");
   }
   out.end = SourceEnd::Deleted;
+  out.bytes = total;
   if (!unfound.empty()) {
     out.why = "its levels in the offload folder " + unfound +
               " could not be found there (a drive or network share that is not connected?) and "
               "are left there";
   }
   return out;
+}
+
+bool savedSourceThere(const std::filesystem::path& dir, std::uint64_t problemKey,
+                      const SavedSource& source) {
+  SavedSearch st;
+  return source.toFree && readState(dir, st, true) && st.problemKey == problemKey &&
+         st.searchKey == source.searchKey && !st.met && st.window == 0;
+}
+
+SourceEnd freeSourceTold(SlideSearch& search, std::uint64_t problemKey,
+                         const std::filesystem::path& here, SavedSource source, SourceDone done,
+                         SourceTries& tries, const StopToken& stop,
+                         const std::function<void(const SavedSource&)>& record) {
+  const std::string dir = SearchFolder(search.workDir, source.searchKey).place().string();
+  const auto tell = [&](LogLevel level, const std::string& text) {
+    if (search.onLog) {
+      search.onLog(level, text);
+    }
+  };
+  // why the search no longer needs it: as a reason, and as the deletion's
+  // line ends
+  const char* since = done == SourceDone::Levels ? "each of its ends has made a level since"
+                      : done == SourceDone::Path
+                          ? "its two ends met, and the path through the arrangement they met at is "
+                            "whole"
+                          : "its two ends met, and a half of the path stopped for the disk, which "
+                            "the saved search's files are given up for";
+  const char* having = done == SourceDone::Levels
+                           ? "each of its ends having made its first level since."
+                       : done == SourceDone::Path
+                           ? "the path through the arrangement its two ends met at being whole."
+                           : "its two ends having met and a half of the path having stopped for "
+                             "the disk.";
+  // (a search that is over at its path does not try again)
+  const char* again = done == SourceDone::Path
+                          ? " The search is over and does not try again: what is left there goes "
+                            "with the problem's saved searches, or by hand."
+                          : " The search tries again as it goes on.";
+  if (!tries.leftTold && !tries.laterTold) {
+    tell(LogLevel::Debug, "The search in " + here.string() +
+                              " no longer needs the saved search in " + dir +
+                              " that it was made from (" + since +
+                              "), and its state on the disk says so.");
+  }
+  const auto stopHeld = [&] {
+    tell(LogLevel::Debug,
+         "A stop was asked for: the saved search in " + dir + " is left as it is for now.");
+    return SourceEnd::Held;
+  };
+  if (stop.stopRequested()) {
+    return stopHeld();
+  }
+  const SourceFreed freed =
+      freeSavedSource(dir, problemKey, source, stop, [&](std::uint64_t bytes) {
+        // in the search's state first, then told (a run killed from here on
+        // finds the count there)
+        SavedSource counted = source;
+        counted.bytes = bytes;
+        record(counted);
+        if (bytes != 0) {
+          tell(LogLevel::Debug, "The saved search in " + dir +
+                                    " is still the one the search was made from, " +
+                                    std::to_string(bytes) +
+                                    " bytes in files of its own: its deletion begins.");
+        }
+      });
+  SlideFreed told;
+  told.folder = dir;
+  told.bytes = freed.bytes;
+  told.why = freed.why;
+  switch (freed.end) {
+    case SourceEnd::Held:
+      return stopHeld();
+    case SourceEnd::Gone:
+      if (freed.bytes == 0) {
+        tell(LogLevel::Debug, "The saved search this search was made from is not in " + dir +
+                                  " any more: nothing is deleted.");
+        return SourceEnd::Gone;
+      }
+      // a run before this one deleted it to its end and was over (killed)
+      // before the search's state said so: told now, once
+      told.deleted = true;
+      tell(LogLevel::Info, "The saved search in " + dir + ", which kept every level, is deleted (" +
+                               bytesText(freed.bytes) + " freed): the search made from it in " +
+                               here.string() + " no longer needs it, " + having +
+                               " A run before this one deleted it, and ended before the search's "
+                               "state said so.");
+      break;
+    case SourceEnd::Kept:
+      tell(LogLevel::Warning,
+           "The search in " + here.string() +
+               " no longer needs the saved search it was made from, but what is in " + dir +
+               " is not deleted: " + freed.why + ". It is kept as it is.");
+      break;
+    case SourceEnd::Later:
+      if (tries.laterTold) {
+        return SourceEnd::Later;
+      }
+      tries.laterTold = true;
+      tell(LogLevel::Warning,
+           "The search in " + here.string() +
+               " no longer needs the saved search it was made from, but what is in " + dir +
+               " is not deleted for now: " + freed.why + ". It is left as it is." + again);
+      break;
+    case SourceEnd::Left:
+      if (tries.leftTold) {
+        return SourceEnd::Left;
+      }
+      tries.leftTold = true;
+      told.left = true;
+      tell(LogLevel::Warning,
+           "The saved search in " + dir + ", which the search in " + here.string() +
+               " was made from and no longer needs, is deleted but for what could not be: " +
+               freed.why + " (" + bytesText(freed.bytes) + " freed so far)." + again);
+      break;
+    case SourceEnd::Deleted:
+      told.deleted = true;
+      // (levels of it in an offload folder that is not connected stay there)
+      tell(LogLevel::Info, "The saved search in " + dir + ", which kept every level, is deleted (" +
+                               bytesText(freed.bytes) + " freed): the search made from it in " +
+                               here.string() + " no longer needs it, " + having +
+                               (freed.why.empty() ? std::string() : " But " + freed.why + "."));
+      break;
+  }
+  search.freed = told;
+  if (search.onFreed) {
+    search.onFreed(told);
+  }
+  return freed.end;
 }
 
 std::vector<std::filesystem::path> cutShortFolders(const std::filesystem::path& workDir,

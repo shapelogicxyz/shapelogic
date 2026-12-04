@@ -513,20 +513,24 @@ struct SlideSettings {
   /// became of it is told in SlideSearch::freed): at the first save after
   /// which each of its ends has made a level since the switch (of one
   /// carried on as the relaxed puzzle's: its first level, looked up in the
-  /// wall with the guard at nothing, the wall gone), or its two ends have
-  /// met, and only once that save is whole on the disk. Until then a
-  /// refusal, a guard that ends the search, a stop or an abort finds the
-  /// saved search as it was. The search's state names it meanwhile, with
-  /// what it stood at, and only a folder that still holds exactly that
-  /// saved search is deleted (the same problem and name, every level kept,
-  /// no meeting, as deep and with as much visited): anything else is kept
-  /// and told. A search taken up whose state says the deletion is still to
-  /// do (the program was killed between the save and the deletion) does it
-  /// then, by the same checks, before its next level. Never begun once a
-  /// stop has been asked for. With this set nothing is deleted, the search
-  /// made records no saved search to delete, and one taken up that has one
-  /// recorded forgets it. No part of a search's name: it says what becomes
-  /// of another search, not which this one is.
+  /// wall with the guard at nothing, the wall gone), and only once that
+  /// save is whole on the disk; or, where its two ends meet before that,
+  /// once the path through their meeting is joined and taken (a path that
+  /// breaks the search's bound is refused with the saved search still
+  /// there), or before that for a half of the path that stops for the
+  /// disk, which then goes on with the disk it took. Until then a refusal,
+  /// a guard that ends the search, a stop or an abort finds the saved
+  /// search as it was. The search's state names it meanwhile, with what it
+  /// stood at, and only a folder that still holds exactly that saved search
+  /// is deleted (the same problem and name, every level kept, no meeting,
+  /// as deep and with as much visited): anything else is kept and told. A
+  /// search taken up whose state says the deletion is still to do (the
+  /// program was killed between the save and the deletion) does it then, by
+  /// the same checks, before its next level. Never begun once a stop has
+  /// been asked for, but at the path's end. With this set nothing is
+  /// deleted, the search made records no saved search to delete, and one
+  /// taken up that has one recorded forgets it. No part of a search's name:
+  /// it says what becomes of another search, not which this one is.
   bool keepSaved = false;
 };
 
@@ -633,17 +637,21 @@ struct SlideWallRepeats {
 struct SlideFreed {
   /// Its folder in the work folder.
   std::string folder;
-  /// Deleted, with its folders in offload folders, and the bytes that
-  /// freed on the disk (a file the search made holds a link to frees
-  /// nothing).
+  /// Deleted, all of it, with its folders in offload folders, and the bytes
+  /// that freed on the disk (a file the search made holds a link to frees
+  /// nothing): all its files took as the deletion was begun, in this run
+  /// or, where the program was killed in the deletion, the one before.
   bool deleted = false;
   std::uint64_t bytes = 0;
-  /// Not deleted: why (what is in the folder is not that saved search as
-  /// it was, and is kept as it is). Deleted but for some of it: what (files
-  /// that could not be deleted: the bytes are those freed so far, and the
-  /// search tries again and tells again once they are gone; or its levels
-  /// in an offload folder that could not be found, which stay there).
-  /// Empty otherwise.
+  /// Deleted but for files that could not be (`why`): no saved search any
+  /// more, `bytes` what is freed so far; the search tries again and tells
+  /// again once they are gone. `deleted` is false until then.
+  bool left = false;
+  /// Neither: why nothing was deleted. What is in the folder is not that
+  /// saved search as it was, and is kept as it is; or its state could not
+  /// be read or renamed just now, and the search tries again. With
+  /// `deleted`: its levels in an offload folder that could not be found,
+  /// which stay there. Empty otherwise.
   std::string why;
 };
 
@@ -929,7 +937,11 @@ struct SlideSearch : SlideSettings {
   /// no fewer than the relaxed puzzle's own fewest, which it is not said to
   /// be (docs/SLIDE-RELAXED-SWITCH-PLAN.md, C4). The board's fewest are
   /// still between it and it + r, and r 0 still says the path has the
-  /// fewest.
+  /// fewest. Where the path such a search found broke that bound and the
+  /// saved search it was made from was no longer there to go back to, the
+  /// path is given all the same, with a warning in the log and no bound:
+  /// the first is 0 then (never so otherwise: H is 1 at least), and r the
+  /// path's moves.
   unsigned int relaxedMoves = 0;
   unsigned int addedMoves = 0;
   /// Out, for a search with a window of levels carried on as the relaxed
@@ -974,7 +986,8 @@ struct SlideSearch : SlideSettings {
   /// keeps every level (windowFromSaved, in this run or an earlier one):
   /// what became of that saved search in this run, once this search no
   /// longer needed it (SlideSettings::keepSaved): deleted, with the bytes
-  /// freed, or kept, with why. None while it is still needed, with
+  /// freed, or kept, with why. None while it is still needed (through the
+  /// halves of a path whose ends met before each had made a level), with
   /// keepSaved, where nothing was there any more, and for any other search.
   std::optional<SlideFreed> freed;
   /// Out, with windowFromSaved: the search was refused (see there), and

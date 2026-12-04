@@ -70,12 +70,20 @@ std::string folderName(std::uint64_t key);
 // Deletes the saved search in `dir` (with what it holds), and its folders
 // in offload folders that its state names (decision 0050): a saved
 // search's folder is deleted nowhere else. Its state.bin is renamed first
-// (kStateDeleting), so that the folder holds no saved search from that
-// moment, whatever is left of it when the deletion is cut short (the
-// program killed): never a state that names files that are gone. The
-// renamed state goes last, once everything else is gone: a deletion carried
-// on (this function again) finds the folders in offload folders by it.
-void removeSearchFolder(const std::filesystem::path& dir);
+// (kStateDeleting) and the folder synced, so that the folder holds no saved
+// search from that moment, whatever is left of it when the deletion is cut
+// short (the program killed): never a state that names files that are gone.
+// The renamed state goes last, once everything else is gone: a deletion
+// carried on (this function again) finds the folders in offload folders by
+// it.
+//
+// A state.bin that is there and cannot be renamed: what throws a search
+// away for good (discardSaved, SearchFolder::wipe, a search's own folder at
+// its end) deletes all the same, whatever can go. With `onlyRenamed`, for a
+// saved search that must stay one until its deletion has begun in that one
+// stroke (freeSavedSource), nothing is deleted then, and false returned:
+// the folder is as it was.
+bool removeSearchFolder(const std::filesystem::path& dir, bool onlyRenamed = false);
 
 // What a saved search's state.bin is called while the search is deleted
 // (removeSearchFolder): no search takes it for a state.
@@ -1032,12 +1040,17 @@ struct SavedSide {
 // nothing recorded, and nothing is ever deleted for the state: one written
 // before this (it reads so), one made to keep the saved search
 // (SlideSettings::keepSaved), one whose saved search is deleted or was
-// found to be another.
+// found to be another. `bytes`: what its deletion frees, counted as the
+// deletion was begun and written in the state before anything of it went
+// (0 until then): a deletion carried on after the program was killed tells
+// the whole of it, not what was left to delete, and one that had got to its
+// end before the state said so is still told.
 struct SavedSource {
   bool toFree = false;
   std::uint64_t searchKey = 0;
   unsigned int depth[2] = {0, 0};
   std::uint64_t visited = 0;
+  std::uint64_t bytes = 0;
 
   bool operator==(const SavedSource&) const = default;
 };
@@ -1155,12 +1168,21 @@ enum class SourceEnd : std::uint8_t {
   // in offload folders (but one that could not be found, a drive or share
   // not connected: `why` names it, and what it holds stays there).
   Deleted,
-  // Nothing was there to delete: no folder of that name (deleted already),
-  // or an empty one, which went.
+  // Nothing was there to delete: no folder of that name (deleted already:
+  // `bytes` is what the record says a deletion begun before freed, 0 where
+  // none was begun), or an empty one, which went.
   Gone,
-  // What is there is not the saved search recorded, or cannot be told to
-  // be: it is kept as it is, every file of it; `why` says what it is.
+  // What is there is not the saved search recorded (`why` says what it is):
+  // it is kept as it is, every file of it, for good.
   Kept,
+  // Nothing of it was deleted, for a reason that may pass (`why`): its
+  // state could not be read (an error of the disk, not a damaged file), or
+  // could not be renamed to begin the deletion. It is as it was, to be
+  // tried again.
+  Later,
+  // A stop was asked for before the deletion began: nothing of it was
+  // deleted, to be tried again.
+  Held,
   // It was the one recorded and is no saved search any more, but some of
   // its files could not be deleted (`why`): to be tried again.
   Left,
@@ -1168,8 +1190,10 @@ enum class SourceEnd : std::uint8_t {
 
 // What freeSavedSource did with the folder `dir`: the bytes it freed on the
 // disk (the files deleted that had no other name: a file a search with a
-// window of levels holds a link to frees nothing), and why it was kept or
-// left.
+// window of levels holds a link to frees nothing; of a deletion that got to
+// its end all the saved search took when the deletion was begun, in this
+// run or one before it, of one that left files those gone so far), and why
+// it was kept or left.
 struct SourceFreed {
   SourceEnd end = SourceEnd::Gone;
   std::filesystem::path dir;
@@ -1185,13 +1209,66 @@ struct SourceFreed {
 // be of the same problem, of the name recorded, a search that keeps every
 // level (no window, no meeting), as deep at each end and with as many
 // arrangements visited as recorded. Anything else is kept, every file of
-// it: no state.bin, one that cannot be read, another problem's or start's
-// search, one with a window or a meeting, one carried on since. A folder
+// it: no state.bin, a damaged one, another problem's or start's search, one
+// with a window or a meeting, one carried on since. A state that could not
+// be read for an error of the disk says nothing of what is there: nothing
+// is deleted, and it is for another time (SourceEnd::Later). A folder
 // whose deletion was cut short (removeSearchFolder: its state renamed,
 // read and checked the same way) is deleted to its end. Then
 // removeSearchFolder, the one place a saved search's folder is deleted.
+//
+// `stop` is looked at once the folder is known for that saved search,
+// between the files whose bytes are counted, and last right before the
+// deletion begins: a stop asked for by then leaves the saved search as it
+// was (SourceEnd::Held). `begun`, when set, is told the bytes the deletion
+// frees once they are counted, for the caller to write them in its state
+// (SavedSource::bytes) before anything is deleted; and 0 after that when a
+// stop then held the deletion off after all.
 SourceFreed freeSavedSource(const std::filesystem::path& dir, std::uint64_t problemKey,
-                            const SavedSource& source);
+                            const SavedSource& source, const StopToken& stop = {},
+                            const std::function<void(std::uint64_t)>& begun = {});
+
+// Why a search no longer needs the saved search it was made from
+// (freeSourceTold), for what it tells.
+enum class SourceDone : std::uint8_t {
+  // each of its ends has made a level since the search was made
+  Levels,
+  // its two ends met, and the path through the arrangement they met at is
+  // whole and held to the search's bound
+  Path,
+  // its two ends met, and a half of the path stopped for the disk: the disk
+  // the saved search takes is given to the half
+  HalfDisk,
+};
+
+// What a search remembers between its tries to delete the saved search it
+// was made from (freeSourceTold): what it told already of a deletion left
+// for another time, not to tell it at every save.
+struct SourceTries {
+  bool leftTold = false;
+  bool laterTold = false;
+};
+
+// freeSavedSource for the search `search` whose folder is `here`, with what
+// the search tells of it: the log's lines, SlideSearch::freed and onFreed.
+// `source` is the record in the search's state (a copy: `record` changes
+// the caller's) and `done` why the search no longer needs the saved search;
+// `record` writes the search's state again with the record it is given (the
+// bytes counted as the deletion begins).
+// What became of the saved search; with Deleted, Gone and Kept nothing is
+// left to delete and the caller's state is to say so (the record dropped),
+// with Later, Held and Left it stays for another time.
+SourceEnd freeSourceTold(SlideSearch& search, std::uint64_t problemKey,
+                         const std::filesystem::path& here, SavedSource source, SourceDone done,
+                         SourceTries& tries, const StopToken& stop,
+                         const std::function<void(const SavedSource&)>& record);
+
+// Whether the saved search `source` records for the problem `problemKey`
+// is still in its folder `dir` as a saved search that keeps every level,
+// carried on since or not: one a search made from it can still be given up
+// for (joinHalves' refusal).
+bool savedSourceThere(const std::filesystem::path& dir, std::uint64_t problemKey,
+                      const SavedSource& source);
 
 // The folders of `workDir` that hold what is left of a saved search of the
 // problem `problemKey` whose deletion was cut short (removeSearchFolder:

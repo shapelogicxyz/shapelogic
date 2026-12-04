@@ -1611,8 +1611,7 @@ class LevelSearch {
     // This save is whole on the disk. Where it says that the search no
     // longer needs the saved search it was made from, that one goes now,
     // and the state is written again saying nothing is left to delete.
-    if (sourceDue(false) && freeSource(false)) {
-      st.source = SavedSource{};
+    if (sourceDue() && freeSource(st)) {
       doneWith(st);
     }
     return true;
@@ -1776,6 +1775,12 @@ class LevelSearch {
     // halves and for what is said of the moves)
     st.side[0].carriedFrom = fwd_.carriedFrom;
     st.side[1].carriedFrom = bwd_.carriedFrom;
+    // The saved search this one was made from, where it is still to delete
+    // (the ends met before each had made a level and its save), stays, and
+    // the meeting's state names it: the path through the meeting may yet be
+    // refused (joinHalves: a path that breaks the bound of a search carried
+    // on as the relaxed puzzle's), and the saved search is what is gone back
+    // to then. joinHalves deletes it once the path is whole and taken.
     st.source = source_;
     st.met = true;
     st.meeting = metAt_;
@@ -1783,12 +1788,6 @@ class LevelSearch {
     if (!writeState(folder_.dir, st)) {
       unsaved();
       return;
-    }
-    // The ends have met, and the state that says so is whole on the disk:
-    // the saved search this one was made from is needed no more.
-    if (sourceDue(true) && freeSource(true)) {
-      st.source = SavedSource{};
-      doneWith(st);
     }
     // every level, and what the last save named: no set is kept
     pinned_.clear();
@@ -1803,106 +1802,58 @@ class LevelSearch {
   // The saved search this one was made from (SavedSearch::source), still
   // to be deleted. (docs/SLIDE-RELAXED-SWITCH-PLAN.md, stage 6b.)
   //
-  // Whether this search no longer needs it: its two ends have met (`met`),
-  // or each has made a level since the search was made (deeper than the
-  // saved search was there) and holds no wall. For a search carried on as
-  // the relaxed puzzle's that is each end's first level, looked up in the
-  // wall and kept (the guard found nothing, or the search would have ended
-  // and been deleted: guardRefused); an end carried on from its first
-  // arrangement has no wall and makes a level as any does.
-  [[nodiscard]] bool sourceDue(bool met) const {
-    return source_.toFree &&
-           (met || (fwd_.depth > source_.depth[0] && bwd_.depth > source_.depth[1] &&
-                    fwd_.wall.empty() && bwd_.wall.empty()));
+  // Whether this search no longer needs it: each end has made a level since
+  // the search was made (deeper than the saved search was there) and holds
+  // no wall. For a search carried on as the relaxed puzzle's that is each
+  // end's first level, looked up in the wall and kept (the guard found
+  // nothing, or the search would have ended and been deleted:
+  // guardRefused); an end carried on from its first arrangement has no wall
+  // and makes a level as any does. Ends that meet before that keep it
+  // through the halves of their path (saveMeeting, joinHalves).
+  [[nodiscard]] bool sourceDue() const {
+    return source_.toFree && fwd_.depth > source_.depth[0] && bwd_.depth > source_.depth[1] &&
+           fwd_.wall.empty() && bwd_.wall.empty();
   }
 
   // Deletes that saved search, the state that says this search no longer
   // needs it (sourceDue) being whole on the disk: called right after that
-  // state is written (saveState, saveMeeting) or read (takeUpSource), and
-  // nowhere else. True when nothing is left to delete, for the state to be
-  // written again saying so: the saved search is deleted, or was not there
-  // any more, or what is there is not it (kept, and told why). False when
-  // it is left for another time: a stop was asked for (an abort then finds
-  // the saved search as it was, and a search carried on after a pause
-  // deletes it as it is taken up), or some of its files could not be
-  // deleted (tried again at the next save).
+  // state, `st`, is written (saveState) or read (takeUpSource), and nowhere
+  // else. True when nothing is left to delete, `st` then naming none, for
+  // the state to be written again saying so: the saved search is deleted,
+  // or was not there any more, or what is there is not it (kept, and told
+  // why). False when it is left for another time: a stop was asked for (an
+  // abort then finds the saved search as it was, and a search carried on
+  // after a pause deletes it as it is taken up), its state could not be
+  // read just now, or some of its files could not be deleted (tried again
+  // at the next save).
   //
-  // Only freeSavedSource deletes, and only the folder of the name the state
-  // records in this search's own work folder, after it has read that
-  // folder's state.bin and found it the saved search recorded.
-  bool freeSource(bool met) {
-    const std::filesystem::path dir = SearchFolder(search_.workDir, source_.searchKey).place();
-    const std::string here = folder_.place().string();
-    if (!sourceLeftTold_) {
-      tellLog(LogLevel::Debug,
-              "The search in " + here + " no longer needs the saved search in " + dir.string() +
-                  " that it was made from (" +
-                  (met ? "its two ends have met" : "each of its ends has made a level since") +
-                  "), and its state on the disk says so.");
-    }
-    if (search_.stop.stopRequested()) {
-      tellLog(LogLevel::Debug, "A stop was asked for: the saved search in " + dir.string() +
-                                   " is left as it is for now.");
-      return false;
-    }
-    const SourceFreed freed = freeSavedSource(dir, problemKey_, source_);
-    // (what a deletion that left files behind freed counts with what the
-    // next one frees)
-    sourceBytes_ += freed.bytes;
-    SlideFreed told;
-    told.folder = dir.string();
-    told.bytes = sourceBytes_;
-    switch (freed.end) {
-      case SourceEnd::Gone:
-        tellLog(LogLevel::Debug, "The saved search this search was made from is not in " +
-                                     dir.string() + " any more: nothing is deleted.");
-        source_ = SavedSource{};
-        return true;
-      case SourceEnd::Kept:
-        told.why = freed.why;
-        tellLog(LogLevel::Warning,
-                "The search in " + here + " no longer needs the saved search it was made from, "
-                "but what is in " + dir.string() + " is not deleted: " + freed.why +
-                    ". It is kept as it is.");
-        break;
-      case SourceEnd::Left:
-        told.deleted = true;
-        told.why = freed.why;
-        if (!sourceLeftTold_) {
-          tellLog(LogLevel::Warning,
-                  "The saved search in " + dir.string() + ", which the search in " + here +
-                      " was made from and no longer needs, is deleted but for what could not "
-                      "be: " + freed.why + " (" + bytesText(sourceBytes_) +
-                      " freed). The search tries again as it goes on.");
-        }
-        break;
-      case SourceEnd::Deleted:
-        told.deleted = true;
-        // (levels of it in an offload folder that is not connected stay there)
-        told.why = freed.why;
-        tellLog(LogLevel::Info,
-                "The saved search in " + dir.string() + ", which kept every level, is deleted (" +
-                    bytesText(sourceBytes_) + " freed): the search made from it in " + here +
-                    " no longer needs it, " +
-                    (met ? "its two ends having met."
-                         : "each of its ends having made its first level since.") +
-                    (freed.why.empty() ? std::string() : " But " + freed.why + "."));
-        break;
-    }
-    const bool left = freed.end == SourceEnd::Left;
-    if (!left || !sourceLeftTold_) {
-      search_.freed = told;
-      if (search_.onFreed) {
-        search_.onFreed(told);
-      }
-    }
-    sourceLeftTold_ = left;
-    if (left) {
+  // Only freeSavedSource deletes (freeSourceTold tells what it did), and
+  // only the folder of the name the state records in this search's own work
+  // folder, after it has read that folder's state.bin and found it the
+  // saved search recorded. The stop is looked at again right before the
+  // deletion begins, and the bytes it frees are in this search's state by
+  // then (SavedSource::bytes).
+  bool freeSource(SavedSearch& st) {
+    const SourceEnd end =
+        freeSourceTold(search_, problemKey_, folder_.place(), source_, SourceDone::Levels,
+                       sourceTries_, search_.stop, [&](const SavedSource& counted) {
+                         source_ = counted;
+                         st.source = counted;
+                         if (!writeState(folder_.place(), st)) {
+                           tellLog(LogLevel::Debug,
+                                   "The search's state could not be written again in " +
+                                       folder_.place().string() +
+                                       " with what the deletion of the saved search it was made "
+                                       "from frees.");
+                         }
+                       });
+    if (end != SourceEnd::Deleted && end != SourceEnd::Gone && end != SourceEnd::Kept) {
       return false;
     }
     source_ = SavedSource{};
+    st.source = SavedSource{};
     // the disk it took is the search's to use now: the budget chosen again
-    if (freed.end == SourceEnd::Deleted && !met && diskChosen_) {
+    if (end == SourceEnd::Deleted && diskChosen_) {
       diskChosen_ = false;
       setDiskBudget();
     }
@@ -1926,7 +1877,8 @@ class LevelSearch {
   // (SlideSettings::keepSaved), the search forgets it and its state says so
   // from now on. Else, where the state says the search no longer needs it
   // (the run that wrote it ended, or was killed, before it was deleted), it
-  // goes now, before anything is searched.
+  // goes now, before anything is searched. A meeting's state keeps it for
+  // the path's end (saveMeeting).
   void takeUpSource(bool met) {
     if (!source_.toFree) {
       return;
@@ -1938,10 +1890,10 @@ class LevelSearch {
                   ", which this search was made from, is kept, as asked: this search will not "
                   "delete it.");
       source_ = SavedSource{};
-    } else if (!sourceDue(met) || !freeSource(met)) {
+      takenUp_.source = SavedSource{};
+    } else if (met || !sourceDue() || !freeSource(takenUp_)) {
       return;
     }
-    takenUp_.source = SavedSource{};
     doneWith(takenUp_);
   }
 
@@ -4478,12 +4430,11 @@ class LevelSearch {
   std::uint64_t carriedVisited_ = 0;
   // The saved search this one was made from while it is still to delete it
   // (SavedSearch::source; freeSource), read from the state and saved again
-  // with it; whether a deletion that left files behind was told, and the
-  // bytes freed so far; and the state the search was taken up from, as it
-  // is on the disk (takeUpSource).
+  // with it; what was told of a deletion left for another time; and the
+  // state the search was taken up from, as it is on the disk
+  // (takeUpSource).
   SavedSource source_;
-  bool sourceLeftTold_ = false;
-  std::uint64_t sourceBytes_ = 0;
+  SourceTries sourceTries_;
   SavedSearch takenUp_;
   // The sets the last save named (see pin), and how far the search was.
   std::vector<SetPtr<Key>> pinned_;
@@ -5146,7 +5097,7 @@ bool windowFromSaved(const NamedSpace<Key>& named, std::uint64_t fullKey, SlideS
           ? ". The saved search that keeps every level is left as it was."
           : ". The saved search that keeps every level is left as it was for now: this search "
             "deletes it once it no longer needs it, when each of its ends has made its first "
-            "level or the two have met.";
+            "level or, where the two meet before that, the path through their meeting is joined.";
   if (!made && made.error().code == Errc::InvalidState) {
     // Stopped while its levels were written again (recodeLevel): nothing of
     // the search with the window is left, and the saved search that keeps

@@ -51,6 +51,14 @@ std::string visitedWords(const sliding::SlideSearch& search) {
 std::string carriedWords(const sliding::SlideSearch& search) {
   const unsigned int h = search.relaxedMoves;
   const unsigned int r = search.addedMoves;
+  if (h == 0) {
+    // its path broke that bound, and the saved search it was made from was
+    // not there to go back to: the path is given with no bound told
+    return "carried on from move " + std::to_string(carriedMove(search)) +
+           " as the relaxed puzzle; its path broke the bound the search's moves are held to "
+           "(the log says how), so nothing is said of how near the fewest moves this "
+           "solution's " + std::to_string(r) + " are";
+  }
   return "carried on from move " + std::to_string(carriedMove(search)) +
          " as the relaxed puzzle: the board's fewest moves are at least " + std::to_string(h) +
          ", and this solution has " + std::to_string(h + r) +
@@ -116,10 +124,14 @@ std::string SolveSession::resumeRefusal(const SolveOptions& options) const {
   std::vector<std::string_view> names = sliding::namesDiffer(before, now);
   // A run that did so left the search that keeps every level as it was (or
   // was refused and made nothing): that one may be carried on as well,
-  // while it is there. Once the search made from it has deleted it (it no
-  // longer needed it), these options would begin at the first move beside
-  // the search made.
-  if (!names.empty() && wasEfficient && was.windowFromSaved) {
+  // while it is there, after that run and after any run of the mode that
+  // followed it (the search made keeps it until each of its ends has made a
+  // level, and where its ends meet first until its path is joined: a path
+  // refused there is told with "it is kept", and this is how it is gone
+  // back to). Once the search made from it has deleted it (it no longer
+  // needed it), these options would begin at the first move beside the
+  // search made.
+  if (!names.empty() && wasEfficient) {
     sliding::SlidingOptions full = was;
     full.efficiency = false;
     full.windowFromSaved = false;
@@ -327,6 +339,11 @@ void SolveSession::onSlideFreed(const sliding::SlideFreed& freed) {
     note = "The search that kept every level (" + sliding::bytesText(freed.bytes) + " in " +
            freed.folder + ") is no longer needed and was deleted" +
            (freed.why.empty() ? "." : ", but for this: " + freed.why + ".");
+  } else if (freed.left) {
+    // no saved search any more, and not freed yet: not told as deleted
+    note = "The search that kept every level is no longer needed and is being deleted, but " +
+           freed.why + " (" + sliding::bytesText(freed.bytes) + " of " + freed.folder +
+           " freed so far). What is left is deleted when the search is next carried on.";
   } else {
     note = "The search that kept every level is no longer needed, but its folder " +
            freed.folder + " was not deleted: " + freed.why + ". It is kept as it is.";
@@ -765,6 +782,18 @@ std::string SolveSession::slidingSummary(const SolveOptions& o) const {
     const std::string added =
         std::to_string(r.addedMoves) + (r.addedMoves == 1 ? " move" : " moves");
     const std::string moves = std::to_string(r.relaxedMoves) + " moves";
+    if (r.carriedFrom != 0 && r.relaxedMoves == 0) {
+      // carried on as the relaxed puzzle's, its path given though it broke
+      // the search's bound (SlideSearch::relaxedMoves): nothing is claimed
+      return std::string("Efficiency mode found ") +
+             (r.paths == 1 ? "the solution" : "the solutions through the relaxed puzzle, one of "
+                                              "them") +
+             " carried on from move " + std::to_string(r.carriedFrom) +
+             " of the paused search as the relaxed puzzle, and its path broke the bound that "
+             "search's moves are held to (the log says how). The paused search was no longer "
+             "there to go back to, so the solution found is given all the same: it has " +
+             added + ", and nothing is known of how near the fewest that is.";
+    }
     if (r.carriedFrom != 0) {
       // carried on as the relaxed puzzle's: H is a lower bound of the
       // board's fewest, not the relaxed puzzle's fewest (C4)
