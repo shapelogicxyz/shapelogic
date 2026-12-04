@@ -362,6 +362,7 @@ sl::sliding::SlidingOptions slidingOptions(const Options& o) {
   s.relaxed = o.slideRelaxed;
   s.parts = o.slideParts;
   s.wallExtra = o.slideWallExtra;
+  s.keepSaved = o.slideKeepSaved;
   s.efficiency = o.slideEfficiency;
   if (o.slideMemoryMb != 0) {
     s.memoryBytes = std::uint64_t{o.slideMemoryMb} * 1000000;
@@ -593,6 +594,10 @@ struct JsonTotals {
   // and each first level's finds in the levels taken along, as JSON.
   std::array<unsigned int, 2> slideCarriedFrom{};
   std::vector<std::string> slideWall;
+  // Of a search made from a saved search that keeps every level: what
+  // became of that saved search once the search no longer needed it
+  // (deleted, with the bytes freed, or kept and why), a start each, as JSON.
+  std::vector<std::string> slideFreed;
   // --slide-carry-check: what each start's saved search would be made into,
   // as JSON
   std::vector<std::string> carryChecks;
@@ -729,6 +734,28 @@ void printWall(const sl::sliding::SlideWallRepeats& r) {
               "taken along: %s\n",
               r.goalEnd ? "goal" : "start", r.cut + 1,
               levels.empty() ? "none looked in" : levels.c_str());
+}
+
+// What became of the saved search a search was made from, once that search
+// no longer needed it (SlideFreed): deleted, with the bytes that freed, or
+// kept, with why.
+void printFreed(const sl::sliding::SlideFreed& f) {
+  if (!f.deleted) {
+    std::printf("freed: nothing: the search no longer needs the saved search it was made from, "
+                "but what is in %s is kept as it is: %s\n",
+                f.folder.c_str(), f.why.c_str());
+    return;
+  }
+  std::printf("freed: %llu bytes: the saved search in %s, which kept every level and which the "
+              "search made from it no longer needs, is deleted%s\n",
+              static_cast<unsigned long long>(f.bytes), f.folder.c_str(),
+              f.why.empty() ? "" : (", but for this: " + f.why).c_str());
+}
+
+std::string freedJson(const sl::sliding::SlideFreed& f) {
+  return "{\"folder\":\"" + jsonText(f.folder) + "\",\"deleted\":" +
+         (f.deleted ? "true" : "false") + ",\"bytes\":" + std::to_string(f.bytes) +
+         (f.why.empty() ? std::string() : ",\"why\":\"" + jsonText(f.why) + "\"") + "}";
 }
 
 std::string wallJson(const sl::sliding::SlideWallRepeats& r) {
@@ -1165,16 +1192,21 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
             if (!search.convertedFrom.empty() && !search.fromSavedRefused) {
               slideFromSaved++;
               const unsigned int cut = search.carriedFrom[0] + search.carriedFrom[1];
+              // (kept as asked, or for the search made to delete once it
+              // no longer needs it: the line "freed:" then)
+              const char* left = o.slideKeepSaved
+                                     ? "which is left as it is"
+                                     : "which is deleted once this search no longer needs it";
               if (!o.json && cut != 0) {
                 std::printf("carried on as the relaxed puzzle's search with a window of %u "
                             "levels from move %u (the start end %u moves deep, the goal end %u) "
-                            "of the saved search in %s, which is left as it is\n",
+                            "of the saved search in %s, %s\n",
                             search.window, cut, search.carriedFrom[0], search.carriedFrom[1],
-                            search.convertedFrom.c_str());
+                            search.convertedFrom.c_str(), left);
               } else if (!o.json) {
                 std::printf("carried on with a window of %u levels from the saved search in %s, "
-                            "which is left as it is\n",
-                            search.window, search.convertedFrom.c_str());
+                            "%s\n",
+                            search.window, search.convertedFrom.c_str(), left);
               }
             }
             // the first level made at each end of a search carried on as the
@@ -1187,6 +1219,16 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
                 json.slideWall.push_back(wallJson(r));
               } else {
                 printWall(r);
+              }
+            }
+            // the saved search it was made from, deleted once it was no longer
+            // needed (each end's first level made, or the ends met), or kept
+            // and why
+            if (search.freed) {
+              if (o.json) {
+                json.slideFreed.push_back(freedJson(*search.freed));
+              } else {
+                printFreed(*search.freed);
               }
             }
             if (search.fromSavedRefused) {
@@ -1504,6 +1546,15 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
         all += (all.empty() ? "" : ",") + one;
       }
       std::printf(",\"wall\":[%s]", all.c_str());
+    }
+    // only when a search deleted the saved search it was made from, or kept
+    // what it found in its place
+    if (!json.slideFreed.empty()) {
+      std::string all;
+      for (const std::string& one : json.slideFreed) {
+        all += (all.empty() ? "" : ",") + one;
+      }
+      std::printf(",\"freed\":[%s]", all.c_str());
     }
     // only when a solution was found through the relaxed puzzle
     // (--slide-relaxed): how many, and of the one "dotlevel" gives the
@@ -1868,7 +1919,8 @@ int run(int argc, char** argv) {
   if ((o.verticalMoves || o.anyOrientation || o.optimizedPaths || o.slideGrid > 1 ||
        o.slideMaxDepth > 0 || o.slideWindow > 0 || o.slideWindowFromSaved || o.slideRanked ||
        o.slideRelaxed || o.slideParts != 1 || o.slideMemoryMb != 0 || o.slideEfficiency ||
-       o.slideWallExtra != 1 || o.slideStorageAsked() || o.slideFiles || o.slideCarryCheck) &&
+       o.slideWallExtra != 1 || o.slideStorageAsked() || o.slideFiles || o.slideCarryCheck ||
+       o.slideKeepSaved) &&
       kind != PuzzleKind::Sliding) {
     std::fprintf(stderr, "shapelogic_cli: %s is for sliding puzzles; this is a %s puzzle\n",
                  o.verticalMoves       ? "--vertical-moves"
@@ -1885,6 +1937,7 @@ int run(int argc, char** argv) {
                  : o.slideEfficiency    ? "--slide-efficiency"
                  : o.slideFiles         ? "--slide-files"
                  : o.slideCarryCheck    ? "--slide-carry-check"
+                 : o.slideKeepSaved     ? "--slide-keep-saved"
                  : o.slideStorageAsked() ? (o.slideOffloadDir.empty() ? "--slide-disk-gb" : "--slide-offload-dir")
                                        : "--slide-window-from-saved",
                  kindName(kind));
@@ -1911,6 +1964,14 @@ int run(int argc, char** argv) {
                      "levels\n"
                    : "shapelogic_cli: --slide-window-from-saved carries a saved search on, and "
                      "--restart throws the saved searches away: give one of them\n",
+               stderr);
+    return kExitUsage;
+  }
+  // It keeps the saved search a search with a window is made from: of a
+  // search with a window only.
+  if (o.slideKeepSaved && o.slideWindow == 0 && !o.slideEfficiency) {
+    std::fputs("shapelogic_cli: --slide-keep-saved needs --slide-window N or --slide-efficiency: "
+               "it keeps the saved search a search with a window of levels is made from\n",
                stderr);
     return kExitUsage;
   }

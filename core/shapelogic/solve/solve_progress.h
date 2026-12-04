@@ -123,6 +123,13 @@ struct SolveProgress {
   unsigned int slideRewriteWritten = 0;
   unsigned int slideRewriteSide = 0;
   unsigned int slideRewriteLevel = 0;
+  /// A sliding solve whose slide search was made from a saved search that
+  /// keeps every level (Efficiency mode's Continue) and has deleted that
+  /// saved search, no longer needing it (sliding::SlideFreed): its folder
+  /// and the bytes that freed on the disk. The folder empty until then, for
+  /// any other solve, and once the solve is begun afresh or aborted.
+  std::string slideFreedFolder;
+  std::uint64_t slideFreedBytes = 0;
   bool panexSearch = false;
   /// Stage Stopping: the stop is a pause (the solve is kept, to be
   /// continued), not an abort.

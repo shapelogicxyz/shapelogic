@@ -69,8 +69,17 @@ std::string folderName(std::uint64_t key);
 
 // Deletes the saved search in `dir` (with what it holds), and its folders
 // in offload folders that its state names (decision 0050): a saved
-// search's folder is deleted nowhere else.
+// search's folder is deleted nowhere else. Its state.bin is renamed first
+// (kStateDeleting), so that the folder holds no saved search from that
+// moment, whatever is left of it when the deletion is cut short (the
+// program killed): never a state that names files that are gone. The
+// renamed state goes last, once everything else is gone: a deletion carried
+// on (this function again) finds the folders in offload folders by it.
 void removeSearchFolder(const std::filesystem::path& dir);
+
+// What a saved search's state.bin is called while the search is deleted
+// (removeSearchFolder): no search takes it for a state.
+inline constexpr std::string_view kStateDeleting = "state.deleting";
 
 // The folder of one search's files in the work folder, named after the
 // search so that a saved search is found again: made the first time it is
@@ -1013,6 +1022,26 @@ struct SavedSide {
   std::vector<std::pair<unsigned int, std::string>> wall{};
 };
 
+// The saved search that keeps every level which a search with a window of
+// levels was made from (convertToWindow), while the search made is still to
+// delete it (docs/SLIDE-RELAXED-SWITCH-PLAN.md, stage 6b: it does so by
+// itself once it no longer needs it, LevelSearch::freeSource): its name,
+// and what it stood at when the search was made from it (each end's depth,
+// the start end's first, and the arrangements visited), by which it is
+// known again before it is deleted (freeSavedSource). `toFree` false:
+// nothing recorded, and nothing is ever deleted for the state: one written
+// before this (it reads so), one made to keep the saved search
+// (SlideSettings::keepSaved), one whose saved search is deleted or was
+// found to be another.
+struct SavedSource {
+  bool toFree = false;
+  std::uint64_t searchKey = 0;
+  unsigned int depth[2] = {0, 0};
+  std::uint64_t visited = 0;
+
+  bool operator==(const SavedSource&) const = default;
+};
+
 // What state.bin holds: whose search it is, its counts and its ends.
 struct SavedSearch {
   std::uint64_t problemKey = 0;
@@ -1063,6 +1092,13 @@ struct SavedSearch {
   // relaxed arrangements visited after). In BTSLSV08 and, once its ends
   // have met, in BTSLSV09, which is BTSLSV06 with each end's cut and this.
   std::uint64_t carriedVisited = 0;
+  // Of a search with a window of levels made from a saved search that keeps
+  // every level: that saved search, while it is still to be deleted
+  // (SavedSource). A state with one is BTSLSV08, or once the ends have met
+  // BTSLSV09, whether or not it was carried on as the relaxed puzzle's (the
+  // cuts are 0 where it was not: a window of the board's own keys); without
+  // one, such a window's state is what it always was (BTSLSV03, 07, 06).
+  SavedSource source;
 };
 
 // Which level of an end a saved file is (levelPath).
@@ -1107,6 +1143,63 @@ bool writeState(const std::filesystem::path& dir, const SavedSearch& st);
 // Reads state.bin; with `whole` false only the keys, enough to tell whose
 // search it is.
 bool readState(const std::filesystem::path& dir, SavedSearch& st, bool whole);
+
+// The same of the state file `file` of the search folder `dir` (state.bin,
+// or what a deletion cut short left of it: kStateDeleting).
+bool readStateFile(const std::filesystem::path& file, const std::filesystem::path& dir,
+                   SavedSearch& st, bool whole);
+
+// What freeSavedSource did.
+enum class SourceEnd : std::uint8_t {
+  // The saved search was the one recorded, and is deleted, with its folders
+  // in offload folders (but one that could not be found, a drive or share
+  // not connected: `why` names it, and what it holds stays there).
+  Deleted,
+  // Nothing was there to delete: no folder of that name (deleted already),
+  // or an empty one, which went.
+  Gone,
+  // What is there is not the saved search recorded, or cannot be told to
+  // be: it is kept as it is, every file of it; `why` says what it is.
+  Kept,
+  // It was the one recorded and is no saved search any more, but some of
+  // its files could not be deleted (`why`): to be tried again.
+  Left,
+};
+
+// What freeSavedSource did with the folder `dir`: the bytes it freed on the
+// disk (the files deleted that had no other name: a file a search with a
+// window of levels holds a link to frees nothing), and why it was kept or
+// left.
+struct SourceFreed {
+  SourceEnd end = SourceEnd::Gone;
+  std::filesystem::path dir;
+  std::uint64_t bytes = 0;
+  std::string why;
+};
+
+// Deletes the saved search in `dir` that a search with a window of levels
+// of the problem `problemKey` was made from (`source`, from that search's
+// own state), once that search no longer needs it
+// (docs/SLIDE-RELAXED-SWITCH-PLAN.md, stage 6b). Only what is still that
+// saved search as it was then is deleted: its state.bin is read, and must
+// be of the same problem, of the name recorded, a search that keeps every
+// level (no window, no meeting), as deep at each end and with as many
+// arrangements visited as recorded. Anything else is kept, every file of
+// it: no state.bin, one that cannot be read, another problem's or start's
+// search, one with a window or a meeting, one carried on since. A folder
+// whose deletion was cut short (removeSearchFolder: its state renamed,
+// read and checked the same way) is deleted to its end. Then
+// removeSearchFolder, the one place a saved search's folder is deleted.
+SourceFreed freeSavedSource(const std::filesystem::path& dir, std::uint64_t problemKey,
+                            const SavedSource& source);
+
+// The folders of `workDir` that hold what is left of a saved search of the
+// problem `problemKey` whose deletion was cut short (removeSearchFolder:
+// no state.bin, and the state renamed beside what is left): no saved
+// search any more, so savedFolders does not list them; discardSaved
+// deletes them to their end.
+std::vector<std::filesystem::path> cutShortFolders(const std::filesystem::path& workDir,
+                                                   std::uint64_t problemKey);
 
 // One level file that a search with a window of levels takes from the saved
 // search it is made from (planWindow).
@@ -1242,12 +1335,17 @@ struct LevelRecode {
 // `windowed`.making itself, under a level's own name (a state that names a
 // level by a path is refused: planWindow), and what a conversion that does
 // not end well takes away again is `windowed`.making alone.
+//
+// With `freeFull` the state written names `full` as the saved search the
+// search made is to delete once it no longer needs it (SavedSearch::source:
+// `fullKey`, each end's depth and what it had visited); the state is then
+// BTSLSV08 whatever the keys. Nothing is deleted here.
 Result<WindowConversion> convertToWindow(const std::filesystem::path& full,
                                          const std::filesystem::path& windowed,
                                          unsigned int window, std::uint64_t problemKey,
                                          std::uint64_t fullKey, std::uint64_t windowKey,
                                          bool copy, const LevelRecode& recode = {},
-                                         unsigned int wallLevels = 0);
+                                         unsigned int wallLevels = 0, bool freeFull = false);
 
 // The bytes of the files in `dir` that have another name as well (a hard
 // link to a file of another folder, convertToWindow): deleting them frees

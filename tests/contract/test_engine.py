@@ -1508,7 +1508,10 @@ def sliding_carried_on_as_relaxed(e):
     # Continue in Efficiency mode would make of it, told before
     # (docs/SLIDE-RELAXED-SWITCH-PLAN.md: carryOn relaxed, its depths, the
     # levels and the room), nothing written; then carried on so, its cuts in
-    # the progress (slideCarriedFrom), to the board's path
+    # the progress (slideCarriedFrom), to the board's path; the saved search,
+    # no longer needed once the ends of the search made from it have met, is
+    # deleted by that search, and the progress and the note say so
+    # (slideFreed: the folder and the bytes its files took)
     heart = FIXTURES / "sliding" / "slide_relaxed_heart.xmpuzzle"
     was = e.call("settings.get")
     nested = {"disassemble": True, "sliding": {"nestedSlides": True, "optimizedPaths": True}}
@@ -1538,9 +1541,12 @@ def sliding_carried_on_as_relaxed(e):
                 e.call("solve.abort", {"problem": p})
             saved = [n for n in os.listdir(tmp) if n.startswith("slide-")]
             check(len(saved) == 1, f"its search saved {saved}")
-            check(e.call("solve.status", {"problem": p})["progress"]["slideCarriedFrom"] is None,
-                  "not carried on")
+            status = e.call("solve.status", {"problem": p})
+            check(status["progress"]["slideCarriedFrom"] is None and
+                  status["progress"]["slideFreed"] is None, "not carried on, nothing deleted")
             before = tree()
+            full_bytes = sum(size for name, size, _ in before
+                             if os.path.dirname(name) == saved[0])
             advice = e.call("sliding.resumeAdvice", {"problem": p, "options": efficient})
             carry = advice["carry"] or {}
             check(advice["savedAs"] == "full" and advice["carryOn"] == "relaxed" and
@@ -1568,9 +1574,19 @@ def sliding_carried_on_as_relaxed(e):
             e.call("solve.continue", {"problem": p, "options": from_saved})
             check(wait_state(e, p, ["paused", "finished", "error"], start) == "finished",
                   "carried on to its end")
-            progress = e.call("solve.status", {"problem": p})["progress"]
+            status = e.call("solve.status", {"problem": p})
+            progress = status["progress"]
             check(progress["slideCarriedFrom"] == carry.get("from") and progress["slideRewrite"] is None,
                   f"carried on from the saved search's depths {progress['slideCarriedFrom']}")
+            check(progress["slideFreed"] == {"folder": os.path.join(tmp, saved[0]), "bytes": full_bytes}
+                  and full_bytes > 0, f"the saved search deleted, and told {progress['slideFreed']}")
+            check((status["note"] or "").endswith(
+                f" in {os.path.join(tmp, saved[0])}) is no longer needed and was deleted."),
+                f"and in the note {status['note']!r}")
+            freed = [x["params"]["progress"]["slideFreed"] for x in e.events[start:]
+                     if x["method"] == "solve.progress" and x["params"]["problem"] == p]
+            check(all(f is None or f == progress["slideFreed"] for f in freed),
+                  f"told in the progress events as it is {freed}")
             told = [x["params"]["progress"]["slideRewrite"] for x in e.events[start:]
                     if x["method"] == "solve.progress" and x["params"]["problem"] == p]
             check(all(r is None or (r["end"] in ("start", "goal") and r["written"] < r["levels"])

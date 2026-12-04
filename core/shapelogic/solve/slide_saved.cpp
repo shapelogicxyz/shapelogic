@@ -95,12 +95,23 @@ constexpr std::array<char, 8> kStateMagicWindowOffload = {'B', 'T', 'S', 'L', 'S
 // of its own, so that a build from before takes the state for none of its
 // own rather than carry it on as a search of the relaxed puzzle from its
 // first move, whose first levels need no wall.
+// Last, and only while there is one, the saved search it was made from
+// that is still to be deleted (SavedSearch::source: a byte of 1, then its
+// name, each end's depth and what it had visited when the search was made
+// from it). A state that ends before it names none: so does every state
+// written before the search deleted that saved search by itself. A window
+// of the board's own keys made from a saved search (ranked keys, or its
+// levels linked) is written so too while it has that saved search to
+// delete, with no cut and no wall; without one it is BTSLSV03 or 07, as
+// ever.
 constexpr std::array<char, 8> kStateMagicCarried = {'B', 'T', 'S', 'L', 'S', 'V', '0', '8'};
-// The meeting of such a search (SavedSearch::met with a cut): written as
-// BTSLSV06 is, then each end's cut and the arrangements the saved search had
-// visited. A name of its own, so that a build from before takes the state
-// for none of its own rather than take the moves at the meeting for the
-// relaxed puzzle's fewest, which its halves would be held to.
+// The meeting of such a search (SavedSearch::met with a cut, or with a
+// saved search still to delete): written as BTSLSV06 is, then each end's
+// cut and the arrangements the saved search had visited, and last, while
+// there is one, the saved search still to be deleted, as BTSLSV08 has it.
+// A name of its own, so that a build from before takes the state for none
+// of its own rather than take the moves at the meeting for the relaxed
+// puzzle's fewest, which its halves would be held to.
 constexpr std::array<char, 8> kStateMagicCarriedMet = {'B', 'T', 'S', 'L', 'S', 'V', '0', '9'};
 // The most levels a wall is taken to have: more is a damaged file.
 constexpr std::uint32_t kMaxWallLevels = 4096;
@@ -149,6 +160,72 @@ bool anyCut(const SavedSearch& st) {
 }
 bool carriedOn(const SavedSearch& st) {
   return !st.met && anyCut(st);
+}
+
+// Whether a state is written with the fields of such a search (BTSLSV08,
+// or BTSLSV09 once its ends have met): one carried on so, or any search
+// with a window that still has the saved search it was made from to delete
+// (SavedSearch::source).
+bool madeFromSaved(const SavedSearch& st) {
+  return st.window != 0 && (anyCut(st) || st.source.toFree);
+}
+
+// The saved search a state names as still to be deleted (SavedSource), as
+// BTSLSV08 and BTSLSV09 hold it: the last thing in the state, and only
+// when there is one.
+void putSource(std::ostream& out, const SavedSource& source) {
+  if (source.toFree) {
+    put(out, std::uint8_t{1});
+    put(out, source.searchKey);
+    put(out, static_cast<std::uint32_t>(source.depth[0]));
+    put(out, static_cast<std::uint32_t>(source.depth[1]));
+    put(out, source.visited);
+  }
+}
+
+// Whether the saved search a state names as still to be deleted can be the
+// one the state's search was made from: no deeper at either end and with
+// no more visited than the search is now, and of a search carried on as
+// the relaxed puzzle's exactly its cuts and its count before.
+bool sourceFits(const SavedSearch& st) {
+  const SavedSource& source = st.source;
+  if (!source.toFree) {
+    return true;
+  }
+  for (int i = 0; i < 2; i++) {
+    if (source.depth[i] > st.side[i].depth ||
+        (anyCut(st) && source.depth[i] != st.side[i].carriedFrom)) {
+      return false;
+    }
+  }
+  return source.visited <= st.visited && (!anyCut(st) || source.visited == st.carriedVisited);
+}
+
+// (A state that ends here names none; what follows is that record whole,
+// and nothing after it.)
+bool getSource(std::istream& in, SavedSource& source) {
+  source = SavedSource{};
+  if (!in) {
+    return false;
+  }
+  if (in.peek() == std::istream::traits_type::eof()) {
+    return true;
+  }
+  std::uint8_t toFree = 0;
+  std::uint32_t start = 0;
+  std::uint32_t goal = 0;
+  get(in, toFree);
+  get(in, source.searchKey);
+  get(in, start);
+  get(in, goal);
+  get(in, source.visited);
+  if (!in || toFree != 1 || in.peek() != std::istream::traits_type::eof()) {
+    return false;
+  }
+  source.toFree = true;
+  source.depth[0] = start;
+  source.depth[1] = goal;
+  return true;
 }
 
 // Whether any level of a state is in an offload folder.
@@ -245,6 +322,21 @@ std::string secondsText(std::chrono::steady_clock::duration d) {
   return t;
 }
 
+namespace {
+
+// The saved search a state names as still to be deleted, for the log.
+std::string sourceText(const SavedSource& source) {
+  if (!source.toFree) {
+    return "";
+  }
+  return "; made from the saved search " + folderName(source.searchKey) + " (" +
+         std::to_string(source.depth[0]) + " + " + std::to_string(source.depth[1]) +
+         " moves deep, " + std::to_string(source.visited) +
+         " arrangements visited), which is still to be deleted";
+}
+
+}  // namespace
+
 std::string savedText(const SavedSearch& st) {
   std::string t;
   if (st.met) {
@@ -268,7 +360,8 @@ std::string savedText(const SavedSearch& st) {
         .append(std::to_string(st.visited))
         .append(" arrangements visited, a window of ")
         .append(std::to_string(st.window))
-        .append(" levels");
+        .append(" levels")
+        .append(sourceText(st.source));
   }
   for (int i = 0; i < 2; i++) {
     const SavedSide& s = st.side[i];
@@ -344,7 +437,7 @@ std::string savedText(const SavedSearch& st) {
         .append("=")
         .append(st.offloadDirs[k]);
   }
-  return t;
+  return t.append(sourceText(st.source));
 }
 
 std::string folderText(const std::filesystem::path& dir) {
@@ -365,8 +458,8 @@ bool writeState(const std::filesystem::path& dir, const SavedSearch& st) {
     const bool bothNested = !window && st.nested && st.bidirectional;
     // (a meeting names no level)
     const bool offloaded = !st.met && anyOffloaded(st);
-    const bool carried = carriedOn(st);
-    const bool carriedMet = st.met && anyCut(st);
+    const bool carried = !st.met && madeFromSaved(st);
+    const bool carriedMet = st.met && madeFromSaved(st);
     out.write(carriedMet               ? kStateMagicCarriedMet.data()
               : st.met                 ? kStateMagicMet.data()
               : carried                ? kStateMagicCarried.data()
@@ -408,6 +501,7 @@ bool writeState(const std::filesystem::path& dir, const SavedSearch& st) {
           put(out, static_cast<std::uint32_t>(s.carriedFrom));
         }
         put(out, st.carriedVisited);
+        putSource(out, st.source);
       }
       return static_cast<bool>(out);
     }
@@ -455,6 +549,9 @@ bool writeState(const std::filesystem::path& dir, const SavedSearch& st) {
       if (offloaded) {
         putOffload();
       }
+      if (carried) {
+        putSource(out, st.source);
+      }
       return static_cast<bool>(out);
     }
     put(out, static_cast<std::uint32_t>(st.visitedSets.size()));
@@ -476,7 +573,12 @@ bool writeState(const std::filesystem::path& dir, const SavedSearch& st) {
 }
 
 bool readState(const std::filesystem::path& dir, SavedSearch& st, bool whole) {
-  std::ifstream in(dir / "state.bin", std::ios::binary);
+  return readStateFile(dir / "state.bin", dir, st, whole);
+}
+
+bool readStateFile(const std::filesystem::path& file, const std::filesystem::path& dir,
+                   SavedSearch& st, bool whole) {
+  std::ifstream in(file, std::ios::binary);
   std::array<char, kStateMagic.size()> magic{};
   in.read(magic.data(), magic.size());
   const bool carried = magic == kStateMagicCarried;
@@ -521,6 +623,7 @@ bool readState(const std::filesystem::path& dir, SavedSearch& st, bool whole) {
     get(in, st.windowEdgeRepeats);
   }
   st.carriedVisited = 0;
+  st.source = SavedSource{};
   if (met) {
     std::uint32_t n = 0;
     get(in, st.side[0].depth);
@@ -562,8 +665,9 @@ bool readState(const std::filesystem::path& dir, SavedSearch& st, bool whole) {
     }
     if (carriedMet) {
       // each end's cut, no deeper than the end (which the meeting may have
-      // found as it was carried on: C5), one at least; what was visited
-      // before, no more than all
+      // found as it was carried on: C5); what was visited before, no more
+      // than all; the saved search still to delete; a cut or such a search
+      // at least (the state is written so for nothing else)
       for (SavedSide& s : st.side) {
         std::uint32_t from = 0;
         get(in, from);
@@ -573,7 +677,8 @@ bool readState(const std::filesystem::path& dir, SavedSearch& st, bool whole) {
         s.carriedFrom = from;
       }
       get(in, st.carriedVisited);
-      if (!in || !anyCut(st) || st.carriedVisited > st.visited) {
+      if (!in || st.carriedVisited > st.visited || !getSource(in, st.source) ||
+          !madeFromSaved(st) || !sourceFits(st)) {
         return false;
       }
     }
@@ -624,7 +729,8 @@ bool readState(const std::filesystem::path& dir, SavedSearch& st, bool whole) {
       std::uint32_t n = 0;
       get(in, from);
       get(in, n);
-      if (!in || from > s.depth || n > kMaxWallLevels) {
+      // (a wall is of an end with a cut: one without has none)
+      if (!in || from > s.depth || n > kMaxWallLevels || (n != 0 && from == 0)) {
         return false;
       }
       s.carriedFrom = from;
@@ -637,10 +743,6 @@ bool readState(const std::filesystem::path& dir, SavedSearch& st, bool whole) {
           return false;
         }
       }
-    }
-    // (written only for a search carried on: one end at least has a cut)
-    if (std::ranges::none_of(st.side, [](const SavedSide& s) { return s.carriedFrom != 0; })) {
-      return false;
     }
     get(in, st.carriedVisited);
     if (!in || st.carriedVisited > st.visited) {
@@ -688,6 +790,12 @@ bool readState(const std::filesystem::path& dir, SavedSearch& st, bool whole) {
       s.curAt = 0;
     }
   }
+  // the saved search it was made from, still to be deleted: last (written
+  // only for a search carried on, one end at least with a cut, or one that
+  // has such a saved search)
+  if (carried && (!getSource(in, st.source) || !madeFromSaved(st) || !sourceFits(st))) {
+    return false;
+  }
   return static_cast<bool>(in) && st.interval != 0 &&
          (window || bothNested == (st.nested && st.bidirectional));
 }
@@ -708,7 +816,8 @@ std::filesystem::path levelPath(const std::filesystem::path& dir, const SavedSea
 std::vector<std::filesystem::path> offloadFoldersOf(const std::filesystem::path& dir) {
   std::vector<std::filesystem::path> out;
   SavedSearch st;
-  if (readState(dir, st, true)) {
+  // (or of a search whose deletion was cut short: removeSearchFolder)
+  if (readState(dir, st, true) || readStateFile(dir / kStateDeleting, dir, st, true)) {
     for (const std::string& d : st.offloadDirs) {
       out.emplace_back(d);
     }
@@ -718,11 +827,177 @@ std::vector<std::filesystem::path> offloadFoldersOf(const std::filesystem::path&
 
 void removeSearchFolder(const std::filesystem::path& dir) {
   std::error_code ec;
-  for (const std::filesystem::path& d : offloadFoldersOf(dir)) {
-    // (readState took only folders of the search's own name)
+  // (read before the state is renamed: that of a deletion cut short too)
+  const std::vector<std::filesystem::path> away = offloadFoldersOf(dir);
+  // No saved search from here on, at one stroke: whoever reads the folder
+  // finds no state.bin, as in a folder whose search never saved itself. (No
+  // state.bin to rename: such a folder, or a deletion carried on.)
+  std::filesystem::rename(dir / "state.bin", dir / kStateDeleting, ec);
+  for (const std::filesystem::path& d : away) {
+    // (readStateFile took only folders of the search's own name)
     std::filesystem::remove_all(d, ec);
   }
-  std::filesystem::remove_all(dir, ec);
+  // the renamed state last, once nothing else is left: until then a
+  // deletion carried on finds the folders above by it, and the folder is
+  // known for what it is (cutShortFolders)
+  std::vector<std::filesystem::path> rest;
+  for (const auto& e : std::filesystem::directory_iterator(dir, ec)) {
+    if (e.path().filename() != kStateDeleting) {
+      rest.push_back(e.path());
+    }
+  }
+  bool all = true;
+  for (const std::filesystem::path& p : rest) {
+    std::error_code gone;
+    std::filesystem::remove_all(p, gone);
+    all = all && !gone && !std::filesystem::exists(p, gone);
+  }
+  if (all) {
+    std::filesystem::remove_all(dir, ec);
+  }
+}
+
+namespace {
+
+// The bytes the files of a folder take that have no other name: what
+// deleting the folder frees (sharedFileBytes: the others).
+std::uint64_t ownFileBytes(const std::filesystem::path& dir) {
+  std::uint64_t bytes = 0;
+  std::error_code ec;
+  for (const auto& e : std::filesystem::directory_iterator(dir, ec)) {
+    std::error_code fileEc;
+    if (e.is_regular_file(fileEc) && e.hard_link_count(fileEc) == 1 && !fileEc) {
+      const std::uintmax_t n = e.file_size(fileEc);
+      bytes += fileEc ? 0 : n;
+    }
+  }
+  return bytes;
+}
+
+// How many entries a folder holds (0 when it is not there), the state of a
+// search being deleted aside (kStateDeleting: it goes last).
+std::size_t entriesIn(const std::filesystem::path& dir) {
+  std::size_t n = 0;
+  std::error_code ec;
+  for (const auto& e : std::filesystem::directory_iterator(dir, ec)) {
+    n += e.path().filename() != kStateDeleting ? 1 : 0;
+  }
+  return n;
+}
+
+}  // namespace
+
+SourceFreed freeSavedSource(const std::filesystem::path& dir, std::uint64_t problemKey,
+                            const SavedSource& source) {
+  SourceFreed out;
+  out.dir = dir;
+  std::error_code ec;
+  if (!source.toFree || !std::filesystem::is_directory(dir, ec)) {
+    // deleted already (a run killed before its state said so), or by hand
+    return out;
+  }
+  const auto kept = [&](std::string why) {
+    out.end = SourceEnd::Kept;
+    out.why = std::move(why);
+    return out;
+  };
+  // What is there: the saved search as it was when the search was made
+  // from it, or what a deletion of it cut short left (its state renamed).
+  SavedSearch st;
+  const std::filesystem::path state = dir / "state.bin";
+  const std::filesystem::path deleting = dir / kStateDeleting;
+  if (!readState(dir, st, true)) {
+    if (std::filesystem::exists(state, ec) || ec) {
+      return kept("its state.bin could not be read or is damaged");
+    }
+    if (!readStateFile(deleting, dir, st, true)) {
+      if (std::filesystem::exists(deleting, ec) || ec) {
+        return kept("it holds no state.bin, and what is left of one could not be read");
+      }
+      // an empty folder is nothing to keep (the last step of a deletion
+      // cut short): it goes, and only when it is empty
+      if (std::filesystem::is_empty(dir, ec) && !ec && std::filesystem::remove(dir, ec) && !ec) {
+        return out;
+      }
+      return kept("it holds no saved search: there is no state.bin in it");
+    }
+  }
+  if (st.problemKey != problemKey || st.searchKey != source.searchKey) {
+    return kept("it holds the saved search of another problem or start");
+  }
+  if (st.met || st.window != 0) {
+    return kept("the search in it keeps a window of levels: it is not one that keeps every level");
+  }
+  if (st.side[0].depth != source.depth[0] || st.side[1].depth != source.depth[1] ||
+      st.visited != source.visited) {
+    return kept("the search in it is not as it was when the search was made from it (then " +
+                std::to_string(source.depth[0]) + " + " + std::to_string(source.depth[1]) +
+                " moves deep with " + std::to_string(source.visited) +
+                " arrangements visited, now " + std::to_string(st.side[0].depth) + " + " +
+                std::to_string(st.side[1].depth) + " with " + std::to_string(st.visited) +
+                "): it was carried on since");
+  }
+  // its bytes, counted first: its own folder's, and its folders' in offload
+  // folders (a file with another name, a link a search with a window holds,
+  // is not freed)
+  std::vector<std::filesystem::path> folders{dir};
+  // (a folder there that cannot be found, a drive or share not connected,
+  // keeps what it holds: told, and not waited for)
+  std::string unfound;
+  for (const std::string& d : st.offloadDirs) {
+    folders.emplace_back(d);
+    if (!std::filesystem::is_directory(d, ec)) {
+      unfound += (unfound.empty() ? "" : ", ") + d;
+    }
+  }
+  const auto held = [&] {
+    std::uint64_t bytes = 0;
+    for (const std::filesystem::path& folder : folders) {
+      bytes += ownFileBytes(folder);
+    }
+    return bytes;
+  };
+  const std::uint64_t before = held();
+  removeSearchFolder(dir);
+  std::size_t left = 0;
+  for (const std::filesystem::path& folder : folders) {
+    left += entriesIn(folder);
+  }
+  const std::uint64_t after = left == 0 ? 0 : held();
+  out.bytes = before - std::min(before, after);
+  if (std::filesystem::exists(dir, ec) || left != 0) {
+    out.end = SourceEnd::Left;
+    out.why = left == 0 ? std::string("its folder could not be deleted")
+                        : std::to_string(left) + (left == 1 ? " file of it" : " files of it") +
+                              " could not be deleted";
+    return out;
+  }
+  out.end = SourceEnd::Deleted;
+  if (!unfound.empty()) {
+    out.why = "its levels in the offload folder " + unfound +
+              " could not be found there (a drive or network share that is not connected?) and "
+              "are left there";
+  }
+  return out;
+}
+
+std::vector<std::filesystem::path> cutShortFolders(const std::filesystem::path& workDir,
+                                                   std::uint64_t problemKey) {
+  std::vector<std::filesystem::path> out;
+  std::error_code ec;
+  for (const auto& e : std::filesystem::directory_iterator(workDir, ec)) {
+    if (!e.is_directory(ec) || !e.path().filename().string().starts_with("slide-")) {
+      continue;
+    }
+    SavedSearch st;
+    if (!std::filesystem::exists(e.path() / "state.bin", ec) && !ec &&
+        readStateFile(e.path() / kStateDeleting, e.path(), st, false) &&
+        st.problemKey == problemKey) {
+      out.push_back(e.path());
+    }
+  }
+  std::ranges::sort(out);
+  return out;
 }
 
 Result<WindowPlan> planWindow(const std::filesystem::path& full, unsigned int window,
@@ -849,7 +1124,7 @@ Result<WindowConversion> convertToWindow(const std::filesystem::path& full,
                                          unsigned int window, std::uint64_t problemKey,
                                          std::uint64_t fullKey, std::uint64_t windowKey,
                                          bool copy, const LevelRecode& recode,
-                                         unsigned int wallLevels) {
+                                         unsigned int wallLevels, bool freeFull) {
   // (a wall is of levels told in other keys: never of links or copies)
   SL_ASSERT(wallLevels == 0 || recode);
   std::error_code ec;
@@ -934,7 +1209,17 @@ Result<WindowConversion> convertToWindow(const std::filesystem::path& full,
     out.files++;
     out.bytes += level.bytes;
   }
-  if (!writeState(making, plan.state)) {
+  // The saved search this one is made from, for it to delete once it no
+  // longer needs it: named in its state from the first, with what that
+  // search stands at now.
+  SavedSearch state = plan.state;
+  if (freeFull) {
+    state.source = SavedSource{.toFree = true,
+                               .searchKey = fullKey,
+                               .depth = {plan.state.side[0].depth, plan.state.side[1].depth},
+                               .visited = plan.state.visited};
+  }
+  if (!writeState(making, state)) {
     return undo("the state of the search with a window of levels could not be written in " +
                 windowed.string());
   }

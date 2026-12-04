@@ -586,7 +586,7 @@ stage that wrote the code at issue, never to the auditor or the writer.
 - [x] Audit A: stages 1 to 4 — Fable 5.2, a fresh agent, high
 - [x] Stage 5: the meeting, the halves, the words (core, session) — Opus 5.5, high
 - [x] Stage 6: engine, API, CLI — Opus 5.5, high
-- [ ] Stage 6b: the saved search deleted once no longer needed (core, engine, API, CLI) — Fable 5.2, xhigh
+- [x] Stage 6b: the saved search deleted once no longer needed (core, engine, API, CLI) — Fable 5.2, xhigh
 - [ ] Audit B: stages 5, 6 and 6b — Opus 5.5, a fresh agent, `/code-review high`
 - [ ] Stage 7: the app (front end) — Opus 5.5, high
 - [ ] Stage 8: rehearsal at scale; the forecast — Opus 5.5, medium
@@ -2283,6 +2283,207 @@ needs nothing of it; the report says how it made sure nothing else is
 ever deleted (the code paths that call `removeSearchFolder`, each).
 
 **Commit message.** `Engine: a carried-on search deletes the search it was made from once it no longer needs it (slideFreed, --slide-keep-saved)`
+
+Done (2026-12-03): as planned, with what the plan left open said below. A
+search with a window of levels made from a saved search that keeps every
+level (Efficiency mode's Continue: the relaxed, the ranked and the linked
+switch) deletes that saved search by itself, with its folders in offload
+folders, at the first save after which each of its ends has made a level
+since the switch, or its ends have met, once that save is whole on the
+disk; `--slide-keep-saved` keeps it.
+- Written down before the code, each point from the switch on (K the saved
+  search, W the search made from it; the tests cover each row):
+
+  | Point | On the disk | Pause | Abort | A failing disk | Killed there, then Continue |
+  |---|---|---|---|---|---|
+  | 1. The switch writes K's levels again | K as it was, `W.making` | `.making` removed; Continue makes the switch again | the same; the session stays paused with K (stage 6) | refused, `.making` removed | `.making` left, removed by the next switch |
+  | 2. W made, no level yet | K as it was; W's state: both ends at their cuts with their walls, K named as still to delete | W saved as it is | W deleted, K kept, the session paused | (nothing written) | W taken up |
+  | 3. One end's first level made, not the other's | K as it was; W's state: that end past its cut, its wall gone, the other at its cut | W saved; the level under way is made again | as 2 | W as last saved | W taken up, the level made again |
+  | 4. The second end's first level whole, its save not written | K as it was; W's state still 3's | as 3 | as 2 | the save fails: W left as last saved (3), K as it was | the level made again |
+  | 5. The save that frees K written (W's state: both ends past, no wall, K still named), the deletion not begun | K as it was | the deletion is not begun once a stop is asked for; Continue deletes K as it takes W up, before anything else | the same: W deleted, K kept as it was, the session paused with K | (the save was whole) | K deleted as W is taken up; Abort of the merely paused solve throws both away, as ever |
+  | 6. In the deletion: K's `state.bin` renamed (one stroke: K is no saved search for anyone from then on), then its folders in offload folders, its files, the renamed state last | W whole; of K what is left, no saved search | (the deletion is not cut short by a stop) | Abort is as ever from the rename on | files that cannot be deleted are told, and tried again at each save and take-up | what is left is deleted as W is taken up (found by the renamed state), or by Solve, Abort and the solve's end (`discardSaved`) |
+  | 7. K gone, W's state still naming it (written again next) | W whole, K gone | | as ever: nothing left | the write fails: the next save says it | the take-up finds nothing there to delete and writes the state without it |
+  | 8. After | W's state names none | W saved | as ever: nothing left | as any search | as any search |
+
+  With the ends met before both made a first level, rows 5 to 8 are the
+  meeting's save and state. K is never deleted while W's state on the disk
+  still needs it: the deletion's one caller runs only right after a state
+  that says otherwise is written or read.
+- `slide_store.h`, `slide_saved.cpp`: `SavedSearch::source` (`SavedSource`:
+  the saved search's name, each end's depth and the arrangements visited
+  when the search was made from it, while it is still to delete), written
+  by `convertToWindow` (`freeFull`) and kept by every save until it is
+  done. **`BTSLSV08` and `BTSLSV09` extended in place** (no new signature;
+  `tests/check-names.sh` unchanged): the record is the last thing in the
+  state and is there only while there is one, so a state without it is
+  byte for byte what stages 5 and 6 wrote, and those read as "nothing
+  recorded". A window of the board's own keys (ranked, linked) is written
+  as `BTSLSV08` (`09` once met) with no cut and no wall while it has a
+  saved search to delete, and as `BTSLSV03`, `07`, `06` again after (and
+  with `keepSaved`, as before this stage: the released signatures are
+  untouched). `freeSavedSource`: the folder's `state.bin` read and held to
+  the same problem, the recorded name, no window, no meeting, and, added to
+  the plan's checks, the recorded depths and count (a search carried on
+  since is not the one the search was made from); anything else is kept,
+  every file, with why; then `removeSearchFolder`, its bytes counted first
+  (the files with one name: a link the window holds frees nothing).
+  `removeSearchFolder` (every caller's) now renames `state.bin` to
+  `state.deleting` first and deletes that last: a deletion cut short leaves
+  a folder that holds no saved search (as one whose search never saved),
+  never a state that names files that are gone, and a deletion carried on
+  finds the offload folders by the renamed state. `cutShortFolders`:
+  `discardSaved` takes such leftovers of the problem too.
+- `slide_level_search.h` (`LevelSearch`): `sourceDue` (the ends met, or
+  each end deeper than the saved search was there and no wall left),
+  `freeSource` (called right after `saveState` and `saveMeeting` wrote such
+  a state, and by `takeUpSource` as a search whose state says so is taken
+  up; the state is then written again without the record: `doneWith`),
+  never begun once a stop was asked for, the search's disk budget chosen
+  again after (the freed disk is its to use). `SlideSettings::keepSaved`
+  (no part of a name): nothing recorded at the switch, and a search taken
+  up with it forgets the record. `SlideSearch::freed` (`SlideFreed`: the
+  folder, deleted or not, the bytes, why) and `onFreed`.
+- The session: the run's note, however the run ended, "The search that
+  kept every level (N in <folder>) is no longer needed and was deleted."
+  (after the run's own note where there is one), or "The search that kept
+  every level is no longer needed, but its folder <folder> was not deleted:
+  <why>. It is kept as it is."; `SolveProgress::slideFreedFolder`,
+  `slideFreedBytes` (kept while the solve is carried on, cleared by Solve
+  and Abort). Abort needed no change: `abortKeepsFull` holds only while K
+  reads as a saved search, which ends with the rename. Continue with the
+  mode off, which stage 3 allowed after a run that made the switch, is
+  refused once K is gone (`pendingSavedNamed`): it would begin at the
+  first move beside W.
+- API: `SolveProgress.slideFreed` (`folder`, `bytes`; null until done); the
+  descriptions of `windowFromSaved`, `resumeAdvice`'s `carry` and
+  `solve.status`'s `note`. CLI: `--slide-keep-saved` (with `--slide-window`
+  or `--slide-efficiency`), the line `freed: N bytes: the saved search in
+  ... is deleted` (or `freed: nothing: ... is kept as it is: why`), `--json`
+  `"freed":[{"folder","deleted","bytes","why"}]`, the switch's line ("which
+  is deleted once this search no longer needs it", or with the option
+  "which is left as it is"), `-h sliding`.
+- Decided here, the plan being silent:
+  1. **The rule for every switch**: each end has made a level since the
+     switch. For the relaxed switch that is the plan's "first level, the
+     guard at 0, no wall"; an end carried on from its first arrangement
+     (no cut) and the ends of a ranked or linked window have no wall and
+     no guard, and are held to a level each as well.
+  2. **A search asked for the meeting alone** saves nothing at its meeting,
+     so ends that meet before both made a level leave K (the CLI's
+     `--slide-meeting-only`); so does a board without a path whose search
+     ends before its second end has made a level.
+  3. **A stop asked for** (pause or abort) by the time the deletion would
+     begin holds it off; that is what makes "Abort keeps the old search
+     exactly while it is there" true of the moment between the save and
+     the deletion.
+  4. **A refusal is final**: the record goes, the folder is kept and told
+     once, and it is not tried again. Files that could not be deleted are
+     tried again (the record stays).
+  5. **Levels of K in an offload folder that is not connected** as K is
+     deleted stay there, and the line says so (the cache manager lists a
+     search's folder there whose search is gone).
+  6. Existing tests that look at K after a carried-on run keep it
+     (`keepSaved` in `efficiencySearch` and the other helpers); the new
+     cases run as the programs do.
+- For stage 7: `noteIsTrouble` (`problem-note.ts`) takes any note it does
+  not know for trouble, so "The search that kept every level (" needs its
+  place there, and a note now comes with a paused run too (a save point's
+  pause among them, in the run that deleted K); `cache-files.ts` does not
+  know `BTSLSV08`, `09`, which the ranked and linked windows now write as
+  well while K is still to delete; a folder whose deletion was cut short
+  shows as a search that never saved; `slideFreed` is not kept across a
+  restart of the app. For stage 9: decision 0049 and the guide still say
+  the full search is left until the solve ends.
+- Not settled here: K is deleted at the meeting's save, before the path's
+  halves are joined. A carried-on meeting whose path breaks the bound of
+  C4 is refused with the meeting kept (stage 6); from this stage on K is
+  gone by then. The plan names the meeting as the moment, so it is built
+  so; audit B may want the deletion held to the path's end in that one
+  case.
+
+Tests (`[window][carry]`, nine new cases in `test_sliding_saved.cpp`; the
+state case, the guard case and two session cases changed; contract and
+CLI checks). Every run of the new cases is watched line by line
+(`FreeWatch`): at each line the search logs, K against what W's state on
+the disk says at that moment (needed: K whole, every file; no longer
+needed: whole or gone, never in part; none named: gone).
+- "... deletes it once each end has made its first level": the deep cell
+  board from 3 + 3 (the ends' first levels one after the other: deleted
+  with 1 + 1 levels made), from 3 + 1 (one end makes three levels before
+  the other's first: K there through all of them), with K's older levels
+  in an offload folder (gone with it), the wide heart with copies (two
+  empty cells); the bytes told are K's; each run level for level the
+  search with K kept.
+- "... whose ends meet deletes it at the meeting's save": the second level
+  made meets, the first level made meets, one end makes every level (mini
+  heart 20), met as carried on (C5, the heart fixture); the meeting alone
+  and a board without a path leave K.
+- "... is stopped before and after it deletes it": a pause and an abort at
+  five points (the rewrite, taken up, between the first levels, the save
+  written and the deletion not begun, after the deletion), then carried on
+  or made again to the same meeting.
+- "... and killed deletes it when it is taken up": the work folder copied
+  at three lines of one run, and what `removeSearchFolder` leaves at each
+  of its steps made by hand, each taken up.
+- "... keeps what is no longer that search": another start's and another
+  problem's state, a damaged one, a window's, the same search carried on
+  since, no state; `keepSaved` on a state that names K; an offload folder
+  not connected; `discardSaved` after a deletion cut short.
+- "... on a failing disk deletes it only once its save is whole": the disk
+  full as the freeing save is written, as the state is written again after,
+  and failing after so many bytes from the switch on (twelve failing
+  runs or more before one gets through to the meeting).
+- "the windows of the board's own keys delete the saved search they were
+  made from": the linked window (its files its own after, one name each;
+  the bytes freed are those it held no link to) and the ranked one.
+- "a saved search that cannot be deleted whole ...": a file that cannot be
+  deleted, then can.
+- Session, a problem without a uid: Abort with the save written and the
+  deletion not begun (paused with K as it was, found again by the file
+  saved and loaded), Abort after the deletion (nothing left), a pause there
+  and Continue (deleted as W is taken up; the note, the progress, Continue
+  with the mode off refused, on to the solution), a folder that is no
+  longer K (the note says why).
+- Shown to fail without the change each covers (nine changes undone one at
+  a time): deleted once either end has made a level; deleted before the
+  save is written; no look at the stop; the folder not checked; nothing
+  deleted at take-up; `removeSearchFolder` as it was; Continue with the
+  mode off not refused; nothing deleted at the meeting; `discardSaved`
+  without the leftovers.
+
+Runs (2026-12-03, MacBook Air M4, one at a time; each again after the
+last change to what it covers, the times of the last run):
+- the sliding unit filter of rule 4 in 8 shards, dev: 66 s (50 to 80
+  expected), 260 cases, all passed; `[api]` and `[session]~[slow]`: 79
+  cases, 22 s, passed;
+- the `[slow]` cases of `[window]`, `[carry]`, `[offload]`, `[parts]`,
+  `[relaxed]`, `[cells]`, one process: 297 s, 16 cases, all passed (before
+  the record was moved to the end of the state); the `[slow][carry]` ones
+  again after: 212 s, 6 cases, all passed;
+- the nine new cases and eight of those around them (the state's, the
+  guard's, the session's carry-on and abort cases) under the Address and UB
+  sanitizers: 35 s, 17 cases, clean; all but the state's under
+  ThreadSanitizer: 32 s, 16 cases, clean;
+- `ctest --preset dev -R "^(contract|cli|api-docs)"`: 57 s (54 expected), 3
+  of 3 passed;
+- `just regress --tier sliding`: 54 s (54 expected; 106 s the first time,
+  with the release build made again), 25 of 25 match; `just regress-text
+  --tier sliding`: 264 s (255 expected), 170 of 170 match (run before the
+  session's note took its locks in another order, which changes nothing it
+  prints);
+- `just check-names` and `just check` on `slide_saved.cpp`,
+  `sliding_search.cpp`, `sliding_search_64.cpp`, `solve_session.cpp`,
+  `solve_session_sliding.cpp`, `cli/main.cpp`, `cli/options.cpp`,
+  `convert_solve.cpp`, `test_sliding_saved.cpp`, `test_slide_offload.cpp`:
+  clean, 130 s;
+- `just app-check`: 19 s (16 expected), clean; `just app-test`: 51 s (50
+  expected), 1020 passed.
+Not run: `just test-all`, the whole of `just test-asan` and `just
+test-tsan`, the e2e specs (rule 4; no spec carries a search on in the mode
+with the box ticked, and nothing of the app's screens changed), so
+docs/TEST-SUITES.md's rows are not measured again: the nine new quick
+cases take the shards' wall time from 62 to 66 s. The site's demo is stale
+by this stage's change of `api/` (`just site-demo`), as after stage 6.
 
 ## Audit B: stages 5, 6 and 6b
 

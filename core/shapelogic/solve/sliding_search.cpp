@@ -573,6 +573,9 @@ SlideSearch halfSearch(const SlideSearch& whole, HalfMode mode, const std::strin
   half.diskStop.reset();
   half.meeting.reset();
   half.convertedFrom.clear();
+  // (nor made from a saved search: it has none to delete)
+  half.freed.reset();
+  half.onFreed = nullptr;
   half.fromSavedRefused = false;
   half.wallRepeats.clear();
   half.error.clear();
@@ -1326,6 +1329,16 @@ void discardSaved(const Puzzle& puzzle, const Problem& problem, const std::strin
     // its levels in an offload folder with it (decision 0050)
     removeSearchFolder(dir);
   }
+  if (workDir.empty() || !problem.resultValid()) {
+    return;
+  }
+  // and what is left of a saved search of the problem whose deletion was
+  // cut short (removeSearchFolder; the program killed while a search
+  // deleted the saved search it was made from): no saved search any more,
+  // so not listed above
+  for (const std::filesystem::path& dir : cutShortFolders(workDir, problemKeyOf(puzzle, problem))) {
+    removeSearchFolder(dir);
+  }
 }
 
 namespace {
@@ -1357,7 +1370,7 @@ SlideNaming slideNaming(const SlideSettings& settings, int grid) {
                diskPercent, diskMinFree, offload, compression, failWriteAt, failWriteOnce, oneEnd,
                legacy, likePiecesApart, packing, minKeyBits, gridStopsApart, plainKeys, maxDepth,
                window, meetingOnly, windowFromSaved, ranked, relaxed, parts, wallExtra,
-               thinWall] = settings;
+               thinWall, keepSaved] = settings;
   SlideNaming n;
   n.nested = nested || partialNested;
   n.partialNested = partialNested;
@@ -1398,7 +1411,10 @@ SlideNaming slideNaming(const SlideSettings& settings, int grid) {
   // - wallExtra: how many levels of a saved search that keeps every level are taken
   //   along when the relaxed puzzle's search is made from it (windowFromSaved), not
   //   which search that is;
-  // - thinWall: the tests' thinner wall for the first level of such a search.
+  // - thinWall: the tests' thinner wall for the first level of such a search;
+  // - keepSaved: whether the saved search a search with a window was made from is
+  //   kept or deleted once no longer needed: what becomes of that search, not which
+  //   this one is.
   return n;
 }
 
@@ -1645,6 +1661,7 @@ std::optional<Separation> findSlidePath(const Puzzle& puzzle, const Problem& pro
   search.meeting.reset();
   search.windowEdgeRepeats = 0;
   search.convertedFrom.clear();
+  search.freed.reset();
   search.fromSavedRefused = false;
   search.wallRepeats.clear();
   if (!problem.resultValid()) {
@@ -1856,6 +1873,20 @@ SlideSavedAs pendingSavedAs(const Puzzle& puzzle, const Problem& problem,
     }
   }
   return saved(false, false) ? SlideSavedAs::Full : SlideSavedAs::None;
+}
+
+bool pendingSavedNamed(const Puzzle& puzzle, const Problem& problem,
+                       const SlidingOptions& options) {
+  if (problem.getPending().empty() || savedFolders(puzzle, problem, options.workDir).empty()) {
+    return false;
+  }
+  SlideSearch search = slideSearchFor(options, searchGrid(puzzle, problem, options));
+  // the search's own saved search only: not one it would be made from
+  search.windowFromSaved = false;
+  search.resume = true;
+  return std::ranges::any_of(problem.getPending(), [&](const PendingAssembly& p) {
+    return savedSearchOf(puzzle, problem, p.assembly, search);
+  });
 }
 
 SlideCarryPlan slideCarryPlan(const Puzzle& puzzle, const Problem& problem, const Assembly& start,

@@ -226,6 +226,10 @@ void SolveSession::abort() {
   // Finished or Error: it is thrown away all the same.
   slide_.carry.clear();
   {
+    const std::lock_guard<std::mutex> lock(failureMutex_);
+    slideFreed_.reset();
+  }
+  {
     const std::lock_guard<std::mutex> lock(resultsMutex_);
     problem_.removeAllSolutions();
   }

@@ -246,8 +246,15 @@ void usage(HelpKind kind) {
         "          ends, with --nested-slides) is carried on with the window from the\n"
         "          depth it reached: its newest N levels at each end become the\n"
         "          window's (links to its files, no disk taken, where the volume has\n"
-        "          them; else copies). The saved search is left as it is: delete it\n"
-        "          when it is no longer wanted. Once carried on, the window's own\n"
+        "          them; else copies). The saved search is left as it is through the\n"
+        "          switch, and the search made from it deletes it, with its levels\n"
+        "          in an offload folder, once it no longer needs it: at its first\n"
+        "          save after each of its ends has made a level since (of the\n"
+        "          relaxed puzzle's search its first level, looked up in the levels\n"
+        "          taken along), or its two ends have met; the line \"freed:\" says\n"
+        "          so (--slide-keep-saved keeps it). Only a folder that still holds\n"
+        "          that saved search as it was is deleted; anything else is kept,\n"
+        "          and the tool says why. Once carried on, the window's own\n"
         "          saved search is what the same command carries on. Without a saved\n"
         "          search, or with one that cannot be carried on so, nothing is\n"
         "          searched and the tool says why. With --slide-ranked, a search saved\n"
@@ -266,6 +273,11 @@ void usage(HelpKind kind) {
         "          the relaxed puzzle's: the lines \"met:\" and \"relaxed:\" say the\n"
         "          board's fewest are at least that many, and how many more the\n"
         "          solution has.\n"
+        "  --slide-keep-saved\n"
+        "          with --slide-window N or --slide-efficiency: the saved search a\n"
+        "          search with the window is made from (--slide-window-from-saved)\n"
+        "          is kept, in this run and after it, for comparisons: nothing is\n"
+        "          deleted. The search itself is the same either way.\n"
         "  --slide-wall-extra N\n"
         "          with --slide-window-from-saved, where a saved search is carried on\n"
         "          as the relaxed puzzle's: each end takes its window's levels and,\n"
@@ -628,6 +640,8 @@ std::optional<int> parseArgs(int argc, char** argv, Options& o) {
       o.slideMeetingOnly = true;
     } else if (a == "--slide-window-from-saved") {
       o.slideWindowFromSaved = true;
+    } else if (a == "--slide-keep-saved") {
+      o.slideKeepSaved = true;
     } else if (a == "--slide-carry-check") {
       o.slideCarryCheck = true;
       o.disassemble = true;

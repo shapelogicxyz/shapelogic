@@ -854,6 +854,8 @@ TEST_CASE("slide offload: a window made from a full search with moved levels car
     SlideSearch carried = onDisk(work, off);
     carried.window = window;
     carried.windowFromSaved = true;
+    // (the saved search kept, to be looked at after: SlideSettings::keepSaved)
+    carried.keepSaved = true;
     carried.offload.whenFull = true;
     const std::optional<Separation> path = searched(g, carried, fromGoal);
     REQUIRE(path.has_value());

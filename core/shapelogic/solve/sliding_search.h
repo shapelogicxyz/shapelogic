@@ -382,7 +382,9 @@ struct SlideSettings {
   /// own name gets the newest `window` levels of each end, as hard links to
   /// the saved search's files where the volume has them (no disk taken),
   /// else as copies, and the state that names them. The saved search that
-  /// keeps every level is left as it was; deleting it is the user's choice.
+  /// keeps every level is left as it was through the switch, and deleted by
+  /// the search made from it once that no longer needs it (keepSaved says
+  /// when, and keeps it).
   /// A start with neither saved search, or whose saved search is not such a
   /// search, is refused: nothing is searched, and the outcome is Disk with
   /// SlideSearch::fromSavedRefused and why in error. Where the search with
@@ -390,7 +392,7 @@ struct SlideSettings {
   /// search's name: it says where a search begins, not which it is.
   /// With ranked, a saved search that keeps every level and is not ranked
   /// is taken too: the window's levels are written again in ranked keys (a
-  /// copy, never a link), and the saved search is left as it was.
+  /// copy, never a link), and the saved search is left as it was by that.
   /// With relaxed, on a board that has the relaxed puzzle, the board's own
   /// saved search (every level kept, every stop told apart, saved without
   /// ranked keys or the relaxed puzzle) is carried on as the relaxed
@@ -503,6 +505,29 @@ struct SlideSettings {
   /// fewer than the model's and wallExtra 1 the guard is a level the first
   /// level may come back to. 0: off. No part of a search's name.
   unsigned int thinWall = 0;
+  /// With windowFromSaved: the saved search that keeps every level which a
+  /// search with a window of levels is made from is kept, for the tests and
+  /// comparisons (the app has no such choice). Without it the search made
+  /// deletes it by itself, with its folders in offload folders, once it no
+  /// longer needs it (docs/SLIDE-RELAXED-SWITCH-PLAN.md, stage 6b; what
+  /// became of it is told in SlideSearch::freed): at the first save after
+  /// which each of its ends has made a level since the switch (of one
+  /// carried on as the relaxed puzzle's: its first level, looked up in the
+  /// wall with the guard at nothing, the wall gone), or its two ends have
+  /// met, and only once that save is whole on the disk. Until then a
+  /// refusal, a guard that ends the search, a stop or an abort finds the
+  /// saved search as it was. The search's state names it meanwhile, with
+  /// what it stood at, and only a folder that still holds exactly that
+  /// saved search is deleted (the same problem and name, every level kept,
+  /// no meeting, as deep and with as much visited): anything else is kept
+  /// and told. A search taken up whose state says the deletion is still to
+  /// do (the program was killed between the save and the deletion) does it
+  /// then, by the same checks, before its next level. Never begun once a
+  /// stop has been asked for. With this set nothing is deleted, the search
+  /// made records no saved search to delete, and one taken up that has one
+  /// recorded forgets it. No part of a search's name: it says what becomes
+  /// of another search, not which this one is.
+  bool keepSaved = false;
 };
 
 /// The most passes a level is made in when asked for by number
@@ -600,6 +625,26 @@ struct SlideWallRepeats {
   /// Whether the oldest of them was the guard (SlideSettings::wallExtra):
   /// its twoWay and oneWay are then 0, or the search ended there.
   bool guard = false;
+};
+
+/// What became of the saved search that keeps every level which a search
+/// with a window of levels was made from, once the search made no longer
+/// needed it (SlideSettings::keepSaved; SlideSearch::freed).
+struct SlideFreed {
+  /// Its folder in the work folder.
+  std::string folder;
+  /// Deleted, with its folders in offload folders, and the bytes that
+  /// freed on the disk (a file the search made holds a link to frees
+  /// nothing).
+  bool deleted = false;
+  std::uint64_t bytes = 0;
+  /// Not deleted: why (what is in the folder is not that saved search as
+  /// it was, and is kept as it is). Deleted but for some of it: what (files
+  /// that could not be deleted: the bytes are those freed so far, and the
+  /// search tries again and tells again once they are gone; or its levels
+  /// in an offload folder that could not be found, which stay there).
+  /// Empty otherwise.
+  std::string why;
 };
 
 /// Why a level search stopped for the disk before a level (SlideOutcome::
@@ -771,6 +816,11 @@ struct SlideSearch : SlideSettings {
   /// the files it names, and what a saved search's state names when it is
   /// read back. Empty for none.
   std::function<void(LogLevel, const std::string&)> onLog;
+  /// Told, on the search's thread, what became of the saved search this
+  /// one was made from as it is deleted or kept (SlideSettings::keepSaved;
+  /// `freed` holds the same once the search has ended): for a progress
+  /// display, the search going on for long after. Empty for none.
+  std::function<void(const SlideFreed&)> onFreed;
   /// The level search: told how many moves deep it is (both ends
   /// together) as it begins (a search carried on: the depth it goes on
   /// from, whose moves the caller may not have times for) and each time it is a move deeper, on the search's thread, so
@@ -917,8 +967,16 @@ struct SlideSearch : SlideSettings {
   std::optional<SlideMeeting> meeting;
   /// Out, with windowFromSaved: the folder of the saved search that keeps
   /// every level which the search with a window of levels was made from in
-  /// this run (left as it was); empty when none was.
+  /// this run (left as it was by that; `freed` tells when the search made
+  /// deleted it); empty when none was.
   std::string convertedFrom;
+  /// Out, of a search with a window of levels made from a saved search that
+  /// keeps every level (windowFromSaved, in this run or an earlier one):
+  /// what became of that saved search in this run, once this search no
+  /// longer needed it (SlideSettings::keepSaved): deleted, with the bytes
+  /// freed, or kept, with why. None while it is still needed, with
+  /// keepSaved, where nothing was there any more, and for any other search.
+  std::optional<SlideFreed> freed;
   /// Out, with windowFromSaved: the search was refused (see there), and
   /// nothing was searched or changed; error says why. Also of a search
   /// carried on as the relaxed puzzle's that found an arrangement of an
@@ -1180,6 +1238,17 @@ enum class SlideSavedAs : std::uint8_t {
 /// Nothing is searched or changed.
 [[nodiscard]] SlideSavedAs pendingSavedAs(const Puzzle& puzzle, const Problem& problem,
                                           const SlidingOptions& options);
+
+/// Whether a start of a paused solve (Problem::getPending) has a search
+/// saved under the name a solve with these options gives its search
+/// (slideSearchFor, the grid searchGrid finds): its own saved search, not
+/// one it would be made from (windowFromSaved plays no part). For
+/// Continue's refusal: a search that keeps every level which Efficiency
+/// mode's Continue carried on may be carried on as it was only while it is
+/// there (the search made from it deletes it: SlideSettings::keepSaved).
+/// Nothing is searched or changed.
+[[nodiscard]] bool pendingSavedNamed(const Puzzle& puzzle, const Problem& problem,
+                                     const SlidingOptions& options);
 
 /// What a search with a window of levels asked to begin from a saved search
 /// that keeps every level (SlideSettings::windowFromSaved, Efficiency mode's

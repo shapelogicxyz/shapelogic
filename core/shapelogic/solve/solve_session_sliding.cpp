@@ -115,12 +115,16 @@ std::string SolveSession::resumeRefusal(const SolveOptions& options) const {
   }
   std::vector<std::string_view> names = sliding::namesDiffer(before, now);
   // A run that did so left the search that keeps every level as it was (or
-  // was refused and made nothing): that one may be carried on as well.
+  // was refused and made nothing): that one may be carried on as well,
+  // while it is there. Once the search made from it has deleted it (it no
+  // longer needed it), these options would begin at the first move beside
+  // the search made.
   if (!names.empty() && wasEfficient && was.windowFromSaved) {
     sliding::SlidingOptions full = was;
     full.efficiency = false;
     full.windowFromSaved = false;
-    if (sliding::namesDiffer(sliding::slideNaming(full, slide_.grid), now).empty()) {
+    if (sliding::namesDiffer(sliding::slideNaming(full, slide_.grid), now).empty() &&
+        sliding::pendingSavedNamed(puzzle_, problem_, options.sliding)) {
       names.clear();
     }
   }
@@ -207,6 +211,14 @@ void SolveSession::resetSlideRun(Mode mode) {
   slide_.savedUnread.store(false, std::memory_order_release);
   slide_.fromSavedRefused = false;
   slide_.guardWhy.clear();
+  {
+    // what an earlier run deleted stays told while the solve is carried on
+    const std::lock_guard<std::mutex> lock(failureMutex_);
+    slideFreedNote_.clear();
+    if (mode != Mode::Resume) {
+      slideFreed_.reset();
+    }
+  }
   slide_.resume = mode == Mode::Resume;
   slide_.diskHalted = false;
   slide_.savePointCut = false;
@@ -284,6 +296,10 @@ bool SolveSession::abortKeepsFull() const {
 // paused, its note saying so.
 void SolveSession::abortKeptFull() {
   slide_.carry.clear();
+  {
+    const std::lock_guard<std::mutex> lock(failureMutex_);
+    slideFreed_.reset();
+  }
   FileLock lock;
   if (lockSearches(lock) != FileLock::Outcome::Busy) {
     const std::vector<std::string> saved =
@@ -304,17 +320,42 @@ void SolveSession::abortKeptFull() {
   note_ = why;
 }
 
+void SolveSession::onSlideFreed(const sliding::SlideFreed& freed) {
+  // (the folder told as the search names it, the bytes as the log's)
+  std::string note;
+  if (freed.deleted) {
+    note = "The search that kept every level (" + sliding::bytesText(freed.bytes) + " in " +
+           freed.folder + ") is no longer needed and was deleted" +
+           (freed.why.empty() ? "." : ", but for this: " + freed.why + ".");
+  } else {
+    note = "The search that kept every level is no longer needed, but its folder " +
+           freed.folder + " was not deleted: " + freed.why + ". It is kept as it is.";
+  }
+  const std::lock_guard<std::mutex> lock(failureMutex_);
+  slideFreedNote_ = std::move(note);
+  if (freed.deleted) {
+    slideFreed_ = freed;
+  }
+}
+
 // On the run's thread, as its assembly search and take-aparts are over.
 void SolveSession::noteSlideRun(const SolveOptions& o) {
   // whether "no solution" is proven, or the search gave up; not of a run
   // whose search a save point stopped, which is not through
-  if (sliding_ && o.disassemble && !runStopRequested() && !slide_.savePointCut) {
-    std::string note;
-    {
-      const std::lock_guard<std::mutex> lock(resultsMutex_);
-      note = slidingSummary(o);
-    }
-    const std::lock_guard<std::mutex> lock(failureMutex_);
+  const bool through =
+      sliding_ && o.disassemble && !runStopRequested() && !slide_.savePointCut;
+  std::string note;
+  if (through) {
+    const std::lock_guard<std::mutex> lock(resultsMutex_);
+    note = slidingSummary(o);
+  }
+  // and of any run, however it ended: what became of the saved search its
+  // slide search was made from, where that was deleted (or kept) in it
+  const std::lock_guard<std::mutex> lock(failureMutex_);
+  if (!slideFreedNote_.empty()) {
+    note += (note.empty() ? "" : " ") + slideFreedNote_;
+  }
+  if (through || !note.empty()) {
     note_ = std::move(note);
   }
 }
@@ -353,6 +394,14 @@ void SolveSession::slidingProgress(SolveProgress& p, SolveState st, bool stoppin
     p.slideRewriteWritten = slide_.carry.written.load(std::memory_order_relaxed);
     p.slideRewriteSide = slide_.carry.side.load(std::memory_order_relaxed);
     p.slideRewriteLevel = slide_.carry.level.load(std::memory_order_relaxed);
+  }
+  // the saved search the search was made from, once it has deleted it
+  {
+    const std::lock_guard<std::mutex> lock(failureMutex_);
+    if (slideFreed_) {
+      p.slideFreedFolder = slideFreed_->folder;
+      p.slideFreedBytes = slideFreed_->bytes;
+    }
   }
   // the path's halves, once the two ends met: the depth stays where they did
   if (const unsigned int half = slide_.halves.half.load(std::memory_order_acquire);
@@ -403,6 +452,7 @@ bool SolveSession::onSlidingAssembly(Assembly assembly) {
       search.stopProgress = &slide_.stop;
       search.resume = slide_.resume;
       search.onLog = [this](LogLevel level, const std::string& text) { addLog(level, text); };
+      search.onFreed = [this](const sliding::SlideFreed& freed) { onSlideFreed(freed); };
       slide_.stop.saving.store(false, std::memory_order_relaxed);
       slide_.phase.end();
       slide_.halves.end();

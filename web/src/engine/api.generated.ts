@@ -1675,13 +1675,19 @@ export interface SlidingOptions {
    * the solution's note says the board's fewest moves are at least the moves where its ends met;
    * else the window's levels written again in ranked keys, or hard links to the saved search's
    * files. Refused before anything is written where the disk has no room for the levels written
-   * again. The saved search is left as it is, for the user to delete (the cache manager lists it),
-   * and solve.abort while such a run is under way cancels only the search made from it: the solve
-   * stays paused with that saved search. A start whose Efficiency mode search was made so is
-   * carried on with this too, and so is one made before such a search was carried on as the
-   * relaxed puzzle's (sliding.resumeAdvice's savedAs window). A start with neither is refused
-   * before anything is searched: the run pauses, the solve's note says why, and the saved search
-   * is kept. Ignored without efficiency.
+   * again. The saved search is left as it is through the switch, and deleted by the search made
+   * from it, with its files in the offload folder, once that search no longer needs it: at its
+   * first save after each of its ends has made a level since the switch (for the relaxed puzzle's
+   * search its first level, looked up in the levels taken along) or its two ends have met, the
+   * save whole on the disk first (SolveProgress.slideFreed tells it, and the run's note; a folder
+   * that no longer holds that saved search as it was is kept, and the note says why). Until then
+   * solve.abort while such a run is under way cancels only the search made from it: the solve
+   * stays paused with that saved search. Once it is deleted solve.abort throws the solve away as
+   * ever, and solve.continue with Efficiency mode off is refused (the search it would carry on is
+   * gone). A start whose Efficiency mode search was made so is carried on with this too, and so is
+   * one made before such a search was carried on as the relaxed puzzle's (sliding.resumeAdvice's
+   * savedAs window). A start with neither is refused before anything is searched: the run pauses,
+   * the solve's note says why, and the saved search is kept. Ignored without efficiency.
    */
   windowFromSaved?: boolean;
   /**
@@ -1970,6 +1976,19 @@ export interface SolveProgress {
     written: number;
     /** @minimum 1 */
     levels: number;
+  } | null;
+  /**
+   * A sliding solve whose search was made in Efficiency mode from a saved search that keeps every
+   * level (SlidingOptions.windowFromSaved) and has deleted that saved search, no longer needing
+   * it: the folder it was in and the bytes that freed on the disk (a file the search made holds a
+   * link to frees nothing). Told from the run that deleted it while the solve is carried on; null
+   * until then, for any other solve, where what was in the folder was kept (the run's note says
+   * why), after solve.abort and a new solve, and on other grids.
+   */
+  slideFreed: {
+    folder: string;
+    /** @minimum 0 */
+    bytes: number;
   } | null;
 }
 
@@ -4177,7 +4196,10 @@ export interface Methods {
        * or the automatic share; held to leave slideMinFreeGB free there), both 0 for linked;
        * roomWhy: why the switch would be refused for room, in its own words, which name the limit
        * that holds it (null when it has room: the switch then writes room bytes at most and
-       * nothing of the saved search). Null with carryOn none.
+       * nothing of the saved search). The saved search is kept through the switch and deleted by
+       * the search made from it once each end of that search has made its first level, or its ends
+       * have met (SolveProgress.slideFreed; SlidingOptions.windowFromSaved says when exactly): the
+       * disk it takes is free for the search from then on. Null with carryOn none.
        */
       carry: {
         /**
@@ -4658,7 +4680,12 @@ export interface Methods {
       /**
        * What a sliding or stacking solve's last run said when it was through, or a stacking search
        * when it paused: whether a missing solution is proven, the search gave up at a limit, or
-       * where it was saved (the original's solver note, shown in a message box); null otherwise.
+       * where it was saved (the original's solver note, shown in a message box); and of a sliding
+       * run, however it ended (paused too), that its search deleted the saved search it was made
+       * from, no longer needing it (SolveProgress.slideFreed: 'The search that kept every level
+       * (…) is no longer needed and was deleted.'), or kept what it found in that folder and why
+       * ('The search that kept every level is no longer needed, but its folder … was not deleted:
+       * …'), after the rest where there is one; null otherwise.
        */
       note: string | null;
       folderFailure: {

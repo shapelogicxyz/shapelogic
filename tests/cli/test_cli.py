@@ -289,7 +289,9 @@ def test_sliding() -> None:
     check("--slide-window on a brick puzzle", r.returncode == 2 and
           "--slide-window is for sliding puzzles; this is a brick puzzle" in r.stderr, r.stderr)
     # a saved search that keeps every level, carried on with a window of
-    # levels from where it stopped: it is left as it is, every file of it
+    # levels from where it stopped: with --slide-keep-saved it is left as it
+    # is, every file of it (without, the search made from it deletes it
+    # once it no longer needs it: below)
     slides = Path(ENV["SHAPELOGIC_SLIDE_DIR"])
 
     def files() -> list[tuple[str, int, int]]:
@@ -302,10 +304,11 @@ def test_sliding() -> None:
           f"{r.returncode} {r.stdout!r}")
     kept = files()
     r = run("-d", "--nested-slides", "--slide-trace", "--slide-window", "3", "--slide-window-from-saved",
-            nested)
+            "--slide-keep-saved", nested)
     check("--slide-window-from-saved", r.returncode == 0 and "level: 47" in r.stdout and
           "carried on with a window of 3 levels from the saved search in " in r.stdout and
-          ", which is left as it is\n" in r.stdout and
+          ", which is left as it is\n" in r.stdout and "freed:" not in r.stdout and
+          "The saved search that keeps every level is left as it was.\n" in r.stderr and
           "is carried on with a window of 3 levels in " in r.stderr and
           "the start end 10 moves deep, the goal end 10" in r.stderr and
           "INFO: Carried on the saved search in " in r.stderr and
@@ -313,16 +316,35 @@ def test_sliding() -> None:
           f"{r.returncode} {r.stdout[-300:]!r} {r.stderr[-300:]!r}")
     # stopped with the window, the same command carries the window's own on
     r = run("--json", "--nested-slides", "--slide-window", "3", "--slide-window-from-saved",
-            "--slide-max-depth", "30", nested)
+            "--slide-keep-saved", "--slide-max-depth", "30", nested)
     j = json.loads(r.stdout) if r.returncode == 0 else {}
     check("--slide-window-from-saved, stopped", j.get("cut") == 1 and j.get("saved") is True and
-          j.get("fromSaved") == 1, f"{r.returncode} {r.stdout!r}")
+          j.get("fromSaved") == 1 and "freed" not in j, f"{r.returncode} {r.stdout!r}")
+    r = run("--json", "--nested-slides", "--slide-trace", "--slide-window", "3", "--slide-window-from-saved",
+            "--slide-keep-saved", nested)
+    j = json.loads(r.stdout) if r.returncode == 0 else {}
+    check("--slide-window-from-saved, carried on", j.get("dotlevel") == "47" and j.get("solutions") == 1 and
+          "fromSaved" not in j and "freed" not in j and
+          "INFO: Carried on the saved search in " in r.stderr and
+          files() == kept, f"{r.returncode} {r.stdout!r}")
+    # without --slide-keep-saved (stage 6b): the search made from it deletes
+    # it once each of its ends has made a level, and says what that freed
+    # (the levels it holds links to are its own from then on); the path is
+    # the same
+    full_bytes = sum(size for _, size, _ in kept)
     r = run("--json", "--nested-slides", "--slide-trace", "--slide-window", "3", "--slide-window-from-saved",
             nested)
     j = json.loads(r.stdout) if r.returncode == 0 else {}
-    check("--slide-window-from-saved, carried on", j.get("dotlevel") == "47" and j.get("solutions") == 1 and
-          "fromSaved" not in j and "INFO: Carried on the saved search in " in r.stderr and
-          files() == kept, f"{r.returncode} {r.stdout!r}")
+    freed = j.get("freed") or [{}]
+    check("--slide-window-from-saved deletes the saved search", j.get("dotlevel") == "47" and
+          j.get("fromSaved") == 1 and len(freed) == 1 and freed[0].get("deleted") is True and
+          freed[0].get("folder") == str(slides / Path(kept[0][0]).parent) and
+          0 < freed[0].get("bytes", 0) < full_bytes and "why" not in freed[0] and
+          "deletes it once it no longer needs it" in r.stderr and
+          ", which kept every level, is deleted (" in r.stderr and files() == [],
+          f"{r.returncode} {r.stdout!r} {r.stderr[-600:]!r}")
+    r = run("--json", "--nested-slides", "--slide-max-depth", "20", nested)
+    check("saved to 20 again", r.returncode == 0 and files() != [], f"{r.returncode} {r.stdout!r}")
     # the saved search that keeps every level goes on as ever
     r = run("--json", "--nested-slides", "--slide-trace", nested)
     check("every level kept, carried on after", r.returncode == 0 and
@@ -588,52 +610,104 @@ def test_sliding() -> None:
               "moves are at least that. --slide-meeting-only ends the search there, so no path is "
               "made\n" in r.stdout and "moves in the relaxed puzzle" not in r.stdout and
               folders() == kept, f"{r.returncode} {r.stdout!r} {r.stderr[-600:]!r}")
+        # to its path: the ends have met, the meeting is saved, and the saved
+        # search, no longer needed, is deleted then (stage 6b): the line
+        # "freed:" with its bytes
+        kept_bytes = sum(size for files in kept.values() for _, size, _ in files)
         r = told()
         check("the carried-on search's path told", r.returncode == 0 and
               "relaxed: carried on from move 2 as the relaxed puzzle; the board's fewest moves are "
               "at least 2, and this path has 3: at most 1 more than the fewest\nlevel: 3\n"
               in r.stdout and "1 solutions" in r.stdout and
-              "moves in the relaxed puzzle" not in r.stdout,
+              "moves in the relaxed puzzle" not in r.stdout and
+              f"of the saved search in {Path(tmp) / name}, which is deleted once this search no "
+              "longer needs it\n" in r.stdout and
+              f"freed: {kept_bytes} bytes: the saved search in {Path(tmp) / name}, which kept every "
+              "level and which the search made from it no longer needs, is deleted\n" in r.stdout and
+              folders() == {},
               f"{r.returncode} {r.stdout!r} {r.stderr[-600:]!r}")
     # (stage 6) the switch's lines: a deeper board of cells (the unit tests'
     # deep cell board, 10 moves), saved 3 moves deep at each end, carried on
     # as the relaxed puzzle's from move 6 and a level more at each end: the
     # line that says so, and what each end's first level found again in the
     # levels taken along (the wall's counts by level), in text and in JSON
+    # (stage 6b) Each end having made its first level by then, the search
+    # deletes the saved search it was made from: the line "freed:" and in
+    # JSON "freed", with the folder and the bytes its files took. With
+    # --slide-keep-saved nothing is deleted and nothing else differs.
     cells = PUZZLES / "sliding" / "slide_carried_cells.xmpuzzle"
     for as_json in (False, True):
-        with tempfile.TemporaryDirectory() as tmp:
-            env = {**ENV, "SHAPELOGIC_SLIDE_DIR": tmp}
+        for keep in (False, True):
+            with tempfile.TemporaryDirectory() as tmp:
+                env = {**ENV, "SHAPELOGIC_SLIDE_DIR": tmp}
 
-            def deep(*args: str) -> subprocess.CompletedProcess[str]:
-                return subprocess.run([str(CLI), "--json" if as_json else "-d", "--nested-slides",
-                                       "--slide-grid", "3", *args, str(cells)],
-                                      capture_output=True, text=True, timeout=300, env=env)
+                def deep(*args: str) -> subprocess.CompletedProcess[str]:
+                    return subprocess.run([str(CLI), "--json" if as_json else "-d", "--nested-slides",
+                                           "--slide-grid", "3", *args, str(cells)],
+                                          capture_output=True, text=True, timeout=300, env=env)
 
-            r = deep("--slide-max-depth", "6")
-            full = [d.name for d in Path(tmp).iterdir() if d.is_dir()]
-            check("the deep cell board saved 6 moves deep", r.returncode == 0 and len(full) == 1,
-                  f"{r.returncode} {r.stdout!r} {r.stderr[-400:]!r}")
-            r = deep("--slide-efficiency", "--slide-window-from-saved", "--slide-max-depth", "8")
-            if as_json:
-                j = json.loads(r.stdout) if r.returncode == 0 else {}
-                wall = j.get("wall") or []
-                check("the switch's JSON", j.get("fromSaved") == 1 and j.get("carriedFrom") == [3, 3] and
-                      sorted(w["end"] for w in wall) == ["goal", "start"] and
-                      all(w["cut"] == 3 and [lv["level"] for lv in w["levels"]] == [1, 0] and
-                          all(set(lv) == {"level", "twoWay", "oneWay", "inLevel"} for lv in w["levels"])
-                          for w in wall), f"{r.returncode} {r.stdout!r} {r.stderr[-400:]!r}")
-            else:
-                check("the switch's lines", r.returncode == 0 and
-                      "carried on as the relaxed puzzle's search with a window of 3 levels from move "
-                      f"6 (the start end 3 moves deep, the goal end 3) of the saved search in "
-                      f"{Path(tmp) / full[0]}, which is left as it is\n" in r.stdout and
-                      "wall: the start end's first level, 4 moves deep there, found again in the "
-                      "levels taken along: level 1: " in r.stdout and
-                      "wall: the goal end's first level, 4 moves deep there, found again in the "
-                      "levels taken along: level 1: " in r.stdout and
-                      " two-way, " in r.stdout and " one-way; level 0: " in r.stdout,
+                def saved() -> dict[str, list[tuple[str, int, int]]]:
+                    return {d.name: sorted((f.name, f.stat().st_size, f.stat().st_mtime_ns)
+                                           for f in d.iterdir())
+                            for d in Path(tmp).iterdir() if d.is_dir()}
+
+                r = deep("--slide-max-depth", "6")
+                before = saved()
+                full = list(before)
+                check("the deep cell board saved 6 moves deep", r.returncode == 0 and len(full) == 1,
                       f"{r.returncode} {r.stdout!r} {r.stderr[-400:]!r}")
+                full_bytes = sum(size for _, size, _ in before[full[0]])
+                r = deep("--slide-efficiency", "--slide-window-from-saved", "--slide-max-depth", "8",
+                         *(["--slide-keep-saved"] if keep else []))
+                after = saved()
+                # the saved search: as it was when kept, else gone, the search
+                # made from it alone left
+                left = (after.get(full[0]) == before[full[0]] and len(after) == 2 if keep
+                        else full[0] not in after and len(after) == 1)
+                if as_json:
+                    j = json.loads(r.stdout) if r.returncode == 0 else {}
+                    wall = j.get("wall") or []
+                    freed = [] if keep else [{"folder": str(Path(tmp) / full[0]), "deleted": True,
+                                              "bytes": full_bytes}]
+                    check(f"the switch's JSON{', kept' if keep else ''}",
+                          j.get("fromSaved") == 1 and j.get("carriedFrom") == [3, 3] and
+                          sorted(w["end"] for w in wall) == ["goal", "start"] and
+                          all(w["cut"] == 3 and [lv["level"] for lv in w["levels"]] == [1, 0] and
+                              all(set(lv) == {"level", "twoWay", "oneWay", "inLevel"}
+                                  for lv in w["levels"])
+                              for w in wall) and j.get("freed", []) == freed and left,
+                          f"{r.returncode} {r.stdout!r} {r.stderr[-400:]!r} {after}")
+                else:
+                    told = (", which is left as it is\n" if keep
+                            else ", which is deleted once this search no longer needs it\n")
+                    freed = (f"freed: {full_bytes} bytes: the saved search in {Path(tmp) / full[0]}, "
+                             "which kept every level and which the search made from it no longer "
+                             "needs, is deleted\n")
+                    check(f"the switch's lines{', kept' if keep else ''}", r.returncode == 0 and
+                          "carried on as the relaxed puzzle's search with a window of 3 levels from "
+                          f"move 6 (the start end 3 moves deep, the goal end 3) of the saved search "
+                          f"in {Path(tmp) / full[0]}{told}" in r.stdout and
+                          "wall: the start end's first level, 4 moves deep there, found again in the "
+                          "levels taken along: level 1: " in r.stdout and
+                          "wall: the goal end's first level, 4 moves deep there, found again in the "
+                          "levels taken along: level 1: " in r.stdout and
+                          " two-way, " in r.stdout and " one-way; level 0: " in r.stdout and
+                          (freed in r.stdout) == (not keep) and ("freed:" in r.stdout) == (not keep) and
+                          left, f"{r.returncode} {r.stdout!r} {r.stderr[-400:]!r} {after}")
+                # carried on to the path, with the mode alone: the same level
+                # either way, nothing more deleted or told
+                r = deep("--slide-efficiency")
+                done = saved()
+                if as_json:
+                    j = json.loads(r.stdout) if r.returncode == 0 else {}
+                    check(f"carried on to the path{', kept' if keep else ''}",
+                          j.get("dotlevel") == "10" and "freed" not in j and
+                          (done == {full[0]: before[full[0]]} if keep else done == {}),
+                          f"{r.returncode} {r.stdout!r} {done}")
+                else:
+                    check(f"carried on to the path{', kept' if keep else ''}", r.returncode == 0 and
+                          "level: 10\n" in r.stdout and "freed:" not in r.stdout,
+                          f"{r.returncode} {r.stdout[-300:]!r}")
     # what --slide-carry-check asks for, and what it refuses
     with tempfile.TemporaryDirectory() as tmp:
         env = {**ENV, "SHAPELOGIC_SLIDE_DIR": tmp}
@@ -653,6 +727,14 @@ def test_sliding() -> None:
     check("--slide-carry-check on a brick puzzle", r.returncode == 2 and
           "--slide-carry-check is for sliding puzzles; this is a brick puzzle" in r.stderr, r.stderr)
     check("--slide-carry-check in the help", "--slide-carry-check\n" in run("-h", "sliding").stdout)
+    r = run("--nested-slides", "--slide-keep-saved", heart)
+    check("--slide-keep-saved without a window", r.returncode == 2 and
+          "--slide-keep-saved needs --slide-window N or --slide-efficiency" in r.stderr, r.stderr)
+    r = run("--slide-keep-saved", CUBE)
+    check("--slide-keep-saved on a brick puzzle", r.returncode == 2 and
+          "--slide-keep-saved is for sliding puzzles; this is a brick puzzle" in r.stderr, r.stderr)
+    check("--slide-keep-saved in the help", "--slide-keep-saved\n" in run("-h", "sliding").stdout and
+          "the line \"freed:\" says" in run("-h", "sliding").stdout)
     for bad in ("17", "x"):
         r = run("--slide-wall-extra", bad, heart)
         check(f"--slide-wall-extra {bad}", r.returncode == 2 and

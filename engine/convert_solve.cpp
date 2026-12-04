@@ -347,6 +347,9 @@ Json progressJson(const SolveProgress& g) {
                                  {"level", g.slideRewriteLevel},
                                  {"written", g.slideRewriteWritten},
                                  {"levels", g.slideRewriteLevels}};
+  j["slideFreed"] = g.slideFreedFolder.empty()
+                        ? Json(nullptr)
+                        : Json{{"folder", g.slideFreedFolder}, {"bytes", g.slideFreedBytes}};
   return j;
 }
 

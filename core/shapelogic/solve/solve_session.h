@@ -528,6 +528,10 @@ class SolveSession {
   /// ends with `outcome`: SlideRun::keptFull follows the searches carried
   /// on from a saved search that keeps every level.
   void trackCarried(const Assembly& start, bool begins, sliding::SlideOutcome outcome);
+  /// On the search's thread (SlideSearch::onFreed): the run's slide search
+  /// deleted the saved search it was made from, or kept what it found in
+  /// its place: for the progress and the run's note.
+  void onSlideFreed(const sliding::SlideFreed& freed);
   void slidingProgress(SolveProgress& p, SolveState st, bool stopping) const;
 
   // what is found
@@ -741,6 +745,14 @@ class SolveSession {
   std::optional<FolderFailure> folderFailure_;
   /// slideDiskStop(), under failureMutex_.
   std::optional<sliding::SlideDiskStop> slideDiskStop_;
+  /// The saved search that kept every level which a slide search of this
+  /// solve deleted once it no longer needed it (onSlideFreed), for the
+  /// progress: kept from the run that did it until the solve is begun
+  /// afresh or aborted. And what the run under way (or the last) says of
+  /// it in its note: deleted, or kept and why; empty for a run that had
+  /// none to delete. Both under failureMutex_.
+  std::optional<sliding::SlideFreed> slideFreed_;
+  std::string slideFreedNote_;
   /// The lock of the problem's search folders while a run is under way
   /// (lockSearches): taken by launch() under controlMutex_ with no run
   /// active, let go by the run's thread as it ends (leave()).
