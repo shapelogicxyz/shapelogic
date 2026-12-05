@@ -81,6 +81,48 @@ import '../styles/landing.css';
 
       <section class="blog" aria-labeledby="news-heading">
         <h2 class="blog-heading" id="news-heading">News</h2>
+        <article class="post" aria-labeledby="post-v2-3">
+          <p class="post-meta">
+            <time datetime="2026-12-04">4 December 2026</time> · Release
+          </p>
+          <h3 id="post-v2-3">ShapeLogic v2.3: carry a full search on in Efficiency mode</h3>
+          <p>
+            Version 2.3 lets a sliding search that kept every move carry on in Efficiency mode from
+            where it is, instead of starting over, and makes new searches smaller on disk.
+          </p>
+          <ul>
+            <li>
+              <strong>Carry a full search on in Efficiency mode.</strong> Pause a long search, tick
+              Efficiency mode and press Continue: the search goes on from its newest moves as the
+              relaxed puzzle, and the search that kept every move is deleted by itself once it is no
+              longer needed. A solution may take a few more moves than the fewest, and the note says
+              how many at most.
+            </li>
+            <li>
+              <strong>About half the disk.</strong> New Optimized Paths searches on boards of whole
+              cells store each arrangement more compactly, and finish a little sooner.
+            </li>
+            <li>
+              <strong>A clearer Choose Search Type.</strong> It says how Optimized Paths and
+              Efficiency mode fit together, and when to start in which.
+            </li>
+            <li>
+              <strong>Play tab games are saved with the puzzle.</strong> A game in progress comes
+              back when you open the file again.
+            </li>
+          </ul>
+          <p>
+            Read more in <a href="/docs/solver-tab/">Solver Tab</a> and
+            <a href="/docs/puzzle-types/sliding/">Sliding</a>. Many small bug fixes and
+            improvements.
+          </p>
+          <p>
+            <a href="https://github.com/shapelogicxyz/shapelogic/releases/tag/v2.3"
+              >Download v2.3 on GitHub</a
+            >
+          </p>
+        </article>
+
         <article class="post" aria-labeledby="post-v2-2">
           <p class="post-meta">
             <time datetime="2026-12-01">1 December 2026</time> · Release
