@@ -497,8 +497,11 @@ def test_sliding() -> None:
     r = run("--json", "--optimized-paths", "--slide-efficiency", heart)
     j = json.loads(r.stdout) if r.returncode == 0 else {}
     plain = run("--json", "--optimized-paths", heart)
+    same = {k: v for k, v in j.items() if k != "solvetime"}
+    plain_j = json.loads(plain.stdout) if plain.returncode == 0 else {}
+    plain_j.pop("solvetime", None)
     check("--slide-efficiency without nested slides", r.returncode == 0 and "relaxed" not in j and
-          r.stdout == plain.stdout, r.stdout)
+          same == plain_j, r.stdout)
     with tempfile.TemporaryDirectory() as tmp:
         env = {**ENV, "SHAPELOGIC_SLIDE_DIR": tmp}
         r = subprocess.run([str(CLI), "-d", "--nested-slides", "--optimized-paths",
