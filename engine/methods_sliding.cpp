@@ -498,6 +498,46 @@ Reply slidingPlayReplay(State& s, Params& p) {
   return replayJson(replay.solved, std::move(steps), replay.error);
 }
 
+Reply slidingPlayPush(State& s, Params& p) {
+  const app::Id problem = p.id("problem", IdKind::Problem);
+  const std::vector<sliding::TrayCell> places = placesOf(p);
+  std::vector<unsigned int> movers;
+  const Json& list = p.value("movers");
+  bool good = list.is_array() && !list.empty() && list.size() <= kMostPlaces;
+  for (std::size_t k = 0; good && k < list.size(); k++) {
+    const Json& n = list[k];
+    good = n.is_number_integer() && n.get<std::int64_t>() >= 0 &&
+           n.get<std::int64_t>() <= static_cast<std::int64_t>(kMostPlaces);
+    if (good) {
+      movers.push_back(static_cast<unsigned int>(n.get<std::int64_t>()));
+    }
+  }
+  if (!good) {
+    p.fail("'movers' must be a list of pieces");
+  }
+  const std::optional<std::array<int, 3>> direction = tripleOf(p.value("direction"));
+  if (!direction) {
+    p.fail("'direction' must be a step [dx, dy, dz]");
+  }
+  const sliding::PlayRules rules = rulesOf(p);
+  SLE_CHECK(p.finish());
+  SLE_TRY(const Problem* pr, playProblem(s, problem));
+  // NOLINTNEXTLINE(bugprone-unchecked-optional-access): p.finish() failed without one
+  SLE_TRY(const sliding::PlayPush push, sliding::playPush(s.document().puzzle(), *pr, places,
+                                                          movers, *direction, rules));
+  Json lengths = Json::array();
+  for (const sliding::PlayPushLength& length : push.lengths) {
+    Json moves = Json::array();
+    for (std::size_t k = 0; k < length.moves.size(); k++) {
+      moves.push_back(Json{{"movers", length.moves[k].movers},
+                           {"by", tripleJson(length.moves[k].by)},
+                           {"solved", static_cast<bool>(length.solved[k])}});
+    }
+    lengths.push_back(Json{{"by", length.by}, {"moves", std::move(moves)}});
+  }
+  return Json{{"lengths", std::move(lengths)}, {"refused", push.refused}};
+}
+
 Reply slidingSetLayout(State& s, Params& p) {
   const app::Id problem = p.id("problem", IdKind::Problem);
   const bool goal = p.boolean("goal");
@@ -523,6 +563,7 @@ void addSlidingMethods(MethodTable& t) {
   t["sliding.playStart"] = slidingPlayStart;
   t["sliding.playReach"] = slidingPlayReach;
   t["sliding.playReplay"] = slidingPlayReplay;
+  t["sliding.playPush"] = slidingPlayPush;
   t["sliding.setLayout"] = slidingSetLayout;
 }
 

@@ -282,7 +282,22 @@ never to the auditor or the writer.
 
 - [x] Stage 0: this plan
 - [ ] Stage 1: worktree and scratch — Opus 5.5, low
-- [ ] Stage 2: engine: `sliding.playPush` (core, engine, API, tests) — Opus 5.5, high
+- [x] Stage 2: engine: `sliding.playPush` (core, engine, API, tests) — Opus 5.5, high
+  (2026-12-05; not committed). As planned, with one change to "The order":
+  among the units whose way is free, a unit of several pieces goes before
+  a piece alone (then the pieces' order), and a unit of several pieces
+  moves only while it is still a group the search moves. With the pieces'
+  order alone, a piece moved first can come to lie in a carried group's
+  outline, so the group is no longer a mover set and the push is refused
+  though an order exists (the case "a group moves before a piece can enter
+  its outline"). A cycle becomes the smallest group, where the push starts,
+  that holds a strongly connected set of waiting units and carries from
+  one of them. 13 `[push]` cases (12 by hand, one property test of 2,000
+  random boards, `[slow]`, about 9 s in the dev build: 3,953 pushes, 3,687
+  checked against a breadth-first search, none with a shorter way). Shown
+  to fail: without carrying (58 fewest-moves failures, and the carried
+  cases), without cycle grouping (the cup's mouth case refused), without
+  groups first (the outline case refused).
 - [ ] Audit A: stage 2 — Fable 5.2, a fresh agent, high
 - [ ] Stage 3: the Play tab (front end) — Opus 5.5, high
 - [ ] Stage 4: e2e, guide, decision 0039 amended — Fable 5.2, medium
