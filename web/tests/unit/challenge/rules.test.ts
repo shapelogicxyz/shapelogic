@@ -18,12 +18,15 @@ import {
   positionOf,
   startPosition,
 } from '../../../src/challenge/rules/board.ts';
-import type { Position } from '../../../src/challenge/rules/board.ts';
+import type { Places, Position } from '../../../src/challenge/rules/board.ts';
 import {
   checkMove,
   checkMoveAt,
   isGoal,
   nestedGroup,
+  push,
+  PUSH_REFUSALS,
+  pushAt,
   reach,
   reachableShifts,
   reachAt,
@@ -34,7 +37,7 @@ import {
   routes,
   routesFrom,
 } from '../../../src/challenge/rules/play.ts';
-import type { RulesMove } from '../../../src/challenge/rules/play.ts';
+import type { Push, RulesMove } from '../../../src/challenge/rules/play.ts';
 import type { ProblemSnapshot, Xy } from '../../../src/challenge/snapshot.ts';
 import { made, newGame, placesAt } from '../../../src/renderer/play/game.ts';
 import type { Move } from '../../../src/renderer/play/game.ts';
@@ -499,6 +502,174 @@ describe('the board and its positions', () => {
   });
 });
 
+describe('a push of a row (pushAt, playPush)', () => {
+  // the cases of tests/unit/solve/test_sliding_play.cpp's [push] within the
+  // challenge's rules (nested slides on, partial nesting off); row 0 is the
+  // top, so "down" is [0, 1]
+  const RIGHT: Xy = [1, 0];
+  const LEFT: Xy = [-1, 0];
+  const DOWN: Xy = [0, 1];
+
+  // the pieces of a picture by their letters
+  const piecesOf = (p: ProblemSnapshot, letters: string): number[] =>
+    letters.split('').map((ch) => p.pieces.findIndex((q) => q.name === ch));
+
+  // each length's moves as text: the movers' letters and how far, "C2 B3 A3"
+  const movesText = (p: ProblemSnapshot, r: Push): string[] =>
+    r.lengths.map((l) =>
+      l.moves
+        .map(
+          (m) =>
+            `${m.movers.map((i) => p.pieces[i]?.name ?? '?').join('')}${String(Math.abs(m.by[0]) + Math.abs(m.by[1]))}`,
+        )
+        .join(' '),
+    );
+
+  const pushOf = (start: readonly string[], letters: string, dir: Xy): [ProblemSnapshot, Push] => {
+    const p = problem(start);
+    return [p, push(p, startOf(p), piecesOf(p, letters), dir)];
+  };
+
+  it('moves a row of touching pieces all alike, the front piece first', () => {
+    const [p, r] = pushOf(['ABC..'], 'A', RIGHT);
+    expect(r.lengths.map((l) => l.by)).toEqual([1, 2]);
+    expect(movesText(p, r)).toEqual(['C1 B1 A1', 'C2 B2 A2']);
+    expect(r.refused).toBe(PUSH_REFUSALS.wall);
+    expect(r.lengths[0]?.moves[0]).toEqual({ movers: [2], by: [1, 0] });
+    expect(r.lengths[1]?.moves[2]).toEqual({ movers: [0], by: [2, 0] });
+    // the other way: the same from the right end, and the left wall at once
+    const [, back] = pushOf(['..ABC'], 'C', LEFT);
+    expect(back.lengths.map((l) => l.by)).toEqual([1, 2]);
+    expect(back.lengths[0]?.moves[0]).toEqual({ movers: [0], by: [-1, 0] });
+    expect(push(p, startOf(p), [2], LEFT)).toEqual({ lengths: [], refused: PUSH_REFUSALS.wall });
+  });
+
+  it("lets the farther pieces take up the gaps (the plan's worked example)", () => {
+    const [p, r] = pushOf(['AB.C..'], 'A', RIGHT);
+    expect(r.lengths.map((l) => l.by)).toEqual([1, 2, 3]);
+    expect(movesText(p, r)).toEqual(['B1 A1', 'C1 B2 A2', 'C2 B3 A3']);
+    expect(r.refused).toBe(PUSH_REFUSALS.wall);
+    // a group with room of its own is pushed only past it
+    const [room, past] = pushOf(['A.B.C..'], 'A', RIGHT);
+    expect(past.lengths.map((l) => l.by)).toEqual([2, 3, 4]);
+    expect(movesText(room, past)).toEqual(['B1 A2', 'C1 B2 A3', 'C2 B3 A4']);
+  });
+
+  it("pushes the pieces beside a tall piece's way, and none when one meets a wall", () => {
+    const [p, r] = pushOf(['AB..', 'AC..'], 'A', RIGHT);
+    expect(movesText(p, r)).toEqual(['B1 C1 A1', 'B2 C2 A2']);
+    expect(r.refused).toBe(PUSH_REFUSALS.wall);
+    const [, none] = pushOf(['AB..', 'AC#.'], 'A', RIGHT);
+    expect(none).toEqual({ lengths: [], refused: PUSH_REFUSALS.wall });
+  });
+
+  it('pushes pieces of different widths, and down', () => {
+    const [p, r] = pushOf(['ABB.CC..'], 'A', RIGHT);
+    expect(movesText(p, r)).toEqual(['B1 A1', 'C1 B2 A2', 'C2 B3 A3']);
+    const [down, d] = pushOf(['AAA', 'B.C', '...'], 'A', DOWN);
+    expect(movesText(down, d)).toEqual(['B1 C1 A1']);
+    expect(d.lengths[0]?.moves[0]).toEqual({ movers: [1], by: [0, 1] });
+  });
+
+  it("refuses interlocked pieces, in the engine's words", () => {
+    // a bar with a tooth hooked into a hook-shaped piece, neither nested in the other
+    const [p, r] = pushOf(['AAAB..', 'B.AB..', 'BBBB..'], 'A', RIGHT);
+    expect(movesText(p, r)).toEqual(['B1 A1']);
+    expect(r.refused).toBe(PUSH_REFUSALS.interlocked);
+    // only partly in the cup: whole nesting cannot push it
+    const [, partly] = pushOf(['.Q...', 'KQK..', 'KKK..'], 'Q', RIGHT);
+    expect(partly).toEqual({ lengths: [], refused: PUSH_REFUSALS.interlocked });
+  });
+
+  it("moves a cup and the piece pushed into its wall as one: the cup's group", () => {
+    const [p, r] = pushOf(['KPK..', 'KKK..'], 'P', RIGHT);
+    expect(movesText(p, r)).toEqual(['KP1', 'KP2']);
+    expect(r.refused).toBe(PUSH_REFUSALS.wall);
+    // the group's move is the cup's: the cup first, as nestedGroup has it
+    expect(r.lengths[0]?.moves).toEqual([{ movers: piecesOf(p, 'KP'), by: [1, 0] }]);
+  });
+
+  it('carries a cup and its contents moving alike as one move', () => {
+    const [p, r] = pushOf(['.A.', 'KPK', 'KKK', '...', '...'], 'A', DOWN);
+    expect(movesText(p, r)).toEqual(['KP1 A1', 'KP2 A2']);
+    expect(r.refused).toBe(PUSH_REFUSALS.wall);
+  });
+
+  it('pushes cups in cups', () => {
+    const cups = ['..A....', 'OIPIO..', 'OIIIO..', 'OOOOO..', '.......', '.......'];
+    // pushed down from above, all three carried as one move
+    const [p, down] = pushOf(cups, 'A', DOWN);
+    expect(movesText(p, down)).toEqual(['OIP1 A1', 'OIP2 A2']);
+    // P pushed sideways into I, I into O, O back into I and I into P: one cycle, the outer cup's group
+    const [, side] = pushOf(cups, 'P', RIGHT);
+    expect(movesText(p, side)).toEqual(['OIP1', 'OIP2']);
+    expect(side.refused).toBe(PUSH_REFUSALS.wall);
+  });
+
+  it('moves a group before a piece can enter its outline', () => {
+    // K holds R, which K's walls push both ways; B, pushed into the mouth of
+    // K's pocket, would be nested in K if it went first
+    const [p, r] = pushOf(['ACKKK..', 'A.KRK..', 'AB..K..', 'A.KKK..'], 'A', RIGHT);
+    expect(movesText(p, r)).toEqual(['KR1 B1 C1 A1', 'KR2 B2 C2 A2']);
+    expect(r.refused).toBe(PUSH_REFUSALS.wall);
+  });
+
+  it('gives legal moves of the game, and changes nothing', () => {
+    const p = problem(['ACKKK..', 'A.KRK..', 'AB..K..', 'A.KKK..']);
+    const at = startPosition(boardOf(p));
+    const before = placesOf(at);
+    const r = pushAt(at, piecesOf(p, 'A'), RIGHT);
+    expect(placesOf(at)).toEqual(before);
+    for (const l of r.lengths) {
+      expect(replay(p, l.moves)).toMatchObject({ ok: true, at: l.moves.length });
+    }
+    // the same answer again: nothing was kept from the first call
+    expect(pushAt(at, piecesOf(p, 'A'), RIGHT)).toEqual(r);
+  });
+
+  it("refuses what is no push, in the engine's words", () => {
+    const p = problem(['KPKA.', 'KKK..']);
+    const at = startOf(p);
+    const no = (places: Places, movers: number[], dir: readonly number[]): string => {
+      try {
+        push(p, places, movers, dir);
+      } catch (e) {
+        expect(e).toBeInstanceOf(RangeError);
+        return (e as Error).message;
+      }
+      return '';
+    };
+    // places that are no position
+    expect(no(at.slice(0, 1), [0], RIGHT)).toBe('The position places 1 piece; the problem has 3.');
+    expect(no([at[0] ?? [0, 0], at[1] ?? [0, 0], at[0] ?? [0, 0]], [0], RIGHT)).toBe(
+      'Piece 2 would cover another piece.',
+    );
+    // movers that are no group
+    for (const movers of [[], [3], [0, 0], [-1], [0.5]]) {
+      expect(no(at, movers, RIGHT), JSON.stringify(movers)).toBe(PUSH_REFUSALS.names);
+    }
+    expect(no(at, piecesOf(p, 'KA'), RIGHT)).toBe(PUSH_REFUSALS.notAsOne);
+    // the cup with what is nested in it is a group, in any order
+    expect(no(at, piecesOf(p, 'PK'), RIGHT)).toBe('');
+    // a direction that is no step in the layer
+    for (const dir of [
+      [0, 0, 1],
+      [0, 0, -1],
+      [1, 1, 0],
+      [2, 0, 0],
+      [0, 0, 0],
+      [1, 0, 1],
+      [1],
+      [],
+    ]) {
+      expect(no(at, piecesOf(p, 'A'), dir), JSON.stringify(dir)).toBe(PUSH_REFUSALS.direction);
+    }
+    // a game's [x, y, 0] and its places as they are
+    expect(no(at, piecesOf(p, 'A'), [-1, 0, 0])).toBe('');
+    expect(no(at, piecesOf(p, 'A'), [-0, 1])).toBe('');
+  });
+});
+
 describe('on the challenge boards', () => {
   const first = CHALLENGES[0];
   const board1 = first === undefined ? undefined : problemOf(first);
@@ -571,8 +742,12 @@ describe('a call cut off mid-way', () => {
   const board1 = first === undefined ? undefined : problemOf(first);
   const game = board1 === undefined ? [] : randomGame(board1, 300, 20261201);
 
+  // the four steps in the layer a push goes by
+  const STEPS: Xy[] = pairs('1,0 -1,0 0,1 0,-1');
+
   // what the rules answer about Board 1: every piece's reach at the start and after the
-  // game, the game replayed with its routes, and a move through a piece that stays
+  // game, the game replayed with its routes, a move through a piece that stays, and every
+  // piece's pushes after the game
   const answers = (p: ProblemSnapshot): string => {
     const start = startPosition(boardOf(p));
     const end = startPosition(boardOf(p));
@@ -585,6 +760,7 @@ describe('a call cut off mid-way', () => {
       p.pieces.map((_, i) =>
         pairs('6,0 -6,0 0,6 0,-6').map((by) => checkMove(p, startOf(p), { movers: [i], by })),
       ),
+      p.pieces.map((_, i) => STEPS.map((d) => pushAt(end, [i], d))),
     ]);
   };
 
@@ -658,6 +834,8 @@ describe('a call cut off mid-way', () => {
       ['checkMoveAt of one', (at, movers) => checkMoveAt(at, { movers, by: to }), [free]],
       ['replayFrom', (at) => replayFrom(at, game.slice(0, 6)), heart],
       ['routesFrom', (at) => routesFrom(at, game.slice(0, 4)), heart],
+      ['pushAt', (at, movers) => STEPS.map((d) => pushAt(at, movers, d)), heart],
+      ['pushAt of one', (at, movers) => STEPS.map((d) => pushAt(at, movers, d)), [free]],
     ];
     for (const [name, call, movers] of calls) {
       const cuts = cutEverywhere(call, movers, () => {

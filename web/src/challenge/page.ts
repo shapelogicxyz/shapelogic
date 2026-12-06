@@ -152,6 +152,10 @@ export class ChallengePage {
         moved: (move: Move) => {
           this.act(moveAction(move));
         },
+        // a push of a row: its moves logged one by one, k actions
+        pushed: (moves: Move[]) => {
+          this.actAll(moves.map(moveAction));
+        },
       }),
       { cellMin: PLAY_CELL_MIN, grid: false },
     );
@@ -316,11 +320,26 @@ export class ChallengePage {
 
   // an action of the player's, logged and kept
   private act(action: Action): void {
-    if (!canAct(this.progress, action) || this.board.busy) {
+    this.actAll([action]);
+  }
+
+  // actions of the player's made at once (a push of a row: its moves), each
+  // logged as act logs it, so each move at least MIN_MOVE_MS after the one
+  // before; kept and drawn once. A move that gives the goal ends the game:
+  // the actions after it are not made
+  private actAll(actions: readonly Action[]): void {
+    const [action] = actions;
+    if (action === undefined || !canAct(this.progress, action) || this.board.busy) {
       return;
     }
     const first = this.progress.t0 === null;
-    this.progress = act(this.problem, this.progress, action, Date.now());
+    const now = Date.now();
+    for (const a of actions) {
+      if (!canAct(this.progress, a)) {
+        break;
+      }
+      this.progress = act(this.problem, this.progress, a, now);
+    }
     this.save();
     this.board.place(placesAt(this.progress.game));
     this.render();

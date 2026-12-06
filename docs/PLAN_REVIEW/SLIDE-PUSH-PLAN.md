@@ -329,7 +329,31 @@ never to the auditor or the writer.
   the plan's worked example row, pulled back, went off the axis, let go
   on the goal, undid and redid one move at a time, turned Push Rows off.
 - [ ] Stage 4: e2e, guide, decision 0039 amended — Fable 5.2, medium
-- [ ] Stage 5: the challenge page (only if the user decides so) — Opus 5.5, high
+- [x] Stage 5: the challenge page (the user said yes to open point 5) — Opus 5.5, high
+  (2026-12-05; not committed). As planned. `pushAt` (and `push` of places)
+  in `rules/play.ts` ports `playPush` and its `Pusher` with stage 2's order
+  rule (groups of several pieces first, and only while they move as one);
+  it gives no `solved` marks, as `reach` gives none, and works on copies of
+  the position. The page always pushes (no Push Rows button);
+  `challengeHost` answers `pushes` and `pushed`, and the page logs a push
+  as k move actions made at one moment (`page.ts`'s `actAll`); a move that
+  gives the goal ends the game there, so the push's later moves are not
+  made. The claim about `progress.ts` holds: `act` logs a move at
+  `max(now − t0, last + MIN_MOVE_MS)`, and the Worker's `tooFast` refuses
+  only a gap under `MIN_MOVE_MS`, so a push's moves 100 ms apart pass; no
+  format or Worker change, and `npm run cpu` was not run (`verify` is
+  unchanged). The parity test pushes two pieces at every step (a generator
+  of their own, so the games are unchanged), each group, each way: 205,696
+  pushes agree with `sliding.playPush`, refusals word for word, every
+  move's goal verdict with its `solved` mark (the file 18 s to 32 s, `just
+  app-test` 64 s). 11 unit cases (the engine's `[push]` hand boards within
+  the subset, refusals, nothing changed), `pushAt` in the cut-off check, a
+  progress case (a push's log verified, and refused 1 ms closer), stage
+  3's host test now saying the challenge host pushes, and a submit spec
+  (the badge, a 5-move solve with a push recorded, its moves 100 ms apart).
+  Shown to fail: without groups first, without carrying, without cycle
+  grouping (unit cases), and the first two in the parity test. The badge's
+  `--fs` is set (0) in `challenge.css`. Decision 0051 amended.
 
 ## Stage 0: this plan
 

@@ -7,10 +7,12 @@
 // pictures, the tray's floor picture and its border; stage 11), with no
 // goals and no names (the goal is a board of its own beside this one:
 // goalBoard); and a BoardHost over the TypeScript rules (rules/play.ts,
-// decision 0051) in place of sliding.playReach: `reach` answers at once.
-// The rules give no `solved` marks of stops (they would point at the
-// winning drop), so every stop is unmarked and the page asks isGoal after
-// each move instead (progress.ts).
+// decision 0051) in place of sliding.playReach and sliding.playPush: `reach`
+// and `pushes` answer at once, so a straight drag past a piece's last stop
+// pushes the row ahead as in the app (always: the page has no Push Rows
+// button). The rules give no `solved` marks of stops or of a push's moves
+// (they would point at the winning drop), so every one is unmarked and the
+// page asks isGoal after each move instead (progress.ts).
 
 import type { ShapeImage } from '../engine/api.generated.ts';
 import type {
@@ -18,12 +20,13 @@ import type {
   BoardHost,
   BoardModel,
   BoardPiece,
+  PushAnswer,
   ReachGroup as BoardReach,
 } from '../renderer/play/board.ts';
 import type { Cell, Move } from '../renderer/play/game.ts';
 import { fromHex } from '../renderer/shell/piece-colors.ts';
 import type { LookPicture, PuzzleLook } from './look.ts';
-import { reach } from './rules/play.ts';
+import { push, reach } from './rules/play.ts';
 import type { ProblemSnapshot, Xy } from './snapshot.ts';
 
 const cell = (c: Xy): Cell => [c[0], c[1], 0];
@@ -122,13 +125,16 @@ export interface ChallengeBoard {
   places(): readonly Cell[] | null;
   /** A drag ended somewhere new: the move made. */
   moved(move: Move): void;
+  /** A drag ended on a push of a row: its moves, made one after another. */
+  pushed(moves: Move[]): void;
 }
 
 /**
  * A BoardHost over the rules: `reach` gives the rules' groups in their
  * order (the board tries them the other way round while Shift is held, so
- * a drag carries first) and unmarked stops; a move goes to the page, which
- * logs it and asks the goal.
+ * a drag carries first) and unmarked stops, `pushes` the rules' push with
+ * unmarked moves; a move, or a push's moves, go to the page, which logs
+ * them and asks the goal.
  */
 export function challengeHost(problem: ProblemSnapshot, page: ChallengeBoard): BoardHost {
   return {
@@ -153,6 +159,33 @@ export function challengeHost(problem: ProblemSnapshot, page: ChallengeBoard): B
     },
     moved(move: Move): void {
       page.moved(move);
+    },
+    pushes(movers: readonly number[], direction: Cell): Promise<PushAnswer | null> {
+      const places = page.places();
+      if (places === null) {
+        return Promise.resolve(null);
+      }
+      let answer;
+      try {
+        answer = push(problem, places, movers, [direction[0], direction[1]]);
+      } catch {
+        // places that are no position, or a group the rules do not push: no push
+        return Promise.resolve(null);
+      }
+      return Promise.resolve({
+        lengths: answer.lengths.map((l) => ({
+          by: l.by,
+          moves: l.moves.map((m) => ({
+            movers: m.movers,
+            by: [m.by[0], m.by[1], 0],
+            solved: false,
+          })),
+        })),
+        refused: answer.refused,
+      });
+    },
+    pushed(moves: Move[]): void {
+      page.pushed(moves);
     },
   };
 }

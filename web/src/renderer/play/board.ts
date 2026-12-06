@@ -11,8 +11,8 @@
 // follows the pointer over those places (follow.ts), so the page works
 // out no move of its own. A move made again (Undo, Redo, the playback) is
 // drawn along its route. A drag straight past the last stop pushes the row
-// ahead when the host answers `pushes` (sliding.playPush; the challenge
-// page's host does not): the pieces are drawn where the engine's moves for
+// ahead when the host answers `pushes` (sliding.playPush; on the challenge
+// page the rules' port of it): the pieces are drawn where the engine's moves for
 // the length nearest the pointer take them, with a badge, and let go there
 // the moves are handed to the host.
 
@@ -113,7 +113,7 @@ export interface BoardHost {
   /**
    * What pushing the group `movers` one step `direction` at a time past its
    * straight run does now; null for no push (Push Rows off). Without it
-   * (the challenge page's host) a drag never pushes.
+   * a drag never pushes.
    */
   pushes?(movers: readonly number[], direction: Cell): Promise<PushAnswer | null>;
   /** A drag ended on a push: its moves, one by one, and after each whether the position is the goal. */

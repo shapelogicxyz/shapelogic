@@ -139,7 +139,7 @@ export interface PushMove {
   by: readonly number[];
 }
 
-/** Whether a board's host lets a drag push a row: only one that answers `pushes` (the challenge page's does not). */
+/** Whether a board's host lets a drag push a row: only one that answers `pushes` and takes what it `pushed`. */
 export function pushesOn(host: { pushes?: unknown; pushed?: unknown }): boolean {
   return typeof host.pushes === 'function' && typeof host.pushed === 'function';
 }

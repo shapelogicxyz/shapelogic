@@ -4,7 +4,7 @@
 // made, the place in them, the merge of a piece moved again), the drag that
 // follows the pointer over the places the engine gave, a push of the row
 // ahead past the drag's end (the engine's moves drawn, then made one by
-// one; none on the challenge page), a route's points
+// one; on the challenge page the rules' push), a route's points
 // for the playback, the moves file written, read and matched, and a game
 // as the puzzle's file keeps it.
 
@@ -456,7 +456,7 @@ describe('a push of the row ahead', () => {
     [pushMove(2, 2), pushMove(1, 3), pushMove(0, 3)],
   ];
 
-  it('is offered only by a host that answers pushes: never on the challenge page', async () => {
+  it("is offered only by a host that answers pushes: on the challenge page the rules'", async () => {
     const reach = (): Promise<null> => Promise.resolve(null);
     const moved = (): void => undefined;
     const pushes = (): Promise<null> => Promise.resolve(null);
@@ -477,14 +477,63 @@ describe('a push of the row ahead', () => {
     const { challengeHost } = (await import(/* @vite-ignore */ hostFile)) as {
       challengeHost: (
         problem: unknown,
-        page: { places: () => null; moved: () => void },
-      ) => { reach: unknown; pushes?: unknown; pushed?: unknown };
+        page: {
+          places: () => Cell[] | null;
+          moved: () => void;
+          pushed: (moves: PushMove[]) => void;
+        },
+      ) => {
+        reach: unknown;
+        pushes?: (movers: number[], direction: Cell) => Promise<unknown>;
+        pushed?: (moves: PushMove[], solved: boolean[]) => void;
+      };
     };
-    const host = challengeHost({}, { places: () => null, moved });
+    // the plan's worked example as a snapshot: [A][B][ ][C][ ][ ], no goals
+    const unit = (x: number): unknown => ({
+      shape: x + 1,
+      name: String(x),
+      color: '#808080',
+      cells: [[0, 0]],
+      at: [x, 0],
+    });
+    const row = {
+      size: [6, 1],
+      floor: [0, 1, 2, 3, 4, 5].map((x) => [x, 0]),
+      pieces: [unit(0), unit(1), unit(3)],
+      goals: [],
+      rules: { nestedSlides: true, partialNested: false, verticalMoves: false },
+    };
+    let shown: Cell[] | null = [
+      [0, 0, 0],
+      [1, 0, 0],
+      [3, 0, 0],
+    ];
+    const made: PushMove[][] = [];
+    const host = challengeHost(row, {
+      places: () => shown,
+      moved,
+      pushed: (moves) => made.push(moves),
+    });
     expect(typeof host.reach).toBe('function');
-    expect(host.pushes).toBeUndefined();
-    expect(host.pushed).toBeUndefined();
-    expect(pushesOn(host)).toBe(false);
+    expect(pushesOn(host)).toBe(true);
+    // the rules' lengths, every move unmarked (the page asks the goal itself)
+    // board.ts's PushAnswer, which these tests cannot import either
+    const answer = (await host.pushes?.([0], [1, 0, 0])) as {
+      lengths: { moves: (PushMove & { solved: boolean })[] }[];
+      refused: string;
+    } | null;
+    expect(
+      answer?.lengths.map((l) => l.moves.map((m) => ({ movers: m.movers, by: m.by }))),
+    ).toEqual(LENGTHS);
+    expect(answer?.lengths.flatMap((l) => l.moves.map((m) => m.solved))).not.toContain(true);
+    expect(answer?.refused).toBe('A piece would be pushed into a wall.');
+    // the moves go to the page, which logs them
+    host.pushed?.(LENGTHS[1] ?? [], [false, false, false]);
+    expect(made).toEqual([LENGTHS[1]]);
+    // nothing moves once the game is solved, and a group the rules do not push is none
+    expect(await host.pushes?.([0, 1], [1, 0, 0])).toBeNull();
+    shown = null;
+    expect(await host.pushes?.([0], [1, 0, 0])).toBeNull();
   });
 
   it('runs straight along one axis, or is no push', () => {
