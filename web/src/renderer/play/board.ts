@@ -209,6 +209,8 @@ interface Drag {
   push: { moves: Move[]; solved: boolean[] } | null;
   /** The pieces the push drew (put back when it no longer moves them). */
   pushDrawn: number[];
+  /** The way of the push shown, held while the pointer stays within 45 degrees of it; null for none. */
+  pushDir: [number, number] | null;
 }
 
 export class PlayBoard extends BoardShell<Drag> {
@@ -713,6 +715,7 @@ export class PlayBoard extends BoardShell<Drag> {
       asking: 0,
       push: null,
       pushDrawn: [],
+      pushDir: null,
     };
     this.drag = d;
     g.classList.add('drag');
@@ -873,8 +876,10 @@ export class PlayBoard extends BoardShell<Drag> {
   // the push made if let go there in `d.push`
   private pushFor(d: Drag, pointer: [number, number]): Map<number, [number, number]> {
     d.push = null;
+    const held = d.pushDir;
+    d.pushDir = null;
     const none = new Map<number, [number, number]>();
-    const aimed = pushAim(pointer);
+    const aimed = pushAim(pointer, held);
     const groups = d.groups ?? [];
     if (!pushesOn(this.host) || aimed === null) {
       return none;
@@ -916,6 +921,7 @@ export class PlayBoard extends BoardShell<Drag> {
         })),
         solved: length.moves.map((m) => m.solved),
       };
+      d.pushDir = dir;
     }
     return pushDrawn(
       group.movers,

@@ -548,6 +548,16 @@ describe('a push of the row ahead', () => {
     expect(pushAim([0.01, 0])).toBeNull();
   });
 
+  it('keeps a push shown while the pointer stays within 45 degrees of its way', () => {
+    // a drift of 1.2 cells on a 3.5-cell drag: no push to start, kept once shown
+    expect(pushAim([3.5, 1.2])).toBeNull();
+    expect(pushAim([3.5, 1.2], [1, 0])).toEqual({ dir: [1, 0], along: 3.5 });
+    expect(pushAim([-1.5, 3], [0, 1])).toEqual({ dir: [0, 1], along: 3 });
+    // past the diagonal, or turned back: the strict band decides again
+    expect(pushAim([2, 2.1], [1, 0])).toBeNull();
+    expect(pushAim([-2, 0.1], [1, 0])).toEqual({ dir: [-1, 0], along: 2 });
+  });
+
   it('starts at the end of the straight run from where the drag began', () => {
     // the L of stops: two along the row, then up
     const has = stopsIn([{ by: [1, 0, 0] }, { by: [2, 0, 0] }, { by: [2, 1, 0] }]);

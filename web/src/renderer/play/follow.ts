@@ -148,12 +148,23 @@ export function pushesOn(host: { pushes?: unknown; pushed?: unknown }): boolean 
  * The way the pointer at `pointer` (in cells from where the drag began, not
  * whole ones) runs, for a push: one step `dir` along the axis it went
  * further on and how far along it, `along`; null while it has hardly moved
- * or when it is half a cell or more off that axis (no straight drag).
+ * or when it is half a cell or more off that axis (no straight drag). While
+ * a push is shown, `held` is its way: the push is kept as long as the
+ * pointer stays nearer that axis than the other (within 45 degrees of it),
+ * so a hand that drifts a little on a long drag does not lose it.
  */
 export function pushAim(
   pointer: readonly [number, number],
+  held: readonly [number, number] | null = null,
 ): { dir: [number, number]; along: number } | null {
   const [px, py] = pointer;
+  if (held !== null) {
+    const ahead = px * held[0] + py * held[1];
+    const aside = Math.abs(px * held[1] + py * held[0]);
+    if (ahead >= STILL && aside < ahead) {
+      return { dir: [held[0], held[1]], along: ahead };
+    }
+  }
   const onX = Math.abs(px) >= Math.abs(py);
   const along = Math.abs(onX ? px : py);
   const across = Math.abs(onX ? py : px);

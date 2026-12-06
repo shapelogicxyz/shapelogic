@@ -10,6 +10,7 @@
 
 import heart8V1 from './puzzles/heart8-v1.json' with { type: 'json' };
 import testNestedV1 from './puzzles/test-nested-v1.json' with { type: 'json' };
+import testPushV1 from './puzzles/test-push-v1.json' with { type: 'json' };
 import { puzzleVersion, sameGame } from './snapshot.ts';
 import type { ProblemSnapshot, PuzzleSnapshot } from './snapshot.ts';
 
@@ -32,9 +33,10 @@ export interface Challenge {
 export const SNAPSHOTS: readonly PuzzleSnapshot[] = [
   heart8V1 as PuzzleSnapshot,
   testNestedV1 as PuzzleSnapshot,
+  testPushV1 as PuzzleSnapshot,
 ];
 
-/** The challenges: the three boards of Minoru Abe's 8 Heart, and the specs' test challenge. */
+/** The challenges: the three boards of Minoru Abe's 8 Heart, the specs' test challenge, and a small board for trying pushes. */
 export const CHALLENGES: readonly Challenge[] = [
   {
     id: 'heart8-b1',
@@ -63,6 +65,17 @@ export const CHALLENGES: readonly Challenge[] = [
     puzzle: 'test-nested-v1-bcb1e0189c0f10a8',
     problemUid: '3f8898e56e9f5844',
     title: 'Test: a cup and a heart',
+    recordLimit: 5,
+    test: true,
+  },
+  {
+    // test-nested's board with a column on the right and a row below: a copy
+    // of the cup and its piece on the right, and two more in the new row,
+    // turned to face each other; the goal is test-nested's
+    id: 'test-push',
+    puzzle: 'test-push-v1-34f8ea1518e54d43',
+    problemUid: '73e93748ad5f6773',
+    title: 'Test: pushing rows',
     recordLimit: 5,
     test: true,
   },
