@@ -597,7 +597,7 @@ Files in `web/src/challenge/`:
 - `dialog.ts`: `SolveDialog`, the congratulations dialog (a modal `<dialog>`, Esc is Skip): the moves and the solve time (the only place the page shows it), what became of the solve (being sent, its rank, out of reach with Retry, refused, past the record limit), the name field and Save name once recorded, Download my moves, See the leaderboard.
 - `env.d.ts`: the page's build-time constants (`challenge.vite.config.ts`'s `define`: the test challenge, the API's origin, the page's version).
 - `goals.json`: the `/challenge/` cards' goal pictures (`tools/challenge-goals.ts`: the play page's Show goal taken in Chrome; each file's size and SHA-256, and the look's it was drawn in), read by `site/src/pages/challenge/index.astro`.
-- `host.ts`: the page's side of `renderer/play/board.ts`: `boardModel` (the board drawn from the snapshot in the version's look, no goals, no names), `goalBoard` (Show goal's board: every piece on its goal), `boardPicture`, `boardBorder`, `challengeHost` (a `BoardHost` whose `reach` is the rules' at once, stops unmarked: the page asks the goal after a move).
+- `host.ts`: the page's side of `renderer/play/board.ts`: `boardModel` (the board drawn from the snapshot in the version's look, no goals, no names), `goalBoard` (Show goal's board: every piece on its goal), `boardPicture`, `boardBorder`, `challengeHost` (a `BoardHost` whose `reach` is the rules' at once, stops unmarked: the page asks the goal after a move; no `pushes`, so no drag there pushes a row).
 - `index.html`, `main.ts`: the challenge page (`/challenge/play/?c=<id>`, built into `site/public/challenge/play/` by `tools/build-challenge.ts`): its markup and CSP (`connect-src` the API's origin, written at build), and the entry that finds `?c=` (an unknown id links to `/challenge/`) and `&replay=` (`replay.ts`); its imports reach no shell, Solver, document or engine module (`tests/unit/challenge/imports.test.ts`).
 - `layout.ts`: `PageLayout`, where the play page's parts go for the screen (stage 11): wide (the buttons beside the board), upright (a phone or a narrow window: the counter and Menu above the board, the goal under it), sideways (a phone: the board alone, the counter and Menu over the tray's top corners, the goal in the menu); the menu, a modal `<dialog>` the parts are moved into (Undo, Redo, Restart, the notes); followed as the screen turns.
 - `look.ts`, `looks/`: a puzzle version's look (stage 11): its pieces', floor's and tray border's pictures as web-sized files in `site/public/challenge/puzzles/<name>/`, the manifest `looks/<name>.json` (`tools/challenge-look.ts` from the user's file, through the release engine; the source's and each file's SHA-256, checked by `tests/unit/challenge/look.test.ts`), `lookOf`, `lookFiles`; a presentation layer the rules never read; platform-free.
@@ -781,17 +781,17 @@ Files in `web/src/renderer/export/`:
 - `stl-dialogs.{ts,css}`, `stl-form.ts`, `stl-preview.ts`: the STL dialogs, their words and fields (DOM-free), the preview.
 
 Files in `web/src/renderer/play/`:
-- `board.{ts,css}`: a sliding board seen from above as SVG (decision 0039); `PlayBoardOptions` (the smallest cells, a prefix for the drawing's ids so two boards share a page: the challenge page's).
+- `board.{ts,css}`: a sliding board seen from above as SVG (decision 0039); `PlayBoardOptions` (the smallest cells, a prefix for the drawing's ids so two boards share a page: the challenge page's); a straight drag past the last stop pushes the row ahead only for a `BoardHost` with `pushes` and `pushed` (asked once per group and direction as the pointer first passes the end; the pieces drawn where the engine's moves take them, the `.pl-push` badge, `#playBoard[data-push]`).
 - `board-shell.ts`: `BoardShell`, what both boards share (the frame's resize, the pointer, a drag's end, a move's frame loop `animateFor`), `translate`, and `toggleButton` for the buttons beside them.
-- `follow.ts`: how a dragged piece follows the pointer (DOM-free).
-- `game.ts`: `GameOf`, a game's moves and place in them (DOM-free).
+- `follow.ts`: how a dragged piece follows the pointer, and a push's pure parts: `pushesOn`, `pushAim`, `straightRun`, `pushAt` (the length nearest the pointer, more than half a cell past the one before), `pushDrawn`, `pushText` (DOM-free).
+- `game.ts`: `GameOf`, a game's moves and place in them; `madeAll`, a push's moves made one by one (DOM-free).
 - `goal-picture.ts`, `goal-places.ts`: the goal's picture for its own window, and what it is told.
 - `kind.ts`: `PlayKind`, what the workspace asks of a kind of puzzle.
 - `moves-file.ts`: the `.slmoves` file of a sliding game.
 - `outline.ts`: a set of cells' outline as one SVG path.
 - `room.ts`: where a board stands in its frame.
 - `saved-game.ts`: a game as the puzzle's file keeps it (a problem's `<play>`, `document.save`'s `play`): its moves file's text with `at`, the move shown (`savedGameText`, `savedGameAt`, `savedGameMoves`).
-- `sliding.ts`, `stacking.{ts,css}`: the two kinds (decisions 0039 and 0042).
+- `sliding.ts`, `stacking.{ts,css}`: the two kinds (decisions 0039 and 0042); the sliding kind's `pushes` (`sliding.playPush`) and Push Rows (prefs.ts's `playPushRows`, on by default).
 - `stack-board.{ts,css}`, `stack-game.ts`, `stack-look.ts`, `stack-moves-file.ts`: a stacking game's board, moves, drawing (DOM-free) and `.slmoves` file.
 - `workspace.{ts,css}`: the Play workspace (shown only for a sliding or stacking puzzle); its games saved with the puzzle (`Store.playSource`) and offered back the first time the tab is shown after a file with games opens (Restore, Start Over).
 

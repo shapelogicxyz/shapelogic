@@ -281,7 +281,7 @@ never to the auditor or the writer.
 ## Status
 
 - [x] Stage 0: this plan
-- [ ] Stage 1: worktree and scratch — Opus 5.5, low
+- [x] Stage 1: worktree and scratch — Opus 5.5, low
 - [x] Stage 2: engine: `sliding.playPush` (core, engine, API, tests) — Opus 5.5, high
   (2026-12-05; not committed). As planned, with one change to "The order":
   among the units whose way is free, a unit of several pieces goes before
@@ -299,7 +299,35 @@ never to the auditor or the writer.
   cases), without cycle grouping (the cup's mouth case refused), without
   groups first (the outline case refused).
 - [ ] Audit A: stage 2 — Fable 5.2, a fresh agent, high
-- [ ] Stage 3: the Play tab (front end) — Opus 5.5, high
+- [x] Stage 3: the Play tab (front end) — Opus 5.5, high
+  (2026-12-05; not committed). As planned, with these choices. The page
+  asks `sliding.playPush` when the pointer first passes the end of the
+  chosen group's straight run, once per group and direction for the drag,
+  not at the press: a call takes about 0.07 ms in the engine (0.3 ms at
+  most on the Klotski fixture, release build), so the answer is there long
+  before the pointer has gone the half cell a push needs, and an ordinary
+  drag costs no extra calls; a drag let go while a push is asked waits for
+  the answer (a quick flick pushes). Past the end the pieces are drawn
+  between lengths as `slide` draws them between stops (no jump at the half
+  cell), a length counting once the pointer is more than half a cell past
+  the one before. When no group can step that way (the dragged piece
+  touches the row), the push takes the group the drag would try first (the
+  piece alone; with Shift the carrying group). `BoardHost` gained
+  `pushes(movers, direction)` and `pushed(moves, solved)`, not
+  `pushes(piece, movers)`, since the direction is known when it asks.
+  Refusals show nothing (nothing moves, no badge): a reason on every drag
+  that overshoots into a wall would be noise. Push Rows is kept across
+  sessions as the setting `playPushRows` (prefs.ts, no row in the settings
+  dialog, as `imageSnap`); the other Play buttons are kept only for the
+  session. Its label says what a click does, as its neighbors' do:
+  "Stop Pushing Rows" while on, "Push Rows" while off. The badge reads
+  "Push 3 pieces: 3 moves" (", the goal" when the length ends on the goal),
+  the status line "Pushed 3 pieces: 3 moves"; `#playBoard[data-push]` holds
+  the moves while a push is drawn, for stage 4's spec. 7 new unit tests
+  (the challenge host has no `pushes`), one engine test
+  (`tests/engine/play-push.test.ts`); a scratch e2e check (not kept) pushed
+  the plan's worked example row, pulled back, went off the axis, let go
+  on the goal, undid and redid one move at a time, turned Push Rows off.
 - [ ] Stage 4: e2e, guide, decision 0039 amended — Fable 5.2, medium
 - [ ] Stage 5: the challenge page (only if the user decides so) — Opus 5.5, high
 
