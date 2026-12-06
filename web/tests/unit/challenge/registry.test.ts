@@ -65,6 +65,7 @@ describe('the challenges', () => {
       'heart8-b2',
       'heart8-b3',
       'test-nested',
+      'test-push',
     ]);
     for (const c of CHALLENGES) {
       expect(c.recordLimit, c.id).toBe(c.test === true ? 5 : 1000);

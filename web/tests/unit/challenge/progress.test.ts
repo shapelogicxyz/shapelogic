@@ -24,6 +24,7 @@ import {
   storageKey,
 } from '../../../src/challenge/progress.ts';
 import type { Progress } from '../../../src/challenge/progress.ts';
+import { push } from '../../../src/challenge/rules/play.ts';
 import {
   MAX_LOG,
   MAX_MS,
@@ -34,6 +35,7 @@ import {
 } from '../../../src/challenge/solve-format.ts';
 import type { Action } from '../../../src/challenge/solve-format.ts';
 import type { ProblemSnapshot } from '../../../src/challenge/snapshot.ts';
+import { placesAt } from '../../../src/renderer/play/game.ts';
 
 function testChallenge(): { challenge: Challenge; problem: ProblemSnapshot } {
   const challenge = challengeById('test-nested', true);
@@ -109,6 +111,67 @@ describe('progress', () => {
     }
     const v = await verify(record, challenge, problem);
     expect('reason' in v ? v : v.moves).toBe(3);
+  });
+
+  it('logs a push of a row as its moves, each the record floor after the one before, which the server accepts', async () => {
+    // the cup up alone; the Heart dragged left pushes the cup's piece ahead
+    // of it (the rules' push: the piece by 1, then the Heart by 2); the piece
+    // up into the Heart's pocket's place; the Heart left onto its goal
+    const cupUp = play([[1, 0, 6]]);
+    const pushed = push(problem, placesAt(cupUp.game), [0], [-1, 0]);
+    expect(pushed.lengths.map((l) => l.moves)).toEqual([
+      [
+        { movers: [2], by: [-1, 0] },
+        { movers: [0], by: [-2, 0] },
+      ],
+    ]);
+    const row: Action[] = [
+      [2, -1, 0],
+      [0, -2, 0],
+    ];
+    // the page makes a push's moves at one moment (page.ts's actAll)
+    let p = cupUp;
+    for (const a of row) {
+      p = act(problem, p, a, T0 + 1000);
+    }
+    expect(p.t).toEqual([0, 1000, 1000 + MIN_MOVE_MS]);
+    expect(countedMoves(p)).toBe(3);
+    // moves made at one moment as the game's first actions: from 0, the floor apart
+    let first = freshProgress(problem);
+    for (const a of [
+      [1, 0, 1],
+      [2, 0, 1],
+    ] as Action[]) {
+      first = act(problem, first, a, T0);
+    }
+    expect(first.t).toEqual([0, MIN_MOVE_MS]);
+    // the clock runs ahead of the game's time by the floor a pushed move, until a pause
+    expect(elapsed(first, T0)).toBe(MIN_MOVE_MS);
+    expect(elapsed(first, T0 + 5000)).toBe(5000);
+    p = act(problem, p, [2, 0, 1], T0 + 2000);
+    p = act(problem, p, [0, -4, 0], T0 + 3000);
+    expect(p.solved).toBe(true);
+    expect(countedMoves(p)).toBe(5);
+    const record = parseRecord({
+      format: 'shapelogic-challenge-solve',
+      version: 1,
+      challenge: challenge.id,
+      puzzle: challenge.puzzle,
+      app: '0.0.0+test',
+      log: p.log,
+      t: p.t,
+    });
+    if ('reason' in record) {
+      throw new Error(record.reason);
+    }
+    const v = await verify(record, challenge, problem);
+    expect('reason' in v ? v : v.moves).toBe(5);
+    // a log with the push's moves closer than the floor is refused
+    const quick = parseRecord({ ...record, t: [0, 1000, 1000 + MIN_MOVE_MS - 1, 2000, 3000] });
+    if ('reason' in quick) {
+      throw new Error(quick.reason);
+    }
+    expect(await verify(quick, challenge, problem)).toMatchObject({ reason: 'too_fast', at: 2 });
   });
 
   it('counts the moves as the record does: merges, Undo, Redo and Restart', () => {

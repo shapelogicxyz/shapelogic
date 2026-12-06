@@ -9,6 +9,12 @@
 // drawn part of the way to the next, so it moves with the pointer from the
 // first pixel and settles on the nearest stop when let go. And the points
 // of a move's route for the playback.
+//
+// A drag that runs straight past the last stop pushes the row ahead
+// (sliding.playPush): the engine gives each push length's moves; here is
+// only which length the pointer is at and where each piece is drawn there.
+
+import { movesText } from './game.ts';
 
 /** Whether the piece can be at a shift (x, y) from where the drag began. */
 export type Has = (x: number, y: number) => boolean;
@@ -125,6 +131,130 @@ export function groupFor(
     }
   }
   return -1;
+}
+
+/** A move of a push as the engine gives it (sliding.playPush). */
+export interface PushMove {
+  movers: readonly number[];
+  by: readonly number[];
+}
+
+/** Whether a board's host lets a drag push a row: only one that answers `pushes` and takes what it `pushed`. */
+export function pushesOn(host: { pushes?: unknown; pushed?: unknown }): boolean {
+  return typeof host.pushes === 'function' && typeof host.pushed === 'function';
+}
+
+/**
+ * The way the pointer at `pointer` (in cells from where the drag began, not
+ * whole ones) runs, for a push: one step `dir` along the axis it went
+ * further on and how far along it, `along`; null while it has hardly moved
+ * or when it is half a cell or more off that axis (no straight drag). While
+ * a push is shown, `held` is its way: the push is kept as long as the
+ * pointer stays nearer that axis than the other (within 45 degrees of it),
+ * so a hand that drifts a little on a long drag does not lose it.
+ */
+export function pushAim(
+  pointer: readonly [number, number],
+  held: readonly [number, number] | null = null,
+): { dir: [number, number]; along: number } | null {
+  const [px, py] = pointer;
+  if (held !== null) {
+    const ahead = px * held[0] + py * held[1];
+    const aside = Math.abs(px * held[1] + py * held[0]);
+    if (ahead >= STILL && aside < ahead) {
+      return { dir: [held[0], held[1]], along: ahead };
+    }
+  }
+  const onX = Math.abs(px) >= Math.abs(py);
+  const along = Math.abs(onX ? px : py);
+  const across = Math.abs(onX ? py : px);
+  if (along < STILL || across >= 0.5) {
+    return null;
+  }
+  return { dir: onX ? [Math.sign(px), 0] : [0, Math.sign(py)], along };
+}
+
+/** How many cells a group goes from where the drag began in a straight line `dir`, over its stops. */
+export function straightRun(has: Has, dir: readonly [number, number]): number {
+  let k = 0;
+  while (has((k + 1) * dir[0], (k + 1) * dir[1])) {
+    k++;
+  }
+  return k;
+}
+
+/**
+ * Which push the pointer `along` cells out is at, past a straight run of
+ * `run` cells with push lengths up to `last` (run + their number): the
+ * length nearest it (`run`: none, the ordinary drag's last stop) and how
+ * far toward the next it is drawn (under half a cell; never past `last`).
+ * A length counts once the pointer is more than half a cell past the one
+ * before, so pulling back below that gives the ordinary drag back. Null
+ * while the pointer is not past the run.
+ */
+export function pushAt(
+  along: number,
+  run: number,
+  last: number,
+): { length: number; part: number } | null {
+  if (along <= run) {
+    return null;
+  }
+  const length = Math.min(last, run + Math.max(0, Math.ceil(along - run - 0.5)));
+  const part = Math.max(-0.5, Math.min(length < last ? 0.5 : 0, along - length));
+  return { length, part };
+}
+
+/** Where each piece a push's moves move ends, as a shift in its layer: its moves' shifts added. */
+export function pushShifts(moves: readonly PushMove[]): Map<number, [number, number]> {
+  const out = new Map<number, [number, number]>();
+  for (const m of moves) {
+    for (const p of m.movers) {
+      const s = out.get(p) ?? [0, 0];
+      out.set(p, [s[0] + (m.by[0] ?? 0), s[1] + (m.by[1] ?? 0)]);
+    }
+  }
+  return out;
+}
+
+/**
+ * Where each piece is drawn at push length `length` (as pushAt gives it)
+ * and `part` of the way to the next: the dragged group's `movers` at the
+ * end of their straight run of `run` cells in `dir` when `length` is
+ * `run`, else each piece where that length's moves (`lengths[length - run
+ * - 1]`) take it. Pieces neither length moves are left out.
+ */
+export function pushDrawn(
+  movers: readonly number[],
+  dir: readonly [number, number],
+  run: number,
+  lengths: readonly (readonly PushMove[])[],
+  length: number,
+  part: number,
+): Map<number, [number, number]> {
+  const at = (l: number): Map<number, [number, number]> =>
+    l <= run
+      ? new Map(movers.map((m) => [m, [run * dir[0], run * dir[1]]]))
+      : pushShifts(lengths[l - run - 1] ?? []);
+  const here = at(length);
+  if (part === 0) {
+    return here;
+  }
+  const next = at(length + Math.sign(part));
+  const f = Math.abs(part);
+  const out = new Map<number, [number, number]>();
+  for (const p of new Set([...here.keys(), ...next.keys()])) {
+    const a = here.get(p) ?? [0, 0];
+    const b = next.get(p) ?? [0, 0];
+    out.set(p, [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f]);
+  }
+  return out;
+}
+
+/** What a push's moves do in words: "Push 3 pieces: 3 moves", or with `done` "Pushed …". */
+export function pushText(moves: readonly PushMove[], done: boolean): string {
+  const pieces = pushShifts(moves).size;
+  return `${done ? 'Pushed' : 'Push'} ${String(pieces)} ${pieces === 1 ? 'piece' : 'pieces'}: ${movesText(moves.length)}`;
 }
 
 /** The length of a route (its corner points, as shifts), in cells. */

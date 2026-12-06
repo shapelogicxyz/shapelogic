@@ -10,7 +10,11 @@
 // the host asks the engine where one move can take it, and the piece then
 // follows the pointer over those places (follow.ts), so the page works
 // out no move of its own. A move made again (Undo, Redo, the playback) is
-// drawn along its route.
+// drawn along its route. A drag straight past the last stop pushes the row
+// ahead when the host answers `pushes` (sliding.playPush; on the challenge
+// page the rules' port of it): the pieces are drawn where the engine's moves for
+// the length nearest the pointer take them, with a badge, and let go there
+// the moves are handed to the host.
 
 import './board.css';
 import type { BorderMaterial, ShapeImage } from '../../engine/api.generated.ts';
@@ -21,7 +25,21 @@ import { boardColor, contrast, dark, hex, light } from '../shell/piece-colors.ts
 import type { Rgb3 } from '../shell/piece-colors.ts';
 import { isDarkTheme } from '../shell/dark-theme.ts';
 import { borderColor, borderImage } from '../shell/tray-border.ts';
-import { aim, alongRoute, follow, groupFor, routeLength, slide, stopsIn } from './follow.ts';
+import {
+  aim,
+  alongRoute,
+  follow,
+  groupFor,
+  pushAim,
+  pushAt,
+  pushDrawn,
+  pushesOn,
+  pushText,
+  routeLength,
+  slide,
+  stopsIn,
+  straightRun,
+} from './follow.ts';
 import type { Has } from './follow.ts';
 import type { Cell, Move } from './game.ts';
 import { roundedOutline } from './outline.ts';
@@ -79,12 +97,27 @@ export interface ReachGroup {
   stops: { by: number[]; solved: boolean }[];
 }
 
+/** What a push of a group one way can do (sliding.playPush): each length past its straight run, nearest first. */
+export interface PushAnswer {
+  lengths: { by: number; moves: { movers: number[]; by: number[]; solved: boolean }[] }[];
+  /** Why the length after the last one cannot be pushed. */
+  refused: string;
+}
+
 /** What the board asks of the workspace. */
 export interface BoardHost {
   /** Where one move can take a piece now; null when no piece can be moved now. */
   reach(piece: number): Promise<ReachGroup[] | null>;
   /** A drag ended somewhere new: the move made, and whether it gives the goal. */
   moved(move: Move, solved: boolean): void;
+  /**
+   * What pushing the group `movers` one step `direction` at a time past its
+   * straight run does now; null for no push (Push Rows off). Without it
+   * a drag never pushes.
+   */
+  pushes?(movers: readonly number[], direction: Cell): Promise<PushAnswer | null>;
+  /** A drag ended on a push: its moves, one by one, and after each whether the position is the goal. */
+  pushed?(moves: Move[], solved: boolean[]): void;
 }
 
 const CELL_MIN = 14;
@@ -166,6 +199,18 @@ interface Drag {
   /** How far past it they are drawn, toward the pointer (under half a cell). */
   slide: [number, number];
   ended: boolean;
+  /** Where the pointer was last, in cells: a push's answer is drawn there. */
+  last: [number, number];
+  /** The pushes asked, by group and direction: the answer (null: none), undefined while asked. */
+  pushes: Map<string, PushAnswer | null | undefined>;
+  /** How many pushes are asked and not answered: a drag let go waits for them. */
+  asking: number;
+  /** The push the pieces are drawn at, made when let go there; null for none. */
+  push: { moves: Move[]; solved: boolean[] } | null;
+  /** The pieces the push drew (put back when it no longer moves them). */
+  pushDrawn: number[];
+  /** The way of the push shown, held while the pointer stays within 45 degrees of it; null for none. */
+  pushDir: [number, number] | null;
 }
 
 export class PlayBoard extends BoardShell<Drag> {
@@ -665,6 +710,12 @@ export class PlayBoard extends BoardShell<Drag> {
       shift: [0, 0],
       slide: [0, 0],
       ended: false,
+      last: [0, 0],
+      pushes: new Map(),
+      asking: 0,
+      push: null,
+      pushDrawn: [],
+      pushDir: null,
     };
     this.drag = d;
     g.classList.add('drag');
@@ -689,7 +740,7 @@ export class PlayBoard extends BoardShell<Drag> {
           this.step(d, target);
         }
         d.waiting = [];
-        if (d.ended) {
+        if (d.ended && d.asking === 0) {
           this.finish(d);
         }
       },
@@ -729,13 +780,24 @@ export class PlayBoard extends BoardShell<Drag> {
       d.waiting.push(target);
     } else {
       this.step(d, target);
-      this.finish(d);
+      // a push asked and not answered yet: let go when it is
+      if (d.asking === 0) {
+        this.finish(d);
+      }
     }
+  }
+
+  // the pieces follow the pointer: the ordinary drag, then past its
+  // straight run the push of the row ahead
+  private step(d: Drag, pointer: [number, number]): void {
+    d.last = pointer;
+    this.follows(d, pointer);
+    this.pushStep(d, pointer);
   }
 
   // the pieces follow the pointer, as far as they can go: to the stop
   // nearest it, and from there part of the way to the next toward it
-  private step(d: Drag, pointer: [number, number]): void {
+  private follows(d: Drag, pointer: [number, number]): void {
     const groups = d.groups ?? [];
     // twice at most: a group back where it began lets the pointer choose again
     for (let pass = 0; pass < 2; pass++) {
@@ -779,8 +841,157 @@ export class PlayBoard extends BoardShell<Drag> {
     }
   }
 
-  // the drag is over: a move, when the pieces ended somewhere new
+  // past the end of the drag's straight run, by more than half a cell: the
+  // row ahead pushed, every pushed piece drawn where the push's length
+  // nearest the pointer takes it and part of the way to the next, with the
+  // badge; back below that, the ordinary drag again. The engine is asked
+  // once for each group and direction, when the pointer first passes the
+  // end: its answer comes while the pointer still has half a cell to go.
+  private pushStep(d: Drag, pointer: [number, number]): void {
+    const ordinary = d.chosen < 0 ? [] : (d.groups?.[d.chosen]?.movers ?? []);
+    const was = d.pushDrawn;
+    const drawn = this.pushFor(d, pointer);
+    d.pushDrawn = [...drawn.keys()];
+    for (const [m, by] of drawn) {
+      const g = this.groups[m];
+      if (g !== undefined) {
+        g.classList.add('drag');
+        this.put(g, this.places[m] ?? [0, 0, 0], by);
+      }
+    }
+    // what the push drew and draws no longer goes back (the ordinary drag's own pieces are drawn by it)
+    for (const m of was) {
+      const g = this.groups[m];
+      if (g !== undefined && !drawn.has(m) && !ordinary.includes(m)) {
+        if (m !== d.piece) {
+          g.classList.remove('drag');
+        }
+        this.put(g, this.places[m] ?? [0, 0, 0], [0, 0]);
+      }
+    }
+    this.badge(d, pointer);
+  }
+
+  // where the push the pointer is at draws each piece (none: no push), and
+  // the push made if let go there in `d.push`
+  private pushFor(d: Drag, pointer: [number, number]): Map<number, [number, number]> {
+    d.push = null;
+    const held = d.pushDir;
+    d.pushDir = null;
+    const none = new Map<number, [number, number]>();
+    const aimed = pushAim(pointer, held);
+    const groups = d.groups ?? [];
+    if (!pushesOn(this.host) || aimed === null) {
+      return none;
+    }
+    // the group the drag chose; when none can go that way, the one it would
+    // try first (Shift: the carrying group)
+    const i = d.chosen >= 0 ? d.chosen : d.carry ? groups.length - 1 : 0;
+    const group = groups[i];
+    const has = d.has[i];
+    if (group === undefined || has === undefined) {
+      return none;
+    }
+    const { dir, along } = aimed;
+    const run = straightRun(has, dir);
+    // only straight from where the drag began, at the end of that run (the
+    // ordinary drag goes on round a corner when it can)
+    if (d.shift[0] !== run * dir[0] || d.shift[1] !== run * dir[1] || along <= run) {
+      return none;
+    }
+    const key = `${String(i)}:${String(dir[0])},${String(dir[1])}`;
+    if (!d.pushes.has(key)) {
+      this.askPush(d, key, group.movers, dir);
+      return none;
+    }
+    const answer = d.pushes.get(key) ?? null;
+    if (answer === null) {
+      return none;
+    }
+    const at = pushAt(along, run, run + answer.lengths.length);
+    if (at === null) {
+      return none;
+    }
+    const length = answer.lengths[at.length - run - 1];
+    if (length !== undefined) {
+      d.push = {
+        moves: length.moves.map((m) => ({
+          movers: [...m.movers],
+          by: [m.by[0] ?? 0, m.by[1] ?? 0, m.by[2] ?? 0],
+        })),
+        solved: length.moves.map((m) => m.solved),
+      };
+      d.pushDir = dir;
+    }
+    return pushDrawn(
+      group.movers,
+      dir,
+      run,
+      answer.lengths.map((l) => l.moves),
+      at.length,
+      at.part,
+    );
+  }
+
+  // the engine asked what pushing `movers` one way does; the drag drawn
+  // again when it answers, and let go then when it was meanwhile
+  private askPush(d: Drag, key: string, movers: readonly number[], dir: [number, number]): void {
+    const ask = this.host.pushes?.bind(this.host);
+    if (ask === undefined) {
+      return;
+    }
+    d.pushes.set(key, undefined);
+    d.asking++;
+    const answered = (a: PushAnswer | null): void => {
+      if (this.drag !== d) {
+        return;
+      }
+      d.asking--;
+      d.pushes.set(key, a);
+      this.step(d, d.last);
+      if (d.ended && d.asking === 0) {
+        this.finish(d);
+      }
+    };
+    void ask([...movers], [dir[0], dir[1], 0]).then(answered, () => {
+      answered(null);
+    });
+  }
+
+  // the badge over the pointer while a push is drawn: how many pieces it
+  // moves and how many moves that is, marked when it gives the goal
+  private badge(d: Drag, pointer: [number, number]): void {
+    let b = this.root.querySelector<HTMLElement>(':scope > .pl-push');
+    const push = d.push;
+    if (push === null) {
+      b?.remove();
+      delete this.root.dataset.push;
+      return;
+    }
+    if (b === null) {
+      b = document.createElement('div');
+      b.className = 'pl-push';
+      this.root.appendChild(b);
+    }
+    const goal = push.solved.at(-1) === true;
+    b.textContent = `${pushText(push.moves, false)}${goal ? ', the goal' : ''}`;
+    b.classList.toggle('goal', goal);
+    const r = this.root.getBoundingClientRect();
+    b.style.left = `${fmt(d.x0 + pointer[0] * this.sc - r.left)}px`;
+    // clear of the piece under the pointer: from the middle of its cell, over its top
+    b.style.top = `${fmt(d.y0 - (pointer[1] + 0.5) * this.sc - r.top)}px`;
+    this.root.dataset.push = String(push.moves.length);
+  }
+
+  // the drag is over: a move, when the pieces ended somewhere new, or the
+  // push drawn
   private finish(d: Drag): void {
+    const push = d.push;
+    if (push !== null && this.host.pushed !== undefined) {
+      this.endDrag();
+      this.host.pushed(push.moves, push.solved);
+      return;
+    }
     const group = d.chosen < 0 ? undefined : d.groups?.[d.chosen];
     const stop = group?.stops.find(
       (s) => s.by[0] === d.shift[0] && s.by[1] === d.shift[1] && (s.by[2] ?? 0) === 0,
@@ -798,5 +1009,7 @@ export class PlayBoard extends BoardShell<Drag> {
     for (const g of this.groups) {
       g.classList.remove('drag');
     }
+    this.root.querySelector(':scope > .pl-push')?.remove();
+    delete this.root.dataset.push;
   }
 }

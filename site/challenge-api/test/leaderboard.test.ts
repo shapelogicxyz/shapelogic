@@ -417,12 +417,14 @@ describe('GET /v1/leaderboard/all', () => {
       'heart8-b2',
       'heart8-b3',
       TEST.id,
+      'test-push',
     ]);
     expect(got.boards.map((b) => [b.total, b.offset, b.limit, b.rows.length])).toEqual([
       [1, 0, 10, 1],
       [0, 0, 10, 0],
       [0, 0, 10, 0],
       [12, 0, 10, 10],
+      [0, 0, 10, 0],
     ]);
     expect(got.boards[0]?.rows[0]).toMatchObject({ rank: 1, id: id(500), name: 'Abe' });
     for (const b of got.boards) {
@@ -450,7 +452,7 @@ describe('GET /v1/leaderboard/all', () => {
     const reply = await call('GET', `/v1/leaderboard/all?mine=${last},${id(500)},${id(7777)}`);
     expect(reply.status).toBe(200);
     const got = await reply.json<{ boards: Board[]; mine: unknown[] }>();
-    expect(got.boards).toHaveLength(4);
+    expect(got.boards).toHaveLength(5);
     // the twelfth is not among the ten rows shown; an id of no solve is left out
     expect(got.boards[3]?.rows.some((r) => r.id === last)).toBe(false);
     expect(got.mine).toEqual([
@@ -470,7 +472,7 @@ describe('GET /v1/leaderboard/all', () => {
       `${last},`,
       `${last},${last}`,
       `${last}&mine=${id(500)}`,
-      [1, 2, 3, 4, 5].map(id).join(','),
+      [1, 2, 3, 4, 5, 6].map(id).join(','),
       `${last}%20`,
     ]) {
       const bad = await call('GET', `/v1/leaderboard/all?mine=${mine}`);

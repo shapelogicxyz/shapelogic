@@ -2061,12 +2061,53 @@ def sliding_play(e):
     cells = {tuple(c["at"]): c["state"] for c in e.call("sliding.playStart", {"problem": p})["board"]["cells"]}
     check(cells[(2, 1, 0)] == "variable" and cells[(0, 0, 0)] == "fixed", f"the corridor {cells}")
 
+    # a push: on a row of four, the domino at the left pushes the unit into
+    # the free cell at the right end, its goal: the unit first, then the domino
+    e.call("document.new", {"grid": "sliding"})
+    one = e.call("shape.create", {"size": [1, 1, 1]})["shape"]
+    e.call("shape.setCells", {"shape": one, "tool": "fixed", "cells": [[0, 0, 0]]})
+    two = e.call("shape.create", {"size": [2, 1, 1]})["shape"]
+    e.call("shape.setCells", {"shape": two, "tool": "fixed", "cells": [[0, 0, 0], [1, 0, 0]]})
+    tray = e.call("sliding.addStartGoal", {"size": [4, 1]})["shape"]
+    p = e.call("problem.create")["problem"]
+    e.call("problem.setResult", {"problem": p, "shape": tray})
+    e.call("sliding.place", {"tray": tray, "problem": p, "piece": two, "at": [0, 0], "goal": False})
+    e.call("sliding.place", {"tray": tray, "problem": p, "piece": one, "at": [2, 0], "goal": False})
+    e.call("sliding.place", {"tray": tray, "problem": p, "piece": one, "at": [3, 0], "goal": True})
+    start = e.call("sliding.playStart", {"problem": p})
+    check(start["error"] is None, f"played {start}")
+    places = [x["at"] for x in start["pieces"]]
+    i_one = [x["piece"] for x in start["pieces"]].index(one)
+    i_two = 1 - i_one
+    push = e.call("sliding.playPush", {"problem": p, "places": places, "movers": [i_two],
+                                       "direction": [1, 0, 0], "rules": {"nestedSlides": True}})
+    check(push == {"lengths": [{"by": 1, "moves": [
+        {"movers": [i_one], "by": [1, 0, 0], "solved": True},
+        {"movers": [i_two], "by": [1, 0, 0], "solved": True}]}],
+        "refused": "A piece would be pushed into a wall."}, f"the push {push}")
+    push = e.call("sliding.playPush", {"problem": p, "places": places, "movers": [i_one], "direction": [-1, 0, 0]})
+    check(push["lengths"] == [] and "wall" in push["refused"], f"into the wall {push}")
+    e.fails("sliding.playPush", {"problem": p, "places": places, "movers": [i_one], "direction": [0, 0, 1]},
+            "invalid_argument")
+    e.fails("sliding.playPush", {"problem": p, "places": places, "movers": [0, 1], "direction": [1, 0, 0]},
+            "invalid_argument")
+    e.fails("sliding.playPush", {"problem": p, "places": places, "movers": [2], "direction": [1, 0, 0]},
+            "invalid_argument")
+    e.fails("sliding.playPush", {"problem": p, "places": places, "movers": [], "direction": [1, 0, 0]},
+            "invalid_params")
+    e.fails("sliding.playPush", {"problem": p, "places": places, "movers": [0], "direction": [1, 0]},
+            "invalid_params")
+    e.fails("sliding.playPush", {"problem": p, "places": places[:1], "movers": [0], "direction": [1, 0, 0]},
+            "invalid_argument")
+
     # other grids are not played
     e.call("document.new", {"grid": "bricks"})
     q = e.call("problem.create")["problem"]
     e.fails("sliding.playStart", {"problem": q}, "unsupported")
     e.fails("sliding.playReach", {"problem": q, "places": [], "piece": 0}, "unsupported")
     e.fails("sliding.playReplay", {"problem": q, "places": [], "moves": []}, "unsupported")
+    e.fails("sliding.playPush", {"problem": q, "places": [], "movers": [0], "direction": [1, 0, 0]},
+            "unsupported")
     e.fails("sliding.setLayout", {"problem": q, "goal": False, "places": []}, "unsupported")
 
 

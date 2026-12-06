@@ -4385,6 +4385,61 @@ export interface Methods {
     errors: 'not_found' | 'unsupported' | 'invalid_argument';
   };
   /**
+   * What a drag of a group past the last cell it can reach in a straight line does: it pushes the
+   * pieces in its way ahead of it, in that direction only, as one move per unit pushed (the slide
+   * search's moves, made one after another). A unit is a piece alone; with nested slides, pieces
+   * each of which needs the other to move first become the smallest group sliding.playReach gives
+   * that holds them all, and a group whose pieces all move by one distance is carried as one move.
+   * Each unit moves by the push's length less the gaps behind it, so the farther pieces take up
+   * the gaps. 'lengths' has each length past the group's straight free run, nearest first: 'by' is
+   * how far the group moves and 'moves' the moves that make it, front unit first and the group's
+   * last, each with whether the position after it is the goal. They end at the first length that
+   * cannot be pushed, and 'refused' says why: a piece would be pushed into a wall, or the pieces
+   * are interlocked so that no order of one move each makes the push. In the layer only, whatever
+   * 'rules' says of vertical moves. Refused (invalid_argument) with the reason when 'places' is no
+   * position of the problem's pieces, 'movers' is no group that moves as one there, or 'direction'
+   * is not one step in the layer. Changes nothing.
+   * (sliding.json)
+   */
+  'sliding.playPush': {
+    params: {
+      problem: ProblemId;
+      places: PlayPlaces;
+      /**
+       * The group dragged: a group sliding.playReach gives, its pieces in any order.
+       * @minItems 1
+       */
+      movers: number[];
+      /** One step in the layer: [1, 0, 0], [-1, 0, 0], [0, 1, 0] or [0, -1, 0]. */
+      direction: SlideShift;
+      rules?: PlayRules;
+    };
+    result: {
+      lengths: ({
+        /**
+         * How far the dragged group moves, in cells.
+         * @minimum 1
+         */
+        by: number;
+        /** @minItems 1 */
+        moves: ({
+          /**
+           * The pieces that move as one: the dragged group as given, else the carrying piece
+           * first.
+           * @minItems 1
+           */
+          movers: number[];
+          by: SlideShift;
+          /** The position after the move is the goal. */
+          solved: boolean;
+        })[];
+      })[];
+      /** Why the length after the last one cannot be pushed. */
+      refused: string;
+    };
+    errors: 'not_found' | 'unsupported' | 'invalid_argument';
+  };
+  /**
    * Makes a position a problem's starts (goal false) or its goals, replacing what that side had:
    * every piece marked where the position puts it (the Play workspace's Save position as Start and
    * as Goal). Refused (invalid_argument) with the reason when 'places' is no position of the
@@ -5667,6 +5722,7 @@ export const METHOD_NAMES = [
   'sliding.clone',
   'sliding.gridAdvice',
   'sliding.place',
+  'sliding.playPush',
   'sliding.playReach',
   'sliding.playReplay',
   'sliding.playStart',
