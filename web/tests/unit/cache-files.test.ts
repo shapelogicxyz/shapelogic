@@ -214,7 +214,7 @@ describe('the cache items', () => {
   );
 
   it('lists a search carried on as the relaxed puzzle’s as the mode’s, and the search it was made from as deleted by itself while its state names it (BTSLSV08, 09)', async () => {
-    // docs/SLIDE-RELAXED-SWITCH-PLAN.md: the full search (BTSLSV02) and the
+    // docs/PLAN_FINISHED/SLIDE-RELAXED-SWITCH-PLAN.md: the full search (BTSLSV02) and the
     // search carried on from it (BTSLSV08), whose state ends with the full
     // search still to delete: a byte of 1, its key, its ends' depths, its count
     const kept = search(f.slide, S1, 10);

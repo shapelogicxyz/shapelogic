@@ -1,6 +1,6 @@
 # Handoff: deferred part 7 (the Python module)
 
-Part 7 of docs/DEFERRED-PLAN.md, the last: the original's Python module
+Part 7 of docs/PLAN_FINISHED/DEFERRED-PLAN.md, the last: the original's Python module
 (`src/python`, `test/python`) ported over the new core as `python/`, with
 the original's names, so its scripts run unchanged; sliding and stacking
 puzzles solved through the solve session; part 6's imports, Puzzlecad

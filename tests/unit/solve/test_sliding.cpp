@@ -2838,7 +2838,7 @@ TEST_CASE("sliding: a solve with a window of levels says the ends met, not that 
   CHECK(note.find("no solution with") == std::string::npos);
 }
 
-// The same of the relaxed puzzle's search (docs/SLIDE-EFFICIENCY-PLAN.md,
+// The same of the relaxed puzzle's search (docs/PLAN_FINISHED/SLIDE-EFFICIENCY-PLAN.md,
 // checkpoint B, finding 4): the moves its two ends met after are the
 // relaxed puzzle's, which the board's are no fewer than, and the run says
 // so, here where the board takes 3 moves and the relaxed puzzle 2.

@@ -517,7 +517,7 @@ TEST_CASE("explorers: the movements of a take-apart", "[app][explorers]") {
 // orientation and holds the direction it left in where its place was. Such
 // a child showed the piece at that "place", and analysing it failed an
 // assertion (the orientation of a piece that is not there). Checkpoint E
-// of docs/CLEANUP-PLAN.md, under 11.9.
+// of docs/PLAN_FINISHED/CLEANUP-PLAN.md, under 11.9.
 TEST_CASE("explorers: a move that takes pieces out is not added", "[app][explorers]") {
   // the root of this burr's solution has pieces that slide out at once
   Document d = openFixture("SolidSixPieceBurrs.xmpuzzle");

@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The cell model of a slide search's board and its 64-bit rank
-// (shapelogic/solve/slide_cells.h; docs/SLIDE-EFFICIENCY-PLAN.md, stage 5):
+// (shapelogic/solve/slide_cells.h; docs/PLAN_FINISHED/SLIDE-EFFICIENCY-PLAN.md, stage 5):
 // which boards have one, and on those every arrangement has a rank of its
 // own that gives it back; the searches in ranked keys (stage 6), of the
 // relaxed puzzle (stage 7), and its path replayed on the board (stage 8);
 // a full search carried on as the relaxed puzzle's, its claims checked on
-// small boards (docs/SLIDE-RELAXED-SWITCH-PLAN.md, stage 1).
+// small boards (docs/PLAN_FINISHED/SLIDE-RELAXED-SWITCH-PLAN.md, stage 1).
 #include "sliding_test_helpers.h"
 
 #include "shapelogic/io/puzzle_file.h"
@@ -263,7 +263,7 @@ void compareRanked(const GridBoard& g, const SlideSearch& base, unsigned int thr
   CHECK(ranked.outcome == plain.outcome);
   REQUIRE(made.has_value() == path.has_value());
   // Ranked keys where they fit, not asked for by name (SlideSettings::
-  // rankedDefault; docs/SLIDE-RELAXED-SWITCH-PLAN.md, stage 11): the ranked
+  // rankedDefault; docs/PLAN_FINISHED/SLIDE-RELAXED-SWITCH-PLAN.md, stage 11): the ranked
   // search, under its name, where the search goes from both ends; else the
   // search in the keys it has, under the name it has. The same levels
   // either way.
@@ -310,7 +310,7 @@ void compareRanked(const GridBoard& g, const SlideSearch& base, unsigned int thr
 
 }  // namespace
 
-// Ranked keys in the level search (docs/SLIDE-EFFICIENCY-PLAN.md, stage 6):
+// Ranked keys in the level search (docs/PLAN_FINISHED/SLIDE-EFFICIENCY-PLAN.md, stage 6):
 // the same search in another key, so the same levels, level for level, from
 // either end, with every level kept or a window of them (whose path is made
 // of two halves, each ranked too).
@@ -432,7 +432,7 @@ struct RelaxedMoves {
 
 }  // namespace
 
-// The relaxed puzzle (docs/SLIDE-EFFICIENCY-PLAN.md, stage 7): over every
+// The relaxed puzzle (docs/PLAN_FINISHED/SLIDE-EFFICIENCY-PLAN.md, stage 7): over every
 // relaxed arrangement of small cell boards, the relaxed moves are the moves
 // of the arrangements each stands for (the board's own, every stop told
 // apart), the moves made backwards are those moves the other way, none
@@ -1537,7 +1537,7 @@ void tellCarried(const CarriedTally& t) {
 }  // namespace
 
 // A full search carried on as the relaxed puzzle's
-// (docs/SLIDE-RELAXED-SWITCH-PLAN.md, stage 1, "Why it is right"): the
+// (docs/PLAN_FINISHED/SLIDE-RELAXED-SWITCH-PLAN.md, stage 1, "Why it is right"): the
 // board's own search cut at every pair of depths short of its meeting, its
 // levels told relaxed, and the relaxed puzzle searched outward from them.
 // C1: no move leaves the searched region but from its edge. C2: the first
@@ -1934,7 +1934,7 @@ bool relaxedOfHolds(const GridBoard& g, int grid, RelaxedOfTally& t,
 }  // namespace
 
 // The identity the switch of a ranked search in one pass rests on
-// (docs/SLIDE-RELAXED-SWITCH-PLAN.md, stage 11; CellModel::relaxedOf): for
+// (docs/PLAN_FINISHED/SLIDE-RELAXED-SWITCH-PLAN.md, stage 11; CellModel::relaxedOf): for
 // every arrangement the board's cell model tells, its rank divided by the
 // values of the stops in the empty cells is the rank the relaxed puzzle's
 // search gives it, and dividing keeps the order. The two ranks come from
@@ -2088,7 +2088,7 @@ TEST_CASE("sliding: a rank without its stops is the relaxed puzzle's rank on 6 H
 }
 
 
-// The measurements of docs/SLIDE-RELAXED-SWITCH-PLAN.md ("What was
+// The measurements of docs/PLAN_FINISHED/SLIDE-RELAXED-SWITCH-PLAN.md ("What was
 // measured"), from the scratch copies of the user's files in tmp/, which
 // are no fixtures: run by hand from the repository's folder, by no suite.
 // About 18 minutes in the release build, a section at a time (Board 1 two,

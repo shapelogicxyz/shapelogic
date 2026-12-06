@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// The rules snapshot of a challenge puzzle (docs/CHALLENGE-PLAN.md, stage
+// The rules snapshot of a challenge puzzle (docs/PLAN_FINISHED/CHALLENGE-PLAN.md, stage
 // 1): from a puzzle file and its problems' uids, through the release
 // engine (sliding.playStart, sliding.tray, the problem's stored rules),
 // writes web/src/challenge/puzzles/<puzzle>.json (src/challenge/snapshot.ts

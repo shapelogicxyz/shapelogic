@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Makes this folder's fixtures: Tilted Square puzzles (decision 0045,
-docs/TILTED-SQUARE-PLAN.md stages F and G), made through the engine as the
+docs/PLAN_FINISHED/TILTED-SQUARE-PLAN.md stages F and G), made through the engine as the
 front end makes them.
 
 - `TriplePlay.xmpuzzle`: "Triple Play (IPP34)" by Goh Pit Khiam and Jerry

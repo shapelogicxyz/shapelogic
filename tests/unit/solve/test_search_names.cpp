@@ -496,7 +496,7 @@ TEST_CASE("search names: every option of the naming list changes a search's name
 
 // The relaxed puzzle's search is keyed by the relaxed ranks whether or not
 // ranked keys are asked for, so that option plays no part in the search
-// and none in its name (docs/SLIDE-EFFICIENCY-PLAN.md, checkpoint B,
+// and none in its name (docs/PLAN_FINISHED/SLIDE-EFFICIENCY-PLAN.md, checkpoint B,
 // finding 5): Efficiency mode asks for both, and must carry on a search
 // saved with the relaxed puzzle alone. Where the search is not the relaxed
 // puzzle's (a board that has none), the two options name it as ever, each

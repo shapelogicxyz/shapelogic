@@ -1,6 +1,6 @@
 # Handoff: deferred part 2 (sliding puzzles: the front end)
 
-Part 2 of docs/DEFERRED-PLAN.md: the original GUI's sliding screens
+Part 2 of docs/PLAN_FINISHED/DEFERRED-PLAN.md: the original GUI's sliding screens
 inventoried and written into docs/webui-spec.md (section 8), then built
 into the three workspaces: the start/goal editor (walls, starts, goals,
 the validity bar), the two trays and the walls in 3D, the sliding solver
@@ -140,7 +140,7 @@ All run on the final tree (2026-10-10, M-series Mac), in sequence:
 
 ## Brief for part 3
 
-Part 3 of docs/DEFERRED-PLAN.md, stacking and Panex in the core, the
+Part 3 of docs/PLAN_FINISHED/DEFERRED-PLAN.md, stacking and Panex in the core, the
 engine and `bt` (Opus 5.5, extra high effort; it may split into 3a:
 stacking and the stack search, 3b: Panex, blockpack and the saved
 searches): port `stacking.*`, `panex.*`, `blockpack.*` and their parts of

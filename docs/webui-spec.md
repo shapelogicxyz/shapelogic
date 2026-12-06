@@ -14,7 +14,7 @@ layout, workflows, wording and keyboard map are adopted, and so is its code
 (decision 0013, superseding "its code is not" of this paragraph's first
 version): its CSS, its shell and its card render functions become
 TypeScript modules over the engine's data, section by section
-([FRONTEND-PLAN.md](FRONTEND-PLAN.md), "The mockup as the basis"); its data
+([FRONTEND-PLAN.md](PLAN_FINISHED/FRONTEND-PLAN.md), "The mockup as the basis"); its data
 model, voxel operations, canvas renderer, fake solver and player are
 replaced by the engine and three.js. The mockup cites a separate spec (item
 ids such as "OQ-19", "C14") that is not published; where it is cited, the
@@ -1074,7 +1074,7 @@ the grids a puzzle converts to are `engine.info`'s `convertsTo`.
 ## 13. Tilted Square puzzles (decision 0045)
 
 Not in the mockup or the original: a mode of ShapeLogic's own, built in the
-stages of docs/TILTED-SQUARE-PLAN.md. A Tilted Square puzzle is a Brick
+stages of docs/PLAN_FINISHED/TILTED-SQUARE-PLAN.md. A Tilted Square puzzle is a Brick
 puzzle with a tray (`Snapshot.tray`, `state/tilted.ts`'s `isTilted`): a
 `width` by `height` tray of straight unit squares, each open or a wall,
 whose grid is turned by arctan(down/over). The turned cells wholly inside

@@ -83,7 +83,7 @@
 
 Work in `/Users/colin/git/burr-tools-rotations/burrtools_alpha`; the original
 is `../burrtools_rotations`. Read AGENTS.md, docs/ARCHITECTURE.md,
-docs/PLAN.md (stage 2 details), this note, and decisions 0005 to 0007.
+docs/PLAN_FINISHED/PLAN.md (stage 2 details), this note, and decisions 0005 to 0007.
 
 **Scope** (`core/shapelogic/model/`, `core/shapelogic/io/`): port `puzzle.cpp`,
 `problem.cpp`, `solution.cpp`, `assembly.cpp`, the data part of

@@ -85,9 +85,9 @@ Nothing is "improved" while it is being ported.
 
 ## How work is organized
 
-The core was built in numbered stages (`docs/PLAN.md`), the app in its own
-(`docs/FRONTEND-PLAN.md`), and the deferred features in parts
-(`docs/DEFERRED-PLAN.md`); each of those stages ended with a hand-off
+The core was built in numbered stages (`docs/PLAN_FINISHED/PLAN.md`), the app in its own
+(`docs/PLAN_FINISHED/FRONTEND-PLAN.md`), and the deferred features in parts
+(`docs/PLAN_FINISHED/DEFERRED-PLAN.md`); each of those stages ended with a hand-off
 note in `docs/handoff/`. Today a piece of work ends with the gates of what
 it touched, the map lines and rules of `docs/ARCHITECTURE.md` it changes,
 and its plan's Done lines (`AGENTS.md`, "Finishing a piece of work").

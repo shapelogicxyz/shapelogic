@@ -159,7 +159,7 @@ sphere, rhombic and tetra-octa examples match on the harness.
 
 Work in `/Users/colin/git/burr-tools-rotations/burrtools_alpha`; the original
 is `../burrtools_rotations`. Read AGENTS.md, docs/ARCHITECTURE.md (the
-`solve` module), docs/PLAN.md (stage 3), decision 0009 and this note. Effort:
+`solve` module), docs/PLAN_FINISHED/PLAN.md (stage 3), decision 0009 and this note. Effort:
 extra high.
 
 **Scope.** Port onto the run layer, faithfully, the original's

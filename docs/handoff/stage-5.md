@@ -226,7 +226,7 @@ All four worth fixing there; the hotspot finding of stage 4 is fixed here.
 ## Brief for stage 6 (the app layer)
 Work in `/Users/colin/git/burr-tools-rotations/burrtools_alpha`; the original
 is `../burrtools_rotations`. Read AGENTS.md, docs/ARCHITECTURE.md (all of
-it: stage 6 builds on every module), docs/PLAN.md (stage 6),
+it: stage 6 builds on every module), docs/PLAN_FINISHED/PLAN.md (stage 6),
 docs/webui-spec.md and docs/core-api.md (sections 1 to 4 and 7: what the
 app layer must offer the engine), decisions 0003, 0004, 0005 and 0006, and
 this note. Effort: high. If a separate audit of stage 5 has been done,

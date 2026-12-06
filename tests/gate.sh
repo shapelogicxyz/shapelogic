@@ -25,7 +25,7 @@
 #   site        just site-build (fails on the demo's hash until the demo
 #               is rebuilt for the version: just site-demo)
 #   dist        just app-dist --dir, just app-smoke
-#   challenge   the website challenge (docs/CHALLENGE-PLAN.md): just
+#   challenge   the website challenge (docs/PLAN_FINISHED/CHALLENGE-PLAN.md): just
 #               challenge-api-test, just challenge-e2e (needs just
 #               challenge-api-install and Google Chrome)
 #   burrtools   just burrtools-compare: speed and counts against upstream

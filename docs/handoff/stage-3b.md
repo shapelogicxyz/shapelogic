@@ -184,7 +184,7 @@ Elsewhere:
 
 Work in `/Users/colin/git/burr-tools-rotations/burrtools_alpha`; the original
 is `../burrtools_rotations`. Read AGENTS.md, docs/ARCHITECTURE.md (the
-`solve` and `model` modules), docs/PLAN.md (stage 4), decisions 0004, 0006,
+`solve` and `model` modules), docs/PLAN_FINISHED/PLAN.md (stage 4), decisions 0004, 0006,
 0007 and 0009, and this note. Effort: extra high. Before starting, PLAN.md
 recommends a separate high-effort audit of all of stage 3 (the diffs of
 3a and 3b, the gate results above, the deliberate differences); if the user

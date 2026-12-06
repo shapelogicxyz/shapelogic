@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // How long the challenge's rules take to replay a long game
-// (docs/CHALLENGE-PLAN.md, stage 2; src/challenge/rules/): a seeded random
+// (docs/PLAN_FINISHED/CHALLENGE-PLAN.md, stage 2; src/challenge/rules/): a seeded random
 // game of 20,000 moves on a challenge's board, replayed in plain Node, the
 // modules run as they are. The API Worker verifies a solve with the same
 // replay inside 10 ms of CPU, so this is the number to look at again after

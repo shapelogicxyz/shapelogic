@@ -1,6 +1,6 @@
 # Handoff: deferred part 5 (the STL meshes and exports)
 
-Part 5 of docs/DEFERRED-PLAN.md: the original's STL meshes ported to the
+Part 5 of docs/PLAN_FINISHED/DEFERRED-PLAN.md: the original's STL meshes ported to the
 core (the cube grids' chamfer table, the Minkowski mesher on Manifold
 3.5.2, the sphere grid's balls at the export's parameters, the merge of
 coplanar faces, the binary and text file), the engine's `export.*`
@@ -247,7 +247,7 @@ All on the final core and engine (2026-10-12, M-series Mac):
 
 ## Brief for part 6
 
-Part 6 of docs/DEFERRED-PLAN.md, the imports, the Puzzlecad export and
+Part 6 of docs/PLAN_FINISHED/DEFERRED-PLAN.md, the imports, the Puzzlecad export and
 grid conversion (Opus 5.5, high effort): port `ps3dloader` (PuzzleSolver3D
 files, 129 lines), `scadloader` (Puzzlecad `.scad`: load and
 `saveOpenScadPuzzle`, cube grid only, as the original's message says;

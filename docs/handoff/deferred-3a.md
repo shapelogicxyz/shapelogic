@@ -1,6 +1,6 @@
 # Handoff: deferred part 3a (stacking and Panex: the core and `bt`)
 
-Part 3 of docs/DEFERRED-PLAN.md, its first half: the original's stacking
+Part 3 of docs/PLAN_FINISHED/DEFERRED-PLAN.md, its first half: the original's stacking
 puzzles ported into the core (rod sets and stacks modeled, the Stacking
 Solver's search, the Panex search with its saved searches, blockpack),
 solved through the solve session and played in transfers, carried in the
@@ -205,7 +205,7 @@ Not fixed in `../burrtools_rotations` (never modified).
 
 ## Brief for part 3b
 
-Part 3b of docs/DEFERRED-PLAN.md (Opus 5.5, extra high effort): the
+Part 3b of docs/PLAN_FINISHED/DEFERRED-PLAN.md (Opus 5.5, extra high effort): the
 document's stacking commands and the engine.
 - **The document**, from the GUI's callbacks (`mainwindow_rods.cpp`,
   `mainwindow.cpp`'s stacking branches): rod sets (new, delete keeping at

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// The challenge page's solves recorded (docs/CHALLENGE-PLAN.md, stage 6),
+// The challenge page's solves recorded (docs/PLAN_FINISHED/CHALLENGE-PLAN.md, stage 6),
 // in Google Chrome over a --test build that calls the specs' own API
 // (playwright.challenge.config.ts: `wrangler dev --local`, a scratch
 // state, the test challenge allowed): a solve sent and ranked, the

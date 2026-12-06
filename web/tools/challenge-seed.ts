@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // Three recorded solves of the test challenge put straight into a local
-// challenge API's D1 and R2 (docs/CHALLENGE-PLAN.md, stage 7), for the
+// challenge API's D1 and R2 (docs/PLAN_FINISHED/CHALLENGE-PLAN.md, stage 7), for the
 // leaderboard's spec (tests/challenge/leaderboard.spec.ts, through
 // challenge-api-server.ts) and for trying the pages with `just
 // challenge-dev` (`just challenge-seed`). Each is a real 5-move solve of

@@ -431,13 +431,13 @@ guide give:
 
 Steps 2 and 3 are one switch in this plan (Efficiency mode's Continue).
 Offering them apart, and at the moment the disk fills, is
-docs/SLIDE-SWITCH-PLAN.md's work, rewritten by stage 9 as the next section
+docs/PLAN_REVIEW/SLIDE-SWITCH-PLAN.md's work, rewritten by stage 9 as the next section
 says.
 
 ## The direction after this plan
 
 Settled with the user on 2026-12-02, for the work that follows this plan
-(stage 11, then docs/SLIDE-SWITCH-PLAN.md rewritten). Nothing here is
+(stage 11, then docs/PLAN_REVIEW/SLIDE-SWITCH-PLAN.md rewritten). Nothing here is
 built by stages 1 to 10, but two of the answers wait on data this plan
 gathers (audit A, stage 8).
 
@@ -505,7 +505,7 @@ gathers (audit A, stage 8).
    and Continue.
 
 **The order to build.** This plan as written; then stage 11; then
-docs/SLIDE-SWITCH-PLAN.md rewritten around these answers (stage 9 does the
+docs/PLAN_REVIEW/SLIDE-SWITCH-PLAN.md rewritten around these answers (stage 9 does the
 rewrite of its text; the plan stays on hold until it is run). What changes
 in it: "Start Over in Efficiency Mode" goes on a board with the relaxed
 puzzle (a late switch costs little and bounds better); "Free Disk and
@@ -592,7 +592,7 @@ stage that wrote the code at issue, never to the auditor or the writer.
 - [x] Stage 8: rehearsal at scale; the forecast — Opus 5.5, medium
 - [x] Audit C: stages 7 and 8; go or no-go — Fable 5.2, a fresh agent, high
 - [x] Stage 9: decision record, docs, SLIDE-SWITCH-PLAN amended — Opus 5.5, medium
-- [ ] Stage 10: the user's run on the saved search — the user
+- [x] Stage 10: the user's run on the saved search — the user (through the CLI, 2026-12-04)
 - [x] Stage 11: optimized paths in compact keys; the switch as one pass (core, CLI, docs) — Fable 5.2, high
 - [x] Audit D: stage 11 — Opus 5.5, a fresh agent, `/code-review high`
 
@@ -660,7 +660,7 @@ sent as they are, with only the `<...>` filled in.
 ### The shared preamble (first in every prompt)
 
 ```
-You are running <step name> of the plan docs/SLIDE-RELAXED-SWITCH-PLAN.md,
+You are running <step name> of the plan docs/PLAN_FINISHED/SLIDE-RELAXED-SWITCH-PLAN.md,
 in the git worktree /Users/colin/git/shapelogic/feature_slide-relaxed-switch
 (branch feature/slide-relaxed-switch). Use absolute paths into the worktree
 for every command and file.
@@ -698,7 +698,7 @@ Rules:
   your report instead of going on.
 - When done: tick your step in the plan's Status and write its
   "Done (<date>): ..." paragraph as the stages of
-  docs/SLIDE-OFFLOAD-EFFICIENCY-PLAN.md do (what was built, the tests,
+  docs/PLAN_REVIEW/SLIDE-OFFLOAD-EFFICIENCY-PLAN.md do (what was built, the tests,
   each run with its result and time, what was not tested and why). Add an
   ARCHITECTURE.md map line for each file added.
 
@@ -764,7 +764,7 @@ says: its Work, its Tests, its Done when.` with the lines below added.
   sends, npm run record in web/.`
 - **Stage 8**: `Use the worktree's release CLI
   (build/release/cli/shapelogic_cli, rebuilt with just build release), as
-  docs/SLIDE-EFFICIENCY-PLAN.md's runs did: -d -q --solver sliding -o 0
+  docs/PLAN_FINISHED/SLIDE-EFFICIENCY-PLAN.md's runs did: -d -q --solver sliding -o 0
   --nested-slides --optimized-paths, --slide-max-depth to stop, each
   run's own SHAPELOGIC_SLIDE_DIR, one run at a time, the disk measured
   with du every 5 s. The runs take about three and a half hours in all: tell the
@@ -3080,7 +3080,7 @@ Manager (listed there).
   place, as the repo does).
 - `docs/ARCHITECTURE.md`: the sliding section's rules ("a relaxed window
   search is never made from ...") rewritten; map lines.
-- `docs/SLIDE-SWITCH-PLAN.md`: amended in place for what this plan
+- `docs/PLAN_REVIEW/SLIDE-SWITCH-PLAN.md`: amended in place for what this plan
   changed, and rewritten around "The direction after this plan": its
   model (the search type apart from the storage) and its five answers
   become that plan's design, as that section's "The order to build" says;
@@ -3095,7 +3095,7 @@ Manager (listed there).
 - The guide gets a short "Which search to use" under the sliding puzzle
   type: the table and the four steps of "How the search types fit
   together", in the guide's words.
-- `docs/SLIDE-EFFICIENCY-PLAN.md`: one line under its stage 7 and stage
+- `docs/PLAN_FINISHED/SLIDE-EFFICIENCY-PLAN.md`: one line under its stage 7 and stage
   10 records pointing here (history is not rewritten).
 - The guide (`site/src/content/docs/docs/puzzle-types/sliding.md`,
   `solver-tab.md`, `command-line.md`): carrying a full search on in
@@ -3130,7 +3130,7 @@ Done (2026-12-04): as planned; nothing of the code changed.
 - `docs/ARCHITECTURE.md`: the slide rules cite 0053; the wall's rule says R3's
   condition; the map lines name decision 0053 in place of this plan (464
   lines besides the map, as before: one rule grew, no line added).
-- `docs/SLIDE-SWITCH-PLAN.md` rewritten around "The direction after this
+- `docs/PLAN_REVIEW/SLIDE-SWITCH-PLAN.md` rewritten around "The direction after this
   plan": the model (Relaxed a third type and a box; the storage never a
   type; the Efficiency mode box read as Relaxed with newest moves only),
   the five answers with the data, the stages reworked (1 parts by
@@ -3161,7 +3161,7 @@ Done (2026-12-04): as planned; nothing of the code changed.
   puzzle's" with the switch's, `wall:`, `freed:` and carry check's lines;
   the deletion in "A window of levels"; the JSON's `carriedFrom`, `wall`,
   `freed`).
-- `docs/SLIDE-EFFICIENCY-PLAN.md`: a "Later (2026-12-04)" line after its
+- `docs/PLAN_FINISHED/SLIDE-EFFICIENCY-PLAN.md`: a "Later (2026-12-04)" line after its
   stage 7 and stage 10 records. `docs/TEST-SUITES.md`: the two sliding rows
   (‡: the quick shards 66 to 69 s, the slow cases 298 s) and why `test-all`
   grew. `RELEASE_NOTES.md` untouched (a release's).
@@ -3303,6 +3303,19 @@ search away.
 **After.** Nothing to delete by hand. Board 1 has no uid: it shows as
 paused or solving throughout; if it ever does not, do not save the file,
 and tell the plan's coordinator.
+
+Done (2026-12-04): run through the CLI, not the app. The saved Board 1
+search (`slide-a331fd2424d070ab`, both ends 104 moves deep) was carried on
+as the relaxed puzzle's from move 208 in `slide-41a0908a6b7b1e3d`; the
+wall held (the goal end's first level, 105 deep: level 101 and the guard,
+level 100, both 0 + 0). Once the ends met, the full search deleted itself
+(913.37 GB freed), and the halves were joined: 212 moves from the start
+to the goal, the board's fewest at least 211 (at most 1 more than the
+fewest); 5,691 s for that run. The run was started without `--save`, so
+the 212 moves were not written to a file and are lost. A fresh
+Efficiency-mode run of Board 1 from the first move was then started with
+`--save`. The logs are in `tmp/real-convert/` (git-ignored): `convert2.log`
+for the run above, `start*.txt` for the start times.
 
 ## Stage 11: optimized paths in compact keys; the switch as one pass
 

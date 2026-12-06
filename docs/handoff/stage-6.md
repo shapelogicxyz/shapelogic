@@ -188,7 +188,7 @@ could let a run slip by unseen): they are in the stage 6 commit.
 ## Brief for stage 7 (the engine)
 Work in `/Users/colin/git/burr-tools-rotations/burrtools_alpha`; the original
 is `../burrtools_rotations`. Read AGENTS.md, docs/ARCHITECTURE.md (the
-app, mesh and solve sections above all), docs/PLAN.md (stage 7),
+app, mesh and solve sections above all), docs/PLAN_FINISHED/PLAN.md (stage 7),
 docs/core-api.md (all of it: stage 7 turns it into the API),
 docs/webui-spec.md, api/README.md, decisions 0003, 0004, 0010 and 0011,
 and this note. Effort: extra high for the API design, high for the

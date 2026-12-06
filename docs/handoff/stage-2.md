@@ -111,7 +111,7 @@ files exist.
 
 Work in `/Users/colin/git/burr-tools-rotations/burrtools_alpha`; the original
 is `../burrtools_rotations`. Read AGENTS.md, docs/ARCHITECTURE.md,
-docs/PLAN.md (stage 3 details), this note, and decisions 0004, 0005, 0007
+docs/PLAN_FINISHED/PLAN.md (stage 3 details), this note, and decisions 0004, 0005, 0007
 and 0008. Effort: extra high.
 
 **Size.** About 15,000 lines: `assembler.{h,cpp}` (470+350),

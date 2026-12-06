@@ -142,8 +142,9 @@ about 1.137 a move, so an end's levels about 1.29 apart.
 
 ## Rules for every stage
 
-1. Work only in the worktree; never in the main checkout (the user's app
-   runs from it). Never read outside `/Users/colin/git/shapelogic/`.
+1. Work only in the worktree (`/Users/colin/git/shapelogic/feature_slide-offload-efficiency`,
+   branch `feature/slide-offload-efficiency`; stage 3b); never in the main
+   checkout (the user's app runs from it). Never read outside `/Users/colin/git/shapelogic/`.
 2. American English; "the user" in repo files; engine changes are their own
    commit before the front end's; api/README.md "Adding a method" for API
    changes; ARCHITECTURE.md edited in place (prose capped at 500 lines).
@@ -170,6 +171,7 @@ about 1.137 a move, so an end's levels about 1.29 apart.
 - [x] Stage 1: window levels on the offload folder when the disk is full (core, CLI)
 - [x] Stage 2: the disk stop's sizes and the offer (core, engine, API, CLI)
 - [x] Stage 3: the offer in the app (front end)
+- [ ] Stage 3b: the worktree for stage 4: the existing `feature_slide-offload-efficiency`, or made again
 - [ ] Stage 4: measured on Board 1, decision 0051, the guide, the demo
 
 ## Stage 0: this plan
@@ -351,6 +353,23 @@ Runs: `just app-check` clean; `just app-test` 71 files, 712 tests, 30 s;
 `npx playwright test tests/e2e/cache.e2e.ts` 6 passed, 9 s. Not tested end
 to end: the dialog itself (no test board stops where moving would help:
 stage 2's note); its words and choices are unit-tested.
+
+## Stage 3b: the worktree for stage 4
+
+Stages 0 to 3 are committed and on main.
+- Use the existing worktree
+  `/Users/colin/git/shapelogic/feature_slide-offload-efficiency` (branch
+  `feature/slide-offload-efficiency`): it holds stage 4's work so far,
+  uncommitted (the decision record, ARCHITECTURE.md and the guide's
+  pages). Keep it; bring the branch to main's head before going on if
+  main has moved, without losing that work.
+- If the worktree is gone, make it from main:
+  `git -C /Users/colin/git/shapelogic/shapelogic worktree add /Users/colin/git/shapelogic/feature_slide-offload-efficiency -b feature/slide-offload-efficiency main`
+  (if the branch is still there, `worktree add` it without `-b`).
+- Build there: `just build` (dev), `just build release`, `just app-install`.
+- Stage 4 works only in that worktree, never in the main checkout. This
+  plan stays in the worktree's `docs/PLAN_REVIEW/`, where stage 4 keeps
+  its Status, until it is finished and moves to `docs/PLAN_FINISHED/`.
 
 ## Stage 4: measured on Board 1, decision 0051, the guide, the demo
 

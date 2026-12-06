@@ -1511,7 +1511,7 @@ def sliding_carried_on_as_relaxed(e):
     # a full search of a board that has the relaxed puzzle, paused with its
     # levels saved (budgets of a byte: out of disk at its first level): what
     # Continue in Efficiency mode would make of it, told before
-    # (docs/SLIDE-RELAXED-SWITCH-PLAN.md: carryOn relaxed, its depths, the
+    # (docs/PLAN_FINISHED/SLIDE-RELAXED-SWITCH-PLAN.md: carryOn relaxed, its depths, the
     # levels and the room), nothing written; then carried on so, its cuts in
     # the progress (slideCarriedFrom), to the board's path; the saved search,
     # no longer needed once the ends of the search made from it have met, is
@@ -2909,7 +2909,7 @@ def tilted_tray(e):
 @test
 def tilted_placements(e):
     """Every placement of a tilted tray (stage G of
-    docs/TILTED-SQUARE-PLAN.md): the boards the tray can give, and the job
+    docs/PLAN_FINISHED/TILTED-SQUARE-PLAN.md): the boards the tray can give, and the job
     that counts a problem's assemblies on each. Triple Play with its walls
     on the other diagonal: the best placement takes no pieces, others do."""
     e.call("document.new", {"grid": "bricks"})

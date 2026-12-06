@@ -1,6 +1,6 @@
 # Handoff: compact slide keys and nested slides from both ends
 
-The two stages of [docs/SLIDE-TWO-ENDS-PLAN.md](../SLIDE-TWO-ENDS-PLAN.md),
+The two stages of [docs/PLAN_FINISHED/SLIDE-TWO-ENDS-PLAN.md](../PLAN_FINISHED/SLIDE-TWO-ENDS-PLAN.md),
 core and CLI only. Stage A (decision 0032, committed as "Solver: a grid's
 slide keys number only the stops") put big boards of blocks on the level
 search. Stage B (decision 0033) searches nested slides from the start and

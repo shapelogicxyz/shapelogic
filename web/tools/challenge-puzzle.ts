@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// A challenge's puzzle file (docs/CHALLENGE-PLAN.md, stage 1): a copy of a
+// A challenge's puzzle file (docs/PLAN_FINISHED/CHALLENGE-PLAN.md, stage 1): a copy of a
 // puzzle with everything a solve saved in it thrown away, through the
 // release engine, so the bytes are the engine's own save. Each problem's
 // solve goes (solve.abort for one a file left paused, solve.reset for one

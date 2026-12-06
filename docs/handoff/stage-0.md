@@ -52,7 +52,7 @@
 
 Work in `/Users/colin/git/burr-tools-rotations/burrtools_alpha`; the original
 is `../burrtools_rotations`. Read AGENTS.md, docs/ARCHITECTURE.md,
-docs/PLAN.md (stage details 1 and 2), this note, and decisions 0005 to 0007.
+docs/PLAN_FINISHED/PLAN.md (stage details 1 and 2), this note, and decisions 0005 to 0007.
 
 **Stage 1, grids and symmetry** (`core/shapelogic/grid/`):
 - Port the grid types and voxel spaces from the original `src/lib/`:

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// The challenge page played (docs/CHALLENGE-PLAN.md, stage 4), in Google
+// The challenge page played (docs/PLAN_FINISHED/CHALLENGE-PLAN.md, stage 4), in Google
 // Chrome over a --test build (playwright.challenge.config.ts): the test
 // challenge's known solution dragged with the mouse, then with touch (no
 // Carry button since stage 11: look.spec.ts carries with Shift); Solved, the counter, no clock on

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// The challenge page's specs (tests/challenge/*.spec.ts, docs/CHALLENGE-PLAN.md):
+// The challenge page's specs (tests/challenge/*.spec.ts, docs/PLAN_FINISHED/CHALLENGE-PLAN.md):
 // `just challenge-e2e`. Google Chrome (Playwright's `chrome` channel, as
 // tools/build-demo.ts --check) over a --test build of the page
 // (out-challenge-test/, the test challenge in its registry) served by Vite's

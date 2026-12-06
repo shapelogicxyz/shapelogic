@@ -2,7 +2,7 @@
 
 An Electron + TypeScript application that drives `shapelogic_engine` over JSON-RPC
 (decisions 0003, 0012 and 0013), built in stages on Girish Sharma's mockup
-(`../docs/mockup/`). The plan is `../docs/FRONTEND-PLAN.md`; what exists is
+(`../docs/mockup/`). The plan is `../docs/PLAN_FINISHED/FRONTEND-PLAN.md`; what exists is
 the `web` section of `../docs/ARCHITECTURE.md`.
 
 **Status:** stage 8: the toolchain, the types generated from `../api/`,
@@ -141,7 +141,7 @@ Chrome (`--headed` shows it).
 ## The website's challenge page
 
 `just challenge-build` (`npm run challenge`, `tools/build-challenge.ts`)
-builds `src/challenge/` (docs/CHALLENGE-PLAN.md) into
+builds `src/challenge/` (docs/PLAN_FINISHED/CHALLENGE-PLAN.md) into
 `../site/public/challenge/play/` (served at
 shapelogic.xyz/challenge/play/?c=heart8-b1): the Play board over the
 challenge's TypeScript rules, no engine. Its `manifest.json` lists the

@@ -1,6 +1,6 @@
 # Handoff: deferred part 6 (the imports, the Puzzlecad export, grid conversion)
 
-Part 6 of docs/DEFERRED-PLAN.md: the original's PuzzleSolver3D and
+Part 6 of docs/PLAN_FINISHED/DEFERRED-PLAN.md: the original's PuzzleSolver3D and
 Puzzlecad loaders, its Puzzlecad writer and its grid converter ported to
 the core line for line; the document's imports, export and conversion;
 three engine methods; and the front end's File ▸ Import ▸ PuzzleSolver3D
@@ -213,7 +213,7 @@ All on the final core and engine (2026-10-12, M-series Mac):
 
 ## Brief for part 7
 
-Part 7 of docs/DEFERRED-PLAN.md, the Python bindings (Opus 5.5 medium, or
+Part 7 of docs/PLAN_FINISHED/DEFERRED-PLAN.md, the Python bindings (Opus 5.5 medium, or
 Sonnet 5.5 high): a `python/` module on pybind11 (FetchContent, pinned),
 built when `BT_PYTHON=ON` or when Python and pybind11 are found, binding
 the new core's public API with the original module's names

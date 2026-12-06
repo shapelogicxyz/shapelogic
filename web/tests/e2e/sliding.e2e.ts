@@ -1552,7 +1552,7 @@ test('a full search paused, carried on in Efficiency mode as the relaxed puzzle:
   const a = await launch({ callLog: log });
   const page = a.page;
   try {
-    // docs/SLIDE-RELAXED-SWITCH-PLAN.md, stage 7, on the heart that has the
+    // docs/PLAN_FINISHED/SLIDE-RELAXED-SWITCH-PLAN.md, stage 7, on the heart that has the
     // relaxed puzzle (the contract's sliding_carried_on_as_relaxed): a full
     // search with optimized paths, paused out of disk once both ends have a
     // move (budgets of a few hundred bytes, as the contract finds them)

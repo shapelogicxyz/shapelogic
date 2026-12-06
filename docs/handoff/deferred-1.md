@@ -1,6 +1,6 @@
 # Handoff: deferred part 1 (sliding puzzles: core, engine, CLI)
 
-Part 1 of docs/DEFERRED-PLAN.md: the original's sliding puzzles ported
+Part 1 of docs/PLAN_FINISHED/DEFERRED-PLAN.md: the original's sliding puzzles ported
 into the core, solved through the solve session, edited through the
 document and the engine's new `sliding.*` methods, solved by `bt` as
 burrTxt solved them, and compared with the original by a new `sliding`
@@ -265,7 +265,7 @@ this note and the plan. Where to look hardest:
 
 ## Brief for part 2 (after the audit)
 
-Part 2 of docs/DEFERRED-PLAN.md, the sliding front end: inventory the
+Part 2 of docs/PLAN_FINISHED/DEFERRED-PLAN.md, the sliding front end: inventory the
 original GUI's sliding branches first and write the screens into
 webui-spec.md, then build the tray editor (walls and floor), stamping on
 start and goal (`sliding.place`, `sliding.preview`, `sliding.clearAt`,

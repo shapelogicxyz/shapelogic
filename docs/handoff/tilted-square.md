@@ -1,6 +1,6 @@
 # Handoff: the Tilted Square mode, stages A to G
 
-The stages of [docs/TILTED-SQUARE-PLAN.md](../TILTED-SQUARE-PLAN.md),
+The stages of [docs/PLAN_FINISHED/TILTED-SQUARE-PLAN.md](../PLAN_FINISHED/TILTED-SQUARE-PLAN.md),
 decision 0045. A to E (geometry, document and engine, front end, drawing,
 rectangular trays) are described in the plan's Status and in
 docs/ARCHITECTURE.md; this note is Stage F's (fixture, guide and finish)

@@ -958,7 +958,7 @@ inline GridBoard groupOverLooseBoard() {
 }
 
 // A cell board on a grid of 3 where a move takes three moves to undo
-// (docs/SLIDE-RELAXED-SWITCH-PLAN.md, stage 1: R3 is false on it), three
+// (docs/PLAN_FINISHED/SLIDE-RELAXED-SWITCH-PLAN.md, stage 1: R3 is false on it), three
 // cells by two with three of them empty:
 //   . . W      W: a whole block; H: the heart, a domino in each pocket.
 //   . H H

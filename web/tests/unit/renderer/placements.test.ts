@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // The Placements dialog's words (decision 0045, stage G of
-// docs/TILTED-SQUARE-PLAN.md): what a board's row and the line over the
+// docs/PLAN_FINISHED/TILTED-SQUARE-PLAN.md): what a board's row and the line over the
 // list say of a fit as it runs and once it has ended, and the tray settings
 // that put the grid at a board.
 

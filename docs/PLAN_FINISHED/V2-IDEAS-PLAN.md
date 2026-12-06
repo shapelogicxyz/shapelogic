@@ -35,6 +35,13 @@ tests; rendering is flat shaded; old .xmpuzzle files are import only
 (shapes and piece counts, no solutions) and nothing writes XML. Rotation
 moves in disassembly and disk spill of the search are comments, not code.
 
+## Status
+
+Finished (2026-12-01): ideas 1, 2, 4 and 5 are done (by 2026-11-09, see
+each idea and the Summary); idea 3 was built on the unmerged branch
+`feature/v2-idea-3-cutting-plane-editor` (decision 0026) and skipped on
+2026-12-01, the user choosing not to use it. Nothing is left to build.
+
 ## The ideas
 
 ### 1. A generic bevel mesher as a new drawing and STL style
@@ -318,4 +325,5 @@ pointed elsewhere.
 
 Suggested order: 1 first (self-contained, no compatibility risk, builds
 the edge-loop geometry the others reuse), then 2's test, then 3 or 4 as
-user demand shows. Done by 2026-11-09: 1, 2, 4 and 5; 3 is left.
+user demand shows. Done by 2026-11-09: 1, 2, 4 and 5; 3 skipped on
+2026-12-01 (see the Summary).

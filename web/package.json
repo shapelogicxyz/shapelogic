@@ -2,7 +2,7 @@
   "name": "shapelogic",
   "version": "0.0.0",
   "private": true,
-  "description": "The web front end of ShapeLogic: Electron + TypeScript over shapelogic_engine (docs/FRONTEND-PLAN.md)",
+  "description": "The web front end of ShapeLogic: Electron + TypeScript over shapelogic_engine (docs/PLAN_FINISHED/FRONTEND-PLAN.md)",
   "homepage": "https://shapelogic.xyz",
   "license": "GPL-3.0-or-later",
   "type": "module",

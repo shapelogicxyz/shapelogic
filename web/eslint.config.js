@@ -64,7 +64,7 @@ export default defineConfig(
     },
   },
   {
-    // the challenge page (src/challenge/, docs/CHALLENGE-PLAN.md) runs in a
+    // the challenge page (src/challenge/, docs/PLAN_FINISHED/CHALLENGE-PLAN.md) runs in a
     // browser; its shared code, below, is held to more
     files: ['src/challenge/**/*.ts'],
     rules: {
@@ -76,7 +76,7 @@ export default defineConfig(
     },
   },
   {
-    // the challenge's shared code is platform-free (docs/CHALLENGE-PLAN.md):
+    // the challenge's shared code is platform-free (docs/PLAN_FINISHED/CHALLENGE-PLAN.md):
     // the page, Node's tests and the API Worker import it
     files: [
       'src/challenge/challenges.ts',

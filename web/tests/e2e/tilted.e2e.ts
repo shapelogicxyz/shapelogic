@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // A Tilted Square puzzle (decision 0045, stage C of
-// docs/TILTED-SQUARE-PLAN.md): made with File ▸ New, its board in the
+// docs/PLAN_FINISHED/TILTED-SQUARE-PLAN.md): made with File ▸ New, its board in the
 // Board section, the Tilt & tolerance section, walls drawn in the board's
 // views, a piece on the board's grid, and the Solver's options. A tray of
 // another width than height (stage E) is set with Keep square off. The

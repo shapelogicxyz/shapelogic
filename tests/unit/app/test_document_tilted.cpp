@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // A document with a tilted tray (decision 0045, stage B of
-// docs/TILTED-SQUARE-PLAN.md), and the fit of its every placement (stage G).
+// docs/PLAN_FINISHED/TILTED-SQUARE-PLAN.md), and the fit of its every placement (stage G).
 
 #include "shapelogic/app/document.h"
 #include "shapelogic/app/tray_edits.h"

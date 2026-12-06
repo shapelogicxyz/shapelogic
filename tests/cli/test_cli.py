@@ -512,7 +512,7 @@ def test_sliding() -> None:
               "needs --slide-window" not in r.stderr, r.stderr)
         # a search saved with every level kept, carried on in the mode: on this
         # board, which has the relaxed puzzle, as the relaxed puzzle's search
-        # (docs/SLIDE-RELAXED-SWITCH-PLAN.md), each end's newest levels written
+        # (docs/PLAN_FINISHED/SLIDE-RELAXED-SWITCH-PLAN.md), each end's newest levels written
         # again relaxed in a folder of the mode's own; the saved search is
         # left as it is, every file of it
         def folders() -> dict[str, list[tuple[str, int, int]]]:

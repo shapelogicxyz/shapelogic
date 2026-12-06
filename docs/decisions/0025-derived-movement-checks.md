@@ -1,6 +1,6 @@
 # 0025: Movement checks derived from the cells; the take-apart on every grid of polyhedra
 
-**Status:** accepted (idea 4 of docs/V2-IDEAS-PLAN.md);
+**Status:** accepted (idea 4 of docs/PLAN_FINISHED/V2-IDEAS-PLAN.md);
 `core/shapelogic/mesh/cell_sweep.h`,
 `core/shapelogic/solve/movement_checks.h`,
 `core/shapelogic/solve/movement_cache.h` (`MovementCacheDerived`),

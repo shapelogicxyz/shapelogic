@@ -1,0 +1,1267 @@
+# Plan: listing what changed since the last save
+
+## Context
+
+Written on 2026-12-04, in the worktree
+`/Users/colin/git/shapelogic/feature_slide-relaxed-switch` (branch
+`feature/resume-dialog`, at 460e1f6 with that branch's Resume work
+uncommitted), for the user's request, "level 2" of tracking changes since
+the last save: the engine keeps track of the important things that changed
+since the document was last saved or opened, so that the app can tell the
+user what changed and what would be lost. The list is shown in two places:
+
+1. the "Unsaved changes" question before a close, an Open or a New
+   (`web/src/renderer/shell/files.ts` `askSave`), which today says only
+   "The puzzle “X” has unsaved changes. Save before you …?";
+2. the mark after the puzzle's name at the top right
+   (`web/src/renderer/shell/topbar.ts` `render`: `<span class="dirty"
+   title="Unsaved changes">●</span>` inside `#fname`, drawn when
+   `store.unsaved`), as its tooltip, with a keyboard way to the same list.
+
+What matters most: solutions found (per problem, with their moves), a solve
+that finished or is paused (and whether the paused search saved on disk
+would be orphaned), problems added, removed or edited, shapes and colors
+edited, a sliding puzzle's start and goal, the notes, the settings stored
+in the file, a game in progress on the Play tab (with its count of moves),
+pictures added. Less: what only changes the view. The list must stay small
+however long the session and however many solutions a solve finds ("and
+4,200 more").
+
+**The user's decision on the Play tab's games** (2026-12-04): "An
+in-progress game absolutely needs to be part of the recovery file, and it
+would be very nice to be able to tell the user that one of the changes not
+saved yet is a play game in progress with X number of moves made." So the
+engine holds each problem's game as it is played (stages 1 and 2, which
+come first and stand alone: they close a loss that happens today), writes
+it in the rescue copy and the crash recovery journal's copy, and lists it
+with every other change ("Problem “Board 1”: game played by hand, 34
+moves, not saved"), without making the document's undo, revisions or
+dirty flag carry it.
+
+The plan recommends a design, splits it into stages for single agents, and
+ends with the points the user decides. Nothing is built by it.
+
+## What the code does today
+
+### The dirty flag
+
+| Where | What |
+|---|---|
+| `core/shapelogic/app/document.cpp` `Document::dirty()` | `solveDirty_ \|\| currentStamp() != cleanStamp_`. Every undo step gets a stamp (`pushStep`: `step.stamp = ++stamps_`); `currentStamp()` is the top step's, or `baseStamp_` with none (moved up by `dropOldestSteps` past the depth or the byte budget). |
+| `Document::save` | Refused while `solving()`; writes the file (`io::savePuzzle`), then `cleanStamp_ = currentStamp()`, `solveDirty_ = false`, a revision with an empty `ChangeSet`. A failed write changes nothing. |
+| `solveDirty_ = true` | `solveLaunch` (a run started), `solveAbort` (both branches), `poll()` when a run ended or an analysis's results went in, `importPaused`, `importBytes`, `convertGrid` (a new document no file holds), `markUnsaved()` (a rescue copy reopened: `engine/methods_document.cpp` `documentOpen`/`documentOpenBytes` with `dirty`). |
+| No edit at all | `setPlayStates` (the Play tab's games, given by `document.save`'s `play` just before the save: no step, no revision, not dirtier; refused while solving, since it writes each `Problem`'s `playState_`, which a run's session may hold). Stage 1 replaces it. |
+| `engine/methods_document.cpp` | `documentSave` (path given or `s.path`; `play` first), `documentSaveBytes` (no clean mark), `documentSaveRescue` (refused unless `revision` is of the open document: `s.documentSince()`..`s.revision()`; `saveBytes`, so refused while solving; gzip at the fast level; not clean), `documentOpen` with `as` (the file the document stands for) and `dirty`. |
+| `api/types.json` `Snapshot` | `dirty` (boolean) is all the front end learns. |
+| `web/src/renderer/state/store.ts` `Store.unsaved` | Today `snap.dirty \|\| this.playSource?.unsaved() === true`; `unsavedChanged()` emits `{kind: 'unsaved'}` when the Play tab's games become saved or unsaved (`play/workspace.ts` `noteUnsaved`). Stage 2 makes the second half the engine's (`Snapshot.playUnsaved`). |
+| `web/src/renderer/shell/files.ts` | `confirmDiscard(action)` asks `askSave` when `store.unsaved` (New, Open, an Open Recent, a drop, Import Paused); `close()` asks it too, or, with the engine not running, says the rescue copy keeps the changes. |
+| `web/src/renderer/shell/rescue.ts`, `web/src/main/rescue.ts`, `web/src/main/ipc/rescue.ts` | While `snap.dirty`, the window's engine writes the rescue copy (`document.saveRescue`) after each change (300 ms after, at most every 2 s: `AFTER_MS`, `EVERY_MS`); main writes its record (`__rescue.json`: path, name, revision, time, sha256 of the copy). After a crash, `Store.openRescue` reopens it with `document.open {path, as, dirty: true}`. While a solve runs, the crash recovery journal (`solver/autosave.ts`) writes it at a save point (every run paused there first: the engine refuses the bytes while one is active), never for a stacking puzzle (its search saves itself). |
+| No Revert | There is no File ▸ Revert (no "revert" anywhere in `web/src`). |
+
+### A game played by hand, and the rescue copy
+
+Verified in the code on 2026-12-04: **the rescue copy holds no game in
+progress today.** It holds the games the file had when opened or the last
+File ▸ Save gave, and nothing played since.
+
+- The game is the page's (decision 0039: "the engine answers; the page
+  keeps the game"): `play/workspace.ts` keeps `games` (each problem's
+  `AnyGame`: start, moves, `at`) and `texts` (each as a save writes it,
+  `saved-game.ts` `savedGameText`: the moves file's JSON with `at`). The
+  engine learns a game only at a save: `Store.save` passes
+  `playSource.toSave()` as `document.save`'s `play`, which calls
+  `Document::setPlayStates` before the write.
+- The copy is written by `document.saveRescue`, called by the main process
+  (`main/ipc/rescue.ts`, from a `RescueInfo` of path, name, revision and
+  time: no game crosses), which writes `s.document().saveBytes()`, that is
+  `io::writePuzzle`, whose `writeProblem` writes `<play>` from
+  `Problem::getPlayState()`: set only by the file's reader and by
+  `setPlayStates`. The journal writes through the same call
+  (`autosave.ts` `rescue` → `Rescue.saveNow` → `write`).
+- The copy is written only while `snap.dirty` (`shell/rescue.ts`
+  `changed()`, which runs on `{kind: 'document'}` store changes only and
+  ignores `{kind: 'unsaved'}`): a game played on a clean document writes
+  no copy, and `changed()` removes one that was there (`if (!snap.dirty)
+  … clearRescue`).
+- After the engine dies, `Store.loadAll(restarted)` moves `generation` on,
+  and `PlayWorkspace.documentChanged` clears `games`, `texts` and `held`
+  on a new generation: the page drops its games too. Reopen gives back the
+  copy, with the file's old games, which the Restore question then offers
+  as "saved with a game in progress".
+- A reload of the page with the engine alive (View ▸ Reload, the dev
+  server's reload, a renderer crash) loses every game: nothing outside the
+  page has them.
+- `files.ts` `close()` with the engine not running says "Its last changes
+  are kept in the rescue copy": not true of a game.
+- Decision 0039's amendment says so in its last sentence: "The rescue copy
+  holds the games the file had or the last save gave (the main process
+  writes it, without the page's games)."
+
+So what is lost today at a crash: every move played since the last File ▸
+Save (all of them in a file never saved with a game), on any document;
+and at a page reload, the same.
+
+### Where every change passes
+
+- **Commands.** Every editing command of `Document` (`document_commands.cpp`)
+  and of the three kinds' classes (`SlidingEdits` in
+  `document_sliding.cpp`, `TrayEdits` in `document_tilted.cpp`,
+  `StackingEdits` in `document_stacking.cpp`) opens a
+  `Document::StepGuard` (`document_internal.h`), saves what it will change
+  through the `touch*` helpers (`touchShape`, `touchProblem`,
+  `touchProblemSettings`, `touchColor`, `touchNotes`, `touchWhole`,
+  `touchAppendedShape`, `touchAppendedProblem`), changes it, and ends with
+  `StepGuard::commit(what)`, which pushes the step and calls
+  `Document::changed(what)` (a revision, `lastChange_.what |= what`). The
+  one-field commands go through `editShapeField` and `editProblemField`,
+  which do the same.
+- **Runs and take-aparts.** `solveLaunch` and `analyseStart` open a
+  `RunStepGuard` (`openRunStep`/`closeRunStep`: the "Solve P1" step that
+  keeps the problem as it was), then `changed(...)`. While a run is active
+  its solutions are added by the session with **no revision**: the engine's
+  poll (`engine/events.cpp` `pollSolve`) tells `solve.solutionsAdded` by
+  `Problem::solutionsVersion()`. When the run ends, `Document::poll()`
+  makes one revision for it (`runsStarted_`), and for an analysis's
+  results.
+- **Outside any step.** `solveAbort` (not undoable), `poll()`,
+  `setPlayStates` (stage 1: `setPlayState`, held beside the document),
+  `save`, `undo`/`redo`, `endGroup` (a revision naming nothing),
+  `setSettings`.
+- **The sweep that exists.** `tests/unit/app/test_change_audit.cpp`
+  (cleanup item 19.2) finds every command in `document.h`,
+  `sliding_edits.h`, `tray_edits.h` and `stacking_edits.h`
+  (`declaredCommands`: the public, non-static, non-const methods answering
+  a `Result`; 81 when it was written) and fails for one that is neither in
+  its table nor in its `leftOut` map with a reason (`setPlayStates` is
+  there: "no edit, so it tells nothing"). For each command in the table it
+  takes the file the document would save apart by kind before and after
+  (`hold()`: each shape, each problem split into definition and results by
+  `isResultAttribute`/`isResultChild`, images, colors, notes, rod sets,
+  tray, and `rest`), and checks that every kind that changed was told, and
+  that undo and redo give every byte back. That partition is already a
+  "summary diff between two states of a document", proven against every
+  command. (`<play>` falls in a problem's definition there today: stage 3
+  makes it a part of its own.)
+
+### Undo and redo
+
+A step keeps the parts it changed as they were (`Snapshot`), and
+`swapIn` exchanges them, so the same call undoes and redoes. Undoing back
+to the step that was on top at the save gives `currentStamp() ==
+cleanStamp_`: clean again, unless a run or an abort set `solveDirty_`
+(undoing a run leaves the document dirty). Undoing past the save point and
+editing anew leaves `cleanStamp_` on a branch that no longer exists: dirty
+for good. A new step drops the redo steps (`pushStep`: `redo_.clear()`).
+Only `undoDepth` steps (25 by default) and `DocumentSettings::undoBytes`
+(512 MiB) are kept. The Play tab's Undo, Redo and Reset are the page's
+(`game.ts` `seek`; Ctrl+Z on that tab never reaches the document,
+decision 0039).
+
+### A paused search is outside the file
+
+- A sliding search's levels are written by the search itself into its
+  folders in `Settings::slideFolder` (the cache folder's `sliding`), named
+  from the problem's content and the options that name the search
+  (`sliding::savedFolders`, `Document::searchFolders`). What the file holds
+  of a paused sliding solve is the problem's state (`ProblemState::Solving`,
+  `Problem::getPending()`, `getSearched`, `getSearchDepth`, the solutions so
+  far).
+- A stacking solve is paused when its search is saved in
+  `Settings::panexFolder`, in a folder its problem's uid names (decision
+  0044); the file's state matters less there.
+- So "saved" has two meanings. The search's progress is on disk whatever
+  the user does (a pause or a save point writes `state.bin`). Whether the
+  saved **file** can carry that search on is what File ▸ Save decides: it
+  writes the problem as paused, naming that search. After Don't Save the
+  folder stays in the cache; it is carried on only if the file was saved
+  with that problem paused before (with the same definition, so the same
+  folder name; for stacking, the same uid). Otherwise nothing carries it on:
+  the Resume work on this branch already words that case at Solve
+  (`web/src/renderer/solver/resume-text.ts` `dropSavedText`: "This copy of
+  the puzzle holds no paused solve to carry them on…").
+
+## Terms
+
+- **The saved state**: the document as the file holds it: as opened, or as
+  last saved (Save or Save As).
+- **The base**: what the engine keeps of the saved state to compare with:
+  a small digest of each part, taken at open and at each save.
+- **The list**: the entries that say how the document differs from the
+  saved state, worked out by the engine when asked (`document.changes`).
+- **A game**: a problem's game on the Play tab: its moves file's text
+  (the board, the start, the moves, the redo moves among them), its count
+  of moves and `at`, the move the board shows.
+- **The live game**: the game the engine holds for a problem now, as the
+  page last pushed it (stage 1). **The file's game**: the one the saved
+  state holds.
+- **A push**: the page handing a problem's whole game to the engine
+  (`document.setPlayState`, stage 2's timing).
+- **Lost**: what Don't Save throws away that took computing or playing:
+  solutions found, a solve's results, an analysis's take-aparts, a search
+  no file would carry on, a game played by hand.
+- **Removed**: what Save would take out of the file: solutions, a problem
+  with its solutions, take-aparts, a saved game set aside. The opposite
+  danger, worth telling.
+- **Orphaned**: a saved search in the cache folder that the saved file has
+  no paused solve for.
+
+## The Play tab's game in the engine (stages 1 and 2)
+
+### Who holds the game
+
+| | P1: the engine holds it (`document.setPlayState`; the page a view that pushes) | P2: the page holds it and passes the games with each call that needs them (`saveRescue {play}`, `changes {play}`) |
+|---|---|---|
+| (1) The rescue copy after an engine or app death | yes: the copy is written from what the engine holds | yes, if the page sends every game through the main process with each write: the record's IPC then carries up to 16 MiB a game, every 2 s, against cleanup item 10.11 ("only the record crosses IPC") |
+| (1) The journal's copy at a save point | yes, the same write | yes, the same path |
+| (1) A page reload or renderer crash, the engine alive | the games stay in the engine; the new page reads them back (`document.playStates`) | lost; and the next copy the new page writes has none, so it replaces the copy that held them |
+| (2) `document.changes` | the engine answers alone, for any caller (the tooltip's 4 lines, the question) | only with the page's games sent in every query (megabytes for a hover), and only the page can ask |
+| (3) Undo, revisions, the dirty flag | untouched: a channel of its own (below) | untouched |
+| Where "unsaved" is decided | one place, the engine (`Snapshot.playUnsaved`, the push's answer) | split, as today: the page's `unsaved()` beside the engine's `dirty` |
+| Cost while playing | one call a second at most (coalesced) | none while playing; every game with every rescue write and every list |
+
+P2 meets (1) only for engine and app deaths, not for a page reload, and
+(2) only by the page attaching its games to every query, so the engine
+never answers alone; it meets (3). P1 meets all three. **Recommended: P1.**
+The page keeps its game as decision 0039 says (one place for the board,
+Undo, Redo and the playback: `game.ts`), and the engine keeps the latest
+copy of it, as text it never reads, to write and to list.
+
+### A step, a revision, or a channel of its own
+
+| | An undo step | A revision with no step | A channel of its own (recommended) |
+|---|---|---|---|
+| The document's undo | broken: `pushStep` drops the redo steps, so a move loses the document's Redo; Edit ▸ Undo on another tab would take moves back; 25 moves push every document edit past `undoDepth`; a 300 KB game a step fills `undoBytes` (512 MiB) in under 2,000 moves | untouched | untouched |
+| Decision 0012's order | kept, but a step a move | each move a revision and a `document.changed`: the store reloads the whole snapshot (`store.ts` constructor), the Play tab reads its start again on every snapshot (`documentChanged` → `load()` → `sliding.playStart`) and replays the game, the rescue copy is due | no revision, no event; the call's answer carries what changed (`unsaved`) |
+| `dirty()` | moved by the stamp: the game makes the document dirty and an undo of a document edit would not make it clean | needs a flag anyway (a revision does not make a document dirty) | `dirty()` unchanged; `playUnsaved()` beside it |
+
+**Recommended: a channel of its own.** The live games are a map in
+`Document` beside the problems (`play_`, by problem id), touched only on
+the engine's thread, never in a step, never in a `ChangeSet`; a push moves
+no revision and sends no event. "Unsaved" for games is its own flag,
+`Document::playUnsaved()`: true when a live game differs from the file's
+game (by text and count of moves; `at` aside, open point 9) for a problem
+the document has. The file's games are `playFile_` (each problem's game
+text hash and count), taken at open and set from `play_` by a save; after a
+rescue copy is reopened (`markUnsaved`) they are not known until stage 5's
+base gives them back, and every live game counts as unsaved. The
+snapshot gains `playUnsaved`; `Store.unsaved` is `snap.dirty ||
+playUnsaved`, the second from the newest of the snapshot's field and the
+last push's answer (the engine answers in order, so the last answer
+received is the newest).
+
+- **The document's undo and the game's.** Edit ▸ Undo and Redo never touch
+  `play_`; Play's Undo, Redo, Reset, Restart and the seek bar change the
+  page's game (`at`, or the moves), and that is pushed like a move. A
+  document undo that changes a problem's start makes the page start its
+  game anew (its rule today: "after a change of the document the start is
+  read again") and push the new one: the engine links nothing.
+- **A problem removed** keeps its entry in `play_` while its id is out of
+  the document (left out of writes, lists and `playUnsaved`), so an undo
+  that brings the problem back brings its game back.
+- **While a solve runs.** The push is allowed (decision 0039: "Play is
+  allowed while a solve runs"): the map is the document's and no problem a
+  run holds is touched. Today's `setPlayStates` is refused while solving
+  because it writes `Problem::playState_`. The writers (`save`,
+  `saveBytes`, so `saveRescue`) are refused while solving already, so the
+  games are written into the bytes only when no run is active: through the
+  writer (each problem's game given to `io::writePuzzle`/`savePuzzle`, so
+  `saveBytes` stays const), never by `Problem::setPlayState` beside a run.
+  So while a solve runs a game reaches the rescue copy at the journal's
+  next save point (a minute in, then spaced by its cost; a sliding search
+  at the end of its level), and never while a stacking solve runs (the
+  journal skips stacking, and `Rescue.changed` writes nothing while
+  `snap.solving`): open point 10.
+- **The count and the move shown.** The engine never reads the text
+  (decision 0039's amendment). The push gives `moves` and `at` beside it,
+  and the file keeps them as attributes, `<play moves="34" at="20">`, so a
+  rescue copy reopened still knows them. The text becomes the moves file
+  alone (`at` out of it); a file of v2.3 (no attributes, `at` inside the
+  text) is still read: its counts are unknown to the engine, and the page
+  reads `at` from the text as now (`savedGameAt`).
+
+### When the page pushes
+
+- **The whole game each time, never a delta.** A push is idempotent: a
+  retry, a lost answer or two pushes overtaking nothing can never leave the
+  engine with half a game. A sliding game's text is the board (a character
+  a cell), the pieces, and about 35 bytes a move: 1,000 moves about 40 KB,
+  10,000 about 360 KB, well inside the engine's line (64 MiB) and the 16 MiB
+  cap (`Problem::kMaxPlayStateBytes`, about 450,000 moves).
+- **Coalesced.** A change of the game (a move, Undo, Redo, Reset, a seek, a
+  playback's step, Restart, an import) marks its problem's game waiting;
+  the push is sent 250 ms after the last change, and at least once a
+  second while changes go on (a playback, a drag on the seek bar); a newer
+  game replaces a waiting one; one push in flight at a time. Only the
+  problem shown changes, but each problem has its own waiting slot, so a
+  problem switch never drops one.
+- **Flushed before every reader.** `flush()` sends what waits and resolves
+  on the engine's answer, before: File ▸ Save and Save As (`Store.save`,
+  and the save at a save point), the Unsaved changes question
+  (`confirmDiscard`, `close`), `document.changes` (the dialog, the
+  tooltip), the rescue copy's write (`Rescue.write`, so the journal's too),
+  a problem switch, the tab left, the window's `pagehide`. Calls are
+  answered in the order sent (the main process sends the rescue write on
+  the same engine connection, ahead of the window's later calls:
+  `main/ipc/rescue.ts`), so a game pushed before a write is in that copy.
+- **The rescue copy follows.** `Rescue` writes while `store.unsaved` (no
+  longer `snap.dirty` alone), is told by `{kind: 'unsaved'}` and by each
+  push answered (a push count the store keeps beside the revision), and
+  writes again when a push was answered while it wrote. With the copy's
+  300 ms and 2 s, a crash loses at most the last 3 s or so of moves, as an
+  edit loses its last 2 s today.
+- **Failures.** Each push carries the snapshot's revision; the engine
+  refuses it (`invalid_state`) when that revision is not of the open
+  document (`s.documentSince()`..`s.revision()`, as `saveRescue`): a push
+  sent after another document's open went out never lands on its problem
+  of the same id; the page drops it. `not_found` (the problem removed
+  meanwhile): dropped. `invalid_argument` (past the cap): told once, "The
+  game of P1 is too long to keep with the puzzle", and that problem's game
+  is no longer pushed. `disconnected`: kept (below). A push is never
+  refused for a solve.
+- **Another document.** Pushes waiting are dropped when the store's
+  generation moves on; the question before it (Save, Don't Save) flushed
+  them first.
+- **The window's close.** The question flushes first and asks on
+  `store.unsaved`; Save saves the live games; Don't Save removes the copy
+  as now. With the engine not running, the copy's last write holds the
+  games, so "the rescue copy keeps the last changes" becomes true of them.
+- **The engine's death.** The new engine has an empty document, so nothing
+  can be pushed to it. The page keeps the games it held, by problem
+  position, with the dead document's last revision, until the offer is
+  answered. Reopen: when the copy's record has that revision and the
+  reopened document as many problems (the positions are the same
+  problems), the page pushes the games it held that differ from the
+  copy's (the moves of the last moments); else the copy's stand. Discard
+  drops them.
+- **The page's reload.** The engine kept the games: the new page reads
+  `document.playStates`, which marks each game `saved` (the file's) or
+  not, and takes back the ones not saved without the Restore question.
+- **A rescue copy reopened** gives its games back in the Play tab without
+  the Restore question (the user chose Reopen already), with the flash
+  "The game of P1 restored: 34 moves".
+- **Start Over** (the Restore question) pushes no game for each problem
+  whose file's game it sets aside: the live game is none, the file's is
+  not, so it is an unsaved change, listed as removed (open point 8;
+  today it is not counted at all).
+
+## The designs compared
+
+| | A: event log fed by the mutations | B: summary diff of the base and the document | C: hybrid (B, plus edit counts from the steps) |
+|---|---|---|---|
+| Where it is fed | each `StepGuard::commit`, `closeRunStep`, `poll`, `solveAbort`, the session's solutions (no revision), the Play tab's pushes… | nowhere: two places take the base (open, save), one function compares | B, plus a count per shape, problem and color kept by `pushStep`, `undo`, `redo` |
+| A change kind forgotten | silent: a command added without its log line gives a false "no changes" | impossible at the mutation; a part of the file the digest leaves out is caught by a test (below) | as B; a missing count is cosmetic |
+| Undo, redo | each entry needs its inverse; undo past the save point, then new edits, is hard to word | free: undo back to the saved state compares equal | as B |
+| Many changes | grows with the session; needs coalescing rules per kind | bounded by the document's size, one entry per part | as B |
+| A solve finding 1M solutions | an event per solution, or hooks in the session | a count of ids over a mark, when asked | as B |
+| What is lost | what happened, not what differs (a solution found then deleted is two events) | exactly what the file would differ in | as B |
+| Cost | O(1) per change, always | O(document) per question, nothing meanwhile | as B; a counter per step |
+| Rescue copy | the log must be written beside the copy | the base must be written beside the copy | as B |
+| "3 edits" | yes | no | yes |
+
+**Recommended: C.** The truth (what differs, what is lost) comes from
+comparing the base with the document, never from a log that a forgotten
+line would leave short; undo, redo and long sessions need nothing; the work
+is done only when the list is asked for (a hover, the question), never
+during edits or a solve. The edit counts, which only the steps know, are a
+decoration on top: shown when positive, never deciding what is listed. The
+live games (stage 1) are one more part compared, so the Play tab's game is
+listed as every other change is.
+
+## Design
+
+### The base
+
+`ChangeBase` (new, `core/shapelogic/app/unsaved_changes.h`): one digest per
+part, keyed by the document's ids, 64-bit hashes (`base/fnv1a.h`) and a few
+numbers. It holds no solution, no cells and no game's text, so its size is
+O(shapes + problems + colors), whatever the solutions and the games.
+
+| Part | Digest of | Entry kinds it gives |
+|---|---|---|
+| Lists | the ids of shapes, colors, problems, rod sets, in order | `shapeAdded`, `shapeRemoved`, `colorAdded`, …, `order` |
+| Shape (each) | its name, weight, own color, size and cells (the voxel's bytes; the hotspot left out: runs move it, `prepareShapesForSolving`), its picture stack and border | `shape` (which of cells, name, weight, color changed), `images`, `border` |
+| Pictures | each picture's bytes (`<images>`) | `images` ("2 pictures added, 340 KB") |
+| Color (each) | its RGB | `color` |
+| Problem definition | what the file writes of it without its results and its game (the text `io` writes, with `isResultAttribute`/`isResultChild`'s parts, `<play>`, the marks, the stacks and the solver options taken out) | `problem` (pieces, result, groups, color rules) |
+| Problem layout | `Problem::slideMarks` (decision 0027), a stacking problem's stacks | `layout` ("start position changed") |
+| Problem solver settings | `getSolverOptions()` | `solverSettings` |
+| Problem results | state, assemblies, saved solutions, `getUsedMs`, `getSearched`, `getSearchDepth`, `getTriedApart`, pending present, `lastSolutionId()` (the mark), how many have a disassembly | `solutions`, `solutionsRemoved`, `solve`, `disassemblies` |
+| Problem paused search | paused or not; the definition hash; the uid | `search` (stage 4) |
+| Problem game | the file's game: its text's hash and its count of moves (`playFile_`, stage 1); compared with the live game (`play_`), not with the problem's `<play>` | `game`, `gameRemoved` |
+| Notes | comment and its popup flag | `notes` |
+| Tray | what `writeTray` writes | `tray` |
+| Rod sets (each) | what `writeRodSets` writes of it | `rodSets` |
+| The rest | the puzzle's attributes and preserved XML | `other` ("other parts of the file changed") |
+
+The definition, tray and rod-set digests hash the text the file writer
+writes (`io/puzzle_file_internal.h` `writeProblem`, `writeTray`,
+`writeRodSets`, through a small `io` function stage 3 adds), so a field
+added to the file later is in the digest by itself. Cells are hashed from
+the voxel's own bytes, not its text: a 2^24-cell shape is milliseconds.
+
+### When the base is taken
+
+| Entry point | Base | Origin (told with the list) |
+|---|---|---|
+| `Document::open`, `openBytes` | the document as read | `opened` |
+| `Document(GridKind)`, `newTilted` | the new, empty puzzle | `new` (the list is what was added) |
+| `importFile`, `importBytes` | the imported puzzle | `imported`: "Imported from another program's file: not saved as a ShapeLogic file yet" |
+| `convertGrid` | the converted puzzle | `converted`: "Converted to the rhombic grid: the file still holds the bricks puzzle" |
+| `importPaused` | the imported puzzle | `importedPaused`: "Opened from a paused solve file: not saved as a puzzle file yet" |
+| `save` (Save, Save As, any path) | the document saved, after the write succeeded | `opened` |
+| `markUnsaved` with a base (a rescue copy, stage 5) | the base the copy carried | `rescued` |
+| `markUnsaved` without one | none | `rescuedUnknown`: one entry, "Changes kept from a rescue copy: not known in detail", severity lost |
+
+`save` is refused while anything runs, so a base is never taken mid-run.
+`save` writes the live games and takes them as the file's (stage 1), so the
+base holds the games saved; a push never takes a base.
+
+### The list
+
+`Document::unsavedChanges(const ChangeQuery&)` (new): the base against the
+document now, read through `readProblem` for problems a run writes. The
+answer, `UnsavedChanges`: `entries` (at most `limit`), `more` (entries left
+out), `moreLost` (of those, how many are lost), `origin`, `dirty`
+(`dirty() || playUnsaved()`), `sameAsSaved` (dirty, and no entry: changes
+made and undone).
+
+An entry, `UnsavedChange`: `kind`, `severity` (`lost`, `removed`, `edit`,
+`minor`), `subject` ("Problem “Board 1”", "Shape “Heart”", "Board B1",
+"Color C2", "Notes": the name the list shows, else the label), `text` ("1
+solution found (212 moves)"), the ids it is about (`problem`, `shape`,
+`color`: those still in the document), `edits` (the count, when positive),
+`moves` (a game's count, when known), and for a search `folders` and
+`bytes`. The app shows `subject: text`; it works nothing out.
+
+Entries come in order: lost first (by problem order), then removed, edit,
+minor; within a severity by the lists' order.
+
+| Kind | Severity | Example text |
+|---|---|---|
+| `solutions` | lost | "1 solution found (212 moves)"; "4,200 solutions found (fewest 18 moves)"; brick puzzles: "12 solutions found" |
+| `solve` | lost | "solved: no solution (1,234,567 arrangements searched, 3 min)"; "search went from 98 to 104 moves deep"; "solved: 3 solutions" |
+| `search` | lost or edit | stage 4's table |
+| `game` | lost | "game played by hand, 34 moves, not saved"; shown before its last move: "game played by hand, 34 moves (shown at move 20), not saved"; the file has another: "game played by hand, 40 moves, not saved (the saved file has one of 34 moves)"; counts unknown (a v2.3 file's game reopened from a rescue copy): "game played by hand, not saved" |
+| `gameRemoved` | removed | "saved game of 34 moves set aside (Save removes it from the file)" |
+| `disassemblies` | lost / removed | "120 solutions taken apart"; "take-aparts of 3 solutions removed" |
+| `solutionsRemoved` | removed | "3 solutions removed (Save removes them from the file)" |
+| `problemAdded` | edit (lost when it has results or a game) | "added"; "added, with 2 solutions found" |
+| `problemRemoved` | removed when the file's copy has solutions or a game, else edit | "removed (the saved file has its 5 solutions)" |
+| `problem` | edit | "pieces changed"; "result changed"; "color rules changed" |
+| `layout` | edit | "start position changed"; "start and goal changed" |
+| `solverSettings` | edit | "Solver settings changed" |
+| `shapeAdded`, `shapeRemoved` | edit | "added"; "removed" |
+| `shape` | edit | "cells and name changed (3 edits)" |
+| `images`, `border` | edit | "picture added"; "2 pictures added (340 KB)"; "border changed" |
+| `colorAdded`, `colorRemoved`, `color` | edit | "changed (#c80000 to #0000c8)" |
+| `notes` | edit | "changed" |
+| `tray`, `rodSets` | edit | "tray changed (10 by 8, tilt 1/2)"; "rod set R2 changed" |
+| `order` | minor | "shapes reordered"; "problems reordered" |
+| `other` | edit | "other parts of the file changed" |
+
+**Solutions found** are told by the mark: the solutions whose id is above
+the base's `lastSolutionId()` are new (ids never repeat: `countOnFrom`);
+the base's count less those at or below the mark that are still there is
+what was removed (negative: solutions an undo past the save brought back,
+"2 solutions the saved file does not have"). One walk over the ids, under
+the problem's lock: the list can be sorted (`sortSolutions`), so it is not
+in id order. Moves are read from the first new solutions only
+(`Disassembly::sumMoves()`), the fewest of them when there are more than
+three.
+
+**A game** is told by comparing the live game with the file's: a live game
+whose text or count differs is `game` (lost), with the live count and,
+when `at` is below it, the move shown; a file's game with no live game is
+`gameRemoved`. The move shown alone never makes an entry (open point 9).
+Whether the game reaches the Goal is not said: the engine would have to
+replay it.
+
+### Coalescing and caps
+
+- One entry per part and kind: a shape edited 200 times is one entry.
+- More than 5 entries of one kind in a row of the same subject kind are one
+  ("12 shapes added", "7 problems edited"), keeping the lost ones apart.
+- `limit` (default 100, at most 1000) cuts the list; `more` and `moreLost`
+  say what was left out, and a lost entry is never cut before an edit
+  entry. A line's text is at most 160 characters.
+- So the list is bounded by the document's own size and the limit; nothing
+  grows with the session, with the solutions or with a game's moves.
+
+### Edit counts
+
+`Document::Step` gains the ids its command named (the `ChangeSet`'s
+`shapes` and `problems`, and the color of a `Color` snapshot), and the
+document a `std::map<Id, std::int32_t> edits_`: `pushStep` of a command's
+step (not a run's) adds one per id, `undo` takes one off, `redo` adds it
+back, `save` and every base clear it, a removed id drops out. A step pushed
+by a group counts once. Shown only when the diff lists that part and the
+count is positive; a step with no ids (a list changed) counts nothing.
+Dropped steps (the depth) need nothing: they can no longer be undone. A
+push is no step and counts nothing: a game's line gives its moves instead.
+
+### Undo and redo
+
+The list compares states, so:
+- Undo back to the saved state: no entries. If `dirty` is still true (a run
+  was undone: `solveDirty_`), `sameAsSaved` is true and the app says "The
+  changes were undone: the puzzle is as it was saved."
+- Undo past the saved state: the parts that differ are listed as any
+  difference ("Shape “Heart”: cells changed"), with no count (the count is
+  not positive), so the line is true either way: the file has what the
+  document lacks.
+- Redo: compared again; the counts come back with it.
+- The document's undo never changes a game's line (the game is no step);
+  the Play tab's Undo and Redo change only `at`, which makes no entry.
+
+### Solves and saved searches (stage 4)
+
+What the list says of a problem's search, from its session (state, the
+progress's depths) and its folders (`sliding::savedFolders`, the panex
+folder; bytes by a walk of them, the offload folder's copy included):
+
+| Now | The saved file | Entry (severity) |
+|---|---|---|
+| Running | anything | "solve running, 210 moves deep (106 + 104). Save pauses it at a save point and saves it." (lost) |
+| Paused, search in the cache | paused, same definition (sliding) or same uid (stacking) | "search paused 210 moves deep (106 + 104), 412 GB in the cache folder; the saved file carries it on from here" (edit: Don't Save loses only the counts and time since the save) |
+| Paused, search in the cache | not paused, or another definition, or the problem is new | "search paused 210 moves deep (106 + 104), 412 GB in the cache folder; the saved file has no paused solve, so after Don't Save nothing carries this search on: it stays in the cache until deleted (View ▸ Manage Cache and Autosave Files)" (lost) |
+| Paused in memory, nothing saved on disk | anything | "search paused 12 moves deep: not saved on disk; Don't Save loses it" (lost) |
+| Finished | not finished | `solve` (lost) |
+
+The per-end depths ("106 + 104") are given where the session or the saved
+state tells them (stage 4 finds where: the two-ended progress and the
+state `sliding::pendingCarryPlan` reads); else the total depth. Nothing of
+this deletes or writes a folder.
+
+### Rescue copies and crash recovery (stage 5)
+
+The copy itself holds the live games from stage 1 on (the writer writes
+`play_`). What must survive the crash besides is the base, relative to the
+saved file, not to the copy. Two ways:
+- **Recompute against the file on disk** (open the file `as` names and
+  diff): no id survives a reload, so shapes would be matched by position;
+  the file may have been changed since (another window, another program);
+  an untitled puzzle has no file. Rejected.
+- **Carry the base with the copy (recommended).** `document.saveRescue`
+  answers, beside the revision, `base`: the base re-keyed to the copy's
+  positions (shape n, problem n, color n, rod set n, or none for a part the
+  saved file does not have), each problem's new solutions as index ranges
+  of the copy's list (capped at 1,000 ranges; past it the count alone),
+  each problem's file's game (hash and count, so the reopened document
+  knows `playFile_` again), the edit counts, the origin; versioned, at most
+  1 MiB (past it, none). The main process keeps it in the rescue record
+  (`__rescue.json`), whose sha256 of the copy already ties record and copy.
+  Reopened, the record's `base` goes to `document.open {path, as, dirty,
+  base}`, and the engine takes it on (`Document::adoptChangeBase`): the
+  list is what it was before the crash, the game's line included. A
+  missing or unreadable base (a record of an earlier version, a sha
+  mismatch, a version number this one does not know, counts that do not
+  fit the copy) gives the `rescuedUnknown` origin, never a false "no
+  changes", and leaves the file's games unknown (every live game unsaved).
+  Embedding the base in the copy's XML was weighed and left: the copy would
+  stop being a plain puzzle file, and an unknown element is kept by the
+  reader (`PreservedXml`) and could leak into the user's saves.
+
+### The API
+
+Following api/README.md "Adding a method".
+
+**Stage 1 (the game held by the engine):**
+- `document.setPlayState` (`api/document.json`): params `{problem:
+  ProblemId, revision: Revision, game: PlayGame | null}` (null: no game);
+  result `{unsaved}` (`playUnsaved()` after it); errors `not_found`,
+  `invalid_argument` (control characters other than tab and line breaks,
+  past `Problem::kMaxPlayStateBytes`, `at` above `moves`), `invalid_state`
+  (the revision is not of the open document). Allowed while solving. No
+  revision, no `document.changed`.
+- `api/types.json`: `PlayGame {text, moves, at}` (`moves` and `at`
+  integers, at most a bound in `engine/convert.h`, rows in
+  `test_api_tables.cpp`); `PlayState` gains `moves?`, `at?` (absent when
+  not known: a v2.3 file's game) and `saved` (it is the file's game);
+  `Snapshot` gains `playUnsaved` (required).
+- `document.playStates` answers the live games (allowed while solving, as
+  now).
+- `document.save`'s and `document.saveBytes`'s `play`, the `PlayList`
+  definition and `kMaxPlayList` are removed: the engine writes the live
+  games, so there is one way to set a game.
+
+**Stage 6 (the list):**
+- `document.changes` (`api/document.json`), params `{limit?}`, result
+  `UnsavedChanges` (`api/types.json`): `{revision, dirty, sameAsSaved,
+  origin, entries: ChangeEntry[], more, moreLost}`. `ChangeEntry`:
+  `{kind, severity, subject, text, problem?, shape?, color?, edits?,
+  moves?, folders?, bytes?}`; `ChangeKind` (with `game`, `gameRemoved`),
+  `ChangeSeverity`, `ChangeOrigin` enums with their `Names` tables in
+  `engine/convert.{h,cpp}` and rows in `tests/unit/engine/test_api_tables.cpp`.
+  Allowed while solving (a query).
+- `document.saveRescue`'s result gains `base` (a string, opaque to the
+  app); `document.open` and `document.openBytes` take `base` (only with
+  `dirty`; invalid_params otherwise).
+- No new event. `document.changes` is a query, not a mirror: the renderer
+  flushes its pushes, asks it when it shows the list, and keeps an answer
+  only while its `revision` is the snapshot's and no push was answered
+  since (decision 0012's order: a call's reply, then its
+  `document.changed`, then the poll's events; an older answer is asked
+  again). While a list is on screen, `document.changed`,
+  `solve.solutionsAdded` and a push answered ask again (coalesced, as
+  `document.get` is: `{coalesce: 'document.changes'}`).
+- Every mutating engine method is a thin call of a `Document` command, so
+  the core's sweep covers the API; the engine keeps no saved state of its
+  own but `s.path`.
+
+### The app (stages 7 to 9)
+
+**The question** (`files.ts` `askSave`, used by `confirmDiscard` and
+`close`): the Play tab's pushes flushed, then `openDialog` (it has `body`
+and `wide` already) with the text as now, then the list from
+`document.changes {limit: 100}`, the game's lines among the engine's, in a
+scrolled box (at most about 40% of the window's height):
+
+```
+Unsaved changes
+The puzzle “Abe 1 to 8 Heart” has unsaved changes. Save before you close the window?
+
+Lost if you don’t save (3)
+  Problem “Board 1”: 1 solution found (212 moves)
+  Problem “Board 1”: game played by hand, 34 moves, not saved
+  Problem “Board 2”: search paused 210 moves deep (106 + 104), 412 GB in the
+    cache folder; the saved file has no paused solve, so after Don’t Save
+    nothing carries this search on
+Changes (4)
+  Shape “Heart”: cells and name changed (3 edits)
+  Problem “Board 1”: start position changed
+  Problem “Board 3”: 2 solutions removed (Save removes them from the file)
+  Notes: changed
+  … and 12 more
+
+            [Cancel]  [Don’t Save]  [Save]
+```
+
+- The question opens at once, the list "Listing the changes…" until the
+  answer comes; after 2 s, or on an error, "The changes could not be
+  listed." The list never holds the question up, and an empty or failed
+  list never skips it: `store.unsaved` decides that, as now.
+- `sameAsSaved`: "The changes were undone: the puzzle is as it was saved."
+- Buttons as now: Save the default and `pri`; Don't Save `danger`, its tip
+  naming the lost count ("Throw the unsaved changes away, with 1 solution
+  found and a game of 34 moves"). The engine not running: today's
+  question, no list.
+- The words are built in a DOM-free module,
+  `web/src/renderer/shell/changes-text.ts`, for unit tests.
+
+**The mark after the name** (`topbar.ts`): a `<button class="dirty">`
+in the tab order, `aria-label` "Unsaved changes: show the list". On
+pointer enter or focus it flushes the pushes and asks `document.changes
+{limit: 4}` (the tooltip's 600 ms delay, `tooltip.ts` `DELAY`, hides the
+calls) and sets its title: "Unsaved changes:", up to four lines, lost
+first ("Problem “Board 1”: game played by hand, 34 moves, not saved"), then
+"… and N more (click for the list)"; `.hovertip` already keeps line breaks
+(`white-space: pre-line`, at most 320 px wide). The title is set again on
+`document.changed`, `solve.solutionsAdded` and a push answered while the
+pointer is on it. Click, Enter or Space opens the list in a dialog,
+"Unsaved changes", with Close and Save. "Show tooltips" off: no tooltip,
+the button still opens the list.
+
+**The Play tab's games** are listed by the engine (`game`, `gameRemoved`),
+like every other change: the renderer words nothing of its own. Its part
+is to push (stage 2) and to flush before it asks.
+
+**Wording rules.** Plain and specific; the subject first, as the lists
+name it; counts with thousands separators and singulars ("1 solution",
+"1 move"); what Don't Save does is said in the group's title, not in each
+line, but for a search, whose fate depends on the file, and a game's "not
+saved"; no internal words ("level files", "state.bin", "revision", "push");
+folder names only in a search's line, the full path in its title; American
+English; no localization.
+
+### Cost and risks
+
+| Risk | Answer |
+|---|---|
+| A part of the file left out of the digest: a false "no changes" | The equivalence test (stage 3): over every command of the change audit's table, the digest equal exactly when `hold()` is equal (the hotspot aside, with its reason). A new command must enter that table (the sweep), so it gets the test. Anything the file writes outside the named parts falls into `other`. And the question is still asked on `store.unsaved`, never on a non-empty list. |
+| The base not taken anew (a stale list after Save As, an open, a new document) | Every entry point in the table above has a test; Save As is `save` with a path; a failed save keeps the old base. No Revert exists; one added later is an open, which takes a base. |
+| Wrong reassurance about a paused search | Stage 4 at xhigh, audit A tries every case of its table; the "carried on" line is given only when the saved file's problem is paused with the same definition (or uid); in doubt, lost. |
+| A game lost at a crash | Pushed within a second of the last change and flushed before every write; the copy follows 300 ms to 2 s after; after an engine death the page pushes again what the copy missed. While a solve runs, only at the journal's save points (open point 10). |
+| A push in the wrong document | Each push names the revision it was made at; the engine refuses one not of the open document; the page drops pushes waiting when another document opens. |
+| A push touching a problem a run holds | The live games are a map of the document's, never the problem's; the writers that fill `<play>` are refused while solving already. TSan runs stage 1's `[parallel]` case. |
+| Pushes flooding the engine (a playback, a seek bar dragged, 10,000 moves) | Coalesced: at most one push a second while changes go on, one in flight; a whole game of 10,000 moves is about 360 KB. |
+| Games making the document's undo or dirty logic wrong | No step, no revision, `dirty()` untouched: the change audit's sweep keeps `setPlayState` in `leftOut` with its reason, and stage 1's tests check that a push moves neither `canUndo`, the revision nor `dirty()`. |
+| Cost on a huge document | Nothing is done between questions. A question: O(shapes' cells + problem definitions + solutions' ids + the live games' texts hashed). Budgets measured in stage 3: the base of the largest fixture under 5% of its load time; `document.changes` on a 2^24-cell shape and a 100,000-solution problem under 20 ms. The answer is cached by revision, the problems' `solutionsVersion()` and a count of pushes that changed a game. |
+| Cost during a long solve | A question walks the solving problem's ids under its lock (1M ids: a few ms of the worker waiting); asked only on hover and at the question. |
+| Memory | The base: about 100 bytes a part; no solutions, no cells, no game text. A step: a few ids more. The live games: their texts (at most 16 MiB each, a few hundred KB in practice). |
+| A slow engine at close | The question shows first; the list follows or says it could not be listed. |
+| The rescue base and copy out of step | One write answers both; the record's sha256 ties them; an unreadable base is `rescuedUnknown`. |
+| Several windows | Each window has its engine and its base; a read-only window's list is relative to the file as it opened it (the owning window may save it meanwhile): "since this window opened or saved it". |
+| Collision with the Resume work on this branch | None in code: `resume-text.ts`, `run-questions.ts` and the Resume dialog are not touched; `dialog.ts`'s new `wide` argument of `askChoice` is not needed (`openDialog` has `wide`). The search line's words agree with `dropSavedText`'s (the orphaned case), and the guide says the two together. |
+
+## Rules for every stage
+
+1. Work only in the worktree stage 0b makes,
+   `/Users/colin/git/shapelogic/feature_changes-since-save` (branch
+   `feature/changes-since-save`, open point 1), never in the main checkout
+   (`/Users/colin/git/shapelogic/shapelogic`: the user's app runs from it,
+   and saving under `web/src/renderer` reloads its open window), and never
+   in `/Users/colin/git/shapelogic/feature_slide-relaxed-switch` (branch
+   `feature/resume-dialog`) while it holds the Resume work
+   uncommitted. Never read or write outside `/Users/colin/git/shapelogic/`
+   and the agent's scratchpad.
+2. No test writes in the user's cache folder: every engine or CLI run sets
+   `SHAPELOGIC_SLIDE_DIR` and `SHAPELOGIC_PANEX_DIR` to scratch folders
+   (`ScratchDir` in unit tests); no saved search of the user's is read.
+3. American English; "the user" in repo files; api/README.md "Adding a
+   method" for API changes; the engine's changes ready as their own commit
+   before the front end's; ARCHITECTURE.md edited in place (a map line per
+   new file).
+4. Tests: `just test` (quick), the new `[changes]` and `[play]` cases and
+   `"[app][audit]"`, `ctest --preset dev -R "^(contract|api-docs)"`, ASan
+   on the new cases, `just check` on the changed C++ files, `just
+   check-names`, `just app-check`, `just app-test`, the e2e specs a stage
+   touches (`npx playwright test tests/e2e/<file>` after `npm run build`).
+   Never `just gate`, `just test-all` or the whole e2e suite unasked. Tell
+   the user each run's expected time first (docs/TEST-SUITES.md).
+5. New C++ test cases carry `[changes]` (stages 3 to 6) or `[play]`
+   (stage 1) beside their module's tag; each is shown to fail without the
+   change it covers where practical, and the report says which.
+6. Each stage ends ready to commit with the message given: no commit until
+   the user asks (CLAUDE.md).
+7. A stage that turns out much bigger than written, or needs a change the
+   plan does not name, stops and says so.
+
+## Who runs each stage
+
+| Step | Model | Reasoning | Why |
+|---|---|---|---|
+| 0b The worktree | Opus 5.5 | low | Git and the builds. |
+| 1 The game held by the engine | Opus 5.5 | high | A map beside the problems and a flag, plumbed by api/README.md; the care is that it never touches a problem a run holds, never moves the revision, the undo stack or `dirty()`, and what "unsaved" means against the file's game (open, save, a rescue copy). |
+| 2 The Play tab pushes; the rescue copy keeps the game | Opus 5.5 | high | The push's timing and order, the flush before every reader, the engine's death and the page's reload, the e2e spec: a mistake here loses the user's game without a word. |
+| 3 The base and the list | Fable 5.2 | high | The digest decides what "no changes" means: its parts must match the file writer exactly, and the equivalence test is the proof. |
+| 4 Solves and saved searches | Fable 5.2 | xhigh | The one line that can tell the user a 35-hour search is safe when it is not: sliding and stacking folders, definitions, uids, runs, every case of the table. |
+| 5 The base of a rescue copy | Opus 5.5 | high | Serialization along clear lines; the care is the re-keying by position and the refusals. |
+| 6 Engine and API | Opus 5.5 | high | Plumbing by api/README.md, contract tests, names tables, recordings. |
+| **Audit A** (1 to 6) | Fable 5.2, a fresh agent | high | Told nothing of the writers' reports: tries to make the list say nothing while the file would differ, to make a search line lie, and to lose a game at a crash. |
+| 7 The rescue record | Opus 5.5 | medium | A field through main, the bridge and the store. |
+| 8 The question | Opus 5.5 | high | The dialog the user sees at every close; words, layout, the loading and failure states, an e2e spec. |
+| 9 The mark's tooltip and list | Opus 5.5 | medium | Small UI work on stage 8's words. |
+| 10 Decision record, docs, guide | Opus 5.5 | medium | Writing in the repo's style from what the stages recorded. |
+| **Audit B** (7 to 10) | Opus 5.5, a fresh agent, `/code-review high` | high | A code review and the flows run in the app's e2e specs. |
+
+Fixes after an audit go to a new agent of the model and reasoning of the
+stage that wrote the code at issue, never to the auditor or the writer.
+
+## Status
+
+- [x] Stage 0: this plan (revised 2026-12-04 for the user's decision on the Play tab's games)
+- [ ] Stage 0b: the worktree (`feature/changes-since-save`), from main — Opus 5.5, low
+- [ ] Stage 1: the Play tab's game held by the engine, written in the rescue copy (core, engine, API) — Opus 5.5, high
+- [ ] Stage 2: the Play tab pushes its game; the rescue copy keeps it (web) — Opus 5.5, high
+- [ ] Stage 3: the base and the list (core) — Fable 5.2, high
+- [ ] Stage 4: solves and saved searches in the list (core) — Fable 5.2, xhigh
+- [ ] Stage 5: the base of a rescue copy (core) — Opus 5.5, high
+- [ ] Stage 6: engine and API — Opus 5.5, high
+- [ ] Audit A: stages 1 to 6 — Fable 5.2, a fresh agent, high
+- [ ] Stage 7: the rescue record carries the base (web) — Opus 5.5, medium
+- [ ] Stage 8: the Unsaved changes question lists the changes (web) — Opus 5.5, high
+- [ ] Stage 9: the mark's tooltip and list (web) — Opus 5.5, medium
+- [ ] Stage 10: decision record, docs, guide — Opus 5.5, medium
+- [ ] Audit B: stages 7 to 10 — Opus 5.5, a fresh agent, `/code-review high`
+
+## Order, and what can be built apart
+
+```
+0b ──> 1 ──> 2 ─────────────────────────────┐
+ └──> 3 ──> 4 ──> 5 ──> 6 ──────────> Audit A ──> 7 ──────────────┐
+                                              └─> 8 ──> 9 ──> 10 ──> Audit B
+```
+
+- 1 comes first: 2 needs its call, and 3 compares its live games with the
+  file's (`play_`, `playFile_`); 1 and 3 share `document.h` and
+  `document.cpp`.
+- 2 (web) and 3 to 6 (core, engine) touch no file in common: two agents at
+  once after 1.
+- **Stages 1 and 2 stand alone.** They close today's loss (a game is in no
+  rescue copy) and need nothing of the list. They can be committed before
+  stage 3 begins, once a fresh agent has run Audit A's check 6 on them; the
+  rest of Audit A waits for stage 6.
+- 3, 4 and 5 are one after the other: they share
+  `core/shapelogic/app/unsaved_changes.cpp`.
+- 6 needs the core's types; the API shape can be drafted beside 5.
+- Audit A needs 2 and 6.
+- After audit A, 7 (main process, bridge, `rescue.ts`) and 8 (`files.ts`,
+  `changes-text.ts`) touch no file in common: two agents at once. 9 builds
+  on 8's `changes-text.ts`. 10 can draft after audit A and finish after 9.
+- The front end can be begun against the fake engine's recordings once
+  stages 1 and 6 have recorded them.
+
+| Stage | Files (about) | Lines (about) | Risky part |
+|---|---|---|---|
+| 1 | 14 | 900 (450 tests) | no step, no revision, nothing touched beside a run; "unsaved" against the file's game |
+| 2 | 13 | 900 (450 tests) | the flush before every reader; the engine's death; the spec's timing |
+| 3 | 9 | 1,900 (950 tests) | the digest's parts against the writer; the equivalence test |
+| 4 | 4 | 700 (350 tests) | "carried on" against "orphaned"; per-end depths |
+| 5 | 4 | 500 (220 tests) | re-keying; refusing a base that does not fit |
+| 6 | 9 | 600 | none beyond the usual |
+| 7 | 6 | 150 | a record of an earlier version |
+| 8 | 6 | 650 | the question never held up or skipped |
+| 9 | 4 | 250 | keyboard and screen reader behavior |
+| 10 | 6 | 300 | none |
+
+## Stage 0b: the worktree
+
+**Work.**
+- First, the Resume work (branch `feature/resume-dialog`, in
+  `feature_slide-relaxed-switch`) committed and on main (open point 1).
+- From main, make the branch and its worktree:
+  `git -C /Users/colin/git/shapelogic/shapelogic worktree add /Users/colin/git/shapelogic/feature_changes-since-save -b feature/changes-since-save main`.
+- Build there: `just build` (dev), `just build release`, `just app-install`.
+- From here on every stage works only in
+  `/Users/colin/git/shapelogic/feature_changes-since-save`, never in the main checkout
+  and never in `/Users/colin/git/shapelogic/feature_slide-relaxed-switch`.
+  This plan stays in the worktree's `docs/PLAN_REVIEW/`, where the stages
+  keep its Status, until it is finished and moves to `docs/PLAN_FINISHED/`.
+
+**Tests.** None beyond the builds.
+
+## Stage 1: the Play tab's game held by the engine
+
+**Work.** In `core/shapelogic/app/document.h` and a new
+`document_play.cpp` (the games' code moved out of
+`document_commands.cpp`): `PlayGame {text, moves, at}` (counts -1 when not
+known); `PlayState` gains `moves`, `at` and `saved`;
+`Document::setPlayState(Id problem, std::optional<PlayGame>)` answering
+`Result<bool>` (whether a game changed), checked as `setPlayStates` checks
+today (control characters, `kMaxPlayStateBytes`) and `at <= moves`, allowed
+while solving; `playUnsaved() const`; `playStates()` answers the live
+games with `saved`; `setPlayStates` removed. Members `play_` (the live
+games by problem id) and `playFile_` (the file's: text hash and count by
+problem id; `std::nullopt` when not known), as "A step, a revision, or a
+channel of its own" says: taken from what the reader gave each problem at
+`open`, `openBytes` and the imports; set from `play_` by `save` after the
+write succeeded; unknown after `markUnsaved`; `convertGrid` carries the
+live games into the new document (its file's games none). The writers
+write `play_` for the problems the document has: `io::writePuzzle` and
+`savePuzzle` take each problem's game (so `saveBytes` stays const and no
+`Problem` is written beside a run), and `io/puzzle_file_problem.cpp`
+writes `<play moves="34" at="20">` (the attributes when known) and reads
+them back (a v2.3 `<play>` without them still read). Not an edit: no step,
+no revision, `dirty()` unchanged. Engine: `document.setPlayState` in
+`api/document.json` and `engine/methods_document.cpp` (the revision checked
+as `documentSaveRescue` checks it), `PlayGame`, `PlayState`'s new fields
+and `Snapshot.playUnsaved` in `api/types.json`, the snapshot's field in
+`engine/convert.cpp`, `document.save`'s and `saveBytes`'s `play` removed
+with `PlayList` and `kMaxPlayList`, the bounds in `engine/convert.h`;
+`python3 api/gen_api_md.py`, `just app-gen`, `npm run record` (in `web/`).
+The front end compiles against the new types with today's behavior where
+it must (`Store.save` no longer sends `play`; stage 2 does the rest).
+`test_change_audit.cpp`: `setPlayStates`'s `leftOut` line becomes
+`setPlayState`'s ("the Play tab's game, held beside the document: no step,
+no revision, nothing to tell"). `docs/ARCHITECTURE.md`: the map line of
+`document_play.cpp`, the `app` rule (the live games beside the document,
+no step, no revision) and the file format's `<play>` line (its
+attributes); decision 0039's amendment is corrected in stage 2.
+
+**Tests.** `tests/unit/app/test_document.cpp` (`[app][play]`): a game set
+makes `playUnsaved()` true and moves neither the revision, `canUndo`,
+`canRedo` nor `dirty()`; set back to the file's game: not unsaved; a
+change of `at` alone: not unsaved (open point 9); a save clears it, and a
+failed save does not; an edit, its undo and redo leave the games as they
+are; a problem removed and the removal undone: its game back; `saveBytes`
+holds the live games, the problem's own `<play>` untouched until a save;
+`markUnsaved`: every live game unsaved, `saved` false; refusals (unknown
+problem, control characters, too long, `at` above `moves`), nothing set; a
+`[parallel]` case: a game set again and again while a sliding fixture's
+solve runs (`examples/` or `tests/data/` sliding puzzle), the run's
+solutions as without it (TSan). `tests/unit/io/test_puzzle_file.cpp`: the
+attributes round trip; a v2.3 file's `<play>` read with counts unknown.
+`tests/contract/test_engine.py`: `document.setPlayState` then
+`document.saveRescue`, the copy opened with `dirty`: `document.playStates`
+gives the game with its counts and `saved` false; `Snapshot.playUnsaved`
+after a push, after `document.save`; a revision of another document
+refused; a push while a solve runs accepted, `saveRescue` then refused as
+now; `document.save` with `play` refused as an unknown param.
+`test_api_tables.cpp`: the new bounds. `api-docs` and the web staleness
+test.
+
+**Done when.** The tests pass with ASan; `just check` on the changed
+files; a rescue copy written after a push holds the game (the contract
+case gunzips it and finds `<play moves=`).
+
+**Commit message.** `Engine: document.setPlayState, the Play tab's games held beside the document and written in the rescue copy`
+
+## Stage 2: the Play tab pushes its game; the rescue copy keeps it
+
+**Work.** New `web/src/renderer/play/push.ts` (DOM-free): each problem's
+game waiting, the 250 ms and once-a-second timing, one call in flight,
+`flush()`, the refusals as "When the page pushes" says. `play/workspace.ts`:
+`keepText` hands the game (the moves file's text without names, `moves`,
+`at`) to the pusher instead of `texts`; `inFile`, `toSave`, `saved` and the
+page's `unsaved()` go; `readSaved` reads `document.playStates` and asks the
+Restore question only for a document just opened whose games are all
+`saved`, else restores without it (a page reload, a rescue copy
+reopened); Start Over pushes no game for the problems it sets aside;
+`saved-game.ts` reads `at` from `PlayState.at` and from the text for a
+v2.3 file. `state/store.ts`: `PlaySource` becomes `{flush():
+Promise<void>}`; `Store.save` flushes and sends no `play`;
+`playUnsaved` (newest of the snapshot's and the push answers'), a push
+count, `{kind: 'unsaved'}` when `unsaved` changes; `openRescue` marks the
+document reopened from a copy. `shell/rescue.ts`: writes while
+`store.unsaved`, listens to `{kind: 'unsaved'}`, flushes before
+`writeRescue`, writes again when a push was answered during the write,
+`#stage[data-rescued-play]` (the push count written) for the tests; after
+an engine death keeps the games the page held for the push after Reopen
+(by position, the same revision and problem count). `shell/files.ts`:
+flush before the question in `confirmDiscard` and `close`. Decision 0039:
+a second amendment (the engine holds the game as it is played, the page
+pushes it; the rescue copy keeps it; a page reload and a reopened copy
+give it back without the question; Start Over is an unsaved change);
+`docs/ARCHITECTURE.md` (`push.ts`'s map line, the play rules);
+`site/src/content/docs/docs/play-tab.md` (a game in progress is kept by
+the rescue copy).
+
+**Tests.** Unit: `web/tests/unit/renderer/play-push.test.ts` (new: 50
+changes in 250 ms are one call; once a second during a playback; one in
+flight, the newest sent after it; `flush()` resolves after the answer; a
+refused revision and `not_found` dropped; too long told once; a new
+generation drops what waits); `store.test.ts` (`playUnsaved` from a
+snapshot and from a push's answer, the newest wins; `save` flushes first);
+the rescue's unit tests (a push alone on a clean document writes the
+copy; a save removes it). E2e, `web/tests/e2e/play.e2e.ts` (the kill
+helpers of `files.e2e.ts` moved to `app.ts`): (a) a clean sliding fixture,
+three moves and one Undo, `data-rescued-play` reached, the engine killed,
+Reopen: the Play tab shows three moves at move two, no Restore question;
+(b) the same with the whole app killed and started again on the same user
+data: the copy offered at the start, Reopen, the game back; (c) moves,
+then View ▸ Reload: the game back from the engine; (d) moves, File ▸ Save,
+the file opened again: the Restore question as now (the attributes read);
+(e) the top bar's mark after a move on a clean document, gone after Save;
+(f) a push while a solve runs is accepted and the game is in the copy
+after the journal's save (the page's `autosave` parameter at a few
+seconds).
+
+**Done when.** The specs run green five times in a row; the copy's bytes
+(gunzipped) in spec (a) hold `<play moves="3" at="2">`.
+
+**Commit message.** `Play: the game in progress is held by the engine and kept in the rescue copy`
+
+## Stage 3: the base and the list
+
+**Work.** New `core/shapelogic/app/unsaved_changes.{h,cpp}`: `ChangeBase`
+(the digests of "The base", the game part from `playFile_`),
+`UnsavedChange`, `UnsavedChanges`, `ChangeKind`, `ChangeSeverity`,
+`ChangeOrigin`, `ChangeQuery` (`limit`; the folders come in stage 4),
+`changeBaseOf(const Puzzle&, ids, games)` and the compare that makes the
+entries with the wording table's texts, coalescing and caps (`game` and
+`gameRemoved` from `play_` against the base's games). In `io`, the one
+function the digest needs of the writer (the text of a problem's
+definition without its results and its `<play>`, of the tray, of a rod
+set), beside `writeProblem` in `io/puzzle_file.cpp`. `Document`
+(`document.h`, `document.cpp`): `base_`, `origin_`, `edits_`;
+`unsavedChanges(const ChangeQuery&) const`; the base taken at every entry
+point of the table (the constructor for open, openBytes, new and newTilted;
+importBytes, convertGrid and importPaused set the origin; `save` after the
+write succeeded); `Step` (`document_internal.h`) keeps its ids and
+`pushStep`, `undo`, `redo` keep `edits_`. The answer cached by revision,
+the problems' `solutionsVersion()` and the count of pushes that changed a
+game. Verify first that `writeVoxel` writes the hotspot (the digest leaves
+it out) and that solution ids are never reused (`countOnFrom`), and say so
+in the report.
+
+**Tests.** New `tests/unit/app/test_unsaved_changes.cpp` (`[app][changes]`):
+each kind of the table and its text on the change audit's fixtures (cube,
+many solutions, sliding, stacking, tilted); a game pushed (34 moves, then
+shown at move 20, then the file's game set back: no entry; a game where
+the file has another; Start Over's none: `gameRemoved`; a v2.3 game's
+unknown counts); undo back to the saved state (no entries, `sameAsSaved`
+after an undone run); undo past it; redo; a group counted once; save and
+Save As clear it; open, new, import, convert, importPaused give their
+origins; solutions found with their moves (the sliding fixture),
+solutions removed, solutions brought back by an undo past the save; 4,200
+solutions as one line (a problem filled by a loop of `addSolution`);
+`limit`, `more` and `moreLost`, a lost entry never cut before an edit;
+the cost budgets (`[slow]` if over a second). In `test_change_audit.cpp`:
+`hold()` gains each problem's `<play>` as a part of its own (out of the
+definition); for every command of the table, the list after the call is
+not empty and names the ids the `ChangeSet` names; after undo it is empty
+and the document clean; each `leftOut` command gets its list decision
+beside its reason (a second map, checked to name the same commands); and
+the equivalence test: across the table, before and after each call and its
+undo, `same(hold(a), hold(b))` exactly when the list of b against a's base
+is empty, a pushed game included.
+
+**Done when.** The tests pass; the audit's sweep fails when a test adds a
+dummy command to its declared set without a list decision (shown once,
+then taken out); the budgets are measured and written in the report.
+
+**Commit message.** `Changes since save 3: the document compares itself with its saved state`
+
+## Stage 4: solves and saved searches in the list
+
+**Work.** `ChangeQuery` gains the slide and panex folders. The base keeps,
+per problem, whether it was paused, its definition hash and its uid. The
+compare adds the `search`, `solve` and running entries of the table in
+"Solves and saved searches": the session's state (`Document::solveState`,
+`solveProgress`), the folders (`sliding::savedFolders`, the panex folder
+by uid), their bytes (a walk, the offload folder's copy included), the
+per-end depths where the session or the saved state tells them (find
+where: the two-ended progress, `sliding::pendingCarryPlan`'s reading of
+the state). Severity lost unless the saved file's problem is paused with
+the same definition (sliding) or uid (stacking). Nothing written or
+deleted.
+
+**Tests.** In `test_unsaved_changes.cpp` (`[changes][sliding]`,
+`[changes][stacking]`), each with scratch folders: a small sliding board
+paused with its search saved, against a base that was not paused
+(orphaned, lost), that was paused (carried on, edit), that was paused with
+another definition (orphaned); paused in memory with nothing on disk;
+running (a `[parallel]` case); finished; a stacking problem paused, its
+uid in the base, and a new problem's; the bytes against the files written.
+
+**Done when.** Every row of the table has a test, and the report shows the
+words for each.
+
+**Commit message.** `Changes since save 4: paused, running and finished solves, and whether the saved file carries a search on`
+
+## Stage 5: the base of a rescue copy
+
+**Work.** `Document::changeBaseText() const` (the base re-keyed to the
+document's positions as "Rescue copies and crash recovery" says, the
+file's games among it, versioned, at most 1 MiB, empty past it) and
+`Document::adoptChangeBase(std::string_view)` (checks the version and that
+the positions and counts fit the document; sets `playFile_` from it; else
+the `rescuedUnknown` origin). `markUnsaved` without a base sets
+`rescuedUnknown`.
+
+**Tests.** Round trip: edits, a solve's solutions, a removed shape, a
+paused search, a game pushed on a problem whose file had another and on
+one whose file had none; `saveBytes`, the text, a new
+`Document::openBytes` of the bytes, `markUnsaved`, `adoptChangeBase`: the
+same list as before, the game's line with its count. A base of another
+document, of a later version, cut short, and none: one `rescuedUnknown`
+entry each. Solutions sorted so that the new ones are not last.
+
+**Done when.** The round trip gives the same entries for every fixture of
+stage 3.
+
+**Commit message.** `Changes since save 5: the comparison carried by a rescue copy`
+
+## Stage 6: engine and API
+
+**Work.** As "The API" says for stage 6: `api/document.json`
+(`document.changes`; `document.saveRescue`'s `base`; `document.open`'s and
+`document.openBytes`'s `base`), `api/types.json` (`UnsavedChanges`,
+`ChangeEntry`, the three enums), `engine/methods_document.cpp`
+(`documentChanges`, with `s.settings.slideFolder` and `panexFolder`),
+`engine/convert.{h,cpp}` (the names tables), `python3 api/gen_api_md.py`,
+`just app-gen`, `npm run record` (in `web/`) for the fake engine's
+sessions.
+
+**Tests.** `tests/contract/test_engine.py`: `document.changes` after an
+edit, after undo, during a solve (solutions found without a revision),
+after a push (the `game` entry with `moves`, no revision); `saveRescue`'s
+base given back to `document.open` gives the same list; `base` without
+`dirty` refused. `tests/unit/engine/test_engine.cpp` in process: the same
+during a run. `test_api_tables.cpp`: the new enums and the `limit`
+maximum. `api-docs` and the web staleness test.
+
+**Done when.** The contract suite and its coverage check pass; the
+generated files are current.
+
+**Commit message.** `Engine: document.changes, and the rescue copy's base`
+
+## Audit A: stages 1 to 6
+
+**Who.** A fresh Fable 5.2 agent at high, told nothing of the stages'
+reports.
+
+**What it checks.**
+1. **A false "no changes".** For each part of the file (`io/puzzle_file*.cpp`
+   read whole), a change of it that the list does not show: by a command,
+   a run, an abort, an undo past the save, a group, a rescue reopen, a
+   push. Each found is a failing test.
+2. **The search lines.** Every row of stage 4's table driven on a small
+   board with scratch folders, and the cases between them (the definition
+   changed back, a problem copied, a stacking problem paused before uids).
+3. **The base's entry points.** Each one in the table and any the stages
+   missed (`grep` for `solveDirty_`, the constructors, the engine's
+   `replaceDocument` callers).
+4. **The cost.** The budgets measured again on the largest fixtures, one
+   at a time.
+5. **The API.** The schema against the answers; the opaque `base` bounded.
+6. **The game at a crash** (run on stages 1 and 2 as soon as they are
+   done, by its own fresh agent, if they are to be committed early).
+   Moves then the engine killed at once, at 250 ms, at 1 s, at 3 s: what
+   the reopened copy holds; a push between the rescue write's start and
+   its end; a push sent while another document opens; a problem removed
+   while its push waits; a page reload in the middle of a playback; a
+   push during a sliding solve and the journal's copy; the engine's
+   revision, `canUndo` and `dirty()` before and after 100 pushes; Edit ▸
+   Undo on the Puzzle tab after moves (the moves stay), Play's Undo after
+   an edit (the edit stays). Each loss beyond "When the page pushes" is a
+   failing test.
+
+**Verdict.** Go, go with fixes, or no-go.
+
+## Stage 7: the rescue record carries the base
+
+**Work.** `web/src/main/ipc/rescue.ts`: the save callback answers the
+revision and `base`; `web/src/main/rescue.ts` `RescueStore.write` keeps
+`base` in the record (dropped past 1 MiB), `read` gives it back;
+`web/src/engine/app-bridge.ts` `RescueInfo.base?` and `isRescueInfo`
+(a record without it still valid); `web/src/renderer/shell/rescue.ts` and
+`Store.openRescue` pass it to `document.open`.
+
+**Tests.** The main process's rescue tests (`web/tests/unit/app.test.ts`):
+a record with and without `base`, one of an earlier version; `store.test.ts`
+(`openRescue` sends it). The rescue e2e cases the change touches
+(`files.e2e.ts`, where the rescue copy's Reopen is driven): after a crash
+and Reopen, the list is the one before, a game's line with its count
+among it.
+
+**Done when.** A crash and Reopen keep the list in the e2e spec.
+
+**Commit message.** `Changes since save 7: the rescue record carries the comparison`
+
+## Stage 8: the Unsaved changes question lists the changes
+
+**Work.** New `web/src/renderer/shell/changes-text.ts` (DOM-free: the
+groups and their titles, the lines, "… and N more", `sameAsSaved`, the
+origins, the Don't Save tip with the lost count, a game's among it);
+`files.ts` `askSave` through `openDialog` with the list (the pushes
+flushed, the loading line, the 2 s fallback, the failure line),
+`confirmDiscard` and `close` as now; `files.css` (the scrolled list, the
+lost group marked by color and a word, not color alone). The Play tab's
+lines come from the engine: no file of `play/` is touched.
+`resume-text.ts`, `run-questions.ts` and `dialog.ts` are not touched.
+
+**Tests.** Unit, `changes-text.test.ts` (new): each origin, each group,
+the caps, the singulars ("1 move"), the tip with and without lost entries
+and with a game. E2e, `files.e2e.ts`: a shape edited and a solution found,
+then Open: the question lists both, lost first; Save saves and opens;
+Cancel keeps the puzzle; undo back to the saved state: no question (clean);
+a run undone: "The changes were undone…". `play.e2e.ts`: 34 moves played
+on a sliding fixture (a moves file imported, then played to its end), then
+File ▸ New: the question's Lost group has "game played by hand, 34 moves,
+not saved"; Save, then two moves back with Undo: no question (`at` alone,
+open point 9). `dialogs.e2e.ts`: its reference screenshots reviewed if the
+sheet changed.
+
+**Done when.** The specs run green five times in a row; the screenshots
+that changed are listed.
+
+**Commit message.** `Changes since save 8: the Unsaved changes question lists what would be lost`
+
+## Stage 9: the mark's tooltip and list
+
+**Work.** `topbar.ts`: the mark a button (`aria-label`, in the tab
+order), the title fetched on pointer enter and focus (the pushes flushed
+first) and set again on `document.changed`, `solve.solutionsAdded` and a
+push answered while held, click, Enter and Space open the list dialog
+(Close, Save) through stage 8's code; `topbar.css` (the button drawn as
+the mark is now; `styles.css`'s `.fname .dirty` rules kept);
+`#stage[data-dirty]` kept for the tests.
+
+**Tests.** Unit: the title's lines from an answer (four lines, the "more"
+line, lost first). E2e, `tooltips.e2e.ts`: hover the mark after an edit:
+the tooltip names it; Tab to the mark, Enter: the list dialog; with "Show
+tooltips" off the button still opens it. `play.e2e.ts`: moves on a clean
+sliding fixture, hover the mark: the tooltip's line names the game with
+its count; one more move while the pointer stays: the count grows.
+
+**Done when.** The specs pass; a screen reader name is checked in the
+spec (`getByRole('button', {name: /Unsaved changes/})`).
+
+**Commit message.** `Changes since save 9: the unsaved mark tells what changed`
+
+## Stage 10: decision record, docs, guide
+
+**Work.** `docs/decisions/0054-changes-since-the-save.md` (the design, the
+designs left, the rescue base, the search lines, the game's line);
+`docs/ARCHITECTURE.md` map lines (`unsaved_changes.{h,cpp}`,
+`changes-text.ts`) and the `app` rules (the base taken at open and save;
+the list compares, never logs); `docs/webui-spec.md` (the File menu's
+question, the top bar's mark); the guide:
+`site/src/content/docs/docs/getting-started.md` (where it speaks of
+unsaved changes and quitting), `solver-tab.md` (a paused search and Don't
+Save, beside the Resume work's words) and `play-tab.md` (the game's line);
+`just docs-screenshots` if the guide shows the question; the site's demo
+is stale after stages 1 and 6's `api/` changes (`just site-demo`, needs
+Emscripten; or at the release).
+
+**Done when.** `just site-build` passes; the decision record names the
+files.
+
+**Commit message.** `Changes since save 10: decision record, docs and guide`
+
+## Audit B: stages 7 to 10
+
+**Who.** A fresh Opus 5.5 agent at high, with `/code-review high`.
+
+**What it checks.**
+1. The code review's findings on the stages' diff.
+2. The question never held up or skipped: a slow engine (the fake engine
+   delaying `document.changes` or `document.setPlayState`), a failing one,
+   the engine not running.
+3. The flows in the app: edit, solve, pause, undo past the save, Save As,
+   a second window read-only, a crash and Reopen, a game played, Reset,
+   saved, played on; the list true in each.
+4. The words against the wording rules and against `resume-text.ts`'s for
+   the orphaned search.
+5. The game's lines against the Play tab: the count and the move shown as
+   the board shows them, after Undo, Redo, Reset, Restart, an import, a
+   Save, a rescue Reopen and a page reload; the tooltip's line updated
+   while hovered.
+
+**Verdict.** Go, go with fixes, or no-go.
+
+## Open points
+
+1. **Where to build it.** This worktree holds the Resume work uncommitted
+   and someone else's. Recommendation: a new worktree and branch
+   `feature/changes-since-save` from main once the Resume work is
+   committed (no file of it is needed, but `files.ts` and the guide's
+   `solver-tab.md` meet). Stages 1 and 2 can be offered for commit there
+   first, before stage 3 (they close today's loss alone).
+2. **Ask when nothing differs?** When the list is empty but the document
+   is dirty (a run undone, an edit and its reverse), the question could be
+   skipped. Recommendation: keep asking in this plan (say "The changes were
+   undone…"), and decide after audit A whether the list is trusted enough
+   to treat that as clean.
+3. **A second question before losing a solution or a game?**
+   Recommendation: no; the list with its "Lost if you don't save" group is
+   the warning, and a second dialog would be clicked through.
+4. **Edit counts ("3 edits").** Recommendation: keep (the user's example;
+   a few lines in `pushStep`, `undo`, `redo`), shown only when positive.
+5. **The mark's color.** It could turn red when something would be lost,
+   but that needs the list at every change (a cost on huge documents).
+   Recommendation: no; the tooltip says it.
+6. **A rescue copy without a base** (an earlier version's, or a mismatch).
+   Recommendation: the one "not known in detail" line, never a diff
+   against the file on disk; the copy's games still come back in the Play
+   tab (stage 1 writes them in the copy itself).
+7. **Solutions removed, told as "Save removes them from the file".**
+   Recommendation: yes, in the Changes group: it is the one loss Save
+   causes (with a saved game set aside, point 8).
+8. **Start Over becomes an unsaved change.** Today Start Over on the
+   Restore question leaves the file's games out of the next save without
+   making the puzzle unsaved. With the engine holding the games, setting
+   them aside differs from the file. Recommendation: count it, listed as
+   removed ("saved game of 34 moves set aside (Save removes it from the
+   file)"), so closing asks; the other way, Start Over would keep the
+   file's games until a move is played on that problem.
+9. **The move shown alone.** Reset, Undo, Redo, the seek bar and a
+   playback change only the move the board shows; today that makes the
+   puzzle unsaved (`at` is in the saved text). Recommendation: not an
+   unsaved change by itself and not listed; the move shown is still kept
+   by the next save and by the rescue copy whenever another change makes
+   one due. The other way, looking back at move 0 after a save asks at
+   close.
+10. **A game while a solve runs.** The rescue copy is written only when no
+    run is active, so a game played during a solve reaches it at the
+    journal's next save point (a minute in, then spaced by its cost; a
+    sliding search at the end of its level, which can be hours), and never
+    while a stacking solve runs. Recommendation: accept, and say it in the
+    Play tab's guide page; writing the copy beside a running solve is
+    another piece of work (the engine refuses the document's bytes then,
+    decision 0010).
+11. **The game's line.** "game played by hand, 34 moves, not saved", with
+    "(shown at move 20)" only when the board is not at the last move, and
+    nothing of the board's position in words (the move shown is the
+    position the user can find again). Recommendation: as written.

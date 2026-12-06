@@ -326,7 +326,7 @@ One subagent a stage, in order, the
 orchestrator doing none of the stage's work. Spawn with `subagent_type:
 "general-purpose"` and the stage's **Model** ("Opus 5.5 High" is `model:
 "opus"`, `effort: "high"`; "Fable 5.2 High" is `model: "fable"`, `effort:
-"high"`). Prompt: "You are doing stage N of `docs/CHALLENGE-PLAN.md` in the
+"high"`). Prompt: "You are doing stage N of `docs/PLAN_FINISHED/CHALLENGE-PLAN.md` in the
 worktree `../feature_challenge` (from the repo base). Read the whole plan
 first. Do the stage's Work, run its Tests, tick its box and add its Done
 line. Do not commit. Report: files changed, tests run with results and
@@ -386,7 +386,7 @@ commands and waits.
 - [x] Stage 6: submit, the congratulations dialog, retries (Opus 5.5 High)
 - [x] Stage 7: the /challenge/ section, leaderboards, replays (Opus 5.5 High)
 - [x] Checkpoint: security and parity review of stages 2, 3, 5, 6 (Fable 5.2 High), its fixes (Fable 5.2 High, then Opus 5.5 High)
-- [ ] Stage 8: go live (**the user**, with Opus 5.5 High)
+- [x] Stage 8: go live (**the user**, with Opus 5.5 High; live on 2026-12-01, see its Done line)
 - [x] Stage 9: research export, decision records, guide, release notes (Opus 5.5 High; done before stage 8, whose live steps are the user's)
 - [x] Stage 10: staging, a second API for the site's preview copies (Opus 5.5 High; the code; its Cloudflare setup is the user's)
 - [x] Stage 11: the puzzle's pictures and the goal beside the board (Opus 5.5 High)
@@ -1849,6 +1849,19 @@ A Workers Builds API token (`shapelogic-challenge Workers Builds`) made.
 Still open: the zone's rate limiting rule, the merge to main, connecting
 Workers Builds after it, and the CPU and 1102 checks after the first
 real solves.
+
+Done (2026-12-05, recorded when the plans were sorted): the challenge is
+live. The API went live on 2026-12-01 (above); the branch is merged to
+main (`feature/challenge` has no commit main lacks, stage 11's 47d99fa
+included); the pages shipped with v2.2 (tagged 2026-12-02): RELEASE_NOTES.md's
+v2.2 "What's new" opens with "The 8 Heart challenge" linking
+`https://shapelogic.xyz/challenge/`, the landing page
+(`site/src/pages/index.astro`) has the challenge's card ("Take the
+challenge") and the v2.2 news post, and `site/src/pages/challenge/` holds
+the section and its leaderboard. Not shown by the repository, so left to
+the user to confirm in the Cloudflare dashboard: the zone's rate limiting
+rule, Workers Builds connected to main, and the CPU and 1102 checks after
+the first real solves.
 
 **Commit message.** `Challenge 8: live API settings and the smoke test`
 

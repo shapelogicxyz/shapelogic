@@ -1,7 +1,7 @@
 # Plan: the deferred features
 
 ## Goal
-Finish what docs/PLAN.md put under "Later" and docs/FRONTEND-PLAN.md under
+Finish what docs/PLAN_FINISHED/PLAN.md put under "Later" and docs/PLAN_FINISHED/FRONTEND-PLAN.md under
 "Later": **sliding puzzles, stacking/Panex puzzles, the real STL meshes and
 exports, the imports (PuzzleSolver3D, Puzzlecad), Puzzlecad export, grid
 conversion, and Python bindings**. Each feature lands **complete**: core
@@ -11,12 +11,12 @@ everything the original BurrTools does, apart from what is deliberately
 dropped (end of this document).
 
 ## Where things stand (2026-10-10)
-- Core stages 0 to 8 are done (docs/PLAN.md): every brick grid, all three
+- Core stages 0 to 8 are done (docs/PLAN_FINISHED/PLAN.md): every brick grid, all three
   assemblers, disassembly with rotations, the solve session, the app layer,
   the engine (`shapelogic_engine`, JSON-RPC, `api/*.json`, docs/API.md) and the
   `bt` CLI. They match the original on the whole corpus and are as fast
   or faster.
-- Front-end stages 1a to 8 are done (docs/FRONTEND-PLAN.md): Electron +
+- Front-end stages 1a to 8 are done (docs/PLAN_FINISHED/FRONTEND-PLAN.md): Electron +
   TypeScript + three.js in `web/`, packaging, and the security audit.
 - **What is still missing, and how it shows today:**
   - Sliding (grid 5) and stacking (grid 6) files **open, edit as plain
@@ -90,7 +90,7 @@ Read first, in this order:
 6. api/README.md ("Adding a method").
 7. Decisions 0006 (file compatibility) and 0007 (port against the
    original).
-8. For front-end parts: docs/FRONTEND-PLAN.md ("Finishing a front-end
+8. For front-end parts: docs/PLAN_FINISHED/FRONTEND-PLAN.md ("Finishing a front-end
    stage", "Rules for the front end") and decision 0013.
 
 - **Port faithfully, then reshape** (decision 0007). Each ported file names
@@ -444,10 +444,10 @@ when the module is built.
   next version names the features added here.
 
 ## Prompt template for a part's session
-> Do part N of docs/DEFERRED-PLAN.md in
+> Do part N of docs/PLAN_FINISHED/DEFERRED-PLAN.md in
 > /Users/colin/git/burr-tools-rotations/burrtools_alpha (the original
 > ShapeLogic is ../burrtools_rotations). First read AGENTS.md,
-> docs/ARCHITECTURE.md, docs/DEFERRED-PLAN.md, the previous handoff
+> docs/ARCHITECTURE.md, docs/PLAN_FINISHED/DEFERRED-PLAN.md, the previous handoff
 > (docs/handoff/deferred-<N-1>.md, or web-8.md and stage-8.md for part 1),
 > docs/API.md, api/README.md and the decisions the plan names. Follow
 > "Rules every part follows" and "Finishing a part" exactly: port
@@ -460,7 +460,7 @@ when the module is built.
 > next part).
 
 For an audit session:
-> Audit part N of docs/DEFERRED-PLAN.md in
+> Audit part N of docs/PLAN_FINISHED/DEFERRED-PLAN.md in
 > /Users/colin/git/burr-tools-rotations/burrtools_alpha with Fable 5.1 at extra high effort: the
 > diff of the part's commits, its gate results, docs/handoff/deferred-N.md
 > and the plan. Probe every suspicion before calling it a finding; report

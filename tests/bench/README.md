@@ -164,7 +164,7 @@ milliseconds of Demo Piece Generator and Draculas Dental Desaster; every
 row of the three runs is in the gate. The 1.03 is a 0.27 s run on ten
 threads (0.99 in the run at the start of the stage, 1.01 in the `--plain` run).
 
-## Idea 5 (docs/V2-IDEAS-PLAN.md, decision 0024), 2026-11-09
+## Idea 5 (docs/PLAN_FINISHED/V2-IDEAS-PLAN.md, decision 0024), 2026-11-09
 
 M4 MacBook Pro, 4 performance and 6 efficiency cores (ten threads are
 worth about six of one). The original is `build-rel`.

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// The view's speed (docs/FRONTEND-PLAN.md, stage 1b's gate): the mesh of a
+// The view's speed (docs/PLAN_FINISHED/FRONTEND-PLAN.md, stage 1b's gate): the mesh of a
 // shape of more than 1,000 cells is built in under 10 ms, and orbiting the
 // largest fixture mesh (DraculasDentalDesaster's S10: 1,656 cells, 25,008
 // triangles) keeps the display's rate. The numbers are printed for the

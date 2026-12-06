@@ -4,8 +4,8 @@ What exists, and the rules that keep it right. Each module has a map (one
 line per file: what it is for) and its rules (invariants, threads, file
 formats, what must stay identical with the original), with the decisions
 that govern it. Read the sections of the modules a piece of work changes
-(AGENTS.md); the history is in docs/PLAN.md, docs/FRONTEND-PLAN.md,
-docs/DEFERRED-PLAN.md and docs/handoff/.
+(AGENTS.md); the history is in docs/PLAN_FINISHED/PLAN.md, docs/PLAN_FINISHED/FRONTEND-PLAN.md,
+docs/PLAN_FINISHED/DEFERRED-PLAN.md and docs/handoff/.
 
 A map is a list under a line "Files in `<dir>/`:", one item per file or
 group of files (`x.{h,cpp}`), each one line. `tests/docs/test_architecture_map.py`
@@ -60,7 +60,7 @@ programs: nothing in the core calls it).
 | `tests/regression/` | `regress.py`: the solver's answers and text against the recorded ones, on `corpus.txt` (files of this repo; `tests/regression/README.md`) |
 | `tests/bench/` | `bench.py`, run on request only: speed and counts against upstream BurrTools, or two ShapeLogic builds (`tests/bench/README.md`) |
 | `tests/data/` | fixtures: `puzzles/` (copied from the original; `regression/`, the regression suite's take-apart cases, named by what each tests; `new-grids/`, the hexagonal and cairo puzzles made by this engine; `tilted/`, Tilted Square puzzles made through the engine by its `make_fixtures.py`, which also writes the site demo's example: decision 0045); the original's recordings (`grid_dump.txt`, `model_dump.txt`, `app_dump.txt`, `stl_dump.txt`, `saved_by_original/`, `positions_by_original.txt`, `analysed_by_original/`, `imports_by_original/`, `slide_routes.txt`, `slide_solved_by_original/`, `stl_solution_by_original/`); `imports/` (other programs' files); `movement_checks_by_v2.txt` (BurrTools V2's); `slide_paused_by_v1.8.1/` (a sliding solve paused by v1.8.1's engine, with the script that made it: decision 0033); `puzzles/sliding/slide_relaxed_heart.xmpuzzle` (made by the core's `savePuzzle`: a board whose relaxed path needs a move added, decision 0049); `puzzles/sliding/slide_carried_cells.xmpuzzle` (the same way: `test_sliding_saved.cpp`'s deep cell board, whose search carried on as the relaxed puzzle's makes a level at each end, for the CLI's lines of it) |
-| `docs/` | this file, the plans (`*-PLAN.md`), API.md (generated), decisions/, handoff/, webui-spec.md, mockup/ (vendored), core-api.md (the draft API.md replaced) |
+| `docs/` | this file, the plans (`PLAN_FINISHED/*.md` finished, `PLAN_REVIEW/*.md` not yet), API.md (generated), decisions/, handoff/, webui-spec.md, mockup/ (vendored), core-api.md (the draft API.md replaced) |
 | `cmake/` | warnings, sanitizers, dependencies, the version from the git tag (`ProjectVersion.cmake`), whether the Python module is built (`Python.cmake`) |
 
 ## base
@@ -593,7 +593,7 @@ Files in `web/src/challenge/`:
 - `api.ts`: the page's calls to the challenge API (`site/challenge-api/README.md`), each with a time limit, never throwing (`ok`, `refused`, or `unreachable`: no answer, 429, 5xx); `fetchStartToken` (tried within 4 s of the first move), `sendSolve` (a refused start token sent again without it, as untimed, its resend key kept), `newResendKey`; the reads (`leaderboards`: every board's first rows and the player's ranks in one request; `leaderboard`, `rank`, `solve`) through the browser's cache unless fresh.
 - `boards.ts`: the leaderboards of the site's Astro pages `site/src/pages/challenge/index.astro` (`/challenge/`: the boards, their goal pictures, how moves count, the credit, `#privacy`) and `leaderboard.astro` (`/challenge/leaderboard/?c=`, fifty rows a page), built beside the play page as `/challenge/play/boards.js`: it fills each `data-ch-board` element (the rows as text: rank, name, moves, date, replay, no time, names in a `<bdi>`, the player's own marked, "Your best", "No solves recorded here yet", "Leaderboard unavailable"); the boards of ten from one request (`/v1/leaderboard/all` with the player's best solves), a paged board from its page.
 - `challenge.css`: the challenge page's look: the app's light and dark tokens by the system's theme, the Play board's rules from `styles.css`, the header line centered, the board fitted to the viewport (touch moves pieces, never the page) with the game's buttons at its top right (one column; columns of three filled top to bottom with the goal shown, the goal under them), a phone's screen and menu (`body.ch-phone`, `layout.ts`), the congratulations dialog, the replay's transport.
-- `challenges.ts`: the website challenge's registry (docs/CHALLENGE-PLAN.md): each challenge a problem of a puzzle version, every version's snapshot, `registryProblems` (ids, snapshots, limits, no two challenges one game); platform-free.
+- `challenges.ts`: the website challenge's registry (docs/PLAN_FINISHED/CHALLENGE-PLAN.md): each challenge a problem of a puzzle version, every version's snapshot, `registryProblems` (ids, snapshots, limits, no two challenges one game); platform-free.
 - `dialog.ts`: `SolveDialog`, the congratulations dialog (a modal `<dialog>`, Esc is Skip): the moves and the solve time (the only place the page shows it), what became of the solve (being sent, its rank, out of reach with Retry, refused, past the record limit), the name field and Save name once recorded, Download my moves, See the leaderboard.
 - `env.d.ts`: the page's build-time constants (`challenge.vite.config.ts`'s `define`: the test challenge, the API's origin, the page's version).
 - `goals.json`: the `/challenge/` cards' goal pictures (`tools/challenge-goals.ts`: the play page's Show goal taken in Chrome; each file's size and SHA-256, and the look's it was drawn in), read by `site/src/pages/challenge/index.astro`.

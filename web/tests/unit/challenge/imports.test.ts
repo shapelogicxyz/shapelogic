@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// The challenge page stays a page that only plays (docs/CHALLENGE-PLAN.md,
+// The challenge page stays a page that only plays (docs/PLAN_FINISHED/CHALLENGE-PLAN.md,
 // stage 4): the import graphs from its entry and from the leaderboards'
 // script (stage 7; tools/inputs-hash.ts's importGraph, the ones the
 // build's manifest lists) reach none of the app's shell, Solver,

@@ -5,7 +5,7 @@
 Written on 2026-12-02, on main at 37d5f62, for the user's request: when a
 sliding search that keeps every level runs out of disk, offer Efficiency
 mode as the way on, and let the switch free the disk the old search holds.
-**Rewritten on 2026-12-04** (stage 9 of docs/SLIDE-RELAXED-SWITCH-PLAN.md)
+**Rewritten on 2026-12-04** (stage 9 of docs/PLAN_FINISHED/SLIDE-RELAXED-SWITCH-PLAN.md)
 around that plan's "The direction after this plan": the model of the
 search type apart from the storage, and its five answers, are this plan's
 design now. The first version's stages (the replacing switch, the disk
@@ -90,7 +90,7 @@ moves only from the first move, so the same search is found and carried on
    with "no solution" on a start that has none, and the path at once. A
    setting "When the disk fills: ask / switch by itself" (default ask)
    serves the user who wants it hands-off. With stage 11's compact keys
-   (docs/SLIDE-RELAXED-SWITCH-PLAN.md) the switch of an optimized-paths
+   (docs/PLAN_FINISHED/SLIDE-RELAXED-SWITCH-PLAN.md) the switch of an optimized-paths
    search is links for the board's own window and one pass of division
    for the relaxed one; for a search in the old keys it writes the levels
    again (1 to 4 hours on the user's Board 1).
@@ -246,7 +246,7 @@ suite and the window tests prove it.
 1. Work in a worktree of this plan's own,
    `/Users/colin/git/shapelogic/feature_slide-switch` (branch
    `feature/slide-switch`, made again from main once
-   docs/SLIDE-RELAXED-SWITCH-PLAN.md and its stage 11 are merged; the
+   docs/PLAN_FINISHED/SLIDE-RELAXED-SWITCH-PLAN.md and its stage 11 are merged; the
    branch as it is was made at 6bffdc7 and holds nothing of this
    version), never in the main checkout
    (`/Users/colin/git/shapelogic/shapelogic`): the user's app runs from
@@ -271,13 +271,14 @@ suite and the window tests prove it.
    until the user asks (CLAUDE.md).
 6. A saved search of an earlier version is found and carried on as it was
    (decision 0043); a paused problem without a uid stays paused through
-   every short ending (decision 0044; docs/SLIDE-RELAXED-SWITCH-PLAN.md,
+   every short ending (decision 0044; docs/PLAN_FINISHED/SLIDE-RELAXED-SWITCH-PLAN.md,
    "The one saved search to carry over").
 
 ## Who runs each stage
 
 | Stage | Model | Reasoning | Why |
 |---|---|---|---|
+| 0b The worktree | Opus 5.5 | low | Git and a build; the care is the uncommitted work already there. |
 | 1 Parts by themselves | Opus 5.5 | high | `partsFor` exists; the work is the default for every search, the progress and the proof that a search with room is the same run. |
 | 2 Free Disk and Continue (core, CLI) | Fable 5.2 | xhigh | It deletes the user's data before the switch: the cut state, the order, a crash at every point, the guard's way out. |
 | Review of stage 2 | a fresh agent, `/code-review high` | high | Not the writer, given the diff and not its conclusions. |
@@ -289,10 +290,11 @@ suite and the window tests prove it.
 
 ## Status
 
-This plan follows docs/SLIDE-RELAXED-SWITCH-PLAN.md and that plan's stage
+This plan follows docs/PLAN_FINISHED/SLIDE-RELAXED-SWITCH-PLAN.md and that plan's stage
 11 (optimized paths in compact keys), and starts when both are merged.
 
 - [x] Stage 0: this plan (written 2026-12-02, rewritten 2026-12-04)
+- [ ] Stage 0b: the worktree: the existing `feature_slide-switch`, or made again (rule 1)
 - [ ] Stage 1: parts by themselves for every search (core, engine, API, CLI) — Opus 5.5, high
 - [ ] Stage 2: Free Disk and Continue: the switch at the disk stop, with what it frees (core, CLI) — Fable 5.2, xhigh
 - [ ] Review of stage 2 — a fresh agent, `/code-review high`
@@ -307,16 +309,16 @@ This plan follows docs/SLIDE-RELAXED-SWITCH-PLAN.md and that plan's stage
 The plan is run by a coordinator session that does no stage's work itself:
 it starts one agent per stage with the model and reasoning of "Who runs
 each stage", checks what comes back, and reports to the user, as
-docs/SLIDE-RELAXED-SWITCH-PLAN.md's "Running the plan: the coordinator"
+docs/PLAN_FINISHED/SLIDE-RELAXED-SWITCH-PLAN.md's "Running the plan: the coordinator"
 does (its rules hold here word for word, with this plan's worktree and
 stages). Before stage 1 it reads this whole plan, checks that main has
-docs/SLIDE-RELAXED-SWITCH-PLAN.md's stages to 11 and audit D merged, and
+docs/PLAN_FINISHED/SLIDE-RELAXED-SWITCH-PLAN.md's stages to 11 and audit D merged, and
 makes the worktree again (rule 1).
 
 ### The shared preamble (first in every prompt)
 
 ```
-You are running <stage name> of the plan docs/SLIDE-SWITCH-PLAN.md, in the
+You are running <stage name> of the plan docs/PLAN_REVIEW/SLIDE-SWITCH-PLAN.md, in the
 git worktree /Users/colin/git/shapelogic/feature_slide-switch (branch
 feature/slide-switch). Use absolute paths into the worktree for every
 command and file.
@@ -325,7 +327,7 @@ Read first: AGENTS.md and CLAUDE.md in the worktree; the plan's Context,
 "The model", "The five answers", "What is built", "Rules for every stage"
 and your stage; the sections of docs/ARCHITECTURE.md for the modules you
 change; decisions 0049, 0050 and 0053 in docs/decisions/; for stages 2 and
-5 also docs/SLIDE-RELAXED-SWITCH-PLAN.md's stages 3, 4 and 6b (the switch,
+5 also docs/PLAN_FINISHED/SLIDE-RELAXED-SWITCH-PLAN.md's stages 3, 4 and 6b (the switch,
 the wall and the deletion this plan builds on).
 
 Rules:
@@ -356,7 +358,7 @@ you are unsure of; the commit message.
 
 Each stage's brief is "Stage: <its heading>. Build what its Work says,
 and its Tests." with what the stage's section adds. The review's brief is
-docs/SLIDE-RELAXED-SWITCH-PLAN.md's audit brief with this plan's "Review
+docs/PLAN_FINISHED/SLIDE-RELAXED-SWITCH-PLAN.md's audit brief with this plan's "Review
 of stage 2" list.
 
 ## Stage 0: this plan
@@ -364,9 +366,29 @@ of stage 2" list.
 **Commit message.** `Plan: switching a full search to Efficiency mode to free its disk`
 
 Done (2026-12-02): this file. Rewritten (2026-12-04, by
-docs/SLIDE-RELAXED-SWITCH-PLAN.md's stage 9): around the model and the five
+docs/PLAN_FINISHED/SLIDE-RELAXED-SWITCH-PLAN.md's stage 9): around the model and the five
 answers, with what that plan's stage 8 and audit A decided for answers 2
 and 4; the stages reworked.
+
+## Stage 0b: the worktree
+
+**Work.**
+- Use the existing worktree `/Users/colin/git/shapelogic/feature_slide-switch`
+  (branch `feature/slide-switch`). It was made at 6bffdc7 and holds,
+  uncommitted, a build of this plan's first version (2026-12-02; its
+  `docs/SLIDE-SWITCH-PLAN.md` is that older text, edited), none of this
+  version. Before stage 1 it is brought to main's head as rule 1 says;
+  what of the uncommitted work is kept is the user's call, and nothing of
+  it is thrown away unasked.
+- If the worktree is gone, make it again from main:
+  `git -C /Users/colin/git/shapelogic/shapelogic worktree add /Users/colin/git/shapelogic/feature_slide-switch -b feature/slide-switch main`
+  (if the branch is still there, `worktree add` it without `-b`, then
+  bring it to main as above).
+- Build there: `just build` (dev), `just build release`, `just app-install`.
+- From here on every stage works only in that worktree, never in the main
+  checkout. This plan stays in the worktree's `docs/PLAN_REVIEW/`, where
+  the stages keep its Status, until it is finished and moves to
+  `docs/PLAN_FINISHED/`.
 
 ## Stage 1: parts by themselves for every search
 

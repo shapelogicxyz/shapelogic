@@ -1,6 +1,6 @@
 # 0024: The rotation check on matrix rows; tasks that split while they are searched
 
-**Status:** accepted (idea 5 of docs/V2-IDEAS-PLAN.md);
+**Status:** accepted (idea 5 of docs/PLAN_FINISHED/V2-IDEAS-PLAN.md);
 `core/shapelogic/solve/row_rotation_check.h`,
 `core/shapelogic/solve/search_run.h` (`SplitTasks`),
 `core/shapelogic/solve/subtree_split.h`,
@@ -113,7 +113,7 @@ older versions wrote is still read and carried on; the original need not
 read what a split search of this version leaves.
 
 **Storage.** `.xmpuzzle` stays the document and no database is added
-(docs/V2-IDEAS-PLAN.md, 5a). The autosave's pause at a save point is the
+(docs/PLAN_FINISHED/V2-IDEAS-PLAN.md, 5a). The autosave's pause at a save point is the
 crash safety; with tasks left where they stood it no longer costs the
 work in hand.
 

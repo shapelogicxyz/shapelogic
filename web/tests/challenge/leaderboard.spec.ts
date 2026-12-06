@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// The challenge's leaderboards and replays (docs/CHALLENGE-PLAN.md, stage
+// The challenge's leaderboards and replays (docs/PLAN_FINISHED/CHALLENGE-PLAN.md, stage
 // 7), in Google Chrome over the specs' --test build and their own API,
 // which tools/challenge-api-server.ts starts with three solves of the test
 // challenge seeded (tools/challenge-seed.ts: three 5-move solves, in the

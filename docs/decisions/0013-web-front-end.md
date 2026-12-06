@@ -5,7 +5,7 @@
 ## Context
 Decision 0003 put the core in `shapelogic_engine` behind JSON-RPC so a web front
 end could drive it; decision 0012 settled the protocol. The front end's
-plan (docs/FRONTEND-PLAN.md) builds it in stages on Girish Sharma's mockup
+plan (docs/PLAN_FINISHED/FRONTEND-PLAN.md) builds it in stages on Girish Sharma's mockup
 (docs/webui-spec.md), whose layout, wording and keyboard map the spec had
 adopted but not its code. This record settles the shape of the client that
 every later stage sits on, and keeps the list of the front end's deliberate

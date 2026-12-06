@@ -16,7 +16,7 @@ research export: "The published data"); `site/challenge-api/` (the Worker: `src/
 (`parseRecord`, `pathOf`, `verify`, `MAX_LOG`, `MAX_BODY_BYTES`),
 `web/src/challenge/names.ts` (`cleanName`), `web/src/challenge/progress.ts`
 (`gameFull`), `web/src/challenge/api.ts` (`newResendKey`, `untimed`),
-`web/src/challenge/my-solves.ts` (`withMemory`); the plan is docs/CHALLENGE-PLAN.md; the rules a solve is
+`web/src/challenge/my-solves.ts` (`withMemory`); the plan is docs/PLAN_FINISHED/CHALLENGE-PLAN.md; the rules a solve is
 checked with are decision 0051's
 
 ## Context

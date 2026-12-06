@@ -4224,7 +4224,7 @@ std::string bytesOf(const std::filesystem::path& file);
 // once; and in ranked keys, as many arrangements as the board's level, as
 // ever. The saved search's files are only read.
 //
-// And the same search saved in ranked keys (docs/SLIDE-RELAXED-SWITCH-PLAN.md,
+// And the same search saved in ranked keys (docs/PLAN_FINISHED/SLIDE-RELAXED-SWITCH-PLAN.md,
 // stage 11): each of its levels made relaxed in one pass (relaxedLevel: each
 // rank divided, equal neighbors dropped) is the oracle's set too, and, byte
 // for byte, the file the sorted rewrite makes on one thread of the same
@@ -4408,7 +4408,7 @@ void recodedAsOracleOf(const GridBoard& g, int grid, unsigned int depth,
 }  // namespace
 
 // The levels of the board's full search written again in the relaxed
-// puzzle's keys (docs/SLIDE-RELAXED-SWITCH-PLAN.md, stage 2), the switch's
+// puzzle's keys (docs/PLAN_FINISHED/SLIDE-RELAXED-SWITCH-PLAN.md, stage 2), the switch's
 // first step: a level told relaxed holds fewer arrangements than the
 // board's where a small piece alone in a cell was at two of its stops, and
 // recodeLevel, which insisted on as many, merges them once. Every level of
@@ -5052,7 +5052,7 @@ void carriedAsOracleOf(const GridBoard& g, int grid, const std::vector<unsigned 
 
 }  // namespace
 
-// The switch (docs/SLIDE-RELAXED-SWITCH-PLAN.md, stage 3): a paused search
+// The switch (docs/PLAN_FINISHED/SLIDE-RELAXED-SWITCH-PLAN.md, stage 3): a paused search
 // that keeps every level and tells every stop apart, carried on in
 // Efficiency mode, becomes the Efficiency mode search itself: the relaxed
 // puzzle's, in a folder of that search's name, with each end's newest
@@ -5665,7 +5665,7 @@ std::vector<std::pair<int, unsigned int>> levelsWritten(SlideLog& log) {
 
 // What a switch would make of a paused search that keeps every level, told
 // before it (slideCarryPlan; sliding.resumeAdvice's carryOn and carry, the
-// CLI's --slide-carry-check, docs/SLIDE-RELAXED-SWITCH-PLAN.md stage 6) by
+// CLI's --slide-carry-check, docs/PLAN_FINISHED/SLIDE-RELAXED-SWITCH-PLAN.md stage 6) by
 // the switch's own plan and room check, nothing written: the relaxed
 // puzzle's search on a board that has it, with the levels it then writes
 // again in the order it writes them and the folder it makes; ranked keys on
@@ -6403,7 +6403,7 @@ struct CarryRun {
   int failIn = -1;
   // The saved search is in ranked keys (SlideSettings::ranked; what a solve
   // without Efficiency mode saves by default): the switch is made in one
-  // pass a level (docs/SLIDE-RELAXED-SWITCH-PLAN.md, stage 11).
+  // pass a level (docs/PLAN_FINISHED/SLIDE-RELAXED-SWITCH-PLAN.md, stage 11).
   bool ranked = false;
 };
 
@@ -6619,7 +6619,7 @@ void wallRepeatsAsOracle(const SlideWallRepeats& found, const SlideCarriedCheck&
 
 // A full search of the board saved `depth` moves deep (0: a move short of
 // its fewest), carried on in Efficiency mode as the relaxed puzzle's
-// (docs/SLIDE-RELAXED-SWITCH-PLAN.md, stage 4) and searched on until its
+// (docs/PLAN_FINISHED/SLIDE-RELAXED-SWITCH-PLAN.md, stage 4) and searched on until its
 // ends meet, against the oracle (checkSlideCarriedOn, cut at the saved
 // search's depths):
 //  - every state the search saves on the way names, for each end, exactly
@@ -7295,7 +7295,7 @@ struct PathRun {
 // A full search of the board saved `depth` moves deep (0: a move short of
 // its fewest), carried on in Efficiency mode as the relaxed puzzle's
 // (windowFromSaved) and taken to its path, made of the halves of its
-// meeting (docs/SLIDE-RELAXED-SWITCH-PLAN.md, stage 5). The path is the
+// meeting (docs/PLAN_FINISHED/SLIDE-RELAXED-SWITCH-PLAN.md, stage 5). The path is the
 // board's, from its start to its goals, every step a move (checkGridPath,
 // where the board is a GridBoard); its moves are H + r, with H the moves at
 // the meeting (SlideSearch::relaxedMoves) and r as told (addedMoves); H
@@ -7705,7 +7705,7 @@ std::optional<std::vector<std::uint64_t>> firstLevelMade(const GridBoard& g, int
 
 }  // namespace
 
-// The control (docs/SLIDE-RELAXED-SWITCH-PLAN.md, stage 4): what the wall
+// The control (docs/PLAN_FINISHED/SLIDE-RELAXED-SWITCH-PLAN.md, stage 4): what the wall
 // is for. With the first level of an end looked up as any other level is
 // (SlideSettings::thinWall 2 and no guard: the arrangements a move that can
 // be made backwards reaches in the newest two levels alone, a one-way
@@ -7799,7 +7799,7 @@ TEST_CASE("sliding: the first level of a carried-on search made as any other tak
   CHECK(leakedInAll >= 50);
 }
 
-// The guard (docs/SLIDE-RELAXED-SWITCH-PLAN.md, stage 4): the oldest level
+// The guard (docs/PLAN_FINISHED/SLIDE-RELAXED-SWITCH-PLAN.md, stage 4): the oldest level
 // an end's first level is looked up in, where that is a level more than the
 // first level can come back to, must hold none of its arrangements that no
 // newer level holds. Forced here on a board with one empty cell: the first
@@ -8249,7 +8249,7 @@ enum class FullNow : std::uint8_t {
 };
 
 // A saved search that keeps every level, as it is before a search made
-// from it deletes it (docs/SLIDE-RELAXED-SWITCH-PLAN.md, stage 6b): its
+// from it deletes it (docs/PLAN_FINISHED/SLIDE-RELAXED-SWITCH-PLAN.md, stage 6b): its
 // folder and its folders in offload folders (as its state names them), with
 // every file of them as it is.
 struct SavedFull {
@@ -8639,7 +8639,7 @@ FreedRun freedAtItsPoint(const GridBoard& g, int grid, unsigned int depth, bool 
 }  // namespace
 
 // The saved search deleted once it is no longer needed
-// (docs/SLIDE-RELAXED-SWITCH-PLAN.md, stage 6b): a search carried on as the
+// (docs/PLAN_FINISHED/SLIDE-RELAXED-SWITCH-PLAN.md, stage 6b): a search carried on as the
 // relaxed puzzle's from a saved search that keeps every level deletes that
 // saved search by itself at the first save after which each of its ends
 // has made its first level, and at no other moment: there after the
@@ -8967,7 +8967,7 @@ struct FreeCase {
 }  // namespace
 
 // A stop at every point from the switch to the deletion and after it
-// (docs/SLIDE-RELAXED-SWITCH-PLAN.md, stage 6b), a pause and an abort each:
+// (docs/PLAN_FINISHED/SLIDE-RELAXED-SWITCH-PLAN.md, stage 6b), a pause and an abort each:
 // while the saved search's levels are written again; with the search made
 // and taken up, before any level; between the two ends' first levels; with
 // the save that frees the saved search on the disk and the deletion not
@@ -9088,7 +9088,7 @@ TEST_CASE("sliding: a search carried on from a saved search is stopped before an
 }
 
 // A run killed at each point from the switch to the deletion and after
-// (docs/SLIDE-RELAXED-SWITCH-PLAN.md, stage 6b): the work folder copied as
+// (docs/PLAN_FINISHED/SLIDE-RELAXED-SWITCH-PLAN.md, stage 6b): the work folder copied as
 // the search tells a line is what a run killed there leaves, and the
 // search carried on in the copy does what it must. Killed between the two
 // ends' first levels (the state on the disk still at the cuts): the levels
@@ -9360,7 +9360,7 @@ TEST_CASE("sliding: a search carried on from a saved search and killed deletes i
 
 // What is in the saved search's folder is deleted only while it is that
 // saved search as it was when the search was made from it
-// (docs/SLIDE-RELAXED-SWITCH-PLAN.md, stage 6b; freeSavedSource): with the
+// (docs/PLAN_FINISHED/SLIDE-RELAXED-SWITCH-PLAN.md, stage 6b; freeSavedSource): with the
 // save that frees it written, the folder is given another search's state
 // (another start's name, another problem's), a damaged state, the state of
 // a search with a window of levels, that of the same search carried on
@@ -9716,7 +9716,7 @@ TEST_CASE("sliding: a search carried on from a saved search on a failing disk de
 }
 
 // The other switches delete the saved search the same way
-// (docs/SLIDE-RELAXED-SWITCH-PLAN.md, stage 6b): a window of the board's
+// (docs/PLAN_FINISHED/SLIDE-RELAXED-SWITCH-PLAN.md, stage 6b): a window of the board's
 // own keys whose levels are links to the saved search's files, and one
 // whose levels are written again in ranked keys (Efficiency mode on a board
 // with ranked keys and no relaxed puzzle). Their state names the saved
@@ -9843,7 +9843,7 @@ TEST_CASE("sliding: the windows of the board's own keys delete the saved search 
 #ifndef _WIN32
 
 // A saved search some of whose files cannot be deleted
-// (docs/SLIDE-RELAXED-SWITCH-PLAN.md, stage 6b; removeSearchFolder): it is
+// (docs/PLAN_FINISHED/SLIDE-RELAXED-SWITCH-PLAN.md, stage 6b; removeSearchFolder): it is
 // no saved search from the first step on (its state renamed, kept beside
 // what is left so that the folder is known for what it is), the search
 // made from it says what could not be deleted and still names it in its
@@ -10323,7 +10323,7 @@ struct BrokenBound {
 }  // namespace
 
 // A carried-on meeting whose path on the board comes to fewer moves than the
-// meeting's H breaks C4's bound (docs/SLIDE-RELAXED-SWITCH-PLAN.md): the
+// meeting's H breaks C4's bound (docs/PLAN_FINISHED/SLIDE-RELAXED-SWITCH-PLAN.md): the
 // search ends refused (SlideOutcome::Disk, savedUnread), with the meeting
 // kept in its folder and the saved search it was carried on from as it was,
 // never by an assert that would end the program and the user's long run
@@ -11170,7 +11170,7 @@ SlideSearch solveSearch(const SlidingOptions& options, const std::filesystem::pa
 
 }  // namespace
 
-// Ranked keys by default (docs/SLIDE-RELAXED-SWITCH-PLAN.md, stage 11;
+// Ranked keys by default (docs/PLAN_FINISHED/SLIDE-RELAXED-SWITCH-PLAN.md, stage 11;
 // SlideSettings::rankedDefault, which slideSettingsFor sets for a solve
 // with nested slides on a grid without Efficiency mode): a new search from
 // both ends on a board with a cell model runs in ranked keys under the
@@ -11446,7 +11446,7 @@ TEST_CASE("sliding: a solve's searches from both ends of a cell board are in ran
 }
 
 // What the default does not reach is named, saved and searched as before,
-// to the byte (docs/SLIDE-RELAXED-SWITCH-PLAN.md, stage 11): a board with
+// to the byte (docs/PLAN_FINISHED/SLIDE-RELAXED-SWITCH-PLAN.md, stage 11): a board with
 // no cell model, a search held to the start alone, a search whose goal is
 // more than one arrangement (from the start alone, the stops of a cell as
 // one), a search with the stops apart that cannot go from the goal, and
@@ -11683,7 +11683,7 @@ TEST_CASE("sliding: a relaxed search is saved and carried on by itself alone",
     // search that keeps every level: from this one, which tells every stop
     // apart in ranked keys, as from the board's own search saved without
     // them (the cases above), its levels written in one pass
-    // (docs/SLIDE-RELAXED-SWITCH-PLAN.md, stage 11; the cases of the switch
+    // (docs/PLAN_FINISHED/SLIDE-RELAXED-SWITCH-PLAN.md, stage 11; the cases of the switch
     // in one pass, below); the saved search left as it is
     if (window == 0) {
       SlideSearch from = search(true);
@@ -12040,7 +12040,7 @@ TEST_CASE("sliding: left to the disk, a level is made in as many parts as its ro
 // paused with it off is told as saved so (pendingSavedAs), and Continue
 // with the mode and windowFromSaved carries its saved search on as the
 // mode's own search, the relaxed puzzle's, in a folder of that search's
-// name (docs/SLIDE-RELAXED-SWITCH-PLAN.md, stage 3); the saved search is
+// name (docs/PLAN_FINISHED/SLIDE-RELAXED-SWITCH-PLAN.md, stage 3); the saved search is
 // left as it is, and may be carried on as it was all the while. The
 // carried-on search is told as the mode's from then on, and goes on from
 // the move it was carried on at (stage 4), with the mode alone too; the
@@ -12275,7 +12275,7 @@ TEST_CASE("sliding session: a paused solve is carried on in Efficiency mode from
 }
 
 // A solve carried on in Efficiency mode as the relaxed puzzle's whose path
-// has more moves than its meeting (docs/SLIDE-RELAXED-SWITCH-PLAN.md, stage
+// has more moves than its meeting (docs/PLAN_FINISHED/SLIDE-RELAXED-SWITCH-PLAN.md, stage
 // 5): mini heart 20 cut 7 moves deep meets after 14 moves, the relaxed
 // puzzle's fewest, and its path has the board's 15. The note says the moves
 // at the meeting are a lower bound of the board's fewest, and the solution
@@ -12352,7 +12352,7 @@ TEST_CASE("sliding session: a solve carried on as the relaxed puzzle's says what
   std::filesystem::remove_all(dir);
 }
 
-// "Board 1 stays paused" (docs/SLIDE-RELAXED-SWITCH-PLAN.md, "The one saved
+// "Board 1 stays paused" (docs/PLAN_FINISHED/SLIDE-RELAXED-SWITCH-PLAN.md, "The one saved
 // search to carry over"): a problem paused by a version before uids has
 // none, and its saved searches keep their names only while its file says
 // it is paused (decision 0044). Through every way the switch ends short of
@@ -12640,7 +12640,7 @@ TEST_CASE("sliding session: a problem paused before uids stays paused when the g
 }
 
 // Abort while a solve is carried on in Efficiency mode from its paused
-// search that keeps every level (docs/SLIDE-RELAXED-SWITCH-PLAN.md, stage
+// search that keeps every level (docs/PLAN_FINISHED/SLIDE-RELAXED-SWITCH-PLAN.md, stage
 // 6): at every moment of the run (right after Continue asked for the
 // switch, while the levels are written again, in the levels of the search
 // carried on, in a later run of that search) it cancels the search carried
@@ -13041,7 +13041,7 @@ TEST_CASE("sliding session: a search carried on before the relaxed switch is car
 }
 
 // The saved search deleted once it is no longer needed, through the session
-// (docs/SLIDE-RELAXED-SWITCH-PLAN.md, stage 6b), on a problem without a uid
+// (docs/PLAN_FINISHED/SLIDE-RELAXED-SWITCH-PLAN.md, stage 6b), on a problem without a uid
 // (paused before uids, decision 0044: its searches are found only while it
 // stays paused). Carried on in Efficiency mode, the search made deletes the
 // paused search once each of its ends has made its first level: the run's

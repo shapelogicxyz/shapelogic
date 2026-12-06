@@ -32,7 +32,7 @@ npm test          # the app's Help URLs are pages of dist/ (build first)
   kept.
 - Installers are not stored here. Download links point at the GitHub
   Release (`/releases/latest`).
-- `/challenge/` is the 8 Heart challenge (docs/CHALLENGE-PLAN.md): the
+- `/challenge/` is the 8 Heart challenge (docs/PLAN_FINISHED/CHALLENGE-PLAN.md): the
   Astro pages `src/pages/challenge/index.astro` and `leaderboard.astro`,
   and the play page in `public/challenge/play/` (served at
   `/challenge/play/?c=<board>`, with `boards.js`, the leaderboards' script

@@ -60,7 +60,9 @@ sweep with. The search has to try, and prune by counting.
 
 ## Status
 - [x] Decision 0048 (2026-11-23): in the working tree, not committed at
-  the time of writing. This plan builds on it; commit it first.
+  the time of writing. This plan builds on it; commit it first. (Committed
+  on main since.)
+- [ ] Stage 0: the worktree (`feature/cell-search`), from main
 - [ ] Stage A: the reach bitmaps
 - [ ] Stage B: assembler 2, the cell search on one thread, behind a CLI switch
 - [ ] Stage C: its reduce, and the same check as assembler 0's placement pass
@@ -202,6 +204,7 @@ of such a puzzle ends.
 
 | Stage | Work | Complexity | Model |
 |---|---|---|---|
+| 0 | The worktree and its builds | Low | Opus 5.5 High |
 | A | The reach bitmaps: cell sets, shape tables, fits, reach; exact on every grid | Medium to high: shifts across lines and layers, sparse results, grids whose moves are restricted; a wrong bit loses assemblies silently | Fable 5.2 High |
 | B | Assembler 2 on one thread, behind a CLI switch; the shared symmetry code | High: a complete search with holes, ranges of "empty" decisions, the symmetry breaker, the stop and callback rules | Fable 5.2 High |
 | C | Assembler 2's reduce; the same check as assembler 0's placement pass, with the matrix unchanged | Medium: the check is stage A's; the work is the progress counts and proving "unchanged" with the differential scripts and the oracle | Opus 5.5 High |
@@ -211,7 +214,7 @@ of such a puzzle ends.
 | G | Benchmarks and the rule; `chooseAssembler`; the engine's and the front end's names; guide, decision record, architecture | Medium: much of it on patterns the code has; the benchmark needs care, not invention | Opus 5.5 High |
 | H | Stronger bounds, so that searches with many holes end | High and open: research, may find nothing worth keeping | Fable 5.2 High |
 
-The rule behind the choice is the one of `docs/TILTED-SQUARE-PLAN.md`:
+The rule behind the choice is the one of `docs/PLAN_FINISHED/TILTED-SQUARE-PLAN.md`:
 Fable where a wrong answer is hard to see (an assembly lost, a saved
 search that carries on wrongly, a race), Opus where a mistake shows in a
 failing comparison or on the screen. C is Opus's because its whole claim
@@ -219,9 +222,21 @@ failing comparison or on the screen. C is Opus's because its whole claim
 finds the matrices differ and cannot say why, that is the point to hand
 it to Fable.
 
-Order: A, B, C in that order; D, E, F in any order after C (D before G);
+Order: 0 first; A, B, C in that order; D, E, F in any order after C (D before G);
 G after D and F; H whenever, after B. After B and C the user's puzzle can
 be solved from the CLI; after D and G from the app.
+
+## Stage 0: the worktree
+
+1. From main, make the branch and its worktree:
+   `git -C /Users/colin/git/shapelogic/shapelogic worktree add /Users/colin/git/shapelogic/feature_cell-search -b feature/cell-search main`.
+2. Build there: `just build` (dev) and `just build release`.
+3. From here on every stage works only in
+   `/Users/colin/git/shapelogic/feature_cell-search`, never in the main
+   checkout (`/Users/colin/git/shapelogic/shapelogic`): the user's app runs
+   from it. This plan stays in the worktree's `docs/PLAN_REVIEW/`, where
+   the stages keep its Status, until it is finished and moves to
+   `docs/PLAN_FINISHED/`.
 
 ## Stage A: the reach bitmaps
 

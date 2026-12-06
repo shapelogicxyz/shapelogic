@@ -196,7 +196,7 @@ a stop from another thread, the A/B switches give the same trees,
 
 Work in `/Users/colin/git/burr-tools-rotations/burrtools_alpha`; the original
 is `../burrtools_rotations`. Read AGENTS.md, docs/ARCHITECTURE.md (the
-`solve` and `model` modules), docs/PLAN.md (stage 5), decisions 0004, 0006,
+`solve` and `model` modules), docs/PLAN_FINISHED/PLAN.md (stage 5), decisions 0004, 0006,
 0007 and 0009, this note and `docs/handoff/stage-3b.md` (its notes for the
 session). Effort: extra high. If a separate audit of stage 4 has been done,
 apply its findings first.

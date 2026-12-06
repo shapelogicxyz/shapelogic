@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // The challenge's play rules in TypeScript (src/challenge/rules/) against
-// the release engine, which stays the truth (docs/CHALLENGE-PLAN.md stage
+// the release engine, which stays the truth (docs/PLAN_FINISHED/CHALLENGE-PLAN.md stage
 // 2, decision 0051): seeded random games on every challenge board, on
 // Board 1 with a goal taken off, on the sliding fixtures a snapshot can
 // hold and on hand boards built in the engine from pictures

@@ -225,7 +225,7 @@ From AGENTS.md, CLAUDE.md and the user's standing instructions.
   The main checkout may hold other sessions' uncommitted changes: leave
   them there.
 - This plan was written in the main checkout, untracked. Copy it to the
-  worktree's `docs/SLIDE-EFFICIENCY-PLAN.md` and delete the main
+  worktree's `docs/PLAN_FINISHED/SLIDE-EFFICIENCY-PLAN.md` and delete the main
   checkout's copy (`rm`, it is untracked), so the plan lives on the branch
   and its ticks go into the branch's commits.
 - In the worktree: `just build dev`, `just build release`.
@@ -1428,7 +1428,7 @@ third; beyond the stage, `unrelaxedWhy` and `relaxedSearch`, the CLI's
 and the conversion from a saved relaxed search.
 
 Later (2026-12-04): a full search that tells every stop apart is now carried
-on as the relaxed puzzle's (decision 0053, docs/SLIDE-RELAXED-SWITCH-PLAN.md);
+on as the relaxed puzzle's (decision 0053, docs/PLAN_FINISHED/SLIDE-RELAXED-SWITCH-PLAN.md);
 this record is left as it was.
 
 ## Stage 8: replaying a relaxed path
@@ -2079,7 +2079,7 @@ files of HEAD in place (71, 2 and 1 failed checks). Numbers in decision
 Later (2026-12-04): Continue in the mode now carries a full search on as the
 relaxed puzzle's where the board has one, and the saved search is deleted by
 the search made from it once that no longer needs it, not kept until the
-solve ends (decision 0053, docs/SLIDE-RELAXED-SWITCH-PLAN.md); this record is
+solve ends (decision 0053, docs/PLAN_FINISHED/SLIDE-RELAXED-SWITCH-PLAN.md); this record is
 left as it was.
 
 ## Stage 11: a long run on 8 Heart, the decision record

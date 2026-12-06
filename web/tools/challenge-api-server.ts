@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// The challenge API (site/challenge-api, docs/CHALLENGE-PLAN.md) for the
+// The challenge API (site/challenge-api, docs/PLAN_FINISHED/CHALLENGE-PLAN.md) for the
 // challenge page's specs (playwright.challenge.config.ts's webServer): its
 // state in a scratch folder emptied first (out-challenge-api/, git-ignored),
 // the schema applied there and three solves of the test challenge put in

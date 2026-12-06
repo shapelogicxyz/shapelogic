@@ -293,7 +293,7 @@ changes behavior; `model/problem` gained a runtime counter and a getter):
 ## Brief for stage 8 (the `bt` CLI and performance)
 Work in `/Users/colin/git/burr-tools-rotations/burrtools_alpha`; the original
 is `../burrtools_rotations`. Read AGENTS.md, docs/ARCHITECTURE.md (the
-solve and engine sections above all), docs/PLAN.md (stage 8), decision
+solve and engine sections above all), docs/PLAN_FINISHED/PLAN.md (stage 8), decision
 0007 (the speed rule), tests/bench/README.md, tests/oracle/README.md and
 this note. Stage 7 is done and audited: the commit "Stage 7: engine,
 JSON-RPC API schema and contract tests" (148d743) and the audit's fixes

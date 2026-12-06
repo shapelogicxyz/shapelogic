@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // The challenge page (public/challenge/play/, built by `just
-// challenge-build`, docs/CHALLENGE-PLAN.md) is there and is the one its
+// challenge-build`, docs/PLAN_FINISHED/CHALLENGE-PLAN.md) is there and is the one its
 // sources give: its manifest lists what the page is built from now
 // (web/tools/inputs-hash.ts's challengeInputs: the files its entry's
 // imports reach, which this test imports: Node strips its types) and their

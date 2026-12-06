@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// The challenge page in its puzzle's look (docs/CHALLENGE-PLAN.md, stage
+// The challenge page in its puzzle's look (docs/PLAN_FINISHED/CHALLENGE-PLAN.md, stage
 // 11), in Google Chrome over a --test build (playwright.challenge.config.ts,
 // whose preview server serves the site's puzzle folder): 8 Heart's pieces,
 // floor and tray border drawn with their pictures, every one loaded (no

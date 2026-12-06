@@ -1,6 +1,6 @@
 # 0045: A Tilted Square puzzle is a cube-grid puzzle with a tray
 
-**Status:** accepted; stages A to E of `docs/TILTED-SQUARE-PLAN.md` are
+**Status:** accepted; stages A to E of `docs/PLAN_FINISHED/TILTED-SQUARE-PLAN.md` are
 in the code (stages C and D, the front end: see the plan's status; stage
 E, rectangular trays: `Tray::width` and `height`, `withSize`, `<tray>`'s
 `width` and `height`, `TraySettings.width` and `height`). Stage B: `core/shapelogic/app/document_tilted.cpp`

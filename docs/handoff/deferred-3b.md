@@ -1,6 +1,6 @@
 # Handoff: deferred part 3b (stacking and Panex: the document and the engine)
 
-Part 3 of docs/DEFERRED-PLAN.md, its second half (part 3a,
+Part 3 of docs/PLAN_FINISHED/DEFERRED-PLAN.md, its second half (part 3a,
 docs/handoff/deferred-3a.md, ported the core and `bt`): the document's
 stacking commands, ported from the original GUI's callbacks and each one
 undo step, and the engine: stacking solves with their saved searches in
@@ -249,7 +249,7 @@ handoffs, both notes and the plan. Where to look hardest:
 
 ## Brief for part 4 (after the audit)
 
-Part 4 of docs/DEFERRED-PLAN.md, the stacking front end: inventory the
+Part 4 of docs/PLAN_FINISHED/DEFERRED-PLAN.md, the stacking front end: inventory the
 original GUI first (mainwindow_rods.cpp, rodbars.h, voxelframe.cpp's
 `showStackingAssembly`, `showRodSet`, `showStacking`, the `isStacking`
 branches, the labels the plan lists) and write the screens into

@@ -11,17 +11,19 @@ burrtools-compare`).
 
 Read before starting any task:
 1. This file.
-2. The active plan for the work: the `docs/*-PLAN.md` the user names, or
-   the one whose Status has open stages.
+2. The active plan for the work: the `docs/PLAN_REVIEW/*-PLAN.md` the user
+   names, or the one whose Status has open stages. A plan in
+   `docs/PLAN_REVIEW/` is built in its own worktree, made by its first
+   step; a finished plan moves to `docs/PLAN_FINISHED/`.
 3. In [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), the section of each
    module the work changes: its map says which file holds what, and its
    rules what must stay true. Not the whole file.
 4. The decision records in [docs/decisions/](docs/decisions/) that those
    sections name.
 
-[docs/PLAN.md](docs/PLAN.md) is the finished porting plan and
+[docs/PLAN_FINISHED/PLAN.md](docs/PLAN_FINISHED/PLAN.md) is the finished porting plan and
 [docs/handoff/](docs/handoff/) the notes of its stages: history, read only
-when a question needs it. For the front end, docs/FRONTEND-PLAN.md,
+when a question needs it. For the front end, docs/PLAN_FINISHED/FRONTEND-PLAN.md,
 docs/webui-spec.md and docs/API.md are references to search (by method,
 section or term), not documents to read whole.
 
@@ -217,7 +219,7 @@ Then, for any work:
 ## The web front end (`web/`)
 
 Electron + TypeScript over `shapelogic_engine` (decisions 0003, 0012, 0013), built
-in the stages of [docs/FRONTEND-PLAN.md](docs/FRONTEND-PLAN.md) on Girish
+in the stages of [docs/PLAN_FINISHED/FRONTEND-PLAN.md](docs/PLAN_FINISHED/FRONTEND-PLAN.md) on Girish
 Sharma's mockup ([docs/mockup/](docs/mockup/)). Read before a front-end
 task what the list at the top says (the `web` section of
 docs/ARCHITECTURE.md for the folders the work changes), and decisions

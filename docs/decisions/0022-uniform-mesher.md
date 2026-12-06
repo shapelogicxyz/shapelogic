@@ -20,7 +20,7 @@ needle case. BurrTools V2, the original author's rewrite, has one mesher
 for every grid (`src/lib/polygen.cpp`): it reads a grid's convex
 polyhedra and the ring of cells around each edge from the grid's
 registration and makes bevels, gaps, corners and a "bumpy" look from
-them (docs/V2-IDEAS-PLAN.md, idea 1).
+them (docs/PLAN_FINISHED/V2-IDEAS-PLAN.md, idea 1).
 
 ## Decision
 **One more mesher, beside the ported ones, never instead.** The ported
@@ -76,4 +76,4 @@ the drawing mesh's.
   faces, Euler characteristic 2 for a cell), outward, as wide as asked,
   and that the volume moves the right way.
 - The cell geometry it derives (faces, normals, the cells around an
-  edge) is what ideas 2 to 4 of docs/V2-IDEAS-PLAN.md would build on.
+  edge) is what ideas 2 to 4 of docs/PLAN_FINISHED/V2-IDEAS-PLAN.md would build on.

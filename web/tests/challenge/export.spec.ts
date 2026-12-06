@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // The research export (site/challenge-api/scripts/export.ts, `just
-// challenge-export`; docs/CHALLENGE-PLAN.md, stage 9) run against the
+// challenge-export`; docs/PLAN_FINISHED/CHALLENGE-PLAN.md, stage 9) run against the
 // specs' own API (tools/challenge-api-server.ts: `wrangler dev --local`
 // with its state in out-challenge-api/ and three solves of the test
 // challenge seeded): the index read from that local D1 with `--local

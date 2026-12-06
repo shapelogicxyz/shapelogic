@@ -24,7 +24,7 @@ carried on as the relaxed puzzle's, and deleted once no longer needed);
 `--slide-ranked`, `--slide-relaxed`, `--slide-parts`, `--slide-max-depth`,
 `--slide-meeting-only`, `--slide-memory-mb`), `web/src/renderer/solver/`
 (the Efficiency mode box, Continue's question). The plan
-`docs/SLIDE-EFFICIENCY-PLAN.md` holds each stage's record.
+`docs/PLAN_FINISHED/SLIDE-EFFICIENCY-PLAN.md` holds each stage's record.
 
 ## Context
 The user's "Abe 1 to 8 Heart", Problem 1 (Board 1: a 24 x 18 tray, a 4 x 3

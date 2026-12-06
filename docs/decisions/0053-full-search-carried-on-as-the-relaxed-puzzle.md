@@ -27,7 +27,7 @@ slideCarriedFrom`, `slideRewrite`, `slideFreed`), `cli/`
 (`--slide-carry-check`, `--slide-wall-extra`, `--slide-keep-saved`; the
 `wall:` and `freed:` lines), `web/src/renderer/solver/carry-text.ts`,
 `run-questions.ts`, `search-type.ts`, `web/src/main/cache-files.ts`. The
-plan `docs/SLIDE-RELAXED-SWITCH-PLAN.md` holds each stage's record.
+plan `docs/PLAN_FINISHED/SLIDE-RELAXED-SWITCH-PLAN.md` holds each stage's record.
 
 ## Context
 The user's "Abe 1 to 8 Heart", Problem 1 (Board 1, decision 0049's

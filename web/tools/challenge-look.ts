@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// A challenge puzzle's look (docs/CHALLENGE-PLAN.md, stage 11;
+// A challenge puzzle's look (docs/PLAN_FINISHED/CHALLENGE-PLAN.md, stage 11;
 // src/challenge/look.ts has its format): from the user's puzzle file with
 // its pictures, through the release engine as the app reads them (the
 // snapshot's ShapeImage and TrayBorder, shape.imageData), writes the

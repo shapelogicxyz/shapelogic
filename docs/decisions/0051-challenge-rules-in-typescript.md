@@ -7,10 +7,10 @@
 `web/src/challenge/snapshot.ts` and `web/tools/challenge-snapshot.ts` (what
 a snapshot can hold), `web/tests/engine/challenge-parity.test.ts`,
 `web/tests/unit/challenge/rules.test.ts`, `web/tests/helpers/pictures.ts`,
-`web/tools/challenge-replay-time.ts`; the plan is docs/CHALLENGE-PLAN.md
+`web/tools/challenge-replay-time.ts`; the plan is docs/PLAN_FINISHED/CHALLENGE-PLAN.md
 
 ## Context
-The website's challenge (docs/CHALLENGE-PLAN.md) is a page on which a
+The website's challenge (docs/PLAN_FINISHED/CHALLENGE-PLAN.md) is a page on which a
 visitor plays one board of Minoru Abe's 8 Heart, and a Cloudflare Worker
 that checks every recorded solve move by move before it is listed. Both
 need the rules of a sliding game played by hand: where one move can take a

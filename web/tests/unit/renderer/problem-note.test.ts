@@ -100,7 +100,7 @@ describe('the solver’s notes of a finished run', () => {
       'Every arrangement optimized paths reach was searched: with the pieces stopping only on a 2-cell grid, none reaches the goal.',
       'Efficiency mode found the solution through the relaxed puzzle, where a small piece alone in a cell may be anywhere in it: the goal is 55 moves from the start there, and the solution, every step a move of the board, has 56, so it may be up to 1 move longer than the shortest.',
       // a paused search that keeps every level carried on in Efficiency mode
-      // (docs/SLIDE-RELAXED-SWITCH-PLAN.md): deleted, or being deleted, once
+      // (docs/PLAN_FINISHED/SLIDE-RELAXED-SWITCH-PLAN.md): deleted, or being deleted, once
       // no longer needed; the switch refused for room or by its guard; the
       // search carried on aborted
       'The search that kept every level (851 GB in /c/slide-0123456789abcdef) is no longer needed and was deleted.',

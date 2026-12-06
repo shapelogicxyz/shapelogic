@@ -1,6 +1,6 @@
 # Handoff: deferred part 4 (stacking and Panex puzzles: the front end)
 
-Part 4 of docs/DEFERRED-PLAN.md: the original GUI's stacking branches
+Part 4 of docs/PLAN_FINISHED/DEFERRED-PLAN.md: the original GUI's stacking branches
 inventoried and written into docs/webui-spec.md (section 9), then built
 into the three workspaces: the disc list and the Rods card (Entities), the
 board and its Stacks card (Puzzle), the stacking solver options, the saved
@@ -188,7 +188,7 @@ All run on the final tree (2026-10-11/12, M-series Mac):
 
 ## Brief for part 5
 
-Part 5 of docs/DEFERRED-PLAN.md, the STL meshes and exports (Opus 5.5,
+Part 5 of docs/PLAN_FINISHED/DEFERRED-PLAN.md, the STL meshes and exports (Opus 5.5,
 high effort; extra high for `minkmesh`): port `stl*`, `cubemesh`,
 `cubepoly`, `minkmesh` (Manifold 3.5.2, pinned in
 `cmake/Dependencies.cmake`), `millable`, `getSTLMesh` and the half-edge

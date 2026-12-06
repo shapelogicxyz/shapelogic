@@ -211,6 +211,7 @@ again, and comes last.
 - [x] Stage 19: names and audits that must not drift (19.1: the refusal and the name disagreed already, for partially nested slides alone and six A/B switches; 19.2's audit found Convert assemblies to pieces into a solved problem not telling of its solutions and five calls that change nothing leaving an undo step, three after throwing the solutions away; the lookup that answers a reference not made, with its reason; users notice: Remove all pieces, Set range for all and the color rule presets keep a problem's solutions when they change nothing; `just oracle-resume` not run: it needs the original)
 - [x] Stage 20: core deduplication under benchmarks (all five kept, each within noise of the item before it: Crowell asks the prepared rotation rules, the take-apart pool is the CLI's and the app's, assembler 1's three state machines are one template, the two matrices are built by one set of functions and searched through one adapter, the cover's kernels share their pre-filter and are each tested; a weak test of a list growing under a solve made independent of the machine; users notice: only speed, Fast (Crowell) with Check Rotations takes 28 to 47% less and the app's solves with many small take-aparts up to 19% less; the `full` and `slow` tiers, `oracle-resume`, `oracle-files` and `bench.py` against the original not run: they need the original)
 - [x] Stage 21: splits: core (21.6 in a session of its own: `SlidingEdits`, `TrayEdits` and `StackingEdits` hold each kind's commands, beside their `.cpp`, and `document.h` names them as friends alone; the refusal table not made, with its reason; `oracle-files`, `oracle-roundtrip` and `oracle-resume` not run, and then retired with the oracle: "Not in this plan"; users notice nothing)
+- [x] Stage 22: what is left: item 10.10, decided against on 2026-12-05 (no worktree made; the reasons are item 1 of docs/WHY_WE_DID_IT_THAT_WAY.md)
 
 ## Who builds each stage
 
@@ -243,7 +244,7 @@ again, and comes last.
 | 20 | Assembler and take-apart deduplication | High: speed and exactness of ported searches | Fable 5.2 High |
 | 21 | Core splits | Medium: mechanical, checked by the tests and the oracle | Opus 5.5 High |
 
-The rule behind the choice is the one of `docs/TILTED-SQUARE-PLAN.md`: Fable
+The rule behind the choice is the one of `docs/PLAN_FINISHED/TILTED-SQUARE-PLAN.md`: Fable
 where a wrong answer is hard to see (a saved search that carries on
 wrongly, an assembly lost, a race, a missed bound), Opus where a mistake
 shows in a failing test or on the screen. That gives 107 items to Opus and
@@ -1108,9 +1109,9 @@ Gates run on 2026-11-24 (Opus), in the cleanup worktree:
 ## Stage 3: the agent docs: trimmed, and true (D2, decided)
 
 The docs are what every session reads first. Today AGENTS.md has every
-session read `docs/PLAN.md`, `docs/ARCHITECTURE.md`, the newest handoff and
+session read `docs/PLAN_FINISHED/PLAN.md`, `docs/ARCHITECTURE.md`, the newest handoff and
 the area's decisions before any task. A front-end task adds
-`docs/FRONTEND-PLAN.md`, `docs/webui-spec.md` and `docs/API.md`. That is
+`docs/PLAN_FINISHED/FRONTEND-PLAN.md`, `docs/webui-spec.md` and `docs/API.md`. That is
 over 100,000 tokens before work starts, and `ARCHITECTURE.md` alone is
 about 43,000.
 
@@ -1127,7 +1128,7 @@ about 43,000.
        - in `docs/ARCHITECTURE.md`, the section of each module the work
          changes: its map says which file holds what;
        - the decisions that section names.
-       `docs/PLAN.md` leaves the list: it is the finished porting plan, kept as
+       `docs/PLAN_FINISHED/PLAN.md` leaves the list: it is the finished porting plan, kept as
        history. For the front end, `FRONTEND-PLAN.md`, `webui-spec.md` and
        `API.md` become references to search, not documents to read whole.
     2. "Finishing a stage" says the current gates once, without stage
@@ -1169,8 +1170,8 @@ about 43,000.
   (rules 3, 4, 5, 8, 9, 10, 12 and 14 are there in AGENTS.md's words; the
   oracle's baseline steps the old list named are in `tests/oracle/README.md`
   and the justfile). One pointer was left behind and is fixed:
-  `tests/bench/README.md` named "Finishing a stage". `docs/PLAN.md` and
-  `docs/FRONTEND-PLAN.md` still name the old lists; they are history and
+  `tests/bench/README.md` named "Finishing a stage". `docs/PLAN_FINISHED/PLAN.md` and
+  `docs/PLAN_FINISHED/FRONTEND-PLAN.md` still name the old lists; they are history and
   stay.
 
 - [x] **3.2 ARCHITECTURE.md: a map and the rules** (docs; M)
@@ -4456,7 +4457,7 @@ Rule 7 holds for every renderer item here.
     for another window's open one, which reads them again at its next
     page.
 
-- [ ] **10.10 Every engine start launches the engine twice** (speed; S; after 2.2)
+- [x] **10.10 Every engine start launches the engine twice** (speed; S; after 2.2) — DECIDED AGAINST (2026-12-05)
   - *Where:* `web/src/engine/node-transport.ts` (`engineVersion()` 19-38, and
     `start()` 96-107: a `--version` launch before each start);
     `web/src/main/index.ts:433`; `engine/methods_engine.cpp:43`
@@ -4473,6 +4474,13 @@ Rule 7 holds for every renderer item here.
     only, and the latest release is v2.1, from before it. Removing the
     `--version` launch now would lose the reports that say which of the
     two launches fails. Do it after the first release with 2.2.
+  - Decided against (2026-12-05), after v2.2 and v2.3 had been released: the
+    gain is one process launch (unmeasured; tens of ms on macOS, perhaps
+    hundreds on Windows with a scanner) and the cost is diagnostic clarity
+    and an earlier refusal of a stale engine. The two launches stay. The
+    reasoning is item 1 of `docs/WHY_WE_DID_IT_THAT_WAY.md`. Reopen it only
+    if startup time becomes a real complaint, or reports show the `--version`
+    launch failing for users.
 
 - [x] **10.11 Rescue copies without the document crossing IPC** (speed; M; after 4.5)
   - *Where:* `web/src/renderer/shell/rescue.ts` (32, 207, 224) →
@@ -10161,6 +10169,26 @@ Run for 21.1 to 21.5 on 2026-11-27, after the last source edit:
   same;
 - ARCHITECTURE.md: map lines for the 25 new source files and the moved code (583
   paths in 374 map lines, 500 other lines).
+
+## Stage 22: what is left: item 10.10 (decided against, 2026-12-05)
+
+Nothing was built: item 10.10 was decided against (see its entry under
+stage 10). The text below is what the stage said before that.
+
+The one open item is 10.10 (under stage 10), which waited for 2.2 to reach
+users; v2.2 was released on 2026-12-02, and v2.3 since.
+1. From main, make the branch and its worktree:
+   `git -C /Users/colin/git/shapelogic/shapelogic worktree add /Users/colin/git/shapelogic/feature_cleanup-10-10 -b feature/cleanup-10-10 main`.
+   Build there: `just build release` (the engine `just app-test` uses)
+   and `just app-install`.
+2. From here on the work is only in
+   `/Users/colin/git/shapelogic/feature_cleanup-10-10`, never in the main
+   checkout (`/Users/colin/git/shapelogic/shapelogic`): the user's app runs
+   from it. This plan stays in the worktree's `docs/PLAN_REVIEW/` until
+   item 10.10 is ticked, then moves to `docs/PLAN_FINISHED/`.
+3. Item 10.10 as written, confirmed first (rule 1: look for reports of
+   which launch failed since v2.2), with its tests and the front end's
+   finishing steps (AGENTS.md).
 
 ## Not in this plan
 

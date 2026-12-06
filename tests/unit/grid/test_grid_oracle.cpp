@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The grid tables rebuilt from geometry (docs/V2-IDEAS-PLAN.md, idea 2):
+// The grid tables rebuilt from geometry (docs/PLAN_FINISHED/V2-IDEAS-PLAN.md, idea 2):
 // the hand-written neighbor tables of every grid against what the cells'
 // face polygons say, the transformations against the cells' geometry, and
 // the generated symmetry tables against the group they describe.

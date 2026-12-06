@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// The challenge page on a phone (docs/CHALLENGE-PLAN.md, stage 11;
+// The challenge page on a phone (docs/PLAN_FINISHED/CHALLENGE-PLAN.md, stage 11;
 // src/challenge/layout.ts), in Google Chrome with touch over a --test
 // build: held upright, the move counter and Menu above the board at the
 // full width and the goal's board under it, all in the screen; held

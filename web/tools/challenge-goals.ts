@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// The goal pictures of the /challenge/ page's cards (docs/CHALLENGE-PLAN.md,
+// The goal pictures of the /challenge/ page's cards (docs/PLAN_FINISHED/CHALLENGE-PLAN.md,
 // stage 11): each board's finished tray as the play page's Show goal draws
 // it (its own PlayBoard, in the puzzle version's look), taken from the
 // built page (site/public/challenge/play/, `just challenge-build` first)

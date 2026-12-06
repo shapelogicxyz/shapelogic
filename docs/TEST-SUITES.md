@@ -13,10 +13,10 @@ nothing else running. Builds were warm unless a row says otherwise. Each
 suite ran alone, one after another. Times are wall clock, in seconds, with
 minutes beside the long ones. The rows marked * were measured again on
 2026-11-29 and 30 on `feature/slide-efficiency` (the runs its stages
-recorded in docs/SLIDE-EFFICIENCY-PLAN.md): its new `[window]`, `[cells]`,
+recorded in docs/PLAN_FINISHED/SLIDE-EFFICIENCY-PLAN.md): its new `[window]`, `[cells]`,
 `[relaxed]` and `[parts]` cases made the unit suites longer, and `just
 site-demo` had no row. The rows marked † were measured on 2026-12-01 on
-`feature/challenge` (docs/CHALLENGE-PLAN.md stage 2): the challenge's
+`feature/challenge` (docs/PLAN_FINISHED/CHALLENGE-PLAN.md stage 2): the challenge's
 rules tests add 18 s to `just app-test`, nearly all of it the parity test
 against the engine (`tests/engine/challenge-parity.test.ts`, 17.8 s
 alone); stage 3's solve record and name tests add under 1 s (0.4 s
@@ -47,7 +47,7 @@ tests) and the `challenge-look` and `challenge-goals` rows; its layout
 work (the buttons beside the board, a phone's screen, no clock) adds
 `phone.spec.ts` and a spec to `look.spec.ts` (`just challenge-e2e` 21 s,
 29 tests). The rows marked ‡ were measured on 2026-12-03 and 04 on
-`feature/slide-relaxed-switch` (docs/SLIDE-RELAXED-SWITCH-PLAN.md, the
+`feature/slide-relaxed-switch` (docs/PLAN_FINISHED/SLIDE-RELAXED-SWITCH-PLAN.md, the
 runs its stages recorded): its `[carry]` cases made the sliding unit
 shards 62 to 69 s (53 s before), and add ctest tests of their own to `just
 test-all` and `just test-asan` (the slow ones about 74, 30, 28, 20 and 58

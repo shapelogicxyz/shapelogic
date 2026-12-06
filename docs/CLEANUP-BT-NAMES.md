@@ -25,7 +25,7 @@ rows of `tmp/bt-names/map.tsv`. The oracle and its tool binaries were gone by
 then, and the scan found names the first one missed; the lists below are as
 step 0 left them.
 
-This is a separate plan from docs/CLEANUP-PLAN.md. It touches almost every
+This is a separate plan from docs/PLAN_FINISHED/CLEANUP-PLAN.md. It touches almost every
 file that plan's branch changes, so it starts only after that branch is
 merged (see "Before step 1").
 
@@ -63,14 +63,14 @@ merged (see "Before step 1").
    docs/ARCHITECTURE.md, docs/API.md, docs/core-api.md, docs/webui-spec.md,
    the website's code-base pages (`site/src/content/docs/docs/code-base/`),
    and the plans under docs/ that still have open items: at step 0
-   docs/CLEANUP-PLAN.md (10.10), docs/CELL-SEARCH-PLAN.md and
-   docs/TILTED-SQUARE-PLAN.md. In those, a name that is gone from the code
+   docs/PLAN_FINISHED/CLEANUP-PLAN.md (10.10), docs/PLAN_REVIEW/CELL-SEARCH-PLAN.md and
+   docs/PLAN_FINISHED/TILTED-SQUARE-PLAN.md. In those, a name that is gone from the code
    keeps the name it had (see "What stays"). The files that stay: this
    plan (it names the old names on purpose; the script skips it),
    `docs/decisions/` and `docs/handoff/` (dated records of what was true
-   then), the finished plans (docs/PLAN.md, docs/DEFERRED-PLAN.md,
-   docs/FRONTEND-PLAN.md, docs/SLIDE-TWO-ENDS-PLAN.md,
-   docs/V2-IDEAS-PLAN.md), RELEASE_NOTES.md and `release/`.
+   then), the finished plans (docs/PLAN_FINISHED/PLAN.md, docs/PLAN_FINISHED/DEFERRED-PLAN.md,
+   docs/PLAN_FINISHED/FRONTEND-PLAN.md, docs/PLAN_FINISHED/SLIDE-TWO-ENDS-PLAN.md,
+   docs/PLAN_FINISHED/V2-IDEAS-PLAN.md), RELEASE_NOTES.md and `release/`.
 5. **Generated files are regenerated, not edited.** The demo in
    `site/public/demo/` (`index.html`, `manifest.json` and `assets/`) comes
    from `just site-demo`, and `web/src/engine/api.generated.ts` from
@@ -132,7 +132,7 @@ it never replaces and the paths it never edits, each with its reason.
     why.
 - **Names that are gone from the code.** A doc that records the removal of
   a name keeps the name it had; renaming it would describe something that
-  never existed. In docs/CLEANUP-PLAN.md: `BT_OLD_REPO`, `BT_TEST_SHARDS`,
+  never existed. In docs/PLAN_FINISHED/CLEANUP-PLAN.md: `BT_OLD_REPO`, `BT_TEST_SHARDS`,
   `bt_busy`, `bt_test_slide_session_*`, `bt:log`, `bt:rescue`, `bt:ready`.
   The tool binaries of the oracle (`bt_roundtrip`, `bt_resume`,
   `bt_panex_resume`, `bt_blockpack`, `bt_imports`, `bt_solutions`) and
@@ -320,7 +320,7 @@ Scope: `CMakeLists.txt` files, `cmake/`, `CMakePresets.json`,
 - [x] Tell the user the renamed options (`-DSL_PYTHON=…` and so on).
 - [x] Commit: "Rename the bt CMake targets and BT_ options to sl / SL_".
 - Done (2026-11-27): 160 replacements in 25 files, as the map counts
-  (and "a" became "an" before `sl_test_timeout()` in docs/CLEANUP-PLAN.md).
+  (and "a" became "an" before `sl_test_timeout()` in docs/PLAN_FINISHED/CLEANUP-PLAN.md).
   No script names a test binary by its path (the justfile, `gate.sh` and
   CI go through ctest; the others name `shapelogic_cli` or
   `shapelogic_engine`), and no ctest name is built from one. The dev,
@@ -431,7 +431,7 @@ Scope: `web/` (main, preload, renderer, demo, tests, vite configs),
 - [x] Commit: "Rename the web app's bt IPC, globals, scheme and WASM
       exports to sl".
 - Done (2026-11-27): 628 replacements in 82 files, as the map counts,
-  and `window.bt` by hand in docs/FRONTEND-PLAN.md (a finished plan, but
+  and `window.bt` by hand in docs/PLAN_FINISHED/FRONTEND-PLAN.md (a finished plan, but
   AGENTS.md sends agents to search it; its `BT_ENGINE` and `bt --json`
   are left). Prettier rewrapped `stacking.e2e.ts` (`fromCli` is longer).
   The origin: nothing in `web/src/` or `web/tests/` uses `localStorage`,
@@ -476,7 +476,7 @@ Scope: `web/` (main, preload, renderer, demo, tests, vite configs),
       `BT_ASSERT`), `just test`, `just app-test`.
 - [x] Commit: "Rename the last bt names; check for them in just check".
 - Done (2026-11-27): 129 replacements in 70 files, as the map counts;
-  `cube_mesh.cpp`'s local is `bestTransform`. By hand: docs/FRONTEND-PLAN.md's
+  `cube_mesh.cpp`'s local is `bestTransform`. By hand: docs/PLAN_FINISHED/FRONTEND-PLAN.md's
   `BT_ENGINE` (twice) and `bt --json` / `bt -q -n -d`, since AGENTS.md
   sends agents there. No C++ comment passed 100 columns; one e2e header
   comment was rewrapped, Prettier changed nothing (the four longer test
@@ -489,7 +489,7 @@ Scope: `web/` (main, preload, renderer, demo, tests, vite configs),
   data, generated files and lock files, with an allow list by path and
   name for "What stays" (the signatures, `btclassic`, the original's
   names, the CSS class `bt`, `BT_USER_DATA` in its four files, the names
-  docs/CLEANUP-PLAN.md records as gone). The docs that describe the check
+  docs/PLAN_FINISHED/CLEANUP-PLAN.md records as gone). The docs that describe the check
   name no old name, since it reads them too. `just check` clean (226
   files) and failed at once on a planted `BT_ASSERT`; `just build dev` and
   `just build release` without a warning, `just test` 31 of 31 (with
@@ -518,7 +518,7 @@ Scope: `web/` (main, preload, renderer, demo, tests, vite configs),
   is the hand edits the steps name (the `BT_USER_DATA` fallback and its
   tests, README.md's line, the `sl` locals of two tests, "an" before
   `sl::` and `sl_test_timeout()`, the guard and its lines in the
-  justfile and the docs, docs/FRONTEND-PLAN.md), lines wrapped again and
+  justfile and the docs, docs/PLAN_FINISHED/FRONTEND-PLAN.md), lines wrapped again and
   the demo. The eight signatures, their char arrays and every line that
   names one are as at e7e7176, with `tests/data/` and the other recorded
   files; none of the new names was in use at e7e7176. The 51 channels of
@@ -530,7 +530,7 @@ Scope: `web/` (main, preload, renderer, demo, tests, vite configs),
   left (looked for in any case, also inside camelCase names), and the
   guard reports each kind when planted. Fixed: "a" before `SL_ASSERT`
   and `SL_ASSERT_MSG` (eight places, four of them C++ comments), five
-  lines the longer names had left badly wrapped (docs/CLEANUP-PLAN.md,
+  lines the longer names had left badly wrapped (docs/PLAN_FINISHED/CLEANUP-PLAN.md,
   `web/README.md`, the header comment of `web/src/main/index.ts`); the
   demo rebuilt (only its `manifest.json` changed). Left as they are: 25
   comment lines the longer names took past their block's width but not

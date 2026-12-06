@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// The challenge puzzles' looks (src/challenge/look.ts, docs/CHALLENGE-PLAN.md
+// The challenge puzzles' looks (src/challenge/look.ts, docs/PLAN_FINISHED/CHALLENGE-PLAN.md
 // stage 11): each manifest dresses a registered puzzle version, names
 // every piece's shape as the rules snapshot does, and agrees with its
 // pictures in site/public/challenge/puzzles/<name>/ (their SHA-256, sizes

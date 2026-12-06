@@ -111,7 +111,7 @@ check *files: check-names (build "dev")
       "$tidy" -quiet -clang-tidy-binary "$bin" "${sdk[@]}" -p build/dev "$(pwd)/(core|engine|cli|python/src|tests/unit|tests/tools)/.*\.cpp$"
     fi
 
-# ---- the web front end (web/, docs/FRONTEND-PLAN.md; needs Node 22) ----
+# ---- the web front end (web/, docs/PLAN_FINISHED/FRONTEND-PLAN.md; needs Node 22) ----
 
 # Install the web front end's packages from its lockfile
 app-install:
@@ -192,11 +192,11 @@ site-demo *args:
     cmake --build --preset wasm
     cd web && npm run demo -- {{args}}
 
-# Build the website's challenge page (site/public/challenge/play/, docs/CHALLENGE-PLAN.md) and its manifest; `--test` adds the test challenge and writes web/out-challenge-test/ instead
+# Build the website's challenge page (site/public/challenge/play/, docs/PLAN_FINISHED/CHALLENGE-PLAN.md) and its manifest; `--test` adds the test challenge and writes web/out-challenge-test/ instead
 challenge-build *args:
     cd web && npm run challenge -- {{args}}
 
-# A challenge puzzle's look (docs/CHALLENGE-PLAN.md, stage 11): from the user's puzzle file with its pictures, put in the git-ignored tmp/ (path from the repository's root), the web-sized pictures in site/public/challenge/puzzles/<name>/ and web/src/challenge/looks/<name>.json (web/tools/challenge-look.ts; refuses a file whose games are not the version's); `--check` checks every look's pictures against its manifest
+# A challenge puzzle's look (docs/PLAN_FINISHED/CHALLENGE-PLAN.md, stage 11): from the user's puzzle file with its pictures, put in the git-ignored tmp/ (path from the repository's root), the web-sized pictures in site/public/challenge/puzzles/<name>/ and web/src/challenge/looks/<name>.json (web/tools/challenge-look.ts; refuses a file whose games are not the version's); `--check` checks every look's pictures against its manifest
 challenge-look *args:
     cd web && npm run challenge-look -- {{args}}
 

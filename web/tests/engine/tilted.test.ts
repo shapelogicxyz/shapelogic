@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // The Tilted Square fixtures (decision 0045, stage F of
-// docs/TILTED-SQUARE-PLAN.md; tests/data/puzzles/tilted) through the
+// docs/PLAN_FINISHED/TILTED-SQUARE-PLAN.md; tests/data/puzzles/tilted) through the
 // client: each opens quietly with its tray, and each problem, solved with
 // the options the Solver makes of its stored settings (readOptions,
 // solveOptions), finds the assemblies its file holds. Every placement

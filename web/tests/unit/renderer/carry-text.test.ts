@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // A paused sliding search that keeps every level carried on in Efficiency
-// mode (solver/carry-text.ts; docs/SLIDE-RELAXED-SWITCH-PLAN.md, stage 7):
+// mode (solver/carry-text.ts; docs/PLAN_FINISHED/SLIDE-RELAXED-SWITCH-PLAN.md, stage 7):
 // Continue's question and its buttons by sliding.resumeAdvice's carryOn and
 // carry (relaxed, ranked, linked, none; with room and without, and what the
 // app offers then), the flashes at the switch and at the deletion, Abort's

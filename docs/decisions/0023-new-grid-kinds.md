@@ -12,7 +12,7 @@
 
 ## Context
 BurrTools V2 added hexagonal and cairo prism grids as Lua scripts over
-its generic grid machinery (docs/V2-IDEAS-PLAN.md, idea 2). This core
+its generic grid machinery (docs/PLAN_FINISHED/V2-IDEAS-PLAN.md, idea 2). This core
 keys everything on `GridKind`: a voxel class per grid with its neighbor,
 transformation and alignment code, symmetry tables generated offline, mesh
 tables per grid, the editor's layer geometry, the shape tools, the file
