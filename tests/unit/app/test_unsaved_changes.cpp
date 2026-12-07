@@ -1890,6 +1890,24 @@ TEST_CASE("unsaved changes: the results at the other tilts", "[app][changes][til
   }));
   REQUIRE(d.undo().has_value());
   CHECK(d.unsavedChanges().entries.empty());
+
+  // A file edited by hand to have no tray keeps its <otherTilts> on disk,
+  // but a puzzle without a tray has none, so they are cleared on open and
+  // the next save drops them: the base is the file's, so the list says it
+  // once the puzzle is unsaved (the open itself changes nothing to ask
+  // about).
+  Puzzle hand = d.puzzle();
+  REQUIRE_FALSE(hand.getProblem(0).otherTilts().empty());
+  hand.setTray(std::nullopt);
+  Document opened = Document::openBytes(io::writePuzzle(hand)).value();
+  REQUIRE(opened.puzzle().getProblem(0).otherTilts().empty());
+  CHECK_FALSE(opened.dirty());
+  REQUIRE(opened.setNotes("edited").has_value());
+  const UnsavedChanges dropped = opened.unsavedChanges();
+  CHECK(std::ranges::any_of(dropped.entries, [&opened](const UnsavedChange& e) {
+    return e.problem == problemAt(opened, 0) && e.severity == ChangeSeverity::Removed &&
+           e.text == "results at the other tilts removed (Save removes them from the file)";
+  }));
 }
 
 // Every word of a search's line by the functions alone: the solves and the
@@ -3009,7 +3027,7 @@ TEST_CASE("unsaved changes: a part removed and made again the same is no change"
 
 // ---- what the list costs -------------------------------------------------------------
 //
-// The budgets of docs/PLAN_REVIEW/CHANGES-SINCE-SAVE-PLAN.md ("Cost and
+// The budgets of docs/PLAN_FINISHED/CHANGES-SINCE-SAVE-PLAN.md ("Cost and
 // risks"): the base of the largest fixture under 5% of its load time, the
 // list of a 2^24-cell shape and of a 100,000-solution problem under 20 ms
 // each. Each time is the fastest of several runs, and the bounds here are

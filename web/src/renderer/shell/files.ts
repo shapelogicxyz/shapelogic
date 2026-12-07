@@ -30,12 +30,13 @@ import { sizeText } from '../state/stacking.ts';
 import { EngineError } from '../../engine/errors.ts';
 import type { Store } from '../state/store.ts';
 import { showChanges } from './changes-list.ts';
-import { dropTip } from './changes-text.ts';
+import { dropTip, LIST_WAIT_MS } from './changes-text.ts';
 import { askChoice, dialogOpen, onDialogsClosed, openDialog, topDialog } from './dialog.ts';
 import type { DialogButton } from './dialog.ts';
 import { byId, esc } from './dom.ts';
 import { onKey } from './keyboard.ts';
 import { flash, reportError } from './status.ts';
+import { setTitle } from './tooltip.ts';
 import { listKeys } from './widgets.ts';
 
 /** What the files need of the Solver and the shell. */
@@ -131,9 +132,9 @@ export class Files {
    * Don't Save, Cancel); true when it may go.
    */
   async confirmDiscard(action: string): Promise<boolean> {
-    // the Play tab's last moves reach the engine first: its answer says whether they are saved
-    await this.flushPlay();
-    if (!this.store.unsaved) {
+    // the Play tab's last moves reach the engine first: its answer says
+    // whether they are saved; one not answered in time may be unsaved
+    if ((await this.flushPlay()) && !this.store.unsaved) {
       return true;
     }
     const k = await this.askSave('discard', action);
@@ -146,11 +147,15 @@ export class Files {
     return false;
   }
 
-  // the Play tab's games still waiting, sent (the engine not running: nothing to send them to)
-  private async flushPlay(): Promise<void> {
-    if (this.store.running) {
-      await this.store.playSource?.flush();
-    }
+  /**
+   * The Play tab's games still waiting, sent (the engine not running:
+   * nothing to send them to); false when the engine did not answer them
+   * within the list's own wait (LIST_WAIT_MS): a stalled engine never holds
+   * the question up, which then asks, as the games may be unsaved, and its
+   * list says it could not be had.
+   */
+  private flushPlay(): Promise<boolean> {
+    return this.store.flushPlay(LIST_WAIT_MS);
   }
 
   /**
@@ -188,7 +193,8 @@ export class Files {
     const drop = dlg.querySelector<HTMLElement>('[data-x="drop"]');
     const stop = showChanges(list, this.store, (c) => {
       if (drop !== null) {
-        drop.title = dropTip(c);
+        // (the pointer may hold it: the tip on screen follows)
+        setTitle(drop, dropTip(c));
       }
     });
     return answer.finally(stop);
@@ -201,7 +207,8 @@ export class Files {
    * (changes-list.ts), kept current while it is shown.
    */
   async listChanges(): Promise<void> {
-    if (!this.store.running || this.store.snapshot === null) {
+    // the engine not running: said, as File's other items do
+    if (!this.ready()) {
       return;
     }
     await this.flushPlay();
@@ -220,6 +227,11 @@ export class Files {
     const stop = list === null ? () => undefined : showChanges(list, this.store);
     if ((await answer.finally(stop)) === 'save') {
       await this.save();
+      // the mark the dialog gave the focus back to went with the changes:
+      // the focus goes to the name it followed, not to the page
+      if (document.activeElement === null || document.activeElement === document.body) {
+        byId('fname').focus({ preventScroll: true });
+      }
     }
   }
 
@@ -476,9 +488,9 @@ export class Files {
     this.app.closeTaken();
     this.closing = true;
     try {
-      // the engine's changes, or the Play tab's games (their last moves sent first)
-      await this.flushPlay();
-      const unsaved = this.store.unsaved;
+      // the engine's changes, or the Play tab's games (their last moves
+      // sent first; not answered in time, they may be unsaved)
+      const unsaved = !(await this.flushPlay()) || this.store.unsaved;
       if (unsaved && !this.store.running) {
         // the engine is not running (it died, or could not be kept running):
         // nothing can be saved now, and the rescue copy keeps the last changes

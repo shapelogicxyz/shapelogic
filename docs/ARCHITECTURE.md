@@ -657,7 +657,7 @@ Files in `web/src/renderer/state/`:
 - `revision-waits.ts`: `RevisionWaits` and `whenShown`: calls waiting for a view to show a revision, released by a newer document too (DOM-free).
 - `solves.ts`: `Solves`, the solve records, one per problem: the run, an analysis, the try of the other tilts (DOM-free).
 - `stacking.ts`: what the stacking screens work out (DOM-free).
-- `store.ts`: `Store`, the mirror of the engine: status, info, settings, `Snapshot`, `generation`, `whenRevision`, the documents' replacements (`rescuedAt`: the revision of the rescue copy reopened), `save` (`playSource.flush()` first: the Play tab's last changes sent), `sendGame` (`document.setPlayState`; `playSent` counts the answers), `unsaved` (`dirty`, or `playUnsaved`: the newest of the snapshot's and a sent game's answer), `wantedSettings`.
+- `store.ts`: `Store`, the mirror of the engine: status, info, settings, `Snapshot`, `generation`, `whenRevision`, the documents' replacements (`rescuedAt`: the revision of the rescue copy reopened), `save` (`playSource.flush()` first: the Play tab's last changes sent), `flushPlay` (the same flush waited for at most a given time, before a question), `sendGame` (`document.setPlayState`; `playSent` counts the answers), `unsaved` (`dirty`, or `playUnsaved`: the newest of the snapshot's and a sent game's answer), `wantedSettings`.
 - `tilted.ts`: a Tilted Square puzzle's words and `trayPicture`.
 
 Files in `web/src/renderer/shell/`:
@@ -707,7 +707,7 @@ Files in `web/src/renderer/shell/`:
 - `status.ts`: the status bar, flashes, `reportError`.
 - `theme.ts`: theme, density, font size, card widths.
 - `tooltip.{ts,css}`: tooltips the page draws itself, the settings read at each hover ("Show tooltips", Minimal's captions).
-- `topbar.{ts,css}`: the file's name, path and unsaved mark (a button: its tooltip names the first changes, a click lists them); the window's title.
+- `topbar.{ts,css}`: the file's name (ellipsized in `#fname > .fn`), path and unsaved mark (a button after the name, never cut off: its tooltip names the first changes, a click lists them); the window's title.
 - `tray-border.ts`: a tray's border as the views share it (decision 0046).
 - `updates.{ts,css}`: the update check and its dialog.
 - `widgets.ts`: the one stepper (`stepperHtml`, `wireSteppers`), switch (`switchHtml`; Space and Enter by `pressSwitch`), rename in place, list keys and keyboard map (`keysHtml`).
@@ -857,7 +857,7 @@ Rules (AGENTS.md's; decisions 0012, 0013, 0034, 0036, 0043, 0051, 0057):
 - The Play tab's games (0039, amended): the engine holds each one's latest
   copy, sent whole and coalesced (`play/game-sender.ts`), flushed
   (`Store.playSource.flush()`) before a save, the Unsaved changes question
-  and the rescue write; a send is no edit. `Store.unsaved` is `dirty` or
+  (2 s at most) and the rescue write; a send is no edit. `Store.unsaved` is `dirty` or
   `playUnsaved`, and the rescue copy follows it.
 - The version is the git tag's (`tools/project-version.ts` and
   `cmake/ProjectVersion.cmake`, one rule; `__SL_VERSION__`): the app's,

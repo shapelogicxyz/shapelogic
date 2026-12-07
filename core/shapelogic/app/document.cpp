@@ -51,13 +51,6 @@ Document::Document(std::unique_ptr<Puzzle> puzzle, DocumentSettings settings)
   if (puzzle_->tray()) {
     adoptTray();
   }
-  // without a tray there are no other tilts (a file edited by hand, or one
-  // whose tray adoptTray() gave up)
-  if (!puzzle_->tray()) {
-    for (unsigned int p = 0; p < puzzle_->getNumberOfProblems(); p++) {
-      puzzle_->getProblem(p).clearOtherTilts();
-    }
-  }
   assignIds();
   takeFilePlay();
   // a file from the original may list a board below a piece
@@ -67,6 +60,14 @@ Document::Document(std::unique_ptr<Puzzle> puzzle, DocumentSettings settings)
   // the document as read is its saved state (the factories that make
   // another kind of document say which: origin_)
   takeBase(ChangeOrigin::Opened);
+  // without a tray there are no other tilts (a file edited by hand, or one
+  // whose tray adoptTray() gave up): cleared after the base is taken, so
+  // the file's are in it and the list tells that the next save drops them
+  if (!puzzle_->tray()) {
+    for (unsigned int p = 0; p < puzzle_->getNumberOfProblems(); p++) {
+      puzzle_->getProblem(p).clearOtherTilts();
+    }
+  }
 }
 
 Document::Document(Document&&) noexcept = default;

@@ -48,7 +48,7 @@
 import { lstat, readdir, readFile, rm } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 
-import { isRescueInfo } from '../engine/app-bridge.ts';
+import { rescueInfoOf } from '../engine/app-bridge.ts';
 import type { CacheItem, CacheItemKind, CacheLink } from '../engine/app-bridge.ts';
 import type { CacheFolders } from './cache-folder.ts';
 import { isTempOf, replaceFile } from './replace-file.ts';
@@ -618,8 +618,9 @@ async function rescueGroup(r: RescueFiles): Promise<Group | null> {
   let link: LinkRecord | null = null;
   try {
     const v: unknown = JSON.parse(await readFile(r.record, 'utf8'));
-    if (isRescueInfo(v)) {
-      link = { path: v.path, name: v.name, problem: '', time: v.time };
+    const info = rescueInfoOf(v);
+    if (info !== null) {
+      link = { path: info.path, name: info.name, problem: '', time: info.time };
     }
   } catch {
     // no record: a copy of a puzzle not known

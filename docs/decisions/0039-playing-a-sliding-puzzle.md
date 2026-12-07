@@ -220,7 +220,7 @@ of 2026-12-05).
 The user asked that a game in progress be part of the rescue copy (it
 held none: a crash, or a reload of the page, lost every move played since
 the last save) and, later, that the list of unsaved changes name it
-(docs/PLAN_REVIEW/CHANGES-SINCE-SAVE-PLAN.md, stages 1 and 2). The page
+(docs/PLAN_FINISHED/CHANGES-SINCE-SAVE-PLAN.md, stages 1 and 2). The page
 still keeps the game (`game.ts`: the board, Undo, Redo, the playback);
 the engine keeps the latest copy of each problem's game beside the
 document (`core/shapelogic/app/document_play.cpp`), as text it never

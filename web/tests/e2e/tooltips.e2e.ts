@@ -221,6 +221,44 @@ test('the unsaved mark names the changes in its tooltip and opens their list', a
     await expect(stage).toHaveAttribute('data-dirty', '0');
     await expect(mark).toHaveCount(0);
     await expect(page.locator('#fname')).toHaveText('Bermuda.xmpuzzle');
+    // the mark went with the changes: the focus is on the name it followed, not lost to the page
+    await expect(page.locator('#fname')).toBeFocused();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a long name is cut short, never the unsaved mark after it', async () => {
+  const { page } = a;
+  const dir = mkdtempSync(join(tmpdir(), 'sl-e2e-mark-long-'));
+  const name =
+    'A puzzle whose name is far longer than the top bar has room for, so it is cut short.xmpuzzle';
+  const file = join(dir, name);
+  copyFileSync(join(FIXTURES, 'Bermuda.xmpuzzle'), file);
+  try {
+    await command(page, { cmd: 'openPath', path: file });
+    await expect(page.locator('#fname')).toHaveText(name);
+    await engineCall(page, 'document.setNotes', { text: 'a note' });
+    await expect(page.locator('#stage')).toHaveAttribute('data-dirty', '1');
+    await expect(page.locator('#fname')).toHaveText(`${name}●`);
+    const mark = page.getByRole('button', { name: /Unsaved changes/ });
+    // the name ellipsized; the mark whole inside the bar's name, and the
+    // element under its middle (so what takes the focus can be seen and clicked)
+    const seen = await mark.evaluate((m) => {
+      const fname = document.getElementById('fname');
+      const text = fname?.querySelector<HTMLElement>('.fn');
+      const r = m.getBoundingClientRect();
+      const f = fname?.getBoundingClientRect();
+      return {
+        cut: text !== null && text !== undefined && text.scrollWidth > text.clientWidth,
+        inside: f !== undefined && r.width > 0 && r.left >= f.left && r.right <= f.right + 0.5,
+        onTop: document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === m,
+      };
+    });
+    expect(seen).toEqual({ cut: true, inside: true, onTop: true });
+    await mark.click();
+    await expect(page.locator('#unsavedList')).toBeVisible();
+    await page.keyboard.press('Escape');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

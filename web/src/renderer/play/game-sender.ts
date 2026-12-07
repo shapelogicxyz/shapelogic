@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // The Play tab's games sent to the engine (decision 0039, amended
-// 2026-12-07; docs/PLAN_REVIEW/CHANGES-SINCE-SAVE-PLAN.md "When the page
+// 2026-12-07; docs/PLAN_FINISHED/CHANGES-SINCE-SAVE-PLAN.md "When the page
 // sends"): the engine keeps the latest copy of each problem's game
 // (document.setPlayState) to write it into every file it writes, the rescue
 // copy among them, and to say whether the games are saved. A send is the

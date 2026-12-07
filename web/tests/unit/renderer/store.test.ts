@@ -310,6 +310,25 @@ describe('the store', () => {
     expect(await saving).toBe('/p/x.xmpuzzle');
   });
 
+  it('waits for the Play tab’s games a bounded time before a question (flushPlay)', async () => {
+    const f = new FakeEngine();
+    const store = new Store(f.link);
+    // no engine running, or no Play tab: nothing to wait for
+    store.playSource = { flush: () => new Promise<void>(() => undefined) };
+    expect(await store.flushPlay(10)).toBe(true);
+    await running(f);
+    store.playSource = null;
+    expect(await store.flushPlay(10)).toBe(true);
+    // answered: true
+    store.playSource = { flush: () => Promise.resolve() };
+    expect(await store.flushPlay(10_000)).toBe(true);
+    // a stalled engine never answers: false after the wait, not held up for ever
+    store.playSource = { flush: () => new Promise<void>(() => undefined) };
+    const t0 = Date.now();
+    expect(await store.flushPlay(30)).toBe(false);
+    expect(Date.now() - t0).toBeLessThan(2000);
+  });
+
   it('reports failed calls, except while the engine restarts', async () => {
     const f = new FakeEngine();
     const store = new Store(f.link);

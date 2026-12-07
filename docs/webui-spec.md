@@ -28,13 +28,17 @@ original GUI decides (section 7).
   About. (Section 7 lists what the menus must offer.)
 - **The unsaved mark** (decision 0057): a ● after the file name while the
   puzzle has unsaved changes, a button in the tab order (`aria-label`
-  "Unsaved changes: show the list"). On hover or focus its tooltip is
+  "Unsaved changes: show the list"), never cut off by a long name (the
+  name is ellipsized, the mark follows it). On hover its tooltip is
   "Unsaved changes:" and up to four of the engine's lines, lost first
   ("Problem “Board 1”: game played by hand, 34 moves, not saved"), then "…
   and N more (click for the list)"; told again while held, as the document
-  changes, solutions come in or a game is sent. Click, Enter or Space opens
+  changes, solutions come in or a game is sent. On focus the same text is
+  its title (no tooltip is drawn on focus, as for every control; a screen
+  reader gives it as the description). Click, Enter or Space opens
   the whole list in the dialog `#unsavedList` ("Unsaved changes", Close
-  focused, Save). With "Show tooltips" off it still opens the list.
+  focused, Save; after Save the focus goes to the file name). With "Show
+  tooltips" off it still opens the list.
 - **The Unsaved changes question** before a close, an Open, a New, a drop,
   an import or Import Paused, asked whenever the puzzle has unsaved changes (Save,
   Don't Save, Cancel): its text, then the list of what changed since the

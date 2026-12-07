@@ -32,7 +32,7 @@ import { mkdirSync, readdirSync } from 'node:fs';
 import { readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { isRescueInfo } from '../engine/app-bridge.ts';
+import { rescueInfoOf } from '../engine/app-bridge.ts';
 import type { RescueCopy, RescueInfo } from '../engine/app-bridge.ts';
 import { replaceFile } from './replace-file.ts';
 
@@ -49,8 +49,8 @@ export const MAX_RESCUE_BASE = 1 << 20;
 export interface RescueSaved {
   /** The revision the copy holds. */
   revision: number;
-  /** The comparison with the saved file; empty when not known. */
-  base: string;
+  /** The comparison with the saved file; empty or absent when not known. */
+  base?: string;
 }
 
 /** A slot's file names without their extension: `__rescue`, `__rescue-1`, …. */
@@ -110,7 +110,8 @@ export class RescueStore {
         time: info.time,
         sha256: sha(bytes),
       };
-      if (base !== '' && Buffer.byteLength(base, 'utf8') <= MAX_RESCUE_BASE) {
+      // (an answer without one: none)
+      if (base !== undefined && base !== '' && Buffer.byteLength(base, 'utf8') <= MAX_RESCUE_BASE) {
         record.base = base;
       }
       await replaceFile(this.record, JSON.stringify(record));
@@ -128,15 +129,11 @@ export class RescueStore {
     let info: RescueInfo = { path: null, name: 'Rescued puzzle', revision: 0, time: 0 };
     try {
       const v: unknown = JSON.parse(await readFile(this.record, 'utf8'));
-      if (
-        isRescueInfo(v) &&
-        (v as unknown as Record<string, unknown>).sha256 === sha(new Uint8Array(bytes))
-      ) {
-        info = { path: v.path, name: v.name, revision: v.revision, time: v.time };
-        // a record of an earlier version has none: the changes are not known
-        if (v.base !== undefined && v.base !== '') {
-          info.base = v.base;
-        }
+      // a record of an earlier version has no base, and one not text is
+      // dropped alone: the changes are not known, the copy's file and name are
+      const read = rescueInfoOf(v);
+      if (read !== null && (v as Record<string, unknown>).sha256 === sha(new Uint8Array(bytes))) {
+        info = read;
       }
     } catch {
       // no record, or not ours: a copy of an unknown puzzle

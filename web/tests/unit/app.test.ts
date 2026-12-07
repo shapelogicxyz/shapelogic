@@ -36,6 +36,7 @@ import {
   isMenuState,
   isCacheLink,
   isRescueInfo,
+  rescueInfoOf,
   OPEN_KINDS,
   THEMES,
 } from '../../src/engine/app-bridge.ts';
@@ -248,14 +249,26 @@ describe('the rescue copy', () => {
     delete record.base;
     writeFileSync(join(d, '__rescue.json'), JSON.stringify(record));
     expect((await r.read())?.info).toEqual(info);
-    // a base that is not text: not a record of ours, a copy of an unknown puzzle
+    // a base that is not text is dropped alone: the copy keeps its file and
+    // name, its changes are not known
     writeFileSync(join(d, '__rescue.json'), JSON.stringify({ ...record, base: 42 }));
+    expect((await r.read())?.info).toEqual(info);
+    writeFileSync(join(d, '__rescue.json'), JSON.stringify({ ...record, base: null }));
+    expect((await r.read())?.info).toEqual(info);
+    // a record whose own fields are wrong: a copy of an unknown puzzle
+    writeFileSync(join(d, '__rescue.json'), JSON.stringify({ ...record, name: 42 }));
     expect((await r.read())?.info).toEqual({
       path: null,
       name: 'Rescued puzzle',
       revision: 0,
       time: 0,
     });
+    // an engine's answer without a base: the record has none
+    await r.write((file) => {
+      writeFileSync(file, data);
+      return Promise.resolve({ revision: 8 });
+    }, info);
+    expect((await r.read())?.info).toEqual({ ...info, revision: 8 });
     // the copy of a later write without its record: the old record's base is not given
     await r.write(save(data, 7, 'the base'), info);
     writeFileSync(join(d, '__rescue.xmpuzzle'), '<puzzle version="2"/>');
@@ -701,6 +714,22 @@ describe('the bridge’s checks', () => {
     expect(isExportKind('puzzle')).toBe(false);
     expect(isRescueInfo({ path: null, name: 'x', revision: 1, time: 2 })).toBe(true);
     expect(isRescueInfo({ path: '', name: 'x', revision: 1, time: 2 })).toBe(false);
+    // a record read back keeps a base only when it is text
+    expect(rescueInfoOf({ path: null, name: 'x', revision: 1, time: 2, base: 'b' })).toEqual({
+      path: null,
+      name: 'x',
+      revision: 1,
+      time: 2,
+      base: 'b',
+    });
+    expect(rescueInfoOf({ path: '/a', name: 'x', revision: 1, time: 2, base: 7 })).toEqual({
+      path: '/a',
+      name: 'x',
+      revision: 1,
+      time: 2,
+    });
+    expect(rescueInfoOf({ path: '', name: 'x', revision: 1, time: 2 })).toBeNull();
+    expect(rescueInfoOf('x')).toBeNull();
     expect(isCacheLink({ folders: ['/c/slide-1'], path: null, name: 'x', problem: 'P1' })).toBe(
       true,
     );

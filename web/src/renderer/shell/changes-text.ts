@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // The words of the list of unsaved changes (document.changes; docs/
-// PLAN_REVIEW/CHANGES-SINCE-SAVE-PLAN.md, "The app"): the Unsaved changes
+// PLAN_FINISHED/CHANGES-SINCE-SAVE-PLAN.md, "The app"): the Unsaved changes
 // question shows it under its text (files.ts, through changes-list.ts).
 // The engine words each line ("Problem “Board 1”: 1 solution found (212
 // moves)"); here they are put in groups whose titles say what Don't Save

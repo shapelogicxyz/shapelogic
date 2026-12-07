@@ -192,6 +192,32 @@ export class Store {
     this.emit({ kind: 'play' });
   }
 
+  /**
+   * Sends the Play tab's games still waiting (`playSource.flush`) and
+   * waits for the engine's answer at most `ms`: true once it answered (or
+   * nothing waited, or no engine runs to send them to), false when it did
+   * not in time (a stalled engine), so a question asked after it is not
+   * held up. False means games are still on their way: whether they are
+   * unsaved is not known yet.
+   */
+  async flushPlay(ms: number): Promise<boolean> {
+    const source = this.playSource;
+    if (source === null || !this.running) {
+      return true;
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<boolean>((resolve) => {
+      timer = setTimeout(() => {
+        resolve(false);
+      }, ms);
+    });
+    try {
+      return await Promise.race([source.flush().then(() => true), late]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   private setPlayUnsaved(unsaved: boolean): void {
     if (unsaved !== this.playUnsaved) {
       this.playUnsaved = unsaved;

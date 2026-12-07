@@ -14,13 +14,15 @@
 // document changes, a game is answered or a solve finds solutions), and
 // a click, Enter or Space opens the whole list (Files.listChanges). The
 // bar's name is drawn anew only when it changes, so the mark keeps the
-// focus and the pointer through the document's changes.
+// focus and the pointer through the document's changes. The name has an
+// element of its own, which is ellipsized; the mark follows it, so a long
+// name never clips the mark out of sight while it still takes the focus.
 
 import './topbar.css';
 import type { UnsavedChanges } from '../../engine/api.generated.ts';
 import type { SlApp } from '../../engine/app-bridge.ts';
 import type { Store } from '../state/store.ts';
-import { MARK_LABEL, MARK_LIMIT, MARK_TIP, markTitle } from './changes-text.ts';
+import { LIST_WAIT_MS, MARK_LABEL, MARK_LIMIT, MARK_TIP, markTitle } from './changes-text.ts';
 import { byId, esc } from './dom.ts';
 import { setTitle } from './tooltip.ts';
 
@@ -30,12 +32,29 @@ let readOnly = false;
 /** The name and read-only note drawn in the bar ("" before any: drawn anew). */
 let drawn = '';
 
+/**
+ * The bar's name: its own element in `#fname`, which ellipsizes it, so
+ * the unsaved mark after it is never clipped out of sight (made anew once
+ * `#fname` was emptied).
+ */
+function nameEl(fname: HTMLElement): HTMLElement {
+  const had = fname.querySelector<HTMLElement>(':scope > .fn');
+  if (had !== null) {
+    return had;
+  }
+  const el = document.createElement('span');
+  el.className = 'fn';
+  fname.prepend(el);
+  return el;
+}
+
 /** Shows the document's name and state; `mark` is the unsaved mark, put in or taken out. */
-function render(store: Store, mark: HTMLButtonElement): void {
+function render(store: Store, mark: Mark): void {
   const snap = store.snapshot;
   const el = byId('fname');
   const stage = byId('stage');
   if (snap === null) {
+    mark.gone();
     el.textContent = '';
     drawn = '';
     el.removeAttribute('title');
@@ -52,16 +71,16 @@ function render(store: Store, mark: HTMLButtonElement): void {
     (ro
       ? '<span class="ro" title="Open in another window: Save As keeps the changes under another name">(read-only)</span>'
       : '');
+  const text = nameEl(el);
   if (html !== drawn) {
-    el.innerHTML = html;
+    text.innerHTML = html;
     drawn = html;
   }
   if (!dirty) {
-    mark.remove();
-    // what it said is not true of the next changes
-    setTitle(mark, MARK_TIP);
-  } else if (mark.parentElement !== el) {
-    el.append(mark);
+    mark.gone();
+  } else if (mark.el.parentElement !== el) {
+    // after the name, outside what is ellipsized
+    el.append(mark.el);
   }
   el.title = snap.path ?? name;
   document.title = `${dirty ? '• ' : ''}${name}${ro ? ' (read-only)' : ''} — ShapeLogic`;
@@ -91,12 +110,21 @@ function fitName(): void {
   el.style.maxWidth = `${String(room)}px`;
 }
 
+/** The unsaved mark and what the bar tells it. */
+interface Mark {
+  readonly el: HTMLButtonElement;
+  /** Taken out of the bar (the document is clean, or none is open). */
+  gone(): void;
+  /** What it said is not true any longer (another document, the engine lost): said anew. */
+  forget(): void;
+}
+
 /**
  * The unsaved mark: a button whose tooltip names the first changes while
  * the pointer or the focus is on it; a click (Enter, Space) calls
  * `showList`.
  */
-function unsavedMark(store: Store, showList: () => void): HTMLButtonElement {
+function unsavedMark(store: Store, showList: () => void): Mark {
   const mark = document.createElement('button');
   mark.type = 'button';
   mark.className = 'dirty';
@@ -111,9 +139,10 @@ function unsavedMark(store: Store, showList: () => void): HTMLButtonElement {
     const seq = ++asked;
     let c: UnsavedChanges;
     try {
-      // the Play tab's last moves reach the engine first, so its game's count is the board's
+      // the Play tab's last moves reach the engine first, so its game's
+      // count is the board's (a stalled engine does not hold the ask up)
       if (flush) {
-        await store.playSource?.flush();
+        await store.flushPlay(LIST_WAIT_MS);
       }
       c = await store.engine.call(
         'document.changes',
@@ -164,13 +193,41 @@ function unsavedMark(store: Store, showList: () => void): HTMLButtonElement {
     }
   });
   store.engine.on('solve.solutionsAdded', again);
-  return mark;
+  // the answers asked before are of what is gone: none of them is drawn
+  const forget = (): void => {
+    told = asked;
+    setTitle(mark, MARK_TIP);
+  };
+  return {
+    el: mark,
+    gone: () => {
+      mark.remove();
+      // taken away under the pointer or the focus, it hears no leave or
+      // blur: not held, so it asks nothing more until it is back and held
+      hovered = false;
+      focused = false;
+      forget();
+    },
+    forget: () => {
+      forget();
+      again();
+    },
+  };
 }
 
 /** Wires the top bar to the store; `showList` opens the list of unsaved changes. */
 export function installTopBar(store: Store, app: SlApp, showList: () => void): void {
   const mark = unsavedMark(store, showList);
+  // the document the mark's tooltip is of (another one, or a new engine's: told anew)
+  let generation = store.generation;
   store.subscribe((c) => {
+    if (c.kind === 'document' && store.generation !== generation) {
+      generation = store.generation;
+      mark.forget();
+    }
+    if (c.kind === 'status' && !store.running) {
+      mark.forget();
+    }
     if (c.kind === 'document' || c.kind === 'unsaved') {
       render(store, mark);
     }

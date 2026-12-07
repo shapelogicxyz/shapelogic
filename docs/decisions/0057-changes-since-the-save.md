@@ -1,7 +1,7 @@
 # 0057: The list of what changed since the save
 
 **Status:** accepted (2026-12-07); built by the stages of
-`docs/PLAN_REVIEW/CHANGES-SINCE-SAVE-PLAN.md` (1 to 9, audit A's fixes).
+`docs/PLAN_FINISHED/CHANGES-SINCE-SAVE-PLAN.md` (1 to 9, audit A's and audit B's fixes).
 Builds on decision 0039's second amendment (the Play tab's games held by
 the engine) and on decisions 0011 (undo of runs), 0012 (the order of a
 call's reply and its events), 0024 (the crash recovery journal), 0036
@@ -158,10 +158,14 @@ listed." on an error or after 2 s. The list never holds the question up
 and an empty list never skips it: `store.unsaved` decides that. A
 `sameAsSaved` answer says "The changes were undone: the puzzle is as it
 was saved." The ● after the puzzle's name is a button ("Unsaved changes:
-show the list"): on hover or focus its tooltip names the first four
-changes (`markTitle`, "… and N more (click for the list)"), told again
-while held (`tooltip.ts` `setTitle`); a click, Enter or Space opens the
-whole list in a dialog with Close and Save (`listChanges`).
+show the list"): on hover its tooltip names the first four changes
+(`markTitle`, "… and N more (click for the list)"), told again while held
+(`tooltip.ts` `setTitle`); on focus the same text is its title, which a
+screen reader gives (the page draws tooltips on hover alone); a click,
+Enter or Space opens the whole list in a dialog with Close and Save
+(`listChanges`). The Play tab's sends are flushed first with the list's
+2 s bound, so a stalled engine never holds the question or the list up:
+a game not answered in time counts as unsaved.
 
 ## Consequences
 - A part the file comes to hold is compared by itself, as long as the

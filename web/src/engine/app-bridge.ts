@@ -999,6 +999,32 @@ export function isRescueInfo(v: unknown): v is RescueInfo {
   );
 }
 
+/**
+ * A rescue record read back from disk, or null when its own fields are not
+ * well formed. A `base` that is not text (or empty) is dropped alone: the
+ * copy keeps its file and name, and the reopened document's changes are
+ * not known.
+ */
+export function rescueInfoOf(v: unknown): RescueInfo | null {
+  if (typeof v !== 'object' || v === null) {
+    return null;
+  }
+  const { base, ...rest } = v as Record<string, unknown>;
+  if (!isRescueInfo(rest)) {
+    return null;
+  }
+  const info: RescueInfo = {
+    path: rest.path,
+    name: rest.name,
+    revision: rest.revision,
+    time: rest.time,
+  };
+  if (typeof base === 'string' && base !== '') {
+    info.base = base;
+  }
+  return info;
+}
+
 /** The keys of a type whose values are booleans. */
 type BooleanKeys<T> = { [K in keyof T]: T[K] extends boolean ? K : never }[keyof T];
 

@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* topbar.ts's rules (cleanup item 13.1): after styles.css (its tokens, the shared controls, the layout), so at equal specificity these win; each area's density overrides follow its base rules here. Compact, as styles.css. */
 .fname .ro{color:var(--muted);margin-left:6px;font-size:.85em}
-/* the unsaved mark: a button (its tooltip names the changes, a click lists them) drawn as the mark it was; styles.css's .fname .dirty gives its color and margin; the focus ring inside, as .fname clips what overflows */
-.fname button.dirty{border:0;background:transparent;padding:0 2px;font:inherit;line-height:inherit;cursor:pointer}
+/* the name ellipsized in an element of its own, so the mark after it stays in sight (#fname's max-width is fitName's) */
+.fname .fn{overflow:hidden;text-overflow:ellipsis;min-width:0}
+/* the unsaved mark: a button (its tooltip names the changes, a click lists them) drawn as the mark it was, never shrunk; styles.css's .fname .dirty gives its color and margin; the focus ring inside */
+.fname button.dirty{flex:none;border:0;background:transparent;padding:0 2px;font:inherit;line-height:inherit;cursor:pointer}
 .fname button.dirty:focus-visible{outline-offset:-2px;border-radius:4px}

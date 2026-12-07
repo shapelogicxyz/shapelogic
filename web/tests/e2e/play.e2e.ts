@@ -21,7 +21,7 @@
 // off. The question about unsaved changes lists a game played by hand
 // with its count of moves (CHANGES-SINCE-SAVE-PLAN.md, stage 8), and so
 // does the unsaved mark's tooltip, told again while the pointer stays on
-// it (stage 9).
+// it (stage 9); a stalled engine never holds that question up (audit B).
 
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -36,6 +36,7 @@ import {
   BUILT,
   ENGINE,
   engineCall,
+  engines,
   killForOffer,
   launch,
   menu,
@@ -716,6 +717,52 @@ test('the question before New lists the game played by hand with its moves; the 
     await page.keyboard.press('Escape');
     await expect(newDialog).toHaveCount(0);
   } finally {
+    await a.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a stalled engine never holds the question up: a game not answered in time is asked about', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sl-e2e-play-stall-'));
+  const file = join(dir, 'stalled.xmpuzzle');
+  const a = await launch();
+  const page = a.page;
+  const stage = page.locator('#stage');
+  const ask = page.locator('#discard');
+  let stopped = 0;
+  try {
+    await build(page);
+    await answerDialogs(page, { save: file });
+    await menu(page, 'saveAs');
+    await expect(stage).toHaveAttribute('data-dirty', '0');
+    await toPlay(page);
+    await drag(page, '0,1,0', [[2, 0]]);
+    await expectGame(page, 1, 1, true);
+    // the move sent and answered: unsaved
+    await expect(stage).toHaveAttribute('data-dirty', '1');
+    // the engine stops answering; Reset changes the game, whose send waits for ever
+    stopped = engines(a.app.process().pid ?? 0)[0] ?? 0;
+    expect(stopped).not.toBe(0);
+    process.kill(stopped, 'SIGSTOP');
+    await page.click('#plReset');
+    await expectGame(page, 1, 0, false);
+    // File ▸ New: the question comes after the send's bounded wait, its
+    // list saying it could not be had
+    await menu(page, 'new');
+    await expect(ask).toBeVisible({ timeout: 5000 });
+    await expect(ask.locator('.chg')).toHaveText('The changes could not be listed.');
+    await ask.locator('[data-x="cancel"]').click();
+    await expect(ask).toHaveCount(0);
+    // the mark's list too
+    await page.getByRole('button', { name: /Unsaved changes/ }).click();
+    await expect(page.locator('#unsavedList')).toBeVisible({ timeout: 5000 });
+    await expect(page.locator('#unsavedList .chg')).toHaveText('The changes could not be listed.');
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#unsavedList')).toHaveCount(0);
+  } finally {
+    if (stopped !== 0) {
+      process.kill(stopped, 'SIGCONT');
+    }
     await a.close();
     rmSync(dir, { recursive: true, force: true });
   }
