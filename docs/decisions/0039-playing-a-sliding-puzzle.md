@@ -2,7 +2,8 @@
 
 **Status:** accepted (decision 0042 plays stacking puzzles in the same
 workspace: `workspace.ts` now keeps what both share, and the sliding
-puzzle's part of it is `sliding.ts`); `core/shapelogic/solve/sliding_play.h` (`playStart`,
+puzzle's part of it is `sliding.ts`; the amendment of 2026-12-07 adds a
+push of a row, `playPush` and `sliding.playPush`); `core/shapelogic/solve/sliding_play.h` (`playStart`,
 `playReach`, `playReplay`, `PlayRules`; defined at the end of
 `sliding_search.cpp`), `core/shapelogic/model/sliding.h` (`layoutPieces`,
 `layoutCells`, `startLayout`, `layoutRefusal`, `layoutMarks`, `setLayout`),
@@ -138,3 +139,75 @@ the next save; a question closed unanswered is asked again, and a save
 until then keeps the file's games. The rescue copy holds the games the
 file had or the last save gave (the main process writes it, without the
 page's games).
+
+## Amendment (2026-12-07): a push of a row
+
+The user asked whether a piece dragged into a line of pieces with free
+space at its end could push them all, counted as if each were moved on its
+own. It can (docs/PLAN_FINISHED/SLIDE-PUSH-PLAN.md, whose "Why it is
+right" has the argument and what was measured), with the answer the
+engine's, as every rule of the game is.
+
+**The query.** `sliding.playPush {problem, places, rules, movers,
+direction}` (`playPush` in `sliding_play.cpp`): `movers` is the dragged
+group, a mover set at `places`, `direction` one of the four in the layer.
+It gives, for each push length past the group's straight free run, the
+plain moves that make it (`{movers, by}`, the front unit first, the
+dragged group last), each marked when its position is the goal, and for
+the first length it cannot make the reason. It changes nothing, and every
+list it gives has gone through `playReplay`'s checks under `SL_ASSERT`.
+
+**Units and distances.** What moves as one move in a push is a unit: a
+piece alone, or a group the search moves as one at that moment, all its
+pieces by one distance. With the dragged group moving the length `s`,
+every other unit moves `max(0, max over its pushers R of a(R) −
+gap(R, U))`, the rule repeated until nothing changes: touching pieces
+move alike, and a piece standing off moves less by the gap before it.
+Pieces that wait for each other (each fills a cell of the other's way)
+can only go in one move, so they become one unit and the distances are
+found again. These are the least distances any order of straight moves,
+each piece moving once, can give.
+
+**The order.** With the distances fixed, a search over which units have
+moved finds an order of the fewest moves: at each step any group the
+search moves as there, made of whole units still to move by one distance
+with a free straight way, is a move (ties: a group of several pieces
+first, then the pieces' order). A piece that never lies in another's
+outline or holds one in its own goes as soon as its way is free, and
+parts that cannot change each other's moves are searched apart; past 500
+states a part takes the first move found, still legal. Only when no order
+gives the least distances does a cycle become the smallest group, where
+the push starts, that holds it. A first version ordered the units
+greedily; the plan's Audit A (2026-12-07) found pushes it refused or
+counted too high with nested slides, since a piece moved early can break
+a group or form one.
+
+**What the count is.** The fewest moves among the orders of one move per
+unit that give the push's end. Without nested slides that is the fewest
+the solver needs between the two positions. With nested slides the game
+can sometimes do it in fewer with a move that is no step of a push (the
+whole cup moved, then a piece moved back): the count is never below the
+solver's, as its moves are real ones, and not always equal to it.
+
+**The refusals.** "A piece would be pushed into a wall" when a unit's way
+meets a wall (the lengths end there), and "the pieces are interlocked:
+they cannot be pushed one move each" for pieces hooked into each other
+that are no group: making them more moves than pieces would count what
+the user did not see. The page shows no reason: nothing moves.
+
+**k plain moves.** The page (`board.ts`, `follow.ts`) asks when the
+pointer first passes the end of the chosen group's straight run, draws
+the length nearest the pointer with a badge ("Push 3 pieces: 3 moves"),
+and on release makes the moves through `madeAll` (`game.ts`), which is
+`made` in turn: they merge as any moves do, Undo, Redo and the playback
+take them one at a time, and nothing saved changes (the `.slmoves` file
+stays at version 1, `<play>` holds the same text, an older version reads
+both). A push goes only straight from where the drag began, more than
+half a cell past the last stop; pulling back gives the ordinary drag.
+**Push Rows** (on by default, the setting `playPushRows`) turns it off.
+
+**The challenge page has it too.** The user chose so (the plan's open
+point 5): the challenge's rules port the push (`pushAt` in
+`web/src/challenge/rules/play.ts`), held to the engine by the parity
+test, and the page logs a push as its moves (decision 0051's amendment
+of 2026-12-05).

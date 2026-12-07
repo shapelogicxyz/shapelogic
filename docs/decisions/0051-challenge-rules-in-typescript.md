@@ -156,7 +156,7 @@ test that fails the next front-end run after a drift. The app itself
 
 ## Amendment (2026-12-05): a push of a row
 
-The Play tab gained a push (docs/PLAN_REVIEW/SLIDE-PUSH-PLAN.md, the
+The Play tab gained a push (docs/PLAN_FINISHED/SLIDE-PUSH-PLAN.md, the
 engine's `sliding.playPush`): a straight drag past a group's last stop
 moves the pieces in its way ahead of it, one move per unit pushed, each
 length's moves front unit first. The user chose to have it on the

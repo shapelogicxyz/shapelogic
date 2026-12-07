@@ -55,7 +55,7 @@ s; those two rows not measured again); its stage 11 (ranked keys by
 default, the switch in one pass) brought the shards to 79 s (270 cases) and
 the slow cases to 330 s (17: one more, the identity on more boards, about
 30 s). The rows marked § were measured on 2026-12-05 on
-`feature/slide-push` (docs/PLAN_REVIEW/SLIDE-PUSH-PLAN.md stage 5): the
+`feature/slide-push` (docs/PLAN_FINISHED/SLIDE-PUSH-PLAN.md stage 5): the
 parity test's pushes (two pieces at every step, each group, each way,
 against `sliding.playPush`) take that test to 32 s alone (18 s before) and
 `just app-test` to 64 s (1053 tests); one more submit spec leaves `just
@@ -98,7 +98,7 @@ are still those of 2026-11-27.
 | Web static checks | `just app-check` | 16 s | tsc, ESLint, Prettier |
 | Web unit and engine tests | `just app-test` | 83 s § | Vitest: the unit tests and the tests against the release engine |
 | Challenge rules parity, long | `cd web && CHALLENGE_PARITY_GAMES=200 npx vitest run tests/engine/challenge-parity.test.ts` | 354 s (5.9 min) † | on request: 200 games a board (10 in `just app-test`) of the challenge's TypeScript rules against the engine's; the time grows with the games |
-| End to end | `just app-e2e` | 150 s (2.5 min) | every Playwright spec, 161 tests, side by side |
+| End to end | `just app-e2e` | 150 s (2.5 min) | every Playwright spec, 162 tests, side by side |
 | End to end, timed | `just app-e2e-timed` | 6 s | the one perf test, alone |
 | Packaged app build | `just app-dist --dir` | 11 s | builds the unpacked app (needed by the smoke test) |
 | Packaged app smoke | `just app-smoke` | 3 s | the packaged app starts and works |

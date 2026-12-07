@@ -445,7 +445,18 @@ never to the auditor or the writer.
   (`tests/engine/play-push.test.ts`); a scratch e2e check (not kept) pushed
   the plan's worked example row, pulled back, went off the axis, let go
   on the goal, undid and redid one move at a time, turned Push Rows off.
-- [ ] Stage 4: e2e, guide, decision 0039 amended — Fable 5.2, medium
+- [x] Stage 4: e2e, guide, decision 0039 amended — Fable 5.2, medium
+  (2026-12-07). As planned, except that the decision says the challenge
+  page has the push too (stage 5, decision 0051), not that it is left
+  without it. The spec (`play.e2e.ts`, a row `[A][ ][B][C][ ][ ]`): A
+  dragged two cells pushes B and C (the badge, pulled back and out again,
+  3 moves, the status line), Undo three times, Redo, the exported file's
+  three moves of one piece each; the row pushed on to the wall, then a
+  push there refused; Push Rows off, the same drag one move to the row,
+  and on again. A drag straight after Reset must wait for the pieces to
+  glide back (Reset sets no `data-anim`): the spec waits for the piece's
+  place. No screenshot in the guide. Every stage and Audit A done: the
+  plan moved to `docs/PLAN_FINISHED/`.
 - [x] Stage 5: the challenge page (the user said yes to open point 5) — Opus 5.5, high
   (2026-12-05; not committed). As planned. `pushAt` (and `push` of places)
   in `rules/play.ts` ports `playPush` and its `Pusher` with stage 2's order
