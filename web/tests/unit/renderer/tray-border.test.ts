@@ -15,6 +15,7 @@ import {
   borderColor,
   borderImage,
   borderRim,
+  borderTitle,
   floorTest,
   shownBorder,
   trayBox,
@@ -28,6 +29,8 @@ const border = (over: Partial<TrayBorder> = {}): TrayBorder => ({
   material: 'smooth',
   color: null,
   thickness: 0,
+  titlePlace: 'none',
+  title: '',
   images: [],
   ...over,
 });
@@ -93,6 +96,17 @@ describe('tray border', () => {
     expect(shownBorder({ border: null })).toBeNull();
     expect(shownBorder({ border: border({ enabled: false }) })).toBeNull();
     expect(shownBorder({ border: border() })).toEqual(border());
+  });
+
+  it('its title shows at its place, trimmed; none for None or blank words', () => {
+    expect(borderTitle(border({ titlePlace: 'top', title: '  Red Donkey ' }))).toEqual({
+      place: 'top',
+      text: 'Red Donkey',
+    });
+    expect(borderTitle(border({ titlePlace: 'bottom', title: 'Ma' }))?.place).toBe('bottom');
+    expect(borderTitle(border({ titlePlace: 'none', title: 'kept' }))).toBeNull();
+    expect(borderTitle(border({ titlePlace: 'top', title: '   ' }))).toBeNull();
+    expect(borderTitle(null)).toBeNull();
   });
 
   it('its color: its own, the wood’s for wood, else the board’s', () => {

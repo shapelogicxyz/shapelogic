@@ -33,7 +33,7 @@ import { onKey } from './keyboard.ts';
 import { flash, reportError } from './status.ts';
 import { listKeys } from './widgets.ts';
 
-/** What the files need of the Solver. */
+/** What the files need of the Solver and the shell. */
 export interface FilesSolver {
   /** The problem the Solver shows, or null. */
   readonly current: string | null;
@@ -45,6 +45,8 @@ export interface FilesSolver {
   saveAtSavePoint(path?: string): Promise<string | null>;
   /** The saved search of the stacking problem the Solver shows (null: none). */
   readonly savedSearch: { levelBytes: number } | null;
+  /** Shows the Shapes workspace (a new puzzle starts there). */
+  showEntities(): void;
 }
 
 const isPaused = (path: string): boolean => /\.slsolve$/i.test(path);
@@ -250,10 +252,12 @@ export class Files {
       if (chosen === 'tilted') {
         // the default tray; Tilt & tolerance changes it
         await this.store.newDocument('bricks', { ...NEW_TRAY, placement: 'best' });
+        this.solver.showEntities();
         flash('A new Tilted Square puzzle: select the board to set its tilt and tolerance');
         return;
       }
       await this.store.newDocument(chosen);
+      this.solver.showEntities();
       flash('A new, empty puzzle');
     } catch (e) {
       reportError(e, 'New puzzle');

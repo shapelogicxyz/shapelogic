@@ -417,7 +417,11 @@ where the problem's counts are.
   that is no floor, a layer higher than the floor on the Shapes tab and in
   the Puzzle tab's trays, as high as the result round the Solver's pieces
   (in place of the walls' lines), and the Play tab's tray. While it is on:
-  **Corners** (Rounded, Sharp: the tray's outside corners), **Color** (a
+  **Tray title** first (None, Top, Bottom; for Top or Bottom a box below
+  it, focused when the place is chosen, applied on Enter or when left,
+  at most 50 characters: the words written along the middle of that edge
+  of the rim in every view, white or black on the border, squeezed to
+  fit; None keeps the words), **Corners** (Rounded, Sharp: the tray's outside corners), **Color** (a
   swatch that opens the system's color picker, the image button, which
   opens Apply image for the border: the picture over the whole tray, its
   rim included, shown on all but the floor; Default takes the color off),

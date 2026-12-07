@@ -146,7 +146,8 @@ def shape_images(e):
 
     # the board's tray has a border (decision 0046): off at first, its look kept
     check(board["border"] == {"enabled": False, "corners": "round", "material": "smooth",
-                              "color": None, "thickness": 0, "images": []}, f"the border {board['border']}")
+                              "color": None, "thickness": 0, "titlePlace": "none", "title": "",
+                              "images": []}, f"the border {board['border']}")
     check(next(x for x in e.call("document.get")["shapes"] if x["id"] == s)["border"] is None,
           "a piece has no border")
     r = e.call("shape.setBorder", {"shape": tray, "enabled": True, "corners": "sharp",
@@ -169,6 +170,11 @@ def shape_images(e):
     e.fails("shape.setBorder", {"shape": s, "enabled": True}, "invalid_argument")
     e.fails("shape.setBorder", {"shape": tray, "corners": "wavy"}, "invalid_params")
     e.fails("shape.setBorder", {"shape": tray, "thickness": 11}, "invalid_params")
+    e.call("shape.setBorder", {"shape": tray, "titlePlace": "bottom", "title": "Red Donkey"})
+    b = next(x for x in e.call("document.get")["shapes"] if x["id"] == tray)["border"]
+    check(b["titlePlace"] == "bottom" and b["title"] == "Red Donkey", f"the border's title {b}")
+    e.fails("shape.setBorder", {"shape": tray, "titlePlace": "left"}, "invalid_params")
+    e.fails("shape.setBorder", {"shape": tray, "title": "x" * 201}, "invalid_argument")
     e.fails("shape.setImage", {"shape": s, "image": im["image"], "fit": "crop",
                                "src": [0, 0, 60, 40], "border": True}, "invalid_argument")
 

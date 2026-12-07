@@ -27,7 +27,9 @@ outside corners, a color and an image as the tray's bottom has, and a
 material (smooth, textured, wood grain, wood being a light brown unless a
 color or image is set). Later the user asked for a **Thickness** below
 Material: Thin (the rim as it was) or Thick, a rim one voxel wide, with a
-selector for how many voxels thick it is.
+selector for how many voxels thick it is. Later still, as the first
+setting under the switch, a **Tray title**: None, Top or Bottom, and for
+Top or Bottom a box for words written on that edge of the rim.
 
 Decided with the user: once on, the border is drawn in every view of the
 board (the Shapes tab's 3D view, the Puzzle tab's trays, the Solver's
@@ -38,7 +40,9 @@ drawn, so existing puzzles look as they did.
 **The model.** A `TrayBorder` on the board's `Voxel`: `enabled`,
 `corners` (round, sharp), `material` (smooth, textured, wood), `color`
 (-1: none), `thickness` (0: thin; else the rim's width in voxels, up to
-`kMaxBorderThickness`, 10) and `image`, a `ShapeImage` (since decision
+`kMaxBorderThickness`, 10), `titlePlace` (none, top: the board's far
+side, y at its largest; bottom) and `title` (UTF-8, one line, at most
+`kMaxBorderTitle`, 200 bytes; kept while the place is none) and `image`, a `ShapeImage` (since decision
 0047 `images`, a stack of them, the attributes `borderImage2…` after the
 first). The look is kept while the border
 is off. Only a sliding puzzle's start/goal shape takes one
@@ -58,7 +62,8 @@ they differ from none:
 
 ```xml
 <voxel … border="1" borderCorners="sharp" borderMaterial="wood"
-       borderColor="#336699" borderThickness="2" borderImage="0" borderImageFit="crop"
+       borderColor="#336699" borderThickness="2" borderTitlePlace="top"
+       borderTitle="Red Donkey" borderImage="0" borderImageFit="crop"
        borderImageSrc="0 0 60 40" borderImageBox="0 0 4 5"
        borderImageTurn="0" type="0">…</voxel>
 ```
@@ -95,6 +100,14 @@ fits its cells to the board with the wider tray round it.
   walls' lines. The material is the views' light over the color or the
   picture, with the surface as a factor on it (a fine noise, or wood's
   rings), so it lies on a picture too.
+- *The title* lies along the middle of the rim's top or bottom edge, in
+  white or black, whichever reads on the border (`contrast`), squeezed to
+  the rim's straight part when longer. Play writes it as SVG text over
+  the rim (`titleSvg`); the 3D views lay a canvas of the words flat on the
+  rim's top face, one quad per tray (`TrayBorderMesh`, the canvas from
+  `labels.ts`'s `titleTexture`, as `tray-border.ts` is compiled without
+  the DOM). The section's box takes at most 50 characters
+  (`MAX_BORDER_TITLE`), under the engine's 200 bytes whatever is typed.
 - *The 2D voxel editor* shows no border: it edits the floor.
 
 Color: the border's own; else the wood's light brown (`#c9a26b`) for

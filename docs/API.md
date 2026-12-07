@@ -698,7 +698,7 @@ Errors: `not_found`, `invalid_state`
 
 ### `shape.setBorder`
 
-Changes the border of a sliding puzzle's board (decision 0046): whether its tray shows one, its corners, its material, its thickness and its color. Only the fields given change; one undo step. Refused (invalid_argument) for a shape that is no sliding puzzle's board.
+Changes the border of a sliding puzzle's board (decision 0046): whether its tray shows one, its corners, its material, its thickness, its color and its title. Only the fields given change; one undo step. Refused (invalid_argument) for a shape that is no sliding puzzle's board.
 
 Params:
 
@@ -710,6 +710,8 @@ Params:
 | `material` | [BorderMaterial](#bordermaterial) |  | The surface of a tray's border: plain, a fine grain, or wood grain (light brown unless the border has a color or a picture of its own). |
 | `thickness` | integer |  | 0 for a thin rim, else the rim's width in voxels. |
 | `color` | [Rgb](#rgb) or null |  | The border's own color, or null for none. |
+| `titlePlace` | [BorderTitlePlace](#bordertitleplace) |  | Where a tray's title is written on its border: nowhere, along the rim's top edge (the board's far side) or along its bottom edge. |
+| `title` | string |  | The tray's title, written on the rim where 'titlePlace' says; one line (a control character becomes a space). Refused (invalid_argument) over 200 bytes of UTF-8. |
 
 Result: [Changed](#changed)
 
@@ -3675,6 +3677,12 @@ The surface of a tray's border: plain, a fine grain, or wood grain (light brown 
 
 `"smooth"` \| `"textured"` \| `"wood"`
 
+### BorderTitlePlace
+
+Where a tray's title is written on its border: nowhere, along the rim's top edge (the board's far side) or along its bottom edge.
+
+`"none"` \| `"top"` \| `"bottom"`
+
 ### TrayBorder
 
 The border of a sliding puzzle's tray (decision 0046): the tray's body around its floor, a rim round the board's rectangle and the cells that are no floor. The views draw it when 'enabled'; the look is kept while it is off.
@@ -3686,6 +3694,8 @@ The border of a sliding puzzle's tray (decision 0046): the tray's body around it
 | `material` | [BorderMaterial](#bordermaterial) | required | The surface of a tray's border: plain, a fine grain, or wood grain (light brown unless the border has a color or a picture of its own). |
 | `color` | [Rgb](#rgb) or null | required | The border's own color; null for the board's (the wood's with the wood material). |
 | `thickness` | integer | required | The rim round the board's rectangle: 0 for thin (0.28 of a cell), else its width in voxels. |
+| `titlePlace` | [BorderTitlePlace](#bordertitleplace) | required | Where a tray's title is written on its border: nowhere, along the rim's top edge (the board's far side) or along its bottom edge. |
+| `title` | string | required | The tray's title, written on the rim where 'titlePlace' says (kept while it is 'none'); empty for none. |
 | `images` | [ShapeImage](#shapeimage)[] | required | Pictures over the whole tray, the rim included, shown on the border only (shape.setImage or shape.setImages with 'border'), the bottom one first; empty for none. Their 'src' and 'turn' count: the views lay them over the tray's outer rectangle as it is now, and 'box' is the board's rectangle when they were applied. |
 
 ### ImageFit

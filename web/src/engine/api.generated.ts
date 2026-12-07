@@ -1044,6 +1044,14 @@ export type BorderMaterial = 'smooth' | 'textured' | 'wood';
 export const BORDER_MATERIAL_VALUES = ['smooth', 'textured', 'wood'] as const satisfies readonly BorderMaterial[];
 
 /**
+ * Where a tray's title is written on its border: nowhere, along the rim's top edge (the board's
+ * far side) or along its bottom edge.
+ */
+export type BorderTitlePlace = 'none' | 'top' | 'bottom';
+/** BorderTitlePlace's values, in the schema's order. */
+export const BORDER_TITLE_PLACE_VALUES = ['none', 'top', 'bottom'] as const satisfies readonly BorderTitlePlace[];
+
+/**
  * The border of a sliding puzzle's tray (decision 0046): the tray's body around its floor, a rim
  * round the board's rectangle and the cells that are no floor. The views draw it when 'enabled';
  * the look is kept while it is off.
@@ -1060,6 +1068,12 @@ export interface TrayBorder {
    * @maximum 10
    */
   thickness: number;
+  titlePlace: BorderTitlePlace;
+  /**
+   * The tray's title, written on the rim where 'titlePlace' says (kept while it is 'none'); empty
+   * for none.
+   */
+  title: string;
   /**
    * Pictures over the whole tray, the rim included, shown on the border only (shape.setImage or
    * shape.setImages with 'border'), the bottom one first; empty for none. Their 'src' and 'turn'
@@ -3656,8 +3670,9 @@ export interface Methods {
   };
   /**
    * Changes the border of a sliding puzzle's board (decision 0046): whether its tray shows one,
-   * its corners, its material, its thickness and its color. Only the fields given change; one undo
-   * step. Refused (invalid_argument) for a shape that is no sliding puzzle's board.
+   * its corners, its material, its thickness, its color and its title. Only the fields given
+   * change; one undo step. Refused (invalid_argument) for a shape that is no sliding puzzle's
+   * board.
    * (shape.json)
    */
   'shape.setBorder': {
@@ -3674,6 +3689,12 @@ export interface Methods {
       thickness?: number;
       /** The border's own color, or null for none. */
       color?: Rgb | null;
+      titlePlace?: BorderTitlePlace;
+      /**
+       * The tray's title, written on the rim where 'titlePlace' says; one line (a control
+       * character becomes a space). Refused (invalid_argument) over 200 bytes of UTF-8.
+       */
+      title?: string;
     };
     result: Changed;
     errors: 'not_found' | 'invalid_argument' | 'invalid_state';

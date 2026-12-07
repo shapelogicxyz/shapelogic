@@ -10,7 +10,10 @@
 // (smooth, textured, wood grain: wood is a light brown until the border
 // has a color or an image of its own), and its thickness: thin (the rim
 // the Play tab has always drawn) or thick, a rim as many voxels wide as
-// chosen (1 when Thick is picked). Each change is one shape.setBorder
+// chosen (1 when Thick is picked). First of them the tray's title: None,
+// Top or Bottom, and for Top or Bottom a box for its words, written along
+// that edge of the rim (applied on Enter or when the box is left). Each
+// change is one shape.setBorder
 // (one undo step); the section shows what the engine then says.
 
 import './border-card.css';
@@ -21,7 +24,13 @@ import { openColorPicker } from '../shell/color-picker.ts';
 import { switchHtml } from '../shell/widgets.ts';
 import { ic } from '../shell/icons.ts';
 import { chipColor, hex, isTray } from '../shell/piece-colors.ts';
-import { BORDER_MATERIALS, MAX_BORDER_THICKNESS, borderColor } from '../shell/tray-border.ts';
+import {
+  BORDER_MATERIALS,
+  BORDER_TITLE_PLACES,
+  MAX_BORDER_THICKNESS,
+  MAX_BORDER_TITLE,
+  borderColor,
+} from '../shell/tray-border.ts';
 
 /** What the section asks of the workspace. */
 export interface BorderHost {
@@ -92,6 +101,14 @@ export class BorderCard {
         `<button data-bcorners="${value}" class="${b.corners === value ? 'on' : ''}" aria-pressed="${String(b.corners === value)}" title="${tip}">${text}</button>`;
       const shown = hex(borderColor(b, chipColor(s, this.host.store.indexOf(s.id))));
       const own = b.color !== null;
+      h += row(
+        'Tray title',
+        'Words written on the rim',
+        `<select data-btitleplace aria-label="Tray title" title="Where the tray’s title is written: nowhere, along the rim’s top edge or along its bottom edge">${BORDER_TITLE_PLACES.map(([t, text]) => `<option value="${t}" ${t === b.titlePlace ? 'selected' : ''}>${esc(text)}</option>`).join('')}</select>`,
+      );
+      if (b.titlePlace !== 'none') {
+        h += `<div class="row2 sub tbtitle"><input type="text" data-btitle value="${esc(b.title)}" maxlength="${String(MAX_BORDER_TITLE)}" placeholder="Title" spellcheck="false" autocomplete="off" aria-label="Title text" title="The title written on the rim’s ${b.titlePlace} edge; Enter or leaving the box applies it"></div>`;
+      }
       h +=
         row(
           'Corners',
@@ -144,9 +161,15 @@ export class BorderCard {
     this.render();
   }
 
-  // one change of the border shown: a shape.setBorder
+  // one change of the border shown: a shape.setBorder (`after`: once the section shows it)
   private set(
-    change: Partial<Pick<TrayBorder, 'enabled' | 'corners' | 'material' | 'color' | 'thickness'>>,
+    change: Partial<
+      Pick<
+        TrayBorder,
+        'enabled' | 'corners' | 'material' | 'color' | 'thickness' | 'titlePlace' | 'title'
+      >
+    >,
+    after?: () => void,
   ): void {
     const s = borderBoard(this.host.store);
     if (s === null || this.host.refuse()) {
@@ -159,6 +182,7 @@ export class BorderCard {
       )
       .then(() => {
         this.redraw();
+        after?.();
       });
   }
 
@@ -208,6 +232,25 @@ export class BorderCard {
       }
     });
     body.addEventListener('change', (e) => {
+      const place = (e.target as Element).closest<HTMLSelectElement>('select[data-btitleplace]');
+      if (place !== null) {
+        const t = BORDER_TITLE_PLACES.find(([v]) => v === place.value)?.[0];
+        if (t !== undefined) {
+          // a place chosen: into its box once the section shows it
+          this.set({ titlePlace: t }, () => {
+            byId('borderBody').querySelector<HTMLInputElement>('input[data-btitle]')?.focus();
+          });
+        }
+        return;
+      }
+      const title = (e.target as Element).closest<HTMLInputElement>('input[data-btitle]');
+      if (title !== null) {
+        const s = borderBoard(this.host.store);
+        if (s !== null && title.value !== s.border.title) {
+          this.set({ title: title.value });
+        }
+        return;
+      }
       const v = (e.target as Element).closest<HTMLSelectElement>('select[data-bvoxels]');
       if (v !== null) {
         const n = Number(v.value);

@@ -2,7 +2,7 @@
 //
 // The border of a sliding puzzle's tray (decision 0046): the board's Tray
 // border section above Transform (folded for a board), its switch, its
-// corners, color, image, material and thickness, and the border drawn in every view
+// title, corners, color, image, material and thickness, and the border drawn in every view
 // of the board: the Shapes tab's 3D view, the Puzzle tab's two trays, the
 // Play tab's tray and round the Solver's pieces; kept by the file.
 
@@ -109,6 +109,33 @@ test('a board’s tray border: its section, its look, and the border in every vi
     await expect(sec.locator('select[data-bvoxels]')).toHaveCount(0);
     expect((await borderOf(page, tray))?.thickness).toBe(0);
 
+    // a title: the first setting, None at first; Top gives a box (focused), Enter applies it
+    await expect(sec.locator('.row2 .t').nth(1)).toContainText('Tray title');
+    await expect(sec.locator('select[data-btitleplace]')).toHaveValue('none');
+    await expect(sec.locator('input[data-btitle]')).toHaveCount(0);
+    await sec.locator('select[data-btitleplace]').selectOption('top');
+    await settled(page);
+    const words = sec.locator('input[data-btitle]');
+    await expect(words).toBeFocused();
+    await words.fill('Red Donkey');
+    await words.press('Enter');
+    await settled(page);
+    expect(await borderOf(page, tray)).toMatchObject({ titlePlace: 'top', title: 'Red Donkey' });
+    await expect(vp).toHaveAttribute('data-border', '1:sharp:wood:#c9a26b:-:title-top');
+    // Bottom moves it; None hides it and keeps the words
+    await sec.locator('select[data-btitleplace]').selectOption('bottom');
+    await settled(page);
+    await expect(vp).toHaveAttribute('data-border', /:title-bottom$/);
+    await expect(sec.locator('input[data-btitle]')).toHaveValue('Red Donkey');
+    await sec.locator('select[data-btitleplace]').selectOption('none');
+    await settled(page);
+    await expect(vp).toHaveAttribute('data-border', '1:sharp:wood:#c9a26b:-');
+    await expect(sec.locator('input[data-btitle]')).toHaveCount(0);
+    expect(await borderOf(page, tray)).toMatchObject({ titlePlace: 'none', title: 'Red Donkey' });
+    await sec.locator('select[data-btitleplace]').selectOption('top');
+    await settled(page);
+    await expect(vp).toHaveAttribute('data-border', /:title-top$/);
+
     // an image: over the whole tray, the board's own picture left alone
     await sec.locator('[data-bimage]').click();
     const dlg = page.locator('#imageDlg');
@@ -141,7 +168,7 @@ test('a board’s tray border: its section, its look, and the border in every vi
     // the Puzzle tab: round START and round GOAL
     await page.keyboard.press('Control+2');
     await pzSettled(page);
-    await expect(vp).toHaveAttribute('data-tray-border', /^2:sharp:wood:/);
+    await expect(vp).toHaveAttribute('data-tray-border', /^2:sharp:wood:.*:title-top$/);
 
     // Play: the tray's body in the border's look
     await toPlay(page);
@@ -151,18 +178,21 @@ test('a board’s tray border: its section, its look, and the border in every vi
     );
     await expect(page.locator('.pl-borderpic image')).toHaveCount(1);
     await expect(page.locator('.pl-wood')).toHaveCount(1);
+    await expect(page.locator('.pl-title[data-title="top"]')).toHaveText('Red Donkey');
 
     // the Solver: round the pieces
     await toSolver(page);
     await runButton(page, 'start');
     await runEnded(page, 'finished');
     await expect(page.locator('#splayer')).toHaveAttribute('data-ready', '1');
-    await expect(vp).toHaveAttribute('data-solution-border', /^1:sharp:wood:/);
+    await expect(vp).toHaveAttribute('data-solution-border', /^1:sharp:wood:.*:title-top$/);
 
     // the file keeps it
     const saved = await engineCall<{ data: string }>(page, 'document.saveBytes');
     const xml = Buffer.from(saved.data, 'base64').toString('utf8');
-    expect(xml).toContain('border="1" borderCorners="sharp" borderMaterial="wood" borderImage="');
+    expect(xml).toContain(
+      'border="1" borderCorners="sharp" borderMaterial="wood" borderTitlePlace="top" borderTitle="Red Donkey" borderImage="',
+    );
 
     // two voxels thick: a wider tray on Play, its thickness in the file
     await page.keyboard.press('Control+1');

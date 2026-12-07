@@ -6,6 +6,7 @@
 .pl-tray{filter:drop-shadow(0 3px 5px rgba(0,0,0,.3))}
 .pl-trayfoot{stroke:rgba(0,0,0,.45);stroke-width:1}
 .pl-trayline{fill:none;stroke:rgba(0,0,0,.55);stroke-width:1}
+.pl-title{font-weight:600;letter-spacing:.02em;user-select:none}
 .pl-trayedge{fill:none;stroke:#fff;stroke-width:2}
 .pl-wood{opacity:.42;pointer-events:none}
 .pl-sunk{pointer-events:none}

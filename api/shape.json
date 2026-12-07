@@ -165,7 +165,7 @@
       "errors": ["not_found", "invalid_state"]
     },
     "shape.setBorder": {
-      "summary": "Changes the border of a sliding puzzle's board (decision 0046): whether its tray shows one, its corners, its material, its thickness and its color. Only the fields given change; one undo step. Refused (invalid_argument) for a shape that is no sliding puzzle's board.",
+      "summary": "Changes the border of a sliding puzzle's board (decision 0046): whether its tray shows one, its corners, its material, its thickness, its color and its title. Only the fields given change; one undo step. Refused (invalid_argument) for a shape that is no sliding puzzle's board.",
       "params": {
         "type": "object",
         "properties": {
@@ -174,7 +174,9 @@
           "corners": {"$ref": "types.json#/$defs/BorderCorners"},
           "material": {"$ref": "types.json#/$defs/BorderMaterial"},
           "thickness": {"type": "integer", "minimum": 0, "maximum": 10, "description": "0 for a thin rim, else the rim's width in voxels."},
-          "color": {"oneOf": [{"$ref": "types.json#/$defs/Rgb"}, {"type": "null"}], "description": "The border's own color, or null for none."}
+          "color": {"oneOf": [{"$ref": "types.json#/$defs/Rgb"}, {"type": "null"}], "description": "The border's own color, or null for none."},
+          "titlePlace": {"$ref": "types.json#/$defs/BorderTitlePlace"},
+          "title": {"type": "string", "description": "The tray's title, written on the rim where 'titlePlace' says; one line (a control character becomes a space). Refused (invalid_argument) over 200 bytes of UTF-8."}
         },
         "required": ["shape"],
         "additionalProperties": false

@@ -226,6 +226,9 @@ export function startApp(saved: StoredState = {}): {
       get savedSearch() {
         return solver.savedSearch;
       },
+      showEntities: () => {
+        setTab('entities');
+      },
     },
     () => rescue.discard(),
   );

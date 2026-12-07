@@ -503,11 +503,24 @@ Result<void> Document::setTrayBorder(Id shape, const BorderChange& change) {
   if (change.thickness && *change.thickness > kMaxBorderThickness) {
     return fail(Errc::InvalidArgument, "a border is at most 10 voxels thick");
   }
+  if (change.title && change.title->size() > kMaxBorderTitle) {
+    return fail(Errc::InvalidArgument, "a tray's title is at most 200 bytes");
+  }
   TrayBorder b = v.getBorder();
   b.enabled = change.enabled.value_or(b.enabled);
   b.corners = change.corners.value_or(b.corners);
   b.material = change.material.value_or(b.material);
   b.thickness = change.thickness.value_or(b.thickness);
+  b.titlePlace = change.titlePlace.value_or(b.titlePlace);
+  if (change.title) {
+    // one line: a newline or a tab would not survive the file's attribute
+    b.title = *change.title;
+    for (char& c : b.title) {
+      if (static_cast<unsigned char>(c) < 0x20) {
+        c = ' ';
+      }
+    }
+  }
   if (change.color) {
     b.color = *change.color ? static_cast<int>(**change.color) : -1;
   }

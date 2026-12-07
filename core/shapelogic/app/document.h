@@ -411,11 +411,15 @@ class Document {
     std::optional<unsigned int> thickness;
     /// The border's own color, 0xRRGGBB; an empty inner value takes it off.
     std::optional<std::optional<std::uint32_t>> color;
+    /// Where the title is written on the rim.
+    std::optional<BorderTitlePlace> titlePlace;
+    /// The title's text (up to kMaxBorderTitle bytes).
+    std::optional<std::string> title;
   };
   /// Changes the border of a sliding puzzle's board (decision 0046): one
   /// undo step, none when nothing differs. InvalidArgument for a shape
-  /// that is no sliding puzzle's board, a color over 0xFFFFFF or a
-  /// thickness over kMaxBorderThickness.
+  /// that is no sliding puzzle's board, a color over 0xFFFFFF, a
+  /// thickness over kMaxBorderThickness or a title over kMaxBorderTitle.
   Result<void> setTrayBorder(Id shape, const BorderChange& change);
   /// Applies a cell tool to cells (shape.setCells); `color` is a color
   /// id, or 0 for none. Returns the number of cells changed (0 changes

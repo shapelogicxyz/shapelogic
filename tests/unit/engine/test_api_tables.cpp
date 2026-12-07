@@ -181,6 +181,14 @@ constexpr bool named(BorderMaterial m) {
   }
   return false;
 }
+constexpr bool named(BorderTitlePlace t) {
+  switch (t) {
+    case BorderTitlePlace::None:
+    case BorderTitlePlace::Top:
+    case BorderTitlePlace::Bottom: return true;
+  }
+  return false;
+}
 constexpr bool named(mesh::StlParameterType t) {
   switch (t) {
     case mesh::StlParameterType::Double:
@@ -229,6 +237,7 @@ TEST_CASE("api tables: every Names table is the schema's enum", "[engine][api]")
       {"types.json#/$defs/ImageFit", namesOf(imageFitNames())},
       {"types.json#/$defs/BorderCorners", namesOf(borderCornersNames())},
       {"types.json#/$defs/BorderMaterial", namesOf(borderMaterialNames())},
+      {"types.json#/$defs/BorderTitlePlace", namesOf(borderTitlePlaceNames())},
       {"types.json#/$defs/SolveState", namesOf(solveStateNames())},
       {"types.json#/$defs/SolveStage", namesOf(solveStageNames())},
       {"types.json#/$defs/ProblemState", namesOf(problemStateNames())},
@@ -314,6 +323,7 @@ TEST_CASE("api tables: every value the engine writes by name has one", "[engine]
   everyValueNamed(imageFitNames());
   everyValueNamed(borderCornersNames());
   everyValueNamed(borderMaterialNames());
+  everyValueNamed(borderTitlePlaceNames());
   everyValueNamed(stlParameterTypeNames());
   everyValueNamed(trayPlacementNames());
   // the grids' names are GridTraits' rows, one a kind (grid_traits.h)

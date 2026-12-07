@@ -9,7 +9,9 @@
 
 #include "shapelogic/grid/shape_image.h"
 
+#include <cstddef>
 #include <cstdint>
+#include <string>
 
 namespace sl {
 
@@ -18,6 +20,10 @@ enum class BorderCorners : std::uint8_t { Round, Sharp };
 
 /// What a tray's border is made of: its surface.
 enum class BorderMaterial : std::uint8_t { Smooth, Textured, Wood };
+
+/// Where a tray's title is written on its border: nowhere, along the
+/// rim's top edge (the board's far side, y at its largest), or along its bottom.
+enum class BorderTitlePlace : std::uint8_t { None, Top, Bottom };
 
 /// The file's and the API's name of a border's corners.
 [[nodiscard]] inline const char* borderCornersName(BorderCorners c) {
@@ -37,6 +43,22 @@ enum class BorderMaterial : std::uint8_t { Smooth, Textured, Wood };
   return "smooth";
 }
 
+/// The file's and the API's name of where a border's title is.
+[[nodiscard]] inline const char* borderTitlePlaceName(BorderTitlePlace t) {
+  switch (t) {
+    case BorderTitlePlace::Top:
+      return "top";
+    case BorderTitlePlace::Bottom:
+      return "bottom";
+    case BorderTitlePlace::None:
+      break;
+  }
+  return "none";
+}
+
+/// The longest title a border takes, in bytes of UTF-8.
+inline constexpr std::size_t kMaxBorderTitle = 200;
+
 /// The thickest border, in voxels.
 inline constexpr unsigned int kMaxBorderThickness = 10;
 
@@ -53,6 +75,11 @@ struct TrayBorder {
   /// little over a quarter of a cell, as the Play tab has always drawn
   /// it), else that many voxels, up to kMaxBorderThickness.
   unsigned int thickness = 0;
+  /// Where the title is written on the rim; None writes none (the text is
+  /// kept, as the rest of the look is).
+  BorderTitlePlace titlePlace = BorderTitlePlace::None;
+  /// The tray's title, UTF-8, at most kMaxBorderTitle bytes.
+  std::string title;
   /// Pictures over the whole tray, the rim included, shown on the border
   /// only, the bottom one first (decision 0047). Their `src` and `turn`
   /// count (the turn follows the cells as a shape's picture does); `box`

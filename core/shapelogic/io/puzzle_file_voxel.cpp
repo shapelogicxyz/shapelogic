@@ -108,8 +108,8 @@ bool isImageAttribute(std::string_view name) {
 }
 
 /// The border of a board's tray (decision 0046): border ("1" when shown),
-/// borderCorners, borderMaterial, borderColor, borderThickness and the
-/// borderImage attributes. A value this version does not know reads as the default.
+/// borderCorners, borderMaterial, borderColor, borderThickness,
+/// borderTitlePlace, borderTitle and the borderImage attributes. A value this version does not know reads as the default.
 TrayBorder readTrayBorder(const XmlElement& e) {
   TrayBorder b;
   b.enabled = e.attribute("border") == "1";
@@ -126,6 +126,19 @@ TrayBorder readTrayBorder(const XmlElement& e) {
   }
   const unsigned long thick = std::strtoul(e.attribute("borderThickness").c_str(), nullptr, 10);
   b.thickness = thick <= kMaxBorderThickness ? static_cast<unsigned int>(thick) : 0;
+  const std::string place = e.attribute("borderTitlePlace");
+  b.titlePlace = place == "top"      ? BorderTitlePlace::Top
+                 : place == "bottom" ? BorderTitlePlace::Bottom
+                                     : BorderTitlePlace::None;
+  b.title = e.attribute("borderTitle");
+  if (b.title.size() > kMaxBorderTitle) {
+    // cut on a character's first byte, not inside a UTF-8 sequence
+    std::size_t n = kMaxBorderTitle;
+    while (n > 0 && (static_cast<unsigned char>(b.title[n]) & 0xC0) == 0x80) {
+      n--;
+    }
+    b.title.resize(n);
+  }
   b.images = readShapeImages(e, "borderImage");
   return b;
 }
@@ -270,7 +283,8 @@ std::unique_ptr<Voxel> readVoxel(const XmlElement& e, GridType gt) {
     static constexpr std::string_view kKnown[] = {
         "x",     "y",        "z",     "type",     "hx",       "hy",       "hz",
         "name",  "start",    "goal",  "weight",   "color",    "diskSize",
-        "border", "borderCorners", "borderMaterial", "borderColor", "borderThickness"};
+        "border", "borderCorners", "borderMaterial", "borderColor", "borderThickness",
+        "borderTitlePlace", "borderTitle"};
     if (std::find(std::begin(kKnown), std::end(kKnown), a.name) == std::end(kKnown) &&
         !isImageAttribute(a.name)) {
       extra.emplace_back(a.name, a.value);
@@ -353,6 +367,12 @@ void writeVoxel(XmlWriter& xml, const Voxel& v) {
     }
     if (b.thickness != 0) {
       xml.newAttrib("borderThickness", b.thickness);
+    }
+    if (b.titlePlace != BorderTitlePlace::None) {
+      xml.newAttrib("borderTitlePlace", borderTitlePlaceName(b.titlePlace));
+    }
+    if (!b.title.empty()) {
+      xml.newAttrib("borderTitle", b.title);
     }
     for (std::size_t k = 0; k < b.images.size(); k++) {
       writeImage(b.images[k], imagePrefix("borderImage", k));

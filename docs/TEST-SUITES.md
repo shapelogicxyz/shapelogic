@@ -71,7 +71,10 @@ Puzzle-ABC added a board to the parity test (its games now seeded by each
 subject's name), Climb Pro's trays a spec and challenge-puzzle's --jpeg
 a unit test: the parity file alone 55 s, `just app-test` 83 s (1099
 tests; 124 s once on a machine loaded by other sessions, load average
-8), `just challenge-e2e` 23 s (31 tests). The gate's other tables below
+8), `just challenge-e2e` 23 s (31 tests). Also on 2026-12-06 `just
+test` took 162 s, twice and alone (88 s on 2026-11-27): the
+relaxed-switch and sliding plans' unit cases since then, spread over
+every shard. The gate's other tables below
 are still those of 2026-11-27.
 
 ## The suites
@@ -79,7 +82,7 @@ are still those of 2026-11-27.
 | Suite | Command | Time | What it checks |
 |---|---|---|---|
 | Names guard | `just check-names` | 0 s | no tracked file uses a name from before the rename to sl |
-| Unit, contract, CLI, Python, quick regression | `just test` | 88 s * | ctest without the `[slow]` cases: the unit shards, the contract suite, the CLI text test, the Python module, `api-docs`, `regression-fast` |
+| Unit, contract, CLI, Python, quick regression | `just test` | 162 s (2.7 min) | ctest without the `[slow]` cases: the unit shards, the contract suite, the CLI text test, the Python module, `api-docs`, `regression-fast` |
 | Everything in ctest | `just test-all` | 262 s (4.4 min) * | the same with every `[slow]` case, one ctest test each |
 | Everything in ctest, release build | `just test-all release` | 67 s | the same on the release preset (the gate runs it twice) |
 | Address and undefined-behavior sanitizers | `just test-asan` | 893 s (14.9 min) * | the whole ctest set on the asan build; the longest suite |
@@ -139,7 +142,7 @@ they took inside the gate: `--threads 1` 21 s; `--solver crowell` 3 s and
 
 | Command | Time | Runs |
 |---|---|---|
-| `just test` | 88 s | the ctest set without `[slow]` (see the table above) |
+| `just test` | 162 s | the ctest set without `[slow]` (see the table above) |
 | `just test-all [preset]` | 262 s dev, 67 s release | the whole ctest set |
 | `just test-asan` | 893 s | `just test-all asan` (an alias) |
 | `just app-e2e` | 150 s + 6 s | every spec, then the timed test (`just app-e2e-timed`) alone; with spec names only those, and no timed test |

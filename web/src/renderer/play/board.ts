@@ -25,6 +25,7 @@ import { boardColor, contrast, dark, hex, light } from '../shell/piece-colors.ts
 import type { Rgb3 } from '../shell/piece-colors.ts';
 import { isDarkTheme } from '../shell/dark-theme.ts';
 import { borderColor, borderImage } from '../shell/tray-border.ts';
+import type { BorderTitle } from '../shell/tray-border.ts';
 import {
   aim,
   alongRoute,
@@ -71,6 +72,8 @@ export interface BoardBorder {
   thickness: number;
   /** Its picture, over the whole tray; the floor covers it. */
   picture: BoardPiece['picture'];
+  /** Its title on the rim's top or bottom edge; absent or null: none. */
+  title?: BorderTitle | null;
 }
 
 /** What the board draws. */
@@ -141,6 +144,29 @@ interface TrayLook {
   depth: number;
   /** Where the cells begin, from the drawing's top left corner. */
   at: number;
+}
+
+// a border's title (decision 0046) along the middle of the rim's top or
+// bottom edge, in white or black, whichever reads on the border; squeezed
+// to the straight part of the rim when it is longer (an estimate: the
+// drawing is a string, nothing is measured)
+function titleSvg(
+  title: BorderTitle | null,
+  at: { x: number; ow: number; top: number; bottom: number; rim: number; r: number; sc: number },
+  color: Rgb3,
+): string {
+  if (title === null) {
+    return '';
+  }
+  const { x, ow, top, bottom, rim, r, sc } = at;
+  const size = Math.max(6, Math.min(rim * 0.7, sc * 0.45));
+  const cy = (title.place === 'top' ? top : bottom) + rim / 2;
+  const room = ow - 2 * Math.max(r, rim * 0.5);
+  const squeeze =
+    title.text.length * size * 0.56 > room
+      ? ` textLength="${fmt(Math.max(1, room))}" lengthAdjust="spacingAndGlyphs"`
+      : '';
+  return `<text class="pl-title" data-title="${title.place}" x="${fmt(x + ow / 2)}" y="${fmt(cy)}" font-size="${fmt(size)}" fill="${contrast(color)}" text-anchor="middle" dominant-baseline="central" pointer-events="none"${squeeze}>${esc(title.text)}</text>`;
 }
 
 // with `flat`, Simple Pieces: no sides; `thickness`: a thick border's, in
@@ -591,7 +617,14 @@ export class PlayBoard extends BoardShell<Drag> {
         `<g class="${wood ? 'pl-wood' : 'pl-grain tex'}" mask="url(#${this.ids}pl-body)">${rect(0, 0, ` filter="url(#${this.ids}${wood ? 'pl-woodgrain' : 'pl-grain'})"`)}</g>`;
     }
     const over =
-      surface + rect(0, -1, ' class="pl-trayedge"') + rect(0, 0.5, ' class="pl-trayline"');
+      surface +
+      rect(0, -1, ' class="pl-trayedge"') +
+      rect(0, 0.5, ' class="pl-trayline"') +
+      titleSvg(
+        border?.title ?? null,
+        { x, ow, top: y, bottom: at + m.size[1] * sc, rim, r, sc },
+        color,
+      );
     return { under, over };
   }
 

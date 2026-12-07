@@ -684,7 +684,7 @@ Files in `web/src/renderer/view3d/`:
 - `camera.ts`: one orientation quaternion; orbit, pan, zoom, Home and Fit; the arc-ball.
 - `depth-order.ts`: `paintingOrder`, the vector image's back-to-front order (DOM-free).
 - `extent.ts`: a space's size in mesh units (`gridExtent`), `cellToMesh`, `placedAt`, `isCubeGrid`; held to `engine.info`'s rules by `tests/engine/extent.test.ts`.
-- `labels.ts`: the Solver view's piece labels.
+- `labels.ts`: the Solver view's piece labels, and a tray title's texture (decision 0046).
 - `layer.ts`: `ViewLayer`, one puzzle kind's part of the view (reload, resolution, look, the Puzzle view's drawing), `LayerHost`.
 - `material.ts`: the faces' shader: the original's colors and light.
 - `mesh.ts`: a `MeshFrame` as three.js geometry through `meshArrays()`; `disposeBuilt`.

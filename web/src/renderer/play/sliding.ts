@@ -32,7 +32,7 @@ import { copyColor, fromHex, shapeColor } from '../shell/piece-colors.ts';
 import { onPieceImage, stackPicture } from '../shell/piece-images.ts';
 import { onPrefs, prefs, setPrefs } from '../shell/prefs.ts';
 import { flash, reportError } from '../shell/status.ts';
-import { shownBorder } from '../shell/tray-border.ts';
+import { borderTitle, shownBorder } from '../shell/tray-border.ts';
 import { onTheme } from '../shell/theme.ts';
 import { readOptions } from '../solver/settings.ts';
 import { PlayBoard } from './board.ts';
@@ -324,6 +324,7 @@ export class SlidingPlay implements PlayKind {
               color: border.color === null ? null : fromHex(border.color),
               thickness: border.thickness,
               picture: drawn(border.images),
+              title: borderTitle(border),
             },
       goals: start.goals.map((g) => {
         const i = indexOf(g.piece);

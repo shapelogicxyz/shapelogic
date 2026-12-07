@@ -6,7 +6,8 @@ description: The ten kinds of puzzle ShapeLogic handles, and how to choose one.
 When you choose **File ▸ New**, ShapeLogic asks which kind of puzzle to make.
 The choice sets the **space grid**: the shape of the cells that every piece
 in the puzzle is built from. All shapes in one puzzle share a grid, and the
-grid has to be chosen before you start, so pick it first.
+grid has to be chosen before you start, so pick it first. The new, empty
+puzzle opens on the **Shapes** tab, ready for its first shape.
 
 | Type | Pieces are made of | Typical puzzles |
 |---|---|---|

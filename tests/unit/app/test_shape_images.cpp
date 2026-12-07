@@ -529,6 +529,31 @@ TEST_CASE("tray border: set on a board, undone, turned and kept by the file",
   thick.thickness = kMaxBorderThickness + 1;
   refused(d, Errc::InvalidArgument, [&](Document& doc) { return doc.setTrayBorder(tray, thick); });
 
+  // a title on the rim: its place and its text, kept by the file (escaped), one line
+  Document::BorderChange titled;
+  titled.titlePlace = BorderTitlePlace::Top;
+  titled.title = "Dad's \"Red\" <Donkey> & Co\nÉté";
+  roundTrip(d, [&](Document& doc) { return doc.setTrayBorder(tray, titled); });
+  CHECK(shapeOf(d, tray).getBorder().titlePlace == BorderTitlePlace::Top);
+  CHECK(shapeOf(d, tray).getBorder().title == "Dad's \"Red\" <Donkey> & Co Été");
+  const std::string titledFile = io::writePuzzle(d.puzzle());
+  CHECK(titledFile.find("borderTitlePlace=\"top\" borderTitle=\"Dad&apos;s &quot;Red&quot; "
+                        "&lt;Donkey&gt; &amp; Co Été\"") != std::string::npos);
+  Result<Puzzle> titledBack = io::parsePuzzle(titledFile);
+  REQUIRE(titledBack.has_value());
+  CHECK(titledBack->getShape(d.shapeIndex(tray).value()).getBorder() ==
+        shapeOf(d, tray).getBorder());
+  // None hides it and keeps the text; the file then names no place
+  Document::BorderChange untitled;
+  untitled.titlePlace = BorderTitlePlace::None;
+  roundTrip(d, [&](Document& doc) { return doc.setTrayBorder(tray, untitled); });
+  CHECK(shapeOf(d, tray).getBorder().title == "Dad's \"Red\" <Donkey> & Co Été");
+  CHECK(io::writePuzzle(d.puzzle()).find("borderTitlePlace") == std::string::npos);
+  Document::BorderChange longTitle;
+  longTitle.title = std::string(kMaxBorderTitle + 1, 'x');
+  refused(d, Errc::InvalidArgument,
+          [&](Document& doc) { return doc.setTrayBorder(tray, longTitle); });
+
   // only a sliding puzzle's board has one
   refused(d, Errc::InvalidArgument, [&](Document& doc) { return doc.setTrayBorder(s, on); });
   refused(d, Errc::InvalidArgument, [&](Document& doc) {

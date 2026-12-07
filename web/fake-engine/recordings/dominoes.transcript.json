@@ -22,13 +22,13 @@
    "state": "solving",
    "solve": "paused",
    "analysing": false,
-   "assemblies": 1184,
-   "solutions": 933,
+   "assemblies": 923,
+   "solutions": 690,
    "saved": 5,
-   "timeMs": 60,
-   "searched": 8602,
+   "timeMs": 50,
+   "searched": 7234,
    "searchDepth": 0,
-   "triedApart": 933,
+   "triedApart": 690,
    "slideGrid": 0,
    "parts": [
     {
@@ -271,21 +271,21 @@
     "state": "paused",
     "progress": {
      "stage": "paused",
-     "elapsedMs": 120,
-     "usedMs": 60,
+     "elapsedMs": 103,
+     "usedMs": 50,
      "piece": 0,
      "pieces": 0,
      "prepare": null,
-     "assemblyFraction": 0.000630699738394469,
-     "iterations": 8602,
+     "assemblyFraction": 0.00043925383943133056,
+     "iterations": 7234,
      "assemblerThreads": 1,
-     "assemblies": 1184,
-     "solutions": 933,
+     "assemblies": 923,
+     "solutions": 690,
      "disassembly": true,
-     "disasmCompleted": 933,
+     "disasmCompleted": 690,
      "disasmPending": 0,
      "disasmWorkers": 1,
-     "overall": 0.0005638809525407851,
+     "overall": 0.0003838299307972193,
      "overallKnown": true,
      "levelFraction": 0,
      "secondsLeft": null,
@@ -313,9 +313,9 @@
    "params": {
     "problem": "p3",
     "saved": 5,
-    "solutionsVersion": 1864,
-    "assemblies": 1184,
-    "solutions": 933
+    "solutionsVersion": 1378,
+    "assemblies": 923,
+    "solutions": 690
    }
   },
   {
@@ -386,7 +386,7 @@
      "piece": 0,
      "pieces": 0,
      "prepare": null,
-     "assemblyFraction": 0.5001577138900757,
+     "assemblyFraction": 0.5001114010810852,
      "iterations": 0,
      "assemblerThreads": 1,
      "assemblies": 0,
@@ -423,7 +423,7 @@
    "params": {
     "problem": "p3",
     "saved": 0,
-    "solutionsVersion": 1866,
+    "solutionsVersion": 1380,
     "assemblies": 0,
     "solutions": 0
    }

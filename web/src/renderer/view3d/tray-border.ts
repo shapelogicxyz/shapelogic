@@ -13,15 +13,20 @@
 // material is the views' light (material.ts's: the original's fixed
 // light) over the border's color or its picture, which lies over the
 // tray's whole outer rectangle, with the surface the material names: a
-// fine grain, or wood's streaks along x. The geometry is DOM-free, for the
-// tests.
+// fine grain, or wood's streaks along x. A title lies flat on the rim's
+// top face, along the middle of its top or bottom edge: a canvas of the
+// words in white or black, whichever reads on the border (drawn by the
+// TitleTexture the view hands in). DOM-free, for the tests.
 
 import {
   BufferAttribute,
   BufferGeometry,
+  CanvasTexture,
   DoubleSide,
   Group,
   Mesh,
+  MeshBasicMaterial,
+  PlaneGeometry,
   ShaderMaterial,
   Vector3,
 } from 'three';
@@ -30,9 +35,10 @@ import type { Texture } from 'three';
 import type { BorderMaterial } from '../../engine/api.generated.ts';
 import { invert, pictureToCells } from '../shell/picture-math.ts';
 import type { PiecePicture } from '../shell/picture-math.ts';
-import { hex } from '../shell/piece-colors.ts';
+import { contrast, hex } from '../shell/piece-colors.ts';
 import type { Rgb3 } from '../shell/piece-colors.ts';
 import { BORDER_RIM } from '../shell/tray-border.ts';
+import type { BorderTitle } from '../shell/tray-border.ts';
 import { pictureTexture } from './material.ts';
 
 type V3 = readonly [number, number, number];
@@ -322,7 +328,19 @@ export interface BorderLook {
   lit: boolean;
   /** Its picture laid over the tray's outer rectangle (shell/tray-border.ts's borderImage); null: none. */
   picture: PiecePicture | null;
+  /** Its title on the rim (shell/tray-border.ts's borderTitle); absent or null: none. */
+  title?: BorderTitle | null;
 }
+
+/**
+ * Makes a title's picture: the words in `ink` (#rrggbb) on a clear ground,
+ * and its width over its height; null when it cannot. The page's (labels.ts's
+ * titleTexture): this file stays DOM-free.
+ */
+export type TitleTexture = (
+  text: string,
+  ink: string,
+) => { texture: CanvasTexture; aspect: number } | null;
 
 /** Where a border stands: its shape, and the corner of each tray it is drawn round. */
 export interface BorderPlace extends BorderShape {
@@ -334,6 +352,8 @@ const SURFACE: Record<BorderMaterial, number> = { smooth: 0, textured: 1, wood: 
 /** The borders of the trays a view shows. */
 export class TrayBorderMesh {
   readonly group = new Group();
+  /** What draws a title's words; without it no title is drawn. */
+  private readonly titleTexture: TitleTexture | null;
   private readonly uniforms = {
     uColor: { value: new Vector3(1, 1, 1) },
     uLit: { value: 1 },
@@ -355,10 +375,25 @@ export class TrayBorderMesh {
     polygonOffsetUnits: 4,
   });
   private geometry: BufferGeometry | null = null;
+  /** The borders' place as set last (the title is laid on it). */
+  private place: BorderPlace | null = null;
+  /** The title drawn: its quads, what they share, and what it was drawn for. */
+  private titleGroup = new Group();
+  private titleParts: {
+    texture: CanvasTexture;
+    material: MeshBasicMaterial;
+    geometry: PlaneGeometry;
+  } | null = null;
+  private titleKey = '';
+  private titleShown: BorderTitle | null = null;
   private key = '';
   private round = true;
   private rimWidth = BORDER_RIM;
   private look = '';
+
+  constructor(titleTexture: TitleTexture | null = null) {
+    this.titleTexture = titleTexture;
+  }
 
   /** Shows the borders (null: none); built again only when they differ. */
   set(place: BorderPlace | null): void {
@@ -377,9 +412,12 @@ export class TrayBorderMesh {
       return;
     }
     this.key = key;
+    this.place = place;
     this.group.clear();
     this.geometry?.dispose();
     this.geometry = null;
+    // laid again by the next look, on the new place
+    this.clearTitle();
     if (place === null) {
       return;
     }
@@ -418,11 +456,74 @@ export class TrayBorderMesh {
       u.uImageOn.value = 1;
     }
     this.look = `${look.material}:${hex(look.color)}:${p === null ? '-' : p.picture.hash}`;
+    this.setTitle(look.title ?? null, look.color);
+  }
+
+  // the title on the rim of each tray, laid again only when it, its ink or the place changed
+  private setTitle(title: BorderTitle | null, color: Rgb3): void {
+    const place = this.place;
+    const ink = contrast(color);
+    const key =
+      place === null || title === null ? '' : `${this.key}|${title.place}|${ink}|${title.text}`;
+    if (key === this.titleKey) {
+      return;
+    }
+    this.clearTitle();
+    if (place === null || title === null) {
+      return;
+    }
+    this.titleKey = key;
+    const made = this.titleTexture?.(title.text, ink) ?? null;
+    if (made === null) {
+      return;
+    }
+    const { texture, aspect } = made;
+    const material = new MeshBasicMaterial({
+      map: texture,
+      transparent: true,
+      depthWrite: false,
+      side: DoubleSide,
+      // over the rim's top face it lies in (the border is pushed back further)
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -4,
+    });
+    // as tall as most of the rim is wide; squeezed along x to the rim's
+    // straight part (a round corner is a quarter circle of the rim)
+    const [sx, sy] = place.size;
+    const r = this.rimWidth;
+    const h = Math.min(r * 0.9, 0.75);
+    const room = sx + 2 * r - 2 * (this.round ? r : r * 0.5);
+    const w = Math.max(0.01, Math.min(room, h * aspect));
+    const geometry = new PlaneGeometry(w, h);
+    const y = title.place === 'top' ? sy + r / 2 : -r / 2;
+    for (const at of place.at) {
+      const m = new Mesh(geometry, material);
+      m.position.set(at[0] + sx / 2, at[1] + y, at[2] + place.z1);
+      m.renderOrder = 1;
+      this.titleGroup.add(m);
+    }
+    this.group.add(this.titleGroup);
+    this.titleParts = { texture, material, geometry };
+    this.titleShown = title;
+  }
+
+  private clearTitle(): void {
+    this.titleGroup.clear();
+    this.titleGroup.removeFromParent();
+    if (this.titleParts !== null) {
+      this.titleParts.texture.dispose();
+      this.titleParts.material.dispose();
+      this.titleParts.geometry.dispose();
+      this.titleParts = null;
+    }
+    this.titleKey = '';
+    this.titleShown = null;
   }
 
   /** How many borders are drawn. */
   get count(): number {
-    return this.group.children.length;
+    return this.group.children.filter((c) => c !== this.titleGroup).length;
   }
 
   /** The rim's width of the borders drawn, in cells. */
@@ -433,12 +534,13 @@ export class TrayBorderMesh {
   /**
    * What is drawn (the e2e tests read it):
    * count:corners:material:color:picture, then :rim<width> for a thick
-   * border; '' for none.
+   * border and :title-<place> for a title; '' for none.
    */
   describe(): string {
+    const t = this.titleShown;
     return this.count === 0
       ? ''
-      : `${String(this.count)}:${this.round ? 'round' : 'sharp'}:${this.look}${this.rimWidth === BORDER_RIM ? '' : `:rim${String(this.rimWidth)}`}`;
+      : `${String(this.count)}:${this.round ? 'round' : 'sharp'}:${this.look}${this.rimWidth === BORDER_RIM ? '' : `:rim${String(this.rimWidth)}`}${t === null ? '' : `:title-${t.place}`}`;
   }
 
   dispose(): void {
