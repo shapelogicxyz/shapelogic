@@ -105,7 +105,7 @@ test.describe('8 Heart in its look', () => {
     expect(broken).toEqual([]);
     await expect(page.locator('#chBoard .pl-borderpic image')).toHaveAttribute(
       'href',
-      '/challenge/puzzles/heart8-v2/tray-border.webp',
+      '/challenge/puzzles/heart8-v1/tray-border.webp',
     );
     await expect(page.locator('#chBoard .pl-tray')).toHaveAttribute(
       'data-border',
@@ -113,7 +113,7 @@ test.describe('8 Heart in its look', () => {
     );
     await expect(page.locator('#chBoard .pl-picture image')).toHaveAttribute(
       'href',
-      '/challenge/puzzles/heart8-v2/tray-floor.webp',
+      '/challenge/puzzles/heart8-v1/tray-floor.webp',
     );
     await expect(page.locator('#chBoard .pl-name')).toHaveCount(0);
     await expect(page.locator('#chBoard .pl-goal')).toHaveCount(0);

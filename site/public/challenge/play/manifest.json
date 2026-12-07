@@ -15,6 +15,7 @@
     "web/src/challenge/layout.ts",
     "web/src/challenge/look.ts",
     "web/src/challenge/looks/climb-pro-v1.json",
+    "web/src/challenge/looks/heart8-v1.json",
     "web/src/challenge/looks/heart8-v2.json",
     "web/src/challenge/looks/kuroko-dairu-v1.json",
     "web/src/challenge/looks/puzzle-abc-v1.json",
@@ -55,5 +56,5 @@
     "web/src/renderer/shell/piece-colors.ts",
     "web/src/renderer/shell/tray-border.ts"
   ],
-  "hash": "adee2cefb14a042e923003ff84bfc28388e5d904bb371ffaa68cb459c938e259"
+  "hash": "470921f591dc0e50f8bff6aec570b86b29d61802a55022c584e27d1a27510a09"
 }

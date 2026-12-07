@@ -457,6 +457,35 @@ as `/challenge/#privacy` tells the players; the names are shown on the
 leaderboards and are not part of that release. A name hidden by
 moderation is blank here too.
 
+## Backups
+
+```bash
+just challenge-backup                   # ../backups/production/database/shapelogic-challenge/<UTC time>/
+just challenge-backup before-heart8-v2  # the same, the label after the time
+```
+
+Take one before any change to the production data: a migration, a name
+hidden, a row deleted, records put back, or a deploy that gives a board a
+new puzzle version, and say where it went. `scripts/backup.ts` only reads
+(as you are logged in to wrangler) and writes, in the `backups/` folder
+beside the repo (outside it, so it outlasts a checkout), `d1.sql` (the
+whole database, `wrangler d1 export --remote`), `records/` (every solve's
+record from R2 under its bucket key) and `manifest.json` (when, the
+counts, D1's Time Travel bookmark at the start). Keep them all: R2 keeps
+no deleted object, and Time Travel goes back 30 days at most.
+
+A leaderboard is its challenge's puzzle version (Data): a board given a
+new version starts empty and its old rows stay, unseen. Clearing a board
+never needs a delete, and a board whose puzzle does not change keeps its
+version, so its leaderboard stays.
+
+To put a backup back: the database with `npx wrangler d1 time-travel
+restore shapelogic-challenge --bookmark=<the manifest's>` within 30 days
+(it undoes everything since; the reply names a bookmark that undoes the
+restore), or else from `d1.sql` into an emptied database; each record with
+`npx wrangler r2 object put shapelogic-challenge/<its path under records/>
+--remote --file <it> --content-type application/json`.
+
 ## Moderation
 
 ```bash
@@ -468,4 +497,5 @@ This runs one `UPDATE` against the live database (`wrangler d1 execute
 --remote`). A trigger gives the leaderboard a new version, so its pages
 follow within a minute. A solve's id is in the leaderboard's reply and in
 the replay's address. A row may be deleted by hand too (its object in R2
-stays until deleted there): the counts follow by trigger.
+stays until deleted there): the counts follow by trigger. Take a backup
+first (Backups), and never delete without a `WHERE` that names the rows.

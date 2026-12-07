@@ -50,7 +50,8 @@ export const SNAPSHOTS: readonly PuzzleSnapshot[] = [
  * The challenges: Minoru Abe's puzzles (the three boards of 8 Heart, from
  * heart8-v2: the user's file of 2026-12-07 gave Boards 2 and 3 their own
  * starts and Board 1's goal, where heart8-v1's started them from Board 1's
- * start with goals of their own; Kuroko
+ * start with goals of their own; Board 1, the same in both, stays on
+ * heart8-v1; Kuroko
  * & Dairu, the four boards each of Climb Pro 12 and Climb Pro 15, Climb Pro
  * 24, Runaway and Puzzle-ABC; the site groups them into its cards), the specs' test
  * challenge, and a small board for trying pushes. Kuroko & Dairu and Climb
@@ -60,7 +61,9 @@ export const SNAPSHOTS: readonly PuzzleSnapshot[] = [
 export const CHALLENGES: readonly Challenge[] = [
   {
     id: 'heart8-b1',
-    puzzle: 'heart8-v2-8f161ff63706fab6',
+    // heart8-v1, not v2: the same board in both, so its leaderboard and its
+    // solves stay (a leaderboard is its puzzle version's)
+    puzzle: 'heart8-v1-0ee0214ab0b291e5',
     problemUid: '7b43ddfa3490bf8b',
     title: '8 Heart: Board 1',
     recordLimit: 1000,

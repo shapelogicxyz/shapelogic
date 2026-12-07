@@ -582,12 +582,12 @@ describe('POST /v1/solves: the start token', () => {
     // (more requests than one address may send in a minute)
     newClient();
     // a token of another board of the same puzzle version, on a record of this one
-    const board1 = await signStart(SECRET, 'heart8-b1', 'heart8-v2-8f161ff63706fab6', Date.now());
+    const board3 = await signStart(SECRET, 'heart8-b3', 'heart8-v2-8f161ff63706fab6', Date.now());
     const board2 = recordOf([[0, 0, 1]], {
       challenge: 'heart8-b2',
       puzzle: 'heart8-v2-8f161ff63706fab6',
     });
-    const crossed = await call('POST', '/v1/solves', { ...board2, token: board1 });
+    const crossed = await call('POST', '/v1/solves', { ...board2, token: board3 });
     expect([crossed.status, await fields(crossed)]).toEqual([422, { reason: 'bad_token' }]);
     // sent again without it, the solve is recorded, untimed
     expect((await accept(recordOf(SOLVE3))).timed).toBe(false);

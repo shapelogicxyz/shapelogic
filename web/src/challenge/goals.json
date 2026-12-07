@@ -4,12 +4,12 @@
   "goals": [
     {
       "challenge": "heart8-b1",
-      "src": "/challenge/puzzles/heart8-v2/goals/heart8-b1.webp",
+      "src": "/challenge/puzzles/heart8-v1/goals/heart8-b1.webp",
       "width": 800,
       "height": 632,
       "bytes": 42878,
       "sha256": "001f466b2a16603be9aef391743e58c25049594615f17552088581702f8fbdfc",
-      "look": "e85a0a498d77234553b5630dcc604b9ce939242193f331f9ec2d36fd5d3583d9"
+      "look": "09c514d0e3ad31d3c2c28d60286b5228b214e672c817698b8c5dbcfbc5eb49ab"
     },
     {
       "challenge": "heart8-b2",
@@ -141,12 +141,12 @@
   "starts": [
     {
       "challenge": "heart8-b1",
-      "src": "/challenge/puzzles/heart8-v2/starts/heart8-b1.webp",
+      "src": "/challenge/puzzles/heart8-v1/starts/heart8-b1.webp",
       "width": 800,
       "height": 630,
       "bytes": 44328,
       "sha256": "574da95a63c4079900d7a99f0ed147572962f36791c4d6eaaa1e6f9c094e3653",
-      "look": "e85a0a498d77234553b5630dcc604b9ce939242193f331f9ec2d36fd5d3583d9"
+      "look": "09c514d0e3ad31d3c2c28d60286b5228b214e672c817698b8c5dbcfbc5eb49ab"
     },
     {
       "challenge": "heart8-b2",

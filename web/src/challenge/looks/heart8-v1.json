@@ -1,0 +1,484 @@
+{
+  "format": "shapelogic-challenge-look",
+  "version": 1,
+  "puzzle": "heart8-v1-0ee0214ab0b291e5",
+  "name": "heart8-v1",
+  "source": "tmp/Abe.1 to 8 Heart.xmpuzzle",
+  "sourceSha256": "f706713fdd690f14a128d2903a6991481663d6e49035102601aae82cb1d67533",
+  "base": "/challenge/puzzles/heart8-v1/",
+  "shapes": [
+    {
+      "shape": 1,
+      "name": "1 block",
+      "origin": [
+        0,
+        0
+      ],
+      "picture": {
+        "file": "1-block.webp",
+        "sha256": "b4f2ee34959154035d94d3e68b9b49d367d1fd71631c2498542529c9b6c28be6",
+        "bytes": 25830,
+        "width": 512,
+        "height": 512,
+        "fit": "manual",
+        "box": [
+          0,
+          0,
+          6,
+          6
+        ],
+        "turn": 0
+      }
+    },
+    {
+      "shape": 2,
+      "name": "2 block",
+      "origin": [
+        0,
+        0
+      ],
+      "picture": {
+        "file": "2-block.webp",
+        "sha256": "39eb393a20dc8a3cb52fe0de6f080b15711a8fa47087067b1e13e0297f21d514",
+        "bytes": 29064,
+        "width": 512,
+        "height": 512,
+        "fit": "manual",
+        "box": [
+          0,
+          0,
+          6,
+          6
+        ],
+        "turn": 0
+      }
+    },
+    {
+      "shape": 3,
+      "name": "3 block",
+      "origin": [
+        0,
+        0
+      ],
+      "picture": {
+        "file": "3-block.webp",
+        "sha256": "7921b2e2c5c09070be4276389c53261920f66faff66c0a65df030a3b4f39d141",
+        "bytes": 35978,
+        "width": 512,
+        "height": 512,
+        "fit": "manual",
+        "box": [
+          0,
+          0,
+          6,
+          6
+        ],
+        "turn": 0
+      }
+    },
+    {
+      "shape": 4,
+      "name": "4 block",
+      "origin": [
+        0,
+        0
+      ],
+      "picture": {
+        "file": "4-block.webp",
+        "sha256": "362aaf2dc35bfeba3643f22654be6724488b069c33b2309a53e2e680b90f7bee",
+        "bytes": 23558,
+        "width": 512,
+        "height": 512,
+        "fit": "crop",
+        "box": [
+          0,
+          0,
+          6,
+          6
+        ],
+        "turn": 0
+      }
+    },
+    {
+      "shape": 5,
+      "name": "5 block",
+      "origin": [
+        0,
+        0
+      ],
+      "picture": {
+        "file": "5-block.webp",
+        "sha256": "0b789f77c2202bca3b0bb7332ea0ae5f971f7e8e4554f383763f8f982d283356",
+        "bytes": 31654,
+        "width": 512,
+        "height": 512,
+        "fit": "crop",
+        "box": [
+          0,
+          0,
+          6,
+          6
+        ],
+        "turn": 0
+      }
+    },
+    {
+      "shape": 6,
+      "name": "6 block",
+      "origin": [
+        0,
+        0
+      ],
+      "picture": {
+        "file": "6-block.webp",
+        "sha256": "a25aefd74a0ddc51a0b272839e94c448c072c74b8c60aa23275ccaf166ebd985",
+        "bytes": 26576,
+        "width": 512,
+        "height": 512,
+        "fit": "crop",
+        "box": [
+          0,
+          0,
+          6,
+          6
+        ],
+        "turn": 0
+      }
+    },
+    {
+      "shape": 7,
+      "name": "7 block",
+      "origin": [
+        0,
+        0
+      ],
+      "picture": {
+        "file": "7-block.webp",
+        "sha256": "6065b393d2d46395eb932d54fd3eab3a3130b979d370d4e96f21c972b30893fc",
+        "bytes": 24466,
+        "width": 512,
+        "height": 512,
+        "fit": "crop",
+        "box": [
+          0,
+          0,
+          6,
+          6
+        ],
+        "turn": 0
+      }
+    },
+    {
+      "shape": 8,
+      "name": "8 block",
+      "origin": [
+        0,
+        0
+      ],
+      "picture": {
+        "file": "8-block.webp",
+        "sha256": "358f0b35981647ff66c37314bf495fb3e160a6b0ef4895e1adb1af0de6800edb",
+        "bytes": 24538,
+        "width": 512,
+        "height": 512,
+        "fit": "crop",
+        "box": [
+          0,
+          0,
+          6,
+          6
+        ],
+        "turn": 0
+      }
+    },
+    {
+      "shape": 9,
+      "name": "Blank block",
+      "origin": [
+        0,
+        0
+      ],
+      "picture": {
+        "file": "blank-block.webp",
+        "sha256": "8b4136b01b87dc564456ccc28c0b23f644ea96a3be41fdc6cdb64210eb882330",
+        "bytes": 12174,
+        "width": 512,
+        "height": 512,
+        "fit": "crop",
+        "box": [
+          0,
+          0,
+          6,
+          6
+        ],
+        "turn": 0
+      }
+    },
+    {
+      "shape": 10,
+      "name": "Heart block",
+      "origin": [
+        0,
+        0
+      ],
+      "picture": {
+        "file": "heart-block.webp",
+        "sha256": "90c808e5906034561ed2c3d12f0bb843a47d3b9033eca8cc446c698a459392bc",
+        "bytes": 13296,
+        "width": 768,
+        "height": 384,
+        "fit": "crop",
+        "box": [
+          0,
+          0,
+          12,
+          6
+        ],
+        "turn": 0
+      }
+    },
+    {
+      "shape": 11,
+      "name": "1 piece",
+      "origin": [
+        0,
+        0
+      ],
+      "picture": {
+        "file": "1-piece.webp",
+        "sha256": "87921ee85bf8d7105d7a1ba625dd345fa35970eb04581312561a12dfde8f2c67",
+        "bytes": 21828,
+        "width": 384,
+        "height": 384,
+        "fit": "crop",
+        "box": [
+          0,
+          0,
+          4,
+          4
+        ],
+        "turn": 0
+      }
+    },
+    {
+      "shape": 12,
+      "name": "2 piece",
+      "origin": [
+        0,
+        0
+      ],
+      "picture": {
+        "file": "2-piece.webp",
+        "sha256": "b03fb63219ec40c43f3e0c3d5d28702057d88a92b4ac2621a27b076bbc3f5928",
+        "bytes": 20146,
+        "width": 384,
+        "height": 384,
+        "fit": "crop",
+        "box": [
+          0,
+          0,
+          4,
+          4
+        ],
+        "turn": 0
+      }
+    },
+    {
+      "shape": 13,
+      "name": "3 piece",
+      "origin": [
+        0,
+        0
+      ],
+      "picture": {
+        "file": "3-piece.webp",
+        "sha256": "ea65710f6ff632c8d0bb5eaaf83600524d4ebeca92609d5f0fb2ff2e907970a4",
+        "bytes": 21514,
+        "width": 384,
+        "height": 384,
+        "fit": "crop",
+        "box": [
+          0,
+          0,
+          4,
+          4
+        ],
+        "turn": 0
+      }
+    },
+    {
+      "shape": 14,
+      "name": "4 piece",
+      "origin": [
+        0,
+        0
+      ],
+      "picture": {
+        "file": "4-piece.webp",
+        "sha256": "3dbbe98ac83a9a5ba978bbb300905707876afdf7bfd849c8349b248c7e886711",
+        "bytes": 20120,
+        "width": 384,
+        "height": 384,
+        "fit": "crop",
+        "box": [
+          0,
+          0,
+          4,
+          4
+        ],
+        "turn": 0
+      }
+    },
+    {
+      "shape": 15,
+      "name": "5 piece",
+      "origin": [
+        0,
+        0
+      ],
+      "picture": {
+        "file": "5-piece.webp",
+        "sha256": "84395ba1f177cc1163938f2862c059aa2cddcd592a28842b161fdd1984c22b1b",
+        "bytes": 24094,
+        "width": 384,
+        "height": 384,
+        "fit": "crop",
+        "box": [
+          0,
+          0,
+          4,
+          4
+        ],
+        "turn": 0
+      }
+    },
+    {
+      "shape": 16,
+      "name": "6 piece",
+      "origin": [
+        0,
+        0
+      ],
+      "picture": {
+        "file": "6-piece.webp",
+        "sha256": "916551358c8251bf988762a64d0ce88a89c060639ef1a5ad96b5acb79ad96333",
+        "bytes": 25484,
+        "width": 384,
+        "height": 384,
+        "fit": "crop",
+        "box": [
+          0,
+          0,
+          4,
+          4
+        ],
+        "turn": 0
+      }
+    },
+    {
+      "shape": 17,
+      "name": "7 piece",
+      "origin": [
+        0,
+        0
+      ],
+      "picture": {
+        "file": "7-piece.webp",
+        "sha256": "022ae692341e355e8a248b1c3b8e1fa17cd0f04b65f1120c4455657acb98266a",
+        "bytes": 27934,
+        "width": 384,
+        "height": 384,
+        "fit": "crop",
+        "box": [
+          0,
+          0,
+          4,
+          4
+        ],
+        "turn": 0
+      }
+    },
+    {
+      "shape": 18,
+      "name": "8 piece",
+      "origin": [
+        0,
+        0
+      ],
+      "picture": {
+        "file": "8-piece.webp",
+        "sha256": "b30a7ffc4828733b9877943112e37fadb7db49467b02f4878248e17711bbb341",
+        "bytes": 16874,
+        "width": 384,
+        "height": 384,
+        "fit": "crop",
+        "box": [
+          0,
+          0,
+          4,
+          4
+        ],
+        "turn": 0
+      }
+    },
+    {
+      "shape": 19,
+      "name": "Hole piece",
+      "origin": [
+        0,
+        0
+      ],
+      "picture": {
+        "file": "hole-piece.webp",
+        "sha256": "4251e9b8f8c47c628da7ca59e23e5f658c86f55c7ab36e648d3f3f8109dfb143",
+        "bytes": 5870,
+        "width": 384,
+        "height": 384,
+        "fit": "crop",
+        "box": [
+          0,
+          0,
+          4,
+          4
+        ],
+        "turn": 0
+      }
+    }
+  ],
+  "floor": {
+    "file": "tray-floor.webp",
+    "sha256": "ae4985eb11eb9a5e2eb62bc42d77ed2328f972cb3fce6365077990f355beb7b1",
+    "bytes": 3276,
+    "width": 608,
+    "height": 456,
+    "fit": "crop",
+    "box": [
+      0,
+      0,
+      24,
+      18
+    ],
+    "turn": 0
+  },
+  "border": {
+    "round": true,
+    "material": "smooth",
+    "color": null,
+    "thickness": 2,
+    "picture": {
+      "file": "tray-border.webp",
+      "sha256": "d4b1395dfd35bc43d57e141f1a3bad21822fc4b489d7375ca7b6f31e79df70f0",
+      "bytes": 76232,
+      "width": 1568,
+      "height": 1232,
+      "fit": "manual",
+      "box": [
+        0,
+        0,
+        24,
+        18
+      ],
+      "turn": 0
+    }
+  }
+}

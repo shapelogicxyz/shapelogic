@@ -204,14 +204,30 @@ challenge-look *args:
 challenge-goals *args:
     cd web && npm run challenge-goals -- {{args}}
 
-# The challenge with live reload: the site on http://localhost:4321/challenge/ (its leaderboards; /challenge/leaderboard/?c=test-nested), the play page and its replays from their own dev server on :5173 (http://localhost:4321/challenge/play/?c=heart8-b1, the test challenge too: ?c=test-nested), and the API of `just challenge-api-dev` on :8787, so solves are recorded (`just challenge-seed` first for three on the test challenge's leaderboard)
+# The challenge with live reload: the site on http://localhost:4321/challenge/ (its leaderboards; /challenge/leaderboard/?c=test-nested), the play page and its replays from their own dev server on :5180, behind the site (open http://localhost:4321/challenge/play/?c=heart8-b1, the test challenges too: ?c=test-push, ?c=test-nested; the addresses are printed once all three servers answer; it stops at once if a port is taken), and the API of `just challenge-api-dev` on :8787, so solves are recorded (`just challenge-seed` first for three on the test challenge's leaderboard)
 challenge-dev:
     #!/usr/bin/env bash
     set -euo pipefail
+    # the site passes /challenge/play/ to :5180, so a server moved to another port breaks the page
+    for p in 4321 5180 8787; do
+      if lsof -nP -iTCP:$p -sTCP:LISTEN -t >/dev/null 2>&1; then
+        echo "port $p is in use (an earlier just challenge-dev?): $(lsof -nP -iTCP:$p -sTCP:LISTEN | awk 'NR==2 {print $1, "pid", $2}')" >&2
+        exit 1
+      fi
+    done
     just challenge-api-dev & api=$!
     (cd web && npx vite -c challenge.vite.config.ts) & page=$!
-    trap 'kill $api $page 2>/dev/null || true' EXIT
-    cd site && SL_CHALLENGE_DEV=1 npx astro dev
+    (
+      until curl -s -o /dev/null http://localhost:4321/challenge/ && curl -s -o /dev/null http://localhost:5180/challenge/play/ && curl -s -o /dev/null http://localhost:8787/v1/health; do sleep 1; done
+      printf '\n  Ready. Open the challenge through the site (not :5180, the play page'"'"'s own server):\n'
+      printf '    http://localhost:4321/challenge/                    the cards and leaderboards\n'
+      printf '    http://localhost:4321/challenge/play/?c=heart8-b1   a board (any challenge id after c=)\n'
+      printf '    http://localhost:4321/challenge/play/?c=test-push   the test boards (also test-nested)\n\n'
+    ) & ready=$!
+    trap 'kill $api $page $ready 2>/dev/null || true' EXIT
+    # --ignore-lock: in the foreground for an agent too (Astro would start itself in the background,
+    # and the servers above would stop with this script)
+    cd site && SL_CHALLENGE_DEV=1 npx astro dev --port 4321 --ignore-lock
 
 # Three recorded solves of the test challenge put into the local API of `just challenge-api-dev` (web/tools/challenge-seed.ts; its D1 and R2 in site/challenge-api/.wrangler/), for its leaderboard and replays; run again, it puts the same three back
 challenge-seed:
@@ -241,6 +257,10 @@ challenge-api-cpu *args:
 # The live challenge API checked from outside after a deploy (site/challenge-api/scripts/smoke.ts): health, the leaderboards, CORS, refused records, a 413, no cookies; only requests it refuses, so nothing is stored; paced 1.5 s apart (about 25 s); `--api <origin>` for another API (a local `wrangler dev --local` with production's settings), `--pace <ms>`
 challenge-smoke *args:
     cd site/challenge-api && node scripts/smoke.ts {{args}}
+
+# A backup of the challenge's production data, taken before any change to it (site/challenge-api/README.md, "Backups"): the whole D1 as SQL and every solve's record from R2, in ../backups/production/database/shapelogic-challenge/<UTC time>[-label]/ beside the repo, kept for good; it only reads (as you are logged in to wrangler); [label: a-z, 0-9 and -]
+challenge-backup *label:
+    cd site/challenge-api && node scripts/backup.ts --out "{{justfile_directory()}}/../backups/production/database" {{label}}
 
 # Hide a solve's name on the live leaderboard (the row then shows Anonymous, its replay stays); `--show` after the id brings it back. Runs against the Cloudflare account
 challenge-hide id *show:

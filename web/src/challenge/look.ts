@@ -17,6 +17,7 @@
 
 import type { BorderMaterial, ImageFit } from '../engine/api.generated.ts';
 import climbProV1 from './looks/climb-pro-v1.json' with { type: 'json' };
+import heart8V1 from './looks/heart8-v1.json' with { type: 'json' };
 import heart8V2 from './looks/heart8-v2.json' with { type: 'json' };
 import kurokoDairuV1 from './looks/kuroko-dairu-v1.json' with { type: 'json' };
 import puzzleAbcV1 from './looks/puzzle-abc-v1.json' with { type: 'json' };
@@ -102,6 +103,8 @@ export interface LookTray {
 
 /** Every look there is. */
 export const LOOKS: readonly PuzzleLook[] = [
+  // Board 1 and the replays recorded before 2026-12-07; the same pictures as v2's
+  heart8V1 as PuzzleLook,
   heart8V2 as PuzzleLook,
   kurokoDairuV1 as PuzzleLook,
   runawayV1 as PuzzleLook,
