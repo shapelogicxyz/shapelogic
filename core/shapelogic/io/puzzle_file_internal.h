@@ -171,6 +171,7 @@ enum ProblemSlot : unsigned int {
   kSlotAssembler,
   kSlotPending,
   kSlotSolutions,
+  kSlotOtherTilts,
   kSlotPlay,
 };
 
@@ -246,6 +247,18 @@ void writeSolution(XmlWriter& xml, const Solution& sol, bool includeRotationFiel
 /// `size`, as every tray was before there were rectangles, so those files
 /// read and write as they did; a rectangle with `width` and `height`.
 void writeTray(XmlWriter& xml, const tilted::Tray& t);
+
+/// A problem's <otherTilts> (decision 0056): what trying its pieces at the
+/// other tilts of the tray found, a <tilt> each (`down`, `over`, `boards`,
+/// `tried`, `assemblies`, `atLeast`, `finished`) with the assemblies kept,
+/// each a <solution> as the problem's solutions are, with its board's
+/// `shiftX` and `shiftY`. ShapeLogic's own: the original skips it. A tilt
+/// that is none of those tried or whose numbers are not sound is left out;
+/// an assembly is read as a solution's is, against `pieces`.
+void readOtherTilts(const XmlElement& e, unsigned int pieces, GridType gt, Problem& prob);
+/// Written only when the problem holds any, so every other file is written
+/// as before.
+void writeOtherTilts(XmlWriter& xml, const Problem& prob);
 
 /// The puzzle's <rodSets> (stacking::saveRodSets): on a stacking puzzle, or
 /// when there are any.

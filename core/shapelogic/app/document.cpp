@@ -45,6 +45,13 @@ Document::Document(std::unique_ptr<Puzzle> puzzle, DocumentSettings settings)
   if (puzzle_->tray()) {
     adoptTray();
   }
+  // without a tray there are no other tilts (a file edited by hand, or one
+  // whose tray adoptTray() gave up)
+  if (!puzzle_->tray()) {
+    for (unsigned int p = 0; p < puzzle_->getNumberOfProblems(); p++) {
+      puzzle_->getProblem(p).clearOtherTilts();
+    }
+  }
   assignIds();
   // a file from the original may list a board below a piece
   if (sliding::isSliding(*puzzle_)) {
@@ -751,6 +758,9 @@ Result<void> Document::checkProblemFree(unsigned int problem) const {
       case BackgroundJob::Kind::PlacementFit:
         return fail(Errc::InvalidState,
                     "the tray's placements are being tried with the problem: stop it first");
+      case BackgroundJob::Kind::TiltFit:
+        return fail(Errc::InvalidState,
+                    "the tray's other tilts are being tried with the problem: stop it first");
     }
   }
   return {};
@@ -800,7 +810,7 @@ void Document::shapeChanged(unsigned int shape) {
       continue;
     }
     if (pr.getSolveState() != ProblemState::Unsolved || pr.getNumberOfSavedSolutions() > 0 ||
-        !pr.getPending().empty()) {
+        !pr.getPending().empty() || !pr.otherTilts().empty()) {
       touchProblem(p);
       pr.removeAllSolutions();
       lastChange_.what |= kChangeSolutions;
@@ -862,7 +872,10 @@ void Document::openRunStep(unsigned int problem, RunKind kind) {
   SL_ASSERT(open_ == nullptr && !grouping_);
   const Id id = ids_.problems[problem];
   open_ = std::make_unique<Step>();
-  open_->label = std::string(kind == RunKind::Solve ? "Solve " : "Take apart ") + problemLabel(problem);
+  const char* const what = kind == RunKind::Solve       ? "Solve "
+                           : kind == RunKind::TakeApart ? "Take apart "
+                                                        : "Try other tilts ";
+  open_->label = std::string(what) + problemLabel(problem);
   open_->run = kind;
   open_->runOf = id;
   // The step on top is this problem's, of the same kind: the document is
@@ -897,22 +910,6 @@ void Document::closeRunStep(bool started) {
   }
   pushStep(std::move(*step));
 }
-
-// Opens the step of a run in its constructor and closes it in its
-// destructor, started or not, however the launch ends.
-struct Document::RunStepGuard {
-  RunStepGuard(Document& document, unsigned int problem, RunKind kind) : doc(document) {
-    doc.openRunStep(problem, kind);
-  }
-  // pushing a step moves it and frees the steps past the depth: only a
-  // failed allocation could throw
-  // NOLINTNEXTLINE(bugprone-exception-escape)
-  ~RunStepGuard() { doc.closeRunStep(started); }
-  RunStepGuard(const RunStepGuard&) = delete;
-  RunStepGuard& operator=(const RunStepGuard&) = delete;
-  Document& doc;
-  bool started = false;
-};
 
 SolveSession& Document::sessionFor(unsigned int problem, const SolveOptions& options) {
   const Id id = ids_.problems[problem];
@@ -1111,7 +1108,7 @@ Result<void> Document::solveReset(Id problem, const std::string& stackingWorkDir
     return fail(Errc::InvalidState, "the problem has a solve under way: abort it instead");
   }
   if (pr.getSolveState() == ProblemState::Unsolved && pr.getNumberOfSavedSolutions() == 0 &&
-      pr.getPending().empty()) {
+      pr.getPending().empty() && pr.otherTilts().empty()) {
     return {};
   }
   // the GUI's Reset (cb_BtnAbort when resettable()), a step here
@@ -1412,13 +1409,42 @@ bool Document::poll() {
   // whoever mirrors solving() learns it is over; an analysis's separations
   // go in (the problem cannot have changed: it was frozen)
   bool results = false;
+  const auto touch = [&touched](Id id) {
+    if (std::find(touched.begin(), touched.end(), id) == touched.end()) {
+      touched.push_back(id);
+    }
+  };
   for (auto it = jobs_.begin(); it != jobs_.end();) {
-    if (it->second->active()) {
+    const Id id = it->first.first;
+    // whether it has ended is read first: what a job that has ended found
+    // is then all there to take
+    const bool ended = !it->second->active();
+    if (it->first.second == BackgroundJob::Kind::TiltFit) {
+      // each tilt's result goes in as the tilt ends, the job running on
+      // (the problem is frozen, and the job works on a puzzle of its own)
+      auto& t = static_cast<TiltFit&>(*it->second);
+      std::vector<TiltResult> found = t.takeResults();
+      if (!found.empty()) {
+        const Result<unsigned int> p = problemIndex(id);
+        SL_ASSERT_MSG(p.has_value(), "a problem was removed while its other tilts were tried");
+        for (TiltResult& r : found) {
+          puzzle_->getProblem(*p).setOtherTilt(std::move(r));
+        }
+        results = true;
+        touch(id);
+      }
+      if (ended) {
+        const TiltFitProgress end = t.progress();
+        tiltEnds_[id] = TiltEnd{end.stopped, end.failure};
+      }
+    }
+    if (!ended) {
       ++it;
       continue;
     }
-    const Id id = it->first.first;
     switch (it->first.second) {
+      case BackgroundJob::Kind::TiltFit:
+        break;
       case BackgroundJob::Kind::PlacementFit:
         fitEnds_[id] = static_cast<const PlacementFit&>(*it->second).progress();
         break;
@@ -1445,23 +1471,39 @@ bool Document::poll() {
         break;
       }
     }
-    if (std::find(touched.begin(), touched.end(), id) == touched.end()) {
-      touched.push_back(id);
-    }
+    touch(id);
     it = jobs_.erase(it);
   }
   // the runs that ended
+  std::vector<Id> solved;
   for (auto it = runsStarted_.begin(); it != runsStarted_.end();) {
     const auto s = sessions_.find(*it);
     if (s != sessions_.end() && isActive(s->second->state())) {
       ++it;
       continue;
     }
-    if (std::find(touched.begin(), touched.end(), *it) == touched.end()) {
-      touched.push_back(*it);
+    if (s != sessions_.end() && s->second->state() == SolveState::Finished) {
+      solved.push_back(*it);
     }
+    touch(*it);
     results = true;
     it = runsStarted_.erase(it);
+  }
+  // A tilted problem solved to its end: its pieces are tried at the other
+  // tilts of the tray, with the run's options, unless the problem's stored
+  // settings turn that off (decision 0056). Told with the run's end, in the
+  // same revision.
+  if (tilted() && !grouping_) {
+    for (const Id id : solved) {
+      const Result<unsigned int> p = problemIndex(id);
+      if (!p || !storedOtherTilts(puzzle_->getProblem(*p)) ||
+          !checkProblemFree(*p).has_value() || puzzle_->getProblem(*p).getNumberOfPieces() == 0) {
+        continue;
+      }
+      // (a copy: starting the job may prepare the shapes, never the session)
+      const SolveOptions options = sessions_.at(id)->options();
+      (void)startTilts(*p, options, TiltLimits{});
+    }
   }
   if (touched.empty()) {
     return false;

@@ -32,8 +32,14 @@
 //   going, and their state is told again only when it changes.
 // - solve.solutionsAdded is kept as told (`added`); whether the list must
 //   be paged again is the pager's business (its solutionsVersion).
+// - A Tilted Square problem's try of the other tilts (decision 0056) is told
+//   by tray.tiltsProgress and tray.tiltsEnded (`tilts`); its end is the
+//   document.changed after tiltsEnded, as a run's. A quick try may end
+//   before any progress is told: the snapshot's otherTilts show it under
+//   way meanwhile (a tilt `running`). A new run of the problem drops it.
 
 import type {
+  OtherTilt,
   Snapshot,
   SolveFailure,
   SolveProgress,
@@ -59,6 +65,17 @@ export interface AnalysisRecord {
   failure: string | null;
 }
 
+/** A try of a tilted problem's other tilts as its events told it (tray.tiltsProgress, tray.tiltsEnded). */
+export interface TiltsRecord {
+  /** Under way: a progress came and no end since. */
+  active: boolean;
+  /** How far the board under way is. */
+  current: number;
+  stopped: boolean;
+  failure: string | null;
+  tilts: OtherTilt[];
+}
+
 /** What the events told of one problem's solve. */
 export interface SolveRecord {
   readonly problem: string;
@@ -78,6 +95,8 @@ export interface SolveRecord {
   /** The last solve.preview of the run under way (the live preview); null when none has come or the run is over. */
   preview: EventParams<'solve.preview'> | null;
   analysis: AnalysisRecord | null;
+  /** The last try of the other tilts told (null: none, or a run began since). */
+  tilts: TiltsRecord | null;
   /** The revision of the last run's end (its document.changed); -1 before one. */
   endRevision: number;
 }
@@ -93,6 +112,7 @@ export interface SolvesChange {
     | 'error'
     | 'ended'
     | 'analysis'
+    | 'tilts'
     | 'launch'
     | 'cleared';
 }
@@ -142,6 +162,14 @@ export class Solves {
       r.analysis = { ...analysisOf(p), active: false };
       this.emit({ problem: p.problem, kind: 'analysis' });
     });
+    events.on('tray.tiltsProgress', (p) => {
+      this.get(p.problem).tilts = { ...tiltsOf(p), active: true };
+      this.emit({ problem: p.problem, kind: 'tilts' });
+    });
+    events.on('tray.tiltsEnded', (p) => {
+      this.get(p.problem).tilts = { ...tiltsOf(p), active: false };
+      this.emit({ problem: p.problem, kind: 'tilts' });
+    });
     events.on('document.changed', (p) => {
       for (const r of this.records.values()) {
         if (r.phase === 'ending' && (p.problems.length === 0 || p.problems.includes(r.problem))) {
@@ -173,6 +201,7 @@ export class Solves {
         added: null,
         preview: null,
         analysis: null,
+        tilts: null,
         endRevision: -1,
       };
       this.records.set(problem, r);
@@ -203,6 +232,7 @@ export class Solves {
     r.launched = true;
     r.failure = null;
     r.preview = null;
+    r.tilts = null;
     this.emit({ problem, kind: 'launch' });
   }
 
@@ -231,6 +261,21 @@ export class Solves {
       failure: null,
     };
     this.emit({ problem, kind: 'analysis' });
+  }
+
+  /**
+   * This client started a try of the problem's other tilts (tray.tiltsStart
+   * answered): under way until its tray.tiltsEnded, which always follows.
+   */
+  tiltsStarting(problem: string): void {
+    this.get(problem).tilts = {
+      active: true,
+      current: 0,
+      stopped: false,
+      failure: null,
+      tilts: [],
+    };
+    this.emit({ problem, kind: 'tilts' });
   }
 
   /** Forgets every record (another document: its ids are new). */
@@ -298,6 +343,8 @@ export class Solves {
     r.told = true;
     if (isActive(state)) {
       r.phase = 'active';
+      // a new run: the try of the last one is over
+      r.tilts = null;
     } else if (r.phase === 'active' || r.launched) {
       r.phase = 'ending';
     } else if (wasTold && before !== state && state !== 'idle') {
@@ -324,6 +371,10 @@ export class Solves {
       }
     }
   }
+}
+
+function tiltsOf(p: EventParams<'tray.tiltsEnded'>): Omit<TiltsRecord, 'active'> {
+  return { current: p.current, stopped: p.stopped, failure: p.failure, tilts: p.tilts };
 }
 
 function analysisOf(p: EventParams<'solution.analyseEnded'>): Omit<AnalysisRecord, 'active'> {

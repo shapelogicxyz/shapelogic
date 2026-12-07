@@ -44,6 +44,8 @@ export const TIP: Record<BoxName, string> = {
     'Always show Assembly results even when Disassemble is selected and no Disassemblies are found. Disassemblies will be shown at the top of the results.',
   flipPieces:
     'A Tilted Square puzzle: a piece may be placed turned over, as its mirror image. Off, every piece keeps the side it is drawn with up, as tiles with a printed face do; assemblies that are one another turned are then each counted.',
+  otherTilts:
+    'A Tilted Square puzzle: after a solve that finishes, also try the pieces at the tray’s other tilts (straight, and 1 down 1 over to 1 down 6 over), on every placement of the grid, and list what fits at each in the Solutions card’s tabs. Off, Try other tilts in the Run section does it by hand.',
 };
 
 /** The stacking puzzles' tooltips where they differ (mainwindow_layout.cpp, mainwindow_solve.cpp). */
@@ -72,6 +74,7 @@ export const LABEL: Record<BoxName, string> = {
   newestOnly: 'Keep only the newest moves from the first move',
   keepAssemblies: 'Always show Assemblies',
   flipPieces: 'Pieces may be turned over',
+  otherTilts: 'Also try other tilts',
 };
 
 /** The two limits' names and help. */

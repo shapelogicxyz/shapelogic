@@ -15,6 +15,7 @@
 
 #include "shapelogic/app/document.h"
 #include "shapelogic/app/sliding_edits.h"
+#include "shapelogic/app/tilt_fit.h"
 #include "shapelogic/base/solve_state.h"
 #include "shapelogic/base/system.h"
 #include "shapelogic/base/thread_pool.h"
@@ -23,6 +24,7 @@
 #include "shapelogic/mesh/stl.h"
 #include "shapelogic/model/problem.h"
 #include "shapelogic/model/stacking_types.h"
+#include "shapelogic/model/tilt_result.h"
 #include "shapelogic/model/tilted_tray.h"
 #include "shapelogic/solve/solve_progress.h"
 #include "shapelogic/solve/solve_session.h"
@@ -205,6 +207,15 @@ constexpr bool named(tilted::Tray::Placement p) {
   }
   return false;
 }
+constexpr bool named(app::TiltState s) {
+  switch (s) {
+    case app::TiltState::Waiting:
+    case app::TiltState::Running:
+    case app::TiltState::Finished:
+    case app::TiltState::Stopped: return true;
+  }
+  return false;
+}
 
 // Every value of E (an enum of one byte) has a name in its table, and the
 // table names nothing else.
@@ -234,6 +245,7 @@ TEST_CASE("api tables: every Names table is the schema's enum", "[engine][api]")
       {"types.json#/$defs/MeshStyle", namesOf(meshStyleNames())},
       {"types.json#/$defs/SortBy", namesOf(sortByNames())},
       {"types.json#/$defs/TrayPlacement", namesOf(trayPlacementNames())},
+      {"types.json#/$defs/TiltState", namesOf(tiltStateNames())},
       {"types.json#/$defs/ImageFit", namesOf(imageFitNames())},
       {"types.json#/$defs/BorderCorners", namesOf(borderCornersNames())},
       {"types.json#/$defs/BorderMaterial", namesOf(borderMaterialNames())},
@@ -328,6 +340,7 @@ TEST_CASE("api tables: every value the engine writes by name has one", "[engine]
   everyValueNamed(borderTitlePlaceNames());
   everyValueNamed(stlParameterTypeNames());
   everyValueNamed(trayPlacementNames());
+  everyValueNamed(tiltStateNames());
   // the grids' names are GridTraits' rows, one a kind (grid_traits.h)
   CHECK(gridNames().size() == static_cast<std::size_t>(kNumGridKinds));
 }
@@ -389,6 +402,12 @@ TEST_CASE("api tables: the schema's maxima are the engine's and the core's bound
       {"types.json#/$defs/TraySettings/properties/allowance", tilted::Tray::kMaxAllowance},
       {"types.json#/$defs/TraySettings/properties/shiftX", tilted::Tray::kMaxShift},
       {"types.json#/$defs/TraySettings/properties/shiftY", tilted::Tray::kMaxShift},
+      // the other tilts of a tray: straight, 1 down 1 over to 1 down
+      // kMaxOtherTiltOver over
+      {"types.json#/$defs/TiltSlope/properties/down", 1},
+      {"types.json#/$defs/TiltSlope/properties/over", kMaxOtherTiltOver},
+      {"types.json#/$defs/OtherTilt/properties/down", 1},
+      {"types.json#/$defs/OtherTilt/properties/over", kMaxOtherTiltOver},
       // a tray's rim
       {"shape.json#/methods/shape.setBorder/params/properties/thickness", kMaxBorderThickness},
       {"types.json#/$defs/TrayBorder/properties/thickness", kMaxBorderThickness},
@@ -428,6 +447,8 @@ TEST_CASE("api tables: the schema's maxima are the engine's and the core's bound
       // a fraction, 0 to 1 (written, never read)
       "tray.json#/$defs/FitProgress/properties/current",
       "tray.json#/$defs/FitEvent/properties/current",
+      "tray.json#/$defs/TiltsProgress/properties/current",
+      "tray.json#/$defs/TiltsEvent/properties/current",
       // one of the eight ways a picture lies (written, never read: it
       // turns and flips with its shape's cells)
       "types.json#/$defs/ShapeImage/properties/turn",

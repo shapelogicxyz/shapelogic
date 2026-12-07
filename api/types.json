@@ -256,9 +256,10 @@
         "searched": {"type": "integer", "minimum": 0, "description": "How much the solves of the problem went through, kept with it in the file (the original's recordSearchStats): the assembler's search steps, a sliding solve's arrangements (every run of the solve: what SolveProgress.searched showed when its last run stopped; solve.start begins it at 0), a stacking search's stackings (found, for the Panex search); 0 when unknown."},
         "searchDepth": {"type": "integer", "minimum": 0, "description": "How many moves deep a sliding solve's searches went (the deepest), or a Panex search; 0 when unknown or for the other searches."},
         "triedApart": {"type": "integer", "minimum": 0, "description": "The assemblies the solves tried to take apart; 0 when unknown."},
-        "slideGrid": {"type": "integer", "minimum": 0, "description": "The grid a sliding solve held its stops to (optimized paths: cells a side; SlidingOptions.optimizedPaths), kept with the problem in the file and dropped with its results: its solutions were found on that grid, so a shorter one may exist, and its 'no solution' proves nothing. 0 when every stop was searched."}
+        "slideGrid": {"type": "integer", "minimum": 0, "description": "The grid a sliding solve held its stops to (optimized paths: cells a side; SlidingOptions.optimizedPaths), kept with the problem in the file and dropped with its results: its solutions were found on that grid, so a shorter one may exist, and its 'no solution' proves nothing. 0 when every stop was searched."},
+        "otherTilts": {"type": "array", "items": {"$ref": "#/$defs/OtherTilt"}, "description": "A Tilted Square puzzle's problem (decision 0056): the other tilts of the tray, straight and 1 down 1 over to 1 down 6 over without the tray's own, each with what trying the problem's pieces there found. Tried after a solve that ends finished (SolverSettings.otherTilts) or by tray.tiltsStart; dropped with the problem's solutions. Empty on a puzzle without a tray."}
       },
-      "required": ["id", "label", "name", "result", "rodSet", "pieces", "state", "solve", "analysing", "assemblies", "solutions", "saved", "timeMs", "searched", "searchDepth", "triedApart", "slideGrid"],
+      "required": ["id", "label", "name", "result", "rodSet", "pieces", "state", "solve", "analysing", "assemblies", "solutions", "saved", "timeMs", "searched", "searchDepth", "triedApart", "slideGrid", "otherTilts"],
       "additionalProperties": false
     },
     "Snapshot": {
@@ -284,6 +285,33 @@
       "additionalProperties": false
     },
     "TrayPlacement": {"enum": ["best", "custom"], "description": "How the grid is placed in a tilted tray: where the most cells are whole, or where the user put it."},
+    "TiltSlope": {
+      "type": "object",
+      "description": "One of the other tilts tried (decision 0056): straight (0 down 1 over) or 1 down 1 over to 1 down 6 over.",
+      "properties": {
+        "down": {"type": "integer", "minimum": 0, "maximum": 1},
+        "over": {"type": "integer", "minimum": 1, "maximum": 6}
+      },
+      "required": ["down", "over"],
+      "additionalProperties": false
+    },
+    "TiltState": {"enum": ["waiting", "running", "finished", "stopped"], "description": "Where a tilt of the other tilts stands: not tried; under way (or ended, its result not yet taken into the document); tried to the end, its assemblies the problem's (solution.page with tilt); begun and not finished (the try was stopped or failed on it), with what it found."},
+    "OtherTilt": {
+      "type": "object",
+      "description": "One of the other tilts of a tilted tray and what trying a problem's pieces there found (decision 0056): every board the tray gives at that slope (as tray.placements lists the tray's own), the problem solved on each, and the boards' assemblies as one list. An arrangement of the pieces that fits on several boards is one assembly: two are the same when one is the other moved by whole cells or turned by quarter turns in the tray's plane, and mirrored when the pieces may be turned over.",
+      "properties": {
+        "down": {"type": "integer", "minimum": 0, "maximum": 1},
+        "over": {"type": "integer", "minimum": 1, "maximum": 6},
+        "degrees": {"type": "number", "description": "The turn of the grid at this tilt, atan2(down, over)."},
+        "state": {"$ref": "#/$defs/TiltState"},
+        "assemblies": {"type": "integer", "minimum": 0, "description": "The assemblies found so far; of a finished tilt with atLeast false, all there are: 0 says the pieces fit no placement of the grid at this tilt."},
+        "atLeast": {"type": "boolean", "description": "The count may be short though the tilt is finished: more assemblies than are compared with one another were found (100,000), or the boards are not every one there is. A tilt that is not finished has found at least its count too."},
+        "boards": {"type": "integer", "minimum": 0, "description": "The boards the tray gives at this tilt; 0 until the tilt is begun."},
+        "tried": {"type": "integer", "minimum": 0, "description": "The boards tried to the end."}
+      },
+      "required": ["down", "over", "degrees", "state", "assemblies", "atLeast", "boards", "tried"],
+      "additionalProperties": false
+    },
     "TraySettings": {
       "type": "object",
       "description": "The settings of a tilted tray a client may give (tray.set, tray.preview, document.new): each over what the tray has, or for a new tray over the defaults (8 by 8, straight, strict, best placement). The tray is width by height squares: size sets both sides, and width or height given with it goes over it. The slope is down/over and is put in lowest terms (down 0 is a straight tray).",
@@ -393,6 +421,7 @@
         "autosave": {"type": "boolean"},
         "keepAssemblies": {"type": "boolean", "description": "Always show Assemblies (not in the original)."},
         "flipPieces": {"type": "boolean", "description": "A Tilted Square puzzle: Pieces may be turned over (not in the original)."},
+        "otherTilts": {"type": "boolean", "description": "A Tilted Square puzzle: Also try other tilts (not in the original; decision 0056). The engine reads this one itself: when a solve of the problem ends finished, the pieces are tried at the other tilts of the tray (ProblemSummary.otherTilts) unless it is stored false."},
         "solverType": {"type": "string", "description": "classic, crowell (sliding: the original's fast, deep or full, kept as stored and not written)."},
         "sortBy": {"type": "string", "description": "unsorted, moves, level, rotations."}
       },
@@ -418,6 +447,7 @@
         "searchDepth": {"type": "integer", "minimum": 0},
         "triedApart": {"type": "integer", "minimum": 0},
         "slideGrid": {"type": "integer", "minimum": 0},
+        "otherTilts": {"type": "array", "items": {"$ref": "#/$defs/OtherTilt"}},
         "parts": {"type": "array", "items": {"$ref": "#/$defs/Part"}},
         "colorRules": {
           "type": "array",
@@ -450,7 +480,7 @@
           "description": "A sliding solve that is open (under way or paused, kept in the file): the forecast from the times of the moves its search has searched (runningMs 0; while it runs, solve.progress has the live one). Null when there are none, and once the solve is through."
         }
       },
-      "required": ["id", "label", "name", "result", "rodSet", "pieces", "state", "solve", "analysing", "assemblies", "solutions", "saved", "timeMs", "searched", "searchDepth", "triedApart", "slideGrid", "parts", "colorRules", "maxHoles", "savedPosition", "solverSettings", "stacks", "slideForecast"],
+      "required": ["id", "label", "name", "result", "rodSet", "pieces", "state", "solve", "analysing", "assemblies", "solutions", "saved", "timeMs", "searched", "searchDepth", "triedApart", "slideGrid", "otherTilts", "parts", "colorRules", "maxHoles", "savedPosition", "solverSettings", "stacks", "slideForecast"],
       "additionalProperties": false
     },
     "FitStats": {

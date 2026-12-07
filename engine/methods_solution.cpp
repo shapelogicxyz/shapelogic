@@ -8,6 +8,8 @@
 #include "shapelogic/model/problem.h"
 #include "shapelogic/model/solution.h"
 #include "shapelogic/model/stacking.h"
+#include "shapelogic/model/tilt_result.h"
+#include "shapelogic/model/tilted_tray.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -131,6 +133,74 @@ const PageOrder& pageOrder(State& s, app::Id problem, const Problem& pr, int by,
   return o;
 }
 
+// The row of an assembly kept of another tilt (decision 0056): a
+// SolutionRow without a disassembly, its id its place in the tilt's list
+// from 1 (solution.get with the same tilt reads it back).
+Json tiltRow(const TiltAssembly& kept, std::size_t index) {
+  unsigned int placed = 0;
+  for (const Placement& pl : kept.assembly.getPlacements()) {
+    placed += pl.transformation != kUnplacedTrans ? 1U : 0U;
+  }
+  return Json{{"id", formatId(IdKind::Solution, index + 1)},
+              {"index", index},
+              {"assembly", kept.number},
+              {"solution", 0},
+              {"pieces", placed},
+              {"disassembly", "none"},
+              {"moves", nullptr},
+              {"rotations", nullptr},
+              {"steps", nullptr},
+              {"movesText", nullptr}};
+}
+
+// The tilt a call names, when it names one: only a tilted puzzle has any.
+RpcResult<std::optional<TiltSlope>> tiltParam(const State& s, Params& p) {
+  if (!p.has("tilt")) {
+    return std::optional<TiltSlope>{};
+  }
+  const RpcResult<TiltSlope> slope = readTiltSlope(p.value("tilt"));
+  if (!slope) {
+    return std::unexpected(slope.error());
+  }
+  if (!s.document().tilted()) {
+    return std::unexpected(
+        toRpc(Error{Errc::InvalidArgument, "the puzzle has no tilted tray: it has no other tilts"}));
+  }
+  return std::optional<TiltSlope>{*slope};
+}
+
+// solution.page with tilt: the assemblies kept of that tilt, in the order
+// found or by the pieces used (comp3Pieces of problem.cpp).
+Reply tiltPage(const Problem& pr, TiltSlope slope, int by, bool descending, std::size_t offset,
+               std::size_t limit) {
+  if (by == 1 || by == 2) {
+    return coreError(Errc::InvalidArgument,
+                     "another tilt's assemblies are not taken apart: they have no level or moves");
+  }
+  const TiltResult* tilt = pr.otherTilt(slope);
+  const std::size_t n = tilt != nullptr ? tilt->kept.size() : 0;
+  std::vector<std::size_t> order(n);
+  std::iota(order.begin(), order.end(), std::size_t{0});
+  if (by == 3) {
+    std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
+      const Assembly& x = tilt->kept[descending ? b : a].assembly;
+      const Assembly& y = tilt->kept[descending ? a : b].assembly;
+      return x.comparePieces(y) > 0;
+    });
+  } else if (descending) {
+    std::reverse(order.begin(), order.end());
+  }
+  Json rows = Json::array();
+  for (std::size_t k = offset; k < n && k < offset + limit; k++) {
+    rows.push_back(tiltRow(tilt->kept[order[k]], order[k]));
+  }
+  return Json{{"total", n},
+              {"disassembled", 0},
+              {"offset", offset},
+              {"solutionsVersion", pr.solutionsVersion()},
+              {"rows", std::move(rows)}};
+}
+
 Reply solutionPage(State& s, Params& p) {
   const app::Id problem = p.id("problem", IdKind::Problem);
   // -1: the stored order; else Problem::sortSolutions' number
@@ -138,8 +208,14 @@ Reply solutionPage(State& s, Params& p) {
   const bool descending = p.optBoolean("descending", false);
   const auto offset = static_cast<std::size_t>(p.optInteger("offset", 0, 0, 0xFFFFFFFF));
   const auto limit = static_cast<std::size_t>(p.optInteger("limit", kDefaultPage, 1, kMaxPageLimit));
+  SLE_TRY(const std::optional<TiltSlope> tilt, tiltParam(s, p));
   SLE_CHECK(p.finish());
   SLE_TRY(const unsigned int index, s.document().problemIndex(problem));
+  if (tilt) {
+    return s.document().readProblem(index, [&](const Problem& pr) -> Reply {
+      return tiltPage(pr, *tilt, by, descending, offset, limit);
+    });
+  }
   // sorted as a view, under the lock a running solve writes with: the
   // order is kept from page to page (pageOrder)
   const bool stackingPuzzle = stacking::isStacking(s.document().puzzle());
@@ -161,8 +237,31 @@ Reply solutionPage(State& s, Params& p) {
 Reply solutionGet(State& s, Params& p) {
   const app::Id problem = p.id("problem", IdKind::Problem);
   const app::Id solution = p.id("solution", IdKind::Solution);
+  SLE_TRY(const std::optional<TiltSlope> tilt, tiltParam(s, p));
   SLE_CHECK(p.finish());
   SLE_TRY(const unsigned int index, s.document().problemIndex(problem));
+  if (tilt) {
+    // an assembly of another tilt, and the board it lies on: the tray at
+    // that tilt, placed where the assembly was found
+    return s.document().readProblem(index, [&](const Problem& pr) -> Reply {
+      const TiltResult* found = pr.otherTilt(*tilt);
+      if (found == nullptr || solution == 0 || solution > found->kept.size()) {
+        return coreError(Errc::NotFound, "there is no such assembly at that tilt");
+      }
+      const TiltAssembly& kept = found->kept[solution - 1];
+      // NOLINTNEXTLINE(bugprone-unchecked-optional-access): tiltParam says the puzzle has one
+      tilted::Tray board = *s.document().puzzle().tray();
+      board.down = tilt->down;
+      board.over = tilt->over;
+      board.placement = tilted::Tray::Placement::Custom;
+      board.shiftX = kept.shiftX;
+      board.shiftY = kept.shiftY;
+      const tilted::Layout lay = tilted::layout(board);
+      return Json{{"row", tiltRow(kept, solution - 1)},
+                  {"placements", placementsJson(kept.assembly)},
+                  {"board", trayJson(board, lay)}};
+    });
+  }
   return s.document().readProblem(index, [&](const Problem& pr) -> Reply {
     for (unsigned int i = 0; i < pr.getNumberOfSavedSolutions(); i++) {
       const Solution& sol = pr.getSavedSolution(i);

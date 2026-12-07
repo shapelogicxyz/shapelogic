@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // New code (decision 0045, stage B of docs/TILTED-SQUARE-PLAN.md): what a
 // document does with a tilted tray. The geometry is model/tilted_tray.h.
+// The other tilts (decision 0056) are at the end.
 
 #include "shapelogic/app/document.h"
 #include "shapelogic/app/document_internal.h"
@@ -218,6 +219,21 @@ std::optional<TrayFit> fitToTray(const Voxel& piece, std::optional<tilted::Point
   return out;
 }
 
+void setScratchBoard(Puzzle& scratch, tilted::Tray tray, const tilted::Placed& at) {
+  tray.placement = tilted::Tray::Placement::Custom;
+  tray.shiftX = at.shiftX;
+  tray.shiftY = at.shiftY;
+  const tilted::Layout lay = tilted::layout(tray);
+  scratch.setTray(std::move(tray));
+  fillTrayBoard(scratch.getShape(0), lay);
+  scratch.getProblem(0).removeAllSolutions();
+}
+
+bool boardTakesNone(const SolveFailure& why) {
+  return why.assembler == AssemblerError::TooManyUnits ||
+         why.assembler == AssemblerError::CannotPlace;
+}
+
 // ---- the document -------------------------------------------------------------------
 
 Result<Document> Document::newTilted(tilted::Tray tray, DocumentSettings settings) {
@@ -427,25 +443,25 @@ Result<unsigned int> TrayEdits::fitPlacementsStart(Id problem, const SolveOption
     return fail(Errc::InvalidArgument, "the problem has no pieces");
   }
   const tilted::Placements& boards = d_.trayPlacements();
+  d_.fitEnds_.erase(problem);
+  d_.startJob<PlacementFit>(problem, d_.trayScratch(*p), boards, options);
+  return static_cast<unsigned int>(boards.boards.size());
+}
 
-  // A puzzle of the fit's own: the tray, the colors, every shape in its
-  // place (so that the problem's shape numbers hold) and the problem's
-  // definition. The shapes are only read here, as a run of another problem
-  // reads them; this problem has no run.
+std::unique_ptr<Puzzle> Document::trayScratch(unsigned int problem) const {
+  // A puzzle of the job's own. The shapes are only read here, as a run of
+  // another problem reads them; this problem has no run.
   auto scratch = std::make_unique<Puzzle>(GridType(GridKind::Bricks));
-  scratch->setTray(trayOf(*d_.puzzle_));
-  for (unsigned int c = 0; c < d_.puzzle_->colorNumber(); c++) {
-    const Rgb rgb = d_.puzzle_->getColor(c);
+  scratch->setTray(trayOf(*puzzle_));
+  for (unsigned int c = 0; c < puzzle_->colorNumber(); c++) {
+    const Rgb rgb = puzzle_->getColor(c);
     (void)scratch->addColor(rgb.r, rgb.g, rgb.b);
   }
-  for (unsigned int i = 0; i < d_.puzzle_->getNumberOfShapes(); i++) {
-    (void)scratch->addShape(d_.puzzle_->getShape(i).clone());
+  for (unsigned int i = 0; i < puzzle_->getNumberOfShapes(); i++) {
+    (void)scratch->addShape(puzzle_->getShape(i).clone());
   }
-  (void)scratch->addProblem(pr);
-
-  d_.fitEnds_.erase(problem);
-  d_.startJob<PlacementFit>(problem, std::move(scratch), boards, options);
-  return static_cast<unsigned int>(boards.boards.size());
+  (void)scratch->addProblem(puzzle_->getProblem(problem));
+  return scratch;
 }
 
 Result<void> TrayEdits::fitPlacementsStop(Id problem) {
@@ -473,6 +489,148 @@ Result<PlacementFitProgress> TrayEdits::fitPlacementsProgress(Id problem) const 
 
 bool TrayEdits::fittingPlacements(Id problem) const {
   return d_.jobs_.contains({problem, PlacementFit::kKind});
+}
+
+// ---- the other tilts (decision 0056) --------------------------------------------------
+
+std::vector<TiltProgress> Document::otherTilts(Id problem, const Problem& read) const {
+  std::vector<TiltProgress> out;
+  if (!tilted()) {
+    return out;
+  }
+  std::vector<TiltProgress> trying;
+  if (const TiltFit* t = job<TiltFit>(problem)) {
+    trying = t->progress().tilts;
+  }
+  for (const TiltSlope slope : otherTiltsOf(trayOf(*puzzle_))) {
+    if (const TiltResult* r = read.otherTilt(slope)) {
+      out.push_back(TiltProgress{slope, r->finished ? TiltState::Finished : TiltState::Stopped,
+                                 r->boards, r->tried, r->assemblies, r->atLeast});
+      continue;
+    }
+    const auto on = std::find_if(trying.begin(), trying.end(),
+                                 [slope](const TiltProgress& t) { return t.slope == slope; });
+    if (on == trying.end()) {
+      out.push_back(TiltProgress{slope, TiltState::Waiting, 0, 0, 0, false});
+      continue;
+    }
+    // a tilt the job has ended is Running until poll() has taken its result
+    // in: only then are its assemblies the problem's
+    TiltProgress told = *on;
+    if (told.state == TiltState::Finished || told.state == TiltState::Stopped) {
+      told.state = TiltState::Running;
+    }
+    out.push_back(told);
+  }
+  return out;
+}
+
+unsigned int Document::startTilts(unsigned int problem, const SolveOptions& options,
+                                  const TiltLimits& limits) {
+  Problem& pr = puzzle_->getProblem(problem);
+  const Id id = ids_.problems[problem];
+  // the tilts to try: those without a finished result, or every one
+  const std::vector<TiltSlope> all = otherTiltsOf(trayOf(*puzzle_));
+  std::vector<TiltSlope> todo;
+  for (const TiltSlope slope : all) {
+    const TiltResult* r = pr.otherTilt(slope);
+    if (r == nullptr || !r->finished) {
+      todo.push_back(slope);
+    }
+  }
+  if (todo.empty()) {
+    todo = all;
+  }
+  // what the problem holds of them goes, and so does a result of a tilt
+  // that is none of the tray's other tilts (a file's)
+  std::vector<TiltSlope> gone;
+  for (const TiltResult& r : pr.otherTilts()) {
+    if (std::find(todo.begin(), todo.end(), r.slope) != todo.end() ||
+        std::find(all.begin(), all.end(), r.slope) == all.end()) {
+      gone.push_back(r.slope);
+    }
+  }
+  for (const TiltSlope slope : gone) {
+    pr.clearOtherTilt(slope);
+  }
+  // the shapes as a run leaves them (their hotspots): the job's copies are
+  // solved, and its assemblies are shown with the document's shapes
+  if (!solving()) {
+    prepareShapesForSolving();
+  }
+  tiltEnds_.erase(id);
+  startJob<TiltFit>(id, trayScratch(problem), todo, options, limits);
+  solveDirty_ = true;
+  return static_cast<unsigned int>(todo.size());
+}
+
+Result<unsigned int> TrayEdits::tiltsStart(Id problem, const SolveOptions& options,
+                                           const TiltLimits& limits) {
+  const Result<unsigned int> p = d_.problemIndex(problem);
+  if (!p) {
+    return std::unexpected(p.error());
+  }
+  if (!d_.tilted()) {
+    return fail(Errc::Unsupported, "the puzzle has no tilted tray");
+  }
+  if (Result<void> r = d_.checkProblemFree(*p); !r) {
+    return std::unexpected(r.error());
+  }
+  if (d_.grouping_) {
+    return fail(Errc::InvalidState, "a group of edits is open");
+  }
+  if (d_.puzzle_->getProblem(*p).getNumberOfPieces() == 0) {
+    return fail(Errc::InvalidArgument, "the problem has no pieces");
+  }
+  // The try's undo step, as a take-apart's (Document::analyseStart): the
+  // problem as it is now, so that undo takes out the results poll() puts
+  // in and gives back the ones they replaced. (The try the document starts
+  // itself has none: it belongs to its solve's step.)
+  Document::RunStepGuard step(d_, *p, Document::RunKind::Tilts);
+  const unsigned int tilts = d_.startTilts(*p, options, limits);
+  step.started = true;
+  // news of its own: the step, the results of the tilts tried again that
+  // went, and the tilts under way
+  d_.lastChange_ = ChangeSet{0, {}, {problem}, {}};
+  d_.changed(kChangeSolutions | kChangeProblems);
+  return tilts;
+}
+
+Result<void> TrayEdits::tiltsStop(Id problem) {
+  if (Result<unsigned int> p = d_.problemIndex(problem); !p) {
+    return std::unexpected(p.error());
+  }
+  TiltFit* t = d_.job<TiltFit>(problem);
+  if (t == nullptr) {
+    return fail(Errc::InvalidState, "the tray's other tilts are not being tried with the problem");
+  }
+  t->stop();
+  return {};
+}
+
+Result<TiltFitProgress> TrayEdits::tiltsProgress(Id problem) const {
+  const Result<unsigned int> p = d_.problemIndex(problem);
+  if (!p) {
+    return std::unexpected(p.error());
+  }
+  if (const TiltFit* t = d_.job<TiltFit>(problem)) {
+    return t->progress();
+  }
+  TiltFitProgress out;
+  out.tilts = d_.readProblem(
+      *p, [this, problem](const Problem& pr) { return d_.otherTilts(problem, pr); });
+  for (const TiltProgress& t : out.tilts) {
+    out.done += t.state == TiltState::Finished ? 1 : 0;
+  }
+  if (const auto e = d_.tiltEnds_.find(problem); e != d_.tiltEnds_.end()) {
+    out.stopped = e->second.stopped;
+    out.failure = e->second.failure;
+  }
+  return out;
+}
+
+bool TrayEdits::tryingTilts(Id problem) const {
+  return d_.jobs_.contains({problem, TiltFit::kKind});
 }
 
 }  // namespace sl::app

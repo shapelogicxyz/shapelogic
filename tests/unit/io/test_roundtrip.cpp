@@ -8,6 +8,7 @@
 
 #include "shapelogic/io/gzip_file.h"
 #include "shapelogic/io/puzzle_file.h"
+#include "shapelogic/model/tilt_result.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -20,6 +21,7 @@
 
 using namespace sl;
 using sl::test::fromLayers;
+using sl::test::loadFixture;
 using sl::test::puzzlesRoundtripEqual;
 using sl::test::ScratchDir;
 
@@ -555,4 +557,145 @@ TEST_CASE("puzzle: a tray the reader cannot take is kept as the file has it",
     REQUIRE(p.has_value());
     CHECK_FALSE(p->tray().has_value());
   }
+}
+
+// ---- the other tilts of a tilted problem (decision 0056) ------------------------
+
+TEST_CASE("puzzle: the other tilts' results survive a save and reload",
+          "[io][roundtrip][tilted]") {
+  Puzzle original = loadFixture("tilted/TriplePlay.xmpuzzle");
+  const std::string before = io::writePuzzle(original);
+  // a problem without results is written as it always was
+  CHECK(before.find("otherTilts") == std::string::npos);
+
+  Problem& pr = original.getProblem(1);
+  const Assembly a = pr.getSavedSolution(0).getAssembly();
+  const Assembly b = pr.getSavedSolution(1).getAssembly();
+  TiltResult none;
+  none.slope = TiltSlope{0, 1};
+  none.finished = true;
+  none.boards = 1;
+  none.tried = 1;
+  TiltResult some;
+  some.slope = TiltSlope{1, 2};
+  some.finished = true;
+  some.boards = 4;
+  some.tried = 4;
+  some.assemblies = 7;
+  // shifts whose digits do not end, and one out of the order of the boards
+  some.kept = {TiltAssembly{a, 0, 1.0 / 3.0, -0.6026311234992852},
+               TiltAssembly{b, 3, -0.125, 0.0},
+               TiltAssembly{a, 6, 0.7071067811865476, 1e-9}};
+  TiltResult cut;
+  cut.slope = TiltSlope{1, 6};
+  cut.finished = false;
+  cut.boards = 12;
+  cut.tried = 5;
+  cut.assemblies = 123456789012ULL;
+  cut.atLeast = true;
+  cut.kept = {TiltAssembly{b, 99999, 0.0, 0.5}};
+  pr.setOtherTilt(cut);
+  pr.setOtherTilt(none);
+  pr.setOtherTilt(some);
+
+  const std::string saved = io::writePuzzle(original);
+  // one element, in the second problem, after its solutions
+  const std::size_t at = saved.find("<otherTilts>");
+  REQUIRE(at != std::string::npos);
+  CHECK(saved.find("<otherTilts>", at + 1) == std::string::npos);
+  CHECK(at > saved.find("One face up"));
+  CHECK(at > saved.rfind("</solutions>"));
+  CHECK(at < saved.rfind("</problem>"));
+  CHECK(saved.find("<tilt down=\"0\" over=\"1\" boards=\"1\" tried=\"1\" assemblies=\"0\" "
+                   "atLeast=\"0\" finished=\"1\"/>") != std::string::npos);
+  CHECK(saved.find("<tilt down=\"1\" over=\"6\" boards=\"12\" tried=\"5\" "
+                   "assemblies=\"123456789012\" atLeast=\"1\" finished=\"0\">") !=
+        std::string::npos);
+  CHECK(saved.find("<solution asmNum=\"3\" shiftX=\"-0.125\" shiftY=\"0\">") !=
+        std::string::npos);
+
+  const Puzzle restored = reloaded(original);
+  CHECK(restored.getProblem(0).otherTilts().empty());
+  // every count, every placement, the shifts to the last bit
+  CHECK(restored.getProblem(1).otherTilts() == pr.otherTilts());
+  CHECK(restored.getProblem(1).getNumberOfSavedSolutions() == 2);
+  CHECK(io::writePuzzle(restored) == saved);
+
+  // dropped again, the file is the one from before
+  pr.clearOtherTilts();
+  CHECK(io::writePuzzle(original) == before);
+}
+
+TEST_CASE("puzzle: other tilts the reader cannot take are left out", "[io][roundtrip][tilted]") {
+  const Puzzle fixture = loadFixture("tilted/TriplePlay.xmpuzzle");
+  const std::string file = io::writePuzzle(fixture);
+  const std::size_t at = file.find("</problem>");
+  REQUIRE(at != std::string::npos);
+  const auto with = [&](const std::string& tilts) {
+    return file.substr(0, at) + "<otherTilts>" + tilts + "</otherTilts>" + file.substr(at);
+  };
+  const auto tilt = [](const std::string& down, const std::string& over, const std::string& rest,
+                       const std::string& inside = "") {
+    return "<tilt down=\"" + down + "\" over=\"" + over + "\" " + rest + ">" + inside + "</tilt>";
+  };
+  const std::string counts = "boards=\"4\" tried=\"4\" assemblies=\"1\" atLeast=\"0\" finished=\"1\"";
+  const std::string placed = "<assembly>0 -2 0 18 10 1 0 8 1 9 0 20</assembly>";
+  const std::string good =
+      tilt("1", "2", counts,
+           "<solution shiftX=\"0.25\" shiftY=\"-0.5\">" + placed + "</solution>");
+  {
+    const Result<Puzzle> p = io::parsePuzzle(with(good));
+    REQUIRE(p.has_value());
+    REQUIRE(p->getProblem(0).otherTilts().size() == 1);
+    const TiltResult& r = p->getProblem(0).otherTilts()[0];
+    CHECK(r.slope == TiltSlope{1, 2});
+    CHECK(r.finished);
+    CHECK(r.boards == 4);
+    CHECK(r.assemblies == 1);
+    REQUIRE(r.kept.size() == 1);
+    CHECK(r.kept[0].number == 0);
+    CHECK(r.kept[0].shiftX == 0.25);
+    CHECK(r.kept[0].assembly == fixture.getProblem(0).getSavedSolution(0).getAssembly());
+  }
+  // a tilt that is none of those tried, numbers that are none, more boards
+  // tried than there are, a shift that is no number or far off, a solution
+  // without its assembly, more assemblies kept than found: the tilt is left
+  // out, the good one beside it read
+  const std::vector<std::string> bad = {
+      tilt("2", "3", counts),
+      tilt("1", "7", counts),
+      tilt("0", "2", counts),
+      tilt("1", "x", counts),
+      tilt("1", "3", "boards=\"4\" tried=\"5\" assemblies=\"0\""),
+      tilt("1", "3", "tried=\"1\" assemblies=\"0\""),
+      tilt("1", "3", counts, "<solution shiftX=\"nan\" shiftY=\"0\">" + placed + "</solution>"),
+      tilt("1", "3", counts, "<solution shiftX=\"1e300\" shiftY=\"0\">" + placed + "</solution>"),
+      tilt("1", "3", counts, "<solution shiftY=\"0\">" + placed + "</solution>"),
+      tilt("1", "3", counts, "<solution shiftX=\"0\" shiftY=\"0\"/>"),
+      tilt("1", "3", counts,
+           "<solution shiftX=\"0\" shiftY=\"0\">" + placed + "</solution>"
+           "<solution asmNum=\"1\" shiftX=\"0\" shiftY=\"0\">" + placed + "</solution>"),
+  };
+  for (const std::string& b : bad) {
+    INFO(b);
+    const Result<Puzzle> p = io::parsePuzzle(with(b + good));
+    REQUIRE(p.has_value());
+    REQUIRE(p->getProblem(0).otherTilts().size() == 1);
+    CHECK(p->getProblem(0).otherTilts()[0].slope == TiltSlope{1, 2});
+  }
+  // the same tilt twice: the later one is the problem's
+  {
+    const Result<Puzzle> p = io::parsePuzzle(
+        with(good + tilt("1", "2", "boards=\"9\" tried=\"9\" assemblies=\"0\" finished=\"1\"")));
+    REQUIRE(p.has_value());
+    REQUIRE(p->getProblem(0).otherTilts().size() == 1);
+    CHECK(p->getProblem(0).otherTilts()[0].boards == 9);
+  }
+  // an assembly that does not place the problem's pieces is an error of
+  // the file, as a solution's is
+  CHECK_FALSE(io::parsePuzzle(with(tilt(
+                                  "1", "3", counts,
+                                  "<solution shiftX=\"0\" shiftY=\"0\"><assembly>0 -2 0 18</assembly>"
+                                  "</solution>")))
+                  .has_value());
 }

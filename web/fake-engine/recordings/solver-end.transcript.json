@@ -44,6 +44,7 @@
    "searchDepth": 0,
    "triedApart": 7,
    "slideGrid": 0,
+   "otherTilts": [],
    "parts": [
     {
      "shape": "s2",
@@ -255,7 +256,7 @@
     "state": "finished",
     "progress": {
      "stage": "done",
-     "elapsedMs": 55,
+     "elapsedMs": 60,
      "usedMs": 0,
      "piece": 0,
      "pieces": 0,

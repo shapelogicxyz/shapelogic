@@ -107,6 +107,14 @@ const Names<tilted::Tray::Placement>& trayPlacementNames() {
   return n;
 }
 
+const Names<app::TiltState>& tiltStateNames() {
+  static const Names<app::TiltState> n = {{"waiting", app::TiltState::Waiting},
+                                          {"running", app::TiltState::Running},
+                                          {"finished", app::TiltState::Finished},
+                                          {"stopped", app::TiltState::Stopped}};
+  return n;
+}
+
 const Names<SolutionOrder>& sortByNames() {
   static const Names<SolutionOrder> n = {{"unsorted", SolutionOrder::Unsorted},
                                          {"moves", SolutionOrder::Moves},
@@ -446,6 +454,7 @@ void problemFields(const State& s, unsigned int index, const Problem& pr, Json& 
   j["searchDepth"] = pr.getSearchDepth();
   j["triedApart"] = pr.getTriedApart();
   j["slideGrid"] = pr.getSlideGrid();
+  j["otherTilts"] = otherTiltsJson(d.otherTilts(d.problemIds()[index], pr));
 }
 
 }  // namespace

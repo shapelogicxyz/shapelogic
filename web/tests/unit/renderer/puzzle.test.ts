@@ -51,6 +51,7 @@ function detail(parts: Part[], result: string | null = 's1'): ProblemDetail {
     searchDepth: 0,
     triedApart: 0,
     slideGrid: 0,
+    otherTilts: [],
     parts,
     colorRules: [],
     maxHoles: null,

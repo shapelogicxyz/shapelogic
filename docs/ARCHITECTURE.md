@@ -162,10 +162,11 @@ Files in `core/shapelogic/model/`:
 - `stacking.{h,cpp}`: stacking puzzles (decision 0015): discs, stacks, `setupError`, `layoutBoard`, what the searches read and make; `stacking_play.h`'s functions at its end.
 - `stacking_play.h`: a stacking puzzle played by hand (decision 0042): `playStart`, `playMoves`, `playReplay`, `positionRefusal`, `positionMap`.
 - `stacking_types.h`: `RodSet` (rods, height, size and distance rules, Panex columns with a pocket and an outside channel), `DiskRef`, `StackMap`.
+- `tilt_result.h`: what trying a tilted problem's pieces at another tilt of its tray found (decision 0056): `TiltSlope`, `kOtherTilts`, `TiltResult` with its kept `TiltAssembly`s; `Problem::otherTilts` holds them.
 - `tilted_tray.{h,cpp}`: a Tilted Square tray (decision 0045, namespace `tilted`): `Tray`, `layout`, `bestShift`, `canonicalShift`, `placements`.
 - `xml_element.h`: `XmlElement` (the tree the reader builds) and `PreservedXml` (file content kept without being modeled).
 
-Rules (decisions 0014, 0015, 0021, 0027, 0042, 0044, 0045):
+Rules (decisions 0014, 0015, 0021, 0027, 0042, 0044, 0045, 0056):
 - Checked value for value against the original (`tests/data/model_dump.txt`).
 - No locks and no atomics (the original's problem had both). While a
   `SolveSession` runs it alone writes its problem, under its own lock;
@@ -186,6 +187,10 @@ Rules (decisions 0014, 0015, 0021, 0027, 0042, 0044, 0045):
 - A Tilted Square rectangle is by rule the square with the rows or columns
   beyond it walled; the tests hold the two equal, cell for cell and in the
   best count. The board's shape is made by `app/document_tilted.cpp`.
+- A tilted problem's results of the other tilts (`Problem::otherTilts`) are
+  solutions to the model: dropped by `removeAllSolutions` and by any edit of
+  the problem, renumbered with the pieces, left out of
+  `copyWithoutSolutions` and left in place by `swapButSolutions`.
 
 ## io
 
@@ -196,12 +201,12 @@ Files in `core/shapelogic/io/`:
 - `paused_solve.{h,cpp}`: the paused solve file (`.slsolve`, the original's BTSOLVE2), both ways, streamed; `readPausedSolve`, the one reader (a file's stream or bytes'), each section held to what is left of the file.
 - `puzzle_file.{h,cpp}`: `loadPuzzle`, `parsePuzzle`, `readPuzzle`, `savePuzzle`, `writePuzzle`: the `<puzzle>` around its elements.
 - `puzzle_file_internal.h`: what the element files share (internal): the model's write access, `Keeper`, the slot enums, the bounds on a file's numbers (`kMaxFileCoordinate`, `kMaxSlideDepth`; a tree's depth is the model's `kMaxSeparationDepth`), each element's reader and writer.
-- `puzzle_file_{voxel,solution,problem,tray}.cpp`: one element each, its reader, its writer and its known attributes (`_problem` with stacking, slide marks, rod sets and `giveUids`).
+- `puzzle_file_{voxel,solution,problem,tray}.cpp`: one element each, its reader, its writer and its known attributes (`_problem` with stacking, slide marks, rod sets and `giveUids`; `_tray` with a problem's `<otherTilts>`).
 - `xml_document.{h,cpp}`: the tree built from the parser, within `XmlLimits` (16 million elements, 4096 attributes an element, 5000 levels), and a tree written back.
 - `xml_pull_parser.{h,cpp}`: the original's parser (internal; its `XmlParseError` never leaves the module).
 - `xml_writer.{h,cpp}`: `XmlWriter`, the original's output layout; it refuses an attribute given twice in a tag (a writer's new attribute goes into its reader's list of known ones, or the next save would hold it twice).
 
-Rules (decisions 0006, 0008, 0017, 0038, 0044, 0045, 0046):
+Rules (decisions 0006, 0008, 0017, 0038, 0044, 0045, 0046, 0056):
 - `.xmpuzzle` is gzip-compressed XML; plain XML is read too. Errors are
   `Result` values (`ParseError` with the line, `IoError`). **A file is
   untrusted**, a saved search's too: what is read from one is bounded where
@@ -225,6 +230,10 @@ Rules (decisions 0006, 0008, 0017, 0038, 0044, 0045, 0046):
   `height`, `over`, `down`, `allowance`, `placement`, `shiftX`, `shiftY` in
   as few digits as read back alike, `walls` row by row, `#` a wall). A
   `<tray>` the reader cannot take is kept as it is; another grid's is dropped.
+  A tilted problem's other tilts (`<otherTilts>` after its solutions, 0056):
+  a `<tilt>` each with `down`, `over`, `boards`, `tried`, `assemblies`,
+  `atLeast`, `finished` and its kept assemblies as `<solution>`s with
+  `shiftX` and `shiftY`; a tilt the reader cannot take is left out.
 - **Safe writes** (`gzip_file.h`): beside the file, checked once closed,
   synced, then renamed over it (the folder synced), puzzle, paused solve and
   saved searches' `state.bin` alike, so a failed save leaves the old file;
@@ -390,13 +399,13 @@ Rules (decisions 0016, 0022, 0023, 0025):
 
 Files in `core/shapelogic/app/`:
 - `analysis.{h,cpp}`: `Analysis`, saved assemblies taken apart afterwards on a thread of its own.
-- `background_job.{h,cpp}`: `BackgroundJob`, what `Analysis`, `PlacementFit` and `AssemblyExplorerBuild` share (the thread, the stop, active, the done count, the failure); the document keeps the first two in one map by (problem, kind), the engine the third by its handle.
+- `background_job.{h,cpp}`: `BackgroundJob`, what `Analysis`, `PlacementFit`, `TiltFit` and `AssemblyExplorerBuild` share (the thread, the stop, active, the done count, the failure); the document keeps the first three in one map by (problem, kind), the engine the last by its handle.
 - `document.{h,cpp}`: `Document` (`slideCarryPlan` for `sliding.resumeAdvice`): the puzzle, ids, revision, dirty flag, undo history, the queries, solving, analyses, files, playback and explorers; each kind's own commands are its friends `SlidingEdits`, `TrayEdits` and `StackingEdits` (below), which only their engine methods and tests include.
 - `document_commands.cpp`: the editing commands, from the original GUI's callbacks; what each tells of its change is audited against what the saved file shows changed (`tests/unit/app/test_change_audit.cpp`, which finds the commands in `document.h` and the three kinds' headers: a new one gets its row there), and a call that changes nothing leaves no step and no revision.
 - `document_internal.h`: the undo steps, a run's among them (internal to `document*.cpp`): a step holds what its command changed (`touchProblemSettings` where no solution changes: the problem without them), and the steps are kept to the depth and to `DocumentSettings::undoBytes` (512 MiB; the newest always stays); the commands' shared forms (`editShapeField`, `editProblemField`, `moveInList`).
 - `document_sliding.cpp`, `sliding_edits.h`: the sliding commands (decision 0014), `SlidingEdits`: start/goal shapes, starts and goals, stamps, layouts; and what the generic commands do for a sliding puzzle (its problems following an edited board, `syncSliding`).
 - `document_stacking.cpp`, `stacking_edits.h`: the stacking commands (decision 0015), `StackingEdits`: rod sets, disc sizes, stacks; and the generic commands' stacking parts (`refuseOnStacking`, a new disc, the shared saved searches).
-- `document_tilted.cpp`, `tray_edits.h`: a document with a tilted tray (decision 0045): its queries (`Document::trayLayout`, `trayPlacements`, `fitsTray`) and its commands, `TrayEdits` (the tray, its walls, the trying of every placement).
+- `document_tilted.cpp`, `tray_edits.h`: a document with a tilted tray (decision 0045): its queries (`Document::trayLayout`, `trayPlacements`, `fitsTray`) and its commands, `TrayEdits` (the tray, its walls, the trying of every placement, the trying of the other tilts: decision 0056, `Document::otherTilts`, `startTilts`).
 - `explorers.{h,cpp}`: `AssemblyExplorer` (its matrix the solve's, `solveSetup`; made in two steps: `copy()` under the problem's lock, `build()` from the copy alone) with `AssemblyExplorerBuild`, its build as a job the engine keeps, and `MovementExplorer`, each on a copy of the puzzle.
 - `layer_geometry.{h,cpp}`: `layerGeometry`, the grid editor's drawing of a layer.
 - `placement_fit.{h,cpp}`: `PlacementFit`, a problem's assemblies counted on each board of the tray's placements.
@@ -404,17 +413,18 @@ Files in `core/shapelogic/app/`:
 - `queries.{h,cpp}`: `problemFit`, `shapeTable`, `shapeInfo` (one row of it), `shapeStatusLine`, `isNotchable`, `isMillable`, `problemKind`, `rodSetLayout`, `stlPieces`.
 - `shape_tools.{h,cpp}`: the tool tabs' tasks per grid (`isNudge` the one test of a nudge) and the grid editor's cell tools.
 - `solve_setup.{h,cpp}`: `solveRefusal` and `prepareShapesForSolving`, the Document's rules before a solve, which the Python module and the CLI's `--save` call too.
-- `tray_board.h`: a tilted tray's board and the pieces on it (`fillTrayBoard`, `onTray`, `keepOnTray`, `fitToTray`; internal, defined in `document_tilted.cpp`).
+- `tilt_fit.{h,cpp}`: `TiltFit`, a problem's pieces tried at the other tilts of the tray (decision 0056): every board of each tilt solved, the boards' assemblies one list through `AssemblyForms`.
+- `tray_board.h`: a tilted tray's board and the pieces on it (`fillTrayBoard`, `onTray`, `keepOnTray`, `fitToTray`; `setScratchBoard` and `boardTakesNone` for the jobs' own puzzles; internal, defined in `document_tilted.cpp`).
 
-Rules (decisions 0011, 0014, 0015, 0027, 0033, 0039, 0044, 0045):
+Rules (decisions 0011, 0014, 0015, 0027, 0033, 0039, 0044, 0045, 0056):
 - The owner calls the document from one thread. A command checks first and
   changes after, so a refused one changes nothing; each is one undo step
   (a drag's group still gives every change a revision), the start of a run
   or a take-apart too (0011's amendment; `solveAbort` is not undoable), and
   adds its bits to `lastChange_` beside its helpers', never over them.
   `poll()` puts in what background work did as a revision of its own.
-- While a run, an analysis or a tray's placement fit is active
-  (`solving()`), shapes, lists and the solving problems are frozen; runs and
+- While a run, an analysis, a tray's placement fit or a try of its other
+  tilts is active (`solving()`), shapes, lists and the solving problems are frozen; runs and
   analyses only read shapes (hotspots reset and caches warmed before the
   first starts) and write their own problem, so they run side by side.
   `solveAbort` is the hard stop of a solve under way and refused otherwise:
@@ -439,6 +449,18 @@ Rules (decisions 0011, 0014, 0015, 0027, 0033, 0039, 0044, 0045):
   place, and one with none stays where it was (`fitsTray()` tells).
   `PlacementFit` runs an ordinary `SolveSession` per board, so a count is
   what the Solver would find there.
+- The other tilts (0056): `poll()` starts a `TiltFit` when it takes in a
+  tilted problem's solve that ended finished and the problem's stored
+  `otherTilts` is not off (`storedOtherTilts`); `TrayEdits::tiltsStart` is
+  the same by hand, for the tilts without a finished result. Each tilt's
+  result goes into the problem at the `poll()` after it ended, a revision
+  each. The try `poll()` starts has no undo step (its results belong to
+  its solve's); one started by hand is a step as a take-apart's
+  (`RunKind::Tilts`). The results go with the solutions (a solve's
+  start, Reset, any edit of the pieces or the tray) and come back with
+  them by undo. A tilt's count is of arrangements, not of a board's
+  assemblies: the same moved by whole cells, turned by quarter turns (or
+  mirrored, when pieces may be turned over) is one.
 - Checked against the original: the analysis (`tests/data/analysed_by_original/`,
   byte for byte), the layer drawing (its corner formulas), the playback's
   tracks (`app_dump.txt`).
@@ -467,7 +489,7 @@ Rules (decisions 0012, 0028, 0043):
   no frame); a run's last `solve.state` and an analysis's end come before
   the `document.changed` of their results. The revision clients see never goes back (a new document
   counts on from the old one). Handles hold copies and survive edits; a new
-  document drops them. Long work (a solve, an analysis, a fit, an assembly explorer's matrix: `explore.ready`) runs on a thread of its own, its stop asked for on the main thread, never waited for there; `solution.page` keeps its order in `State` (`PageOrder`).
+  document drops them. Long work (a solve, an analysis, a fit, a try of the other tilts, an assembly explorer's matrix: `explore.ready`) runs on a thread of its own, its stop asked for on the main thread, never waited for there; `solution.page` keeps its order in `State` (`PageOrder`).
 - A malformed or oversized line is answered, never fatal; `Params` refuses
   missing, mistyped and unknown fields as the schema does; `core/` never
   sees JSON. An exception outside a handler is logged; the engine ends by
@@ -625,9 +647,10 @@ Files in `web/src/renderer/`:
 
 Files in `web/src/renderer/state/`:
 - `edits.ts`: `Edits`: a mutating call awaited until the page shows its revision; `refuse`, `refuseList`; `#stage[data-busy]`.
+- `other-tilts.ts`: the words of a tilted problem's other tilts (decision 0056): the Solutions card's tabs (`tiltTabs`), another tilt's empty card and foot, the Run section's line and its offer (DOM-free).
 - `placements.ts`: the words of a tray's Placements dialog.
 - `revision-waits.ts`: `RevisionWaits` and `whenShown`: calls waiting for a view to show a revision, released by a newer document too (DOM-free).
-- `solves.ts`: `Solves`, the solve records, one per problem (DOM-free).
+- `solves.ts`: `Solves`, the solve records, one per problem: the run, an analysis, the try of the other tilts (DOM-free).
 - `stacking.ts`: what the stacking screens work out (DOM-free).
 - `store.ts`: `Store`, the mirror of the engine: status, info, settings, `Snapshot`, `generation`, `whenRevision`, the documents' replacements, `save` (with `playSource`'s games), `unsaved` (the engine's changes or the Play tab's games), `wantedSettings`.
 - `tilted.ts`: a Tilted Square puzzle's words and `trayPicture`.
@@ -704,7 +727,7 @@ Files in `web/src/renderer/view3d/`:
 - `solution.ts`: `SolutionScene`: a solution's pieces posed, framed on the result.
 - `stacking-layer.ts`: `StackingLayer`: a stacking puzzle's board (the rod set, the Puzzle's stacking, the player's pegs).
 - `svg.ts`: the vector image (File ▸ Export ▸ Vector Image).
-- `tilted-layer.ts`: `TiltedLayer`: a Tilted Square puzzle's turn, tray, home view and board cells.
+- `tilted-layer.ts`: `TiltedLayer`: a Tilted Square puzzle's turn, tray, home view and board cells; in the Solver, another tilt's board in the tray's place (`View3D.setTiltBoard`).
 - `toolbar.{ts,css}`: the view's toolbar and Display menu.
 - `tray-border.ts`: a tray's border in 3D (decision 0046).
 - `tray3d.ts`: `TrayScene`, a tilted tray's outline, walls and cells (decision 0045).
@@ -754,19 +777,19 @@ Files in `web/src/renderer/solver/`:
 - `live-preview.ts`: `LivePreview`, the newest `solve.preview` on the view's preview layer.
 - `long-search.ts`: the notice when a sliding search's Time used crosses 5 and 25 hours in this page (`LongSearchClock`), the ways of searching it offers for the search under way (Continue as Relaxed, Use Less Disk, Start Over with Optimized Paths, Skip for Now; none: no notice; no switch for a search from the start alone, a piece without a goal by sliding.tray's placed) and the options each sends (DOM-free); `SolverWorkspace` shows it and makes the choice (a pause, then Continue with the switch's options; Abort, then Solve).
 - `option-text.ts`: the Search Options' names and help.
-- `pager.ts`: `SolutionPager`, `solution.page` in pages of 100 by `solutionsVersion` (DOM-free).
+- `pager.ts`: `SolutionPager`, `solution.page` in pages of 100 by `solutionsVersion`, or one other tilt's kept assemblies (DOM-free).
 - `performance.ts`: the Performance Analysis of a sliding solve (once the ends of a search keeping only its newest moves met, the half of the path being made; how such a search is stored, `SlideStorage`, and the level its switch writes again).
-- `player.ts`: `Player`, the disassembly player.
+- `player.ts`: `Player`, the disassembly player; another tilt's assembly drawn on its board.
 - `poses.ts`: `PoseTrack`, a playback's poses in chunks, interpolated (DOM-free).
 - `offload-offer.ts`: the words of the offer to keep a sliding search going with the offload folder when its next move does not fit the cache disk (decision 0054).
 - `switch-offer.ts`: the words and buttons of Cache Disk Full (Keep Going (Slower), Free Disk and Continue, as Relaxed, Pause, by the stop's fields) and of Continue with the type changed to Relaxed, each button with a plain description and its details; the default, and what Switch by itself makes (DOM-free; decision 0055).
 - `search-type.ts`: the words of Choose Search Type, Solve's question on a sliding board that fits a grid (full search, optimized paths, and with nested slides where the board has the relaxed puzzle Relaxed: sliding.gridAdvice's relaxed), and the options each choice sends.
 - `problem-note.ts`: the note beside each problem in the Solver's list.
-- `run-card.{ts,css}`: the left card: problems, options, the run.
+- `run-card.{ts,css}`: the left card: problems, options, the run, the other tilts' try (its Stop, Try other tilts).
 - `run-questions.ts`: `RunQuestions`: a run's note at its end, Choose Search Type, Full Search, optimized paths, Continue in the storage the search was saved in (`askContinue`; with the type changed to Relaxed, `askRelaxed`), a search from the start alone, a cache folder that cannot be written, Cache Disk Full at a disk stop and at Continue after it (`offerSwitch`, decisions 0054, 0055; Settings ▸ Solver's When the disk fills; at Continue the switches' room read again from sliding.resumeAdvice and the disk's free space from the main process, `freshOffers`).
 - `run-text.ts`: a run's words over `RunView`: the tag, the empty scene, the status bar, the counters, Activity and Details (a sliding search's storage, a level made in parts, the window's edge) (DOM-free).
 - `settings.ts`: the options over a problem's stored `SolverSettings`; `defaultsOf`; the solvers' names.
-- `solutions-card.{ts,css}`: the right card: the list, the player's controls, analysis, Manage.
+- `solutions-card.{ts,css}`: the right card: the list, the player's controls, analysis, Manage; a tilted problem's tabs of its other tilts and their lists, Use this tilt.
 - `span.ts`: the time counters as words.
 - `stats-panel.ts`: `StatsPanel`, the debug statistics.
 - `to-shapes-form.ts`, `to-shapes.ts`: Edit ▸ Convert Assemblies to Pieces.

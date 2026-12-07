@@ -162,6 +162,11 @@ struct SolveOptions {
 /// when it is not stored. The CLI's default, as the Solver's.
 [[nodiscard]] bool storedFlipPieces(const Problem& problem);
 
+/// Whether a problem's stored solver settings have the other tilts of a
+/// tilted tray tried once its solve has finished (decision 0056): the
+/// Solver's Also try other tilts (`otherTilts`), true when it is not stored.
+[[nodiscard]] bool storedOtherTilts(const Problem& problem);
+
 /// How a problem's assembly matrix is built and which solver assembles it:
 /// what every program that solves works out the same way (solveSetup).
 struct SolveSetup {

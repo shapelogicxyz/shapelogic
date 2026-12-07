@@ -82,6 +82,22 @@ class Document::StepGuard {
   bool committed_ = false;
 };
 
+/// Opens the step of a run in its constructor (Document::openRunStep) and
+/// closes it in its destructor, started or not, however the launch ends.
+struct Document::RunStepGuard {
+  RunStepGuard(Document& document, unsigned int problem, RunKind kind) : doc(document) {
+    doc.openRunStep(problem, kind);
+  }
+  // pushing a step moves it and frees the steps past the depth: only a
+  // failed allocation could throw
+  // NOLINTNEXTLINE(bugprone-exception-escape)
+  ~RunStepGuard() { doc.closeRunStep(started); }
+  RunStepGuard(const RunStepGuard&) = delete;
+  RunStepGuard& operator=(const RunStepGuard&) = delete;
+  Document& doc;
+  bool started = false;
+};
+
 template <class Job, class... Args>
 void Document::startJob(Id problem, Args&&... args) {
   jobs_.emplace(std::pair{problem, Job::kKind},
