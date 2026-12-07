@@ -154,16 +154,21 @@ struct PlayPush {
 /// The pushes of the group `movers` of the position `places` in
 /// `direction`, one step in the layer: past the last cell the group can
 /// reach in a straight line, it moves the pieces in its way ahead of it, in
-/// that direction only. A push is one move per unit pushed: a piece alone,
-/// or with nested slides a group the search moves as one (pieces each of
-/// which needs the other to move first, inside one such group, become that
-/// group; a group whose pieces all move by one distance is carried as one
-/// move). Each unit moves by the push's length less the gaps behind it; the
-/// lengths end where a piece would be pushed into a wall, or where the
-/// pieces are interlocked so that no order of one move each makes the push.
-/// Vertical moves play no part. InvalidArgument when the places are no
-/// position of the problem, `movers` is no group that moves as one there,
-/// or the direction is not one step in the layer.
+/// that direction only, one move per unit pushed, each piece in one move at
+/// most. Each piece moves by the push's length less the gaps behind it, and
+/// pieces each of which needs the other to move first go in one move, by
+/// the larger distance: the least distances any such order can give. A move
+/// is any group the search moves as one at that moment (with nested slides
+/// also one that forms during the push) whose pieces all move by one
+/// distance; of the orders that give the distances, one of the fewest moves
+/// is taken, which with nested slides can be more than the fewest moves of
+/// the game between the two positions. When no order gives them, pieces
+/// that wait for each other become the smallest group they lie in where the
+/// push starts. The lengths end where a piece would be pushed into a wall,
+/// or where the pieces are interlocked so that no order of one move per
+/// unit makes the push. Vertical moves play no part. InvalidArgument when
+/// the places are no position of the problem, `movers` is no group that
+/// moves as one there, or the direction is not one step in the layer.
 [[nodiscard]] Result<PlayPush> playPush(const Puzzle& puzzle, const Problem& problem,
                                         std::span<const TrayCell> places,
                                         std::span<const unsigned int> movers,

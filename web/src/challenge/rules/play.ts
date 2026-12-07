@@ -502,25 +502,57 @@ const keyOf = (set: readonly number[]): string => [...set].sort((a, b) => a - b)
 // Ties are broken by the pieces' order: units by their lowest piece.
 const lowest = (unit: readonly number[]): number => Math.min(...unit);
 
+/** One move of a push: the pieces that go as one and how far. */
+type PushMove = { movers: number[]; by: Xy };
+
+// no order: more moves than any push has
+const NONE = 1 << 20;
+// the search gave up: more states than MOST_STATES
+const GAVE_UP = NONE + 1;
+// the most states the search over the orders of one part looks at before it takes the first move it finds at each one
+const MOST_STATES = 500;
+
+/** The search over orders for one set of units and distances (Pusher's Orders). */
+interface Orders {
+  readonly units: readonly (readonly number[])[];
+  readonly amount: readonly number[];
+  /** The unit of each piece. */
+  readonly unitOf: Int32Array;
+  /** Each unit that is one piece whose moves change no group (inert). */
+  readonly free: boolean[];
+  /** The units of the part searched. */
+  active: boolean[];
+  /** For each set of units moved (after the free ones went): the fewest moves left and the move that starts them. */
+  readonly best: Map<string, { least: number; first: number[] }>;
+}
+
+const movedKey = (moved: readonly boolean[]): string => moved.map((m) => (m ? '1' : '0')).join('');
+
 /**
  * A push (playPush's Pusher): the pieces in the dragged group's way moved
- * ahead of it one step `d` at a time, one move per unit. Works on copies of
- * the position it is given, which it never changes, and keeps nothing on
- * the board's scratch but what nestedGroup marks with its stamps.
+ * ahead of it one step `d` at a time, one move per unit: the least
+ * distances any order of straight moves, each piece in at most one, can
+ * give (pieces that wait for each other moving together), and of the
+ * orders that give them one of the fewest moves (SLIDE-PUSH-PLAN.md's "Why
+ * it is right"). Works on copies of the position it is given, which it
+ * never changes, and keeps nothing on the board's scratch but what
+ * nestedGroup marks with its stamps.
  */
 class Pusher {
   private readonly start: Position;
   private readonly drag: readonly number[];
+  private readonly dragKey: string;
   private readonly dx: number;
   private readonly dy: number;
   /** One step in the push's direction, in grid cells. */
   private readonly d: number;
-  /** The groups each piece moves as where the push starts: the only groups a cycle or a carried group may become. */
+  /** The groups each piece moves as where the push starts: the groups a cycle no order can push may become. */
   private readonly startSets: number[][][];
 
   constructor(start: Position, drag: readonly number[], dx: number, dy: number) {
     this.start = start;
     this.drag = drag;
+    this.dragKey = keyOf(drag);
     this.dx = dx;
     this.dy = dy;
     this.d = dy * start.board.stride + dx;
@@ -537,7 +569,7 @@ class Pusher {
   }
 
   /** The moves of a push of length s, in order; a string saying why when it cannot be pushed. */
-  push(s: number): { movers: number[]; by: Xy }[] | string {
+  push(s: number): PushMove[] | string {
     const n = this.start.at.length;
     let units: number[][] = [[...this.drag]];
     for (let piece = 0; piece < n; piece++) {
@@ -545,26 +577,34 @@ class Pusher {
         units.push([piece]);
       }
     }
-    // each contraction joins units, so there are at most n of them
-    for (let attempt = 0; attempt <= n; attempt++) {
+    // whether every unit joined so far lies in a group the search moves as where the push starts
+    const groups = { all: true };
+    // each pass but the last joins units, so there are at most n of them
+    for (let pass = 0; pass <= n; pass++) {
       // stable, as the engine's
       units.sort((a, b) => lowest(a) - lowest(b));
       const amount = this.amounts(units, s);
       if (amount === null) {
+        // the distance rule meets a wall, or pieces that go as one would; pieces that cannot go as one are interlocked
+        if (!groups.all) {
+          break;
+        }
         return PUSH_REFUSALS.wall;
       }
-      const pending = units.flatMap((_, u) => ((amount[u] ?? 0) > 0 ? [u] : []));
-      const at = copyOf(this.start);
-      const order = this.greedy(units, amount, pending, at);
-      if (pending.length === 0) {
-        const carried = this.carry(units, amount, order);
-        return this.movesOf(carried.units, carried.amount, carried.order);
+      const joined = this.joinCycles(units, amount, groups);
+      if (joined !== null) {
+        units = joined;
+        continue;
       }
-      const joined = this.contract(units, amount, pending, at);
-      if (joined === null) {
+      const moves = this.fewestOrder(units, amount);
+      if (moves !== null) {
+        return moves;
+      }
+      const carried = this.joinGroup(units);
+      if (carried === null) {
         break;
       }
-      units = joined;
+      units = carried;
     }
     return PUSH_REFUSALS.interlocked;
   }
@@ -590,6 +630,16 @@ class Pusher {
     return true;
   }
 
+  private unitsOf(units: readonly (readonly number[])[]): Int32Array {
+    const unitOf = new Int32Array(this.start.at.length);
+    units.forEach((unit, u) => {
+      for (const m of unit) {
+        unitOf[m] = u;
+      }
+    });
+    return unitOf;
+  }
+
   // The distance rule: the dragged unit moves s, every other unit as far as
   // the units whose way reaches it push it (their distance less the gap
   // between), repeated until nothing changes. Null when a unit's way meets a
@@ -598,12 +648,7 @@ class Pusher {
   private amounts(units: readonly (readonly number[])[], s: number): number[] | null {
     const { start } = this;
     const { cells } = start.board;
-    const unitOf = new Int32Array(start.at.length);
-    units.forEach((unit, u) => {
-      for (const m of unit) {
-        unitOf[m] = u;
-      }
-    });
+    const unitOf = this.unitsOf(units);
     const amount = units.map(() => 0);
     amount[unitOf[this.drag[0] ?? 0] ?? 0] = s;
     // each distance only grows and none passes s, so this ends
@@ -635,115 +680,108 @@ class Pusher {
     return amount;
   }
 
-  // Whether the unit of several pieces is still a group that moves as one at q (a piece alone always is).
-  private stillOne(q: Position, unit: readonly number[]): boolean {
-    return unit.length === 1 || movesAsOne(q, unit);
-  }
-
-  // The greedy order: again and again the first pending unit whose straight
-  // way is free and that still moves as one is moved. Moving a unit forward
-  // never puts a cell in another's way that was not there, so what is left
-  // pending when this stops cannot be pushed one move each. A unit of
-  // several pieces goes before a piece alone: a piece moved first could come
-  // to lie in its outline, making it no group the search moves. `at` ends as
-  // the position reached; `pending` as the units left.
-  private greedy(
-    units: readonly (readonly number[])[],
-    amount: readonly number[],
-    pending: number[],
-    at: Position,
-  ): number[] {
-    const order: number[] = [];
-    for (let progress = true; progress && pending.length > 0;) {
-      progress = false;
-      for (const groups of [true, false]) {
-        const i = pending.findIndex((u) => {
-          const unit = units[u] ?? [];
-          return (
-            unit.length > 1 === groups &&
-            this.wayFree(at, unit, amount[u] ?? 0) &&
-            this.stillOne(at, unit)
-          );
-        });
-        const u = pending[i];
-        if (u !== undefined) {
-          const a = amount[u] ?? 0;
-          movePieces(at, units[u] ?? [], a * this.dx, a * this.dy);
-          order.push(u);
-          pending.splice(i, 1);
-          progress = true;
-          break;
-        }
-      }
-    }
-    return order;
-  }
-
-  // The units left pending that wait for each other: a cycle of the "is in
-  // the way of" relation among them (a strongly connected set of two or
-  // more) becomes the smallest group, where the push starts, that moves as
-  // one, holds the whole cycle and carries from one of its pieces. The units
-  // then; null when no cycle lies in such a group, or the group would split
-  // a unit.
-  private contract(
-    units: readonly (readonly number[])[],
-    amount: readonly number[],
-    pending: readonly number[],
-    at: Position,
-  ): number[][] | null {
-    const { cells } = at.board;
-    const k = pending.length;
-    const unitAt = (i: number): readonly number[] => units[pending[i] ?? 0] ?? [];
-    // reach[i][j]: unit pending[j] fills a cell of pending[i]'s way
-    const reach = Array.from({ length: k }, () => new Array<boolean>(k).fill(false));
-    for (let i = 0; i < k; i++) {
-      const unit = unitAt(i);
-      const row = reach[i] ?? [];
-      for (let step = 1; step <= (amount[pending[i] ?? 0] ?? 0); step++) {
+  // waits[u][v]: unit v fills a cell of u's way where the push starts, each
+  // unit going its distance, so v moves before u or with it.
+  private waitsOf(units: readonly (readonly number[])[], amount: readonly number[]): boolean[][] {
+    const { start } = this;
+    const { cells } = start.board;
+    const unitOf = this.unitsOf(units);
+    const waits = units.map(() => new Array<boolean>(units.length).fill(false));
+    units.forEach((unit, u) => {
+      const row = waits[u] ?? [];
+      for (let k = 1; k <= (amount[u] ?? 0); k++) {
         for (const m of unit) {
-          for (const cell of cells[m] ?? []) {
-            const w = this.ahead(at, m, cell, step);
-            if (w < 0 || unit.includes(w)) {
-              continue;
-            }
-            for (let j = 0; j < k; j++) {
-              if (unitAt(j).includes(w)) {
-                row[j] = true;
-              }
+          for (const step of cells[m] ?? []) {
+            const w = this.ahead(start, m, step, k);
+            if (w >= 0 && unitOf[w] !== u) {
+              row[unitOf[w] ?? 0] = true;
             }
           }
         }
       }
-    }
-    // the closure: who waits, directly or not, for whom
+    });
+    return waits;
+  }
+
+  // the closure of a "waits for" relation: who waits, directly or not, for whom
+  private static closure(waits: boolean[][]): boolean[][] {
+    const k = waits.length;
     for (let m = 0; m < k; m++) {
       for (let i = 0; i < k; i++) {
-        const row = reach[i] ?? [];
+        const row = waits[i] ?? [];
         for (let j = 0; j < k && row[m] === true; j++) {
-          if (reach[m]?.[j] === true) {
+          if (waits[m]?.[j] === true) {
             row[j] = true;
           }
         }
       }
     }
+    return waits;
+  }
+
+  // Units that wait for each other, a cycle of "fills a cell of the other's
+  // way" with each unit going its distance, can only go in one move, so by
+  // one distance: each strongly connected set of two or more becomes one
+  // unit. The units then, null when none did; `groups.all` made false when
+  // one lies in no group the search moves as where the push starts.
+  private joinCycles(
+    units: readonly (readonly number[])[],
+    amount: readonly number[],
+    groups: { all: boolean },
+  ): number[][] | null {
+    const k = units.length;
+    const waits = Pusher.closure(this.waitsOf(units, amount));
+    const joined: number[][] = [];
     const placed = new Array<boolean>(k).fill(false);
+    let any = false;
     for (let i = 0; i < k; i++) {
-      if (placed[i] === true || reach[i]?.[i] !== true) {
+      if (placed[i] === true) {
         continue;
       }
-      // the cycle through pending[i]: every unit both ways reachable
-      const cycle: number[] = [];
-      for (let j = 0; j < k; j++) {
-        if (j === i || (reach[i]?.[j] === true && reach[j]?.[i] === true)) {
+      const unit: number[] = [];
+      for (let j = i; j < k; j++) {
+        if (j === i || (waits[i]?.[j] === true && waits[j]?.[i] === true)) {
           placed[j] = true;
-          cycle.push(...unitAt(j));
+          unit.push(...(units[j] ?? []));
         }
       }
-      cycle.sort((a, b) => a - b);
+      if (unit.length > (units[i] ?? []).length) {
+        any = true;
+        groups.all = groups.all && this.inStartGroup(unit);
+      }
+      joined.push(unit);
+    }
+    return any ? joined : null;
+  }
+
+  // Whether the pieces lie in one group the search moves as where the push starts.
+  private inStartGroup(pieces: readonly number[]): boolean {
+    return this.startSets.some((sets) => sets.some((set) => pieces.every((m) => set.includes(m))));
+  }
+
+  // When no order gives the distances: the first unit of several pieces,
+  // other than the dragged group, that a larger group the search moves as
+  // where the push starts holds, with whole units besides, becomes the
+  // smallest such group, whose pieces then move by one distance. The units
+  // then; null when there is none.
+  private joinGroup(units: readonly (readonly number[])[]): number[][] | null {
+    const unitOf = this.unitsOf(units);
+    for (const unit of units) {
+      if (unit.length < 2 || keyOf(unit) === this.dragKey) {
+        continue;
+      }
       let best: readonly number[] | null = null;
-      for (const piece of cycle) {
+      for (const piece of unit) {
         for (const set of this.startSets[piece] ?? []) {
-          if (cycle.every((c) => set.includes(c)) && (best === null || set.length < best.length)) {
+          const whole = set.every((m) =>
+            (units[unitOf[m] ?? 0] ?? []).every((q) => set.includes(q)),
+          );
+          if (
+            set.length > unit.length &&
+            unit.every((m) => set.includes(m)) &&
+            whole &&
+            (best === null || set.length < best.length)
+          ) {
             best = set;
           }
         }
@@ -751,124 +789,376 @@ class Pusher {
       if (best === null) {
         continue;
       }
-      // the units it touches must lie wholly in it
       const group = best;
-      const kept: number[][] = [];
-      let inside = 0;
-      for (const unit of units) {
-        const inGroup = unit.filter((m) => group.includes(m)).length;
-        if (inGroup === 0) {
-          kept.push([...unit]);
-        } else if (inGroup === unit.length) {
-          inside += unit.length;
-        }
-      }
-      if (inside !== group.length) {
-        return null;
-      }
+      const kept = units
+        .filter((other) => !group.includes(other[0] ?? -1))
+        .map((other) => [...other]);
       kept.push([...group]);
       return kept;
     }
     return null;
   }
 
-  // Groups whose pieces all move by one distance carried as one move: each
-  // group the search moves as where the push starts, of several units that
-  // fill it, largest first. The order is made again; when none is found the
-  // units stay as they were.
-  private carry(
-    units: number[][],
-    amount: number[],
-    order: number[],
-  ): { units: number[][]; amount: number[]; order: number[] } {
-    const same = { units, amount, order };
-    const pieceAmount = new Int32Array(this.start.at.length);
-    units.forEach((unit, u) => {
-      for (const m of unit) {
-        pieceAmount[m] = amount[u] ?? 0;
-      }
-    });
-    const groups: number[][] = [];
-    const seen = new Set<string>();
-    pieceAmount.forEach((a, piece) => {
-      if (a === 0) {
-        return;
-      }
-      for (const set of this.startSets[piece] ?? []) {
-        const key = keyOf(set);
-        if (set.length > 1 && !seen.has(key)) {
-          seen.add(key);
-          groups.push(set);
-        }
-      }
-    });
-    // stable, as the engine's
-    groups.sort((a, b) => b.length - a.length);
-    let next = units;
-    let nextAmount = amount;
-    let carried = false;
-    for (const g of groups) {
-      const a = pieceAmount[g[0] ?? 0] ?? 0;
-      if (g.some((m) => pieceAmount[m] !== a)) {
-        continue;
-      }
-      const inside: number[] = [];
-      let filled = 0;
-      next.forEach((unit, u) => {
-        if (unit.every((m) => g.includes(m))) {
-          inside.push(u);
-          filled += unit.length;
-        }
-      });
-      if (filled !== g.length || inside.length < 2) {
-        continue;
-      }
-      const joined: number[][] = [];
-      const joinedAmount: number[] = [];
-      next.forEach((unit, u) => {
-        if (!inside.includes(u)) {
-          joined.push(unit);
-          joinedAmount.push(nextAmount[u] ?? 0);
-        }
-      });
-      joined.push([...g]);
-      joinedAmount.push(a);
-      next = joined;
-      nextAmount = joinedAmount;
-      carried = true;
-    }
-    if (!carried) {
-      return same;
-    }
-    // the same order rule, ties by the pieces' order
-    const perm = next
-      .map((_, u) => u)
-      .sort((a, b) => lowest(next[a] ?? []) - lowest(next[b] ?? []));
-    const sortedUnits = perm.map((u) => next[u] ?? []);
-    const sortedAmount = perm.map((u) => nextAmount[u] ?? 0);
-    const pending = sortedUnits.flatMap((_, u) => ((sortedAmount[u] ?? 0) > 0 ? [u] : []));
-    const again = this.greedy(sortedUnits, sortedAmount, pending, copyOf(this.start));
-    if (pending.length > 0) {
-      return same;
-    }
-    return { units: sortedUnits, amount: sortedAmount, order: again };
-  }
-
-  // The moves of the units in order; the dragged unit's pieces as given.
-  private movesOf(
+  // The pieces [q, p] with p in a hole of q's outline at places they can
+  // hold at one time, each before or after its move (`after[u][v]`: unit u
+  // moves after unit v, so u's place after its move never meets v's
+  // before): where a move of one can change the groups the other moves in.
+  // A piece in no such pair is inert: its moves change no group the search
+  // moves as.
+  private holdings(
     units: readonly (readonly number[])[],
     amount: readonly number[],
-    order: readonly number[],
-  ): { movers: number[]; by: Xy }[] {
-    const dragKey = keyOf(this.drag);
-    return order.map((u) => {
-      const unit = units[u] ?? [];
-      const a = amount[u] ?? 0;
-      return {
-        movers: keyOf(unit) === dragKey ? [...this.drag] : [...unit],
-        by: [a * this.dx, a * this.dy],
-      };
+    after: readonly (readonly boolean[])[],
+  ): [number, number][] {
+    const { start } = this;
+    const { cells, holes } = start.board;
+    const n = start.at.length;
+    const unitOf = this.unitsOf(units);
+    const moves = (p: number): number => amount[unitOf[p] ?? 0] ?? 0;
+    // the cells of a piece at its place before (false) or after its move, from its cells or its holes
+    const cellsAt = (p: number, moved: boolean, of: Int32Array): number[] => {
+      const corner = (start.at[p] ?? 0) + (moved ? moves(p) * this.d : 0);
+      return Array.from(of, (step) => corner + step);
+    };
+    // whether q's place (moved or not) and p's can be held at one time
+    const together = (q: number, qMoved: boolean, p: number, pMoved: boolean): boolean => {
+      const uq = unitOf[q] ?? 0;
+      const up = unitOf[p] ?? 0;
+      if (qMoved === pMoved) {
+        return true;
+      }
+      return uq !== up && (pMoved ? after[up]?.[uq] !== true : after[uq]?.[up] !== true);
+    };
+    const pairs: [number, number][] = [];
+    for (let q = 0; q < n; q++) {
+      const own = holes[q] ?? new Int32Array(0);
+      for (let p = 0; p < n && own.length > 0; p++) {
+        let holds = false;
+        for (const qMoved of [false, true]) {
+          for (const pMoved of [false, true]) {
+            if (
+              holds ||
+              p === q ||
+              (qMoved && moves(q) === 0) ||
+              (pMoved && moves(p) === 0) ||
+              !together(q, qMoved, p, pMoved)
+            ) {
+              continue;
+            }
+            const hole = cellsAt(q, qMoved, own);
+            holds = cellsAt(p, pMoved, cells[p] ?? new Int32Array(0)).some((i) => hole.includes(i));
+          }
+        }
+        if (holds) {
+          pairs.push([q, p]);
+        }
+      }
+    }
+    return pairs;
+  }
+
+  // The move of a group by `a`: the dragged group's pieces as given.
+  private moveOf(movers: readonly number[], a: number): PushMove {
+    return {
+      movers: keyOf(movers) === this.dragKey ? [...this.drag] : [...movers],
+      by: [a * this.dx, a * this.dy],
+    };
+  }
+
+  // The position with the units moved.
+  private placed(o: Orders, moved: readonly boolean[]): Position {
+    const at = copyOf(this.start);
+    moved.forEach((m, u) => {
+      if (m) {
+        const a = o.amount[u] ?? 0;
+        movePieces(at, o.units[u] ?? [], a * this.dx, a * this.dy);
+      }
     });
+    return at;
+  }
+
+  // Whether every unit of the part that moves has moved.
+  private static done(o: Orders, moved: readonly boolean[]): boolean {
+    return moved.every((m, u) => m || o.active[u] !== true || (o.amount[u] ?? 0) === 0);
+  }
+
+  // The free units go as soon as their way is free, the first in the
+  // pieces' order each time: moving a unit forward never puts a cell in the
+  // way of a unit still to move, and a free unit changes no group, so some
+  // order of the fewest moves makes its move at once.
+  private freeGo(o: Orders, moved: boolean[], at: Position, out: PushMove[] | null): void {
+    for (let progress = true; progress;) {
+      progress = false;
+      for (let u = 0; u < moved.length; u++) {
+        const a = o.amount[u] ?? 0;
+        const unit = o.units[u] ?? [];
+        if (
+          o.active[u] === true &&
+          moved[u] !== true &&
+          a > 0 &&
+          o.free[u] === true &&
+          this.wayFree(at, unit, a)
+        ) {
+          movePieces(at, unit, a * this.dx, a * this.dy);
+          moved[u] = true;
+          out?.push(this.moveOf(unit, a));
+          progress = true;
+          break;
+        }
+      }
+    }
+  }
+
+  // The moves that can be made at `at`: each group the search moves as
+  // there that is whole units of the part still to move, all of one
+  // distance, whose straight way is free. Groups of several pieces first,
+  // then the pieces' order.
+  private movesAt(o: Orders, moved: readonly boolean[], at: Position): number[][] {
+    const groups: number[][] = [];
+    const singles: number[][] = [];
+    const seen = new Set<string>();
+    for (let piece = 0; piece < at.at.length; piece++) {
+      const u = o.unitOf[piece] ?? 0;
+      const a = o.amount[u] ?? 0;
+      if (o.active[u] !== true || moved[u] === true || a === 0) {
+        continue;
+      }
+      for (const set of moverSets(at, piece)) {
+        const touched: number[] = [];
+        let covered = 0;
+        let ok = true;
+        for (const m of set) {
+          const v = o.unitOf[m] ?? 0;
+          if (o.active[v] !== true || moved[v] === true || o.amount[v] !== a) {
+            ok = false;
+            break;
+          }
+          if (!touched.includes(v)) {
+            touched.push(v);
+            covered += (o.units[v] ?? []).length;
+          }
+        }
+        // a unit only partly in the group would be split
+        if (!ok || covered !== set.length) {
+          continue;
+        }
+        const key = keyOf(set);
+        if (seen.has(key)) {
+          continue;
+        }
+        seen.add(key);
+        if (this.wayFree(at, set, a)) {
+          (set.length > 1 ? groups : singles).push(set);
+        }
+      }
+    }
+    return [...groups, ...singles];
+  }
+
+  // The fewest moves that finish the part from the units `moved` (a copy is
+  // changed); NONE when no order does, GAVE_UP past MOST_STATES.
+  private fewest(o: Orders, moved: boolean[]): number {
+    const at = this.placed(o, moved);
+    const before = moved.filter(Boolean).length;
+    this.freeGo(o, moved, at, null);
+    const went = moved.filter(Boolean).length - before;
+    if (Pusher.done(o, moved)) {
+      return went;
+    }
+    const key = movedKey(moved);
+    const had = o.best.get(key);
+    if (had !== undefined) {
+      return had.least >= NONE ? NONE : went + had.least;
+    }
+    if (o.best.size >= MOST_STATES) {
+      return GAVE_UP;
+    }
+    let least = NONE;
+    let first: number[] = [];
+    for (const set of this.movesAt(o, moved, at)) {
+      const next = [...moved];
+      for (const m of set) {
+        next[o.unitOf[m] ?? 0] = true;
+      }
+      const rest = this.fewest(o, next);
+      if (rest === GAVE_UP) {
+        return GAVE_UP;
+      }
+      if (rest < NONE && rest + 1 < least) {
+        least = rest + 1;
+        first = set;
+        // no order finishes in fewer than one move
+        if (least === 1) {
+          break;
+        }
+      }
+    }
+    o.best.set(key, { least, first });
+    return least >= NONE ? NONE : went + least;
+  }
+
+  // The moves of one part from the units `moved`, an order of the fewest
+  // (past MOST_STATES, the first move found at each state); null when no
+  // order makes them.
+  private partOrder(o: Orders, moved: boolean[]): PushMove[] | null {
+    o.best.clear();
+    const least = this.fewest(o, [...moved]);
+    if (least >= NONE && least !== GAVE_UP) {
+      return null;
+    }
+    const moves: PushMove[] = [];
+    const at = this.placed(o, moved);
+    for (;;) {
+      this.freeGo(o, moved, at, moves);
+      if (Pusher.done(o, moved)) {
+        return moves;
+      }
+      const set =
+        least === GAVE_UP ? this.movesAt(o, moved, at)[0] : o.best.get(movedKey(moved))?.first;
+      if (set === undefined || set.length === 0) {
+        return null;
+      }
+      const a = o.amount[o.unitOf[set[0] ?? 0] ?? 0] ?? 0;
+      moves.push(this.moveOf(set, a));
+      movePieces(at, set, a * this.dx, a * this.dy);
+      for (const m of set) {
+        moved[o.unitOf[m] ?? 0] = true;
+      }
+    }
+  }
+
+  // An order of the fewest moves that moves each unit by its distance, a
+  // group the search moves as at each move; null when there is no such
+  // order. The units fall into parts that cannot change each other's moves:
+  // no unit of one in the way of another's, no piece of one in a hole of
+  // another's (pieces that stay joining the parts they touch), but for the
+  // dragged unit, which every unit pushed goes before. Each part is searched
+  // alone, the dragged unit's last with the others moved; their moves are
+  // then made in turn, of the parts' next moves whose way is free a group of
+  // several pieces first, then the pieces' order.
+  private fewestOrder(
+    units: readonly (readonly number[])[],
+    amount: readonly number[],
+  ): PushMove[] | null {
+    const n = this.start.at.length;
+    const k = units.length;
+    const unitOf = this.unitsOf(units);
+    // the parts: pieces joined by a unit, a wait or a hole
+    const root = Array.from({ length: n }, (_, p) => p);
+    const find = (p: number): number => {
+      let r = p;
+      while (root[r] !== r) {
+        root[r] = root[root[r] ?? r] ?? r;
+        r = root[r] ?? r;
+      }
+      return r;
+    };
+    const join = (p: number, q: number): void => {
+      root[find(p)] = find(q);
+    };
+    const dragUnit = unitOf[this.drag[0] ?? 0] ?? 0;
+    const waits = this.waitsOf(units, amount);
+    units.forEach((unit, u) => {
+      for (const m of unit) {
+        join(m, unit[0] ?? m);
+      }
+      for (let v = 0; v < k && u !== dragUnit; v++) {
+        if (waits[u]?.[v] === true) {
+          join(unit[0] ?? 0, units[v]?.[0] ?? 0);
+        }
+      }
+    });
+    // who moves after whom: the waits, directly or not
+    const after = Pusher.closure(waits.map((row) => [...row]));
+    const inert = new Array<boolean>(n).fill(true);
+    for (const [q, p] of this.holdings(units, amount, after)) {
+      join(q, p);
+      inert[q] = false;
+      inert[p] = false;
+    }
+    const o: Orders = {
+      units,
+      amount,
+      unitOf,
+      free: units.map((unit) => unit.length === 1 && inert[unit[0] ?? 0] === true),
+      active: [],
+      best: new Map(),
+    };
+    // each part's units that move, the parts in the order of their first unit, the dragged unit's last
+    const parts: number[][] = [];
+    const partRoot: number[] = [];
+    units.forEach((unit, u) => {
+      if ((amount[u] ?? 0) === 0) {
+        return;
+      }
+      const r = find(unit[0] ?? 0);
+      const at = partRoot.indexOf(r);
+      if (at < 0) {
+        partRoot.push(r);
+        parts.push([u]);
+      } else {
+        parts[at]?.push(u);
+      }
+    });
+    const dragRoot = find(this.drag[0] ?? 0);
+    const ordered = [
+      ...parts.filter((part) => find(units[part[0] ?? 0]?.[0] ?? 0) !== dragRoot),
+      ...parts.filter((part) => find(units[part[0] ?? 0]?.[0] ?? 0) === dragRoot),
+    ];
+    const orders: PushMove[][] = [];
+    for (const [i, part] of ordered.entries()) {
+      const active = new Array<boolean>(k).fill(false);
+      for (const u of part) {
+        active[u] = true;
+      }
+      o.active = active;
+      // the dragged unit's part with the others moved
+      const last = i === ordered.length - 1;
+      const moves = this.partOrder(
+        o,
+        units.map((_, u) => last && !active[u] && (amount[u] ?? 0) > 0),
+      );
+      if (moves === null) {
+        return null;
+      }
+      orders.push(moves);
+    }
+    // the parts' moves in turn
+    const moves: PushMove[] = [];
+    const next = orders.map(() => 0);
+    const at = copyOf(this.start);
+    const rank = (m: PushMove): [number, number] => [m.movers.length > 1 ? 0 : 1, lowest(m.movers)];
+    for (;;) {
+      let pick = -1;
+      let more = false;
+      for (let i = 0; i < orders.length; i++) {
+        const m = orders[i]?.[next[i] ?? 0];
+        if (m === undefined) {
+          continue;
+        }
+        more = true;
+        if (!this.wayFree(at, m.movers, Math.abs(m.by[0]) + Math.abs(m.by[1]))) {
+          continue;
+        }
+        const was = pick < 0 ? undefined : orders[pick]?.[next[pick] ?? 0];
+        const [g, l] = rank(m);
+        const [wg, wl] = was === undefined ? [2, 0] : rank(was);
+        if (g < wg || (g === wg && l < wl)) {
+          pick = i;
+        }
+      }
+      if (!more) {
+        return moves;
+      }
+      const m = orders[pick]?.[next[pick] ?? 0];
+      if (m === undefined) {
+        // the engine asserts a part's next move is never kept waiting by the others
+        throw new Error("a part's next move is kept waiting by the others");
+      }
+      next[pick] = (next[pick] ?? 0) + 1;
+      movePieces(at, m.movers, m.by[0], m.by[1]);
+      moves.push(m);
+    }
   }
 }
 

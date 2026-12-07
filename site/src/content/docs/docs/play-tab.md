@@ -14,7 +14,7 @@ middle. Beside it are the number of moves made, **Reset**, **Undo** and
 **Redo**, then the buttons of the kind of puzzle, and the playback bar is
 below. For a sliding puzzle those buttons are **Hide Goal Shadows**,
 **Hide Goal Lines**, **Show Goal Image**, **Hide Grid**, **Hide Piece
-Labels** and **Simple Pieces**; a stacking puzzle has a picture of the
+Labels**, **Simple Pieces** and **Stop Pushing Rows**; a stacking puzzle has a picture of the
 Goal, **Hide Goal** and
 **Hide Disc Labels** ([Stacking puzzles](#stacking-puzzles) below).
 
@@ -100,6 +100,41 @@ too: drag a nested piece into the walls of the piece it sits in, and that
 piece moves with it, as it would if you pushed it by hand. Either way it is
 the same move as dragging the outer piece. Hold `Shift` while you drag to
 move the pieces together even when the piece could move alone.
+
+### Pushing a row
+
+When other pieces stand in a piece's way, keep dragging it straight on:
+past the last place it can reach on its own, it pushes the pieces ahead of
+it toward the free space, as far as the space goes. You can drag the piece
+up to the row and on into it in one go. Pieces that touch move together; a
+piece standing farther off starts to move when the row reaches it.
+
+While you push, a badge over the pointer says what letting go will do, for
+example **Push 3 pieces: 3 moves** (with **the goal** added when the push
+ends on the Goal). Pull the pointer back and the push is canceled: the
+pieces go back, and the drag is an ordinary one again.
+
+A push is a shortcut, not a new kind of move. It makes the moves you would
+make by hand, the front piece first and the piece you drag last, and
+counts each of them:
+
+- Every piece pushed is **one move**, and so is the piece you drag. With
+  [nested slides](#nested-slides), a cup and what sits in it count as one
+  move when they move together.
+- **Undo** takes the moves back one at a time, and **Redo**, the playback
+  bar and a moves file treat them as any other moves.
+- Sliding a piece up to the row in one drag and pushing in a second counts
+  that piece twice (its own move, the row's moves, then its move again).
+  In one drag it counts once.
+
+Nothing moves when a pushed piece would run into a wall, or when the
+pieces hook into each other so that they can't be moved one after the
+other; move those by hand. A push goes straight in the direction you
+began to drag, not round a corner.
+
+**Stop Pushing Rows**, with the buttons beside the board, turns pushing
+off: a drag then stops at the pieces in its way. **Push Rows** turns it
+back on. ShapeLogic remembers the choice the next time it starts.
 
 ### Boards with more than one layer
 

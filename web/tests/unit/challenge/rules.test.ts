@@ -646,8 +646,57 @@ describe('a push of a row (pushAt, playPush)', () => {
     // K holds R, which K's walls push both ways; B, pushed into the mouth of
     // K's pocket, would be nested in K if it went first
     const [p, r] = pushOf(['ACKKK..', 'A.KRK..', 'AB..K..', 'A.KKK..'], 'A', RIGHT);
-    expect(movesText(p, r)).toEqual(['KR1 B1 C1 A1', 'KR2 B2 C2 A2']);
+    // C holds nothing and lies in no hole: it goes as soon as its way is free
+    expect(movesText(p, r)).toEqual(['KR1 C1 B1 A1', 'KR2 C2 B2 A2']);
     expect(r.refused).toBe(PUSH_REFUSALS.wall);
+  });
+
+  it('never lets a piece moved first break a group that moves later', () => {
+    // D holds E, which D's walls push both ways; B, pushed into the mouth of
+    // D's pocket, must wait for them; C's way is free only once D has gone
+    const [p, r] = pushOf(['ACDDDF.', 'A.DED..', 'AB..D..', 'A.DDD..'], 'A', RIGHT);
+    expect(movesText(p, r)).toEqual(['F1 DE1 C1 B1 A1']);
+    expect(r.refused).toBe(PUSH_REFUSALS.wall);
+  });
+
+  it('carries a group that forms during the push as one move', () => {
+    // once C has gone out of A's outline, A and B are a group
+    const [p, r] = pushOf(['AAAA.', 'A.BA.', 'AC.A.', '.....', '.....'], 'A', DOWN);
+    expect(movesText(p, r)).toEqual(['B1 A1', 'C1 AB2']);
+    expect(r.refused).toBe(PUSH_REFUSALS.wall);
+  });
+
+  it('of two groups that overlap, takes the one that gives fewer moves', () => {
+    // B holds C and D's top; D carries C, so D and C go as one, then B
+    const [p, r] = pushOf(
+      ['BBBBAA..', 'BDDBAA..', 'BCDB....', '..D.....', '.DD.....', '........'],
+      'B',
+      DOWN,
+    );
+    expect(movesText(p, r)).toEqual(['DC1 B1']);
+  });
+
+  it('counts the fewest moves among orders of one move per unit', () => {
+    // the game can do it in two (the cup right by one, C back by one); a push takes three
+    const [p, r] = pushOf(['.AAA..', '.CDA..', '.BDA..', '.AAA..'], 'B', RIGHT);
+    expect(movesText(p, r)).toEqual(['A1 D1 B1', 'A2 D2 B2']);
+  });
+
+  it('moves pieces only as far as they are pushed when an order allows it', () => {
+    // by one C is not pushed, and A and E are a group only with C; by two C
+    // goes one, and A and E are a group once it has gone
+    const [p, r] = pushOf(['.AAA.B.', '.AEA...', '.A.C...', '.AAA...'], 'A', RIGHT);
+    expect(movesText(p, r)).toEqual(['ACE1', 'B1 C1 AE2']);
+    expect(r.refused).toBe(PUSH_REFUSALS.wall);
+    // P in the cup's mouth: they go as one, the cup as far as P
+    const [mouth, rigid] = pushOf(['KP.K...', 'KKKK...'], 'P', RIGHT);
+    expect(movesText(mouth, rigid)).toEqual(['KP2', 'KP3']);
+  });
+
+  it("makes the moves of parts that cannot change each other's in the pieces' order", () => {
+    // B and E, C: two parts; C goes first, as its way is free and it comes before E
+    const [p, r] = pushOf(['ABE..', 'AC...'], 'A', RIGHT);
+    expect(movesText(p, r)).toEqual(['C1 E1 B1 A1', 'C2 E2 B2 A2']);
   });
 
   it('gives legal moves of the game, and changes nothing', () => {
