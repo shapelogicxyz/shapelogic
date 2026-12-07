@@ -1,0 +1,1227 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// What changed since the document was saved or opened (unsaved_changes.h):
+// the digests of a puzzle's parts, and the comparison of two states that
+// makes the list's entries and their words.
+#include "shapelogic/app/unsaved_changes.h"
+
+#include "shapelogic/base/assert.h"
+#include "shapelogic/grid/shape_image.h"
+#include "shapelogic/grid/tray_border.h"
+#include "shapelogic/grid/voxel.h"
+#include "shapelogic/io/puzzle_file.h"
+#include "shapelogic/model/disassembly.h"
+#include "shapelogic/model/puzzle_image.h"
+#include "shapelogic/model/slide_marks.h"
+#include "shapelogic/model/sliding.h"
+#include "shapelogic/model/solution.h"
+#include "shapelogic/model/stacking.h"
+#include "shapelogic/model/stacking_types.h"
+#include "shapelogic/model/tilted_tray.h"
+
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <map>
+#include <span>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace sl::app {
+
+namespace {
+
+// ---- hashing ------------------------------------------------------------------------
+
+// A 64-bit hash of whole words: the cells of a 2^24-cell shape are hashed
+// each time the list is asked for, which a hash of single bytes (FNV-1a)
+// takes tens of milliseconds for. Never saved and never a name: only two
+// states of one document, in one process, are compared by it.
+class Hasher {
+ public:
+  void u64(std::uint64_t v) {
+    h_ = (h_ ^ v) * 0x9E3779B97F4A7C15ULL;
+    h_ ^= h_ >> 32;
+  }
+  void flag(bool v) { u64(v ? 1 : 0); }
+  void i64(std::int64_t v) { u64(static_cast<std::uint64_t>(v)); }
+  /// The bytes, eight to a word, and their count (so that two texts one
+  /// after the other never read as one).
+  void text(std::string_view s) {
+    std::size_t at = 0;
+    for (; at + 8 <= s.size(); at += 8) {
+      std::uint64_t w = 0;
+      std::memcpy(&w, s.data() + at, 8);
+      u64(w);
+    }
+    if (at < s.size()) {
+      std::uint64_t w = 0;
+      std::memcpy(&w, s.data() + at, s.size() - at);
+      u64(w);
+    }
+    u64(s.size());
+  }
+  [[nodiscard]] std::uint64_t value() const {
+    std::uint64_t h = h_;
+    h ^= h >> 29;
+    h *= 0xBF58476D1CE4E5B9ULL;
+    h ^= h >> 32;
+    return h;
+  }
+
+ private:
+  std::uint64_t h_ = 0x243F6A8885A308D3ULL;
+};
+
+std::uint64_t hashOf(std::string_view text) {
+  Hasher h;
+  h.text(text);
+  return h.value();
+}
+
+// A shape's size and cells, as the file writes them: a cell's state and,
+// unless it is empty, its color. An empty cell is written "_" whatever its
+// other bits hold, so they are masked out here.
+std::uint64_t cellsHash(const Voxel& v) {
+  static_assert(sizeof(VoxelType) == 1, "the cells are hashed a byte each");
+  Hasher h;
+  h.u64(v.getX());
+  h.u64(v.getY());
+  h.u64(v.getZ());
+  const std::span<const VoxelType> cells = v.cells();
+  const auto* bytes = reinterpret_cast<const unsigned char*>(cells.data());  // NOLINT(cppcoreguidelines-pro-type-reinterpret-cast): the cells' bytes, read as bytes
+  const std::size_t n = cells.size();
+  // a byte's two low bits are the state: 0x01 where it is not empty, then
+  // 0xFF there (no byte carries into the next: each is 0 or 1 times 255)
+  const auto masked = [](std::uint64_t w) {
+    const std::uint64_t filled = (w | (w >> 1)) & 0x0101010101010101ULL;
+    return w & (filled * 0xFF);
+  };
+  std::size_t at = 0;
+  for (; at + 8 <= n; at += 8) {
+    std::uint64_t w = 0;
+    std::memcpy(&w, bytes + at, 8);
+    h.u64(masked(w));
+  }
+  if (at < n) {
+    std::uint64_t w = 0;
+    std::memcpy(&w, bytes + at, n - at);
+    h.u64(masked(w));
+  }
+  return h.value();
+}
+
+// ---- words --------------------------------------------------------------------------
+
+constexpr std::string_view kOpenQuote = "\xE2\x80\x9C";   // “
+constexpr std::string_view kCloseQuote = "\xE2\x80\x9D";  // ”
+constexpr std::string_view kEllipsis = "\xE2\x80\xA6";    // …
+
+// 4200 as "4,200"
+std::string number(std::uint64_t n) {
+  std::string digits = std::to_string(n);
+  for (std::size_t at = digits.size(); at > 3; at -= 3) {
+    digits.insert(at - 3, ",");
+  }
+  return digits;
+}
+
+// "1 solution", "4,200 solutions"
+std::string counted(std::uint64_t n, std::string_view one, std::string_view many = {}) {
+  std::string out = number(n) + " ";
+  if (n == 1) {
+    return out + std::string(one);
+  }
+  return out + (many.empty() ? std::string(one) + "s" : std::string(many));
+}
+
+// "cells", "cells and name", "cells, name and weight"
+std::string joined(const std::vector<std::string>& words) {
+  std::string out;
+  for (std::size_t i = 0; i < words.size(); i++) {
+    if (i != 0) {
+      out += i + 1 == words.size() ? " and " : ", ";
+    }
+    out += words[i];
+  }
+  return out;
+}
+
+// "45 s", "3 min", "2 h 5 min"
+std::string duration(std::uint64_t ms) {
+  const std::uint64_t s = ms / 1000;
+  if (s < 1) {
+    return "under a second";
+  }
+  if (s < 60) {
+    return std::to_string(s) + " s";
+  }
+  if (s < 3600) {
+    return std::to_string(s / 60) + " min";
+  }
+  const std::uint64_t min = (s % 3600) / 60;
+  return number(s / 3600) + " h" + (min != 0 ? " " + std::to_string(min) + " min" : "");
+}
+
+// "340 KB", "1.2 MB"
+std::string byteSize(std::uint64_t bytes) {
+  if (bytes < 1024) {
+    return counted(bytes, "byte");
+  }
+  if (bytes < 1024 * 1024) {
+    return number((bytes + 512) / 1024) + " KB";
+  }
+  std::array<char, 32> buf{};
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg): a number with one decimal
+  std::snprintf(buf.data(), buf.size(), "%.1f MB", static_cast<double>(bytes) / (1024.0 * 1024.0));
+  return buf.data();
+}
+
+// "#c80000"
+std::string colorText(std::uint32_t rgb) {
+  std::array<char, 8> buf{};
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg): six hex digits
+  std::snprintf(buf.data(), buf.size(), "#%06x", rgb & 0xFFFFFFU);
+  return buf.data();
+}
+
+// "Shape “Heart”", or "Shape S3" for one without a name
+std::string subjectOf(std::string_view kind, std::string_view name, std::string_view label) {
+  std::string out(kind);
+  if (name.empty()) {
+    if (!label.empty()) {
+      out += ' ';
+      out += label;
+    }
+    return out;
+  }
+  out += ' ';
+  out += kOpenQuote;
+  out += name;
+  out += kCloseQuote;
+  return out;
+}
+
+// At most `most` bytes, cut between characters, with "…" where cut.
+std::string capped(std::string text, std::size_t most) {
+  if (text.size() <= most) {
+    return text;
+  }
+  std::size_t cut = most - kEllipsis.size();
+  // not inside a character (a UTF-8 continuation byte is 10xxxxxx)
+  while (cut > 0 && (static_cast<unsigned char>(text[cut]) & 0xC0U) == 0x80U) {
+    cut--;
+  }
+  text.resize(cut);
+  text += kEllipsis;
+  return text;
+}
+
+// ---- the digests --------------------------------------------------------------------
+
+// the label a shape has in the lists (Document::shapeLabelOf), and whether
+// it is a board
+std::string shapeLabel(const Puzzle& puzzle, unsigned int index) {
+  if (puzzle.tray()) {
+    return index == 0 ? "B" : "S" + std::to_string(index);
+  }
+  return sliding::shapeLabel(puzzle, index);
+}
+
+bool isBoard(const Puzzle& puzzle, unsigned int index) {
+  if (puzzle.tray()) {
+    return index == 0;
+  }
+  return sliding::isSliding(puzzle) && sliding::isStartGoalShape(&puzzle.getShape(index));
+}
+
+std::uint64_t imagesHash(const ShapeImages& stack) {
+  Hasher h;
+  h.u64(stack.size());
+  for (const ShapeImage& im : stack) {
+    h.i64(im.id);
+    h.u64(static_cast<std::uint64_t>(im.fit));
+    for (const int v : im.src) {
+      h.i64(v);
+    }
+    for (const int v : im.box) {
+      h.i64(v);
+    }
+    h.u64(im.turn);
+  }
+  return h.value();
+}
+
+ShapeBase shapeBaseOf(const Puzzle& puzzle, unsigned int index) {
+  const Voxel& v = puzzle.getShape(index);
+  const bool board = isBoard(puzzle, index);
+  ShapeBase s;
+  s.name = sliding::isSliding(puzzle) && board ? sliding::startGoalUserName(&v) : v.getName();
+  s.subject = subjectOf(board ? "Board" : "Shape", s.name, shapeLabel(puzzle, index));
+  s.attributes = hashOf(io::shapeAttributesText(v));
+  s.cells = cellsHash(v);
+  s.rawName = hashOf(v.getName());
+  s.weight = v.getWeight();
+  s.color = v.getShapeColor();
+  s.diskSize = v.getDiskSize();
+  s.images = imagesHash(v.getImages());
+  s.imageCount = static_cast<unsigned int>(v.getImages().size());
+  for (const ShapeImage& im : v.getImages()) {
+    if (const PuzzleImage* file = puzzle.findImage(im.id); file != nullptr) {
+      s.imageBytes += file->bytes->size();
+    }
+  }
+  const TrayBorder& b = v.getBorder();
+  Hasher border;
+  border.flag(b.enabled);
+  border.u64(static_cast<std::uint64_t>(b.corners));
+  border.u64(static_cast<std::uint64_t>(b.material));
+  border.i64(b.color);
+  border.u64(b.thickness);
+  border.u64(static_cast<std::uint64_t>(b.titlePlace));
+  border.text(b.title);
+  border.u64(imagesHash(b.images));
+  s.border = border.value();
+  return s;
+}
+
+// what stands at a place, by its id; a place the ids do not reach (no
+// shape, no rod set) by its number, apart from every id
+void place(Hasher& h, std::span<const Id> ids, std::uint64_t at) {
+  h.flag(at < ids.size());
+  h.u64(at < ids.size() ? ids[at] : at);
+}
+
+std::uint64_t stacksHash(const stacking::StackMap& map, std::span<const Id> shapes) {
+  Hasher h;
+  h.u64(map.rods.size());
+  for (const std::vector<stacking::DiskRef>& rod : map.rods) {
+    h.u64(rod.size());
+    for (const stacking::DiskRef& disc : rod) {
+      place(h, shapes, disc.shapeId);
+      h.u64(disc.instance);
+    }
+  }
+  return h.value();
+}
+
+std::uint64_t marksHash(const SlideMarks& marks, bool goal, std::span<const Id> shapes) {
+  Hasher h;
+  h.u64(marks.size(goal));
+  for (std::size_t i = 0; i < marks.size(goal); i++) {
+    const unsigned int mark = marks.get(i, goal);
+    h.flag(mark != 0);
+    if (mark != 0) {
+      place(h, shapes, mark - 1);
+    }
+  }
+  return h.value();
+}
+
+// The digest of a problem's solutions and the new ones among them, in one
+// walk of the list: what a solve's worker waits for while the list is asked
+// for, so nothing here reads more of a solution than its id, its stamp and
+// whether it holds a disassembly, but the moves of the new ones.
+void walkSolutions(const Problem& problem, std::uint64_t mark, unsigned int stepsPerMove,
+                   ResultsBase& results, SolutionsSeen& seen) {
+  Hasher list;
+  list.flag(problem.getSolutionsWithRotations());
+  std::uint64_t set = 0;
+  const unsigned int n = problem.getNumberOfSavedSolutions();
+  results.saved = n;
+  bool movesKnown = stepsPerMove != 0;
+  for (unsigned int i = 0; i < n; i++) {
+    const Solution& sol = problem.getSavedSolution(i);
+    const bool tree = sol.getDisassembly() != nullptr;
+    const std::uint64_t kind = tree ? 2 : sol.getSeparationInfo() != nullptr ? 1 : 0;
+    Hasher one;
+    one.u64(sol.getId());
+    one.u64(sol.getDisassemblyStamp());
+    one.u64(kind);
+    const std::uint64_t signature = one.value();
+    list.u64(signature);
+    set += signature;
+    results.apart += tree ? 1 : 0;
+    if (sol.getId() <= mark) {
+      seen.kept++;
+      seen.keptApart += tree ? 1 : 0;
+      continue;
+    }
+    seen.added++;
+    if (!movesKnown) {
+      continue;
+    }
+    const Disassembly* d = sol.getDisassemblyInfo();
+    if (d == nullptr || seen.added > kMaxChangeMovesRead) {
+      // one without its moves, or too many to read: none are told
+      movesKnown = false;
+      continue;
+    }
+    const std::uint64_t moves = d->sumMoves() / stepsPerMove;
+    if (seen.firstMoves.size() < 3) {
+      seen.firstMoves.push_back(moves);
+    }
+    seen.fewestMoves = seen.added == 1 ? moves : std::min(seen.fewestMoves, moves);
+  }
+  seen.movesRead = movesKnown && seen.added > 0;
+  results.list = list.value();
+  results.set = set;
+}
+
+}  // namespace
+
+ProblemNow problemNow(const Puzzle& puzzle, const Problem& problem, unsigned int index,
+                      const ChangeIds& ids, std::uint64_t mark) {
+  const io::PlaceNames names{ids.shapes, ids.colors, ids.rodSets};
+  ProblemNow now;
+  ProblemBase& d = now.digest;
+  d.name = problem.getName();
+  d.subject = subjectOf("Problem", d.name, "P" + std::to_string(index + 1));
+  d.definition = hashOf(io::problemText(puzzle, problem, io::kProblemDefinition, &names));
+  d.layout = hashOf(io::problemText(puzzle, problem, io::kProblemLayout, &names));
+  d.solverOptions = hashOf(io::problemText(puzzle, problem, io::kProblemSolverOptions, &names));
+
+  Hasher pieces;
+  Hasher groups;
+  for (const Part& part : problem.getParts()) {
+    place(pieces, ids.shapes, part.shapeId);
+    pieces.u64(part.min);
+    pieces.u64(part.max);
+    for (const PartGroup& g : part.groups) {
+      // (group 0 is a piece of its own: the file writes none for it)
+      if (g.group != 0) {
+        place(groups, ids.shapes, part.shapeId);
+        groups.u64(g.group);
+        groups.u64(g.count);
+      }
+    }
+  }
+  d.pieces = pieces.value();
+  d.groups = groups.value();
+  Hasher result;
+  place(result, ids.shapes, problem.resultValid() ? problem.getResultId() : kNoShape);
+  place(result, ids.shapes, problem.goalValid() ? problem.getGoalId() : kNoShape);
+  d.result = result.value();
+  Hasher rules;
+  for (const std::uint32_t pair : problem.getColorConstraints()) {
+    place(rules, ids.colors, pair >> 16);
+    place(rules, ids.colors, pair & 0xFFFFU);
+  }
+  d.colorRules = rules.value();
+  Hasher start;
+  start.u64(marksHash(problem.slideMarks(), false, ids.shapes));
+  start.u64(stacksHash(problem.startStacks(), ids.shapes));
+  d.start = start.value();
+  Hasher goal;
+  goal.u64(marksHash(problem.slideMarks(), true, ids.shapes));
+  goal.u64(stacksHash(problem.goalStacks(), ids.shapes));
+  d.goal = goal.value();
+  Hasher board;
+  place(board, ids.rodSets, problem.getRodSetId());
+  d.board = board.value();
+
+  ResultsBase& r = d.results;
+  r.counts = hashOf(io::problemText(puzzle, problem, io::kProblemCounts, &names));
+  Hasher pending;
+  if (problem.getSolveState() == ProblemState::Solving) {
+    pending.u64(problem.getPending().size());
+    for (const PendingAssembly& p : problem.getPending()) {
+      pending.flag(p.counted);
+      pending.u64(p.assemblyNumber);
+      pending.u64(p.solutionNumber);
+    }
+  }
+  r.pending = pending.value();
+  r.mark = problem.lastSolutionId();
+  r.state = problem.getSolveState();
+  if (r.state != ProblemState::Unsolved) {
+    r.assemblies = problem.getNumAssemblies();
+    r.solutions = problem.getNumSolutions();
+    r.usedMs = problem.getUsedMs();
+  }
+  r.searched = problem.getSearched();
+  r.searchDepth = problem.getSearchDepth();
+  // a solution's moves: a sliding one's slides, a stacking one's transfers
+  // (three steps each); the take-apart of a brick puzzle is not told
+  const unsigned int stepsPerMove =
+      sliding::isSliding(puzzle) ? 1 : stacking::isStacking(puzzle) ? stacking::kStepsPerMove : 0;
+  walkSolutions(problem, mark, stepsPerMove, r, now.seen);
+  return now;
+}
+
+namespace {
+
+// Every part's digest but the problems'.
+ChangeBase changePartsOf(const Puzzle& puzzle, const ChangeIds& ids) {
+  SL_ASSERT(ids.shapes.size() == puzzle.getNumberOfShapes());
+  SL_ASSERT(ids.colors.size() == puzzle.colorNumber());
+  SL_ASSERT(ids.problems.size() == puzzle.getNumberOfProblems());
+  SL_ASSERT(ids.rodSets.size() == puzzle.rodSetCount());
+  ChangeBase b;
+  b.shapeIds.assign(ids.shapes.begin(), ids.shapes.end());
+  b.colorIds.assign(ids.colors.begin(), ids.colors.end());
+  b.problemIds.assign(ids.problems.begin(), ids.problems.end());
+  b.rodSetIds.assign(ids.rodSets.begin(), ids.rodSets.end());
+  for (unsigned int i = 0; i < ids.shapes.size(); i++) {
+    b.shapes.emplace(ids.shapes[i], shapeBaseOf(puzzle, i));
+  }
+  for (unsigned int i = 0; i < ids.colors.size(); i++) {
+    const Rgb c = puzzle.getColor(i);
+    b.colors.emplace(ids.colors[i],
+                     ColorBase{"Color C" + std::to_string(i + 1),
+                               static_cast<std::uint32_t>(c.r) << 16 |
+                                   static_cast<std::uint32_t>(c.g) << 8 | c.b});
+  }
+  for (unsigned int i = 0; i < ids.rodSets.size(); i++) {
+    const stacking::RodSet& r = puzzle.getRodSet(i);
+    b.rodSets.emplace(ids.rodSets[i],
+                      RodSetBase{subjectOf("Rod set", r.name, "R" + std::to_string(i + 1)),
+                                 hashOf(io::rodSetText(r))});
+  }
+  // the pictures the file writes: those a shape shows
+  Hasher pictures;
+  for (const PuzzleImage& im : puzzle.images()) {
+    if (puzzle.imageUsed(im.id)) {
+      pictures.u64(im.id);
+      pictures.text(im.hash);
+      pictures.u64(im.bytes->size());
+    }
+  }
+  b.pictures = pictures.value();
+  b.notes = hashOf(io::notesText(puzzle));
+  if (puzzle.tray()) {
+    const tilted::Tray& t = *puzzle.tray();
+    b.tray = hashOf(io::trayText(puzzle));
+    b.trayWords = std::to_string(t.width) + " by " + std::to_string(t.height) +
+                  (t.down == 0 ? std::string(", straight")
+                               : ", tilt " + std::to_string(t.down) + "/" + std::to_string(t.over));
+  }
+  b.rest = hashOf(io::restText(puzzle));
+  return b;
+}
+
+}  // namespace
+
+ChangeState changeStateOf(const Puzzle& puzzle, const ChangeIds& ids, const ChangeBase* base,
+                          const ProblemReader& read) {
+  ChangeState state;
+  state.base = changePartsOf(puzzle, ids);
+  state.arrangements = sliding::isSliding(puzzle) || stacking::isStacking(puzzle);
+  for (unsigned int i = 0; i < ids.problems.size(); i++) {
+    const Id id = ids.problems[i];
+    std::uint64_t mark = 0;
+    if (base != nullptr) {
+      if (const auto was = base->problems.find(id); was != base->problems.end()) {
+        mark = was->second.results.mark;
+      }
+    }
+    ProblemNow now = read(i, mark);
+    state.base.problems.emplace(id, std::move(now.digest));
+    state.seen.emplace(id, std::move(now.seen));
+  }
+  return state;
+}
+
+ChangeBase changeBaseOf(const Puzzle& puzzle, const ChangeIds& ids) {
+  return changeStateOf(puzzle, ids, nullptr, [&puzzle, &ids](unsigned int index, std::uint64_t mark) {
+           return problemNow(puzzle, puzzle.getProblem(index), index, ids, mark);
+         })
+      .base;
+}
+
+// ---- the comparison -----------------------------------------------------------------
+
+namespace {
+
+// where an entry stands among those of its severity: the file's order of
+// its parts
+enum class Group : std::uint8_t { Tray, Colors, Shapes, Pictures, RodSets, Problems, Notes, Order, Other };
+
+// An entry on its way into the list.
+struct Row {
+  UnsavedChange entry;
+  Group group = Group::Other;
+  /// Its part's place in its list now; a removed part's after those, by
+  /// its place in the base.
+  std::size_t at = 0;
+  /// "shape", "problem": the kind of part its subject names, for a row of
+  /// entries made one; empty for an entry that never joins one.
+  std::string_view noun;
+  /// What follows the text: " (3 edits)".
+  std::string suffix;
+};
+
+struct Rows {
+  std::vector<Row> rows;
+
+  Row& add(ChangeKind kind, ChangeSeverity severity, std::string subject, std::string text,
+           Group group, std::size_t at, std::string_view noun = {}) {
+    Row row;
+    row.entry.kind = kind;
+    row.entry.severity = severity;
+    row.entry.subject = std::move(subject);
+    row.entry.text = std::move(text);
+    row.group = group;
+    row.at = at;
+    row.noun = noun;
+    rows.push_back(std::move(row));
+    return rows.back();
+  }
+};
+
+bool has(const std::vector<Id>& ids, Id id) { return std::ranges::find(ids, id) != ids.end(); }
+
+// Whether the ids both lists have stand in another order.
+bool reordered(const std::vector<Id>& base, const std::vector<Id>& now) {
+  std::vector<Id> was;
+  for (const Id id : base) {
+    if (has(now, id)) {
+      was.push_back(id);
+    }
+  }
+  std::vector<Id> is;
+  for (const Id id : now) {
+    if (has(base, id)) {
+      is.push_back(id);
+    }
+  }
+  return was != is;
+}
+
+std::int32_t editsOf(const ChangeContext& context, Id id) {
+  if (context.edits == nullptr) {
+    return 0;
+  }
+  const auto it = context.edits->find(id);
+  return it == context.edits->end() ? 0 : std::max(it->second, 0);
+}
+
+void withEdits(Row& row, std::int32_t edits) {
+  if (edits > 0) {
+    row.entry.edits = edits;
+    row.suffix = " (" + counted(static_cast<std::uint64_t>(edits), "edit") + ")";
+  }
+}
+
+// "picture", "3 pictures"
+std::string pictures(unsigned int count) {
+  return count == 1 ? std::string("picture") : counted(count, "picture");
+}
+
+void compareShape(Rows& out, Id id, std::size_t at, const ShapeBase& was, const ShapeBase& is,
+                  const ChangeContext& context) {
+  if (was.attributes == is.attributes && was.cells == is.cells) {
+    return;
+  }
+  const std::size_t before = out.rows.size();
+  std::vector<std::string> aspects;
+  if (was.cells != is.cells) {
+    aspects.emplace_back("cells");
+  }
+  if (was.name != is.name) {
+    aspects.emplace_back("name");
+  }
+  if (was.weight != is.weight) {
+    aspects.emplace_back("weight");
+  }
+  if (was.color != is.color) {
+    aspects.emplace_back("color");
+  }
+  if (was.diskSize != is.diskSize) {
+    aspects.emplace_back("size");
+  }
+  if (!aspects.empty()) {
+    Row& row = out.add(ChangeKind::Shape, ChangeSeverity::Edit, is.subject,
+                       joined(aspects) + " changed", Group::Shapes, at, "shape");
+    row.entry.shape = id;
+    withEdits(row, editsOf(context, id));
+  } else if (was.rawName != is.rawName) {
+    // a board's name in the file has its number among the boards
+    out.add(ChangeKind::Shape, ChangeSeverity::Minor, is.subject, "renumbered", Group::Shapes, at,
+            "shape")
+        .entry.shape = id;
+  }
+  if (was.images != is.images) {
+    std::string text;
+    if (was.imageCount == 0) {
+      text = pictures(is.imageCount) + " added" +
+             (is.imageBytes != 0 ? " (" + byteSize(is.imageBytes) + ")" : "");
+    } else if (is.imageCount == 0) {
+      text = pictures(was.imageCount) + " removed";
+    } else {
+      text = is.imageCount == 1 && was.imageCount == 1 ? "picture changed" : "pictures changed";
+    }
+    out.add(ChangeKind::Images, ChangeSeverity::Edit, is.subject, std::move(text), Group::Shapes,
+            at, "shape")
+        .entry.shape = id;
+  }
+  if (was.border != is.border) {
+    out.add(ChangeKind::Border, ChangeSeverity::Edit, is.subject, "border changed", Group::Shapes,
+            at, "shape")
+        .entry.shape = id;
+  }
+  if (out.rows.size() == before) {
+    // something the file holds of it that has no word here
+    Row& row = out.add(ChangeKind::Shape, ChangeSeverity::Edit, is.subject, "changed",
+                       Group::Shapes, at, "shape");
+    row.entry.shape = id;
+    withEdits(row, editsOf(context, id));
+  }
+}
+
+// " (212 moves)", " (212 and 214 moves)", " (fewest 18 moves)"
+std::string movesOf(const SolutionsSeen& seen) {
+  if (!seen.movesRead || seen.firstMoves.empty()) {
+    return {};
+  }
+  if (seen.added > 3) {
+    return " (fewest " + counted(seen.fewestMoves, "move") + ")";
+  }
+  if (seen.added == 1) {
+    return " (" + counted(seen.firstMoves[0], "move") + ")";
+  }
+  std::vector<std::string> each;
+  each.reserve(seen.firstMoves.size());
+  for (const std::uint64_t m : seen.firstMoves) {
+    each.push_back(number(m));
+  }
+  return " (" + joined(each) + " moves)";
+}
+
+// " (1,234,567 arrangements searched, 3 min)"
+std::string searchOf(const ResultsBase& r, bool arrangements) {
+  std::vector<std::string> parts;
+  if (arrangements && r.searched != 0) {
+    parts.push_back(counted(r.searched, "arrangement") + " searched");
+  }
+  if (r.usedMs != 0) {
+    parts.push_back(duration(r.usedMs));
+  }
+  if (parts.empty()) {
+    return {};
+  }
+  return " (" + parts[0] + (parts.size() > 1 ? ", " + parts[1] : "") + ")";
+}
+
+// What a solve left in a problem, against what the file has of it.
+void compareResults(Rows& out, Id id, std::size_t at, const std::string& subject,
+                    const ResultsBase& was, const ResultsBase& is, const SolutionsSeen& seen,
+                    bool arrangements) {
+  if (was.counts == is.counts && was.pending == is.pending && was.list == is.list) {
+    return;
+  }
+  const std::size_t before = out.rows.size();
+  const auto add = [&](ChangeKind kind, ChangeSeverity severity, std::string text) {
+    out.add(kind, severity, subject, std::move(text), Group::Problems, at, "problem")
+        .entry.problem = id;
+  };
+  if (seen.added > 0) {
+    add(ChangeKind::Solutions, ChangeSeverity::Lost,
+        counted(seen.added, "solution") + " found" + movesOf(seen));
+  }
+  // the file's solutions the document still has, against how many it had
+  if (seen.kept > was.saved) {
+    // (an undo past the save brought them back)
+    add(ChangeKind::Solutions, ChangeSeverity::Lost,
+        counted(seen.kept - was.saved, "solution") + " the saved file does not have");
+  } else if (seen.kept < was.saved) {
+    const std::uint64_t gone = was.saved - seen.kept;
+    add(ChangeKind::SolutionsRemoved, ChangeSeverity::Removed,
+        counted(gone, "solution") + " removed (Save removes " + (gone == 1 ? "it" : "them") +
+            " from the file)");
+  }
+  // The take-aparts of the file's solutions. The base knows how many had
+  // one, not which: with as many solutions as the file has the difference
+  // is theirs; solutions brought back may have brought theirs (only more
+  // than those are told), and solutions removed took theirs along (a loss
+  // of them is not told twice).
+  const std::uint64_t back = seen.kept > was.saved ? seen.kept - was.saved : 0;
+  if (seen.keptApart > was.apart + back) {
+    add(ChangeKind::Disassemblies, ChangeSeverity::Lost,
+        counted(seen.keptApart - was.apart - back, "solution") + " taken apart");
+  } else if (seen.keptApart < was.apart && seen.kept == was.saved) {
+    add(ChangeKind::Disassemblies, ChangeSeverity::Removed,
+        "take-aparts of " + counted(was.apart - seen.keptApart, "solution") + " removed");
+  } else if (was.list != is.list && seen.added == 0 && seen.kept == was.saved) {
+    if (was.set == is.set) {
+      out.add(ChangeKind::Order, ChangeSeverity::Minor, subject, "solutions reordered",
+              Group::Problems, at, "problem")
+          .entry.problem = id;
+    } else {
+      // (an analysis run again over solutions that had theirs)
+      add(ChangeKind::Disassemblies, ChangeSeverity::Lost, "solutions taken apart again");
+    }
+  }
+  if (was.counts != is.counts) {
+    switch (is.state) {
+      case ProblemState::Solved:
+        if (was.state == ProblemState::Solved) {
+          add(ChangeKind::Solve, ChangeSeverity::Lost, "solved again" + searchOf(is, arrangements));
+        } else if (seen.added > 0) {
+          add(ChangeKind::Solve, ChangeSeverity::Lost,
+              "solve finished" + searchOf(is, arrangements));
+        } else if (is.solutions == 0 && is.assemblies == 0) {
+          add(ChangeKind::Solve, ChangeSeverity::Lost,
+              "solved: no solution" + searchOf(is, arrangements));
+        } else if (is.solutions != 0) {
+          add(ChangeKind::Solve, ChangeSeverity::Lost,
+              "solved: " + counted(is.solutions, "solution"));
+        } else {
+          add(ChangeKind::Solve, ChangeSeverity::Lost,
+              "solved: " + counted(is.assemblies, "assembly", "assemblies"));
+        }
+        break;
+      case ProblemState::Solving:
+        if (was.state == ProblemState::Solving && was.searchDepth != 0 &&
+            is.searchDepth != was.searchDepth) {
+          add(ChangeKind::Solve, ChangeSeverity::Lost,
+              "search went from " + number(was.searchDepth) + " to " + number(is.searchDepth) +
+                  " moves deep");
+        } else if (was.state == ProblemState::Solving) {
+          add(ChangeKind::Solve, ChangeSeverity::Lost, "solve carried on, not finished");
+        } else if (is.searchDepth != 0) {
+          add(ChangeKind::Solve, ChangeSeverity::Lost,
+              "solve started: searched " + counted(is.searchDepth, "move") +
+                  " deep, not finished");
+        } else {
+          add(ChangeKind::Solve, ChangeSeverity::Lost, "solve started, not finished");
+        }
+        break;
+      case ProblemState::Unsolved:
+        // (with solutions removed, their line says it)
+        if (seen.kept >= was.saved) {
+          add(ChangeKind::Solve, ChangeSeverity::Removed,
+              "results of the solve removed (Save removes them from the file)");
+        }
+        break;
+      case ProblemState::Unknown:
+        if (seen.kept >= was.saved) {
+          add(ChangeKind::Solve, ChangeSeverity::Removed,
+              "no longer solved: the problem changed");
+        }
+        break;
+    }
+  }
+  if (out.rows.size() == before) {
+    // a difference with no word above (the assemblies still to take apart)
+    add(ChangeKind::Solve, ChangeSeverity::Lost, "results of the solve changed");
+  }
+}
+
+// A problem's game: the live one against the file's.
+void compareGame(Rows& out, Id id, std::size_t at, const std::string& subject,
+                 const ChangeContext& context) {
+  const LiveGame* live = nullptr;
+  if (context.live != nullptr) {
+    if (const auto it = context.live->find(id); it != context.live->end()) {
+      live = &it->second;
+    }
+  }
+  const FileGame* file = nullptr;
+  if (context.file != nullptr) {
+    if (const auto it = context.file->find(id); it != context.file->end()) {
+      file = &it->second;
+    }
+  }
+  if (live == nullptr && file == nullptr) {
+    return;
+  }
+  if (live == nullptr) {
+    // (the Restore question's Start Over)
+    Row& row = out.add(ChangeKind::GameRemoved, ChangeSeverity::Removed, subject,
+                       std::string("saved game") +
+                           (file->moves >= 0
+                                ? " of " + counted(static_cast<std::uint64_t>(file->moves), "move")
+                                : "") +
+                           " set aside (Save removes it from the file)",
+                       Group::Problems, at, "problem");
+    row.entry.problem = id;
+    row.entry.moves = file->moves;
+    return;
+  }
+  // the move shown alone is no change (the text and the count are the game)
+  if (file != nullptr && file->hash == live->hash && file->moves == live->moves) {
+    return;
+  }
+  std::string text = "game played by hand";
+  if (live->moves >= 0) {
+    text += ", " + counted(static_cast<std::uint64_t>(live->moves), "move");
+    if (live->at >= 0 && live->at < live->moves) {
+      text += " (shown at move " + number(static_cast<std::uint64_t>(live->at)) + ")";
+    }
+  }
+  text += ", not saved";
+  if (file != nullptr) {
+    text += file->moves >= 0 ? " (the saved file has one of " +
+                                   counted(static_cast<std::uint64_t>(file->moves), "move") + ")"
+                             : " (the saved file has another)";
+  }
+  Row& row = out.add(ChangeKind::Game, ChangeSeverity::Lost, subject, std::move(text),
+                     Group::Problems, at, "problem");
+  row.entry.problem = id;
+  row.entry.moves = live->moves;
+}
+
+void compareProblem(Rows& out, Id id, std::size_t at, const ProblemBase& was,
+                    const ProblemBase& is, const SolutionsSeen& seen, bool arrangements,
+                    const ChangeContext& context) {
+  const std::string& subject = is.subject;
+  // the edits are told once: on the first of the problem's own entries
+  bool edited = false;
+  const auto add = [&](ChangeKind kind, std::string text) {
+    Row& row = out.add(kind, ChangeSeverity::Edit, subject, std::move(text), Group::Problems, at,
+                       "problem");
+    row.entry.problem = id;
+    if (!edited) {
+      edited = true;
+      withEdits(row, editsOf(context, id));
+    }
+  };
+  if (was.definition != is.definition) {
+    std::vector<std::string> aspects;
+    if (was.name != is.name) {
+      aspects.emplace_back("name");
+    }
+    if (was.pieces != is.pieces) {
+      aspects.emplace_back("pieces");
+    }
+    if (was.result != is.result) {
+      aspects.emplace_back("result");
+    }
+    if (was.groups != is.groups) {
+      aspects.emplace_back("groups");
+    }
+    if (was.colorRules != is.colorRules) {
+      aspects.emplace_back("color rules");
+    }
+    add(ChangeKind::Problem, aspects.empty() ? "changed" : joined(aspects) + " changed");
+  }
+  if (was.layout != is.layout) {
+    std::vector<std::string> aspects;
+    if (was.board != is.board) {
+      aspects.emplace_back("rod set");
+    }
+    if (was.start != is.start && was.goal != is.goal) {
+      aspects.emplace_back("start and goal");
+    } else if (was.start != is.start) {
+      aspects.emplace_back("start position");
+    } else if (was.goal != is.goal) {
+      aspects.emplace_back("goal");
+    }
+    add(ChangeKind::Layout, aspects.empty() ? "start or goal changed" : joined(aspects) + " changed");
+  }
+  if (was.solverOptions != is.solverOptions) {
+    add(ChangeKind::SolverSettings, "Solver settings changed");
+  }
+  compareResults(out, id, at, subject, was.results, is.results, seen, arrangements);
+  compareGame(out, id, at, subject, context);
+}
+
+// The entries of one list of parts that came or went: `added(id, place)`
+// and `removed(id, place)` make theirs.
+template <class Added, class Removed>
+void compareList(const std::vector<Id>& base, const std::vector<Id>& now, const Added& added,
+                 const Removed& removed) {
+  for (std::size_t i = 0; i < now.size(); i++) {
+    if (!has(base, now[i])) {
+      added(now[i], i);
+    }
+  }
+  for (std::size_t i = 0; i < base.size(); i++) {
+    if (!has(now, base[i])) {
+      removed(base[i], now.size() + i);
+    }
+  }
+}
+
+// what a row of entries made one says, when they do not all say the same
+std::string_view rowText(ChangeKind kind) {
+  switch (kind) {
+    case ChangeKind::ProblemAdded:
+    case ChangeKind::ShapeAdded:
+    case ChangeKind::ColorAdded:
+      return "added";
+    case ChangeKind::ProblemRemoved:
+    case ChangeKind::ShapeRemoved:
+    case ChangeKind::ColorRemoved:
+      return "removed";
+    case ChangeKind::Problem:
+    case ChangeKind::Shape:
+    case ChangeKind::Color:
+      return "edited";
+    case ChangeKind::Layout:
+      return "start or goal changed";
+    case ChangeKind::SolverSettings:
+      return "Solver settings changed";
+    case ChangeKind::Images:
+      return "pictures changed";
+    case ChangeKind::Border:
+      return "border changed";
+    case ChangeKind::SolutionsRemoved:
+      return "solutions removed (Save removes them from the file)";
+    case ChangeKind::GameRemoved:
+      return "saved game set aside (Save removes it from the file)";
+    case ChangeKind::Disassemblies:
+      return "take-aparts removed";
+    case ChangeKind::Order:
+      return "solutions reordered";
+    case ChangeKind::Solve:
+      return "results of the solve removed (Save removes them from the file)";
+    case ChangeKind::Solutions:
+    case ChangeKind::Search:
+    case ChangeKind::Game:
+    case ChangeKind::Notes:
+    case ChangeKind::Tray:
+    case ChangeKind::RodSets:
+    case ChangeKind::Other:
+      break;
+  }
+  return "changed";
+}
+
+// More than kMaxChangeRow entries in a row of one kind, about one kind of
+// part, are one: "12 shapes: added". What would be lost stays apart.
+std::vector<Row> rowsMadeOne(std::vector<Row> rows) {
+  std::vector<Row> out;
+  std::size_t from = 0;
+  while (from < rows.size()) {
+    std::size_t to = from + 1;
+    const Row& first = rows[from];
+    if (!first.noun.empty() && first.entry.severity != ChangeSeverity::Lost) {
+      while (to < rows.size() && rows[to].entry.kind == first.entry.kind &&
+             rows[to].entry.severity == first.entry.severity && rows[to].noun == first.noun) {
+        to++;
+      }
+    }
+    if (to - from <= kMaxChangeRow) {
+      for (std::size_t i = from; i < to; i++) {
+        out.push_back(std::move(rows[i]));
+      }
+      from = to;
+      continue;
+    }
+    Row one;
+    one.entry.kind = first.entry.kind;
+    one.entry.severity = first.entry.severity;
+    one.entry.subject = counted(to - from, first.noun);
+    const bool alike = std::all_of(rows.begin() + static_cast<std::ptrdiff_t>(from),
+                                   rows.begin() + static_cast<std::ptrdiff_t>(to),
+                                   [&first](const Row& r) {
+                                     return r.entry.text == first.entry.text;
+                                   });
+    one.entry.text = alike ? first.entry.text : std::string(rowText(first.entry.kind));
+    out.push_back(std::move(one));
+    from = to;
+  }
+  return out;
+}
+
+}  // namespace
+
+UnsavedChange unknownChanges() {
+  UnsavedChange e;
+  e.kind = ChangeKind::Other;
+  e.severity = ChangeSeverity::Lost;
+  e.subject = "Puzzle";
+  e.text = "Changes kept from a rescue copy: not known in detail";
+  return e;
+}
+
+UnsavedChanges compareChanges(const ChangeBase& base, const ChangeState& now,
+                              const ChangeContext& context) {
+  const ChangeBase& is = now.base;
+  Rows out;
+
+  // ---- the tray
+  if (base.tray != is.tray) {
+    out.add(ChangeKind::Tray, ChangeSeverity::Edit, "Tray",
+            is.tray == 0   ? std::string("removed")
+            : base.tray == 0 ? "added (" + is.trayWords + ")"
+                             : "changed (" + is.trayWords + ")",
+            Group::Tray, 0);
+  }
+
+  // ---- the colors
+  compareList(
+      base.colorIds, is.colorIds,
+      [&](Id id, std::size_t at) {
+        out.add(ChangeKind::ColorAdded, ChangeSeverity::Edit, is.colors.at(id).subject, "added",
+                Group::Colors, at, "color")
+            .entry.color = id;
+      },
+      [&](Id id, std::size_t at) {
+        out.add(ChangeKind::ColorRemoved, ChangeSeverity::Edit, base.colors.at(id).subject,
+                "removed", Group::Colors, at, "color");
+      });
+  for (std::size_t i = 0; i < is.colorIds.size(); i++) {
+    const Id id = is.colorIds[i];
+    const auto was = base.colors.find(id);
+    if (was == base.colors.end() || was->second.rgb == is.colors.at(id).rgb) {
+      continue;
+    }
+    Row& row = out.add(ChangeKind::Color, ChangeSeverity::Edit, is.colors.at(id).subject,
+                       "changed (" + colorText(was->second.rgb) + " to " +
+                           colorText(is.colors.at(id).rgb) + ")",
+                       Group::Colors, i, "color");
+    row.entry.color = id;
+    withEdits(row, editsOf(context, id));
+  }
+
+  // ---- the shapes
+  const std::size_t shapesFrom = out.rows.size();
+  compareList(
+      base.shapeIds, is.shapeIds,
+      [&](Id id, std::size_t at) {
+        out.add(ChangeKind::ShapeAdded, ChangeSeverity::Edit, is.shapes.at(id).subject, "added",
+                Group::Shapes, at, "shape")
+            .entry.shape = id;
+      },
+      [&](Id id, std::size_t at) {
+        out.add(ChangeKind::ShapeRemoved, ChangeSeverity::Edit, base.shapes.at(id).subject,
+                "removed", Group::Shapes, at, "shape");
+      });
+  for (std::size_t i = 0; i < is.shapeIds.size(); i++) {
+    const Id id = is.shapeIds[i];
+    if (const auto was = base.shapes.find(id); was != base.shapes.end()) {
+      compareShape(out, id, i, was->second, is.shapes.at(id), context);
+    }
+  }
+  // the pictures the file holds: told by the shapes that show them; a
+  // difference none of them told has an entry of its own
+  if (base.pictures != is.pictures &&
+      std::none_of(out.rows.begin() + static_cast<std::ptrdiff_t>(shapesFrom), out.rows.end(),
+                   [](const Row& r) {
+                     return r.entry.kind == ChangeKind::Images ||
+                            r.entry.kind == ChangeKind::Border ||
+                            r.entry.kind == ChangeKind::ShapeAdded ||
+                            r.entry.kind == ChangeKind::ShapeRemoved;
+                   })) {
+    out.add(ChangeKind::Images, ChangeSeverity::Edit, "Pictures", "changed", Group::Pictures, 0);
+  }
+
+  // ---- the rod sets
+  compareList(
+      base.rodSetIds, is.rodSetIds,
+      [&](Id id, std::size_t at) {
+        out.add(ChangeKind::RodSets, ChangeSeverity::Edit, is.rodSets.at(id).subject, "added",
+                Group::RodSets, at, "rod set");
+      },
+      [&](Id id, std::size_t at) {
+        out.add(ChangeKind::RodSets, ChangeSeverity::Edit, base.rodSets.at(id).subject, "removed",
+                Group::RodSets, at, "rod set");
+      });
+  for (std::size_t i = 0; i < is.rodSetIds.size(); i++) {
+    const Id id = is.rodSetIds[i];
+    const auto was = base.rodSets.find(id);
+    if (was != base.rodSets.end() && was->second.text != is.rodSets.at(id).text) {
+      out.add(ChangeKind::RodSets, ChangeSeverity::Edit, is.rodSets.at(id).subject, "changed",
+              Group::RodSets, i, "rod set");
+    }
+  }
+
+  // ---- the problems
+  compareList(
+      base.problemIds, is.problemIds,
+      [&](Id id, std::size_t at) {
+        const ProblemBase& p = is.problems.at(id);
+        const bool game = context.live != nullptr && context.live->contains(id);
+        const bool results = p.results.saved != 0 || p.results.state != ProblemState::Unsolved;
+        std::string text = "added";
+        if (p.results.saved != 0) {
+          text += ", with " + counted(p.results.saved, "solution") + " found";
+        } else if (p.results.state == ProblemState::Solved) {
+          text += ", and solved";
+        } else if (results) {
+          text += ", with a solve under way";
+        }
+        out.add(ChangeKind::ProblemAdded,
+                game || results ? ChangeSeverity::Lost : ChangeSeverity::Edit, p.subject,
+                std::move(text), Group::Problems, at, "problem")
+            .entry.problem = id;
+        // (its game has a line of its own, with its moves)
+        compareGame(out, id, at, p.subject, context);
+      },
+      [&](Id id, std::size_t at) {
+        const ProblemBase& p = base.problems.at(id);
+        std::vector<std::string> has;
+        if (p.results.saved != 0) {
+          has.push_back("its " + counted(p.results.saved, "solution"));
+        }
+        if (context.file != nullptr) {
+          if (const auto game = context.file->find(id); game != context.file->end()) {
+            has.push_back(game->second.moves >= 0
+                              ? "its game of " +
+                                    counted(static_cast<std::uint64_t>(game->second.moves), "move")
+                              : std::string("its game"));
+          }
+        }
+        out.add(ChangeKind::ProblemRemoved,
+                has.empty() ? ChangeSeverity::Edit : ChangeSeverity::Removed, p.subject,
+                has.empty() ? std::string("removed")
+                            : "removed (the saved file has " + joined(has) + ")",
+                Group::Problems, at, "problem");
+      });
+  for (std::size_t i = 0; i < is.problemIds.size(); i++) {
+    const Id id = is.problemIds[i];
+    if (const auto was = base.problems.find(id); was != base.problems.end()) {
+      const auto seen = now.seen.find(id);
+      compareProblem(out, id, i, was->second, is.problems.at(id),
+                     seen != now.seen.end() ? seen->second : SolutionsSeen{}, now.arrangements,
+                     context);
+    }
+  }
+
+  // ---- the notes, the lists' order, the rest
+  if (base.notes != is.notes) {
+    out.add(ChangeKind::Notes, ChangeSeverity::Edit, "Notes", "changed", Group::Notes, 0);
+  }
+  const std::array<std::pair<const char*, bool>, 4> orders{{
+      {"Colors", reordered(base.colorIds, is.colorIds)},
+      {"Shapes", reordered(base.shapeIds, is.shapeIds)},
+      {"Rod sets", reordered(base.rodSetIds, is.rodSetIds)},
+      {"Problems", reordered(base.problemIds, is.problemIds)},
+  }};
+  for (std::size_t i = 0; i < orders.size(); i++) {
+    if (orders[i].second) {
+      out.add(ChangeKind::Order, ChangeSeverity::Minor, orders[i].first, "reordered", Group::Order,
+              i);
+    }
+  }
+  if (base.rest != is.rest) {
+    out.add(ChangeKind::Other, ChangeSeverity::Edit, "Puzzle", "other parts of the file changed",
+            Group::Other, 0);
+  }
+
+  // what would be lost first, then what Save removes, the edits, the minor
+  // ones; each by the file's order of the parts, a part's entries as made
+  std::stable_sort(out.rows.begin(), out.rows.end(), [](const Row& a, const Row& b) {
+    if (a.entry.severity != b.entry.severity) {
+      return a.entry.severity < b.entry.severity;
+    }
+    if (a.group != b.group) {
+      return a.group < b.group;
+    }
+    return a.at < b.at;
+  });
+  std::vector<Row> rows = rowsMadeOne(std::move(out.rows));
+
+  UnsavedChanges list;
+  const std::size_t limit = std::min(context.query.limit, kMaxChangeLimit);
+  for (std::size_t i = 0; i < rows.size(); i++) {
+    if (i >= limit) {
+      list.more++;
+      list.moreLost += rows[i].entry.severity == ChangeSeverity::Lost ? 1 : 0;
+      continue;
+    }
+    UnsavedChange& e = rows[i].entry;
+    e.subject = capped(std::move(e.subject), kMaxChangeSubject);
+    e.text = capped(std::move(e.text), kMaxChangeText - rows[i].suffix.size()) + rows[i].suffix;
+    list.entries.push_back(std::move(e));
+  }
+  return list;
+}
+
+}  // namespace sl::app

@@ -19,6 +19,7 @@
 #include <cstddef>
 #include <limits>
 #include <memory>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -104,6 +105,10 @@ class Voxel {
     SL_ASSERT(p < voxels_);
     return space_[p];
   }
+
+  /// Every cell value, by index: for what reads them all at once (the
+  /// hash of a shape's cells, app/unsaved_changes.cpp).
+  [[nodiscard]] std::span<const VoxelType> cells() const { return space_; }
 
   /// Sets a cell. An emptied cell loses its goal mark, and a cell that was
   /// empty does not get an old goal mark back.

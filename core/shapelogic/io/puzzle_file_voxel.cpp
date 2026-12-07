@@ -295,21 +295,26 @@ std::unique_ptr<Voxel> readVoxel(const XmlElement& e, GridType gt) {
   return v;
 }
 
-void writeVoxel(XmlWriter& xml, const Voxel& v) {
+void writeVoxel(XmlWriter& xml, const Voxel& v, bool whole) {
   xml.newTag("voxel");
 
   xml.newAttrib("x", v.getX());
   xml.newAttrib("y", v.getY());
   xml.newAttrib("z", v.getZ());
 
-  if (v.getHx() != 0) {
-    xml.newAttrib("hx", v.getHx());
-  }
-  if (v.getHy() != 0) {
-    xml.newAttrib("hy", v.getHy());
-  }
-  if (v.getHz() != 0) {
-    xml.newAttrib("hz", v.getHz());
+  // (`whole` false leaves out the hotspot here and the cells below, and
+  // nothing else: whatever else a shape's element comes to hold is in the
+  // text the document's comparison with its saved state hashes)
+  if (whole) {
+    if (v.getHx() != 0) {
+      xml.newAttrib("hx", v.getHx());
+    }
+    if (v.getHy() != 0) {
+      xml.newAttrib("hy", v.getHy());
+    }
+    if (v.getHz() != 0) {
+      xml.newAttrib("hz", v.getHz());
+    }
   }
 
   if (v.getWeight() != 1) {
@@ -384,6 +389,11 @@ void writeVoxel(XmlWriter& xml, const Voxel& v) {
 
   for (const auto& [name, value] : v.getExtraAttributes()) {
     xml.newAttrib(name, value);
+  }
+
+  if (!whole) {
+    xml.endTag("voxel");
+    return;
   }
 
   std::string cells;

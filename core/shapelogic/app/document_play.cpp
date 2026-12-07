@@ -65,6 +65,17 @@ io::PlayGames Document::liveGames() const {
   return games;
 }
 
+std::map<Id, LiveGame> Document::liveGameDigests() const {
+  std::map<Id, LiveGame> games;
+  for (const Id id : ids_.problems) {
+    const auto it = play_.find(id);
+    if (it != play_.end()) {
+      games[id] = LiveGame{textHash(it->second.text), it->second.moves, it->second.at};
+    }
+  }
+  return games;
+}
+
 bool Document::playSaved(Id problem) const {
   const auto live = play_.find(problem);
   if (!playFile_) {
@@ -118,12 +129,14 @@ Result<bool> Document::setPlayState(Id problem, std::optional<PlayGame> game) {
       return false;
     }
     play_.erase(it);
+    playSends_++;
     return true;
   }
   if (it != play_.end() && it->second == *game) {
     return false;
   }
   play_[problem] = std::move(*game);
+  playSends_++;
   return true;
 }
 

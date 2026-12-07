@@ -715,6 +715,12 @@ void Problem::assignSolutionIds() {
   touchSolutions();
 }
 
+void Problem::setSolutionDisassembly(unsigned int sol, Separation disasm) {
+  SL_ASSERT(sol < solutions_.size());
+  solutions_[sol].setDisassembly(std::move(disasm));
+  solutions_[sol].setDisassemblyStamp(nextSolutionId_++);
+}
+
 void Problem::removeSolution(unsigned int sol) {
   SL_ASSERT(sol < solutions_.size());
   solutions_.erase(solutions_.begin() + sol);

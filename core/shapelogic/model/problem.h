@@ -394,8 +394,10 @@ class Problem {
     SL_ASSERT(sol < solutions_.size());
     return solutions_[sol];
   }
-  /// The id the newest saved solution got (Solution::getId()); 0 before
-  /// the first. Ids only grow and are never reused within a problem.
+  /// The newest id the problem gave: to a saved solution (Solution::getId()),
+  /// or to a disassembly set afterwards (setSolutionDisassembly); 0 before
+  /// the first. Ids only grow and are never reused within a problem, so a
+  /// solution whose id is above an earlier lastSolutionId() was added since.
   [[nodiscard]] std::uint64_t lastSolutionId() const { return nextSolutionId_ - 1; }
   /// A counter that moves with every change of the saved list (a solution
   /// added, removed, moved by a sort, or the pieces of the solutions
@@ -445,6 +447,13 @@ class Problem {
   /// The same, numbered with the current assembly and solution counts.
   void addSolution(Assembly assm, Separation disasm, unsigned int pos = 0xFFFFFFFF);
   void addSolution(Assembly assm, SeparationInfo disasm, unsigned int pos = 0xFFFFFFFF);
+
+  /// Sets the full disassembly of a saved solution in place of whatever it
+  /// had (an analysis's result), and stamps it with a new id of the
+  /// problem's (Solution::getDisassemblyStamp), so that the solution reads
+  /// as changed though its own id stays. The list itself is as it was
+  /// (solutionsVersion() does not move).
+  void setSolutionDisassembly(unsigned int sol, Separation disasm);
 
   /// Removes one saved solution.
   void removeSolution(unsigned int sol);

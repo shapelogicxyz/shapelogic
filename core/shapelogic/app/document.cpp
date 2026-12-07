@@ -37,7 +37,9 @@ namespace sl::app {
 // ---- construction and files ---------------------------------------------------------
 
 Document::Document(GridKind grid, DocumentSettings settings)
-    : Document(std::make_unique<Puzzle>(GridType(grid)), settings) {}
+    : Document(std::make_unique<Puzzle>(GridType(grid)), settings) {
+  origin_ = ChangeOrigin::New;
+}
 
 Document::Document(std::unique_ptr<Puzzle> puzzle, DocumentSettings settings)
     : puzzle_(std::move(puzzle)), settings_(settings) {
@@ -51,6 +53,9 @@ Document::Document(std::unique_ptr<Puzzle> puzzle, DocumentSettings settings)
   if (sliding::isSliding(*puzzle_)) {
     boardsAbovePieces();
   }
+  // the document as read is its saved state (the factories that make
+  // another kind of document say which: origin_)
+  takeBase(ChangeOrigin::Opened);
 }
 
 Document::Document(Document&&) noexcept = default;
@@ -100,6 +105,7 @@ Result<std::pair<Document, Id>> Document::importPaused(const std::filesystem::pa
   Document d(std::make_unique<Puzzle>(std::move(ps->puzzle)), settings);
   // a new, untitled puzzle: it is not saved anywhere yet
   d.solveDirty_ = true;
+  d.origin_ = ChangeOrigin::ImportedPaused;
   const Id problem = d.ids_.problems[ps->problem];
   return std::pair<Document, Id>(std::move(d), problem);
 }
@@ -115,6 +121,7 @@ Result<Document> Document::importBytes(ImportFormat format, std::string_view byt
   // no file name: the source is another format, which Save must not write
   // over (cb_Load_Ps3d's setFileName("") and changed = true)
   d.solveDirty_ = true;
+  d.origin_ = ChangeOrigin::Imported;
   return d;
 }
 
@@ -137,6 +144,7 @@ Result<Document> Document::convertGrid(GridKind target) const {
   }
   Document d(std::make_unique<Puzzle>(std::move(*p)), settings_);
   d.solveDirty_ = true;
+  d.origin_ = ChangeOrigin::Converted;
   // the games go with their problems, by place; no file holds them
   d.playFile_ = std::map<Id, FileGame>{};
   for (unsigned int i = 0; i < ids_.problems.size() && i < d.ids_.problems.size(); i++) {
@@ -235,9 +243,82 @@ Result<void> Document::save(const std::filesystem::path& path) {
   filePlayFromLive();
   cleanStamp_ = currentStamp();
   solveDirty_ = false;
+  // what was written is the saved state now
+  takeBase(ChangeOrigin::Opened);
   revision_++;
   lastChange_ = ChangeSet{};
   return {};
+}
+
+void Document::markUnsaved() {
+  solveDirty_ = true;
+  playFile_.reset();
+  // the copy's changes against its file are not known
+  base_.reset();
+  origin_ = ChangeOrigin::RescuedUnknown;
+  edits_.clear();
+  changesKept_.reset();
+}
+
+// ---- what changed since the save (unsaved_changes.h) ---------------------------------
+
+ChangeIds Document::changeIds() const {
+  return ChangeIds{ids_.shapes, ids_.colors, ids_.problems, ids_.rodSets};
+}
+
+void Document::takeBase(ChangeOrigin origin) {
+  // (no run is active: at construction there is none, and a save is
+  // refused while one is)
+  base_ = changeBaseOf(*puzzle_, changeIds());
+  origin_ = origin;
+  edits_.clear();
+  changesKept_.reset();
+}
+
+UnsavedChanges Document::unsavedChanges(const ChangeQuery& query) const {
+  const unsigned int limit = std::min(query.limit, kMaxChangeLimit);
+  // what the answer follows: every command and every end of a run is a
+  // revision; a run's solutions come without one, and a game sent too
+  std::vector<std::uint64_t> versions;
+  versions.reserve(ids_.problems.size());
+  for (unsigned int i = 0; i < ids_.problems.size(); i++) {
+    versions.push_back(readProblem(i, [](const Problem& pr) { return pr.solutionsVersion(); }));
+  }
+  if (changesKept_ && changesKept_->revision == revision_ &&
+      changesKept_->playSends == playSends_ && changesKept_->limit == limit &&
+      changesKept_->solutionsVersions == versions) {
+    return changesKept_->answer;
+  }
+  UnsavedChanges list;
+  if (!base_) {
+    list.entries.push_back(unknownChanges());
+  } else {
+    const ChangeIds ids = changeIds();
+    const ChangeState now =
+        changeStateOf(*puzzle_, ids, &*base_, [this, &ids](unsigned int index, std::uint64_t mark) {
+          return readProblem(index, [this, &ids, index, mark](const Problem& pr) {
+            return problemNow(*puzzle_, pr, index, ids, mark);
+          });
+        });
+    const std::map<Id, LiveGame> live = liveGameDigests();
+    // (the file's games are known whenever the base is)
+    const std::map<Id, FileGame> none;
+    ChangeContext context;
+    context.live = &live;
+    context.file = playFile_ ? &*playFile_ : &none;
+    context.edits = &edits_;
+    context.query.limit = limit;
+    list = compareChanges(*base_, now, context);
+  }
+  list.origin = origin_;
+  list.dirty = dirty() || playUnsaved();
+  // "as it was saved" is said of a state a file holds (or a new puzzle's):
+  // an import or a conversion is dirty with nothing listed, and no file has it
+  const bool held = origin_ == ChangeOrigin::Opened || origin_ == ChangeOrigin::New ||
+                    origin_ == ChangeOrigin::Rescued;
+  list.sameAsSaved = held && list.dirty && list.entries.empty() && list.more == 0;
+  changesKept_ = ChangesKept{revision_, playSends_, limit, std::move(versions), list};
+  return list;
 }
 
 Result<std::string> Document::saveBytes() const {
@@ -396,6 +477,23 @@ void Document::StepGuard::commit(std::uint32_t what) {
   // with what the command's helpers reported (shapeChanged, syncSliding):
   // undo and redo tell it again
   s.what |= what | doc_.lastChange_.what;
+  // the parts the command named, each once a step (the edit counts)
+  const auto named = [&s](Id id) {
+    if (std::find(s.ids.begin(), s.ids.end(), id) == s.ids.end()) {
+      s.ids.push_back(id);
+    }
+  };
+  for (const Id id : doc_.lastChange_.shapes) {
+    named(id);
+  }
+  for (const Id id : doc_.lastChange_.problems) {
+    named(id);
+  }
+  for (std::size_t i = first_; i < s.parts.size(); i++) {
+    if (s.parts[i].kind == SnapshotKind::Color && s.parts[i].index < doc_.ids_.colors.size()) {
+      named(doc_.ids_.colors[s.parts[i].index]);
+    }
+  }
   if (!grouped_) {
     if (saved) {
       doc_.pushStep(std::move(s));
@@ -626,6 +724,10 @@ void Document::swapIn(Snapshot& s) {
 void Document::pushStep(Step step) {
   step.stamp = ++stamps_;
   step.count();
+  // one more edit of each part the step's commands named
+  for (const Id id : step.ids) {
+    edits_[id]++;
+  }
   undo_.push_back(std::move(step));
   redo_.clear();
   dropOldestSteps();
@@ -655,6 +757,9 @@ Result<void> Document::undo() {
   for (auto it = step.parts.rbegin(); it != step.parts.rend(); ++it) {
     swapIn(*it);
   }
+  for (const Id id : step.ids) {
+    edits_[id]--;
+  }
   const std::uint32_t what = step.what;
   redo_.push_back(std::move(step));
   lastChange_ = ChangeSet{};
@@ -677,6 +782,9 @@ Result<void> Document::redo() {
   redo_.pop_back();
   for (Snapshot& s : step.parts) {
     swapIn(s);
+  }
+  for (const Id id : step.ids) {
+    edits_[id]++;
   }
   const std::uint32_t what = step.what;
   // the step holds the state before it again, which may be the larger one
@@ -1455,7 +1563,7 @@ bool Document::poll() {
         }
         for (auto& [sol, separation] : a.takeResults()) {
           if (const auto found = at.find(sol); found != at.end()) {
-            pr.getSavedSolution(found->second).setDisassembly(std::move(separation));
+            pr.setSolutionDisassembly(found->second, std::move(separation));
           }
         }
         results = true;

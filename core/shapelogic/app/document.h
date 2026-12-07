@@ -26,6 +26,7 @@
 #include "shapelogic/app/playback.h"
 #include "shapelogic/app/queries.h"
 #include "shapelogic/app/shape_tools.h"
+#include "shapelogic/app/unsaved_changes.h"
 #include "shapelogic/base/error.h"
 #include "shapelogic/base/solve_state.h"
 #include "shapelogic/grid/grid_type.h"
@@ -260,11 +261,10 @@ class Document {
   Result<std::string> saveBytes() const;
   /// Marks the document as holding changes no file has (a rescue copy
   /// reopened after the engine died): dirty until it is saved. The file's
-  /// games are not known then, so every live game counts as unsaved.
-  void markUnsaved() {
-    solveDirty_ = true;
-    playFile_.reset();
-  }
+  /// games are not known then, so every live game counts as unsaved, and
+  /// neither is the saved state: unsavedChanges() answers the one entry that
+  /// says so (ChangeOrigin::RescuedUnknown).
+  void markUnsaved();
   /// What opening the file changed and said (the original's load
   /// message), to tell the user. Empty mostly.
   [[nodiscard]] const std::string& openNotice() const { return openNotice_; }
@@ -281,6 +281,16 @@ class Document {
   [[nodiscard]] bool dirty() const;
   /// What the last successful command changed.
   [[nodiscard]] const ChangeSet& lastChange() const { return lastChange_; }
+  /// How the document differs from its saved state (unsaved_changes.h): the
+  /// file as opened or last saved, or what the document began as (a new
+  /// puzzle, an import, a conversion; the list's origin says which). Worked
+  /// out when asked, by comparing the document with the digest it took of
+  /// that state (the base), the live games with the file's; undone edits
+  /// list nothing. Allowed while solving: a problem being solved is read
+  /// under its solve's lock, its new solutions counted by their ids. The
+  /// answer is kept until the document, a problem's solutions or a game
+  /// changes.
+  [[nodiscard]] UnsavedChanges unsavedChanges(const ChangeQuery& query = {}) const;
 
   [[nodiscard]] const DocumentSettings& settings() const { return settings_; }
   /// Changes the settings; a smaller undo depth drops the oldest steps.
@@ -846,6 +856,14 @@ class Document {
   [[nodiscard]] io::PlayGames liveGames() const;
   /// Whether a problem's live game is the file's (playUnsaved, playStates).
   [[nodiscard]] bool playSaved(Id problem) const;
+  /// The live games as the list compares them (unsavedChanges): each one's
+  /// text hashed as the file's games are.
+  [[nodiscard]] std::map<Id, LiveGame> liveGameDigests() const;
+  /// Takes the base anew: the document as it is now is its saved state
+  /// (at construction and after a save), the edit counts back to none.
+  void takeBase(ChangeOrigin origin);
+  /// The ids of the parts, by place, for the digests.
+  [[nodiscard]] ChangeIds changeIds() const;
   Id newId() { return nextId_++; }
 
   // the guards of decision 0011
@@ -1022,15 +1040,34 @@ class Document {
   /// its entry while its id is out of the document, left out of writes and
   /// of playUnsaved, so the undo that brings it back brings its game.
   std::map<Id, PlayGame> play_;
-  /// A game as the file has it: its text's hash and its count of moves.
-  struct FileGame {
-    std::uint64_t hash = 0;
-    std::int64_t moves = -1;
-    bool operator==(const FileGame&) const = default;
-  };
   /// The file's games by problem id (none: no game), from the reader and
   /// set from play_ by save; std::nullopt when not known (markUnsaved).
   std::optional<std::map<Id, FileGame>> playFile_ = std::map<Id, FileGame>{};
+  /// How many calls of setPlayState changed a game: with the revision and
+  /// the solutions' versions, what an answer of unsavedChanges() is kept by.
+  std::uint64_t playSends_ = 0;
+
+  /// The digest of the saved state the document is compared with
+  /// (unsavedChanges); none when that state is not known (markUnsaved).
+  /// Taken at construction and by save, never while anything runs.
+  std::optional<ChangeBase> base_;
+  /// What the saved state is.
+  ChangeOrigin origin_ = ChangeOrigin::Opened;
+  /// The edits of each shape, problem and color that can be undone back to
+  /// the saved state, by id: a command's step adds one for each id it
+  /// named, its undo takes it off, its redo adds it again; a new base
+  /// clears them. Negative past the saved state. A decoration of the list
+  /// ("3 edits"), never what decides an entry.
+  std::map<Id, std::int32_t> edits_;
+  /// The last answer of unsavedChanges() and what it was worked out from.
+  struct ChangesKept {
+    std::uint64_t revision = 0;
+    std::uint64_t playSends = 0;
+    unsigned int limit = 0;
+    std::vector<std::uint64_t> solutionsVersions;
+    UnsavedChanges answer;
+  };
+  mutable std::optional<ChangesKept> changesKept_;
 
   /// One solve per problem, by problem id; destroyed before the puzzle.
   std::map<Id, std::unique_ptr<SolveSession>> sessions_;

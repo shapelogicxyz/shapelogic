@@ -194,7 +194,7 @@ Files in `core/shapelogic/io/`:
 - `gzip_file.{h,cpp}`: whole files through zlib (level 9) and the same in memory (`gzipCompress`, `gunzipIfCompressed`: the one inflate, to 256 MiB at most, a stream cut short refused; `readMaybeGzipFile` is `readPlainFile` and it); `writeFileWhole`, `writeFileStreamed`, `replaceWith`, `saveTarget`, `syncDescriptor`, `syncFolder`.
 - `imports.h`, `ps3d_file.cpp`, `scad_file.cpp`: other programs' files (decision 0017): `readPuzzleSolver3D`, `readPuzzlecad`, `writePuzzlecad` (puzzlecad's `burr_plate`) and `puzzlecadRefusal` (every caller's refusals), line for line the original's loaders; `kMaxImportCells`.
 - `paused_solve.{h,cpp}`: the paused solve file (`.slsolve`, the original's BTSOLVE2), both ways, streamed; `readPausedSolve`, the one reader (a file's stream or bytes'), each section held to what is left of the file.
-- `puzzle_file.{h,cpp}`: `loadPuzzle`, `parsePuzzle`, `readPuzzle`, `savePuzzle`, `writePuzzle`: the `<puzzle>` around its elements.
+- `puzzle_file.{h,cpp}`: `loadPuzzle`, `parsePuzzle`, `readPuzzle`, `savePuzzle`, `writePuzzle`: the `<puzzle>` around its elements; and the parts of the file as text, by the writers themselves (`problemText` by `ProblemPart`, under the document's ids with `PlaceNames`; `shapeAttributesText`, `trayText`, `rodSetText`, `notesText`, `restText`), which the document hashes to compare itself with its saved state (`app/unsaved_changes.h`).
 - `puzzle_file_internal.h`: what the element files share (internal): the model's write access, `Keeper`, the slot enums, the bounds on a file's numbers (`kMaxFileCoordinate`, `kMaxSlideDepth`; a tree's depth is the model's `kMaxSeparationDepth`), each element's reader and writer.
 - `puzzle_file_{voxel,solution,problem,tray}.cpp`: one element each, its reader, its writer and its known attributes (`_problem` with stacking, slide marks, rod sets and `giveUids`).
 - `xml_document.{h,cpp}`: the tree built from the parser, within `XmlLimits` (16 million elements, 4096 attributes an element, 5000 levels), and a tree written back.
@@ -395,7 +395,7 @@ Files in `core/shapelogic/app/`:
 - `document.{h,cpp}`: `Document` (`slideCarryPlan` for `sliding.resumeAdvice`): the puzzle, ids, revision, dirty flag, undo history, the queries, solving, analyses, files, playback and explorers; each kind's own commands are its friends `SlidingEdits`, `TrayEdits` and `StackingEdits` (below), which only their engine methods and tests include.
 - `document_commands.cpp`: the editing commands, from the original GUI's callbacks; what each tells of its change is audited against what the saved file shows changed (`tests/unit/app/test_change_audit.cpp`, which finds the commands in `document.h` and the three kinds' headers: a new one gets its row there), and a call that changes nothing leaves no step and no revision.
 - `document_play.cpp`: the Play tab's games held by the document (decision 0039, amended): `setPlayState`, `playStates`, `playUnsaved`; the live games beside the problems (`play_`) and the file's games they are compared with (`playFile_`: a hash and a count each), the live ones given to the writers (`liveGames`, `io::PlayGames`).
-- `document_internal.h`: the undo steps, a run's among them (internal to `document*.cpp`): a step holds what its command changed (`touchProblemSettings` where no solution changes: the problem without them), and the steps are kept to the depth and to `DocumentSettings::undoBytes` (512 MiB; the newest always stays); the commands' shared forms (`editShapeField`, `editProblemField`, `moveInList`).
+- `document_internal.h`: the undo steps, a run's among them (internal to `document*.cpp`): a step holds what its command changed (`touchProblemSettings` where no solution changes: the problem without them) and the ids it named (`Step::ids`: the edit counts of the list of changes), and the steps are kept to the depth and to `DocumentSettings::undoBytes` (512 MiB; the newest always stays); the commands' shared forms (`editShapeField`, `editProblemField`, `moveInList`).
 - `document_sliding.cpp`, `sliding_edits.h`: the sliding commands (decision 0014), `SlidingEdits`: start/goal shapes, starts and goals, stamps, layouts; and what the generic commands do for a sliding puzzle (its problems following an edited board, `syncSliding`).
 - `document_stacking.cpp`, `stacking_edits.h`: the stacking commands (decision 0015), `StackingEdits`: rod sets, disc sizes, stacks; and the generic commands' stacking parts (`refuseOnStacking`, a new disc, the shared saved searches).
 - `document_tilted.cpp`, `tray_edits.h`: a document with a tilted tray (decision 0045): its queries (`Document::trayLayout`, `trayPlacements`, `fitsTray`) and its commands, `TrayEdits` (the tray, its walls, the trying of every placement).
@@ -407,6 +407,7 @@ Files in `core/shapelogic/app/`:
 - `shape_tools.{h,cpp}`: the tool tabs' tasks per grid (`isNudge` the one test of a nudge) and the grid editor's cell tools.
 - `solve_setup.{h,cpp}`: `solveRefusal` and `prepareShapesForSolving`, the Document's rules before a solve, which the Python module and the CLI's `--save` call too.
 - `tray_board.h`: a tilted tray's board and the pieces on it (`fillTrayBoard`, `onTray`, `keepOnTray`, `fitToTray`; internal, defined in `document_tilted.cpp`).
+- `unsaved_changes.{h,cpp}`: what changed since the save (`Document::unsavedChanges`): `ChangeBase`, a digest of each part of the saved state by the document's ids (the writer's text of the part hashed, a shape's cells from the voxel's bytes, a problem's solutions by their ids and disassembly stamps), `changeStateOf` and `compareChanges`, the list of how the document differs from it: its kinds, severities, words, the rows made one, the limit and the caps.
 
 Rules (decisions 0011, 0014, 0015, 0027, 0033, 0039, 0044, 0045):
 - The owner calls the document from one thread. A command checks first and
@@ -439,6 +440,14 @@ Rules (decisions 0011, 0014, 0015, 0027, 0033, 0039, 0044, 0045):
   the move shown aside), the file's taken at construction and set by a
   save, unknown after `markUnsaved`. A removed problem keeps its game for
   the undo that brings it back.
+- The list of unsaved changes is a comparison, never a log: `unsavedChanges()`
+  sets the document against the base taken when it was opened, made or
+  saved (`takeBase`), so no command tells it anything and an undo back to
+  the saved state lists nothing. It is empty exactly when the file would be
+  the same, a shape's hotspot and the move a game shows aside (the change
+  audit proves it over every command; `test_puzzle_file.cpp` that the texts
+  hashed are the whole elements). A disassembly set in place stamps its
+  solution (`Problem::setSolutionDisassembly`), or the list would miss it.
 - Stacking: since decision 0044 each problem's uid names its search folder,
   so copies have their own. Two problems share one only when both were
   paused before uids with the same rules and stacks; then one run at a time

@@ -17,6 +17,7 @@ add_library(sl_core STATIC
   shapelogic/app/queries.cpp
   shapelogic/app/shape_tools.cpp
   shapelogic/app/solve_setup.cpp
+  shapelogic/app/unsaved_changes.cpp
   shapelogic/base/assert.cpp
   shapelogic/base/base64.cpp
   shapelogic/base/compress.cpp

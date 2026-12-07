@@ -1,0 +1,359 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+/// @file
+/// What changed since the document was saved or opened: the base, a small
+/// digest of each part of the saved state, and the list of how the document
+/// differs from it (Document::unsavedChanges). The list is worked out by
+/// comparing two states when it is asked for, never from a log of the
+/// commands: a command cannot forget to tell it, an undo back to the saved
+/// state lists nothing, and nothing grows with the session.
+///
+/// The digests of what the file writes as text hash that text, made by the
+/// file writer's own code (shapelogic/io/puzzle_file.h: problemText,
+/// shapeAttributesText and the others), so that a field the file comes to
+/// hold is compared without a line here. The cells of a shape are hashed
+/// from the voxel's bytes, and the solutions of a problem are told by their
+/// ids, which a problem never gives twice.
+
+#include "shapelogic/model/problem.h"
+#include "shapelogic/model/puzzle.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <span>
+#include <string>
+#include <vector>
+
+namespace sl::app {
+
+/// A stable runtime id of a shape, color, problem or rod set (document.h).
+using Id = std::uint64_t;
+
+/// What an entry of the list is about.
+enum class ChangeKind : std::uint8_t {
+  Solutions,         ///< solutions the saved file does not have
+  Solve,             ///< what a solve found beside them: its state and counts
+  Search,            ///< a paused or running search (stage 4)
+  Game,              ///< a game played by hand that the file does not have
+  GameRemoved,       ///< the file's game set aside
+  Disassemblies,     ///< solutions taken apart, or their take-aparts removed
+  SolutionsRemoved,  ///< solutions of the file removed
+  ProblemAdded,
+  ProblemRemoved,
+  Problem,           ///< its name, pieces, result, groups, color rules
+  Layout,            ///< a sliding problem's starts and goals, a stacking one's stacks
+  SolverSettings,    ///< the Solver tab's settings stored with a problem
+  ShapeAdded,
+  ShapeRemoved,
+  Shape,             ///< its cells, name, weight, color
+  Images,            ///< the pictures a shape shows
+  Border,            ///< a board's border
+  ColorAdded,
+  ColorRemoved,
+  Color,
+  Notes,
+  Tray,
+  RodSets,
+  Order,             ///< a list in another order
+  Other,             ///< whatever else the file holds
+};
+
+/// What Don't Save, or Save, does to what an entry names.
+enum class ChangeSeverity : std::uint8_t {
+  Lost,     ///< Don't Save throws away what took computing or playing
+  Removed,  ///< Save takes it out of the file
+  Edit,
+  Minor,    ///< only an order, or a number
+};
+
+/// What the saved state is, told with the list.
+enum class ChangeOrigin : std::uint8_t {
+  Opened,          ///< the file as opened or last saved
+  New,             ///< a new, empty puzzle: the list is what was added
+  Imported,        ///< another program's file: no ShapeLogic file holds it yet
+  Converted,       ///< converted to another grid: the file holds the puzzle it was
+  ImportedPaused,  ///< opened from a paused solve file
+  Rescued,         ///< a rescue copy, with the base it carried (stage 5)
+  RescuedUnknown,  ///< a rescue copy without one: the changes are not known in detail
+};
+
+/// One line of the list: the front end shows "subject: text" and works
+/// nothing out.
+struct UnsavedChange {
+  ChangeKind kind = ChangeKind::Other;
+  ChangeSeverity severity = ChangeSeverity::Edit;
+  /// What it is about, as the lists name it: "Problem “Board 1”", "Shape
+  /// S3", "Notes"; of several entries made one, "12 shapes".
+  std::string subject;
+  /// What changed: "1 solution found (212 moves)", "cells and name changed".
+  std::string text;
+  /// The parts it is about that the document still has; 0 for none.
+  Id problem = 0;
+  Id shape = 0;
+  Id color = 0;
+  /// How many edits of the part can be undone back to the saved state
+  /// (Document's undo steps); 0 when none or not known.
+  std::int32_t edits = 0;
+  /// A game's count of moves; -1 when not known or no game's entry.
+  std::int64_t moves = -1;
+  /// A search's folders and their bytes (stage 4).
+  std::vector<std::string> folders;
+  std::uint64_t bytes = 0;
+
+  bool operator==(const UnsavedChange&) const = default;
+};
+
+/// The list: how the document differs from its saved state.
+struct UnsavedChanges {
+  /// The entries, at most ChangeQuery::limit: what would be lost first (by
+  /// problem), then what Save removes, the edits and the minor ones, each by
+  /// the lists' order.
+  std::vector<UnsavedChange> entries;
+  /// How many entries the limit left out, and how many of those are lost.
+  std::size_t more = 0;
+  std::size_t moreLost = 0;
+  ChangeOrigin origin = ChangeOrigin::Opened;
+  /// Document::dirty() or Document::playUnsaved().
+  bool dirty = false;
+  /// Dirty, and nothing differs: changes made and undone. Never of a state
+  /// no file holds (imported, converted, opened from a paused solve file).
+  bool sameAsSaved = false;
+
+  bool operator==(const UnsavedChanges&) const = default;
+};
+
+/// The most entries a list answers, and how many it answers when not told.
+inline constexpr unsigned int kMaxChangeLimit = 1000;
+inline constexpr unsigned int kDefaultChangeLimit = 100;
+/// The longest subject and text of an entry, in bytes; a longer one is cut
+/// and ends with "…".
+inline constexpr std::size_t kMaxChangeSubject = 80;
+inline constexpr std::size_t kMaxChangeText = 160;
+/// Entries of one kind in a row beyond this many are made one ("12 shapes
+/// added"); those that are lost stay apart.
+inline constexpr std::size_t kMaxChangeRow = 5;
+/// The new solutions whose moves a list reads at most: with more, it tells
+/// their count alone.
+inline constexpr std::uint64_t kMaxChangeMovesRead = 10000;
+
+/// What a list is asked with.
+struct ChangeQuery {
+  /// The most entries to answer (kMaxChangeLimit at most).
+  unsigned int limit = kDefaultChangeLimit;
+};
+
+// ---- the base ---------------------------------------------------------------------
+
+/// A game as the file has it: its text's hash and its count of moves.
+struct FileGame {
+  std::uint64_t hash = 0;
+  std::int64_t moves = -1;
+  bool operator==(const FileGame&) const = default;
+};
+
+/// A shape's digest.
+struct ShapeBase {
+  std::string subject;  ///< "Shape “Heart”", "Board B1"
+  /// The whole of it but its hotspot (a solve moves it): the hash of the
+  /// element the file writes without its cells (io::shapeAttributesText),
+  /// and of its size and cells.
+  std::uint64_t attributes = 0;
+  std::uint64_t cells = 0;
+  // what the list words a difference with
+  std::string name;           ///< the name the lists show
+  std::uint64_t rawName = 0;  ///< the name the file holds (a board's has its number)
+  int weight = 0;
+  int color = -1;
+  unsigned int diskSize = 0;
+  std::uint64_t images = 0;  ///< its picture stack
+  unsigned int imageCount = 0;
+  std::uint64_t imageBytes = 0;
+  std::uint64_t border = 0;
+
+  bool operator==(const ShapeBase&) const = default;
+};
+
+/// A color's digest.
+struct ColorBase {
+  std::string subject;  ///< "Color C2"
+  std::uint32_t rgb = 0;
+  bool operator==(const ColorBase&) const = default;
+};
+
+/// A rod set's digest: the hash of its <rodSet> (io::rodSetText).
+struct RodSetBase {
+  std::string subject;  ///< "Rod set R2"
+  std::uint64_t text = 0;
+  bool operator==(const RodSetBase&) const = default;
+};
+
+/// What a solve left in a problem. The solutions are not hashed: `list`
+/// names them by their ids, the stamps of their disassemblies and whether
+/// they hold one, in order, which tells every change a document makes of
+/// them (an id is never given twice, a solution is changed in place only by
+/// a take-apart, which stamps it, and by the edits of its problem's pieces,
+/// which the definition tells).
+struct ResultsBase {
+  /// The state and the counts: the hash of what the file writes of them
+  /// (io::kProblemCounts).
+  std::uint64_t counts = 0;
+  /// The assemblies a paused solve has still to take apart: how many, and
+  /// their numbers.
+  std::uint64_t pending = 0;
+  std::uint64_t list = 0;  ///< the solutions in order
+  std::uint64_t set = 0;   ///< the same whatever their order
+  std::uint64_t saved = 0;  ///< how many solutions are saved
+  std::uint64_t apart = 0;  ///< how many of them have their full disassembly
+  /// Problem::lastSolutionId(): a solution with a higher id was found since.
+  std::uint64_t mark = 0;
+  // what the list words a difference with
+  ProblemState state = ProblemState::Unsolved;
+  std::uint64_t assemblies = 0;
+  std::uint64_t solutions = 0;
+  std::uint64_t usedMs = 0;
+  std::uint64_t searched = 0;
+  std::uint64_t searchDepth = 0;
+
+  bool operator==(const ResultsBase&) const = default;
+};
+
+/// A problem's digest. The texts are written under the document's ids
+/// (io::PlaceNames), so a shape moved in its list changes no problem.
+struct ProblemBase {
+  std::string subject;  ///< "Problem “Board 1”", "Problem P2"
+  /// What defines it (io::kProblemDefinition), its starts, goals and stacks
+  /// (io::kProblemLayout) and its stored Solver settings
+  /// (io::kProblemSolverOptions): the hash of each.
+  std::uint64_t definition = 0;
+  std::uint64_t layout = 0;
+  std::uint64_t solverOptions = 0;
+  // what the list words a difference with
+  std::string name;
+  std::uint64_t pieces = 0;
+  std::uint64_t groups = 0;
+  std::uint64_t result = 0;
+  std::uint64_t colorRules = 0;
+  std::uint64_t start = 0;
+  std::uint64_t goal = 0;
+  std::uint64_t board = 0;  ///< a stacking problem's rod set
+  ResultsBase results;
+
+  bool operator==(const ProblemBase&) const = default;
+};
+
+/// The base: one digest per part of the document, keyed by the document's
+/// ids. It holds no cell, no solution and no game's text: its size follows
+/// the count of shapes, colors, problems and rod sets alone.
+struct ChangeBase {
+  std::vector<Id> shapeIds;
+  std::vector<Id> colorIds;
+  std::vector<Id> problemIds;
+  std::vector<Id> rodSetIds;
+  std::map<Id, ShapeBase> shapes;
+  std::map<Id, ColorBase> colors;
+  std::map<Id, ProblemBase> problems;
+  std::map<Id, RodSetBase> rodSets;
+  /// The pictures the file holds (those a shape shows): their ids and bytes.
+  std::uint64_t pictures = 0;
+  std::uint64_t notes = 0;  ///< io::notesText
+  std::uint64_t tray = 0;   ///< io::trayText; 0 without a tray
+  std::string trayWords;    ///< "10 by 8, tilt 1/2": what the list says of it
+  std::uint64_t rest = 0;   ///< io::restText
+
+  bool operator==(const ChangeBase&) const = default;
+};
+
+/// The ids of a document's parts, by place.
+struct ChangeIds {
+  std::span<const Id> shapes;
+  std::span<const Id> colors;
+  std::span<const Id> problems;
+  std::span<const Id> rodSets;
+};
+
+/// The new solutions of a problem, seen in the walk that digests its list:
+/// those whose id is above the base's mark.
+struct SolutionsSeen {
+  std::uint64_t added = 0;  ///< ids above the mark
+  std::uint64_t kept = 0;   ///< ids at or below it
+  /// Of the kept ones, how many have their full disassembly.
+  std::uint64_t keptApart = 0;
+  /// The moves of the first new solutions (three at most), and the fewest
+  /// of all of them; `movesRead` false when the puzzle's solutions have no
+  /// moves to tell (bricks) or there were too many to read
+  /// (kMaxChangeMovesRead).
+  std::vector<std::uint64_t> firstMoves;
+  std::uint64_t fewestMoves = 0;
+  bool movesRead = false;
+};
+
+/// A problem as it is now: its digest and its new solutions.
+struct ProblemNow {
+  ProblemBase digest;
+  SolutionsSeen seen;
+};
+
+/// A problem's digest, and its solutions above `mark` (the base's
+/// ResultsBase::mark; 0 for a problem the base does not have). `index` is
+/// its place. Reads the problem alone and what no solve writes of the
+/// puzzle, so it may be called while the problem's solve does not write it
+/// (Document::readProblem).
+[[nodiscard]] ProblemNow problemNow(const Puzzle& puzzle, const Problem& problem,
+                                    unsigned int index, const ChangeIds& ids,
+                                    std::uint64_t mark);
+
+/// The document as it is now: the base it would have, and each problem's
+/// new solutions.
+struct ChangeState {
+  ChangeBase base;
+  std::map<Id, SolutionsSeen> seen;
+  /// The puzzle's solves search arrangements and its solutions have moves
+  /// (sliding and stacking puzzles): what the list says of a solve.
+  bool arrangements = false;
+};
+
+/// Reads problem `index` for changeStateOf: problemNow(puzzle, the
+/// problem, index, ids, mark), called while no solve writes the problem.
+using ProblemReader = std::function<ProblemNow(unsigned int index, std::uint64_t mark)>;
+
+/// The state of a puzzle: the digest of every part, the problems' through
+/// `read` (a problem may be written by a solve: Document::readProblem), each
+/// with its solutions above the mark `base` has for it (none: all of them).
+[[nodiscard]] ChangeState changeStateOf(const Puzzle& puzzle, const ChangeIds& ids,
+                                        const ChangeBase* base, const ProblemReader& read);
+
+/// The base of a puzzle no solve is writing.
+[[nodiscard]] ChangeBase changeBaseOf(const Puzzle& puzzle, const ChangeIds& ids);
+
+/// A problem's live game, for the comparison: its text's hash, its count of
+/// moves and the move shown (-1 each when not known).
+struct LiveGame {
+  std::uint64_t hash = 0;
+  std::int64_t moves = -1;
+  std::int64_t at = -1;
+};
+
+/// What the comparison takes beside the two states.
+struct ChangeContext {
+  /// The live games and the file's, by problem id (Document's play_ and
+  /// playFile_).
+  const std::map<Id, LiveGame>* live = nullptr;
+  const std::map<Id, FileGame>* file = nullptr;
+  /// The edits that can be undone back to the saved state, by id.
+  const std::map<Id, std::int32_t>* edits = nullptr;
+  ChangeQuery query;
+};
+
+/// The list: `now` against `base`. origin, dirty and sameAsSaved are the
+/// caller's to set.
+[[nodiscard]] UnsavedChanges compareChanges(const ChangeBase& base, const ChangeState& now,
+                                            const ChangeContext& context);
+
+/// The one entry of a document whose saved state is not known (a rescue
+/// copy reopened without its base).
+[[nodiscard]] UnsavedChange unknownChanges();
+
+}  // namespace sl::app
