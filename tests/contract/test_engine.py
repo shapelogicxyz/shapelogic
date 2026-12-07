@@ -1654,7 +1654,7 @@ def sliding_continue_starts_over(e):
 @test
 def sliding_disk_stop(e):
     # a search whose next level would not fit the disk it may take stops,
-    # saved, and solve.status says what that level needs (decision 0051)
+    # saved, and solve.status says what that level needs (decision 0054)
     was = e.call("settings.get")
     try:
         with tempfile.TemporaryDirectory() as tmp:

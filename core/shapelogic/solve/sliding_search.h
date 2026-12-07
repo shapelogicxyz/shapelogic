@@ -203,7 +203,7 @@ enum class SlidePacking : std::uint8_t {
 /// kOffloadKeepNewest levels old and in no visited set. The levels the
 /// search compares against (its newest levels, its visited sets, a window
 /// of levels) stay in workDir, but for a window's older levels when
-/// workDir's disk is full and whenFull asks for it (decision 0051). A file
+/// workDir's disk is full and whenFull asks for it (decision 0054). A file
 /// is copied there whole, synced and
 /// checked, then read there, and its first copy goes once no saved state
 /// names it. The limits there, each 0 for none, are held together; with
@@ -221,7 +221,7 @@ struct SlideOffload {
   std::uint64_t minFree = 0;
   /// A search with a window of levels (SlideSettings::window) moves the
   /// window's older levels there when its own disk has no room for the next
-  /// level (decision 0051): each end's levels before its newest, only as
+  /// level (decision 0054): each end's levels before its newest, only as
   /// many as the room lacks (and those the level after will lack, started
   /// early), read there in order from then on, which slows each level down
   /// by what reading them over the network takes. Off, such a search moves
@@ -235,7 +235,7 @@ struct SlideOffload {
   /// A/B and test switches: the reads of the files there held to this many
   /// bytes a second, one link for every thread (0: as fast as they go), and
   /// each read waiting this many milliseconds more, a network's round trip
-  /// (decision 0051): a NAS emulated on a fast disk.
+  /// (decision 0054): a NAS emulated on a fast disk.
   std::uint64_t readBytesPerSecond = 0;
   unsigned int readLatencyMs = 0;
   /// For the tests and benchmarks: a folder on the disk workDir is on is
@@ -683,7 +683,7 @@ struct SlideFreed {
 
 /// Why a level search stopped for the disk before a level (SlideOutcome::
 /// Disk, saved), told so that the offload folder can be offered (decision
-/// 0051): what the next level needs, the room there was, and what moving
+/// 0054): what the next level needs, the room there was, and what moving
 /// levels to the offload folder would give.
 struct SlideDiskStop {
   /// The room the next level needs on the search's disk: what making it
@@ -1047,7 +1047,7 @@ struct SlideSearch : SlideSettings {
   /// Out, for Disk when the level search stopped before a level that would
   /// not fit its disk (not for a failed write, nor a saved search that
   /// could not be read): the sizes, and whether the offload folder would
-  /// let it go on (decision 0051). None otherwise.
+  /// let it go on (decision 0054). None otherwise.
   std::optional<SlideDiskStop> diskStop;
   /// Out: what went wrong, for Disk.
   std::string error;

@@ -382,7 +382,7 @@ class SolveSession {
 
   /// Why the last run of a sliding solve paused on a start whose search
   /// stopped, saved, before a level that would not fit its disk: the sizes,
-  /// and whether the offload folder would let it go on (decision 0051:
+  /// and whether the offload folder would let it go on (decision 0054:
   /// SlideSearch::diskStop), while the solve is paused. None otherwise,
   /// and once another run begins. Any thread.
   [[nodiscard]] std::optional<sliding::SlideDiskStop> slideDiskStop() const;

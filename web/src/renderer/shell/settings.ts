@@ -941,7 +941,7 @@ async function changeOffload(off: boolean): Promise<boolean> {
 
 /**
  * The offload folder chosen in the folder dialog (the Solver's offer when a
- * sliding search's next move does not fit the cache disk, decision 0051):
+ * sliding search's next move does not fit the cache disk, decision 0054):
  * true when one is in use now.
  */
 export function chooseOffloadFolder(): Promise<boolean> {
@@ -950,7 +950,7 @@ export function chooseOffloadFolder(): Promise<boolean> {
 
 /**
  * Turns on "Use it when the cache disk is full" (slideOffloadWhenFull,
- * decision 0051), resolved once the engine has it, so that a Continue after
+ * decision 0054), resolved once the engine has it, so that a Continue after
  * it searches with it.
  */
 export async function useOffloadWhenFull(): Promise<void> {

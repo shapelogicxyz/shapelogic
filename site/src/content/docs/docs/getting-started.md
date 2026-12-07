@@ -143,6 +143,15 @@ folder's disk is short of room, the search waits for the moves to catch up
 instead of stopping. At the end the solution is traced back through the
 moves there, which takes a few minutes over a network.
 
+With Efficiency mode a search keeps only its newest moves and reads them
+all at every move, so none goes there while the cache folder's disk has
+room. When that disk has no room for the next move, the search stops,
+saved, and the Solver offers to keep going with the offload folder: the
+older of those moves go there and are read there, and the search goes on,
+slower (about 1.5 to 2 times over a 1 Gb network share, little slower on a
+fast drive). **Use it when the cache disk is full** (**Settings ▸
+Solver**, shown once an offload folder is set) does so without asking.
+
 - **Choose Folder…** makes a `ShapeLogic` folder in the folder you choose
   and checks at once that it can write there. A folder inside the cache
   folder is refused.

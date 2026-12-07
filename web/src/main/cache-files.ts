@@ -73,7 +73,7 @@ const MAKING_NAME = /^(slide-[0-9a-f]{16})\.making$/;
 /**
  * The signatures of a sliding search's state.bin (slide_saved.cpp) that are
  * Efficiency mode's: a window of levels (BTSLSV07 with some of its levels in
- * the offload folder, decision 0051; BTSLSV08 carried on as the relaxed
+ * the offload folder, decision 0054; BTSLSV08 carried on as the relaxed
  * puzzle's from a search that kept every level, or any window that still
  * has that search to delete: docs/SLIDE-RELAXED-SWITCH-PLAN.md), and the
  * meeting of its two ends (BTSLSV06; BTSLSV04 as builds before its halves

@@ -11,7 +11,7 @@
 // what to do when the cache folder cannot be written (decision 0028); and
 // when a sliding search stopped because its next move does not fit the
 // cache disk, at the stop's note and at Continue, whether to keep going
-// with the offload folder (decision 0051).
+// with the offload folder (decision 0054).
 // What an answer does (a new run, Continue, Abort) is the workspace's,
 // through `RunQuestionsHost`.
 
@@ -88,7 +88,7 @@ export class RunQuestions {
         return;
       }
       if (this.host.family() === 'sliding') {
-        // stopped before a move the cache disk has no room for (decision 0051)
+        // stopped before a move the cache disk has no room for (decision 0054)
         if (st.slideDiskStop?.offload === true && st.state === 'paused') {
           await this.offerOffload(problem, st.note, st.slideDiskStop, 'note');
           return;
@@ -113,7 +113,7 @@ export class RunQuestions {
   /**
    * A sliding search stopped, saved, because its next move does not fit the
    * cache disk, and the offload folder would let it go on (solve.status's
-   * slideDiskStop, decision 0051): keep going with it (the folder chosen
+   * slideDiskStop, decision 0054): keep going with it (the folder chosen
    * first when none is set; slideOffloadWhenFull turned on), or stop. At
    * the note a yes continues the solve; at Continue (`at` 'continue') it
    * answers true, a plain Continue false, Cancel null.
@@ -227,7 +227,7 @@ export class RunQuestions {
    */
   async askContinue(problem: string, options: SolveOptions): Promise<SolveOptions | null> {
     // paused because the next move did not fit the cache disk, and the
-    // offload folder is not used for it yet: offered first (decision 0051)
+    // offload folder is not used for it yet: offered first (decision 0054)
     let note: string | null = null;
     try {
       const st = await this.host.store.engine.call('solve.status', { problem });
