@@ -248,9 +248,12 @@ holds come back without the Restore question when they are not all the
 file's: after a reload of the page (the engine kept them) and in a rescue
 copy reopened; the question stays for a file just opened. After the
 engine's death the page keeps the games it held, by problem position,
-with the dead document's last revision, and sends them again once the
-copy is reopened when the copy's record has that revision and as many
-problems, so the moves of the last moments are kept too. Start Over sets
+and sends them again once the copy is reopened when the copy is the last
+one this page wrote of that document (the record's revision is the one
+it wrote at), that copy had the same problems in the same order as the
+page last saw, and the reopened document has as many: so the moves of
+the last moments are kept too, also when a solve was carried on after
+the journal's copy (a revision the copy does not have). Start Over sets
 the file's games aside: the engine holds none for those problems, an
 unsaved change. While a solve runs the game is sent as ever (allowed then:
 the games are the document's, never the problem a run holds), but the

@@ -15,7 +15,7 @@
     "Revision": {"type": "integer", "minimum": 0, "description": "The document's revision; every change increments it."},
     "PlayGame": {
       "type": "object",
-      "description": "A problem's game played by hand (the Play tab's), as the page sends it (document.setPlayState) and the file keeps it (the problem's <play moves at>): the front end's text, which the engine only keeps and writes, at most 16 MiB with no control characters other than tab and line breaks; its count of moves (those taken back with Undo among them) and the move the board shows, at most `moves`.",
+      "description": "A problem's game played by hand (the Play tab's), as the page sends it (document.setPlayState) and the file keeps it (the problem's <play moves at>): the front end's text, which the engine only keeps and writes, at most 16 MiB with no control characters other than tab and line breaks, its CR LF and lone CR kept as LF (as a file read back gives them); its count of moves (those taken back with Undo among them) and the move the board shows, at most `moves`.",
       "properties": {
         "text": {"type": "string", "minLength": 1},
         "moves": {"type": "integer", "minimum": 0, "maximum": 16777216},

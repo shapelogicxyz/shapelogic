@@ -101,6 +101,15 @@ export class Store {
    * at (its record's), or null when the document came another way.
    */
   rescuedAt: number | null = null;
+  /**
+   * The rescue copy this page last wrote: the document's generation, the
+   * revision the copy holds (the engine wrote it at the snapshot's own
+   * revision, which its record names) and the problems that snapshot had,
+   * by position. After the engine's death the Play tab sends its games
+   * again over that copy reopened (play/workspace.ts), even when the
+   * document moved on since (a solve carried on after the journal's save).
+   */
+  rescueWritten: { generation: number; revision: number; problems: string[] } | null = null;
   /** Problems the store met (calls that failed), for the status bar. */
   private readonly errorHandlers = new Set<(e: unknown) => void>();
   /** What a change or an opened file did beyond what was asked (the original's message boxes). */

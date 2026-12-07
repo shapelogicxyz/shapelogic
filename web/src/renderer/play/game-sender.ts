@@ -70,8 +70,14 @@ export class GameSender {
   private readonly clock: SenderClock;
   /** The games waiting to be sent, by problem. */
   private readonly waiting = new Map<string, PlayGame | null>();
-  /** What the engine holds, as far as this page knows: the last game sent or read, by problem. */
+  /** What the engine holds, as far as this page knows: the last game sent and answered, or read, by problem. */
   private readonly known = new Map<string, PlayGame | null>();
+  /**
+   * The games of the round under way not answered yet, by problem: what the
+   * engine will hold once they land, which a change is compared with
+   * (`known` is older until then).
+   */
+  private sending = new Map<string, PlayGame | null>();
   /** The problems whose game the engine refused as too long: not sent again. */
   private readonly refused = new Set<string>();
   private timer: unknown = null;
@@ -98,6 +104,7 @@ export class GameSender {
     this.waiting.clear();
     this.refused.clear();
     this.known.clear();
+    this.sending = new Map();
     for (const [p, g] of known) {
       this.known.set(p, g);
     }
@@ -120,9 +127,13 @@ export class GameSender {
     if (this.refused.has(problem)) {
       return;
     }
-    const held = this.known.get(problem) ?? null;
+    // what the engine holds once the sends under way land: a game the page
+    // went back to while another is in flight is sent after it
+    const held = this.sending.has(problem)
+      ? (this.sending.get(problem) ?? null)
+      : (this.known.get(problem) ?? null);
     if (sameGame(held, game)) {
-      // back to what the engine holds: nothing to send
+      // back to what the engine holds (or will): nothing to send
       this.waiting.delete(problem);
       if (this.waiting.size === 0) {
         this.cancel();
@@ -176,16 +187,21 @@ export class GameSender {
       // the games waiting when the round began; later changes wait for their own time
       const batch = [...this.waiting];
       this.waiting.clear();
+      // this round's own map: a reset gives the next round another
+      const sending = new Map(batch);
+      this.sending = sending;
       for (const [problem, game] of batch) {
         if (epoch !== this.epoch) {
           return;
         }
         if (this.waiting.has(problem)) {
           // a newer game of this problem came while the round ran: it goes instead
+          sending.delete(problem);
           continue;
         }
         const revision = this.link.revision();
         if (revision === null) {
+          sending.delete(problem);
           continue;
         }
         try {
@@ -198,6 +214,8 @@ export class GameSender {
             return;
           }
           this.refusedWith(problem, e);
+        } finally {
+          sending.delete(problem);
         }
       }
     })();

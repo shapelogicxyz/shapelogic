@@ -236,12 +236,23 @@ export class Rescue {
     };
     // the games the engine answered before the call: those the copy holds
     const played = this.store.playSent;
+    const generation = this.store.generation;
     let ok = false;
     try {
       const r = await this.app.writeRescue(info);
       if (r.ok) {
         this.copy = true;
         this.written(snap.revision, played);
+        if (generation === this.store.generation) {
+          // the copy's problems by position, for the games sent again after
+          // a death; its record holds the engine's revision, so a copy the
+          // engine wrote of a newer one matches no Reopen (no games sent)
+          this.store.rescueWritten = {
+            generation,
+            revision: snap.revision,
+            problems: snap.problems.map((p) => p.id),
+          };
+        }
         ok = true;
       } else if (r.errc !== 'invalid_state' && r.errc !== 'disconnected') {
         reportError(new Error(r.message), 'The rescue copy could not be written');

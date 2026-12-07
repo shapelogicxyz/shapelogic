@@ -14,7 +14,8 @@
 // none; the game sent to the engine as it is played, so the rescue copy
 // keeps it: Reopen after the engine or the whole app was killed, and a
 // reload of the page, give it back without the question, and a game
-// played while a sliding solve runs reaches the journal's copy; a
+// played while a sliding solve runs reaches the journal's copy, the moves
+// played after it coming back over it after the engine's death; a
 // straight drag past a piece's last stop pushing the row ahead, one move
 // for each piece pushed, refused at a wall, and not made with Push Rows
 // off.
@@ -743,43 +744,83 @@ test('a reload of the page takes the games back from the engine, without the que
   }
 });
 
+/**
+ * The swapped fifteen opened and its search started, then on the Play tab a
+ * tile slid into the empty cell: one move, sent and held by the engine
+ * while the search goes on. Answers the cell the tile left (empty now).
+ */
+async function slidWhileSolving(page: Page): Promise<[number, number]> {
+  // the fifteen with two tiles swapped: searched far longer than the test
+  await openFixture(page, 'sliding/slide_swapped_fifteen.xmpuzzle');
+  await toSolver(page);
+  await page.click('#slvMode [data-m="dis"]');
+  await solverSettled(page);
+  await runButton(page, 'start');
+  await expect(page.locator('#leftS')).toHaveAttribute('data-state', 'assembling');
+  // a tile slid into the empty cell on the Play tab while the search runs
+  await toPlay(page);
+  const cells = await page
+    .locator('.pl-piece')
+    .evaluateAll((els) => els.map((e) => e.getAttribute('data-at') ?? ''));
+  expect(cells).toHaveLength(15);
+  let empty: number[] = [];
+  for (let x = 0; x < 4; x++) {
+    for (let y = 0; y < 4; y++) {
+      if (!cells.includes(`${String(x)},${String(y)},0`)) {
+        empty = [x, y];
+      }
+    }
+  }
+  const [ex = 0, ey = 0] = empty;
+  const dx = ex > 0 ? -1 : 1;
+  await drag(page, `${String(ex + dx)},${String(ey)},0`, [[-dx, 0]]);
+  await expectGame(page, 1, 1, false);
+  // accepted while solving: the engine holds it, and the run goes on
+  await engineHolds(page, 1, 1);
+  await expect(page.locator('#leftS')).toHaveAttribute('data-state', 'assembling');
+  return [ex + dx, ey];
+}
+
 test('a game played while a sliding solve runs is sent, and the journal’s copy at its save point holds it', async () => {
   test.setTimeout(120_000);
   const a = await launch({ autosave: 1 });
   const page = a.page;
   try {
-    // the fifteen with two tiles swapped: searched far longer than the test
-    await openFixture(page, 'sliding/slide_swapped_fifteen.xmpuzzle');
-    await toSolver(page);
-    await page.click('#slvMode [data-m="dis"]');
-    await solverSettled(page);
-    await runButton(page, 'start');
-    await expect(page.locator('#leftS')).toHaveAttribute('data-state', 'assembling');
-    // a tile slid into the empty cell on the Play tab while the search runs
-    await toPlay(page);
-    const cells = await page
-      .locator('.pl-piece')
-      .evaluateAll((els) => els.map((e) => e.getAttribute('data-at') ?? ''));
-    expect(cells).toHaveLength(15);
-    let empty: number[] = [];
-    for (let x = 0; x < 4; x++) {
-      for (let y = 0; y < 4; y++) {
-        if (!cells.includes(`${String(x)},${String(y)},0`)) {
-          empty = [x, y];
-        }
-      }
-    }
-    const [ex = 0, ey = 0] = empty;
-    const dx = ex > 0 ? -1 : 1;
-    await drag(page, `${String(ex + dx)},${String(ey)},0`, [[-dx, 0]]);
-    await expectGame(page, 1, 1, false);
-    // accepted while solving: the engine holds it, and the run goes on
-    await engineHolds(page, 1, 1);
-    await expect(page.locator('#leftS')).toHaveAttribute('data-state', 'assembling');
+    await slidWhileSolving(page);
     // the journal's save point writes the copy, with the game
     await expect
       .poll(() => copyPlays(a.userData).map((p) => p.split('|')[0]), { timeout: 60_000 })
       .toEqual([' moves="1" at="1"']);
+  } finally {
+    await a.close();
+  }
+});
+
+test('the moves played after the journal’s copy, the solve carried on since, come back over it after the engine died', async () => {
+  test.setTimeout(120_000);
+  // the journal's saves 10 s apart: the engine is killed long before the next
+  const a = await launch({ autosave: 10 });
+  const page = a.page;
+  try {
+    const [x, y] = await slidWhileSolving(page);
+    await expect
+      .poll(() => copyPlays(a.userData).map((p) => p.split('|')[0]), { timeout: 60_000 })
+      .toEqual([' moves="1" at="1"']);
+    // the solve carried on after the save: the document's revision is past the copy's
+    await expect(page.locator('#leftS')).toHaveAttribute('data-state', 'assembling');
+    // another tile into the cell the first one left, and the engine killed at
+    // once, before the journal's next copy: the page keeps the game
+    const dy = y > 0 ? -1 : 1;
+    await drag(page, `${String(x)},${String(y + dy)},0`, [[0, -dy]]);
+    await expectGame(page, 2, 2, false);
+    await killForOffer(page);
+    expect(copyPlays(a.userData).map((p) => p.split('|')[0])).toEqual([' moves="1" at="1"']);
+    // reopened: the copy's game of one move, and the second the page sent again
+    await page.locator('#rescueAsk [data-x="open"]').click();
+    await toPlay(page);
+    await expectGame(page, 2, 2, false);
+    await expect(page.locator('#playRestore')).toHaveCount(0);
+    await engineHolds(page, 2, 2);
   } finally {
     await a.close();
   }

@@ -241,6 +241,46 @@ TEST_CASE("document: a game that cannot be kept is refused, nothing set",
   CHECK(d.setPlayState(p, PlayGame{"a\tb\r\nc", -1, -1}).value());
 }
 
+// An XML reader gives CR LF and a lone CR back as LF: a game kept with CR
+// would differ from itself read back from its file (a save, a rescue copy
+// reopened), and stand as unsaved.
+TEST_CASE("document: a game's line breaks are kept as a file gives them back",
+          "[app][document][play]") {
+  const ScratchDir scratch("play_cr");
+  Document d = openFixture("PelikanBurr.xmpuzzle");
+  const Id p = firstProblem(d);
+  CHECK(d.setPlayState(p, PlayGame{"a\r\nb\rc\r", 3, 2}).value());
+  REQUIRE(d.playStates().size() == 1);
+  CHECK(d.playStates()[0].game == PlayGame{"a\nb\nc\n", 3, 2});
+  // the same game with LF: no change
+  CHECK_FALSE(d.setPlayState(p, PlayGame{"a\nb\nc\n", 3, 2}).value());
+  const std::filesystem::path file = scratch.path() / "cr.xmpuzzle";
+  REQUIRE(d.save(file).has_value());
+  CHECK_FALSE(d.playUnsaved());
+  // sent again as the page has it: still the file's
+  CHECK_FALSE(d.setPlayState(p, PlayGame{"a\r\nb\rc\r", 3, 2}).value());
+  CHECK_FALSE(d.playUnsaved());
+  // the file read back: the same game, the file's
+  Document back = Document::open(file).value();
+  REQUIRE(back.playStates().size() == 1);
+  CHECK(back.playStates()[0].game == PlayGame{"a\nb\nc\n", 3, 2});
+  CHECK(back.playStates()[0].saved);
+  CHECK_FALSE(back.setPlayState(back.problemIds()[0], PlayGame{"a\r\nb\rc\r", 3, 2}).value());
+  CHECK_FALSE(back.playUnsaved());
+  // a rescue copy written after the save and reopened with its base: the
+  // game is the saved file's, not listed
+  const std::string base = d.changeBaseText();
+  REQUIRE_FALSE(base.empty());
+  Document copy = Document::openBytes(d.saveBytes().value()).value();
+  REQUIRE(copy.adoptChangeBase(base));
+  CHECK_FALSE(copy.playUnsaved());
+  REQUIRE(copy.playStates().size() == 1);
+  CHECK(copy.playStates()[0].saved);
+  // a text of line breaks alone is a text
+  CHECK(d.setPlayState(p, PlayGame{"\r", -1, -1}).value());
+  CHECK(d.playStates()[0].game.text == "\n");
+}
+
 TEST_CASE("document: a grid conversion carries the live games, which no file has",
           "[app][document][play]") {
   Document d = openFixture("PelikanBurr.xmpuzzle");

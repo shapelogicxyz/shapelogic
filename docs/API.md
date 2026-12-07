@@ -421,7 +421,7 @@ Result:
 
 ### `document.setPlayState`
 
-Sets a problem's live game, the Play tab's game as it is played (decision 0039), or none (null): the page sends the whole game after its changes, and the engine keeps the latest copy beside the document, as text it never reads, to write into every file it writes (document.save, saveBytes, saveRescue). No edit: no undo step, no revision, no document.changed, `dirty` unchanged; `unsaved` is the snapshot's `playUnsaved` after it. Allowed while solving (the files are written only when no run is active). `revision` is the revision the caller last saw: when it is not of the open document (another was opened since, or a new engine runs after a crash), the game is of another puzzle and is refused (invalid_state). A text with control characters other than tab and line breaks, one over 16 MiB, or `at` above `moves` is refused (invalid_argument).
+Sets a problem's live game, the Play tab's game as it is played (decision 0039), or none (null): the page sends the whole game after its changes, and the engine keeps the latest copy beside the document, as text it never reads, to write into every file it writes (document.save, saveBytes, saveRescue). No edit: no undo step, no revision, no document.changed, `dirty` unchanged; `unsaved` is the snapshot's `playUnsaved` after it. Allowed while solving (the files are written only when no run is active). `revision` is the revision the caller last saw: when it is not of the open document (another was opened since, or a new engine runs after a crash), the game is of another puzzle and is refused (invalid_state). The text's CR LF and lone CR are kept as LF, as the file gives them back, so the game saved and read again is the same. A text with control characters other than tab and line breaks, one over 16 MiB, or `at` above `moves` is refused (invalid_argument).
 
 Params:
 
@@ -3456,7 +3456,7 @@ integer
 
 ### PlayGame
 
-A problem's game played by hand (the Play tab's), as the page sends it (document.setPlayState) and the file keeps it (the problem's <play moves at>): the front end's text, which the engine only keeps and writes, at most 16 MiB with no control characters other than tab and line breaks; its count of moves (those taken back with Undo among them) and the move the board shows, at most `moves`.
+A problem's game played by hand (the Play tab's), as the page sends it (document.setPlayState) and the file keeps it (the problem's <play moves at>): the front end's text, which the engine only keeps and writes, at most 16 MiB with no control characters other than tab and line breaks, its CR LF and lone CR kept as LF (as a file read back gives them); its count of moves (those taken back with Undo among them) and the move the board shows, at most `moves`.
 
 | name | type | | description |
 |---|---|---|---|

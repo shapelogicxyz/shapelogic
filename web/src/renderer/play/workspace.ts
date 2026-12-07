@@ -90,14 +90,16 @@ export class PlayWorkspace implements PlaySource {
   private unanswered = false;
   /** The question is on screen. */
   private asking = false;
-  /** The document last seen: its revision and its problems in order. */
-  private seen: { revision: number; problems: string[] } | null = null;
+  /** The problems of the document last seen, in order. */
+  private seen: string[] | null = null;
   /**
    * After the engine's death: the games the page held, by problem position,
-   * with the dead document's last revision, sent again when the rescue copy
-   * of that revision is reopened; dropped by any other document.
+   * and the revision of the rescue copy this page last wrote of the dead
+   * document, when that copy had the same problems in the same order; sent
+   * again when the copy of that revision is reopened; dropped by any other
+   * document.
    */
-  private orphan: { revision: number; games: (PlayGame | null)[] } | null = null;
+  private orphan: { copy: number; games: (PlayGame | null)[] } | null = null;
   private generation = -1;
   private loads = 0;
   /** The document changed while the tab was out of sight. */
@@ -210,11 +212,12 @@ export class PlayWorkspace implements PlaySource {
     // a document's first snapshot (the page's first one too: a reload takes
     // the engine's games back)
     if (snap !== null && this.store.generation !== this.generation) {
+      const dead = this.generation;
       this.generation = this.store.generation;
       // the engine died: the games the page held wait for the rescue copy's
       // Reopen (a second death before it keeps those of the first)
       const pending = this.orphan;
-      this.orphan = restarted ? (this.orphaned() ?? pending) : null;
+      this.orphan = restarted ? (this.orphaned(dead) ?? pending) : null;
       this.games.clear();
       this.texts.clear();
       this.held.clear();
@@ -228,8 +231,7 @@ export class PlayWorkspace implements PlaySource {
         this.readSaved(restarted ? null : pending);
       }
     }
-    this.seen =
-      snap === null ? null : { revision: snap.revision, problems: snap.problems.map((p) => p.id) };
+    this.seen = snap === null ? null : snap.problems.map((p) => p.id);
     const problems = snap?.problems ?? [];
     if (!problems.some((p) => p.id === this.current)) {
       this.current = problems[0]?.id ?? null;
@@ -379,14 +381,25 @@ export class PlayWorkspace implements PlaySource {
     this.sender.change(problem, this.wanted(problem));
   }
 
-  // the engine died: the games the page held, by the dead document's problem positions
-  private orphaned(): { revision: number; games: (PlayGame | null)[] } | null {
+  // the engine died: the games the page held, by the dead document's
+  // problem positions, when the last rescue copy this page wrote of that
+  // document (generation `dead`) had the same problems in the same order;
+  // else none (the copy's games stand: a game is never sent to a problem
+  // the copy may hold at another position)
+  private orphaned(dead: number): { copy: number; games: (PlayGame | null)[] } | null {
     const seen = this.seen;
-    if (seen === null || seen.problems.length === 0) {
+    const copy = this.store.rescueWritten;
+    if (
+      seen === null ||
+      seen.length === 0 ||
+      copy?.generation !== dead ||
+      copy.problems.length !== seen.length ||
+      copy.problems.some((p, i) => p !== seen[i])
+    ) {
       return null;
     }
-    const games = seen.problems.map((p) => this.wanted(p));
-    return games.every((g) => g === null) ? null : { revision: seen.revision, games };
+    const games = seen.map((p) => this.wanted(p));
+    return games.every((g) => g === null) ? null : { copy: copy.revision, games };
   }
 
   // the names a moves file is written with (for its reader, not checked)
@@ -398,8 +411,9 @@ export class PlayWorkspace implements PlaySource {
   // loaded): the file's are asked about; any other (the page reloaded, a
   // rescue copy reopened) comes back without the question. `pending`: the
   // games the page held when the engine died, sent again over the copy's
-  // when this is the copy of that document (the same revision and problems)
-  private readSaved(pending: { revision: number; games: (PlayGame | null)[] } | null): void {
+  // when this is the copy this page last wrote of that document (its
+  // revision, and as many problems)
+  private readSaved(pending: { copy: number; games: (PlayGame | null)[] } | null): void {
     const generation = this.store.generation;
     this.store.engine.call('document.playStates').then(
       (r) => {
@@ -416,7 +430,7 @@ export class PlayWorkspace implements PlaySource {
         const problems = this.store.snapshot?.problems ?? [];
         if (
           pending !== null &&
-          this.store.rescuedAt === pending.revision &&
+          this.store.rescuedAt === pending.copy &&
           problems.length === pending.games.length
         ) {
           // the moves of the last moments, which the copy may have missed

@@ -7,7 +7,7 @@
 // flush() resolves after the engine's answer; refusals (another document,
 // a problem removed) dropped, a game too long told once and not sent
 // again; a new document drops what waits; a game the engine holds already
-// is not sent.
+// is not sent, but one the page goes back to while another is in flight is.
 
 import { describe, expect, it } from 'vitest';
 
@@ -291,6 +291,43 @@ describe('the Play tab sending its games', () => {
     sender.know('p4', game(5));
     clock.advance(AFTER_MS);
     expect(sent.map((s) => s.game)).toEqual([game(1)]);
+  });
+
+  it('sends the game the engine held again when the page goes back to it while another is in flight', async () => {
+    const { clock, sender, sent } = setup();
+    // the engine holds G1; G2 goes out, and before its answer the page is back at G1
+    sender.reset(new Map([['p1', game(34)]]));
+    sender.change('p1', game(0));
+    clock.advance(AFTER_MS);
+    expect(sent.map((s) => s.game)).toEqual([game(0)]);
+    sender.change('p1', game(34));
+    expect(sender.busy).toBe(true);
+    sent[0]?.resolve();
+    await settle();
+    clock.advance(AFTER_MS);
+    const f = sender.flush();
+    await settle();
+    // G1 follows G2, so the engine ends with the page's game
+    expect(sent.map((s) => s.game)).toEqual([game(0), game(34)]);
+    sent[1]?.resolve();
+    await f;
+    expect(sender.busy).toBe(false);
+    // the same for a game of the round not sent yet (behind another problem's)
+    sender.change('p2', game(1));
+    sender.change('p1', game(2));
+    clock.advance(AFTER_MS);
+    expect(sent.map((s) => s.problem)).toEqual(['p1', 'p1', 'p2']);
+    // p1's game 2 waits in the round; the page goes back to the 34 the engine holds
+    sender.change('p1', game(34));
+    sent[2]?.resolve();
+    await settle();
+    clock.advance(AFTER_MS);
+    await settle();
+    // game 2 is never sent; 34 goes again (the engine ends with the page's game)
+    expect(sent.slice(3).map((s) => s.game)).toEqual([game(34)]);
+    sent[3]?.resolve();
+    await sender.flush();
+    expect(sender.busy).toBe(false);
   });
 
   it('sends none without a document', async () => {

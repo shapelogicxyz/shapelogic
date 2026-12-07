@@ -389,7 +389,9 @@ class Document {
   /// are left out. Allowed while solving.
   [[nodiscard]] std::vector<PlayState> playStates() const;
   /// Sets a problem's live game, or none (std::nullopt), and answers
-  /// whether it changed (its text, counts or move shown). No edit: no undo
+  /// whether it changed (its text, counts or move shown). The text's
+  /// CR LF and lone CR are kept as LF, as a file read back gives them, so
+  /// the game saved and read again is the same game. No edit: no undo
   /// step, no revision, dirty() unchanged; allowed while solving (no
   /// Problem is written). NotFound for a problem the document does not
   /// have; InvalidArgument for an empty text, one with control characters

@@ -10,9 +10,11 @@
 #include "shapelogic/base/fnv1a.h"
 #include "shapelogic/model/problem.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -20,6 +22,25 @@
 namespace sl::app {
 
 namespace {
+
+// a game's line breaks as a file read back gives them: an XML reader
+// turns CR LF and a lone CR into LF, so a text kept with CR would differ
+// from the same game read back from the file it was saved in
+void lineBreaksAsRead(std::string& text) {
+  if (text.find('\r') == std::string::npos) {
+    return;
+  }
+  std::string out;
+  out.reserve(text.size());
+  for (std::size_t i = 0; i < text.size(); i++) {
+    if (text[i] != '\r') {
+      out.push_back(text[i]);
+    } else if (i + 1 >= text.size() || text[i + 1] != '\n') {
+      out.push_back('\n');
+    }
+  }
+  text = std::move(out);
+}
 
 // a game's text as the file's games keep it: its hash, never the text
 std::uint64_t textHash(std::string_view text) {
@@ -105,6 +126,7 @@ Result<bool> Document::setPlayState(Id problem, std::optional<PlayGame> game) {
     return std::unexpected(index.error());
   }
   if (game) {
+    lineBreaksAsRead(game->text);
     if (game->text.empty()) {
       return fail(Errc::InvalidArgument, "a game needs its text");
     }
