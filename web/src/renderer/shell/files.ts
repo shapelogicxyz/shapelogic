@@ -5,7 +5,8 @@
 // file dropped on the window (document.open by its path; a .slsolve file
 // is imported), Save and Save As (document.save; the original's
 // confirmDiscard before anything that replaces the puzzle: Save, Don't
-// Save, Cancel), the window's close with the same question, and the
+// Save, Cancel, above the list of what changed, changes-list.ts), the
+// window's close with the same question, and the
 // paused solver state (solve.importPaused, solve.exportPaused). A save
 // while a solve runs is refused by the engine; it is offered at a save
 // point instead (the Solver's Autosave.saveAtSavePoint: the runs pause
@@ -27,8 +28,11 @@ import { NEW_TRAY, trayPicture } from '../state/tilted.ts';
 import { sizeText } from '../state/stacking.ts';
 import { EngineError } from '../../engine/errors.ts';
 import type { Store } from '../state/store.ts';
-import { askChoice, dialogOpen, onDialogsClosed, openDialog } from './dialog.ts';
-import { byId } from './dom.ts';
+import { showChanges } from './changes-list.ts';
+import { dropTip } from './changes-text.ts';
+import { askChoice, dialogOpen, onDialogsClosed, openDialog, topDialog } from './dialog.ts';
+import type { DialogButton } from './dialog.ts';
+import { byId, esc } from './dom.ts';
 import { onKey } from './keyboard.ts';
 import { flash, reportError } from './status.ts';
 import { listKeys } from './widgets.ts';
@@ -148,18 +152,45 @@ export class Files {
     }
   }
 
-  /** The question about unsaved changes before something: Save, Don't Save or Cancel (null). */
+  /**
+   * The question about unsaved changes before something: Save, Don't Save
+   * or Cancel (null). Under its text the list of what changed
+   * (changes-list.ts), which never holds it up; the engine not running:
+   * the text alone.
+   */
   private askSave(id: string, before: string): Promise<string | null> {
-    return askChoice(
+    const text = `The puzzle “${this.name}” has unsaved changes.\nSave before you ${before}?`;
+    const buttons: DialogButton[] = [
+      { key: 'cancel', label: 'Cancel' },
+      { key: 'drop', label: 'Don’t Save', kind: 'danger', tip: dropTip(null) },
+      { key: 'save', label: 'Save', kind: 'pri', default: true, tip: 'Save the puzzle first' },
+    ];
+    if (!this.store.running) {
+      return askChoice(id, 'Unsaved changes', text, buttons);
+    }
+    const answer = openDialog({
       id,
-      'Unsaved changes',
-      `The puzzle “${this.name}” has unsaved changes.\nSave before you ${before}?`,
-      [
-        { key: 'cancel', label: 'Cancel' },
-        { key: 'drop', label: 'Don’t Save', kind: 'danger', tip: 'Throw the unsaved changes away' },
-        { key: 'save', label: 'Save', kind: 'pri', default: true, tip: 'Save the puzzle first' },
-      ],
-    );
+      title: 'Unsaved changes',
+      wide: true,
+      body:
+        `<p id="${id}Text">${esc(text).replace(/\n/g, '<br>')}</p>` +
+        `<div class="chg" id="${id}List" role="region" aria-label="What changed" tabindex="0"></div>`,
+      buttons,
+    });
+    // openDialog adds its element before it returns, on top
+    const dlg = topDialog();
+    const list = dlg?.querySelector<HTMLElement>('.chg') ?? null;
+    if (dlg === null || list === null) {
+      return answer;
+    }
+    dlg.querySelector('[role="dialog"]')?.setAttribute('aria-describedby', `${id}Text ${id}List`);
+    const drop = dlg.querySelector<HTMLElement>('[data-x="drop"]');
+    const stop = showChanges(list, this.store, (c) => {
+      if (drop !== null) {
+        drop.title = dropTip(c);
+      }
+    });
+    return answer.finally(stop);
   }
 
   // New's Tilted Square: the tray a new puzzle starts with, drawn as its example

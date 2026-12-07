@@ -663,6 +663,8 @@ Files in `web/src/renderer/shell/`:
 - `cache-files.{ts,css}`: the Manage Cache and Autosave Files dialog.
 - `cache-notice.{ts,css}`: the notice at the start of what the cache folder holds.
 - `cache-text.ts`: the cache files' words (DOM-free).
+- `changes-list.ts`: `showChanges`, the list of unsaved changes (`document.changes`) drawn into the Unsaved changes question: listing, then the answer, or "could not be listed" after 2 s or an error, never holding the question up; asked again while shown.
+- `changes-text.ts`: that list's words (DOM-free): the groups (lost if you don't save; the searches, whose lines say which choice loses them; the changes), the origins, the changes undone, Don't Save's tooltip.
 - `cli-tool.ts`: the Command Line Tool dialog.
 - `color-picker.{ts,css}`: the color picker in the popover.
 - `command-gate.ts`: document commands held for the first document or while a dialog is open, or dropped once the engine failed.
@@ -674,7 +676,7 @@ Files in `web/src/renderer/shell/`:
 - `engine-failure.ts`: the dialog when the engine cannot start.
 - `escape.ts`: Esc's step-back order.
 - `files-order.ts`: the order File ▸ New lists the grids in.
-- `files.{ts,css}`: `Files`: New, Open, Save, Save As, the window's close, recent files, drops, paused solves, read-only files.
+- `files.{ts,css}`: `Files`: New, Open, Save, Save As, the Unsaved changes question (its list, `changes-list.ts`), the window's close, recent files, drops, paused solves, read-only files.
 - `help.{ts,css}`: the F1 dialog over the one table, About, the Notes dialog.
 - `history.ts`: undo and redo, named by `edit.history`.
 - `html.ts`: `esc`, for modules the unit tests run without a DOM.

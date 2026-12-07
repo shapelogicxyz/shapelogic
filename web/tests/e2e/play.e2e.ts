@@ -18,7 +18,8 @@
 // played after it coming back over it after the engine's death; a
 // straight drag past a piece's last stop pushing the row ahead, one move
 // for each piece pushed, refused at a wall, and not made with Push Rows
-// off.
+// off. The question about unsaved changes lists a game played by hand
+// with its count of moves (CHANGES-SINCE-SAVE-PLAN.md, stage 8).
 
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -642,6 +643,81 @@ async function playedOnSaved(page: Page, file: string): Promise<void> {
   await expect(page.locator('#fname .dirty')).toBeVisible();
   await engineHolds(page, 3, 2);
 }
+
+test('the question before New lists the game played by hand with its moves; the move shown alone asks nothing', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sl-e2e-play-ask-'));
+  const file = join(dir, 'played.xmpuzzle');
+  const one = join(dir, 'one.slmoves');
+  const long = join(dir, 'long.slmoves');
+  const a = await launch();
+  const page = a.page;
+  const stage = page.locator('#stage');
+  const ask = page.locator('#discard');
+  const newDialog = page.locator('#newPuzzle');
+  try {
+    await build(page);
+    await answerDialogs(page, { save: file });
+    await menu(page, 'saveAs');
+    await expect(stage).toHaveAttribute('data-dirty', '0');
+    await toPlay(page);
+    // one move exported: the moves file a game of 34 is written from
+    await drag(page, '0,1,0', [[2, 0]]);
+    await expectGame(page, 1, 1, true);
+    await answerDialogs(page, { save: one });
+    await page.click('#plExport');
+    await expect(page.locator(STAGE)).toHaveAttribute('data-exported', '1');
+    const moves = JSON.parse(readFileSync(one, 'utf8')) as { moves: { movers: number[] }[] };
+    const movers = moves.moves[0]?.movers;
+    writeFileSync(
+      long,
+      JSON.stringify({
+        ...moves,
+        moves: Array.from({ length: 34 }, (_, i) => ({
+          movers,
+          by: i % 2 === 0 ? [2, 0, 0] : [-2, 0, 0],
+        })),
+      }),
+    );
+    // imported over the game (asked first), then played to its end
+    await page.setInputFiles('#plFile', long);
+    await page.click('#confirm [data-x="ok"]');
+    await expect(page.locator(STAGE)).toHaveAttribute('data-imported', '1');
+    await expectGame(page, 34, 0, false);
+    await page.click('#plTransport [data-t="end"]');
+    await expectGame(page, 34, 34, false);
+
+    // File ▸ New: the question's lost group has the game, from the engine's words
+    await menu(page, 'new');
+    await expect(ask).toBeVisible();
+    const lost = ask.locator('.chg-lost');
+    await expect(lost.locator('h4')).toHaveText('Lost if you don’t save (1)');
+    await expect(lost.locator('li')).toHaveText(/: game played by hand, 34 moves, not saved$/);
+    await expect(ask.locator('[data-x="drop"]')).toHaveAttribute(
+      'title',
+      'Throw the unsaved changes away, with a game of 34 moves',
+    );
+    // Save: the game saved, then New goes on (canceled here)
+    await ask.locator('[data-x="save"]').click();
+    await expect(newDialog).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(newDialog).toHaveCount(0);
+    await expect(stage).toHaveAttribute('data-dirty', '0');
+    expect(gunzipSync(readFileSync(file)).toString('utf8')).toMatch(/<play moves="34" at="34"/);
+
+    // two moves back with Undo: the move shown alone is no change, so New asks nothing
+    await page.click('#plUndo');
+    await page.click('#plUndo');
+    await expectGame(page, 34, 32, false);
+    await menu(page, 'new');
+    await expect(newDialog).toBeVisible();
+    await expect(ask).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(newDialog).toHaveCount(0);
+  } finally {
+    await a.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 test('a game in progress is kept by the rescue copy: the engine killed, Reopen gives it back without the question', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'sl-e2e-play-rescue-'));

@@ -19,7 +19,11 @@
 // does not end, a window destroyed while the menus are built, and a second
 // start while the app runs. Stage 8: a file the window was not handed is
 // refused before the engine sees it; a file given on the command line
-// opens at the start.
+// opens at the start. The question about unsaved changes lists them
+// (CHANGES-SINCE-SAVE-PLAN.md, stage 8): what Don't Save loses first and
+// its tooltip naming it, a run undone said so, an edit undone asking
+// nothing, and an engine that does not answer leaving the question as it
+// was, its list said not to be had.
 
 import { spawn, spawnSync } from 'node:child_process';
 import {
@@ -34,7 +38,9 @@ import {
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
+import { gunzipSync } from 'node:zlib';
 
+import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 
@@ -57,6 +63,7 @@ import {
   launch,
   menu,
   menuItem,
+  newDocument,
   openFixture,
   readCallLog,
   rescued,
@@ -475,6 +482,7 @@ test('the window’s close asks about unsaved changes: Cancel keeps it, Save sav
     const ask = page.locator('#closeAsk');
     await expect(ask).toBeVisible();
     await expect(ask).toContainText('Bermuda.xmpuzzle');
+    await expect(ask.locator('.chg li')).toHaveText(['Notes: changed']);
     await ask.locator('[data-x="cancel"]').click();
     await expect(ask).toHaveCount(0);
     // longer than the main process waits for a close to be taken
@@ -540,6 +548,118 @@ test('the window’s close asks about unsaved changes: Cancel keeps it, Save sav
       .toBe(0);
   } finally {
     await c.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('the question lists what changed, the lost first; undone: no question, or it says so', async () => {
+  const dir = tmp();
+  const file = join(dir, 'dominoes.xmpuzzle');
+  const other = join(dir, 'Bermuda.xmpuzzle');
+  copyFileSync(join(FIXTURES, 'Bermuda.xmpuzzle'), other);
+  const a = await launch();
+  try {
+    const { page } = a;
+    const stage = page.locator('#stage');
+    const ask = page.locator('#discard');
+    const list = ask.locator('.chg');
+    const drop = ask.locator('[data-x="drop"]');
+    const newDialog = page.locator('#newPuzzle');
+    await newDocument(page, 'bricks');
+    const { problem, domino } = await dominoBox(page, 2, 2, 2);
+    await answerDialogs(page, { save: file, open: other });
+    await menu(page, 'saveAs');
+    await expect(stage).toHaveAttribute('data-path', file);
+    await expect(stage).toHaveAttribute('data-dirty', '0');
+    const solved = async (): Promise<void> => {
+      await engineCall(page, 'solve.start', { problem });
+      await expect
+        .poll(async () => (await docOf(page)).problems.find((p) => p.id === problem)?.state)
+        .toBe('solved');
+      await settled(page);
+    };
+
+    // an edit undone back to the saved state: clean, so no question
+    await engineCall(page, 'shape.rename', { shape: domino, name: 'Domino' });
+    await expect(stage).toHaveAttribute('data-dirty', '1');
+    await engineCall(page, 'edit.undo');
+    await expect(stage).toHaveAttribute('data-dirty', '0');
+    await menu(page, 'new');
+    await expect(newDialog).toBeVisible();
+    await expect(ask).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(newDialog).toHaveCount(0);
+
+    // a run undone: still unsaved, and the question says the changes were undone
+    await solved();
+    await engineCall(page, 'edit.undo');
+    await expect.poll(async () => (await docOf(page)).problems[0]?.state).toBe('unsolved');
+    await expect(stage).toHaveAttribute('data-dirty', '1');
+    await menu(page, 'new');
+    await expect(ask).toBeVisible();
+    await expect(list).toHaveText('The changes were undone: the puzzle is as it was saved.');
+    await expect(drop).toHaveAttribute('title', 'Throw the unsaved changes away');
+    // Cancel keeps the puzzle
+    await ask.locator('[data-x="cancel"]').click();
+    await expect(ask).toHaveCount(0);
+    await expect(newDialog).toHaveCount(0);
+    await expect(stage).toHaveAttribute('data-path', file);
+    await expect(stage).toHaveAttribute('data-dirty', '1');
+
+    // a shape edited and solutions found, then Open: the question lists
+    // both, what Don't Save loses first, and its tooltip names the solutions
+    await engineCall(page, 'shape.rename', { shape: domino, name: 'Domino' });
+    await solved();
+    await menu(page, 'open');
+    await expect(ask).toBeVisible();
+    await expect(ask).toContainText('The puzzle “dominoes.xmpuzzle” has unsaved changes.');
+    const region = page.getByRole('region', { name: 'What changed' });
+    await expect(region.locator('h4')).toHaveText(['Lost if you don’t save (2)', 'Changes (1)']);
+    await expect(region.locator('li')).toHaveText([
+      'Problem P1: 2 solutions found',
+      'Problem P1: solve finished',
+      'Shape “Domino”: name changed (1 edit)',
+    ]);
+    await expect(list.locator('.chg-lost li')).toHaveCount(2);
+    await expect(drop).toHaveAttribute(
+      'title',
+      'Throw the unsaved changes away, with 2 solutions found and the rest listed under “Lost if you don’t save”',
+    );
+    // axe-core finds nothing wrong in the question; in the dark theme in its
+    // list (the shared buttons' white on light red and light blue is below
+    // 4.5:1 there, in every dialog)
+    for (const [theme, part] of [
+      ['light', '#discard .cfm'],
+      ['dark', '#discard .cb'],
+    ] as const) {
+      await page.evaluate((t) => {
+        document.documentElement.dataset.theme = t;
+      }, theme);
+      // (legacy mode: axe runs in the page; its other mode opens a page, which Electron refuses)
+      const axe = await new AxeBuilder({ page }).setLegacyMode(true).include(part).analyze();
+      expect(axe.violations.map((v) => `${theme}: ${v.id}: ${v.help}`)).toEqual([]);
+    }
+    await page.evaluate(() => {
+      delete document.documentElement.dataset.theme;
+    });
+    // a change while the question is on screen is listed (as a solve's solutions would be)
+    await engineCall(page, 'document.setNotes', { text: 'while asked' });
+    await expect(region.locator('h4')).toHaveText(['Lost if you don’t save (2)', 'Changes (2)']);
+    await expect(region.locator('li').last()).toHaveText('Notes: changed');
+    // Save is the default and has the focus; the list can be scrolled by keyboard
+    await expect(ask.locator('[data-x="save"]')).toBeFocused();
+    await expect(list).toHaveAttribute('tabindex', '0');
+    // Save saves, then opens the other file
+    await ask.locator('[data-x="save"]').click();
+    await expect(ask).toHaveCount(0);
+    await expect(page.locator('#fname')).toHaveText('Bermuda.xmpuzzle');
+    await expect(stage).toHaveAttribute('data-dirty', '0');
+    const saved = gunzipSync(readFileSync(file)).toString('utf8');
+    expect(saved).toContain('Domino');
+    expect(saved).toContain('<solution');
+    expect(saved).toContain('while asked');
+  } finally {
+    await a.close();
     rmSync(dir, { recursive: true, force: true });
   }
 });
@@ -1085,6 +1205,14 @@ test('a close whose save does not end: another close asks natively, and the wind
     stopped = engines(app.process().pid ?? 0)[0] ?? 0;
     process.kill(stopped, 'SIGSTOP');
     await closeTheWindow(page);
+    // the question is not held up by the list the engine cannot give: it
+    // says it is listing, then that it could not list them
+    await expect(page.locator('#closeAsk .chg')).toHaveText('Listing the changes…');
+    await expect(page.locator('#closeAsk .chg')).toHaveText('The changes could not be listed.');
+    await expect(page.locator('#closeAsk [data-x="drop"]')).toHaveAttribute(
+      'title',
+      'Throw the unsaved changes away',
+    );
     await page.locator('#closeAsk [data-x="save"]').click();
     await expect(page.locator('#closeAsk')).toHaveCount(0);
     // the close button again: no question on screen takes it, so the main
