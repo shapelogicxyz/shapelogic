@@ -1127,8 +1127,8 @@ Undo, Save: B's game not in the file.
 
 ## Stage 9: decision record, docs, guide
 
-**Work.** `docs/decisions/0055-merging-puzzle-files.md` (the next free
-number: 0054 is planned by docs/PLAN_REVIEW/CHANGES-SINCE-SAVE-PLAN.md; the identity
+**Work.** `docs/decisions/0058-merging-puzzle-files.md` (the next free
+number: 0054 to 0056 are taken and 0057 is the list of changes since the save; the identity
 rules, the key, the defaults, into the open document, what paused searches
 can and cannot do, what was left: three-way, per-solution picking, a new
 file from the dialog); `docs/ARCHITECTURE.md` map lines (`merge.{h,cpp}`,

@@ -416,7 +416,7 @@ Files in `core/shapelogic/app/`:
 - `tray_board.h`: a tilted tray's board and the pieces on it (`fillTrayBoard`, `onTray`, `keepOnTray`, `fitToTray`; `setScratchBoard` and `boardTakesNone` for the jobs' own puzzles; internal, defined in `document_tilted.cpp`).
 - `unsaved_changes.{h,cpp}`: what changed since the save (`Document::unsavedChanges`): `ChangeBase`, a digest of each part of the saved state by the document's ids (the writer's text of the part hashed, the parts a problem names under their places in the base, a shape's cells from the voxel's bytes, a problem's solutions by their ids and disassembly stamps, and where they are few by the text the file writes of them, `ResultsBase::content`, so that the same solutions found again are the file's), `changeStateOf` (a part removed and made again the same stands under the base's id) and `compareChanges`, the list of how the document differs from it: its kinds, severities, words, the rows made one, the limit and the caps; and the line of a solve that runs or of a paused sliding or stacking search: what the cache folders hold of it (`searchOnDisk`) and whether the saved file carries it on, by the name the file's problem gives its searches (`SearchBase`) and the solve as its session has it (`RunNow`), and the line of a search saved under a name the problem had that the document no longer finds (`searchOnDiskNamed`: the saved file's name, which Save would leave behind, and those the document's own solves started under, `SearchesMade` from `Document::searchNames_`, with whether an undo or a redo brings the solve back); and the base a rescue copy carries (`changeBaseText`, `changeBaseFromText`: versioned text keyed by the copy's places, a problem's new solutions as runs of them).
 
-Rules (decisions 0011, 0014, 0015, 0027, 0033, 0039, 0044, 0045, 0056):
+Rules (decisions 0011, 0014, 0015, 0027, 0033, 0039, 0044, 0045, 0056, 0057):
 - The owner calls the document from one thread. A command checks first and
   changes after, so a refused one changes nothing; each is one undo step
   (a drag's group still gives every change a revision), the start of a run
@@ -442,8 +442,8 @@ Rules (decisions 0011, 0014, 0015, 0027, 0033, 0039, 0044, 0045, 0056):
   in no undo step or `ChangeSet`: `setPlayState` moves no revision, sends
   nothing, leaves `dirty()`, works during a run (the writers take the live games).
   `playUnsaved()`: a game differs from the file's; a removed problem keeps its.
-- The list of unsaved changes compares the document with the base taken at an
-  open, a New or a save (`takeBase`), never a log: it is empty exactly when the
+- The list of unsaved changes (0057) compares the document with the base taken
+  at an open, a New or a save (`takeBase`), never a log: it is empty exactly when the
   file would be the same, but for a hotspot, the move a game shows, a running
   solve, equal shapes swapped and a cache search (the change audit). A take-apart
   set in place stamps its solution. A paused search is carried on only where the
@@ -831,7 +831,7 @@ Files in `web/src/renderer/play/`:
 - `stack-board.{ts,css}`, `stack-game.ts`, `stack-look.ts`, `stack-moves-file.ts`: a stacking game's board, moves, drawing (DOM-free) and `.slmoves` file.
 - `workspace.{ts,css}`: the Play workspace (shown only for a sliding or stacking puzzle); its games sent to the engine as they are played (`game-sender.ts`; `Store.playSource` flushes them), so saves and the rescue copy hold them; offered back the first time the tab is shown after a file with games opens (Restore, Start Over: set aside, an unsaved change), and without the question when the engine's games are not all the file's (a reload of the page, a rescue copy reopened); after the engine's death the games it held sent again over the reopened copy's (the copy this page last wrote, `Store.rescueWritten`, with the same problems in order).
 
-Rules (AGENTS.md's; decisions 0012, 0013, 0034, 0036, 0043, 0051):
+Rules (AGENTS.md's; decisions 0012, 0013, 0034, 0036, 0043, 0051, 0057):
 - The engine is the truth; the client computes only what the engine cannot
   be asked for in time (the cube planes' squares, the cube's faces, the
   preview's mirror and span cells, a space's size and its cells' spacing:

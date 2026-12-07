@@ -256,6 +256,13 @@ so ShapeLogic asks before you close a puzzle with a game you haven't saved.
 Only looking back through the moves (Undo, Redo, Reset, the slider, Play)
 doesn't: the move shown is saved with the next save all the same.
 
+The question, and the tooltip of the **●** after the puzzle's name, list
+the game under **Lost if you don't save** with its count of moves:
+"Problem “Board 1”: game played by hand, 34 moves, not saved", with "(shown
+at move 20)" when the board is not at the last move. A saved game you set
+aside with **Start Over** (below) is listed under **Changes**: "saved game
+of 34 moves set aside (Save removes it from the file)".
+
 When you open a puzzle that was saved with a game, ShapeLogic asks the
 first time you go to the Play tab: **Restore** brings each problem's game
 back, where you left it; **Start Over** starts from the Start and sets the
@@ -271,4 +278,7 @@ move, like every other unsaved change: if ShapeLogic stops unexpectedly,
 tab, without asking about it again. While the Solver runs, the rescue copy
 is written only at the Solver's own save points (for a stacking puzzle not
 until the solve stops), so the moves played meanwhile are kept from the
-next save point on.
+next save point on. If only the engine stops ("The engine stopped and was
+started again"), the window still has your moves: **Reopen** brings back
+the rescue copy and then the moves played since it was written, during a
+solve too.

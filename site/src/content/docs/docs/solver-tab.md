@@ -583,6 +583,21 @@ solve is over or paused, Undo takes out what it found, before the edits you
 made before it, and **Redo** brings it back. A solve you pause and carry on
 is one step, unless you changed something else in between.
 
+A paused sliding or stacking search is kept in the cache folder, not in
+the puzzle file: the file only says where to find it. So when you close
+the puzzle with unsaved changes, the question lists the search under
+**Searches** and its line says what becomes of it: "the saved file carries
+it on from here", or which choice leaves it with nothing to carry it on
+("so after Don’t Save nothing carries it on", "after Save nothing carries
+it on", or "so Continue begins it again" when either does). A change after
+the pause can do that too (a shape moved in the list, a board added, a disc
+moved): the line then says whether **Undo** brings the search back. A
+search left so stays in the cache folder until you delete it in **View ▸
+Manage Cache and Autosave Files** (see [Data Storage
+Options](/docs/data-storage/)); the line's tooltip names its folders. A
+solve that is still running is listed as running: **Save** pauses it at a
+save point and saves it.
+
 Below the buttons:
 
 - the **progress bar** and its percentage;
