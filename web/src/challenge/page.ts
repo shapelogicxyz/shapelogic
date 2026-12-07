@@ -116,7 +116,7 @@ export class ChallengePage {
   /** The goal beside it (Show goal), drawn only while shown. */
   private readonly goal: PlayBoard;
   private readonly look: PuzzleLook | undefined;
-  private goalShown = false;
+  private goalShown = true;
   /** Where the buttons, the goal and the notes go on this screen. */
   private readonly layout: PageLayout;
   private readonly dialog: SolveDialog;

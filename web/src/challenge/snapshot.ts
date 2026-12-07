@@ -12,8 +12,11 @@ export type Xy = [number, number];
 
 /** The rules a challenge is played by: the subset the TypeScript rules cover. */
 export interface SnapshotRules {
-  /** Always true: a piece carries what is nested in its outline. */
-  nestedSlides: true;
+  /**
+   * The problem's own: true, a piece carries what is nested in its outline;
+   * false, every move is of one piece (the engine's rules without nesting).
+   */
+  nestedSlides: boolean;
   /** Always false. */
   partialNested: false;
   /** Always false (one layer). */

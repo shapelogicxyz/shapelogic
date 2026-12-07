@@ -1,53 +1,35 @@
 ---
-// The 8 Heart challenge (docs/PLAN_FINISHED/CHALLENGE-PLAN.md, stage 7): what it is, the
-// three boards with a picture of each goal (the finished tray in the
-// puzzle's pictures, as the play page's Show goal draws it: made by
-// web/tools/challenge-goals.ts, listed in web/src/challenge/goals.json), how
-// moves are counted, the leaderboards (filled on the page by
-// /challenge/play/boards.js, built from web/src/challenge/boards.ts with the
-// play page, which calls the challenge API), the puzzle's credit, its file
-// to download for the desktop app and what is published (#privacy). In the landing page's style, not a guide page.
-// The wording on the solver is the user's: people have solved these boards
-// by hand, and no computer has found an optimal solution with a
-// breadth-first search; never that no one has solved them.
+// The challenges' landing page (docs/PLAN_FINISHED/CHALLENGE-PLAN.md, stage 7; its cards
+// since 2026-12-06): Minoru Abe's sliding puzzles as cards (src/challenge-sets.ts), each
+// leading to its puzzle's page ([set].astro: its boards with their pictures, their
+// leaderboards and the puzzle file), the last card a link to the Minoru Abe Gallery; then
+// how moves are counted, the designer's credit and what is published (#privacy). In the
+// landing page's style, not a guide page. Each card's picture is its first board's, as
+// web/tools/challenge-goals.ts took it (web/src/challenge/goals.json). Never that no one
+// has solved a board.
 import '../../styles/landing.css';
 import '../../styles/challenge.css';
-import { CHALLENGES, problemOf } from '../../../../web/src/challenge/challenges.ts';
-import goalPictures from '../../../../web/src/challenge/goals.json';
+import { CHALLENGE_SETS, GALLERY, shownBoards } from '../../challenge-sets.ts';
 
-/** The challenge API's origin, as boards.js is built with it (site/tests/challenge.test.mjs). */
-const API = 'https://api.shapelogic.xyz';
-/** The staging API's, which boards.js calls on the site's preview copies (*.workers.dev; plan stage 10). */
-const API_STAGING = 'https://api-staging.shapelogic.xyz';
-// `just challenge-dev` serves the leaderboards' script from the page's dev server (astro.config.mjs),
-// whose client gives it the build's constants
-const dev = import.meta.env.DEV && process.env.SL_CHALLENGE_DEV === '1';
-const boardsScript = dev ? '/challenge/play/boards.ts' : '/challenge/play/boards.js';
-
-/** What each board's goal asks, in words beside its picture. */
-const GOALS: Record<string, string> = {
-  'heart8-b1': 'Every number piece in the block of its own number, and both Holes in the Heart.',
-  'heart8-b2': 'Every block holds the piece that adds up to 9 with its number (8 in block 1, 1 in block 8), and both Holes in the Heart.',
-  'heart8-b3': 'The blocks in a new order, the odd ones apart from the even ones, each holding another number, and both Holes in the Heart.',
-};
-
-const boards = CHALLENGES.filter((c) => c.test !== true).map((c) => {
-  const problem = problemOf(c);
-  const picture = goalPictures.goals.find((g) => g.challenge === c.id);
-  if (problem === undefined || picture === undefined) {
-    throw new Error(`no snapshot or no goal picture for ${c.id} (just challenge-goals)`);
+const cards = CHALLENGE_SETS.map((set) => {
+  const boards = shownBoards(set);
+  const first = boards[0];
+  if (first === undefined) {
+    throw new Error(`${set.slug} has no boards`);
   }
   return {
-    id: c.id,
-    title: c.title.replace(/^8 Heart: /, ''),
-    limit: c.recordLimit,
-    goal: GOALS[c.id] ?? '',
-    picture,
-    alt: `The goal of ${c.title}: the tray with every piece where it must end`,
-    play: `/challenge/play/?c=${c.id}`,
+    slug: set.slug,
+    title: set.title,
+    blurb: set.blurb,
+    count: boards.length === 1 ? '1 board' : `${String(boards.length)} boards`,
+    picture: first.picture,
+    alt: first.alt,
+    href: `/challenge/${set.slug}/`,
   };
 });
-const limit = (boards[0]?.limit ?? 1000).toLocaleString('en-US');
+// every board's record limit is the same (1000): the notes below say it once
+const limit = Math.max(...CHALLENGE_SETS.flatMap((s) => shownBoards(s).map((b) => b.limit)));
+const limitText = limit.toLocaleString('en-US');
 ---
 
 <!doctype html>
@@ -58,13 +40,13 @@ const limit = (boards[0]?.limit ?? 1000).toLocaleString('en-US');
     {!import.meta.env.DEV && (
       <meta
         http-equiv="Content-Security-Policy"
-        content={`default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src ${API} ${API_STAGING}; object-src 'none'; base-uri 'none'; form-action 'none'`}
+        content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
       />
     )}
-    <title>The 8 Heart challenge | ShapeLogic</title>
+    <title>Minoru Abe Sliding Challenges | ShapeLogic</title>
     <meta
       name="description"
-      content="Three sliding block puzzles by Minoru Abe to play in your browser, each with a leaderboard of the fewest moves."
+      content="Sliding block puzzles by Minoru Abe to play in your browser, each board with a leaderboard of the fewest moves."
     />
     <link rel="icon" href="/assets/puzzle_icon.jpg" />
   </head>
@@ -75,60 +57,47 @@ const limit = (boards[0]?.limit ?? 1000).toLocaleString('en-US');
 
     <main>
       <nav class="crumb" aria-label="Breadcrumb"><a href="/">ShapeLogic</a> › Challenge</nav>
-      <h1>The 8 Heart challenge</h1>
+      <h1>Minoru Abe Sliding Challenges</h1>
       <p class="lead">
-        Three sliding block puzzles by Minoru Abe, played in your browser. Each number piece sits
-        in the pocket of a block, and a block slides with whatever it holds. People have solved
-        these boards by hand; no computer has found an optimal solution with a breadth-first
-        search. How few moves does each one take?
+        Sliding block puzzles by Minoru Abe, played in your browser. Choose a puzzle to see its
+        boards; each board has a leaderboard of the fewest moves.
       </p>
-      <section aria-label="The boards">
-        <div class="boards">
-          {boards.map((b) => (
-            <article class="board-card" aria-labelledby={`card-${b.id}`}>
-              <h3 id={`card-${b.id}`}>{b.title} Goal</h3>
+      <section aria-label="The puzzles">
+        <div class="sets">
+          {cards.map((c) => (
+            <a class="set-card" href={c.href} aria-labelledby={`set-${c.slug}`}>
               <img
                 class="ch-goal"
-                src={b.picture.src}
-                width={b.picture.width}
-                height={b.picture.height}
-                alt={b.alt}
+                src={c.picture.src}
+                width={c.picture.width}
+                height={c.picture.height}
+                alt={c.alt}
                 loading="lazy"
                 decoding="async"
               />
-              <p>{b.goal}</p>
-              <div class="actions">
-                <a class="play" href={b.play}>Play {b.title}</a>
-              </div>
-            </article>
+              <h2 id={`set-${c.slug}`}>{c.title}</h2>
+              <p>{c.blurb}</p>
+              <span class="set-go">{c.count} <span aria-hidden="true">&rarr;</span></span>
+            </a>
           ))}
-        </div>
-      </section>
-
-      <section aria-labelledby="ladders-heading">
-        <h2 id="ladders-heading">Leaderboards</h2>
-        <div class="ladders">
-          {boards.map((b) => (
-            <section class="ladder" aria-labelledby={`ladder-${b.id}`}>
-              <h3 id={`ladder-${b.id}`}>{b.title}</h3>
-              <div class="ch-board" data-ch-board={b.id} data-rows="10">
-                <p class="ch-state">Leaderboard unavailable</p>
-              </div>
-            </section>
-          ))}
+          <a class="set-card more" href={GALLERY} aria-labelledby="set-more">
+            <h2 id="set-more">More coming soon!</h2>
+            <p>Browse more of Minoru Abe's designs in the Minoru Abe Gallery.</p>
+            <span class="set-go">The gallery <span aria-hidden="true">&rarr;</span></span>
+          </a>
         </div>
       </section>
 
       <section aria-label="Research">
         <p class="prose">
-          Every solve of up to {limit} moves is recorded with its moves, and each board's
+          Every solve of up to {limitText} moves is recorded with its moves, and each board's
           leaderboard is a race for the fewest. The shortest solves are research: the move lists are
           published for anyone to study, and each new record tells us more about how short a solve
-          of these boards can be.
+          of a board can be.
         </p>
       </section>
 
-      <section aria-labelledby="count-heading">
+      <section id="counting" aria-labelledby="count-heading">
         <h2 id="count-heading">How moves are counted</h2>
         <ul class="prose">
           <li>
@@ -146,12 +115,12 @@ const limit = (boards[0]?.limit ?? 1000).toLocaleString('en-US');
             you when you solve a board; it is recorded with the solve but ranks nothing and is not
             shown on the leaderboards.
           </li>
-          <li>Solves of over {limit} moves are not recorded on the leaderboard.</li>
+          <li>Solves of over {limitText} moves are not recorded on the leaderboard.</li>
         </ul>
       </section>
 
       <section aria-labelledby="credit-heading">
-        <h2 id="credit-heading">The puzzle</h2>
+        <h2 id="credit-heading">The puzzles</h2>
         <div class="credit">
           <p>
             <strong>Minoru Abe</strong> (Puzzle Designer): A Japanese sliding block puzzle designer
@@ -162,28 +131,13 @@ const limit = (boards[0]?.limit ?? 1000).toLocaleString('en-US');
         </div>
       </section>
 
-      <section aria-labelledby="download-heading">
-        <h2 id="download-heading">Download the puzzle</h2>
-        <div class="credit">
-          <p>
-            <a href="/challenge/puzzles/heart8-v1.xmpuzzle" download
-              >Download the 8 Heart puzzle file (heart8-v1.xmpuzzle)</a
-            >
-          </p>
-          <p>
-            The puzzle file all three boards come from, for the ShapeLogic desktop app: open it there
-            to play the boards.
-          </p>
-        </div>
-      </section>
-
       <section id="privacy" aria-labelledby="privacy-heading">
         <h2 id="privacy-heading">What is recorded and published</h2>
         <ul class="prose">
           <li>
-            When you solve a board in {limit} moves or fewer, the solve is sent to the leaderboard at
+            When you solve a board in {limitText} moves or fewer, the solve is sent to the leaderboard at
             once and published: every move and undo with its timing, the date, the version of the
-            page, and the name you give (or Anonymous if you skip it). A solve of over {limit} moves is
+            page, and the name you give (or Anonymous if you skip it). A solve of over {limitText} moves is
             neither sent nor published.
           </li>
           <li>
@@ -223,8 +177,5 @@ const limit = (boards[0]?.limit ?? 1000).toLocaleString('en-US');
         Contact: <a href="mailto:shapelogic.xyz@gmail.com">shapelogic.xyz@gmail.com</a>
       </p>
     </footer>
-
-    {dev && <script is:inline type="module" src="/challenge/play/@vite/client"></script>}
-    <script is:inline type="module" src={boardsScript}></script>
   </body>
 </html>

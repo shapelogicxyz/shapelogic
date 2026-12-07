@@ -60,8 +60,19 @@ parity test's pushes (two pieces at every step, each group, each way,
 against `sliding.playPush`) take that test to 32 s alone (18 s before) and
 `just app-test` to 64 s (1053 tests); one more submit spec leaves `just
 challenge-e2e` at 22 s (30 tests). The long parity row was not measured
-again: by the 10-game run it now takes about 1.8 times as long. The gate's
-other tables below are still those of 2026-11-27.
+again: by the 10-game run it now takes about 1.8 times as long. On
+2026-12-06 (main, Minoru Abe's other puzzles as challenges: decision 0051's
+amendment) the parity test plays eleven more challenge boards and two
+fixtures without nested slides, about 20 s more (its cases add up to about
+55 s; 85 s alone with its start), so `just app-test` takes 83 s (1088
+tests); `just challenge-api-test` has 89 tests, still 6 s; `just
+challenge-e2e` 21 s (30 tests); `just site-build` 7 s. Later that day
+Puzzle-ABC added a board to the parity test (its games now seeded by each
+subject's name), Climb Pro's trays a spec and challenge-puzzle's --jpeg
+a unit test: the parity file alone 55 s, `just app-test` 83 s (1099
+tests; 124 s once on a machine loaded by other sessions, load average
+8), `just challenge-e2e` 23 s (31 tests). The gate's other tables below
+are still those of 2026-11-27.
 
 ## The suites
 
@@ -82,7 +93,7 @@ other tables below are still those of 2026-11-27.
 | Regression text | `just regress-text --tier all` | 18 s | the CLI's text output against the recorded runs, byte for byte |
 | Check | `just check` | 255 s (4.3 min) * | the names guard, then clang-tidy over every C++ source (226 files on 2026-11-27) |
 | Web static checks | `just app-check` | 16 s | tsc, ESLint, Prettier |
-| Web unit and engine tests | `just app-test` | 64 s § | Vitest: the unit tests and the tests against the release engine |
+| Web unit and engine tests | `just app-test` | 83 s § | Vitest: the unit tests and the tests against the release engine |
 | Challenge rules parity, long | `cd web && CHALLENGE_PARITY_GAMES=200 npx vitest run tests/engine/challenge-parity.test.ts` | 354 s (5.9 min) † | on request: 200 games a board (10 in `just app-test`) of the challenge's TypeScript rules against the engine's; the time grows with the games |
 | End to end | `just app-e2e` | 150 s (2.5 min) | every Playwright spec, 161 tests, side by side |
 | End to end, timed | `just app-e2e-timed` | 6 s | the one perf test, alone |
@@ -95,7 +106,7 @@ other tables below are still those of 2026-11-27.
 | Challenge goal pictures | `just challenge-goals` | 3 s † | stage 11: the `/challenge/` cards' goal pictures taken in Chrome from the built page's Show goal (after `just challenge-build`), and `web/src/challenge/goals.json` |
 | Challenge page | `just challenge-build` | 0.4 s † | the website's challenge page built into `site/public/challenge/play/` with its manifest; after any change to what its entry imports (`--test`: the specs' build, in `web/out-challenge-test/`) |
 | Challenge page specs | `just challenge-e2e` | 22 s § | a `--test` build of the page in Chrome beside an API of its own (`wrangler dev --local`, scratch state; `just challenge-api-install` first): the test challenge solved with the mouse, and with touch (no Carry button); 8 Heart in its look (stage 11: the pictures loaded, the border's logo, no names, goal outlines or cell lines; the header line centered, the buttons at the board's top right in one column and in columns of three with Show goal's finished tray under them at a third of the width; a phone held upright and sideways (`phone.spec.ts`: the counter and Menu, the goal under or beside the board, the menu, touch drags, Restart, turning); no clock on the page, the solve time in the dialog; a game carried with Shift and recorded with the goal shown); Undo, Redo, Restart, a reload; the record limit's line; a game with a full log, or begun over a year ago, begun again; an unknown id; a solve recorded, ranked and named in the congratulations dialog, the API out of reach and the pending solve sent once on the next visit, a solve past the limit not sent, an untimed solve's lost reply sent again with its resend key, a browser without localStorage, a solve with a push of a row (its badge; the push recorded as its moves, the floor apart); axe-core on the dialog; the leaderboards over three seeded solves (their order, a hidden name, "Your best", one request for the boards of ten, an empty board, the API out of reach) and a replay played to the goal, stepped and downloaded; the research export (`site/challenge-api/scripts/export.ts`) run against the specs' API: the seeded solves with their paths, ranks and times, the hidden name blank, the CSV, a second run fetching nothing |
-| Challenge API | `just challenge-api-test` | 5 s † | `site/challenge-api`: tsc, ESLint, Prettier (3 s), then 88 tests inside workerd with a local D1 and R2 (1 s): solves verified and stored, every refusal, the tokens, names, the leaderboards' order and what a read costs in rows of D1, CORS, the limits, what the research export writes; nothing of Cloudflare's is reached (`just challenge-api-install` first, once) |
+| Challenge API | `just challenge-api-test` | 5 s † | `site/challenge-api`: tsc, ESLint, Prettier (3 s), then 89 tests inside workerd with a local D1 and R2 (1 s): solves verified and stored, every refusal, the tokens, names, the leaderboards' order and what a read costs in rows of D1, CORS, the limits, what the research export writes; nothing of Cloudflare's is reached (`just challenge-api-install` first, once) |
 | Challenge API, CPU | `just challenge-api-cpu` | 52 s † | on request, alone: the longest records the format allows timed in new workerd isolates against the free plan's 10 ms of CPU a request (decision 0052); after a change to the challenge's rules, `solve-format.ts` or the API's `solves.ts`, and a wrangler upgrade |
 | Challenge API, live smoke | `just challenge-smoke` | 21 s † | after a deploy, against the live API (`--api <origin>` for another): health with its secret, each leaderboard and the combined one, a page not served, no test challenge, CORS for the site only, refused records (one the longest log over the record limit), a 413, no cookie; only refused requests, so nothing is stored; 1.5 s between requests (`--pace`), under the zone's 10 in 10 s |
 | BurrTools comparison | `just burrtools-compare` | 7 s | speed and counts against upstream on every puzzle both can solve, best of 3, 1 and 10 threads |

@@ -182,6 +182,41 @@ describe('a cup and its piece', () => {
   });
 });
 
+describe('without nested slides', () => {
+  // the cup and its piece of 'a cup and its piece', played by the engine's rules without
+  // nesting: every move is of one piece, and nothing is carried
+  const nested = problem(['.....', 'cac..', 'ccc..'], { order: 'ca' });
+  const p: ProblemSnapshot = { ...nested, rules: { ...nested.rules, nestedSlides: false } };
+  const [CUP, A] = [0, 1];
+
+  it('each piece moves alone: the cup is held by its piece, which leaves alone', () => {
+    expect(shown(reach(p, startOf(p), CUP))).toEqual([`${String(CUP)}: `]);
+    expect(moversOf(reach(p, startOf(p), A))).toEqual([[A]]);
+    expect(reach(p, startOf(p), A)[0]?.stops).toEqual(reach(nested, startOf(nested), A)[0]?.stops);
+    expect(moversOf(reach(p, startOf(p), A, true))).toEqual([[A]]);
+    expect(nestedGroup(startPosition(boardOf(p)), CUP)).toEqual([CUP]);
+  });
+
+  it('refuses a move of the cup with its piece, which is no group', () => {
+    const at = startOf(p);
+    expect(checkMove(nested, at, { movers: [CUP, A], by: [2, -1] })).toBe('');
+    expect(checkMove(p, at, { movers: [CUP, A], by: [2, -1] })).toBe(REFUSALS.notAsOne);
+    expect(checkMove(p, at, { movers: [CUP], by: [1, 0] })).toBe(REFUSALS.pieceCannot);
+    expect(replay(p, [{ movers: [A], by: [3, 1] }]).ok).toBe(true);
+  });
+
+  it('a push carries no group: the cup cannot take its piece along', () => {
+    // with nested slides the cup and its piece wait on each other and go as the cup's group
+    const both = push(nested, startOf(nested), [CUP], [1, 0]);
+    expect(both.lengths.map((l) => l.moves.map((m) => m.movers))).toEqual([[[CUP, A]], [[CUP, A]]]);
+    // without, nothing holds the two together: interlocked, in the engine's words
+    expect(push(p, startOf(p), [CUP], [1, 0])).toEqual({
+      lengths: [],
+      refused: PUSH_REFUSALS.interlocked,
+    });
+  });
+});
+
 describe('a piece shut in', () => {
   const p = pictureProblem(PICTURES.ring);
 
@@ -477,7 +512,8 @@ describe('the board and its positions', () => {
     expect(boardOf(p)).toBe(boardOf(p));
     // only of a snapshot with the rules ported: a snapshot is JSON, whatever its type says
     for (const rules of [
-      { nestedSlides: false, partialNested: false, verticalMoves: false },
+      { nestedSlides: 'yes', partialNested: false, verticalMoves: false },
+      { nestedSlides: false, partialNested: true, verticalMoves: false },
       { nestedSlides: true, partialNested: true, verticalMoves: false },
       { nestedSlides: true, partialNested: false, verticalMoves: true },
     ]) {
@@ -722,7 +758,11 @@ describe('on the challenge boards', () => {
       }
       const moves = randomGame(p, 5000, 20261201);
       expect(moves, c.id).toHaveLength(5000);
-      expect(moves.some((m) => m.movers.length > 1)).toBe(true);
+      // groups move only with nested slides (Kuroko & Dairu and Climb Pro have them off)
+      expect(
+        moves.some((m) => m.movers.length > 1),
+        c.id,
+      ).toBe(p.rules.nestedSlides);
       expect(replay(p, moves), c.id).toEqual({ ok: true, at: 5000, why: '', solved: false });
       // the timing tool replays it too, and would stop on a move refused
       expect(() => replayTime(p, moves, 1)).not.toThrow();

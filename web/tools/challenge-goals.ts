@@ -6,17 +6,24 @@
 // built page (site/public/challenge/play/, `just challenge-build` first)
 // in Google Chrome (Playwright's `chrome` channel, as the specs) at twice
 // the pixels, in the light theme, around the tray transparent, and written
-// as WebP into the look's folder, goals/<challenge>.webp; then
+// as WebP into the look's folder, goals/<challenge>.webp, and the board at
+// its start before it, starts/<challenge>.webp (shown where a puzzle's
+// boards share one goal and differ in their starts: Climb Pro); then
 // web/src/challenge/goals.json, which the Astro page reads (each file's
 // size and SHA-256, and the SHA-256 of the look's manifest it was drawn
 // in, so site/tests/challenge.test.mjs can tell a picture older than its
-// look). Nothing is served but files: the page is Vite's preview server
-// over the built page, which serves the site's puzzle folder too
+// look). A puzzle version without a look (no pictures; none now) is drawn
+// in its pieces' colors, its pictures in a folder of the version's name and
+// `look` null. Nothing is served but files: the page is Vite's preview
+// server over the built page, which serves the site's puzzle folder too
 // (challenge.vite.config.ts).
 //
-//   node tools/challenge-goals.ts     (npm run challenge-goals; just challenge-goals)
+//   node tools/challenge-goals.ts [challenge...]   (npm run challenge-goals; just challenge-goals)
+//
+// With challenges named, only their pictures are taken again; the others
+// keep their entries in goals.json (which stays in the registry's order).
 
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join, relative, resolve } from 'node:path';
 
@@ -24,7 +31,7 @@ import { chromium } from '@playwright/test';
 import { preview } from 'vite';
 
 import { CHALLENGE_OUT, PUZZLES_PATH } from '../challenge.vite.config.ts';
-import { CHALLENGES } from '../src/challenge/challenges.ts';
+import { CHALLENGES, snapshotOf } from '../src/challenge/challenges.ts';
 import { lookOf } from '../src/challenge/look.ts';
 import { LOOK_DIR, PUZZLE_DIR, webpSize } from './challenge-look.ts';
 import { ROOT, sha256 } from './challenge-snapshot.ts';
@@ -49,8 +56,8 @@ export interface GoalPicture {
   height: number;
   bytes: number;
   sha256: string;
-  /** The SHA-256 of the look's manifest it was drawn in. */
-  look: string;
+  /** The SHA-256 of the look's manifest it was drawn in; null for a version without a look. */
+  look: string | null;
 }
 
 /** What the tool uses of sharp (the site's package). */
@@ -60,7 +67,16 @@ type Sharp = (input: Buffer) => {
   };
 };
 
-async function main(): Promise<number> {
+async function main(asked: readonly string[]): Promise<number> {
+  const boards = CHALLENGES.filter((x) => x.test !== true);
+  const unknown = asked.filter((id) => !boards.some((c) => c.id === id));
+  if (unknown.length > 0) {
+    throw new Error(`no challenge ${unknown.join(', ')}`);
+  }
+  const taken = asked.length === 0 ? boards : boards.filter((c) => asked.includes(c.id));
+  const had: { goals: GoalPicture[]; starts?: GoalPicture[] } = existsSync(GOALS_FILE)
+    ? (JSON.parse(readFileSync(GOALS_FILE, 'utf8')) as { goals: GoalPicture[] })
+    : { goals: [] };
   const sharp = createRequire(resolve(ROOT, 'site/package.json'))('sharp') as Sharp;
   const server = await preview({
     configFile: resolve(WEB, 'challenge.vite.config.ts'),
@@ -70,6 +86,7 @@ async function main(): Promise<number> {
   });
   const browser = await chromium.launch({ channel: 'chrome' });
   const goals: GoalPicture[] = [];
+  const starts: GoalPicture[] = [];
   try {
     const context = await browser.newContext({
       viewport: { width: 1800, height: 1100 },
@@ -84,19 +101,23 @@ async function main(): Promise<number> {
         bad.push(`${String(r.status())} ${r.url()}`);
       }
     });
-    for (const c of CHALLENGES.filter((x) => x.test !== true)) {
+    // a board's picture: its drawing once every picture in it has loaded (the page's own
+    // code, as text: this file has no DOM types), at WIDTH pixels, in the version's folder
+    const picture = async (
+      c: (typeof boards)[number],
+      board: string,
+      folder: string,
+    ): Promise<GoalPicture> => {
       const look = lookOf(c.puzzle);
-      if (look === undefined) {
-        throw new Error(`${c.id} has no look (tools/challenge-look.ts)`);
+      const name = look?.name ?? snapshotOf(c.puzzle)?.puzzle;
+      if (name === undefined) {
+        throw new Error(`${c.id} has no snapshot`);
       }
-      await page.goto(`http://localhost:${String(PORT)}/challenge/play/?c=${c.id}`);
-      await page.locator('#chGoal').click();
-      const svg = page.locator('#chGoalBoard svg');
+      const svg = page.locator(`${board} svg`);
       await svg.waitFor();
       await page.waitForLoadState('networkidle');
-      // every picture drawn (the page's own code, as text: this file has no DOM types)
       await page.waitForFunction(
-        `[...document.querySelectorAll('#chGoalBoard image')].every((im) => {
+        `[...document.querySelectorAll('${board} image')].every((im) => {
           const probe = new Image();
           probe.src = im.getAttribute('href') ?? '';
           return probe.complete && probe.naturalWidth > 0;
@@ -104,23 +125,33 @@ async function main(): Promise<number> {
       );
       const shot = await svg.screenshot({ omitBackground: true });
       const data = await sharp(shot).resize(WIDTH).webp({ quality: 84, effort: 6 }).toBuffer();
-      const dir = join(PUZZLE_DIR, look.name, 'goals');
+      const dir = join(PUZZLE_DIR, name, folder);
       mkdirSync(dir, { recursive: true });
       const file = join(dir, `${c.id}.webp`);
       writeFileSync(file, data);
       const [width, height] = webpSize(data) ?? [0, 0];
-      goals.push({
+      console.log(
+        `  ${relative(ROOT, file)}: ${String(width)} x ${String(height)}, ${String(data.length)} bytes`,
+      );
+      return {
         challenge: c.id,
-        src: `${look.base}goals/${c.id}.webp`,
+        src: `/challenge/puzzles/${name}/${folder}/${c.id}.webp`,
         width,
         height,
         bytes: data.length,
         sha256: sha256(data),
-        look: sha256(readFileSync(join(LOOK_DIR, `${look.name}.json`))),
-      });
-      console.log(
-        `  ${relative(ROOT, file)}: ${String(width)} x ${String(height)}, ${String(data.length)} bytes`,
-      );
+        look: look === undefined ? null : sha256(readFileSync(join(LOOK_DIR, `${look.name}.json`))),
+      };
+    };
+    for (const c of taken) {
+      await page.goto(`http://localhost:${String(PORT)}/challenge/play/?c=${c.id}`);
+      // the start first, then the goal beside it
+      starts.push(await picture(c, '#chBoard', 'starts'));
+      // the page shows the goal from the start (Hide goal); Show goal where it does not
+      if ((await page.locator('#chGoal').getAttribute('aria-expanded')) !== 'true') {
+        await page.locator('#chGoal').click();
+      }
+      goals.push(await picture(c, '#chGoalBoard', 'goals'));
     }
     if (bad.length > 0) {
       throw new Error(`the page failed: ${bad.join('; ')}`);
@@ -133,15 +164,24 @@ async function main(): Promise<number> {
       });
     });
   }
-  writeFileSync(
-    GOALS_FILE,
-    `${JSON.stringify({ format: 'shapelogic-challenge-goals', version: 1, goals }, null, 2)}\n`,
-  );
+  // the pictures taken now, the others' entries as they were, in the registry's order
+  const merged = (now: GoalPicture[], before: readonly GoalPicture[] = []): GoalPicture[] =>
+    boards.flatMap((c) => {
+      const g = now.find((x) => x.challenge === c.id) ?? before.find((x) => x.challenge === c.id);
+      return g === undefined ? [] : [g];
+    });
+  const out = {
+    format: 'shapelogic-challenge-goals',
+    version: 1,
+    goals: merged(goals, had.goals),
+    starts: merged(starts, had.starts),
+  };
+  writeFileSync(GOALS_FILE, `${JSON.stringify(out, null, 2)}\n`);
   console.log(`challenge-goals: wrote ${relative(ROOT, GOALS_FILE)}`);
   return 0;
 }
 
-process.exitCode = await main().catch((e: unknown) => {
+process.exitCode = await main(process.argv.slice(2)).catch((e: unknown) => {
   console.error(`challenge-goals: ${e instanceof Error ? e.message : String(e)}`);
   return 1;
 });

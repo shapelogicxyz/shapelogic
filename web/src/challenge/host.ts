@@ -25,7 +25,8 @@ import type {
 } from '../renderer/play/board.ts';
 import type { Cell, Move } from '../renderer/play/game.ts';
 import { fromHex } from '../renderer/shell/piece-colors.ts';
-import type { LookPicture, PuzzleLook } from './look.ts';
+import { trayLook } from './look.ts';
+import type { LookBorder, LookPicture, PuzzleLook } from './look.ts';
 import { push, reach } from './rules/play.ts';
 import type { ProblemSnapshot, Xy } from './snapshot.ts';
 
@@ -52,9 +53,11 @@ export function boardPicture(look: PuzzleLook, p: LookPicture): NonNullable<Boar
   return { image, dataUrl: `${look.base}${p.file}`, width: p.width, height: p.height };
 }
 
-/** A look's border as the board draws it. */
-export function boardBorder(look: PuzzleLook): BoardBorder | null {
-  const b = look.border;
+/** A look's border as the board draws it (its own, or one tray's of its `trays`). */
+export function boardBorder(
+  look: PuzzleLook,
+  b: LookBorder | null = look.border,
+): BoardBorder | null {
   if (b === null) {
     return null;
   }
@@ -69,16 +72,18 @@ export function boardBorder(look: PuzzleLook): BoardBorder | null {
 
 /**
  * The board a problem's snapshot draws: one layer, the theme's tray color,
- * no goals and no names; with `look`, its pictures and its tray's border.
+ * no goals and no names; with `look`, its pictures and its tray's floor and
+ * border (the problem's own tray's, for a look with several).
  */
 export function boardModel(problem: ProblemSnapshot, look?: PuzzleLook): BoardModel {
   const shapes = new Map((look?.shapes ?? []).map((s) => [s.shape, s]));
+  const tray = look === undefined ? undefined : trayLook(look, problem.uid);
   return {
     size: [problem.size[0], problem.size[1], 1],
     color: null,
     floor: problem.floor.map((at) => ({ at: cell(at), variable: false })),
-    picture: look?.floor == null ? null : boardPicture(look, look.floor),
-    border: look === undefined ? null : boardBorder(look),
+    picture: look === undefined || tray?.floor == null ? null : boardPicture(look, tray.floor),
+    border: look === undefined || tray === undefined ? null : boardBorder(look, tray.border),
     goals: [],
     pieces: problem.pieces.map((p) => {
       const s = look === undefined ? undefined : shapes.get(p.shape);

@@ -1,6 +1,7 @@
 # 0051: The challenge's play rules in TypeScript
 
-**Status:** accepted; amended 2026-12-05 (a push of a row, below);
+**Status:** accepted; amended 2026-12-05 (a push of a row, below) and
+2026-12-06 (nested slides off, below);
 `web/src/challenge/rules/board.ts` (`boardOf`,
 `positionOf`, `startPosition`, `movePieces`, `isGoalPosition`),
 `web/src/challenge/rules/play.ts` (`reach`, `checkMove`, `isGoal`, `replay`,
@@ -88,8 +89,8 @@ and the same for three mutations of it: a wrong shift, a group without a
 nested piece, a move through a piece. Some games start from the goal, the
 copies either way round, so the verdicts are not all "no". It plays:
 
-- the three boards of 8 Heart and the test challenge, ten games each (five
-  each on the boards below);
+- every challenge board, ten games each (five each on the boards below):
+  since 2026-12-06 also Kuroko & Dairu, Climb Pro and Runaway;
 - Board 1 with the goal of one Hole taken off (a shape with fewer goals
   than copies);
 - eight sliding fixtures a snapshot can hold, with nested slides on: the
@@ -203,3 +204,36 @@ challenge page too (the plan's open point 5), so the port grew it:
   fixture and three of the fuzz fixtures).
   The unit test has the engine's hand cases of `[push]` within the subset.
   The parity test takes about 14 s more for it (32 s alone).
+
+## Amendment (2026-12-06): nested slides off
+
+The user asked for more of Minoru Abe's puzzles on the site: Kuroko &
+Dairu, Climb Pro 12, 15 and 24, and Runaway. Every problem of Kuroko &
+Dairu and of Climb Pro is saved with nested slides off, and the snapshot
+tool refused them for that alone. Turning nested slides on in the shipped
+files would have changed the puzzles' rules, so the port grew the case
+instead, as the Consequences above allow:
+
+- The snapshot keeps the problem's own setting (`SnapshotRules.nestedSlides`
+  is a boolean; partial nesting and vertical moves are still refused).
+- `boardOf` keeps no holes in a piece's outline when nested slides are off,
+  as the engine's `PlayBoard::place` keeps no outline (`nested ?
+  outlineOf(v) : Cell3List()`). `nestedGroup` then finds every piece
+  alone, so `reachAt` gives the piece alone and no group (`playMovers`),
+  `checkMoveAt` refuses a move of several pieces as no group
+  (`movesAsOne`), and a push carries no group and makes no cycle one
+  (`Pusher::carry` returns at once, and no start set holds two pieces):
+  pieces that wait on each other are refused as interlocked. Nothing else
+  of the rules reads the setting.
+- None of Kuroko & Dairu's or Climb Pro's pieces has a pocket, so on those
+  boards the play is the same either way; the setting is kept as the file
+  has it all the same, and the moves file of a solve carries it.
+- The parity test asks the engine with each subject's own rules, plays the
+  eleven new boards as every challenge board is played, and plays two
+  fixtures with pockets without nested slides
+  (`test_sliding_nested.xmpuzzle`, `slide_wide_keys.xmpuzzle`), where the
+  difference shows: 22 pushes refused as interlocked on the first, agreed
+  with the engine. A nested-off board must make no move or push of several
+  pieces. The unit test has the cup and its piece without nested slides.
+- The challenge records, `verify` and the Worker are unchanged; the Worker
+  bundles the new snapshots (it must be deployed again for the new boards).

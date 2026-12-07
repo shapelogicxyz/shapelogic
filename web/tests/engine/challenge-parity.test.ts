@@ -4,8 +4,9 @@
 // the release engine, which stays the truth (docs/PLAN_FINISHED/CHALLENGE-PLAN.md stage
 // 2, decision 0051): seeded random games on every challenge board, on
 // Board 1 with a goal taken off, on the sliding fixtures a snapshot can
-// hold and on hand boards built in the engine from pictures
-// (helpers/pictures.ts). At every step every piece's
+// hold (two of them without nested slides too) and on hand boards built in
+// the engine from pictures (helpers/pictures.ts), the engine asked with each
+// board's own rules (nested slides on or off). At every step every piece's
 // reach is the engine's (sliding.playReach: the groups, their movers and
 // their stops, in its order) and every stop's goal verdict is the
 // engine's `solved` mark; then a random stop is made. At the end the
@@ -66,7 +67,6 @@ const STEPS: readonly Xy[] = [
   [0, 1],
   [0, -1],
 ];
-const RULES = { nestedSlides: true } as const;
 
 /**
  * The sliding fixtures a snapshot can hold (one layer, no variable cells,
@@ -138,11 +138,19 @@ const challengeSubjects: Subject[] = CHALLENGES.map((c) => ({
   },
 }));
 
-const fixtureSubjects: Subject[] = FIXTURE_FILES.map((file) => ({
-  name: file,
+/**
+ * Fixtures played without nested slides as well (decision 0051's amendment
+ * of 2026-12-06: a snapshot keeps a problem's nested slides off): the
+ * original's nested test and the uneven pieces that nest in each other, so
+ * cups and pockets that would carry are played where they carry nothing.
+ */
+const FLAT_FIXTURE_FILES = ['test_sliding_nested.xmpuzzle', 'slide_wide_keys.xmpuzzle'];
+
+const fixtureSubject = (file: string, nestedSlides: boolean): Subject => ({
+  name: nestedSlides ? file : `${file} without nested slides`,
   games: Math.max(5, Math.round(GAMES / 2)),
   load: async (s) => {
-    // the fixture's rules with nested slides on, as the snapshot tool wants them
+    // the fixture's rules with nested slides on or off, the other two off, as the snapshot tool wants them
     const bytes = readFileSync(resolve(ROOT, FIXTURES, 'sliding', file));
     await s.client.call('document.openBytes', { data: bytes.toString('base64') });
     for (const p of (await s.client.call('problem.list')).problems) {
@@ -151,7 +159,7 @@ const fixtureSubjects: Subject[] = FIXTURE_FILES.map((file) => ({
         problem: p.id,
         settings: {
           ...solverSettings,
-          nestedSlides: true,
+          nestedSlides,
           partialNested: false,
           verticalMoves: false,
         },
@@ -167,9 +175,15 @@ const fixtureSubjects: Subject[] = FIXTURE_FILES.map((file) => ({
     if (problem === undefined) {
       throw new Error(`${file} has no problem`);
     }
+    expect(problem.rules.nestedSlides).toBe(nestedSlides);
     return { problem, id: await idOf(s, problem.uid) };
   },
-}));
+});
+
+const fixtureSubjects: Subject[] = [
+  ...FIXTURE_FILES.map((file) => fixtureSubject(file, true)),
+  ...FLAT_FIXTURE_FILES.map((file) => fixtureSubject(file, false)),
+];
 
 /**
  * Board 1 with the goal of one Hole taken off: a shape with fewer goals
@@ -337,6 +351,18 @@ function seeded(seed: number): () => number {
   };
 }
 
+/**
+ * A subject's own number for its games' seeds, from its name (FNV-1a): a
+ * subject added to the list leaves the others' games as they were.
+ */
+function nameSeed(name: string): number {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < name.length; i++) {
+    h = Math.imul(h ^ name.charCodeAt(i), 0x01000193) >>> 0;
+  }
+  return h % 1_000_000;
+}
+
 const pick = <T>(rnd: () => number, list: readonly T[]): T | undefined =>
   list[Math.floor(rnd() * list.length)];
 
@@ -411,9 +437,13 @@ class Table {
     pushSolved: 0,
   };
 
+  /** The rules the engine is asked to play by: the problem's own (nested slides on or off). */
+  readonly rules: { nestedSlides: boolean };
+
   constructor(s: Session, problem: ProblemSnapshot, id: string, goalOf: ProblemSnapshot = problem) {
     this.s = s;
     this.problem = problem;
+    this.rules = { nestedSlides: problem.rules.nestedSlides };
     this.id = id;
     this.goalOf = goalOf;
   }
@@ -452,7 +482,7 @@ class Table {
         problem: this.id,
         places: cells3(places),
         moves: [...moves],
-        rules: RULES,
+        rules: this.rules,
       });
     } catch (e) {
       if (isEngineError(e, 'invalid_argument')) {
@@ -511,7 +541,7 @@ class Table {
           places: cells3(places),
           movers: a.movers,
           direction: [a.dir[0], a.dir[1], 0],
-          rules: RULES,
+          rules: this.rules,
         }),
       ),
     );
@@ -567,7 +597,12 @@ class Table {
       const now = cells3(places);
       const answers = await Promise.all(
         problem.pieces.map((_, piece) =>
-          s.client.call('sliding.playReach', { problem: id, places: now, piece, rules: RULES }),
+          s.client.call('sliding.playReach', {
+            problem: id,
+            places: now,
+            piece,
+            rules: this.rules,
+          }),
         ),
       );
       const choices: { movers: number[]; by: Xy; stops: Set<string> }[] = [];
@@ -757,9 +792,10 @@ describe.skipIf(ENGINE === null)("the challenge's rules against the engine's", (
 
   const subjects = [...challengeSubjects, fewerGoals, ...fixtureSubjects, ...pictureSubjects];
 
-  it.each(subjects.map((x, i) => [x.name, x, i] as const))(
+  it.each(subjects.map((x) => [x.name, x] as const))(
     "%s: reach, goal verdicts and replays are the engine's",
-    async (_name, subject, index) => {
+    async (_name, subject) => {
+      const index = nameSeed(subject.name);
       const { problem, id, goalOf } = await subject.load(s);
       const table = new Table(s, problem, id, goalOf);
       let fromGoal = 0;
@@ -793,9 +829,19 @@ describe.skipIf(ENGINE === null)("the challenge's rules against the engine's", (
       if (fromGoal > 0) {
         expect(table.tally.solvedStops, 'stops that give the goal').toBeGreaterThan(0);
       }
-      if (CHALLENGES.some((c) => c.id === subject.name) || subject === fewerGoals) {
+      const challenge = CHALLENGES.some((c) => c.id === subject.name) || subject === fewerGoals;
+      if (challenge) {
         expect(fromGoal).toBeGreaterThan(0);
-        // every challenge board has cups that carry: all three mutations were made
+        expect(table.tally.throughPiece).toBeGreaterThan(0);
+        expect(table.tally.pushLengths).toBeGreaterThan(0);
+      }
+      if (!problem.rules.nestedSlides) {
+        // without nested slides every move and every push's move is of one piece
+        expect(table.tally.carried).toBe(0);
+        expect(table.tally.pushGroupMoves).toBe(0);
+      }
+      if (challenge && problem.rules.nestedSlides) {
+        // every nested challenge board has cups that carry: all three mutations were made
         expect(table.tally.carried).toBeGreaterThan(0);
         expect(table.tally.withoutNested).toBeGreaterThan(0);
         expect(table.tally.throughPiece).toBeGreaterThan(0);
@@ -843,7 +889,7 @@ describe.skipIf(ENGINE === null)("the challenge's rules against the engine's", (
           problem: id,
           places: cells3(places),
           piece: 0,
-          rules: RULES,
+          rules: table.rules,
         }),
         name,
       ).rejects.toSatisfy((e) => isEngineError(e, 'invalid_argument'));
@@ -855,7 +901,7 @@ describe.skipIf(ENGINE === null)("the challenge's rules against the engine's", (
         problem: id,
         places: cells3(start),
         piece: problem.pieces.length,
-        rules: RULES,
+        rules: table.rules,
       }),
     ).rejects.toSatisfy((e) => isEngineError(e, 'invalid_argument'));
 
@@ -880,7 +926,7 @@ describe.skipIf(ENGINE === null)("the challenge's rules against the engine's", (
           places: cells3(start),
           movers,
           direction: [direction[0] ?? 0, direction[1] ?? 0, direction[2] ?? 0],
-          rules: RULES,
+          rules: table.rules,
         })
         .then(
           () => '',
@@ -897,7 +943,7 @@ describe.skipIf(ENGINE === null)("the challenge's rules against the engine's", (
           places: cells3(places),
           movers: [0],
           direction: [1, 0, 0],
-          rules: RULES,
+          rules: table.rules,
         }),
         name,
       ).rejects.toSatisfy((e) => isEngineError(e, 'invalid_argument'));

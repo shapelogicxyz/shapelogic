@@ -64,6 +64,18 @@ describe('the challenges', () => {
       'heart8-b1',
       'heart8-b2',
       'heart8-b3',
+      'kuroko-dairu',
+      'climb12-b1',
+      'climb12-b2',
+      'climb12-b3',
+      'climb12-b4',
+      'climb15-b1',
+      'climb15-b2',
+      'climb15-b3',
+      'climb15-b4',
+      'climb24',
+      'runaway',
+      'puzzle-abc',
       'test-nested',
       'test-push',
     ]);
@@ -83,6 +95,54 @@ describe('the challenges', () => {
       expect(p.goals.find((g) => g.pieces.length === 2)?.at).toHaveLength(2);
     }
     expect(problem('heart8-b1').name).toBe('Board 1 - Start / Goal');
+  });
+
+  it('are Kuroko & Dairu, Climb Pro, Runaway and Puzzle-ABC with their own rules on one layer', () => {
+    const off = { nestedSlides: false, partialNested: false, verticalMoves: false };
+    // Kuroko & Dairu: two crocodiles of four pieces and two big blocks, every piece with a goal
+    const kd = problem('kuroko-dairu');
+    expect(kd.rules).toEqual(off);
+    expect(kd.size).toEqual([13, 9]);
+    expect(kd.pieces).toHaveLength(10);
+    expect(kd.goals).toHaveLength(10);
+    // Climb Pro: one goal, the T piece's; the boards of a size share it and differ in their starts
+    const climb = (id: string): ProblemSnapshot => problem(id);
+    for (const [ids, size, pieces] of [
+      [['climb12-b1', 'climb12-b2', 'climb12-b3', 'climb12-b4'], [5, 6], 11],
+      [['climb15-b1', 'climb15-b2', 'climb15-b3', 'climb15-b4'], [5, 8], 14],
+      [['climb24'], [7, 10], 23],
+    ] as const) {
+      for (const id of ids) {
+        const p = climb(id);
+        expect(p.rules, id).toEqual(off);
+        expect(p.size, id).toEqual(size);
+        expect(p.pieces, id).toHaveLength(pieces);
+        expect(
+          p.goals.map((g) => g.at.length),
+          id,
+        ).toEqual([1]);
+        expect(p.pieces[p.goals[0]?.pieces[0] ?? -1]?.name, id).toBe('T Goal');
+        // the same goal; the boards' pieces differ, so the T's place in the list may too
+        const where = (q: ProblemSnapshot): unknown => q.goals.map((g) => [g.shape, g.at]);
+        expect(where(p), id).toEqual(where(climb(ids[0])));
+      }
+    }
+    expect(problem('climb12-b1').name).toBe('Climb Pro 12 (p1)');
+    expect(problem('climb24').name).toBe('Climb Pro 24 (p1)');
+    // Runaway: the Runner rides in the Car, so nested slides are on
+    const run = problem('runaway');
+    expect(run.rules).toEqual({ ...off, nestedSlides: true });
+    expect(run.size).toEqual([32, 16]);
+    expect(run.pieces.map((q) => q.name)).toEqual(['1', '2', '3', '4', 'Runner', 'Car']);
+    // Puzzle-ABC: twelve pieces carrying the letters A to Z, every piece with a goal
+    const abc = problem('puzzle-abc');
+    expect(abc.rules).toEqual(off);
+    expect(abc.size).toEqual([5, 6]);
+    expect(abc.pieces.map((q) => q.name).join('')).toHaveLength(26);
+    expect(abc.goals).toHaveLength(12);
+    expect(challengeById('puzzle-abc')?.title).toBe('Puzzle-ABC');
+    expect(challengeById('kuroko-dairu')?.title).toBe('Kuroko & Dairu');
+    expect(challengeById('climb15-b3')?.title).toBe('Climb Pro 15: Board 3');
   });
 
   it('hide the test challenge unless asked', () => {

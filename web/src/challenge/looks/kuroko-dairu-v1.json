@@ -1,0 +1,263 @@
+{
+  "format": "shapelogic-challenge-look",
+  "version": 1,
+  "puzzle": "kuroko-dairu-v1-10feebb55d3a7e63",
+  "name": "kuroko-dairu-v1",
+  "source": "tmp/Abe-KurokoDairu.xmpuzzle",
+  "sourceSha256": "416d7781adc7b1115f2d95c51158b8b188faec1ef2bbf924a359cdc6c6272258",
+  "base": "/challenge/puzzles/kuroko-dairu-v1/",
+  "shapes": [
+    {
+      "shape": 1,
+      "name": "y1",
+      "origin": [
+        0,
+        2
+      ],
+      "picture": {
+        "file": "y1.webp",
+        "sha256": "cc703191bcb411e829c5ce3e5c18a9689e6d799ad3fe8d44069045945dd028e3",
+        "bytes": 1024,
+        "width": 58,
+        "height": 87,
+        "fit": "stretch",
+        "box": [
+          0,
+          2,
+          2,
+          3
+        ],
+        "turn": 0
+      }
+    },
+    {
+      "shape": 2,
+      "name": "y2",
+      "origin": [
+        1,
+        2
+      ],
+      "picture": {
+        "file": "y2.webp",
+        "sha256": "4f7ebccce7f48d4d84a60a15dc2d56e7ba3a9357167b2f4320a0d6e565d2360c",
+        "bytes": 1474,
+        "width": 87,
+        "height": 87,
+        "fit": "stretch",
+        "box": [
+          1,
+          2,
+          3,
+          3
+        ],
+        "turn": 0
+      }
+    },
+    {
+      "shape": 3,
+      "name": "y3",
+      "origin": [
+        1,
+        2
+      ],
+      "picture": {
+        "file": "y3.webp",
+        "sha256": "9c941f3439fbc458ae20c3a4f5d1a4e328cb1e2b109966be2d0044554fb01af2",
+        "bytes": 1356,
+        "width": 87,
+        "height": 87,
+        "fit": "stretch",
+        "box": [
+          1,
+          2,
+          3,
+          3
+        ],
+        "turn": 0
+      }
+    },
+    {
+      "shape": 4,
+      "name": "y4",
+      "origin": [
+        1,
+        2
+      ],
+      "picture": {
+        "file": "y4.webp",
+        "sha256": "c6b15a729935f692f1e517da6432fc04453ff1a85054102ab7c306284f25b288",
+        "bytes": 1408,
+        "width": 87,
+        "height": 87,
+        "fit": "stretch",
+        "box": [
+          1,
+          2,
+          3,
+          3
+        ],
+        "turn": 0
+      }
+    },
+    {
+      "shape": 5,
+      "name": "g1",
+      "origin": [
+        0,
+        2
+      ],
+      "picture": {
+        "file": "g1.webp",
+        "sha256": "9f9eb6d119b2c08e5f8d99d62846236464d79abc6af7583a9d7a2b8626874401",
+        "bytes": 1190,
+        "width": 58,
+        "height": 87,
+        "fit": "stretch",
+        "box": [
+          0,
+          2,
+          2,
+          3
+        ],
+        "turn": 0
+      }
+    },
+    {
+      "shape": 6,
+      "name": "g2",
+      "origin": [
+        1,
+        2
+      ],
+      "picture": {
+        "file": "g2.webp",
+        "sha256": "8e8eb0e7bb8bcde623fd231f985cefdf6039c56a874fb2cd09a7053412cbc7ab",
+        "bytes": 2062,
+        "width": 87,
+        "height": 87,
+        "fit": "stretch",
+        "box": [
+          1,
+          2,
+          3,
+          3
+        ],
+        "turn": 0
+      }
+    },
+    {
+      "shape": 7,
+      "name": "g3",
+      "origin": [
+        1,
+        2
+      ],
+      "picture": {
+        "file": "g3.webp",
+        "sha256": "d7dd02b5ddf0e72c9edaf2f21740ada449eab3c8c0d474d0ccb1e80d1f19c6c2",
+        "bytes": 1342,
+        "width": 58,
+        "height": 87,
+        "fit": "stretch",
+        "box": [
+          1,
+          2,
+          2,
+          3
+        ],
+        "turn": 0
+      }
+    },
+    {
+      "shape": 8,
+      "name": "g4",
+      "origin": [
+        1,
+        2
+      ],
+      "picture": {
+        "file": "g4.webp",
+        "sha256": "b312c9b243d2ea081f7e04ef2c7e987cbca50e0cd6d2e4da2cbc8dacec580c31",
+        "bytes": 2060,
+        "width": 116,
+        "height": 87,
+        "fit": "stretch",
+        "box": [
+          1,
+          2,
+          4,
+          3
+        ],
+        "turn": 0
+      }
+    },
+    {
+      "shape": 9,
+      "name": "LEFT",
+      "origin": [
+        0,
+        0
+      ],
+      "picture": {
+        "file": "left.webp",
+        "sha256": "6e2a9f17bc28accff82201b4bad85adb9a13532d8a209fcd06cdf74052bf17ed",
+        "bytes": 2246,
+        "width": 58,
+        "height": 174,
+        "fit": "stretch",
+        "box": [
+          0,
+          0,
+          2,
+          6
+        ],
+        "turn": 0
+      }
+    },
+    {
+      "shape": 10,
+      "name": "RIGHT",
+      "origin": [
+        2,
+        0
+      ],
+      "picture": {
+        "file": "right.webp",
+        "sha256": "d8fec3c6819d9ef4c4c3c33fcb975a1a93284b656d4e94059c8c8b997fb40cb7",
+        "bytes": 2632,
+        "width": 116,
+        "height": 174,
+        "fit": "stretch",
+        "box": [
+          2,
+          0,
+          4,
+          6
+        ],
+        "turn": 0
+      }
+    }
+  ],
+  "floor": null,
+  "border": {
+    "round": true,
+    "material": "smooth",
+    "color": null,
+    "thickness": 1,
+    "picture": {
+      "file": "tray-border.webp",
+      "sha256": "8ff5a9e6f72ae9b130077e27b86f3617f46a7f32a5ced343220383b54d486a76",
+      "bytes": 36632,
+      "width": 840,
+      "height": 616,
+      "fit": "manual",
+      "box": [
+        0,
+        0,
+        13,
+        9
+      ],
+      "turn": 0
+    }
+  }
+}

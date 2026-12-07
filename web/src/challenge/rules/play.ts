@@ -6,8 +6,8 @@
 // challenge page plays by them and the API Worker verifies a solve with
 // them: one module, so what the page lets a player do the server accepts.
 // They are the engine's rules for the snapshots' subset (one layer, no
-// variable cells, nested slides on, partial nesting and vertical moves
-// off), and tests/engine/challenge-parity.test.ts holds them to the
+// variable cells, nested slides on or off, partial nesting and vertical
+// moves off), and tests/engine/challenge-parity.test.ts holds them to the
 // engine's answers (sliding.playReach, sliding.playReplay, sliding.playPush)
 // move by move.
 //

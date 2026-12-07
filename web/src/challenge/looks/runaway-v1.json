@@ -1,0 +1,185 @@
+{
+  "format": "shapelogic-challenge-look",
+  "version": 1,
+  "puzzle": "runaway-v1-25b254251eefff7c",
+  "name": "runaway-v1",
+  "source": "tmp/Abe-Runaway.xmpuzzle",
+  "sourceSha256": "ae0ca53e611b9df8c2f8e4098d4c14c2c90dd175951faa15e3dc0765098d226b",
+  "base": "/challenge/puzzles/runaway-v1/",
+  "shapes": [
+    {
+      "shape": 1,
+      "name": "1",
+      "origin": [
+        0,
+        0
+      ],
+      "picture": {
+        "file": "1.webp",
+        "sha256": "13e661422d5801303e1a60eeb756f2771f472f7b899465fed63d1910934b72d8",
+        "bytes": 13578,
+        "width": 353,
+        "height": 265,
+        "fit": "stretch",
+        "box": [
+          0,
+          0,
+          8,
+          6
+        ],
+        "turn": 0
+      }
+    },
+    {
+      "shape": 2,
+      "name": "2",
+      "origin": [
+        0,
+        0
+      ],
+      "picture": {
+        "file": "2.webp",
+        "sha256": "c182a21d21613cd0cf2df58d986a6fb92af12cb95c4cf0830e809e251fc07d6b",
+        "bytes": 13526,
+        "width": 353,
+        "height": 265,
+        "fit": "stretch",
+        "box": [
+          0,
+          0,
+          8,
+          6
+        ],
+        "turn": 0
+      }
+    },
+    {
+      "shape": 3,
+      "name": "3",
+      "origin": [
+        0,
+        0
+      ],
+      "picture": {
+        "file": "3.webp",
+        "sha256": "eea3c26396e81e57c0f739347fe0f4a31a9a0064568c740f0b123dbfe20383b5",
+        "bytes": 12160,
+        "width": 353,
+        "height": 265,
+        "fit": "stretch",
+        "box": [
+          0,
+          0,
+          8,
+          6
+        ],
+        "turn": 0
+      }
+    },
+    {
+      "shape": 4,
+      "name": "4",
+      "origin": [
+        0,
+        0
+      ],
+      "picture": {
+        "file": "4.webp",
+        "sha256": "6910ce16edcf63e5425e0bc94105f90797ba4b108abddcb749e7817e83542956",
+        "bytes": 9886,
+        "width": 353,
+        "height": 265,
+        "fit": "stretch",
+        "box": [
+          0,
+          0,
+          8,
+          6
+        ],
+        "turn": 0
+      }
+    },
+    {
+      "shape": 5,
+      "name": "Runner",
+      "origin": [
+        0,
+        0
+      ],
+      "picture": {
+        "file": "runner.webp",
+        "sha256": "c1363d9e6a32e8ff9c54f9bc4c4b14df672b7f143be7d4ca67e997eac7ecd98b",
+        "bytes": 14872,
+        "width": 311,
+        "height": 233,
+        "fit": "stretch",
+        "box": [
+          0,
+          0,
+          8,
+          6
+        ],
+        "turn": 0
+      }
+    },
+    {
+      "shape": 6,
+      "name": "Car",
+      "origin": [
+        0,
+        0
+      ],
+      "picture": {
+        "file": "car.webp",
+        "sha256": "db055ff2c201be631f9d6a2540efee7e185691fd617efe8c71a3296d59418bba",
+        "bytes": 10588,
+        "width": 504,
+        "height": 388,
+        "fit": "stretch",
+        "box": [
+          0,
+          0,
+          13,
+          10
+        ],
+        "turn": 0
+      }
+    }
+  ],
+  "floor": {
+    "file": "tray-floor.webp",
+    "sha256": "a28e9204525180747f8945ee8a78ec49ea9499b5efcdf4f2428e57b65eb6df2f",
+    "bytes": 183050,
+    "width": 1168,
+    "height": 584,
+    "fit": "crop",
+    "box": [
+      0,
+      0,
+      32,
+      16
+    ],
+    "turn": 0
+  },
+  "border": {
+    "round": true,
+    "material": "smooth",
+    "color": null,
+    "thickness": 2,
+    "picture": {
+      "file": "tray-border.webp",
+      "sha256": "59e1c8204b8e74c4b664c7ba2833a81652371fe4d1f4af035f1bf7ccfc2eb28a",
+      "bytes": 94120,
+      "width": 2016,
+      "height": 1120,
+      "fit": "manual",
+      "box": [
+        0,
+        0,
+        32,
+        16
+      ],
+      "turn": 0
+    }
+  }
+}

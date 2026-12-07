@@ -1,9 +1,9 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /*
- * The challenge's pages on the site (/challenge/ and /challenge/leaderboard/,
- * docs/PLAN_FINISHED/CHALLENGE-PLAN.md stage 7), over landing.css: the boards' cards with
- * their goal pictures, and the leaderboards that /challenge/play/boards.js
- * fills (web/src/challenge/boards.ts).
+ * The challenge's pages on the site (/challenge/, a puzzle's /challenge/<slug>/
+ * and /challenge/leaderboard/, docs/PLAN_FINISHED/CHALLENGE-PLAN.md stage 7), over
+ * landing.css: the puzzles' cards, the boards' cards with their pictures, and
+ * the leaderboards that /challenge/play/boards.js fills (web/src/challenge/boards.ts).
  */
 
 .banner img.logo-bar { width: auto; max-width: 100%; }
@@ -22,7 +22,7 @@ main h3 { margin: 0 0 8px; font-size: 19px; }
 }
 .board-card h3 { margin: 0; }
 .board-card p { margin: 0; color: var(--muted); font-size: 15px; }
-.board-card .ch-goal { display: block; width: 100%; height: auto; }
+.board-card .ch-goal { display: block; width: 100%; height: auto; max-height: 420px; object-fit: contain; }
 .board-card .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin-top: auto; }
 .play {
   display: inline-flex; align-items: center; gap: 8px;
@@ -30,6 +30,21 @@ main h3 { margin: 0 0 8px; font-size: 19px; }
   font-weight: 600; text-decoration: none;
 }
 .play:hover { filter: brightness(1.08); }
+
+/* the puzzles' cards of /challenge/, each a link to its page; the last one to the gallery */
+.sets { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; margin: 28px 0; }
+.set-card {
+  display: flex; flex-direction: column; gap: 10px;
+  background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 18px;
+  color: inherit; text-decoration: none;
+}
+.set-card:hover { border-color: var(--accent); }
+.set-card h2 { margin: 0; font-size: 21px; }
+.set-card p { margin: 0; color: var(--muted); font-size: 15px; }
+.set-card .ch-goal { display: block; width: 100%; height: 240px; object-fit: contain; }
+.set-go { margin-top: auto; color: var(--accent); font-weight: 600; }
+.set-card.more { justify-content: center; min-height: 200px; text-align: center; }
+.set-card.more .set-go { margin-top: 0; }
 
 /* the leaderboards */
 .ladders { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }

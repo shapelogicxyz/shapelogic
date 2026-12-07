@@ -200,9 +200,9 @@ challenge-build *args:
 challenge-look *args:
     cd web && npm run challenge-look -- {{args}}
 
-# The /challenge/ page's goal pictures, taken in Google Chrome from the built play page's Show goal (web/tools/challenge-goals.ts; just challenge-build first): site/public/challenge/puzzles/<name>/goals/ and web/src/challenge/goals.json
-challenge-goals:
-    cd web && npm run challenge-goals
+# The /challenge/ pages' board pictures, taken in Google Chrome from the built play page (web/tools/challenge-goals.ts; just challenge-build first): each board's Show goal and its start, in site/public/challenge/puzzles/<name>/goals/ and starts/, listed in web/src/challenge/goals.json; [challenge…] takes only those again
+challenge-goals *args:
+    cd web && npm run challenge-goals -- {{args}}
 
 # The challenge with live reload: the site on http://localhost:4321/challenge/ (its leaderboards; /challenge/leaderboard/?c=test-nested), the play page and its replays from their own dev server on :5173 (http://localhost:4321/challenge/play/?c=heart8-b1, the test challenge too: ?c=test-nested), and the API of `just challenge-api-dev` on :8787, so solves are recorded (`just challenge-seed` first for three on the test challenge's leaderboard)
 challenge-dev:

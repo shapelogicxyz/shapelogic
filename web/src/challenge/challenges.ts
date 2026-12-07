@@ -8,7 +8,11 @@
 // their solves still replay. Platform-free: the page, Node's tests and the
 // API Worker import it.
 
+import climbProV1 from './puzzles/climb-pro-v1.json' with { type: 'json' };
 import heart8V1 from './puzzles/heart8-v1.json' with { type: 'json' };
+import kurokoDairuV1 from './puzzles/kuroko-dairu-v1.json' with { type: 'json' };
+import puzzleAbcV1 from './puzzles/puzzle-abc-v1.json' with { type: 'json' };
+import runawayV1 from './puzzles/runaway-v1.json' with { type: 'json' };
 import testNestedV1 from './puzzles/test-nested-v1.json' with { type: 'json' };
 import testPushV1 from './puzzles/test-push-v1.json' with { type: 'json' };
 import { puzzleVersion, sameGame } from './snapshot.ts';
@@ -32,11 +36,22 @@ export interface Challenge {
 /** Every puzzle version's snapshot, current or not. */
 export const SNAPSHOTS: readonly PuzzleSnapshot[] = [
   heart8V1 as PuzzleSnapshot,
+  kurokoDairuV1 as PuzzleSnapshot,
+  climbProV1 as PuzzleSnapshot,
+  runawayV1 as PuzzleSnapshot,
+  puzzleAbcV1 as PuzzleSnapshot,
   testNestedV1 as PuzzleSnapshot,
   testPushV1 as PuzzleSnapshot,
 ];
 
-/** The challenges: the three boards of Minoru Abe's 8 Heart, the specs' test challenge, and a small board for trying pushes. */
+/**
+ * The challenges: Minoru Abe's puzzles (the three boards of 8 Heart, Kuroko
+ * & Dairu, the four boards each of Climb Pro 12 and Climb Pro 15, Climb Pro
+ * 24, Runaway and Puzzle-ABC; the site groups them into its cards), the specs' test
+ * challenge, and a small board for trying pushes. Kuroko & Dairu and Climb
+ * Pro are played with nested slides off, as their files have it (none of
+ * their pieces has a pocket).
+ */
 export const CHALLENGES: readonly Challenge[] = [
   {
     id: 'heart8-b1',
@@ -57,6 +72,90 @@ export const CHALLENGES: readonly Challenge[] = [
     puzzle: 'heart8-v1-0ee0214ab0b291e5',
     problemUid: '64ff9e67b8082149',
     title: '8 Heart: Board 3',
+    recordLimit: 1000,
+  },
+  {
+    id: 'kuroko-dairu',
+    puzzle: 'kuroko-dairu-v1-10feebb55d3a7e63',
+    problemUid: 'a1df4106ec08bb1f',
+    title: 'Kuroko & Dairu',
+    recordLimit: 1000,
+  },
+  {
+    id: 'climb12-b1',
+    puzzle: 'climb-pro-v1-f1a37edbcf4f31cb',
+    problemUid: 'c32164127fe4426e',
+    title: 'Climb Pro 12: Board 1',
+    recordLimit: 1000,
+  },
+  {
+    id: 'climb12-b2',
+    puzzle: 'climb-pro-v1-f1a37edbcf4f31cb',
+    problemUid: '78f9bd6dce9f3caf',
+    title: 'Climb Pro 12: Board 2',
+    recordLimit: 1000,
+  },
+  {
+    id: 'climb12-b3',
+    puzzle: 'climb-pro-v1-f1a37edbcf4f31cb',
+    problemUid: 'fa522e1575b8e3bb',
+    title: 'Climb Pro 12: Board 3',
+    recordLimit: 1000,
+  },
+  {
+    id: 'climb12-b4',
+    puzzle: 'climb-pro-v1-f1a37edbcf4f31cb',
+    problemUid: '3a43b12d479a85ad',
+    title: 'Climb Pro 12: Board 4',
+    recordLimit: 1000,
+  },
+  {
+    id: 'climb15-b1',
+    puzzle: 'climb-pro-v1-f1a37edbcf4f31cb',
+    problemUid: '7ba57bf4a04d3226',
+    title: 'Climb Pro 15: Board 1',
+    recordLimit: 1000,
+  },
+  {
+    id: 'climb15-b2',
+    puzzle: 'climb-pro-v1-f1a37edbcf4f31cb',
+    problemUid: '148d0a4a23987227',
+    title: 'Climb Pro 15: Board 2',
+    recordLimit: 1000,
+  },
+  {
+    id: 'climb15-b3',
+    puzzle: 'climb-pro-v1-f1a37edbcf4f31cb',
+    problemUid: 'e5a8000028825ae4',
+    title: 'Climb Pro 15: Board 3',
+    recordLimit: 1000,
+  },
+  {
+    id: 'climb15-b4',
+    puzzle: 'climb-pro-v1-f1a37edbcf4f31cb',
+    problemUid: '406ea1d7f999c505',
+    title: 'Climb Pro 15: Board 4',
+    recordLimit: 1000,
+  },
+  {
+    id: 'climb24',
+    puzzle: 'climb-pro-v1-f1a37edbcf4f31cb',
+    problemUid: '42dcb7053de5bb96',
+    title: 'Climb Pro 24',
+    recordLimit: 1000,
+  },
+  {
+    id: 'runaway',
+    puzzle: 'runaway-v1-25b254251eefff7c',
+    problemUid: '1a5fabf61c4dbed7',
+    title: 'Runaway',
+    recordLimit: 1000,
+  },
+  {
+    id: 'puzzle-abc',
+    puzzle: 'puzzle-abc-v1-cb448bfec6eb2409',
+    problemUid: '9dc3f7c837d1b930',
+    title: 'Puzzle-ABC',
     recordLimit: 1000,
   },
   {

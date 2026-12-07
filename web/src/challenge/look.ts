@@ -16,7 +16,11 @@
 // host.ts turns it into what the board draws.
 
 import type { BorderMaterial, ImageFit } from '../engine/api.generated.ts';
+import climbProV1 from './looks/climb-pro-v1.json' with { type: 'json' };
 import heart8V1 from './looks/heart8-v1.json' with { type: 'json' };
+import kurokoDairuV1 from './looks/kuroko-dairu-v1.json' with { type: 'json' };
+import puzzleAbcV1 from './looks/puzzle-abc-v1.json' with { type: 'json' };
+import runawayV1 from './looks/runaway-v1.json' with { type: 'json' };
 import type { Xy } from './snapshot.ts';
 
 /** One picture of a look: a file of the look's folder, laid as a ShapeImage lays it, its whole file shown. */
@@ -76,25 +80,58 @@ export interface PuzzleLook {
   base: string;
   /** The pictures of the pieces' shapes. */
   shapes: LookShape[];
-  /** The tray's floor picture; null for none. */
+  /** The tray's floor picture (the first problem's tray, when `trays` lists several); null for none. */
   floor: LookPicture | null;
-  /** The tray's border; null for none. */
+  /** The tray's border (the first problem's tray, when `trays` lists several); null for none. */
+  border: LookBorder | null;
+  /**
+   * Each tray's floor and border, for a version whose problems lie in trays
+   * of their own (Climb Pro's three sizes, each with the picture cropped to
+   * it); absent when every problem has the same tray.
+   */
+  trays?: LookTray[];
+}
+
+/** One tray's floor and border, and the problems that lie in it. */
+export interface LookTray {
+  /** The problems' uids. */
+  problems: string[];
+  floor: LookPicture | null;
   border: LookBorder | null;
 }
 
 /** Every look there is. */
-export const LOOKS: readonly PuzzleLook[] = [heart8V1 as PuzzleLook];
+export const LOOKS: readonly PuzzleLook[] = [
+  heart8V1 as PuzzleLook,
+  kurokoDairuV1 as PuzzleLook,
+  runawayV1 as PuzzleLook,
+  // no piece pictures and its own trays: too unlike the type for a direct cast
+  climbProV1 as unknown as PuzzleLook,
+  puzzleAbcV1 as PuzzleLook,
+];
 
 /** The look of a puzzle version; undefined for one without (it is drawn in its pieces' colors). */
 export function lookOf(puzzle: string): PuzzleLook | undefined {
   return LOOKS.find((l) => l.puzzle === puzzle);
 }
 
-/** Every picture file a look names. */
+/** The floor and border of a problem's tray: its entry of `trays`, else the look's own. */
+export function trayLook(
+  look: PuzzleLook,
+  problemUid: string,
+): { floor: LookPicture | null; border: LookBorder | null } {
+  const t = look.trays?.find((x) => x.problems.includes(problemUid));
+  return t ?? { floor: look.floor, border: look.border };
+}
+
+/** Every picture file a look names, each once. */
 export function lookFiles(look: PuzzleLook): LookPicture[] {
-  return [
+  const all = [
     ...look.shapes.map((s) => s.picture),
-    ...(look.floor === null ? [] : [look.floor]),
-    ...(look.border?.picture == null ? [] : [look.border.picture]),
+    ...[look, ...(look.trays ?? [])].flatMap((t) => [
+      ...(t.floor === null ? [] : [t.floor]),
+      ...(t.border?.picture == null ? [] : [t.border.picture]),
+    ]),
   ];
+  return all.filter((p, i) => all.findIndex((q) => q.file === p.file) === i);
 }

@@ -3,9 +3,9 @@
 // The challenge snapshots (src/challenge/puzzles/*.json) against the
 // release engine: each equals, byte for byte, what tools/challenge-
 // snapshot.ts makes now from its file through sliding.playStart and the
-// problem's goals and rules. And the shipped 8 Heart is clean (no solve's
-// traces, every problem with its uid), and the tool refuses what the
-// challenge rules cannot play and two problems that are one game. A
+// problem's goals and rules. And the shipped puzzles are clean (no solve's
+// traces, every problem with its uid), the tool keeps a problem's nested
+// slides off, and refuses two problems that are one game. A
 // solve's moves file (solve-format.ts's toSlmoves) is taken by the app's
 // reader against the engine's own start, and the engine says it solves.
 
@@ -64,13 +64,45 @@ describe.skipIf(ENGINE === null)('the challenge snapshots', () => {
     ]);
   });
 
-  it('refuses a problem with nested slides off', async () => {
+  it("keeps a problem's nested slides off, as its file has them", async () => {
     const bytes = readFileSync(
       resolve(ROOT, 'tests/data/puzzles/sliding/slide_relaxed_heart.xmpuzzle'),
     );
-    await expect(
-      buildSnapshot(s.client, { source: 'fixture', puzzle: 'relaxed-v1', bytes }),
-    ).rejects.toThrow(/nested slides are off/);
+    const snap = await buildSnapshot(s.client, { source: 'fixture', puzzle: 'relaxed-v1', bytes });
+    expect(snap.problems.map((p) => p.rules)).toEqual([
+      { nestedSlides: false, partialNested: false, verticalMoves: false },
+    ]);
+    // the test challenge is the same board with nested slides on: another game
+    const c = challengeById('test-nested', true);
+    const nested = c === undefined ? undefined : problemOf(c);
+    expect(nested?.rules.nestedSlides).toBe(true);
+    expect(snap.problems[0]?.floor).toEqual(nested?.floor);
+  });
+
+  it.each([
+    ['kuroko-dairu-v1', ['']],
+    ['runaway-v1', ['']],
+    ['puzzle-abc-v1', ['Problem 1']],
+    [
+      'climb-pro-v1',
+      [1, 2, 3, 4]
+        .map((n) => `Climb Pro 12 (p${String(n)})`)
+        .concat(
+          [1, 2, 3, 4].map((n) => `Climb Pro 15 (p${String(n)})`),
+          ['Climb Pro 24 (p1)'],
+        ),
+    ],
+  ] as const)('ships %s clean, every problem unsolved and with its uid', async (name, problems) => {
+    // Climb Pro without the user's four problems that held Climb Pro 24's solutions (--drop)
+    const bytes = readFileSync(resolve(ROOT, `site/public/challenge/puzzles/${name}.xmpuzzle`));
+    const xml = gunzipSync(bytes).toString('utf8');
+    expect(notClean(xml)).toBeNull();
+    expect(xml.match(/<problem\s[^>]*uid="[0-9a-f]{16}"/g)).toHaveLength(problems.length);
+    await s.client.call('document.openBytes', { data: bytes.toString('base64') });
+    const listed = (await s.client.call('problem.list')).problems;
+    expect(listed.map((p) => [p.name, p.state, p.saved])).toEqual(
+      problems.map((n) => [n, 'unsolved', 0]),
+    );
   });
 
   it('refuses two problems of one file that are the same game', async () => {
