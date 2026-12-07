@@ -431,13 +431,13 @@ guide give:
 
 Steps 2 and 3 are one switch in this plan (Efficiency mode's Continue).
 Offering them apart, and at the moment the disk fills, is
-docs/PLAN_REVIEW/SLIDE-SWITCH-PLAN.md's work, rewritten by stage 9 as the next section
+docs/PLAN_FINISHED/SLIDE-SWITCH-PLAN.md's work, rewritten by stage 9 as the next section
 says.
 
 ## The direction after this plan
 
 Settled with the user on 2026-12-02, for the work that follows this plan
-(stage 11, then docs/PLAN_REVIEW/SLIDE-SWITCH-PLAN.md rewritten). Nothing here is
+(stage 11, then docs/PLAN_FINISHED/SLIDE-SWITCH-PLAN.md rewritten). Nothing here is
 built by stages 1 to 10, but two of the answers wait on data this plan
 gathers (audit A, stage 8).
 
@@ -505,7 +505,7 @@ gathers (audit A, stage 8).
    and Continue.
 
 **The order to build.** This plan as written; then stage 11; then
-docs/PLAN_REVIEW/SLIDE-SWITCH-PLAN.md rewritten around these answers (stage 9 does the
+docs/PLAN_FINISHED/SLIDE-SWITCH-PLAN.md rewritten around these answers (stage 9 does the
 rewrite of its text; the plan stays on hold until it is run). What changes
 in it: "Start Over in Efficiency Mode" goes on a board with the relaxed
 puzzle (a late switch costs little and bounds better); "Free Disk and
@@ -3080,7 +3080,7 @@ Manager (listed there).
   place, as the repo does).
 - `docs/ARCHITECTURE.md`: the sliding section's rules ("a relaxed window
   search is never made from ...") rewritten; map lines.
-- `docs/PLAN_REVIEW/SLIDE-SWITCH-PLAN.md`: amended in place for what this plan
+- `docs/PLAN_FINISHED/SLIDE-SWITCH-PLAN.md`: amended in place for what this plan
   changed, and rewritten around "The direction after this plan": its
   model (the search type apart from the storage) and its five answers
   become that plan's design, as that section's "The order to build" says;
@@ -3130,7 +3130,7 @@ Done (2026-12-04): as planned; nothing of the code changed.
 - `docs/ARCHITECTURE.md`: the slide rules cite 0053; the wall's rule says R3's
   condition; the map lines name decision 0053 in place of this plan (464
   lines besides the map, as before: one rule grew, no line added).
-- `docs/PLAN_REVIEW/SLIDE-SWITCH-PLAN.md` rewritten around "The direction after this
+- `docs/PLAN_FINISHED/SLIDE-SWITCH-PLAN.md` rewritten around "The direction after this
   plan": the model (Relaxed a third type and a box; the storage never a
   type; the Efficiency mode box read as Relaxed with newest moves only),
   the five answers with the data, the stages reworked (1 parts by

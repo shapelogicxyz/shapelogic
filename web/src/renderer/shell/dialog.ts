@@ -9,8 +9,12 @@
 // cancel (unless it says otherwise), Tab stays inside it, Enter in a
 // one-line field takes the default button, and the keyboard focus goes
 // back to where it was when it closes. While one is open the keyboard
-// map's keys do not act (keyboard.ts: `setModal`).
+// map's keys do not act (keyboard.ts: `setModal`). A button with a
+// description is listed as a row of the body (the button, its description
+// beside it, and More info… opening its details in place), for a choice
+// whose ways need saying to a user who does not know them.
 
+import './dialog.css';
 import { byId, esc } from './dom.ts';
 import { addEscapeStep, ESC_ORDER } from './escape.ts';
 import { closePop } from './popover.ts';
@@ -28,6 +32,13 @@ export interface DialogButton {
   tip?: string;
   /** Grayed: shown, never pressed (its tooltip says why). */
   disabled?: boolean;
+  /**
+   * A short, plain description: the button is listed as a row of the body
+   * with these words beside it (`choiceRowsHtml`), not in the bar.
+   */
+  description?: string;
+  /** Longer words behind the description's More info… link, opened in place. */
+  details?: string;
 }
 
 /** The tooltips of the buttons most dialogs share. */
@@ -41,6 +52,36 @@ const SHARED_TIPS: Readonly<Record<string, string>> = {
 /** A dialog button's tooltip. */
 function tipOf(b: DialogButton): string {
   return b.tip ?? SHARED_TIPS[b.label] ?? '';
+}
+
+/** A dialog button's element. */
+function buttonHtml(b: DialogButton): string {
+  return `<button class="btn${b.kind === undefined ? '' : ` ${b.kind}`}" data-x="${esc(b.key)}" title="${esc(tipOf(b))}"${b.disabled === true ? ' disabled' : ''}>${esc(b.label)}</button>`;
+}
+
+/**
+ * The rows of the buttons that have a description, in their order: each
+ * button, its description beside it, and where it has details a More info…
+ * link at the description's end that opens them below it (`data-more`
+ * names the details' id: the dialog's id, then the button's key).
+ */
+export function choiceRowsHtml(id: string, buttons: readonly DialogButton[]): string {
+  const rows = buttons.map((b) => {
+    const more = `${id}-more-${b.key}`;
+    const link =
+      b.details === undefined
+        ? ''
+        : ` <button type="button" class="dlg-more" data-more="${esc(more)}" aria-expanded="false" aria-controls="${esc(more)}">More info…</button>`;
+    const details =
+      b.details === undefined
+        ? ''
+        : `<div class="dlg-details" id="${esc(more)}" hidden>${b.details
+            .split('\n\n')
+            .map((p) => `<p>${esc(p).replace(/\n/g, '<br>')}</p>`)
+            .join('')}</div>`;
+    return `<div class="dlg-row${b.disabled === true ? ' off' : ''}">${buttonHtml(b)}<div class="dlg-desc"><p>${esc(b.description ?? '')}${link}</p>${details}</div></div>`;
+  });
+  return `<div class="dlg-rows">${rows.join('')}</div>`;
 }
 
 export interface DialogOptions {
@@ -190,7 +231,16 @@ export function openDialog(options: DialogOptions): Promise<string | null> {
     el.id = options.id;
     const buttons = options.buttons.filter((b) => b.key !== VIEW_LOGS.key || logViewer !== null);
     const foot = options.foot === undefined ? '' : `<div class="dlg-foot">${options.foot}</div>`;
-    el.innerHTML = `<div class="cfm${options.wide === true ? ' wide' : ''}" role="dialog" aria-modal="true" aria-label="${esc(options.title)}">${options.head === undefined ? `<h3>${esc(options.title)}</h3>` : `<div class="cfm-head"><h3>${esc(options.title)}</h3>${options.head}</div>`}<div class="cb">${options.body}</div><div class="bt">${foot}${buttons.map((b) => `<button class="btn${b.kind === undefined ? '' : ` ${b.kind}`}" data-x="${esc(b.key)}" title="${esc(tipOf(b))}"${b.disabled === true ? ' disabled' : ''}>${esc(b.label)}</button>`).join('')}</div></div>`;
+    // the buttons with a description are rows of the body, the others the bar
+    const rowed = buttons.filter((b) => b.description !== undefined);
+    const barred = buttons.filter((b) => b.description === undefined);
+    const rows = rowed.length === 0 ? '' : choiceRowsHtml(options.id, rowed);
+    const bar =
+      barred.length === 0 && foot === ''
+        ? ''
+        : `<div class="bt">${foot}${barred.map(buttonHtml).join('')}</div>`;
+    const wide = options.wide === true ? ' wide' : rowed.length > 0 ? ' rows' : '';
+    el.innerHTML = `<div class="cfm${wide}" role="dialog" aria-modal="true" aria-label="${esc(options.title)}">${options.head === undefined ? `<h3>${esc(options.title)}</h3>` : `<div class="cfm-head"><h3>${esc(options.title)}</h3>${options.head}</div>`}<div class="cb">${options.body}${rows}</div>${bar}</div>`;
     byId('stage').appendChild(el);
     const o: Open = {
       el,
@@ -200,6 +250,11 @@ export function openDialog(options: DialogOptions): Promise<string | null> {
     };
     stack.push(o);
     el.addEventListener('click', (e) => {
+      const more = (e.target as Element).closest<HTMLElement>('[data-more]');
+      if (more !== null && el.contains(more)) {
+        toggleDetails(el, more);
+        return;
+      }
       const b = (e.target as Element).closest<HTMLElement>('[data-x]');
       if (b !== null && el.contains(b)) {
         close(o, b.dataset.x ?? null);
@@ -236,6 +291,18 @@ export function openDialog(options: DialogOptions): Promise<string | null> {
   });
 }
 
+/** A row's More info… pressed: its details opened below the description, or closed again. */
+function toggleDetails(el: HTMLElement, more: HTMLElement): void {
+  const box = el.querySelector<HTMLElement>(`#${CSS.escape(more.dataset.more ?? '')}`);
+  if (box === null) {
+    return;
+  }
+  const open = box.hidden;
+  box.hidden = !open;
+  more.textContent = open ? 'Less info' : 'More info…';
+  more.setAttribute('aria-expanded', String(open));
+}
+
 /** Closes the dialog of an id, as if canceled. */
 export function closeDialog(id: string): void {
   const o = stack.find((x) => x.options.id === id);
@@ -258,7 +325,8 @@ function textHtml(text: string, buttons: readonly DialogButton[]): string {
 
 /**
  * A question with buttons; resolves with the key of the one pressed, or
- * null. With VIEW_LOGS among them, its hint is said below the text.
+ * null. With VIEW_LOGS among them, its hint is said below the text. Buttons
+ * with a description are listed as rows below the text (choiceRowsHtml).
  */
 export function askChoice(
   id: string,

@@ -160,67 +160,76 @@ the start and goal are invalid, with the reason in the button's tooltip.
 
 A puzzle with many pieces and a long solution, such as a board of cups
 and small pieces that takes a few hundred moves, can fill the disk long
-before the search reaches the goal. For such a puzzle turn on
-**Efficiency mode** (with **Allow Nested Slides** and optimized paths): the
-search keeps far less on disk and in memory, so it can go much deeper. A
-solution it finds may then have a few more moves than the fewest, and the
-message at the end says how many at most. A search paused without it can be
-carried on in it from where it is, at little cost. See [Options for sliding
-puzzles](/docs/solver-tab/#options-for-sliding-puzzles).
+before the search reaches the goal. When it does, the solve stops, saved,
+and asks how to go on (**Cache Disk Full**): **Free Disk and Continue**
+deletes the older moves and goes on from there keeping only the newest
+ones, in far less disk, with as many moves in the solution. Where the board
+has the *relaxed puzzle*, **Free Disk and Continue as Relaxed** does the
+same and searches fewer arrangements, for a solution that may have a few
+more moves than the fewest (the message at the end says how many at most).
+A search that has run for 5 hours (and again at 25) offers the same
+switches without waiting for the disk, and a full search a fresh start with
+optimized paths.
+See [Options for sliding puzzles](/docs/solver-tab/#options-for-sliding-puzzles).
 
 ### Which search to use
 
-On a board that fits a grid of cells, **Solve** offers three searches
-(**Choose Search Type**). They are not three alternatives so much as
-layers, and only some of them can change the answer:
+Two things are kept apart: **what is searched**, the search type, which is
+the only thing that can change the answer, and **how the search is kept on
+disk**, which never changes it. On a board that fits a grid of cells,
+**Solve** asks for the type (**Choose Search Type**):
 
-| What it changes | What it costs the answer |
+| Search type | What it costs the answer |
 |---|---|
-| **Optimized paths**: pieces stop only on the grid, far fewer arrangements than a full search | a solution may have more moves than the full search's fewest, and finding none does not prove there is none |
-| **Less disk** (part of Efficiency mode): only the newest moves kept, each arrangement in fewer bytes, a move made in passes when the disk is short, the path found as two halves where the ends meet | nothing: the same arrangements, the same number of moves |
-| **The relaxed puzzle** (part of Efficiency mode): a small piece alone in a cell with no block may be anywhere in it, about a fifth fewer arrangements at depth | a solution may be a few moves longer than optimized paths' fewest; the message says how many at most |
+| **Full Search**: every piece may stop anywhere it can slide to | nothing: the fewest moves, or proof that there is no solution; but the largest and slowest search |
+| **Optimized Paths**: pieces stop only on the grid, far fewer arrangements | a solution may have more moves than the full search's fewest, and finding none does not prove there is none |
+| **Relaxed** (with **Allow Nested Slides**, where the board has the relaxed puzzle): optimized paths where a small piece alone in a cell with no block may be anywhere in it, about a fifth to a third fewer arrangements at depth | a solution may be a few moves longer than optimized paths' fewest; the message says how many at most |
 
-Efficiency mode is optimized paths with the other two. Keeping less on
-disk is the large gain (on a long search about a sixth of the disk, and
-some 30 moves deeper on the same disk) and costs no moves; but a search
-that keeps only its newest moves cannot prove that a start has no
-solution, and may never end on one that has none. The relaxed puzzle adds
-a few moves of depth for its price in moves. Carrying a search on in
-Efficiency mode costs little however late it is done: on a long search the
-moves before the switch are a small share of the work, and the moves the
-two ends meet at come closer to the board's fewest the later the switch.
-The switch goes one way: a search in Efficiency mode can't go back to
-keeping every move.
+How it is kept is not a type you pick. The search keeps every move while
+there is room; makes a move in several passes when the disk is short
+(slower, the same moves); moves the older moves to the **offload folder**
+where one is set; and at the disk stop offers **Free Disk and Continue**,
+from where on it keeps only its newest moves. Keeping only the newest
+moves costs no moves, but a search that does so cannot prove that a start
+has no solution (it may never end on one that has none), and it finds the
+path in two more small searches once its two ends meet. The switch goes
+one way: after it the search can't go back to keeping every move.
 
-So, for a board with **Allow Nested Slides** on a grid:
+Switching late costs little: on a long search the moves before the switch
+are a small share of the work, and as the relaxed puzzle the moves the two
+ends meet at come closer to the board's fewest the later the switch. So,
+for a board with **Allow Nested Slides** on a grid:
 
-1. Start with **Optimized Paths**. While the search is small it costs
-   little to keep every move, it ends and says so when the start has no
-   solution on the grid, and it gives the path at once.
-2. When it grows large (the disk fills, or the moves take hours), pause it,
-   tick **Efficiency mode** and press **Continue**: it is carried on from
-   where it is, as the relaxed puzzle where the board has one, and the
-   saved search it came from is deleted by itself once the new search no
-   longer needs it.
-3. Start in **Efficiency Mode** only when the search is known beforehand to
-   be very long: it never makes the large folder of every move.
+1. Start with **Optimized Paths** (or **Full Search** where the fewest moves
+   must be proven). While the search is small it costs little to keep every
+   move, it ends and says so when the start has no solution, and it gives
+   the path at once.
+2. When the disk fills, take **Free Disk and Continue**, or **Free Disk and
+   Continue as Relaxed** for a few moves more of depth. **Settings ▸ Solver
+   ▸ When the disk fills** can make the switch without asking. A search
+   paused before then can be carried on as the relaxed puzzle by ticking
+   **Relaxed puzzle** and pressing **Continue**.
+3. Turn on **Keep only the newest moves from the first move** (**Settings ▸
+   Solver**) only for a search known beforehand to be very long: it never
+   makes the large folder of every move.
 
-Without Efficiency mode the search keeps every move it has made, to trace
-the solution back at the end, and those older moves are about half of what
-it keeps on disk. An **offload folder** on another disk, a NAS or an
-external drive (**Settings ▸ General ▸ Offload folder**), takes them as the
-search goes on, so the cache folder's disk keeps its room for the moves the
-search works on. The search reads nothing there until it traces the
-solution back, so a network is fast enough. See [Getting
-started](/docs/getting-started/) for the setting.
+A search that keeps every move keeps them to trace the solution back at
+the end, and those older moves are about half of what it keeps on disk. An
+**offload folder** on another disk, a NAS or an external drive (**Settings
+▸ General ▸ Offload folder**), takes them as the search goes on, so the
+cache folder's disk keeps its room for the moves the search works on. The
+search reads nothing there until it traces the solution back, so a network
+is fast enough. See [Getting started](/docs/getting-started/) for the
+setting.
 
-With Efficiency mode the search keeps only its newest moves and reads all of
-them at every move, so they stay in the cache folder while its disk has
-room. When the next move would not fit, the search stops, saved, and the
-Solver offers to keep going with the offload folder: the older of those
-moves go there and are read there in large pieces, so the search goes a few
-moves deeper (3 more at each end on one test board with a 0.6 GB cache disk), each move slower
-(about 1.5 to 2 times over a 1 Gb network share).
+A search that keeps only its newest moves (after **Free Disk and
+Continue**) reads all of them at every move, so they stay in the cache
+folder while its disk has room. When the next move would not fit, the
+search stops, saved, and **Cache Disk Full** offers **Keep Going
+(Slower)**: the older of those moves go there and are read there in large
+pieces, so the search goes a few moves deeper (3 more at each end on one
+test board with a 0.6 GB cache disk), each move slower (about 1.5 to 2
+times over a 1 Gb network share).
 
 ## Play: slide the pieces yourself
 

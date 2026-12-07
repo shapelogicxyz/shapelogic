@@ -1,6 +1,10 @@
 # 0054: The offload folder for Efficiency mode
 
-**Status:** accepted; `core/shapelogic/solve/sliding_search.h`
+**Status:** accepted; amended by decision 0055 (Efficiency mode is no
+longer a box: a window of levels is a search keeping only its newest moves,
+from Free Disk and Continue or the setting to keep them from the first move;
+the offer below is Keep Going (Slower) in the Solver's "Cache Disk Full",
+beside Free Disk and Continue). `core/shapelogic/solve/sliding_search.h`
 (`SlideOffload::whenFull`, `readBytesPerSecond`, `readLatencyMs`;
 `SlideDiskStop`, `SlideSearch::diskStop`), `core/shapelogic/solve/slide_level_search.h`
 (`queueWindow`, `windowMovable`, `windowMovableBytes`, `roomLacking`,

@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -454,13 +455,25 @@ def test_sliding() -> None:
           "INFO: Carried on the saved search in " in r.stderr and ", parts " not in r.stderr and
           level_lines(r.stderr) == level_lines(whole.stderr)[30:] and files() == [],
           f"{r.returncode} {r.stdout!r}")
+    # left to the disk by default: with room, the same levels as made at
+    # once asked for by number, and nothing said of parts
+    r = run("--json", "--nested-slides", "--slide-trace", "--slide-parts", "1", nested)
+    check("--slide-parts 1, as the default with room", r.returncode == 0 and
+          json.loads(r.stdout).get("dotlevel") == "47" and ", parts " not in r.stderr and
+          "parts: the disk is tight" not in r.stderr and "parts: the disk is tight" not in whole.stderr and
+          level_lines(r.stderr) == level_lines(whole.stderr) and files() == [],
+          f"{r.returncode} {r.stdout!r}")
+    r = run("--help", "sliding")
+    check("help: parts left to the disk by default", "0, the\n          default, leaves it to the disk" in r.stdout,
+          r.stdout[-200:])
     for args, text in ((["--slide-parts", "65"], "--slide-parts requires a number from 0 to 64"),
                        (["--slide-parts"], "--slide-parts requires a number from 0 to 64"),
                        (["--slide-memory-mb", "0"], "--slide-memory-mb requires a number of MB from 1 to 1000000")):
         r = run(*args, nested)
         check(f"refused {args}", r.returncode == 2 and text in r.stderr, f"{r.returncode} {r.stderr!r}")
-    for option in ("--slide-parts", "--slide-memory-mb"):
-        r = run(option, "4", CUBE)
+    for option, value in (("--slide-parts", "4"), ("--slide-parts", "1"), ("--slide-parts", "0"),
+                          ("--slide-memory-mb", "4")):
+        r = run(option, value, CUBE)
         check(f"{option} on a brick puzzle", r.returncode == 2 and
               f"{option} is for sliding puzzles; this is a brick puzzle" in r.stderr, r.stderr)
     # a board of grid cells made by hand whose relaxed puzzle is a move short
@@ -808,6 +821,209 @@ def test_sliding() -> None:
           "--slide-keep-saved is for sliding puzzles; this is a brick puzzle" in r.stderr, r.stderr)
     check("--slide-keep-saved in the help", "--slide-keep-saved\n" in run("-h", "sliding").stdout and
           "the line \"freed:\" says" in run("-h", "sliding").stdout)
+    # --slide-free-disk (Free Disk and Continue): of the switch alone, never
+    # with --slide-keep-saved, of sliding puzzles; with room beside the saved
+    # search nothing is cut (the unit tests cut on small disks)
+    for args, text in ((["--slide-efficiency", "--slide-free-disk"],
+                        "--slide-free-disk needs --slide-window-from-saved"),
+                       (["--slide-efficiency", "--slide-window-from-saved", "--slide-free-disk",
+                         "--slide-keep-saved"],
+                        "--slide-free-disk deletes part of the saved search, and "
+                        "--slide-keep-saved keeps it")):
+        r = run("--nested-slides", *args, heart)
+        check(f"refused: {args}", r.returncode == 2 and text in r.stderr, r.stderr)
+    r = run("--slide-free-disk", CUBE)
+    check("--slide-free-disk on a brick puzzle", r.returncode == 2 and
+          "--slide-free-disk is for sliding puzzles; this is a brick puzzle" in r.stderr, r.stderr)
+    check("--slide-free-disk in the help", "--slide-free-disk\n" in run("-h", "sliding").stdout and
+          "the line \"cut:\" says so" in run("-h", "sliding").stdout)
+    with tempfile.TemporaryDirectory() as tmp:
+        env = {**ENV, "SHAPELOGIC_SLIDE_DIR": tmp}
+
+        def roomy(*args: str) -> subprocess.CompletedProcess[str]:
+            return subprocess.run([str(CLI), "-d", "--nested-slides", "--slide-grid", "3", *args,
+                                   str(cells)], capture_output=True, text=True, timeout=300,
+                                  env=env)
+
+        r = roomy("--slide-max-depth", "6")
+        check("the deep cell board saved for --slide-free-disk", r.returncode == 0,
+              f"{r.returncode} {r.stderr[-400:]!r}")
+        r = roomy("--slide-efficiency", "--slide-window-from-saved", "--slide-free-disk")
+        check("--slide-free-disk with room: the switch as built", r.returncode == 0 and
+              "carried on as the relaxed puzzle's search with a window of 3 levels from move 6 "
+              in r.stdout and "level: 10\n" in r.stdout and "cut:" not in r.stdout and
+              "freed: " in r.stdout and not any(Path(tmp).iterdir()),
+              f"{r.returncode} {r.stdout!r} {r.stderr[-400:]!r}")
+        # the disk stop of the full search (levels in files, a disk budget of a
+        # thousand bytes or so) tells Free Disk and Continue and its switches:
+        # the board's own window, and as the relaxed puzzle; on that budget
+        # neither has room (each needs the 100 MB the search always leaves)
+        own = "--slide-window 3 --slide-window-from-saved --slide-free-disk"
+        relaxed = "--slide-window 3 --slide-ranked --slide-relaxed --slide-window-from-saved --slide-free-disk"
+        j: dict = {}
+        for budget in ("0.000001", "0.0000015", "0.0000008"):
+            for f in Path(tmp).iterdir():
+                shutil.rmtree(f)
+            r = roomy("--json", "--slide-files", "--slide-disk-gb", budget)
+            j = json.loads(r.stdout) if r.returncode == 0 else {}
+            if j.get("freeDisk") and j.get("freeDiskRelaxed"):
+                break
+        told = [j.get("freeDisk") or {}, j.get("freeDiskRelaxed") or {}]
+        check("the disk stop's --json tells Free Disk and Continue",
+              j.get("cut") == 1 and j.get("saved") is True and
+              [t.get("switches") for t in told] == [own, relaxed] and
+              all(t.get("helps") is False and t.get("cuts") is True and
+                  t.get("needBytes", 0) > 100000000 > t.get("roomBytes", 1) and
+                  t.get("freesBytes", -1) >= 0 for t in told),
+              f"{r.returncode} {r.stdout!r} {r.stderr[-400:]!r}")
+        for f in Path(tmp).iterdir():
+            shutil.rmtree(f)
+        r = roomy("--slide-files", "--slide-disk-gb", budget)
+        check("the disk stop tells Free Disk and Continue",
+              r.returncode == 0 and "the search stopped there and is saved: " in r.stdout and
+              "going on keeping only its newest moves from here (Free Disk and Continue: the same "
+              f"moves, but a start with no solution may never end) would not help either ({own}): it "
+              "has no room: it needs about 100.0 MB, more than the " in r.stdout and
+              "going on keeping only its newest moves from here as the relaxed puzzle (a solution "
+              "may have a few more moves than the fewest: the line \"relaxed:\" says how many at "
+              f"most) would not help either ({relaxed}): it has no room: " in r.stdout,
+              f"{r.returncode} {r.stdout!r} {r.stderr[-400:]!r}")
+        r = roomy("--slide-window", "3", "--slide-carry-check")
+        check("--slide-carry-check tells Free Disk and Continue", r.returncode == 0 and
+              "carry check: with --slide-free-disk it has room beside the saved search (it needs "
+              "about 100.0 MB, of " in r.stdout,
+              f"{r.returncode} {r.stdout!r} {r.stderr[-400:]!r}")
+        # with room, the switches it names carry the search on to its path
+        r = roomy(*own.split())
+        check("the switches told carry it on", r.returncode == 0 and
+              "carried on with a window of 3 levels from the saved search in " in r.stdout and
+              "level: 10\n" in r.stdout and "cut:" not in r.stdout and not any(Path(tmp).iterdir()),
+              f"{r.returncode} {r.stdout!r} {r.stderr[-400:]!r}")
+    # --slide-relaxed-from-window (docs/PLAN_FINISHED/SLIDE-SWITCH-PLAN.md,
+    # stage 5): of the switch into the relaxed puzzle's search alone, of
+    # sliding puzzles; in the help. The deep cell board (one empty cell)
+    # saved with a window of 3 levels, 3 moves deep at each end, in ranked
+    # keys and in the keys of before (--slide-packed-keys): the carry check
+    # tells the switch and what the saved search keeps, and writes nothing;
+    # carried on, the window's levels are written again relaxed (in one pass
+    # from ranked keys, sorted again from the others), the line says what the
+    # saved search kept, the state is BTSLSV08, the JSON says "fromWindow";
+    # each end having made a level, the saved search is deleted ("freed:");
+    # carried on to the path, the meeting's words: the board's fewest at
+    # least 10, the path's 10.
+    for args, text in ((["--slide-efficiency", "--slide-relaxed-from-window"],
+                        "--slide-relaxed-from-window needs --slide-window-from-saved (or "
+                        "--slide-carry-check)"),
+                       (["--slide-window", "3", "--slide-window-from-saved",
+                         "--slide-relaxed-from-window"],
+                        "--slide-relaxed-from-window needs --slide-relaxed or --slide-efficiency")):
+        r = run("--nested-slides", *args, heart)
+        check(f"refused: {args}", r.returncode == 2 and text in r.stderr, r.stderr)
+    r = run("--slide-relaxed-from-window", CUBE)
+    check("--slide-relaxed-from-window on a brick puzzle", r.returncode == 2 and
+          "--slide-relaxed-from-window is for sliding puzzles; this is a brick puzzle" in r.stderr,
+          r.stderr)
+    check("--slide-relaxed-from-window in the help",
+          "--slide-relaxed-from-window\n" in run("-h", "sliding").stdout)
+    for packed_keys in (False, True):
+        with tempfile.TemporaryDirectory() as tmp:
+            env = {**ENV, "SHAPELOGIC_SLIDE_DIR": tmp}
+            keys = "in the keys of before" if packed_keys else "in ranked keys"
+
+            def windowed(*args: str) -> subprocess.CompletedProcess[str]:
+                return subprocess.run([str(CLI), "-d", "--nested-slides", "--slide-grid", "3", *args,
+                                       str(cells)], capture_output=True, text=True, timeout=300,
+                                      env=env)
+
+            def folders() -> list[str]:
+                return sorted(d.name for d in Path(tmp).iterdir() if d.is_dir())
+
+            r = windowed("--slide-window", "3", "--slide-max-depth", "6",
+                         *(["--slide-packed-keys"] if packed_keys else []))
+            saved = folders()
+            check(f"the deep cell board saved with a window, {keys}", r.returncode == 0 and
+                  len(saved) == 1, f"{r.returncode} {r.stdout!r} {r.stderr[-400:]!r}")
+            window = Path(tmp) / saved[0]
+            window_bytes = sum(f.stat().st_size for f in window.iterdir())
+            r = windowed("--slide-efficiency", "--slide-carry-check", "--slide-relaxed-from-window")
+            check(f"--slide-carry-check tells the later relaxed switch, {keys}", r.returncode == 0 and
+                  f"carry check: the saved search in {window}, which keeps only its newest 3 levels "
+                  "at each end (the start end 3 moves deep, the goal end 3) would be carried on "
+                  "from move 6 as the relaxed puzzle's search" in r.stdout and
+                  "carry check: nothing was searched or written\n" in r.stdout and
+                  folders() == saved, f"{r.returncode} {r.stdout!r} {r.stderr[-400:]!r}")
+            r = windowed("--slide-efficiency", "--slide-window-from-saved",
+                         "--slide-relaxed-from-window", "--slide-max-depth", "7", "--slide-keep-saved",
+                         "--slide-trace")
+            made = [n for n in folders() if n not in saved]
+            written = r.stderr.count(" is written again in the relaxed puzzle's keys in one pass: ")
+            check(f"the later relaxed switch, {keys}", r.returncode == 0 and
+                  "carried on as the relaxed puzzle's search with a window of 3 levels from move 6 "
+                  f"(the start end 3 moves deep, the goal end 3) of the saved search in {window}, "
+                  "which kept only its newest 3 levels at each end, which is left as it is\n"
+                  in r.stdout and
+                  written == (0 if packed_keys else 6) and
+                  r.stderr.count(" is written again in the relaxed puzzle's keys: ") ==
+                  (6 if packed_keys else 0) and
+                  len(made) == 1 and (Path(tmp) / made[0] / "state.bin").read_bytes()[:8] == b"BTSLSV08",
+                  f"{r.returncode} {r.stdout!r} {r.stderr[-600:]!r} {folders()}")
+            shutil.rmtree(Path(tmp) / made[0])
+            r = windowed("--json", "--slide-efficiency", "--slide-window-from-saved",
+                         "--slide-relaxed-from-window", "--slide-max-depth", "8")
+            j = json.loads(r.stdout) if r.returncode == 0 else {}
+            check(f"the later relaxed switch's JSON, {keys}",
+                  j.get("fromSaved") == 1 and j.get("carriedFrom") == [3, 3] and
+                  j.get("fromWindow") == 3 and
+                  j.get("freed") == [{"folder": str(window), "deleted": True, "bytes": window_bytes}] and
+                  folders() == made, f"{r.returncode} {r.stdout!r} {r.stderr[-400:]!r} {folders()}")
+            r = windowed("--slide-efficiency")
+            check(f"carried on to the path, {keys}", r.returncode == 0 and
+                  "relaxed: carried on from move 6 as the relaxed puzzle; the board's fewest moves "
+                  "are at least 10, and this path has 10: the fewest moves\nlevel: 10\n"
+                  in r.stdout and "freed:" not in r.stdout and folders() == [],
+                  f"{r.returncode} {r.stdout[-400:]!r} {folders()}")
+    # A full search (no optimized paths) with nested slides from both ends
+    # (docs/PLAN_FINISHED/SLIDE-SWITCH-PLAN.md, stage 4): its disk stop tells
+    # Free Disk and Continue with a window of 4, and no relaxed switch; the
+    # switches told carry it on to the full search's 47 moves, the window's
+    # edge count 0 ("windowEdge"), no "edge:" line.
+    nested = PUZZLES / "sliding" / "test_sliding_nested.xmpuzzle"
+    with tempfile.TemporaryDirectory() as tmp:
+        env = {**ENV, "SHAPELOGIC_SLIDE_DIR": tmp}
+
+        def full(*args: str) -> subprocess.CompletedProcess[str]:
+            return subprocess.run([str(CLI), "-d", "--nested-slides", *args, str(nested)],
+                                  capture_output=True, text=True, timeout=300, env=env)
+
+        own = "--slide-window 4 --slide-window-from-saved --slide-free-disk"
+        r = full("--json", "--slide-files", "--slide-disk-gb", "0.00003")
+        j = json.loads(r.stdout) if r.returncode == 0 else {}
+        told = j.get("freeDisk") or {}
+        check("a full search's disk stop tells the switch with a window of 4",
+              j.get("cut") == 1 and j.get("saved") is True and told.get("window") == 4 and
+              told.get("switches") == own and j.get("freeDiskRelaxed") is None and
+              "windowEdge" not in j, f"{r.returncode} {r.stdout!r} {r.stderr[-400:]!r}")
+        for f in Path(tmp).iterdir():
+            shutil.rmtree(f)
+        r = full("--slide-files", "--slide-disk-gb", "0.00003")
+        check("a full search's disk stop tells it in text", r.returncode == 0 and
+              "going on keeping only its newest moves from here (Free Disk and Continue: the same "
+              "moves, the path found once the two ends meet, but a start with no solution may never "
+              "end; a line \"edge:\" says when a repeat reaches the oldest level of its window) "
+              f"would not help either ({own}): it has no room: " in r.stdout and
+              "as the relaxed puzzle" not in r.stdout,
+              f"{r.returncode} {r.stdout!r} {r.stderr[-400:]!r}")
+        r = full("--json", *own.split())
+        j = json.loads(r.stdout) if r.returncode == 0 else {}
+        check("the switch with a window of 4 carries it on, its edge 0",
+              j.get("level") == 47 and j.get("fromSaved") == 1 and
+              j.get("windowEdge") == {"window": 4, "repeats": 0} and not any(Path(tmp).iterdir()),
+              f"{r.returncode} {r.stdout!r} {r.stderr[-400:]!r}")
+        r = full("--slide-window", "4")
+        check("no \"edge:\" line where the edge saw no repeat", r.returncode == 0 and
+              "level: 47\n" in r.stdout and "edge:" not in r.stdout,
+              f"{r.returncode} {r.stdout!r} {r.stderr[-400:]!r}")
+    check("--slide-window 4 in the help", "the line \"edge:\"\n" in run("-h", "sliding").stdout)
     for bad in ("17", "x"):
         r = run("--slide-wall-extra", bad, heart)
         check(f"--slide-wall-extra {bad}", r.returncode == 2 and

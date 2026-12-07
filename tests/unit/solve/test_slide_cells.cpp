@@ -955,7 +955,8 @@ void relaxedHalves(const GridBoard& g, int grid, unsigned int threads, HalvesTal
     const Half& h = halves[onTheBoard];
     CHECK_FALSE(h.ranked);
     CHECK(h.window == 0);
-    CHECK(h.parts == 1);
+    // (the whole's parts: as the disk needs)
+    CHECK(h.parts == 0);
     CHECK_FALSE(h.windowed);
     onTheBoard++;
   }

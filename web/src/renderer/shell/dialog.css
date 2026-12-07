@@ -1,0 +1,13 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* dialog.ts's rules (cleanup item 13.1): after styles.css (its tokens, the shared controls, the layout), so at equal specificity these win. The card's own look (.cfm) is the shared sheet's; here the rows of a choice whose buttons have a description: the buttons in one column, each description beside its button, More info… opening the details below it. Compact, as styles.css. */
+.cfm.rows{width:min(640px,calc(100% - 48px));max-height:calc(100% - 80px);display:flex;flex-direction:column}
+.cfm.rows .cb{overflow:auto;min-height:0;margin:0 -4px 4px;padding:0 4px}
+.dlg-rows{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:12px 14px;align-items:start;margin:4px 0 8px}
+.dlg-row{display:contents}
+.dlg-row>.btn{justify-content:center;min-width:120px}
+.dlg-desc{min-width:0;padding-top:calc(5px + var(--fh) / 2)}
+.cfm .cb .dlg-desc p{margin:0 0 6px;color:var(--text);line-height:1.45}
+.dlg-row.off .dlg-desc>p:first-child{color:var(--muted)}
+.dlg-more{border:0;background:none;padding:0;font:inherit;color:var(--accent);cursor:pointer;white-space:nowrap}
+.dlg-more:hover{text-decoration:underline}
+.cfm .cb .dlg-details p{color:var(--muted);font-size:calc(12px + var(--fs))}

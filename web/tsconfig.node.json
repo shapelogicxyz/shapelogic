@@ -17,5 +17,11 @@
     "fake-engine/**/*.ts",
     "tests/**/*.ts"
   ],
-  "exclude": ["tests/e2e/**", "tests/docs/**", "tests/challenge/**", "tools/build-demo.ts"]
+  "exclude": [
+    "tests/e2e/**",
+    "tests/docs/**",
+    "tests/challenge/**",
+    "tests/unit/dom/**",
+    "tools/build-demo.ts"
+  ]
 }

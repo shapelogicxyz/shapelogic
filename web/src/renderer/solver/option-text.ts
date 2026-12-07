@@ -36,8 +36,10 @@ export const TIP: Record<BoxName, string> = {
     'With Allow any orientation for unplaced pieces: those pieces may also be placed mirrored, as if turned over.',
   optimizedPaths:
     'When the board divides into a grid of cells that its blocks fill (a 3×3 board of 6×6 blocks, say), every piece stops only on that grid: blocks on its lines, smaller pieces where they fit in a block’s hole or where they start or end. This limits the search space, so the search is far smaller and faster, but a solution it finds may have more moves than the fewest, and when it finds none a full search may still find one. Off, Solve asks first when the board fits such a grid.',
-  efficiency:
-    'For a puzzle with many pieces and many moves, with Allow Nested Slides and optimized paths: optimized paths stored in far less disk, with the relaxed puzzle for a little more depth. The search keeps only its newest moves on disk and finds the path in two halves where its two ends meet, numbers each arrangement in fewer bits, and lets a small piece alone in a cell be anywhere in it, so it can go much deeper. A solution may have a few more moves than the fewest (the note says how many at most). A search begun with it off can be carried on in it later from where it is (Continue with it ticked), so begin in it only for a search expected to be very long; once in it, a search cannot go back. Off for every other puzzle.',
+  relaxed:
+    'With Allow Nested Slides and optimized paths: the search type Relaxed. A small piece alone in a cell of the grid may be anywhere in it, so there are fewer arrangements to search (about a third fewer) and the search can go deeper. A solution may have a few more moves than optimized paths would find (the note says how many at most). Grayed where the board has no relaxed puzzle. A search begun without it can be carried on as the relaxed puzzle later (Continue with it ticked). Off for every other puzzle.',
+  newestOnly:
+    'Keep only the newest moves from the first move: far less disk and the same moves, but a start with no solution may never end, and the path is found in two more small searches once the two ends meet. Set for every new Solve in Settings ▸ Solver.',
   keepAssemblies:
     'Always show Assembly results even when Disassemble is selected and no Disassemblies are found. Disassemblies will be shown at the top of the results.',
   flipPieces:
@@ -66,7 +68,8 @@ export const LABEL: Record<BoxName, string> = {
   anyOrientation: 'Allow any orientation for unplaced pieces',
   mirroredOrientations: 'Include mirrored orientations',
   optimizedPaths: 'Automatically use optimized paths',
-  efficiency: 'Efficiency mode',
+  relaxed: 'Relaxed puzzle',
+  newestOnly: 'Keep only the newest moves from the first move',
   keepAssemblies: 'Always show Assemblies',
   flipPieces: 'Pieces may be turned over',
 };

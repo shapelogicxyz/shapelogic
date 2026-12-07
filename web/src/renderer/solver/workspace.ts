@@ -43,7 +43,7 @@ import type { SolveRecord, Solves } from '../state/solves.ts';
 import type { Store } from '../state/store.ts';
 import { CACHE_DELETED } from '../shell/cache-events.ts';
 import { askConfirm } from '../shell/confirm.ts';
-import { tell } from '../shell/dialog.ts';
+import { askChoice, closeDialog, dialogOpen, onDialogsClosed, tell } from '../shell/dialog.ts';
 import { byId } from '../shell/dom.ts';
 import { addEscapeStep, ESC_ORDER } from '../shell/escape.ts';
 import { onKey } from '../shell/keyboard.ts';
@@ -58,10 +58,22 @@ import { Autosave } from './autosave.ts';
 import { ABORT_KEPT_FLASH, abortKeeps, abortText, carriedFlash, freedFlash } from './carry-text.ts';
 import type { AbortKeeps } from './carry-text.ts';
 import { LivePreview } from './live-preview.ts';
+import {
+  LONG_SEARCH_TITLE,
+  LongSearchClock,
+  longSearchButtons,
+  longSearchText,
+  longSwitchOptions,
+  pieceWithoutGoal,
+  startOverOptions,
+  stillPast,
+} from './long-search.ts';
+import type { LongChoice, LongSearchRun } from './long-search.ts';
 import { SolutionPager } from './pager.ts';
 import type { SortKey } from './pager.ts';
 import { Player } from './player.ts';
 import type { SlideHalf, SlidePhase } from './performance.ts';
+import type { SlideStorage } from './performance.ts';
 import { RunCard } from './run-card.ts';
 import { RunQuestions } from './run-questions.ts';
 import { withSearchType } from './search-type.ts';
@@ -166,11 +178,39 @@ export class SolverWorkspace {
   private changeWaiters: { problem: string; done: () => void }[] = [];
   private generation = -1;
   /**
-   * What each problem's progress last told of a search carried on in
-   * Efficiency mode from one that keeps every level (slideCarriedFrom,
-   * slideFreed), so that the switch and the deletion are each flashed once.
+   * What each problem's progress last told of a search carried on by a
+   * switch from one that keeps every level (slideCarriedFrom, slideFreed),
+   * so that the switch and the deletion are each flashed once.
    */
   private readonly carrySeen = new Map<string, { carried: boolean; freed: boolean }>();
+  /**
+   * The move each problem's search was switched to newest moves only from,
+   * as this page launched the switch (the paused search's depth then): the
+   * Details line and the Performance Analysis say it (the engine tells it
+   * only of a switch as the relaxed puzzle: slideCarriedFrom).
+   */
+  private readonly switchedAt = new Map<string, number>();
+  /** Each problem's Time used as last seen, for the long search's notice (long-search.ts). */
+  private readonly longClock = new LongSearchClock();
+  /**
+   * Problems a switch of the long search's notice is pausing, to continue
+   * them with its options: their pause's note is not told (the run goes on).
+   */
+  private readonly switching = new Set<string>();
+  /** The long search's notices due and not yet shown: the mark crossed, by problem. */
+  private readonly longDue = new Map<string, number>();
+  /** The problem whose long search's notice is being made or is open, or null. */
+  private longFor: string | null = null;
+  /** The notice open was closed as its run stopped. */
+  private longClosed = false;
+  /** A due notice waits for the dialogs to close (onDialogsClosed asked once). */
+  private longWaits = false;
+  /**
+   * Whether the shown problem's board has the relaxed puzzle
+   * (sliding.gridAdvice's relaxed), by problem and the revision it was read
+   * at; null until it is read.
+   */
+  private relaxedRead: { problem: string; revision: number; relaxed: boolean } | null = null;
   /** The progress that last told the saved search is taken up, and when it came (`pickingUpMs`). */
   private pickSeen: { progress: SolveProgress; at: number } | null = null;
   private pickTimer: number | null = null;
@@ -227,12 +267,20 @@ export class SolverWorkspace {
     this.questions = new RunQuestions({
       store,
       whenEnded: (p) => solves.whenEnded(p),
-      carriesOn: (p) => this.autosave.carriesOn(p),
+      carriesOn: (p) => this.autosave.carriesOn(p) || this.switching.has(p),
       family: () => this.family,
       calling: () => this.calling,
       searchFully: (p) => this.searchFully(p),
       carryOn: (p) => this.launchRun(p, 'continue', this.launchOptions(p)),
+      optionsOf: (p) => this.launchOptions(p),
+      carryOnWith: (p, o) => this.launchRun(p, 'continue', o),
+      setRelaxed: (p, on) => this.storeRelaxed(p, on),
       abortSolve: (p) => this.abortSolve(p),
+      diskFree: () =>
+        window.slApp
+          .cacheUse()
+          .then((u) => u?.free ?? null)
+          .catch(() => null),
     });
     this.autosave = new Autosave(store, solves, (p) => {
       // a sliding run carried on after an autosave tells its note at its end too
@@ -318,8 +366,16 @@ export class SolverWorkspace {
       }
     });
     solves.subscribe((c) => {
+      if (this.longFor !== null && dialogOpen() && !this.longRunning(this.longFor)) {
+        // the run the notice is about paused or ended meanwhile: shown again
+        // once it goes on (dropped where a new solve began)
+        this.longClosed = true;
+        closeDialog('longSearch');
+      }
       if (c.kind === 'cleared') {
         this.preview.clear();
+        this.longClock.clear();
+        this.longDue.clear();
       } else if (c.problem !== null && c.problem === this.current) {
         if (c.kind === 'preview') {
           // a picture only: nothing else to draw
@@ -341,6 +397,7 @@ export class SolverWorkspace {
       }
       if (c.kind === 'progress' && c.problem !== null) {
         this.followCarry(c.problem);
+        this.followLong(c.problem);
       }
       if (c.kind === 'error' && c.problem !== null && c.problem === this.current) {
         const f = solves.peek(c.problem)?.failure;
@@ -469,8 +526,8 @@ export class SolverWorkspace {
 
   /**
    * The half of its path the run of the problem shown makes once the two
-   * ends of its search met (SolveProgress.slideHalf: a search that keeps a
-   * window of levels, Efficiency mode); null otherwise.
+   * ends of its search met (SolveProgress.slideHalf: a search that keeps
+   * only its newest moves); null otherwise.
    */
   get slideHalf(): SlideHalf | null {
     const id = this.current;
@@ -500,8 +557,8 @@ export class SolverWorkspace {
   }
 
   /**
-   * Flashes a run's switch to Efficiency mode from a search that keeps
-   * every level (slideCarriedFrom told in the run Continue launched with
+   * Flashes a run's switch as the relaxed puzzle from a saved search
+   * (slideCarriedFrom told in the run Continue launched with
    * windowFromSaved) and the deletion of that search once the new one no
    * longer needs it (slideFreed told), each once: a problem's first
    * progress after a restart of the page is taken as seen.
@@ -528,14 +585,232 @@ export class SolverWorkspace {
       flash(carriedFlash(carried), 5000);
     }
     if (freed !== null && !was.freed) {
-      flash(freedFlash(freed.bytes), 6000);
+      flash(freedFlash(freed.bytes, freed.window), 6000);
     }
+  }
+
+  /**
+   * A sliding run's Time used crossing 5 or 25 hours in this page: the long
+   * search's notice is due (long-search.ts), shown once the run goes on
+   * (not while it pauses, for the journal say) and no other dialog is open.
+   */
+  private followLong(problem: string): void {
+    const g = this.solves.peek(problem)?.progress ?? null;
+    if (g === null || !this.sliding) {
+      return;
+    }
+    const hours = this.longClock.seen(problem, g.usedMs);
+    if (hours !== null) {
+      this.longDue.set(problem, hours);
+    }
+    this.showLongDue(problem);
+  }
+
+  /**
+   * Shows a problem's due notice where it may be now; else it stays due,
+   * tried again at the run's next progress and when the dialogs close
+   * (once: `longWaits`). Dropped where the problem's Time used is no longer
+   * past its mark (a new solve began).
+   */
+  private showLongDue(problem: string): void {
+    const hours = this.longDue.get(problem);
+    if (hours === undefined) {
+      return;
+    }
+    const used = this.solves.peek(problem)?.progress?.usedMs ?? 0;
+    if (!stillPast(used, hours)) {
+      this.longDue.delete(problem);
+      return;
+    }
+    if (!this.longRunning(problem) || this.longFor !== null) {
+      return;
+    }
+    if (dialogOpen()) {
+      if (!this.longWaits) {
+        this.longWaits = true;
+        onDialogsClosed(() => {
+          this.longWaits = false;
+          for (const p of [...this.longDue.keys()]) {
+            this.showLongDue(p);
+          }
+        });
+      }
+      return;
+    }
+    this.longDue.delete(problem);
+    void this.offerLongSearch(problem, hours);
+  }
+
+  /**
+   * Whether a problem's sliding run is under way and not stopping (no
+   * pause or abort asked, no run call of this page under way): the notice
+   * is shown, and its choice made, only then.
+   */
+  private longRunning(problem: string): boolean {
+    const r = this.solves.peek(problem);
+    return (
+      this.sliding &&
+      !this.calling &&
+      this.aborting !== problem &&
+      !this.switching.has(problem) &&
+      r?.phase === 'active' &&
+      isActive(this.stateOf(problem)) &&
+      (r.progress?.stopKind ?? null) === null
+    );
+  }
+
+  /**
+   * The long search's notice for a problem's run that crossed `hours` of
+   * Time used: the ways of searching that suit it (sliding.gridAdvice
+   * tells the board's grid and relaxed puzzle), Skip for Now; nothing where
+   * none suits it, for a run this page did not launch (its options are not
+   * known), or once the run stopped meanwhile.
+   */
+  private async offerLongSearch(problem: string, hours: number): Promise<void> {
+    const gen = this.store.generation;
+    const options = this.launched.get(problem);
+    if (options === undefined) {
+      return;
+    }
+    this.longFor = problem;
+    const advice = await this.store.engine
+      .call('sliding.gridAdvice', { problem })
+      .catch(() => null);
+    // a piece without a goal: the search goes from the start alone
+    const result = this.store.snapshot?.problems.find((q) => q.id === problem)?.result ?? null;
+    const tray =
+      result === null
+        ? null
+        : await this.store.engine.call('sliding.tray', { tray: result, problem }).catch(() => null);
+    this.longFor = null;
+    if (gen !== this.store.generation) {
+      return;
+    }
+    if (!this.longRunning(problem) || dialogOpen()) {
+      // the run stopped meanwhile, or a dialog came up: due again
+      this.longDue.set(problem, hours);
+      this.showLongDue(problem);
+      return;
+    }
+    const run: LongSearchRun = {
+      options,
+      grid: advice?.grid ?? 0,
+      boardRelaxed: advice?.relaxed ?? false,
+      noGoal: tray !== null && pieceWithoutGoal(tray.placed),
+    };
+    const buttons = longSearchButtons(run);
+    if (buttons.length === 0) {
+      return;
+    }
+    this.longFor = problem;
+    this.longClosed = false;
+    const k = await askChoice(
+      'longSearch',
+      LONG_SEARCH_TITLE,
+      longSearchText(hours),
+      buttons,
+    ).finally(() => {
+      this.longFor = null;
+    });
+    if (k === null && this.closedAsRunStopped() && gen === this.store.generation) {
+      // closed as its run stopped (the journal's pause, say): due again for when it goes on
+      this.longDue.set(problem, hours);
+      return;
+    }
+    if (
+      (k !== 'relaxed' && k !== 'lessDisk' && k !== 'startOver') ||
+      gen !== this.store.generation ||
+      !this.longRunning(problem)
+    ) {
+      return;
+    }
+    await this.switchLongSearch(problem, k, run);
+  }
+
+  /**
+   * A choice of the long search's notice made: Start Over aborts the run and
+   * solves again with optimized paths; a switch pauses it (the move under
+   * way finished, as Pause does) and continues it with the switch's options
+   * (as the relaxed puzzle, the Relaxed puzzle box ticked). Where the run
+   * ended otherwise meanwhile (solved, say), its note is told as ever; a
+   * switch the engine refuses says why as at the disk stop.
+   */
+  private async switchLongSearch(
+    problem: string,
+    k: Exclude<LongChoice, 'skip'>,
+    run: LongSearchRun,
+  ): Promise<void> {
+    const gen = this.store.generation;
+    if (k === 'startOver') {
+      await this.abortSolve(problem);
+      if (gen !== this.store.generation || this.callingNow()) {
+        return;
+      }
+      if (run.options.sliding?.relaxed === true) {
+        // the type on the grid is the problem's Relaxed puzzle box
+        await this.storeRelaxed(problem, false);
+        if (gen !== this.store.generation || this.callingNow()) {
+          return;
+        }
+      }
+      if (problem === this.current) {
+        this.sel = -1;
+        this.selId = null;
+        this.player.show(null, null);
+      }
+      await this.launchRun(problem, 'start', startOverOptions(run.options));
+      return;
+    }
+    const options = longSwitchOptions(run, k);
+    if (options === null) {
+      return;
+    }
+    this.switching.add(problem);
+    flash(
+      `Finishing the move under way, then going on keeping only the newest moves${k === 'relaxed' ? ', as the relaxed puzzle' : ''}`,
+      6000,
+    );
+    // a crash recovery save waiting for its save point must not carry it on
+    this.autosave.hold(problem);
+    this.calling = true;
+    this.render();
+    try {
+      await this.edits.track(this.store.engine.call('solve.pause', { problem }));
+    } catch (e) {
+      this.switching.delete(problem);
+      reportError(e, 'Pause');
+      return;
+    } finally {
+      this.calling = false;
+      this.render();
+    }
+    await this.solves.whenEnded(problem);
+    this.switching.delete(problem);
+    if (gen !== this.store.generation) {
+      return;
+    }
+    const st = await this.store.engine.call('solve.status', { problem }).catch(() => null);
+    if (gen !== this.store.generation) {
+      return;
+    }
+    if (st?.state !== 'paused' || this.callingNow()) {
+      // ended otherwise (solved, say), or another call came first: its note as ever
+      void this.questions.tellNote(problem);
+      return;
+    }
+    if (k === 'relaxed') {
+      await this.storeRelaxed(problem, true);
+      if (gen !== this.store.generation || this.callingNow()) {
+        return;
+      }
+    }
+    await this.launchRun(problem, 'continue', options);
   }
 
   /**
    * Whether an Abort of the problem shown may keep its paused search (stage
    * 6 of docs/SLIDE-RELAXED-SWITCH-PLAN.md), as the app sees it: a run under
-   * way carries on in Efficiency mode a saved search that keeps every level
+   * way carries on by a switch a saved search that keeps every level
    * (the run Continue launched with windowFromSaved, or one whose search was
    * carried on so), its deletion not seen; the engine then throws only the
    * new search away. Only the engine knows whether that search is still
@@ -605,6 +880,42 @@ export class SolverWorkspace {
     return (
       !this.tilted && this.store.info?.grids.find((g) => g.grid === grid)?.disassemble !== false
     );
+  }
+
+  /**
+   * Whether the shown sliding problem's board has the relaxed puzzle
+   * (sliding.gridAdvice's relaxed): the Relaxed puzzle box is grayed where
+   * it has not; null while not known (another grid, not read yet).
+   */
+  get boardRelaxed(): boolean | null {
+    const r = this.relaxedRead;
+    return this.sliding && r !== null && r.problem === this.current ? r.relaxed : null;
+  }
+
+  /**
+   * How the shown sliding problem's search is stored, as the Details line
+   * and the Performance Analysis say it (SlideStorage): only its newest
+   * moves, from which move (the switch this page launched, or the engine's
+   * slideCarriedFrom), and whether as the relaxed puzzle; null for a search
+   * that keeps every level, or not known (a run this page did not start).
+   */
+  get slideStorage(): SlideStorage | null {
+    const id = this.current;
+    if (id === null || !this.sliding) {
+      return null;
+    }
+    const carried = this.solves.peek(id)?.progress?.slideCarriedFrom ?? null;
+    if (carried !== null) {
+      return { from: carried[0] + carried[1], relaxed: true, carried: true };
+    }
+    const o = this.launched.get(id)?.sliding;
+    if (o?.newestOnly !== true) {
+      return null;
+    }
+    return {
+      from: this.switchedAt.get(id) ?? null,
+      relaxed: o.relaxed === true && o.optimizedPaths === true && this.boardRelaxed === true,
+    };
   }
 
   /** Whether the puzzle is a Tilted Square puzzle (decision 0045). */
@@ -966,6 +1277,9 @@ export class SolverWorkspace {
     if (d !== null && (before?.id !== d.id || !this.editingOptions)) {
       this.options = readOptions(d.solverSettings, undefined, this.family, this.canDisassemble);
     }
+    if (d !== null && this.sliding) {
+      this.readRelaxed(d.id, revision);
+    }
     const left = byId('leftS');
     left.dataset.problem = this.current ?? '';
     left.dataset.revision = String(revision);
@@ -1168,6 +1482,56 @@ export class SolverWorkspace {
     this.render();
   }
 
+  /**
+   * Stores a problem's Relaxed puzzle box (the type a switch as the relaxed
+   * puzzle, or Choose Search Type, makes the problem's): through setOption
+   * for the problem shown, else over its stored settings.
+   */
+  private async storeRelaxed(problem: string, on: boolean): Promise<void> {
+    if (problem === this.current) {
+      await this.setOption({ relaxed: on }, 'relaxed');
+      return;
+    }
+    const d = await this.store.engine.call('problem.get', { problem }).catch(() => null);
+    if (d === null || d.solverSettings.relaxed === on) {
+      return;
+    }
+    const settings = { ...d.solverSettings, relaxed: on };
+    delete settings.efficiency;
+    await this.edits.mutate(
+      'Solver options',
+      () => this.store.engine.call('problem.setSolverSettings', { problem, settings }),
+      (r) => this.whenShown(r),
+    );
+  }
+
+  /**
+   * Reads whether the shown problem's board has the relaxed puzzle
+   * (sliding.gridAdvice), once a revision, not while a run of it is under
+   * way (its board is frozen then); the card drawn again when it changes.
+   */
+  private readRelaxed(problem: string, revision: number): void {
+    const r = this.relaxedRead;
+    if (r !== null && r.problem === problem && (r.revision === revision || this.optionsFrozen)) {
+      return;
+    }
+    void this.store.engine.call('sliding.gridAdvice', { problem }).then(
+      (a) => {
+        if (problem !== this.current) {
+          return;
+        }
+        const was = this.boardRelaxed;
+        this.relaxedRead = { problem, revision, relaxed: a.relaxed };
+        if (was !== a.relaxed) {
+          this.runCard.render();
+        }
+      },
+      () => {
+        // (not read: the box stays as it is, the engine refuses what does not apply)
+      },
+    );
+  }
+
   /** Keep at most / keep every n-th (not stored, as the original's). */
   setLimits(change: Partial<Limits>): void {
     this.limitsSet = true;
@@ -1236,11 +1600,19 @@ export class SolverWorkspace {
           return;
         }
         options = withSearchType(options, type);
+        // the type on the grid is the problem's Relaxed puzzle box: its
+        // Continue finds the search by it
+        if (type !== 'full' && this.options.relaxed !== (type === 'relaxed')) {
+          await this.storeRelaxed(problem, type === 'relaxed');
+          if (problem !== this.current || this.busyNow()) {
+            return;
+          }
+        }
       }
     }
     if (this.sliding && kind === 'continue') {
-      // the mode the paused search was saved in (Efficiency mode), and the
-      // questions of a search saved otherwise
+      // the storage the paused search was saved in, and the questions of
+      // its disk stop and of a type changed since
       const carried = await this.questions.askContinue(problem, options);
       if (carried === null || problem !== this.current || this.busyNow()) {
         return;
@@ -1285,6 +1657,18 @@ export class SolverWorkspace {
             carried: false,
             freed: (was?.slideFreed ?? null) !== null,
           });
+          // the move the search keeps only its newest moves from: the first
+          // (a Solve so), or the paused search's depth (Free Disk and
+          // Continue); kept as it was by any other Continue
+          if (kind === 'start') {
+            if (options.sliding?.newestOnly === true) {
+              this.switchedAt.set(problem, 0);
+            } else {
+              this.switchedAt.delete(problem);
+            }
+          } else if (options.sliding?.freeDisk === true) {
+            this.switchedAt.set(problem, was?.searchDepth ?? 0);
+          }
           this.solves.launch(problem);
           this.launched.set(problem, options);
           if (this.family !== 'brick') {
@@ -1310,6 +1694,17 @@ export class SolverWorkspace {
   // read through a call: the checker keeps the flags narrowed across an await
   private busyNow(): boolean {
     return this.calling || this.running || this.analysing;
+  }
+
+  // the same for a run call of any problem
+  private callingNow(): boolean {
+    return this.calling;
+  }
+
+  // whether the long search's notice was closed as its run stopped, read so
+  // across its await
+  private closedAsRunStopped(): boolean {
+    return this.longClosed;
   }
 
   /** Pauses the run (refused with no run under way: the button is off then). */
@@ -1463,8 +1858,8 @@ export class SolverWorkspace {
     try {
       const r = await this.edits.track(this.store.engine.call('solve.abort', { problem }));
       await this.whenShown(r.revision);
-      // paused after it: the run carried a search that keeps every level on
-      // in Efficiency mode, and only the new search went
+      // paused after it: the run carried a saved search on by a switch, and
+      // only the search the switch made went
       const st = await this.store.engine.call('solve.status', { problem }).catch(() => null);
       flash(st?.state === 'paused' ? ABORT_KEPT_FLASH : 'Solve aborted', 5000);
     } catch (e) {

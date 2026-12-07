@@ -134,7 +134,7 @@ application data folder:
 Under it, **Offload folder** picks a folder on another disk (a NAS or an
 external drive) for the older moves of the sliding searches, so that the
 cache folder's disk keeps its room for the moves a search is working on.
-A search that keeps every move (Efficiency mode off) moves there the moves
+A search that keeps every move moves there the moves
 it keeps only to trace its solution back, once they are 4 moves old: each is
 copied, checked, and then deleted from the cache folder. What the search
 compares against stays in the cache folder, so a network is fast enough: a
@@ -143,14 +143,16 @@ folder's disk is short of room, the search waits for the moves to catch up
 instead of stopping. At the end the solution is traced back through the
 moves there, which takes a few minutes over a network.
 
-With Efficiency mode a search keeps only its newest moves and reads them
-all at every move, so none goes there while the cache folder's disk has
-room. When that disk has no room for the next move, the search stops,
-saved, and the Solver offers to keep going with the offload folder: the
-older of those moves go there and are read there, and the search goes on,
-slower (about 1.5 to 2 times over a 1 Gb network share, little slower on a
-fast drive). **Use it when the cache disk is full** (**Settings ▸
-Solver**, shown once an offload folder is set) does so without asking.
+A search that keeps only its newest moves (after **Free Disk and
+Continue**, or with **Keep only the newest moves from the first move**)
+reads them all at every move, so none goes there while the cache folder's
+disk has room. When that disk has no room for the next move, the search
+stops, saved, and the Solver's **Cache Disk Full** offers **Keep Going
+(Slower)**: the older of those moves go there and are read there, and the
+search goes on, slower (about 1.5 to 2 times over a 1 Gb network share,
+little slower on a fast drive). **Use it when the cache disk is full**
+(**Settings ▸ Solver**, shown once an offload folder is set) does so
+without asking.
 
 - **Choose Folder…** makes a `ShapeLogic` folder in the folder you choose
   and checks at once that it can write there. A folder inside the cache
@@ -165,7 +167,6 @@ Solver**, shown once an offload folder is set) does so without asking.
 - How much it may take is set under **Solver ▸ Disk space**. **View ▸
   Manage Cache and Autosave Files** lists what it holds with the search it
   belongs to, and deletes them together.
-- Efficiency mode keeps no older moves, so it moves nothing there.
 - If the chosen folder can't be written when ShapeLogic starts (a disk that
   is not connected), ShapeLogic goes back to the default folder and tells
   you.

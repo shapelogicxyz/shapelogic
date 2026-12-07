@@ -74,8 +74,18 @@ tests; 124 s once on a machine loaded by other sessions, load average
 8), `just challenge-e2e` 23 s (31 tests). Also on 2026-12-06 `just
 test` took 162 s, twice and alone (88 s on 2026-11-27): the
 relaxed-switch and sliding plans' unit cases since then, spread over
-every shard. The gate's other tables below
-are still those of 2026-11-27.
+every shard. The same day `feature/slide-switch-2`
+(docs/PLAN_FINISHED/SLIDE-SWITCH-PLAN.md, stages 1 and 2) added 10 quick
+cases, Free Disk and Continue's eight at 1 to 3.6 s each, which brought
+the shards to 94 s (280 cases); its stage 3 one quick case (281, 87 s
+measured) and one slow one of about 9 s (18 slow cases, 332 s measured);
+its stage 4 one quick case (282, 86 s measured) and one slow one of about
+21 s (19 slow cases, 355 s measured); its stage 5 three quick cases (285,
+90 s measured) and one slow one of about 39 s (20 slow cases, 392 s
+measured); its stage 6a five quick cases (290, 90 s measured; the slow
+cases 380 and 398 s, under a load of 4 to 9); its stage 6b no new C++
+case (290, 89 s measured; `just app-test` 49 s, 1043 tests). The gate's
+other tables below are still those of 2026-11-27.
 
 ## The suites
 
@@ -91,8 +101,8 @@ are still those of 2026-11-27.
 | Python wheel | `just python-wheel` | 40 s | the wheel built, installed in a fresh venv, tested there |
 | Regression, all tiers | `just regress --tier all` | 5 s | the solver's answers against the recorded ones, all threads |
 | Regression, sliding tier | `just regress --tier sliding` | 54 s | the sliding-game solver, all threads |
-| Sliding unit cases, quick | `build/dev/tests/sl_tests "[sliding]~[slow]~[.],[window]~[slow]~[.],[cells]~[slow]~[.],[offload]~[slow]~[.],[parts]~[slow]~[.],[relaxed]~[slow]~[.],[carry]~[slow]~[.]"` in 8 shards (`--order rand --rng-seed 1`) | 79 s ‡ | the sliding plans' rule-4 filter: 270 cases, the dev build |
-| Sliding unit cases, slow | the `[slow]` cases of `[window]`, `[carry]`, `[offload]`, `[parts]`, `[relaxed]`, `[cells]`, one process | 330 s (5.5 min) ‡ | 17 cases: the oracle's sweeps, the carried-on searches against it, the halves, the deletion, the ranks' identity |
+| Sliding unit cases, quick | `build/dev/tests/sl_tests "[sliding]~[slow]~[.],[window]~[slow]~[.],[cells]~[slow]~[.],[offload]~[slow]~[.],[parts]~[slow]~[.],[relaxed]~[slow]~[.],[carry]~[slow]~[.]"` in 8 shards (`--order rand --rng-seed 1`) | 94 s ‡ | the sliding plans' rule-4 filter: 290 cases, the dev build |
+| Sliding unit cases, slow | the `[slow]` cases of `[window]`, `[carry]`, `[offload]`, `[parts]`, `[relaxed]`, `[cells]`, one process | 392 s (6.5 min) ‡ | 20 cases: the oracle's sweeps, the carried-on searches against it, the halves, the deletion, the ranks' identity |
 | Regression text | `just regress-text --tier all` | 18 s | the CLI's text output against the recorded runs, byte for byte |
 | Check | `just check` | 255 s (4.3 min) * | the names guard, then clang-tidy over every C++ source (226 files on 2026-11-27) |
 | Web static checks | `just app-check` | 16 s | tsc, ESLint, Prettier |

@@ -183,6 +183,49 @@ struct SlideCarryProgress {
   void clear();
 };
 
+/// A level the level search makes in parts because the disk is short
+/// (SlideSettings::parts 0; SlideSearch::partsTell), for the solve's
+/// progress and status line, read on other threads while the search writes
+/// it: which level of which end, in how many passes, the space the disk had
+/// free and what making the level at once would have needed beside what
+/// the search holds. A level made in parts asked for by number is not told.
+struct SlidePartsProgress {
+  /// The passes; 0 while no level is made in parts for the disk.
+  std::atomic<unsigned int> parts{0};
+  /// The end (0 the start's) and the level being made (its depth there).
+  std::atomic<unsigned int> side{0};
+  std::atomic<unsigned int> level{0};
+  /// The free space on the search's disk as the level began, and what the
+  /// level made at once would have needed there (with the reserve and what
+  /// memory holds, which a save writes).
+  std::atomic<std::uint64_t> freeBytes{0};
+  std::atomic<std::uint64_t> needBytes{0};
+
+  /// Level `which` of end `ofSide` begun in `passes` parts.
+  void begin(unsigned int ofSide, unsigned int which, unsigned int passes, std::uint64_t free,
+             std::uint64_t need);
+  /// No level made in parts for the disk.
+  void end();
+};
+
+/// The edge count of a search with a window of kSlideEdgeWindow levels or
+/// more (SlideSearch::windowEdgeRepeats; SlideSearch::windowEdgeTell), for
+/// the solve's progress, read on other threads while the search writes it:
+/// told as the search is taken up and after every level, the count over the
+/// whole search (a search carried on counts on from its saved count).
+struct SlideWindowEdgeProgress {
+  /// The search's window of levels; 0 while no search with such a window
+  /// has told anything.
+  std::atomic<unsigned int> window{0};
+  /// The one-way repeats found in the window's oldest level so far.
+  std::atomic<std::uint64_t> repeats{0};
+
+  /// The count `count` of a search with a window of `levels` levels.
+  void tell(unsigned int levels, std::uint64_t count);
+  /// Nothing told.
+  void clear();
+};
+
 /// How the level search keeps the copies of a piece in its keys
 /// (SlideSearch::packing).
 enum class SlidePacking : std::uint8_t {
@@ -312,6 +355,14 @@ struct SlideSettings {
   /// of the level being made are gone). 0 for none.
   std::uint64_t failWriteAt = 0;
   bool failWriteOnce = false;
+  /// For the tests, never set by an option, a small disk: the space free on
+  /// the disk is taken to be this many bytes less what the search's files
+  /// take (and no more than the disk has), wherever the level search asks
+  /// for it; and the room Free Disk and Continue checks for a switch made
+  /// from a saved search (freeDisk: switchCarryRoom), a disk that holds the
+  /// work folder's files. A setting, not a field of SlideSearch alone, so that a solve's
+  /// runs (SolveSession) can be given one. 0: the disk's own.
+  std::uint64_t pretendDiskBytes = 0;
   /// A/B switch: a new search goes from the start alone. (A saved search
   /// that has a goal end is carried on with it.)
   bool oneEnd = false;
@@ -476,12 +527,17 @@ struct SlideSettings {
   /// key order, so their parts join into the level without a merge. The
   /// same levels, level for level, and the same path; the moves of a level
   /// are worked out once a pass, so a level takes about as many times as
-  /// long to expand. 0: as the disk needs, each level in the fewest passes
-  /// (at most kSlideAutoParts) whose measured need fits the space free on
-  /// the disk, one while it has room; the search stops for the disk (Disk)
-  /// only when the most passes do not fit. No part of a search's name: a
-  /// saved search is carried on with any number of parts.
-  unsigned int parts = 1;
+  /// long to expand. 0, the default for every search (docs/PLAN_FINISHED/
+  /// SLIDE-SWITCH-PLAN.md, stage 1): as the disk needs, each level in the
+  /// fewest passes (at most kSlideAutoParts) whose measured need fits the
+  /// space free on the disk, one while it has room, so a search with room
+  /// makes the same run as with 1; the search stops for the disk (Disk) only
+  /// when the most passes do not fit. The need of a search that keeps every
+  /// level counts the merge of its visited sets beside the level, which
+  /// passes do not divide. A level the disk splits is told
+  /// (SlideSearch::partsTell). No part of a search's name: a saved search is
+  /// carried on with any number of parts.
+  unsigned int parts = 0;
   /// With windowFromSaved, where the relaxed puzzle's search is made from
   /// the board's own saved search (see there): the levels each end takes
   /// past those the first level made after can come back to (the model's
@@ -534,9 +590,71 @@ struct SlideSettings {
   /// the same checks, before its next level. Never begun once a stop has
   /// been asked for, but at the path's end. With this set nothing is
   /// deleted, the search made records no saved search to delete, and one
-  /// taken up that has one recorded forgets it. No part of a search's name:
+  /// taken up that has one recorded forgets it; but for a saved search cut
+  /// for the switch (freeDisk), which is not kept: there is nothing in it
+  /// to go back to, so the search made from it records it, keeps it
+  /// recorded, and deletes it, as without this. No part of a search's name:
   /// it says what becomes of another search, not which this one is.
   bool keepSaved = false;
+  /// With windowFromSaved: Free Disk and Continue (docs/PLAN_FINISHED/
+  /// SLIDE-SWITCH-PLAN.md, item 2), the switch at a full search's disk stop.
+  /// Where the disk has room for the switch beside the saved search that
+  /// keeps every level (what the switch writes, and the first level the
+  /// search made goes on to make: switchRoomFor), it is the switch as
+  /// without this. Where it has not, the switch first frees what it never
+  /// reads: the saved search's visited sets, and every level file below
+  /// those it takes, in its folder and in its offload folders. In this
+  /// order, so that a crash, a stop or a full disk at any point leaves one
+  /// search that a run with windowFromSaved carries on: (1) checked, nothing
+  /// changed: the state, every level it takes, the room with what is freed
+  /// (refused with nothing changed where even that is too little); (2) the
+  /// saved search's state rewritten as the cut state (BTSLSV10: it names
+  /// only the levels kept, and says it was cut; detail::SavedSearch::
+  /// cutForSwitch), written and synced before anything is deleted; (3) the
+  /// files it no longer names deleted; (4) the switch, from that state.
+  /// From then on there is no way back: a cut search is carried on only by a
+  /// switch (any run with windowFromSaved takes it up, with this set or not,
+  /// at (3) or (4)); a search that keeps every level refuses it, and Abort
+  /// throws it away. The levels kept stay until the search made has made a
+  /// level at each end, then go with the rest of it, as after any switch.
+  /// The relaxed puzzle's switch refused from a cut search (its guard found
+  /// an arrangement, or the cut kept too few levels for its wall) frees
+  /// nothing more: the search is carried on as the board's own, the ranked
+  /// or linked window from the levels kept (SlideSearch::boardWindowWhy).
+  /// Plays no part with keepSaved, which deletes nothing of a saved search
+  /// not cut (one cut by an earlier run is carried on, and deleted, as
+  /// above whatever the two say). No part of a search's name: it says what
+  /// becomes of another search, not which this one is.
+  bool freeDisk = false;
+  /// With windowFromSaved and relaxed: the later relaxed switch (docs/
+  /// PLAN_FINISHED/SLIDE-SWITCH-PLAN.md, answer 2 and stage 5), from a paused
+  /// search that keeps only its newest moves. Where the relaxed puzzle's
+  /// search is not saved, the board's own search of the start with the same
+  /// window, named without the relaxed puzzle (what windowFromSaved carries
+  /// on as it is without this), is carried on as the relaxed puzzle's, and
+  /// before a saved search that keeps every level (that one is less deep:
+  /// the window was made from it, or begun beside it): each end's window
+  /// levels written again in the relaxed puzzle's keys (from ranked keys in
+  /// one pass, relaxedLevel; from the keys of before sorted again, as
+  /// decision 0053's switch does, which for a window's few levels takes far
+  /// less than the search it saves), its cut each end's depth, and no wall
+  /// below them: the first level made at each end is looked up in the
+  /// window's levels alone, every arrangement of it, with no guard where
+  /// the window is no more than the levels that level can come back to (the
+  /// window of 3 always is). The argument asks for the empty cells and three
+  /// (C2), which a window of 3 is not, so the switch is made only where the
+  /// data says the window's levels are enough: on a board of at most
+  /// kSlideRelaxedFromWindowCells empty cells; on one of more it is refused
+  /// with why, nothing changed (Abort, and solve as the relaxed puzzle from
+  /// the first move, is the way). A wall too thin is slow, never wrong
+  /// (decision 0053): the moves at the meeting are no fewer than the relaxed
+  /// puzzle's fewest and no more than the board's. A search with the window
+  /// whose ends have met is refused (its path is what is left to make).
+  /// The state is BTSLSV08 with the cuts, and the search made deletes the
+  /// one it was made from once each end has made a level (keepSaved), as
+  /// after any switch. No part of a search's name: it says where a search
+  /// begins.
+  bool relaxedFromWindow = false;
   /// Ranked keys where they fit, and only there (decision 0053's follow-up;
   /// what a solve's searches with nested slides on a grid get without
   /// Efficiency mode: slideSettingsFor): a new search that goes from both
@@ -578,6 +696,31 @@ inline constexpr unsigned int kSlideMinWindow = 2;
 /// every one-way repeat measured on "1 to 8 Heart" came exactly two levels
 /// back, which a window of three holds (docs/SLIDE-EFFICIENCY-PLAN.md).
 inline constexpr unsigned int kSlideEfficiencyWindow = 3;
+
+/// The window of levels of Free Disk and Continue from a full search (no
+/// optimized paths) with nested slides from both ends (docs/PLAN_FINISHED/
+/// SLIDE-SWITCH-PLAN.md, answer 4): one level more than Efficiency mode's,
+/// so that the oldest is the window's edge and its count
+/// (SlideSearch::windowEdgeRepeats) watches the window's safety as the
+/// search goes. Measured 0 at every level of every fixture tried
+/// (docs/PLAN_FINISHED/SLIDE-RELAXED-SWITCH-PLAN.md, stage 8 item 8).
+inline constexpr unsigned int kSlideFullWindow = 4;
+
+/// The least window whose oldest level is its edge: one of several levels
+/// looked in for a one-way move's repeat, so that its count tells
+/// something (SlideSearch::windowEdgeRepeats).
+inline constexpr unsigned int kSlideEdgeWindow = 4;
+
+/// The most empty cells (CellModel::emptyCells) of a board whose search
+/// with a window of levels is carried on as the relaxed puzzle's
+/// (SlideSettings::relaxedFromWindow; docs/PLAN_FINISHED/SLIDE-SWITCH-PLAN.md,
+/// answer 2): on boards of 1 or 2 no first level made after the relaxed
+/// switch came back to a level older than the window's 3 (the oracle's
+/// 1,773 generated boards and about 1,000 more, 6 Heart at 15 pairs of
+/// cuts, Board 1 switched at 140 moves); on boards of 3 or more with a
+/// block of more than one cell a move may take three to undo, and some
+/// first levels did.
+inline constexpr unsigned int kSlideRelaxedFromWindowCells = 2;
 
 /// Where the two ends of a search that keeps a window of levels met.
 struct SlideMeeting {
@@ -657,6 +800,21 @@ struct SlideWallRepeats {
   bool guard = false;
 };
 
+/// A step of Free Disk and Continue's cut (SlideSettings::freeDisk), as
+/// SlideSearch::onCutStep tells it.
+enum class SlideCutStep : std::uint8_t {
+  /// The state, the levels and the room checked: nothing changed yet.
+  Checked,
+  /// The cut state written and synced in the saved search's folder: nothing
+  /// deleted yet.
+  Written,
+  /// A file the cut state does not name is about to be deleted (told before
+  /// each one).
+  Deleting,
+  /// Every such file deleted: the switch comes next.
+  Deleted,
+};
+
 /// What became of the saved search that keeps every level which a search
 /// with a window of levels was made from, once the search made no longer
 /// needed it (SlideSettings::keepSaved; SlideSearch::freed).
@@ -679,12 +837,48 @@ struct SlideFreed {
   /// `deleted`: its levels in an offload folder that could not be found,
   /// which stay there. Empty otherwise.
   std::string why;
+  /// The window of levels that saved search kept, for the later relaxed
+  /// switch's (SlideSettings::relaxedFromWindow); 0 where it kept every
+  /// level.
+  unsigned int window = 0;
+};
+
+/// What Free Disk and Continue (SlideSettings::freeDisk; docs/PLAN_FINISHED/
+/// SLIDE-SWITCH-PLAN.md, items 2 and 3) would do with a saved search that
+/// keeps every level, by the switch's own room check (detail::switchRoomFor,
+/// the sums freeDiskFirst makes before it cuts), nothing written: told at
+/// the disk stop of such a search (SlideDiskStop) and for Continue
+/// (SlideCarryPlan, sliding.resumeAdvice).
+struct SlideFreeDisk {
+  /// The switch has room: beside the saved search, or once what the switch
+  /// never reads of it is deleted. False: refused with nothing deleted.
+  bool helps = false;
+  /// The saved search is cut first, its files the switch never reads
+  /// deleted (no room beside it), or was cut by an earlier run: there is no
+  /// way back to it as it was. False: nothing of it is deleted before the
+  /// switch.
+  bool cuts = false;
+  /// What the cut deletes on the search's disk: the saved search's visited
+  /// sets and its levels below those the switch takes (detail::WindowPlan::
+  /// cutBytes; their copies in an offload folder are not counted).
+  std::uint64_t freesBytes = 0;
+  /// What the switch needs on that disk: what it writes (nothing where it
+  /// links the levels) and the first level the search made then makes.
+  std::uint64_t needBytes = 0;
+  /// The room it has for that: beside the saved search, or with `cuts` once
+  /// the cut has freed its bytes. `helps` is needBytes <= roomBytes.
+  std::uint64_t roomBytes = 0;
+  /// The window of levels the search made by the switch keeps
+  /// (SlideSettings::window): at a disk stop kSlideEfficiencyWindow for a
+  /// search on a grid, kSlideFullWindow for a full search (freeDiskWindow).
+  unsigned int window = 0;
 };
 
 /// Why a level search stopped for the disk before a level (SlideOutcome::
 /// Disk, saved), told so that the offload folder can be offered (decision
 /// 0054): what the next level needs, the room there was, and what moving
-/// levels to the offload folder would give.
+/// levels to the offload folder would give; and, for a search that keeps
+/// every level, what Free Disk and Continue would do (freeDiskOffers).
 struct SlideDiskStop {
   /// The room the next level needs on the search's disk: what making it
   /// takes (in the parts it would be made in) and, held by the free space,
@@ -706,6 +900,20 @@ struct SlideDiskStop {
   /// search did not use the folder (none was set, or a window search
   /// without SlideOffload::whenFull) nor found it unusable.
   bool offloadHelps = false;
+  /// Free Disk and Continue that keeps the search's puzzle: the switch to
+  /// the same puzzle's search with a window of levels (freeDiskWindow:
+  /// kSlideEfficiencyWindow on a grid, kSlideFullWindow for a full search;
+  /// in the keys the search asks for: the window linked to its files, or in
+  /// ranked keys where those are asked for by name and it has none), with
+  /// freeDisk. None where it cannot be made: a search with a window
+  /// already, one without nested slides or both ends, a saved search the
+  /// switch would refuse (detail::planWindow).
+  std::optional<SlideFreeDisk> freeDisk;
+  /// Free Disk and Continue as the relaxed puzzle: the switch Efficiency
+  /// mode makes with windowFromSaved and freeDisk (SlideCarryOn::Relaxed).
+  /// None where the board has no relaxed puzzle, where the search is of the
+  /// relaxed puzzle already, or where it cannot be made.
+  std::optional<SlideFreeDisk> freeDiskRelaxed;
 };
 
 /// The settings of one slide search, and how it went.
@@ -761,6 +969,15 @@ struct SlideSearch : SlideSettings {
   /// levels its switch writes again, and its cuts once it is taken up. A
   /// half of its path tells nothing.
   SlideCarryProgress* carry = nullptr;
+  /// When set, the level search tells here the level it is making in parts
+  /// because the disk is short (parts 0), while it makes it; a half of its
+  /// path tells its own.
+  SlidePartsProgress* partsTell = nullptr;
+  /// When set, a search with a window of kSlideEdgeWindow levels or more
+  /// tells here its edge count (windowEdgeRepeats) as it is taken up and
+  /// after every level; any other search, and a half of its path, tells
+  /// nothing.
+  SlideWindowEdgeProgress* windowEdgeTell = nullptr;
   /// When set, counts the levels searched out while the path is traced back
   /// across thinned levels.
   std::atomic<std::uint64_t>* traced = nullptr;
@@ -889,11 +1106,12 @@ struct SlideSearch : SlideSettings {
   /// and how many the level has; not told of a level made at once. The
   /// tests stop a search in a later pass with it. Empty for none.
   std::function<void(unsigned int, unsigned int)> onPart;
-  /// For the tests, a small disk: the space free on the disk is taken to be
-  /// this many bytes less what the search's files take (and no more than
-  /// the disk has), wherever the level search asks for it. 0: the disk's
-  /// own.
-  std::uint64_t pretendDiskBytes = 0;
+  /// For the tests: told at each step of Free Disk and Continue's cut
+  /// (SlideSettings::freeDisk), on the search's thread, before the stop is
+  /// looked at again: the tests copy the work folder there (what a run
+  /// killed at that moment leaves), ask for a stop, or make a folder that
+  /// cannot be written. Empty for none.
+  std::function<void(SlideCutStep)> onCutStep;
 
   /// Out: how the search ended, and how many arrangements it visited.
   SlideOutcome outcome = SlideOutcome::NoPath;
@@ -1015,6 +1233,9 @@ struct SlideSearch : SlideSettings {
   /// this run (left as it was by that; `freed` tells when the search made
   /// deleted it); empty when none was.
   std::string convertedFrom;
+  /// Out, with convertedFrom: the window of levels that saved search kept
+  /// (SlideSettings::relaxedFromWindow), 0 where it kept every level.
+  unsigned int convertedWindow = 0;
   /// Out, of a search with a window of levels made from a saved search that
   /// keeps every level (windowFromSaved, in this run or an earlier one):
   /// what became of that saved search in this run, once this search no
@@ -1028,8 +1249,33 @@ struct SlideSearch : SlideSettings {
   /// carried on as the relaxed puzzle's that found an arrangement of an
   /// end's first level in its guard level (SlideSettings::wallExtra): the
   /// carried-on search is deleted, the saved search it was made from is as
-  /// it was.
+  /// it was. And of a switch whose saved search was cut for it
+  /// (SlideSettings::freeDisk; `cutFrom`), refused or ended by a deletion
+  /// that left too little room after the cut: the saved search stays cut,
+  /// for a later run to carry on.
   bool fromSavedRefused = false;
+  /// Out, with windowFromSaved: the folder of the saved search that keeps
+  /// every level which the switch of this run cut for it (SlideSettings::
+  /// freeDisk), or found cut by an earlier run and took up; and the bytes on
+  /// the work folder's disk the deletion of what the cut state does not name
+  /// freed in this run (files with no other name; those of an offload
+  /// folder on that disk too). Empty and 0 for any other run, and where the
+  /// switch had room beside the saved search.
+  std::string cutFrom;
+  std::uint64_t cutFreedBytes = 0;
+  /// Out: the relaxed puzzle's switch from a saved search cut for it
+  /// (SlideSettings::freeDisk) could not go on, why in words: its guard
+  /// found an arrangement of an end's first level (SlideSettings::
+  /// wallExtra), or the cut kept too few levels for its wall. Such a search
+  /// cannot take more levels along, so findSlidePath carries it on as the
+  /// board's own instead, in the same run: a window of the board's keys (the
+  /// ranked or linked window) from the levels the cut kept, named without
+  /// the relaxed puzzle, which a later run asked for the relaxed puzzle
+  /// carries on as it is. Kept through that run once that window is made
+  /// or carried on, whatever it comes to; empty for any other, and where a
+  /// stop or a refusal came before (a stop before it was begun: the run
+  /// Stopped, the cut search as the cut left it).
+  std::string boardWindowWhy;
   /// Out, for a search carried on as the relaxed puzzle's from a saved
   /// search that keeps every level: of each end whose first level this run
   /// made (or began, where the guard ended it), what that level found again
@@ -1046,8 +1292,9 @@ struct SlideSearch : SlideSettings {
   std::string offloadStoppedWhy;
   /// Out, for Disk when the level search stopped before a level that would
   /// not fit its disk (not for a failed write, nor a saved search that
-  /// could not be read): the sizes, and whether the offload folder would
-  /// let it go on (decision 0054). None otherwise.
+  /// could not be read): the sizes, whether the offload folder would let it
+  /// go on (decision 0054), and, saved, what Free Disk and Continue would do
+  /// (freeDiskOffers). None otherwise.
   std::optional<SlideDiskStop> diskStop;
   /// Out: what went wrong, for Disk.
   std::string error;
@@ -1087,14 +1334,39 @@ struct SlidingOptions : SlideSettings {
   /// (SlideSettings::window), keys an arrangement by its rank where the
   /// board has a cell model (ranked), searches the relaxed puzzle where it
   /// has one (relaxed; with windowFromSaved too, where the board's own
-  /// saved search is carried on as the relaxed puzzle's), and makes each
-  /// level in as many parts as the disk needs (parts 0). A window or a
-  /// number of parts set as well is kept.
+  /// saved search is carried on as the relaxed puzzle's); each level is
+  /// made in as many parts as the disk needs (parts 0), as in every search.
+  /// A window or a number of parts set as well is kept.
   /// Without nested slides or a grid it plays no part
   /// (efficiencyApplies), and a search that cannot go from both ends runs
   /// as it does without it (each option says so of itself). slideSettingsFor
-  /// gives the settings it makes.
+  /// gives the settings it makes. Since docs/PLAN_FINISHED/SLIDE-SWITCH-PLAN.md
+  /// (the search type apart from its storage) it is read as relaxedPuzzle
+  /// and newestOnly together where it applies, the same settings and so the
+  /// same names, and as neither where it does not: a problem saved with it
+  /// finds and carries on the same search.
   bool efficiency = false;
+  /// The search type Relaxed (docs/PLAN_FINISHED/SLIDE-SWITCH-PLAN.md, "The
+  /// model"): with nested slides on a grid, the relaxed puzzle
+  /// (SlideSettings::relaxed) in its ranked keys (ranked), as Efficiency
+  /// mode asks for it. Like those two, part of a search's name whenever it
+  /// applies, whether or not the board has the relaxed puzzle (where it has
+  /// none, the search is Optimized Paths' but named apart: what a problem
+  /// saved with Efficiency mode on was named). Without nested slides or a
+  /// grid it plays no part, in the search or its name.
+  bool relaxedPuzzle = false;
+  /// Keep only the newest moves from the first move (the storage, docs/
+  /// PLAN_FINISHED/SLIDE-SWITCH-PLAN.md, "The model"): with nested slides, a
+  /// window of freeDiskWindow levels (SlideSettings::window: Efficiency
+  /// mode's 3 on a grid, kSlideFullWindow for a full search), in the keys
+  /// the search has by default (rankedDefault; with relaxedPuzzle, its
+  /// ranked keys). So it names the search Free Disk and Continue makes at a
+  /// disk stop that keeps the search's puzzle (freeDiskOffers' freeDisk),
+  /// and with relaxedPuzzle the one it makes as the relaxed puzzle
+  /// (freeDiskRelaxed) and Efficiency mode's. A window set as well is kept.
+  /// Without nested slides it plays no part; a search that cannot go from
+  /// both ends has no window whatever this says.
+  bool newestOnly = false;
   /// A/B switch, for comparisons and the tests that compare the two: a
   /// search with nested slides on a grid keeps the keys it had before
   /// ranked keys were its default (a field for each piece, the copies of a
@@ -1118,11 +1390,33 @@ inline constexpr bool kSlideRankedByDefault = true;
 [[nodiscard]] bool efficiencyApplies(const SlidingOptions& options, int grid);
 
 /// The settings a solve's searches run with: the options' own, those
-/// Efficiency mode sets where it applies (SlidingOptions::efficiency), and,
-/// without the mode, ranked keys where they fit for a search with nested
-/// slides on a grid (SlideSettings::rankedDefault; SlidingOptions::packedKeys
-/// keeps the keys of before).
+/// Efficiency mode sets where it applies (SlidingOptions::efficiency), those
+/// relaxedPuzzle and newestOnly set (the same as Efficiency mode's where
+/// both apply), and otherwise ranked keys where they fit for a search with
+/// nested slides on a grid (SlideSettings::rankedDefault;
+/// SlidingOptions::packedKeys keeps the keys of before).
 [[nodiscard]] SlideSettings slideSettingsFor(const SlidingOptions& options, int grid);
+
+/// Whether a solve's searches with these options on a grid of `grid` keep
+/// a window of levels (slideSettingsFor's window: newestOnly, Efficiency
+/// mode, or a window asked for), so that a run with windowFromSaved makes
+/// one from a saved search that keeps every level: a switch is asked.
+[[nodiscard]] bool windowApplies(const SlidingOptions& options, int grid);
+
+/// The options that a paused solve's switch to newest moves only is asked
+/// with, for Continue's plans (pendingCarryPlan, pendingSavedAs): these where
+/// they keep a window (windowApplies), else these with Efficiency mode on
+/// (the relaxed puzzle where the board has one), as the switch was asked
+/// before the search type and its storage were apart.
+[[nodiscard]] SlidingOptions windowOptionsOf(const SlidingOptions& options, int grid);
+
+/// The options of the saved search that keeps every level which a search
+/// with these options may have been switched from (a switch at a disk stop
+/// or at Continue): newestOnly, Efficiency mode, windowFromSaved and
+/// relaxedFromWindow off, and, where the switch was to the relaxed puzzle,
+/// relaxedPuzzle off too (`relaxedOff`). Efficiency mode off leaves the
+/// relaxed puzzle off as it was.
+[[nodiscard]] SlidingOptions fullOptionsOf(const SlidingOptions& options, bool relaxedOff);
 
 /// The grid optimized paths would hold a sliding problem's stops to, and
 /// how far it narrows them.
@@ -1221,6 +1515,15 @@ inline constexpr std::size_t kSlideNameValues = 15;
 /// is no start/goal shape, or that has no starts.
 [[nodiscard]] SlideGrid slideGridFor(const Puzzle& puzzle, const Problem& problem);
 
+/// Whether the problem's board has the relaxed puzzle (SlideSearch::relaxed)
+/// for a search with nested slides (not partially nested, the other options
+/// at their defaults) on the grid slideGridFor finds, worked out from the
+/// layout its starts give (startLayout): empty when it has, else why not
+/// (no grid, no whole start layout, or the relaxed tables' own reason:
+/// SlideSpace's unrelaxedWhy). Searches nothing; for the front end to offer
+/// the search type before a solve (sliding.gridAdvice).
+[[nodiscard]] std::string slideRelaxedWhy(const Puzzle& puzzle, const Problem& problem);
+
 /// The grid a solve's searches use: options.grid when above 1, else with
 /// optimizedPaths the size slideGridFor finds (0 when none), else 0.
 [[nodiscard]] int searchGrid(const Puzzle& puzzle, const Problem& problem,
@@ -1294,14 +1597,26 @@ enum class SlideSavedAs : std::uint8_t {
   /// Efficiency mode off (windowFromSaved) before such a search was carried
   /// on as the relaxed puzzle's. Carried on with both, as it is.
   Window,
+  /// A search of Efficiency mode off cut for Free Disk and Continue
+  /// (SlideSettings::freeDisk): its state names only the levels a switch
+  /// takes. Carried on only by a run with windowFromSaved, which makes the
+  /// search with a window of levels from it.
+  Cut,
 };
 
 /// What of a paused solve's starts (Problem::getPending) has a search
-/// saved, searched as a solve with these options would be but for
-/// Efficiency mode, which is tried each way: a search of Efficiency mode
-/// first (begun so, then made from a saved one), then one without it. With
-/// Efficiency mode playing no part (efficiencyApplies), Full or None.
-/// Nothing is searched or changed.
+/// saved, searched as a solve with these options would be but for their
+/// storage, which is tried each way: a search with a window as these
+/// options keep it (windowOptionsOf: theirs, else Efficiency mode's) first
+/// (begun so, then one named without the relaxed puzzle), then one that
+/// keeps every level (fullOptionsOf; with relaxedPuzzle, of that puzzle
+/// first, then of the board's own; Cut where that was cut for Free Disk and
+/// Continue: savedCutFolder). Cut
+/// where any pending start's search is cut, even if others' are not: a run
+/// with windowFromSaved switches those too, while a run without it would
+/// refuse the cut one, so Continue must be told of the cut.
+/// With no window applying (windowApplies), Full, Cut or None. Nothing is
+/// searched or changed.
 [[nodiscard]] SlideSavedAs pendingSavedAs(const Puzzle& puzzle, const Problem& problem,
                                           const SlidingOptions& options);
 
@@ -1363,6 +1678,11 @@ struct SlideCarryPlan {
   std::string into;
   /// How deep each end of the saved search is, the start end's first.
   std::array<unsigned int, 2> depth{};
+  /// The window of levels the saved search keeps, where it is the board's
+  /// search with a window carried on as the relaxed puzzle's (the later
+  /// relaxed switch: SlideSettings::relaxedFromWindow); 0 where it keeps
+  /// every level.
+  unsigned int window = 0;
   /// The level files it takes, the oldest first (as written), and their
   /// bytes as they are.
   std::vector<SlideCarryLevel> levels;
@@ -1379,6 +1699,11 @@ struct SlideCarryPlan {
   /// Why the switch would be refused for room (the switch's own words),
   /// else empty: then it writes nothing.
   std::string roomWhy;
+  /// What Free Disk and Continue (SlideSettings::freeDisk) would do before
+  /// this switch: its room beside the saved search and with the cut, by the
+  /// same function as the switch (detail::switchRoomFor). Told whatever the
+  /// search's freeDisk says; none with None.
+  std::optional<SlideFreeDisk> freeDisk;
   /// With None: why nothing would be made, where something is saved that
   /// the switch would take from but could not (planWindow's refusal, a
   /// search that goes from the start alone); empty where nothing of the
@@ -1394,6 +1719,10 @@ struct SlideCarryPlan {
   /// that search carries on beside (carrySource).
   std::string madeFrom;
   std::string madeInto;
+  /// Of `madeFrom` made by the later relaxed switch (SlideSettings::
+  /// relaxedFromWindow): the window of levels that search keeps, as the
+  /// state of the search made names it; 0 for one that keeps every level.
+  unsigned int madeFromWindow = 0;
 };
 
 /// What findSlidePath with `search` (its windowFromSaved on) would make of
@@ -1406,30 +1735,63 @@ struct SlideCarryPlan {
 [[nodiscard]] SlideCarryPlan slideCarryPlan(const Puzzle& puzzle, const Problem& problem,
                                             const Assembly& start, const SlideSearch& search);
 
-/// slideCarryPlan of a paused solve, for Continue in Efficiency mode
-/// (sliding.resumeAdvice): the first start the problem keeps for the next
-/// run (Problem::getPending) whose saved search would be made into one with
-/// a window, searched as a solve with these options and Efficiency mode and
-/// windowFromSaved on would be (slideSearchFor, the grid searchGrid finds).
-/// carryOn None where Efficiency mode plays no part (efficiencyApplies),
-/// where nothing is paused, or where no start has such a saved search.
+/// slideCarryPlan of a paused solve, for Continue with a switch to newest
+/// moves only (sliding.resumeAdvice): the first start the problem keeps for
+/// the next run (Problem::getPending) whose saved search would be made into
+/// one with a window, searched as a solve with these options' switch
+/// (windowOptionsOf: theirs where they keep a window, else Efficiency
+/// mode's) and windowFromSaved on would be (slideSearchFor, the grid
+/// searchGrid finds); with relaxedFromWindow, a paused search with a window
+/// made the relaxed puzzle's. carryOn None where no window applies
+/// (windowApplies), where nothing is paused, or where no start has such a
+/// saved search (`why` the first refusal's, where there is one).
 [[nodiscard]] SlideCarryPlan pendingCarryPlan(const Puzzle& puzzle, const Problem& problem,
                                               const SlidingOptions& options);
 
+/// What Free Disk and Continue would do with the saved search of `start`
+/// that `full` keeps every level of (SlideDiskStop's freeDisk and
+/// freeDiskRelaxed, set in `stop`): the two switches' plans (slideCarryPlan)
+/// with `full`'s settings, windowFromSaved and freeDisk: with `full`'s
+/// puzzle and keys and a window of freeDiskWindow levels, and on a grid as
+/// the relaxed puzzle in ranked keys with a window of kSlideEfficiencyWindow
+/// (Efficiency mode's switch), their room by the switch's own check
+/// (SlideCarryPlan::freeDisk). Both none where `full` has a window, no
+/// nested slides, or one end, and each where its switch makes nothing of
+/// the saved search; the relaxed one also for a full search (no grid),
+/// where its switch is not the relaxed puzzle's (the board has none) or
+/// `full` searches the relaxed puzzle. findSlidePath calls it at such a
+/// search's disk stop. Nothing is searched or written.
+void freeDiskOffers(const Puzzle& puzzle, const Problem& problem, const Assembly& start,
+                    const SlideSearch& full, SlideDiskStop& stop);
+
+/// The window of levels Free Disk and Continue keeps when it switches a
+/// search that keeps every level, keeping its puzzle, on a grid of `grid`
+/// (SlideSearch::grid; searchGrid): with optimized paths (above 1)
+/// Efficiency mode's, kSlideEfficiencyWindow; for a full search
+/// kSlideFullWindow, whose oldest level is the window's edge
+/// (SlideSearch::windowEdgeRepeats).
+[[nodiscard]] unsigned int freeDiskWindow(int grid);
+
 /// The saved search a run of `start` with these options carries on from,
-/// as Continue in Efficiency mode does after a pause: `full`, the folder of
-/// the saved search that keeps every level which the switch reads
+/// as Continue with a switch to newest moves only does after a pause (any
+/// whose options keep a window: windowApplies): `full`, the folder of
+/// the saved search that keeps every level (or, for the later relaxed
+/// switch, its window: `fromWindow`) which the switch reads
 /// (slideCarryPlan's `from`, with windowFromSaved on), or which the search
 /// with the window saved already was made from and is still saved beside
 /// it (its `madeFrom`); `window`, the folder of that search with the window
 /// (made, or to be made). Both empty where the run carries no such search
-/// on (Efficiency mode plays no part, nothing of the kind is saved, the
-/// search was begun in the mode from the first move). Nothing is written.
+/// on (no window kept, nothing of the kind is saved, the search was begun
+/// with its window from the first move). Nothing is written.
 /// What SolveSession's Abort keeps (docs/SLIDE-RELAXED-SWITCH-PLAN.md,
 /// stage 6).
 struct SlideCarrySource {
   std::string full;
   std::string window;
+  /// The window of levels `full` keeps where it is a search with a window
+  /// carried on as the relaxed puzzle's (the later relaxed switch:
+  /// SlideSettings::relaxedFromWindow); 0 where it keeps every level.
+  unsigned int fromWindow = 0;
 };
 [[nodiscard]] SlideCarrySource carrySource(const Puzzle& puzzle, const Problem& problem,
                                            const Assembly& start, const SlidingOptions& options);
@@ -1858,6 +2220,12 @@ struct SlideSearchName {
 /// (a folder each): what discardSaved deletes. Empty without a work folder.
 [[nodiscard]] std::vector<std::string> savedFolders(const Puzzle& puzzle, const Problem& problem,
                                                     const std::string& workDir);
+
+/// Of savedFolders, the first that holds a saved search cut for Free Disk
+/// and Continue (SlideSettings::freeDisk), which only a switch carries on
+/// (SlideSavedAs::Cut); empty where none does. Nothing is changed.
+[[nodiscard]] std::string savedCutFolder(const Puzzle& puzzle, const Problem& problem,
+                                         const std::string& workDir);
 
 /// Whether Continue would search all over again what Solve would: a paused
 /// solve (the problem left solving) whose starts all wait for their search

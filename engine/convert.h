@@ -199,6 +199,10 @@ void searchSettingsInto(const State& s, SolveOptions& o);
 void defaultStackingSolver(const State& s, app::Id problem, const Json& given,
                            SolveOptions& options);
 [[nodiscard]] Json progressJson(const SolveProgress& p);
+/// What Free Disk and Continue would do (sliding::SlideFreeDisk), for
+/// solve.status's slideDiskStop and sliding.resumeAdvice's carry; null for
+/// none.
+[[nodiscard]] Json freeDiskJson(const std::optional<sliding::SlideFreeDisk>& f);
 /// A slide search's forecast (sliding::slideForecast) from its moves'
 /// times; null when there are none.
 [[nodiscard]] Json slideForecastJson(const std::vector<std::uint64_t>& levelMs,

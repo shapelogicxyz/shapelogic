@@ -25,10 +25,17 @@
 // mirrored orientations (only with it), off by default so that every
 // piece is placed as drawn; and above the Solver Type, Automatically use
 // optimized paths (decision 0029), off by default: with it off, Solve asks
-// first when the board fits a grid (workspace.ts); after it, Efficiency
-// mode (docs/SLIDE-EFFICIENCY-PLAN.md), off by default, grayed without
-// nested slides, which a paused search is carried on in as it was saved
-// (workspace.ts, run-questions.ts). On a
+// first when the board fits a grid (workspace.ts); after it, Relaxed puzzle
+// (the search type Relaxed, docs/PLAN_FINISHED/SLIDE-SWITCH-PLAN.md, "The
+// model"), off by default, grayed without nested slides and where the board
+// has no relaxed puzzle. How a search is stored is no box: keeping only the
+// newest moves from the first move is Settings ▸ Solver's for every new
+// Solve (prefs.slideNewestOnly), a paused search goes on as it was saved,
+// and the switch at its disk stop is the Solver's question (run-questions.ts).
+// A problem saved with the Efficiency mode box on reads as Relaxed puzzle
+// and, with optimized paths, newest moves only from the first move
+// (readOptions), and the box is dropped when the options are next stored.
+// On a
 // stacking puzzle (section 9.3): Find Solutions checked at first
 // (stackingDisasmDefaulted), Just Levels kept (the search ignores it), no
 // Check Rotations, Strict Colors or symmetry options, and one solver by
@@ -243,6 +250,19 @@ export function readOptions(
   if (typeof sb === 'string' && (SORTS as readonly string[]).includes(sb)) {
     o.sortBy = sb as SortBy;
   }
+  // the Efficiency mode box of before (SlidingOptions.efficiency): relaxed
+  // and newest moves only where it played a part, nested slides on a grid
+  // (optimized paths: with them off, Solve asks the type, and the box chose
+  // only its default); relaxed kept even where the board has no relaxed
+  // puzzle, as it names the search so
+  if (family === 'sliding' && stored.efficiency === true && o.nestedSlides) {
+    if (typeof stored.relaxed !== 'boolean') {
+      o.relaxed = true;
+    }
+    if (typeof stored.newestOnly !== 'boolean' && o.optimizedPaths) {
+      o.newestOnly = true;
+    }
+  }
   return normalize(o, null, family, canDisassemble).options;
 }
 
@@ -273,6 +293,10 @@ export function writeOptions(
   if (family === 'brick') {
     out.solverType = o.solver;
   }
+  // the Efficiency mode box of before, read as relaxed and newestOnly
+  if (family === 'sliding') {
+    delete out.efficiency;
+  }
   return out;
 }
 
@@ -292,13 +316,17 @@ export interface Normalized {
  * rotations needs the take-apart (the mockup's rule): without it the solve
  * keeps them unsorted. A grid without a take-apart (canDisassemble false:
  * spheres) only assembles, so the take-apart, Just
- * Levels and Check Rotations are off and grayed.
+ * Levels and Check Rotations are off and grayed. Relaxed puzzle is grayed
+ * (its tick kept) without nested slides and where the board has no relaxed
+ * puzzle (`relaxedBoard` false: sliding.gridAdvice's relaxed; null, not
+ * known).
  */
 export function normalize(
   input: SearchOptions,
   changed: BoxName | null,
   family: Family = 'brick',
   canDisassemble = true,
+  relaxedBoard: boolean | null = null,
 ): Normalized {
   const o = { ...input };
   const disabled = new Set<BoxName>();
@@ -317,7 +345,8 @@ export function normalize(
     o.anyOrientation = false;
     o.mirroredOrientations = false;
     o.optimizedPaths = false;
-    o.efficiency = false;
+    o.relaxed = false;
+    o.newestOnly = false;
     o.keepAssemblies = false;
     if (changed === 'justLevels' && o.justLevels) {
       o.justCount = false;
@@ -356,9 +385,9 @@ export function normalize(
     if (!o.anyOrientation) {
       disabled.add('mirroredOrientations');
     }
-    // Efficiency mode needs nested slides (and a grid, which Solve may ask for)
-    if (!o.nestedSlides) {
-      disabled.add('efficiency');
+    // the relaxed puzzle needs nested slides, and a board that has one
+    if (!o.nestedSlides || relaxedBoard === false) {
+      disabled.add('relaxed');
     }
     return { options: o, disabled };
   }
@@ -462,7 +491,10 @@ export function solveOptions(
         anyOrientation: o.anyOrientation,
         mirroredOrientations: o.anyOrientation && o.mirroredOrientations,
         optimizedPaths: o.optimizedPaths,
-        efficiency: o.nestedSlides && o.efficiency,
+        relaxed: o.nestedSlides && o.relaxed,
+        // the storage of a new Solve; Continue goes on as the paused search
+        // was saved (run-questions.ts)
+        newestOnly: o.nestedSlides && (o.newestOnly || prefs.slideNewestOnly),
       },
     };
   }
@@ -495,42 +527,60 @@ export function withOptimizedPaths(o: SolveOptions, on: boolean): SolveOptions {
 }
 
 /**
- * A sliding solve's options with Efficiency mode on or off and, on, whether
- * Continue carries a search saved with it off on in it (windowFromSaved):
- * the mode a paused search was saved in, for that run only (the problem's
- * stored box stays as it was).
+ * A sliding solve's options with the search type Relaxed on or off, for
+ * that run (the problem's stored box is the caller's).
  */
-export function withEfficiency(o: SolveOptions, on: boolean, fromSaved = false): SolveOptions {
-  if (o.sliding === undefined) {
-    return o;
-  }
-  const sliding = { ...o.sliding, efficiency: on };
-  delete sliding.windowFromSaved;
-  return { ...o, sliding: on && fromSaved ? { ...sliding, windowFromSaved: true } : sliding };
+export function withRelaxed(o: SolveOptions, on: boolean): SolveOptions {
+  return o.sliding === undefined ? o : { ...o, sliding: { ...o.sliding, relaxed: on } };
 }
 
 /**
- * How Continue carries a paused sliding search on, by the mode its saved
- * search was made in (sliding.resumeAdvice's savedAs) and the Efficiency
- * mode box (`boxOn`): `efficiency`, in the mode as it began; `window`, in
- * the mode, made from a search saved with it off (withEfficiency's
- * fromSaved); `off`, with it off; `ask`, a search saved with it off and the
- * box on: whether to carry it on in the mode (when it can be taken up) or
- * as it was; `asIs`, nothing saved under any name: the options as they are.
+ * How a run keeps and takes up a paused sliding search (6a's API): `full`,
+ * every level (newestOnly off); `newest`, only the newest moves, as such a
+ * search was saved (newestOnly); `switch`, Free Disk and Continue at a disk
+ * stop or Continue with the type changed to Relaxed: the switch to newest
+ * moves only from a saved search that keeps every level (newestOnly,
+ * windowFromSaved, freeDisk), or from one cut by an earlier such switch;
+ * `fromWindow`, a search with newest moves only of the board's own puzzle
+ * where the options ask for the relaxed puzzle: carried on as it is
+ * (windowFromSaved); `laterRelaxed`, the same carried on as the relaxed
+ * puzzle's (relaxedFromWindow). The options' other switches are dropped,
+ * and the type stays as it is (withRelaxed sets it).
  */
-export function continueMode(
-  savedAs: 'none' | 'full' | 'efficiency' | 'window',
-  boxOn: boolean,
-): 'efficiency' | 'window' | 'off' | 'ask' | 'asIs' {
-  switch (savedAs) {
-    case 'efficiency':
-    case 'window':
-      return savedAs;
-    case 'full':
-      return boxOn ? 'ask' : 'off';
-    case 'none':
-      return 'asIs';
+export type Storage = 'full' | 'newest' | 'switch' | 'fromWindow' | 'laterRelaxed';
+
+/** A sliding solve's options with the storage of a run (Storage). */
+export function withStorage(o: SolveOptions, storage: Storage): SolveOptions {
+  if (o.sliding === undefined) {
+    return o;
   }
+  const sliding = { ...o.sliding };
+  delete sliding.efficiency;
+  delete sliding.windowFromSaved;
+  delete sliding.freeDisk;
+  delete sliding.relaxedFromWindow;
+  sliding.newestOnly = storage !== 'full';
+  if (storage === 'switch' || storage === 'fromWindow' || storage === 'laterRelaxed') {
+    sliding.windowFromSaved = true;
+  }
+  if (storage === 'switch') {
+    sliding.freeDisk = true;
+  }
+  if (storage === 'laterRelaxed') {
+    sliding.relaxedFromWindow = true;
+  }
+  return { ...o, sliding };
+}
+
+/**
+ * The options Free Disk and Continue sends at a disk stop (solve.status's
+ * slideDiskStop; 6a): the run's, with the switch to newest moves only and,
+ * for the offer as the relaxed puzzle (`relaxed` true), the type Relaxed;
+ * else the type as the run had it.
+ */
+export function freeDiskOptions(o: SolveOptions, relaxed: boolean): SolveOptions {
+  const s = withStorage(o, 'switch');
+  return relaxed ? withRelaxed(s, true) : s;
 }
 
 /** Whether two option sets store the same. */

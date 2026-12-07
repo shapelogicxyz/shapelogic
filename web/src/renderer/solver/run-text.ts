@@ -30,11 +30,37 @@ import {
   pickingUpText,
   REWRITE_NOTE,
   rewriteText,
+  storageText,
 } from './performance.ts';
-import type { SlideHalf, SlidePhase } from './performance.ts';
+import type { SlideHalf, SlidePhase, SlideStorage } from './performance.ts';
 import { solverLabel } from './settings.ts';
 import type { Family, SearchOptions } from './settings.ts';
 import { formatSpan } from './span.ts';
+
+/**
+ * What a sliding search's progress adds while it runs: a level made in
+ * parts because the disk is short (stage 1), and the edge of a window of 4
+ * levels or more (stage 4: the one-way repeats seen in its oldest level).
+ */
+export function slideExtraText(g: Pick<SolveProgress, 'slideParts' | 'slideWindowEdge'>): string {
+  const out: string[] = [];
+  // `?? null`: a progress recorded before the fields
+  const parts = g.slideParts ?? null;
+  if (parts !== null) {
+    out.push(
+      `Level ${shortCount(parts.level)} in ${String(parts.parts)} parts: the disk is tight (${sizeText(parts.freeBytes)} free, ${sizeText(parts.needBytes)} needed at once).`,
+    );
+  }
+  const edge = g.slideWindowEdge ?? null;
+  if (edge !== null) {
+    out.push(
+      edge.repeats === 0
+        ? `Keeping ${String(edge.window)} levels at each end: no repeat at the window’s edge.`
+        : `Keeping ${String(edge.window)} levels at each end: ${shortCount(edge.repeats)} repeats at the window’s edge, so a start with no solution might not end (the moves found are right).`,
+    );
+  }
+  return out.join(' ');
+}
 
 /** What the run's words read of the Solver workspace (SolverWorkspace is one). */
 export interface RunView {
@@ -60,6 +86,8 @@ export interface RunView {
   readonly slidePhase: SlidePhase | null;
   /** The half of its path the search makes once its two ends met; null otherwise. */
   readonly slideHalf: SlideHalf | null;
+  /** How the sliding search shown is stored, where it keeps only its newest moves; null otherwise. */
+  readonly slideStorage: SlideStorage | null;
   readonly previewShown: boolean;
   /** The solution selected (its place in the list), the list's length. */
   readonly sel: number;
@@ -154,7 +182,27 @@ export function statusLine(v: RunView): string {
   }
   const c = counts(v);
   const dis = v.options.disassemble;
-  return `Problem <b>${esc(p.label)}</b> — ${String(c.assemblies ?? 0)} assemblies found${dis ? `, ${String(c.solutions ?? 0)} can be disassembled` : ''} · Activity: ${esc(activity(v))}`;
+  return `Problem <b>${esc(p.label)}</b> — ${String(c.assemblies ?? 0)} assemblies found${dis ? `, ${String(c.solutions ?? 0)} can be disassembled` : ''} · Activity: ${esc(activity(v))}${esc(slideStatus(v))}`;
+}
+
+/**
+ * What the status line adds of a sliding search: how it is stored where it
+ * keeps only its newest moves, and a level under way made in parts.
+ */
+function slideStatus(v: RunView): string {
+  if (!v.sliding) {
+    return '';
+  }
+  const out: string[] = [];
+  if (v.slideStorage !== null) {
+    out.push(storageText(v.slideStorage));
+  }
+  const r = v.record;
+  const parts = r !== null && r.phase !== 'none' ? (r.progress?.slideParts ?? null) : null;
+  if (parts !== null) {
+    out.push(`level ${shortCount(parts.level)} in ${String(parts.parts)} parts: the disk is tight`);
+  }
+  return out.map((x) => ` · ${x}`).join('');
 }
 
 /** The counters: a run's from its progress, else the problem's. */
@@ -282,7 +330,7 @@ export function details(v: RunView): string {
     // what keeps it from stopping at once
     const stopping = g.stage === 'stopping';
     if (g.stage === 'search' || (stopping && v.family !== 'brick')) {
-      // the switch to Efficiency mode writing the saved search's levels again
+      // the switch to newest moves only writing the saved search's levels again
       // (`?? null`: a progress recorded before the field)
       const rewrite = g.slideRewrite ?? null;
       if (v.sliding && rewrite !== null) {
@@ -291,11 +339,7 @@ export function details(v: RunView): string {
       }
       const what = v.stacking
         ? stackingDetails(g.panexSearch, g.searched, g.searchDepth, g.searchTraced)
-        : slidingDetails(
-            g.searched,
-            g.searchDepth,
-            v.sliding ? (g.slideCarriedFrom ?? null) : null,
-          );
+        : slidingDetails(g.searched, g.searchDepth, v.sliding ? v.slideStorage : null);
       // between moves: what the search does that visits nothing; once the
       // two ends met, the half of the path it makes
       const half = v.sliding ? g.slideHalf : null;
@@ -303,7 +347,10 @@ export function details(v: RunView): string {
         v.sliding && g.slidePhase !== null
           ? phaseText(g.slidePhase, g.searchDepth + 1, half !== null)
           : '';
-      const part = half === null ? phase : [halfText(half, g.searchDepth), phase].join(' ').trim();
+      const extra = v.sliding ? slideExtraText(g) : '';
+      const part = [half === null ? '' : halfText(half, g.searchDepth), phase, extra]
+        .filter((x) => x !== '')
+        .join(' ');
       if (part !== '') {
         return stopping
           ? `${what} ${part} ${stopDetails(g, v.family, savingFor(v, r))}`
@@ -330,7 +377,7 @@ export function details(v: RunView): string {
         p.searchDepth,
         p.triedApart,
         p.state === 'solving',
-        g?.slideCarriedFrom ?? null,
+        v.sliding ? v.slideStorage : null,
       );
 }
 
@@ -419,20 +466,24 @@ export function prepareDetails(
  * The Details line while a sliding search runs (the engine's activity is
  * empty there): the original's "N moves deep. Scanned N arrangements."
  * without the search's name, and without the depth before the full
- * search's first move. A search carried on in Efficiency mode as the
- * relaxed puzzle's from a saved search that kept every level (`carriedFrom`,
- * SolveProgress.slideCarriedFrom: each end's depth there) says from which
- * move, and that its count is of two kinds: the board's arrangements up to
- * that move, the relaxed puzzle's after it.
+ * search's first move. A search that keeps only its newest moves
+ * (`storage`) says so, from which move and whether as the relaxed puzzle;
+ * one carried on as the relaxed puzzle's from a search of the board's own
+ * says its count is of two kinds: the board's arrangements up to that
+ * move, the relaxed puzzle's after it.
  */
 export function slidingDetails(
   searched: number,
   depth: number,
-  carriedFrom: readonly [number, number] | null = null,
+  storage: SlideStorage | null = null,
 ): string {
-  if (carriedFrom !== null) {
-    const from = shortCount(carriedFrom[0] + carriedFrom[1]);
-    return `${shortCount(depth)} moves deep, carried on in Efficiency mode from move ${from}. Scanned ${shortCount(searched)} arrangements: the board’s to move ${from}, the relaxed puzzle’s after it.`;
+  if (storage !== null) {
+    const deep = `${shortCount(depth)} moves deep, ${storageText(storage)}.`;
+    const both =
+      storage.carried === true && storage.from !== null
+        ? `: the board’s to move ${shortCount(storage.from)}, the relaxed puzzle’s after it`
+        : '';
+    return `${deep} Scanned ${shortCount(searched)} arrangements${both}.`;
   }
   return depth > 0
     ? `${shortCount(depth)} moves deep. Scanned ${shortCount(searched)} arrangements.`
@@ -484,9 +535,8 @@ export function stopDetails(
  * through, as kept in the file (mainwindow.cpp's finishedActivity without
  * its "Finished.", a stacking search's as it shows while it runs); empty
  * when nothing is known. `open`: the solve is not through (paused, or so
- * in the file), and a sliding one says what it said while it ran (with the
- * move it was carried on in Efficiency mode from, `carriedFrom`, while the
- * last run's progress tells it).
+ * in the file), and a sliding one says what it said while it ran (with how
+ * it is stored, `storage`, where it keeps only its newest moves).
  */
 export function savedDetails(
   family: Family,
@@ -494,13 +544,13 @@ export function savedDetails(
   depth: number,
   apart: number,
   open = false,
-  carriedFrom: readonly [number, number] | null = null,
+  storage: SlideStorage | null = null,
 ): string {
   if (family === 'stacking') {
     return searched > 0 || depth > 0 ? stackingSearched(searched, depth) : '';
   }
   if (family === 'sliding' && open) {
-    return searched > 0 || depth > 0 ? slidingDetails(searched, depth, carriedFrom) : '';
+    return searched > 0 || depth > 0 ? slidingDetails(searched, depth, storage) : '';
   }
   const what = family === 'sliding' ? 'arrangements' : 'search steps';
   const parts: string[] = [];

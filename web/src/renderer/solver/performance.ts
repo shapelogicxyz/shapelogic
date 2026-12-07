@@ -17,14 +17,14 @@
 // level, the visited sets, a write to disk, an autosave), a line under the
 // move's row says which part runs and how far it has got, so that a clock
 // that runs past its estimate with nothing else moving is seen to be at
-// work. Once the two ends of a search that keeps a window of levels have
-// met (Efficiency mode), it goes no deeper: the row of the move under way
-// says which half of the path is being made, how deep that half's search
-// is and for how long it has run (SolveProgress.slideHalf), and no moves
-// to come are estimated. A search carried on in Efficiency mode from one
-// that kept every level says from which move (SolveProgress.
-// slideCarriedFrom), and while that switch writes the saved search's levels
-// again, the row of the move under way says which (slideRewrite). It goes
+// work. Once the two ends of a search that keeps only its newest moves
+// have met, it goes no deeper: the row of the move under way says which
+// half of the path is being made, how deep that half's search is and for
+// how long it has run (SolveProgress.slideHalf), and no moves to come are
+// estimated. A search that keeps only its newest moves says so, from which
+// move and whether as the relaxed puzzle (SlideStorage), and while a
+// switch to it writes the saved search's levels again, the row of the move
+// under way says which (slideRewrite). It goes
 // when the solve is through and the solution shows.
 // DOM-free (HTML strings of numbers and fixed words, nothing to escape),
 // for the unit tests.
@@ -125,12 +125,12 @@ export const PICKING_UP = 'Picking up the saved search…';
 export const PICKING_UP_NOTE =
   'This usually takes only a few seconds. In the later moves of a big solve it can occasionally take 2 to 10 minutes or more.';
 
-/** The level a Continue in Efficiency mode writes again from a search that keeps every level (SolveProgress.slideRewrite). */
+/** The level a switch to newest moves only writes again from a search that keeps every level (SolveProgress.slideRewrite). */
 export type SlideRewrite = NonNullable<SolveProgress['slideRewrite']>;
 
 /**
  * "Writing level 3 of 10 again (level 102 of the saved search’s start
- * end)…": the switch to Efficiency mode writing the saved search's newest
+ * end)…": the switch to newest moves only writing the saved search's newest
  * levels again in the keys of the search it makes.
  */
 export function rewriteText(r: SlideRewrite): string {
@@ -139,11 +139,11 @@ export function rewriteText(r: SlideRewrite): string {
 
 /** What is said beside it. */
 export const REWRITE_NOTE =
-  'Before a search that kept every level goes on in Efficiency mode, its newest levels are read and written again in the keys of the new search. Deep in a big solve this can take hours.';
+  'Before a search that kept every level goes on keeping only its newest moves, those levels are read and written again in the keys of the new search. Deep in a big solve this can take hours.';
 
 /**
  * "Picking up the saved search… 47 s": with how long it has taken so far,
- * counted in seconds; while the switch to Efficiency mode writes the saved
+ * counted in seconds; while the switch to newest moves only writes the saved
  * search's levels again (`rewrite`), which level.
  */
 export function pickingUpText(ms: number, rewrite: SlideRewrite | null = null): string {
@@ -151,14 +151,38 @@ export function pickingUpText(ms: number, rewrite: SlideRewrite | null = null): 
 }
 
 /**
- * " Carried on in Efficiency mode from move 208.": a search carried on as
- * the relaxed puzzle's from a saved search that kept every level, so many
- * moves deep at each end (SolveProgress.slideCarriedFrom); empty otherwise.
+ * A sliding search that keeps only its newest moves (docs/PLAN_FINISHED/
+ * SLIDE-SWITCH-PLAN.md, "The model": a storage, not a search type): from
+ * which move (0: from the first; null: not known here, as for a search
+ * paused before the app's start), whether it is the relaxed puzzle's, and
+ * whether it was carried on as the relaxed puzzle's from a search of the
+ * board's own at that move (SolveProgress.slideCarriedFrom), so that its
+ * count is of both.
  */
-export function carriedText(from: readonly [number, number] | null): string {
-  return from === null
-    ? ''
-    : ` Carried on in Efficiency mode from move ${(from[0] + from[1]).toLocaleString('en-US')}.`;
+export interface SlideStorage {
+  readonly from: number | null;
+  readonly relaxed: boolean;
+  readonly carried?: boolean;
+}
+
+/** "newest moves only (from move 140), as the relaxed puzzle". */
+export function storageText(s: SlideStorage): string {
+  const from =
+    s.from === null
+      ? ''
+      : s.from === 0
+        ? ' (from the first move)'
+        : ` (from move ${s.from.toLocaleString('en-US')})`;
+  return `newest moves only${from}${s.relaxed ? ', as the relaxed puzzle' : ''}`;
+}
+
+/** " Newest moves only from move 208, as the relaxed puzzle.": the Performance Analysis's words for it; empty for none. */
+export function storageNote(s: SlideStorage | null): string {
+  if (s === null) {
+    return '';
+  }
+  const t = storageText(s);
+  return ` ${t.charAt(0).toUpperCase()}${t.slice(1)}.`;
 }
 
 /** The part of the move under way that visits no arrangement (SolveProgress.slidePhase). */
@@ -257,9 +281,9 @@ export function performanceHtml(
   phase: SlidePhase | null = null,
   half: SlideHalf | null = null,
   rewrite: SlideRewrite | null = null,
-  carriedFrom: readonly [number, number] | null = null,
+  storage: SlideStorage | null = null,
 ): string {
-  const carried = carriedText(carriedFrom);
+  const carried = storageNote(storage);
   // the moves searched before the times were kept (a paused solve opened
   // from a file without them): no time, and no part in the estimates
   const firstTimed = f.levelMs.findIndex((ms) => ms !== null);
