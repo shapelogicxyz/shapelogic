@@ -1,11 +1,11 @@
 {
   "format": "shapelogic-challenge-look",
   "version": 1,
-  "puzzle": "heart8-v1-0ee0214ab0b291e5",
-  "name": "heart8-v1",
-  "source": "tmp/Abe.1 to 8 Heart.xmpuzzle",
-  "sourceSha256": "f706713fdd690f14a128d2903a6991481663d6e49035102601aae82cb1d67533",
-  "base": "/challenge/puzzles/heart8-v1/",
+  "puzzle": "heart8-v2-8f161ff63706fab6",
+  "name": "heart8-v2",
+  "source": "tmp/Abe.1 to 8 Heart Finished.xmpuzzle",
+  "sourceSha256": "ee7753e962a3858027cafb49ac531348c06a827a87a0ae8c4de63acff3b1efb6",
+  "base": "/challenge/puzzles/heart8-v2/",
   "shapes": [
     {
       "shape": 1,

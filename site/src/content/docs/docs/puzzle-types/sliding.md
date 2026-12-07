@@ -211,8 +211,8 @@ it keeps on disk. An **offload folder** on another disk, a NAS or an
 external drive (**Settings ▸ General ▸ Offload folder**), takes them as the
 search goes on, so the cache folder's disk keeps its room for the moves the
 search works on. The search reads nothing there until it traces the
-solution back, so a network is fast enough. See [Getting
-started](/docs/getting-started/) for the setting.
+solution back, so a network is fast enough. See [Data Storage
+Options](/docs/data-storage/#the-offload-folder) for the setting.
 
 With Efficiency mode the search keeps only its newest moves and reads all of
 them at every move, so they stay in the cache folder while its disk has

@@ -60,23 +60,15 @@ export const CHALLENGE_SETS: readonly ChallengeSet[] = [
     title: 'Puzzle 1 to 8 Heart',
     blurb:
       'Three boards of a nested sliding puzzle: each number piece sits in the pocket of a block, and a block slides with whatever it holds.',
-    picture: 'goal',
-    boards: [
-      {
-        id: 'heart8-b1',
-        goal: 'Every number piece in the block of its own number, and both Holes in the Heart.',
-      },
-      {
-        id: 'heart8-b2',
-        goal: 'Every block holds the piece that adds up to 9 with its number (8 in block 1, 1 in block 8), and both Holes in the Heart.',
-      },
-      {
-        id: 'heart8-b3',
-        goal: 'The blocks in a new order, the odd ones apart from the even ones, each holding another number, and both Holes in the Heart.',
-      },
-    ],
-    file: 'heart8-v1.xmpuzzle',
-    fileText: 'Download the 8 Heart puzzle file (heart8-v1.xmpuzzle)',
+    sharedGoal:
+      'Every board has the same goal: every number piece in the block of its own number, and both Holes in the Heart.',
+    picture: 'start',
+    boards: [1, 2, 3].map((n) => ({
+      id: `heart8-b${String(n)}`,
+      goal: 'Every number piece in the block of its own number, and both Holes in the Heart.',
+    })),
+    file: 'heart8-v2.xmpuzzle',
+    fileText: 'Download the 8 Heart puzzle file (heart8-v2.xmpuzzle)',
   },
   {
     slug: 'runaway',

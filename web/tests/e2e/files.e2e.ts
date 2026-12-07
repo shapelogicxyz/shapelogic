@@ -582,7 +582,7 @@ test('settings and layouts survive a restart', async () => {
     await page.click('#setNav [data-p="perf"]');
     await page.locator('#setPg input[data-k="threads"]').fill('1');
     await page.keyboard.press('Escape');
-    // layouts: Puzzle with its left card collapsed, Solver with its right one, Solver shown
+    // layouts: Puzzle with its left card collapsed, Solver with its right one, Solver shown last
     await page.keyboard.press('Control+2');
     await page.keyboard.press('Control+[');
     await page.keyboard.press('Control+3');
@@ -613,14 +613,15 @@ test('settings and layouts survive a restart', async () => {
     const html = page.locator('html');
     await expect(html).toHaveAttribute('data-theme', 'dark');
     await expect(html).toHaveAttribute('data-density', 'minimal');
-    await expect(page.locator('#stage')).toHaveAttribute('data-tab', 'solver');
-    await expect(page.locator('#stage')).toHaveClass(/\brc\b/);
-    await expect(page.locator('#stage')).not.toHaveClass(/\blc\b/);
+    // the app opens on Shapes, whichever workspace was shown last; each keeps its cards
+    await expect(page.locator('#stage')).toHaveAttribute('data-tab', 'entities');
+    await expect(page.locator('#stage')).not.toHaveClass(/\blc\b|\brc\b/);
     await page.keyboard.press('Control+2');
     await expect(page.locator('#stage')).toHaveClass(/\blc\b/);
     await expect(page.locator('#stage')).not.toHaveClass(/\brc\b/);
-    await page.keyboard.press('Control+1');
-    await expect(page.locator('#stage')).not.toHaveClass(/\blc\b|\brc\b/);
+    await page.keyboard.press('Control+3');
+    await expect(page.locator('#stage')).toHaveClass(/\brc\b/);
+    await expect(page.locator('#stage')).not.toHaveClass(/\blc\b/);
     // the engine's settings went to the new engine
     expect(await engineCall(page, 'settings.get')).toMatchObject({ undoDepth: 100, threads: 1 });
     await page.keyboard.press('Control+,');

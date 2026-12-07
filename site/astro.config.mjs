@@ -140,6 +140,7 @@ export default defineConfig({
             { label: 'Piece Weights', slug: 'docs/piece-weights' },
             { label: 'Piece Rotations (TIC)', slug: 'docs/piece-rotations' },
             { label: 'Solve Notation', slug: 'docs/solve-notation' },
+            { label: 'Data Storage Options', slug: 'docs/data-storage' },
             { label: 'Command Line Tool', slug: 'docs/command-line' },
           ],
         },

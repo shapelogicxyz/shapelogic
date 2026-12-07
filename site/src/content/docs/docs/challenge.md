@@ -26,11 +26,11 @@ has a leaderboard of the fewest moves.
 8 Heart is a nested sliding puzzle: nine blocks with a pocket each (1 to 8
 and a Blank), a Heart block with two pockets, and ten pieces (1 to 8 and
 two Holes) that sit in the pockets. A block slides with whatever it holds.
-All three boards start from the same position, and each has a goal of its
-own, shown on its page.
+All three boards share one goal, every number piece in the block of its
+own number and both Holes in the Heart, and each starts from a position of
+its own, shown on its page.
 
-People have solved these boards by hand; no computer has found an optimal
-solution with a breadth-first search. How few moves does each one take?
+People have solved these boards by hand. How few moves does each one take?
 
 Puzzles by Minoru Abe: browse his designs in the
 [Minoru Abe Gallery](https://puzzleworld.org/SlidingBlockPuzzles/gallery.htm).

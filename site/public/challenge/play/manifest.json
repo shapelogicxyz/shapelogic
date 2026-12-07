@@ -15,7 +15,7 @@
     "web/src/challenge/layout.ts",
     "web/src/challenge/look.ts",
     "web/src/challenge/looks/climb-pro-v1.json",
-    "web/src/challenge/looks/heart8-v1.json",
+    "web/src/challenge/looks/heart8-v2.json",
     "web/src/challenge/looks/kuroko-dairu-v1.json",
     "web/src/challenge/looks/puzzle-abc-v1.json",
     "web/src/challenge/looks/runaway-v1.json",
@@ -26,6 +26,7 @@
     "web/src/challenge/progress.ts",
     "web/src/challenge/puzzles/climb-pro-v1.json",
     "web/src/challenge/puzzles/heart8-v1.json",
+    "web/src/challenge/puzzles/heart8-v2.json",
     "web/src/challenge/puzzles/kuroko-dairu-v1.json",
     "web/src/challenge/puzzles/puzzle-abc-v1.json",
     "web/src/challenge/puzzles/runaway-v1.json",
@@ -54,5 +55,5 @@
     "web/src/renderer/shell/piece-colors.ts",
     "web/src/renderer/shell/tray-border.ts"
   ],
-  "hash": "dcc18593016fa6c98b1f80291ce987792b0a07e4201b471e927bc31af75d67e9"
+  "hash": "9b2d0fe2fb213b2a1cb5eb49e335763ec4d17ca5e5e7ef0f18bb78668a4ed907"
 }

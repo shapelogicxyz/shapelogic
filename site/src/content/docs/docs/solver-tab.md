@@ -497,7 +497,7 @@ setting to raise.
 
 Before a sliding search (with **Find Solutions**) or a Panex search begins,
 ShapeLogic checks that it can write to its folder in the
-[cache folder](/docs/getting-started/). If it can't (the cache folder is on
+[cache folder](/docs/data-storage/#the-cache-folder). If it can't (the cache folder is on
 a disk that isn't connected, or you don't have permission to write there),
 the solve is paused before it begins and ShapeLogic asks what to do:
 

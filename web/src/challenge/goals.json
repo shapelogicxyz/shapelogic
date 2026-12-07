@@ -4,30 +4,30 @@
   "goals": [
     {
       "challenge": "heart8-b1",
-      "src": "/challenge/puzzles/heart8-v1/goals/heart8-b1.webp",
+      "src": "/challenge/puzzles/heart8-v2/goals/heart8-b1.webp",
       "width": 800,
-      "height": 630,
-      "bytes": 42840,
-      "sha256": "edd2f1d269f5964c139dc1f78beecc55df940c716d3e833db08d023ecf40900a",
-      "look": "09c514d0e3ad31d3c2c28d60286b5228b214e672c817698b8c5dbcfbc5eb49ab"
+      "height": 632,
+      "bytes": 42878,
+      "sha256": "001f466b2a16603be9aef391743e58c25049594615f17552088581702f8fbdfc",
+      "look": "e85a0a498d77234553b5630dcc604b9ce939242193f331f9ec2d36fd5d3583d9"
     },
     {
       "challenge": "heart8-b2",
-      "src": "/challenge/puzzles/heart8-v1/goals/heart8-b2.webp",
+      "src": "/challenge/puzzles/heart8-v2/goals/heart8-b2.webp",
       "width": 800,
-      "height": 630,
-      "bytes": 42038,
-      "sha256": "03aa238712a6dc34f28a8ecf169fc5c0cced69470e483b55a54b47fdc845da3f",
-      "look": "09c514d0e3ad31d3c2c28d60286b5228b214e672c817698b8c5dbcfbc5eb49ab"
+      "height": 632,
+      "bytes": 42878,
+      "sha256": "001f466b2a16603be9aef391743e58c25049594615f17552088581702f8fbdfc",
+      "look": "e85a0a498d77234553b5630dcc604b9ce939242193f331f9ec2d36fd5d3583d9"
     },
     {
       "challenge": "heart8-b3",
-      "src": "/challenge/puzzles/heart8-v1/goals/heart8-b3.webp",
+      "src": "/challenge/puzzles/heart8-v2/goals/heart8-b3.webp",
       "width": 800,
-      "height": 630,
-      "bytes": 42156,
-      "sha256": "ad6b0058ad796eaf5a8f9878db8fbe60afb632c48c8b6e55c6f5c75403ac786b",
-      "look": "09c514d0e3ad31d3c2c28d60286b5228b214e672c817698b8c5dbcfbc5eb49ab"
+      "height": 632,
+      "bytes": 42878,
+      "sha256": "001f466b2a16603be9aef391743e58c25049594615f17552088581702f8fbdfc",
+      "look": "e85a0a498d77234553b5630dcc604b9ce939242193f331f9ec2d36fd5d3583d9"
     },
     {
       "challenge": "kuroko-dairu",
@@ -139,6 +139,33 @@
     }
   ],
   "starts": [
+    {
+      "challenge": "heart8-b1",
+      "src": "/challenge/puzzles/heart8-v2/starts/heart8-b1.webp",
+      "width": 800,
+      "height": 630,
+      "bytes": 44328,
+      "sha256": "574da95a63c4079900d7a99f0ed147572962f36791c4d6eaaa1e6f9c094e3653",
+      "look": "e85a0a498d77234553b5630dcc604b9ce939242193f331f9ec2d36fd5d3583d9"
+    },
+    {
+      "challenge": "heart8-b2",
+      "src": "/challenge/puzzles/heart8-v2/starts/heart8-b2.webp",
+      "width": 800,
+      "height": 630,
+      "bytes": 44590,
+      "sha256": "15d437b2654a26d4c76c0c4b6ec172f59f309cf6f2cf2fb528c3bad674b4a20f",
+      "look": "e85a0a498d77234553b5630dcc604b9ce939242193f331f9ec2d36fd5d3583d9"
+    },
+    {
+      "challenge": "heart8-b3",
+      "src": "/challenge/puzzles/heart8-v2/starts/heart8-b3.webp",
+      "width": 800,
+      "height": 630,
+      "bytes": 44414,
+      "sha256": "466e7975336ae8f3b4d602d0cd19a76fd6d8a5c2683f9413b0c11d9f1b4fde23",
+      "look": "e85a0a498d77234553b5630dcc604b9ce939242193f331f9ec2d36fd5d3583d9"
+    },
     {
       "challenge": "kuroko-dairu",
       "src": "/challenge/puzzles/kuroko-dairu-v1/starts/kuroko-dairu.webp",

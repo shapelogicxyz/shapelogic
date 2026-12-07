@@ -154,7 +154,11 @@ export function layoutState(): Record<string, unknown> {
 
 const WORKSPACES: readonly Workspace[] = ['entities', 'puzzle', 'solver', 'play'];
 
-/** Takes back the layouts a session kept (what is not well formed is left out). */
+/**
+ * Takes back each workspace's cards as a session kept them (what is not well
+ * formed is left out). The app always opens on Shapes: the workspace shown
+ * last is kept in the state but not gone back to.
+ */
 export function restoreLayout(saved: Record<string, unknown>): void {
   const cards = saved.cards;
   if (typeof cards === 'object' && cards !== null) {
@@ -168,16 +172,13 @@ export function restoreLayout(saved: Record<string, unknown>): void {
       }
     }
   }
-  const t = saved.tab;
-  // a workspace out of the rail (Play, before any puzzle is open) is not gone back to
-  const shown = WORKSPACES.find((w) => w === t && !hidden.has(w)) ?? tab;
   // setTab keeps the layout of the workspace it leaves: the one restored for it
   const keep = remembered[tab];
   if (keep !== undefined) {
     layout.lc = keep.lc;
     layout.rc = keep.rc;
   }
-  setTab(shown);
+  setTab('entities');
 }
 
 /** Whether the voxel editor is on screen (the mockup's editorVisible). */

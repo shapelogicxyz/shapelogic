@@ -17,7 +17,7 @@
 
 import type { BorderMaterial, ImageFit } from '../engine/api.generated.ts';
 import climbProV1 from './looks/climb-pro-v1.json' with { type: 'json' };
-import heart8V1 from './looks/heart8-v1.json' with { type: 'json' };
+import heart8V2 from './looks/heart8-v2.json' with { type: 'json' };
 import kurokoDairuV1 from './looks/kuroko-dairu-v1.json' with { type: 'json' };
 import puzzleAbcV1 from './looks/puzzle-abc-v1.json' with { type: 'json' };
 import runawayV1 from './looks/runaway-v1.json' with { type: 'json' };
@@ -70,7 +70,7 @@ export interface PuzzleLook {
   version: 1;
   /** The puzzle version it dresses (Challenge.puzzle). */
   puzzle: string;
-  /** The version's name, `heart8-v1`: its folder of pictures. */
+  /** The version's name, `heart8-v2`: its folder of pictures. */
   name: string;
   /** The file the pictures were taken from, from the repository's root (not committed). */
   source: string;
@@ -102,7 +102,7 @@ export interface LookTray {
 
 /** Every look there is. */
 export const LOOKS: readonly PuzzleLook[] = [
-  heart8V1 as PuzzleLook,
+  heart8V2 as PuzzleLook,
   kurokoDairuV1 as PuzzleLook,
   runawayV1 as PuzzleLook,
   // no piece pictures and its own trays: too unlike the type for a direct cast

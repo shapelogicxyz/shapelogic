@@ -10,6 +10,7 @@
 
 import climbProV1 from './puzzles/climb-pro-v1.json' with { type: 'json' };
 import heart8V1 from './puzzles/heart8-v1.json' with { type: 'json' };
+import heart8V2 from './puzzles/heart8-v2.json' with { type: 'json' };
 import kurokoDairuV1 from './puzzles/kuroko-dairu-v1.json' with { type: 'json' };
 import puzzleAbcV1 from './puzzles/puzzle-abc-v1.json' with { type: 'json' };
 import runawayV1 from './puzzles/runaway-v1.json' with { type: 'json' };
@@ -36,6 +37,7 @@ export interface Challenge {
 /** Every puzzle version's snapshot, current or not. */
 export const SNAPSHOTS: readonly PuzzleSnapshot[] = [
   heart8V1 as PuzzleSnapshot,
+  heart8V2 as PuzzleSnapshot,
   kurokoDairuV1 as PuzzleSnapshot,
   climbProV1 as PuzzleSnapshot,
   runawayV1 as PuzzleSnapshot,
@@ -45,7 +47,10 @@ export const SNAPSHOTS: readonly PuzzleSnapshot[] = [
 ];
 
 /**
- * The challenges: Minoru Abe's puzzles (the three boards of 8 Heart, Kuroko
+ * The challenges: Minoru Abe's puzzles (the three boards of 8 Heart, from
+ * heart8-v2: the user's file of 2026-12-07 gave Boards 2 and 3 their own
+ * starts and Board 1's goal, where heart8-v1's started them from Board 1's
+ * start with goals of their own; Kuroko
  * & Dairu, the four boards each of Climb Pro 12 and Climb Pro 15, Climb Pro
  * 24, Runaway and Puzzle-ABC; the site groups them into its cards), the specs' test
  * challenge, and a small board for trying pushes. Kuroko & Dairu and Climb
@@ -55,22 +60,22 @@ export const SNAPSHOTS: readonly PuzzleSnapshot[] = [
 export const CHALLENGES: readonly Challenge[] = [
   {
     id: 'heart8-b1',
-    puzzle: 'heart8-v1-0ee0214ab0b291e5',
+    puzzle: 'heart8-v2-8f161ff63706fab6',
     problemUid: '7b43ddfa3490bf8b',
     title: '8 Heart: Board 1',
     recordLimit: 1000,
   },
   {
     id: 'heart8-b2',
-    puzzle: 'heart8-v1-0ee0214ab0b291e5',
-    problemUid: 'e418d6f34b33bfea',
+    puzzle: 'heart8-v2-8f161ff63706fab6',
+    problemUid: 'b379b6858eb58381',
     title: '8 Heart: Board 2',
     recordLimit: 1000,
   },
   {
     id: 'heart8-b3',
-    puzzle: 'heart8-v1-0ee0214ab0b291e5',
-    problemUid: '64ff9e67b8082149',
+    puzzle: 'heart8-v2-8f161ff63706fab6',
+    problemUid: 'a0ca41a803261d49',
     title: '8 Heart: Board 3',
     recordLimit: 1000,
   },

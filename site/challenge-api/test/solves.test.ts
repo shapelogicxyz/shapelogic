@@ -559,7 +559,7 @@ describe('POST /v1/solves: the start token', () => {
 
   it('refuses a token changed, of another challenge or version, of another secret, or from the future', async () => {
     const good = await startToken();
-    const other = await signStart(SECRET, 'heart8-b1', 'heart8-v1-0ee0214ab0b291e5', Date.now());
+    const other = await signStart(SECRET, 'heart8-b1', 'heart8-v2-8f161ff63706fab6', Date.now());
     const version = await signStart(SECRET, TEST.id, 'test-nested-v0-0000000000000000', Date.now());
     const forged = await signStart('another secret entirely', TEST.id, TEST.puzzle, Date.now());
     const future = await signStart(SECRET, TEST.id, TEST.puzzle, Date.now() + 3_600_000);
@@ -582,10 +582,10 @@ describe('POST /v1/solves: the start token', () => {
     // (more requests than one address may send in a minute)
     newClient();
     // a token of another board of the same puzzle version, on a record of this one
-    const board1 = await signStart(SECRET, 'heart8-b1', 'heart8-v1-0ee0214ab0b291e5', Date.now());
+    const board1 = await signStart(SECRET, 'heart8-b1', 'heart8-v2-8f161ff63706fab6', Date.now());
     const board2 = recordOf([[0, 0, 1]], {
       challenge: 'heart8-b2',
-      puzzle: 'heart8-v1-0ee0214ab0b291e5',
+      puzzle: 'heart8-v2-8f161ff63706fab6',
     });
     const crossed = await call('POST', '/v1/solves', { ...board2, token: board1 });
     expect([crossed.status, await fields(crossed)]).toEqual([422, { reason: 'bad_token' }]);

@@ -109,7 +109,7 @@ describe('kept solves', () => {
   it('keeps one entry a game, of a challenge and its version', () => {
     const store = memory();
     const c = testChallenge();
-    const other = { ...c, id: 'heart8-b1', puzzle: 'heart8-v1-0ee0214ab0b291e5' };
+    const other = { ...c, id: 'heart8-b1', puzzle: 'heart8-v2-8f161ff63706fab6' };
     keepSolve(store, pending(1000));
     keepSolve(store, pending(1000, other));
     keepSolve(store, pending(2000));
