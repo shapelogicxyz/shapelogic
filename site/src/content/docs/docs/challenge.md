@@ -57,12 +57,14 @@ each piece moves alone. The board is solved when every piece with a goal
 is on it; in 8 Heart the two Holes may take either goal, and in Climb Pro
 only the T piece has one.
 
-On a phone the board fills the screen. Held upright, the move counter and
-a **Menu** button are above the board and the goal is shown under it; held
-sideways, they sit on the tray's top corners and the goal is shown beside
-the board (in the menu on a small phone). The menu has Undo, Redo, Restart,
-the way back to all the challenges and these notes. Your browser keeps the
-game in progress, so a reload or a later visit carries on where you left
+On a phone the board fills the screen. Held upright, the move counter,
+**Undo**, **Redo** and a **Menu** button are above the board and the goal
+is shown under it. Held sideways, the goal is shown beside the board (in
+the menu on a small phone) with the move counter, **Menu**, **Undo** and
+**Redo** under it; where the board leaves no room beside it, they sit on
+the tray's top corners. The menu has Restart, the way back to all the
+challenges and these notes. Your browser keeps the game in progress, so a
+reload or a later visit carries on where you left
 off.
 
 ## How moves are counted

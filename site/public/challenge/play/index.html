@@ -6,9 +6,11 @@
   its move counter, Undo, Redo, Restart and Hide goal stacked at the
   board's top right as in the app's Play (the finished tray under them,
   stage 11), the puzzle's pictures on it; on a phone the page is the
-  screen: the move counter and a Menu button above the board and the goal
-  under it held upright, over the tray's top corners held sideways, the
-  menu holding the rest (layout.ts); and
+  screen: the move counter, Undo, Redo and a Menu button above the board
+  and the goal under it held upright, under the goal beside the board held
+  sideways (the counter, Menu, Undo, Redo; over the tray's top corners
+  where there is no room beside it),
+  the menu holding the rest (layout.ts); and
   the congratulations dialog that records a solve (stage 6); with
   &replay=<solve id>, a recorded solve played back on the same board, read
   only (stage 7, replay.ts). Built
@@ -27,9 +29,9 @@
     <meta name="referrer" content="strict-origin-when-cross-origin" />
     <title>Minoru Abe Sliding Challenges · ShapeLogic</title>
     <link rel="icon" href="/favicon.jpg" />
-    <script type="module" crossorigin src="/challenge/play/assets/index-7aTj3QV_.js"></script>
+    <script type="module" crossorigin src="/challenge/play/assets/index-DWe6BBto.js"></script>
     <link rel="modulepreload" crossorigin href="/challenge/play/assets/standings-C-Mq-taU.js">
-    <link rel="stylesheet" crossorigin href="/challenge/play/assets/index-DVIX86I3.css">
+    <link rel="stylesheet" crossorigin href="/challenge/play/assets/index-CwSu_hL3.css">
   </head>
   <body>
     <header class="ch-top">
@@ -83,8 +85,9 @@
       </section>
       <p class="ch-sr" id="chLive" role="status" aria-live="polite"></p>
       <div class="ch-boards" id="chBoards">
-        <!-- on a phone only: above the board held upright, over its tray's top corners held
-             sideways (layout.ts) -->
+        <!-- on a phone only, with Undo and Redo moved between them: above the board held
+             upright; held sideways, under the goal beside the board, or over the tray's top
+             corners where there is no room beside it (layout.ts) -->
         <div class="ch-tag" id="chMovesTag"><b>0</b> moves</div>
         <button
           type="button"
@@ -147,9 +150,12 @@
             </div>
           </div>
         </div>
-        <!-- on a phone held upright only: the goal under the board (layout.ts moves its frame here) -->
+        <!-- on a phone: held upright, the goal under the board; held sideways, the column beside
+             the board, the goal (where it fits) and under it the counter, Menu, Undo and Redo
+             (layout.ts moves them here) -->
         <section class="ch-goalbox" id="chGoalBox" aria-labelledby="chGoalLabel">
           <h2 class="ch-goallabel" id="chGoalLabel">Goal</h2>
+          <div class="ch-sidebar" id="chSideBar" role="toolbar" aria-label="Game"></div>
         </section>
       </div>
       <p class="ch-turn">Turn your phone sideways for a larger board.</p>

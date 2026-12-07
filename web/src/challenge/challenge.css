@@ -125,7 +125,9 @@ a {
 .ch-bar button,
 .ch-yours,
 .ch-dialog button,
-.ch-dialog .ch-button {
+.ch-dialog .ch-button,
+body.ch-phone #chUndo,
+body.ch-phone #chRedo {
   min-height: 40px;
   padding: 0 14px;
   border: 1px solid var(--line2);
@@ -140,13 +142,17 @@ a {
 .ch-bar button:hover:not(:disabled),
 .ch-yours:hover,
 .ch-dialog button:hover:not(:disabled),
-.ch-dialog .ch-button:hover {
+.ch-dialog .ch-button:hover,
+body.ch-phone #chUndo:hover:not(:disabled),
+body.ch-phone #chRedo:hover:not(:disabled) {
   border-color: var(--accent);
   color: var(--accent);
 }
 
 .ch-bar button:disabled,
-.ch-dialog button:disabled {
+.ch-dialog button:disabled,
+body.ch-phone #chUndo:disabled,
+body.ch-phone #chRedo:disabled {
   opacity: 0.45;
   cursor: default;
 }
@@ -723,13 +729,16 @@ a {
 
 /* a phone (body.ch-phone, set by layout.ts): the page is the screen, less
    its notch and bars; no header, no notes, no buttons beside the board.
-   Held upright (body.ch-upright): the move counter and Menu above the board
-   at the full width, the goal under it in the room left. Held sideways
-   (body.ch-sideways): the board alone, as large as the screen allows, the
-   counter and Menu over its tray's top corners */
+   Held upright (body.ch-upright): the move counter, Undo, Redo and Menu
+   above the board at the full width, the goal under it in the room left.
+   Held sideways (body.ch-sideways): the board as large as the screen
+   allows, and beside it a column with the goal and the four buttons under
+   it (body.ch-sidecol), or where there is no room for it the four over the
+   tray's top corners */
 .ch-tag,
 .ch-menubtn,
-.ch-goalbox {
+.ch-goalbox,
+.ch-sidebar {
   display: none;
 }
 
@@ -786,16 +795,28 @@ body.ch-phone .ch-menubtn {
   cursor: pointer;
 }
 
-/* held upright: the counter and Menu in a row above the board, the board's
-   frame as high as the board at the full width (layout.ts measures its
-   proportion into --ch-aspect; a third of the height is left at least for
-   the goal), and the goal under it, its label first */
+/* held upright: the counter, Undo, Redo and Menu in a row above the board,
+   Undo and Redo as wide as each other in the room the other two leave; the
+   board's frame as high as the board at the full width (layout.ts measures
+   its proportion into --ch-aspect; a third of the height is left at least
+   for the goal), and the goal under it, its label first */
 body.ch-upright .ch-boards {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr) auto;
   grid-template-rows: auto auto minmax(0, 1fr);
-  grid-template-areas: 'tag menu' 'frame frame' 'goal goal';
+  grid-template-areas: 'tag undo redo menu' 'frame frame frame frame' 'goal goal goal goal';
+  column-gap: 6px;
   padding-top: calc(env(safe-area-inset-top) + 8px);
+}
+
+body.ch-upright #chUndo {
+  grid-area: undo;
+  padding: 0 8px;
+}
+
+body.ch-upright #chRedo {
+  grid-area: redo;
+  padding: 0 8px;
 }
 
 body.ch-upright .ch-tag {
@@ -863,15 +884,18 @@ body.ch-upright .ch-goalbox .ch-goalframe {
   align-items: flex-start;
 }
 
-/* held sideways with room for it (body.ch-goalside, layout.ts): the board's
-   frame as wide as the board at the full height, the goal with its label
-   in the width left, a gap between */
-body.ch-goalside .ch-boards {
+/* held sideways with room for it (body.ch-sidecol, layout.ts): the board's
+   frame as wide as the board at the full height, and in the width left, a
+   gap between, a column: the goal with its label where it fits
+   (body.ch-goalside; else it is in the menu), and the four buttons at its
+   foot, in a row, two rows of two where the column is narrower, one
+   above another where it is narrower still */
+body.ch-sidecol .ch-boards {
   flex-direction: row;
   column-gap: 16px;
 }
 
-body.ch-goalside .ch-frame {
+body.ch-sidecol .ch-frame {
   flex: none;
   width: calc(
     (100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 8px) /
@@ -879,12 +903,37 @@ body.ch-goalside .ch-frame {
   );
 }
 
-body.ch-goalside .ch-goalbox {
+body.ch-sidecol .ch-goalbox {
   flex: 1 1 0;
   min-width: 0;
   display: flex;
   flex-direction: column;
-  padding: 8px 4px 4px 0;
+  padding: 8px 4px calc(env(safe-area-inset-bottom) + 8px) 0;
+  container-type: inline-size;
+}
+
+body.ch-sidecol:not(.ch-goalside) .ch-goallabel {
+  display: none;
+}
+
+body.ch-sidecol .ch-sidebar {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: auto;
+  padding-top: 8px;
+}
+
+@container (max-width: 359px) {
+  body.ch-sidecol .ch-sidebar {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container (max-width: 179px) {
+  body.ch-sidecol .ch-sidebar {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 body.ch-goalside .ch-goallabel {
@@ -898,13 +947,16 @@ body.ch-goalside .ch-goalbox .ch-goalframe {
   align-items: flex-start;
 }
 
-/* held sideways: over the tray's top corners (layout.ts sets their place
-   and size), dark and translucent, readable over the wood in either theme;
-   the counter lets a drag through */
+/* held sideways without the column: over the tray's top corners (layout.ts
+   sets their place and size), dark and translucent, readable over the wood
+   in either theme; the counter lets a drag through */
 body.ch-sideways .ch-tag,
-body.ch-sideways .ch-menubtn {
+body.ch-sideways .ch-menubtn,
+body.ch-sideways #chUndo,
+body.ch-sideways #chRedo {
   position: absolute;
   z-index: 2;
+  min-height: 0;
   padding: 0 0.9em;
   border-radius: 999px;
   background: rgba(24, 16, 8, 0.62);
@@ -915,8 +967,45 @@ body.ch-sideways .ch-tag {
   pointer-events: none;
 }
 
-body.ch-sideways .ch-menubtn {
+body.ch-sideways .ch-menubtn,
+body.ch-sideways #chUndo,
+body.ch-sideways #chRedo {
   border: 1px solid rgba(255, 255, 255, 0.45);
+}
+
+/* over the wood a faded pill is lost: the pill stays, its label fades */
+body.ch-sideways:not(.ch-sidecol) #chUndo:disabled,
+body.ch-sideways:not(.ch-sidecol) #chRedo:disabled {
+  opacity: 1;
+  color: rgba(255, 255, 255, 0.45);
+}
+
+/* in the column: buttons as the page's others, the counter as held upright */
+body.ch-sidecol .ch-tag,
+body.ch-sidecol .ch-menubtn,
+body.ch-sidecol #chUndo,
+body.ch-sidecol #chRedo {
+  position: static;
+  min-width: 0;
+  min-height: 40px;
+  padding: 0 6px;
+  border: 1px solid var(--line2);
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--text);
+  font-size: 15px;
+}
+
+body.ch-sidecol .ch-tag {
+  border-color: var(--line);
+  background: var(--panel2);
+}
+
+body.ch-sidecol .ch-menubtn:hover,
+body.ch-sidecol #chUndo:hover:not(:disabled),
+body.ch-sidecol #chRedo:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
 }
 
 body.ch-phone .ch-menubtn:focus-visible {
@@ -1009,10 +1098,15 @@ body.ch-phone .ch-over:not([hidden]) {
   grid-auto-flow: row;
 }
 
-/* the counter is on the page; the goal is under the board or in the menu */
+/* the counter is on the page; the goal is under the board or in the menu;
+   Undo and Redo are on the page (layout.ts): Restart alone, the full width */
 .ch-menu #chMoves,
 .ch-menu #chGoal {
   display: none;
+}
+
+body.ch-phone .ch-menu .ch-play {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 body.ch-upright .ch-menu {
