@@ -829,6 +829,8 @@ TEST_CASE("change audit: every command tells what it changed", "[app][audit]") {
       {"analyseStop", "asks a job to stop; its end tells (poll)"},
       {"fitPlacementsStart", "a job on a puzzle of its own: the document's stays as it is"},
       {"fitPlacementsStop", "asks that job to stop"},
+      {"tiltsStart", "a job: audited in the case of the runs below"},
+      {"tiltsStop", "asks that job to stop; its end tells (poll)"},
   };
   const std::vector<Command> table = commands();
   std::set<std::string> audited;
@@ -1082,6 +1084,11 @@ TEST_CASE("change audit: a run and an analysis tell what they changed", "[app][a
          o.which = AnalyseWhich::All;
          return refusal(d.analyseStart(problemAt(d, 0), o));
        }},
+      {"tiltsStart: the other tilts of a tilted problem tried by hand", On::Tilted,
+       [](Document&) {},
+       [](Document& d) {
+         return refusal(TrayEdits(d).tiltsStart(problemAt(d, 0), SolveOptions{}));
+       }},
   };
   for (const Job& job : jobs) {
     INFO(job.what);
@@ -1095,19 +1102,28 @@ TEST_CASE("change audit: a run and an analysis tell what they changed", "[app][a
     std::uint32_t told = d.lastChange().what;
     std::vector<Id> named = d.lastChange().problems;
     // the end, which poll() tells (a job stays the document's until a
-    // poll() has put its results in)
+    // poll() has put its results in); true when a poll() took anything in
     const auto tell = [&] {
+      bool took = false;
       while (d.poll()) {
+        took = true;
         told |= d.lastChange().what;
         named.insert(named.end(), d.lastChange().problems.begin(),
                      d.lastChange().problems.end());
       }
+      return took;
     };
-    for (int tries = 0; tries < 6000 && d.solving(); tries++) {
-      tell();
+    // Until nothing runs and a poll() after that takes nothing in: the
+    // poll() that takes in a tilted problem's finished solve starts the
+    // try of its other tilts (decision 0056), whose results are the run's
+    // too.
+    for (int tries = 0; tries < 6000; tries++) {
+      const bool active = d.solving();
+      if (!tell() && !active) {
+        break;
+      }
       std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
-    tell();
     REQUIRE_FALSE(d.solving());
     const Held after = hold(d);
     const Differs changed = differs(before, after);

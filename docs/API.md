@@ -2235,7 +2235,7 @@ One transfer: the top disc of rod 'from' onto rod 'to'.
 
 ## Tilted trays
 
-A Tilted Square puzzle's tray (decision 0045; not in the original): a cube-grid puzzle with a tray (Snapshot.tray), made by document.new with tray. Its first shape is the board, made from the tray and never edited: shape.delete, shape.duplicate, shape.move, shape.setCells, shape.setBox and shape.task refuse it, and it is no piece. Every shape has the board's size, one layer: shape.create makes one of that size, shape.resize is refused. A piece's cells lie on the board's whole cells: an edit changes nothing elsewhere, and a shape task that would leave a piece off them is refused. A problem's result is the board (problem.create sets it; problem.setResult to another shape and problem.clearResult are refused). solution.toShapes is unsupported. All refusals here are invalid_argument unless said. The grid can lie in the tray in more ways than the one in use: tray.placements lists every board worth trying, and tray.fitPlacements counts a problem's assemblies on each.
+A Tilted Square puzzle's tray (decision 0045; not in the original): a cube-grid puzzle with a tray (Snapshot.tray), made by document.new with tray. Its first shape is the board, made from the tray and never edited: shape.delete, shape.duplicate, shape.move, shape.setCells, shape.setBox and shape.task refuse it, and it is no piece. Every shape has the board's size, one layer: shape.create makes one of that size, shape.resize is refused. A piece's cells lie on the board's whole cells: an edit changes nothing elsewhere, and a shape task that would leave a piece off them is refused. A problem's result is the board (problem.create sets it; problem.setResult to another shape and problem.clearResult are refused). solution.toShapes is unsupported. All refusals here are invalid_argument unless said. The grid can lie in the tray in more ways than the one in use: tray.placements lists every board worth trying, and tray.fitPlacements counts a problem's assemblies on each. The pieces may also fit at another tilt (decision 0056): after a solve that ends finished, or by tray.tiltsStart, a problem's pieces are tried at the other tilts of the tray, and each tilt's assemblies are the problem's (ProblemSummary.otherTilts, solution.page and solution.get with tilt).
 
 ### `tray.set`
 
@@ -2350,6 +2350,54 @@ Result: FitProgress
 
 Errors: `not_found`
 
+### `tray.tiltsStart`
+
+Tries a problem's pieces at the other tilts of the tray (decision 0056): for each tilt in turn, every board the tray gives at that slope, the problem solved on each by the ordinary solve on a copy, and the boards' assemblies made one list (OtherTilt). What the engine starts by itself when a tilted problem's solve ends finished (SolverSettings.otherTilts), started by hand: for a problem solved with that off, or a try that was stopped. The tilts with a finished result are kept and the others tried (every one when all are finished). A job: returns at once, reports through tray.tiltsProgress and tray.tiltsEnded, stops with tray.tiltsStop; each tilt's result goes into the problem as the tilt ends (a document.changed each: ProblemSummary.otherTilts, solution.page with tilt). options are the solve's (flipPieces, threads, solver; keepAtMost and keepEach for the assemblies kept to show). Refused (invalid_state) while the problem is being solved, analyzed or tried already; invalid_argument when the problem has no pieces; unsupported on a puzzle without a tray. While it runs the document is frozen as while solving. One undo step ("Try other tilts P1", as a take-apart's): undo takes its results out and gives back those they replaced; the try the engine starts itself has none, its results go with its solve's step.
+
+Params:
+
+| name | type | | description |
+|---|---|---|---|
+| `problem` | [ProblemId](#problemid) | required | A problem; also names its solve and its analysis. |
+| `options` | [SolveOptions](#solveoptions) |  |  |
+
+Result:
+
+| name | type | | description |
+|---|---|---|---|
+| `total` | integer | required | Tilts to try. |
+| `revision` | [Revision](#revision) | required | The document's revision; every change increments it. |
+
+Errors: `not_found`, `invalid_argument`, `invalid_state`, `unsupported`
+
+### `tray.tiltsStop`
+
+Stops a try of the other tilts; the tilts finished are kept, the one under way keeps what it found (state stopped). Does not wait: tray.tiltsEnded follows.
+
+Params:
+
+| name | type | | description |
+|---|---|---|---|
+| `problem` | [ProblemId](#problemid) | required | A problem; also names its solve and its analysis. |
+
+Result: [Empty](#empty)
+
+Errors: `not_found`, `invalid_state`
+
+### `tray.tiltsStatus`
+
+Where the other tilts of a problem stand: a try running, or every tilt as the problem holds it and how the last try ended (kept until the next one starts). No tilts on a puzzle without a tray.
+
+Params:
+
+| name | type | | description |
+|---|---|---|---|
+| `problem` | [ProblemId](#problemid) | required | A problem; also names its solve and its analysis. |
+
+Result: TiltsProgress
+
+Errors: `not_found`
+
 ### event `tray.fitProgress`
 
 A fit's progress; at most four times a second.
@@ -2379,6 +2427,34 @@ A fit ended (through, stopped, or ended early by an error: failure says what). d
 | `stopped` | boolean | required | Ended before every board was tried (stopped, or by an error). |
 | `failure` | string or null | required | What ended it early, when it was no stop: a solve that could not start, or an internal error. |
 | `boards` | FitBoard[] | required | The boards in tray.placements' order. |
+
+### event `tray.tiltsProgress`
+
+A try of the other tilts as it goes (the one tray.tiltsStart started, or the one a finished solve started); at most four times a second.
+
+| name | type | | description |
+|---|---|---|---|
+| `problem` | [ProblemId](#problemid) | required | A problem; also names its solve and its analysis. |
+| `total` | integer | required | The other tilts there are: tilts' length. |
+| `done` | integer | required | The tilts finished, those kept from an earlier try with them. |
+| `current` | number | required | How far the solve of the board under way is. |
+| `stopped` | boolean | required | Ended before every tilt was finished (stopped, or by an error). |
+| `failure` | string or null | required | What ended it early, when it was no stop: a solve that could not start, or an internal error. |
+| `tilts` | [OtherTilt](#othertilt)[] | required | Every other tilt of the tray, as ProblemSummary.otherTilts has them: the one under way running (the board under way is its tried plus one, of its boards). |
+
+### event `tray.tiltsEnded`
+
+A try of the other tilts ended (through, stopped, or ended early by an error: failure says what). document.changed follows (the last tilt's result, and solving is over). The problems of a document that is replaced get one with stopped true after the replacing call's reply.
+
+| name | type | | description |
+|---|---|---|---|
+| `problem` | [ProblemId](#problemid) | required | A problem; also names its solve and its analysis. |
+| `total` | integer | required | The other tilts there are: tilts' length. |
+| `done` | integer | required | The tilts finished, those kept from an earlier try with them. |
+| `current` | number | required | How far the solve of the board under way is. |
+| `stopped` | boolean | required | Ended before every tilt was finished (stopped, or by an error). |
+| `failure` | string or null | required | What ended it early, when it was no stop: a solve that could not start, or an internal error. |
+| `tilts` | [OtherTilt](#othertilt)[] | required | Every other tilt of the tray, as ProblemSummary.otherTilts has them: the one under way running (the board under way is its tried plus one, of its boards). |
 
 #### PlacedBoard
 
@@ -2427,6 +2503,30 @@ A board of a fit and what was found on it.
 | `stopped` | boolean | required | Ended before every board was tried (stopped, or by an error). |
 | `failure` | string or null | required | What ended it early, when it was no stop: a solve that could not start, or an internal error. |
 | `boards` | FitBoard[] | required | The boards in tray.placements' order. |
+
+#### TiltsProgress
+
+| name | type | | description |
+|---|---|---|---|
+| `active` | boolean | required |  |
+| `total` | integer | required | The other tilts there are: tilts' length. |
+| `done` | integer | required | The tilts finished, those kept from an earlier try with them. |
+| `current` | number | required | How far the solve of the board under way is. |
+| `stopped` | boolean | required | Ended before every tilt was finished (stopped, or by an error). |
+| `failure` | string or null | required | What ended it early, when it was no stop: a solve that could not start, or an internal error. |
+| `tilts` | [OtherTilt](#othertilt)[] | required | Every other tilt of the tray, as ProblemSummary.otherTilts has them: the one under way running (the board under way is its tried plus one, of its boards). |
+
+#### TiltsEvent
+
+| name | type | | description |
+|---|---|---|---|
+| `problem` | [ProblemId](#problemid) | required | A problem; also names its solve and its analysis. |
+| `total` | integer | required | The other tilts there are: tilts' length. |
+| `done` | integer | required | The tilts finished, those kept from an earlier try with them. |
+| `current` | number | required | How far the solve of the board under way is. |
+| `stopped` | boolean | required | Ended before every tilt was finished (stopped, or by an error). |
+| `failure` | string or null | required | What ended it early, when it was no stop: a solve that could not start, or an internal error. |
+| `tilts` | [OtherTilt](#othertilt)[] | required | Every other tilt of the tray, as ProblemSummary.otherTilts has them: the one under way running (the board under way is its tried plus one, of its boards). |
 
 ## Solving
 
@@ -2697,13 +2797,14 @@ A problem's saved solutions: paged and sorted by the engine (a view: the stored 
 
 ### `solution.page`
 
-A slice of the saved solutions, sorted: list (the stored order), assembly (found order), level, moves or pieces (the original's sort buttons); descending sorts by the swapped comparison, so ties keep their order.
+A slice of the saved solutions, sorted: list (the stored order), assembly (found order), level, moves or pieces (the original's sort buttons); descending sorts by the swapped comparison, so ties keep their order. With tilt, a slice of the assemblies kept of one of a tilted problem's other tilts (ProblemSummary.otherTilts) instead: rows without a disassembly, each id its place in that tilt's list (only solution.get with the same tilt takes it), in the order found (list, assembly) or by pieces; none for a tilt that holds no result. invalid_argument for level or moves with tilt, and for a tilt on a puzzle without a tray.
 
 Params:
 
 | name | type | | description |
 |---|---|---|---|
 | `problem` | [ProblemId](#problemid) | required | A problem; also names its solve and its analysis. |
+| `tilt` | [TiltSlope](#tiltslope) |  |  |
 | `sortBy` | `"list"` \| `"assembly"` \| `"level"` \| `"moves"` \| `"pieces"` |  |  |
 | `descending` | boolean |  |  |
 | `offset` | integer |  |  |
@@ -2719,11 +2820,11 @@ Result:
 | `solutionsVersion` | [SolutionsVersion](#solutionsversion) | required | A counter the problem moves on every change of its saved list (a solution added, removed, re-sorted or edited), kept while the document is open: solution.page and solve.solutionsAdded carry it, so pages read at one value belong together and a client knows when to page again. |
 | `rows` | [SolutionRow](#solutionrow)[] | required |  |
 
-Errors: `not_found`
+Errors: `not_found`, `invalid_argument`
 
 ### `solution.get`
 
-A solution: its row and the placement of every piece.
+A solution: its row and the placement of every piece. With tilt, an assembly kept of one of a tilted problem's other tilts (its id from solution.page with the same tilt): the placements are of the pieces' shapes as they are now, in the grid of the board it was found on, and board is that board, the tray at the tilt with a custom placement at the assembly's shift, to draw it in and to give tray.set to use it.
 
 Params:
 
@@ -2731,6 +2832,7 @@ Params:
 |---|---|---|---|
 | `problem` | [ProblemId](#problemid) | required | A problem; also names its solve and its analysis. |
 | `solution` | [SolutionId](#solutionid) | required | A saved solution, unique within its problem. |
+| `tilt` | [TiltSlope](#tiltslope) |  |  |
 
 Result:
 
@@ -2738,8 +2840,9 @@ Result:
 |---|---|---|---|
 | `row` | [SolutionRow](#solutionrow) | required |  |
 | `placements` | [Placement](#placement)[] | required |  |
+| `board` | [Tray](#tray) |  | Only with tilt: the board the assembly lies on. |
 
-Errors: `not_found`
+Errors: `not_found`, `invalid_argument`
 
 ### `solution.delete`
 
@@ -2887,6 +2990,7 @@ An analysis ended (through, stopped, or ended by an internal error: failure says
 |---|---|---|---|
 | `problem` | [ProblemId](#problemid) | required | A problem; also names its solve and its analysis. |
 | `solution` | [SolutionId](#solutionid) | required | A saved solution, unique within its problem. |
+| `tilt` | [TiltSlope](#tiltslope) |  |  |
 
 #### AnalyseProgress
 
@@ -3768,6 +3872,7 @@ A shape's picture (decision 0038). Seen from above, the part 'src' is laid over 
 | `searchDepth` | integer | required | How many moves deep a sliding solve's searches went (the deepest), or a Panex search; 0 when unknown or for the other searches. |
 | `triedApart` | integer | required | The assemblies the solves tried to take apart; 0 when unknown. |
 | `slideGrid` | integer | required | The grid a sliding solve held its stops to (optimized paths: cells a side; SlidingOptions.optimizedPaths), kept with the problem in the file and dropped with its results: its solutions were found on that grid, so a shorter one may exist, and its 'no solution' proves nothing. 0 when every stop was searched. |
+| `otherTilts` | [OtherTilt](#othertilt)[] | required | A Tilted Square puzzle's problem (decision 0056): the other tilts of the tray, straight and 1 down 1 over to 1 down 6 over without the tray's own, each with what trying the problem's pieces there found. Tried after a solve that ends finished (SolverSettings.otherTilts) or by tray.tiltsStart; dropped with the problem's solutions. Empty on a puzzle without a tray. |
 
 ### Snapshot
 
@@ -3795,6 +3900,36 @@ Everything a front end shows of the document's lists.
 How the grid is placed in a tilted tray: where the most cells are whole, or where the user put it.
 
 `"best"` \| `"custom"`
+
+### TiltSlope
+
+One of the other tilts tried (decision 0056): straight (0 down 1 over) or 1 down 1 over to 1 down 6 over.
+
+| name | type | | description |
+|---|---|---|---|
+| `down` | integer | required |  |
+| `over` | integer | required |  |
+
+### TiltState
+
+Where a tilt of the other tilts stands: not tried; under way (or ended, its result not yet taken into the document); tried to the end, its assemblies the problem's (solution.page with tilt); begun and not finished (the try was stopped or failed on it), with what it found.
+
+`"waiting"` \| `"running"` \| `"finished"` \| `"stopped"`
+
+### OtherTilt
+
+One of the other tilts of a tilted tray and what trying a problem's pieces there found (decision 0056): every board the tray gives at that slope (as tray.placements lists the tray's own), the problem solved on each, and the boards' assemblies as one list. An arrangement of the pieces that fits on several boards is one assembly: two are the same when one is the other moved by whole cells or turned by quarter turns in the tray's plane, and mirrored when the pieces may be turned over.
+
+| name | type | | description |
+|---|---|---|---|
+| `down` | integer | required |  |
+| `over` | integer | required |  |
+| `degrees` | number | required | The turn of the grid at this tilt, atan2(down, over). |
+| `state` | [TiltState](#tiltstate) | required | Where a tilt of the other tilts stands: not tried; under way (or ended, its result not yet taken into the document); tried to the end, its assemblies the problem's (solution.page with tilt); begun and not finished (the try was stopped or failed on it), with what it found. |
+| `assemblies` | integer | required | The assemblies found so far; of a finished tilt with atLeast false, all there are: 0 says the pieces fit no placement of the grid at this tilt. |
+| `atLeast` | boolean | required | The count may be short though the tilt is finished: more assemblies than are compared with one another were found (100,000), or the boards are not every one there is. A tilt that is not finished has found at least its count too. |
+| `boards` | integer | required | The boards the tray gives at this tilt; 0 until the tilt is begun. |
+| `tried` | integer | required | The boards tried to the end. |
 
 ### TraySettings
 
@@ -3902,6 +4037,7 @@ The Solver tab's settings stored with a problem (saved in the file, the original
 | `autosave` | boolean |  |  |
 | `keepAssemblies` | boolean |  | Always show Assemblies (not in the original). |
 | `flipPieces` | boolean |  | A Tilted Square puzzle: Pieces may be turned over (not in the original). |
+| `otherTilts` | boolean |  | A Tilted Square puzzle: Also try other tilts (not in the original; decision 0056). The engine reads this one itself: when a solve of the problem ends finished, the pieces are tried at the other tilts of the tray (ProblemSummary.otherTilts) unless it is stored false. |
 | `solverType` | string |  | classic, crowell (sliding: the original's fast, deep or full, kept as stored and not written). |
 | `sortBy` | string |  | unsorted, moves, level, rotations. |
 | *other* | string | | |
@@ -3927,6 +4063,7 @@ The Solver tab's settings stored with a problem (saved in the file, the original
 | `searchDepth` | integer | required |  |
 | `triedApart` | integer | required |  |
 | `slideGrid` | integer | required |  |
+| `otherTilts` | [OtherTilt](#othertilt)[] | required |  |
 | `parts` | [Part](#part)[] | required |  |
 | `colorRules` | object[] | required | The allowed pairs: a piece cell of color 'piece' may sit on a result cell of color 'result'. |
 | `maxHoles` | integer or null | required |  |

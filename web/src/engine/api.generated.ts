@@ -323,6 +323,7 @@ export type TraySize = number[];
 export interface SolutionParam {
   problem: ProblemId;
   solution: SolutionId;
+  tilt?: TiltSlope;
 }
 
 export interface AnalyseProgress {
@@ -515,6 +516,68 @@ export interface FitEvent {
   failure: string | null;
   /** The boards in tray.placements' order. */
   boards: FitBoard[];
+}
+
+export interface TiltsProgress {
+  active: boolean;
+  /**
+   * The other tilts there are: tilts' length.
+   * @minimum 0
+   */
+  total: number;
+  /**
+   * The tilts finished, those kept from an earlier try with them.
+   * @minimum 0
+   */
+  done: number;
+  /**
+   * How far the solve of the board under way is.
+   * @minimum 0
+   * @maximum 1
+   */
+  current: number;
+  /** Ended before every tilt was finished (stopped, or by an error). */
+  stopped: boolean;
+  /**
+   * What ended it early, when it was no stop: a solve that could not start, or an internal error.
+   */
+  failure: string | null;
+  /**
+   * Every other tilt of the tray, as ProblemSummary.otherTilts has them: the one under way running
+   * (the board under way is its tried plus one, of its boards).
+   */
+  tilts: OtherTilt[];
+}
+
+export interface TiltsEvent {
+  problem: ProblemId;
+  /**
+   * The other tilts there are: tilts' length.
+   * @minimum 0
+   */
+  total: number;
+  /**
+   * The tilts finished, those kept from an earlier try with them.
+   * @minimum 0
+   */
+  done: number;
+  /**
+   * How far the solve of the board under way is.
+   * @minimum 0
+   * @maximum 1
+   */
+  current: number;
+  /** Ended before every tilt was finished (stopped, or by an error). */
+  stopped: boolean;
+  /**
+   * What ended it early, when it was no stop: a solve that could not start, or an internal error.
+   */
+  failure: string | null;
+  /**
+   * Every other tilt of the tray, as ProblemSummary.otherTilts has them: the one under way running
+   * (the board under way is its tried plus one, of its boards).
+   */
+  tilts: OtherTilt[];
 }
 
 // ---- types.json: Shared definitions ----
@@ -1216,6 +1279,13 @@ export interface ProblemSummary {
    * @minimum 0
    */
   slideGrid: number;
+  /**
+   * A Tilted Square puzzle's problem (decision 0056): the other tilts of the tray, straight and 1
+   * down 1 over to 1 down 6 over without the tray's own, each with what trying the problem's
+   * pieces there found. Tried after a solve that ends finished (SolverSettings.otherTilts) or by
+   * tray.tiltsStart; dropped with the problem's solutions. Empty on a puzzle without a tray.
+   */
+  otherTilts: OtherTilt[];
 }
 
 /** Everything a front end shows of the document's lists. */
@@ -1255,6 +1325,78 @@ export interface Snapshot {
 export type TrayPlacement = 'best' | 'custom';
 /** TrayPlacement's values, in the schema's order. */
 export const TRAY_PLACEMENT_VALUES = ['best', 'custom'] as const satisfies readonly TrayPlacement[];
+
+/**
+ * One of the other tilts tried (decision 0056): straight (0 down 1 over) or 1 down 1 over to 1
+ * down 6 over.
+ */
+export interface TiltSlope {
+  /**
+   * @minimum 0
+   * @maximum 1
+   */
+  down: number;
+  /**
+   * @minimum 1
+   * @maximum 6
+   */
+  over: number;
+}
+
+/**
+ * Where a tilt of the other tilts stands: not tried; under way (or ended, its result not yet taken
+ * into the document); tried to the end, its assemblies the problem's (solution.page with tilt);
+ * begun and not finished (the try was stopped or failed on it), with what it found.
+ */
+export type TiltState = 'waiting' | 'running' | 'finished' | 'stopped';
+/** TiltState's values, in the schema's order. */
+export const TILT_STATE_VALUES = ['waiting', 'running', 'finished', 'stopped'] as const satisfies readonly TiltState[];
+
+/**
+ * One of the other tilts of a tilted tray and what trying a problem's pieces there found (decision
+ * 0056): every board the tray gives at that slope (as tray.placements lists the tray's own), the
+ * problem solved on each, and the boards' assemblies as one list. An arrangement of the pieces
+ * that fits on several boards is one assembly: two are the same when one is the other moved by
+ * whole cells or turned by quarter turns in the tray's plane, and mirrored when the pieces may be
+ * turned over.
+ */
+export interface OtherTilt {
+  /**
+   * @minimum 0
+   * @maximum 1
+   */
+  down: number;
+  /**
+   * @minimum 1
+   * @maximum 6
+   */
+  over: number;
+  /** The turn of the grid at this tilt, atan2(down, over). */
+  degrees: number;
+  state: TiltState;
+  /**
+   * The assemblies found so far; of a finished tilt with atLeast false, all there are: 0 says the
+   * pieces fit no placement of the grid at this tilt.
+   * @minimum 0
+   */
+  assemblies: number;
+  /**
+   * The count may be short though the tilt is finished: more assemblies than are compared with one
+   * another were found (100,000), or the boards are not every one there is. A tilt that is not
+   * finished has found at least its count too.
+   */
+  atLeast: boolean;
+  /**
+   * The boards the tray gives at this tilt; 0 until the tilt is begun.
+   * @minimum 0
+   */
+  boards: number;
+  /**
+   * The boards tried to the end.
+   * @minimum 0
+   */
+  tried: number;
+}
 
 /**
  * The settings of a tilted tray a client may give (tray.set, tray.preview, document.new): each
@@ -1476,6 +1618,12 @@ export interface SolverSettings {
   /** A Tilted Square puzzle: Pieces may be turned over (not in the original). */
   flipPieces?: boolean;
   /**
+   * A Tilted Square puzzle: Also try other tilts (not in the original; decision 0056). The engine
+   * reads this one itself: when a solve of the problem ends finished, the pieces are tried at the
+   * other tilts of the tray (ProblemSummary.otherTilts) unless it is stored false.
+   */
+  otherTilts?: boolean;
+  /**
    * classic, crowell (sliding: the original's fast, deep or full, kept as stored and not written).
    */
   solverType?: string;
@@ -1512,6 +1660,7 @@ export interface ProblemDetail {
   triedApart: number;
   /** @minimum 0 */
   slideGrid: number;
+  otherTilts: OtherTilt[];
   parts: Part[];
   /**
    * The allowed pairs: a piece cell of color 'piece' may sit on a result cell of color 'result'.
@@ -4697,12 +4846,17 @@ export interface Methods {
   /**
    * A slice of the saved solutions, sorted: list (the stored order), assembly (found order),
    * level, moves or pieces (the original's sort buttons); descending sorts by the swapped
-   * comparison, so ties keep their order.
+   * comparison, so ties keep their order. With tilt, a slice of the assemblies kept of one of a
+   * tilted problem's other tilts (ProblemSummary.otherTilts) instead: rows without a disassembly,
+   * each id its place in that tilt's list (only solution.get with the same tilt takes it), in the
+   * order found (list, assembly) or by pieces; none for a tilt that holds no result.
+   * invalid_argument for level or moves with tilt, and for a tilt on a puzzle without a tray.
    * (solution.json)
    */
   'solution.page': {
     params: {
       problem: ProblemId;
+      tilt?: TiltSlope;
       sortBy?: 'list' | 'assembly' | 'level' | 'moves' | 'pieces';
       descending?: boolean;
       /** @minimum 0 */
@@ -4728,10 +4882,14 @@ export interface Methods {
       solutionsVersion: SolutionsVersion;
       rows: SolutionRow[];
     };
-    errors: 'not_found';
+    errors: 'not_found' | 'invalid_argument';
   };
   /**
-   * A solution: its row and the placement of every piece.
+   * A solution: its row and the placement of every piece. With tilt, an assembly kept of one of a
+   * tilted problem's other tilts (its id from solution.page with the same tilt): the placements
+   * are of the pieces' shapes as they are now, in the grid of the board it was found on, and board
+   * is that board, the tray at the tilt with a custom placement at the assembly's shift, to draw
+   * it in and to give tray.set to use it.
    * (solution.json)
    */
   'solution.get': {
@@ -4739,8 +4897,10 @@ export interface Methods {
     result: {
       row: SolutionRow;
       placements: Placement[];
+      /** Only with tilt: the board the assembly lies on. */
+      board?: Tray;
     };
-    errors: 'not_found';
+    errors: 'not_found' | 'invalid_argument';
   };
   /**
    * Removes saved solutions: one, all before or after one (in the stored order), all without a
@@ -5703,6 +5863,64 @@ export interface Methods {
     result: FitProgress;
     errors: 'not_found';
   };
+  /**
+   * Tries a problem's pieces at the other tilts of the tray (decision 0056): for each tilt in
+   * turn, every board the tray gives at that slope, the problem solved on each by the ordinary
+   * solve on a copy, and the boards' assemblies made one list (OtherTilt). What the engine starts
+   * by itself when a tilted problem's solve ends finished (SolverSettings.otherTilts), started by
+   * hand: for a problem solved with that off, or a try that was stopped. The tilts with a finished
+   * result are kept and the others tried (every one when all are finished). A job: returns at
+   * once, reports through tray.tiltsProgress and tray.tiltsEnded, stops with tray.tiltsStop; each
+   * tilt's result goes into the problem as the tilt ends (a document.changed each:
+   * ProblemSummary.otherTilts, solution.page with tilt). options are the solve's (flipPieces,
+   * threads, solver; keepAtMost and keepEach for the assemblies kept to show). Refused
+   * (invalid_state) while the problem is being solved, analyzed or tried already; invalid_argument
+   * when the problem has no pieces; unsupported on a puzzle without a tray. While it runs the
+   * document is frozen as while solving. One undo step ("Try other tilts P1", as a take-apart's):
+   * undo takes its results out and gives back those they replaced; the try the engine starts
+   * itself has none, its results go with its solve's step.
+   * (tray.json)
+   */
+  'tray.tiltsStart': {
+    params: {
+      problem: ProblemId;
+      options?: SolveOptions;
+    };
+    result: {
+      /**
+       * Tilts to try.
+       * @minimum 0
+       */
+      total: number;
+      revision: Revision;
+    };
+    errors: 'not_found' | 'invalid_argument' | 'invalid_state' | 'unsupported';
+  };
+  /**
+   * Stops a try of the other tilts; the tilts finished are kept, the one under way keeps what it
+   * found (state stopped). Does not wait: tray.tiltsEnded follows.
+   * (tray.json)
+   */
+  'tray.tiltsStop': {
+    params: {
+      problem: ProblemId;
+    };
+    result: Empty;
+    errors: 'not_found' | 'invalid_state';
+  };
+  /**
+   * Where the other tilts of a problem stand: a try running, or every tilt as the problem holds it
+   * and how the last try ended (kept until the next one starts). No tilts on a puzzle without a
+   * tray.
+   * (tray.json)
+   */
+  'tray.tiltsStatus': {
+    params: {
+      problem: ProblemId;
+    };
+    result: TiltsProgress;
+    errors: 'not_found';
+  };
 }
 
 /** Every event (notification) the engine sends. */
@@ -5874,6 +6092,23 @@ export interface Events {
   'tray.fitEnded': {
     params: FitEvent;
   };
+  /**
+   * A try of the other tilts as it goes (the one tray.tiltsStart started, or the one a finished
+   * solve started); at most four times a second.
+   * (tray.json)
+   */
+  'tray.tiltsProgress': {
+    params: TiltsEvent;
+  };
+  /**
+   * A try of the other tilts ended (through, stopped, or ended early by an error: failure says
+   * what). document.changed follows (the last tilt's result, and solving is over). The problems of
+   * a document that is replaced get one with stopped true after the replacing call's reply.
+   * (tray.json)
+   */
+  'tray.tiltsEnded': {
+    params: TiltsEvent;
+  };
 }
 
 /** The methods of the schema (engine.info's methods must be these). */
@@ -6033,6 +6268,9 @@ export const METHOD_NAMES = [
   'tray.preview',
   'tray.set',
   'tray.setWalls',
+  'tray.tiltsStart',
+  'tray.tiltsStatus',
+  'tray.tiltsStop',
 ] as const satisfies readonly (keyof Methods)[];
 
 /** The events of the schema. */
@@ -6050,6 +6288,8 @@ export const EVENT_NAMES = [
   'solve.state',
   'tray.fitEnded',
   'tray.fitProgress',
+  'tray.tiltsEnded',
+  'tray.tiltsProgress',
 ] as const satisfies readonly (keyof Events)[];
 
 /**

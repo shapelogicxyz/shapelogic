@@ -47,6 +47,7 @@ using Names = std::vector<std::pair<std::string_view, E>>;
 [[nodiscard]] const Names<mesh::MeshStyle>& meshStyleNames();
 [[nodiscard]] const Names<SolutionOrder>& sortByNames();
 [[nodiscard]] const Names<tilted::Tray::Placement>& trayPlacementNames();
+[[nodiscard]] const Names<app::TiltState>& tiltStateNames();
 [[nodiscard]] const Names<ImageFit>& imageFitNames();
 [[nodiscard]] const Names<BorderCorners>& borderCornersNames();
 [[nodiscard]] const Names<BorderMaterial>& borderMaterialNames();
@@ -78,6 +79,17 @@ using Names = std::vector<std::pair<std::string_view, E>>;
 /// Where a fit of a tray's placements stands (tray.json FitProgress without
 /// `active`: the fields a tray.fitProgress event and the status share).
 [[nodiscard]] Json placementFitJson(const app::PlacementFitProgress& f);
+/// The other tilts of a tray as a problem has them (types.json OtherTilt
+/// each; Document::otherTilts).
+[[nodiscard]] Json otherTiltsJson(const std::vector<app::TiltProgress>& tilts);
+/// Where a try of the other tilts of `problem` stands (tray.json
+/// TiltsProgress without `active`: the fields a tray.tiltsProgress event
+/// and the status share), its tilts every one of the tray's as the
+/// document has them.
+[[nodiscard]] Json tiltsJson(const app::Document& d, app::Id problem,
+                             const app::TiltFitProgress& t);
+/// A tilt read from `given` (types.json TiltSlope): one of the tilts tried.
+[[nodiscard]] RpcResult<TiltSlope> readTiltSlope(const Json& given);
 /// A tray's settings read from `given` (types.json TraySettings) over
 /// `base`: the slope in lowest terms, a new size keeping the walls inside
 /// it. An error when `given` is no object, holds a field it should not, or

@@ -11,16 +11,75 @@ already built (Tilt & tolerance); this plan adds the automatic "try every
 tilt" after a solve.
 
 ## Status
-- [ ] Stage 0: the worktree (`feature/tilted-tilts`), from main, before stage H.
-- [ ] Stage H: the other tilts, core and engine.
+- [x] Stage 0: the worktree (`feature/tilted-tilts`), 2026-12-07, made from
+  e75c9e0 (main plus the sliding Switch merge). `just build`, `just build
+  release` and `just app-install` passed there.
+- [x] Stage H: the other tilts, core and engine (2026-12-07; decision
+  0056). `core/shapelogic/model/tilt_result.h` and `Problem::otherTilts`;
+  `core/shapelogic/app/tilt_fit.{h,cpp}` (`TiltFit`, `AssemblyForms`, the
+  limit in `TiltLimits`); `TrayEdits::tiltsStart`, `tiltsStop`,
+  `tiltsProgress` and the start in `Document::poll`
+  (`document_tilted.cpp`, `document.cpp`); `<otherTilts>` in
+  `io/puzzle_file_tray.cpp`; `SolverSettings.otherTilts`,
+  `ProblemSummary.otherTilts`, `tray.tiltsStart`, `tray.tiltsStop`,
+  `tray.tiltsStatus`, `tray.tiltsProgress`, `tray.tiltsEnded`, and
+  `solution.page` and `solution.get` with `tilt`. What stage I needs is in
+  `docs/handoff/tilted-square.md` (its last section), with the fixtures'
+  times: Triple Play 0.06 s, the eight by eight tray 0.96 s (release).
+  What differs from the stage's text below:
+  - Each tilt's result goes into the problem as the tilt ends (a revision
+    each), not at the job's end. The try the document starts has no undo
+    step, its results belong to its solve's; a try by hand is one step
+    ("Try other tilts P1"), and it tries the tilts without a finished
+    result (every one when all are finished).
+  - The count is of arrangements within one board too: Triple Play's "One
+    face up" has 2 assemblies as solved at 1 down 3 over (the second the
+    first turned half around; that solve has no symmetry breaker) and 1 at
+    that tilt when tried from 1 down 2 over, on one of its six boards.
+  - The limit is on the assemblies compared, in the order found; at the
+    limit the count is the arrangements among them (the eight by eight
+    tray's straight tilt: 99,363, "at least"). "At least" also when the
+    list of a tilt's boards is not complete.
+  - The results go with any edit of the problem's pieces and any change
+    of the tray (its tilt and placement too: each changes the board), not
+    only with its width, height, walls and allowance.
+  - `<tilt>` has `finished` beside the attributes named; the summary
+    lists every other tilt, those not tried as `waiting`; `solution.get`'s
+    `board` is a whole `Tray`; `tray.tiltsStart` answers `{total,
+    revision}`.
+  - One piece of work for the core and the engine, not a commit for each
+    engine addition; the site's demo is not rebuilt (stage I's `just
+    site-demo`).
+  Tests: `tests/unit/app/test_tilt_fit.cpp` (12 cases: the form against
+  a comparison written apart, Triple Play at 1 down 3 over and set to 1
+  down 2 over with and without turning over, one list a tilt against the
+  boards solved one by one, the limit and the kept assemblies, the start
+  by hand, a stop, the switch, what drops the results, the file), one
+  model and two file cases, rows in `test_api_tables.cpp` and
+  `test_change_audit.cpp`, the contract test `tilted_tilts`. With the
+  comparison of the forms taken out four of the new cases fail (the two
+  of one list a tilt, Triple Play at 1 down 2 over, the start by hand);
+  the start after a solve showed in two existing cases (one turns the
+  switch off now, the change audit's run case waits for the try), and the
+  audit asked for the rows of the two new commands.
+  Gates (the suites the stage touches, on a machine other sessions
+  loaded): the `[app]`, `[io]`, `[model]`, `[engine]` and tilted unit
+  cases (345 cases), the new cases under ASan (17) and the threaded ones
+  under TSan (11), the tilted contract tests against both sanitizer
+  engines, `ctest --preset dev -R "^(contract|api-docs)"`, `just regress
+  --tier all` (31 of 31), `just regress-text --tier all` (134 of 134),
+  `just check`, `just check-names`, `just app-check`, `just app-test`
+  (1135 tests), the tilted e2e spec as it is (7 tests, three times): all
+  passed. Not run: `just test-all`, the whole of `just test-asan` and
+  `just test-tsan`, the rest of the e2e suite.
 - [ ] Stage I: the other tilts in the Solver.
 
 ## Who builds each stage
 
 | Stage | Work | Complexity | Model | State |
 |---|---|---|---|---|
-| 0 | The worktree and its builds | Low | Opus 5.5 High | Planned |
-| H | The other tilts: the job, the kept assemblies, the file, the engine | High: assemblies of many boards made one list without losing or doubling one | Fable 5.2 High | Planned |
+| 0 | The worktree and its builds | Low | Opus 5.5 High | Done |
+| H | The other tilts: the job, the kept assemblies, the file, the engine | High: assemblies of many boards made one list without losing or doubling one | Fable 5.2 High | Done |
 | I | The other tilts in the Solver | Medium: tabs, a second list, the 3D view at another tilt | Opus 5.5 High | Planned |
 
 The rule behind the choice: Fable for the stages where a wrong answer is
@@ -136,7 +195,8 @@ worktree of their own.
    `npm run record`. The time of each fixture measured: the e2e of
    stage I uses Triple Play, and the eight by eight fixture's run is
    noted in the handoff.
-6. **Decision record**: the next free number (0054 was the next on 2026-12-05), "Other tilts".
+6. **Decision record**: 0056, "Other tilts" (`docs/decisions/0056-other-tilts.md`;
+   0054 and 0055 went to the sliding Switch plan).
 7. **Gates.** Stage G's (`just test-all`, `just test-asan`, `just check`
    on the changed sources, the contract suite), `just app-test`.
 

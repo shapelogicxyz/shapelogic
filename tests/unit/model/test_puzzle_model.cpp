@@ -10,6 +10,7 @@
 #include "shapelogic/base/assert.h"
 #include "shapelogic/io/puzzle_file.h"
 #include "shapelogic/model/puzzle.h"
+#include "shapelogic/model/tilt_result.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -896,6 +897,82 @@ TEST_CASE("problem: exchangeParts renumbers the pieces of the solutions",
         pelikan().getProblem(0).getSavedSolution(0).getDisassembly()->movesText());
   // only neighboring parts
   REQUIRE_THROWS_AS(pr.exchangeParts(0, 2), InternalError);
+}
+
+TEST_CASE("problem: the other tilts' results are held in the tilts' order, with the solutions",
+          "[model][problem][tilted]") {
+  Puzzle p = pelikan();
+  Problem& pr = p.getProblem(0);
+  const Assembly a = pr.getSavedSolution(0).getAssembly();
+  const auto tilt = [&a](unsigned int down, unsigned int over, std::uint64_t assemblies) {
+    TiltResult r;
+    r.slope = TiltSlope{down, over};
+    r.finished = true;
+    r.boards = 3;
+    r.tried = 3;
+    r.assemblies = assemblies;
+    for (std::uint64_t n = 0; n < assemblies; n++) {
+      r.kept.push_back(TiltAssembly{a, n, 0.25, -0.5});
+    }
+    return r;
+  };
+  CHECK(pr.otherTilts().empty());
+  CHECK(pr.otherTilt(TiltSlope{1, 4}) == nullptr);
+  const std::size_t bare = pr.solutionBytes();
+
+  // set in any order, held in kOtherTilts'; a tilt set again is replaced
+  pr.setOtherTilt(tilt(1, 4, 2));
+  pr.setOtherTilt(tilt(0, 1, 0));
+  pr.setOtherTilt(tilt(1, 6, 1));
+  pr.setOtherTilt(tilt(1, 1, 0));
+  REQUIRE(pr.otherTilts().size() == 4);
+  CHECK(pr.otherTilts()[0].slope == TiltSlope{0, 1});
+  CHECK(pr.otherTilts()[1].slope == TiltSlope{1, 1});
+  CHECK(pr.otherTilts()[2].slope == TiltSlope{1, 4});
+  CHECK(pr.otherTilts()[3].slope == TiltSlope{1, 6});
+  pr.setOtherTilt(tilt(1, 4, 3));
+  REQUIRE(pr.otherTilts().size() == 4);
+  REQUIRE(pr.otherTilt(TiltSlope{1, 4}) != nullptr);
+  CHECK(pr.otherTilt(TiltSlope{1, 4})->assemblies == 3);
+  CHECK(pr.otherTilt(TiltSlope{1, 4}) == &pr.otherTilts()[2]);
+  pr.clearOtherTilt(TiltSlope{1, 1});
+  pr.clearOtherTilt(TiltSlope{1, 5});  // has none: nothing
+  REQUIRE(pr.otherTilts().size() == 3);
+  CHECK(pr.otherTilt(TiltSlope{1, 1}) == nullptr);
+  // they count with the solutions' bytes
+  CHECK(pr.solutionBytes() > bare + (4 * sizeof(TiltAssembly)));
+  const std::vector<TiltResult> held = pr.otherTilts();
+
+  // a copy without the solutions is without them; a swap leaves them
+  // where they are; copied with the solutions
+  Problem without = pr.copyWithoutSolutions();
+  CHECK(without.otherTilts().empty());
+  CHECK(pr.otherTilts() == held);
+  pr.setName("renamed");
+  pr.swapButSolutions(without);
+  CHECK(pr.getName() != "renamed");
+  CHECK(pr.otherTilts() == held);
+  CHECK(without.otherTilts().empty());
+  without.copySolutionsFrom(pr);
+  CHECK(without.otherTilts() == held);
+  // a plain copy has them
+  const Problem copy = pr;
+  CHECK(copy.otherTilts() == held);
+
+  // two parts changed places: the kept assemblies' pieces with them
+  pr.exchangeParts(1, 2);
+  const Assembly& after = pr.otherTilt(TiltSlope{1, 4})->kept[1].assembly;
+  CHECK(after.getX(1) == a.getX(2));
+  CHECK(after.getX(2) == a.getX(1));
+  CHECK(after == pr.getSavedSolution(0).getAssembly());
+
+  // gone with the solutions
+  pr.removeAllSolutions();
+  CHECK(pr.otherTilts().empty());
+  // and one by one
+  pr.setOtherTilt(tilt(1, 2, 1));
+  pr.clearOtherTilts();
+  CHECK(pr.otherTilts().empty());
 }
 
 // ---- solution -------------------------------------------------------------------

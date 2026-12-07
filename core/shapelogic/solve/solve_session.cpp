@@ -116,6 +116,12 @@ bool storedFlipPieces(const Problem& problem) {
   return flip == stored.end() || flip->second != "0";
 }
 
+bool storedOtherTilts(const Problem& problem) {
+  const auto& stored = problem.getSolverOptions();
+  const auto tilts = stored.find("otherTilts");
+  return tilts == stored.end() || tilts->second != "0";
+}
+
 SolveSetup solveSetup(const Puzzle& puzzle, const Problem& problem, MatrixOptions base,
                       SolverType solver, const SetupFlags& flags) {
   SolveSetup setup{std::move(base), solver};

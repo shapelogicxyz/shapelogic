@@ -436,6 +436,11 @@ void Problem::exchangeParts(unsigned int partId1, unsigned int partId2) {
       for (Solution& sol : solutions_) {
         sol.exchangeShape(p1Start + i, p1Start + j);
       }
+      for (TiltResult& tilt : otherTilts_) {
+        for (TiltAssembly& kept : tilt.kept) {
+          kept.assembly.exchangeShape(p1Start + i, p1Start + j);
+        }
+      }
 
       // pos[i] = i would follow, but that field is not looked at again
       pos[j] = pos[i];
@@ -560,6 +565,8 @@ void Problem::editProblem() {
   // the solutions may lose pieces or go (setShapeMinimum / Maximum,
   // exchangeParts): the list is read as changed
   touchSolutions();
+  // what the other tilts found was these pieces' as they were
+  otherTilts_.clear();
   if (state_ == ProblemState::Solving || state_ == ProblemState::Solved) {
     makeUnknown();
   }
@@ -591,6 +598,7 @@ void Problem::removeAllSolutions() {
   sortedBy_ = -1;
   solutionsWithRotations_ = false;
   pending_.clear();
+  otherTilts_.clear();
   assemblerState_.clear();
   state_ = ProblemState::Unsolved;
   numAssemblies_ = 0;
@@ -603,6 +611,40 @@ void Problem::removeAllSolutions() {
   slideLevelMs_.clear();
 }
 
+// ---- the other tilts ------------------------------------------------------------
+
+namespace {
+
+/// A tilt's place in kOtherTilts' order: straight first, then by `over`.
+unsigned int tiltOrder(TiltSlope slope) { return slope.down == 0 ? 0 : slope.over; }
+
+}  // namespace
+
+const TiltResult* Problem::otherTilt(TiltSlope slope) const {
+  for (const TiltResult& t : otherTilts_) {
+    if (t.slope == slope) {
+      return &t;
+    }
+  }
+  return nullptr;
+}
+
+void Problem::setOtherTilt(TiltResult result) {
+  auto at = otherTilts_.begin();
+  while (at != otherTilts_.end() && tiltOrder(at->slope) < tiltOrder(result.slope)) {
+    ++at;
+  }
+  if (at != otherTilts_.end() && at->slope == result.slope) {
+    *at = std::move(result);
+  } else {
+    otherTilts_.insert(at, std::move(result));
+  }
+}
+
+void Problem::clearOtherTilt(TiltSlope slope) {
+  std::erase_if(otherTilts_, [slope](const TiltResult& t) { return t.slope == slope; });
+}
+
 // ---- solutions ------------------------------------------------------------------
 
 Problem Problem::copyWithoutSolutions() {
@@ -612,14 +654,20 @@ Problem Problem::copyWithoutSolutions() {
     Problem& p;
     std::vector<Solution> solutions;
     std::vector<PendingAssembly> pending;
+    std::vector<TiltResult> otherTilts;
     explicit Aside(Problem& problem)
-        : p(problem), solutions(std::move(problem.solutions_)), pending(std::move(problem.pending_)) {
+        : p(problem),
+          solutions(std::move(problem.solutions_)),
+          pending(std::move(problem.pending_)),
+          otherTilts(std::move(problem.otherTilts_)) {
       p.solutions_.clear();
       p.pending_.clear();
+      p.otherTilts_.clear();
     }
     ~Aside() {
       p.solutions_ = std::move(solutions);
       p.pending_ = std::move(pending);
+      p.otherTilts_ = std::move(otherTilts);
     }
     Aside(const Aside&) = delete;
     Aside& operator=(const Aside&) = delete;
@@ -637,6 +685,7 @@ void Problem::swapButSolutions(Problem& other) {
   std::swap(sortedBy_, other.sortedBy_);
   std::swap(sortedUpTo_, other.sortedUpTo_);
   std::swap(pending_, other.pending_);
+  std::swap(otherTilts_, other.otherTilts_);
 }
 
 void Problem::copySolutionsFrom(const Problem& from) {
@@ -646,6 +695,7 @@ void Problem::copySolutionsFrom(const Problem& from) {
   sortedBy_ = from.sortedBy_;
   sortedUpTo_ = from.sortedUpTo_;
   pending_ = from.pending_;
+  otherTilts_ = from.otherTilts_;
 }
 
 std::size_t Problem::solutionBytes() const {
@@ -655,6 +705,9 @@ std::size_t Problem::solutionBytes() const {
   }
   for (const PendingAssembly& p : pending_) {
     bytes += sizeof(PendingAssembly) + p.assembly.placementCount() * sizeof(Placement);
+  }
+  for (const TiltResult& t : otherTilts_) {
+    bytes += t.byteEstimate();
   }
   return bytes;
 }

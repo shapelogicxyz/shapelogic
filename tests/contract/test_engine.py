@@ -3058,6 +3058,8 @@ def tilted_tray(e):
           "the pieces have the board's size")
     for s in pieces:
         e.call("problem.setPieceCount", {"problem": p, "shape": s, "min": 1, "max": 1})
+    # the other tilts are tilted_tilts' matter: off, a finished solve starts nothing
+    e.call("problem.setSolverSettings", {"problem": p, "settings": {"otherTilts": False}})
 
     # off the whole cells an edit changes nothing
     cut = [[k % x, k // x, 0] for k in range(x * y) if tray["cells"][k] != "w"]
@@ -3133,6 +3135,7 @@ def tilted_tray(e):
         problem = made["problems"][0]["id"]
         for art in arts:
             e.call("problem.setPieceCount", {"problem": problem, "shape": draw(art, tray), "min": 1, "max": 1})
+        e.call("problem.setSolverSettings", {"problem": problem, "settings": {"otherTilts": False}})
         start = len(e.events)
         e.call("solve.start", {"problem": problem, "options": {}})
         check(wait_state(e, problem, ("finished", "error"), start) == "finished", "the tray solved")
@@ -3210,6 +3213,8 @@ def tilted_placements(e):
     e.fails("tray.fitPlacements", {"problem": p}, "invalid_argument")  # no pieces yet
     for art in ("_#___###_#__##__", "_#___#___#####__", "_#___#####___#__"):
         e.call("problem.setPieceCount", {"problem": p, "shape": draw(art, tray), "min": 1, "max": 1})
+    # the other tilts are tilted_tilts' matter: off, a finished solve starts nothing
+    e.call("problem.setSolverSettings", {"problem": p, "settings": {"otherTilts": False}})
     start = len(e.events)
     e.call("solve.start", {"problem": p, "options": {}})
     check(wait_state(e, p, ("finished", "error"), start) == "finished", "solved")
@@ -3293,6 +3298,234 @@ def tilted_placements(e):
     e.call("document.new", {"grid": "bricks"})
     gone = e.wait_event("tray.fitEnded", lambda q: q["problem"] == p, start=start)
     check(gone["stopped"], "the fit ended with its document")
+
+
+# The twelve pentominoes and a square of four: 64 cells, which fill a
+# straight 8 by 8 tray in 16146 ways that take a solve minutes to list.
+PENTOMINOES = (
+    ((1, 0), (2, 0), (0, 1), (1, 1), (1, 2)), ((0, 0), (1, 0), (2, 0), (3, 0), (4, 0)),
+    ((0, 0), (1, 0), (2, 0), (3, 0), (0, 1)), ((0, 0), (1, 0), (1, 1), (2, 1), (3, 1)),
+    ((0, 0), (1, 0), (0, 1), (1, 1), (0, 2)), ((0, 0), (1, 0), (2, 0), (1, 1), (1, 2)),
+    ((0, 0), (2, 0), (0, 1), (1, 1), (2, 1)), ((0, 0), (0, 1), (0, 2), (1, 2), (2, 2)),
+    ((0, 0), (0, 1), (1, 1), (1, 2), (2, 2)), ((1, 0), (0, 1), (1, 1), (2, 1), (1, 2)),
+    ((0, 0), (1, 0), (2, 0), (3, 0), (1, 1)), ((0, 0), (1, 0), (1, 1), (1, 2), (2, 2)),
+    ((0, 0), (1, 0), (0, 1), (1, 1)))
+
+
+@test
+def tilted_tilts(e):
+    """The other tilts of a tilted tray (decision 0056, stage H of
+    docs/PLAN_REVIEW/TILTED-SQUARE-DEEP-CHECKS.md): when a tilted problem's
+    solve ends finished the engine tries its pieces at the six other tilts,
+    on every board of each. Triple Play fits at 1 down 3 over only."""
+    slopes = lambda tilts: [(t["down"], t["over"]) for t in tilts]  # noqa: E731
+    others_of_13 = [(0, 1), (1, 1), (1, 2), (1, 4), (1, 5), (1, 6)]
+
+    # only a tilted puzzle has other tilts
+    e.call("document.new", {"grid": "bricks"})
+    plain = e.call("problem.create")["problem"]
+    e.fails("tray.tiltsStart", {"problem": plain}, "unsupported")
+    e.fails("solution.page", {"problem": plain, "tilt": {"down": 1, "over": 2}}, "invalid_argument")
+    check(e.call("problem.get", {"problem": plain})["otherTilts"] == [], "a brick problem has none")
+    idle = e.call("tray.tiltsStatus", {"problem": plain})
+    check(not idle["active"] and idle["tilts"] == [] and idle["total"] == 0, f"nor a status {idle}")
+
+    # Triple Play as its file has it: solved, and no other tilt tried yet
+    snap = e.call("document.open", {"path": str(FIXTURES / "tilted" / "TriplePlay.xmpuzzle")})
+    p, q = [x["id"] for x in snap["problems"]]
+    waiting = snap["problems"][0]["otherTilts"]
+    check(slopes(waiting) == others_of_13
+          and all(t["state"] == "waiting" and t["assemblies"] == 0 and t["boards"] == 0 and t["tried"] == 0
+                  and not t["atLeast"] for t in waiting), f"six tilts wait {waiting}")
+    check(waiting[0]["degrees"] == 0 and abs(waiting[1]["degrees"] - 45) < 1e-9
+          and abs(waiting[2]["degrees"] - 26.565) < 0.001, "each tilt's angle")
+    check(e.call("problem.get", {"problem": p})["otherTilts"] == waiting, "the detail has them too")
+    idle = e.call("tray.tiltsStatus", {"problem": p})
+    check(not idle["active"] and not idle["stopped"] and idle["failure"] is None and idle["done"] == 0
+          and idle["total"] == 6 and idle["tilts"] == waiting, f"the status before {idle}")
+    e.fails("tray.tiltsStop", {"problem": p}, "invalid_state")
+    e.fails("tray.tiltsStart", {"problem": "p999"}, "not_found")
+    e.fails("tray.tiltsStatus", {"problem": "p999"}, "not_found")
+    e.fails("tray.tiltsStop", {"problem": "p999"}, "not_found")
+
+    # solved: its end starts the other tilts, and every one is tried to
+    # its end with no assembly
+    start = len(e.events)
+    e.call("solve.start", {"problem": p, "options": {}})
+    check(wait_state(e, p, ("finished", "error"), start) == "finished", "solved")
+    end = e.wait_event("tray.tiltsEnded", lambda m: m["problem"] == p, start=start)
+    check(end["total"] == 6 and end["done"] == 6 and not end["stopped"] and end["failure"] is None,
+          f"the try's end {end}")
+    check(slopes(end["tilts"]) == others_of_13
+          and all(t["state"] == "finished" and t["assemblies"] == 0 and not t["atLeast"]
+                  and t["tried"] == t["boards"] for t in end["tilts"]), f"no other tilt takes the pieces {end}")
+    check([t["boards"] for t in end["tilts"]] == [1, 3, 4, 9, 10, 12], "every board of each tilt")
+    e.drain()
+    snap = e.call("document.get")
+    check(not snap["solving"] and snap["dirty"], "the try is over, and the document changed")
+    check(snap["problems"][0]["otherTilts"] == end["tilts"] and snap["problems"][0]["assemblies"] == 1
+          and snap["problems"][1]["otherTilts"] == waiting, "the problem holds them, the other problem none")
+    status = e.call("tray.tiltsStatus", {"problem": p})
+    check(not status["active"] and not status["stopped"] and status["done"] == 6
+          and status["tilts"] == end["tilts"], f"the status after {status}")
+    # a tilt without an assembly has an empty page; the problem's own list is as it was
+    page = e.call("solution.page", {"problem": p, "tilt": {"down": 1, "over": 2}})
+    check(page["total"] == 0 and page["rows"] == [], f"an empty page {page}")
+    check(e.call("solution.page", {"problem": p})["total"] == 1, "the solve's own assembly")
+    e.fails("solution.page", {"problem": p, "tilt": {"down": 1, "over": 2}, "sortBy": "level"}, "invalid_argument")
+    e.fails("solution.page", {"problem": p, "tilt": {"down": 1, "over": 2}, "sortBy": "moves"}, "invalid_argument")
+    e.fails("solution.page", {"problem": p, "tilt": {"down": 2, "over": 3}}, "invalid_params")
+    e.fails("solution.get", {"problem": p, "solution": "sol1", "tilt": {"down": 1, "over": 2}}, "not_found")
+    # saved with the problem, and there again when the file is opened
+    data = e.call("document.saveBytes")["data"]
+    check(b"<otherTilts>" in base64.b64decode(data), "the file has them")
+    again = e.call("document.openBytes", {"data": data})
+    check(again["problems"][0]["otherTilts"] == end["tilts"], "the same from the file")
+    p, q = [x["id"] for x in again["problems"]]
+
+    # the tray set to 1 down 2 over: the results go with the solutions, and
+    # the tilts are others
+    e.call("tray.set", {"tray": {"over": 2, "down": 1}})
+    snap = e.call("document.get")
+    tray = snap["tray"]
+    others_of_12 = [(0, 1), (1, 1), (1, 3), (1, 4), (1, 5), (1, 6)]
+    check(slopes(snap["problems"][0]["otherTilts"]) == others_of_12
+          and all(t["state"] == "waiting" for t in snap["problems"][0]["otherTilts"]), "the results went with the tilt")
+    # one face up (the pieces not turned over): no assembly there, and one at 1 down 3 over
+    start = len(e.events)
+    e.call("solve.start", {"problem": q, "options": {"flipPieces": False}})
+    check(wait_state(e, q, ("finished", "error"), start) == "finished", "solved at 1 down 2 over")
+    told = e.wait_event("tray.tiltsEnded", lambda m: m["problem"] == q, start=start)
+    e.drain()
+    check(e.call("problem.get", {"problem": q})["assemblies"] == 0, "no assembly at 1 down 2 over")
+    check(slopes(told["tilts"]) == others_of_12 and told["done"] == 6
+          and [t["assemblies"] for t in told["tilts"]] == [0, 0, 1, 0, 0, 0]
+          and all(t["state"] == "finished" and t["tried"] == t["boards"] for t in told["tilts"]),
+          f"the pieces fit at 1 down 3 over {told}")
+    # (on its board the solve lists that arrangement twice, the second the
+    # first turned half around: the tilt has it once)
+    at13 = {"down": 1, "over": 3}
+    page = e.call("solution.page", {"problem": q, "tilt": at13})
+    check(page["total"] == 1 and len(page["rows"]) == 1 and page["disassembled"] == 0, f"its page {page}")
+    row = page["rows"][0]
+    check(row["index"] == 0 and row["assembly"] == 0 and row["pieces"] == 3 and row["disassembly"] == "none"
+          and row["moves"] is None and row["movesText"] is None, f"its row {row}")
+    check(e.call("solution.page", {"problem": q, "tilt": at13, "sortBy": "pieces", "descending": True})["rows"]
+          == [row], "by the pieces")
+    got = e.call("solution.get", {"problem": q, "solution": row["id"], "tilt": at13})
+    board = got["board"]
+    check(got["row"] == row and len(got["placements"]) == 3 and all(x["placed"] for x in got["placements"]),
+          f"the assembly {got['placements']}")
+    check(board["over"] == 3 and board["down"] == 1 and board["placement"] == "custom"
+          and board["width"] == 6 and board["allowance"] == tray["allowance"] and board["walls"] == tray["walls"]
+          and abs(board["degrees"] - 18.435) < 0.001 and len(board["corners"]) == 4
+          and len(board["wallPolygons"]) == 2 and board["cells"].count("w") == board["whole"] == 24,
+          f"the board it lies on {board}")
+    e.fails("solution.get", {"problem": q, "solution": "sol2", "tilt": at13}, "not_found")
+    e.fails("solution.get", {"problem": q, "solution": row["id"], "tilt": {"down": 1, "over": 4}}, "not_found")
+
+    # that tilt used: the tray set to it at the assembly's board, where a
+    # solve finds the assembly; one step back
+    rev = e.call("tray.set", {"tray": {"over": 3, "down": 1, "placement": "custom",
+                                       "shiftX": board["shiftX"], "shiftY": board["shiftY"]}})["revision"]
+    changed_event(e, rev)
+    used = e.call("document.get")["tray"]
+    check({k: used[k] for k in ("over", "down", "placement", "whole", "cells", "box")}
+          == {k: board[k] for k in ("over", "down", "placement", "whole", "cells", "box")}, "the board is the tray's")
+    e.call("problem.setSolverSettings", {"problem": q, "settings": {"flipPieces": False, "otherTilts": False}})
+    start = len(e.events)
+    e.call("solve.start", {"problem": q, "options": {"flipPieces": False}})
+    check(wait_state(e, q, ("finished", "error"), start) == "finished", "solved at the tilt used")
+    e.drain()
+    own = e.call("solution.page", {"problem": q})
+    placed = [e.call("solution.get", {"problem": q, "solution": r["id"]})["placements"] for r in own["rows"]]
+    # (its placements are not the tilt's: the tray's change laid the
+    # pieces' cells in the new board's box, and a placement is of a shape's
+    # cells as they are)
+    check(own["total"] == 2 and all(len(x) == 3 for x in placed), "the solve at the tilt used finds the assembly")
+    check("board" not in e.call("solution.get", {"problem": q, "solution": own["rows"][0]["id"]}),
+          "a solution of the problem's own has no board")
+    # the switch was off for that solve: nothing ran
+    snap = e.call("document.get")
+    check(not snap["solving"] and all(t["state"] == "waiting" for t in snap["problems"][1]["otherTilts"])
+          and e.call("problem.get", {"problem": q})["solverSettings"]["otherTilts"] is False,
+          "with the switch off a finished solve starts nothing")
+    # started by hand then: the solutions stay, the try is a revision of its own
+    start = len(e.events)
+    r = e.call("tray.tiltsStart", {"problem": q, "options": {"flipPieces": False}})
+    check(r["total"] == 6, f"six tilts to try {r}")
+    ev = changed_event(e, r["revision"])
+    check("problems" in ev["what"] and ev["problems"] == [q], f"the start's event {ev}")
+    hand = e.wait_event("tray.tiltsEnded", lambda m: m["problem"] == q, start=start)
+    e.drain()
+    check(hand["done"] == 6 and not hand["stopped"] and slopes(hand["tilts"]) == others_of_13
+          and all(t["assemblies"] == 0 for t in hand["tilts"]), f"by hand {hand}")
+    check(e.call("solution.page", {"problem": q})["total"] == 2, "the solutions are still there")
+    # one undo step, as a take-apart's: undone the tilts wait again, redone they are back
+    check(e.call("edit.history")["undo"][-1] == "Try other tilts P2", "the try's step")
+    e.call("edit.undo")
+    check(all(t["state"] == "waiting" for t in e.call("problem.get", {"problem": q})["otherTilts"])
+          and e.call("solution.page", {"problem": q})["total"] == 2, "undone: the solutions without the tilts")
+    e.call("edit.redo")
+    check(e.call("problem.get", {"problem": q})["otherTilts"] == hand["tilts"], "redone")
+    # all six are finished: by hand again, every one is tried again
+    start = len(e.events)
+    check(e.call("tray.tiltsStart", {"problem": q})["total"] == 6, "every tilt again")
+    e.wait_event("tray.tiltsEnded", lambda m: m["problem"] == q, start=start)
+    e.drain()
+    # Reset drops them with the solutions
+    e.call("solve.reset", {"problem": q})
+    check(all(t["state"] == "waiting" for t in e.call("problem.get", {"problem": q})["otherTilts"]),
+          "reset: the tilts wait again")
+
+    # A long try, told as it goes, the document frozen meanwhile, stopped:
+    # the pentominoes on an 8 by 8 tray at 1 down 2 over. They do not fit
+    # its 45 cells; the straight tray, the first tilt tried, takes them in
+    # more ways than the try lists before it is stopped.
+    snap = e.call("document.new", {"grid": "bricks", "tray": {"size": 8, "over": 2, "down": 1}})
+    p = snap["problems"][0]["id"]
+    x, y = snap["tray"]["box"]
+    whole = {(k % x, k // x) for k in range(x * y) if snap["tray"]["cells"][k] == "w"}
+    for cells in PENTOMINOES:
+        at = next([(ox + cx, oy + cy) for cx, cy in cells] for oy in range(y) for ox in range(x)
+                  if all((ox + cx, oy + cy) in whole for cx, cy in cells))
+        shape = e.call("shape.create")["shape"]
+        e.call("shape.setCells", {"shape": shape, "tool": "fixed", "cells": [[ax, ay, 0] for ax, ay in at]})
+        e.call("problem.setPieceCount", {"problem": p, "shape": shape, "min": 1, "max": 1})
+    start = len(e.events)
+    r = e.call("tray.tiltsStart", {"problem": p, "options": {"threads": 2}})
+    check(r["total"] == 6, "six tilts")
+    told = e.wait_event("tray.tiltsProgress",
+                        lambda m: m["problem"] == p and m["tilts"][0]["state"] == "running" and m["tilts"][0]["boards"],
+                        start=start)
+    check(told["done"] == 0 and told["total"] == 6 and 0 <= told["current"] <= 1 and not told["stopped"]
+          and told["tilts"][0]["boards"] == 1 and told["tilts"][0]["tried"] == 0
+          and (told["tilts"][0]["down"], told["tilts"][0]["over"]) == (0, 1)
+          and all(t["state"] == "waiting" for t in told["tilts"][1:]), f"the progress {told}")
+    status = e.call("tray.tiltsStatus", {"problem": p})
+    check(status["active"] and status["tilts"][0]["state"] == "running", f"active {status}")
+    check(e.call("document.get")["solving"], "the document is frozen")
+    e.fails("tray.set", {"tray": {"over": 3}}, "invalid_state")
+    e.fails("tray.tiltsStart", {"problem": p}, "invalid_state")
+    e.fails("tray.fitPlacements", {"problem": p}, "invalid_state")
+    e.fails("solve.start", {"problem": p}, "invalid_state")
+    e.call("tray.tiltsStop", {"problem": p})
+    end = e.wait_event("tray.tiltsEnded", lambda m: m["problem"] == p, start=start)
+    check(end["stopped"] and end["done"] == 0 and end["failure"] is None
+          and end["tilts"][0]["state"] == "stopped" and end["tilts"][0]["tried"] == 0
+          and not end["tilts"][0]["atLeast"]
+          and all(t["state"] == "waiting" for t in end["tilts"][1:]), f"stopped {end}")
+    e.drain()
+    snap = e.call("document.get")
+    check(not snap["solving"] and snap["problems"][0]["otherTilts"] == end["tilts"], "the stopped tilt is the problem's")
+    status = e.call("tray.tiltsStatus", {"problem": p})
+    check(not status["active"] and status["stopped"] and status["tilts"] == end["tilts"], f"the status after {status}")
+    # carried on by hand (the stopped tilt and those after it), and ended by a new document
+    start = len(e.events)
+    check(e.call("tray.tiltsStart", {"problem": p, "options": {"threads": 2}})["total"] == 6, "all six again")
+    e.call("document.new", {"grid": "bricks"})
+    gone = e.wait_event("tray.tiltsEnded", lambda m: m["problem"] == p, start=start)
+    check(gone["stopped"], "the try ended with its document")
 
 
 def hook_box(e, side, hooks):

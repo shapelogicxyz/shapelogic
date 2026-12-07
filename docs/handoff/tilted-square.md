@@ -1,10 +1,13 @@
-# Handoff: the Tilted Square mode, stages A to G
+# Handoff: the Tilted Square mode, stages A to H
 
 The stages of [docs/PLAN_FINISHED/TILTED-SQUARE-PLAN.md](../PLAN_FINISHED/TILTED-SQUARE-PLAN.md),
 decision 0045. A to E (geometry, document and engine, front end, drawing,
 rectangular trays) are described in the plan's Status and in
 docs/ARCHITECTURE.md; this note is Stage F's (fixture, guide and finish)
-and, at its end, Stage G's (every placement), the last of the plan.
+and, at its end, Stage G's (every placement), the last of the plan. Stage H
+(the other tilts, core and engine) is the first of
+[docs/PLAN_REVIEW/TILTED-SQUARE-DEEP-CHECKS.md](../PLAN_REVIEW/TILTED-SQUARE-DEEP-CHECKS.md),
+decision 0056; its note is the last section.
 
 ## Done (Stage F)
 
@@ -256,3 +259,111 @@ All on 2026-11-23, after the last change, one after the other:
   placement in use no other board has more cells, so nothing is missed
   there; with a custom placement of fewer cells, Placements… in Tilt &
   tolerance is the way.
+
+## Done (Stage H: the other tilts, core and engine; 2026-12-07)
+
+Decision 0056 says what was built and why; this is what stage I, the
+Solver's part, needs to know.
+
+### What a client sees
+- A tilted problem's summary and detail carry `otherTilts`: every other
+  tilt of the tray in order (straight, 1:1 to 1:6, without the tray's
+  own), each `waiting`, `running`, `finished` or `stopped`, with
+  `assemblies`, `atLeast`, `boards`, `tried`, `degrees`. `[]` on a puzzle
+  without a tray. A problem from a file made before this, or solved
+  before it, has six tilts waiting.
+- After `solve.state` `finished` of a tilted problem whose stored
+  `otherTilts` setting is not off, the engine starts the try in the poll
+  that takes the solve in. The `document.changed` of the solve's results
+  then comes with `solving` still true and the tilts `running` or
+  `waiting`; `tray.tiltsProgress` follows at most four times a second (the
+  first at once), a `document.changed` as each tilt ends, and
+  `tray.tiltsEnded` at the end. A quick try (Triple Play) may end before
+  any progress event.
+- While it runs the document is frozen as while solving: edits, undo, a
+  new solve of that problem, a fit and `document.save` answer
+  `invalid_state` (a solve or a fit of that problem with a message that
+  names the other tilts; the rest with "a problem is being solved: pause
+  it first", as during a fit or a take-apart). `tray.tiltsStop` ends it. The Solver must show the try and its Stop from the moment the
+  solve ends, or an edit right after a solve is refused without a reason
+  in sight. The front end as it is shows neither.
+- `tray.tiltsStart` is the try by hand: `{total, revision}`, one undo
+  step ("Try other tilts P1"). The try the engine starts has no step of
+  its own: undo of the solve takes the tilts out with the solutions.
+- `solution.page` with `tilt: {down, over}` lists a tilt's kept
+  assemblies (`sortBy` `list`, `assembly` or `pieces`; `level` and
+  `moves` are refused); a row's `id` is its place in that list (`sol1`…)
+  and is good for `solution.get` with the same `tilt` only.
+  `solution.get` with `tilt` adds `board`, a whole `Tray` as
+  `Snapshot.tray` is: the tray at that tilt with `placement` `custom` at
+  the assembly's shift. The placements are of the shapes as they are now,
+  in that board's grid, so the pieces' own meshes draw it. "Use this
+  tilt" is `tray.set` with the board's `over`, `down`, `placement`,
+  `shiftX`, `shiftY`.
+- A tilt's count is of arrangements. A solve whose symmetry breaker is
+  off lists an arrangement twice on a board that lies on itself turned
+  half around: Triple Play's "One face up" has 2 assemblies on the tray's
+  own tab and 1 at 1 down 3 over when tried from 1 down 2 over. The two
+  numbers are not the same count, and the tabs should not suggest they
+  are.
+
+### The fixtures' times (release build, 2026-12-07, a loaded machine)
+- `TriplePlay.xmpuzzle`, both problems, and `OtherDiagonal.xmpuzzle`: the
+  six other tilts (1, 3, 4, 9, 10 and 12 boards) in 0.06 s, every one
+  finished with no assembly. 0.16 s in the dev build.
+- `EightByEight.xmpuzzle`: 0.96 s (4.5 s in the dev build). Its straight
+  tilt holds more than the limit: 99,363 arrangements among the 100,000
+  assemblies compared, "at least", 0 of 1 boards tried to the end; the
+  five others (1, 3, 5, 8 and 10 boards) take no pieces.
+- Triple Play set to 1 down 2 over: no assembly there, one at 1 down 3
+  over on one of its six boards, none at the other five.
+
+### What changed beside the new code
+- `make_fixtures.py` turns the switch off while it solves and stores the
+  settings without it after, so the fixtures are made as before (checked:
+  made again, only the uids, `timeMs` and the order of two solutions
+  differ; the fixtures in the tree are the old ones).
+- Tests that solve a tilted problem and then go on at once either turn
+  the stored setting off (`test_document_tilted.cpp`, the contract tests
+  `tilted_tray` and `tilted_placements`) or wait for `tray.tiltsEnded`
+  (`web/tests/engine/tilted.test.ts`). The change audit's run case waits
+  until nothing runs and a poll takes nothing in.
+- The site's demo (the engine as WebAssembly) is not rebuilt: stage I's
+  `just site-demo` does that.
+
+### Gates (Stage H)
+The suites the stage touches, on a machine other sessions loaded; all
+passed.
+- Unit, dev build: the `[app]`, `[io]`, `[model]`, `[engine]` and tilted
+  cases, 345 cases (the 15 new ones among them: 12 in
+  `tests/unit/app/test_tilt_fit.cpp`, one in `test_puzzle_model.cpp`, two
+  in `test_roundtrip.cpp`). With the comparison of the forms taken out of
+  `TiltFit`, four of the new cases fail.
+- The new cases and the two changed ones under ASan (17 cases), the
+  threaded ones under TSan (11 cases, no report), and the contract tests
+  `tilted_tilts`, `tilted_tray` and `tilted_placements` against both
+  sanitizer engines.
+- `ctest --preset dev -R "^(contract|api-docs)"`, `just regress --tier
+  all` (31 of 31), `just regress-text --tier all` (134 of 134), `just
+  check` (232 files), `just check-names`, `just app-check`, `just
+  app-test` (91 files, 1135 tests).
+- `web/tests/e2e/tilted.e2e.ts` as it is, three times (7 tests): the
+  tries its solves start are over before the spec goes on (0.06 s), which
+  is luck, not a rule; stage I's Solver must wait for the try. The first
+  run in this worktree failed at launch: `npm ci` had left out Electron's
+  binary, and the five apps starting at once each tried to download it.
+  It is installed now.
+- Not run: `just test-all`, the whole of `just test-asan` and `just
+  test-tsan`, the rest of the e2e suite, `just site-demo`.
+
+### Known issues (Stage H)
+- The limit of 100,000 assemblies compared is written in the code
+  (`TiltLimits`), not a setting. A problem with very many assemblies at
+  several tilts keeps the document frozen for up to six such tilts after
+  each solve.
+- A stop is not instant: the tilt under way first compares what its board
+  had found (at most the limit).
+- A board and its mirror image are both solved even when the pieces may
+  be turned over; the one list removes what that finds twice.
+- The CLI does not try the other tilts, and the tray's own tilt is not
+  tried on its other placements: both are left for the review of stage I.

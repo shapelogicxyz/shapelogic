@@ -2,15 +2,20 @@
 #pragma once
 
 // A Tilted Square puzzle's board and the pieces on it (internal to
-// document*.cpp and placement_fit.cpp; defined in document_tilted.cpp):
-// apart from the undo steps of document_internal.h, so the background fit
-// needs only these.
+// document*.cpp, placement_fit.cpp and tilt_fit.cpp; defined in
+// document_tilted.cpp): apart from the undo steps of document_internal.h,
+// so the background jobs need only these.
 
 #include "shapelogic/grid/voxel.h"
 #include "shapelogic/model/tilted_tray.h"
+#include "shapelogic/solve/solve_session.h"
 
 #include <memory>
 #include <optional>
+
+namespace sl {
+class Puzzle;
+}  // namespace sl
 
 namespace sl::app {
 
@@ -40,5 +45,19 @@ struct TrayFit {
 [[nodiscard]] std::optional<TrayFit> fitToTray(const Voxel& piece,
                                                std::optional<tilted::Point> want,
                                                const tilted::Layout& lay);
+
+// What the jobs that solve a problem board by board share (PlacementFit,
+// TiltFit): each works on a puzzle of its own whose shape 0 is the board
+// and whose problem 0 is the problem.
+
+/// Makes the scratch puzzle's board the one `tray` gives at the shift of
+/// `at` (a custom placement there), in place of the last one's, and drops
+/// what the last solve left in its problem. The pieces stay as they are: a
+/// piece needs no board's grid to be solved.
+void setScratchBoard(Puzzle& scratch, tilted::Tray tray, const tilted::Placed& at);
+/// True when a solve's failure only says that the board takes no pieces: it
+/// has fewer cells than they have, or a piece fits nowhere on it. An error
+/// to a solve; to a job a board with no assembly, and the next one is tried.
+[[nodiscard]] bool boardTakesNone(const SolveFailure& why);
 
 }  // namespace sl::app

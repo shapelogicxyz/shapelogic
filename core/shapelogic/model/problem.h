@@ -16,6 +16,7 @@
 #include "shapelogic/model/slide_marks.h"
 #include "shapelogic/model/solution.h"
 #include "shapelogic/model/stacking_types.h"
+#include "shapelogic/model/tilt_result.h"
 #include "shapelogic/model/xml_element.h"
 
 #include <algorithm>
@@ -366,8 +367,25 @@ class Problem {
   void addPending(PendingAssembly p) { pending_.push_back(std::move(p)); }
   [[nodiscard]] std::vector<PendingAssembly> takePending();
 
-  /// Drops all solutions and everything solving found, back to Unsolved.
+  /// Drops all solutions and everything solving found, back to Unsolved;
+  /// the other tilts' results go with them.
   void removeAllSolutions();
+
+  // ---- the other tilts (decision 0056) --------------------------------------------
+
+  /// A Tilted Square problem: what trying its pieces at the other tilts of
+  /// the tray found, a result for each tilt begun, in kOtherTilts' order.
+  /// They go wherever the solutions go (removeAllSolutions) and with any
+  /// change of the pieces; with the saved solutions they are what an undo
+  /// step of a settings change leaves out (copyWithoutSolutions).
+  [[nodiscard]] const std::vector<TiltResult>& otherTilts() const { return otherTilts_; }
+  /// The tilt's result, or null when it was not begun.
+  [[nodiscard]] const TiltResult* otherTilt(TiltSlope slope) const;
+  /// Sets a tilt's result, in place of the one it had.
+  void setOtherTilt(TiltResult result);
+  /// Drops one tilt's result (nothing when it has none), or all of them.
+  void clearOtherTilt(TiltSlope slope);
+  void clearOtherTilts() { otherTilts_.clear(); }
 
   // ---- saved solutions ----------------------------------------------------------
 
@@ -408,17 +426,19 @@ class Problem {
   // changes neither keeps a copy without them (Document::
   // touchProblemSettings; cleanup item 17.10).
 
-  /// A copy of the problem with no saved solution and no assembly to take
-  /// apart. (Not const: they are moved aside while the rest is copied.)
+  /// A copy of the problem with no saved solution, no assembly to take
+  /// apart and no other tilts' results. (Not const: they are moved aside
+  /// while the rest is copied.)
   [[nodiscard]] Problem copyWithoutSolutions();
-  /// Changes places with `other` in everything but the saved solutions and
-  /// the assemblies to take apart, which each of the two keeps.
+  /// Changes places with `other` in everything but the saved solutions, the
+  /// assemblies to take apart and the other tilts' results, which each of
+  /// the two keeps.
   void swapButSolutions(Problem& other);
-  /// Takes copies of `from`'s saved solutions and assemblies to take
-  /// apart in place of its own.
+  /// Takes copies of `from`'s saved solutions, assemblies to take apart
+  /// and other tilts' results in place of its own.
   void copySolutionsFrom(const Problem& from);
-  /// About the bytes the saved solutions and the assemblies to take apart
-  /// hold, for the budget of the undo steps.
+  /// About the bytes the saved solutions, the assemblies to take apart and
+  /// the other tilts' results hold, for the budget of the undo steps.
   [[nodiscard]] std::size_t solutionBytes() const;
 
   /// Adds an assembly as a solution, numbered as the current assembly count.
@@ -519,6 +539,8 @@ class Problem {
   std::size_t sortedUpTo_ = 0;
 
   std::vector<PendingAssembly> pending_;
+  /// See otherTilts().
+  std::vector<TiltResult> otherTilts_;
   bool solutionsWithRotations_ = false;
   std::map<std::string, std::string> solverOptions_;
   std::string playState_;

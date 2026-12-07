@@ -26,6 +26,7 @@
 #include "shapelogic/app/playback.h"
 #include "shapelogic/app/queries.h"
 #include "shapelogic/app/shape_tools.h"
+#include "shapelogic/app/tilt_fit.h"
 #include "shapelogic/base/error.h"
 #include "shapelogic/base/solve_state.h"
 #include "shapelogic/grid/grid_type.h"
@@ -553,6 +554,14 @@ class Document {
   /// (tilted::placements(), tilted() only), worked out once a tray: the best
   /// placement's first, `inUse` the board the tray lies at.
   [[nodiscard]] const tilted::Placements& trayPlacements() const;
+  /// Where the other tilts of the tray stand for a problem (decision 0056):
+  /// one entry for each tilt of otherTiltsOf() the tray, in that order. A
+  /// tilt whose result the problem holds is Finished or Stopped, with its
+  /// counts; one the try under way (TrayEdits::tiltsStart, or the one a
+  /// finished solve starts) is on or has not taken in yet is Running; any
+  /// other is Waiting. `read` is the problem as readProblem() gives it.
+  /// Empty off a tilted puzzle.
+  [[nodiscard]] std::vector<TiltProgress> otherTilts(Id problem, const Problem& read) const;
 
   // ---- queries ----------------------------------------------------------------
 
@@ -642,8 +651,8 @@ class Document {
   /// level which the problem's sliding run carries on in Efficiency mode
   /// (SolveSession::slideAbortKeepsPaused); false without such a run.
   [[nodiscard]] bool solveAbortKeepsPaused(Id problem) const;
-  /// Whether any run, analysis or fit of the tray's placements is active
-  /// (the guards of decision 0011 hold for all three).
+  /// Whether any run, analysis, fit of the tray's placements or try of its
+  /// other tilts is active (the guards of decision 0011 hold for all four).
   [[nodiscard]] bool solving() const;
 
   /// Writes a paused solve of a problem as a .slsolve file
@@ -736,12 +745,16 @@ class Document {
   [[nodiscard]] bool analysing(Id problem) const;
 
   /// Takes in what background work did: the results of the analyses that
-  /// have ended go into their problems, and the runs and the fits that
-  /// ended since the last call are noted. Either gives a new revision, with
-  /// lastChange() saying what (the undo step of a run or a take-apart was
-  /// recorded as it started). Returns
-  /// whether there was any. The owner calls it now and then (the engine
-  /// every 50 ms while solving() and after each request).
+  /// have ended go into their problems, each other tilt's result goes into
+  /// its problem as the tilt ends (decision 0056), and the runs and the
+  /// fits that ended since the last call are noted. Either gives a new
+  /// revision, with lastChange() saying what (the undo step of a run or a
+  /// take-apart was recorded as it started). A tilted problem whose run
+  /// ended finished, and whose stored solver settings do not turn it off
+  /// (storedOtherTilts), has its other tilts tried from here, with the
+  /// run's options: the document stays frozen until that has ended too.
+  /// Returns whether there was any. The owner calls it now and then (the
+  /// engine every 50 ms while solving() and after each request).
   bool poll();
 
   /// Calls f(problem) while the problem's solve does not write it.
@@ -804,9 +817,10 @@ class Document {
     AppendedProblem
   };
   enum class LaunchMode : std::uint8_t { Start, Prepare, Resume };
-  /// What a step stands for beside a command: a run of a solve, or a
-  /// take-apart of solutions (openRunStep).
-  enum class RunKind : std::uint8_t { None, Solve, TakeApart };
+  /// What a step stands for beside a command: a run of a solve, a
+  /// take-apart of solutions, or a try of a tilted problem's other tilts
+  /// started by hand (openRunStep).
+  enum class RunKind : std::uint8_t { None, Solve, TakeApart, Tilts };
   struct Snapshot;
   struct Step;
   class StepGuard;
@@ -939,6 +953,17 @@ class Document {
   /// After a file is read: makes the board and the shapes agree with the
   /// tray; a puzzle whose shapes cannot is opened without its tray.
   void adoptTray();
+  /// A puzzle for a job that solves a tilted problem board by board
+  /// (PlacementFit, TiltFit): the tray, the colors, every shape in its
+  /// place (so that the problem's shape numbers hold) and the problem's
+  /// definition, as its problem 0.
+  [[nodiscard]] std::unique_ptr<Puzzle> trayScratch(unsigned int problem) const;
+  /// Starts the try of a tilted problem's other tilts (TrayEdits::tiltsStart
+  /// and poll(), which have checked that it may start): the tilts the
+  /// problem holds no finished result of, or all of them when it has every
+  /// one; the results of the tilts tried again go. Returns how many tilts.
+  unsigned int startTilts(unsigned int problem, const SolveOptions& options,
+                          const TiltLimits& limits);
   /// cb_NewShape's stacking branch: a disc of size 1.
   Result<Id> addDisc();
   /// True while a run of another problem is active on the folder of
@@ -992,7 +1017,9 @@ class Document {
   std::set<Id> runsStarted_;
   /// The background jobs, one of each kind per problem: an analysis until
   /// poll() puts its results in, a fit of the tray's placements (on a
-  /// puzzle of its own) until poll() sees it ended. solving(),
+  /// puzzle of its own) until poll() sees it ended, a try of the tray's
+  /// other tilts (on a puzzle of its own) until poll() has its last result.
+  /// solving(),
   /// checkProblemFree(), poll() and the destructor walk them all, so a new
   /// kind is a new BackgroundJob::Kind (cleanup item 11.12).
   std::map<std::pair<Id, BackgroundJob::Kind>, std::unique_ptr<BackgroundJob>> jobs_;
@@ -1009,6 +1036,14 @@ class Document {
   /// How each problem's last fit ended, kept by poll(): dropped when what
   /// it counted is no longer what the document holds.
   std::map<Id, PlacementFitProgress> fitEnds_;
+  /// How a try of the other tilts ended (TrayEdits::tiltsProgress).
+  struct TiltEnd {
+    bool stopped = false;
+    std::optional<std::string> failure;
+  };
+  /// How each problem's last try of the other tilts ended, kept by poll()
+  /// until the next one starts.
+  std::map<Id, TiltEnd> tiltEnds_;
 };
 
 }  // namespace sl::app
