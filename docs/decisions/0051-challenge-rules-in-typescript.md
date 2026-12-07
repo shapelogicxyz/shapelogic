@@ -166,10 +166,16 @@ challenge page too (the plan's open point 5), so the port grew it:
   `sliding_play.cpp`, within the subset (one layer, whole nesting): the
   units (the dragged group, every other piece alone), the distance rule
   repeated to a fixed point, a wall in any unit's way ending the lengths,
-  the greedy order (groups of several pieces before pieces alone, a group
-  only while it still moves as one, then the pieces' order), a cycle of
-  waiting units made the smallest group where the push starts that holds
-  it, groups moving by one distance carried as one move. Its refusals are
+  a cycle of waiting units made one unit and the distances found again,
+  then a search over the orders that give those distances for one of the
+  fewest moves, any group that moves as one at each moment, all its
+  pieces by one distance, being a move (free pieces moved at once, parts
+  that cannot change each other's moves searched apart, at most 500
+  states a part), and only when no order gives them a cycle made the
+  smallest group where the push starts that holds it. (Until 2026-12-07 a
+  greedy order, groups of several pieces first; the plan's Audit A found
+  pushes it refused or counted too high, and the port changed with the
+  engine.) Its refusals are
   the engine's word for word (`PUSH_REFUSALS`): a length pushed into a
   wall or interlocked ends the lengths; movers that name no pieces, are no
   group, or a direction that is no step in the layer are a RangeError, as

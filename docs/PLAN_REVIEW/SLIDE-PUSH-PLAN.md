@@ -44,11 +44,11 @@ challenge keeps playing without it until the user decides otherwise
   cells, from where the drag began. Only lengths past the dragged group's
   straight free run are pushes; shorter ones are ordinary stops.
 - **Unit**: what moves as one move in a push: a piece alone, or a mover
-  set the search itself moves as one (`playMovers` in
+  set the search itself moves as one at that moment (`playMovers` in
   `core/shapelogic/solve/sliding_play.cpp`: the piece with what is wholly
-  nested in it, with partial nesting the wider group). The dragged unit
-  is the group the drag already chose (`groupFor`, Shift choosing the
-  carrying group first, as today).
+  nested in it, with partial nesting the wider group), its pieces all
+  moving by one distance. The dragged unit is the group the drag already
+  chose (`groupFor`, Shift choosing the carrying group first, as today).
 - **Gap** `gap(R, U)`: how many cells unit R can go in the push's
   direction before one of its cells would enter a cell of unit U, every
   other piece ignored; R "pushes" U when R's way at its distance reaches
@@ -96,13 +96,67 @@ So the pieces move by different distances, and the farther ones (from
 the dragged piece) absorb the gaps.
 
 **The order.** The front unit (nearest the empty space) moves first, the
-dragged unit last. Formally: pick any unit whose straight way, at its
-distance, is free now; move it; repeat. Moving a unit forward never puts
-a cell in another unit's way that its old cells were not already in (a
-cell of the unit's new place in a line ahead of another unit lies further
-along the same line than its old cell, so that line's way covered the
-old cell first). So if any order exists, this greedy one finds it, and
-when it stops with units left, they are interlocked.
+dragged unit last. Moving a unit forward never puts a cell in another
+unit's way that its old cells were not already in (a cell of the unit's
+new place in a line ahead of another unit lies further along the same
+line than its old cell, so that line's way covered the old cell first).
+So with pieces alone (nested slides off), picking any unit whose straight
+way is free, moving it and repeating finds an order whenever one exists.
+With nested slides that is not enough (Audit A, 2026-12-07): a move must
+also be a group the search moves at that moment, and that is not
+monotone. A piece moved early can come to lie in a group's outline, so
+the group is no longer one (the case "a piece moved first must not break
+a group that moves later"), or leave it, so a group forms (A and B are a
+group once C has left A's outline: one move, not two). Stage 2's greedy
+order missed both. So the push is found in three steps.
+- *The least distances.* In any order of straight moves in the push's
+  direction, each piece moving at most once, a piece moves at least what
+  the distance rule gives it: a piece whose way at its distance reaches a
+  cell of another would pass through that cell in its one move, before
+  the other leaves it or after it arrives. Pieces that wait for each other
+  (a cycle of "fills a cell of the other's way") can only go in one move,
+  so by one distance: each such strongly connected set becomes one unit
+  and the distances are found again. Longer ways only add waits, so every
+  order's distances are at least the ones found: they are the least any
+  order can give, and with them the order is all that is left to choose.
+  With those distances every move's way is free once the units it waits
+  for have moved, and a unit that has moved is in no way still to be
+  made.
+- *The search over orders.* With the distances fixed, a position is given
+  by which units have moved, and a search over those sets (each answer
+  kept) finds an order of the fewest moves: at each set, every group the
+  search moves as there that is whole units still to move, all of one
+  distance, whose straight way is free. Ties go to a group of several
+  pieces, then the pieces' order. Two reductions keep it small and keep
+  the fewest moves. A piece that at no time lies in a hole of another's
+  outline or holds one in its own (free) goes as soon as its way is free:
+  it changes no group, and moving it early blocks nothing, so some order
+  of the fewest moves does so. And units that cannot change each other's
+  moves (none in another's way, none holding another; pieces that stay
+  join the parts they touch) are searched apart, the dragged unit's part
+  last, since every unit pushed goes before the dragged one; their moves
+  are then made in turn by the same tie rule. On every board tried a part
+  needed at most 7 states; past 500 the search takes the first move it
+  finds at each state, which keeps the push legal but no longer surely
+  the fewest (only on boards made for it, such as a deep cup holding a
+  dozen loose pieces and one that blocks the cup's group: about 6 ms a
+  length then, release build).
+- *When no order gives them.* The first cycle made one unit that a larger
+  group, where the push starts, holds with whole units besides becomes
+  the smallest such group, its pieces then moving by one distance, and
+  the search runs again; with none, the length is refused as interlocked.
+  Then a piece goes farther than it is pushed, on purpose: no order of
+  one move per unit gives the least distances.
+- *Rigid cycles.* A cycle made one unit moves by the larger distance of
+  its pieces. P in a cup's mouth with a cell to spare (`KP.K` over
+  `KKKK`), dragged right by 2: P's way gives the cup 1, but the cup needs
+  P gone first and P the cup, so they go as one move by 2, the cup a cell
+  farther than the distance rule alone would give it. A piece goes
+  farther than it is pushed only in these two cases.
+- *The refusals.* "A piece would be pushed into a wall" when the distance
+  rule meets a wall, or when pieces that must go together and could (they
+  lie in one group where the push starts) would; "the pieces are
+  interlocked" otherwise.
 
 **Each step is one solver move.** Each step moves one unit in a straight
 line through free cells, so its shift is in `reachableShifts`, and the
@@ -114,14 +168,24 @@ solver's rule too, and a piece put back where its move began takes that
 move off). Dragging the pushing piece again straight after merges with
 the push's last step, as any move does.
 
-**Nested slides.** Two corrections make the push's count the solver's:
+**Nested slides.** Two things make a push one move per unit, not one per
+piece:
 - *Cycles become groups.* A piece in a cup's mouth pushed into the cup's
   far wall needs the cup to move first, and the cup needs the piece to
-  move first. When the units of such a cycle lie in one mover set, the
-  smallest such set is one unit; otherwise the push is refused.
-- *Groups carried whole.* A cup whose whole nested group moves by one
-  distance is carried as one move. Without this a push can cost 2 moves
-  where the solver needs 1 (14 of 1,479 random nested pushes); with it, 0.
+  move first: they are one unit, moved as a group the search moves at
+  that moment; with no such group the push is refused.
+- *Groups carried whole.* A group whose pieces all move by one distance
+  can be one move, whether it is a group where the push starts or forms
+  during it; the search over orders takes the fewest. Without carrying a
+  push can cost 2 moves where the solver needs 1 (14 of 1,479 random
+  nested pushes in the scripts below).
+They do not make the count the solver's fewest in every case (Audit A's
+F2(c)): the game can reach a push's end in fewer moves with a move that
+is no step of a push. `.AAA..` over `.CDA..` over `.BDA..` over `.AAA..`,
+nested slides, B dragged right by 1: the push is A, D, B (3 moves); the
+game moves the whole cup and what it holds right by 1, then C back by 1
+(2). A push moves its pieces forward only, each once, so it cannot do
+that.
 
 **Where the idea breaks: interlocked pieces.** A bar with a tooth
 hooked into a hook-shaped piece, neither nested in the other by
@@ -169,9 +233,32 @@ B does: B, A, B, A, 4 moves for 2 pieces. The push is refused at length
 - `push2.py`: with whole nested groups carried as one move: 1,475 nested
   pushes, 0 illegal steps, **0 with a shorter way**.
 
-So on every board tried, a push's count is the fewest moves the solver
-needs between the two positions. It is never fewer than that: the count
-is of real moves.
+So a push's count is the fewest among the orders of one move per unit
+that give its end, at the least distances such an order can give.
+Without nested slides that is also the fewest moves the solver needs
+between the two positions (a move moves one piece, and each pushed piece
+must move); with nested slides the game can sometimes do it in fewer with
+a move that is no push step (F2(c) above; about 2 lengths in a thousand
+on Audit A's random nested boards). It is never fewer than the solver
+needs: the count is of real moves.
+
+**Measured again after Audit A** (2026-12-07; the auditor's oracle
+`push_audit.cpp`, a scratch tool beside the engine: on each board every
+group, each direction, plain, nested and partial rules, each length
+replayed by `playReplay`, its count against a search of the game's
+groups over orders of one move per unit to its end, its distances
+against the least ones, each refused length against that search at its
+least distances and against a search letting pieces go farther): six
+seeds of 10,000 random boards with pieces put into the holes of others
+(1.95 million `playPush` calls, 415,000 lengths), 20,000 boards of the
+property test's shapes, and positions of the 32 one-layer sliding
+fixtures: 0 illegal pushes, 0 refusals an order of one move per unit
+contradicts, 0 counts above the fewest such order, 0 pieces carried
+farther than such an order needs. Every call's lengths and refusal
+reason are stage 2's; only the moves changed where the audit found them
+wrong. What remains is F2(c), outside the claim. A `playPush` call on the
+fixtures takes 0.0071 ms on average and 0.25 ms at most in the release
+build (0.0066 and 0.14 ms before).
 
 **One thing the count cannot hide.** Sliding a piece up to the row in one
 drag and pushing in a second counts the piece twice (A, then B, then A
@@ -193,10 +280,12 @@ That is the game recording what was done, as today.
    (an `SL_ASSERT` that each step is legal), so a wrong answer cannot
    reach the page.
 2. **Units and distances** as in "Why it is right": pieces alone; a cycle
-   made the smallest mover set holding it, else refused; a whole nested
-   group moving one distance carried as one move; each unit by `a(U)`;
-   the greedy front-first order, ties broken by the pieces' order so the
-   answer is the same every time.
+   one unit, by one distance; the least distances; a search over orders
+   for the fewest moves, any group the search moves as at each moment
+   whose pieces move by one distance being a move; when no order gives
+   the least distances, a cycle made the smallest group holding it where
+   the push starts, else refused; ties broken by groups of several pieces,
+   then the pieces' order, so the answer is the same every time.
 3. **When the page asks.** At the press, beside `sliding.playReach`, once
    for each direction the chosen group could be pushed (or once at the
    moment the drag first passes its last straight stop: stage 3 measures
@@ -298,7 +387,35 @@ never to the auditor or the writer.
   to fail: without carrying (58 fewest-moves failures, and the carried
   cases), without cycle grouping (the cup's mouth case refused), without
   groups first (the outline case refused).
-- [ ] Audit A: stage 2 — Fable 5.2, a fresh agent, high
+- [x] Audit A: stage 2 — Fable 5.2, a fresh agent, high
+  (2026-12-07). No-go, fixed by a new agent (Opus 5.5, high) the same day.
+  The audit found: a push refused as interlocked though an order of one
+  move per unit makes it (a piece moved first entered a group's outline,
+  F1); counts above the fewest such order (a group forming during the
+  push not carried, F2(a); of two overlapping groups only one tried,
+  F2(b)); pieces carried farther than pushed though an order without it
+  exists (F3); the claim of the solver's fewest moves false with nested
+  slides (F2(c)); and a property test that could see none of it (F4).
+  The fix: the least distances (the distance rule, cycles made one unit
+  and the distances found again), then a search over the orders that give
+  them for the fewest moves, any group the search moves as at each moment
+  being a move, with free pieces moved at once and parts that cannot
+  change each other's moves searched apart (a cap of 500 states a part);
+  the old contraction into the smallest group where the push starts only
+  when no order gives the least distances ("Why it is right", "The
+  order"). The claims narrowed to the fewest among orders of one move per
+  unit (here, `sliding_play.h`, `api/sliding.json`, `docs/API.md`). The
+  challenge's port (`rules/play.ts`) follows, decision 0051's amendment
+  says so. Tests: 6 new `[push]` hand cases (the auditor's boards, the
+  rigid cup, the parts' order); the property test rewritten (3,000
+  boards, half of them pieces nested in others' holes; each length's
+  count against a search of the game's groups over orders of one move per
+  unit, its distances against the least ones, each refused length against
+  that search; about 7 s in the dev build, 12,665 pushes, 2,141 refusals
+  checked); 6 TypeScript cases. Shown to fail on stage 2's engine: F1,
+  F2(a), F2(b), F3's second board and the property test (and the outline
+  case, whose order changed: the free piece C now goes as soon as its way
+  is free). Measured as "Measured again after Audit A" says.
 - [x] Stage 3: the Play tab (front end) — Opus 5.5, high
   (2026-12-05; not committed). As planned, with these choices. The page
   asks `sliding.playPush` when the pointer first passes the end of the

@@ -21,7 +21,9 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdint>
 #include <cstdlib>
+#include <map>
 #include <optional>
 #include <random>
 #include <set>
@@ -948,11 +950,118 @@ TEST_CASE("sliding push: a group moves before a piece can enter its outline",
       "A.KKK..",
   });
   const PlayPush push = pushOf(d, "A", kRight, nestedRules());
-  CHECK(movesText(d, push) == std::vector<std::string>{"KR1 B1 C1 A1", "KR2 B2 C2 A2"});
+  // C holds nothing and lies in no hole: it goes as soon as its way is free
+  CHECK(movesText(d, push) == std::vector<std::string>{"KR1 C1 B1 A1", "KR2 C2 B2 A2"});
   CHECK(push.refused == kWall);
   const PlayPush plain = pushOf(d, "A", kRight);
   CHECK(plain.lengths.empty());
   CHECK(plain.refused == kInterlocked);
+}
+
+TEST_CASE("sliding push: a piece moved first must not break a group that moves later",
+          "[sliding][play][push]") {
+  // D holds E, which D's walls push both ways: D and E go as one. B, pushed
+  // into the mouth of D's pocket, must wait for them; C and F are in the way
+  // of D's top and must go first, and C's way is free only once D has gone
+  const Drawn d = drawn({
+      "ACDDDF.",
+      "A.DED..",
+      "AB..D..",
+      "A.DDD..",
+  });
+  for (const PlayRules& rules : {nestedRules(), partialRules()}) {
+    const PlayPush push = pushOf(d, "A", kRight, rules);
+    CHECK(movesText(d, push) == std::vector<std::string>{"F1 DE1 C1 B1 A1"});
+    CHECK(push.refused == kWall);
+  }
+}
+
+TEST_CASE("sliding push: a group that forms during the push is carried as one move",
+          "[sliding][play][push]") {
+  // A's walls push B two cells and C one: once C has gone out of A's
+  // outline, A and B are a group the search moves as one
+  const Drawn d = drawn({
+      "AAAA.",
+      "A.BA.",
+      "AC.A.",
+      ".....",
+      ".....",
+  });
+  const PlayPush push = pushOf(d, "A", kDown, nestedRules());
+  CHECK(movesText(d, push) == std::vector<std::string>{"B1 A1", "C1 AB2"});
+  CHECK(push.refused == kWall);
+}
+
+TEST_CASE("sliding push: of two groups that overlap, the one that gives fewer moves",
+          "[sliding][play][push]") {
+  // B holds C and D's top; D's tail hangs out of B. D carries C (C lies in
+  // D's outline), so pushing B down moves D and C as one, then B
+  const Drawn d = drawn({
+      "BBBBAA..",
+      "BDDBAA..",
+      "BCDB....",
+      "..D.....",
+      ".DD.....",
+      "........",
+  });
+  const PlayPush push = pushOf(d, "B", kDown, nestedRules());
+  CHECK(movesText(d, push) == std::vector<std::string>{"DC1 B1"});
+}
+
+TEST_CASE("sliding push: the fewest moves among orders of one move per unit",
+          "[sliding][play][push]") {
+  // B pushes D, D pushes A's far wall: three moves. The game can do it in
+  // two (the whole cup right by one, then C back by one), with a move that
+  // is no step of a push; a push counts one move per unit
+  const Drawn d = drawn({
+      ".AAA..",
+      ".CDA..",
+      ".BDA..",
+      ".AAA..",
+  });
+  const PlayPush push = pushOf(d, "B", kRight, nestedRules());
+  CHECK(movesText(d, push) == std::vector<std::string>{"A1 D1 B1", "A2 D2 B2"});
+}
+
+TEST_CASE("sliding push: pieces move only as far as they are pushed when an order allows it",
+          "[sliding][play][push]") {
+  // A's walls push E both ways, so A and E go as one; C sits in the gap of
+  // A's wall. By one C is not pushed, and A and E are a group only with C,
+  // so all three go as one. By two C is pushed one: once it has gone, A
+  // and E are a group without it, and C goes no farther than it is pushed
+  const Drawn d = drawn({
+      ".AAA.B.",
+      ".AEA...",
+      ".A.C...",
+      ".AAA...",
+  });
+  const PlayPush push = pushOf(d, "A", kRight, nestedRules());
+  CHECK(movesText(d, push) == std::vector<std::string>{"ACE1", "B1 C1 AE2"});
+  CHECK(push.refused == kWall);
+  // P in the cup's mouth: the cup needs P to move first and P the cup, so
+  // they go as one move, the cup as far as P though P's way gives it one
+  // cell less
+  const Drawn mouth = drawn({
+      "KP.K...",
+      "KKKK...",
+  });
+  const PlayPush rigid = pushOf(mouth, "P", kRight, nestedRules());
+  CHECK(movesText(mouth, rigid) == std::vector<std::string>{"KP2", "KP3"});
+}
+
+TEST_CASE("sliding push: the moves of parts that cannot change each other's go in the pieces' "
+          "order",
+          "[sliding][play][push]") {
+  // B and E, and C, are parts of their own: C goes first, as its way is
+  // free and it comes before E
+  const Drawn d = drawn({
+      "ABE..",
+      "AC...",
+  });
+  for (const PlayRules& rules : {PlayRules{}, nestedRules()}) {
+    CHECK(movesText(d, pushOf(d, "A", kRight, rules)) ==
+          std::vector<std::string>{"C1 E1 B1 A1", "C2 E2 B2 A2"});
+  }
 }
 
 TEST_CASE("sliding push: with partial nesting the wider group", "[sliding][play][push]") {
@@ -1108,139 +1217,404 @@ std::vector<TrayCell> after(std::vector<TrayCell> at, const std::vector<PlayMove
   return at;
 }
 
-// Whether the solver's moves (playReach's, at each position) lead from the
-// start to `goal` in at most `limit` moves: a breadth-first search.
-bool reachedWithin(const Drawn& d, const std::vector<TrayCell>& goal, const PlayRules& rules,
-                   int limit) {
-  // a move moves one piece, or with nested slides at most every piece
-  const std::size_t most = rules.nested || rules.partialNested ? goal.size() : 1;
-  std::set<std::vector<TrayCell>> seen{d.at};
-  std::vector<std::vector<TrayCell>> frontier{d.at};
-  for (int depth = 0; depth < limit && !frontier.empty(); depth++) {
-    std::vector<std::vector<TrayCell>> next;
-    for (const std::vector<TrayCell>& at : frontier) {
-      std::size_t away = 0;
-      for (std::size_t p = 0; p < at.size(); p++) {
-        away += at[p] == goal[p] ? 0 : 1;
-      }
-      if (away > static_cast<std::size_t>(limit - depth) * most) {
+// Random cells joined side to side, from (0, 0) up.
+std::vector<std::array<int, 2>> randomCells(std::mt19937& rng, unsigned int count) {
+  std::vector<std::array<int, 2>> cells{{0, 0}};
+  while (cells.size() < count) {
+    const std::array<int, 2> from = cells[rng() % cells.size()];
+    const int d = static_cast<int>(rng() % 4);
+    const std::array<int, 2> to{from[0] + (d == 0 ? 1 : 0) - (d == 1 ? 1 : 0),
+                                from[1] + (d == 2 ? 1 : 0) - (d == 3 ? 1 : 0)};
+    if (std::ranges::find(cells, to) == cells.end()) {
+      cells.push_back(to);
+    }
+  }
+  const int lx = std::ranges::min(cells, {}, [](const auto& c) { return c[0]; })[0];
+  const int ly = std::ranges::min(cells, {}, [](const auto& c) { return c[1]; })[1];
+  for (std::array<int, 2>& c : cells) {
+    c = {c[0] - lx, c[1] - ly};
+  }
+  return cells;
+}
+
+// The holes of a piece's outline, placed: empty cells with its cells on
+// both sides in their row or their column (outlineOf).
+std::vector<std::array<int, 2>> holesOf(const std::vector<std::array<int, 2>>& placed) {
+  std::vector<std::array<int, 2>> out;
+  const auto has = [&placed](int x, int y) {
+    return std::ranges::find(placed, std::array<int, 2>{x, y}) != placed.end();
+  };
+  for (int y = 0; y < 8; y++) {
+    for (int x = 0; x < 10; x++) {
+      if (has(x, y)) {
         continue;
       }
-      for (unsigned int p = 0; p < at.size(); p++) {
-        const auto reach = playReach(d.g.puz, d.g.pr(), at, p, rules);
-        REQUIRE(reach.has_value());
-        for (const PlayGroup& g : *reach) {
-          for (const PlayStop& stop : g.stops) {
-            const std::vector<TrayCell> to = after(at, {{g.movers, stop.by}});
-            if (to == goal) {
-              return true;
-            }
-            if (seen.insert(to).second) {
-              next.push_back(to);
-            }
+      bool left = false;
+      bool right = false;
+      bool up = false;
+      bool down = false;
+      for (const std::array<int, 2>& c : placed) {
+        left = left || (c[1] == y && c[0] < x);
+        right = right || (c[1] == y && c[0] > x);
+        up = up || (c[0] == x && c[1] < y);
+        down = down || (c[0] == x && c[1] > y);
+      }
+      if ((left && right) || (up && down)) {
+        out.push_back({x, y});
+      }
+    }
+  }
+  return out;
+}
+
+// Shapes that hold others, beside kPushShapes': deep and wide cups, rings,
+// a hook and its bar with a tooth, an E and an H.
+const std::vector<std::vector<std::array<int, 2>>> kHolderShapes = {
+    {{0, 0}, {2, 0}, {0, 1}, {2, 1}, {0, 2}, {1, 2}, {2, 2}},
+    {{0, 0}, {3, 0}, {0, 1}, {3, 1}, {0, 2}, {1, 2}, {2, 2}, {3, 2}},
+    {{0, 0}, {3, 0}, {0, 1}, {1, 1}, {2, 1}, {3, 1}},
+    {{0, 0}, {1, 0}, {2, 0}, {0, 1}, {2, 1}, {0, 2}, {1, 2}, {2, 2}},
+    {{0, 0}, {1, 0}, {2, 0}, {3, 0}, {0, 1}, {3, 1}, {0, 2}, {1, 2}, {2, 2}, {3, 2}},
+    {{3, 0}, {0, 1}, {3, 1}, {0, 2}, {1, 2}, {2, 2}, {3, 2}},
+    {{0, 0}, {1, 0}, {2, 0}, {2, 1}},
+    {{0, 0}, {1, 0}, {0, 1}, {0, 2}, {1, 2}, {0, 3}, {0, 4}, {1, 4}},
+    {{0, 0}, {2, 0}, {0, 1}, {1, 1}, {2, 1}, {0, 2}, {2, 2}},
+};
+
+// A random board with pieces nested in each other: the holders and
+// kPushShapes turned any way, and small pieces put into the holes of those
+// placed before them (Audit A's boards).
+std::vector<std::string> nestingBoard(std::mt19937& rng) {
+  const auto pick = [&rng](unsigned int lo, unsigned int hi) {
+    return lo + static_cast<unsigned int>(rng() % (hi - lo + 1));
+  };
+  const unsigned int w = pick(4, 8);
+  const unsigned int h = pick(3, 6);
+  std::vector<std::string> rows(h, std::string(w, '.'));
+  if (rng() % 2 == 0) {
+    for (std::string& row : rows) {
+      for (char& c : row) {
+        if (rng() % 100 < 5) {
+          c = '#';
+        }
+      }
+    }
+  }
+  const unsigned int pieces = pick(2, 5);
+  std::vector<std::array<int, 2>> holes;
+  char letter = 'A';
+  for (unsigned int i = 0; i < pieces; i++) {
+    const bool intoHole = !holes.empty() && rng() % 100 < 60;
+    std::vector<std::array<int, 2>> shape =
+        intoHole       ? randomCells(rng, pick(1, 3))
+        : rng() % 2 == 0 ? kHolderShapes[rng() % kHolderShapes.size()]
+                         : kPushShapes[rng() % kPushShapes.size()];
+    // turned and mirrored any way
+    const unsigned int how = static_cast<unsigned int>(rng() % 8);
+    for (std::array<int, 2>& c : shape) {
+      if ((how & 4U) != 0) {
+        c = {-c[0], c[1]};
+      }
+      for (unsigned int r = 0; r < (how & 3U); r++) {
+        c = {-c[1], c[0]};
+      }
+    }
+    const int lx = std::ranges::min(shape, {}, [](const auto& c) { return c[0]; })[0];
+    const int ly = std::ranges::min(shape, {}, [](const auto& c) { return c[1]; })[1];
+    for (std::array<int, 2>& c : shape) {
+      c = {c[0] - lx, c[1] - ly};
+    }
+    for (int attempt = 0; attempt < 30; attempt++) {
+      int x = static_cast<int>(pick(0, w - 1));
+      int y = static_cast<int>(pick(0, h - 1));
+      if (intoHole) {
+        const std::array<int, 2> hole = holes[rng() % holes.size()];
+        const std::array<int, 2> cell = shape[rng() % shape.size()];
+        x = hole[0] - cell[0];
+        y = hole[1] - cell[1];
+      }
+      const bool fits = std::ranges::all_of(shape, [&](const std::array<int, 2>& c) {
+        return c[0] + x >= 0 && c[1] + y >= 0 && c[0] + x < static_cast<int>(w) &&
+               c[1] + y < static_cast<int>(h) &&
+               rows[static_cast<std::size_t>(c[1] + y)][static_cast<std::size_t>(c[0] + x)] == '.';
+      });
+      if (!fits) {
+        continue;
+      }
+      std::vector<std::array<int, 2>> placed;
+      for (const std::array<int, 2>& c : shape) {
+        rows[static_cast<std::size_t>(c[1] + y)][static_cast<std::size_t>(c[0] + x)] = letter;
+        placed.push_back({c[0] + x, c[1] + y});
+      }
+      for (const std::array<int, 2>& c : holesOf(placed)) {
+        if (c[0] < static_cast<int>(w) && c[1] < static_cast<int>(h)) {
+          holes.push_back(c);
+        }
+      }
+      letter++;
+      break;
+    }
+  }
+  return rows;
+}
+
+// The game's moves from positions of one board, each group once (playReach
+// for every piece), kept as they are found.
+struct GameMoves {
+  const Drawn& d;
+  PlayRules rules;
+  std::map<std::vector<TrayCell>, std::vector<PlayGroup>> seen;
+
+  const std::vector<PlayGroup>& at(const std::vector<TrayCell>& places) {
+    if (const auto it = seen.find(places); it != seen.end()) {
+      return it->second;
+    }
+    std::vector<PlayGroup> groups;
+    std::set<std::vector<unsigned int>> named;
+    for (unsigned int p = 0; p < places.size(); p++) {
+      const auto reach = playReach(d.g.puz, d.g.pr(), places, p, rules);
+      REQUIRE(reach.has_value());
+      for (const PlayGroup& g : *reach) {
+        std::vector<unsigned int> sorted = g.movers;
+        std::ranges::sort(sorted);
+        if (named.insert(sorted).second) {
+          groups.push_back({sorted, g.stops});
+        }
+      }
+    }
+    return seen.emplace(places, std::move(groups)).first->second;
+  }
+};
+
+constexpr int kNoOrder = 1000;
+
+// The fewest moves of an order that moves each piece p by `by[p]` cells in
+// `dir`, one move per unit: each move a group of the game at that moment
+// going straight, every piece in it by one distance, the dragged pieces in
+// one move together; kNoOrder when there is none. A search over the sets
+// of pieces moved.
+int fewestOrder(GameMoves& game, const std::vector<int>& by,
+                const std::vector<unsigned int>& drag, const SlideShift& dir) {
+  std::uint64_t all = 0;
+  for (std::size_t p = 0; p < by.size(); p++) {
+    all |= by[p] > 0 ? std::uint64_t{1} << p : 0;
+  }
+  std::map<std::uint64_t, int> fewest;
+  const auto go = [&](const auto& self, std::uint64_t moved,
+                      const std::vector<TrayCell>& at) -> int {
+    if (moved == all) {
+      return 0;
+    }
+    if (const auto it = fewest.find(moved); it != fewest.end()) {
+      return it->second;
+    }
+    int least = kNoOrder;
+    for (const PlayGroup& g : game.at(at)) {
+      const int a = by[g.movers.front()];
+      const std::size_t dragged = static_cast<std::size_t>(std::ranges::count_if(
+          g.movers, [&drag](unsigned int m) { return std::ranges::binary_search(drag, m); }));
+      const bool one = a > 0 && std::ranges::all_of(g.movers, [&](unsigned int m) {
+        return by[m] == a && (moved & (std::uint64_t{1} << m)) == 0;
+      });
+      if (!one || (dragged != 0 && dragged != drag.size())) {
+        continue;
+      }
+      const std::set<SlideShift> stops = shifts(g);
+      bool straight = true;
+      for (int k = 1; k <= a && straight; k++) {
+        straight = stops.contains({dir[0] * k, dir[1] * k, 0});
+      }
+      if (!straight) {
+        continue;
+      }
+      std::uint64_t next = moved;
+      for (const unsigned int m : g.movers) {
+        next |= std::uint64_t{1} << m;
+      }
+      least = std::min(least, 1 + self(self, next,
+                                       after(at, {{g.movers, {dir[0] * a, dir[1] * a, 0}}})));
+    }
+    fewest[moved] = least;
+    return least;
+  };
+  return go(go, 0, game.d.at);
+}
+
+// The least distances a push of length s gives each piece: the dragged
+// pieces s, every other piece as far as a piece whose way reaches it
+// pushes it, the gap between taken off; none when a piece's way meets a
+// wall (the plan's distance rule, on the cells as drawn).
+std::optional<std::vector<int>> leastDistances(const Drawn& d,
+                                               const std::vector<std::string>& rows,
+                                               const std::vector<unsigned int>& drag,
+                                               const SlideShift& dir, int s) {
+  const auto h = static_cast<int>(rows.size());
+  const auto w = static_cast<int>(rows.front().size());
+  const std::size_t n = d.at.size();
+  std::vector<std::vector<std::array<int, 2>>> cells(n);
+  std::vector<int> piece(static_cast<std::size_t>(w * h), -1);
+  for (int y = 0; y < h; y++) {
+    for (int x = 0; x < w; x++) {
+      const char c = rows[static_cast<std::size_t>(y)][static_cast<std::size_t>(x)];
+      if (c >= 'A' && c <= 'Z') {
+        const auto p = static_cast<int>(d.letters.find(c));
+        cells[static_cast<std::size_t>(p)].push_back({x, y});
+        piece[static_cast<std::size_t>((y * w) + x)] = p;
+      }
+    }
+  }
+  std::vector<int> by(n, 0);
+  for (const unsigned int p : drag) {
+    by[p] = s;
+  }
+  for (bool changed = true; changed;) {
+    changed = false;
+    for (std::size_t p = 0; p < n; p++) {
+      for (int k = 1; k <= by[p]; k++) {
+        for (const std::array<int, 2>& c : cells[p]) {
+          const int x = c[0] + (k * dir[0]);
+          const int y = c[1] + (k * dir[1]);
+          if (x < 0 || y < 0 || x >= w || y >= h ||
+              rows[static_cast<std::size_t>(y)][static_cast<std::size_t>(x)] == '#') {
+            return std::nullopt;
+          }
+          const int q = piece[static_cast<std::size_t>((y * w) + x)];
+          const bool bothDragged = std::ranges::binary_search(drag, static_cast<unsigned int>(p)) &&
+                                   std::ranges::binary_search(drag, static_cast<unsigned int>(q));
+          if (q < 0 || static_cast<std::size_t>(q) == p || bothDragged) {
+            continue;
+          }
+          if (by[p] - k + 1 > by[static_cast<std::size_t>(q)]) {
+            by[static_cast<std::size_t>(q)] = by[p] - k + 1;
+            changed = true;
           }
         }
       }
     }
-    frontier = std::move(next);
   }
-  return false;
+  return by;
+}
+
+// The board as text, for a failure's report.
+std::string boardText(const std::vector<std::string>& rows) {
+  std::string all;
+  for (const std::string& r : rows) {
+    all += r + "\n";
+  }
+  return all;
 }
 
 }  // namespace
 
-TEST_CASE("sliding push: on random boards every push is the fewest moves of the game",
+TEST_CASE("sliding push: on random boards every push is the fewest moves of one move per unit",
           "[sliding][play][push][slow]") {
-  std::mt19937 rng(20261205);
+  // the claim checked against searches of the game's own moves: a push's
+  // moves are legal, give the least distances when an order of one move per
+  // unit gives them, and are the fewest of such orders to the push's end;
+  // a length is refused only when no such order gives its least distances
+  std::mt19937 rng(20261207);
   const SlideShift dirs[] = {{0, -1, 0}, {0, 1, 0}, {-1, 0, 0}, {1, 0, 0}};
   std::size_t pushes = 0;
-  std::size_t checked = 0;
+  std::size_t refusals = 0;
   std::size_t interlocked = 0;
   std::size_t grouped = 0;
   std::size_t varied = 0;
-  for (int board = 0; board < 2000; board++) {
-    const std::vector<std::string> rows = randomBoard(rng, 6);
+  std::size_t farther = 0;
+  for (int board = 0; board < 3000; board++) {
+    // the shapes of push_check.py, then boards of nested pieces
+    const std::vector<std::string> rows = board < 1500 ? randomBoard(rng, 6) : nestingBoard(rng);
     // at least two pieces placed
     if (std::ranges::none_of(rows, [](const std::string& r) { return r.find('B') != r.npos; })) {
       continue;
     }
     const Drawn d = drawn(rows);
     for (const PlayRules& rules : {PlayRules{}, nestedRules(), partialRules()}) {
-      std::set<std::vector<unsigned int>> tried;
-      for (unsigned int piece = 0; piece < d.at.size(); piece++) {
-        const auto reach = playReach(d.g.puz, d.g.pr(), d.at, piece, rules);
-        REQUIRE(reach.has_value());
-        for (const PlayGroup& group : *reach) {
-          std::vector<unsigned int> sorted = group.movers;
-          std::ranges::sort(sorted);
-          if (!tried.insert(sorted).second) {
+      GameMoves game{d, rules, {}};
+      // a copy: the cache may grow while a group is used
+      const std::vector<PlayGroup> groups = game.at(d.at);
+      for (const PlayGroup& group : groups) {
+        const std::vector<unsigned int>& sorted = group.movers;
+        const std::set<SlideShift> stops = shifts(group);
+        for (const SlideShift& dir : dirs) {
+          INFO("board:\n" << boardText(rows) << "group " << sorted.front() << " of "
+                          << sorted.size() << ", direction " << dir[0] << "," << dir[1]
+                          << ", nested " << rules.nested << ", partial " << rules.partialNested);
+          const auto push = playPush(d.g.puz, d.g.pr(), d.at, group.movers, dir, rules);
+          REQUIRE(push.has_value());
+          // the lengths start past the straight free run, one after another
+          int free = 0;
+          while (stops.contains({dir[0] * (free + 1), dir[1] * (free + 1), 0})) {
+            free++;
+          }
+          for (std::size_t i = 0; i < push->lengths.size(); i++) {
+            const PlayPushLength& length = push->lengths[i];
+            INFO("length " << length.by);
+            CHECK(length.by == free + 1 + static_cast<int>(i));
+            pushes++;
+            // the game's moves, made one after another
+            const auto replay = playReplay(d.g.puz, d.g.pr(), d.at, length.moves, rules);
+            REQUIRE(replay.has_value());
+            CHECK(replay->error.empty());
+            REQUIRE(replay->steps.size() == length.moves.size());
+            REQUIRE(length.solved.size() == length.moves.size());
+            // each straight on, each piece in one move at most, the dragged group by the length
+            std::vector<int> by(d.at.size(), 0);
+            std::set<int> distances;
+            for (std::size_t k = 0; k < length.moves.size(); k++) {
+              CHECK(replay->steps[k].solved == length.solved[k]);
+              const PlayMove& m = length.moves[k];
+              const int a = (m.by[0] * dir[0]) + (m.by[1] * dir[1]);
+              CHECK(a > 0);
+              CHECK(m.by == SlideShift{dir[0] * a, dir[1] * a, 0});
+              for (const unsigned int p : m.movers) {
+                CHECK(by[p] == 0);
+                by[p] = a;
+              }
+              distances.insert(a);
+              std::vector<unsigned int> movers = m.movers;
+              std::ranges::sort(movers);
+              grouped += movers.size() > 1 && movers != sorted ? 1 : 0;
+            }
+            varied += distances.size() > 1 ? 1 : 0;
+            for (const unsigned int p : sorted) {
+              CHECK(by[p] == length.by);
+            }
+            // the fewest moves of the orders of one move per unit to its end
+            CHECK(static_cast<int>(length.moves.size()) == fewestOrder(game, by, sorted, dir));
+            // the least distances, when an order gives them; never less
+            const std::optional<std::vector<int>> least =
+                leastDistances(d, rows, sorted, dir, length.by);
+            REQUIRE(least.has_value());
+            for (std::size_t p = 0; p < by.size(); p++) {
+              CHECK(by[p] >= (*least)[p]);
+            }
+            if (by != *least) {
+              farther++;
+              CHECK(fewestOrder(game, *least, sorted, dir) == kNoOrder);
+            }
+          }
+          // the length refused: a wall in the least distances' way, or no
+          // order of one move per unit gives them
+          CHECK_FALSE(push->refused.empty());
+          const int s = free + 1 + static_cast<int>(push->lengths.size());
+          INFO("refused length " << s << ": " << push->refused);
+          const std::optional<std::vector<int>> least = leastDistances(d, rows, sorted, dir, s);
+          if (!least) {
+            CHECK(push->refused == kWall);
             continue;
           }
-          const std::set<SlideShift> stops = shifts(group);
-          for (const SlideShift& dir : dirs) {
-            INFO("board:\n" << [&rows] {
-              std::string all;
-              for (const std::string& r : rows) {
-                all += r + "\n";
-              }
-              return all;
-            }() << "group " << group.movers.front() << " of " << group.movers.size()
-                            << ", direction " << dir[0] << "," << dir[1] << ", nested "
-                            << rules.nested << ", partial " << rules.partialNested);
-            const auto push = playPush(d.g.puz, d.g.pr(), d.at, group.movers, dir, rules);
-            REQUIRE(push.has_value());
-            // the lengths start past the straight free run, one after another
-            int free = 0;
-            while (stops.contains({dir[0] * (free + 1), dir[1] * (free + 1), 0})) {
-              free++;
-            }
-            CHECK_FALSE(push->refused.empty());
-            interlocked += push->refused == kInterlocked ? 1 : 0;
-            for (std::size_t i = 0; i < push->lengths.size(); i++) {
-              const PlayPushLength& length = push->lengths[i];
-              INFO("length " << length.by);
-              CHECK(length.by == free + 1 + static_cast<int>(i));
-              pushes++;
-              // the solver's moves, made one after another, each a group of its own
-              const auto replay = playReplay(d.g.puz, d.g.pr(), d.at, length.moves, rules);
-              REQUIRE(replay.has_value());
-              CHECK(replay->error.empty());
-              REQUIRE(replay->steps.size() == length.moves.size());
-              REQUIRE(length.solved.size() == length.moves.size());
-              std::set<std::vector<unsigned int>> movers;
-              std::set<int> distances;
-              for (std::size_t k = 0; k < length.moves.size(); k++) {
-                CHECK(replay->steps[k].solved == length.solved[k]);
-                std::vector<unsigned int> m = length.moves[k].movers;
-                std::ranges::sort(m);
-                CHECK(movers.insert(m).second);
-                grouped += m.size() > 1 && m != sorted ? 1 : 0;
-                distances.insert(std::abs(length.moves[k].by[0]) +
-                                 std::abs(length.moves[k].by[1]));
-              }
-              varied += distances.size() > 1 ? 1 : 0;
-              // the dragged group moved by the length
-              const std::vector<TrayCell> end = after(d.at, length.moves);
-              for (const unsigned int p : group.movers) {
-                CHECK(end[p] == TrayCell{d.at[p][0] + (dir[0] * length.by),
-                                         d.at[p][1] + (dir[1] * length.by), d.at[p][2]});
-              }
-              // and no fewer moves of the solver lead there
-              if (d.at.size() <= 5 && length.moves.size() >= 2) {
-                checked++;
-                CHECK_FALSE(
-                    reachedWithin(d, end, rules, static_cast<int>(length.moves.size()) - 1));
-              }
-            }
-          }
+          refusals++;
+          interlocked += push->refused == kInterlocked ? 1 : 0;
+          CHECK(fewestOrder(game, *least, sorted, dir) == kNoOrder);
         }
       }
     }
   }
   // the boards reach every rule's way
-  CHECK(pushes > 1000);
-  CHECK(checked > 500);
-  CHECK(interlocked > 0);
-  CHECK(grouped > 0);
-  CHECK(varied > 0);
+  CHECK(pushes > 10000);
+  CHECK(refusals > 1500);
+  CHECK(interlocked > 1500);
+  CHECK(grouped > 3000);
+  CHECK(varied > 1000);
+  CHECK(farther > 50);
 }
