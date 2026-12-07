@@ -5,7 +5,9 @@
 // when it was restarted (a new document, ids not taken for the old ones);
 // document.changed reloads the snapshot, and only the newest load counts;
 // meshes coalesced by their key and dropped by what document.changed names;
-// the rescue copy's bytes asked for gzip-compressed.
+// the rescue copy's bytes asked for gzip-compressed; the Play tab's games
+// unsaved by the newest of the snapshot and a sent game's answer, and sent
+// before a save.
 
 import { describe, expect, it } from 'vitest';
 
@@ -82,9 +84,10 @@ class FakeEngine {
 
 const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
 
-const snapshot = (revision: number, shapes: string[]) => ({
+const snapshot = (revision: number, shapes: string[], playUnsaved = false) => ({
   revision,
   dirty: false,
+  playUnsaved,
   grid: 'bricks',
   path: null,
   notes: '',
@@ -196,6 +199,134 @@ describe('the store', () => {
     f.answer('document.open', snapshot(6, ['s1']));
     await untitled;
     expect(store.displayName).toBe('Untitled');
+  });
+
+  it('gives the engine back a rescue copy’s base, and none when the record has none', async () => {
+    const f = new FakeEngine();
+    const store = new Store(f.link);
+    await running(f);
+    const reopened = store.openRescue('/data/__rescue.xmpuzzle', '/p/x.xmpuzzle', 'x', 12, 'b1');
+    expect(f.calls.map((c) => [c.method, c.params])).toEqual([
+      [
+        'document.open',
+        { path: '/data/__rescue.xmpuzzle', as: '/p/x.xmpuzzle', dirty: true, base: 'b1' },
+      ],
+    ]);
+    f.answer('document.open', snapshot(5, ['s1']));
+    await reopened;
+    // an empty one is no base (the engine would list the changes as not known either way)
+    const empty = store.openRescue('/data/__rescue.xmpuzzle', null, 'Untitled', 13, '');
+    expect(f.calls[0]?.params).toEqual({ path: '/data/__rescue.xmpuzzle', as: null, dirty: true });
+    f.answer('document.open', snapshot(6, ['s1']));
+    await empty;
+  });
+
+  it('keeps the revision a rescue copy was written at for the document it reopened', async () => {
+    const f = new FakeEngine();
+    const store = new Store(f.link);
+    await running(f);
+    const reopened = store.openRescue('/data/__rescue.xmpuzzle', null, 'Untitled', 12);
+    f.answer('document.open', snapshot(5, ['s1']));
+    await reopened;
+    expect(store.rescuedAt).toBe(12);
+    const opened = store.openPath('/p/y.xmpuzzle');
+    f.answer('document.open', snapshot(6, ['s1']));
+    await opened;
+    expect(store.rescuedAt).toBeNull();
+  });
+
+  it('counts the Play tab’s games unsaved by the newest of the snapshot and a sent game', async () => {
+    const f = new FakeEngine();
+    const store = new Store(f.link);
+    await running(f);
+    const kinds: string[] = [];
+    store.subscribe((c) => kinds.push(c.kind));
+    expect(store.unsaved).toBe(false);
+    // a game sent: no revision, the answer says unsaved
+    const sent = store.sendGame('p1', 1, { text: '{}', moves: 3, at: 2 });
+    expect(f.calls.map((c) => [c.method, c.params])).toEqual([
+      [
+        'document.setPlayState',
+        { problem: 'p1', revision: 1, game: { text: '{}', moves: 3, at: 2 } },
+      ],
+    ]);
+    f.answer('document.setPlayState', { unsaved: true });
+    await sent;
+    expect(store.unsaved).toBe(true);
+    expect(store.playSent).toBe(1);
+    expect(kinds).toEqual(['unsaved', 'play']);
+    // the same again: counted, no change of unsaved told
+    const again = store.sendGame('p1', 1, { text: '{}', moves: 3, at: 1 });
+    f.answer('document.setPlayState', { unsaved: true });
+    await again;
+    expect(store.playSent).toBe(2);
+    expect(kinds).toEqual(['unsaved', 'play', 'play']);
+    // a snapshot read after it (a save's) says saved: the newest answer wins
+    f.emit('document.changed', { revision: 2, what: ['notes'], shapes: [], problems: [] });
+    f.answer('document.get', { ...snapshot(2, ['s1', 's2']), playUnsaved: false });
+    await tick();
+    expect(store.unsaved).toBe(false);
+    // and a game sent after that, unsaved again
+    const third = store.sendGame('p1', 2, null);
+    f.answer('document.setPlayState', { unsaved: true });
+    await third;
+    expect(store.unsaved).toBe(true);
+    // an answer taken after another document replaced the old one counts nothing
+    const opened = store.openPath('/p/z.xmpuzzle');
+    const late = store.sendGame('p1', 2, null);
+    f.answer('document.open', snapshot(9, ['s1'], true));
+    await opened;
+    f.answer('document.setPlayState', { unsaved: false });
+    await late;
+    expect(store.playSent).toBe(3);
+    expect(store.unsaved).toBe(true);
+  });
+
+  it('sends the Play tab’s games waiting before a save, and saves only once they are answered', async () => {
+    const f = new FakeEngine();
+    const store = new Store(f.link);
+    await running(f);
+    let flushed: () => void = () => undefined;
+    let flushes = 0;
+    store.playSource = {
+      flush: () =>
+        new Promise<void>((resolve) => {
+          flushes++;
+          flushed = resolve;
+        }),
+    };
+    const saving = store.save('/p/x.xmpuzzle');
+    await tick();
+    expect(flushes).toBe(1);
+    expect(f.calls).toEqual([]);
+    flushed();
+    await tick();
+    expect(f.calls.map((c) => [c.method, c.params])).toEqual([
+      ['document.save', { path: '/p/x.xmpuzzle' }],
+    ]);
+    f.answer('document.save', { revision: 2, path: '/p/x.xmpuzzle' });
+    await tick();
+    f.answer('document.get', snapshot(2, ['s1', 's2']));
+    expect(await saving).toBe('/p/x.xmpuzzle');
+  });
+
+  it('waits for the Play tab’s games a bounded time before a question (flushPlay)', async () => {
+    const f = new FakeEngine();
+    const store = new Store(f.link);
+    // no engine running, or no Play tab: nothing to wait for
+    store.playSource = { flush: () => new Promise<void>(() => undefined) };
+    expect(await store.flushPlay(10)).toBe(true);
+    await running(f);
+    store.playSource = null;
+    expect(await store.flushPlay(10)).toBe(true);
+    // answered: true
+    store.playSource = { flush: () => Promise.resolve() };
+    expect(await store.flushPlay(10_000)).toBe(true);
+    // a stalled engine never answers: false after the wait, not held up for ever
+    store.playSource = { flush: () => new Promise<void>(() => undefined) };
+    const t0 = Date.now();
+    expect(await store.flushPlay(30)).toBe(false);
+    expect(Date.now() - t0).toBeLessThan(2000);
   });
 
   it('reports failed calls, except while the engine restarts', async () => {

@@ -36,6 +36,7 @@ import {
   isMenuState,
   isCacheLink,
   isRescueInfo,
+  rescueInfoOf,
   OPEN_KINDS,
   THEMES,
 } from '../../src/engine/app-bridge.ts';
@@ -49,7 +50,7 @@ import {
 import { commandItems, menuTemplate, NO_STATE, recentLabel } from '../../src/main/menu.ts';
 import { PathOwners } from '../../src/main/path-owners.ts';
 import { isTempOf, replaceFile, replaceFileSync, tempName } from '../../src/main/replace-file.ts';
-import { RescueSlots, RescueStore, rescueSlot } from '../../src/main/rescue.ts';
+import { MAX_RESCUE_BASE, RescueSlots, RescueStore, rescueSlot } from '../../src/main/rescue.ts';
 import { RECENT_MAX, StateStore } from '../../src/main/state-store.ts';
 import { LIMITS } from '../../src/engine/api.generated.ts';
 import {
@@ -183,14 +184,14 @@ describe('the rescue copy', () => {
   const info = { path: '/puzzles/a.xmpuzzle', name: 'a.xmpuzzle', revision: 7, time: 1000 };
   const data = '<puzzle/>';
   // the window's engine (document.saveRescue): writes the file it is given,
-  // answers the revision the copy holds
+  // answers the revision the copy holds and its base (empty: not known)
   const saved: string[] = [];
   const save =
-    (text: string, revision = info.revision) =>
-    (file: string): Promise<number> => {
+    (text: string, revision = info.revision, base = '') =>
+    (file: string): Promise<{ revision: number; base: string }> => {
       saved.push(file);
       writeFileSync(file, text);
-      return Promise.resolve(revision);
+      return Promise.resolve({ revision, base });
     };
 
   it('is written by the engine with its record, read back as its file, and removed', async () => {
@@ -209,6 +210,69 @@ describe('the rescue copy', () => {
     await r.clear();
     expect(await r.read()).toBeNull();
     expect(existsSync(join(d, '__rescue.json'))).toBe(false);
+  });
+
+  it('keeps the engine’s base in its record and gives it back, never one past 1 MiB or the window’s own', async () => {
+    const d = dir();
+    const r = new RescueStore(d);
+    // names in the base may be any text: the record is JSON
+    const base = 'changes-base 1\n“Heart” é\u0001';
+    await r.write(save(data, 8, base), info);
+    expect(await r.read()).toEqual({
+      file: join(d, '__rescue.xmpuzzle'),
+      info: { ...info, revision: 8, base },
+    });
+    // the engine did not know the changes: no base
+    await r.write(save(data, 9, ''), info);
+    expect((await r.read())?.info).toEqual({ ...info, revision: 9 });
+    // past the engine's bound (counted in UTF-8 bytes): dropped
+    await r.write(save(data, 10, 'x'.repeat(MAX_RESCUE_BASE)), info);
+    expect((await r.read())?.info.base).toHaveLength(MAX_RESCUE_BASE);
+    await r.write(save(data, 11, 'é'.repeat(MAX_RESCUE_BASE / 2 + 1)), info);
+    expect((await r.read())?.info).toEqual({ ...info, revision: 11 });
+    // a base the window sent is not the engine's: never kept
+    await r.write(save(data, 12, ''), { ...info, base: 'the window’s' });
+    expect((await r.read())?.info).toEqual({ ...info, revision: 12 });
+    expect(JSON.parse(readFileSync(join(d, '__rescue.json'), 'utf8'))).not.toHaveProperty('base');
+  });
+
+  it('reads a record of an earlier version, without a base; a base not matching the copy is not given', async () => {
+    const d = dir();
+    const r = new RescueStore(d);
+    await r.write(save(data, 7, 'the base'), info);
+    const record = JSON.parse(readFileSync(join(d, '__rescue.json'), 'utf8')) as Record<
+      string,
+      unknown
+    >;
+    expect(record.base).toBe('the base');
+    // as v2.3 wrote it: no base
+    delete record.base;
+    writeFileSync(join(d, '__rescue.json'), JSON.stringify(record));
+    expect((await r.read())?.info).toEqual(info);
+    // a base that is not text is dropped alone: the copy keeps its file and
+    // name, its changes are not known
+    writeFileSync(join(d, '__rescue.json'), JSON.stringify({ ...record, base: 42 }));
+    expect((await r.read())?.info).toEqual(info);
+    writeFileSync(join(d, '__rescue.json'), JSON.stringify({ ...record, base: null }));
+    expect((await r.read())?.info).toEqual(info);
+    // a record whose own fields are wrong: a copy of an unknown puzzle
+    writeFileSync(join(d, '__rescue.json'), JSON.stringify({ ...record, name: 42 }));
+    expect((await r.read())?.info).toEqual({
+      path: null,
+      name: 'Rescued puzzle',
+      revision: 0,
+      time: 0,
+    });
+    // an engine's answer without a base: the record has none
+    await r.write((file) => {
+      writeFileSync(file, data);
+      return Promise.resolve({ revision: 8 });
+    }, info);
+    expect((await r.read())?.info).toEqual({ ...info, revision: 8 });
+    // the copy of a later write without its record: the old record's base is not given
+    await r.write(save(data, 7, 'the base'), info);
+    writeFileSync(join(d, '__rescue.xmpuzzle'), '<puzzle version="2"/>');
+    expect((await r.read())?.info.base).toBeUndefined();
   });
 
   it('makes its folder before the engine writes there, and fails as the engine’s write fails', async () => {
@@ -650,6 +714,22 @@ describe('the bridge’s checks', () => {
     expect(isExportKind('puzzle')).toBe(false);
     expect(isRescueInfo({ path: null, name: 'x', revision: 1, time: 2 })).toBe(true);
     expect(isRescueInfo({ path: '', name: 'x', revision: 1, time: 2 })).toBe(false);
+    // a record read back keeps a base only when it is text
+    expect(rescueInfoOf({ path: null, name: 'x', revision: 1, time: 2, base: 'b' })).toEqual({
+      path: null,
+      name: 'x',
+      revision: 1,
+      time: 2,
+      base: 'b',
+    });
+    expect(rescueInfoOf({ path: '/a', name: 'x', revision: 1, time: 2, base: 7 })).toEqual({
+      path: '/a',
+      name: 'x',
+      revision: 1,
+      time: 2,
+    });
+    expect(rescueInfoOf({ path: '', name: 'x', revision: 1, time: 2 })).toBeNull();
+    expect(rescueInfoOf('x')).toBeNull();
     expect(isCacheLink({ folders: ['/c/slide-1'], path: null, name: 'x', problem: 'P1' })).toBe(
       true,
     );

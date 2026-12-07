@@ -178,7 +178,10 @@ export function startApp(saved: StoredState = {}): {
   }
   keepState(app, takeEngineSettings);
   installSettings(store);
-  installTopBar(store, app);
+  // the unsaved mark's list is the File menu's (files, made below, before any click)
+  installTopBar(store, app, () => {
+    void files.listChanges();
+  });
   const view = new View3D(store);
   const edits = new Edits(store);
   const entities = new EntitiesWorkspace(store, view, edits);

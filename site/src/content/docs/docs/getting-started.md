@@ -159,6 +159,35 @@ memory and free disk space. While it is on, the log may grow to 100 MB
 before it is compressed. Turning it off keeps the newest 100 lines in the
 log and the 20 MB before them, compressed, and deletes the rest.
 
+## Unsaved changes
+
+A **●** after the puzzle's name at the top right means the puzzle has
+changes you haven't saved. Hover over the ● to see the first few of them.
+Click it, or press `Tab` until it is selected and press `Enter`, for the
+whole list, with **Save** beside **Close**.
+
+Before you close the window, open another puzzle, or start a new one,
+ShapeLogic asks whether to save (**Save**, **Don't Save** or **Cancel**)
+and lists what changed since the last save, in three groups:
+
+- **Lost if you don't save**: what took computing or playing, such as
+  "Problem “Board 1”: 1 solution found (212 moves)", a finished solve,
+  solutions taken apart, or a game played by hand on the Play tab with its
+  count of moves.
+- **Searches**: a solve that is running, or a sliding or stacking search
+  paused in the cache folder. Each line says whether the saved file carries
+  the search on, and which choice leaves it with nothing to carry it on
+  (see [Run](/docs/solver-tab/#run)).
+- **Changes**: shapes, problems, colors and notes you edited, and what
+  **Save** takes out of the file, such as solutions you deleted.
+
+Changes you undo are not listed. If you undo everything back to the saved
+puzzle after a solve, the question says "The changes were undone: the
+puzzle is as it was saved."
+
+If ShapeLogic stops unexpectedly, the rescue copy it reopens keeps this
+list too, so it still tells what the saved file lacks.
+
 ## Several windows
 
 **File ▸ New Window** (`Shift+Ctrl+N`, `Shift+⌘N` on a Mac) opens another

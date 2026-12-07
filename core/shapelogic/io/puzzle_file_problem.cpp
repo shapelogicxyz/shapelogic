@@ -11,10 +11,14 @@
 #include "shapelogic/model/sliding.h"
 #include "shapelogic/model/stacking.h"
 
+#include <algorithm>
 #include <array>
+#include <cstdint>
 #include <cstdio>
 #include <map>
+#include <span>
 #include <sstream>
+#include <string>
 
 namespace sl::io::detail {
 
@@ -39,6 +43,17 @@ unsigned int countAttribute(const XmlElement& e, const char* name, unsigned int 
     return fallback;
   }
   return static_cast<unsigned int>(v);
+}
+
+/// A count of a game's <play> (moves, at): digits alone, at most
+/// Problem::kMaxPlayMoves; -1 for anything else, missing included.
+std::int64_t playCount(const std::string& str) {
+  if (str.empty() || str.size() > 9 ||
+      !std::all_of(str.begin(), str.end(), [](char c) { return c >= '0' && c <= '9'; })) {
+    return -1;
+  }
+  const std::int64_t v = std::stoll(str);
+  return v <= Problem::kMaxPlayMoves ? v : -1;
 }
 
 }  // namespace
@@ -156,7 +171,7 @@ void giveUids(Puzzle& puzzle) {
     Problem def = prob.copyDefinition();
     A::uid(def) = 0;
     XmlWriter xml;
-    writeProblem(xml, puzzle, def);
+    writeProblem(xml, puzzle, def, def.getPlayState());
     const std::string text = xml.str();
     if (uid == 0 && prob.getSolveState() == ProblemState::Solving &&
         legacy.insert(text).second) {
@@ -430,9 +445,16 @@ Problem readProblem(const XmlElement& e, const Puzzle& puzzle) {
       readOtherTilts(c, pieces, puzzle.getGridType(), prob);
     } else if (c.name == "play") {
       keep.known(kSlotPlay);
-      // the front end's text; a longer one than any game is dropped
+      // the front end's text; a longer one than any game is dropped. The
+      // counts are known when both are there and fit (a file of v2.3 has
+      // none: its `at` is inside the text, which the front end reads)
       if (c.text.size() <= Problem::kMaxPlayStateBytes) {
-        prob.setPlayState(c.text);
+        PlayGame game{c.text, playCount(c.attribute("moves")), playCount(c.attribute("at"))};
+        if (game.moves < 0 || game.at < 0 || game.at > game.moves) {
+          game.moves = -1;
+          game.at = -1;
+        }
+        prob.setPlayState(std::move(game));
       }
     } else {
       keep.unknown(c);
@@ -474,25 +496,37 @@ Problem readProblem(const XmlElement& e, const Puzzle& puzzle) {
 
 namespace {
 
+/// A place as the file writes it, its number; under names (PlaceNames) the
+/// name of what stands there, marked so that no name reads as a place. A
+/// place the names do not reach (no shape, a rod set the puzzle lacks) stays
+/// its number.
+std::string placeName(const std::span<const std::uint64_t>* names, std::uint64_t place) {
+  if (names == nullptr || place >= names->size()) {
+    return std::to_string(place);
+  }
+  return "#" + std::to_string((*names)[place]);
+}
+
 /// A rod's discs as the file holds them (encodeRod).
-std::string encodeRod(const std::vector<stacking::DiskRef>& rod) {
+std::string encodeRod(const std::vector<stacking::DiskRef>& rod, const PlaceNames* names) {
   std::string str;
   for (std::size_t i = 0; i < rod.size(); i++) {
     if (i != 0) {
       str += ',';
     }
-    str += std::to_string(rod[i].shapeId);
+    str += placeName(names != nullptr ? &names->shapes : nullptr, rod[i].shapeId);
     str += ':';
     str += std::to_string(rod[i].instance);
   }
   return str;
 }
 
-void writeStackMap(XmlWriter& xml, const char* tag, const stacking::StackMap& map) {
+void writeStackMap(XmlWriter& xml, const char* tag, const stacking::StackMap& map,
+                   const PlaceNames* names) {
   xml.newTag(tag);
   for (const std::vector<stacking::DiskRef>& rod : map.rods) {
     xml.newTag("rod");
-    const std::string body = encodeRod(rod);
+    const std::string body = encodeRod(rod, names);
     if (!body.empty()) {
       xml.newAttrib("pieces", body);
     }
@@ -504,17 +538,19 @@ void writeStackMap(XmlWriter& xml, const char* tag, const stacking::StackMap& ma
 /// A problem's <stacking> (stacking::saveProblem): written when it has a
 /// rod set of the puzzle or stacks; a rod set the puzzle does not have is
 /// not written.
-void writeStacking(XmlWriter& xml, const Puzzle& puzzle, const Problem& prob) {
+void writeStacking(XmlWriter& xml, const Puzzle& puzzle, const Problem& prob,
+                   const PlaceNames* names) {
   const bool valid = prob.rodSetValid(puzzle);
   if (!valid && prob.startStacks().rods.empty() && prob.goalStacks().rods.empty()) {
     return;
   }
   xml.newTag("stacking");
   if (valid) {
-    xml.newAttrib("rodSet", prob.getRodSetId());
+    xml.newAttrib("rodSet",
+                  placeName(names != nullptr ? &names->rodSets : nullptr, prob.getRodSetId()));
   }
-  writeStackMap(xml, "start", prob.startStacks());
-  writeStackMap(xml, "goal", prob.goalStacks());
+  writeStackMap(xml, "start", prob.startStacks(), names);
+  writeStackMap(xml, "goal", prob.goalStacks(), names);
   xml.endTag("stacking");
 }
 
@@ -522,7 +558,7 @@ void writeStacking(XmlWriter& xml, const Puzzle& puzzle, const Problem& prob) {
 /// its board, a comma-separated mark per cell up to the last marked one
 /// (a mark is a piece's shape index + 1; 0 for none). Written when it has
 /// any.
-void writeSlideMarks(XmlWriter& xml, const Problem& prob) {
+void writeSlideMarks(XmlWriter& xml, const Problem& prob, const PlaceNames* names) {
   const SlideMarks& marks = prob.slideMarks();
   if (marks.empty()) {
     return;
@@ -537,7 +573,10 @@ void writeSlideMarks(XmlWriter& xml, const Problem& prob) {
       if (i != 0) {
         list += ',';
       }
-      list += std::to_string(marks.get(i, goal != 0));
+      const unsigned int mark = marks.get(i, goal != 0);
+      // (a mark is a piece's place + 1; none stays 0 under any names)
+      list += mark == 0 || names == nullptr ? std::to_string(mark)
+                                            : placeName(&names->shapes, mark - 1);
     }
     xml.newAttrib(goal != 0 ? "goal" : "start", list);
   }
@@ -552,133 +591,158 @@ void writeRodSets(XmlWriter& xml, const Puzzle& puzzle) {
   }
   xml.newTag("rodSets");
   for (unsigned int i = 0; i < puzzle.rodSetCount(); i++) {
-    const stacking::RodSet& r = puzzle.getRodSet(i);
-    xml.newTag("rodSet");
-    if (!r.name.empty()) {
-      xml.newAttrib("name", r.name);
-    }
-    xml.newAttrib("rods", r.rodCount);
-    xml.newAttrib("grow", r.growHeight ? 1U : 0U);
-    xml.newAttrib("height", r.definedHeight);
-    xml.newAttrib("sizeMatters", r.sizeMatters ? 1U : 0U);
-    xml.newAttrib("distanceMatters", r.distanceMatters ? 1U : 0U);
-    xml.newAttrib("moveOver", r.canMoveOver ? 1U : 0U);
-    if (r.panexColumns) {
-      xml.newAttrib("panex", 1U);
-    }
-    if (r.pocketColumn) {
-      xml.newAttrib("pocket", r.pocketHeight);
-    }
-    if (r.outsideChannel) {
-      xml.newAttrib("channel", 1U);
-    }
-    xml.endTag("rodSet");
+    writeRodSet(xml, puzzle.getRodSet(i));
   }
   xml.endTag("rodSets");
 }
 
-void writeProblem(XmlWriter& xml, const Puzzle& puzzle, const Problem& prob) {
+void writeRodSet(XmlWriter& xml, const stacking::RodSet& r) {
+  xml.newTag("rodSet");
+  if (!r.name.empty()) {
+    xml.newAttrib("name", r.name);
+  }
+  xml.newAttrib("rods", r.rodCount);
+  xml.newAttrib("grow", r.growHeight ? 1U : 0U);
+  xml.newAttrib("height", r.definedHeight);
+  xml.newAttrib("sizeMatters", r.sizeMatters ? 1U : 0U);
+  xml.newAttrib("distanceMatters", r.distanceMatters ? 1U : 0U);
+  xml.newAttrib("moveOver", r.canMoveOver ? 1U : 0U);
+  if (r.panexColumns) {
+    xml.newAttrib("panex", 1U);
+  }
+  if (r.pocketColumn) {
+    xml.newAttrib("pocket", r.pocketHeight);
+  }
+  if (r.outsideChannel) {
+    xml.newAttrib("channel", 1U);
+  }
+  xml.endTag("rodSet");
+}
+
+void writeProblem(XmlWriter& xml, const Puzzle& puzzle, const Problem& prob,
+                  const PlayGame& play, unsigned int parts, const PlaceNames* names) {
   const PreservedXml& kept = prob.preserved();
+  // Each attribute and child is of one part (ProblemPart), and written when
+  // `parts` has it: what the document's comparison with its saved state
+  // hashes is this writer's own text. The kept XML is the definition's.
+  const bool definition = (parts & kProblemDefinition) != 0;
+  const bool counts = (parts & kProblemCounts) != 0;
+  const std::span<const std::uint64_t>* shapeNames = names != nullptr ? &names->shapes : nullptr;
+  const std::span<const std::uint64_t>* colorNames = names != nullptr ? &names->colors : nullptr;
 
   xml.newTag("problem");
 
-  if (!prob.getName().empty()) {
-    xml.newAttrib("name", prob.getName());
-  }
-  if (prob.getUid() != 0) {
-    char uid[17];
-    std::snprintf(uid, sizeof(uid), "%016llx", static_cast<unsigned long long>(prob.getUid()));
-    xml.newAttrib("uid", uid);
+  if (definition) {
+    if (!prob.getName().empty()) {
+      xml.newAttrib("name", prob.getName());
+    }
+    if (prob.getUid() != 0) {
+      char uid[17];
+      std::snprintf(uid, sizeof(uid), "%016llx", static_cast<unsigned long long>(prob.getUid()));
+      xml.newAttrib("uid", uid);
+    }
   }
 
-  xml.newAttrib("state", static_cast<int>(prob.getSolveState()));
+  if (counts) {
+    xml.newAttrib("state", static_cast<int>(prob.getSolveState()));
 
-  if (prob.getSolveState() != ProblemState::Unsolved) {
-    xml.newAttrib("assemblies", prob.getNumAssemblies());
-    xml.newAttrib("solutions", prob.getNumSolutions());
-    xml.newAttrib("time", prob.getUsedMs() / 1000);
-    // the same to the millisecond; older versions read only "time"
-    xml.newAttrib("timeMs", prob.getUsedMs());
-    if (prob.getSearched() != 0) {
-      xml.newAttrib("searched", prob.getSearched());
-    }
-    if (prob.getSearchDepth() != 0) {
-      xml.newAttrib("searchDepth", prob.getSearchDepth());
-    }
-    if (prob.getTriedApart() != 0) {
-      xml.newAttrib("triedApart", prob.getTriedApart());
-    }
-    if (prob.getSlideGrid() != 0) {
-      xml.newAttrib("slideGrid", prob.getSlideGrid());
-    }
-    if (!prob.getSlideLevelMs().empty()) {
-      std::string ms;
-      for (const std::uint64_t v : prob.getSlideLevelMs()) {
-        ms += (ms.empty() ? "" : " ") + (v == kUntimedMs ? std::string("-") : std::to_string(v));
+    if (prob.getSolveState() != ProblemState::Unsolved) {
+      xml.newAttrib("assemblies", prob.getNumAssemblies());
+      xml.newAttrib("solutions", prob.getNumSolutions());
+      xml.newAttrib("time", prob.getUsedMs() / 1000);
+      // the same to the millisecond; older versions read only "time"
+      xml.newAttrib("timeMs", prob.getUsedMs());
+      if (prob.getSearched() != 0) {
+        xml.newAttrib("searched", prob.getSearched());
       }
-      xml.newAttrib("slideLevelMs", ms);
-    }
-  }
-
-  if (prob.maxHolesDefined()) {
-    xml.newAttrib("maxHoles", prob.getMaxHoles());
-  }
-
-  writeKeptAttributes(xml, kept);
-
-  // the parts are saved as <shape> for historical reasons
-  writeKept(xml, kept, kSlotParts);
-  xml.newTag("shapes");
-  for (const Part& part : prob.getParts()) {
-    xml.newTag("shape");
-    xml.newAttrib("id", part.shapeId);
-
-    if (part.min == part.max) {
-      xml.newAttrib("count", part.min);
-    } else {
-      xml.newAttrib("min", part.min);
-      xml.newAttrib("max", part.max);
-    }
-
-    if (part.groups.size() == 1 && part.groups[0].count == part.max) {
-      // all pieces in one group: an attribute, and none for group 0
-      if (part.groups[0].group != 0) {
-        xml.newAttrib("group", part.groups[0].group);
+      if (prob.getSearchDepth() != 0) {
+        xml.newAttrib("searchDepth", prob.getSearchDepth());
       }
-    } else {
-      for (const PartGroup& g : part.groups) {
-        if (g.group != 0) {
-          xml.newTag("group");
-          xml.newAttrib("group", g.group);
-          xml.newAttrib("count", g.count);
-          xml.endTag("group");
+      if (prob.getTriedApart() != 0) {
+        xml.newAttrib("triedApart", prob.getTriedApart());
+      }
+      if (prob.getSlideGrid() != 0) {
+        xml.newAttrib("slideGrid", prob.getSlideGrid());
+      }
+      if (!prob.getSlideLevelMs().empty()) {
+        std::string ms;
+        for (const std::uint64_t v : prob.getSlideLevelMs()) {
+          ms += (ms.empty() ? "" : " ") + (v == kUntimedMs ? std::string("-") : std::to_string(v));
+        }
+        xml.newAttrib("slideLevelMs", ms);
+      }
+    }
+  }
+
+  if (definition) {
+    if (prob.maxHolesDefined()) {
+      xml.newAttrib("maxHoles", prob.getMaxHoles());
+    }
+
+    writeKeptAttributes(xml, kept);
+
+    // the parts are saved as <shape> for historical reasons
+    writeKept(xml, kept, kSlotParts);
+    xml.newTag("shapes");
+    for (const Part& part : prob.getParts()) {
+      xml.newTag("shape");
+      xml.newAttrib("id", placeName(shapeNames, part.shapeId));
+
+      if (part.min == part.max) {
+        xml.newAttrib("count", part.min);
+      } else {
+        xml.newAttrib("min", part.min);
+        xml.newAttrib("max", part.max);
+      }
+
+      if (part.groups.size() == 1 && part.groups[0].count == part.max) {
+        // all pieces in one group: an attribute, and none for group 0
+        if (part.groups[0].group != 0) {
+          xml.newAttrib("group", part.groups[0].group);
+        }
+      } else {
+        for (const PartGroup& g : part.groups) {
+          if (g.group != 0) {
+            xml.newTag("group");
+            xml.newAttrib("group", g.group);
+            xml.newAttrib("count", g.count);
+            xml.endTag("group");
+          }
         }
       }
+      xml.endTag("shape");
     }
-    xml.endTag("shape");
+    xml.endTag("shapes");
+
+    writeKept(xml, kept, kSlotResult);
+    xml.newTag("result");
+    xml.newAttrib("id", placeName(shapeNames, ProblemFileAccess::resultRaw(prob)));
+    xml.endTag("result");
+
+    writeKept(xml, kept, kSlotGoal);
+    if (prob.goalValid()) {
+      xml.newTag("goal");
+      xml.newAttrib("id", placeName(shapeNames, prob.getGoalId()));
+      xml.endTag("goal");
+    }
+
+    writeKept(xml, kept, kSlotStacking);
   }
-  xml.endTag("shapes");
-
-  writeKept(xml, kept, kSlotResult);
-  xml.newTag("result");
-  xml.newAttrib("id", ProblemFileAccess::resultRaw(prob));
-  xml.endTag("result");
-
-  writeKept(xml, kept, kSlotGoal);
-  if (prob.goalValid()) {
-    xml.newTag("goal");
-    xml.newAttrib("id", prob.getGoalId());
-    xml.endTag("goal");
+  if ((parts & kProblemLayout) != 0) {
+    writeStacking(xml, puzzle, prob, names);
   }
 
-  writeKept(xml, kept, kSlotStacking);
-  writeStacking(xml, puzzle, prob);
+  if (definition) {
+    writeKept(xml, kept, kSlotSlideMarks);
+  }
+  if ((parts & kProblemLayout) != 0) {
+    writeSlideMarks(xml, prob, names);
+  }
 
-  writeKept(xml, kept, kSlotSlideMarks);
-  writeSlideMarks(xml, prob);
-
-  writeKept(xml, kept, kSlotSolverOptions);
-  if (!prob.getSolverOptions().empty()) {
+  if (definition) {
+    writeKept(xml, kept, kSlotSolverOptions);
+  }
+  if ((parts & kProblemSolverOptions) != 0 && !prob.getSolverOptions().empty()) {
     xml.newTag("solverOptions");
     for (const auto& [name, value] : prob.getSolverOptions()) {
       xml.newAttrib(name, value);
@@ -686,19 +750,21 @@ void writeProblem(XmlWriter& xml, const Puzzle& puzzle, const Problem& prob) {
     xml.endTag("solverOptions");
   }
 
-  writeKept(xml, kept, kSlotBitmap);
-  xml.newTag("bitmap");
-  for (const std::uint32_t c : prob.getColorConstraints()) {
-    xml.newTag("pair");
-    xml.newAttrib("piece", c >> 16);
-    xml.newAttrib("result", c & 0xFFFF);
-    xml.endTag("pair");
-  }
-  xml.endTag("bitmap");
+  if (definition) {
+    writeKept(xml, kept, kSlotBitmap);
+    xml.newTag("bitmap");
+    for (const std::uint32_t c : prob.getColorConstraints()) {
+      xml.newTag("pair");
+      xml.newAttrib("piece", placeName(colorNames, c >> 16));
+      xml.newAttrib("result", placeName(colorNames, c & 0xFFFF));
+      xml.endTag("pair");
+    }
+    xml.endTag("bitmap");
 
-  writeKept(xml, kept, kSlotAssembler);
-  if (prob.getSolveState() == ProblemState::Solving && !prob.getAssemblerState().empty() &&
-      !prob.getAssemblerVersion().empty()) {
+    writeKept(xml, kept, kSlotAssembler);
+  }
+  if (counts && prob.getSolveState() == ProblemState::Solving &&
+      !prob.getAssemblerState().empty() && !prob.getAssemblerVersion().empty()) {
     xml.newTag("assembler");
     xml.newAttrib("version", prob.getAssemblerVersion());
     xml.addContent(prob.getAssemblerState());
@@ -706,8 +772,11 @@ void writeProblem(XmlWriter& xml, const Puzzle& puzzle, const Problem& prob) {
   }
 
   // unfinished work of a paused solve; older versions skip the element
-  writeKept(xml, kept, kSlotPending);
-  if (prob.getSolveState() == ProblemState::Solving && !prob.getPending().empty()) {
+  if (definition) {
+    writeKept(xml, kept, kSlotPending);
+  }
+  if ((parts & kProblemPending) != 0 && prob.getSolveState() == ProblemState::Solving &&
+      !prob.getPending().empty()) {
     xml.newTag("pending");
     for (const PendingAssembly& p : prob.getPending()) {
       xml.newTag("item");
@@ -720,8 +789,10 @@ void writeProblem(XmlWriter& xml, const Puzzle& puzzle, const Problem& prob) {
     xml.endTag("pending");
   }
 
-  writeKept(xml, kept, kSlotSolutions);
-  if (prob.getNumberOfSavedSolutions() != 0) {
+  if (definition) {
+    writeKept(xml, kept, kSlotSolutions);
+  }
+  if ((parts & kProblemSolutions) != 0 && prob.getNumberOfSavedSolutions() != 0) {
     /* rotation-aware solutions go into a sibling element that older versions
      * skip; classic <solutions> stay free of <dt>/<rotation> */
     const bool rot = prob.getSolutionsWithRotations();
@@ -732,15 +803,27 @@ void writeProblem(XmlWriter& xml, const Puzzle& puzzle, const Problem& prob) {
     }
     xml.endTag(tag);
   }
-  writeKept(xml, kept, kSlotOtherTilts);
-  writeOtherTilts(xml, prob);
-  writeKept(xml, kept, kSlotPlay);
-  if (!prob.getPlayState().empty()) {
+  if (definition) {
+    writeKept(xml, kept, kSlotOtherTilts);
+  }
+  if ((parts & kProblemOtherTilts) != 0) {
+    writeOtherTilts(xml, prob);
+  }
+  if (definition) {
+    writeKept(xml, kept, kSlotPlay);
+  }
+  if ((parts & kProblemPlay) != 0 && !play.text.empty()) {
     xml.newTag("play");
-    xml.addContent(prob.getPlayState());
+    if (play.moves >= 0 && play.at >= 0) {
+      xml.newAttrib("moves", play.moves);
+      xml.newAttrib("at", play.at);
+    }
+    xml.addContent(play.text);
     xml.endTag("play");
   }
-  writeKept(xml, kept, kSlotPlay + 1);
+  if (definition) {
+    writeKept(xml, kept, kSlotPlay + 1);
+  }
 
   xml.endTag("problem");
 }

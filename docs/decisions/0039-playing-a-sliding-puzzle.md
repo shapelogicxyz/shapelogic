@@ -3,7 +3,9 @@
 **Status:** accepted (decision 0042 plays stacking puzzles in the same
 workspace: `workspace.ts` now keeps what both share, and the sliding
 puzzle's part of it is `sliding.ts`; the amendment of 2026-12-07 adds a
-push of a row, `playPush` and `sliding.playPush`); `core/shapelogic/solve/sliding_play.h` (`playStart`,
+push of a row, `playPush` and `sliding.playPush`; a second one of that day
+has the engine hold the game as it is played, `document.setPlayState` and
+`play/game-sender.ts`); `core/shapelogic/solve/sliding_play.h` (`playStart`,
 `playReach`, `playReplay`, `PlayRules`; defined at the end of
 `sliding_search.cpp`), `core/shapelogic/model/sliding.h` (`layoutPieces`,
 `layoutCells`, `startLayout`, `layoutRefusal`, `layoutMarks`, `setLayout`),
@@ -138,7 +140,8 @@ puzzle no longer allows starts again; Start Over leaves the games out of
 the next save; a question closed unanswered is asked again, and a save
 until then keeps the file's games. The rescue copy holds the games the
 file had or the last save gave (the main process writes it, without the
-page's games).
+page's games): no longer so, see the amendment "the engine holds the game
+as it is played" below.
 
 ## Amendment (2026-12-07): a push of a row
 
@@ -211,3 +214,48 @@ point 5): the challenge's rules port the push (`pushAt` in
 `web/src/challenge/rules/play.ts`), held to the engine by the parity
 test, and the page logs a push as its moves (decision 0051's amendment
 of 2026-12-05).
+
+## Amendment (2026-12-07): the engine holds the game as it is played
+
+The user asked that a game in progress be part of the rescue copy (it
+held none: a crash, or a reload of the page, lost every move played since
+the last save) and, later, that the list of unsaved changes name it
+(docs/PLAN_FINISHED/CHANGES-SINCE-SAVE-PLAN.md, stages 1 and 2). The page
+still keeps the game (`game.ts`: the board, Undo, Redo, the playback);
+the engine keeps the latest copy of each problem's game beside the
+document (`core/shapelogic/app/document_play.cpp`), as text it never
+reads, and writes it into every file it writes: File ▸ Save, and the
+rescue copy, so the crash recovery journal's copy too. It is no edit: no
+undo step, no revision, no `document.changed`, `dirty` untouched; the
+snapshot's `playUnsaved` says whether a game differs from the file's by
+its text or its count of moves (the move shown alone is no unsaved
+change), and `Store.unsaved` is `dirty` or that.
+
+The page sends each problem's whole game (`document.setPlayState`: the
+moves file's text, its count of moves and the move shown, which the file
+keeps as `<play moves at>`; the text no longer holds `at`) through
+`play/game-sender.ts`: 250 ms after the last change and at least once a
+second while changes go on, one call in flight, and flushed before every
+reader (a save, the Unsaved changes question, the rescue copy's write, a
+problem switch, the tab left, the page hidden). It is called sending, not
+pushing: a push is the gesture of the amendment above. A send names the
+snapshot's revision, so one that reaches another document is refused
+(`invalid_state`) and dropped; one for a problem removed meanwhile too; a
+game too long to keep is told once. The rescue copy is written while
+`Store.unsaved`, so a game played on a saved puzzle writes one, and again
+when a game was answered while it was written. The games the engine
+holds come back without the Restore question when they are not all the
+file's: after a reload of the page (the engine kept them) and in a rescue
+copy reopened; the question stays for a file just opened. After the
+engine's death the page keeps the games it held, by problem position,
+and sends them again once the copy is reopened when the copy is the last
+one this page wrote of that document (the record's revision is the one
+it wrote at), that copy had the same problems in the same order as the
+page last saw, and the reopened document has as many: so the moves of
+the last moments are kept too, also when a solve was carried on after
+the journal's copy (a revision the copy does not have). Start Over sets
+the file's games aside: the engine holds none for those problems, an
+unsaved change. While a solve runs the game is sent as ever (allowed then:
+the games are the document's, never the problem a run holds), but the
+copy is written only at the journal's save points, and never while a
+stacking solve runs.

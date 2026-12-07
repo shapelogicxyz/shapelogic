@@ -11,6 +11,7 @@
 #include "shapelogic/solve/sliding_search.h"
 
 #include "shapelogic/base/int_cast.h"
+#include "shapelogic/base/system.h"
 #include "shapelogic/grid/voxel.h"
 #include "shapelogic/model/assembly.h"
 #include "shapelogic/model/problem.h"
@@ -1598,13 +1599,15 @@ std::string bytesText(std::uint64_t bytes) {
   return t;
 }
 
-std::vector<std::string> savedFolders(const Puzzle& puzzle, const Problem& problem,
-                                      const std::string& workDir) {
+namespace {
+
+// The folders in workDir whose saved searches carry the problem key `key`
+// (savedFolders), sorted.
+std::vector<std::string> foldersOfKey(std::uint64_t key, const std::string& workDir) {
   std::vector<std::string> out;
-  if (workDir.empty() || !problem.resultValid()) {
+  if (workDir.empty()) {
     return out;
   }
-  const std::uint64_t key = problemKeyOf(puzzle, problem);
   std::error_code ec;
   for (const auto& e : std::filesystem::directory_iterator(workDir, ec)) {
     if (!e.is_directory(ec) || !e.path().filename().string().starts_with("slide-")) {
@@ -1619,6 +1622,48 @@ std::vector<std::string> savedFolders(const Puzzle& puzzle, const Problem& probl
   return out;
 }
 
+// savedSummary of the saved searches that carry the problem key `key`.
+SlideSaved summaryOfKey(std::uint64_t key, const std::string& workDir, bool bytes) {
+  SlideSaved out;
+  std::vector<std::string> away;
+  for (const std::string& folder : foldersOfKey(key, workDir)) {
+    SavedSearch st;
+    if (!readState(folder, st, true)) {
+      // (gone since foldersOfKey looked, or no state this version reads whole)
+      continue;
+    }
+    out.folders.push_back(folder);
+    for (const std::string& dir : st.offloadDirs) {
+      if (std::ranges::find(away, dir) == away.end()) {
+        away.push_back(dir);
+      }
+    }
+    if (out.folders.size() == 1 ||
+        std::uint64_t{st.side[0].depth} + st.side[1].depth >
+            std::uint64_t{out.depth[0]} + out.depth[1]) {
+      out.depth = {st.side[0].depth, st.side[1].depth};
+      out.bothEnds = st.bidirectional;
+    }
+  }
+  out.offloaded = away.size();
+  out.folders.insert(out.folders.end(), away.begin(), away.end());
+  if (bytes) {
+    const std::vector<std::filesystem::path> paths(out.folders.begin(), out.folders.end());
+    out.bytes = folderFileBytes(paths);
+  }
+  return out;
+}
+
+}  // namespace
+
+std::vector<std::string> savedFolders(const Puzzle& puzzle, const Problem& problem,
+                                      const std::string& workDir) {
+  if (!problem.resultValid()) {
+    return {};
+  }
+  return foldersOfKey(problemKeyOf(puzzle, problem), workDir);
+}
+
 std::string savedCutFolder(const Puzzle& puzzle, const Problem& problem,
                            const std::string& workDir) {
   for (const std::string& folder : savedFolders(puzzle, problem, workDir)) {
@@ -1629,6 +1674,23 @@ std::string savedCutFolder(const Puzzle& puzzle, const Problem& problem,
     }
   }
   return "";
+}
+
+std::uint64_t savedSearchesKey(const Puzzle& puzzle, const Problem& problem) {
+  return problem.resultValid() ? problemKeyOf(puzzle, problem) : 0;
+}
+
+SlideSaved savedSummary(const Puzzle& puzzle, const Problem& problem,
+                        const std::string& workDir, bool bytes) {
+  if (!problem.resultValid()) {
+    return {};
+  }
+  return summaryOfKey(problemKeyOf(puzzle, problem), workDir, bytes);
+}
+
+SlideSaved savedSummaryNamed(std::uint64_t name, const std::string& workDir, bool bytes) {
+  // (0 is the name of a problem without a result: it has no saved search)
+  return name == 0 ? SlideSaved{} : summaryOfKey(name, workDir, bytes);
 }
 
 bool pausedWithNothingSaved(const Puzzle& puzzle, const Problem& problem,

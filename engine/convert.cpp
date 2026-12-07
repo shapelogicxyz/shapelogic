@@ -242,6 +242,55 @@ const Names<unsigned int>& changeKindNames() {
   return n;
 }
 
+const Names<app::ChangeKind>& changeEntryKindNames() {
+  using K = app::ChangeKind;
+  static const Names<K> n = {{"solutions", K::Solutions},
+                             {"solve", K::Solve},
+                             {"search", K::Search},
+                             {"game", K::Game},
+                             {"gameRemoved", K::GameRemoved},
+                             {"disassemblies", K::Disassemblies},
+                             {"solutionsRemoved", K::SolutionsRemoved},
+                             {"problemAdded", K::ProblemAdded},
+                             {"problemRemoved", K::ProblemRemoved},
+                             {"problem", K::Problem},
+                             {"layout", K::Layout},
+                             {"solverSettings", K::SolverSettings},
+                             {"shapeAdded", K::ShapeAdded},
+                             {"shapeRemoved", K::ShapeRemoved},
+                             {"shape", K::Shape},
+                             {"images", K::Images},
+                             {"border", K::Border},
+                             {"colorAdded", K::ColorAdded},
+                             {"colorRemoved", K::ColorRemoved},
+                             {"color", K::Color},
+                             {"notes", K::Notes},
+                             {"tray", K::Tray},
+                             {"rodSets", K::RodSets},
+                             {"order", K::Order},
+                             {"other", K::Other}};
+  return n;
+}
+
+const Names<app::ChangeSeverity>& changeSeverityNames() {
+  using S = app::ChangeSeverity;
+  static const Names<S> n = {
+      {"lost", S::Lost}, {"removed", S::Removed}, {"edit", S::Edit}, {"minor", S::Minor}};
+  return n;
+}
+
+const Names<app::ChangeOrigin>& changeOriginNames() {
+  using O = app::ChangeOrigin;
+  static const Names<O> n = {{"opened", O::Opened},
+                             {"new", O::New},
+                             {"imported", O::Imported},
+                             {"converted", O::Converted},
+                             {"importedPaused", O::ImportedPaused},
+                             {"rescued", O::Rescued},
+                             {"rescuedUnknown", O::RescuedUnknown}};
+  return n;
+}
+
 const Names<unsigned int>& axisNames() {
   static const Names<unsigned int> n = {{"x", 0}, {"y", 1}, {"z", 2}};
   return n;
@@ -621,6 +670,7 @@ Json snapshot(const State& s) {
   Json j = Json::object();
   j["revision"] = s.revision();
   j["dirty"] = d.dirty();
+  j["playUnsaved"] = d.playUnsaved();
   j["grid"] = nameOf(gridNames(), p.getGridType().getType());
   j["path"] = s.path ? Json(s.path->string()) : Json(nullptr);
   j["notes"] = p.getComment();
@@ -649,6 +699,44 @@ Json snapshot(const State& s) {
   j["rodSets"] = std::move(rodSets);
   j["tray"] = trayJson(d);
   return j;
+}
+
+Json unsavedChangesJson(const app::UnsavedChanges& list, std::uint64_t revision) {
+  Json entries = Json::array();
+  for (const app::UnsavedChange& c : list.entries) {
+    Json e{{"kind", nameOf(changeEntryKindNames(), c.kind)},
+           {"severity", nameOf(changeSeverityNames(), c.severity)},
+           {"subject", c.subject},
+           {"text", c.text}};
+    // (the ids of parts the document still has; 0 for none)
+    if (c.problem != 0) {
+      e["problem"] = formatId(IdKind::Problem, c.problem);
+    }
+    if (c.shape != 0) {
+      e["shape"] = formatId(IdKind::Shape, c.shape);
+    }
+    if (c.color != 0) {
+      e["color"] = formatId(IdKind::Color, c.color);
+    }
+    if (c.edits > 0) {
+      e["edits"] = c.edits;
+    }
+    if (c.moves >= 0) {
+      e["moves"] = c.moves;
+    }
+    if (!c.folders.empty()) {
+      e["folders"] = c.folders;
+      e["bytes"] = c.bytes;
+    }
+    entries.push_back(std::move(e));
+  }
+  return Json{{"revision", revision},
+              {"dirty", list.dirty},
+              {"sameAsSaved", list.sameAsSaved},
+              {"origin", nameOf(changeOriginNames(), list.origin)},
+              {"entries", std::move(entries)},
+              {"more", list.more},
+              {"moreLost", list.moreLost}};
 }
 
 Json openedSnapshot(const State& s) {

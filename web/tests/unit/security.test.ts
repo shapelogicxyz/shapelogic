@@ -565,6 +565,7 @@ describe('the IPC handlers', () => {
   let rescueInfo: { path: string | null } | null = null;
   const recent: string[] = [];
   const rescued: { path: string | null }[] = [];
+  const rescuedBases: string[] = [];
   const engineCalls: [string, unknown][] = [];
   let engineRefuses: Errc | null = null;
   // the windows (decision 0036): files claimed, New Window, settings sent to the others
@@ -615,8 +616,11 @@ describe('the IPC handlers', () => {
                     info: { name: 'x', revision: 1, time: 0, path: rescueInfo.path },
                   },
             ),
-          write: async (save: (file: string) => Promise<number>, info: { path: string | null }) => {
-            await save(join(dir, '__rescue.xmpuzzle'));
+          write: async (
+            save: (file: string) => Promise<{ revision: number; base: string }>,
+            info: { path: string | null },
+          ) => {
+            rescuedBases.push((await save(join(dir, '__rescue.xmpuzzle'))).base);
             rescued.push(info);
           },
           clear: () => undefined,
@@ -630,7 +634,7 @@ describe('the IPC handlers', () => {
               call: (method: string, params: { path: string; revision: number }) => {
                 engineCalls.push([method, params]);
                 return engineRefuses === null
-                  ? Promise.resolve({ revision: params.revision })
+                  ? Promise.resolve({ revision: params.revision, base: 'the base' })
                   : Promise.reject(new EngineError(-32010, engineRefuses, 'refused', method));
               },
             }
@@ -854,6 +858,8 @@ describe('the IPC handlers', () => {
     });
     engineRefuses = null;
     expect(rescued.map((r) => r.path)).toEqual([join(dir, 'chosen.xmpuzzle'), null, null]);
+    // the engine's base goes on to the record
+    expect(rescuedBases).toEqual(['the base', 'the base', 'the base']);
     engineCalls.splice(3);
     // the engine writes the copy, at the revision the window saw, to the copy's own file
     expect(engineCalls).toEqual(

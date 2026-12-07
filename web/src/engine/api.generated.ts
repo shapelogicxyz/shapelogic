@@ -9,15 +9,6 @@
 // its params, result and errors. Constraints the types cannot say (patterns,
 // ranges) are in the doc comments.
 
-// ---- document.json: Document and history ----
-
-/**
- * The problems' games to save (each problem at most once); the problems left out are saved with
- * none, so an empty list saves no game.
- * @maxItems 65536
- */
-export type PlayList = PlayState[];
-
 // ---- engine.json: Engine and settings ----
 
 /**
@@ -637,14 +628,47 @@ export type MovementExplorerHandle = string;
 export type Revision = number;
 
 /**
- * A problem's game played by hand as the file keeps it (the problem's <play> element): the front
- * end's text, which the engine only keeps and writes. At most 16 MiB; no control characters other
- * than tab and line breaks.
+ * A problem's game played by hand (the Play tab's), as the page sends it (document.setPlayState)
+ * and the file keeps it (the problem's <play moves at>): the front end's text, which the engine
+ * only keeps and writes, at most 16 MiB with no control characters other than tab and line breaks,
+ * its CR LF and lone CR kept as LF (as a file read back gives them); its count of moves (those
+ * taken back with Undo among them) and the move the board shows, at most `moves`.
+ */
+export interface PlayGame {
+  /** @minLength 1 */
+  text: string;
+  /**
+   * @minimum 0
+   * @maximum 16777216
+   */
+  moves: number;
+  /**
+   * @minimum 0
+   * @maximum 16777216
+   */
+  at: number;
+}
+
+/**
+ * A problem's live game (document.playStates): PlayGame's fields, `moves` and `at` absent when not
+ * known (a game a file of v2.3 kept: its text alone), and `saved` when it is the game the file has
+ * (by text and count of moves; the move shown aside).
  */
 export interface PlayState {
   problem: ProblemId;
   /** @minLength 1 */
   text: string;
+  /**
+   * @minimum 0
+   * @maximum 16777216
+   */
+  moves?: number;
+  /**
+   * @minimum 0
+   * @maximum 16777216
+   */
+  at?: number;
+  saved: boolean;
 }
 
 /**
@@ -850,6 +874,149 @@ export type ChangeKind =
   | 'tray';
 /** ChangeKind's values, in the schema's order. */
 export const CHANGE_KIND_VALUES = ['shapes', 'colors', 'problems', 'solutions', 'notes', 'rodSets', 'tray'] as const satisfies readonly ChangeKind[];
+
+/**
+ * What an entry of document.changes is about: solutions the saved file does not have; what a solve
+ * found beside them; a solve that runs, a paused search and what carries it on, or a saved search
+ * that nothing in the document finds any more (one the saved file's paused solve alone finds,
+ * which Save would leave behind; one of a solve since undone); a game played by hand the file does
+ * not have, or the file's game set aside; solutions taken apart or their take-aparts removed; the
+ * file's solutions removed; a problem added, removed, or its definition (name, pieces, result,
+ * groups, color rules), its starts, goals or stacks, its stored Solver settings changed; a shape
+ * added, removed, or changed (cells, name, weight, color), its pictures, a board's border; a color
+ * added, removed or changed; the notes; the tray; the rod sets; a list in another order; whatever
+ * else the file holds.
+ */
+export type ChangeEntryKind =
+  | 'solutions'
+  | 'solve'
+  | 'search'
+  | 'game'
+  | 'gameRemoved'
+  | 'disassemblies'
+  | 'solutionsRemoved'
+  | 'problemAdded'
+  | 'problemRemoved'
+  | 'problem'
+  | 'layout'
+  | 'solverSettings'
+  | 'shapeAdded'
+  | 'shapeRemoved'
+  | 'shape'
+  | 'images'
+  | 'border'
+  | 'colorAdded'
+  | 'colorRemoved'
+  | 'color'
+  | 'notes'
+  | 'tray'
+  | 'rodSets'
+  | 'order'
+  | 'other';
+/** ChangeEntryKind's values, in the schema's order. */
+export const CHANGE_ENTRY_KIND_VALUES = ['solutions', 'solve', 'search', 'game', 'gameRemoved', 'disassemblies', 'solutionsRemoved', 'problemAdded', 'problemRemoved', 'problem', 'layout', 'solverSettings', 'shapeAdded', 'shapeRemoved', 'shape', 'images', 'border', 'colorAdded', 'colorRemoved', 'color', 'notes', 'tray', 'rodSets', 'order', 'other'] as const satisfies readonly ChangeEntryKind[];
+
+/**
+ * What becomes of an entry of document.changes: lost, Don't Save throws away what took computing
+ * or playing (of a search entry: the saved search is left with nothing to carry it on, by Don't
+ * Save, by Save or by either: its text says which); removed, Save takes it out of the file; edit,
+ * an edit; minor, only an order or a number.
+ */
+export type ChangeSeverity = 'lost' | 'removed' | 'edit' | 'minor';
+/** ChangeSeverity's values, in the schema's order. */
+export const CHANGE_SEVERITY_VALUES = ['lost', 'removed', 'edit', 'minor'] as const satisfies readonly ChangeSeverity[];
+
+/**
+ * What document.changes compares with: opened, the file as opened or last saved; new, a new, empty
+ * puzzle (the list is what was added); imported, another program's file (no ShapeLogic file holds
+ * it yet); converted, a puzzle converted to another grid (the file holds the puzzle it was);
+ * importedPaused, a paused solve file opened; rescued, the file a rescue copy was of, by the base
+ * the copy carried; rescuedUnknown, a rescue copy reopened without it: the changes are not known
+ * in detail (one entry says so).
+ */
+export type ChangeOrigin =
+  | 'opened'
+  | 'new'
+  | 'imported'
+  | 'converted'
+  | 'importedPaused'
+  | 'rescued'
+  | 'rescuedUnknown';
+/** ChangeOrigin's values, in the schema's order. */
+export const CHANGE_ORIGIN_VALUES = ['opened', 'new', 'imported', 'converted', 'importedPaused', 'rescued', 'rescuedUnknown'] as const satisfies readonly ChangeOrigin[];
+
+/**
+ * One line of document.changes: the front end shows `subject`: `text` and works nothing out. The
+ * ids are of the parts it is about that the document still has.
+ */
+export interface ChangeEntry {
+  kind: ChangeEntryKind;
+  severity: ChangeSeverity;
+  /**
+   * What it is about, as the lists name it ("Problem “Board 1”", "Shape S3", "Notes"); of several
+   * entries made one, "12 shapes". At most 80 bytes.
+   */
+  subject: string;
+  /**
+   * What changed ("1 solution found (212 moves)", "cells and name changed"). At most 160 bytes.
+   */
+  text: string;
+  problem?: ProblemId;
+  shape?: ShapeId;
+  color?: ColorId;
+  /**
+   * How many edits of the part can be undone back to the saved state; absent when none or not
+   * known.
+   * @minimum 1
+   */
+  edits?: number;
+  /**
+   * A game's count of moves, when known.
+   * @minimum 0
+   */
+  moves?: number;
+  /**
+   * Of a search saved in the cache folders (a paused solve's, or one nothing in the document finds
+   * any more): its folders' full paths (those in the cache folder, then those in an offload
+   * folder).
+   */
+  folders?: string[];
+  /**
+   * With `folders`: the bytes of their files.
+   * @minimum 0
+   */
+  bytes?: number;
+}
+
+/** document.changes's answer: how the document differs from its saved state. */
+export interface UnsavedChanges {
+  /** The document's revision the answer is of. */
+  revision: Revision;
+  /** The document has unsaved changes: the snapshot's `dirty` or `playUnsaved`. */
+  dirty: boolean;
+  /**
+   * Dirty, and nothing is listed: changes made and undone (an edit and its reverse; a solve
+   * undone, unless its saved search is still in the cache folders, which is a search entry). Never
+   * of a state no file holds (imported, converted, importedPaused).
+   */
+  sameAsSaved: boolean;
+  origin: ChangeOrigin;
+  /**
+   * At most the limit asked: the lost ones first (by problem), then the removed ones, the edits
+   * and the minor ones, each in the lists' order.
+   */
+  entries: ChangeEntry[];
+  /**
+   * How many entries the limit left out.
+   * @minimum 0
+   */
+  more: number;
+  /**
+   * Of those, how many are lost.
+   * @minimum 0
+   */
+  moreLost: number;
+}
 
 /**
  * A counter the problem moves on every change of its saved list (a solution added, removed,
@@ -1292,6 +1459,12 @@ export interface ProblemSummary {
 export interface Snapshot {
   revision: Revision;
   dirty: boolean;
+  /**
+   * A live game of the Play tab differs from the file's (document.setPlayState): an unsaved change
+   * beside `dirty`, which the games never move. Every live game counts after a rescue copy is
+   * reopened (document.open's `dirty`).
+   */
+  playUnsaved: boolean;
   grid: Grid;
   /** The file it was opened from or last saved to. */
   path: string | null;
@@ -2589,8 +2762,8 @@ export interface Methods {
   /**
    * Opens a .xmpuzzle file (gzip or plain XML; one that inflates to more than 256 MiB is refused
    * as parse_error); what this version does not model is kept. The document's path is the file
-   * read, unless `as` says otherwise (a rescue copy, document.saveRescue). The open document goes
-   * as with document.new.
+   * read, unless `as` says otherwise (a rescue copy, document.saveRescue, reopened with `dirty`
+   * and its `base`). The open document goes as with document.new.
    * (document.json)
    */
   'document.open': {
@@ -2606,6 +2779,14 @@ export interface Methods {
       as?: string | null;
       /** The document starts with unsaved changes (a rescue copy): dirty until saved. */
       dirty?: boolean;
+      /**
+       * Only with `dirty` (else invalid_params): the base the rescue copy carried
+       * (document.saveRescue's `base`, as it was given), so that document.changes lists what it
+       * listed before the copy was written. One that is empty, of another version, cut short or
+       * not of this copy is no error: the changes are then not known in detail (document.changes's
+       * origin rescuedUnknown), as without it.
+       */
+      base?: string;
     };
     result: Snapshot;
     errors: 'io_error' | 'parse_error';
@@ -2627,6 +2808,14 @@ export interface Methods {
       path?: string;
       /** The document starts with unsaved changes (a rescue copy): dirty until saved. */
       dirty?: boolean;
+      /**
+       * Only with `dirty` (else invalid_params): the base the rescue copy carried
+       * (document.saveRescue's `base`, as it was given), so that document.changes lists what it
+       * listed before the copy was written. One that is empty, of another version, cut short or
+       * not of this copy is no error: the changes are then not known in detail (document.changes's
+       * origin rescuedUnknown), as without it.
+       */
+      base?: string;
     };
     result: Snapshot;
     errors: 'invalid_argument' | 'parse_error';
@@ -2738,47 +2927,46 @@ export interface Methods {
   };
   /**
    * Saves (gzip, as the original) to the path given, or to the document's path; the document is
-   * clean afterwards. Refused while a solve runs: save at a save point (solve.savePoint). With
-   * `play`, the problems' games are those listed (none for the others) from this save on; without
-   * it each problem keeps the game the file had or the last save gave. Setting them is no edit: no
-   * undo step, and the document is no dirtier for them.
+   * clean afterwards. Refused while a solve runs: save at a save point (solve.savePoint). The
+   * problems' games are the live ones (document.setPlayState), which are the file's from then on
+   * (playUnsaved false).
    * (document.json)
    */
   'document.save': {
     params: {
       /** @minLength 1 */
       path?: string;
-      play?: PlayList;
     };
     result: {
       revision: Revision;
       path: string;
     };
-    errors: 'invalid_state' | 'io_error' | 'invalid_argument' | 'not_found';
+    errors: 'invalid_state' | 'io_error' | 'invalid_argument';
   };
   /**
-   * The file's bytes as plain XML, base64, without marking the document clean. document.openBytes
-   * takes them (or gzip-compressed bytes, as a .xmpuzzle file is). `play` as for document.save.
+   * The file's bytes as plain XML, base64, without marking the document clean, with the problems'
+   * live games (document.setPlayState). document.openBytes takes them (or gzip-compressed bytes,
+   * as a .xmpuzzle file is).
    * (document.json)
    */
   'document.saveBytes': {
-    params: {
-      play?: PlayList;
-    };
+    params: Record<string, never>;
     result: {
       data: string;
     };
-    errors: 'invalid_state' | 'invalid_argument' | 'not_found';
+    errors: 'invalid_state';
   };
   /**
    * Writes the rescue copy (the app's crash copy of a document with unsaved changes, as the
-   * original's __rescue.xmpuzzle) to the path given: the file's bytes gzip-compressed at the
-   * fastest level (not a save's level 9, so the bytes differ from a saved file's), replacing the
-   * file only once the new one is whole (a temporary file beside it, synced and renamed over it);
-   * the document is not marked clean. document.open with `as` and `dirty` reopens it. `revision`
-   * is the revision the caller last saw: when it is not of the open document (another was opened
-   * since, or a new engine runs after a crash), the copy would hold another puzzle and is refused
-   * (invalid_state). Refused while a solve runs, as saveBytes: write it at a save point.
+   * original's __rescue.xmpuzzle) to the path given: the file's bytes, with the problems' live
+   * games (document.setPlayState), gzip-compressed at the fastest level (not a save's level 9, so
+   * the bytes differ from a saved file's), replacing the file only once the new one is whole (a
+   * temporary file beside it, synced and renamed over it); the document is not marked clean.
+   * document.open with `as` and `dirty` reopens it. `revision` is the revision the caller last
+   * saw: when it is not of the open document (another was opened since, or a new engine runs after
+   * a crash), the copy would hold another puzzle and is refused (invalid_state). Refused while a
+   * solve runs, as saveBytes: write it at a save point. `base` goes with the copy: document.open
+   * with it lists the changes as they were.
    * (document.json)
    */
   'document.saveRescue': {
@@ -2793,6 +2981,14 @@ export interface Methods {
     result: {
       /** The revision the copy holds. */
       revision: Revision;
+      /**
+       * What document.changes compares the document with (the file as opened or last saved), as
+       * this copy needs it: text for document.open's or openBytes's `base` when the copy is
+       * reopened, to keep as it is beside the copy and read nothing of. At most 1 MiB; empty when
+       * the changes are not known in detail (a copy reopened without its base) or it would be
+       * longer.
+       */
+      base: string;
     };
     errors: 'invalid_state' | 'io_error';
   };
@@ -2806,9 +3002,37 @@ export interface Methods {
     errors: never;
   };
   /**
-   * The games played by hand the problems hold (each problem's <play> element, as the file had it
-   * or the last save's `play` gave it), in the problems' order; problems without one are left out.
-   * Allowed while solving.
+   * How the document differs from its saved state (the file as opened or last saved, or what it
+   * began as: `origin`), worked out when asked by comparing the two, never from a log of the
+   * edits: an edit undone lists nothing. Each entry is one part and kind ("Problem “Board 1”": "1
+   * solution found (212 moves)"), the lost ones first (what Don't Save throws away: solutions
+   * found, a solve's results, a search no saved file carries on, a game played by hand), then the
+   * removed ones (what Save takes out of the file), the edits and the minor ones; at most `limit`
+   * (default 100), `more` telling how many were left out and `moreLost` how many of those are
+   * lost. A paused sliding or stacking search is told with what it has saved in the settings'
+   * folders (slideFolder, panexFolder), which are read, never written. A query: no revision, no
+   * document.changed. Allowed while solving: a run's solutions are counted as they come, without a
+   * revision, and its problem told as running. `revision` is the document's when the answer was
+   * worked out: an answer is of that revision and of the games sent before it
+   * (document.setPlayState).
+   * (document.json)
+   */
+  'document.changes': {
+    params: {
+      /**
+       * The most entries to answer (default 100); 0 for the counts alone.
+       * @minimum 0
+       * @maximum 1000
+       */
+      limit?: number;
+    };
+    result: UnsavedChanges;
+    errors: never;
+  };
+  /**
+   * The problems' live games (the Play tab's, as the file had them or the page last sent them:
+   * document.setPlayState), in the problems' order; problems without one are left out. `saved`:
+   * the game is the one the file has. Allowed while solving.
    * (document.json)
    */
   'document.playStates': {
@@ -2817,6 +3041,32 @@ export interface Methods {
       play: PlayState[];
     };
     errors: never;
+  };
+  /**
+   * Sets a problem's live game, the Play tab's game as it is played (decision 0039), or none
+   * (null): the page sends the whole game after its changes, and the engine keeps the latest copy
+   * beside the document, as text it never reads, to write into every file it writes
+   * (document.save, saveBytes, saveRescue). No edit: no undo step, no revision, no
+   * document.changed, `dirty` unchanged; `unsaved` is the snapshot's `playUnsaved` after it.
+   * Allowed while solving (the files are written only when no run is active). `revision` is the
+   * revision the caller last saw: when it is not of the open document (another was opened since,
+   * or a new engine runs after a crash), the game is of another puzzle and is refused
+   * (invalid_state). The text's CR LF and lone CR are kept as LF, as the file gives them back, so
+   * the game saved and read again is the same. A text with control characters other than tab and
+   * line breaks, one over 16 MiB, or `at` above `moves` is refused (invalid_argument).
+   * (document.json)
+   */
+  'document.setPlayState': {
+    params: {
+      problem: ProblemId;
+      revision: Revision;
+      game: PlayGame | null;
+    };
+    result: {
+      /** A live game differs from the file's (Snapshot.playUnsaved) after the call. */
+      unsaved: boolean;
+    };
+    errors: 'not_found' | 'invalid_argument' | 'invalid_state';
   };
   /**
    * The puzzle's comment. Allowed while solving. Control characters other than tab, newline and
@@ -6122,6 +6372,7 @@ export const METHOD_NAMES = [
   'color.delete',
   'color.edit',
   'color.list',
+  'document.changes',
   'document.convertGrid',
   'document.exportPuzzlecad',
   'document.get',
@@ -6134,6 +6385,7 @@ export const METHOD_NAMES = [
   'document.saveBytes',
   'document.saveRescue',
   'document.setNotes',
+  'document.setPlayState',
   'edit.begin',
   'edit.end',
   'edit.history',

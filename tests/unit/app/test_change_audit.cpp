@@ -18,8 +18,18 @@
 // each kind of puzzle (sliding_edits.h, tray_edits.h, stacking_edits.h,
 // cleanup item 21.6): one that is neither in the table nor left out with
 // its reason fails the test.
+//
+// The same table proves the list of what changed since the save
+// (Document::unsavedChanges, app/unsaved_changes.h), which compares the
+// document with a digest of its saved state: after each command the list is
+// not empty and names what the command named, after its undo it is empty,
+// and (the equivalence case) the list is empty exactly when the file the
+// document would save is the same, taken apart here. A part of the file the
+// digest left out would show as a list that is empty over two files that
+// differ.
 #include "../scratch_dir.h"
 #include "app_test_helpers.h"
+#include "change_fixtures.h"
 
 #include "shapelogic/app/analysis.h"
 #include "shapelogic/app/document.h"
@@ -60,7 +70,6 @@
 
 using namespace sl;
 using namespace sl::app;
-using sl::test::openFixture;
 
 namespace {
 
@@ -71,6 +80,10 @@ namespace {
 struct ProblemText {
   std::string definition;
   std::string results;
+  // its <play>: the game the document holds for it (the live one, which a
+  // save writes), a part of its own; and the same without the move shown
+  std::string play;
+  std::string game;
   std::uint64_t version = 0;  // Problem::solutionsVersion()
 };
 
@@ -80,6 +93,8 @@ struct Held {
   std::vector<Id> problemIds;
   std::vector<Id> rodSetIds;
   std::map<Id, std::string> shapes;
+  // the shapes without their hotspots (hx, hy, hz), which a solve moves
+  std::map<Id, std::string> shapesButHotspot;
   std::map<Id, ProblemText> problems;
   std::string images;  // the pictures the shapes show
   std::string colors;
@@ -109,13 +124,23 @@ bool isResultChild(std::string_view name) {
   return names.contains(name);
 }
 
+// An element without some of its attributes.
+XmlElement without(XmlElement e, const std::set<std::string_view>& names) {
+  std::erase_if(e.attributes, [&names](const XmlAttribute& a) { return names.contains(a.name); });
+  return e;
+}
+
+// The file the document would save now (its live games in it), by kind.
+// Not while anything runs: a save is refused then.
 Held hold(const Document& d) {
   Held h;
   h.shapeIds = d.shapeIds();
   h.colorIds = d.colorIds();
   h.problemIds = d.problemIds();
   h.rodSetIds = d.rodSetIds();
-  const Result<XmlElement> root = io::parseXmlDocument(io::writePuzzle(d.puzzle()));
+  const Result<std::string> file = d.saveBytes();
+  REQUIRE(file.has_value());
+  const Result<XmlElement> root = io::parseXmlDocument(*file);
   REQUIRE(root.has_value());
   for (const XmlAttribute& a : root->attributes) {
     h.rest += a.name + "=" + a.value + "\n";
@@ -125,6 +150,7 @@ Held hold(const Document& d) {
       REQUIRE(e.children.size() == h.shapeIds.size());
       for (std::size_t i = 0; i < e.children.size(); i++) {
         h.shapes[h.shapeIds[i]] = textOf(e.children[i]);
+        h.shapesButHotspot[h.shapeIds[i]] = textOf(without(e.children[i], {"hx", "hy", "hz"}));
       }
     } else if (e.name == "problems") {
       REQUIRE(e.children.size() == h.problemIds.size());
@@ -136,10 +162,15 @@ Held hold(const Document& d) {
         for (const XmlAttribute& a : e.children[i].attributes) {
           (isResultAttribute(a.name) ? results : definition).attributes.push_back(a);
         }
+        ProblemText& p = h.problems[h.problemIds[i]];
         for (const XmlElement& c : e.children[i].children) {
+          if (c.name == "play") {
+            p.play = textOf(c);
+            p.game = textOf(without(c, {"at"}));
+            continue;
+          }
           (isResultChild(c.name) ? results : definition).children.push_back(c);
         }
-        ProblemText& p = h.problems[h.problemIds[i]];
         p.definition = textOf(definition);
         p.results = textOf(results);
         p.version = d.puzzle().getProblem(static_cast<unsigned int>(i)).solutionsVersion();
@@ -174,8 +205,61 @@ bool same(const Held& a, const Held& b) {
   return std::ranges::all_of(a.problems, [&b](const auto& p) {
     const auto other = b.problems.find(p.first);
     return other != b.problems.end() && other->second.definition == p.second.definition &&
-           other->second.results == p.second.results;
+           other->second.results == p.second.results && other->second.play == p.second.play;
   });
+}
+
+// Whether two documents hold the same as the list of what changed since
+// the save means it (Document::unsavedChanges): byte for byte but for two
+// things the list leaves aside on purpose.
+// - The hotspot of a shape. A solve moves it (prepareShapesForSolving) and
+//   nothing shows it: listed, every solve would read as an edit of every
+//   shape. A run's undo step puts it back with the run's results.
+// - The move a game shows (<play at>). Looking back through a game is no
+//   change of it (the plan's open point 9); its text and its count are.
+bool sameSaved(const Held& a, const Held& b) {
+  if (a.shapeIds != b.shapeIds || a.colorIds != b.colorIds || a.problemIds != b.problemIds ||
+      a.rodSetIds != b.rodSetIds || a.shapesButHotspot != b.shapesButHotspot ||
+      a.images != b.images || a.colors != b.colors || a.notes != b.notes ||
+      a.rodSets != b.rodSets || a.tray != b.tray || a.rest != b.rest ||
+      a.problems.size() != b.problems.size()) {
+    return false;
+  }
+  return std::ranges::all_of(a.problems, [&b](const auto& p) {
+    const auto other = b.problems.find(p.first);
+    return other != b.problems.end() && other->second.definition == p.second.definition &&
+           other->second.results == p.second.results && other->second.game == p.second.game;
+  });
+}
+
+// The list's entries, a line each, for a failure's message.
+std::string lines(const UnsavedChanges& list) {
+  std::string out;
+  for (const UnsavedChange& e : list.entries) {
+    out += "\n  " + e.subject + ": " + e.text;
+  }
+  return out.empty() ? "\n  (no entries)" : out;
+}
+
+// Whether an entry of the list is about a part: it names the part's id, or
+// it is a row of entries made one ("9 shapes: cells changed"), which names
+// none.
+bool listedShape(const UnsavedChanges& list, Id id) {
+  return std::ranges::any_of(list.entries, [id](const UnsavedChange& e) {
+    return e.shape == id || (e.shape == 0 && e.subject.ends_with(" shapes"));
+  });
+}
+bool listedProblem(const UnsavedChanges& list, Id id) {
+  return std::ranges::any_of(list.entries, [id](const UnsavedChange& e) {
+    return e.problem == id || (e.problem == 0 && e.subject.ends_with(" problems"));
+  });
+}
+
+// Saves the document in a scratch folder: what it holds is its saved state
+// from here (the base of the list is taken anew).
+void saveNow(Document& d, const sl::test::ScratchDir& scratch) {
+  REQUIRE(d.save(scratch.path() / "audit.xmpuzzle").has_value());
+  REQUIRE_FALSE(d.dirty());
 }
 
 // What differs between two states of a document.
@@ -265,107 +349,11 @@ std::string kinds(std::uint32_t what) {
   return out.empty() ? "nothing" : out;
 }
 
-// ---- the fixtures -----------------------------------------------------------------
+// ---- the fixtures: change_fixtures.h ---------------------------------------------
 
-enum class On : std::uint8_t { Cube, ManySolutions, Sliding, Stacking, Tilted };
-
-Id piece(Document& d, unsigned int w, unsigned int h, const std::vector<CellEdit>& cells) {
-  const Id s = d.createShape(std::array<unsigned int, 3>{w, h, 1}).value();
-  REQUIRE(d.editCells(s, CellTool::Fixed, 0, 0, cells).has_value());
-  return s;
-}
-
-// The start of a PNG file of w by h pixels: as much as the document reads.
-std::string pngHeader(unsigned int w, unsigned int h) {
-  std::string b = "\x89PNG\r\n\x1a\n";
-  b += std::string("\0\0\0\x0d", 4);
-  b += "IHDR";
-  for (const unsigned int v : {w, h}) {
-    b += static_cast<char>((v >> 24) & 0xFF);
-    b += static_cast<char>((v >> 16) & 0xFF);
-    b += static_cast<char>((v >> 8) & 0xFF);
-    b += static_cast<char>(v & 0xFF);
-  }
-  b += std::string("\x08\x02\0\0\0", 5);
-  return b;
-}
-
-// A cube puzzle with all a command can touch: PelikanBurr (a result, a
-// cage and six pieces; one problem with its solution taken apart), two
-// colors, a ninth shape no problem uses with two cells of the first color,
-// and a copy of the problem (no solutions) whose first piece is in group 1.
-std::string cubeFixture() {
-  Document d = openFixture("PelikanBurr.xmpuzzle");
-  const Id c1 = d.addColor(Rgb{200, 0, 0}).value();
-  (void)d.addColor(Rgb{0, 0, 200}).value();
-  const Id extra = d.createShape(std::array<unsigned int, 3>{2, 2, 2}).value();
-  REQUIRE(d.editCells(extra, CellTool::Fixed, c1, 0, {{0, 0, 0}, {1, 0, 0}}).has_value());
-  const Id p2 = d.duplicateProblem(d.problemIds()[0]).value();
-  const unsigned int first = d.puzzle().getProblem(0).getShapeIdOfPart(0);
-  REQUIRE(d.setGroup(p2, d.shapeIds()[first], 1).has_value());
-  REQUIRE(d.puzzle().getProblem(0).getNumberOfSavedSolutions() == 1);
-  return d.saveBytes().value();
-}
-
-// A problem with three solutions: the first three of SolidSixPieceBurrs.
-std::string manySolutionsFixture() {
-  Document d = openFixture("SolidSixPieceBurrs.xmpuzzle");
-  const Id third = d.puzzle().getProblem(0).getSavedSolution(2).getId();
-  REQUIRE(d.deleteSolutions(d.problemIds()[0], SolutionsToDelete::After, third).has_value());
-  REQUIRE(d.puzzle().getProblem(0).getNumberOfSavedSolutions() == 3);
-  return d.saveBytes().value();
-}
-
-// A sliding puzzle built through the commands: a board of 3 by 2 with its
-// problem, a unit piece that starts at (0,0) and ends at (2,0), a domino
-// that starts at (1,1), a unit piece without a start, and a picture on the
-// domino; solved (one solution).
-std::string slidingFixture() {
-  Document d(GridKind::Sliding);
-  const Id tray = SlidingEdits(d).addStartGoal({3, 2, 1}).value();
-  const Id p = d.createProblem().value();
-  REQUIRE(d.setResult(p, tray).has_value());
-  const Id unit = piece(d, 1, 1, {{0, 0, 0}});
-  const Id domino = piece(d, 2, 1, {{0, 0, 0}, {1, 0, 0}});
-  (void)piece(d, 1, 1, {{0, 0, 0}});
-  REQUIRE(SlidingEdits(d).placeStamp(tray, unit, 0, 0, 0, false).value());
-  REQUIRE(SlidingEdits(d).placeStamp(tray, domino, 1, 1, 0, false).value());
-  REQUIRE(SlidingEdits(d).placeStamp(tray, unit, 2, 0, 0, true).value());
-  Document::ImageChoice picture;
-  picture.bytes = pngHeader(8, 4);
-  picture.src = {0, 0, 8, 4};
-  REQUIRE(d.setShapeImage(domino, picture).has_value());
-  SolveOptions o;
-  o.disassemble = true;
-  o.threads = 1;
-  REQUIRE(d.solveStart(p, o).has_value());
-  REQUIRE(d.solveWait(p).has_value());
-  (void)d.poll();
-  REQUIRE(d.puzzle().getProblem(0).getNumberOfSavedSolutions() == 1);
-  return d.saveBytes().value();
-}
-
-// Two stacking problems on two rod sets (a tower of three discs and a
-// Panex swap of six).
-std::string stackingFixture() {
-  return openFixture("stacking/stack_two_boards.xmpuzzle").saveBytes().value();
-}
-
-// Triple Play: a tilted tray, its board, six pieces, two solved problems.
-std::string tiltedFixture() {
-  return openFixture("tilted/TriplePlay.xmpuzzle").saveBytes().value();
-}
-
-Document fixture(On on) {
-  static const std::map<On, std::string> bytes = {{On::Cube, cubeFixture()},
-                                                  {On::ManySolutions, manySolutionsFixture()},
-                                                  {On::Sliding, slidingFixture()},
-                                                  {On::Stacking, stackingFixture()},
-                                                  {On::Tilted, tiltedFixture()}};
-  Result<Document> d = Document::openBytes(bytes.at(on));
-  REQUIRE(d.has_value());
-  return std::move(*d);
-}
+using sl::test::fixture;
+using sl::test::On;
+using sl::test::pngHeader;
 
 // ---- the commands -----------------------------------------------------------------
 
@@ -809,9 +797,9 @@ TEST_CASE("change audit: every command tells what it changed", "[app][audit]") {
   // Commands that are not audited by a call of the table, each with why.
   const std::map<std::string, std::string> leftOut = {
       {"save", "writes the file; the document's content stays (test_document.cpp)"},
-      {"setPlayStates",
-       "the Play tab's games for the next save, which the page holds: no edit, so it tells "
-       "nothing (test_document.cpp)"},
+      {"setPlayState",
+       "the Play tab's game, held beside the document: no step, no revision, nothing to tell "
+       "(test_document.cpp)"},
       {"undo", "audited after every command below"},
       {"redo", "audited after every command below"},
       {"beginGroup", "opens a group; the commands inside tell their own changes"},
@@ -832,6 +820,44 @@ TEST_CASE("change audit: every command tells what it changed", "[app][audit]") {
       {"tiltsStart", "a job: audited in the case of the runs below"},
       {"tiltsStop", "asks that job to stop; its end tells (poll)"},
   };
+  // What the list of what changed since the save (unsavedChanges) does with
+  // each command left out: a command of the table gets the list's checks
+  // below, and one left out must say here how the list covers it, so no
+  // command comes to the document without a decision about the list.
+  const std::map<std::string, std::string> listDecision = {
+      {"save", "takes the base anew: the list is empty after it (test_unsaved_changes.cpp)"},
+      {"setPlayState",
+       "compared like any part: the live game against the file's, a game or gameRemoved entry "
+       "(the equivalence case below sends games)"},
+      {"undo", "a state like any other: compared with the base (the cases below)"},
+      {"redo", "a state like any other: compared with the base (the cases below)"},
+      {"beginGroup", "changes nothing; the group's step counts each part's edits once"},
+      {"endGroup", "changes nothing but the step: the group's commands are compared as any"},
+      {"solveStart", "its results are compared with the base's: the case of the runs below"},
+      {"solvePrepare", "as solveStart: the problem's state and counts differ from the base's"},
+      {"solveResume", "as solveStart: the solutions above the base's mark are the new ones"},
+      {"solvePause", "changes nothing itself; the paused problem is compared as it stands"},
+      {"solvePauseAtSavePoint", "changes nothing itself; as solvePause"},
+      {"solveAbort",
+       "the problem as it leaves it is compared with the base's: results removed, or none "
+       "(test_unsaved_changes.cpp)"},
+      {"solveWait", "changes nothing"},
+      {"analyseStart", "its take-aparts are compared with the base's: the case of the runs below"},
+      {"analyseStop", "changes nothing itself; what the analysis finished is compared"},
+      {"fitPlacementsStart", "works on a puzzle of its own: nothing of the document to list"},
+      {"fitPlacementsStop", "as fitPlacementsStart"},
+      {"tiltsStart",
+       "its results at the other tilts are compared with the base's: the case of the runs below"},
+      {"tiltsStop", "changes nothing itself; what the try finished is compared"},
+  };
+  for (const auto& [name, why] : leftOut) {
+    INFO(name << " is left out of the table without a decision about the list of changes");
+    CHECK(listDecision.contains(name));
+  }
+  for (const auto& [name, how] : listDecision) {
+    INFO(name << " has a decision about the list of changes and is not left out of the table");
+    CHECK(leftOut.contains(name));
+  }
   const std::vector<Command> table = commands();
   std::set<std::string> audited;
   for (const Command& c : table) {
@@ -856,6 +882,7 @@ TEST_CASE("change audit: every command tells what it changed", "[app][audit]") {
     CHECK_FALSE(audited.contains(name));
   }
 
+  const sl::test::ScratchDir scratch("change_audit");
   std::vector<std::string> overstated;
   for (const Command& c : table) {
     INFO(c.method << ": " << c.call);
@@ -865,6 +892,9 @@ TEST_CASE("change audit: every command tells what it changed", "[app][audit]") {
       c.prepare(d);
       steps = d.history().undo.size();
     }
+    // the state before the call is the saved one: the list's base
+    saveNow(d, scratch);
+    CHECK(d.unsavedChanges().entries.empty());
     const Held before = hold(d);
     const std::uint64_t revision = d.revision();
     const std::string refused = c.run(d);
@@ -915,6 +945,37 @@ TEST_CASE("change audit: every command tells what it changed", "[app][audit]") {
       }
     }
 
+    // the list of what changed since the save is not empty, and names
+    // every shape and problem the command named whose part of the file
+    // changed (a command may name one it left as it was: listed above as
+    // overstated when a whole kind is)
+    const UnsavedChanges listed = d.unsavedChanges(sl::test::upTo(kMaxChangeLimit));
+    {
+      INFO("the list of changes:" << lines(listed));
+      CHECK_FALSE(listed.entries.empty());
+      CHECK(listed.dirty);
+      CHECK_FALSE(listed.sameAsSaved);
+      for (const Id id : told.shapes) {
+        if (changed.shapes.contains(id)) {
+          INFO("shape " << id << " changed, was named, and no entry of the list is about it");
+          CHECK(listedShape(listed, id));
+        }
+      }
+      for (const Id id : told.problems) {
+        // (changed in the file: a list of solutions given back as it was
+        // has a new version and the same text)
+        const auto was = before.problems.find(id);
+        const ProblemText& is = after.problems.at(id);
+        const bool inFile = was == before.problems.end() ||
+                            was->second.definition != is.definition ||
+                            was->second.results != is.results;
+        if (inFile && (c.byPlaceOnly & (kChangeProblems | kChangeSolutions)) == 0) {
+          INFO("problem " << id << " changed, was named, and no entry of the list is about it");
+          CHECK(listedProblem(listed, id));
+        }
+      }
+    }
+
     // undo gives every byte back and tells as much; so does redo
     CHECK(d.history().undo.size() == steps + 1);
     if (d.history().undo.size() != steps + 1) {
@@ -925,12 +986,19 @@ TEST_CASE("change audit: every command tells what it changed", "[app][audit]") {
       INFO("undo: changed " << kinds(changed.what) << ", told " << kinds(d.lastChange().what));
       CHECK(same(hold(d), before));
       CHECK((mustTell & ~d.lastChange().what) == 0);
+      // back at the saved state: nothing to list, and the document clean
+      const UnsavedChanges undone = d.unsavedChanges();
+      INFO("the list of changes after undo:" << lines(undone));
+      CHECK(undone.entries.empty());
+      CHECK_FALSE(undone.dirty);
+      CHECK_FALSE(d.dirty());
     }
     REQUIRE(d.redo().has_value());
     {
       INFO("redo: changed " << kinds(changed.what) << ", told " << kinds(d.lastChange().what));
       CHECK(same(hold(d), after));
       CHECK((mustTell & ~d.lastChange().what) == 0);
+      CHECK(d.unsavedChanges(sl::test::upTo(kMaxChangeLimit)) == listed);
     }
   }
 
@@ -951,14 +1019,18 @@ TEST_CASE("change audit: every command tells what it changed", "[app][audit]") {
 // all pieces with every piece stamped, a range and color rules that were
 // set already; and the solutions "not taken apart" of a list that all
 // were, and those before the first.)
-TEST_CASE("change audit: a call that changes nothing leaves nothing behind", "[app][audit]") {
-  struct Idle {
-    const char* call;
-    On on;
-    std::function<std::string(Document&)> run;
-    // done first, where the fixture is not yet as the call would leave it
-    std::function<void(Document&)> prepare;
-  };
+namespace {
+
+// A call that changes nothing.
+struct Idle {
+  const char* call;
+  On on;
+  std::function<std::string(Document&)> run;
+  // done first, where the fixture is not yet as the call would leave it
+  std::function<void(Document&)> prepare;
+};
+
+std::vector<Idle> idleCalls() {
   std::vector<Idle> calls;
   const auto idle = [&calls](const char* call, On on, std::function<std::string(Document&)> run,
                              std::function<void(Document&)> prepare = {}) {
@@ -1035,7 +1107,13 @@ TEST_CASE("change audit: a call that changes nothing leaves nothing behind", "[a
   });
   idle("setDiscSize: the size it has", On::Stacking,
        [](Document& d) { return refusal(StackingEdits(d).setDiscSize(shapeAt(d, 0), 3)); });
-  for (const Idle& c : calls) {
+  return calls;
+}
+
+}  // namespace
+
+TEST_CASE("change audit: a call that changes nothing leaves nothing behind", "[app][audit]") {
+  for (const Idle& c : idleCalls()) {
     INFO(c.call);
     Document d = fixture(c.on);
     if (c.prepare) {
@@ -1090,10 +1168,13 @@ TEST_CASE("change audit: a run and an analysis tell what they changed", "[app][a
          return refusal(TrayEdits(d).tiltsStart(problemAt(d, 0), SolveOptions{}));
        }},
   };
+  const sl::test::ScratchDir scratch("change_audit_runs");
   for (const Job& job : jobs) {
     INFO(job.what);
     Document d = fixture(job.on);
     job.prepare(d);
+    // the state before the run is the saved one: the list's base
+    saveNow(d, scratch);
     const std::size_t steps = d.history().undo.size();
     const Held before = hold(d);
     const std::string refused = job.start(d);
@@ -1135,15 +1216,178 @@ TEST_CASE("change audit: a run and an analysis tell what they changed", "[app][a
     for (const Id id : changed.problems) {
       CHECK(std::ranges::find(named, id) != named.end());
     }
+    // the list of what changed since the save: what the run found is lost
+    // without a save, under its problem; the hotspots it moved are not told
+    const UnsavedChanges listed = d.unsavedChanges(sl::test::upTo(kMaxChangeLimit));
+    {
+      INFO("the list of changes:" << lines(listed));
+      CHECK(sameSaved(before, after) == listed.entries.empty());
+      for (const Id id : changed.problems) {
+        CHECK(std::ranges::any_of(listed.entries, [id](const UnsavedChange& e) {
+          return e.problem == id && e.severity == ChangeSeverity::Lost;
+        }));
+      }
+      CHECK(std::ranges::none_of(listed.entries,
+                                 [](const UnsavedChange& e) { return e.shape != 0; }));
+    }
     CHECK(d.history().undo.size() == steps + 1);
     REQUIRE(d.undo().has_value());
     {
       INFO("undo: changed " << kinds(changed.what) << ", told " << kinds(d.lastChange().what));
       CHECK(same(hold(d), before));
       CHECK((changed.what & ~d.lastChange().what) == 0);
+      // the run undone: as saved, though dirty for good (a run was made)
+      const UnsavedChanges undone = d.unsavedChanges();
+      INFO("the list of changes after undo:" << lines(undone));
+      CHECK(undone.entries.empty());
+      CHECK(undone.dirty);
+      CHECK(undone.sameAsSaved);
     }
     REQUIRE(d.redo().has_value());
     CHECK(same(hold(d), after));
     CHECK((changed.what & ~d.lastChange().what) == 0);
+    CHECK(d.unsavedChanges(sl::test::upTo(kMaxChangeLimit)) == listed);
+    // a rescue copy of it lists the same (the base it carries)
+    const Document rescued = sl::test::rescueOf(d);
+    CHECK(rescued.unsavedChanges(sl::test::upTo(kMaxChangeLimit)) ==
+          sl::test::asRescued(listed, d, rescued));
+  }
+}
+
+// The base a rescue copy carries (Document::changeBaseText): the document
+// reopened from the copy lists what the one that wrote it listed, after
+// every command of the table, its undo, and its undo past a save that
+// followed it.
+TEST_CASE("change audit: a rescue copy lists what the document listed", "[app][audit][changes]") {
+  const sl::test::ScratchDir scratch("change_audit_rescue");
+  const auto check = [](const Document& d, const char* when) {
+    const UnsavedChanges list = d.unsavedChanges(sl::test::upTo(kMaxChangeLimit));
+    const Document rescued = sl::test::rescueOf(d);
+    const UnsavedChanges again = rescued.unsavedChanges(sl::test::upTo(kMaxChangeLimit));
+    INFO(when << ": the list:" << lines(list) << "\nreopened from the rescue copy:"
+              << lines(again));
+    CHECK(again == sl::test::asRescued(list, d, rescued));
+  };
+  for (const Command& c : commands()) {
+    INFO(c.method << ": " << c.call);
+    Document d = fixture(c.on);
+    if (c.prepare) {
+      c.prepare(d);
+    }
+    saveNow(d, scratch);
+    const std::size_t steps = d.history().undo.size();
+    REQUIRE(c.run(d).empty());
+    check(d, "after the call");
+    if (d.history().undo.size() != steps + 1) {
+      continue;
+    }
+    REQUIRE(d.undo().has_value());
+    check(d, "after its undo");
+    REQUIRE(d.redo().has_value());
+    saveNow(d, scratch);
+    REQUIRE(d.undo().has_value());
+    check(d, "undone past the save");
+  }
+}
+
+// The equivalence that the list of what changed since the save stands on
+// (Document::unsavedChanges): it is empty exactly when the file the document
+// would save is the one its base was taken of (sameSaved: the hotspots and
+// the move a game shows aside). Over every command of the table, both ways:
+// the call against the state before it, its undo against that state (the
+// same again), and, with the state after the call saved, its undo against
+// the state after it (what the call added is now what the file has and the
+// document lacks). Over every call that changes nothing, and over games sent.
+TEST_CASE("change audit: the list of changes is empty exactly when the file is the same",
+          "[app][audit][changes]") {
+  const sl::test::ScratchDir scratch("change_audit_same");
+  // `d` against the state `saved`, its base
+  const auto check = [](const Document& d, const Held& saved, const char* when) {
+    const UnsavedChanges list = d.unsavedChanges(sl::test::upTo(kMaxChangeLimit));
+    const bool sameFile = sameSaved(saved, hold(d));
+    INFO(when << ": the file is " << (sameFile ? "the same" : "another") << ", the list:"
+              << lines(list));
+    CHECK(sameFile == list.entries.empty());
+    CHECK(list.more == 0);
+  };
+  std::size_t differing = 0;
+  for (const Command& c : commands()) {
+    INFO(c.method << ": " << c.call);
+    Document d = fixture(c.on);
+    if (c.prepare) {
+      c.prepare(d);
+    }
+    saveNow(d, scratch);
+    const Held before = hold(d);
+    check(d, before, "as saved");
+    const std::size_t steps = d.history().undo.size();
+    REQUIRE(c.run(d).empty());
+    const Held after = hold(d);
+    differing += sameSaved(before, after) ? 0 : 1;
+    check(d, before, "after the call");
+    if (d.history().undo.size() != steps + 1) {
+      continue;
+    }
+    REQUIRE(d.undo().has_value());
+    check(d, before, "after its undo");
+    REQUIRE(d.redo().has_value());
+    check(d, before, "after its redo");
+    // the state after the call saved: its undo is then the difference
+    saveNow(d, scratch);
+    check(d, after, "saved after the call");
+    REQUIRE(d.undo().has_value());
+    check(d, after, "undone past the save");
+    REQUIRE(d.redo().has_value());
+    check(d, after, "redone to the save");
+  }
+  // (the table's calls change something: the equivalence was not proven on
+  // files that are all the same)
+  CHECK(differing > 60);
+
+  for (const Idle& c : idleCalls()) {
+    INFO(c.call);
+    Document d = fixture(c.on);
+    if (c.prepare) {
+      c.prepare(d);
+    }
+    saveNow(d, scratch);
+    const Held before = hold(d);
+    REQUIRE(c.run(d).empty());
+    check(d, before, "after a call that changes nothing");
+  }
+
+  // a game sent is no command, and a part of the file all the same
+  {
+    INFO("games sent");
+    Document d = fixture(On::Sliding);
+    const Id p = problemAt(d, 0);
+    const Held before = hold(d);
+    check(d, before, "as opened");
+    REQUIRE(d.setPlayState(p, PlayGame{"moves: a b c", 3, 3}).value());
+    check(d, before, "a game sent");
+    REQUIRE(d.setPlayState(p, PlayGame{"moves: a b c", 3, 1}).value());
+    check(d, before, "shown at an earlier move");
+    saveNow(d, scratch);
+    const Held saved = hold(d);
+    check(d, saved, "saved with the game");
+    REQUIRE(d.setPlayState(p, PlayGame{"moves: a b c", 3, 3}).value());
+    check(d, saved, "the move shown alone changed");
+    CHECK(sameSaved(saved, hold(d)));
+    REQUIRE(d.setPlayState(p, PlayGame{"moves: a b c d", 4, 4}).value());
+    check(d, saved, "one more move");
+    CHECK_FALSE(sameSaved(saved, hold(d)));
+    REQUIRE(d.setPlayState(p, std::nullopt).value());
+    check(d, saved, "the game set aside");
+    CHECK_FALSE(sameSaved(saved, hold(d)));
+    REQUIRE(d.setPlayState(p, PlayGame{"moves: a b c", 3, 0}).value());
+    check(d, saved, "the file's game again");
+    CHECK(sameSaved(saved, hold(d)));
+    // an edit beside a game: both listed, and the edit's undo leaves the game's
+    REQUIRE(d.setPlayState(p, PlayGame{"moves: a", 1, 1}).value());
+    REQUIRE(d.setNotes("with a game").has_value());
+    check(d, saved, "a game and an edit");
+    REQUIRE(d.undo().has_value());
+    check(d, saved, "the edit undone, the game kept");
+    CHECK_FALSE(d.unsavedChanges().entries.empty());
   }
 }

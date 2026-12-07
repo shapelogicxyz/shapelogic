@@ -200,6 +200,59 @@ constexpr bool named(mesh::StlParameterType t) {
   }
   return false;
 }
+constexpr bool named(app::ChangeKind k) {
+  using K = app::ChangeKind;
+  switch (k) {
+    case K::Solutions:
+    case K::Solve:
+    case K::Search:
+    case K::Game:
+    case K::GameRemoved:
+    case K::Disassemblies:
+    case K::SolutionsRemoved:
+    case K::ProblemAdded:
+    case K::ProblemRemoved:
+    case K::Problem:
+    case K::Layout:
+    case K::SolverSettings:
+    case K::ShapeAdded:
+    case K::ShapeRemoved:
+    case K::Shape:
+    case K::Images:
+    case K::Border:
+    case K::ColorAdded:
+    case K::ColorRemoved:
+    case K::Color:
+    case K::Notes:
+    case K::Tray:
+    case K::RodSets:
+    case K::Order:
+    case K::Other: return true;
+  }
+  return false;
+}
+constexpr bool named(app::ChangeSeverity s) {
+  switch (s) {
+    case app::ChangeSeverity::Lost:
+    case app::ChangeSeverity::Removed:
+    case app::ChangeSeverity::Edit:
+    case app::ChangeSeverity::Minor: return true;
+  }
+  return false;
+}
+constexpr bool named(app::ChangeOrigin o) {
+  using O = app::ChangeOrigin;
+  switch (o) {
+    case O::Opened:
+    case O::New:
+    case O::Imported:
+    case O::Converted:
+    case O::ImportedPaused:
+    case O::Rescued:
+    case O::RescuedUnknown: return true;
+  }
+  return false;
+}
 constexpr bool named(tilted::Tray::Placement p) {
   switch (p) {
     case tilted::Tray::Placement::Best:
@@ -254,6 +307,9 @@ TEST_CASE("api tables: every Names table is the schema's enum", "[engine][api]")
       {"types.json#/$defs/SolveStage", namesOf(solveStageNames())},
       {"types.json#/$defs/ProblemState", namesOf(problemStateNames())},
       {"types.json#/$defs/ChangeKind", namesOf(changeKindNames())},
+      {"types.json#/$defs/ChangeEntryKind", namesOf(changeEntryKindNames())},
+      {"types.json#/$defs/ChangeSeverity", namesOf(changeSeverityNames())},
+      {"types.json#/$defs/ChangeOrigin", namesOf(changeOriginNames())},
       {"engine.json#/$defs/LogSetting", namesOf(logSettingNames())},
       {"document.json#/methods/document.import/params/properties/format",
        namesOf(importFormatNames())},
@@ -340,6 +396,9 @@ TEST_CASE("api tables: every value the engine writes by name has one", "[engine]
   everyValueNamed(borderTitlePlaceNames());
   everyValueNamed(stlParameterTypeNames());
   everyValueNamed(trayPlacementNames());
+  everyValueNamed(changeEntryKindNames());
+  everyValueNamed(changeSeverityNames());
+  everyValueNamed(changeOriginNames());
   everyValueNamed(tiltStateNames());
   // the grids' names are GridTraits' rows, one a kind (grid_traits.h)
   CHECK(gridNames().size() == static_cast<std::size_t>(kNumGridKinds));
@@ -415,6 +474,13 @@ TEST_CASE("api tables: the schema's maxima are the engine's and the core's bound
       {"sliding.json#/$defs/TraySize/items", app::kMaxStartGoalSide},
       // a solve's take-apart workers
       {"types.json#/$defs/SolveOptions/properties/takeApartWorkers", kMaxTakeApartWorkers},
+      // a game's count of moves and move shown (document.setPlayState)
+      {"types.json#/$defs/PlayGame/properties/moves", Problem::kMaxPlayMoves},
+      {"types.json#/$defs/PlayGame/properties/at", Problem::kMaxPlayMoves},
+      {"types.json#/$defs/PlayState/properties/moves", Problem::kMaxPlayMoves},
+      {"types.json#/$defs/PlayState/properties/at", Problem::kMaxPlayMoves},
+      // the entries of a list of what changed since the save
+      {"document.json#/methods/document.changes/params/properties/limit", app::kMaxChangeLimit},
       // the engine's own bounds (convert.h)
       {"document.json#/methods/document.exportPuzzlecad/params/properties/lip",
        static_cast<double>(kMaxLip)},

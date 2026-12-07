@@ -68,6 +68,14 @@ namespace sl::panex {
 [[nodiscard]] std::string searchFolder(const Puzzle& puzzle, const Problem& problem,
                                        const std::string& workDir);
 
+/// The folder in workDir of the saved search that goes by `name`: the
+/// number its folder is named with (searchFolder's sixteen hex digits, the
+/// search's fingerprint of the rules, the stacks and the uid), where it
+/// holds a state that a search reads back; empty when there is none. For a
+/// problem that no longer gives its search that name (the list of changes:
+/// app/unsaved_changes.h).
+[[nodiscard]] std::string savedFolderNamed(std::uint64_t name, const std::string& workDir);
+
 /// The file a solve of this problem locks while it runs (FileLock), so
 /// that one solve at a time works in the problem's search folder (decision
 /// 0035): beside the folder, under its name. Empty when the search has no

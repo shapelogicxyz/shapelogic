@@ -17,6 +17,26 @@ namespace sl::engine {
 
 namespace {
 
+// A rescue copy's base (document.saveRescue's), given only with `dirty`.
+std::optional<std::string> readChangeBase(Params& p, bool dirty) {
+  std::optional<std::string> base = p.optString("base");
+  if (base && !dirty) {
+    p.fail("'base' goes only with 'dirty' (a rescue copy reopened)");
+  }
+  return base;
+}
+
+// A document opened as a rescue copy (`dirty`): unsaved until saved, and
+// compared with the base the copy carried when it is given (one that does
+// not fit leaves the changes not known: no error), before any solve.
+void reopened(app::Document& d, bool dirty, const std::optional<std::string>& base) {
+  if (base) {
+    (void)d.adoptChangeBase(*base);
+  } else if (dirty) {
+    d.markUnsaved();
+  }
+}
+
 Reply documentNew(State& s, Params& p) {
   const GridKind grid = p.choice("grid", gridNames());
   const bool tilted = p.has("tray");
@@ -57,12 +77,11 @@ Reply documentOpen(State& s, Params& p) {
     }
   }
   const bool dirty = p.optBoolean("dirty", false);
+  const std::optional<std::string> base = readChangeBase(p, dirty);
   SLE_CHECK(p.finish());
   SLE_TRY(app::Document d,
           app::Document::open(path, app::DocumentSettings{s.settings.undoDepth}));
-  if (dirty) {
-    d.markUnsaved();
-  }
+  reopened(d, dirty, base);
   s.replaceDocument(std::move(d), std::move(file));
   return openedSnapshot(s);
 }
@@ -71,6 +90,7 @@ Reply documentOpenBytes(State& s, Params& p) {
   const std::string data = p.string("data");
   const std::optional<std::string> path = p.optString("path");
   const bool dirty = p.optBoolean("dirty", false);
+  const std::optional<std::string> base = readChangeBase(p, dirty);
   SLE_CHECK(p.finish());
   const std::optional<std::string> bytes = base64Decode(data);
   if (!bytes) {
@@ -81,9 +101,7 @@ Reply documentOpenBytes(State& s, Params& p) {
   }
   SLE_TRY(app::Document d,
           app::Document::openBytes(*bytes, app::DocumentSettings{s.settings.undoDepth}));
-  if (dirty) {
-    d.markUnsaved();
-  }
+  reopened(d, dirty, base);
   s.replaceDocument(std::move(d),
                     path ? std::optional<std::filesystem::path>(*path) : std::nullopt);
   return openedSnapshot(s);
@@ -152,56 +170,20 @@ Reply documentConvertGrid(State& s, Params& p) {
   return snapshot(s);
 }
 
-// document.save's and saveBytes's `play`: the problems' games, each problem once
-std::optional<std::vector<app::Document::PlayState>> readPlay(Params& p) {
-  if (!p.has("play")) {
-    return std::nullopt;
-  }
-  const Json& list = p.value("play");
-  std::vector<app::Document::PlayState> out;
-  if (!list.is_array() || list.size() > kMaxPlayList) {
-    p.fail("'play' must be a list of at most " + std::to_string(kMaxPlayList) + " games");
-    return out;
-  }
-  for (const Json& v : list) {
-    const Json* problem = v.is_object() && v.contains("problem") ? &v.at("problem") : nullptr;
-    const Json* text = v.is_object() && v.contains("text") ? &v.at("text") : nullptr;
-    const std::optional<std::uint64_t> id =
-        problem != nullptr && problem->is_string()
-            ? parseId(IdKind::Problem, problem->get<std::string>())
-            : std::nullopt;
-    if (!id || text == nullptr || !text->is_string() || text->get<std::string>().empty() ||
-        v.size() != 2) {
-      p.fail("each of 'play' must be {problem, text}: a problem id and its game's text");
-      return {};
-    }
-    out.push_back(app::Document::PlayState{*id, text->get<std::string>()});
-  }
-  return out;
-}
-
 Reply documentSave(State& s, Params& p) {
   const std::optional<std::string> given = p.optString("path");
-  const std::optional<std::vector<app::Document::PlayState>> play = readPlay(p);
   SLE_CHECK(p.finish());
   if (!given && !s.path) {
     return coreError(Errc::InvalidArgument, "the document has no file yet: give a path");
   }
   const std::filesystem::path path = given ? std::filesystem::path(*given) : *s.path;
-  if (play) {
-    SLE_CHECK(s.document().setPlayStates(*play));
-  }
   SLE_CHECK(s.document().save(path));
   s.path = path;
   return Json{{"revision", s.revision()}, {"path", path.string()}};
 }
 
 Reply documentSaveBytes(State& s, Params& p) {
-  const std::optional<std::vector<app::Document::PlayState>> play = readPlay(p);
   SLE_CHECK(p.finish());
-  if (play) {
-    SLE_CHECK(s.document().setPlayStates(*play));
-  }
   SLE_TRY(const std::string bytes, s.document().saveBytes());
   return Json{{"data", base64Encode(bytes)}};
 }
@@ -217,13 +199,16 @@ Reply documentSaveRescue(State& s, Params& p) {
     return coreError(Errc::InvalidState, "the document is not the one of that revision");
   }
   SLE_TRY(const std::string bytes, s.document().saveBytes());
+  // the base the copy carries, of the document as these bytes hold it
+  // (empty when the changes are not known)
+  std::string base = s.document().changeBaseText();
   // compressed (cleanup item 4.5: plain XML over about 48 MiB came back
   // from saveBytes in base64 longer than the 64 MiB line the engine reads),
   // at the fast level: the copy is written after every change, on the
   // thread that answers the edits, and level 9 took about as long again as
   // writing the XML
   SLE_CHECK(io::writeFileWhole(path, io::gzipCompress(bytes, io::kGzipFast)));
-  return Json{{"revision", s.revision()}};
+  return Json{{"revision", s.revision()}, {"base", std::move(base)}};
 }
 
 Reply documentGet(State& s, Params& p) {
@@ -231,14 +216,71 @@ Reply documentGet(State& s, Params& p) {
   return snapshot(s);
 }
 
+Reply documentChanges(State& s, Params& p) {
+  app::ChangeQuery query;
+  query.limit = static_cast<unsigned int>(
+      p.optInteger("limit", app::kDefaultChangeLimit, 0, app::kMaxChangeLimit));
+  SLE_CHECK(p.finish());
+  // the folders a paused search is saved in, as the solves are given them
+  query.slideFolder = s.settings.slideFolder;
+  query.panexFolder = s.settings.panexFolder;
+  return unsavedChangesJson(s.document().unsavedChanges(query), s.revision());
+}
+
 Reply documentPlayStates(State& s, Params& p) {
   SLE_CHECK(p.finish());
   Json list = Json::array();
   for (app::Document::PlayState& st : s.document().playStates()) {
-    list.push_back(Json{{"problem", formatId(IdKind::Problem, st.problem)},
-                        {"text", std::move(st.text)}});
+    Json j{{"problem", formatId(IdKind::Problem, st.problem)},
+           {"text", std::move(st.game.text)},
+           {"saved", st.saved}};
+    // the counts are not known of a v2.3 file's game
+    if (st.game.moves >= 0) {
+      j["moves"] = st.game.moves;
+      j["at"] = st.game.at;
+    }
+    list.push_back(std::move(j));
   }
   return Json{{"play", std::move(list)}};
+}
+
+// a game as the page sends it: {text, moves, at}, or null for none
+std::optional<PlayGame> readPlayGame(Params& p) {
+  const Json& given = p.value("game");
+  if (given.is_null()) {
+    return std::nullopt;
+  }
+  if (!given.is_object()) {
+    p.fail("'game' must be {text, moves, at} or null");
+    return std::nullopt;
+  }
+  Params g(given);
+  PlayGame game{g.string("text"), g.integer("moves", 0, Problem::kMaxPlayMoves),
+                g.integer("at", 0, Problem::kMaxPlayMoves)};
+  if (RpcResult<void> e = g.finish(); !e) {
+    p.fail("game: " + e.error().message);
+    return std::nullopt;
+  }
+  if (game.text.empty()) {
+    p.fail("game: 'text' cannot be empty");
+  }
+  return game;
+}
+
+Reply documentSetPlayState(State& s, Params& p) {
+  const app::Id problem = p.id("problem", IdKind::Problem);
+  const auto revision =
+      static_cast<std::uint64_t>(p.integer("revision", 0, std::numeric_limits<std::int64_t>::max()));
+  std::optional<PlayGame> game = readPlayGame(p);
+  SLE_CHECK(p.finish());
+  // a game sent for the document the page saw: one opened since has a
+  // problem of the same id that is not its problem
+  if (revision < s.documentSince() || revision > s.revision()) {
+    return coreError(Errc::InvalidState, "the document is not the one of that revision");
+  }
+  // no edit: no revision and no document.changed
+  SLE_CHECK(s.document().setPlayState(problem, std::move(game)));
+  return Json{{"unsaved", s.document().playUnsaved()}};
 }
 
 Reply documentSetNotes(State& s, Params& p) {
@@ -292,7 +334,9 @@ void addDocumentMethods(MethodTable& t) {
   t["document.saveBytes"] = documentSaveBytes;
   t["document.saveRescue"] = documentSaveRescue;
   t["document.get"] = documentGet;
+  t["document.changes"] = documentChanges;
   t["document.playStates"] = documentPlayStates;
+  t["document.setPlayState"] = documentSetPlayState;
   t["document.setNotes"] = documentSetNotes;
   t["edit.undo"] = editUndo;
   t["edit.redo"] = editRedo;

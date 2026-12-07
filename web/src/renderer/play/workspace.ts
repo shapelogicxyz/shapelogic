@@ -12,15 +12,22 @@
 // what every game shares. The engine is asked what a position allows and
 // keeps no game; the game is this page's (game.ts): the start, the moves
 // and the place in them shown, kept for each problem while the document is
-// open. File ▸ Save writes each problem's game into the puzzle's file (its
-// moves file's text and the move shown, saved-game.ts; document.save's
-// `play`, through Store.playSource), and the games count as unsaved
-// changes until then. A file opened with games is asked about the first
-// time the tab is shown: Restore gives each problem its game back as it is
-// played (imported as a moves file is, so a game the puzzle no longer
-// allows starts again), Start Over leaves them out of the next save, and a
-// question closed unanswered is asked again; until it is answered a save
-// keeps them. After every change of the document the start is read again: a
+// open. Each game is sent to the engine as it is played (game-sender.ts,
+// document.setPlayState: its moves file's text, its count of moves and the
+// move shown, saved-game.ts), which writes the games it holds into every
+// file it writes: File ▸ Save, and the rescue copy, so a crash or a reload
+// of the page loses no more than the last moments. The engine says whether
+// they are saved (Store.playUnsaved; the move shown alone is no unsaved
+// change). A file opened with games is asked about the first time the tab
+// is shown: Restore gives each problem its game back as it is played
+// (imported as a moves file is, so a game the puzzle no longer allows
+// starts again), Start Over sets them aside (an unsaved change: the next
+// save leaves them out), and a question closed unanswered is asked again;
+// until it is answered a save keeps them. Games the engine holds that are
+// not the file's (the page reloaded, a rescue copy reopened) come back
+// without the question; after the engine's death the games the page held
+// are sent again once the rescue copy is reopened, where the copy is of
+// the document the page last saw. After every change of the document the start is read again: a
 // game of the same start is checked move by move and goes on, any other
 // starts anew. Ctrl+Z and Shift+Ctrl+Z are the game's here, never the
 // document's. A position saved as the Start or the Goal is a change of the
@@ -28,7 +35,7 @@
 
 import './workspace.css';
 import { puzzleStem } from '../shell/paths.ts';
-import type { PlayState, ProblemSummary } from '../../engine/api.generated.ts';
+import type { PlayGame, ProblemSummary } from '../../engine/api.generated.ts';
 import type { SlApp } from '../../engine/app-bridge.ts';
 import type { Edits } from '../state/edits.ts';
 import type { PlaySource, Store } from '../state/store.ts';
@@ -44,7 +51,8 @@ import { flash, reportError, updateStatus } from '../shell/status.ts';
 import { movesText, restarted, seek, solvedAt } from './game.ts';
 import type { AnyGame } from './game.ts';
 import type { PlayKind } from './kind.ts';
-import { savedGameAt, savedGameMoves, savedGameText } from './saved-game.ts';
+import { GameSender, sameGame } from './game-sender.ts';
+import { playGameOf } from './saved-game.ts';
 import { SlidingPlay } from './sliding.ts';
 import { StackingPlay } from './stacking.ts';
 
@@ -72,18 +80,26 @@ export class PlayWorkspace implements PlaySource {
   private game: AnyGame | null = null;
   /** Each problem's game, while the document is open. */
   private readonly games = new Map<string, AnyGame>();
-  /** Each problem's game as a save writes it (saved-game.ts), for the games with moves. */
-  private readonly texts = new Map<string, string>();
-  /** The file's games not made into games yet: unanswered, or Restored and not played yet. */
-  private readonly held = new Map<string, string>();
-  /** The games the file has (as opened, or as last saved), by problem. */
-  private inFile = new Map<string, string>();
+  /** Each problem's game as the engine keeps it (saved-game.ts), for the games with moves. */
+  private readonly texts = new Map<string, PlayGame>();
+  /** The engine's games not made into games yet: unanswered, or Restored and not played yet. */
+  private readonly held = new Map<string, PlayGame>();
+  /** Sends each problem's game to the engine. */
+  private readonly sender: GameSender;
   /** The file's games wait for the question (Restore or Start Over). */
   private unanswered = false;
   /** The question is on screen. */
   private asking = false;
-  /** What `unsaved()` said last, so the top bar is told only of a change. */
-  private wasUnsaved = false;
+  /** The problems of the document last seen, in order. */
+  private seen: string[] | null = null;
+  /**
+   * After the engine's death: the games the page held, by problem position,
+   * and the revision of the rescue copy this page last wrote of the dead
+   * document, when that copy had the same problems in the same order; sent
+   * again when the copy of that revision is reopened; dropped by any other
+   * document.
+   */
+  private orphan: { copy: number; games: (PlayGame | null)[] } | null = null;
   private generation = -1;
   private loads = 0;
   /** The document changed while the tab was out of sight. */
@@ -123,10 +139,21 @@ export class PlayWorkspace implements PlaySource {
     byId('plReset').innerHTML = `${ic('reset', 22)}<span>Reset</span>`;
     byId('plUndo').innerHTML = `${ic('ccw', 22)}<span>Undo</span>`;
     byId('plRedo').innerHTML = `${ic('cw', 22)}<span>Redo</span>`;
+    this.sender = new GameSender({
+      send: (problem, revision, game) => store.sendGame(problem, revision, game),
+      revision: () => store.snapshot?.revision ?? null,
+      tooLong: (problem) => {
+        const p = store.snapshot?.problems.find((q) => q.id === problem);
+        tell(`The game of ${p?.label ?? 'the problem'} is too long to keep with the puzzle.`);
+      },
+      failed: (e) => {
+        reportError(e, 'Keep the game with the puzzle');
+      },
+    });
     this.listen();
     store.subscribe((c) => {
       if (c.kind === 'document') {
-        this.documentChanged();
+        this.documentChanged(c.restarted);
       }
     });
     onLayout(() => {
@@ -137,13 +164,23 @@ export class PlayWorkspace implements PlaySource {
         }
         this.render();
       } else {
-        // out of sight: the playback stops
+        // out of sight: the playback stops, and the game goes to the engine now
         this.pause();
+        void this.flush();
       }
+    });
+    // the page going (a reload, the window closed): what waits is sent if it can be
+    window.addEventListener('pagehide', () => {
+      void this.flush();
     });
     this.installKeys();
     store.playSource = this;
-    this.documentChanged();
+    this.documentChanged(false);
+  }
+
+  /** Sends the games still waiting; resolves once the engine answered (Store.playSource). */
+  flush(): Promise<void> {
+    return this.sender.flush();
   }
 
   /** The problem played, as the snapshot has it. */
@@ -161,7 +198,7 @@ export class PlayWorkspace implements PlaySource {
   }
 
   // the document is another, or changed: the tab's place in the rail, the kind, the problem, the start
-  private documentChanged(): void {
+  private documentChanged(restarted: boolean): void {
     const snap = this.store.snapshot;
     const kind = this.kinds.find((k) => k.grid === snap?.grid) ?? null;
     if (kind !== this.kind) {
@@ -172,22 +209,29 @@ export class PlayWorkspace implements PlaySource {
       this.dress();
     }
     setWorkspaceShown('play', kind !== null);
-    if (this.store.generation !== this.generation) {
+    // a document's first snapshot (the page's first one too: a reload takes
+    // the engine's games back)
+    if (snap !== null && this.store.generation !== this.generation) {
+      const dead = this.generation;
       this.generation = this.store.generation;
+      // the engine died: the games the page held wait for the rescue copy's
+      // Reopen (a second death before it keeps those of the first)
+      const pending = this.orphan;
+      this.orphan = restarted ? (this.orphaned(dead) ?? pending) : null;
       this.games.clear();
       this.texts.clear();
       this.held.clear();
-      this.inFile = new Map();
+      this.sender.reset();
       this.unanswered = false;
       this.current = null;
       this.game = null;
       kind?.clear();
       this.pause();
       if (kind !== null) {
-        this.readSaved();
+        this.readSaved(restarted ? null : pending);
       }
-      this.noteUnsaved();
     }
+    this.seen = snap === null ? null : snap.problems.map((p) => p.id);
     const problems = snap?.problems ?? [];
     if (!problems.some((p) => p.id === this.current)) {
       this.current = problems[0]?.id ?? null;
@@ -224,6 +268,8 @@ export class PlayWorkspace implements PlaySource {
       return;
     }
     this.pause();
+    // the game left goes to the engine now
+    void this.flush();
     this.current = id;
     this.kind?.clear();
     this.game = this.games.get(id) ?? null;
@@ -262,7 +308,7 @@ export class PlayWorkspace implements PlaySource {
         const fresh = (had?.moves.length ?? 0) === 0;
         const kept = fresh && !this.unanswered ? this.held.get(problem) : undefined;
         if (kept !== undefined && game !== null && kind.error === null) {
-          const back = await kind.importMoves(kept, problem);
+          const back = await kind.importMoves(kept.text, problem);
           if (back === null || n !== this.loads) {
             return;
           }
@@ -271,7 +317,7 @@ export class PlayWorkspace implements PlaySource {
           if (typeof back === 'string') {
             flash(`The game saved with ${label} no longer fits the puzzle: it starts again`, 5000);
           } else {
-            game = seek(back, savedGameAt(kept));
+            game = seek(back, Math.min(kept.at, back.moves.length));
             flash(`The game of ${label} restored: ${movesText(game.moves.length)}`, 3500);
           }
         }
@@ -301,8 +347,8 @@ export class PlayWorkspace implements PlaySource {
     }
   }
 
-  // the game of the problem played as a save writes it: the kind writes the
-  // start it read, so only the problem played is written
+  // the game of the problem played as the engine keeps it: the kind writes
+  // the start it read, so only the problem played is written
   private keepText(problem: string, game: AnyGame | null): void {
     const kind = this.kind;
     const p = this.problem;
@@ -315,9 +361,45 @@ export class PlayWorkspace implements PlaySource {
       // without names: the file is the puzzle and the problem holds it, so a
       // rename or Save As leaves the text as it was
       const names = { puzzle: '', problem: '' };
-      this.texts.set(problem, savedGameText(kind.exportText(game, names), game.at));
+      this.texts.set(problem, {
+        text: kind.exportText(game, names),
+        moves: game.moves.length,
+        at: game.at,
+      });
     }
-    this.noteUnsaved();
+    this.sync(problem);
+  }
+
+  // the game the engine should hold for a problem: the one played, else the
+  // file's not played yet (unanswered, or Restored and not shown), else none
+  private wanted(problem: string): PlayGame | null {
+    return this.texts.get(problem) ?? this.held.get(problem) ?? null;
+  }
+
+  // the problem's game goes to the engine (soon: the sender coalesces)
+  private sync(problem: string): void {
+    this.sender.change(problem, this.wanted(problem));
+  }
+
+  // the engine died: the games the page held, by the dead document's
+  // problem positions, when the last rescue copy this page wrote of that
+  // document (generation `dead`) had the same problems in the same order;
+  // else none (the copy's games stand: a game is never sent to a problem
+  // the copy may hold at another position)
+  private orphaned(dead: number): { copy: number; games: (PlayGame | null)[] } | null {
+    const seen = this.seen;
+    const copy = this.store.rescueWritten;
+    if (
+      seen === null ||
+      seen.length === 0 ||
+      copy?.generation !== dead ||
+      copy.problems.length !== seen.length ||
+      copy.problems.some((p, i) => p !== seen[i])
+    ) {
+      return null;
+    }
+    const games = seen.map((p) => this.wanted(p));
+    return games.every((g) => g === null) ? null : { copy: copy.revision, games };
   }
 
   // the names a moves file is written with (for its reader, not checked)
@@ -325,20 +407,55 @@ export class PlayWorkspace implements PlaySource {
     return { puzzle: this.host.name, problem: p.name === '' ? p.label : `${p.label} ${p.name}` };
   }
 
-  // the games the file holds, read once a document is opened
-  private readSaved(): void {
+  // the games the engine holds, read once a document is opened (or the page
+  // loaded): the file's are asked about; any other (the page reloaded, a
+  // rescue copy reopened) comes back without the question. `pending`: the
+  // games the page held when the engine died, sent again over the copy's
+  // when this is the copy this page last wrote of that document (its
+  // revision, and as many problems)
+  private readSaved(pending: { copy: number; games: (PlayGame | null)[] } | null): void {
     const generation = this.store.generation;
     this.store.engine.call('document.playStates').then(
       (r) => {
-        if (generation !== this.store.generation || r.play.length === 0) {
+        if (generation !== this.store.generation) {
           return;
         }
+        let fileOnly = true;
         for (const s of r.play) {
-          this.held.set(s.problem, s.text);
+          const game = playGameOf(s);
+          this.sender.know(s.problem, game);
+          this.held.set(s.problem, game);
+          fileOnly &&= s.saved;
         }
-        this.inFile = new Map(this.held);
-        this.unanswered = true;
-        this.ask();
+        const problems = this.store.snapshot?.problems ?? [];
+        if (
+          pending !== null &&
+          this.store.rescuedAt === pending.copy &&
+          problems.length === pending.games.length
+        ) {
+          // the moves of the last moments, which the copy may have missed
+          problems.forEach((p, i) => {
+            const game = pending.games[i] ?? null;
+            if (!sameGame(game, this.held.get(p.id) ?? null)) {
+              if (game === null) {
+                this.held.delete(p.id);
+              } else {
+                this.held.set(p.id, game);
+              }
+              fileOnly = false;
+              this.sync(p.id);
+            }
+          });
+        }
+        if (this.held.size === 0) {
+          return;
+        }
+        if (fileOnly) {
+          this.unanswered = true;
+          this.ask();
+        } else {
+          this.restoreShown();
+        }
       },
       () => {
         // none read (the engine went): the document is another's by then
@@ -356,7 +473,7 @@ export class PlayWorkspace implements PlaySource {
       .filter((p) => this.held.has(p.id))
       .map(
         (p) =>
-          `${p.label}${p.name === '' ? '' : ` ${p.name}`}: ${movesText(savedGameMoves(this.held.get(p.id) ?? ''))}`,
+          `${p.label}${p.name === '' ? '' : ` ${p.name}`}: ${movesText(this.held.get(p.id)?.moves ?? 0)}`,
       );
     if (lines.length === 0) {
       return;
@@ -371,7 +488,7 @@ export class PlayWorkspace implements PlaySource {
         {
           key: 'fresh',
           label: 'Start Over',
-          tip: 'Play from the Start; the next save leaves the saved game out of the file',
+          tip: 'Play from the Start; the saved game is set aside, and the next save leaves it out of the file',
         },
         {
           key: 'restore',
@@ -391,10 +508,13 @@ export class PlayWorkspace implements PlaySource {
       if (k === 'restore') {
         this.restoreShown();
       } else {
-        // the next save leaves them out; until then the file is as it was
+        // set aside: the engine holds none (or the game played), an unsaved
+        // change until the next save leaves them out
+        const aside = [...this.held.keys()];
         this.held.clear();
-        this.inFile = new Map();
-        this.noteUnsaved();
+        for (const p of aside) {
+          this.sync(p);
+        }
       }
     });
   }
@@ -404,51 +524,6 @@ export class PlayWorkspace implements PlaySource {
     const problem = this.current;
     if (problem !== null && this.held.has(problem) && (this.game?.moves.length ?? 0) === 0) {
       this.load();
-    }
-  }
-
-  /** The games a save writes: the games played, and the file's not played yet. */
-  toSave(): PlayState[] | null {
-    const snap = this.store.snapshot;
-    if (this.kind === null || snap === null) {
-      // not a puzzle that is played: the file's games stay
-      return null;
-    }
-    const out: PlayState[] = [];
-    for (const p of snap.problems) {
-      const text = this.texts.get(p.id) ?? this.held.get(p.id);
-      if (text !== undefined) {
-        out.push({ problem: p.id, text });
-      }
-    }
-    return out;
-  }
-
-  /** A save wrote these games: they are the file's now. */
-  saved(play: PlayState[] | null): void {
-    if (play !== null) {
-      this.inFile = new Map(play.map((s) => [s.problem, s.text]));
-    }
-    this.noteUnsaved();
-  }
-
-  /** The games differ from the file's. */
-  unsaved(): boolean {
-    const play = this.toSave();
-    if (play === null) {
-      return false;
-    }
-    return (
-      play.length !== this.inFile.size || play.some((s) => this.inFile.get(s.problem) !== s.text)
-    );
-  }
-
-  // the top bar and the menus are told when the games became unsaved or saved
-  private noteUnsaved(): void {
-    const now = this.unsaved();
-    if (now !== this.wasUnsaved) {
-      this.wasUnsaved = now;
-      this.store.unsavedChanged();
     }
   }
 

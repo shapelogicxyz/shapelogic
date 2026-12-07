@@ -55,6 +55,17 @@ class Solution {
   [[nodiscard]] std::uint64_t getId() const { return id_; }
   void setId(std::uint64_t id) { id_ = id; }
 
+  /// A number naming the solution's disassembly as it stands, while the
+  /// puzzle is open (not saved): 0 for the one it was found or read with,
+  /// and one of its problem's ids, never given twice there, for one set
+  /// afterwards (Problem::setSolutionDisassembly: an analysis's). Copies
+  /// keep it, so an undo gives the earlier one back with the earlier
+  /// disassembly: a solution with the same id and stamp holds the same
+  /// disassembly, or the summary of it (what the document's comparison
+  /// with its saved state reads in place of the trees).
+  [[nodiscard]] std::uint64_t getDisassemblyStamp() const { return stamp_; }
+  void setDisassemblyStamp(std::uint64_t stamp) { stamp_ = stamp; }
+
   [[nodiscard]] std::uint64_t getAssemblyNumber() const { return assemblyNum_; }
   [[nodiscard]] std::uint64_t getSolutionNumber() const { return solutionNum_; }
 
@@ -87,6 +98,7 @@ class Solution {
   std::uint64_t assemblyNum_;
   std::uint64_t solutionNum_;
   std::uint64_t id_ = 0;
+  std::uint64_t stamp_ = 0;
   PreservedXml preserved_;
 };
 

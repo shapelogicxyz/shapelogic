@@ -11,12 +11,16 @@
 /// gridtype.cpp.
 
 #include "shapelogic/base/error.h"
+#include "shapelogic/model/problem.h"
 #include "shapelogic/model/puzzle.h"
 #include "shapelogic/model/xml_element.h"
 
+#include <cstdint>
 #include <filesystem>
+#include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace sl::io {
 
@@ -34,10 +38,88 @@ namespace sl::io {
 /// file is an IoError; everything else wrong with it a ParseError.
 [[nodiscard]] Result<Puzzle> loadPuzzle(const std::filesystem::path& path);
 
-/// The puzzle as XML text, in the original's layout.
-[[nodiscard]] std::string writePuzzle(const Puzzle& puzzle);
+/// Each problem's game to write in place of the problem's own
+/// (Problem::getPlayState), by the problem's place; null for none. The
+/// document's live games go so into the file without a Problem written
+/// beside a run (app::Document::setPlayState).
+using PlayGames = std::vector<const PlayGame*>;
 
-/// Saves the puzzle gzip-compressed, as the original does.
-[[nodiscard]] Result<void> savePuzzle(const Puzzle& puzzle, const std::filesystem::path& path);
+/// The puzzle as XML text, in the original's layout; with `games`, one
+/// for each problem, those are the problems' <play>.
+[[nodiscard]] std::string writePuzzle(const Puzzle& puzzle, const PlayGames* games = nullptr);
+
+/// Saves the puzzle gzip-compressed, as the original does; `games` as for
+/// writePuzzle.
+[[nodiscard]] Result<void> savePuzzle(const Puzzle& puzzle, const std::filesystem::path& path,
+                                      const PlayGames* games = nullptr);
+
+// ---- the parts of the file, as text ---------------------------------------------
+//
+// What the document's comparison with its saved state hashes
+// (app/unsaved_changes.h): each a piece of what writePuzzle writes, written
+// by the writer's own code, so that whatever the file comes to hold is in
+// one of them. tests/unit/io/test_puzzle_file.cpp checks that the parts of
+// a problem and of a shape are their whole elements.
+
+/// The parts of a problem's element (problemText): each attribute and child
+/// of the element is in exactly one.
+enum ProblemPart : unsigned int {
+  /// Its name, uid and hole limit, its pieces with their groups, its result
+  /// and goal, its color rules, and the XML kept for it.
+  kProblemDefinition = 1,
+  /// <stacking> and <slideMarks>: a stacking problem's rod set and stacks, a
+  /// sliding problem's starts and goals.
+  kProblemLayout = 2,
+  /// <solverOptions>: the Solver tab's settings stored with it.
+  kProblemSolverOptions = 4,
+  /// What a solve left beside its solutions: the state and the counts (the
+  /// attributes state, assemblies, solutions, time, timeMs, searched,
+  /// searchDepth, triedApart, slideGrid, slideLevelMs) and <assembler>.
+  kProblemCounts = 8,
+  /// <pending>: the assemblies a paused solve still has to take apart.
+  kProblemPending = 16,
+  /// <solutions>, or <solutionsWithRotations>.
+  kProblemSolutions = 32,
+  /// <play>: the game played by hand.
+  kProblemPlay = 64,
+  /// <otherTilts>: a tilted problem tried at the tray's other tilts
+  /// (decision 0056).
+  kProblemOtherTilts = 128,
+  kProblemAll = 255,
+};
+
+/// Names for what a problem's element names by its place in the puzzle: its
+/// pieces, result, goal, stacks and marks name shapes, its color rules
+/// colors, its board a rod set. With them (the document's ids, by place) a
+/// problem's text stays the same when a shape, a color or a rod set moves in
+/// its list, and changes when the problem names another one.
+struct PlaceNames {
+  std::span<const std::uint64_t> shapes;
+  std::span<const std::uint64_t> colors;
+  std::span<const std::uint64_t> rodSets;
+};
+
+/// The `parts` (ProblemPart bits) of a problem's element as the file writes
+/// them, `play` its game; under `names`, by name where the file has places.
+[[nodiscard]] std::string problemText(const Puzzle& puzzle, const Problem& problem,
+                                      unsigned int parts, const PlaceNames* names = nullptr,
+                                      const PlayGame& play = {});
+
+/// A shape's element without its hotspot (a solve moves it) and its cells.
+[[nodiscard]] std::string shapeAttributesText(const Voxel& shape);
+
+/// The puzzle's <tray>; empty without one.
+[[nodiscard]] std::string trayText(const Puzzle& puzzle);
+
+/// One <rodSet>.
+[[nodiscard]] std::string rodSetText(const stacking::RodSet& rodSet);
+
+/// The puzzle's <comment>: its notes.
+[[nodiscard]] std::string notesText(const Puzzle& puzzle);
+
+/// What the file holds beside its shapes, colors, pictures, rod sets,
+/// problems, tray and notes: the puzzle's attributes, its grid, and the XML
+/// kept for it.
+[[nodiscard]] std::string restText(const Puzzle& puzzle);
 
 }  // namespace sl::io

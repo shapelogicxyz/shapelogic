@@ -9,6 +9,7 @@
 #include "engine.h"
 
 #include "shapelogic/app/queries.h"
+#include "shapelogic/app/unsaved_changes.h"
 #include "shapelogic/base/solve_state.h"
 #include "shapelogic/mesh/draw_mesh.h"
 #include "shapelogic/mesh/stl.h"
@@ -67,11 +68,19 @@ using Names = std::vector<std::pair<std::string_view, E>>;
 [[nodiscard]] const Names<ProblemState>& problemStateNames();
 /// document.changed's `what`: a ChangeSet bit each.
 [[nodiscard]] const Names<unsigned int>& changeKindNames();
+/// document.changes's entries and its answer (types.json ChangeEntryKind,
+/// ChangeSeverity, ChangeOrigin).
+[[nodiscard]] const Names<app::ChangeKind>& changeEntryKindNames();
+[[nodiscard]] const Names<app::ChangeSeverity>& changeSeverityNames();
+[[nodiscard]] const Names<app::ChangeOrigin>& changeOriginNames();
 /// The axes of a mirror or a span (types.json's Axes): 0, 1 and 2.
 [[nodiscard]] const Names<unsigned int>& axisNames();
 /// SolverSettings' check boxes (types.json): stored "1" or "0", sent as
 /// true or false.
 [[nodiscard]] const std::vector<std::string_view>& solverBoxNames();
+/// How the document differs from its saved state (types.json
+/// UnsavedChanges), at the engine's `revision`.
+[[nodiscard]] Json unsavedChangesJson(const app::UnsavedChanges& list, std::uint64_t revision);
 /// A Tilted Square puzzle's tray (types.json Tray), or null.
 [[nodiscard]] Json trayJson(const app::Document& d);
 /// A tray and its board (types.json Tray).
@@ -134,8 +143,6 @@ inline constexpr std::int64_t kMaxExploreSteps = 1000000;
 
 /// The most shapes one call names (a Puzzlecad export, STL file names).
 inline constexpr std::size_t kMaxShapeList = 65536;
-/// The most games document.save's and saveBytes's `play` may list.
-inline constexpr std::size_t kMaxPlayList = 65536;
 /// A list of 1 to kMaxShapeList shape ids, read from `list`; what is no
 /// such list fails the params (and gives none).
 [[nodiscard]] std::vector<app::Id> readShapeIds(Params& p, const Json& list);

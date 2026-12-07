@@ -6,7 +6,8 @@
 // and BTPANEX4), the search (searcher_c: findSigma, shortestPath,
 // nextLevel, traceStored, meetSearch), setup, classicTower, fingerprintOf,
 // folderFor, shortCount, unsupported, searchFolder, savedSearch, savedMs,
-// discardSaved and solve.
+// discardSaved and solve. savedFolderNamed is new (a saved search by its
+// folder's name alone, for the list of changes since the save).
 //
 // The original ran each parallel step on threads of its own (parallel())
 // and wrote a saved level on a thread of its own while the search went on
@@ -1823,6 +1824,18 @@ std::string savedSearch(const Puzzle& puzzle, const Problem& problem,
                                       : std::uint64_t{st.fwdDepth} + st.bwdDepth;
   return "a saved search " + std::to_string(deep) + " moves deep, " +
          shortCount(static_cast<double>(st.found)) + " stackings";
+}
+
+std::string savedFolderNamed(std::uint64_t name, const std::string& workDir) {
+  const std::filesystem::path dir = folderFor(name, workDir);
+  std::error_code ec;
+  if (dir.empty() || !std::filesystem::exists(dir / "state.bin", ec)) {
+    return "";
+  }
+  Store store;
+  store.dir = dir;
+  SavedState st;
+  return store.loadState(st, name, false) ? dir.string() : std::string();
 }
 
 std::uint64_t savedMs(const Puzzle& puzzle, const Problem& problem, const std::string& workDir) {

@@ -81,7 +81,7 @@ Files in `core/shapelogic/base/`:
 - `search_memory.{h,cpp}`: `memoryBudget`, `memoryStates`, `kSearchMemoryBytes`: the memory a sliding or stacking search may fill.
 - `solve_state.{h,cpp}`: `SolveState`, `SolveStateCell` and the transition table (decision 0004).
 - `stop.h`: `StopSource`, `StopToken`, `StopKind` (decision 0004).
-- `system.{h,cpp}`: the machine: memory, free disk, `diskBudgetFor`, `gbToBytes`, `folderWriteError`, the cache folder.
+- `system.{h,cpp}`: the machine: memory, free disk, `diskBudgetFor`, `gbToBytes`, `folderWriteError`, the bytes below folders with a file of several names counted once (`folderFileBytes`), the cache folder.
 - `thread_pool.{h,cpp}`: `ThreadPool`, the threads of one solve; `kMaxThreads` (256), `hardwareThreads()`, `splitThreads()`, `takeApartThreads()`.
 - `version.{h,cpp}`: `versionString()`, from CMake; only version.cpp sees the define, so a new tag recompiles one file.
 
@@ -187,10 +187,9 @@ Rules (decisions 0014, 0015, 0021, 0027, 0042, 0044, 0045, 0056):
 - A Tilted Square rectangle is by rule the square with the rows or columns
   beyond it walled; the tests hold the two equal, cell for cell and in the
   best count. The board's shape is made by `app/document_tilted.cpp`.
-- A tilted problem's results of the other tilts (`Problem::otherTilts`) are
-  solutions to the model: dropped by `removeAllSolutions` and by any edit of
-  the problem, renumbered with the pieces, left out of
-  `copyWithoutSolutions` and left in place by `swapButSolutions`.
+- A tilted problem's other tilts (`Problem::otherTilts`) are solutions to the
+  model: dropped with them (`removeAllSolutions`, any edit of the problem),
+  renumbered with the pieces, not copied by `copyWithoutSolutions`.
 
 ## io
 
@@ -199,7 +198,7 @@ Files in `core/shapelogic/io/`:
 - `gzip_file.{h,cpp}`: whole files through zlib (level 9) and the same in memory (`gzipCompress`, `gunzipIfCompressed`: the one inflate, to 256 MiB at most, a stream cut short refused; `readMaybeGzipFile` is `readPlainFile` and it); `writeFileWhole`, `writeFileStreamed`, `replaceWith`, `saveTarget`, `syncDescriptor`, `syncFolder`.
 - `imports.h`, `ps3d_file.cpp`, `scad_file.cpp`: other programs' files (decision 0017): `readPuzzleSolver3D`, `readPuzzlecad`, `writePuzzlecad` (puzzlecad's `burr_plate`) and `puzzlecadRefusal` (every caller's refusals), line for line the original's loaders; `kMaxImportCells`.
 - `paused_solve.{h,cpp}`: the paused solve file (`.slsolve`, the original's BTSOLVE2), both ways, streamed; `readPausedSolve`, the one reader (a file's stream or bytes'), each section held to what is left of the file.
-- `puzzle_file.{h,cpp}`: `loadPuzzle`, `parsePuzzle`, `readPuzzle`, `savePuzzle`, `writePuzzle`: the `<puzzle>` around its elements.
+- `puzzle_file.{h,cpp}`: `loadPuzzle`, `parsePuzzle`, `readPuzzle`, `savePuzzle`, `writePuzzle`: the `<puzzle>` around its elements; and the parts of the file as text, by the writers themselves (`problemText` by `ProblemPart`, under the document's ids with `PlaceNames`; `shapeAttributesText`, `trayText`, `rodSetText`, `notesText`, `restText`), which the document hashes to compare itself with its saved state (`app/unsaved_changes.h`).
 - `puzzle_file_internal.h`: what the element files share (internal): the model's write access, `Keeper`, the slot enums, the bounds on a file's numbers (`kMaxFileCoordinate`, `kMaxSlideDepth`; a tree's depth is the model's `kMaxSeparationDepth`), each element's reader and writer.
 - `puzzle_file_{voxel,solution,problem,tray}.cpp`: one element each, its reader, its writer and its known attributes (`_problem` with stacking, slide marks, rod sets and `giveUids`; `_tray` with a problem's `<otherTilts>`).
 - `xml_document.{h,cpp}`: the tree built from the parser, within `XmlLimits` (16 million elements, 4096 attributes an element, 5000 levels), and a tree written back.
@@ -222,18 +221,17 @@ Rules (decisions 0006, 0008, 0017, 0038, 0044, 0045, 0046, 0056):
   one a uid from its place and definition (as written: pinned), the same at
   every open, but the first of each definition paused before uids, which
   keeps none so that its saved search, named without one, is still found.
-- What this program adds is written only when present, so other files are
-  written as before: pictures (`<images>`, a PNG or JPEG in base64 each, and
-  `image…` attributes on a `<voxel>`), a game played by hand (`<play>` last in a `<problem>`, the front end's text,
-  dropped past `Problem::kMaxPlayStateBytes`), a tray's border (`border…` attributes on the board's `<voxel>`, only where they differ from none), the tilted
-  tray (`<tray>` after `<gridType>`: `size` for a square, else `width` and
-  `height`, `over`, `down`, `allowance`, `placement`, `shiftX`, `shiftY` in
-  as few digits as read back alike, `walls` row by row, `#` a wall). A
-  `<tray>` the reader cannot take is kept as it is; another grid's is dropped.
-  A tilted problem's other tilts (`<otherTilts>` after its solutions, 0056):
-  a `<tilt>` each with `down`, `over`, `boards`, `tried`, `assemblies`,
-  `atLeast`, `finished` and its kept assemblies as `<solution>`s with
-  `shiftX` and `shiftY`; a tilt the reader cannot take is left out.
+- What this program adds is written only when present, so other files are written as before:
+  pictures (`<images>`, a PNG or JPEG in base64 each, and `image…` attributes on a `<voxel>`), a
+  game played by hand (`<play moves at>` last in a `<problem>`: the front end's text, dropped past
+  `Problem::kMaxPlayStateBytes`, its count of moves and the move shown, not known in a v2.3 file), a
+  tray's border (`border…` attributes on the board's `<voxel>` where not none), the tilted tray
+  (`<tray>` after `<gridType>`: `size` for a square, else `width` and `height`, `over`, `down`,
+  `allowance`, `placement`, `shiftX`, `shiftY` in as few digits as read back alike, `walls` row by
+  row, `#` a wall). A `<tray>` the reader cannot take is kept as it is; another grid's is dropped. A
+  tilted problem's other tilts (`<otherTilts>` after its solutions, 0056): a `<tilt down over boards
+  tried assemblies atLeast finished>` each, its kept assemblies `<solution shiftX shiftY>`; a tilt
+  the reader cannot take is left out.
 - **Safe writes** (`gzip_file.h`): beside the file, checked once closed,
   synced, then renamed over it (the folder synced), puzzle, paused solve and
   saved searches' `state.bin` alike, so a failed save leaves the old file;
@@ -264,7 +262,7 @@ Files in `core/shapelogic/solve/`:
 - `movement_cache.{h,cpp}`, `movement_cache_{bricks,prisms,derived}.cpp`: `MovementCache` and its grids' kinds, `makeMovementCache()`.
 - `movement_checks.{h,cpp}`: the movement checks derived from the cells (decision 0025): `movementDirections`, `deriveMovementChecks`, `movementChecks`.
 - `node_hash.{h,cpp}`: `NodeHash`, `CountingNodeHash`: sets of take-apart positions.
-- `panex_search.{h,cpp}`: the Panex search (`panex::solve`, `PanexSearch`, `Outcome`), `runsOnPanexSearch` (which stacking solves run on it) and its saved searches (decision 0015), a `state.bin`'s keys checked (`Rules::holds`) before one is decoded.
+- `panex_search.{h,cpp}`: the Panex search (`panex::solve`, `PanexSearch`, `Outcome`), `runsOnPanexSearch` (which stacking solves run on it) and its saved searches (decision 0015; `savedFolderNamed`: one by its folder's name alone, for the list of changes), a `state.bin`'s keys checked (`Rules::holds`) before one is decoded.
 - `placement_finder.{h,cpp}`: `PlacementFinder`, a rotated piece's placements in the result, in the original's order.
 - `prepare_progress.h`: `PrepareCounters` / `PrepareProgress`, the preparation's counts for progress displays.
 - `resume_state.h`: `SplitSearchState<Task>` and the saved position's tail (`K` / `T C S`, then the weights `W`).
@@ -289,7 +287,7 @@ Files in `core/shapelogic/solve/`:
 - `slide_space.h`: `PosTable`, `SlideSpace`, `SlideMover`, `chainToPath` (internal): the position tables, the keys (a code for each piece, the copies packed, or ranked: an arrangement's number in the board's `CellModel`, `SlideSettings::ranked`; the moves work on positions) and the moves; the relaxed puzzle (`SlideSettings::relaxed`: ranked keys over the relaxed model, tables with loose positions and no key field for one; `SlideMover::relaxedAt` makes its moves forwards and backwards, each the move of an arrangement the relaxed one stands for, one-way exactly when no move undoes it).
 - `slide_store.h`, `slide_saved.cpp`: `SearchFolder`, `SetStore` (what is in the offload folder counted apart: `away`, `offloadUsed`), `runMerge` (`Merge`: the keys found in each filter set, `droppedIn`, and by the first set that holds each, `droppedFirst`; the key met is one the filter leaves), `RunBuilder` (internal); `problemKeyOf`, `folderName`, the state file (`readState`, `writeState`; each kept level where it is, `storedPath`, `levelPath`, `offloadFoldersOf`), `removeSearchFolder` (the state renamed first, `kStateDeleting`: no saved search from then on; `cutShortFolders`), `freeSavedSource` (the saved search a search was made from, `SavedSource`, deleted only while it is still that search as it was; `freeSourceTold`: with what the search tells of it); `convertToWindow`, a saved search that keeps every level made into one with a window of levels (its levels linked, copied, or written again in other keys: `LevelRecode`; what it takes worked out first with nothing written, `planWindow`, `WindowPlan`, with the cut state Free Disk and Continue would write and the files it would delete, `WindowPlan::cut`, `cutFiles`, `cutBytes`, `cutStateOf`; what a conversion cut short left, which the next removes first, `leftoverMakingBytes`; with `wallLevels` the levels below the window too, as the wall of a search carried on as the relaxed puzzle's, `SavedSide::wall`, `carriedFrom`, state `BTSLSV08`; with `fromWindow` from the board's own search with a window, its window's levels alone, `WindowPlan::sourceWindow`, the source named with it, `SavedSource::window`); the cut for a switch (`cutForSwitch`, `SwitchCut`: the cut state written, `SavedSearch::cutForSwitch`, state `BTSLSV10`, then what it does not name deleted, each step told, `SlideCutStep`).
 - `sliding_play.{h,cpp}`: a sliding puzzle played by hand (decision 0039): `playStart`, `playReach`, `playReplay`, `playPush` (a row of pieces pushed ahead of a dragged group, one move per unit, each list checked as moves of the game before it is returned).
-- `sliding_search.{h,cpp}`, `sliding_search_{64,128,192,256,512}.cpp`: the slide search (decision 0014), each key width's level search in a file of its own: `findSlidePath`, `SlideSearch`, `SlideOutcome`, its saved searches and what names them (a name is made of the problem's key and of the options in `SlideNaming` alone, which Continue's refusal walks by `namesDiffer`, decision 0043, each value hashed at a named width; `searchName` tells a name without a search, and `tests/unit/solve/test_search_names.cpp` pins the names, which never change); the path of a search with a window of levels, made of two halves that are searches of their own, of the board's own puzzle without Efficiency mode's settings (`HalfMode`), and joined where the ends met (`joinHalves`, `searchHalf`; told as they are made, `SlideHalfProgress`); a level made in parts because the disk is short, told while it is made (`SlidePartsProgress`, `SlideSearch::partsTell`); a window of 4 levels or more, whose oldest level is its edge (`kSlideEdgeWindow`), its edge count told as it goes (`SlideWindowEdgeProgress`, `SlideSearch::windowEdgeTell`, from `windowEdgeRepeats`; `LevelSearch::tellEdge`, and once a run in the log); the search type apart from its storage (decision 0055: `SlidingOptions::relaxedPuzzle`, the type Relaxed, and `newestOnly`, a window of `freeDiskWindow` levels from the first move; whether a solve's options keep a window, `windowApplies`; the switch Continue's plans ask for, `windowOptionsOf`; whether a board has the relaxed puzzle, and why not, `slideRelaxedWhy`, for sliding.gridAdvice; the options of the search a switch is made from, `fullOptionsOf`) and Efficiency mode, the two together where it applies, the settings they give a solve's searches (`slideSettingsFor`, `efficiencyApplies`; without the mode, ranked keys where they fit for a search with nested slides on a grid, `SlideSettings::rankedDefault`, `kSlideRankedByDefault`, which `SlidingOptions::packedKeys` turns off, the log then saying where a search saved in ranked keys is left alone, `SlideSearch::packedKeysAsked`), the mode a paused solve was saved in (`pendingSavedAs`; a saved search cut for Free Disk and Continue's switch, `SlideSavedAs::Cut`, `savedCutFolder`; the cut and what it freed, `SlideSearch::cutFrom`, `cutFreedBytes`; what Free Disk and Continue would do, told at the disk stop of a search that keeps every level, keeping its puzzle and as the relaxed puzzle, `freeDiskOffers`, `SlideDiskStop::freeDisk`, `freeDiskRelaxed`, `SlideFreeDisk`, the window it keeps, `freeDiskWindow`: 3 on a grid, 4 for a full search, `kSlideFullWindow`) and what its Continue would make of a saved search that keeps every level (`slideCarryPlan`, `pendingCarryPlan`: `SlideCarryOn`, the levels and the room; the switch's levels and cuts told as it runs, `SlideCarryProgress`; the saved search a run of a start carries on from, `carrySource`; what became of it once no longer needed, `SlideFreed`, `SlideSettings::keepSaved`; the later relaxed switch's, from a search with a window, `SlideSettings::relaxedFromWindow`, `SlideSearch::convertedWindow`, `SlideCarryPlan::window`, `SlideFreed::window`; `pendingSavedNamed`); `bytesText`; a relaxed search's path replayed on the board (`replayPath`), and at a relaxed meeting the shorter of the halves' path on the board and the relaxed puzzle's halves replayed; `slideRoute`, `applySlideRoutes`, `finalPlacementKey`; `legacySearch`, the text-key search; for the tests `checkSlideMovesBack`, `checkCellRanks`, `checkRelaxedOf` (a rank without its stops is the relaxed puzzle's rank: decision 0053's follow-up), `checkSlideRelaxed` (the relaxed moves over every relaxed arrangement of a small board, against the board's own moves, the search with loose stops and each other) and `checkSlideCarriedOn` (decision 0053's oracle: the board's own search from both ends in memory, cut at pairs of depths, its levels told relaxed and the relaxed puzzle searched outward from them until the ends meet, each level against everything seen; what a carried-on search's levels must be, what a window of three levels and a wall of so many levels would miss, and what the level search's own lookups of a first level count in each level, `SlideCarriedCheck`; the level search's levels are compared with its sets in `tests/unit/solve/test_sliding_saved.cpp`, `carriedOnAsOracle`, and `SlideSettings::thinWall` is the tests' thinner wall); and `recodeSavedLevels` (declared in `slide_store.h`: level files of a saved full search written again by `recodeLevel`, relaxed or ranked, or from ranked keys by `relaxedLevel`).
+- `sliding_search.{h,cpp}`, `sliding_search_{64,128,192,256,512}.cpp`: the slide search (decision 0014), each key width's level search in a file of its own: `findSlidePath`, `SlideSearch`, `SlideOutcome`, its saved searches and what names them (a name is made of the problem's key and of the options in `SlideNaming` alone, which Continue's refusal walks by `namesDiffer`, decision 0043, each value hashed at a named width; `searchName` tells a name without a search, and `tests/unit/solve/test_search_names.cpp` pins the names, which never change); the path of a search with a window of levels, made of two halves that are searches of their own, of the board's own puzzle without Efficiency mode's settings (`HalfMode`), and joined where the ends met (`joinHalves`, `searchHalf`; told as they are made, `SlideHalfProgress`); a level made in parts because the disk is short, told while it is made (`SlidePartsProgress`, `SlideSearch::partsTell`); a window of 4 levels or more, whose oldest level is its edge (`kSlideEdgeWindow`), its edge count told as it goes (`SlideWindowEdgeProgress`, `SlideSearch::windowEdgeTell`, from `windowEdgeRepeats`; `LevelSearch::tellEdge`, and once a run in the log); the search type apart from its storage (decision 0055: `SlidingOptions::relaxedPuzzle`, the type Relaxed, and `newestOnly`, a window of `freeDiskWindow` levels from the first move; whether a solve's options keep a window, `windowApplies`; the switch Continue's plans ask for, `windowOptionsOf`; whether a board has the relaxed puzzle, and why not, `slideRelaxedWhy`, for sliding.gridAdvice; the options of the search a switch is made from, `fullOptionsOf`) and Efficiency mode, the two together where it applies, the settings they give a solve's searches (`slideSettingsFor`, `efficiencyApplies`; without the mode, ranked keys where they fit for a search with nested slides on a grid, `SlideSettings::rankedDefault`, `kSlideRankedByDefault`, which `SlidingOptions::packedKeys` turns off, the log then saying where a search saved in ranked keys is left alone, `SlideSearch::packedKeysAsked`), the mode a paused solve was saved in (`pendingSavedAs`; a saved search cut for Free Disk and Continue's switch, `SlideSavedAs::Cut`, `savedCutFolder`; the cut and what it freed, `SlideSearch::cutFrom`, `cutFreedBytes`; what Free Disk and Continue would do, told at the disk stop of a search that keeps every level, keeping its puzzle and as the relaxed puzzle, `freeDiskOffers`, `SlideDiskStop::freeDisk`, `freeDiskRelaxed`, `SlideFreeDisk`, the window it keeps, `freeDiskWindow`: 3 on a grid, 4 for a full search, `kSlideFullWindow`) and what its Continue would make of a saved search that keeps every level (`slideCarryPlan`, `pendingCarryPlan`: `SlideCarryOn`, the levels and the room; the switch's levels and cuts told as it runs, `SlideCarryProgress`; the saved search a run of a start carries on from, `carrySource`; what became of it once no longer needed, `SlideFreed`, `SlideSettings::keepSaved`; the later relaxed switch's, from a search with a window, `SlideSettings::relaxedFromWindow`, `SlideSearch::convertedWindow`, `SlideCarryPlan::window`, `SlideFreed::window`; `pendingSavedNamed`); what names a problem's saved searches and what they hold on the disk, for the list of unsaved changes (`savedSearchesKey`; `savedSummary`: the folders, those an offload folder holds too, their bytes, the deepest one's depths); `bytesText`; a relaxed search's path replayed on the board (`replayPath`), and at a relaxed meeting the shorter of the halves' path on the board and the relaxed puzzle's halves replayed; `slideRoute`, `applySlideRoutes`, `finalPlacementKey`; `legacySearch`, the text-key search; for the tests `checkSlideMovesBack`, `checkCellRanks`, `checkRelaxedOf` (a rank without its stops is the relaxed puzzle's rank: decision 0053's follow-up), `checkSlideRelaxed` (the relaxed moves over every relaxed arrangement of a small board, against the board's own moves, the search with loose stops and each other) and `checkSlideCarriedOn` (decision 0053's oracle: the board's own search from both ends in memory, cut at pairs of depths, its levels told relaxed and the relaxed puzzle searched outward from them until the ends meet, each level against everything seen; what a carried-on search's levels must be, what a window of three levels and a wall of so many levels would miss, and what the level search's own lookups of a first level count in each level, `SlideCarriedCheck`; the level search's levels are compared with its sets in `tests/unit/solve/test_sliding_saved.cpp`, `carriedOnAsOracle`, and `SlideSettings::thinWall` is the tests' thinner wall); and `recodeSavedLevels` (declared in `slide_store.h`: level files of a saved full search written again by `recodeLevel`, relaxed or ranked, or from ranked keys by `relaxedLevel`).
 - `solve_progress.{h,cpp}`: `SolveProgress` and `SolveStats`.
 - `solve_session_internal.h`, `solve_session_{sliding,stacking}.cpp`: the session's sliding flow (its state in `SlideRun`; Continue's refusal, which tells Efficiency mode as one option where a run asked for it, takes a search with a window made by a switch from one saved without it (any whose options keep a window, `windowApplies`; the later relaxed switch from a search with that window, `relaxedFromWindow`), goes back to the search it was made from while that is saved, and leaves a search cut for the switch to the switch alone; of a run with such a switch, the saved search an abort keeps (or the search with a window the later relaxed switch is made from, `SlideCarrySource::fromWindow`), the one its search carries on from: `carrySources`, `keptFull`, `trackCarried`, `abortKeepsFull`, `abortKeptFull`, and asked while the run goes on, `slideAbortKeepsPaused`, `keptFullSaved`, never a cut one; that saved search deleted by the search made from it, told in the note and the progress: `onSlideFreed`; what Free Disk and Continue's cut deleted, in the note: `slideCutNote_`; a window of 4 levels or more, its edge count in the progress, `SlideRun::edge`, and in the note where it was ever above 0, `SlideRun::edgeRepeats`) and stacking flow, the same class; the notes' shared words.
 - `solve_session.{h,cpp}`: `SolveSession`, the solve of one problem across its runs (decision 0010; `abort` throws the solve away, but of a run whose search is carried on by a switch from a saved search (decisions 0053, 0055) it cancels only that search, the solve left paused, while that saved search is there, decision 0053); `SolveOptions`, `SolveFailure`; `solveSetup`, the rules that build a solve's matrix (a sliding puzzle's, a tilted tray's face-up pieces), with `trayPlaneTurns` and `storedFlipPieces`.
@@ -402,7 +400,8 @@ Files in `core/shapelogic/app/`:
 - `background_job.{h,cpp}`: `BackgroundJob`, what `Analysis`, `PlacementFit`, `TiltFit` and `AssemblyExplorerBuild` share (the thread, the stop, active, the done count, the failure); the document keeps the first three in one map by (problem, kind), the engine the last by its handle.
 - `document.{h,cpp}`: `Document` (`slideCarryPlan` for `sliding.resumeAdvice`): the puzzle, ids, revision, dirty flag, undo history, the queries, solving, analyses, files, playback and explorers; each kind's own commands are its friends `SlidingEdits`, `TrayEdits` and `StackingEdits` (below), which only their engine methods and tests include.
 - `document_commands.cpp`: the editing commands, from the original GUI's callbacks; what each tells of its change is audited against what the saved file shows changed (`tests/unit/app/test_change_audit.cpp`, which finds the commands in `document.h` and the three kinds' headers: a new one gets its row there), and a call that changes nothing leaves no step and no revision.
-- `document_internal.h`: the undo steps, a run's among them (internal to `document*.cpp`): a step holds what its command changed (`touchProblemSettings` where no solution changes: the problem without them), and the steps are kept to the depth and to `DocumentSettings::undoBytes` (512 MiB; the newest always stays); the commands' shared forms (`editShapeField`, `editProblemField`, `moveInList`).
+- `document_play.cpp`: the Play tab's games held by the document (decision 0039, amended): `setPlayState`, `playStates`, `playUnsaved`; the live games beside the problems (`play_`) and the file's games they are compared with (`playFile_`: a hash and a count each), the live ones given to the writers (`liveGames`, `io::PlayGames`).
+- `document_internal.h`: the undo steps, a run's among them (internal to `document*.cpp`): a step holds what its command changed (`touchProblemSettings` where no solution changes: the problem without them) and the ids it named (`Step::ids`: the edit counts of the list of changes), and the steps are kept to the depth and to `DocumentSettings::undoBytes` (512 MiB; the newest always stays); the commands' shared forms (`editShapeField`, `editProblemField`, `moveInList`).
 - `document_sliding.cpp`, `sliding_edits.h`: the sliding commands (decision 0014), `SlidingEdits`: start/goal shapes, starts and goals, stamps, layouts; and what the generic commands do for a sliding puzzle (its problems following an edited board, `syncSliding`).
 - `document_stacking.cpp`, `stacking_edits.h`: the stacking commands (decision 0015), `StackingEdits`: rod sets, disc sizes, stacks; and the generic commands' stacking parts (`refuseOnStacking`, a new disc, the shared saved searches).
 - `document_tilted.cpp`, `tray_edits.h`: a document with a tilted tray (decision 0045): its queries (`Document::trayLayout`, `trayPlacements`, `fitsTray`) and its commands, `TrayEdits` (the tray, its walls, the trying of every placement, the trying of the other tilts: decision 0056, `Document::otherTilts`, `startTilts`).
@@ -415,8 +414,9 @@ Files in `core/shapelogic/app/`:
 - `solve_setup.{h,cpp}`: `solveRefusal` and `prepareShapesForSolving`, the Document's rules before a solve, which the Python module and the CLI's `--save` call too.
 - `tilt_fit.{h,cpp}`: `TiltFit`, a problem's pieces tried at the other tilts of the tray (decision 0056): every board of each tilt solved, the boards' assemblies one list through `AssemblyForms`.
 - `tray_board.h`: a tilted tray's board and the pieces on it (`fillTrayBoard`, `onTray`, `keepOnTray`, `fitToTray`; `setScratchBoard` and `boardTakesNone` for the jobs' own puzzles; internal, defined in `document_tilted.cpp`).
+- `unsaved_changes.{h,cpp}`: what changed since the save (`Document::unsavedChanges`): `ChangeBase`, a digest of each part of the saved state by the document's ids (the writer's text of the part hashed, the parts a problem names under their places in the base, a shape's cells from the voxel's bytes, a problem's solutions by their ids and disassembly stamps, and where they are few by the text the file writes of them, `ResultsBase::content`, so that the same solutions found again are the file's), `changeStateOf` (a part removed and made again the same stands under the base's id) and `compareChanges`, the list of how the document differs from it: its kinds, severities, words, the rows made one, the limit and the caps; and the line of a solve that runs or of a paused sliding or stacking search: what the cache folders hold of it (`searchOnDisk`) and whether the saved file carries it on, by the name the file's problem gives its searches (`SearchBase`) and the solve as its session has it (`RunNow`), and the line of a search saved under a name the problem had that the document no longer finds (`searchOnDiskNamed`: the saved file's name, which Save would leave behind, and those the document's own solves started under, `SearchesMade` from `Document::searchNames_`, with whether an undo or a redo brings the solve back); and the base a rescue copy carries (`changeBaseText`, `changeBaseFromText`: versioned text keyed by the copy's places, a problem's new solutions as runs of them).
 
-Rules (decisions 0011, 0014, 0015, 0027, 0033, 0039, 0044, 0045, 0056):
+Rules (decisions 0011, 0014, 0015, 0027, 0033, 0039, 0044, 0045, 0056, 0057):
 - The owner calls the document from one thread. A command checks first and
   changes after, so a refused one changes nothing; each is one undo step
   (a drag's group still gives every change a revision), the start of a run
@@ -438,6 +438,17 @@ Rules (decisions 0011, 0014, 0015, 0027, 0033, 0039, 0044, 0045, 0056):
   removes the others with a notice (`ChangeSet::notice`). What the
   original grayed out is refused (groups, the count of a piece a stamp
   needs), but for its problems: made, copied and deleted as on other grids.
+- The Play tab's games are held beside the document (`play_`, by problem id),
+  in no undo step or `ChangeSet`: `setPlayState` moves no revision, sends
+  nothing, leaves `dirty()`, works during a run (the writers take the live games).
+  `playUnsaved()`: a game differs from the file's; a removed problem keeps its.
+- The list of unsaved changes (0057) compares the document with the base taken
+  at an open, a New or a save (`takeBase`), never a log: it is empty exactly when the
+  file would be the same, but for a hotspot, the move a game shows, a running
+  solve, equal shapes swapped and a cache search (the change audit). A take-apart
+  set in place stamps its solution. A paused search is carried on only where the
+  file's problem names its searches as this one's; any doubt, or a search nothing
+  finds now, is lost. Folders are only read; a rescue copy's unfit base is refused.
 - Stacking: since decision 0044 each problem's uid names its search folder,
   so copies have their own. Two problems share one only when both were
   paused before uids with the same rules and stacks; then one run at a time
@@ -449,18 +460,12 @@ Rules (decisions 0011, 0014, 0015, 0027, 0033, 0039, 0044, 0045, 0056):
   place, and one with none stays where it was (`fitsTray()` tells).
   `PlacementFit` runs an ordinary `SolveSession` per board, so a count is
   what the Solver would find there.
-- The other tilts (0056): `poll()` starts a `TiltFit` when it takes in a
-  tilted problem's solve that ended finished and the problem's stored
-  `otherTilts` is not off (`storedOtherTilts`); `TrayEdits::tiltsStart` is
-  the same by hand, for the tilts without a finished result. Each tilt's
-  result goes into the problem at the `poll()` after it ended, a revision
-  each. The try `poll()` starts has no undo step (its results belong to
-  its solve's); one started by hand is a step as a take-apart's
-  (`RunKind::Tilts`). The results go with the solutions (a solve's
-  start, Reset, any edit of the pieces or the tray) and come back with
-  them by undo. A tilt's count is of arrangements, not of a board's
-  assemblies: the same moved by whole cells, turned by quarter turns (or
-  mirrored, when pieces may be turned over) is one.
+- The other tilts (0056): `poll()` starts a `TiltFit` on a tilted problem's
+  finished solve unless its stored `otherTilts` is off (no undo step: the
+  solve's); `TrayEdits::tiltsStart` does it by hand for the unfinished tilts
+  (a step, `RunKind::Tilts`). Each tilt's result goes in at a `poll()`, a
+  revision each, and goes and comes back with the solutions. A tilt counts
+  arrangements: one moved by whole cells, quarter-turned (or mirrored) is one.
 - Checked against the original: the analysis (`tests/data/analysed_by_original/`,
   byte for byte), the layer drawing (its corner formulas), the playback's
   tracks (`app_dump.txt`).
@@ -470,7 +475,7 @@ Rules (decisions 0011, 0014, 0015, 0027, 0033, 0039, 0044, 0045, 0056):
 Files in `engine/`:
 - `app_log.{h,cpp}`: the engine's lines for the app's log (the `log` setting: `off`, `info`, `debug`).
 - `convert_solve.cpp`: `convert.h`'s solving part: the stored solver settings, the solve options in, progress, stats and failures out.
-- `convert.{h,cpp}`: the schema's enum names, the engine's own bounds of its inputs and the JSON of the items (snapshot, summaries, fit, meshes as frames, solution rows, placements; the solving part in `convert_solve.cpp`, the tray's in `methods_tray.cpp` beside `readTraySettings`).
+- `convert.{h,cpp}`: the schema's enum names, the engine's own bounds of its inputs and the JSON of the items (snapshot, summaries, fit, meshes as frames, solution rows, placements, the list of what changed since the save; the solving part in `convert_solve.cpp`, the tray's in `methods_tray.cpp` beside `readTraySettings`).
 - `engine.{h,cpp}`: `Engine` (the dispatcher: `handleLine`, `poll`, `run`), `State`, `Settings`, the method table.
 - `events.cpp`: `document.changed` and the poll's events (solves, analyses, fits, assembly explorers being prepared).
 - `main.cpp`: the process's entry.
@@ -496,9 +501,9 @@ Rules (decisions 0012, 0028, 0043):
   letting its document go (at end of input, shutdown or a refused write).
 - `Settings` carry what the core may not read from the environment (the
   search folders, disk budgets, `searchMemoryGB`: one `MemoryShare` for all
-  running searches, 0028) into every solve's options; a `solve.continue`
-  without options of a solve paused in memory goes on with its last run's
-  (0043) and these settings as they are now.
+  running searches, 0028) into every solve's options and `document.changes`;
+  a `solve.continue` without options of a solve paused in memory goes on
+  with its last run's (0043) and these settings as they are now.
 - Tested in process (`tests/unit/engine/`) and as a subprocess
   (`tests/contract/`: every message against the schema, every errc one the
   method declares, every method called with success; against the dev, ASan
@@ -597,7 +602,7 @@ Files in `web/src/main/`:
 - `path-owners.ts`: `PathOwners`, which window owns a file (decision 0036).
 - `renderer-watch.ts`: `RendererWatch`: a window's page that crashed reloaded (three times a minute, then asked), one that hangs asked about; `CLOSE_TAKEN_MS`, how long a page may take to take a close.
 - `replace-file.ts`: `replaceFile`, `replaceFileSync`: the one way the main process replaces a file (a temporary file of its own, synced, renamed); `tempName`, `isTempOf`: those files' names (the log's compression streams into one).
-- `rescue.ts`: `RescueStore`, `RescueSlots`: the rescue copies (the window's engine writes and opens each one: `document.saveRescue`, `document.open` with `as`).
+- `rescue.ts`: `RescueStore`, `RescueSlots`: the rescue copies (the window's engine writes and opens each one: `document.saveRescue`, `document.open` with `as`); the record keeps the engine's `base` (at most `MAX_RESCUE_BASE`), which the reopen gives back.
 - `search-folders.ts`: what both cache modules know of the search folders: the engine's names, `isLockFile`, the walk, `errorCode`.
 - `security.ts`: the Electron security checklist as data and pure functions.
 - `startup-line.ts`: each window's Startup line.
@@ -652,7 +657,7 @@ Files in `web/src/renderer/state/`:
 - `revision-waits.ts`: `RevisionWaits` and `whenShown`: calls waiting for a view to show a revision, released by a newer document too (DOM-free).
 - `solves.ts`: `Solves`, the solve records, one per problem: the run, an analysis, the try of the other tilts (DOM-free).
 - `stacking.ts`: what the stacking screens work out (DOM-free).
-- `store.ts`: `Store`, the mirror of the engine: status, info, settings, `Snapshot`, `generation`, `whenRevision`, the documents' replacements, `save` (with `playSource`'s games), `unsaved` (the engine's changes or the Play tab's games), `wantedSettings`.
+- `store.ts`: `Store`, the mirror of the engine: status, info, settings, `Snapshot`, `generation`, `whenRevision`, the documents' replacements (`rescuedAt`: the revision of the rescue copy reopened), `save` (`playSource.flush()` first: the Play tab's last changes sent), `flushPlay` (the same flush waited for at most a given time, before a question), `sendGame` (`document.setPlayState`; `playSent` counts the answers), `unsaved` (`dirty`, or `playUnsaved`: the newest of the snapshot's and a sent game's answer), `wantedSettings`.
 - `tilted.ts`: a Tilted Square puzzle's words and `trayPicture`.
 
 Files in `web/src/renderer/shell/`:
@@ -661,6 +666,8 @@ Files in `web/src/renderer/shell/`:
 - `cache-files.{ts,css}`: the Manage Cache and Autosave Files dialog.
 - `cache-notice.{ts,css}`: the notice at the start of what the cache folder holds.
 - `cache-text.ts`: the cache files' words (DOM-free).
+- `changes-list.ts`: `showChanges`, the list of unsaved changes (`document.changes`) drawn into the Unsaved changes question and the unsaved mark's dialog: listing, then the answer, or "could not be listed" after 2 s or an error, never holding the question up; asked again while shown.
+- `changes-text.ts`: that list's words (DOM-free): the groups (lost if you don't save; the searches, whose lines say which choice loses them; the changes), the origins, the changes undone, Don't Save's tooltip, the unsaved mark's tooltip (its first four lines).
 - `cli-tool.ts`: the Command Line Tool dialog.
 - `color-picker.{ts,css}`: the color picker in the popover.
 - `command-gate.ts`: document commands held for the first document or while a dialog is open, or dropped once the engine failed.
@@ -672,7 +679,7 @@ Files in `web/src/renderer/shell/`:
 - `engine-failure.ts`: the dialog when the engine cannot start.
 - `escape.ts`: Esc's step-back order.
 - `files-order.ts`: the order File ▸ New lists the grids in.
-- `files.{ts,css}`: `Files`: New, Open, Save, Save As, the window's close, recent files, drops, paused solves, read-only files.
+- `files.{ts,css}`: `Files`: New, Open, Save, Save As, the Unsaved changes question (its list, `changes-list.ts`) and the same list from the unsaved mark, the window's close, recent files, drops, paused solves, read-only files.
 - `help.{ts,css}`: the F1 dialog over the one table, About, the Notes dialog.
 - `history.ts`: undo and redo, named by `edit.history`.
 - `html.ts`: `esc`, for modules the unit tests run without a DOM.
@@ -695,12 +702,12 @@ Files in `web/src/renderer/shell/`:
 - `popover.ts`: the popover menu, drawn over the dialogs (a dialog's menu takes the arrow keys, Tab and Esc first).
 - `prefs.ts`: the settings as the client holds them: one record per setting (`PREFS`: default, kind, choices or range, the engine's name), from which the type, the defaults, `validPrefs` and the one engine map (`engineSettingsOf`) come; a disk held one way at a time (`diskLimitChange`, decision 0050).
 - `release-notes.ts`: a release's notes as HTML for the update dialog.
-- `rescue.ts`: `Rescue`: the rescue copy written and offered.
+- `rescue.ts`: `Rescue`: the rescue copy written while `Store.unsaved` (the Play tab's games flushed first, written again when one was answered during the write: `#stage[data-rescued-play]`) and offered.
 - `settings.{ts,css}`: the settings dialog (the cache and offload folders' rows with what their searches take of their disks; `chooseOffloadFolder`, `useOffloadWhenFull` for the Solver's offer).
 - `status.ts`: the status bar, flashes, `reportError`.
 - `theme.ts`: theme, density, font size, card widths.
 - `tooltip.{ts,css}`: tooltips the page draws itself, the settings read at each hover ("Show tooltips", Minimal's captions).
-- `topbar.{ts,css}`: the file's name, path and dirty mark; the window's title.
+- `topbar.{ts,css}`: the file's name (ellipsized in `#fname > .fn`), path and unsaved mark (a button after the name, never cut off: its tooltip names the first changes, a click lists them); the window's title.
 - `tray-border.ts`: a tray's border as the views share it (decision 0046).
 - `updates.{ts,css}`: the update check and its dialog.
 - `widgets.ts`: the one stepper (`stepperHtml`, `wireSteppers`), switch (`switchHtml`; Space and Enter by `pressSwitch`), rename in place, list keys and keyboard map (`keysHtml`).
@@ -818,12 +825,13 @@ Files in `web/src/renderer/play/`:
 - `moves-file.ts`: the `.slmoves` file of a sliding game.
 - `outline.ts`: a set of cells' outline as one SVG path.
 - `room.ts`: where a board stands in its frame.
-- `saved-game.ts`: a game as the puzzle's file keeps it (a problem's `<play>`, `document.save`'s `play`): its moves file's text with `at`, the move shown (`savedGameText`, `savedGameAt`, `savedGameMoves`).
+- `game-sender.ts`: `GameSender`, the Play tab's games sent to the engine (`document.setPlayState`, decision 0039's second amendment of 2026-12-07): the whole game each time, 250 ms after the last change and at least once a second, one call in flight, `flush()` before every reader, the refusals dropped or told once (DOM-free). Called sending, never pushing: a push is the row gesture.
+- `saved-game.ts`: a game as the puzzle's file keeps it (a problem's `<play moves at>`): `playGameOf` (a `PlayState` with its counts, read from the text of a v2.3 file's game, which held `at` inside: `savedGameAt`, `savedGameMoves`).
 - `sliding.ts`, `stacking.{ts,css}`: the two kinds (decisions 0039 and 0042); the sliding kind's `pushes` (`sliding.playPush`) and Push Rows (prefs.ts's `playPushRows`, on by default).
 - `stack-board.{ts,css}`, `stack-game.ts`, `stack-look.ts`, `stack-moves-file.ts`: a stacking game's board, moves, drawing (DOM-free) and `.slmoves` file.
-- `workspace.{ts,css}`: the Play workspace (shown only for a sliding or stacking puzzle); its games saved with the puzzle (`Store.playSource`) and offered back the first time the tab is shown after a file with games opens (Restore, Start Over).
+- `workspace.{ts,css}`: the Play workspace (shown only for a sliding or stacking puzzle); its games sent to the engine as they are played (`game-sender.ts`; `Store.playSource` flushes them), so saves and the rescue copy hold them; offered back the first time the tab is shown after a file with games opens (Restore, Start Over: set aside, an unsaved change), and without the question when the engine's games are not all the file's (a reload of the page, a rescue copy reopened); after the engine's death the games it held sent again over the reopened copy's (the copy this page last wrote, `Store.rescueWritten`, with the same problems in order).
 
-Rules (AGENTS.md's; decisions 0012, 0013, 0034, 0036, 0043, 0051):
+Rules (AGENTS.md's; decisions 0012, 0013, 0034, 0036, 0043, 0051, 0057):
 - The engine is the truth; the client computes only what the engine cannot
   be asked for in time (the cube planes' squares, the cube's faces, the
   preview's mirror and span cells, a space's size and its cells' spacing:
@@ -846,6 +854,11 @@ Rules (AGENTS.md's; decisions 0012, 0013, 0034, 0036, 0043, 0051):
   to a path its save dialog gave that window for that kind, once; it replaces any file through `replace-file.ts`.
 - One engine, rescue slot and goal window per window; the first window to
   hold a file owns it, the others hold it read-only (0036).
+- The Play tab's games (0039, amended): the engine holds each one's latest
+  copy, sent whole and coalesced (`play/game-sender.ts`), flushed
+  (`Store.playSource.flush()`) before a save, the Unsaved changes question
+  (2 s at most) and the rescue write; a send is no edit. `Store.unsaved` is `dirty` or
+  `playUnsaved`, and the rescue copy follows it.
 - The version is the git tag's (`tools/project-version.ts` and
   `cmake/ProjectVersion.cmake`, one rule; `__SL_VERSION__`): the app's,
   packaging's, and the one `NodeTransport.start` requires of the engine;

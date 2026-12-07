@@ -65,12 +65,33 @@ function show(): void {
   const t = tipEl();
   t.textContent = held.dataset.hoverTitle ?? '';
   t.hidden = false;
-  // under the pointer, kept inside the window; above it when there is no room below
+  place(t);
+}
+
+/** Puts the tip under the pointer, kept inside the window; above it when there is no room below. */
+function place(t: HTMLDivElement): void {
   const r = t.getBoundingClientRect();
   const left = Math.max(4, Math.min(x, innerWidth - r.width - 4));
   const top = y + GAP + r.height <= innerHeight - 4 ? y + GAP : Math.max(4, y - r.height - 6);
   t.style.left = `${String(left)}px`;
   t.style.top = `${String(top)}px`;
+}
+
+/**
+ * Sets a control's title, also while the pointer holds it: the held text
+ * changes, and a tip on screen shows the new one (the unsaved mark's list,
+ * topbar.ts, which comes after the hover and is told again while it lasts).
+ */
+export function setTitle(el: HTMLElement, text: string): void {
+  if (el !== held || heldCaption) {
+    el.title = text;
+    return;
+  }
+  el.dataset.hoverTitle = text;
+  if (tip !== null && !tip.hidden) {
+    tip.textContent = text;
+    place(tip);
+  }
 }
 
 /** Gives the held control its title back (a title set while it was held wins). */

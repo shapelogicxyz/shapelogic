@@ -1,15 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // The rescue copy (stage 6), as the original's `__rescue.xmpuzzle`: while
-// the document has unsaved changes, the main process has the window's
-// engine write it (document.saveRescue, gzip; cleanup item 10.11: only the
-// record crosses IPC) to the app's data directory a moment after each
-// change, at most every two seconds; once the document is clean (saved, or
-// another one opened after the question about the old one), the copy is
-// removed. When the engine dies, the host starts another with an empty
+// the document has unsaved changes (the engine's, or the Play tab's games:
+// `Store.unsaved`), the main process has the window's engine write it
+// (document.saveRescue, gzip; cleanup item 10.11: only the record crosses
+// IPC) to the app's data directory a moment after each change, at most
+// every two seconds; once the document is clean (saved, or another one
+// opened after the question about the old one), the copy is removed. The
+// engine writes the games it holds: the Play tab's last changes are sent
+// first (`Store.playSource.flush`), each game the engine answered is a
+// change, and one answered while the copy was written writes it again. When the engine dies, the host starts another with an empty
 // document; the copy is then offered (Reopen: the engine opens the copy's
 // file as the document it was, with its file and its unsaved changes:
-// document.open {as, dirty}). A copy left by a session that ended without closing (the app
+// document.open {as, dirty}, and the record's `base`, so the changes listed
+// are the ones before the death). A copy left by a session that ended without closing (the app
 // died) is offered when the app starts. Nothing is written or removed while
 // an offer waits for its answer (a newer offer, after another death, takes
 // an older one's place: the copy stays for it), and a copy not answered yet
@@ -82,12 +86,21 @@ export class Rescue {
     this.quiet = quiet;
     let started = false;
     store.subscribe((c) => {
+      if (c.kind === 'unsaved' || c.kind === 'play') {
+        // the Play tab's games: unsaved or saved, or one the engine answered
+        // (their count readable from outside, for the tests: `#stage[data-play-sent]`)
+        byId('stage').dataset.playSent = String(store.playSent);
+        if (started) {
+          this.changed();
+        }
+        return;
+      }
       if (c.kind !== 'document') {
         return;
       }
       if (!started && store.snapshot !== null) {
         started = true;
-        if (store.snapshot.dirty) {
+        if (store.unsaved) {
           // a reload of the page: the engine's document is newer than any copy
           this.looked = true;
           this.lookedDone();
@@ -113,14 +126,25 @@ export class Rescue {
     return !this.looked || this.asking > 0;
   }
 
+  // read through a call: the checker keeps a narrowing of the store across awaits
+  private unsaved(): boolean {
+    return this.store.unsaved;
+  }
+
   // read through a call: the flags change across the awaits of write()
   private stopped(): boolean {
     return this.closed || this.held();
   }
 
-  /** The revision the copy was last written at (for the tests: `#stage[data-rescued]`). */
-  private written(revision: number | null): void {
-    byId('stage').dataset.rescued = revision === null ? '' : String(revision);
+  /**
+   * The revision the copy was last written at, and the count of the Play
+   * tab's games answered when it was (for the tests: `#stage[data-rescued]`,
+   * `[data-rescued-play]`).
+   */
+  private written(revision: number | null, played = 0): void {
+    const stage = byId('stage');
+    stage.dataset.rescued = revision === null ? '' : String(revision);
+    stage.dataset.rescuedPlay = revision === null ? '' : String(played);
   }
 
   // the document changed: write the copy soon, or remove it
@@ -132,7 +156,7 @@ export class Rescue {
     if (snap === null) {
       return;
     }
-    if (!snap.dirty) {
+    if (!this.store.unsaved) {
       this.cancel();
       if (this.copy) {
         this.copy = false;
@@ -188,8 +212,13 @@ export class Rescue {
   // `atSavePoint`: the journal paused the solves for this write, so what is
   // "under way" is its own save, and the snapshot may still say solving
   private async write(atSavePoint = false): Promise<boolean> {
+    if (this.stopped()) {
+      return false;
+    }
+    // the Play tab's last changes first: the engine writes the games it holds
+    await this.store.playSource?.flush();
     const snap = this.store.snapshot;
-    if (this.stopped() || snap === null || !snap.dirty || (snap.solving && !atSavePoint)) {
+    if (this.stopped() || snap === null || !this.store.unsaved || (snap.solving && !atSavePoint)) {
       return false;
     }
     if (!atSavePoint && !this.quiet()) {
@@ -206,12 +235,25 @@ export class Rescue {
       revision: snap.revision,
       time: Date.now(),
     };
+    // the games the engine answered before the call: those the copy holds
+    const played = this.store.playSent;
+    const generation = this.store.generation;
     let ok = false;
     try {
       const r = await this.app.writeRescue(info);
       if (r.ok) {
         this.copy = true;
-        this.written(snap.revision);
+        this.written(snap.revision, played);
+        if (generation === this.store.generation) {
+          // the copy's problems by position, for the games sent again after
+          // a death; its record holds the engine's revision, so a copy the
+          // engine wrote of a newer one matches no Reopen (no games sent)
+          this.store.rescueWritten = {
+            generation,
+            revision: snap.revision,
+            problems: snap.problems.map((p) => p.id),
+          };
+        }
         ok = true;
       } else if (r.errc !== 'invalid_state' && r.errc !== 'disconnected') {
         reportError(new Error(r.message), 'The rescue copy could not be written');
@@ -221,9 +263,13 @@ export class Rescue {
     } catch (e) {
       reportError(e, 'The rescue copy could not be written');
     }
-    // changes that came while it was written (a save among them: the copy goes)
+    // changes that came while it was written (a save among them: the copy
+    // goes), and games the engine answered meanwhile
     const now = this.store.snapshot;
-    if (now !== null && (now.revision !== snap.revision || !now.dirty)) {
+    if (
+      now !== null &&
+      (now.revision !== snap.revision || !this.unsaved() || this.store.playSent !== played)
+    ) {
       this.changed();
     }
     return ok;
@@ -263,7 +309,8 @@ export class Rescue {
       );
       if (k === 'open') {
         try {
-          await this.store.openRescue(found.file, info.path, info.name);
+          // with the record's base, the changes listed are those before the death
+          await this.store.openRescue(found.file, info.path, info.name, info.revision, info.base);
           if (info.path !== null) {
             // held by this window: read-only when another window owns the file
             this.app.claimPath(info.path);

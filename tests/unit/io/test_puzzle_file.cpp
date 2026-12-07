@@ -11,11 +11,14 @@
 #include "shapelogic/io/xml_document.h"
 #include "shapelogic/base/assert.h"
 #include "shapelogic/model/sliding.h"
+#include "shapelogic/model/xml_element.h"
 #include "shapelogic/solve/disasm_to_moves.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include <algorithm>
+#include <array>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
@@ -215,20 +218,49 @@ TEST_CASE("puzzle file: a problem's game played by hand is kept in its <play>", 
   // the front end's text, written last in the problem, after content it does not know
   const std::string game = R"({"format":"shapelogic-moves","at":1,"x":"<&>"})";
   Puzzle p = parse(withProblem(" state=\"0\"", "<bitmap/><later/>"));
-  CHECK(p.getProblem(0).getPlayState().empty());
+  CHECK(p.getProblem(0).getPlayState().text.empty());
   CHECK_THAT(io::writePuzzle(p), !ContainsSubstring("<play>"));
-  p.getProblem(0).setPlayState(game);
+  p.getProblem(0).setPlayState(PlayGame{game, -1, -1});
   const std::string out = io::writePuzzle(p);
   CHECK_THAT(out, ContainsSubstring("<later/>\n   <play>{&quot;format&quot;"));
   const Puzzle back = parse(out);
-  CHECK(back.getProblem(0).getPlayState() == game);
+  CHECK(back.getProblem(0).getPlayState() == PlayGame{game, -1, -1});
   CHECK(back.getProblem(0).preserved().children.size() == 1);
   CHECK(io::writePuzzle(back) == out);
   // one longer than any game is dropped as the file is read
   const std::string longer(Problem::kMaxPlayStateBytes + 1, 'x');
   const Puzzle dropped = parse(withProblem("", "<bitmap/><play>" + longer + "</play>"));
-  CHECK(dropped.getProblem(0).getPlayState().empty());
+  CHECK(dropped.getProblem(0).getPlayState().text.empty());
   CHECK(dropped.getProblem(0).preserved().children.empty());
+}
+
+TEST_CASE("puzzle file: a game's count of moves and move shown round trip in <play>",
+          "[io][file][play]") {
+  Puzzle p = parse(withProblem(" state=\"0\"", "<bitmap/>"));
+  p.getProblem(0).setPlayState(PlayGame{"moves", 34, 20});
+  const std::string out = io::writePuzzle(p);
+  CHECK_THAT(out, ContainsSubstring("<play moves=\"34\" at=\"20\">moves</play>"));
+  const Puzzle back = parse(out);
+  CHECK(back.getProblem(0).getPlayState() == PlayGame{"moves", 34, 20});
+  CHECK(io::writePuzzle(back) == out);
+  // the games given to the writer go in place of the problems' own
+  const PlayGame live{"live", 3, 2};
+  const io::PlayGames games{&live};
+  CHECK_THAT(io::writePuzzle(p, &games), ContainsSubstring("<play moves=\"3\" at=\"2\">live</play>"));
+  const io::PlayGames none{nullptr};
+  CHECK_THAT(io::writePuzzle(p, &none), !ContainsSubstring("<play"));
+  CHECK(p.getProblem(0).getPlayState() == PlayGame{"moves", 34, 20});
+  // a v2.3 file's <play>: the text alone, its counts not known
+  const Puzzle old = parse(withProblem("", "<bitmap/><play>{\"at\":2}</play>"));
+  CHECK(old.getProblem(0).getPlayState() == PlayGame{R"({"at":2})", -1, -1});
+  // counts that do not fit are not known: one missing, not a number, `at`
+  // past `moves`, past the bound
+  for (const char* attrs : {R"( moves="3")", R"( moves="x" at="1")", R"( moves="2" at="3")",
+                            R"( moves="-1" at="0")", R"( moves="99999999" at="1")"}) {
+    INFO(attrs);
+    const Puzzle odd = parse(withProblem("", std::string("<bitmap/><play") + attrs + ">g</play>"));
+    CHECK(odd.getProblem(0).getPlayState() == PlayGame{"g", -1, -1});
+  }
 }
 
 TEST_CASE("puzzle file: unknown solution content is kept", "[io][file]") {
@@ -1285,4 +1317,218 @@ TEST_CASE("puzzle file: a problem paused before uids keeps its saved search's na
   const Puzzle again = parse(out);
   CHECK(again.getProblem(1).getUid() == 0);
   CHECK(io::writePuzzle(again) == out);
+}
+
+// ---- the parts of the file as text ---------------------------------------------------
+//
+// The document compares itself with its saved state by hashing the parts
+// of the file as the writer writes them (app/unsaved_changes.h): a part
+// of an element that none of these texts held would be a change the
+// comparison never sees. So the parts together are the whole element,
+// each attribute and each child in exactly one of them, over every
+// fixture.
+
+namespace {
+
+std::string textOf(const XmlElement& e) { return io::writeXmlDocument(e); }
+
+XmlElement elementOf(const std::string& text) {
+  Result<XmlElement> e = io::parseXmlDocument(text);
+  if (!e) {
+    FAIL("not an element: " << e.error().message << "\n" << text);
+  }
+  return std::move(*e);
+}
+
+// What an element holds, an item each: its attributes, its children, its
+// text.
+std::multiset<std::string> holds(const XmlElement& e) {
+  std::multiset<std::string> items;
+  for (const XmlAttribute& a : e.attributes) {
+    items.insert("@" + a.name + "=" + a.value);
+  }
+  for (const XmlElement& c : e.children) {
+    items.insert(textOf(c));
+  }
+  if (!e.text.empty()) {
+    items.insert("#" + e.text);
+  }
+  return items;
+}
+
+const XmlElement& childOf(const XmlElement& e, std::string_view name) {
+  const auto it = std::ranges::find(e.children, name, &XmlElement::name);
+  INFO("<" << name << ">");
+  REQUIRE(it != e.children.end());
+  return *it;
+}
+
+constexpr std::array<io::ProblemPart, 8> kProblemParts = {
+    io::kProblemDefinition, io::kProblemLayout,    io::kProblemSolverOptions, io::kProblemCounts,
+    io::kProblemPending,    io::kProblemSolutions, io::kProblemPlay,          io::kProblemOtherTilts};
+
+// Checks a puzzle's file against its parts; adds to `seen` the problem
+// parts that held something.
+void checkParts(const Puzzle& p, std::set<unsigned int>& seen) {
+  // every problem with a game, as a document with live games saves it
+  const PlayGame game{"a game", 3, 2};
+  const io::PlayGames games(p.getNumberOfProblems(), &game);
+  const XmlElement root = elementOf(io::writePuzzle(p, &games));
+
+  // ---- the problems
+  const XmlElement& problems = childOf(root, "problems");
+  REQUIRE(problems.children.size() == p.getNumberOfProblems());
+  for (unsigned int i = 0; i < p.getNumberOfProblems(); i++) {
+    INFO("problem " << i);
+    const Problem& pr = p.getProblem(i);
+    const XmlElement whole = elementOf(io::problemText(p, pr, io::kProblemAll, nullptr, game));
+    // all the parts are the file's element
+    CHECK(textOf(whole) == textOf(problems.children[i]));
+    std::multiset<std::string> together;
+    for (const io::ProblemPart part : kProblemParts) {
+      const XmlElement e = elementOf(io::problemText(p, pr, part, nullptr, game));
+      CHECK(e.name == "problem");
+      const std::multiset<std::string> items = holds(e);
+      if (!items.empty()) {
+        seen.insert(part);
+      }
+      together.insert(items.begin(), items.end());
+    }
+    CHECK(together == holds(whole));
+    // a text of several parts is those parts
+    const XmlElement two = elementOf(
+        io::problemText(p, pr, io::kProblemDefinition | io::kProblemSolutions, nullptr, game));
+    std::multiset<std::string> both = holds(elementOf(io::problemText(p, pr, io::kProblemDefinition)));
+    const std::multiset<std::string> solutions =
+        holds(elementOf(io::problemText(p, pr, io::kProblemSolutions)));
+    both.insert(solutions.begin(), solutions.end());
+    CHECK(holds(two) == both);
+  }
+
+  // ---- the shapes: the element but its hotspot and its cells
+  const XmlElement& shapes = childOf(root, "shapes");
+  REQUIRE(shapes.children.size() == p.getNumberOfShapes());
+  for (unsigned int i = 0; i < p.getNumberOfShapes(); i++) {
+    INFO("shape " << i);
+    XmlElement whole = shapes.children[i];
+    const XmlElement attributes = elementOf(io::shapeAttributesText(p.getShape(i)));
+    CHECK(attributes.text.empty());
+    std::erase_if(whole.attributes, [](const XmlAttribute& a) {
+      return a.name == "hx" || a.name == "hy" || a.name == "hz";
+    });
+    whole.text.clear();
+    CHECK(holds(attributes) == holds(whole));
+  }
+
+  // ---- the rest of the file: every child of the root is a part
+  std::multiset<std::string> rest;
+  for (const XmlAttribute& a : root.attributes) {
+    rest.insert("@" + a.name + "=" + a.value);
+  }
+  for (const XmlElement& c : root.children) {
+    INFO("<" << c.name << ">");
+    if (c.name == "shapes" || c.name == "problems") {
+      continue;
+    }
+    if (c.name == "colors" || c.name == "images") {
+      // (read from the model: the colors' values, the pictures' ids and bytes)
+      continue;
+    }
+    if (c.name == "comment") {
+      CHECK(textOf(c) == textOf(elementOf(io::notesText(p))));
+    } else if (c.name == "tray") {
+      REQUIRE(p.tray().has_value());
+      CHECK(textOf(c) == textOf(elementOf(io::trayText(p))));
+    } else if (c.name == "rodSets") {
+      REQUIRE(c.children.size() == p.rodSetCount());
+      for (unsigned int i = 0; i < p.rodSetCount(); i++) {
+        CHECK(textOf(c.children[i]) == textOf(elementOf(io::rodSetText(p.getRodSet(i)))));
+      }
+    } else {
+      rest.insert(textOf(c));
+    }
+  }
+  CHECK(holds(elementOf(io::restText(p))) == rest);
+  if (!p.tray()) {
+    CHECK(io::trayText(p).empty());
+  }
+}
+
+}  // namespace
+
+TEST_CASE("puzzle file: the parts of every fixture's problems and shapes are their elements",
+          "[io][file][changes][slow]") {
+  std::set<unsigned int> seen;
+  int checked = 0;
+  for (const auto& entry : std::filesystem::recursive_directory_iterator("tests/data/puzzles")) {
+    if (entry.path().extension() != ".xmpuzzle") {
+      continue;
+    }
+    INFO(entry.path().string());
+    Result<Puzzle> p = io::loadPuzzle(entry.path().string());
+    REQUIRE(p.has_value());
+    checkParts(*p, seen);
+    checked++;
+  }
+  CHECK(checked > 100);
+}
+
+TEST_CASE("puzzle file: the parts of a problem and of a shape are their whole elements",
+          "[io][file][changes]") {
+  std::set<unsigned int> seen;
+  // a puzzle of each kind (every fixture: the case above)
+  for (const char* name :
+       {"PelikanBurr.xmpuzzle", "sliding/slide_corridor.xmpuzzle",
+        "stacking/stack_two_boards.xmpuzzle", "tilted/TriplePlay.xmpuzzle",
+        "new-grids/HexSlab.xmpuzzle"}) {
+    INFO(name);
+    checkParts(test::loadFixture(name), seen);
+  }
+
+  // what no fixture holds: attributes and children kept from a later
+  // version (of the puzzle, of a problem), a problem's stored Solver
+  // settings, a paused solve's assemblies still to take apart, a tilted
+  // problem's other tilts
+  const Puzzle kept = parse(
+      "<puzzle version=\"2\" later=\"1\"><gridType type=\"0\"/><colors/><shapes>"
+      "<voxel x=\"2\" y=\"1\" z=\"1\" hx=\"1\" weight=\"3\" name=\"a\" type=\"0\">##</voxel>"
+      "<voxel x=\"1\" y=\"1\" z=\"1\" type=\"0\">#</voxel></shapes>"
+      "<problems><problem later=\"2\" name=\"kept\" maxHoles=\"3\" state=\"1\" assemblies=\"4\" "
+      "solutions=\"0\" time=\"7\"><shapes><shape id=\"1\" count=\"2\"/></shapes><result id=\"0\"/>"
+      "<solverOptions reduce=\"0\"/><bitmap/><later><more/></later>"
+      "<pending><item counted=\"1\" assembly=\"4\" solution=\"2\">"
+      "<assembly>1 0 0 0 0 0 0 0</assembly></item></pending>"
+      "<otherTilts><tilt down=\"0\" over=\"1\" boards=\"2\" tried=\"2\" assemblies=\"0\" "
+      "atLeast=\"0\" finished=\"1\"/></otherTilts>"
+      "</problem></problems><comment popup=\"\">notes</comment><later/></puzzle>");
+  checkParts(kept, seen);
+  CHECK_THAT(io::restText(kept), ContainsSubstring("later=\"1\""));
+  CHECK_THAT(io::restText(kept), ContainsSubstring("<later/>"));
+  CHECK_THAT(io::problemText(kept, kept.getProblem(0), io::kProblemDefinition),
+             ContainsSubstring("later=\"2\""));
+  CHECK_THAT(io::problemText(kept, kept.getProblem(0), io::kProblemDefinition),
+             ContainsSubstring("<more/>"));
+  CHECK_THAT(io::shapeAttributesText(kept.getShape(0)), !ContainsSubstring("hx="));
+  CHECK_THAT(io::shapeAttributesText(kept.getShape(0)), ContainsSubstring("weight=\"3\""));
+
+  // every part held something somewhere: the sum was no sum of empty parts
+  for (const io::ProblemPart part : kProblemParts) {
+    INFO("part " << part);
+    CHECK(seen.contains(part));
+  }
+}
+
+TEST_CASE("puzzle file: a problem's text under the document's ids names no place",
+          "[io][file][changes]") {
+  // (so a shape moved in its list changes no problem's text: app/unsaved_changes.h)
+  const Puzzle p = parse(withProblem("", "<bitmap/>"));
+  const std::vector<std::uint64_t> shapes = {70, 80};
+  const std::vector<std::uint64_t> none;
+  const io::PlaceNames names{shapes, none, none};
+  const std::string plain = io::problemText(p, p.getProblem(0), io::kProblemDefinition);
+  const std::string named = io::problemText(p, p.getProblem(0), io::kProblemDefinition, &names);
+  CHECK_THAT(plain, ContainsSubstring("<shape id=\"1\" count=\"2\"/>"));
+  CHECK_THAT(plain, ContainsSubstring("<result id=\"0\"/>"));
+  CHECK_THAT(named, ContainsSubstring("<shape id=\"#80\" count=\"2\"/>"));
+  CHECK_THAT(named, ContainsSubstring("<result id=\"#70\"/>"));
 }

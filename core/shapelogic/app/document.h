@@ -27,11 +27,14 @@
 #include "shapelogic/app/queries.h"
 #include "shapelogic/app/shape_tools.h"
 #include "shapelogic/app/tilt_fit.h"
+#include "shapelogic/app/unsaved_changes.h"
 #include "shapelogic/base/error.h"
 #include "shapelogic/base/solve_state.h"
 #include "shapelogic/grid/grid_type.h"
 #include "shapelogic/io/imports.h"
+#include "shapelogic/io/puzzle_file.h"
 #include "shapelogic/mesh/draw_mesh.h"
+#include "shapelogic/model/problem.h"
 #include "shapelogic/model/puzzle.h"
 #include "shapelogic/model/sliding.h"
 #include "shapelogic/model/stacking_types.h"
@@ -258,8 +261,27 @@ class Document {
   /// The file's bytes (plain XML), without marking the document clean.
   Result<std::string> saveBytes() const;
   /// Marks the document as holding changes no file has (a rescue copy
-  /// reopened after the engine died): dirty until it is saved.
-  void markUnsaved() { solveDirty_ = true; }
+  /// reopened after the engine died): dirty until it is saved. The file's
+  /// games are not known then, so every live game counts as unsaved, and
+  /// neither is the saved state: unsavedChanges() answers the one entry that
+  /// says so (ChangeOrigin::RescuedUnknown).
+  void markUnsaved();
+  /// The base of the saved state as a rescue copy of the document carries
+  /// it (unsaved_changes.h changeBaseText), keyed by the parts' places in
+  /// the copy saveBytes() writes now, with the file's games, the edit
+  /// counts and what the saved state is: so the document reopened from the
+  /// copy lists what this one lists (adoptChangeBase). Empty when the saved
+  /// state is not known (markUnsaved) or past kMaxChangeBaseBytes.
+  [[nodiscard]] std::string changeBaseText() const;
+  /// Marks the document reopened from a rescue copy (markUnsaved) and takes
+  /// on the base the copy carried (changeBaseText of the document that
+  /// wrote it): the list is what it was there, its file's games known
+  /// again. A saved state a file holds is ChangeOrigin::Rescued; a new
+  /// puzzle, an import or a conversion stays what it was. Answers whether
+  /// the base was taken: one of another version, cut short or of another
+  /// copy is not, and the changes stay not known (RescuedUnknown). Called
+  /// at once after the open, before any solve.
+  bool adoptChangeBase(std::string_view text);
   /// What opening the file changed and said (the original's load
   /// message), to tell the user. Empty mostly.
   [[nodiscard]] const std::string& openNotice() const { return openNotice_; }
@@ -276,6 +298,23 @@ class Document {
   [[nodiscard]] bool dirty() const;
   /// What the last successful command changed.
   [[nodiscard]] const ChangeSet& lastChange() const { return lastChange_; }
+  /// How the document differs from its saved state (unsaved_changes.h): the
+  /// file as opened or last saved, or what the document began as (a new
+  /// puzzle, an import, a conversion; the list's origin says which). Worked
+  /// out when asked, by comparing the document with the digest it took of
+  /// that state (the base), the live games with the file's; undone edits
+  /// list nothing. Allowed while solving: a problem being solved is read
+  /// under its solve's lock, its new solutions counted by their ids, and
+  /// told as running. A paused sliding or stacking search is told with what
+  /// it has saved in the query's folders and whether the saved file carries
+  /// it on (ChangeKind::Search), and so is a search saved under a name the
+  /// problem had that nothing in the document finds any more (the saved
+  /// file's, which Save would leave behind; one of a solve since undone);
+  /// the folders are read, never written. The
+  /// answer is kept until the document, a problem's solutions or a game
+  /// changes, but never one worked out while a solve ran or that tells a
+  /// search: the folders change without the document.
+  [[nodiscard]] UnsavedChanges unsavedChanges(const ChangeQuery& query = {}) const;
 
   [[nodiscard]] const DocumentSettings& settings() const { return settings_; }
   /// Changes the settings; a smaller undo depth drops the oldest steps.
@@ -332,22 +371,40 @@ class Document {
 
   // ---- games played by hand -----------------------------------------------------
 
-  /// A problem's game as the file keeps it (Problem::getPlayState).
+  // The Play tab's games (decision 0039, amended): the page keeps the game
+  // as it is played and hands the whole of it to the document after its
+  // changes (document.setPlayState). The document keeps the latest copy
+  // beside the problems, never in an undo step and never in a ChangeSet,
+  // and writes it into every file it writes (save, saveBytes, so the
+  // rescue copy). A game is no edit: no step, no revision, dirty() as it
+  // was; playUnsaved() says whether the games differ from the file's.
+
+  /// A problem's live game (document.playStates): `saved` when it is the
+  /// game the file has (by text and count of moves; the move shown aside).
   struct PlayState {
-    Id problem;
-    std::string text;
+    Id problem = 0;
+    PlayGame game;
+    bool saved = false;
   };
-  /// The games the problems hold, in list order; problems without one are
-  /// left out (document.playStates).
+  /// The live games of the problems, in list order; problems without one
+  /// are left out. Allowed while solving.
   [[nodiscard]] std::vector<PlayState> playStates() const;
-  /// Gives the problems listed these games and every other problem none,
-  /// for the next save (document.save's `play`). No edit: no undo step, no
-  /// revision, the document no more or less dirty. NotFound for an unknown
-  /// problem, InvalidArgument for one listed twice, a text with control
-  /// characters other than tab and line breaks (the file is XML 1.0) or
-  /// one longer than Problem::kMaxPlayStateBytes; refused while a solve
-  /// runs, as a save is. Nothing is set when it fails.
-  Result<void> setPlayStates(const std::vector<PlayState>& states);
+  /// Sets a problem's live game, or none (std::nullopt), and answers
+  /// whether it changed (its text, counts or move shown). The text's
+  /// CR LF and lone CR are kept as LF, as a file read back gives them, so
+  /// the game saved and read again is the same game. No edit: no undo
+  /// step, no revision, dirty() unchanged; allowed while solving (no
+  /// Problem is written). NotFound for a problem the document does not
+  /// have; InvalidArgument for an empty text, one with control characters
+  /// other than tab and line breaks (the file is XML 1.0), one longer than
+  /// Problem::kMaxPlayStateBytes, counts above Problem::kMaxPlayMoves,
+  /// `at` above `moves`, or one count known and the other not. Nothing is
+  /// set when it fails.
+  Result<bool> setPlayState(Id problem, std::optional<PlayGame> game);
+  /// A live game differs from the file's (its text or count of moves; a
+  /// game added or set aside) for a problem the document has; every live
+  /// game when the file's are not known (markUnsaved).
+  [[nodiscard]] bool playUnsaved() const;
 
   // ---- shapes -----------------------------------------------------------------
 
@@ -828,6 +885,26 @@ class Document {
 
   explicit Document(std::unique_ptr<Puzzle> puzzle, DocumentSettings settings);
   void assignIds();
+  /// The live games and the file's from what the reader gave each problem
+  /// (Problem::getPlayState), at construction.
+  void takeFilePlay();
+  /// The file's games are the live games of the problems the document has
+  /// (a save wrote them); a removed problem's live game stays live.
+  void filePlayFromLive();
+  /// Each problem's live game for the writers (io::PlayGames).
+  [[nodiscard]] io::PlayGames liveGames() const;
+  /// Whether a problem's live game is the file's (playUnsaved, playStates).
+  [[nodiscard]] bool playSaved(Id problem) const;
+  /// The live games as the list compares them (unsavedChanges): each one's
+  /// text hashed as the file's games are.
+  [[nodiscard]] std::map<Id, LiveGame> liveGameDigests() const;
+  /// Takes the base anew: the document as it is now is its saved state
+  /// (at construction and after a save), the edit counts back to none.
+  void takeBase(ChangeOrigin origin);
+  /// The ids of the parts, by place, for the digests.
+  [[nodiscard]] ChangeIds changeIds() const;
+  /// The problems as the digests read them: through readProblem.
+  [[nodiscard]] ProblemReader problemReader() const;
   Id newId() { return nextId_++; }
 
   // the guards of decision 0011
@@ -1010,6 +1087,47 @@ class Document {
 
   std::uint64_t revision_ = 0;
   ChangeSet lastChange_;
+
+  /// The live games by problem id (setPlayState). A problem removed keeps
+  /// its entry while its id is out of the document, left out of writes and
+  /// of playUnsaved, so the undo that brings it back brings its game.
+  std::map<Id, PlayGame> play_;
+  /// The file's games by problem id (none: no game), from the reader and
+  /// set from play_ by save; std::nullopt when not known (markUnsaved).
+  std::optional<std::map<Id, FileGame>> playFile_ = std::map<Id, FileGame>{};
+  /// How many calls of setPlayState changed a game: with the revision and
+  /// the solutions' versions, what an answer of unsavedChanges() is kept by.
+  std::uint64_t playSends_ = 0;
+
+  /// The digest of the saved state the document is compared with
+  /// (unsavedChanges); none when that state is not known (markUnsaved).
+  /// Taken at construction and by save, never while anything runs.
+  std::optional<ChangeBase> base_;
+  /// What the saved state is.
+  ChangeOrigin origin_ = ChangeOrigin::Opened;
+  /// The edits of each shape, problem and color that can be undone back to
+  /// the saved state, by id: a command's step adds one for each id it
+  /// named, its undo takes it off, its redo adds it again; a new base
+  /// clears them. Negative past the saved state. A decoration of the list
+  /// ("3 edits"), never what decides an entry.
+  std::map<Id, std::int32_t> edits_;
+  /// The names the searches of each sliding or stacking problem had
+  /// (searchNameOf) when a solve of it started here, the latest last
+  /// (kMaxSearchNames at most): where the list looks for a search that no
+  /// paused solve finds any more (a solve undone, a shape moved in the list
+  /// after it). Kept for as long as the document: no undo takes a search
+  /// out of the cache folder.
+  std::map<Id, std::vector<std::uint64_t>> searchNames_;
+  /// The last answer of unsavedChanges() and what it was worked out from.
+  /// None while it would say anything of a search or a run (unsavedChanges).
+  struct ChangesKept {
+    std::uint64_t revision = 0;
+    std::uint64_t playSends = 0;
+    ChangeQuery query;
+    std::vector<std::uint64_t> solutionsVersions;
+    UnsavedChanges answer;
+  };
+  mutable std::optional<ChangesKept> changesKept_;
 
   /// One solve per problem, by problem id; destroyed before the puzzle.
   std::map<Id, std::unique_ptr<SolveSession>> sessions_;

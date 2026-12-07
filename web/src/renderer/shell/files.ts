@@ -5,7 +5,9 @@
 // file dropped on the window (document.open by its path; a .slsolve file
 // is imported), Save and Save As (document.save; the original's
 // confirmDiscard before anything that replaces the puzzle: Save, Don't
-// Save, Cancel), the window's close with the same question, and the
+// Save, Cancel, above the list of what changed, changes-list.ts; the same
+// list in a dialog of its own from the top bar's unsaved mark), the
+// window's close with the same question, and the
 // paused solver state (solve.importPaused, solve.exportPaused). A save
 // while a solve runs is refused by the engine; it is offered at a save
 // point instead (the Solver's Autosave.saveAtSavePoint: the runs pause
@@ -27,10 +29,14 @@ import { NEW_TRAY, trayPicture } from '../state/tilted.ts';
 import { sizeText } from '../state/stacking.ts';
 import { EngineError } from '../../engine/errors.ts';
 import type { Store } from '../state/store.ts';
-import { askChoice, dialogOpen, onDialogsClosed, openDialog } from './dialog.ts';
-import { byId } from './dom.ts';
+import { showChanges } from './changes-list.ts';
+import { dropTip, LIST_WAIT_MS } from './changes-text.ts';
+import { askChoice, dialogOpen, onDialogsClosed, openDialog, topDialog } from './dialog.ts';
+import type { DialogButton } from './dialog.ts';
+import { byId, esc } from './dom.ts';
 import { onKey } from './keyboard.ts';
 import { flash, reportError } from './status.ts';
+import { setTitle } from './tooltip.ts';
 import { listKeys } from './widgets.ts';
 
 /** What the files need of the Solver and the shell. */
@@ -126,7 +132,9 @@ export class Files {
    * Don't Save, Cancel); true when it may go.
    */
   async confirmDiscard(action: string): Promise<boolean> {
-    if (!this.store.unsaved) {
+    // the Play tab's last moves reach the engine first: its answer says
+    // whether they are saved; one not answered in time may be unsaved
+    if ((await this.flushPlay()) && !this.store.unsaved) {
       return true;
     }
     const k = await this.askSave('discard', action);
@@ -139,18 +147,92 @@ export class Files {
     return false;
   }
 
-  /** The question about unsaved changes before something: Save, Don't Save or Cancel (null). */
+  /**
+   * The Play tab's games still waiting, sent (the engine not running:
+   * nothing to send them to); false when the engine did not answer them
+   * within the list's own wait (LIST_WAIT_MS): a stalled engine never holds
+   * the question up, which then asks, as the games may be unsaved, and its
+   * list says it could not be had.
+   */
+  private flushPlay(): Promise<boolean> {
+    return this.store.flushPlay(LIST_WAIT_MS);
+  }
+
+  /**
+   * The question about unsaved changes before something: Save, Don't Save
+   * or Cancel (null). Under its text the list of what changed
+   * (changes-list.ts), which never holds it up; the engine not running:
+   * the text alone.
+   */
   private askSave(id: string, before: string): Promise<string | null> {
-    return askChoice(
+    const text = `The puzzle “${this.name}” has unsaved changes.\nSave before you ${before}?`;
+    const buttons: DialogButton[] = [
+      { key: 'cancel', label: 'Cancel' },
+      { key: 'drop', label: 'Don’t Save', kind: 'danger', tip: dropTip(null) },
+      { key: 'save', label: 'Save', kind: 'pri', default: true, tip: 'Save the puzzle first' },
+    ];
+    if (!this.store.running) {
+      return askChoice(id, 'Unsaved changes', text, buttons);
+    }
+    const answer = openDialog({
       id,
-      'Unsaved changes',
-      `The puzzle “${this.name}” has unsaved changes.\nSave before you ${before}?`,
-      [
-        { key: 'cancel', label: 'Cancel' },
-        { key: 'drop', label: 'Don’t Save', kind: 'danger', tip: 'Throw the unsaved changes away' },
-        { key: 'save', label: 'Save', kind: 'pri', default: true, tip: 'Save the puzzle first' },
+      title: 'Unsaved changes',
+      wide: true,
+      body:
+        `<p id="${id}Text">${esc(text).replace(/\n/g, '<br>')}</p>` +
+        `<div class="chg" id="${id}List" role="region" aria-label="What changed" tabindex="0"></div>`,
+      buttons,
+    });
+    // openDialog adds its element before it returns, on top
+    const dlg = topDialog();
+    const list = dlg?.querySelector<HTMLElement>('.chg') ?? null;
+    if (dlg === null || list === null) {
+      return answer;
+    }
+    dlg.querySelector('[role="dialog"]')?.setAttribute('aria-describedby', `${id}Text ${id}List`);
+    const drop = dlg.querySelector<HTMLElement>('[data-x="drop"]');
+    const stop = showChanges(list, this.store, (c) => {
+      if (drop !== null) {
+        // (the pointer may hold it: the tip on screen follows)
+        setTitle(drop, dropTip(c));
+      }
+    });
+    return answer.finally(stop);
+  }
+
+  /**
+   * The list of unsaved changes in a dialog of its own, from the top bar's
+   * mark (topbar.ts): Close (focused, so Enter only closes it), or Save.
+   * The Play tab's games are sent first; the list is the question's
+   * (changes-list.ts), kept current while it is shown.
+   */
+  async listChanges(): Promise<void> {
+    // the engine not running: said, as File's other items do
+    if (!this.ready()) {
+      return;
+    }
+    await this.flushPlay();
+    const answer = openDialog({
+      id: 'unsavedList',
+      title: 'Unsaved changes',
+      wide: true,
+      body: '<div class="chg" id="unsavedListBox" role="region" aria-label="What changed" tabindex="0"></div>',
+      buttons: [
+        { key: '', label: 'Close', default: true },
+        { key: 'save', label: 'Save', kind: 'pri', tip: 'Save the puzzle' },
       ],
-    );
+    });
+    // openDialog adds its element before it returns, on top
+    const list = topDialog()?.querySelector<HTMLElement>('.chg') ?? null;
+    const stop = list === null ? () => undefined : showChanges(list, this.store);
+    if ((await answer.finally(stop)) === 'save') {
+      await this.save();
+      // the mark the dialog gave the focus back to went with the changes:
+      // the focus goes to the name it followed, not to the page
+      if (document.activeElement === null || document.activeElement === document.body) {
+        byId('fname').focus({ preventScroll: true });
+      }
+    }
   }
 
   // New's Tilted Square: the tray a new puzzle starts with, drawn as its example
@@ -406,8 +488,9 @@ export class Files {
     this.app.closeTaken();
     this.closing = true;
     try {
-      // the engine's changes, or the Play tab's games
-      const unsaved = this.store.unsaved;
+      // the engine's changes, or the Play tab's games (their last moves
+      // sent first; not answered in time, they may be unsaved)
+      const unsaved = !(await this.flushPlay()) || this.store.unsaved;
       if (unsaved && !this.store.running) {
         // the engine is not running (it died, or could not be kept running):
         // nothing can be saved now, and the rescue copy keeps the last changes

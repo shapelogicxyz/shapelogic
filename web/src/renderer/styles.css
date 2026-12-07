@@ -101,7 +101,8 @@ html[data-topbar=colorful] .rbtn.on::before{background:var(--tc)}
 .menu button:hover{background:var(--panel2)}
 .tabs{position:absolute;left:50%;transform:translateX(-50%)}
 .top .right{margin-left:auto;display:flex;align-items:center;gap:8px;color:var(--muted)}
-.fname{max-width:330px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:calc(13px + var(--fs))}
+.fname{max-width:330px;display:flex;align-items:center;min-width:0;white-space:nowrap;font-size:calc(13px + var(--fs))}
+.fname[hidden]{display:none}
 /* the Settings button: as large as the bar allows, 4px short of its height */
 #btnSettings{width:min(calc(36px + var(--fs)),calc(var(--toph) - 4px));height:min(calc(36px + var(--fs)),calc(var(--toph) - 4px));border-radius:8px}
 #btnSettings svg{width:calc(23px + var(--fs) / 2);height:calc(23px + var(--fs) / 2)}

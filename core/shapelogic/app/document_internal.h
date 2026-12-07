@@ -50,6 +50,12 @@ struct Document::Step {
   /// same kind records no other.
   RunKind run = RunKind::None;
   Id runOf = 0;
+  /// The shapes, problems and colors its commands named (their ChangeSet's
+  /// ids, and the color of a color's snapshot), each once however many
+  /// commands of a group named it: what the edit counts follow
+  /// (Document::edits_). None for a run's step, and for a command that
+  /// names none (a list changed).
+  std::vector<Id> ids;
 
   /// About the bytes its parts hold (Snapshot::bytes), counted as the step
   /// goes onto the undo stack (count(): a pass over every solution it

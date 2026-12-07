@@ -5,7 +5,7 @@
 Written on 2026-12-05, in the worktree
 `/Users/colin/git/shapelogic/feature_slide-relaxed-switch` (branch
 `feature/resume-dialog`, at 460e1f6 with that branch's Resume work and
-docs/CHANGES-SINCE-SAVE-PLAN.md uncommitted), for the user's request:
+docs/CHANGES-SINCE-SAVE-PLAN.md uncommitted; since built, docs/PLAN_FINISHED/CHANGES-SINCE-SAVE-PLAN.md), for the user's request:
 
 > Two people are solving different problems of the same file. Later the
 > two files are merged into one, so that all the solutions are together in
@@ -540,7 +540,7 @@ added later on the same core call (open point 1).
   kChangeColors | kChangeProblems | kChangeSolutions | kChangeNotes |
   kChangeRodSets` as they apply).
 - `io`: one function, the text of a problem's definition without its
-  results, beside `writeProblem` (docs/PLAN_REVIEW/CHANGES-SINCE-SAVE-PLAN.md stage 1
+  results, beside `writeProblem` (docs/PLAN_FINISHED/CHANGES-SINCE-SAVE-PLAN.md stage 1
   plans the same function; whichever is built first adds it, the other
   uses it).
 - The plan is valid only for the revisions it was made at: `applyMerge`
@@ -667,7 +667,7 @@ from `edit.history`'s labels or a flag the reply carries). This changes
 `play/workspace.ts` and `state/store.ts`, so it waits until the Play work on
 this branch is committed and is kept small (open point 7).
 
-**The unsaved-changes list** (docs/PLAN_REVIEW/CHANGES-SINCE-SAVE-PLAN.md, not built):
+**The unsaved-changes list** (docs/PLAN_FINISHED/CHANGES-SINCE-SAVE-PLAN.md, built since):
 its design compares the saved state's digests with the document, so a merge
 is listed by what it changed with no work: shapes and problems added,
 solutions above the saved mark. One thing must change: solutions a merge
@@ -862,7 +862,7 @@ before keeps `uid` as an extra attribute and copies it with Duplicate),
 gets one from its place and content, as `giveUids` does for problems. Each
 shape and problem also keeps a short history: `was="<hex> <hex> …"`, the
 digests of its content at its last eight saves where it had changed (taken
-from the digest at open or last save; if docs/PLAN_REVIEW/CHANGES-SINCE-SAVE-PLAN.md's
+from the digest at open or last save; if docs/PLAN_FINISHED/CHANGES-SINCE-SAVE-PLAN.md's
 `ChangeBase` exists by then, from it). The original passes over both.
 
 **Tests.** `test_puzzle_file.cpp` (`[io][merge]`): round trip; a file
@@ -1112,7 +1112,7 @@ Starts only once the Play work on this branch is committed.
 into `held`, `inFile` untouched so the games read as unsaved, a game played
 since kept unless the engine's for that problem changed), `merge.ts` (calls
 it after apply), the store (after an undo or redo of a merge step). If
-docs/PLAN_REVIEW/CHANGES-SINCE-SAVE-PLAN.md is built by then: its list words merged
+docs/PLAN_FINISHED/CHANGES-SINCE-SAVE-PLAN.md is built by then: its list words merged
 solutions "merged from <file>" from the ids the step recorded (stage 3's
 `MergeOutcome`); else that plan gets the note in its stage 1.
 
@@ -1127,8 +1127,8 @@ Undo, Save: B's game not in the file.
 
 ## Stage 9: decision record, docs, guide
 
-**Work.** `docs/decisions/0055-merging-puzzle-files.md` (the next free
-number: 0054 is planned by docs/PLAN_REVIEW/CHANGES-SINCE-SAVE-PLAN.md; the identity
+**Work.** `docs/decisions/0058-merging-puzzle-files.md` (the next free
+number: 0054 to 0056 are taken and 0057 is the list of changes since the save; the identity
 rules, the key, the defaults, into the open document, what paused searches
 can and cannot do, what was left: three-way, per-solution picking, a new
 file from the dialog); `docs/ARCHITECTURE.md` map lines (`merge.{h,cpp}`,

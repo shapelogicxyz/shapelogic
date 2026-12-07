@@ -29,6 +29,10 @@
 #include <algorithm>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
+#include <optional>
+#include <string>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 
@@ -37,7 +41,9 @@ namespace sl::app {
 // ---- construction and files ---------------------------------------------------------
 
 Document::Document(GridKind grid, DocumentSettings settings)
-    : Document(std::make_unique<Puzzle>(GridType(grid)), settings) {}
+    : Document(std::make_unique<Puzzle>(GridType(grid)), settings) {
+  origin_ = ChangeOrigin::New;
+}
 
 Document::Document(std::unique_ptr<Puzzle> puzzle, DocumentSettings settings)
     : puzzle_(std::move(puzzle)), settings_(settings) {
@@ -45,17 +51,22 @@ Document::Document(std::unique_ptr<Puzzle> puzzle, DocumentSettings settings)
   if (puzzle_->tray()) {
     adoptTray();
   }
+  assignIds();
+  takeFilePlay();
+  // a file from the original may list a board below a piece
+  if (sliding::isSliding(*puzzle_)) {
+    boardsAbovePieces();
+  }
+  // the document as read is its saved state (the factories that make
+  // another kind of document say which: origin_)
+  takeBase(ChangeOrigin::Opened);
   // without a tray there are no other tilts (a file edited by hand, or one
-  // whose tray adoptTray() gave up)
+  // whose tray adoptTray() gave up): cleared after the base is taken, so
+  // the file's are in it and the list tells that the next save drops them
   if (!puzzle_->tray()) {
     for (unsigned int p = 0; p < puzzle_->getNumberOfProblems(); p++) {
       puzzle_->getProblem(p).clearOtherTilts();
     }
-  }
-  assignIds();
-  // a file from the original may list a board below a piece
-  if (sliding::isSliding(*puzzle_)) {
-    boardsAbovePieces();
   }
 }
 
@@ -106,6 +117,7 @@ Result<std::pair<Document, Id>> Document::importPaused(const std::filesystem::pa
   Document d(std::make_unique<Puzzle>(std::move(ps->puzzle)), settings);
   // a new, untitled puzzle: it is not saved anywhere yet
   d.solveDirty_ = true;
+  d.origin_ = ChangeOrigin::ImportedPaused;
   const Id problem = d.ids_.problems[ps->problem];
   return std::pair<Document, Id>(std::move(d), problem);
 }
@@ -121,6 +133,7 @@ Result<Document> Document::importBytes(ImportFormat format, std::string_view byt
   // no file name: the source is another format, which Save must not write
   // over (cb_Load_Ps3d's setFileName("") and changed = true)
   d.solveDirty_ = true;
+  d.origin_ = ChangeOrigin::Imported;
   return d;
 }
 
@@ -143,6 +156,15 @@ Result<Document> Document::convertGrid(GridKind target) const {
   }
   Document d(std::make_unique<Puzzle>(std::move(*p)), settings_);
   d.solveDirty_ = true;
+  d.origin_ = ChangeOrigin::Converted;
+  // the games go with their problems, by place; no file holds them
+  d.playFile_ = std::map<Id, FileGame>{};
+  for (unsigned int i = 0; i < ids_.problems.size() && i < d.ids_.problems.size(); i++) {
+    const auto it = play_.find(ids_.problems[i]);
+    if (it != play_.end()) {
+      d.play_[d.ids_.problems[i]] = it->second;
+    }
+  }
   return d;
 }
 
@@ -221,21 +243,201 @@ Result<void> Document::save(const std::filesystem::path& path) {
   if (Result<void> r = checkNotSolving(); !r) {
     return r;
   }
-  if (Result<void> r = io::savePuzzle(*puzzle_, path); !r) {
+  const io::PlayGames games = liveGames();
+  if (Result<void> r = io::savePuzzle(*puzzle_, path, &games); !r) {
     return r;
   }
+  // the live games are the file's now (no run is active: the problems
+  // are the document's to write)
+  for (unsigned int i = 0; i < ids_.problems.size(); i++) {
+    puzzle_->getProblem(i).setPlayState(games[i] != nullptr ? *games[i] : PlayGame{});
+  }
+  filePlayFromLive();
   cleanStamp_ = currentStamp();
   solveDirty_ = false;
+  // what was written is the saved state now
+  takeBase(ChangeOrigin::Opened);
   revision_++;
   lastChange_ = ChangeSet{};
   return {};
+}
+
+void Document::markUnsaved() {
+  solveDirty_ = true;
+  playFile_.reset();
+  // the copy's changes against its file are not known
+  base_.reset();
+  origin_ = ChangeOrigin::RescuedUnknown;
+  edits_.clear();
+  changesKept_.reset();
+}
+
+// ---- what changed since the save (unsaved_changes.h) ---------------------------------
+
+ChangeIds Document::changeIds() const {
+  return ChangeIds{ids_.shapes, ids_.colors, ids_.problems, ids_.rodSets};
+}
+
+ProblemReader Document::problemReader() const {
+  return [this](unsigned int index, const std::function<void(const Problem&)>& visit) {
+    readProblem(index, [&visit](const Problem& pr) { visit(pr); });
+  };
+}
+
+std::string Document::changeBaseText() const {
+  // (the file's games are known whenever the base is)
+  if (!base_ || !playFile_) {
+    return {};
+  }
+  return app::changeBaseText(*base_, ChangeCarried{origin_, *playFile_, edits_}, *puzzle_,
+                             changeIds(), problemReader());
+}
+
+bool Document::adoptChangeBase(std::string_view text) {
+  markUnsaved();
+  std::optional<std::pair<ChangeBase, ChangeCarried>> taken =
+      changeBaseFromText(text, *puzzle_, changeIds(), [this] { return newId(); });
+  if (!taken) {
+    return false;
+  }
+  base_ = std::move(taken->first);
+  // (what no file holds stays so: a new puzzle, an import, a conversion)
+  origin_ = taken->second.origin == ChangeOrigin::Opened ? ChangeOrigin::Rescued
+                                                         : taken->second.origin;
+  playFile_ = std::move(taken->second.file);
+  edits_ = std::move(taken->second.edits);
+  return true;
+}
+
+void Document::takeBase(ChangeOrigin origin) {
+  // (no run is active: at construction there is none, and a save is
+  // refused while one is)
+  base_ = changeBaseOf(*puzzle_, changeIds());
+  origin_ = origin;
+  edits_.clear();
+  changesKept_.reset();
+}
+
+UnsavedChanges Document::unsavedChanges(const ChangeQuery& asked) const {
+  ChangeQuery query = asked;
+  query.limit = std::min(query.limit, kMaxChangeLimit);
+  // The solves first: a run that is active now is told as running, whatever
+  // its problem reads as a moment later; one that is not cannot begin while
+  // this goes on (the owner's thread starts the runs).
+  std::map<Id, RunNow> runs;
+  bool running = false;
+  for (const auto& [id, session] : sessions_) {
+    const SolveState state = session->state();
+    RunNow run;
+    run.running = isActive(state);
+    run.paused = state == SolveState::Paused;
+    run.savedUnread = session->slideSavedUnread();
+    if (run.running) {
+      run.depth = session->progress().searchDepth;
+      running = true;
+    }
+    runs.emplace(id, run);
+  }
+  // what the answer follows: every command and every end of a run is a
+  // revision; a run's solutions come without one, and a game sent too
+  std::vector<std::uint64_t> versions;
+  versions.reserve(ids_.problems.size());
+  for (unsigned int i = 0; i < ids_.problems.size(); i++) {
+    versions.push_back(readProblem(i, [](const Problem& pr) { return pr.solutionsVersion(); }));
+  }
+  if (!running && changesKept_ && changesKept_->revision == revision_ &&
+      changesKept_->playSends == playSends_ && changesKept_->query.limit == query.limit &&
+      changesKept_->query.slideFolder == query.slideFolder &&
+      changesKept_->query.panexFolder == query.panexFolder &&
+      changesKept_->solutionsVersions == versions) {
+    return changesKept_->answer;
+  }
+  UnsavedChanges list;
+  if (!base_) {
+    list.entries.push_back(unknownChanges());
+  } else {
+    const ChangeState now = changeStateOf(*puzzle_, changeIds(), &*base_, problemReader());
+    const std::map<Id, LiveGame> live = liveGameDigests();
+    // (the file's games are known whenever the base is)
+    const std::map<Id, FileGame> none;
+    ChangeContext context;
+    context.live = &live;
+    context.file = playFile_ ? &*playFile_ : &none;
+    context.edits = &edits_;
+    context.runs = &runs;
+    // What a search has saved in the cache folders, read when the list
+    // tells that search. The problem's definition is read for the name of
+    // its searches, which no run writes; a stacking search's folder is not
+    // looked at while another problem's run writes it (sharedSearchActive).
+    context.onDisk = [this, &query](Id problem, bool sizes) -> std::optional<SearchOnDisk> {
+      const Result<unsigned int> p = problemIndex(problem);
+      if (!p || sharedSearchActive(*p, query.panexFolder)) {
+        return std::nullopt;
+      }
+      return searchOnDisk(*puzzle_, puzzle_->getProblem(*p), query, sizes);
+    };
+    // The same under a name a problem's searches had. A stacking folder
+    // named so may be one a run is writing (two problems paused before
+    // uids share theirs): not looked at while anything runs.
+    context.onDiskNamed = [this, &query,
+                           running](std::uint64_t name) -> std::optional<SearchOnDisk> {
+      if (running && stacking::isStacking(*puzzle_)) {
+        return std::nullopt;
+      }
+      return searchOnDiskNamed(*puzzle_, name, query);
+    };
+    // what the document's own solves saved, and whether an undo or a redo
+    // would bring a solve back
+    std::map<Id, SearchesMade> searches;
+    for (const auto& [id, names] : searchNames_) {
+      searches[id].names = names;
+    }
+    for (const Step& step : undo_) {
+      if (step.run == RunKind::Solve) {
+        searches[step.runOf].undo = true;
+      }
+    }
+    for (const Step& step : redo_) {
+      if (step.run == RunKind::Solve) {
+        searches[step.runOf].redo = true;
+      }
+    }
+    context.searches = &searches;
+    // only a file carries a paused search on: a new puzzle, an import, a
+    // conversion and a paused solve file opened have none yet
+    context.fileHeld = origin_ == ChangeOrigin::Opened || origin_ == ChangeOrigin::Rescued;
+    context.query = query;
+    list = compareChanges(*base_, now, context);
+  }
+  list.origin = origin_;
+  list.dirty = dirty() || playUnsaved();
+  // "as it was saved" is said of a state a file holds (or a new puzzle's):
+  // an import or a conversion is dirty with nothing listed, and no file has it
+  const bool held = origin_ == ChangeOrigin::Opened || origin_ == ChangeOrigin::New ||
+                    origin_ == ChangeOrigin::Rescued;
+  list.sameAsSaved = held && list.dirty && list.entries.empty() && list.more == 0;
+  // Kept for the next call, unless a solve ran or a search is told: a run's
+  // depth and what a search has in the cache folders change with no
+  // revision (the search's own saves, the cache manager, another window).
+  // A list cut short may tell one among the entries left out.
+  const bool search =
+      std::ranges::any_of(list.entries,
+                          [](const UnsavedChange& e) { return e.kind == ChangeKind::Search; }) ||
+      (list.more != 0 && (sliding::isSliding(*puzzle_) || stacking::isStacking(*puzzle_)));
+  if (running || search) {
+    changesKept_.reset();
+  } else {
+    changesKept_ = ChangesKept{revision_, playSends_, query, std::move(versions), list};
+  }
+  return list;
 }
 
 Result<std::string> Document::saveBytes() const {
   if (Result<void> r = checkNotSolving(); !r) {
     return std::unexpected(r.error());
   }
-  return io::writePuzzle(*puzzle_);
+  const io::PlayGames games = liveGames();
+  return io::writePuzzle(*puzzle_, &games);
 }
 
 bool Document::dirty() const { return solveDirty_ || currentStamp() != cleanStamp_; }
@@ -386,6 +588,23 @@ void Document::StepGuard::commit(std::uint32_t what) {
   // with what the command's helpers reported (shapeChanged, syncSliding):
   // undo and redo tell it again
   s.what |= what | doc_.lastChange_.what;
+  // the parts the command named, each once a step (the edit counts)
+  const auto named = [&s](Id id) {
+    if (std::find(s.ids.begin(), s.ids.end(), id) == s.ids.end()) {
+      s.ids.push_back(id);
+    }
+  };
+  for (const Id id : doc_.lastChange_.shapes) {
+    named(id);
+  }
+  for (const Id id : doc_.lastChange_.problems) {
+    named(id);
+  }
+  for (std::size_t i = first_; i < s.parts.size(); i++) {
+    if (s.parts[i].kind == SnapshotKind::Color && s.parts[i].index < doc_.ids_.colors.size()) {
+      named(doc_.ids_.colors[s.parts[i].index]);
+    }
+  }
   if (!grouped_) {
     if (saved) {
       doc_.pushStep(std::move(s));
@@ -616,6 +835,10 @@ void Document::swapIn(Snapshot& s) {
 void Document::pushStep(Step step) {
   step.stamp = ++stamps_;
   step.count();
+  // one more edit of each part the step's commands named
+  for (const Id id : step.ids) {
+    edits_[id]++;
+  }
   undo_.push_back(std::move(step));
   redo_.clear();
   dropOldestSteps();
@@ -645,6 +868,9 @@ Result<void> Document::undo() {
   for (auto it = step.parts.rbegin(); it != step.parts.rend(); ++it) {
     swapIn(*it);
   }
+  for (const Id id : step.ids) {
+    edits_[id]--;
+  }
   const std::uint32_t what = step.what;
   redo_.push_back(std::move(step));
   lastChange_ = ChangeSet{};
@@ -667,6 +893,9 @@ Result<void> Document::redo() {
   redo_.pop_back();
   for (Snapshot& s : step.parts) {
     swapIn(s);
+  }
+  for (const Id id : step.ids) {
+    edits_[id]++;
   }
   const std::uint32_t what = step.what;
   // the step holds the state before it again, which may be the larger one
@@ -999,6 +1228,9 @@ Result<void> Document::solveLaunch(Id problem, const SolveOptions& options, Laun
   if (Result<void> r = s.setOptions(options); !r) {
     return r;
   }
+  // (read before the run starts: of the problem's definition alone, which
+  // a run does not write)
+  const std::uint64_t searchName = searchNameOf(*puzzle_, puzzle_->getProblem(*p));
   Result<void> r = mode == LaunchMode::Start     ? s.start()
                    : mode == LaunchMode::Prepare ? s.prepare()
                                                  : s.resume();
@@ -1008,6 +1240,17 @@ Result<void> Document::solveLaunch(Id problem, const SolveOptions& options, Laun
   step.started = true;
   solveDirty_ = true;
   runsStarted_.insert(problem);
+  // the name its search is saved under, for the list of changes
+  // (searchNames_): no command changes the problem while the run goes on
+  if (searchName != 0) {
+    const std::uint64_t name = searchName;
+    std::vector<std::uint64_t>& names = searchNames_[problem];
+    std::erase(names, name);
+    names.push_back(name);
+    if (names.size() > kMaxSearchNames) {
+      names.erase(names.begin());
+    }
+  }
   lastChange_ = ChangeSet{kChangeSolutions | kChangeProblems, {}, {problem}, {}};
   changed(lastChange_.what);
   return {};
@@ -1464,7 +1707,7 @@ bool Document::poll() {
         }
         for (auto& [sol, separation] : a.takeResults()) {
           if (const auto found = at.find(sol); found != at.end()) {
-            pr.getSavedSolution(found->second).setDisassembly(std::move(separation));
+            pr.setSolutionDisassembly(found->second, std::move(separation));
           }
         }
         results = true;

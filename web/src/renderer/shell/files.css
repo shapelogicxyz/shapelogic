@@ -17,3 +17,16 @@
 .ng-pic{display:block;flex:1 1 0;min-height:120px;width:100%;object-fit:contain}
 /* File ▸ New's Tilted Square: its example, the default tray */
 .ngt-pic{display:grid;place-items:center}
+/* the Unsaved changes question's list (changes-text.ts, changes-list.ts): a scrolled box under the question, at most 40% of the window's height; its groups titled, the lost group marked by its title's word and a red edge (not color alone), the searches by an amber edge */
+.chg{max-height:40vh;min-height:calc(1.45em + 16px);overflow:auto;margin:2px 0 0;padding:8px 12px;border:1px solid var(--line);border-radius:10px;font-size:calc(13px + var(--fs))}
+.cfm .cb .chg p{margin:0 0 8px;line-height:1.45;color:var(--muted)}
+.cfm .cb .chg p:last-child,.chg-group:last-child,.chg-group ul:last-child{margin-bottom:0}
+.chg-group{margin:0 0 10px;padding-left:10px;border-left:3px solid var(--line2)}
+.cfm .chg-group h4{margin:0 0 4px;font-size:calc(12px + var(--fs));font-weight:600;color:var(--text)}
+.chg-lost{border-left-color:var(--danger)}
+.cfm .chg-lost h4{color:var(--danger)}
+.chg-searches{border-left-color:var(--warn)}
+.chg ul{margin:0;padding:0;list-style:none}
+.chg li{margin:0 0 3px;padding-left:1.2em;text-indent:-1.2em;line-height:1.45;color:var(--text);overflow-wrap:anywhere}
+.chg-subj{font-weight:600}
+.cfm .cb .chg p.chg-hint{margin:4px 0 0;font-size:calc(12px + var(--fs))}

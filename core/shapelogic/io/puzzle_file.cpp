@@ -13,6 +13,7 @@
 // reads and writes the <puzzle> around them.
 
 #include "shapelogic/io/puzzle_file.h"
+#include "shapelogic/base/assert.h"
 #include "shapelogic/base/base64.h"
 #include "shapelogic/base/int_cast.h"
 #include "shapelogic/io/gzip_file.h"
@@ -287,22 +288,46 @@ Result<Puzzle> loadPuzzle(const std::filesystem::path& path) {
   }
 }
 
-std::string writePuzzle(const Puzzle& puzzle) {
-  const PreservedXml& kept = puzzle.preserved();
-  XmlWriter xml;
+namespace detail {
 
-  xml.newTag("puzzle");
+void writePuzzleAttributes(XmlWriter& xml, const Puzzle& puzzle) {
   xml.newAttrib("version", "2");
   if (puzzle.getGridType().getType() == GridKind::Sliding) {
     // the starts and goals are the problems' (see readPuzzleElement)
     xml.newAttrib("slideMarks", "problem");
   }
-  writeKeptAttributes(xml, kept);
+  writeKeptAttributes(xml, puzzle.preserved());
+}
 
-  writeKept(xml, kept, kSlotGridType);
+void writeGridType(XmlWriter& xml, const Puzzle& puzzle) {
   xml.newTag("gridType");
   xml.newAttrib("type", static_cast<unsigned long>(puzzle.getGridType().getType()));
   xml.endTag("gridType");
+}
+
+void writeComment(XmlWriter& xml, const Puzzle& puzzle) {
+  xml.newTag("comment");
+  if (!puzzle.getComment().empty()) {
+    if (puzzle.getCommentPopup()) {
+      xml.newAttrib("popup", "");
+    }
+    xml.addContent(puzzle.getComment());
+  }
+  xml.endTag("comment");
+}
+
+}  // namespace detail
+
+std::string writePuzzle(const Puzzle& puzzle, const PlayGames* games) {
+  SL_ASSERT(games == nullptr || games->size() == puzzle.getNumberOfProblems());
+  const PreservedXml& kept = puzzle.preserved();
+  XmlWriter xml;
+
+  xml.newTag("puzzle");
+  writePuzzleAttributes(xml, puzzle);
+
+  writeKept(xml, kept, kSlotGridType);
+  writeGridType(xml, puzzle);
 
   // the tilted tray, when the puzzle has one (decision 0045); the original
   // passes over the element
@@ -354,27 +379,76 @@ std::string writePuzzle(const Puzzle& puzzle) {
   writeKept(xml, kept, kSlotProblems);
   xml.newTag("problems");
   for (unsigned int i = 0; i < puzzle.getNumberOfProblems(); i++) {
-    writeProblem(xml, puzzle, puzzle.getProblem(i));
+    const Problem& prob = puzzle.getProblem(i);
+    if (games == nullptr) {
+      writeProblem(xml, puzzle, prob, prob.getPlayState());
+    } else {
+      const PlayGame* game = (*games)[i];
+      writeProblem(xml, puzzle, prob, game != nullptr ? *game : PlayGame{});
+    }
   }
   xml.endTag("problems");
 
   writeKept(xml, kept, kSlotComment);
-  xml.newTag("comment");
-  if (!puzzle.getComment().empty()) {
-    if (puzzle.getCommentPopup()) {
-      xml.newAttrib("popup", "");
-    }
-    xml.addContent(puzzle.getComment());
-  }
-  xml.endTag("comment");
+  writeComment(xml, puzzle);
   writeKept(xml, kept, kSlotComment + 1);
 
   xml.endTag("puzzle");
   return xml.str();
 }
 
-Result<void> savePuzzle(const Puzzle& puzzle, const std::filesystem::path& path) {
-  return writeGzipFile(path, writePuzzle(puzzle));
+Result<void> savePuzzle(const Puzzle& puzzle, const std::filesystem::path& path,
+                        const PlayGames* games) {
+  return writeGzipFile(path, writePuzzle(puzzle, games));
+}
+
+// ---- the parts of the file, as text ---------------------------------------------
+
+std::string problemText(const Puzzle& puzzle, const Problem& problem, unsigned int parts,
+                        const PlaceNames* names, const PlayGame& play) {
+  XmlWriter xml;
+  writeProblem(xml, puzzle, problem, play, parts, names);
+  return xml.str();
+}
+
+std::string shapeAttributesText(const Voxel& shape) {
+  XmlWriter xml;
+  writeVoxel(xml, shape, false);
+  return xml.str();
+}
+
+std::string trayText(const Puzzle& puzzle) {
+  if (!puzzle.tray()) {
+    return {};
+  }
+  XmlWriter xml;
+  writeTray(xml, *puzzle.tray());
+  return xml.str();
+}
+
+std::string rodSetText(const stacking::RodSet& rodSet) {
+  XmlWriter xml;
+  writeRodSet(xml, rodSet);
+  return xml.str();
+}
+
+std::string notesText(const Puzzle& puzzle) {
+  XmlWriter xml;
+  writeComment(xml, puzzle);
+  return xml.str();
+}
+
+std::string restText(const Puzzle& puzzle) {
+  XmlWriter xml;
+  xml.newTag("puzzle");
+  writePuzzleAttributes(xml, puzzle);
+  writeGridType(xml, puzzle);
+  // (the kept children, whatever their place among the known ones)
+  for (const PreservedXml::Child& c : puzzle.preserved().children) {
+    xml.writeElement(c.element);
+  }
+  xml.endTag("puzzle");
+  return xml.str();
 }
 
 }  // namespace sl::io

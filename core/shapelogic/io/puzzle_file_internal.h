@@ -9,6 +9,7 @@
 /// numbers, the writer positions of the known children, and each
 /// element's reader and writer. Internal to them.
 
+#include "shapelogic/io/puzzle_file.h"
 #include "shapelogic/io/xml_document.h"
 #include "shapelogic/io/xml_writer.h"
 #include "shapelogic/model/assembly.h"
@@ -25,6 +26,7 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -237,7 +239,9 @@ Problem readProblem(const XmlElement& e, const Puzzle& puzzle);
 /// goes over `size`.
 std::optional<tilted::Tray> readTray(const XmlElement& e);
 
-void writeVoxel(XmlWriter& xml, const Voxel& v);
+/// A shape's element; with `whole` false, without its hotspot and its
+/// cells (shapeAttributesText).
+void writeVoxel(XmlWriter& xml, const Voxel& v, bool whole = true);
 
 void writeAssembly(XmlWriter& xml, const Assembly& a);
 
@@ -264,6 +268,24 @@ void writeOtherTilts(XmlWriter& xml, const Problem& prob);
 /// when there are any.
 void writeRodSets(XmlWriter& xml, const Puzzle& puzzle);
 
-void writeProblem(XmlWriter& xml, const Puzzle& puzzle, const Problem& prob);
+/// One <rodSet> of them.
+void writeRodSet(XmlWriter& xml, const stacking::RodSet& r);
+
+/// A problem's element, with `play` as its game (<play>; none for an empty
+/// text): the document's live game, not always the problem's own. With
+/// `parts` (ProblemPart bits), those parts of it alone; with `names`, the
+/// shapes, colors and rod set it names by place written by name
+/// (PlaceNames).
+void writeProblem(XmlWriter& xml, const Puzzle& puzzle, const Problem& prob,
+                  const PlayGame& play, unsigned int parts = kProblemAll,
+                  const PlaceNames* names = nullptr);
+
+/// The puzzle's own attributes (its version, where a sliding puzzle's
+/// marks are, and the kept ones) and its <gridType>.
+void writePuzzleAttributes(XmlWriter& xml, const Puzzle& puzzle);
+void writeGridType(XmlWriter& xml, const Puzzle& puzzle);
+
+/// The puzzle's <comment>.
+void writeComment(XmlWriter& xml, const Puzzle& puzzle);
 
 }  // namespace sl::io::detail

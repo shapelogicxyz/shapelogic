@@ -48,6 +48,18 @@ enum class ProblemState : std::uint8_t {
   Unknown = 3,   ///< edited after solving: the counts are gone, solutions may remain
 };
 
+/// A game played by hand on a problem (the front end's Play tab, decision
+/// 0039): the moves file's text, which only the front end reads, its count
+/// of moves (those taken back with Undo among them) and the move the board
+/// shows. The counts are -1 when not known (a file of v2.3 kept the text
+/// alone); an empty text is no game.
+struct PlayGame {
+  std::string text;
+  std::int64_t moves = -1;
+  std::int64_t at = -1;
+  bool operator==(const PlayGame&) const = default;
+};
+
 /// "No shape": the value of an unset result or goal shape.
 inline constexpr unsigned int kNoShape = 0xFFFFFFFF;
 
@@ -400,8 +412,10 @@ class Problem {
     SL_ASSERT(sol < solutions_.size());
     return solutions_[sol];
   }
-  /// The id the newest saved solution got (Solution::getId()); 0 before
-  /// the first. Ids only grow and are never reused within a problem.
+  /// The newest id the problem gave: to a saved solution (Solution::getId()),
+  /// or to a disassembly set afterwards (setSolutionDisassembly); 0 before
+  /// the first. Ids only grow and are never reused within a problem, so a
+  /// solution whose id is above an earlier lastSolutionId() was added since.
   [[nodiscard]] std::uint64_t lastSolutionId() const { return nextSolutionId_ - 1; }
   /// A counter that moves with every change of the saved list (a solution
   /// added, removed, moved by a sort, or the pieces of the solutions
@@ -454,6 +468,13 @@ class Problem {
   void addSolution(Assembly assm, Separation disasm, unsigned int pos = 0xFFFFFFFF);
   void addSolution(Assembly assm, SeparationInfo disasm, unsigned int pos = 0xFFFFFFFF);
 
+  /// Sets the full disassembly of a saved solution in place of whatever it
+  /// had (an analysis's result), and stamps it with a new id of the
+  /// problem's (Solution::getDisassemblyStamp), so that the solution reads
+  /// as changed though its own id stays. The list itself is as it was
+  /// (solutionsVersion() does not move).
+  void setSolutionDisassembly(unsigned int sol, Separation disasm);
+
   /// Removes one saved solution.
   void removeSolution(unsigned int sol);
   /// Removes the saved solutions for which gone(index, solution) holds, in
@@ -491,16 +512,21 @@ class Problem {
   }
   void setSolverOptions(const std::map<std::string, std::string>& o) { solverOptions_ = o; }
 
-  /// The game played by hand on this problem that the file keeps (the
-  /// front end's Play tab: its text, which only the front end reads),
-  /// saved as the problem's <play> element; empty for none. Not part of
-  /// what the problem is: no edit drops it, and setting it is no edit.
-  [[nodiscard]] const std::string& getPlayState() const { return playState_; }
-  void setPlayState(std::string text) { playState_ = std::move(text); }
+  /// The game played by hand on this problem that the file keeps, as its
+  /// <play> element (an empty text for none): what the reader gave and
+  /// the document's last save wrote. The game as it is played is the
+  /// document's (app::Document::setPlayState), which the writers are
+  /// given. Not part of what the problem is: no edit drops it, and setting
+  /// it is no edit.
+  [[nodiscard]] const PlayGame& getPlayState() const { return playState_; }
+  void setPlayState(PlayGame game) { playState_ = std::move(game); }
   /// The longest play state a file's reader keeps (a longer one is
   /// dropped) and the engine takes. A game's moves file is a few bytes a
   /// cell of the board and a few dozen a move.
   static constexpr std::size_t kMaxPlayStateBytes = std::size_t{16} << 20;
+  /// The most moves a game may count (PlayGame::moves): each takes more
+  /// than a byte of the longest text.
+  static constexpr std::int64_t kMaxPlayMoves = std::int64_t{16} << 20;
 
   /// File content of the problem element this version does not model
   /// (e.g. <stacking>).
@@ -543,7 +569,7 @@ class Problem {
   std::vector<TiltResult> otherTilts_;
   bool solutionsWithRotations_ = false;
   std::map<std::string, std::string> solverOptions_;
-  std::string playState_;
+  PlayGame playState_;
   std::set<std::uint32_t> colorConstraints_;
 
   ProblemState state_ = ProblemState::Unsolved;

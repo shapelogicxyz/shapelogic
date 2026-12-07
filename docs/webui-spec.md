@@ -26,6 +26,34 @@ original GUI decides (section 7).
   (`Ctrl+,`). The mockup leaves the **menu bar** out of scope; its
   placeholder items are File, Toggle 3D, Export, Status, Edit comment, Help,
   About. (Section 7 lists what the menus must offer.)
+- **The unsaved mark** (decision 0057): a ● after the file name while the
+  puzzle has unsaved changes, a button in the tab order (`aria-label`
+  "Unsaved changes: show the list"), never cut off by a long name (the
+  name is ellipsized, the mark follows it). On hover its tooltip is
+  "Unsaved changes:" and up to four of the engine's lines, lost first
+  ("Problem “Board 1”: game played by hand, 34 moves, not saved"), then "…
+  and N more (click for the list)"; told again while held, as the document
+  changes, solutions come in or a game is sent. On focus the same text is
+  its title (no tooltip is drawn on focus, as for every control; a screen
+  reader gives it as the description). Click, Enter or Space opens
+  the whole list in the dialog `#unsavedList` ("Unsaved changes", Close
+  focused, Save; after Save the focus goes to the file name). With "Show
+  tooltips" off it still opens the list.
+- **The Unsaved changes question** before a close, an Open, a New, a drop,
+  an import or Import Paused, asked whenever the puzzle has unsaved changes (Save,
+  Don't Save, Cancel): its text, then the list of what changed since the
+  save (`document.changes`, at most 100 lines) in a scrolled box, in three
+  groups: "Lost if you don’t save" (solutions, a solve, take-aparts, a game
+  played by hand), "Searches" (a solve running or a search in the cache
+  folders, each line saying which choice leaves it with nothing to carry
+  it on, the folders' paths in its tooltip) and "Changes" (removed, edits,
+  orders); "… and N more". "Listing the changes…" until the answer, "The
+  changes could not be listed." on an error or after 2 s; the question is
+  never held up and never skipped for the list. Changes undone after a run:
+  "The changes were undone: the puzzle is as it was saved." A note above
+  the list for a new puzzle, an import, a conversion, a paused solve file
+  and a rescue copy. Don't Save's tooltip names a game and the solutions
+  found. The engine not running: the text alone.
 - **Workspace rail:** Entities (`Ctrl+1`), Puzzle (`Ctrl+2`), Solver (`Ctrl+3`);
   centerd in the top bar (the default) or a rail down the left side (Main
   tab bar location). While a sliding or a stacking puzzle is open a
