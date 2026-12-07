@@ -28,12 +28,15 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <functional>
 #include <initializer_list>
+#include <limits>
 #include <map>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -45,8 +48,9 @@ namespace {
 
 // A 64-bit hash of whole words: the cells of a 2^24-cell shape are hashed
 // each time the list is asked for, which a hash of single bytes (FNV-1a)
-// takes tens of milliseconds for. Never saved and never a name: only two
-// states of one document, in one process, are compared by it.
+// takes tens of milliseconds for. Never a name. Saved only in the base a
+// rescue copy carries (changeBaseText), to be compared by the same build of
+// this code: a digest made another way is another kChangeBaseVersion.
 class Hasher {
  public:
   void u64(std::uint64_t v) {
@@ -317,11 +321,11 @@ ShapeBase shapeBaseOf(const Puzzle& puzzle, unsigned int index) {
   return s;
 }
 
-// what stands at a place, by its id; a place the ids do not reach (no
-// shape, no rod set) by its number, apart from every id
-void place(Hasher& h, std::span<const Id> ids, std::uint64_t at) {
-  h.flag(at < ids.size());
-  h.u64(at < ids.size() ? ids[at] : at);
+// what stands at a place, by its name (changeStateOf); a place the names
+// do not reach (no shape, no rod set) by its number, apart from every name
+void place(Hasher& h, std::span<const Id> names, std::uint64_t at) {
+  h.flag(at < names.size());
+  h.u64(at < names.size() ? names[at] : at);
 }
 
 std::uint64_t stacksHash(const stacking::StackMap& map, std::span<const Id> shapes) {
@@ -350,11 +354,30 @@ std::uint64_t marksHash(const SlideMarks& marks, bool goal, std::span<const Id> 
   return h.value();
 }
 
+// Whether a solution is one the base's results `was` do not have: above
+// its mark, or one it names as found since (a rescue copy's base). All are
+// of a problem the base does not have (null).
+bool isNewSolution(const ResultsBase* was, std::uint64_t id) {
+  return was == nullptr || id > was->mark || std::ranges::binary_search(was->added, id);
+}
+
+// What a solution is in the digest of a list: its id, the stamp of its
+// disassembly, and whether it holds one (a tree, or what separates it).
+std::uint64_t solutionSignature(const Solution& sol) {
+  const bool tree = sol.getDisassembly() != nullptr;
+  const std::uint64_t kind = tree ? 2 : sol.getSeparationInfo() != nullptr ? 1 : 0;
+  Hasher one;
+  one.u64(sol.getId());
+  one.u64(sol.getDisassemblyStamp());
+  one.u64(kind);
+  return one.value();
+}
+
 // The digest of a problem's solutions and the new ones among them, in one
 // walk of the list: what a solve's worker waits for while the list is asked
 // for, so nothing here reads more of a solution than its id, its stamp and
 // whether it holds a disassembly, but the moves of the new ones.
-void walkSolutions(const Problem& problem, std::uint64_t mark, unsigned int stepsPerMove,
+void walkSolutions(const Problem& problem, const ResultsBase* was, unsigned int stepsPerMove,
                    ResultsBase& results, SolutionsSeen& seen) {
   Hasher list;
   list.flag(problem.getSolutionsWithRotations());
@@ -365,16 +388,11 @@ void walkSolutions(const Problem& problem, std::uint64_t mark, unsigned int step
   for (unsigned int i = 0; i < n; i++) {
     const Solution& sol = problem.getSavedSolution(i);
     const bool tree = sol.getDisassembly() != nullptr;
-    const std::uint64_t kind = tree ? 2 : sol.getSeparationInfo() != nullptr ? 1 : 0;
-    Hasher one;
-    one.u64(sol.getId());
-    one.u64(sol.getDisassemblyStamp());
-    one.u64(kind);
-    const std::uint64_t signature = one.value();
+    const std::uint64_t signature = solutionSignature(sol);
     list.u64(signature);
     set += signature;
     results.apart += tree ? 1 : 0;
-    if (sol.getId() <= mark) {
+    if (!isNewSolution(was, sol.getId())) {
       seen.kept++;
       seen.keptApart += tree ? 1 : 0;
       continue;
@@ -396,8 +414,38 @@ void walkSolutions(const Problem& problem, std::uint64_t mark, unsigned int step
     seen.fewestMoves = seen.added == 1 ? moves : std::min(seen.fewestMoves, moves);
   }
   seen.movesRead = movesKnown && seen.added > 0;
+  if (was != nullptr && was->unplaced != 0) {
+    // New ones known by their count alone: counted off the others, their
+    // take-aparts too, and none of their moves told (which they are is not
+    // known).
+    const std::uint64_t moved = std::min(was->unplaced, seen.kept);
+    seen.kept -= moved;
+    seen.added += moved;
+    seen.keptApart -= std::min(was->unplacedApart, seen.keptApart);
+    seen.movesRead = false;
+    seen.firstMoves.clear();
+  }
   results.list = list.value();
   results.set = set;
+}
+
+// The digest of a problem's solutions that the base's results `was` have
+// (isNewSolution false), as walkSolutions makes it of a list holding those
+// alone.
+std::pair<std::uint64_t, std::uint64_t> keptDigest(const Problem& problem,
+                                                   const ResultsBase* was) {
+  Hasher list;
+  list.flag(problem.getSolutionsWithRotations());
+  std::uint64_t set = 0;
+  for (unsigned int i = 0; i < problem.getNumberOfSavedSolutions(); i++) {
+    const Solution& sol = problem.getSavedSolution(i);
+    if (!isNewSolution(was, sol.getId())) {
+      const std::uint64_t signature = solutionSignature(sol);
+      list.u64(signature);
+      set += signature;
+    }
+  }
+  return {list.value(), set};
 }
 
 // What names a stacking problem's saved search: its folder's name, the
@@ -441,26 +489,27 @@ SearchBase searchBaseOf(const Puzzle& puzzle, const Problem& problem) {
 }  // namespace
 
 ProblemNow problemNow(const Puzzle& puzzle, const Problem& problem, unsigned int index,
-                      const ChangeIds& ids, std::uint64_t mark) {
-  const io::PlaceNames names{ids.shapes, ids.colors, ids.rodSets};
+                      const ChangeIds& names, const ResultsBase* was) {
+  const io::PlaceNames placeNames{names.shapes, names.colors, names.rodSets};
   ProblemNow now;
   ProblemBase& d = now.digest;
   d.name = problem.getName();
   d.subject = subjectOf("Problem", d.name, "P" + std::to_string(index + 1));
-  d.definition = hashOf(io::problemText(puzzle, problem, io::kProblemDefinition, &names));
-  d.layout = hashOf(io::problemText(puzzle, problem, io::kProblemLayout, &names));
-  d.solverOptions = hashOf(io::problemText(puzzle, problem, io::kProblemSolverOptions, &names));
+  d.definition = hashOf(io::problemText(puzzle, problem, io::kProblemDefinition, &placeNames));
+  d.layout = hashOf(io::problemText(puzzle, problem, io::kProblemLayout, &placeNames));
+  d.solverOptions =
+      hashOf(io::problemText(puzzle, problem, io::kProblemSolverOptions, &placeNames));
 
   Hasher pieces;
   Hasher groups;
   for (const Part& part : problem.getParts()) {
-    place(pieces, ids.shapes, part.shapeId);
+    place(pieces, names.shapes, part.shapeId);
     pieces.u64(part.min);
     pieces.u64(part.max);
     for (const PartGroup& g : part.groups) {
       // (group 0 is a piece of its own: the file writes none for it)
       if (g.group != 0) {
-        place(groups, ids.shapes, part.shapeId);
+        place(groups, names.shapes, part.shapeId);
         groups.u64(g.group);
         groups.u64(g.count);
       }
@@ -469,29 +518,29 @@ ProblemNow problemNow(const Puzzle& puzzle, const Problem& problem, unsigned int
   d.pieces = pieces.value();
   d.groups = groups.value();
   Hasher result;
-  place(result, ids.shapes, problem.resultValid() ? problem.getResultId() : kNoShape);
-  place(result, ids.shapes, problem.goalValid() ? problem.getGoalId() : kNoShape);
+  place(result, names.shapes, problem.resultValid() ? problem.getResultId() : kNoShape);
+  place(result, names.shapes, problem.goalValid() ? problem.getGoalId() : kNoShape);
   d.result = result.value();
   Hasher rules;
   for (const std::uint32_t pair : problem.getColorConstraints()) {
-    place(rules, ids.colors, pair >> 16);
-    place(rules, ids.colors, pair & 0xFFFFU);
+    place(rules, names.colors, pair >> 16);
+    place(rules, names.colors, pair & 0xFFFFU);
   }
   d.colorRules = rules.value();
   Hasher start;
-  start.u64(marksHash(problem.slideMarks(), false, ids.shapes));
-  start.u64(stacksHash(problem.startStacks(), ids.shapes));
+  start.u64(marksHash(problem.slideMarks(), false, names.shapes));
+  start.u64(stacksHash(problem.startStacks(), names.shapes));
   d.start = start.value();
   Hasher goal;
-  goal.u64(marksHash(problem.slideMarks(), true, ids.shapes));
-  goal.u64(stacksHash(problem.goalStacks(), ids.shapes));
+  goal.u64(marksHash(problem.slideMarks(), true, names.shapes));
+  goal.u64(stacksHash(problem.goalStacks(), names.shapes));
   d.goal = goal.value();
   Hasher board;
-  place(board, ids.rodSets, problem.getRodSetId());
+  place(board, names.rodSets, problem.getRodSetId());
   d.board = board.value();
 
   ResultsBase& r = d.results;
-  r.counts = hashOf(io::problemText(puzzle, problem, io::kProblemCounts, &names));
+  r.counts = hashOf(io::problemText(puzzle, problem, io::kProblemCounts, &placeNames));
   Hasher pending;
   if (problem.getSolveState() == ProblemState::Solving) {
     pending.u64(problem.getPending().size());
@@ -515,7 +564,7 @@ ProblemNow problemNow(const Puzzle& puzzle, const Problem& problem, unsigned int
   // (three steps each); the take-apart of a brick puzzle is not told
   const unsigned int stepsPerMove =
       sliding::isSliding(puzzle) ? 1 : stacking::isStacking(puzzle) ? stacking::kStepsPerMove : 0;
-  walkSolutions(problem, mark, stepsPerMove, r, now.seen);
+  walkSolutions(problem, was, stepsPerMove, r, now.seen);
   d.search = searchBaseOf(puzzle, problem);
   return now;
 }
@@ -608,21 +657,53 @@ ChangeBase changePartsOf(const Puzzle& puzzle, const ChangeIds& ids) {
 
 }  // namespace
 
+namespace {
+
+// What a problem's text calls the parts of one list (changeStateOf): their
+// places in the base's list; a part the base does not have, its id with
+// the top bit set (no place is as high); without a base, their places.
+std::vector<Id> namesOf(std::span<const Id> ids, const std::vector<Id>* base) {
+  constexpr Id kNotInBase = Id{1} << 63;
+  std::vector<Id> names(ids.size());
+  if (base == nullptr) {
+    for (std::size_t i = 0; i < ids.size(); i++) {
+      names[i] = i;
+    }
+    return names;
+  }
+  std::map<Id, std::size_t> at;
+  for (std::size_t k = 0; k < base->size(); k++) {
+    at.emplace((*base)[k], k);
+  }
+  for (std::size_t i = 0; i < ids.size(); i++) {
+    const auto it = at.find(ids[i]);
+    names[i] = it != at.end() ? it->second : (kNotInBase | ids[i]);
+  }
+  return names;
+}
+
+}  // namespace
+
 ChangeState changeStateOf(const Puzzle& puzzle, const ChangeIds& ids, const ChangeBase* base,
                           const ProblemReader& read) {
   ChangeState state;
   state.base = changePartsOf(puzzle, ids);
   state.stacking = stacking::isStacking(puzzle);
   state.arrangements = sliding::isSliding(puzzle) || state.stacking;
+  const std::vector<Id> shapeNames = namesOf(ids.shapes, base ? &base->shapeIds : nullptr);
+  const std::vector<Id> colorNames = namesOf(ids.colors, base ? &base->colorIds : nullptr);
+  const std::vector<Id> rodSetNames = namesOf(ids.rodSets, base ? &base->rodSetIds : nullptr);
+  const ChangeIds names{shapeNames, colorNames, {}, rodSetNames};
   for (unsigned int i = 0; i < ids.problems.size(); i++) {
     const Id id = ids.problems[i];
-    std::uint64_t mark = 0;
+    const ResultsBase* was = nullptr;
     if (base != nullptr) {
-      if (const auto was = base->problems.find(id); was != base->problems.end()) {
-        mark = was->second.results.mark;
+      if (const auto it = base->problems.find(id); it != base->problems.end()) {
+        was = &it->second.results;
       }
     }
-    ProblemNow now = read(i, mark);
+    ProblemNow now;
+    read(i, [&](const Problem& problem) { now = problemNow(puzzle, problem, i, names, was); });
     state.base.problems.emplace(id, std::move(now.digest));
     state.seen.emplace(id, std::move(now.seen));
   }
@@ -630,9 +711,11 @@ ChangeState changeStateOf(const Puzzle& puzzle, const ChangeIds& ids, const Chan
 }
 
 ChangeBase changeBaseOf(const Puzzle& puzzle, const ChangeIds& ids) {
-  return changeStateOf(puzzle, ids, nullptr, [&puzzle, &ids](unsigned int index, std::uint64_t mark) {
-           return problemNow(puzzle, puzzle.getProblem(index), index, ids, mark);
-         })
+  return changeStateOf(puzzle, ids, nullptr,
+                       [&puzzle](unsigned int index,
+                                 const std::function<void(const Problem&)>& visit) {
+                         visit(puzzle.getProblem(index));
+                       })
       .base;
 }
 
@@ -1527,6 +1610,582 @@ UnsavedChanges compareChanges(const ChangeBase& base, const ChangeState& now,
     list.entries.push_back(std::move(e));
   }
   return list;
+}
+
+// ---- the base a rescue copy carries -------------------------------------------------
+
+namespace {
+
+// The text of a base: tokens one after the other, each ended by a space; a
+// number in decimal, a text as its length, a colon and its bytes (so a
+// name may hold anything).
+class BaseWriter {
+ public:
+  void word(std::string_view w) {
+    out_ += w;
+    out_ += ' ';
+  }
+  void n(std::uint64_t v) { word(std::to_string(v)); }
+  void i(std::int64_t v) { word(std::to_string(v)); }
+  void flag(bool v) { n(v ? 1 : 0); }
+  void text(std::string_view t) {
+    out_ += std::to_string(t.size());
+    out_ += ':';
+    out_ += t;
+    out_ += ' ';
+  }
+  // a place in the copy's list; none as -1
+  void at(std::optional<std::size_t> place) {
+    i(place ? static_cast<std::int64_t>(*place) : -1);
+  }
+  [[nodiscard]] std::size_t size() const { return out_.size(); }
+  std::string take() { return std::move(out_); }
+
+ private:
+  std::string out_;
+};
+
+// Reads what BaseWriter wrote. Anything else (a token cut short, a number
+// out of range, a text longer than what is left) makes it not ok, and from
+// there every read answers 0 or nothing.
+class BaseReader {
+ public:
+  explicit BaseReader(std::string_view in) : in_(in) {}
+
+  bool word(std::string_view w) {
+    const std::string_view t = token();
+    if (t != w) {
+      ok_ = false;
+    }
+    return ok_;
+  }
+  std::uint64_t n() {
+    const std::string_view t = token();
+    std::uint64_t v = 0;
+    const auto [end, ec] = std::from_chars(t.data(), t.data() + t.size(), v);
+    if (t.empty() || ec != std::errc() || end != t.data() + t.size()) {
+      ok_ = false;
+      return 0;
+    }
+    return v;
+  }
+  std::int64_t i() {
+    const std::string_view t = token();
+    std::int64_t v = 0;
+    const auto [end, ec] = std::from_chars(t.data(), t.data() + t.size(), v);
+    if (t.empty() || ec != std::errc() || end != t.data() + t.size()) {
+      ok_ = false;
+      return 0;
+    }
+    return v;
+  }
+  // a number of at most `most`
+  std::uint64_t upTo(std::uint64_t most) {
+    const std::uint64_t v = n();
+    if (v > most) {
+      ok_ = false;
+      return 0;
+    }
+    return v;
+  }
+  bool flag() { return upTo(1) == 1; }
+  std::string text() {
+    if (!ok_) {
+      return {};
+    }
+    const std::size_t colon = in_.find(':', at_);
+    if (colon == std::string_view::npos) {
+      ok_ = false;
+      return {};
+    }
+    std::size_t length = 0;
+    const auto [end, ec] = std::from_chars(in_.data() + at_, in_.data() + colon, length);
+    if (colon == at_ || ec != std::errc() || end != in_.data() + colon ||
+        length >= in_.size() - colon - 1 || in_[colon + 1 + length] != ' ') {
+      ok_ = false;
+      return {};
+    }
+    std::string t(in_.substr(colon + 1, length));
+    at_ = colon + 1 + length + 1;
+    return t;
+  }
+  // a place in a list of `count`, or none (-1)
+  std::optional<std::size_t> at(std::size_t count) {
+    const std::int64_t v = i();
+    if (v == -1) {
+      return std::nullopt;
+    }
+    if (v < 0 || static_cast<std::uint64_t>(v) >= count) {
+      ok_ = false;
+      return std::nullopt;
+    }
+    return static_cast<std::size_t>(v);
+  }
+  // the next token, whatever it is
+  std::string_view next() { return token(); }
+  [[nodiscard]] bool ok() const { return ok_; }
+  [[nodiscard]] bool atEnd() const { return at_ == in_.size(); }
+
+ private:
+  std::string_view token() {
+    if (!ok_) {
+      return {};
+    }
+    const std::size_t space = in_.find(' ', at_);
+    if (space == std::string_view::npos) {
+      ok_ = false;
+      return {};
+    }
+    const std::string_view t = in_.substr(at_, space - at_);
+    at_ = space + 1;
+    return t;
+  }
+
+  std::string_view in_;
+  std::size_t at_ = 0;
+  bool ok_ = true;
+};
+
+constexpr std::string_view kBaseSignature = "shapelogic-change-base";
+
+// what is checked of the copy: its shapes' cells, its problems' solutions
+std::uint64_t copyCheck(const Puzzle& copy, const ChangeIds& ids, const ProblemReader& read) {
+  Hasher h;
+  h.u64(ids.shapes.size());
+  h.u64(ids.colors.size());
+  h.u64(ids.problems.size());
+  h.u64(ids.rodSets.size());
+  for (unsigned int i = 0; i < ids.shapes.size(); i++) {
+    h.u64(cellsHash(copy.getShape(i)));
+  }
+  for (unsigned int i = 0; i < ids.problems.size(); i++) {
+    read(i, [&h](const Problem& pr) { h.u64(pr.getNumberOfSavedSolutions()); });
+  }
+  return h.value();
+}
+
+// the place of each id of a list
+std::map<Id, std::size_t> placesOf(std::span<const Id> ids) {
+  std::map<Id, std::size_t> at;
+  for (std::size_t i = 0; i < ids.size(); i++) {
+    at.emplace(ids[i], i);
+  }
+  return at;
+}
+
+std::optional<std::size_t> placeIn(const std::map<Id, std::size_t>& places, Id id) {
+  const auto it = places.find(id);
+  return it == places.end() ? std::nullopt : std::optional<std::size_t>(it->second);
+}
+
+void writeShape(BaseWriter& w, const ShapeBase& s) {
+  w.text(s.subject);
+  w.n(s.attributes);
+  w.n(s.cells);
+  w.text(s.name);
+  w.n(s.rawName);
+  w.i(s.weight);
+  w.i(s.color);
+  w.n(s.diskSize);
+  w.n(s.images);
+  w.n(s.imageCount);
+  w.n(s.imageBytes);
+  w.n(s.border);
+}
+
+ShapeBase readShape(BaseReader& r) {
+  ShapeBase s;
+  s.subject = r.text();
+  s.attributes = r.n();
+  s.cells = r.n();
+  s.name = r.text();
+  s.rawName = r.n();
+  s.weight = static_cast<int>(r.i());
+  s.color = static_cast<int>(r.i());
+  s.diskSize = static_cast<unsigned int>(r.upTo(0xFFFFFFFFU));
+  s.images = r.n();
+  s.imageCount = static_cast<unsigned int>(r.upTo(0xFFFFFFFFU));
+  s.imageBytes = r.n();
+  s.border = r.n();
+  return s;
+}
+
+// A problem's digest but its solutions' list, which names solutions by
+// their ids (written apart, by the copy's places).
+void writeProblem(BaseWriter& w, const ProblemBase& p) {
+  w.text(p.subject);
+  for (const std::uint64_t v : {p.definition, p.layout, p.solverOptions}) {
+    w.n(v);
+  }
+  w.text(p.name);
+  for (const std::uint64_t v :
+       {p.pieces, p.groups, p.result, p.colorRules, p.start, p.goal, p.board}) {
+    w.n(v);
+  }
+  const ResultsBase& r = p.results;
+  w.n(r.counts);
+  w.n(r.pending);
+  w.n(r.saved);
+  w.n(r.apart);
+  w.n(static_cast<std::uint64_t>(r.state));
+  for (const std::uint64_t v : {r.assemblies, r.solutions, r.usedMs, r.searched, r.searchDepth}) {
+    w.n(v);
+  }
+  const SearchBase& s = p.search;
+  w.flag(s.paused);
+  w.n(s.uid);
+  w.n(s.name);
+  w.flag(s.named);
+  w.n(s.waiting);
+  w.n(s.starts);
+  w.n(s.grid);
+}
+
+ProblemBase readProblem(BaseReader& r) {
+  ProblemBase p;
+  p.subject = r.text();
+  p.definition = r.n();
+  p.layout = r.n();
+  p.solverOptions = r.n();
+  p.name = r.text();
+  for (std::uint64_t* v :
+       {&p.pieces, &p.groups, &p.result, &p.colorRules, &p.start, &p.goal, &p.board}) {
+    *v = r.n();
+  }
+  ResultsBase& res = p.results;
+  res.counts = r.n();
+  res.pending = r.n();
+  res.saved = r.n();
+  res.apart = r.n();
+  res.state = static_cast<ProblemState>(r.upTo(static_cast<std::uint64_t>(ProblemState::Unknown)));
+  for (std::uint64_t* v :
+       {&res.assemblies, &res.solutions, &res.usedMs, &res.searched, &res.searchDepth}) {
+    *v = r.n();
+  }
+  SearchBase& s = p.search;
+  s.paused = r.flag();
+  s.uid = r.n();
+  s.name = r.n();
+  s.named = r.flag();
+  s.waiting = r.n();
+  s.starts = r.n();
+  s.grid = static_cast<unsigned int>(r.upTo(0xFFFFFFFFU));
+  return p;
+}
+
+// Of a problem the copy has: its solutions the base does not have, as runs
+// of their places (from, to: the places from..to-1), and whether the
+// others are as the base has them, in order (`list`) and as a set.
+struct NewSolutions {
+  std::vector<std::pair<std::size_t, std::size_t>> runs;
+  /// Too many runs, or not known by their places: told by their count.
+  bool counted = false;
+  std::uint64_t count = 0;
+  std::uint64_t apart = 0;  ///< of them, how many have their full disassembly
+  bool list = false;
+  bool set = false;
+};
+
+NewSolutions newSolutionsOf(const Problem& problem, const ResultsBase& was) {
+  NewSolutions out;
+  const unsigned int n = problem.getNumberOfSavedSolutions();
+  for (unsigned int i = 0; i < n; i++) {
+    const Solution& sol = problem.getSavedSolution(i);
+    if (!isNewSolution(&was, sol.getId())) {
+      continue;
+    }
+    out.count++;
+    out.apart += sol.getDisassembly() != nullptr ? 1 : 0;
+    if (!out.runs.empty() && out.runs.back().second == i) {
+      out.runs.back().second = i + 1;
+    } else {
+      out.runs.emplace_back(i, i + 1);
+    }
+  }
+  // (those known by their count alone are counted off the others as
+  // walkSolutions counts them)
+  if (was.unplaced != 0) {
+    const std::uint64_t kept = n - out.count;
+    const std::uint64_t moved = std::min(was.unplaced, kept);
+    out.count += moved;
+    out.apart += std::min(was.unplacedApart, moved);
+  }
+  out.counted = was.unplaced != 0 || out.runs.size() > kMaxChangeRanges;
+  const auto [list, set] = keptDigest(problem, &was);
+  out.list = list == was.list && was.unplaced == 0;
+  out.set = set == was.set && was.unplaced == 0;
+  return out;
+}
+
+}  // namespace
+
+std::string changeBaseText(const ChangeBase& base, const ChangeCarried& carried,
+                           const Puzzle& copy, const ChangeIds& ids, const ProblemReader& read) {
+  if (carried.origin == ChangeOrigin::RescuedUnknown) {
+    return {};
+  }
+  const std::map<Id, std::size_t> shapeAt = placesOf(ids.shapes);
+  const std::map<Id, std::size_t> colorAt = placesOf(ids.colors);
+  const std::map<Id, std::size_t> problemAt = placesOf(ids.problems);
+  const std::map<Id, std::size_t> rodSetAt = placesOf(ids.rodSets);
+  BaseWriter w;
+  w.word(kBaseSignature);
+  w.n(kChangeBaseVersion);
+  w.n(static_cast<std::uint64_t>(carried.origin));
+  // the copy it was written with
+  w.n(ids.shapes.size());
+  w.n(ids.colors.size());
+  w.n(ids.problems.size());
+  w.n(ids.rodSets.size());
+  w.n(copyCheck(copy, ids, read));
+  // the parts of the base, in its order, each at its place in the copy
+  w.n(base.pictures);
+  w.n(base.notes);
+  w.n(base.tray);
+  w.text(base.trayWords);
+  w.n(base.rest);
+  w.n(base.shapeIds.size());
+  for (const Id id : base.shapeIds) {
+    w.at(placeIn(shapeAt, id));
+    writeShape(w, base.shapes.at(id));
+  }
+  w.n(base.colorIds.size());
+  for (const Id id : base.colorIds) {
+    w.at(placeIn(colorAt, id));
+    const ColorBase& c = base.colors.at(id);
+    w.text(c.subject);
+    w.n(c.rgb);
+  }
+  w.n(base.rodSetIds.size());
+  for (const Id id : base.rodSetIds) {
+    w.at(placeIn(rodSetAt, id));
+    const RodSetBase& rs = base.rodSets.at(id);
+    w.text(rs.subject);
+    w.n(rs.text);
+  }
+  w.n(base.problemIds.size());
+  for (const Id id : base.problemIds) {
+    const std::optional<std::size_t> at = placeIn(problemAt, id);
+    const ProblemBase& p = base.problems.at(id);
+    w.at(at);
+    writeProblem(w, p);
+    if (at) {
+      NewSolutions added;
+      read(static_cast<unsigned int>(*at),
+           [&added, &p](const Problem& pr) { added = newSolutionsOf(pr, p.results); });
+      w.flag(added.list);
+      w.flag(added.set);
+      if (!added.counted) {
+        w.word("runs");
+        w.n(added.runs.size());
+        for (const auto& [from, to] : added.runs) {
+          w.n(from);
+          w.n(to);
+        }
+      } else {
+        w.word("count");
+        w.n(added.count);
+        w.n(added.apart);
+      }
+    }
+    const auto game = carried.file.find(id);
+    w.flag(game != carried.file.end());
+    if (game != carried.file.end()) {
+      w.n(game->second.hash);
+      w.i(game->second.moves);
+    }
+  }
+  // the edits of the copy's parts
+  std::vector<std::tuple<unsigned int, std::size_t, std::int32_t>> edits;
+  for (const auto& [id, count] : carried.edits) {
+    if (count == 0) {
+      continue;
+    }
+    const std::optional<std::size_t> shape = placeIn(shapeAt, id);
+    const std::optional<std::size_t> color = placeIn(colorAt, id);
+    const std::optional<std::size_t> problem = placeIn(problemAt, id);
+    if (shape) {
+      edits.emplace_back(0, *shape, count);
+    } else if (color) {
+      edits.emplace_back(1, *color, count);
+    } else if (problem) {
+      edits.emplace_back(2, *problem, count);
+    }
+  }
+  w.n(edits.size());
+  for (const auto& [kind, at, count] : edits) {
+    w.n(kind);
+    w.n(at);
+    w.i(count);
+  }
+  w.word("end");
+  if (w.size() > kMaxChangeBaseBytes) {
+    return {};
+  }
+  return w.take();
+}
+
+std::optional<std::pair<ChangeBase, ChangeCarried>> changeBaseFromText(
+    std::string_view text, const Puzzle& copy, const ChangeIds& ids,
+    const std::function<Id()>& newId) {
+  if (text.empty() || text.size() > kMaxChangeBaseBytes) {
+    return std::nullopt;
+  }
+  BaseReader r(text);
+  r.word(kBaseSignature);
+  if (r.n() != kChangeBaseVersion || !r.ok()) {
+    return std::nullopt;
+  }
+  ChangeCarried carried;
+  // (never RescuedUnknown, which carries no base)
+  carried.origin =
+      static_cast<ChangeOrigin>(r.upTo(static_cast<std::uint64_t>(ChangeOrigin::Rescued)));
+  // the copy it was written with: this one
+  const ProblemReader read = [&copy](unsigned int index,
+                                     const std::function<void(const Problem&)>& visit) {
+    visit(copy.getProblem(index));
+  };
+  if (r.n() != ids.shapes.size() || r.n() != ids.colors.size() || r.n() != ids.problems.size() ||
+      r.n() != ids.rodSets.size() || !r.ok() || r.n() != copyCheck(copy, ids, read) || !r.ok()) {
+    return std::nullopt;
+  }
+  ChangeBase base;
+  base.pictures = r.n();
+  base.notes = r.n();
+  base.tray = r.n();
+  base.trayWords = r.text();
+  base.rest = r.n();
+  // A list's parts: each at its place in the copy, which gives its id, or
+  // none, which gets a new one; no place twice. (A count larger than what
+  // is left of the text would read past it: refused as soon as it does.)
+  const auto list = [&r, &newId](std::span<const Id> now, std::vector<Id>& order,
+                                 const auto& readOne) {
+    const std::uint64_t count = r.n();
+    std::vector<bool> taken(now.size(), false);
+    for (std::uint64_t k = 0; k < count && r.ok(); k++) {
+      const std::optional<std::size_t> at = r.at(now.size());
+      if (at && taken[*at]) {
+        return false;
+      }
+      Id id = 0;
+      if (at) {
+        taken[*at] = true;
+        id = now[*at];
+      } else {
+        id = newId();
+      }
+      order.push_back(id);
+      readOne(id, at);
+    }
+    return r.ok();
+  };
+  if (!list(ids.shapes, base.shapeIds, [&](Id id, std::optional<std::size_t>) {
+        base.shapes.emplace(id, readShape(r));
+      })) {
+    return std::nullopt;
+  }
+  if (!list(ids.colors, base.colorIds, [&](Id id, std::optional<std::size_t>) {
+        ColorBase c;
+        c.subject = r.text();
+        c.rgb = static_cast<std::uint32_t>(r.upTo(0xFFFFFFFFU));
+        base.colors.emplace(id, std::move(c));
+      })) {
+    return std::nullopt;
+  }
+  if (!list(ids.rodSets, base.rodSetIds, [&](Id id, std::optional<std::size_t>) {
+        RodSetBase rs;
+        rs.subject = r.text();
+        rs.text = r.n();
+        base.rodSets.emplace(id, std::move(rs));
+      })) {
+    return std::nullopt;
+  }
+  bool fits = true;
+  const auto problem = [&](Id id, std::optional<std::size_t> at) {
+    ProblemBase p = readProblem(r);
+    if (at) {
+      // The copy's solutions have the reopened document's ids: the ones the
+      // saved file does not have are known again by their places, the mark
+      // is the last id the copy gave, and the digest of the others is of the
+      // copy where the writer found them as the base has them, else made to
+      // differ.
+      const Problem& pr = copy.getProblem(static_cast<unsigned int>(*at));
+      const std::uint64_t n = pr.getNumberOfSavedSolutions();
+      const bool sameList = r.flag();
+      const bool sameSet = r.flag();
+      ResultsBase& res = p.results;
+      res.mark = pr.lastSolutionId();
+      const std::string_view how = r.next();
+      if (how == "runs") {
+        const std::uint64_t runs = r.upTo(kMaxChangeRanges);
+        std::uint64_t from = 0;
+        for (std::uint64_t k = 0; k < runs && r.ok(); k++) {
+          const std::uint64_t first = r.n();
+          const std::uint64_t end = r.n();
+          // (in order, apart, inside the list)
+          if (first < from || first >= end || end > n) {
+            fits = false;
+            return;
+          }
+          for (std::uint64_t i = first; i < end; i++) {
+            res.added.push_back(pr.getSavedSolution(static_cast<unsigned int>(i)).getId());
+          }
+          from = end;
+        }
+        std::ranges::sort(res.added);
+      } else if (how == "count") {
+        res.unplaced = r.n();
+        res.unplacedApart = r.n();
+        if (res.unplaced > n || res.unplacedApart > res.unplaced) {
+          fits = false;
+          return;
+        }
+      } else {
+        fits = false;
+        return;
+      }
+      if (res.unplaced != 0) {
+        // (which they are is not known: the copy's list as it is differs)
+        ResultsBase all;
+        all.mark = std::numeric_limits<std::uint64_t>::max();
+        const auto [allList, allSet] = keptDigest(pr, &all);
+        res.list = ~allList;
+        res.set = ~allSet;
+      } else {
+        const auto [keptList, keptSet] = keptDigest(pr, &res);
+        res.list = sameList ? keptList : ~keptList;
+        res.set = sameSet ? keptSet : ~keptSet;
+      }
+    }
+    if (r.flag()) {
+      FileGame game;
+      game.hash = r.n();
+      game.moves = r.i();
+      carried.file.emplace(id, game);
+    }
+    base.problems.emplace(id, std::move(p));
+  };
+  if (!list(ids.problems, base.problemIds, problem) || !fits) {
+    return std::nullopt;
+  }
+  // the edits of the copy's parts
+  const std::uint64_t edits = r.n();
+  for (std::uint64_t k = 0; k < edits && r.ok(); k++) {
+    const std::uint64_t kind = r.upTo(2);
+    const std::span<const Id> of = kind == 0 ? ids.shapes : kind == 1 ? ids.colors : ids.problems;
+    const std::optional<std::size_t> at = r.at(of.size());
+    const std::int64_t count = r.i();
+    if (!at || count < std::numeric_limits<std::int32_t>::min() ||
+        count > std::numeric_limits<std::int32_t>::max()) {
+      return std::nullopt;
+    }
+    carried.edits[of[*at]] = static_cast<std::int32_t>(count);
+  }
+  r.word("end");
+  if (!r.ok() || !r.atEnd()) {
+    return std::nullopt;
+  }
+  return std::pair<ChangeBase, ChangeCarried>(std::move(base), std::move(carried));
 }
 
 }  // namespace sl::app

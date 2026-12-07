@@ -265,6 +265,22 @@ class Document {
   /// neither is the saved state: unsavedChanges() answers the one entry that
   /// says so (ChangeOrigin::RescuedUnknown).
   void markUnsaved();
+  /// The base of the saved state as a rescue copy of the document carries
+  /// it (unsaved_changes.h changeBaseText), keyed by the parts' places in
+  /// the copy saveBytes() writes now, with the file's games, the edit
+  /// counts and what the saved state is: so the document reopened from the
+  /// copy lists what this one lists (adoptChangeBase). Empty when the saved
+  /// state is not known (markUnsaved) or past kMaxChangeBaseBytes.
+  [[nodiscard]] std::string changeBaseText() const;
+  /// Marks the document reopened from a rescue copy (markUnsaved) and takes
+  /// on the base the copy carried (changeBaseText of the document that
+  /// wrote it): the list is what it was there, its file's games known
+  /// again. A saved state a file holds is ChangeOrigin::Rescued; a new
+  /// puzzle, an import or a conversion stays what it was. Answers whether
+  /// the base was taken: one of another version, cut short or of another
+  /// copy is not, and the changes stay not known (RescuedUnknown). Called
+  /// at once after the open, before any solve.
+  bool adoptChangeBase(std::string_view text);
   /// What opening the file changed and said (the original's load
   /// message), to tell the user. Empty mostly.
   [[nodiscard]] const std::string& openNotice() const { return openNotice_; }
@@ -868,6 +884,8 @@ class Document {
   void takeBase(ChangeOrigin origin);
   /// The ids of the parts, by place, for the digests.
   [[nodiscard]] ChangeIds changeIds() const;
+  /// The problems as the digests read them: through readProblem.
+  [[nodiscard]] ProblemReader problemReader() const;
   Id newId() { return nextId_++; }
 
   // the guards of decision 0011

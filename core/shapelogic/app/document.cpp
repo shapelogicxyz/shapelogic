@@ -29,6 +29,10 @@
 #include <algorithm>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
+#include <optional>
+#include <string>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 
@@ -266,6 +270,37 @@ ChangeIds Document::changeIds() const {
   return ChangeIds{ids_.shapes, ids_.colors, ids_.problems, ids_.rodSets};
 }
 
+ProblemReader Document::problemReader() const {
+  return [this](unsigned int index, const std::function<void(const Problem&)>& visit) {
+    readProblem(index, [&visit](const Problem& pr) { visit(pr); });
+  };
+}
+
+std::string Document::changeBaseText() const {
+  // (the file's games are known whenever the base is)
+  if (!base_ || !playFile_) {
+    return {};
+  }
+  return app::changeBaseText(*base_, ChangeCarried{origin_, *playFile_, edits_}, *puzzle_,
+                             changeIds(), problemReader());
+}
+
+bool Document::adoptChangeBase(std::string_view text) {
+  markUnsaved();
+  std::optional<std::pair<ChangeBase, ChangeCarried>> taken =
+      changeBaseFromText(text, *puzzle_, changeIds(), [this] { return newId(); });
+  if (!taken) {
+    return false;
+  }
+  base_ = std::move(taken->first);
+  // (what no file holds stays so: a new puzzle, an import, a conversion)
+  origin_ = taken->second.origin == ChangeOrigin::Opened ? ChangeOrigin::Rescued
+                                                         : taken->second.origin;
+  playFile_ = std::move(taken->second.file);
+  edits_ = std::move(taken->second.edits);
+  return true;
+}
+
 void Document::takeBase(ChangeOrigin origin) {
   // (no run is active: at construction there is none, and a save is
   // refused while one is)
@@ -313,13 +348,7 @@ UnsavedChanges Document::unsavedChanges(const ChangeQuery& asked) const {
   if (!base_) {
     list.entries.push_back(unknownChanges());
   } else {
-    const ChangeIds ids = changeIds();
-    const ChangeState now =
-        changeStateOf(*puzzle_, ids, &*base_, [this, &ids](unsigned int index, std::uint64_t mark) {
-          return readProblem(index, [this, &ids, index, mark](const Problem& pr) {
-            return problemNow(*puzzle_, pr, index, ids, mark);
-          });
-        });
+    const ChangeState now = changeStateOf(*puzzle_, changeIds(), &*base_, problemReader());
     const std::map<Id, LiveGame> live = liveGameDigests();
     // (the file's games are known whenever the base is)
     const std::map<Id, FileGame> none;

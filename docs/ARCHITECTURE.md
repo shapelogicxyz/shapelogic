@@ -407,7 +407,7 @@ Files in `core/shapelogic/app/`:
 - `shape_tools.{h,cpp}`: the tool tabs' tasks per grid (`isNudge` the one test of a nudge) and the grid editor's cell tools.
 - `solve_setup.{h,cpp}`: `solveRefusal` and `prepareShapesForSolving`, the Document's rules before a solve, which the Python module and the CLI's `--save` call too.
 - `tray_board.h`: a tilted tray's board and the pieces on it (`fillTrayBoard`, `onTray`, `keepOnTray`, `fitToTray`; internal, defined in `document_tilted.cpp`).
-- `unsaved_changes.{h,cpp}`: what changed since the save (`Document::unsavedChanges`): `ChangeBase`, a digest of each part of the saved state by the document's ids (the writer's text of the part hashed, a shape's cells from the voxel's bytes, a problem's solutions by their ids and disassembly stamps), `changeStateOf` and `compareChanges`, the list of how the document differs from it: its kinds, severities, words, the rows made one, the limit and the caps; and the line of a solve that runs or of a paused sliding or stacking search: what the cache folders hold of it (`searchOnDisk`) and whether the saved file carries it on, by the name the file's problem gives its searches (`SearchBase`) and the solve as its session has it (`RunNow`).
+- `unsaved_changes.{h,cpp}`: what changed since the save (`Document::unsavedChanges`): `ChangeBase`, a digest of each part of the saved state by the document's ids (the writer's text of the part hashed, the parts a problem names under their places in the base, a shape's cells from the voxel's bytes, a problem's solutions by their ids and disassembly stamps), `changeStateOf` and `compareChanges`, the list of how the document differs from it: its kinds, severities, words, the rows made one, the limit and the caps; and the line of a solve that runs or of a paused sliding or stacking search: what the cache folders hold of it (`searchOnDisk`) and whether the saved file carries it on, by the name the file's problem gives its searches (`SearchBase`) and the solve as its session has it (`RunNow`); and the base a rescue copy carries (`changeBaseText`, `changeBaseFromText`: versioned text keyed by the copy's places, a problem's new solutions as runs of them).
 
 Rules (decisions 0011, 0014, 0015, 0027, 0033, 0039, 0044, 0045):
 - The owner calls the document from one thread. A command checks first and
@@ -452,6 +452,7 @@ Rules (decisions 0011, 0014, 0015, 0027, 0033, 0039, 0044, 0045):
   problem names its searches as this one is saved (a sliding one also paused
   at the same starts and stored settings); any doubt is told as lost. The cache
   folders are only read; an answer that tells a search or a run is not kept.
+  A rescue copy's base (`adoptChangeBase`) unfit for it is refused: not known.
 - Stacking: since decision 0044 each problem's uid names its search folder,
   so copies have their own. Two problems share one only when both were
   paused before uids with the same rules and stacks; then one run at a time

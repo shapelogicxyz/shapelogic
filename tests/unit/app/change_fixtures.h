@@ -17,7 +17,9 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <map>
 #include <string>
@@ -132,6 +134,50 @@ inline app::Document fixture(On on) {
   Result<app::Document> d = app::Document::openBytes(bytes.at(on));
   REQUIRE(d.has_value());
   return std::move(*d);
+}
+
+// ---- a rescue copy reopened ------------------------------------------------------------
+
+// The document a rescue copy of `d` reopens as: the copy's bytes opened, and
+// the base the copy carries taken on (Document::adoptChangeBase).
+inline app::Document rescueOf(const app::Document& d) {
+  Result<app::Document> copy = app::Document::openBytes(d.saveBytes().value());
+  REQUIRE(copy.has_value());
+  REQUIRE(copy->adoptChangeBase(d.changeBaseText()));
+  return std::move(*copy);
+}
+
+// The id of `to`'s part at the place `from`'s part `id` has (0 stays 0).
+inline app::Id samePlace(app::Id id, const std::vector<app::Id>& from,
+                         const std::vector<app::Id>& to) {
+  if (id == 0) {
+    return 0;
+  }
+  const auto it = std::ranges::find(from, id);
+  REQUIRE(it != from.end());
+  return to.at(static_cast<std::size_t>(it - from.begin()));
+}
+
+// `from`'s list as the document reopened from its rescue copy (`to`) should
+// list it: each part by its id there, and what the saved state is (a file's
+// is told as a rescue copy's; what no file holds stays so).
+inline app::UnsavedChanges asRescued(app::UnsavedChanges list, const app::Document& from,
+                                     const app::Document& to) {
+  for (app::UnsavedChange& e : list.entries) {
+    e.problem = samePlace(e.problem, from.problemIds(), to.problemIds());
+    e.shape = samePlace(e.shape, from.shapeIds(), to.shapeIds());
+    e.color = samePlace(e.color, from.colorIds(), to.colorIds());
+  }
+  if (list.origin == app::ChangeOrigin::Opened) {
+    list.origin = app::ChangeOrigin::Rescued;
+  }
+  // (a copy reopened is unsaved until saved)
+  list.dirty = true;
+  list.sameAsSaved = list.origin != app::ChangeOrigin::Imported &&
+                     list.origin != app::ChangeOrigin::Converted &&
+                     list.origin != app::ChangeOrigin::ImportedPaused && list.entries.empty() &&
+                     list.more == 0;
+  return list;
 }
 
 }  // namespace sl::test

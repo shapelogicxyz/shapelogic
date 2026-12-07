@@ -22,6 +22,13 @@
 /// file would carry it on (ChangeKind::Search), from the problem's name for
 /// its searches then and now, the solve's run and the folders, which are
 /// only read.
+///
+/// A rescue copy carries the base (changeBaseText), so that the document
+/// reopened from it after a crash lists what it listed before: the base is
+/// written keyed by the copy's places, read back keyed by the reopened
+/// document's ids (changeBaseFromText). What a problem's text names (its
+/// pieces, its colors, its rod set) is hashed under the base's places of
+/// those parts, never under ids, so those digests need no re-keying.
 
 #include "shapelogic/model/problem.h"
 #include "shapelogic/model/puzzle.h"
@@ -34,6 +41,8 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 namespace sl::app {
@@ -226,6 +235,14 @@ struct ResultsBase {
   std::uint64_t apart = 0;  ///< how many of them have their full disassembly
   /// Problem::lastSolutionId(): a solution with a higher id was found since.
   std::uint64_t mark = 0;
+  /// Of a base a rescue copy carried (changeBaseFromText): the ids at or
+  /// below the mark that were found since all the same (sorted), the copy
+  /// having given its solutions new ids; or, where the copy could tell only
+  /// how many (kMaxChangeRanges), that count and how many of them have their
+  /// full disassembly, counted off the solutions at or below the mark.
+  std::vector<std::uint64_t> added;
+  std::uint64_t unplaced = 0;
+  std::uint64_t unplacedApart = 0;
   // what the list words a difference with
   ProblemState state = ProblemState::Unsolved;
   std::uint64_t assemblies = 0;
@@ -317,7 +334,9 @@ struct ChangeBase {
   bool operator==(const ChangeBase&) const = default;
 };
 
-/// The ids of a document's parts, by place.
+/// The ids of a document's parts, by place. (As the names a problem's text
+/// gives the parts it names, the places they have in the base:
+/// changeStateOf.)
 struct ChangeIds {
   std::span<const Id> shapes;
   std::span<const Id> colors;
@@ -347,14 +366,16 @@ struct ProblemNow {
   SolutionsSeen seen;
 };
 
-/// A problem's digest, and its solutions above `mark` (the base's
-/// ResultsBase::mark; 0 for a problem the base does not have). `index` is
-/// its place. Reads the problem alone and what no solve writes of the
-/// puzzle, so it may be called while the problem's solve does not write it
+/// A problem's digest, and its solutions the base's results `was` do not
+/// have (those above its mark, and those its `added` names; all of them
+/// for a problem the base does not have: null). `index` is its place;
+/// `names` what its text calls the parts it names (changeStateOf). Reads
+/// the problem alone and what no solve writes of the puzzle, so it may be
+/// called while the problem's solve does not write it
 /// (Document::readProblem).
 [[nodiscard]] ProblemNow problemNow(const Puzzle& puzzle, const Problem& problem,
-                                    unsigned int index, const ChangeIds& ids,
-                                    std::uint64_t mark);
+                                    unsigned int index, const ChangeIds& names,
+                                    const ResultsBase* was);
 
 /// The document as it is now: the base it would have, and each problem's
 /// new solutions.
@@ -369,13 +390,19 @@ struct ChangeState {
   bool stacking = false;
 };
 
-/// Reads problem `index` for changeStateOf: problemNow(puzzle, the
-/// problem, index, ids, mark), called while no solve writes the problem.
-using ProblemReader = std::function<ProblemNow(unsigned int index, std::uint64_t mark)>;
+/// Calls `visit` with problem `index` while no solve writes it
+/// (Document::readProblem).
+using ProblemReader =
+    std::function<void(unsigned int index, const std::function<void(const Problem&)>& visit)>;
 
 /// The state of a puzzle: the digest of every part, the problems' through
 /// `read` (a problem may be written by a solve: Document::readProblem), each
-/// with its solutions above the mark `base` has for it (none: all of them).
+/// with its solutions `base` does not have (none: all of them). The parts a
+/// problem's text names are named by their places in `base` (a part it does
+/// not have by its id, apart from every place); without a base, by their
+/// places: so a part moved in its list changes no problem's digest, and a
+/// rescue copy's base is compared with the reopened document as it was with
+/// the one that wrote it.
 [[nodiscard]] ChangeState changeStateOf(const Puzzle& puzzle, const ChangeIds& ids,
                                         const ChangeBase* base, const ProblemReader& read);
 
@@ -467,5 +494,49 @@ struct ChangeContext {
 /// The one entry of a document whose saved state is not known (a rescue
 /// copy reopened without its base).
 [[nodiscard]] UnsavedChange unknownChanges();
+
+// ---- the base a rescue copy carries -------------------------------------------------
+
+/// The version of the text changeBaseText writes. A digest made another
+/// way is another version: a text of a version not this one is refused.
+inline constexpr unsigned int kChangeBaseVersion = 1;
+/// The longest text changeBaseText answers; a longer one is none.
+inline constexpr std::size_t kMaxChangeBaseBytes = std::size_t{1} << 20;
+/// The most runs of new solutions a problem's are written as; with more,
+/// their count alone (ResultsBase::unplaced).
+inline constexpr std::size_t kMaxChangeRanges = 1000;
+
+/// What a rescue copy carries beside the base: what the saved state is, the
+/// file's games, and the edits that were counted, keyed by the document's
+/// ids.
+struct ChangeCarried {
+  ChangeOrigin origin = ChangeOrigin::Opened;
+  std::map<Id, FileGame> file;
+  std::map<Id, std::int32_t> edits;
+};
+
+/// The base and what goes with it as text, for a rescue copy of the puzzle
+/// (`copy`, the document it is written from; `ids` its parts' ids, `read`
+/// its problems): the base's parts in order, each with its place in the
+/// copy or none (a part the copy no longer has), each problem's solutions
+/// the saved file does not have as runs of the copy's places (at most
+/// kMaxChangeRanges, else their count), the file's games and the edits of
+/// the copy's parts, and a check of the copy (the count of its parts, the
+/// cells of its shapes and the count of its problems' solutions). Versioned
+/// (kChangeBaseVersion); empty past kMaxChangeBaseBytes.
+[[nodiscard]] std::string changeBaseText(const ChangeBase& base, const ChangeCarried& carried,
+                                         const Puzzle& copy, const ChangeIds& ids,
+                                         const ProblemReader& read);
+
+/// A rescue copy's base read back for the document reopened from the copy
+/// (`copy`, `ids`), keyed by its ids: a part the copy no longer has gets an
+/// id of `newId`, which the document never gave. A problem's new solutions
+/// are known again by their places (ResultsBase::added). None when the text
+/// is not one of this version, is cut short, or does not fit the copy (its
+/// parts, cells, solutions or places): the changes are then not known.
+/// No solve may write the copy's problems.
+[[nodiscard]] std::optional<std::pair<ChangeBase, ChangeCarried>> changeBaseFromText(
+    std::string_view text, const Puzzle& copy, const ChangeIds& ids,
+    const std::function<Id()>& newId);
 
 }  // namespace sl::app

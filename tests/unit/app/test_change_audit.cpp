@@ -1228,6 +1228,46 @@ TEST_CASE("change audit: a run and an analysis tell what they changed", "[app][a
     CHECK(same(hold(d), after));
     CHECK((changed.what & ~d.lastChange().what) == 0);
     CHECK(d.unsavedChanges(sl::test::upTo(kMaxChangeLimit)) == listed);
+    // a rescue copy of it lists the same (the base it carries)
+    const Document rescued = sl::test::rescueOf(d);
+    CHECK(rescued.unsavedChanges(sl::test::upTo(kMaxChangeLimit)) ==
+          sl::test::asRescued(listed, d, rescued));
+  }
+}
+
+// The base a rescue copy carries (Document::changeBaseText): the document
+// reopened from the copy lists what the one that wrote it listed, after
+// every command of the table, its undo, and its undo past a save that
+// followed it.
+TEST_CASE("change audit: a rescue copy lists what the document listed", "[app][audit][changes]") {
+  const sl::test::ScratchDir scratch("change_audit_rescue");
+  const auto check = [](const Document& d, const char* when) {
+    const UnsavedChanges list = d.unsavedChanges(sl::test::upTo(kMaxChangeLimit));
+    const Document rescued = sl::test::rescueOf(d);
+    const UnsavedChanges again = rescued.unsavedChanges(sl::test::upTo(kMaxChangeLimit));
+    INFO(when << ": the list:" << lines(list) << "\nreopened from the rescue copy:"
+              << lines(again));
+    CHECK(again == sl::test::asRescued(list, d, rescued));
+  };
+  for (const Command& c : commands()) {
+    INFO(c.method << ": " << c.call);
+    Document d = fixture(c.on);
+    if (c.prepare) {
+      c.prepare(d);
+    }
+    saveNow(d, scratch);
+    const std::size_t steps = d.history().undo.size();
+    REQUIRE(c.run(d).empty());
+    check(d, "after the call");
+    if (d.history().undo.size() != steps + 1) {
+      continue;
+    }
+    REQUIRE(d.undo().has_value());
+    check(d, "after its undo");
+    REQUIRE(d.redo().has_value());
+    saveNow(d, scratch);
+    REQUIRE(d.undo().has_value());
+    check(d, "undone past the save");
   }
 }
 

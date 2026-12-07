@@ -38,6 +38,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <optional>
 #include <string>
@@ -128,11 +129,15 @@ struct Ids {
   [[nodiscard]] ChangeIds ids() const { return ChangeIds{shapes, colors, problems, rodSets}; }
 };
 
+// The problems of a puzzle no solve writes, as the digests read them.
+ProblemReader readerOf(const Puzzle& p) {
+  return [&p](unsigned int index, const std::function<void(const Problem&)>& visit) {
+    visit(p.getProblem(index));
+  };
+}
+
 ChangeState stateOf(const Puzzle& p, const Ids& ids, const ChangeBase& base) {
-  const ChangeIds spans = ids.ids();
-  return changeStateOf(p, spans, &base, [&p, &spans](unsigned int index, std::uint64_t mark) {
-    return problemNow(p, p.getProblem(index), index, spans, mark);
-  });
+  return changeStateOf(p, ids.ids(), &base, readerOf(p));
 }
 
 UnsavedChanges listOf(const Puzzle& p, const Ids& ids, const ChangeBase& base,
@@ -2123,4 +2128,346 @@ TEST_CASE("unsaved changes: the list of a problem of 100,000 solutions",
                                                    << withMoves << " ms");
   CHECK(took < 20.0 * kSlack);
   CHECK(withMoves < 20.0 * kSlack);
+}
+
+// ---- the base a rescue copy carries --------------------------------------------------
+//
+// A rescue copy carries the base (Document::changeBaseText), so that the
+// document reopened from it after a crash lists what the one that wrote it
+// listed (Document::adoptChangeBase). The change audit makes the round trip
+// after every command of its table (test_change_audit.cpp); these cases
+// take the parts it does not reach: solutions found and sorted, games, a
+// paused search, the origins, and the refusals.
+
+namespace {
+
+using sl::test::asRescued;
+using sl::test::rescueOf;
+
+// The document reopened from a rescue copy of `d` lists what `d` lists.
+void listsAsRescued(const Document& d, const ChangeQuery& query = sl::test::upTo(kMaxChangeLimit)) {
+  const Document r = rescueOf(d);
+  const UnsavedChanges was = d.unsavedChanges(query);
+  INFO("listed before the crash:\n  " << [&was] {
+    std::string text;
+    for (const std::string& l : lines(was)) {
+      text += l + "\n  ";
+    }
+    return text;
+  }());
+  CHECK(r.unsavedChanges(query) == asRescued(was, d, r));
+}
+
+// The one entry of a document whose changes are not known.
+void notKnown(const Document& d) {
+  const UnsavedChanges list = d.unsavedChanges();
+  CHECK(list.origin == ChangeOrigin::RescuedUnknown);
+  REQUIRE(list.entries.size() == 1);
+  CHECK(list.entries[0] == unknownChanges());
+  CHECK(list.dirty);
+  CHECK(d.changeBaseText().empty());
+}
+
+}  // namespace
+
+TEST_CASE("unsaved changes: a rescue copy's base lists what the document listed",
+          "[app][changes][parallel]") {
+  const ScratchDir scratch("changes_rescue");
+  Document d = fixture(On::Cube);
+  saveAs(d, scratch);
+  // edits, counted; a shape added, one removed; a color changed, notes
+  REQUIRE(d.deleteShape(spare(d)).has_value());
+  const Id added = d.createShape(std::array<unsigned int, 3>{2, 1, 1}).value();
+  REQUIRE(d.editCells(added, CellTool::Fixed, 0, 0, {{0, 0, 0}}).has_value());
+  REQUIRE(d.setShapeWeight(cage(d), 3).has_value());
+  REQUIRE(d.renameShape(cage(d), "Frame").has_value());
+  REQUIRE(d.editColor(colorAt(d, 1), Rgb{0, 200, 0}).has_value());
+  REQUIRE(d.setNotes("before the crash").has_value());
+  // a solve's solutions, on the problem the file has without any
+  solve(d, 1);
+  const UnsavedChanges was = d.unsavedChanges();
+  {
+    const Lines text = lines(was);
+    INFO(text.size());
+    CHECK(std::ranges::find(text, "Shape “Frame”: name and weight changed (2 edits)") !=
+          text.end());
+    CHECK(std::ranges::any_of(text, [](const std::string& l) {
+      return l.starts_with("Problem P2: ") && l.find(" found") != std::string::npos;
+    }));
+    CHECK(std::ranges::find(text, "Shape S9: removed") != text.end());
+  }
+  const Document r = rescueOf(d);
+  CHECK(r.unsavedChanges() == asRescued(was, d, r));
+  CHECK(r.unsavedChanges().origin == ChangeOrigin::Rescued);
+  // a copy of the copy, before and after more changes there
+  listsAsRescued(r);
+  Document again = rescueOf(r);
+  REQUIRE(again.setNotes("after the crash").has_value());
+  REQUIRE(again.renameShape(cage(again), "Frame!").has_value());
+  {
+    // (the name's edit counted on top of those carried)
+    const UnsavedChange e = entryOf(again, ChangeKind::Shape);
+    CHECK(e.subject == "Shape “Frame!”");
+    CHECK(e.text == "name and weight changed (3 edits)");
+  }
+  listsAsRescued(again);
+  // what was undone there lists as before
+  REQUIRE(again.undo().has_value());
+  CHECK(entryOf(again, ChangeKind::Shape).text == "name and weight changed (2 edits)");
+  // saved: a file holds it
+  saveAs(again, scratch);
+  CHECK(again.unsavedChanges() == UnsavedChanges{});
+}
+
+TEST_CASE("unsaved changes: a rescue copy's base keeps the file's games", "[app][changes]") {
+  const ScratchDir scratch("changes_rescue_games");
+  Document d = fixture(On::Sliding);
+  const Id p1 = problemAt(d, 0);
+  const Id p2 = d.duplicateProblem(p1).value();
+  REQUIRE(d.setPlayState(p1, PlayGame{"a game", 34, 34}).value());
+  saveAs(d, scratch);
+  // a game where the file has another, and one where it has none
+  REQUIRE(d.setPlayState(p1, PlayGame{"a game and more", 40, 40}).value());
+  REQUIRE(d.setPlayState(p2, PlayGame{"its game", 5, 3}).value());
+  const Lines expected = {
+      "Problem P1: game played by hand, 40 moves, not saved (the saved file has one of 34 moves)",
+      "Problem P2: game played by hand, 5 moves (shown at move 3), not saved"};
+  CHECK(lines(d) == expected);
+  Document r = rescueOf(d);
+  CHECK(lines(r) == expected);
+  CHECK(r.unsavedChanges() == asRescued(d.unsavedChanges(), d, r));
+  CHECK(entryOf(r, ChangeKind::Game).moves == 40);
+  // the file's games are known again: the file's game back is saved
+  REQUIRE(r.playStates().size() == 2);
+  CHECK_FALSE(r.playStates()[0].saved);
+  REQUIRE(r.setPlayState(r.problemIds()[0], PlayGame{"a game", 34, 30}).value());
+  CHECK(r.playStates()[0].saved);
+  CHECK(lines(r) == Lines{expected[1]});
+  REQUIRE(r.setPlayState(r.problemIds()[1], std::nullopt).value());
+  CHECK(r.unsavedChanges().entries.empty());
+  CHECK_FALSE(r.playUnsaved());
+  // the file's game set aside (Start Over)
+  REQUIRE(d.setPlayState(p1, std::nullopt).value());
+  REQUIRE(d.setPlayState(p2, std::nullopt).value());
+  CHECK(lines(d) ==
+        Lines{"Problem P1: saved game of 34 moves set aside (Save removes it from the file)"});
+  listsAsRescued(d);
+  // a problem removed that the file has a game of
+  REQUIRE(d.setPlayState(p1, PlayGame{"a game", 34, 34}).value());
+  REQUIRE(d.deleteProblem(p1).has_value());
+  CHECK(entryOf(d, ChangeKind::ProblemRemoved).text ==
+        "removed (the saved file has its 1 solution and its game of 34 moves)");
+  listsAsRescued(d);
+}
+
+TEST_CASE("unsaved changes: a rescue copy's base keeps what carries a paused search on",
+          "[app][changes][sliding][parallel]") {
+  const ScratchDir scratch("changes_rescue_search");
+  const ChangeQuery query = foldersIn(scratch.path());
+  Document d = openFixture("sliding/slide_swapped_fifteen.xmpuzzle");
+  saveAs(d, scratch);
+  const Id p = problemAt(d, 0);
+  // paused, its search in the cache, the file without a paused solve
+  runToItsStop(d, p, slideTo(query, 6), false);
+  REQUIRE(d.solveState(p) == SolveState::Paused);
+  CHECK(searchOf(d, query, p).severity == ChangeSeverity::Lost);
+  listsAsRescued(d, query);
+  // saved paused, carried on and paused again: the file carries it on
+  saveAs(d, scratch);
+  runToItsStop(d, p, slideTo(query, 8), true);
+  REQUIRE(d.solveState(p) == SolveState::Paused);
+  {
+    const UnsavedChange e = searchOf(d, query, p);
+    CHECK(e.severity == ChangeSeverity::Edit);
+    CHECK(e.text.ends_with("the saved file carries it on from here"));
+  }
+  listsAsRescued(d, query);
+  const Document r = rescueOf(d);
+  const UnsavedChange e = searchOf(r, query, problemAt(r, 0));
+  CHECK(e.severity == ChangeSeverity::Edit);
+  CHECK(e.folders == searchOf(d, query, p).folders);
+}
+
+TEST_CASE("unsaved changes: what the saved state of a rescue copy is", "[app][changes]") {
+  SECTION("a new puzzle stays one no file holds") {
+    Document d(GridKind::Bricks);
+    (void)d.createShape().value();
+    (void)d.createProblem().value();
+    const Document r = rescueOf(d);
+    CHECK(r.unsavedChanges().origin == ChangeOrigin::New);
+    CHECK(lines(r) == Lines{"Shape S1: added", "Problem P1: added"});
+    listsAsRescued(d);
+  }
+  SECTION("an import stays one") {
+    Document d = Document::importBytes(ImportFormat::PuzzleSolver3D,
+                                       "PIECE 2x1x2\nXX X\nRESULT 2x1x2\nXX XX\n")
+                     .value();
+    REQUIRE(d.setNotes("imported").has_value());
+    const Document r = rescueOf(d);
+    CHECK(r.unsavedChanges().origin == ChangeOrigin::Imported);
+    CHECK(lines(r) == Lines{"Notes: changed"});
+    listsAsRescued(d);
+  }
+  SECTION("a file's, undone back to it: as it was saved") {
+    Document d = fixture(On::Tilted);
+    REQUIRE(d.setNotes("x").has_value());
+    REQUIRE(d.undo().has_value());
+    const Document r = rescueOf(d);
+    const UnsavedChanges list = r.unsavedChanges();
+    CHECK(list.origin == ChangeOrigin::Rescued);
+    CHECK(list.entries.empty());
+    CHECK(list.dirty);
+    CHECK(list.sameAsSaved);
+  }
+  SECTION("a copy whose changes are not known carries none") {
+    Document d = fixture(On::Cube);
+    d.markUnsaved();
+    CHECK(d.changeBaseText().empty());
+    Document r = Document::openBytes(d.saveBytes().value()).value();
+    CHECK_FALSE(r.adoptChangeBase(d.changeBaseText()));
+    notKnown(r);
+  }
+}
+
+TEST_CASE("unsaved changes: a base that does not fit its copy is not taken", "[app][changes]") {
+  Document d = fixture(On::Cube);
+  REQUIRE(d.setNotes("changed").has_value());
+  const std::string text = d.changeBaseText();
+  REQUIRE_FALSE(text.empty());
+  const std::string bytes = d.saveBytes().value();
+  const auto refused = [&bytes](std::string_view base) {
+    Document r = Document::openBytes(bytes).value();
+    CHECK_FALSE(r.adoptChangeBase(base));
+    notKnown(r);
+  };
+  // (the base itself is taken)
+  {
+    Document r = Document::openBytes(bytes).value();
+    CHECK(r.adoptChangeBase(text));
+    CHECK(lines(r) == Lines{"Notes: changed"});
+  }
+  SECTION("none") { refused(""); }
+  SECTION("of a later version") {
+    std::string later = text;
+    const std::string head = "shapelogic-change-base " + std::to_string(kChangeBaseVersion) + " ";
+    REQUIRE(later.starts_with(head));
+    later.replace(0, head.size(),
+                  "shapelogic-change-base " + std::to_string(kChangeBaseVersion + 1) + " ");
+    refused(later);
+  }
+  SECTION("cut short") {
+    refused(text.substr(0, text.size() / 2));
+    refused(text.substr(0, text.size() - 1));
+    refused(text.substr(0, text.size() - 4));
+  }
+  SECTION("with more after its end") { refused(text + "0 "); }
+  SECTION("not a base") { refused("a few words "); }
+  SECTION("of another document") {
+    Document other = fixture(On::ManySolutions);
+    REQUIRE(other.setNotes("changed").has_value());
+    refused(other.changeBaseText());
+  }
+  SECTION("of the same puzzle with a shape more") {
+    Document more = Document::openBytes(bytes).value();
+    (void)more.createShape().value();
+    Document r = Document::openBytes(more.saveBytes().value()).value();
+    CHECK_FALSE(r.adoptChangeBase(text));
+    notKnown(r);
+  }
+  SECTION("of the same puzzle with other cells or other solutions") {
+    Document cells = Document::openBytes(bytes).value();
+    REQUIRE(cells.editCells(spare(cells), CellTool::Fixed, 0, 0, {{1, 1, 1}}).has_value());
+    Document r = Document::openBytes(cells.saveBytes().value()).value();
+    CHECK_FALSE(r.adoptChangeBase(text));
+    Document solutions = Document::openBytes(bytes).value();
+    REQUIRE(solutions.deleteSolutions(problemAt(solutions, 0), SolutionsToDelete::All).has_value());
+    Document s = Document::openBytes(solutions.saveBytes().value()).value();
+    CHECK_FALSE(s.adoptChangeBase(text));
+    notKnown(s);
+  }
+}
+
+TEST_CASE("unsaved changes: a rescue copy's new solutions wherever the list has them",
+          "[app][changes]") {
+  const Document d = fixture(On::Sliding);
+  const Ids ids(d);
+  Puzzle p = d.puzzle();
+  Problem& pr = p.getProblem(0);
+  const Solution first = pr.getSavedSolution(0);
+  const std::uint64_t moves = first.getDisassemblyInfo()->sumMoves();
+  const std::string fewest = std::to_string(moves) + (moves == 1 ? " move" : " moves");
+  const auto addAt = [&pr, &first](unsigned int at) {
+    pr.addSolution(Assembly(first.getAssembly()), Separation(*first.getDisassembly()), at);
+  };
+  // The copy of `p` reopened, and the base it carries: the list there.
+  const auto rescued = [&p, &ids](const ChangeBase& base) {
+    const std::string text = changeBaseText(base, ChangeCarried{}, p, ids.ids(), readerOf(p));
+    REQUIRE_FALSE(text.empty());
+    const Document copy = Document::openBytes(io::writePuzzle(p)).value();
+    const Ids copyIds(copy);
+    Id next = 1000000;
+    const auto taken =
+        changeBaseFromText(text, copy.puzzle(), copyIds.ids(), [&next] { return next++; });
+    REQUIRE(taken.has_value());
+    return std::pair(listOf(copy.puzzle(), copyIds, taken->first),
+                     taken->first.problems.at(copyIds.problems[0]).results);
+  };
+
+  // the file has three; two found, first and between them
+  addSolutions(pr, [&] {
+    addAt(1);
+    addAt(2);
+  });
+  const ChangeBase base = changeBaseOf(p, ids.ids());
+  addSolutions(pr, [&] {
+    addAt(0);
+    addAt(2);
+  });
+  const Lines found = {"Problem P1: 2 solutions found (" + std::to_string(moves) + " and " +
+                       std::to_string(moves) + " moves)"};
+  CHECK(lines(listOf(p, ids, base)) == found);
+  {
+    const auto [list, results] = rescued(base);
+    CHECK(lines(list) == found);
+    CHECK(results.added.size() == 2);
+    CHECK(results.unplaced == 0);
+  }
+  // one of the file's removed as well
+  pr.removeSolution(1);
+  const Lines removed = {found[0],
+                         "Problem P1: 1 solution removed (Save removes it from the file)"};
+  CHECK(lines(listOf(p, ids, base)) == removed);
+  CHECK(lines(rescued(base).first) == removed);
+
+  // More runs than a base writes: their count alone, without their moves.
+  addSolutions(pr, [&] {
+    while (pr.getNumberOfSavedSolutions() < kMaxChangeRanges + 1) {
+      addAt(pr.getNumberOfSavedSolutions());
+    }
+  });
+  const ChangeBase many = changeBaseOf(p, ids.ids());
+  addSolutions(pr, [&] {
+    for (unsigned int i = 0; i < kMaxChangeRanges + 1; i++) {
+      addAt((2 * i) + 1);
+    }
+  });
+  CHECK(lines(listOf(p, ids, many)) ==
+        Lines{"Problem P1: 1,001 solutions found (fewest " + fewest + ")"});
+  {
+    const auto [list, results] = rescued(many);
+    CHECK(lines(list) == Lines{"Problem P1: 1,001 solutions found"});
+    CHECK(results.added.empty());
+    CHECK(results.unplaced == kMaxChangeRanges + 1);
+  }
+}
+
+TEST_CASE("unsaved changes: a base too long for a rescue copy is none", "[app][changes]") {
+  const Document d = fixture(On::Cube);
+  const Ids ids(d);
+  ChangeBase base = changeBaseOf(d.puzzle(), ids.ids());
+  CHECK_FALSE(changeBaseText(base, ChangeCarried{}, d.puzzle(), ids.ids(), readerOf(d.puzzle()))
+                  .empty());
+  base.shapes.begin()->second.name = std::string(kMaxChangeBaseBytes, 'x');
+  CHECK(changeBaseText(base, ChangeCarried{}, d.puzzle(), ids.ids(), readerOf(d.puzzle()))
+            .empty());
 }
