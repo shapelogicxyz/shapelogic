@@ -123,6 +123,29 @@ struct SolveProgress {
   unsigned int slideRewriteWritten = 0;
   unsigned int slideRewriteSide = 0;
   unsigned int slideRewriteLevel = 0;
+  /// A sliding solve whose slide search makes the level under way in
+  /// slideParts passes because the disk is short (SlidePartsProgress;
+  /// SlideSettings::parts): level slidePartsLevel of the start end
+  /// (slidePartsSide 0) or the goal end (1), the disk having had
+  /// slidePartsFreeBytes free as it began, where making it at once would
+  /// need about slidePartsNeedBytes. Each pass works out the level's moves
+  /// again, so it takes about that many times as long. slideParts 0
+  /// otherwise.
+  unsigned int slideParts = 0;
+  unsigned int slidePartsSide = 0;
+  unsigned int slidePartsLevel = 0;
+  std::uint64_t slidePartsFreeBytes = 0;
+  std::uint64_t slidePartsNeedBytes = 0;
+  /// A sliding solve whose slide search keeps a window of slideWindow
+  /// levels, 4 or more (sliding::SlideWindowEdgeProgress; a full search
+  /// switched by Free Disk and Continue keeps 4): the one-way repeats found
+  /// in the window's oldest level over the whole search, slideWindowEdge.
+  /// 0 says no repeat reached the window's edge; above 0, older repeats may
+  /// go unseen, so a start with no solution might not end (the moves found
+  /// are right). Told while the run is under way and once it stopped;
+  /// slideWindow 0 for any other search.
+  unsigned int slideWindow = 0;
+  std::uint64_t slideWindowEdge = 0;
   /// A sliding solve whose slide search was made from a saved search that
   /// keeps every level (Efficiency mode's Continue) and has deleted that
   /// saved search, no longer needing it (sliding::SlideFreed): its folder
@@ -130,6 +153,10 @@ struct SolveProgress {
   /// any other solve, and once the solve is begun afresh or aborted.
   std::string slideFreedFolder;
   std::uint64_t slideFreedBytes = 0;
+  /// The window of levels that saved search kept where it was a search with
+  /// a window carried on as the relaxed puzzle's (the later relaxed switch:
+  /// sliding::SlideFreed::window); 0 where it kept every level.
+  unsigned int slideFreedWindow = 0;
   bool panexSearch = false;
   /// Stage Stopping: the stop is a pause (the solve is kept, to be
   /// continued), not an abort.

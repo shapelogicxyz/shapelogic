@@ -22,13 +22,13 @@
    "state": "solving",
    "solve": "paused",
    "analysing": false,
-   "assemblies": 1184,
-   "solutions": 933,
+   "assemblies": 1121,
+   "solutions": 898,
    "saved": 5,
    "timeMs": 60,
-   "searched": 8602,
+   "searched": 8126,
    "searchDepth": 0,
-   "triedApart": 933,
+   "triedApart": 898,
    "slideGrid": 0,
    "parts": [
     {
@@ -236,6 +236,8 @@
      "slideHalf": null,
      "slideCarriedFrom": null,
      "slideRewrite": null,
+     "slideParts": null,
+     "slideWindowEdge": null,
      "slideFreed": null
     }
    }
@@ -276,16 +278,16 @@
      "piece": 0,
      "pieces": 0,
      "prepare": null,
-     "assemblyFraction": 0.000630699738394469,
-     "iterations": 8602,
+     "assemblyFraction": 0.0005155940307304263,
+     "iterations": 8126,
      "assemblerThreads": 1,
-     "assemblies": 1184,
-     "solutions": 933,
+     "assemblies": 1121,
+     "solutions": 898,
      "disassembly": true,
-     "disasmCompleted": 933,
+     "disasmCompleted": 898,
      "disasmPending": 0,
      "disasmWorkers": 1,
-     "overall": 0.0005638809525407851,
+     "overall": 0.00046433176612481475,
      "overallKnown": true,
      "levelFraction": 0,
      "secondsLeft": null,
@@ -304,6 +306,8 @@
      "slideHalf": null,
      "slideCarriedFrom": null,
      "slideRewrite": null,
+     "slideParts": null,
+     "slideWindowEdge": null,
      "slideFreed": null
     }
    }
@@ -313,9 +317,9 @@
    "params": {
     "problem": "p3",
     "saved": 5,
-    "solutionsVersion": 1864,
-    "assemblies": 1184,
-    "solutions": 933
+    "solutionsVersion": 1794,
+    "assemblies": 1121,
+    "solutions": 898
    }
   },
   {
@@ -386,7 +390,7 @@
      "piece": 0,
      "pieces": 0,
      "prepare": null,
-     "assemblyFraction": 0.5001577138900757,
+     "assemblyFraction": 0.5001289248466492,
      "iterations": 0,
      "assemblerThreads": 1,
      "assemblies": 0,
@@ -414,6 +418,8 @@
      "slideHalf": null,
      "slideCarriedFrom": null,
      "slideRewrite": null,
+     "slideParts": null,
+     "slideWindowEdge": null,
      "slideFreed": null
     }
    }
@@ -423,7 +429,7 @@
    "params": {
     "problem": "p3",
     "saved": 0,
-    "solutionsVersion": 1866,
+    "solutionsVersion": 1796,
     "assemblies": 0,
     "solutions": 0
    }

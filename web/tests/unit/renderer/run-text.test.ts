@@ -59,6 +59,7 @@ function view(o: Partial<Mutable<RunView>> = {}): RunView {
     pickingUpMs: null,
     slidePhase: null,
     slideHalf: null,
+    slideStorage: null,
     previewShown: false,
     sel: -1,
     pager: null,
@@ -182,7 +183,7 @@ describe('run-text', () => {
     );
   });
 
-  it('says a search carried on in Efficiency mode, and the levels its switch writes again', () => {
+  it('says a search keeping only its newest moves, and the levels its switch writes again', () => {
     // carried on as the relaxed puzzle's from 104 + 104 moves: the move, and
     // the count's two kinds
     const record = running({
@@ -194,8 +195,9 @@ describe('run-text', () => {
       slideRewrite: null,
       slideCarriedFrom: [104, 104],
     });
-    expect(details(view({ sliding: true, family: 'sliding', record }))).toBe(
-      '212 moves deep, carried on in Efficiency mode from move 208. Scanned 141.00 billion arrangements: the board’s to move 208, the relaxed puzzle’s after it.',
+    const storage = { from: 208, relaxed: true, carried: true };
+    expect(details(view({ sliding: true, family: 'sliding', record, slideStorage: storage }))).toBe(
+      '212 moves deep, newest moves only (from move 208), as the relaxed puzzle. Scanned 141.00 billion arrangements: the board’s to move 208, the relaxed puzzle’s after it.',
     );
     // paused: the last run's progress still tells it
     const paused = { ...record, phase: 'none', state: 'paused' } as SolveRecord;
@@ -206,10 +208,11 @@ describe('run-text', () => {
           family: 'sliding',
           record: paused,
           problem: summary({ state: 'solving', searched: 141_000_000_000, searchDepth: 212 }),
+          slideStorage: storage,
         }),
       ),
     ).toBe(
-      '212 moves deep, carried on in Efficiency mode from move 208. Scanned 141.00 billion arrangements: the board’s to move 208, the relaxed puzzle’s after it.',
+      '212 moves deep, newest moves only (from move 208), as the relaxed puzzle. Scanned 141.00 billion arrangements: the board’s to move 208, the relaxed puzzle’s after it.',
     );
     // the switch writing the saved search's levels again
     const rewrite = { end: 'start' as const, level: 104, written: 0, levels: 10 };
@@ -228,7 +231,7 @@ describe('run-text', () => {
     expect(
       emptyText(view({ record: writing, pickingUpMs: 12_000, stateOf: () => 'assembling' })),
     ).toBe(
-      'Writing level 1 of 10 again (level 104 of the saved search’s start end)… 12 s\nBefore a search that kept every level goes on in Efficiency mode, its newest levels are read and written again in the keys of the new search. Deep in a big solve this can take hours.',
+      'Writing level 1 of 10 again (level 104 of the saved search’s start end)… 12 s\nBefore a search that kept every level goes on keeping only its newest moves, those levels are read and written again in the keys of the new search. Deep in a big solve this can take hours.',
     );
     // a progress recorded before the fields (the fake engine's): as before
     const older = running({
@@ -241,6 +244,53 @@ describe('run-text', () => {
     expect(details(view({ sliding: true, family: 'sliding', record: older }))).toBe(
       '58 moves deep. Scanned 5,000 arrangements.',
     );
+  });
+
+  it('tells a level made in parts and the window’s edge (stages 1 and 4), on the Details and status lines', () => {
+    const parts = {
+      end: 'start' as const,
+      level: 212,
+      parts: 3,
+      freeBytes: 1.2e9,
+      needBytes: 3.3e9,
+    };
+    const record = running({
+      stage: 'search',
+      searched: 5_000,
+      searchDepth: 211,
+      slidePhase: null,
+      slideHalf: null,
+      slideParts: parts,
+      slideWindowEdge: null,
+    });
+    const v = view({ sliding: true, family: 'sliding', record });
+    expect(details(v)).toBe(
+      '211 moves deep. Scanned 5,000 arrangements. Level 212 in 3 parts: the disk is tight (1.2 GB free, 3.3 GB needed at once).',
+    );
+    expect(statusLine(v)).toContain(' · level 212 in 3 parts: the disk is tight');
+    // a full search switched with a window of 4: its edge
+    const edge = running({
+      stage: 'search',
+      searched: 5_000,
+      searchDepth: 150,
+      slidePhase: null,
+      slideHalf: null,
+      slideParts: null,
+      slideWindowEdge: { window: 4, repeats: 0 },
+    });
+    const storage = { from: 140, relaxed: false };
+    const w = view({ sliding: true, family: 'sliding', record: edge, slideStorage: storage });
+    expect(details(w)).toBe(
+      '150 moves deep, newest moves only (from move 140). Scanned 5,000 arrangements. Keeping 4 levels at each end: no repeat at the window’s edge.',
+    );
+    expect(statusLine(w)).toContain(' · newest moves only (from move 140)');
+    expect(statusLine(w)).not.toContain('parts');
+    const seen = running({ ...edge.progress, slideWindowEdge: { window: 4, repeats: 2 } });
+    expect(details(view({ sliding: true, family: 'sliding', record: seen }))).toContain(
+      'Keeping 4 levels at each end: 2 repeats at the window’s edge, so a start with no solution might not end (the moves found are right).',
+    );
+    // not sliding: nothing of it
+    expect(statusLine(view({ slideStorage: storage }))).not.toContain('newest');
   });
 
   it('draws the tag and the empty scene', () => {

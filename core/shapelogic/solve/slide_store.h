@@ -1044,13 +1044,18 @@ struct SavedSide {
 // deletion was begun and written in the state before anything of it went
 // (0 until then): a deletion carried on after the program was killed tells
 // the whole of it, not what was left to delete, and one that had got to its
-// end before the state said so is still told.
+// end before the state said so is still told. `window`: 0 for a saved
+// search that keeps every level; of a search carried on as the relaxed
+// puzzle's from a ranked search with a window of levels (convertToWindow's
+// `fromWindow`; docs/PLAN_FINISHED/SLIDE-SWITCH-PLAN.md, stage 5), that
+// search's window, which it must still keep to be deleted.
 struct SavedSource {
   bool toFree = false;
   std::uint64_t searchKey = 0;
   unsigned int depth[2] = {0, 0};
   std::uint64_t visited = 0;
   std::uint64_t bytes = 0;
+  unsigned int window = 0;
 
   bool operator==(const SavedSource&) const = default;
 };
@@ -1112,6 +1117,14 @@ struct SavedSearch {
   // cuts are 0 where it was not: a window of the board's own keys); without
   // one, such a window's state is what it always was (BTSLSV03, 07, 06).
   SavedSource source;
+  // A search that keeps every level cut for Free Disk and Continue
+  // (SlideSettings::freeDisk; cutStateOf): its sides as they were but for
+  // the levels it keeps, which are only those a switch takes, no visited
+  // sets, and every offload folder it had (named still, so that a deletion
+  // finds them: removeSearchFolder). BTSLSV10. Only a switch takes it up
+  // (windowFromSaved, then convertToWindow): the level search refuses it.
+  // Read from the signature alone too (readState with `whole` false).
+  bool cutForSwitch = false;
 };
 
 // Which level of an end a saved file is (levelPath).
@@ -1207,7 +1220,8 @@ struct SourceFreed {
 // (docs/SLIDE-RELAXED-SWITCH-PLAN.md, stage 6b). Only what is still that
 // saved search as it was then is deleted: its state.bin is read, and must
 // be of the same problem, of the name recorded, a search that keeps every
-// level (no window, no meeting), as deep at each end and with as many
+// level (no window, no meeting; of a source with a window, SavedSource::
+// window, that window and no meeting), as deep at each end and with as many
 // arrangements visited as recorded. Anything else is kept, every file of
 // it: no state.bin, a damaged one, another problem's or start's search, one
 // with a window or a meeting, one carried on since. A state that could not
@@ -1264,9 +1278,10 @@ SourceEnd freeSourceTold(SlideSearch& search, std::uint64_t problemKey,
                          const std::function<void(const SavedSource&)>& record);
 
 // Whether the saved search `source` records for the problem `problemKey`
-// is still in its folder `dir` as a saved search that keeps every level,
-// carried on since or not: one a search made from it can still be given up
-// for (joinHalves' refusal).
+// is still in its folder `dir` as a saved search that keeps every level
+// (of a source with a window, that window), not met, carried on since or
+// not: one a search made from it can still be given up for (joinHalves'
+// refusal).
 bool savedSourceThere(const std::filesystem::path& dir, std::uint64_t problemKey,
                       const SavedSource& source);
 
@@ -1299,21 +1314,82 @@ struct WindowLevel {
 // level files it takes, the oldest first (by how far each lies below its
 // end's newest level, the start end's before the goal end's), with what
 // they take as they are and the largest of them.
+//
+// And what Free Disk and Continue frees before it (SlideSettings::freeDisk;
+// docs/PLAN_FINISHED/SLIDE-SWITCH-PLAN.md, item 2): the saved search's state
+// cut to those levels (`cut`: cutStateOf; the state as it is where it was
+// cut before, which is never cut again), the files of its folder and of its
+// folders in offload folders that the cut state does not name (`cutFiles`:
+// its visited sets, the levels below those taken, what else a search left
+// there; each with the bytes deleting it frees on the disk of `full`), and
+// those bytes in all (`cutBytes`: files with no other name; of an offload
+// folder only where it is on that disk, its own disk's otherwise, in
+// `cutAwayBytes`).
+struct CutFile {
+  std::filesystem::path file;
+  std::uint64_t bytes = 0;
+};
 struct WindowPlan {
   SavedSearch state;
   std::vector<WindowLevel> levels;
   std::uint64_t bytes = 0;
   std::uint64_t largest = 0;
+  // Of a plan from a search with a window of levels (planWindow's
+  // `fromWindow`): that window, for the record of it (SavedSource::window);
+  // 0 otherwise. Such a plan has no cut.
+  unsigned int sourceWindow = 0;
+  SavedSearch cut;
+  std::vector<CutFile> cutFiles;
+  std::uint64_t cutBytes = 0;
+  std::uint64_t cutAwayBytes = 0;
 };
 
 // The plan of convertToWindow for the saved search in `full`, nothing
 // written: `full`'s state.bin is read and its level files are looked at
-// (that they are there, and their sizes), no more. Refused as convertToWindow
-// says (Errc::InvalidArgument: not such a search; Errc::IoError: a level it
-// names is missing or cannot be looked at).
+// (that they are there, and their sizes), its folders listed, no more.
+// Refused as convertToWindow says (Errc::InvalidArgument: not such a search,
+// or one cut for a switch that keeps fewer levels than this one takes;
+// Errc::IoError: a level it names is missing or cannot be looked at).
+// `fromWindow` as convertToWindow's.
 Result<WindowPlan> planWindow(const std::filesystem::path& full, unsigned int window,
                               unsigned int wallLevels, std::uint64_t problemKey,
-                              std::uint64_t fullKey, std::uint64_t windowKey);
+                              std::uint64_t fullKey, std::uint64_t windowKey,
+                              bool fromWindow = false);
+
+// The state of the saved search `st` that keeps every level, cut to the
+// levels `levels` (planWindow's) take (SavedSearch::cutForSwitch): each
+// end's depth, newest level and the one before as they are, its kept levels
+// only those named among `levels` (with where each is), no visited sets,
+// every offload folder kept.
+SavedSearch cutStateOf(const SavedSearch& st, const std::vector<WindowLevel>& levels);
+
+// What Free Disk and Continue's cut did (cutForSwitch).
+struct SwitchCut {
+  // The cut state was written in this call (false where it was there
+  // before, or could not be written: `why`).
+  bool written = false;
+  // Files deleted, and the bytes that freed (WindowPlan's cutBytes, of the
+  // files deleted); files that could not be deleted, the first with why.
+  std::size_t deleted = 0;
+  std::uint64_t freed = 0;
+  std::size_t left = 0;
+  // A stop was asked for before every file was deleted: those left stay,
+  // for a later run to delete (or, before the state was written, nothing
+  // changed).
+  bool stopped = false;
+  std::string why;
+};
+
+// Free Disk and Continue's steps (2) and (3) on the saved search in `full`
+// planned as `plan` (planWindow): unless its state is cut already, the cut
+// state (plan.cut) written as its state.bin, synced and put in place before
+// anything goes; then each of plan.cutFiles deleted. `step` is told at each
+// step (SlideSearch::onCutStep) before the stop is looked at: once before
+// the state is written, once it is, before each file is deleted, and once
+// all are. A stop before the state is written leaves everything as it was;
+// a state that cannot be written leaves it so too (`why`).
+SwitchCut cutForSwitch(const std::filesystem::path& full, const WindowPlan& plan,
+                       const StopToken& stop, const std::function<void(SlideCutStep)>& step);
 
 // What convertToWindow put in the folder of the search with a window of
 // levels.
@@ -1417,12 +1493,23 @@ struct LevelRecode {
 // search made is to delete once it no longer needs it (SavedSearch::source:
 // `fullKey`, each end's depth and what it had visited); the state is then
 // BTSLSV08 whatever the keys. Nothing is deleted here.
+//
+// With `fromWindow` (and `wallLevels`; docs/PLAN_FINISHED/SLIDE-SWITCH-PLAN.md,
+// stage 5) the saved search in `full` is one with a window of levels, from
+// both ends with nested slides, its ends not met and not carried on as the
+// relaxed puzzle's: its window's levels are all it has, so each end takes
+// those (`wallLevels` no more than that window: with as many as the window
+// made, none below it, the wall is empty and the first level made is
+// looked up in the window's levels alone, with no guard), its counts are
+// carried on (the window edge's repeats too), and nothing of it is cut.
+// The source it is to delete (`freeFull`) records its window.
 Result<WindowConversion> convertToWindow(const std::filesystem::path& full,
                                          const std::filesystem::path& windowed,
                                          unsigned int window, std::uint64_t problemKey,
                                          std::uint64_t fullKey, std::uint64_t windowKey,
                                          bool copy, const LevelRecode& recode = {},
-                                         unsigned int wallLevels = 0, bool freeFull = false);
+                                         unsigned int wallLevels = 0, bool freeFull = false,
+                                         bool fromWindow = false);
 
 // The bytes of the files in `dir` that have another name as well (a hard
 // link to a file of another folder, convertToWindow): deleting them frees

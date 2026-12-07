@@ -180,11 +180,23 @@ const BASE = {
   ),
   slideOffloadMinFreeGB: int(0, 0, LIMITS.settings.slideOffloadMinFreeGB, 'slideOffloadMinFreeGB'),
   /**
-   * The engine's slideOffloadWhenFull (decision 0051): an Efficiency mode
-   * search whose cache disk is full moves its older moves to the offload
-   * folder instead of stopping (slower).
+   * The engine's slideOffloadWhenFull (decision 0051): a search keeping
+   * only its newest moves whose cache disk is full moves the older of them
+   * to the offload folder instead of stopping (slower).
    */
   slideOffloadWhenFull: bool(false),
+  /**
+   * A sliding solve with nested slides keeps only its newest moves from the
+   * first move (SlidingOptions.newestOnly; docs/PLAN_FINISHED/SLIDE-SWITCH-PLAN.md,
+   * "The model"): the storage of every new Solve, off by default.
+   */
+  slideNewestOnly: bool(false),
+  /**
+   * At a sliding search's disk stop, whether the Solver asks ("Cache Disk
+   * Full": Ask) or switches by itself to the default way on, Free Disk and
+   * Continue, where that has room (Switch by itself).
+   */
+  slideWhenFull: choice(['Ask', 'Switch by itself'], 'Ask'),
   /** The disk a saved stacking search may take, in GB; 0 automatic. */
   panexDiskGB: int(0, 0, LIMITS.settings.panexDiskGB, 'panexDiskGB'),
   /** The Solver type of a problem that stored none (not sliding or stacking): classic or crowell. */

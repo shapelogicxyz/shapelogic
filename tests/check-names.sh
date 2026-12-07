@@ -80,6 +80,7 @@ allow=(
   '*  BTSLSV07'      # and of a window of levels with levels in an offload folder (decision 0051)
   '*  BTSLSV08'      # and of a search carried on as the relaxed puzzle's from one that keeps every level
   '*  BTSLSV09'      # and of such a search whose two ends met
+  '*  BTSLSV10'      # and of one that keeps every level, cut for the switch to a window (Free Disk and Continue)
   # signatures the readers must refuse
   'tests/unit/*  BTSOLVE1'
   'tests/unit/*  BTSLKEY4'

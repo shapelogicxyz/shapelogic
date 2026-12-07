@@ -11,6 +11,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { ShapeSummary } from '../../../src/engine/api.generated.ts';
 import { newOrder } from '../../../src/renderer/shell/files-order.ts';
+import { choicesOf, DEFAULTS, setPrefs, validPrefs } from '../../../src/renderer/shell/prefs.ts';
 import {
   chipColor,
   fromHex,
@@ -23,10 +24,11 @@ import {
   normalize,
   readOptions,
   boxesShown,
-  continueMode,
+  freeDiskOptions,
   solveOptions,
-  withEfficiency,
   withOptimizedPaths,
+  withRelaxed,
+  withStorage,
   writeOptions,
 } from '../../../src/renderer/solver/settings.ts';
 import {
@@ -162,7 +164,8 @@ describe('the sliding options', () => {
         anyOrientation: false,
         mirroredOrientations: false,
         optimizedPaths: false,
-        efficiency: false,
+        relaxed: false,
+        newestOnly: false,
       },
     });
     expect(
@@ -174,47 +177,150 @@ describe('the sliding options', () => {
     expect(solveOptions(readOptions({}), DEFAULT_LIMITS).sliding).toBeUndefined();
   });
 
-  it('Efficiency mode: its box after optimized paths, stored, with nested slides only, and the mode of one Continue', () => {
+  it('Relaxed puzzle: its box after optimized paths, stored, grayed without nested slides or the board’s relaxed puzzle', () => {
     const o = readOptions({}, undefined, 'sliding');
-    expect(o.efficiency).toBe(false);
-    expect(boxesShown('sliding').slice(-2)).toEqual(['optimizedPaths', 'efficiency']);
-    expect(boxesShown('brick').includes('efficiency')).toBe(false);
+    expect(o.relaxed).toBe(false);
+    expect(o.newestOnly).toBe(false);
+    expect(boxesShown('sliding').slice(-2)).toEqual(['optimizedPaths', 'relaxed']);
+    expect(boxesShown('brick').includes('relaxed')).toBe(false);
+    // newest moves only is no box of the card (Settings ▸ Solver)
+    expect(boxesShown('sliding').includes('newestOnly')).toBe(false);
     // grayed without nested slides (its tick kept), and off for the search
-    const on = readOptions({ efficiency: true }, undefined, 'sliding');
-    expect(on.efficiency).toBe(true);
-    expect(normalize(on, null, 'sliding').disabled.has('efficiency')).toBe(true);
-    expect(solveOptions(on, DEFAULT_LIMITS, 'sliding').sliding?.efficiency).toBe(false);
-    const nested = { ...on, nestedSlides: true };
-    expect(normalize(nested, null, 'sliding').disabled.has('efficiency')).toBe(false);
-    expect(solveOptions(nested, DEFAULT_LIMITS, 'sliding').sliding?.efficiency).toBe(true);
-    expect(normalize(on, null, 'stacking').options.efficiency).toBe(false);
-    // stored with a sliding puzzle's problems only
-    expect(writeOptions(on, {}, 'sliding').efficiency).toBe(true);
-    expect('efficiency' in writeOptions(readOptions({}), {})).toBe(false);
-    // the mode a paused search was saved in, for one Continue
-    const run = solveOptions(nested, DEFAULT_LIMITS, 'sliding');
-    expect(withEfficiency(run, false).sliding?.efficiency).toBe(false);
-    expect(withEfficiency(run, true, true).sliding).toMatchObject({
-      efficiency: true,
+    const on = readOptions({ relaxed: true }, undefined, 'sliding');
+    expect(on.relaxed).toBe(true);
+    expect(normalize(on, null, 'sliding').disabled.has('relaxed')).toBe(true);
+    expect(solveOptions(on, DEFAULT_LIMITS, 'sliding').sliding?.relaxed).toBe(false);
+    const nested = { ...on, nestedSlides: true, optimizedPaths: true };
+    expect(normalize(nested, null, 'sliding').disabled.has('relaxed')).toBe(false);
+    // grayed where the board has no relaxed puzzle (sliding.gridAdvice), not while unknown
+    expect(normalize(nested, null, 'sliding', true, false).disabled.has('relaxed')).toBe(true);
+    expect(normalize(nested, null, 'sliding', true, true).disabled.has('relaxed')).toBe(false);
+    expect(normalize(nested, null, 'sliding', true, null).disabled.has('relaxed')).toBe(false);
+    expect(solveOptions(nested, DEFAULT_LIMITS, 'sliding').sliding).toMatchObject({
+      relaxed: true,
+      newestOnly: false,
+    });
+    expect(normalize(on, null, 'stacking').options.relaxed).toBe(false);
+    // stored with a sliding puzzle's problems only, the old box never written
+    const stored = writeOptions(nested, { efficiency: true }, 'sliding');
+    expect(stored.relaxed).toBe(true);
+    expect('efficiency' in stored).toBe(false);
+    expect('relaxed' in writeOptions(readOptions({}), {})).toBe(false);
+  });
+
+  it('read the old Efficiency mode box as the relaxed puzzle and newest moves only', () => {
+    // on a grid with nested slides: both
+    const grid = readOptions(
+      { efficiency: true, nestedSlides: true, optimizedPaths: true },
+      undefined,
+      'sliding',
+    );
+    expect(grid).toMatchObject({ relaxed: true, newestOnly: true });
+    expect(solveOptions(grid, DEFAULT_LIMITS, 'sliding').sliding).toMatchObject({
+      relaxed: true,
+      newestOnly: true,
+    });
+    expect(solveOptions(grid, DEFAULT_LIMITS, 'sliding').sliding?.efficiency).toBeUndefined();
+    // optimized paths off: Solve asks the type, the box chose its default only
+    const asked = readOptions({ efficiency: true, nestedSlides: true }, undefined, 'sliding');
+    expect(asked).toMatchObject({ relaxed: true, newestOnly: false });
+    // without nested slides it played no part
+    expect(readOptions({ efficiency: true }, undefined, 'sliding')).toMatchObject({
+      relaxed: false,
+      newestOnly: false,
+    });
+    // what was stored since wins
+    expect(
+      readOptions(
+        { efficiency: true, nestedSlides: true, optimizedPaths: true, relaxed: false },
+        undefined,
+        'sliding',
+      ),
+    ).toMatchObject({ relaxed: false, newestOnly: true });
+    // another puzzle type keeps none of it
+    expect(readOptions({ efficiency: true, nestedSlides: true }, undefined, 'brick').relaxed).toBe(
+      false,
+    );
+  });
+
+  it('keep only the newest moves from the first move by Settings ▸ Solver, and ask or switch when the disk fills', () => {
+    expect(DEFAULTS.slideNewestOnly).toBe(false);
+    expect(DEFAULTS.slideWhenFull).toBe('Ask');
+    expect(choicesOf('slideWhenFull')).toEqual(['Ask', 'Switch by itself']);
+    const nested = { ...readOptions({}, undefined, 'sliding'), nestedSlides: true };
+    try {
+      setPrefs({ slideNewestOnly: true });
+      expect(solveOptions(nested, DEFAULT_LIMITS, 'sliding').sliding?.newestOnly).toBe(true);
+      // without nested slides no search keeps a window
+      expect(
+        solveOptions(readOptions({}, undefined, 'sliding'), DEFAULT_LIMITS, 'sliding').sliding
+          ?.newestOnly,
+      ).toBe(false);
+      // the setting is not the problem's: its stored value stays off
+      expect(writeOptions(nested, {}, 'sliding').newestOnly).toBe(false);
+    } finally {
+      setPrefs({ ...DEFAULTS });
+    }
+    expect(solveOptions(nested, DEFAULT_LIMITS, 'sliding').sliding?.newestOnly).toBe(false);
+    // a choice not among them is not taken from a stored file
+    expect(validPrefs({ slideWhenFull: 'Never' }).slideWhenFull).toBeUndefined();
+    expect(validPrefs({ slideWhenFull: 'Switch by itself' }).slideWhenFull).toBe(
+      'Switch by itself',
+    );
+  });
+
+  it('send the storage and the switches of one run', () => {
+    const run = solveOptions(
+      { ...readOptions({}, undefined, 'sliding'), nestedSlides: true, optimizedPaths: true },
+      DEFAULT_LIMITS,
+      'sliding',
+    );
+    expect(withStorage(run, 'full').sliding).toMatchObject({ newestOnly: false });
+    expect('windowFromSaved' in (withStorage(run, 'full').sliding ?? {})).toBe(false);
+    expect(withStorage(run, 'newest').sliding).toMatchObject({ newestOnly: true });
+    expect('windowFromSaved' in (withStorage(run, 'newest').sliding ?? {})).toBe(false);
+    expect(withStorage(run, 'switch').sliding).toMatchObject({
+      newestOnly: true,
+      windowFromSaved: true,
+      freeDisk: true,
+    });
+    expect(withStorage(run, 'fromWindow').sliding).toMatchObject({
+      newestOnly: true,
       windowFromSaved: true,
     });
-    expect('windowFromSaved' in (withEfficiency(run, true).sliding ?? {})).toBe(false);
+    expect('freeDisk' in (withStorage(run, 'fromWindow').sliding ?? {})).toBe(false);
+    expect(withStorage(run, 'laterRelaxed').sliding).toMatchObject({
+      newestOnly: true,
+      windowFromSaved: true,
+      relaxedFromWindow: true,
+    });
+    // each run sets them anew: none carried over from another
+    const back = withStorage(withStorage(run, 'laterRelaxed'), 'newest').sliding ?? {};
+    expect('relaxedFromWindow' in back).toBe(false);
+    expect('windowFromSaved' in back).toBe(false);
     expect(
-      'windowFromSaved' in
-        (withEfficiency(withEfficiency(run, true, true), false, true).sliding ?? {}),
+      'efficiency' in
+        (withStorage({ ...run, sliding: { ...run.sliding, efficiency: true } }, 'full').sliding ??
+          {}),
     ).toBe(false);
+    // Free Disk and Continue: the type as the run had it, or Relaxed
+    expect(freeDiskOptions(run, false).sliding).toMatchObject({
+      relaxed: false,
+      newestOnly: true,
+      windowFromSaved: true,
+      freeDisk: true,
+    });
+    expect(freeDiskOptions(withRelaxed(run, true), false).sliding?.relaxed).toBe(true);
+    expect(freeDiskOptions(run, true).sliding).toMatchObject({
+      relaxed: true,
+      newestOnly: true,
+      windowFromSaved: true,
+      freeDisk: true,
+    });
     expect(run.sliding?.windowFromSaved).toBeUndefined();
     const brick = solveOptions(readOptions({}), DEFAULT_LIMITS);
-    expect(withEfficiency(brick, true)).toBe(brick);
-    // Continue: in the mode the paused search was saved in, whatever the box
-    // says; one saved with it off asked about with the box on
-    for (const box of [false, true]) {
-      expect(continueMode('efficiency', box)).toBe('efficiency');
-      expect(continueMode('window', box)).toBe('window');
-      expect(continueMode('none', box)).toBe('asIs');
-    }
-    expect(continueMode('full', false)).toBe('off');
-    expect(continueMode('full', true)).toBe('ask');
+    expect(withStorage(brick, 'switch')).toBe(brick);
+    expect(withRelaxed(brick, true)).toBe(brick);
   });
 
   it('use optimized paths only when asked: the stored box, or one solve', () => {
@@ -282,6 +388,20 @@ describe('the sliding options', () => {
     expect(shortCount(23_534_000_000)).toBe('23.53 billion');
     expect(slidingDetails(12_345, 7)).toBe('7 moves deep. Scanned 12,345 arrangements.');
     expect(slidingDetails(5, 0)).toBe('Scanned 5 arrangements.');
+    // a search keeping only its newest moves says so
+    expect(slidingDetails(12_345, 150, { from: 140, relaxed: false })).toBe(
+      '150 moves deep, newest moves only (from move 140). Scanned 12,345 arrangements.',
+    );
+    expect(slidingDetails(12_345, 150, { from: 0, relaxed: true })).toBe(
+      '150 moves deep, newest moves only (from the first move), as the relaxed puzzle. Scanned 12,345 arrangements.',
+    );
+    expect(slidingDetails(12_345, 150, { from: null, relaxed: false })).toBe(
+      '150 moves deep, newest moves only. Scanned 12,345 arrangements.',
+    );
+    // carried on as the relaxed puzzle's: its count of both
+    expect(slidingDetails(12_345, 215, { from: 208, relaxed: true, carried: true })).toBe(
+      '215 moves deep, newest moves only (from move 208), as the relaxed puzzle. Scanned 12,345 arrangements: the board’s to move 208, the relaxed puzzle’s after it.',
+    );
   });
 
   it('say, as a search is paused, what keeps it from stopping at once', () => {
@@ -339,6 +459,9 @@ describe('the sliding options', () => {
     );
     expect(savedDetails('sliding', 5, 0, 0, true)).toBe(slidingDetails(5, 0));
     expect(savedDetails('sliding', 0, 0, 0, true)).toBe('');
+    expect(savedDetails('sliding', 5, 31, 0, true, { from: 20, relaxed: false })).toBe(
+      slidingDetails(5, 31, { from: 20, relaxed: false }),
+    );
   });
 
   it('name the solver of a search under way', () => {

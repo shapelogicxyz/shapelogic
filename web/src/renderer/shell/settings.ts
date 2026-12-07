@@ -331,7 +331,7 @@ const SET: readonly Page[] = [
       },
       {
         t: 'Offload folder',
-        d: 'A folder on another disk, a NAS or an external drive say, for the older moves of the sliding searches, so that the cache folder’s disk keeps its room for the moves a search is working on. A search that keeps every move (Efficiency mode off) moves the moves it keeps only to trace its solution back there once they are 4 moves old: copied, checked, then deleted from the cache folder. What a search compares against stays in the cache folder, so a slow network costs little: a 1 Gb network carries many times what a search writes. When the cache folder’s disk is short, the search waits for the moves to catch up. At the end the solution is traced back through the moves there, which takes a while over a network. A paused search remembers where each move is: Continue reads them there, and while the folder is not connected it waits, kept, until it is. Efficiency mode keeps no older moves, so nothing goes there. Choose Folder… makes a ShapeLogic folder in the folder you choose; Turn Off keeps what is there for the searches that moved it. How much it may take is under Solver ▸ Disk space. The Cache Manager lists and deletes what it holds with its search.',
+        d: 'A folder on another disk, a NAS or an external drive say, for the older moves of the sliding searches, so that the cache folder’s disk keeps its room for the moves a search is working on. A search that keeps every move moves the moves it keeps only to trace its solution back there once they are 4 moves old: copied, checked, then deleted from the cache folder. What a search compares against stays in the cache folder, so a slow network costs little: a 1 Gb network carries many times what a search writes. When the cache folder’s disk is short, the search waits for the moves to catch up. At the end the solution is traced back through the moves there, which takes a while over a network. A paused search remembers where each move is: Continue reads them there, and while the folder is not connected it waits, kept, until it is. A search that keeps only its newest moves has no older moves to move there while the cache folder’s disk has room (see Solver ▸ Use it when the cache disk is full). Choose Folder… makes a ShapeLogic folder in the folder you choose; Turn Off keeps what is there for the searches that moved it. How much it may take is under Solver ▸ Disk space. The Cache Manager lists and deletes what it holds with its search.',
         type: 'offload',
         when: () => offloadInfo !== null,
       },
@@ -528,7 +528,7 @@ const SET: readonly Page[] = [
       {
         k: 'slideOffloadWhenFull',
         t: 'Use it when the cache disk is full',
-        d: 'With Efficiency mode, a sliding search keeps only its newest moves, and reads all of them at every move, so none goes to the offload folder while the cache folder’s disk has room. On: when that disk has no room for the next move, the older of them go to the offload folder and are read there, and the search goes on, slower (about 1.5 to 2 times over a 1 Gb network share; little slower on a fast drive). Off: the search stops, saved, and the Solver offers this then.',
+        d: 'A sliding search that keeps only its newest moves reads all of them at every move, so none goes to the offload folder while the cache folder’s disk has room. On: when that disk has no room for the next move, the older of them go to the offload folder and are read there, and the search goes on, slower (about 1.5 to 2 times over a 1 Gb network share; little slower on a fast drive). Off: the search stops, saved, and the Solver offers this then.',
         type: 'sw',
         when: () => offloadOn(),
       },
@@ -540,6 +540,21 @@ const SET: readonly Page[] = [
         steps: () => DISK_GB,
         label: (v) => (v === 0 ? 'Automatic' : gbText(v)),
         ticks: true,
+      },
+      {
+        k: 'slideWhenFull',
+        t: 'When the disk fills',
+        d: 'What a sliding search that keeps every move does when the cache folder’s disk has no room for its next move, even made in parts. Ask (the default): it stops, saved, and the Solver asks how to go on (Cache Disk Full): with the offload folder where it helps, by Free Disk and Continue, which goes on from there keeping only the newest moves and deletes the older ones (the solution has as many moves, but a start with no solution may never end), or as the relaxed puzzle where the board has one. Switch by itself: Free Disk and Continue is made without asking where it has the room; else the Solver asks.',
+        type: 'seg',
+        group: 'Sliding searches',
+        only: SLIDING,
+      },
+      {
+        k: 'slideNewestOnly',
+        t: 'Keep only the newest moves from the first move',
+        d: 'A new Solve of a sliding puzzle with Allow Nested Slides keeps only its newest moves from the first move: 3 at each end with optimized paths, 4 for a full search, in far less disk. The solution has as many moves as keeping every move would find, but a start with no solution may never end, and the path is found in two more small searches once the two ends meet. Off (the default), a search keeps every move while there is room, and its disk stop offers to go on keeping only the newest moves from there, which costs little: so turn this on only for a search known to be very long. A paused search goes on as it was saved, whatever this says.',
+        type: 'sw',
+        only: SLIDING,
       },
     ],
   },
@@ -960,23 +975,6 @@ export async function useOffloadWhenFull(): Promise<void> {
   }
   if (store !== null) {
     await store.setEngineSettings({ slideOffloadWhenFull: true });
-  }
-}
-
-/**
- * Holds the cache folder's disk by the free space left (Sliding disk limit
- * ▸ Free space, as the settings dialog's choice sets it), resolved once the
- * engine has it: the Solver's question when Continue in Efficiency mode
- * has no room for the levels it writes again under the disk limit chosen.
- */
-export async function useCacheFreeSpace(): Promise<void> {
-  const c = diskLimitChange(CACHE_DISK, 'Free space');
-  setPrefs(c);
-  if (settingsOpen()) {
-    renderSettings();
-  }
-  if (store !== null) {
-    await store.setEngineSettings(engineSettingsOf(c));
   }
 }
 

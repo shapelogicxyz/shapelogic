@@ -125,7 +125,10 @@ Reply solveStatus(State& s, Params& p) {
                                                 {"freeBytes", diskStop->freeBytes},
                                                 {"byLimit", diskStop->byLimit},
                                                 {"movableBytes", diskStop->movableBytes},
-                                                {"offload", diskStop->offloadHelps}}
+                                                {"offload", diskStop->offloadHelps},
+                                                {"freeDisk", freeDiskJson(diskStop->freeDisk)},
+                                                {"freeDiskRelaxed",
+                                                 freeDiskJson(diskStop->freeDiskRelaxed)}}
                                          : Json(nullptr)}};
 }
 

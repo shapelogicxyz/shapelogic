@@ -10,11 +10,13 @@
 #include "shapelogic/base/binary_io.h"
 #include "shapelogic/base/error.h"
 #include "shapelogic/base/fnv1a.h"
+#include "shapelogic/base/system.h"
 #include "shapelogic/grid/voxel.h"
 #include "shapelogic/io/gzip_file.h"
 #include "shapelogic/model/problem.h"
 #include "shapelogic/model/puzzle.h"
 #include "shapelogic/model/slide_marks.h"
+#include "shapelogic/solve/slide_offload.h"
 
 #include <algorithm>
 #include <array>
@@ -25,6 +27,7 @@
 #include <istream>
 #include <optional>
 #include <ostream>
+#include <set>
 #include <string>
 #include <system_error>
 #include <utility>
@@ -114,6 +117,15 @@ constexpr std::array<char, 8> kStateMagicCarried = {'B', 'T', 'S', 'L', 'S', 'V'
 // of its own rather than take the moves at the meeting for the relaxed
 // puzzle's fewest, which its halves would be held to.
 constexpr std::array<char, 8> kStateMagicCarriedMet = {'B', 'T', 'S', 'L', 'S', 'V', '0', '9'};
+// A search that keeps every level cut for Free Disk and Continue
+// (SavedSearch::cutForSwitch; docs/PLAN_FINISHED/SLIDE-SWITCH-PLAN.md, item 2):
+// written as BTSLSV01 is up to the sides, which name only the levels a
+// switch takes besides each end's newest two; no visited sets; then the
+// offload folders as BTSLSV05 has them, here a count that may be 0 with
+// nothing after it. A name of its own, so that a build from before takes the
+// state for none of its own rather than carry it on as a search that keeps
+// every level, whose levels and visited sets are gone.
+constexpr std::array<char, 8> kStateMagicCut = {'B', 'T', 'S', 'L', 'S', 'V', '1', '0'};
 // The most levels a wall is taken to have: more is a damaged file.
 constexpr std::uint32_t kMaxWallLevels = 4096;
 // The longest offload folder's path a state holds: more is a damaged file.
@@ -175,18 +187,30 @@ bool madeFromSaved(const SavedSearch& st) {
 // BTSLSV08 and BTSLSV09 hold it: the last thing in the state, and only
 // when there is one. A byte of 1, then its name, its ends' depths and what
 // it had visited; once its deletion is begun a byte of 2 in place of the 1,
-// and after those the bytes the deletion frees (SavedSource::bytes).
+// and after those the bytes the deletion frees (SavedSource::bytes). A saved
+// search with a window of levels (SavedSource::window) is a byte of 3, or of
+// 4 once its deletion is begun, and its window after what it had visited.
 constexpr std::uint8_t kSourceToFree = 1;
 constexpr std::uint8_t kSourceBegun = 2;
+constexpr std::uint8_t kSourceWindowToFree = 3;
+constexpr std::uint8_t kSourceWindowBegun = 4;
 
 void putSource(std::ostream& out, const SavedSource& source) {
   if (source.toFree) {
-    put(out, source.bytes != 0 ? kSourceBegun : kSourceToFree);
+    const bool begun = source.bytes != 0;
+    if (source.window != 0) {
+      put(out, begun ? kSourceWindowBegun : kSourceWindowToFree);
+    } else {
+      put(out, begun ? kSourceBegun : kSourceToFree);
+    }
     put(out, source.searchKey);
     put(out, static_cast<std::uint32_t>(source.depth[0]));
     put(out, static_cast<std::uint32_t>(source.depth[1]));
     put(out, source.visited);
-    if (source.bytes != 0) {
+    if (source.window != 0) {
+      put(out, static_cast<std::uint32_t>(source.window));
+    }
+    if (begun) {
       put(out, source.bytes);
     }
   }
@@ -228,14 +252,24 @@ bool getSource(std::istream& in, SavedSource& source) {
   get(in, start);
   get(in, goal);
   get(in, source.visited);
-  if (in && toFree == kSourceBegun) {
+  const bool windowed = toFree == kSourceWindowToFree || toFree == kSourceWindowBegun;
+  if (in && windowed) {
+    std::uint32_t window = 0;
+    get(in, window);
+    if (!in || window < kSlideMinWindow) {
+      return false;
+    }
+    source.window = window;
+  }
+  if (in && (toFree == kSourceBegun || toFree == kSourceWindowBegun)) {
     // (a deletion begun frees something: its state at least)
     get(in, source.bytes);
     if (source.bytes == 0) {
       return false;
     }
   }
-  if (!in || (toFree != kSourceToFree && toFree != kSourceBegun) ||
+  if (!in ||
+      (toFree != kSourceToFree && toFree != kSourceBegun && !windowed) ||
       in.peek() != std::istream::traits_type::eof()) {
     return false;
   }
@@ -348,8 +382,10 @@ std::string sourceText(const SavedSource& source) {
   }
   return "; made from the saved search " + folderName(source.searchKey) + " (" +
          std::to_string(source.depth[0]) + " + " + std::to_string(source.depth[1]) +
-         " moves deep, " + std::to_string(source.visited) +
-         " arrangements visited), which is still to be deleted" +
+         " moves deep, " + std::to_string(source.visited) + " arrangements visited" +
+         (source.window != 0 ? ", a window of " + std::to_string(source.window) + " levels"
+                             : std::string()) +
+         "), which is still to be deleted" +
          (source.bytes != 0 ? " (its deletion begun: " + std::to_string(source.bytes) + " bytes)"
                             : std::string());
 }
@@ -456,6 +492,10 @@ std::string savedText(const SavedSearch& st) {
         .append("=")
         .append(st.offloadDirs[k]);
   }
+  if (st.cutForSwitch) {
+    t.append("; cut for a switch to newest moves only (Free Disk and Continue): it keeps only the "
+             "levels the switch takes, and only a switch carries it on");
+  }
   return t.append(sourceText(st.source));
 }
 
@@ -474,12 +514,15 @@ std::string folderText(const std::filesystem::path& dir) {
 bool writeState(const std::filesystem::path& dir, const SavedSearch& st) {
   const Result<void> written = io::writeFileStreamed(dir / "state.bin", [&](std::ostream& out) {
     const bool window = st.window != 0;
-    const bool bothNested = !window && st.nested && st.bidirectional;
+    // (only a search that keeps every level is cut)
+    const bool cut = st.cutForSwitch && !window && !st.met;
+    const bool bothNested = !window && !cut && st.nested && st.bidirectional;
     // (a meeting names no level)
     const bool offloaded = !st.met && anyOffloaded(st);
-    const bool carried = !st.met && madeFromSaved(st);
+    const bool carried = !st.met && !cut && madeFromSaved(st);
     const bool carriedMet = st.met && madeFromSaved(st);
-    out.write(carriedMet               ? kStateMagicCarriedMet.data()
+    out.write(cut                      ? kStateMagicCut.data()
+              : carriedMet             ? kStateMagicCarriedMet.data()
               : st.met                 ? kStateMagicMet.data()
               : carried                ? kStateMagicCarried.data()
               : window && offloaded    ? kStateMagicWindowOffload.data()
@@ -573,6 +616,16 @@ bool writeState(const std::filesystem::path& dir, const SavedSearch& st) {
       }
       return static_cast<bool>(out);
     }
+    if (cut) {
+      // no visited sets; every offload folder it had (a count that may be 0),
+      // where each level kept is
+      if (st.offloadDirs.empty()) {
+        put(out, std::uint32_t{0});
+      } else {
+        putOffload();
+      }
+      return static_cast<bool>(out);
+    }
     put(out, static_cast<std::uint32_t>(st.visitedSets.size()));
     for (const std::string& name : st.visitedSets) {
       putString(out, name);
@@ -608,10 +661,12 @@ bool readStateFile(const std::filesystem::path& file, const std::filesystem::pat
   const bool carriedMet = magic == kStateMagicCarriedMet;
   const bool met = magic == kStateMagicMet || metBefore || carriedMet;
   const bool window = magic == kStateMagicWindow || met || windowOffloaded || carried;
-  if (!in || (magic != kStateMagic && !bothNested && !window && !offloaded)) {
+  const bool cut = magic == kStateMagicCut;
+  if (!in || (magic != kStateMagic && !bothNested && !window && !offloaded && !cut)) {
     return false;
   }
   st.met = met;
+  st.cutForSwitch = cut;
   get(in, st.problemKey);
   get(in, st.searchKey);
   if (!whole) {
@@ -721,8 +776,13 @@ bool readStateFile(const std::filesystem::path& file, const std::filesystem::pat
       }
     }
   }
+  if (cut) {
+    // (a cut state names none)
+    st.visitedSets.clear();
+    st.goalVisitedSets.clear();
+  }
   for (std::vector<std::string>* sets : {&st.visitedSets, &st.goalVisitedSets}) {
-    if (window || (sets == &st.goalVisitedSets && !bothNested)) {
+    if (window || cut || (sets == &st.goalVisitedSets && !bothNested)) {
       break;
     }
     std::uint32_t n = 0;
@@ -770,10 +830,11 @@ bool readStateFile(const std::filesystem::path& file, const std::filesystem::pat
   }
   st.offloadDirs.clear();
   std::uint32_t dirs = 0;
-  if (offloaded || carried) {
+  if (offloaded || carried || cut) {
     get(in, dirs);
-    // (a carried-on search's state has the count with or without folders)
-    if (!in || (dirs == 0 && !carried) || dirs > kMaxOffloadDirs) {
+    // (a carried-on search's state has the count with or without folders,
+    // and so has a cut one)
+    if (!in || (dirs == 0 && !carried && !cut) || dirs > kMaxOffloadDirs) {
       return false;
     }
   }
@@ -816,7 +877,7 @@ bool readStateFile(const std::filesystem::path& file, const std::filesystem::pat
     return false;
   }
   return static_cast<bool>(in) && st.interval != 0 &&
-         (window || bothNested == (st.nested && st.bidirectional));
+         (window || cut || bothNested == (st.nested && st.bidirectional));
 }
 
 std::filesystem::path storedPath(const std::filesystem::path& dir, const SavedSearch& st, int side,
@@ -1043,9 +1104,21 @@ SourceFreed freeSavedSource(const std::filesystem::path& dir, std::uint64_t prob
   if (st.problemKey != problemKey || st.searchKey != source.searchKey) {
     return ended(SourceEnd::Kept, "it holds the saved search of another problem or start");
   }
-  if (st.met || st.window != 0) {
+  if (source.window == 0 && (st.met || st.window != 0)) {
     return ended(SourceEnd::Kept,
                  "the search in it keeps a window of levels: it is not one that keeps every level");
+  }
+  // (a search with a window of levels the search was made from: stage 5)
+  if (st.met) {
+    return ended(SourceEnd::Kept, "the two ends of the search in it have met since");
+  }
+  if (st.window != source.window) {
+    return ended(SourceEnd::Kept,
+                 "the search in it keeps " +
+                     (st.window == 0 ? std::string("every level")
+                                     : "a window of " + std::to_string(st.window) + " levels") +
+                     ", not the window of " + std::to_string(source.window) +
+                     " the search was made from");
   }
   if (st.side[0].depth != source.depth[0] || st.side[1].depth != source.depth[1] ||
       st.visited != source.visited) {
@@ -1135,7 +1208,7 @@ bool savedSourceThere(const std::filesystem::path& dir, std::uint64_t problemKey
                       const SavedSource& source) {
   SavedSearch st;
   return source.toFree && readState(dir, st, true) && st.problemKey == problemKey &&
-         st.searchKey == source.searchKey && !st.met && st.window == 0;
+         st.searchKey == source.searchKey && !st.met && st.window == source.window;
 }
 
 SourceEnd freeSourceTold(SlideSearch& search, std::uint64_t problemKey,
@@ -1199,6 +1272,12 @@ SourceEnd freeSourceTold(SlideSearch& search, std::uint64_t problemKey,
   told.folder = dir;
   told.bytes = freed.bytes;
   told.why = freed.why;
+  told.window = source.window;
+  // (the later relaxed switch's source keeps its window's levels alone)
+  const std::string kept =
+      source.window == 0 ? std::string("which kept every level")
+                         : "which kept only its newest " + std::to_string(source.window) +
+                               " levels at each end";
   switch (freed.end) {
     case SourceEnd::Held:
       return stopHeld();
@@ -1211,7 +1290,7 @@ SourceEnd freeSourceTold(SlideSearch& search, std::uint64_t problemKey,
       // a run before this one deleted it to its end and was over (killed)
       // before the search's state said so: told now, once
       told.deleted = true;
-      tell(LogLevel::Info, "The saved search in " + dir + ", which kept every level, is deleted (" +
+      tell(LogLevel::Info, "The saved search in " + dir + ", " + kept + ", is deleted (" +
                                bytesText(freed.bytes) + " freed): the search made from it in " +
                                here.string() + " no longer needs it, " + having +
                                " A run before this one deleted it, and ended before the search's "
@@ -1247,7 +1326,7 @@ SourceEnd freeSourceTold(SlideSearch& search, std::uint64_t problemKey,
     case SourceEnd::Deleted:
       told.deleted = true;
       // (levels of it in an offload folder that is not connected stay there)
-      tell(LogLevel::Info, "The saved search in " + dir + ", which kept every level, is deleted (" +
+      tell(LogLevel::Info, "The saved search in " + dir + ", " + kept + ", is deleted (" +
                                bytesText(freed.bytes) + " freed): the search made from it in " +
                                here.string() + " no longer needs it, " + having +
                                (freed.why.empty() ? std::string() : " But " + freed.why + "."));
@@ -1279,13 +1358,89 @@ std::vector<std::filesystem::path> cutShortFolders(const std::filesystem::path& 
   return out;
 }
 
+namespace {
+
+// The files of the saved search in `full` that plan.cut does not name, with
+// the bytes deleting each frees on the disk of `full` (WindowPlan): in its
+// folder every file but its state.bin and the levels named there (never a
+// folder); in its folders in offload folders the files the search writes
+// there (isOffloadName) but the levels named there. A file with another
+// name (a link a search made from it holds) frees nothing; an offload
+// folder on another disk frees that disk (cutAwayBytes), and one that
+// cannot be found holds nothing to delete for now. The oldest names first,
+// so that a stop among them leaves the newest.
+void cutFilesOf(const std::filesystem::path& full, WindowPlan& plan) {
+  const SavedSearch& cut = plan.cut;
+  const std::size_t dirs = cut.offloadDirs.size();
+  // the names each folder keeps: 0 the search's own, k the offload folder k
+  std::vector<std::set<std::string>> keep(dirs + 1);
+  keep[0].insert("state.bin");
+  const auto kept = [&](const std::string& name, std::uint32_t at) {
+    if (!name.empty()) {
+      keep[at <= dirs ? at : 0].insert(name);
+    }
+  };
+  for (const SavedSide& s : cut.side) {
+    kept(s.prev, s.prevAt);
+    kept(s.cur, s.curAt);
+    for (std::size_t k = 0; k < s.stored.size(); k++) {
+      kept(s.stored[k].second, k < s.storedAt.size() ? s.storedAt[k] : 0);
+    }
+  }
+  // (what a file frees: its bytes where no other name holds them)
+  const auto freed = [](const std::filesystem::directory_entry& e) -> std::uint64_t {
+    std::error_code ec;
+    if (!e.is_regular_file(ec) || e.is_symlink(ec) || e.hard_link_count(ec) != 1 || ec) {
+      return 0;
+    }
+    const std::uintmax_t n = e.file_size(ec);
+    return ec ? 0 : n;
+  };
+  std::vector<CutFile> files;
+  std::error_code ec;
+  for (const auto& e : std::filesystem::directory_iterator(full, ec)) {
+    std::error_code look;
+    const std::filesystem::file_status there = e.symlink_status(look);
+    if (keep[0].contains(e.path().filename().string()) || std::filesystem::is_directory(there)) {
+      continue;
+    }
+    const std::uint64_t bytes = freed(e);
+    plan.cutBytes += bytes;
+    files.push_back(CutFile{e.path(), bytes});
+  }
+  for (std::size_t k = 0; k < dirs; k++) {
+    const std::filesystem::path away(cut.offloadDirs[k]);
+    const bool sameOne = sameDisk(away, full).value_or(false);
+    std::error_code awayEc;
+    for (const auto& e : std::filesystem::directory_iterator(away, awayEc)) {
+      const std::string name = e.path().filename().string();
+      std::error_code look;
+      if (!isOffloadName(name) || keep[k + 1].contains(name) || !e.is_regular_file(look)) {
+        continue;
+      }
+      const std::uint64_t bytes = freed(e);
+      (sameOne ? plan.cutBytes : plan.cutAwayBytes) += bytes;
+      files.push_back(CutFile{e.path(), sameOne ? bytes : 0});
+    }
+  }
+  std::ranges::sort(files, [](const CutFile& a, const CutFile& b) {
+    return a.file.filename() != b.file.filename() ? a.file.filename() < b.file.filename()
+                                                  : a.file < b.file;
+  });
+  plan.cutFiles = std::move(files);
+}
+
+}  // namespace
+
 Result<WindowPlan> planWindow(const std::filesystem::path& full, unsigned int window,
                               unsigned int wallLevels, std::uint64_t problemKey,
-                              std::uint64_t fullKey, std::uint64_t windowKey) {
+                              std::uint64_t fullKey, std::uint64_t windowKey, bool fromWindow) {
   const auto refuse = [&](const std::string& why) {
     return fail(Errc::InvalidArgument, "the saved search in " + full.string() + " " + why);
   };
   SL_ASSERT(window >= kSlideMinWindow);
+  // (a search with a window is carried on only as the relaxed puzzle's)
+  SL_ASSERT(!fromWindow || wallLevels != 0);
   SavedSearch st;
   if (!readState(full, st, true)) {
     return refuse("could not be read: its state.bin is missing, damaged, or of another version");
@@ -1293,7 +1448,19 @@ Result<WindowPlan> planWindow(const std::filesystem::path& full, unsigned int wi
   if (st.problemKey != problemKey || st.searchKey != fullKey) {
     return refuse("is the saved search of another problem or start");
   }
-  if (st.met || st.window != 0) {
+  if (fromWindow) {
+    // a search with a window of levels, not met, not carried on as the
+    // relaxed puzzle's: its window's levels are all there is to take
+    if (st.met) {
+      return refuse("has met its two ends: there is nothing left to carry on");
+    }
+    if (st.window == 0) {
+      return refuse("keeps every level: it is not one with a window of levels");
+    }
+    if (anyCut(st)) {
+      return refuse("is carried on as the relaxed puzzle's already");
+    }
+  } else if (st.met || st.window != 0) {
     return refuse("keeps a window of levels already");
   }
   if (!st.nested) {
@@ -1320,8 +1487,10 @@ Result<WindowPlan> planWindow(const std::filesystem::path& full, unsigned int wi
   w.bidirectional = true;
   w.window = window;
   // (the search that kept every level looked its repeats up in all of
-  // them: none was found at the edge of a window)
-  w.windowEdgeRepeats = 0;
+  // them: none was found at the edge of a window; one with a window carries
+  // its count on, as it does the arrangements visited)
+  w.windowEdgeRepeats = fromWindow ? st.windowEdgeRepeats : 0;
+  plan.sourceWindow = fromWindow ? st.window : 0;
   // each level's file where it is: in the folder, or one the search moved
   // to the offload folder (decision 0050), taken from there
   const auto take = [&](int side, unsigned int level, const std::string& name,
@@ -1351,7 +1520,10 @@ Result<WindowPlan> planWindow(const std::filesystem::path& full, unsigned int wi
           s.stored, [&](const std::pair<unsigned int, std::string>& e) { return e.first == level; });
       if (it == s.stored.end() || it->second.empty()) {
         return refuse("does not keep level " + std::to_string(level) + " of " + end + " (" +
-                      std::to_string(s.depth) + " moves deep)");
+                      std::to_string(s.depth) + " moves deep)" +
+                      (st.cutForSwitch ? ": it was cut to free its disk for a switch that takes "
+                                         "fewer levels"
+                                       : ""));
       }
       // below the window: a level of the wall
       const bool wall = level + window <= s.depth;
@@ -1395,7 +1567,88 @@ Result<WindowPlan> planWindow(const std::filesystem::path& full, unsigned int wi
     plan.bytes += bytes;
     plan.largest = std::max<std::uint64_t>(plan.largest, bytes);
   }
+  // What Free Disk and Continue would delete first: what the cut state does
+  // not name (a state cut before is never cut again: only what it does not
+  // name is left to delete). A search with a window is never cut: it keeps
+  // nothing the switch does not take.
+  if (!fromWindow) {
+    plan.cut = st.cutForSwitch ? st : cutStateOf(st, plan.levels);
+    cutFilesOf(full, plan);
+  }
   return plan;
+}
+
+SavedSearch cutStateOf(const SavedSearch& st, const std::vector<WindowLevel>& levels) {
+  SavedSearch out = st;
+  out.cutForSwitch = true;
+  out.visitedSets.clear();
+  out.goalVisitedSets.clear();
+  for (SavedSide& s : out.side) {
+    std::vector<std::pair<unsigned int, std::string>> stored;
+    std::vector<std::uint32_t> at;
+    for (std::size_t k = 0; k < s.stored.size(); k++) {
+      // (a level's file is taken once, whichever end names it first)
+      if (std::ranges::any_of(levels,
+                              [&](const WindowLevel& l) { return l.name == s.stored[k].second; })) {
+        stored.push_back(s.stored[k]);
+        at.push_back(k < s.storedAt.size() ? s.storedAt[k] : 0);
+      }
+    }
+    s.stored = std::move(stored);
+    s.storedAt = s.storedAt.empty() ? std::vector<std::uint32_t>{} : std::move(at);
+  }
+  return out;
+}
+
+SwitchCut cutForSwitch(const std::filesystem::path& full, const WindowPlan& plan,
+                       const StopToken& stop, const std::function<void(SlideCutStep)>& step) {
+  SwitchCut out;
+  const auto tell = [&](SlideCutStep s) {
+    if (step) {
+      step(s);
+    }
+  };
+  SavedSearch now;
+  if (!readState(full, now, false) || !now.cutForSwitch) {
+    tell(SlideCutStep::Checked);
+    // the last look at the stop before the stroke that makes it a cut search
+    if (stop.stopRequested()) {
+      out.stopped = true;
+      return out;
+    }
+    // (written beside, synced, then put in place with the folder synced:
+    // from here on, and only from here, it is a cut search)
+    if (!writeState(full, plan.cut)) {
+      out.why = "its state.bin could not be written again as the state of a search cut for the "
+                "switch";
+      return out;
+    }
+    out.written = true;
+    tell(SlideCutStep::Written);
+  }
+  for (std::size_t k = 0; k < plan.cutFiles.size(); k++) {
+    const CutFile& f = plan.cutFiles[k];
+    tell(SlideCutStep::Deleting);
+    if (stop.stopRequested()) {
+      out.stopped = true;
+      return out;
+    }
+    std::error_code ec;
+    const bool removed = std::filesystem::remove(f.file, ec);
+    if (ec) {
+      std::error_code look;
+      if (std::filesystem::exists(std::filesystem::symlink_status(f.file, look))) {
+        if (out.left++ == 0) {
+          out.why = f.file.string() + " could not be deleted: " + ec.message();
+        }
+        continue;
+      }
+    }
+    out.deleted += removed ? 1 : 0;
+    out.freed += removed ? f.bytes : 0;
+  }
+  tell(SlideCutStep::Deleted);
+  return out;
 }
 
 namespace {
@@ -1439,7 +1692,8 @@ Result<WindowConversion> convertToWindow(const std::filesystem::path& full,
                                          unsigned int window, std::uint64_t problemKey,
                                          std::uint64_t fullKey, std::uint64_t windowKey,
                                          bool copy, const LevelRecode& recode,
-                                         unsigned int wallLevels, bool freeFull) {
+                                         unsigned int wallLevels, bool freeFull,
+                                         bool fromWindow) {
   // (a wall is of levels told in other keys: never of links or copies)
   SL_ASSERT(wallLevels == 0 || recode);
   std::error_code ec;
@@ -1453,7 +1707,8 @@ Result<WindowConversion> convertToWindow(const std::filesystem::path& full,
   const std::filesystem::path making = makingFolderOf(windowed);
   std::filesystem::remove_all(making, ec);
   // What the saved search gives, nothing written yet.
-  Result<WindowPlan> planned = planWindow(full, window, wallLevels, problemKey, fullKey, windowKey);
+  Result<WindowPlan> planned =
+      planWindow(full, window, wallLevels, problemKey, fullKey, windowKey, fromWindow);
   if (!planned) {
     return std::unexpected(std::move(planned).error());
   }
@@ -1532,7 +1787,8 @@ Result<WindowConversion> convertToWindow(const std::filesystem::path& full,
     state.source = SavedSource{.toFree = true,
                                .searchKey = fullKey,
                                .depth = {plan.state.side[0].depth, plan.state.side[1].depth},
-                               .visited = plan.state.visited};
+                               .visited = plan.state.visited,
+                               .window = plan.sourceWindow};
   }
   if (!writeState(making, state)) {
     return undo("the state of the search with a window of levels could not be written in " +

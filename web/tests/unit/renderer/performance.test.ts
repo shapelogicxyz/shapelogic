@@ -125,8 +125,8 @@ describe('the Performance Analysis', () => {
     expect(early).not.toContain('<table');
   });
 
-  it('says which level a switch to Efficiency mode writes again, and the move it carried on from', () => {
-    // Continue in Efficiency mode on a search that kept every level: its
+  it('says which level a switch to newest moves only writes again, and how the search is stored', () => {
+    // the switch to newest moves only from a search that kept every level: its
     // newest levels written again before any move (slideRewrite)
     const rewrite = { end: 'goal' as const, level: 102, written: 2, levels: 10 };
     expect(rewriteText(rewrite)).toBe(
@@ -140,11 +140,15 @@ describe('the Performance Analysis', () => {
       '<td colspan="2">Writing level 3 of 10 again (level 102 of the saved search’s goal end)… 1 min 5 s</td>',
     );
     // carried on as the relaxed puzzle's from 104 + 104 moves (slideCarriedFrom)
-    const carried = performanceHtml(forecast({}), true, 0, null, null, null, null, [104, 104]);
+    const carried = performanceHtml(forecast({}), true, 0, null, null, null, null, {
+      from: 208,
+      relaxed: true,
+      carried: true,
+    });
     expect(carried).toMatch(
-      /^<b>Performance Analysis<\/b>Each move takes about 1\.32× as long as the one before\. Carried on in Efficiency mode from move 208\.<table/,
+      /^<b>Performance Analysis<\/b>Each move takes about 1\.32× as long as the one before\. Newest moves only \(from move 208\), as the relaxed puzzle\.<table/,
     );
-    expect(performanceHtml(forecast({}), true)).not.toContain('Carried on');
+    expect(performanceHtml(forecast({}), true)).not.toContain('Newest moves');
     const early = performanceHtml(
       forecast({ depth: 3, levelMs: [0, 1, 4], growth: null, estimates: [] }),
       true,
@@ -153,10 +157,10 @@ describe('the Performance Analysis', () => {
       null,
       null,
       null,
-      [1, 2],
+      { from: 0, relaxed: false },
     );
     expect(early).toContain(
-      'Searched 3 moves deep; move 3 took under a second. Carried on in Efficiency mode from move 3.',
+      'Searched 3 moves deep; move 3 took under a second. Newest moves only (from the first move).',
     );
   });
 

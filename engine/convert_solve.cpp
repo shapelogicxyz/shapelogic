@@ -23,14 +23,17 @@ namespace sl::engine {
 // anyOrientation and mirroredOrientations (a sliding piece's orientation),
 // keepAssemblies (Always show Assemblies), optimizedPaths (Automatically
 // use optimized paths), flipPieces (a tilted tray's pieces may be turned
-// over) and efficiency (a sliding solve's Efficiency mode).
+// over), efficiency (a sliding solve's Efficiency mode, read as the two
+// after it), relaxed (the search type Relaxed) and newestOnly (keep only
+// the newest moves from the first move).
 const std::vector<std::string_view>& solverBoxNames() {
   static const std::vector<std::string_view> n = {
       "disassemble",   "checkRotations", "justCount",      "justLevels",
       "deepSymmetry",  "keepMirrors",    "keepRotations",  "strictColors",
       "nestedSlides",  "partialNested",  "verticalMoves",  "anyOrientation",
       "mirroredOrientations",            "highMemory",     "autosave",
-      "keepAssemblies", "optimizedPaths", "flipPieces",     "efficiency"};
+      "keepAssemblies", "optimizedPaths", "flipPieces",     "efficiency",
+      "relaxed",       "newestOnly"};
   return n;
 }
 
@@ -155,10 +158,22 @@ RpcResult<SolveOptions> solveOptionsFrom(const State& s, const Json& j) {
           sp.optBoolean("mirroredOrientations", o.sliding.mirroredOrientations);
       o.sliding.highMemory = sp.optBoolean("highMemory", o.sliding.highMemory);
       o.sliding.optimizedPaths = sp.optBoolean("optimizedPaths", o.sliding.optimizedPaths);
+      // the search type and its storage (docs/PLAN_FINISHED/SLIDE-SWITCH-PLAN.md,
+      // "The model"); Efficiency mode, kept for older clients and problems
+      // saved with it, is the two together where it applies
       o.sliding.efficiency = sp.optBoolean("efficiency", o.sliding.efficiency);
-      // (only Efficiency mode's Continue carries a saved search on so)
-      o.sliding.windowFromSaved =
-          sp.optBoolean("windowFromSaved", o.sliding.windowFromSaved) && o.sliding.efficiency;
+      o.sliding.relaxedPuzzle = sp.optBoolean("relaxed", o.sliding.relaxedPuzzle);
+      o.sliding.newestOnly = sp.optBoolean("newestOnly", o.sliding.newestOnly);
+      // (only a switch to newest moves only carries a saved search on so)
+      o.sliding.windowFromSaved = sp.optBoolean("windowFromSaved", o.sliding.windowFromSaved) &&
+                                  (o.sliding.efficiency || o.sliding.newestOnly);
+      // (Free Disk and Continue: only a switch made from a saved search cuts it)
+      o.sliding.freeDisk =
+          sp.optBoolean("freeDisk", o.sliding.freeDisk) && o.sliding.windowFromSaved;
+      // (the later relaxed switch: from a search with a window, to the relaxed puzzle)
+      o.sliding.relaxedFromWindow =
+          sp.optBoolean("relaxedFromWindow", o.sliding.relaxedFromWindow) &&
+          o.sliding.windowFromSaved && (o.sliding.efficiency || o.sliding.relaxedPuzzle);
       if (RpcResult<void> r = sp.finish(); !r) {
         RpcError e = r.error();
         e.message = "options: sliding: " + e.message;
@@ -293,6 +308,18 @@ Json prepareJson(const PrepareProgress& r) {
               {"passSecondsLeft", r.passSecondsLeft < 0 ? Json(nullptr) : Json(r.passSecondsLeft)}};
 }
 
+Json freeDiskJson(const std::optional<sliding::SlideFreeDisk>& f) {
+  if (!f) {
+    return nullptr;
+  }
+  return Json{{"helps", f->helps},
+              {"cuts", f->cuts},
+              {"freesBytes", f->freesBytes},
+              {"needBytes", f->needBytes},
+              {"roomBytes", f->roomBytes},
+              {"window", f->window}};
+}
+
 Json progressJson(const SolveProgress& g) {
   Json j = Json::object();
   j["stage"] = solveStageName(g.stage);
@@ -347,9 +374,21 @@ Json progressJson(const SolveProgress& g) {
                                  {"level", g.slideRewriteLevel},
                                  {"written", g.slideRewriteWritten},
                                  {"levels", g.slideRewriteLevels}};
+  j["slideParts"] = g.slideParts == 0
+                        ? Json(nullptr)
+                        : Json{{"end", g.slidePartsSide == 0 ? "start" : "goal"},
+                               {"level", g.slidePartsLevel},
+                               {"parts", g.slideParts},
+                               {"freeBytes", g.slidePartsFreeBytes},
+                               {"needBytes", g.slidePartsNeedBytes}};
+  j["slideWindowEdge"] = g.slideWindow == 0
+                             ? Json(nullptr)
+                             : Json{{"window", g.slideWindow}, {"repeats", g.slideWindowEdge}};
   j["slideFreed"] = g.slideFreedFolder.empty()
                         ? Json(nullptr)
-                        : Json{{"folder", g.slideFreedFolder}, {"bytes", g.slideFreedBytes}};
+                        : Json{{"folder", g.slideFreedFolder},
+                               {"bytes", g.slideFreedBytes},
+                               {"window", g.slideFreedWindow}};
   return j;
 }
 

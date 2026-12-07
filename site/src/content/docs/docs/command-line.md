@@ -171,16 +171,18 @@ The tool has four modes. Which one runs depends on the options:
 | `--high-memory` | Keep up to half the computer's memory of arrangements in memory instead of about 2 GB. |
 | `--solver` | `"Sliding Puzzle Solver"` (`sliding`), the only one, so it never needs to be given. |
 | `--restart` | Throw away the saved searches of this problem's starts and start over. |
-| `--slide-efficiency` | Efficiency mode, as the Solver's: with `--nested-slides` and `--optimized-paths`, the same as `--slide-window 3 --slide-ranked --slide-relaxed --slide-parts 0` (a `--slide-window` or `--slide-parts` given as well is kept). Without nested slides or a grid it changes nothing. With `--slide-window-from-saved`, a search saved without it is carried on in the mode, as the relaxed puzzle's search where the board has one. See [A window of levels](#a-window-of-levels) and [A full search carried on as the relaxed puzzle's](#a-full-search-carried-on-as-the-relaxed-puzzles). |
+| `--slide-efficiency` | The earlier Efficiency mode, kept for scripts: the search type Relaxed keeping only its newest moves from the first move (the app's **Relaxed puzzle** with **Keep only the newest moves from the first move**). With `--nested-slides` and `--optimized-paths`, the same as `--slide-window 3 --slide-ranked --slide-relaxed`, its levels made in as many parts as the disk needs as every search's are (a `--slide-window` or `--slide-parts` given as well is kept). Without nested slides or a grid it changes nothing. With `--slide-window-from-saved`, a search saved without it is carried on in the mode, as the relaxed puzzle's search where the board has one. See [A window of levels](#a-window-of-levels) and [A full search carried on as the relaxed puzzle's](#a-full-search-carried-on-as-the-relaxed-puzzles). |
 | `--slide-max-depth N` | Stop the search before it goes past `N` moves (both ends together), saved, so that test runs end at the same depth. A larger `N`, or none, carries it on. |
 | `--slide-window N` | A search from both ends keeps only its newest `N` levels at each end (2 or more, and 3 or more with `--nested-slides` unless `--slide-max-depth` is given; 0, the default, keeps every level): far less disk. The path is made of two halves that join where the ends meet. See [A window of levels](#a-window-of-levels). |
 | `--slide-window-from-saved` | With `--slide-window N` or `--slide-efficiency`: carry on a search saved without the window (from both ends, with `--nested-slides`) with the window, from the depth it reached. The saved search is left as it is through the switch, and the search made from it deletes it once it no longer needs it (`--slide-keep-saved` keeps it). With `--slide-relaxed` or `--slide-efficiency`, on a board that has the relaxed puzzle, it is carried on as the relaxed puzzle's search. See [A window of levels](#a-window-of-levels). |
 | `--slide-carry-check` | With `--slide-window N` or `--slide-efficiency`, in place of `--slide-window-from-saved`: say what that would make of each start's saved search, and search and write nothing. Implies `-d`. See [A full search carried on as the relaxed puzzle's](#a-full-search-carried-on-as-the-relaxed-puzzles). |
 | `--slide-wall-extra N` | With `--slide-window-from-saved`, where a saved search is carried on as the relaxed puzzle's: take `N` more levels below the window than the first level made after can come back to (0 to 16; 1, the default: a guard level that must hold nothing). |
 | `--slide-keep-saved` | With `--slide-window N` or `--slide-efficiency`: keep the saved search a search with the window is made from (`--slide-window-from-saved`), in this run and after it, for comparisons. |
+| `--slide-free-disk` | With `--slide-window-from-saved` (Free Disk and Continue): where the disk has no room for the switch beside the saved search, but has once what the switch never reads is gone, its state is written again naming only the levels the switch takes, the rest of its files (its visited sets, its older levels) are deleted, then the switch is made; the line `cut:` says so. There is no way back to the saved search as it was, and only the switch carries a cut one on. With room beside it nothing is deleted; with too little room even so, nothing is deleted and the tool says why. Not with `--slide-keep-saved`. A search that keeps every level and stops for the disk says what this would do, with the switches to give (a window of 3 with `--optimized-paths`; of 4 for a full search, whose oldest level is watched: the line `edge:`; with `--json`, `freeDisk`, and `freeDiskRelaxed` as the relaxed puzzle); so does `--slide-carry-check`. |
+| `--slide-relaxed-from-window` | With `--slide-window-from-saved` (or `--slide-carry-check`) and `--slide-relaxed` or `--slide-efficiency`, on a board that has the relaxed puzzle and 1 or 2 cells with no block: carry on a search saved with the window and without `--slide-relaxed` as the relaxed puzzle's search, in place of carrying it on as it is. Refused, with why, on a board of 3 or more such cells. See [A search with the window carried on as the relaxed puzzle's](#a-search-with-the-window-carried-on-as-the-relaxed-puzzles). |
 | `--slide-ranked` | With `--optimized-paths`, on a board made of the grid's cells (blocks that fill whole cells, small pieces that sit inside one cell each, as in "1 to 8 Heart"): keep each arrangement as its number among all the arrangements the cells can hold, in 64 bits, instead of a number for each piece's place (63 bits against 100 for "1 to 8 Heart"). The same search, level for level, in about half the memory and with smaller files. Any other board, and a search from the start alone with the stops of a grid cell searched as one, runs as without the option, and `--slide-trace` says why. With `--nested-slides`, a search from the start and the goal on such a board is kept so without the option: it is the default there, under the same name, so either carries on the other's saved search (`--slide-packed-keys` keeps the keys of before). A search saved in the keys of before is carried on in them. What the option still changes: on any other board, or from the start alone, a search with it is saved under a name of its own. |
 | `--slide-relaxed` | With `--optimized-paths` and `--nested-slides`, on such a board whose every piece has a goal: search the relaxed puzzle. A small piece that is alone in a cell of the grid, with no block there, counts as anywhere in that cell, whichever of its stops it reached or was left at; so an arrangement is where the blocks are and which cell each small piece is in. That is about a third fewer arrangements at each level on "1 to 8 Heart", kept in ranked keys (61 bits). The number of moves the search finds is the relaxed puzzle's: never more than the board needs, and fewer where a path has to move a small piece from one stop to another inside an empty cell. Its path is then replayed on the board, each small piece kept at the stop it is really at, and a move added wherever the next move needs it at another stop: the solution printed is the board's, every step a move you can make. The line `relaxed:` before it says how many moves the relaxed puzzle took and how many more the solution has: none means it has the fewest moves; otherwise the fewest are at most that many fewer (`relaxedMoves` and `addedMoves` in the JSON). Any other board or search runs as without the option, and `--slide-trace` says why: a board that is not made of cells, small pieces whose stops in a cell are not one move apart, a block that goes round a cell it does not fill (a U or a ring) where a small piece fits, a goal that is more than one arrangement, a search from the start alone. A search with the option is saved under its own name. It goes with `--slide-window`: the two halves of the path are then searched on the board itself (not relaxed, and without ranked keys), through the arrangement where the relaxed puzzle's two ends met. That path is the shortest through that arrangement, which need not lie on a shortest path of the board: where it has more moves than the relaxed puzzle's, the relaxed puzzle's own halves are searched too, their path replayed on the board, and the shorter of the two is the solution. |
-| `--slide-parts N` | Make each level of the search in `N` passes (1 to 64; 1, the default, makes it at once), so that making a level takes less disk and more time; `0` lets the free disk space decide. The same levels and the same solution. See [Levels made in parts](#levels-made-in-parts). |
+| `--slide-parts N` | Make each level of the search in `N` passes (1 to 64; 1 makes it at once), so that making a level takes less disk and more time; `0`, the default, lets the free disk space decide. The same levels and the same solution. See [Levels made in parts](#levels-made-in-parts). |
 | `--slide-disk-gb N` | The disk the search may take in its folder, in GB, in place of `SHAPELOGIC_SLIDE_DISK_GB` (`0`: half the free space, at most 200 GB). |
 | `--slide-disk-percent P` | At most `P` percent of the size of that disk; with `--slide-disk-gb` as well, the smaller counts. |
 | `--slide-min-free-gb N` | Stop, saved, before the free space on that disk falls below `N` GB. |
@@ -559,6 +561,25 @@ stops there. The tool says so after the summary:
 the search stopped there and is saved: free some disk space or raise SHAPELOGIC_SLIDE_DISK_GB, then run the same command again to carry it on, or add --restart to start over
 ```
 
+Where the search keeps every level and goes from both ends with
+`--nested-slides`, the tool also says what Free Disk and Continue would do
+(the app's **Cache Disk Full**), and the switches to give for it: see
+`--slide-free-disk`. The app's search types and its ways of keeping a
+search are these options:
+
+| In the app | On the command line |
+|---|---|
+| **Full Search** | `--nested-slides` |
+| **Optimized Paths** | `--nested-slides --optimized-paths` |
+| **Relaxed** | `--nested-slides --optimized-paths --slide-relaxed` |
+| every level kept (the default) | no `--slide-window` |
+| a level made in parts when the disk is tight | the default (`--slide-parts 0`) |
+| the offload folder | `--slide-offload-dir DIR` |
+| **Free Disk and Continue** at the disk stop | the same command with `--slide-window 3 --slide-window-from-saved --slide-free-disk` (`--slide-window 4` for a full search) |
+| **Free Disk and Continue as Relaxed** | the same with `--slide-ranked --slide-relaxed` added |
+| **Continue as Relaxed** of a search keeping its newest moves | `--slide-efficiency --slide-window-from-saved --slide-relaxed-from-window` |
+| **Keep only the newest moves from the first move** | `--slide-window 3` (4 for a full search) from the first run |
+
 Running the same command again carries the saved search on; `--restart`
 throws it away. A saved search is never deleted by its age: it stays
 until it is carried on to the end, thrown away with `--restart`, or
@@ -592,7 +613,10 @@ for a board, run it with a window of 4: the number should stay 0 (no
 repeat reaches as far back as the window's edge, so a window one level
 smaller misses none of those the window of 4 finds; a sign, not a proof),
 and a number above 0 means repeats reach the edge and older ones may be
-missed. A window that misses a repeat searches those
+missed. With a window of 4 or more, a repeat found at the edge is also told
+at the end, in a line of its own (`edge: 1 one-way repeat found in the
+oldest level of the window of 4 levels: …`; with `--json`, `windowEdge`
+has the count, 0 or more). A window that misses a repeat searches those
 arrangements again: more work, the same number of moves. (On a board with
 no solution it may then go round them without end; a window of 3 has not.
 For that reason `--slide-window 2` with `--nested-slides`, which looks no
@@ -750,6 +774,39 @@ carry check: 10 levels, 2.54 GB as they are, written again: up to 2.54 GB on the
 A search saved in the keys of before (by an earlier version, or with
 `--slide-packed-keys`) has its levels sorted again as above.
 
+### A search with the window carried on as the relaxed puzzle's
+
+A search saved with the window and without `--slide-relaxed` (with
+`--slide-window 3`, or as the app's newest moves only saves it) has kept
+only its newest three levels at each end. On a board with 1 or 2 cells no
+block fills, `--slide-relaxed-from-window` carries it on as the relaxed
+puzzle's search all the same:
+
+```sh
+shapelogic_cli -d --nested-slides --optimized-paths --slide-efficiency \
+  --slide-window-from-saved --slide-relaxed-from-window -o 0 "puzzle.xmpuzzle"
+```
+
+The window's three levels at each end are written again in the relaxed
+puzzle's keys (in one pass from ranked keys, sorted again from the keys of
+before), and the first level made at each end is looked up in them alone:
+there is nothing older to look in, and no guard. On boards of 1 or 2 such
+cells no first level has been found to come back below the window's; on a
+board of 3 or more it can, so the switch is refused there, nothing is
+written, and the tool says why. A search whose two ends have met is
+refused too: its path is all that is left. Without the option, the same
+command carries the search with the window on as it is. The lines are
+those above, with what the saved search kept:
+
+```text
+carried on as the relaxed puzzle's search with a window of 3 levels from move 6 (the start end 3 moves deep, the goal end 3) of the saved search in …/slide-53683fafed617268, which kept only its newest 3 levels at each end, which is deleted once this search no longer needs it
+freed: 899 bytes: the saved search in …/slide-53683fafed617268, which kept only its newest 3 levels at each end and which the search made from it no longer needs, is deleted
+```
+
+`--slide-carry-check` with the option tells the same (`which keeps only
+its newest 3 levels at each end`; with `--json`, `window`), and the JSON
+of the run has `fromWindow`, the window the saved search kept.
+
 Ctrl-C ends a `-d` sliding run at once: the level under way is lost, and
 the search goes on from its last save the next time.
 
@@ -846,12 +903,14 @@ everything writes, and making a level takes the level itself plus about an
 `N`th of the rest. The price is time: the moves are worked out `N` times, so
 a level takes about `N` times as long to expand.
 
-`--slide-parts 0` leaves the choice to the disk. A level is made at once
+By default (`--slide-parts 0`) the choice is left to the disk. A level is made at once
 while the disk has room for that; when it has not, the search takes the
 fewest passes that fit, up to 8, and it stops for the disk (saved, as
 always) only when 8 passes do not fit either. So a search runs at full
 speed for as long as it can, and slows down instead of stopping near the
-end of the disk.
+end of the disk. With `--progress` the status line names such a level
+("start level 212 in 3 parts: the disk is tight"), and `--slide-trace` says
+why the disk asked for the parts.
 
 The levels, the number of moves and the solution are the same however many
 passes make them, and a saved search is carried on with any `N`. With

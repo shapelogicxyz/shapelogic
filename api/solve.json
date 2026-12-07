@@ -99,9 +99,17 @@
                   "freeBytes": {"type": "integer", "minimum": 0, "description": "The room there was for it: the free space there, or with byLimit what the disk the search may take (slideDiskGB, slideDiskPercent) left of it."},
                   "byLimit": {"type": "boolean", "description": "Held by the disk the search may take, not by the free space."},
                   "movableBytes": {"type": "integer", "minimum": 0, "description": "What the offload folder could take off that disk now: the window's levels before each end's newest (Efficiency mode), or the levels a search that keeps every level keeps for tracing its path back, 4 levels old and not moved yet."},
-                  "offload": {"type": "boolean", "description": "True when the offload folder would let the search go on: moving those gives the next level its room, and the search did not use one (none set, or Efficiency mode without slideOffloadWhenFull) nor found the one set unusable."}
+                  "offload": {"type": "boolean", "description": "True when the offload folder would let the search go on: moving those gives the next level its room, and the search did not use one (none set, or Efficiency mode without slideOffloadWhenFull) nor found the one set unusable."},
+                  "freeDisk": {
+                    "oneOf": [{"$ref": "types.json#/$defs/SlideFreeDisk"}, {"type": "null"}],
+                    "description": "Of a search that keeps every level, from both ends with nestedSlides: what Free Disk and Continue that keeps the search's puzzle would do: the switch to the board's own search with a window of levels (window: 3 on a grid, optimizedPaths; 4 for a full search, whose oldest level is the window's edge, SolveProgress.slideWindowEdge), in the saved search's keys (its levels linked to the saved search's files), with SlidingOptions.freeDisk: solve.continue makes it with newestOnly, windowFromSaved and freeDisk on, relaxed as the search had it (the CLI's --slide-window N --slide-window-from-saved --slide-free-disk), and the search made is carried on with newestOnly from then on. Null where it cannot be made: a search with a window already (Efficiency mode), no nested slides, a search from the start alone, a saved search the switch would refuse."
+                  },
+                  "freeDiskRelaxed": {
+                    "oneOf": [{"$ref": "types.json#/$defs/SlideFreeDisk"}, {"type": "null"}],
+                    "description": "The same of Free Disk and Continue as the relaxed puzzle (solve.continue with SlidingOptions.relaxed, newestOnly, windowFromSaved and freeDisk, or efficiency for newestOnly and relaxed: sliding.resumeAdvice's carryOn relaxed; the search made is carried on with relaxed and newestOnly from then on), which may cost a few moves (the note says how many at most). Null where the board has no relaxed puzzle, for a full search (no grid), and where freeDisk is null."
+                  }
                 },
-                "required": ["needBytes", "freeBytes", "byLimit", "movableBytes", "offload"],
+                "required": ["needBytes", "freeBytes", "byLimit", "movableBytes", "offload", "freeDisk", "freeDiskRelaxed"],
                 "additionalProperties": false
               },
               {"type": "null"}
@@ -114,7 +122,7 @@
           },
           "abortKeepsPaused": {
             "type": "boolean",
-            "description": "True when solve.abort now would cancel only the search a sliding run carries on in Efficiency mode from a saved search that keeps every level, and leave the solve paused with that saved search (SlidingOptions.windowFromSaved): the run is active, its search carries such a saved search on, and that search is still saved as one, not yet deleted by the search made from it (SolveProgress.slideFreed, which a restart of the engine does not keep). What the run's end judges at the abort itself, read now: the saved search may be deleted between the two. False otherwise: solve.abort throws the solve away."
+            "description": "True when solve.abort now would cancel only the search a sliding run made by a switch from a saved search that keeps every level (or, with SlidingOptions.relaxedFromWindow, from a search with a window), and leave the solve paused with that saved search (SlidingOptions.windowFromSaved): the run is active, its search carries such a saved search on, and that search is still saved as one, not yet deleted by the search made from it (SolveProgress.slideFreed, which a restart of the engine does not keep). What the run's end judges at the abort itself, read now: the saved search may be deleted between the two. False otherwise: solve.abort throws the solve away."
           }
         },
         "required": ["state", "progress", "stats", "failure", "note", "folderFailure", "savedSearch", "continueStartsOver", "slideDiskStop", "abortKeepsPaused"],

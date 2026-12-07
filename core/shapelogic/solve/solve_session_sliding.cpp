@@ -109,35 +109,60 @@ std::string SolveSession::resumeRefusal(const SolveOptions& options) const {
   const int grid = sliding::searchGrid(puzzle_, problem_, options.sliding);
   const sliding::SlideNaming now = sliding::slideNaming(options.sliding, grid);
   sliding::SlideNaming before = sliding::slideNaming(was, slide_.grid);
-  const bool wasEfficient = sliding::efficiencyApplies(was, slide_.grid);
-  const bool nowEfficient = sliding::efficiencyApplies(options.sliding, grid);
-  // Efficiency mode asked to carry a paused search that keeps every level
-  // on with a window of levels (windowFromSaved): that search is made into
-  // the one with the window, its window and keys the mode's
-  // (as the relaxed puzzle's where the board has one, else with ranked keys
-  // or its levels linked: the search made is the mode's own either way)
-  if (nowEfficient && options.sliding.windowFromSaved && before.window == 0) {
+  // the paused run's options kept a window of levels (newest moves only,
+  // Efficiency mode), and these do
+  const bool wasWindow = sliding::windowApplies(was, slide_.grid);
+  const bool nowWindow = sliding::windowApplies(options.sliding, grid);
+  // A switch to newest moves only asked to carry a paused search that
+  // keeps every level on with a window of levels (windowFromSaved: at a
+  // disk stop, Free Disk and Continue, or at Continue): that search is made
+  // into the one with the window, its window and keys those these options
+  // ask for; as the relaxed puzzle's where they ask for it (the relaxed
+  // switch, Efficiency mode's), else of its own puzzle (the window of 3 on
+  // a grid, of 4 for a full search). The search made is these options' own
+  // either way.
+  if (nowWindow && options.sliding.windowFromSaved && before.window == 0) {
     before.window = now.window;
     before.ranked = now.ranked;
-    before.relaxed = now.relaxed;
+    before.relaxed = before.relaxed || now.relaxed;
+  }
+  // The later relaxed switch (relaxedFromWindow): a paused search of the
+  // board's own puzzle with the same window carried on as the relaxed
+  // puzzle's (the switch says why where it refuses: 3 or more empty cells)
+  if (options.sliding.relaxedFromWindow && options.sliding.windowFromSaved && now.relaxed &&
+      !before.relaxed && before.window != 0 && before.window == now.window) {
+    before.ranked = now.ranked;
+    before.relaxed = true;
   }
   std::vector<std::string_view> names = sliding::namesDiffer(before, now);
-  // A run that did so left the search that keeps every level as it was (or
-  // was refused and made nothing): that one may be carried on as well,
-  // while it is there, after that run and after any run of the mode that
+  // Free Disk and Continue (SlideSettings::freeDisk) cut it for the switch:
+  // only a run that makes the switch (windowFromSaved) carries it on
+  const bool cut = !sliding::savedCutFolder(puzzle_, problem_, was.workDir).empty();
+  // A run that did so left the search it was made from as it was (or was
+  // refused and made nothing): that one may be carried on as well, while it
+  // is there, after that run and after any run of the search made that
   // followed it (the search made keeps it until each of its ends has made a
   // level, and where its ends meet first until its path is joined: a path
   // refused there is told with "it is kept", and this is how it is gone
   // back to). Once the search made from it has deleted it (it no longer
   // needed it), these options would begin at the first move beside the
-  // search made.
-  if (!names.empty() && wasEfficient) {
-    sliding::SlidingOptions full = was;
-    full.efficiency = false;
-    full.windowFromSaved = false;
-    if (sliding::namesDiffer(sliding::slideNaming(full, slide_.grid), now).empty() &&
-        sliding::pendingSavedNamed(puzzle_, problem_, options.sliding)) {
-      names.clear();
+  // search made. Not once it was cut. The search it was made from keeps
+  // every level (of the paused run's puzzle, or of the board's own where
+  // that run was switched to the relaxed puzzle), or, for the later relaxed
+  // switch, the board's own window.
+  if (!names.empty() && wasWindow && !cut) {
+    sliding::SlidingOptions window = was;
+    window.relaxedPuzzle = false;
+    window.windowFromSaved = false;
+    window.relaxedFromWindow = false;
+    const sliding::SlidingOptions sources[] = {sliding::fullOptionsOf(was, false),
+                                               sliding::fullOptionsOf(was, true), window};
+    for (const sliding::SlidingOptions& from : sources) {
+      if (sliding::namesDiffer(sliding::slideNaming(from, slide_.grid), now).empty() &&
+          sliding::pendingSavedNamed(puzzle_, problem_, options.sliding)) {
+        names.clear();
+        break;
+      }
     }
   }
   // Such a run is named as the mode's own search, which it made where it
@@ -146,25 +171,39 @@ std::string SolveSession::resumeRefusal(const SolveOptions& options) const {
   // that was done as the relaxed puzzle's (SlideSavedAs::Window), what is
   // saved is not the mode's own search: the mode alone, without
   // windowFromSaved, would begin at the first move beside it.
-  if (names.empty() && wasEfficient && was.windowFromSaved && nowEfficient &&
+  if (names.empty() && wasWindow && was.windowFromSaved && nowWindow &&
       !options.sliding.windowFromSaved) {
     const sliding::SlideSavedAs as =
         sliding::pendingSavedAs(puzzle_, problem_, options.sliding);
-    if (as == sliding::SlideSavedAs::Full || as == sliding::SlideSavedAs::Window) {
+    if (as == sliding::SlideSavedAs::Full || as == sliding::SlideSavedAs::Window ||
+        as == sliding::SlideSavedAs::Cut) {
       names.emplace_back("the relaxed puzzle");
     }
+  }
+  // A cut search is carried on by the switch alone: the same options as
+  // the run that cut it, which named it so (or any that make the switch)
+  if (cut && !options.sliding.windowFromSaved &&
+      sliding::pendingSavedAs(puzzle_, problem_, options.sliding) == sliding::SlideSavedAs::Cut) {
+    return "the paused search was cut to free its disk for the switch to newest moves only (Free "
+           "Disk and Continue), and only that switch carries it on: set the search options as "
+           "they were to carry it on; to search with these instead, Abort, then Solve";
   }
   // nothing saved: a search with other options leaves nothing behind
   if (names.empty() || sliding::savedFolders(puzzle_, problem_, was.workDir).empty()) {
     return "";
   }
-  // what Efficiency mode sets is told as the mode
+  // what Efficiency mode sets is told as the mode, where either run asked
+  // for it; else ranked keys, which the relaxed puzzle asks for, with it
   const auto modes = [](std::string_view name) {
     return name == "the window of levels" || name == "ranked keys" || name == "the relaxed puzzle";
   };
-  if ((wasEfficient || nowEfficient) && std::ranges::any_of(names, modes)) {
+  const bool efficient = sliding::efficiencyApplies(was, slide_.grid) ||
+                         sliding::efficiencyApplies(options.sliding, grid);
+  if (efficient && std::ranges::any_of(names, modes)) {
     std::erase_if(names, modes);
     names.insert(names.begin(), "Efficiency mode");
+  } else if (std::ranges::find(names, "the relaxed puzzle") != names.end()) {
+    std::erase(names, std::string_view("ranked keys"));
   }
   std::string differ;
   for (const std::string_view name : names) {
@@ -223,10 +262,12 @@ void SolveSession::resetSlideRun(Mode mode) {
   slide_.savedUnread.store(false, std::memory_order_release);
   slide_.fromSavedRefused = false;
   slide_.guardWhy.clear();
+  slide_.cut = false;
   {
     // what an earlier run deleted stays told while the solve is carried on
     const std::lock_guard<std::mutex> lock(failureMutex_);
     slideFreedNote_.clear();
+    slideCutNote_.clear();
     if (mode != Mode::Resume) {
       slideFreed_.reset();
     }
@@ -235,6 +276,9 @@ void SolveSession::resetSlideRun(Mode mode) {
   slide_.diskHalted = false;
   slide_.savePointCut = false;
   slide_.carry.clear();
+  slide_.edge.clear();
+  slide_.edgeRepeats = 0;
+  slide_.edgeWindow = 0;
   slide_.abortKept.store(false, std::memory_order_relaxed);
   // Carried on in Efficiency mode after a pause: the starts whose search is
   // carried on from a saved search that keeps every level (the switch reads
@@ -243,8 +287,7 @@ void SolveSession::resetSlideRun(Mode mode) {
   // one of another start, nor anything of a search begun in the mode.
   slide_.carrySources.clear();
   slide_.keptFull.clear();
-  if (sliding_ && mode == Mode::Resume &&
-      sliding::efficiencyApplies(runOptions_.sliding, slide_.grid)) {
+  if (sliding_ && mode == Mode::Resume && sliding::windowApplies(runOptions_.sliding, slide_.grid)) {
     for (const PendingAssembly& p : problem_.getPending()) {
       sliding::SlideCarrySource from =
           sliding::carrySource(puzzle_, problem_, p.assembly, runOptions_.sliding);
@@ -287,7 +330,8 @@ void SolveSession::trackCarried(const Assembly& start, bool begins,
 // The run's end, of a run whose abort keeps the saved search that keeps
 // every level which the search it stopped carries on from (SlideRun::
 // keptFull): whether this abort does, that saved search still being there
-// as one (no window, no meeting) and the problem having its start pending
+// as one (no window, no meeting, not cut for the switch: there is nothing
+// to go back to in a cut one) and the problem having its start pending
 // still. Under resultsMutex_.
 bool SolveSession::abortKeepsFull() const {
   return !problem_.getPending().empty() && problem_.getSolveState() == ProblemState::Solving &&
@@ -298,9 +342,12 @@ bool SolveSession::keptFullSaved() const {
   if (!sliding_ || slide_.keptFull.empty()) {
     return false;
   }
+  // (or, for the later relaxed switch, the board's own search with the
+  // window it had: SlideCarrySource::fromWindow)
   return std::ranges::all_of(slide_.keptFull, [](const sliding::SlideCarrySource& s) {
     sliding::detail::SavedSearch st;
-    return sliding::detail::readState(s.full, st, true) && !st.met && st.window == 0;
+    return sliding::detail::readState(s.full, st, true) && !st.met && st.window == s.fromWindow &&
+           !st.cutForSwitch;
   });
 }
 
@@ -337,10 +384,11 @@ void SolveSession::abortKeptFull() {
     }
   }
   slide_.keptFull.clear();
+  // (the front end knows the note by its first words: problem-note.ts)
   const std::string why =
-      "The search carried on in Efficiency mode was aborted and deleted. The paused search it "
-      "was carried on from is kept as it was, and the solve stays paused: Continue carries it "
-      "on, and Abort now throws it away.";
+      "The search the switch made was aborted and deleted. The paused search it was made from "
+      "is kept as it was, and the solve stays paused: Continue carries it on, and Abort now "
+      "throws it away.";
   addLog(LogLevel::Info, why);
   const std::lock_guard<std::mutex> lock2(failureMutex_);
   note_ = why;
@@ -348,19 +396,25 @@ void SolveSession::abortKeptFull() {
 
 void SolveSession::onSlideFreed(const sliding::SlideFreed& freed) {
   // (the folder told as the search names it, the bytes as the log's)
+  // (the search it was made from: one that kept every level, or for the
+  // later relaxed switch the board's own with its window)
+  const std::string which =
+      freed.window == 0 ? std::string("The search that kept every level")
+                        : "The search that kept only its newest " + std::to_string(freed.window) +
+                              " levels at each end";
   std::string note;
   if (freed.deleted) {
-    note = "The search that kept every level (" + sliding::bytesText(freed.bytes) + " in " +
-           freed.folder + ") is no longer needed and was deleted" +
+    note = which + " (" + sliding::bytesText(freed.bytes) + " in " + freed.folder +
+           ") is no longer needed and was deleted" +
            (freed.why.empty() ? "." : ", but for this: " + freed.why + ".");
   } else if (freed.left) {
     // no saved search any more, and not freed yet: not told as deleted
-    note = "The search that kept every level is no longer needed and is being deleted, but " +
-           freed.why + " (" + sliding::bytesText(freed.bytes) + " of " + freed.folder +
+    note = which + " is no longer needed and is being deleted, but " + freed.why + " (" +
+           sliding::bytesText(freed.bytes) + " of " + freed.folder +
            " freed so far). What is left is deleted when the search is next carried on.";
   } else {
-    note = "The search that kept every level is no longer needed, but its folder " +
-           freed.folder + " was not deleted: " + freed.why + ". It is kept as it is.";
+    note = which + " is no longer needed, but its folder " + freed.folder +
+           " was not deleted: " + freed.why + ". It is kept as it is.";
   }
   const std::lock_guard<std::mutex> lock(failureMutex_);
   slideFreedNote_ = std::move(note);
@@ -379,10 +433,25 @@ void SolveSession::noteSlideRun(const SolveOptions& o) {
   if (through) {
     const std::lock_guard<std::mutex> lock(resultsMutex_);
     note = slidingSummary(o);
+    // a search with a window of 4 levels or more whose edge saw a repeat
+    // (docs/PLAN_FINISHED/SLIDE-SWITCH-PLAN.md, answer 4)
+    if (slide_.edgeRepeats > 0) {
+      note += std::string(note.empty() ? "" : " ") + "A repeat reached the edge of the window of " +
+              std::to_string(slide_.edgeWindow) + " levels the search keeps (" +
+              withCommas(slide_.edgeRepeats) + " one-way " +
+              (slide_.edgeRepeats == 1 ? "repeat" : "repeats") +
+              " found in its oldest level): the moves found are right, but a start with no "
+              "solution might not have ended.";
+    }
   }
   // and of any run, however it ended: what became of the saved search its
   // slide search was made from, where that was deleted (or kept) in it
   const std::lock_guard<std::mutex> lock(failureMutex_);
+  // (what the cut deleted and how the search went on, before what became
+  // of the rest of the saved search)
+  if (!slideCutNote_.empty()) {
+    note += (note.empty() ? "" : " ") + slideCutNote_;
+  }
   if (!slideFreedNote_.empty()) {
     note += (note.empty() ? "" : " ") + slideFreedNote_;
   }
@@ -426,12 +495,28 @@ void SolveSession::slidingProgress(SolveProgress& p, SolveState st, bool stoppin
     p.slideRewriteSide = slide_.carry.side.load(std::memory_order_relaxed);
     p.slideRewriteLevel = slide_.carry.level.load(std::memory_order_relaxed);
   }
+  // a level made in parts because the disk is short, while it is made
+  if (const unsigned int parts = slide_.parts.parts.load(std::memory_order_acquire);
+      isActive(st) && parts != 0) {
+    p.slideParts = parts;
+    p.slidePartsSide = slide_.parts.side.load(std::memory_order_relaxed);
+    p.slidePartsLevel = slide_.parts.level.load(std::memory_order_relaxed);
+    p.slidePartsFreeBytes = slide_.parts.freeBytes.load(std::memory_order_relaxed);
+    p.slidePartsNeedBytes = slide_.parts.needBytes.load(std::memory_order_relaxed);
+  }
+  // the window's edge count, while the run is under way and once it stopped
+  if (const unsigned int window = slide_.edge.window.load(std::memory_order_acquire);
+      window != 0) {
+    p.slideWindow = window;
+    p.slideWindowEdge = slide_.edge.repeats.load(std::memory_order_relaxed);
+  }
   // the saved search the search was made from, once it has deleted it
   {
     const std::lock_guard<std::mutex> lock(failureMutex_);
     if (slideFreed_) {
       p.slideFreedFolder = slideFreed_->folder;
       p.slideFreedBytes = slideFreed_->bytes;
+      p.slideFreedWindow = slideFreed_->window;
     }
   }
   // the path's halves, once the two ends met: the depth stays where they did
@@ -477,6 +562,8 @@ bool SolveSession::onSlidingAssembly(Assembly assembly) {
       search.phase = &slide_.phase;
       search.halves = &slide_.halves;
       search.carry = &slide_.carry;
+      search.partsTell = &slide_.parts;
+      search.windowEdgeTell = &slide_.edge;
       search.sample = &sample_;
       search.pool = slide_.pool.get();
       search.memoryShare = o.memoryShare.get();
@@ -487,6 +574,7 @@ bool SolveSession::onSlidingAssembly(Assembly assembly) {
       slide_.stop.saving.store(false, std::memory_order_relaxed);
       slide_.phase.end();
       slide_.halves.end();
+      slide_.parts.end();
       slide_.searching.fetch_add(1, std::memory_order_relaxed);
       // The search reads the problem's definition and the shapes, which
       // nothing changes while the run is active; the lock is for what the
@@ -536,6 +624,36 @@ bool SolveSession::onSlidingAssembly(Assembly assembly) {
 
       const std::lock_guard<std::mutex> lock(resultsMutex_);
       slide_.levelTiming = false;
+      // a window whose oldest level is its edge: the most repeats found there
+      if (search.window >= sliding::kSlideEdgeWindow &&
+          search.windowEdgeRepeats > slide_.edgeRepeats) {
+        slide_.edgeRepeats = search.windowEdgeRepeats;
+        slide_.edgeWindow = search.window;
+      }
+      // Free Disk and Continue cut the saved search for its switch, in this
+      // run or an earlier one (SlideSettings::freeDisk): what was deleted,
+      // and where the relaxed puzzle's switch could not go on, how it went on
+      if (!search.cutFrom.empty()) {
+        slide_.cut = true;
+        std::string note;
+        if (search.cutFreedBytes != 0) {
+          note = "To free disk for the switch to newest moves only, " +
+                 sliding::bytesText(search.cutFreedBytes) +
+                 " of the paused search that the switch never reads (its visited sets and the "
+                 "levels below those it takes) was deleted: there is no going back to the search "
+                 "as it was.";
+        }
+        if (!search.boardWindowWhy.empty()) {
+          note += (note.empty() ? "" : " ") +
+                  std::string("It could not be carried on as the relaxed puzzle's search: ") +
+                  search.boardWindowWhy +
+                  " It was carried on as the board's own search with newest moves only.";
+        }
+        const std::lock_guard<std::mutex> cutLock(failureMutex_);
+        if (!note.empty()) {
+          slideCutNote_ = std::move(note);
+        }
+      }
       problem_.setSearchStats(problem_.getSearched(),
                               std::max(problem_.getSearchDepth(), reached),
                               problem_.getTriedApart());
@@ -582,7 +700,11 @@ bool SolveSession::onSlidingAssembly(Assembly assembly) {
             // (a search its guard refused is deleted: no cut to tell)
             slide_.carry.clear();
           }
-          slide_.guardWhy = search.fromSavedRefused ? guardWords(search) : std::string();
+          // (a guard that refused a cut search's switch was gone past, to the
+          // board's own window: a refusal after it is that window's)
+          slide_.guardWhy = search.fromSavedRefused && search.boardWindowWhy.empty()
+                                ? guardWords(search)
+                                : std::string();
           slide_.savedUnread.store(search.savedUnread && !search.fromSavedRefused,
                                    std::memory_order_release);
         }
@@ -700,16 +822,25 @@ std::string SolveSession::slidingSummary(const SolveOptions& o) const {
   if (slide_.fromSavedRefused && !slide_.guardWhy.empty()) {
     // carried on as the relaxed puzzle's, its guard ended it: a level was
     // searched (and dropped); the app cannot take more levels along
-    return "The paused search could not be carried on in Efficiency mode. " + slide_.guardWhy +
+    return "The paused search could not be switched. " + slide_.guardWhy +
            " That level was searched and dropped, and the search carried on is deleted; the "
-           "paused search is kept as it was unless you abort. To carry it on as it was, turn "
-           "Efficiency mode off, then Continue; to search afresh, Abort, then Solve again, in "
-           "Efficiency mode from the first move or in another search type.";
+           "paused search is kept as it was unless you abort. To carry it on as it was, "
+           "Continue it without the switch; to search afresh, Abort, then Solve again, as the "
+           "relaxed puzzle from the first move or as another search type.";
+  }
+  if (slide_.fromSavedRefused && slide_.cut) {
+    // cut to free its disk for the switch (Free Disk and Continue): there is
+    // no going back to it as it was
+    return "The paused search could not be switched. " + slide_.diskError +
+           " Nothing was searched. It was cut to free its disk for the switch to newest moves "
+           "only, and only that switch carries it on: Continue tries it again (with more disk "
+           "free if that is what held it); Abort throws it away.";
   }
   if (slide_.fromSavedRefused) {
-    return "The paused search could not be carried on in Efficiency mode. " + slide_.diskError +
-           " Nothing was searched. To carry it on as it was, turn Efficiency mode off, then "
-           "Continue; to search in Efficiency mode from the first move, Abort, then Solve.";
+    return "The paused search could not be switched. " + slide_.diskError +
+           " Nothing was searched. To carry it on as it was, keeping every level, Continue it "
+           "without the switch; to keep only the newest moves from the first move, Abort, then "
+           "Solve.";
   }
   if (slide_.startsCut > 0) {
     std::string msg = withCommas(slide_.startsCut) +
@@ -799,7 +930,7 @@ std::string SolveSession::slidingSummary(const SolveOptions& o) const {
     if (r.carriedFrom != 0 && r.relaxedMoves == 0) {
       // carried on as the relaxed puzzle's, its path given though it broke
       // the search's bound (SlideSearch::relaxedMoves): nothing is claimed
-      return std::string("Efficiency mode found ") +
+      return std::string("The search found ") +
              (r.paths == 1 ? "the solution" : "the solutions through the relaxed puzzle, one of "
                                               "them") +
              " carried on from move " + std::to_string(r.carriedFrom) +
@@ -817,23 +948,23 @@ std::string SolveSession::slidingSummary(const SolveOptions& o) const {
                                "moves are at least " +
                                std::to_string(r.relaxedMoves);
       if (r.paths == 1) {
-        return "Efficiency mode found the solution " + from + ", and the solution, every step a "
+        return "The search found the solution " + from + ", and the solution, every step a "
                "move of the board, has " + std::to_string(r.relaxedMoves + r.addedMoves) +
                ", at most " + added + " more than the fewest.";
       }
-      return "Efficiency mode found the solutions through the relaxed puzzle, one of them " +
+      return "The search found the solutions through the relaxed puzzle, one of them " +
              from + ", and that one, every step a move of the board, has " + added +
              " more, so a solution may be up to " + added + " longer than the shortest.";
     }
     if (r.paths == 1) {
-      return "Efficiency mode found the solution through the relaxed puzzle, where a small piece "
+      return "The search found the solution through the relaxed puzzle, where a small piece "
              "alone in a cell may be anywhere in it: the goal is " +
              moves + " from the start there, and the solution, every step a move of the board, "
              "has " +
              std::to_string(r.relaxedMoves + r.addedMoves) + ", so it may be up to " + added +
              " longer than the shortest.";
     }
-    return "Efficiency mode found the solutions through the relaxed puzzle, where a small piece "
+    return "The search found the solutions through the relaxed puzzle, where a small piece "
            "alone in a cell may be anywhere in it: one, every step a move of the board, has " +
            added + " more than its " + moves + " there, so a solution may be up to " + added +
            " longer than the shortest.";

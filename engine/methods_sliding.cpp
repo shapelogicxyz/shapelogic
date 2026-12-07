@@ -209,8 +209,14 @@ Reply slidingGridAdvice(State& s, Params& p) {
   if (!sliding::isSliding(puzzle)) {
     return coreError(Errc::Unsupported, "only sliding puzzles have optimized paths");
   }
-  const sliding::SlideGrid g = sliding::slideGridFor(puzzle, puzzle.getProblem(index));
-  return Json{{"grid", g.size}, {"stops", g.stops}, {"gridStops", g.gridStops}};
+  const Problem& pr = puzzle.getProblem(index);
+  const sliding::SlideGrid g = sliding::slideGridFor(puzzle, pr);
+  const std::string relaxedWhy = g.size > 1 ? sliding::slideRelaxedWhy(puzzle, pr) : "";
+  return Json{{"grid", g.size},
+              {"stops", g.stops},
+              {"gridStops", g.gridStops},
+              {"relaxed", g.size > 1 && relaxedWhy.empty()},
+              {"relaxedWhy", relaxedWhy.empty() ? Json(nullptr) : Json(relaxedWhy)}};
 }
 
 // The API's name of a mode a paused search was saved in (sliding.resumeAdvice's savedAs).
@@ -224,6 +230,8 @@ const char* slideSavedAsName(sliding::SlideSavedAs as) {
       return "efficiency";
     case sliding::SlideSavedAs::Window:
       return "window";
+    case sliding::SlideSavedAs::Cut:
+      return "cut";
   }
   return "none";
 }
@@ -260,7 +268,9 @@ Json slideCarryJson(const sliding::SlideCarryPlan& plan) {
               {"bytes", plan.bytes},
               {"room", plan.room},
               {"roomFree", plan.roomFree},
-              {"roomWhy", plan.roomWhy.empty() ? Json(nullptr) : Json(plan.roomWhy)}};
+              {"roomWhy", plan.roomWhy.empty() ? Json(nullptr) : Json(plan.roomWhy)},
+              {"freeDisk", freeDiskJson(plan.freeDisk)},
+              {"window", plan.window}};
 }
 
 Reply slidingResumeAdvice(State& s, Params& p) {
@@ -281,7 +291,10 @@ Reply slidingResumeAdvice(State& s, Params& p) {
               {"savedAs", slideSavedAsName(as)},
               {"fullSaved", full},
               {"carryOn", slideCarryOnName(carry.carryOn)},
-              {"carry", slideCarryJson(carry)}};
+              {"carry", slideCarryJson(carry)},
+              {"carryWhy", carry.carryOn != sliding::SlideCarryOn::None || carry.why.empty()
+                               ? Json(nullptr)
+                               : Json(carry.why)}};
 }
 
 // The play calls (sliding.play*, sliding.setLayout): a sliding puzzle

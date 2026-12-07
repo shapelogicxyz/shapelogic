@@ -167,10 +167,10 @@ describe('the cache items', () => {
   });
 
   it.each(['BTSLSV06', 'BTSLSV04'])(
-    'lists a search kept with Efficiency mode off apart from the search in the mode, and a cut-short carrying on (meeting %s)',
+    'lists a search that kept every level apart from the one keeping only its newest moves, and a cut-short switch (meeting %s)',
     async (meeting) => {
-      // a paused search carried on in Efficiency mode: the one kept with it off
-      // (BTSLSV02), the meeting of the mode's two ends (BTSLSV06, and BTSLSV04
+      // a paused search switched to newest moves only: the one that kept
+      // every level (BTSLSV02), the meeting of the new search's two ends (BTSLSV06, and BTSLSV04
       // as earlier builds wrote it) and the search of a half of its path,
       // which begins after the meeting
       const kept = search(f.slide, S1, 10);
@@ -183,7 +183,7 @@ describe('the cache items', () => {
       at(kept, 'BTSLSV02', 1000);
       at(met, meeting, 2000);
       at(half, 'BTSLSV02', 3000);
-      // the mode's search being made from another, stopped part way
+      // the switch's search being made from another, stopped part way
       search(f.slide, 'slide-00000000000000bb.making', 5, false);
       const links = new CacheLinks(dir);
       await links.record(
@@ -192,15 +192,15 @@ describe('the cache items', () => {
       );
       const items = await listItems(f, rescue, links);
       expect(items.map((i) => i.title).sort()).toEqual([
-        'Paused sliding solve of Heart.xmpuzzle, B1, in Efficiency mode',
-        'Paused sliding solve of Heart.xmpuzzle, B1, kept with Efficiency mode off',
-        'Unfinished carrying on in Efficiency mode of a paused sliding solve (puzzle not known)',
+        'Paused sliding solve of Heart.xmpuzzle, B1, keeping only the newest moves',
+        'Paused sliding solve of Heart.xmpuzzle, B1, kept with every level',
+        'Unfinished switch to newest moves only of a paused sliding solve (puzzle not known)',
       ]);
-      const off = items.find((i) => i.title.endsWith('kept with Efficiency mode off'));
+      const off = items.find((i) => i.title.endsWith('kept with every level'));
       expect(off?.files).toEqual([join(kept, 'f1.lvl'), join(kept, 'state.bin')]);
-      const mode = items.find((i) => i.title.endsWith('in Efficiency mode'));
-      expect(mode?.about).toContain('searches of 2 starts');
-      // the kept search deleted alone: the mode's search is one item again
+      const newest = items.find((i) => i.title.endsWith('keeping only the newest moves'));
+      expect(newest?.about).toContain('searches of 2 starts');
+      // the kept search deleted alone: the new search is one item again
       const r = await deleteItem(off?.id ?? '', f, rescue, links, never);
       expect(r.ok).toBe(true);
       expect(existsSync(kept)).toBe(false);
@@ -208,12 +208,12 @@ describe('the cache items', () => {
       const left = await listItems(f, rescue, links);
       expect(left.map((i) => i.title).sort()).toEqual([
         'Paused sliding solve of Heart.xmpuzzle, B1',
-        'Unfinished carrying on in Efficiency mode of a paused sliding solve (puzzle not known)',
+        'Unfinished switch to newest moves only of a paused sliding solve (puzzle not known)',
       ]);
     },
   );
 
-  it('lists a search carried on as the relaxed puzzle’s as the mode’s, and the search it was made from as deleted by itself while its state names it (BTSLSV08, 09)', async () => {
+  it('lists a search carried on as the relaxed puzzle’s as keeping its newest moves, and the search it was made from as deleted by itself while its state names it (BTSLSV08, 09)', async () => {
     // docs/PLAN_FINISHED/SLIDE-RELAXED-SWITCH-PLAN.md: the full search (BTSLSV02) and the
     // search carried on from it (BTSLSV08), whose state ends with the full
     // search still to delete: a byte of 1, its key, its ends' depths, its count
@@ -247,10 +247,10 @@ describe('the cache items', () => {
       f,
     );
     const going =
-      'Paused sliding solve of Heart.xmpuzzle, B1, kept with Efficiency mode off, deleted by itself once the new search has made its first moves';
+      'Paused sliding solve of Heart.xmpuzzle, B1, the search a switch was made from, deleted by itself once the new search has made its first moves';
     let items = await listItems(f, rescue, links);
     expect(items.map((i) => i.title).sort()).toEqual([
-      'Paused sliding solve of Heart.xmpuzzle, B1, in Efficiency mode',
+      'Paused sliding solve of Heart.xmpuzzle, B1, keeping only the newest moves',
       going,
     ]);
     const off = items.find((i) => i.title === going);
@@ -264,13 +264,73 @@ describe('the cache items', () => {
     writeFileSync(join(carried, 'state.bin'), state('BTSLSV08', null));
     items = await listItems(f, rescue, links);
     expect(items.map((i) => i.title).sort()).toEqual([
-      'Paused sliding solve of Heart.xmpuzzle, B1, in Efficiency mode',
-      'Paused sliding solve of Heart.xmpuzzle, B1, kept with Efficiency mode off',
+      'Paused sliding solve of Heart.xmpuzzle, B1, keeping only the newest moves',
+      'Paused sliding solve of Heart.xmpuzzle, B1, kept with every level',
     ]);
-    // the full search deleted by the carried-on one: the mode's search alone
+    // the full search deleted by the carried-on one: the new search alone
     rmSync(kept, { recursive: true });
     items = await listItems(f, rescue, links);
     expect(items.map((i) => i.title)).toEqual(['Paused sliding solve of Heart.xmpuzzle, B1']);
+  });
+
+  it('lists a search cut by Free Disk and Continue as the problem’s, being switched (BTSLSV10)', async () => {
+    // docs/PLAN_FINISHED/SLIDE-SWITCH-PLAN.md, item 2: the cut state alone
+    const cut = search(f.slide, S1, 10);
+    writeFileSync(join(cut, 'state.bin'), 'BTSLSV10');
+    const links = new CacheLinks(dir);
+    await links.record(
+      { folders: [cut], path: '/p/Heart.xmpuzzle', name: 'Heart', problem: 'B1' },
+      f,
+    );
+    const switching = 'Paused sliding solve of Heart.xmpuzzle, B1, being switched';
+    let items = await listItems(f, rescue, links);
+    expect(items.map((i) => i.title)).toEqual([switching]);
+    expect(items[0]?.about).toContain('Continue carries the switch on');
+    // the switch begun: its window names the cut search as still to delete,
+    // and the two stay one item, never the cut one kept apart
+    const win = search(f.slide, S2, 20);
+    const record = Buffer.alloc(25);
+    record[0] = 1;
+    record.writeBigUInt64LE(BigInt(`0x${S1.slice('slide-'.length)}`), 1);
+    writeFileSync(
+      join(win, 'state.bin'),
+      Buffer.concat([Buffer.from('BTSLSV08', 'latin1'), Buffer.alloc(40, 7), record]),
+    );
+    await links.record(
+      { folders: [cut, win], path: '/p/Heart.xmpuzzle', name: 'Heart', problem: 'B1' },
+      f,
+    );
+    items = await listItems(f, rescue, links);
+    expect(items.map((i) => i.title)).toEqual([switching]);
+    expect(items[0]?.files).toHaveLength(4);
+    // without a link: its own item, still being switched
+    const lone = search(f.slide, S3, 5);
+    writeFileSync(join(lone, 'state.bin'), 'BTSLSV10');
+    items = await listItems(f, rescue, links);
+    expect(items.map((i) => i.title)).toContain(
+      'Paused sliding solve (puzzle not known), being switched',
+    );
+  });
+
+  it('reads the later relaxed switch’s source, a search with a window (markers 3 and 4)', () => {
+    // a byte of 3 (or 4 once begun), the key, the ends' depths, the count,
+    // the window, and once begun the bytes freed
+    const state = (begun: boolean): Buffer => {
+      const record = Buffer.alloc(begun ? 37 : 29);
+      record[0] = begun ? 4 : 3;
+      record.writeBigUInt64LE(BigInt(`0x${S1.slice('slide-'.length)}`), 1);
+      record.writeUInt32LE(80, 9);
+      record.writeUInt32LE(80, 13);
+      record.writeBigUInt64LE(1_000_000n, 17);
+      record.writeUInt32LE(3, 25);
+      if (begun) {
+        record.writeBigUInt64LE(12_000_000_000n, 29);
+      }
+      return Buffer.concat([Buffer.from('BTSLSV08', 'latin1'), Buffer.alloc(40, 7), record]);
+    };
+    expect(sourceNamed(state(false), [S1])).toBe(S1);
+    expect(sourceNamed(state(true), [S1])).toBe(S1);
+    expect(sourceNamed(state(true), [S2])).toBeNull();
   });
 
   it('names a search whose deletion by the search carried on from it was cut short', async () => {
@@ -282,9 +342,7 @@ describe('the cache items', () => {
     await links.record({ folders: [p], path: null, name: 'Heart', problem: 'B1' }, f);
     const items = await listItems(f, rescue, links);
     expect(items.map((i) => i.title)).toEqual(['Sliding search of Heart, B1 being deleted']);
-    expect(items[0]?.about).toContain(
-      'finishes deleting it when the Efficiency mode search is next carried on',
-    );
+    expect(items[0]?.about).toContain('finishes deleting it when that search is next carried on');
     const r = await deleteItem(items[0]?.id ?? '', f, rescue, links, never);
     expect(r.ok).toBe(true);
     expect(existsSync(p)).toBe(false);
@@ -428,9 +486,9 @@ describe('the offload folders (decision 0050)', () => {
     expect(r2.ok && r2.items).toEqual([]);
   });
 
-  it('lists an Efficiency mode search with window levels moved as the mode’s, with them (BTSLSV07)', async () => {
+  it('lists a search keeping its newest moves with window levels moved, with them (BTSLSV07)', async () => {
     const off = join(dir, 'nas', 'ShapeLogic', 'sliding');
-    // carried on in Efficiency mode from a search kept with it off, some of
+    // switched to newest moves only from a search that kept every level, some of
     // the window's levels moved to the offload folder
     const kept = search(f.slide, S1, 10);
     const win = search(f.slide, S2, 100);
@@ -443,12 +501,12 @@ describe('the offload folders (decision 0050)', () => {
     await links.record({ folders: [kept, win], path: null, name: 'Heart', problem: 'Board 1' }, f);
     const items = await listItems(f, rescue, links, [off]);
     expect(items.map((i) => i.title).sort()).toEqual([
-      'Paused sliding solve of Heart, Board 1, in Efficiency mode',
-      'Paused sliding solve of Heart, Board 1, kept with Efficiency mode off',
+      'Paused sliding solve of Heart, Board 1, keeping only the newest moves',
+      'Paused sliding solve of Heart, Board 1, kept with every level',
     ]);
-    const mode = items.find((i) => i.title.endsWith('in Efficiency mode'));
-    expect(mode?.about).toContain('in the offload folder');
-    const r = await deleteItem(mode?.id ?? '', f, rescue, links, never, [off]);
+    const newest = items.find((i) => i.title.endsWith('keeping only the newest moves'));
+    expect(newest?.about).toContain('in the offload folder');
+    const r = await deleteItem(newest?.id ?? '', f, rescue, links, never, [off]);
     expect(r.ok).toBe(true);
     expect(existsSync(win) || existsSync(moved)).toBe(false);
     expect(existsSync(kept)).toBe(true);

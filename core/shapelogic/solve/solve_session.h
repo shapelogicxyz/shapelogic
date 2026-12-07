@@ -663,6 +663,17 @@ class SolveSession {
     /// writes again, and that search's cuts (SlideSearch::carry). Cleared
     /// as a run begins.
     sliding::SlideCarryProgress carry;
+    /// The level the run's slide search makes in parts because the disk is
+    /// short (SlideSearch::partsTell).
+    sliding::SlidePartsProgress parts;
+    /// The edge count of the run's slide search with a window of 4 levels
+    /// or more (SlideSearch::windowEdgeTell). Cleared as a run begins.
+    sliding::SlideWindowEdgeProgress edge;
+    /// Of the run's searches with such a window: the most one-way repeats
+    /// any found at its edge over the whole search, and its window, for the
+    /// note at the run's end (0: none above 0). Cleared as a run begins.
+    std::uint64_t edgeRepeats = 0;
+    unsigned int edgeWindow = 0;
     /// Of a run in Efficiency mode carried on after a pause: each start
     /// pending as it began whose search is carried on from a saved search
     /// that keeps every level (sliding::carrySource: the switch from it, or
@@ -728,6 +739,10 @@ class SolveSession {
     /// command line's); empty for any other refusal.
     bool fromSavedRefused = false;
     std::string guardWhy;
+    /// The search the run carried on from was cut for the switch (Free Disk
+    /// and Continue, SlideSettings::freeDisk; SlideSearch::cutFrom): by this
+    /// run or an earlier one. A refusal then cannot go back to it as it was.
+    bool cut = false;
     /// The run carries saved searches on (Continue). A solve begun anew has
     /// thrown the problem's saved searches away, and throws away what is
     /// left in a start's folder too: one whose state could not be read is
@@ -765,6 +780,11 @@ class SolveSession {
   /// none to delete. Both under failureMutex_.
   std::optional<sliding::SlideFreed> slideFreed_;
   std::string slideFreedNote_;
+  /// What the run under way (or the last) says of Free Disk and Continue
+  /// (SlideSettings::freeDisk): what its cut deleted, and a relaxed switch
+  /// carried on as the board's own window (SlideSearch::boardWindowWhy);
+  /// empty for a run that did neither. Under failureMutex_.
+  std::string slideCutNote_;
   /// The lock of the problem's search folders while a run is under way
   /// (lockSearches): taken by launch() under controlMutex_ with no run
   /// active, let go by the run's thread as it ends (leave()).

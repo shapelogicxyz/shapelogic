@@ -364,6 +364,8 @@ sl::sliding::SlidingOptions slidingOptions(const Options& o) {
   s.parts = o.slideParts;
   s.wallExtra = o.slideWallExtra;
   s.keepSaved = o.slideKeepSaved;
+  s.freeDisk = o.slideFreeDisk;
+  s.relaxedFromWindow = o.slideRelaxedFromWindow;
   s.efficiency = o.slideEfficiency;
   if (o.slideMemoryMb != 0) {
     s.memoryBytes = std::uint64_t{o.slideMemoryMb} * 1000000;
@@ -578,6 +580,11 @@ struct JsonTotals {
   // The switches that would let a search stopped for the disk go on with
   // an offload folder (decision 0051); empty when they would not.
   std::string slideOffload;
+  // Of such a search that keeps every level: what Free Disk and Continue
+  // would do, keeping its puzzle and as the relaxed puzzle, as JSON with
+  // the switches that make it; empty where it cannot be made.
+  std::string slideFreeDisk;
+  std::string slideFreeDiskRelaxed;
   // Sliding with --slide-meeting-only: the starts whose search ended where its
   // two ends met, with no path made, and the depths of the one with the
   // fewest moves. "solutions":0 is then no proof either.
@@ -594,11 +601,24 @@ struct JsonTotals {
   // how deep each end was when it was carried on (the last such start's),
   // and each first level's finds in the levels taken along, as JSON.
   std::array<unsigned int, 2> slideCarriedFrom{};
+  // Of one carried on by the later relaxed switch (--slide-relaxed-from-window):
+  // the window of levels the saved search kept (the last such start's).
+  unsigned int slideFromWindow = 0;
   std::vector<std::string> slideWall;
   // Of a search made from a saved search that keeps every level: what
   // became of that saved search once the search no longer needed it
   // (deleted, with the bytes freed, or kept and why), a start each, as JSON.
   std::vector<std::string> slideFreed;
+  // --slide-free-disk (or a saved search an earlier run cut for it): the
+  // saved search the switch was made from, cut for it, and what the cut
+  // freed in this run, a start each, as JSON; where the relaxed puzzle's
+  // switch could not go on from it, why (carried on as the board's own).
+  std::vector<std::string> slideSwitchCut;
+  // Of the searches with a window of 4 levels or more: the window and the
+  // most one-way repeats one found at its edge (SlideSearch::
+  // windowEdgeRepeats); window 0 when there was none.
+  unsigned int slideEdgeWindow = 0;
+  std::uint64_t slideEdgeRepeats = 0;
   // --slide-carry-check: what each start's saved search would be made into,
   // as JSON
   std::vector<std::string> carryChecks;
@@ -656,6 +676,53 @@ const char* carryOnWords(sl::sliding::SlideCarryOn on) {
   return "nothing";
 }
 
+// What Free Disk and Continue would do (--slide-free-disk), in words that
+// follow "it ": the room it has, and what it deletes first.
+std::string freeDiskWords(const sl::sliding::SlideFreeDisk& f) {
+  using sl::sliding::bytesText;
+  if (!f.helps) {
+    return "has no room: it needs about " + bytesText(f.needBytes) + ", more than the " +
+           bytesText(f.roomBytes) + " the search may use even with the " +
+           bytesText(f.freesBytes) +
+           " of the saved search that the switch never reads deleted; nothing would be deleted";
+  }
+  if (f.cuts) {
+    return "first deletes the " + bytesText(f.freesBytes) +
+           " of the saved search that the switch never reads (its visited sets and older "
+           "levels: there is no way back to it as it was), then has the " +
+           bytesText(f.needBytes) + " it needs, of " + bytesText(f.roomBytes);
+  }
+  return "has room beside the saved search (it needs about " + bytesText(f.needBytes) + ", of " +
+         bytesText(f.roomBytes) + "): nothing of it is deleted first";
+}
+
+// The switches that make Free Disk and Continue `f` of a run's search that
+// keeps every level (freeDiskOffers: its window, keeping the search's puzzle
+// and keys, or with `relaxed` as the relaxed puzzle in ranked keys), added to
+// the command as it was.
+std::string freeDiskSwitches(const Options& o, const sl::sliding::SlideFreeDisk& f, bool relaxed) {
+  return "--slide-window " + std::to_string(f.window) +
+         (relaxed && !o.slideRanked ? " --slide-ranked" : "") +
+         (relaxed && !o.slideRelaxed ? " --slide-relaxed" : "") +
+         " --slide-window-from-saved --slide-free-disk";
+}
+
+// The same as JSON, with the switches that make it (none: "null").
+std::string freeDiskJson(const std::optional<sl::sliding::SlideFreeDisk>& f,
+                         const std::string& switches = "") {
+  if (!f) {
+    return "null";
+  }
+  return std::string("{\"helps\":") + (f->helps ? "true" : "false") +
+         ",\"cuts\":" + (f->cuts ? "true" : "false") +
+         ",\"freesBytes\":" + std::to_string(f->freesBytes) +
+         ",\"needBytes\":" + std::to_string(f->needBytes) +
+         ",\"roomBytes\":" + std::to_string(f->roomBytes) +
+         ",\"window\":" + std::to_string(f->window) +
+         (switches.empty() ? std::string() : ",\"switches\":\"" + jsonText(switches) + "\"") +
+         "}";
+}
+
 // --slide-carry-check of one start, in text.
 void printCarryCheck(const sl::sliding::SlideCarryPlan& p) {
   using sl::sliding::bytesText;
@@ -670,9 +737,13 @@ void printCarryCheck(const sl::sliding::SlideCarryPlan& p) {
     std::printf("carry check: nothing was searched or written\n");
     return;
   }
-  std::printf("carry check: the saved search in %s (the start end %u moves deep, the goal end "
+  // (the later relaxed switch: from a search with the window)
+  const std::string kept = p.window != 0 ? ", which keeps only its newest " +
+                                               std::to_string(p.window) + " levels at each end"
+                                         : std::string();
+  std::printf("carry check: the saved search in %s%s (the start end %u moves deep, the goal end "
               "%u) would be carried on from move %u as %s, in %s\n",
-              p.from.c_str(), p.depth[0], p.depth[1], p.depth[0] + p.depth[1],
+              p.from.c_str(), kept.c_str(), p.depth[0], p.depth[1], p.depth[0] + p.depth[1],
               carryOnWords(p.carryOn), p.into.c_str());
   for (const sl::sliding::SlideCarryLevel& level : p.levels) {
     std::printf("carry check: level %u of the %s end, %s%s\n", level.level,
@@ -691,6 +762,9 @@ void printCarryCheck(const sl::sliding::SlideCarryPlan& p) {
     if (!p.roomWhy.empty()) {
       std::printf("carry check: no room: %s\n", p.roomWhy.c_str());
     }
+  }
+  if (p.freeDisk) {
+    std::printf("carry check: with --slide-free-disk it %s\n", freeDiskWords(*p.freeDisk).c_str());
   }
   std::printf("carry check: nothing was searched or written\n");
 }
@@ -713,16 +787,27 @@ std::string carryCheckJson(const sl::sliding::SlideCarryPlan& p) {
   };
   return std::string("{\"carryOn\":\"") + on + "\",\"from\":" + textOrNull(p.from) +
          ",\"into\":" + textOrNull(p.into) + ",\"depth\":[" + std::to_string(p.depth[0]) + "," +
-         std::to_string(p.depth[1]) + "],\"levels\":[" + levels +
+         std::to_string(p.depth[1]) + "]" +
+         (p.window != 0 ? ",\"window\":" + std::to_string(p.window) : std::string()) +
+         ",\"levels\":[" + levels +
          "],\"bytes\":" + std::to_string(p.bytes) + ",\"room\":" + std::to_string(p.room) +
          ",\"roomFree\":" + std::to_string(p.roomFree) + ",\"roomWhy\":" + textOrNull(p.roomWhy) +
-         ",\"why\":" + textOrNull(p.why) + "}";
+         ",\"freeDisk\":" + freeDiskJson(p.freeDisk) + ",\"why\":" + textOrNull(p.why) + "}";
 }
 
 // What the first level made at an end of a search carried on as the relaxed
 // puzzle's found again in the levels taken along (SlideWallRepeats), the
 // newest level first: those a move that can be made backwards reached, and
 // those a one-way move reached, in that level and in no newer one.
+// A search with a window of 4 levels or more whose oldest level, the
+// window's edge, held a one-way repeat (SlideSearch::windowEdgeRepeats).
+void printEdge(unsigned int window, std::uint64_t repeats) {
+  std::printf("edge: %llu one-way %s found in the oldest level of the window of %u levels: the "
+              "moves found are right, but a start with no solution might not have ended\n",
+              static_cast<unsigned long long>(repeats), repeats == 1 ? "repeat" : "repeats",
+              window);
+}
+
 void printWall(const sl::sliding::SlideWallRepeats& r) {
   std::string levels;
   for (std::size_t i = 0; i < r.levels.size(); i++) {
@@ -742,11 +827,15 @@ void printWall(const sl::sliding::SlideWallRepeats& r) {
 // deleted but for files that could not be, with the bytes freed so far; or
 // kept, with why.
 void printFreed(const sl::sliding::SlideFreed& f) {
+  // (the later relaxed switch's saved search kept its window's levels alone)
+  const std::string kept = f.window == 0 ? std::string("every level")
+                                         : "only its newest " + std::to_string(f.window) +
+                                               " levels at each end";
   if (f.left) {
-    std::printf("freed: %llu bytes so far: the saved search in %s, which kept every level and "
-                "which the search made from it no longer needs, is deleted but for what could "
-                "not be: %s\n",
-                static_cast<unsigned long long>(f.bytes), f.folder.c_str(), f.why.c_str());
+    std::printf("freed: %llu bytes so far: the saved search in %s, which kept %s and which the "
+                "search made from it no longer needs, is deleted but for what could not be: %s\n",
+                static_cast<unsigned long long>(f.bytes), f.folder.c_str(), kept.c_str(),
+                f.why.c_str());
     return;
   }
   if (!f.deleted) {
@@ -755,9 +844,9 @@ void printFreed(const sl::sliding::SlideFreed& f) {
                 f.folder.c_str(), f.why.c_str());
     return;
   }
-  std::printf("freed: %llu bytes: the saved search in %s, which kept every level and which the "
-              "search made from it no longer needs, is deleted%s\n",
-              static_cast<unsigned long long>(f.bytes), f.folder.c_str(),
+  std::printf("freed: %llu bytes: the saved search in %s, which kept %s and which the search "
+              "made from it no longer needs, is deleted%s\n",
+              static_cast<unsigned long long>(f.bytes), f.folder.c_str(), kept.c_str(),
               f.why.empty() ? "" : (", but for this: " + f.why).c_str());
 }
 
@@ -766,6 +855,30 @@ std::string freedJson(const sl::sliding::SlideFreed& f) {
          (f.deleted ? "true" : "false") + (f.left ? ",\"left\":true" : "") +
          ",\"bytes\":" + std::to_string(f.bytes) +
          (f.why.empty() ? std::string() : ",\"why\":\"" + jsonText(f.why) + "\"") + "}";
+}
+
+// The saved search Free Disk and Continue cut for the switch (--slide-free-
+// disk; SlideSearch::cutFrom): the bytes this run's deletion freed, and where
+// the relaxed puzzle's switch could not go on from it, why it was carried on
+// as the board's own window.
+void printCut(const sl::sliding::SlideSearch& search) {
+  std::printf("cut: %llu bytes freed: the saved search in %s, cut for the switch to newest moves "
+              "only, names only the levels the switch takes; what it does not name is deleted\n",
+              static_cast<unsigned long long>(search.cutFreedBytes), search.cutFrom.c_str());
+  if (!search.boardWindowWhy.empty()) {
+    std::printf("board window: carried on as the board's own search with a window of levels, not "
+                "as the relaxed puzzle's: %s\n",
+                search.boardWindowWhy.c_str());
+  }
+}
+
+std::string cutJson(const sl::sliding::SlideSearch& search) {
+  return "{\"folder\":\"" + jsonText(search.cutFrom) +
+         "\",\"bytes\":" + std::to_string(search.cutFreedBytes) +
+         (search.boardWindowWhy.empty()
+              ? std::string()
+              : ",\"boardWindow\":\"" + jsonText(search.boardWindowWhy) + "\"") +
+         "}";
 }
 
 std::string wallJson(const sl::sliding::SlideWallRepeats& r) {
@@ -1074,6 +1187,10 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
     // (empty) its memory
     std::string slideCutReason;
     std::string slideOffloadHint;
+    // a search that keeps every level stopped for the disk: what Free Disk
+    // and Continue would do (SlideDiskStop::freeDisk, freeDiskRelaxed)
+    std::optional<sl::sliding::SlideFreeDisk> slideFreeDisk;
+    std::optional<sl::sliding::SlideFreeDisk> slideFreeDiskRelaxed;
     // a start's search ran out of disk, or stopped at --slide-max-depth, and
     // was saved: the run stops there, and the same command carries it on
     bool slideSaved = false;
@@ -1130,6 +1247,8 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
     };
     // made before the ticker that reads it, and gone after it
     std::unique_ptr<sl::TakeApartPool> takeAparts;
+    // a level the slide search under way makes in parts for the disk
+    sl::sliding::SlidePartsProgress slideParts;
     if (pooled) {
       takeAparts = std::make_unique<sl::TakeApartPool>(
           puzzle, problem, poolOptions,
@@ -1173,6 +1292,13 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
           std::fprintf(stderr, ", %zu take-aparts at once", running);
         }
       }
+      if (const unsigned int parts = slideParts.parts.load(std::memory_order_acquire); parts != 0) {
+        std::fprintf(
+            stderr, "  [%s level %u in %u parts: the disk is tight, %.1f GB free]",
+            slideParts.side.load(std::memory_order_relaxed) == 0 ? "start" : "goal",
+            slideParts.level.load(std::memory_order_relaxed), parts,
+            static_cast<double>(slideParts.freeBytes.load(std::memory_order_relaxed)) / 1e9);
+      }
       std::fprintf(stderr, "\n");
     });
 
@@ -1182,6 +1308,7 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
           seenAssemblies.store(assemblies, std::memory_order_relaxed);
           if (o.disassemble && sliding) {
             sl::sliding::SlideSearch search = slideSearch(o, slidePool.get(), slideGrid);
+            search.partsTell = &slideParts;
             traceSlide(o, search);
             if (o.slideCarryCheck) {
               // what --slide-window-from-saved would make of the start's
@@ -1197,6 +1324,14 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
             }
             const std::optional<sl::Separation> path =
                 sl::sliding::findSlidePath(puzzle, problem, assembly, search);
+            // the saved search cut for the switch first (--slide-free-disk)
+            if (!search.cutFrom.empty()) {
+              if (o.json) {
+                json.slideSwitchCut.push_back(cutJson(search));
+              } else {
+                printCut(search);
+              }
+            }
             // (a search the guard refused was made and deleted again: the
             // refusal says so, and nothing was carried on)
             if (!search.convertedFrom.empty() && !search.fromSavedRefused) {
@@ -1207,12 +1342,18 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
               const char* left = o.slideKeepSaved
                                      ? "which is left as it is"
                                      : "which is deleted once this search no longer needs it";
+              // (the later relaxed switch: from a search with the window)
+              const std::string kept =
+                  search.convertedWindow != 0
+                      ? ", which kept only its newest " + std::to_string(search.convertedWindow) +
+                            " levels at each end"
+                      : std::string();
               if (!o.json && cut != 0) {
                 std::printf("carried on as the relaxed puzzle's search with a window of %u "
                             "levels from move %u (the start end %u moves deep, the goal end %u) "
-                            "of the saved search in %s, %s\n",
+                            "of the saved search in %s%s, %s\n",
                             search.window, cut, search.carriedFrom[0], search.carriedFrom[1],
-                            search.convertedFrom.c_str(), left);
+                            search.convertedFrom.c_str(), kept.c_str(), left);
               } else if (!o.json) {
                 std::printf("carried on with a window of %u levels from the saved search in %s, "
                             "%s\n",
@@ -1224,11 +1365,25 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
             if (search.carriedFrom[0] + search.carriedFrom[1] != 0) {
               json.slideCarriedFrom = search.carriedFrom;
             }
+            if (search.convertedWindow != 0 && !search.fromSavedRefused) {
+              json.slideFromWindow = search.convertedWindow;
+            }
             for (const sl::sliding::SlideWallRepeats& r : search.wallRepeats) {
               if (o.json) {
                 json.slideWall.push_back(wallJson(r));
               } else {
                 printWall(r);
+              }
+            }
+            // a window whose oldest level is its edge (4 or more): a repeat
+            // found there
+            if (search.window >= sl::sliding::kSlideEdgeWindow) {
+              if (json.slideEdgeWindow == 0 || search.windowEdgeRepeats > json.slideEdgeRepeats) {
+                json.slideEdgeWindow = search.window;
+                json.slideEdgeRepeats = search.windowEdgeRepeats;
+              }
+              if (!o.json && search.windowEdgeRepeats > 0) {
+                printEdge(search.window, search.windowEdgeRepeats);
               }
             }
             // the saved search it was made from, deleted once it was no longer
@@ -1292,6 +1447,12 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
                   slideOffloadHint += std::string(slideOffloadHint.empty() ? "" : " ") +
                                       "--slide-offload-when-full";
                 }
+              }
+              slideFreeDisk.reset();
+              slideFreeDiskRelaxed.reset();
+              if (search.diskStop) {
+                slideFreeDisk = search.diskStop->freeDisk;
+                slideFreeDiskRelaxed = search.diskStop->freeDiskRelaxed;
               }
               if (search.saved || search.savedUnread) {
                 // the search waits in its folder: no other start is searched
@@ -1425,6 +1586,13 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
         if (!slideOffloadHint.empty()) {
           json.slideOffload = slideOffloadHint;
         }
+        if (slideFreeDisk) {
+          json.slideFreeDisk = freeDiskJson(slideFreeDisk, freeDiskSwitches(o, *slideFreeDisk, false));
+        }
+        if (slideFreeDiskRelaxed) {
+          json.slideFreeDiskRelaxed =
+              freeDiskJson(slideFreeDiskRelaxed, freeDiskSwitches(o, *slideFreeDiskRelaxed, true));
+        }
       }
       if (slideMet > 0) {
         if (json.slideMet == 0 ||
@@ -1470,6 +1638,33 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
               std::printf("or let it go on with its older levels in a folder on another disk "
                           "(slower): run the same command with %s\n",
                           slideOffloadHint.c_str());
+            }
+            // Free Disk and Continue: the switch to newest moves only
+            for (const bool relaxed : {false, true}) {
+              const std::optional<sl::sliding::SlideFreeDisk>& f =
+                  relaxed ? slideFreeDiskRelaxed : slideFreeDisk;
+              if (!f) {
+                continue;
+              }
+              // (a full search's window of 4: its oldest level is the edge)
+              const char* what =
+                  relaxed ? "keeping only its newest moves from here as the relaxed puzzle (a "
+                            "solution may have a few more moves than the fewest: the line "
+                            "\"relaxed:\" says how many at most)"
+                  : f->window >= sl::sliding::kSlideEdgeWindow
+                      ? "keeping only its newest moves from here (Free Disk and Continue: the "
+                        "same moves, the path found once the two ends meet, but a start with no "
+                        "solution may never end; a line \"edge:\" says when a repeat reaches the "
+                        "oldest level of its window)"
+                      : "keeping only its newest moves from here (Free Disk and Continue: "
+                        "the same moves, but a start with no solution may never end)";
+              if (f->helps) {
+                std::printf("or let it go on %s: run the same command with %s; it %s\n", what,
+                            freeDiskSwitches(o, *f, relaxed).c_str(), freeDiskWords(*f).c_str());
+              } else {
+                std::printf("going on %s would not help either (%s): it %s\n", what,
+                            freeDiskSwitches(o, *f, relaxed).c_str(), freeDiskWords(*f).c_str());
+              }
             }
           }
         } else if (slideMet > 0) {
@@ -1540,6 +1735,13 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
       if (!json.slideOffload.empty()) {
         std::printf(",\"offload\":\"%s\"", jsonText(json.slideOffload).c_str());
       }
+      // what Free Disk and Continue would do, with its switches
+      if (!json.slideFreeDisk.empty()) {
+        std::printf(",\"freeDisk\":%s", json.slideFreeDisk.c_str());
+      }
+      if (!json.slideFreeDiskRelaxed.empty()) {
+        std::printf(",\"freeDiskRelaxed\":%s", json.slideFreeDiskRelaxed.c_str());
+      }
     }
     // only when a search with --slide-meeting-only met: the fewest moves, by
     // end; "relaxed" only when they are the relaxed puzzle's (--slide-relaxed),
@@ -1559,12 +1761,30 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
     if (json.slideCarriedFrom[0] + json.slideCarriedFrom[1] != 0) {
       std::printf(",\"carriedFrom\":[%u,%u]", json.slideCarriedFrom[0], json.slideCarriedFrom[1]);
     }
+    // only of one carried on from a search with the window as the relaxed puzzle's
+    if (json.slideFromWindow != 0) {
+      std::printf(",\"fromWindow\":%u", json.slideFromWindow);
+    }
+    // only of a search with a window of 4 levels or more: its edge count
+    if (json.slideEdgeWindow != 0) {
+      std::printf(",\"windowEdge\":{\"window\":%u,\"repeats\":%llu}", json.slideEdgeWindow,
+                  static_cast<unsigned long long>(json.slideEdgeRepeats));
+    }
     if (!json.slideWall.empty()) {
       std::string all;
       for (const std::string& one : json.slideWall) {
         all += (all.empty() ? "" : ",") + one;
       }
       std::printf(",\"wall\":[%s]", all.c_str());
+    }
+    // only when the saved search a switch was made from was cut for it
+    // (--slide-free-disk)
+    if (!json.slideSwitchCut.empty()) {
+      std::string all;
+      for (const std::string& one : json.slideSwitchCut) {
+        all += (all.empty() ? "" : ",") + one;
+      }
+      std::printf(",\"switchCut\":[%s]", all.c_str());
     }
     // only when a search deleted the saved search it was made from, or kept
     // what it found in its place
@@ -1873,6 +2093,12 @@ int saveMode(const Options& o, sl::Puzzle& puzzle) {
                        100.0 * static_cast<double>(pg.assemblyFraction),
                        static_cast<unsigned long long>(pg.assemblies));
         }
+        // a level the disk has the slide search make in parts, and why
+        if (pg.slideParts != 0) {
+          std::fprintf(stderr, "  [%s level %u in %u parts: the disk is tight, %.1f GB free]",
+                       pg.slidePartsSide == 0 ? "start" : "goal", pg.slidePartsLevel,
+                       pg.slideParts, static_cast<double>(pg.slidePartsFreeBytes) / 1e9);
+        }
         if (pg.secondsLeft >= 0) {
           std::fprintf(stderr, "  about %.0f s left", pg.secondsLeft);
         }
@@ -1937,9 +2163,9 @@ int run(int argc, char** argv) {
   const PuzzleKind kind = puzzleKind(puzzle);
   if ((o.verticalMoves || o.anyOrientation || o.optimizedPaths || o.slideGrid > 1 ||
        o.slideMaxDepth > 0 || o.slideWindow > 0 || o.slideWindowFromSaved || o.slideRanked ||
-       o.slideRelaxed || o.slideParts != 1 || o.slideMemoryMb != 0 || o.slideEfficiency ||
+       o.slideRelaxed || o.slidePartsAsked || o.slideMemoryMb != 0 || o.slideEfficiency ||
        o.slideWallExtra != 1 || o.slideStorageAsked() || o.slideFiles || o.slideCarryCheck ||
-       o.slideKeepSaved) &&
+       o.slideKeepSaved || o.slideFreeDisk || o.slideRelaxedFromWindow) &&
       kind != PuzzleKind::Sliding) {
     std::fprintf(stderr, "shapelogic_cli: %s is for sliding puzzles; this is a %s puzzle\n",
                  o.verticalMoves       ? "--vertical-moves"
@@ -1950,13 +2176,15 @@ int run(int argc, char** argv) {
                  : o.slideWindow > 0   ? "--slide-window"
                  : o.slideRanked       ? "--slide-ranked"
                  : o.slideRelaxed      ? "--slide-relaxed"
-                 : o.slideParts != 1   ? "--slide-parts"
+                 : o.slidePartsAsked   ? "--slide-parts"
                  : o.slideWallExtra != 1 ? "--slide-wall-extra"
                  : o.slideMemoryMb != 0 ? "--slide-memory-mb"
                  : o.slideEfficiency    ? "--slide-efficiency"
                  : o.slideFiles         ? "--slide-files"
                  : o.slideCarryCheck    ? "--slide-carry-check"
                  : o.slideKeepSaved     ? "--slide-keep-saved"
+                 : o.slideFreeDisk      ? "--slide-free-disk"
+                 : o.slideRelaxedFromWindow ? "--slide-relaxed-from-window"
                  : o.slideStorageAsked() ? (o.slideOffloadDir.empty() ? "--slide-disk-gb" : "--slide-offload-dir")
                                        : "--slide-window-from-saved",
                  kindName(kind));
@@ -1991,6 +2219,31 @@ int run(int argc, char** argv) {
   if (o.slideKeepSaved && o.slideWindow == 0 && !o.slideEfficiency) {
     std::fputs("shapelogic_cli: --slide-keep-saved needs --slide-window N or --slide-efficiency: "
                "it keeps the saved search a search with a window of levels is made from\n",
+               stderr);
+    return kExitUsage;
+  }
+  // Free Disk and Continue deletes what the switch never reads of the saved
+  // search before the switch: of that switch only, and not where the saved
+  // search is to be kept.
+  if (o.slideFreeDisk && (!o.slideWindowFromSaved || o.slideKeepSaved)) {
+    std::fputs(!o.slideWindowFromSaved
+                   ? "shapelogic_cli: --slide-free-disk needs --slide-window-from-saved: it frees "
+                     "the disk for the switch from a saved search that keeps every level\n"
+                   : "shapelogic_cli: --slide-free-disk deletes part of the saved search, and "
+                     "--slide-keep-saved keeps it: give one of them\n",
+               stderr);
+    return kExitUsage;
+  }
+  // The later relaxed switch: of the switch from a saved search, into the
+  // relaxed puzzle's search.
+  if (o.slideRelaxedFromWindow &&
+      ((!o.slideWindowFromSaved && !o.slideCarryCheck) || (!o.slideRelaxed && !o.slideEfficiency))) {
+    std::fputs(!o.slideWindowFromSaved && !o.slideCarryCheck
+                   ? "shapelogic_cli: --slide-relaxed-from-window needs --slide-window-from-saved "
+                     "(or --slide-carry-check): it carries a saved search with the window on as "
+                     "the relaxed puzzle's\n"
+                   : "shapelogic_cli: --slide-relaxed-from-window needs --slide-relaxed or "
+                     "--slide-efficiency: it carries a saved search on as the relaxed puzzle's\n",
                stderr);
     return kExitUsage;
   }

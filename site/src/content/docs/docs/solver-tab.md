@@ -1,6 +1,6 @@
 ---
 title: Solver Tab
-description: "Every option of the Solver tab: Assemble Only, Assemble and Disassemble, Check Rotations, and the search options Just Count, Just Levels, Keep Mirror Solutions, Keep Rotated Solutions, Deep Symmetry Check, Strict Color Restrictions, Solver type, Keep every n-th, Limit, Autosave, Allow any orientation for unplaced pieces, Include mirrored orientations, Allow Nested Slides, Allow Partially Nested, Allow Vertical Moves, Automatically use optimized paths and Efficiency mode; the memory and disk space a sliding or stacking search may take; Sort by, the step-by-step explorer and the solutions list."
+description: "Every option of the Solver tab: Assemble Only, Assemble and Disassemble, Check Rotations, and the search options Just Count, Just Levels, Keep Mirror Solutions, Keep Rotated Solutions, Deep Symmetry Check, Strict Color Restrictions, Solver type, Keep every n-th, Limit, Autosave, Allow any orientation for unplaced pieces, Include mirrored orientations, Allow Nested Slides, Allow Partially Nested, Allow Vertical Moves, Automatically use optimized paths and Relaxed puzzle; when the disk fills (Free Disk and Continue) and when a search takes a long time; the memory and disk space a sliding or stacking search may take; Sort by, the step-by-step explorer and the solutions list."
 ---
 
 The **Solver** tab (`Ctrl+3`, `⌘3` on a Mac) searches for the ways the pieces
@@ -228,50 +228,37 @@ symmetry and color ones:
   **Choose Search Type**. It names the grid and how many places the pieces
   can stop in with it and without it, and explains each type, for that
   solve only: **Full Search** searches every stop, **Optimized Paths** uses
-  the grid, and, with **Allow Nested Slides**, **Efficiency Mode** uses the
-  grid in Efficiency mode (below); **Cancel** solves nothing. The button
-  picked first is Efficiency Mode when its box is on, else Optimized
-  Paths. A result found this way is marked
+  the grid, and, with **Allow Nested Slides** where the board has the
+  relaxed puzzle, **Relaxed** uses the grid as the relaxed puzzle (below);
+  **Cancel** solves nothing. Where the board has no relaxed puzzle the
+  question says why. The button picked first is Relaxed when the **Relaxed
+  puzzle** box is on, else Optimized Paths. A result found this way is marked
   *(optimized)* in the problems list, and is saved that way. When optimized
   paths find no solution, the message offers **Full Search**. A board that
   fits no grid is always searched in full.
-- **Efficiency mode**: for a puzzle with many pieces and many moves, where
-  the search would fill the disk long before it reaches the goal. It works
-  with **Allow Nested Slides** and optimized paths, on a puzzle whose every
-  piece has a goal (a search from both ends); for any other puzzle it
-  changes nothing, and it is grayed without **Allow Nested Slides**. Off by
-  default. With it on, the search:
-  - keeps only its newest three moves at each end on disk, not every move
-    it has made, and where the two ends meet finds the path as two much
-    smaller searches, from the start to where they met and from there to
-    the goal. Those two run as a search without Efficiency mode would, on
-    the board itself: the shortest path through the point where the ends
-    met.
-  - numbers each arrangement in 64 bits where the board is made of the
-    grid's cells, with blocks that fill whole cells and small pieces that
-    sit in one cell each: half the memory and smaller files. (A search
-    with **Allow Nested Slides** and optimized paths on such a board does
-    this without Efficiency mode too.)
-  - lets a small piece that is alone in a cell, with no block there, be
-    anywhere in that cell (the *relaxed puzzle*): about a third fewer
-    arrangements. The two smaller searches are made on the board itself,
-    so every step of the solution is a real move. Where their path has
-    more moves than the relaxed puzzle needs, the relaxed puzzle's own path
-    is played on the board as well, adding a move wherever a small piece
-    has to go to another place in its cell first, and the shorter of the
-    two is the solution.
-  - makes each move in several passes when the disk is short, instead of
-    stopping: slower, but it goes on.
-
-  What it gives up: with the relaxed puzzle a solution may have a few more
-  moves than the fewest. When it has more moves than the relaxed puzzle
-  needs, the message at the end of the solve says how many: the solution is
-  at most that many moves longer than the shortest. When it has no more,
-  nothing is said, and the solution has the fewest moves (on the grid's
-  stops, as with optimized paths). A search begun with optimized paths can
-  be carried on in Efficiency mode later, from where it is (below), so the
-  mode is the one to start in only for a search expected to be very long:
-  see [Which search to use](/docs/puzzle-types/sliding/#which-search-to-use).
+- **Relaxed puzzle**: the search type **Relaxed**, with **Allow Nested
+  Slides** and optimized paths, on a board made of the grid's cells whose
+  every piece has a goal. A small piece that is alone in a cell, with no
+  block there, may be anywhere in that cell: about a third fewer
+  arrangements, so the search goes deeper on the same disk. The path is
+  still made of real moves: where the two ends of the search meet, the path
+  through that point is searched on the board itself, and where it has more
+  moves than the relaxed puzzle needs, the relaxed puzzle's own path is
+  played on the board as well, adding a move wherever a small piece has to
+  go to another place in its cell first, and the shorter of the two is the
+  solution. What it gives up: a solution may have a few more moves than the
+  fewest. When it has more moves than the relaxed puzzle needs, the message
+  at the end of the solve says how many: the solution is at most that many
+  moves longer than the shortest. When it has no more, nothing is said, and
+  the solution has the fewest moves (on the grid's stops, as with optimized
+  paths). Grayed without **Allow Nested Slides** and where the board has no
+  relaxed puzzle; off for every other puzzle. A search begun without it can
+  be carried on as the relaxed puzzle later, from where it is (below): see
+  [Which search to use](/docs/puzzle-types/sliding/#which-search-to-use).
+  A problem saved with the earlier **Efficiency mode** box on is read as
+  **Relaxed puzzle** on and, with optimized paths, as keeping only the
+  newest moves from the first move, so its saved search is found and
+  carried on as it was.
 - **Solver type**: the **Sliding Puzzle Solver**, the only one. Each start
   is searched for the fewest moves to the goal with no limit on the
   arrangements it looks at: it either finds the fewest moves or proves there
@@ -281,17 +268,19 @@ symmetry and color ones:
   otherwise once the search grows wide), which takes far fewer arrangements.
   A puzzle with a piece that may end anywhere, or solved with **Allow
   Partially Nested**, is searched from the start alone. It stops early only
-  when it fills the disk space it may use (see below).
+  when it fills the disk space it may use (see below), and where the disk
+  is short it first makes each move in several passes, slower but the same
+  moves (the status line says *Level 212 in 3 parts: the disk is tight*).
   **Pause** saves the search of the start under way, and **Continue**
   carries it on. A search that fills its disk space is saved the same way,
-  and the solve pauses: raise **Sliding disk space** or free some disk,
-  then press **Continue**. A search that can't write a file (the disk
+  and the solve pauses and asks how to go on (**Cache Disk Full**, below).
+  A search that can't write a file (the disk
   filled up, or the drive went away) is saved too, as it stood after its
   last complete move, and the solve pauses: free some disk space, then
   press **Continue**. If it could not be saved at all, **Continue**
   searches that start again from the beginning.
-  **Abort** throws saved searches away (for a search carried on in
-  Efficiency mode, see below).
+  **Abort** throws saved searches away (for a search carried on by a
+  switch, see below).
   A search with **Allow Nested Slides** and optimized paths that was paused
   in version 1.8.1 or earlier was saved from the start alone, and can only
   be carried on that way. **Continue** then asks first: **Continue**
@@ -335,65 +324,132 @@ tells you which options differ and leaves the solve paused: set them back
 to carry it on, or press **Abort**, then **Solve**, to search with the new
 options from the first move.
 
-A paused search goes on in the mode it was saved in: **Continue** turns
-**Efficiency mode** on or off for that run as the saved search needs, and
-says so in the status bar. One exception: a search paused with
-**Efficiency mode** off, continued with it on, makes **Continue** ask
-**Carry On in Efficiency Mode?** **Efficiency Mode** carries the saved
-search on in the mode from where it is, so the hours it took are not
-searched again (see [Which search to
-use](/docs/puzzle-types/sliding/#which-search-to-use)):
+#### When the disk fills: Free Disk and Continue
 
-- On a board that has the relaxed puzzle, it goes on from move N as the
-  relaxed puzzle. The newest moves of each end (the three the mode keeps,
-  and a few below them that the next move is checked against) are first
-  written again in the relaxed puzzle's numbering. The question says how
-  much that reads and how much disk it takes at its most, against what the
-  search may use; on a big search it takes hours, and the status line and
-  the **Performance Analysis** say **Writing level 3 of 10 again…** with the
-  time so far. The moves where the two ends meet are then no more than the
-  board's fewest and no fewer than the relaxed puzzle's: the message says
-  the board's fewest are at least that many, and how many more the
-  solution has at most. The Details line says *carried on in Efficiency
-  mode from move N*.
-- On a board with no relaxed puzzle, the newest moves are written again in
-  fewer bytes, or linked to the saved files where the board's own numbering
-  is kept, and the solution has as many moves as the saved search would
-  have found.
+A search keeps every move it makes while there is room, so that it can
+prove a start has no solution and give the path at once. When the disk
+space it may use has no room for its next move, even made in passes, it
+stops, saved, and asks **Cache Disk Full**. The question says how much disk
+its next move needs and how much there is, then lists each way on that
+applies, one button a row with a short description beside it; **More
+info…** at the end of a description opens the longer explanation below it:
 
-Without the disk room for that, **Efficiency Mode** is grayed with the room
-it needs; where the disk has it, **Use Free Space** lets the sliding search
-fill the disk but for the free space to leave (**Settings ▸ Solver**) and
-asks again. The saved search is kept as it was, beside the new one, until
-the new search has made its first move at each end (or found its path,
-where its ends meet first), and is then deleted by itself, freeing its
-disk: a flash says how much. Until then **View ▸ Manage Cache and Autosave
-Files** lists it as *kept with Efficiency mode off, deleted by itself once
-the new search has made its first moves*. **Carry On as It Was** continues
-it with the mode off, and **Cancel** leaves the solve paused.
+- **Keep Going (Slower)**: with an offload folder set (or **Choose Offload
+  Folder…**), where moving the older moves there makes the room. The search
+  runs a little slower; the answer doesn't change.
+- **Free Disk and Continue**: goes on from move N keeping only the newest
+  moves, 3 at each end with optimized paths (4 for a full search), in far
+  less disk. The solution has as many moves as the search would have found,
+  but a start with no solution may never end, and the path is found in two
+  more small searches once the two ends meet. For a full search a repeat
+  that reaches the oldest of the 4 moves kept is told as the search goes
+  and in the message at its end: the moves found are still right.
+- **Free Disk and Continue as Relaxed**, where the board has the relaxed
+  puzzle: the same, as the relaxed puzzle (the **Relaxed puzzle** box is
+  ticked for the problem from then on). Each end's newest moves, and a few
+  below them that the next move is checked against, are first written
+  again in the relaxed puzzle's numbering, which can take hours on a big
+  search (the status line and the **Performance Analysis** say **Writing
+  level 3 of 10 again…**). The moves where the two ends meet are then no
+  more than the board's fewest and no fewer than the relaxed puzzle's: the
+  message says the board's fewest are at least that many, and how many more
+  the solution has at most.
+- **Pause** leaves the solve paused: free some disk space, then **Continue**.
 
-While the saved search is still there, **Abort** during the new search
-throws away only the new search: the saved search is kept as it was and
-the solve stays paused, so **Continue** can carry it on again (with the
-mode off, or on). After it is deleted, and for a solve that is merely
-paused, **Abort** throws the whole solve away as ever. **Solve**, and a
-solve that ends, also throw the saved search away.
+The default is **Free Disk and Continue** where it has the room, else the
+offload folder. A switch without the room, even with the older moves
+deleted, is grayed, and its description says how much more disk it needs.
+**Continue** of a solve paused at its disk stop asks the same question, with
+**Continue** (as it is, once some disk is free) and **Cancel** in place of
+Pause. It looks at the disk again first, so a switch that had no room at
+the stop has it once you have freed disk or raised the disk space, and
+where the disk has freed up enough for the next move (and no switch is
+grayed), **Continue** is the default. Continue
+asks one question at most: after this one, a plain **Continue** carries the
+search on as it was saved, with nothing more asked.
+**Settings ▸ Solver ▸ When the disk fills** set to **Switch by itself**
+makes the default switch without asking, where it has the room, with a
+flash that says so; the offload folder is always asked.
 
-A search an earlier version saved from the start alone cannot be carried
-on in the mode; it goes on as it was. If the saved search cannot be taken
-up in the mode (no room, a level missing, or the rare check of the first
-move after the switch finding what it should not), nothing of the new
-search is kept and the message says why: turn **Efficiency mode** off and
-press **Continue** to carry it on as it was, or **Abort**, then **Solve**,
-to search in **Efficiency mode** from the first move or in another search
-type.
+Where the disk has room for the switch beside the saved search, the saved
+search is kept until the new search has made its first move at each end
+(or found its path, where its ends meet first), and is then deleted by
+itself, freeing its disk: a flash says how much. Until then **Abort**
+throws away only the new search, the saved search kept as it was and the
+solve paused. Where the disk has not, the switch first deletes what it
+never reads, the older moves and the arrangements the search has seen
+(the question says how much): from then on there is no way back to keeping
+every move, **View ▸ Manage Cache and Autosave Files** lists the search as
+*being switched*, and **Continue** (after a stop or a crash) finishes the
+switch. **Abort** then throws the whole solve away.
 
-In **Efficiency mode** the two ends of the search meet before there is a
-path. The search then goes no deeper: the **Performance Analysis** shows,
-in place of the move under way, which half of the path is being made, how
-many moves it has (with the relaxed puzzle, not until it is found), how
-deep its search has gone and for how long it has run, and it estimates no
-moves to come. The Details line says the same.
+The Details line, the status line and the **Performance Analysis** call a
+switched search *N moves deep, newest moves only (from move M)*, and add
+*as the relaxed puzzle* where it is one.
+
+#### When a search takes a long time
+
+When a sliding search's **Time used** passes 5 hours while it runs, and
+again at 25 hours, a notice says the search is taking a long time and lists
+the other ways of searching that suit it, each with a short description
+beside it (and **More info…**):
+
+- **Continue as Relaxed**, for optimized paths that keep every move on a
+  board that has the relaxed puzzle: the switch **Free Disk and Continue as
+  Relaxed** makes, done now. Fewer arrangements each move and far less
+  disk; the solution may be a few moves longer.
+- **Use Less Disk**, for a search that keeps every move from both ends (not
+  one with a piece that may end anywhere, or with **Allow Partially
+  Nested**, which is searched from the start alone): the
+  switch **Free Disk and Continue** makes, done now, so the search can go
+  on much longer.
+- **Start Over with Optimized Paths**, for a full search on a board that
+  fits a grid: throws the search away and solves again with optimized
+  paths, which often turns hours into minutes but may cost moves.
+- **Skip for Now** closes the notice; the search keeps running.
+
+A switch finishes the move under way (as **Pause** does), then carries the
+search on in the new way, with no further question. The notice waits for
+any other dialog to close, is not shown while the solve pauses, and comes
+only for a search started or continued in this window. Where nothing
+applies (a search that already keeps only its newest moves, say), no notice
+is shown.
+
+#### Carrying a paused search on as the relaxed puzzle
+
+A paused search goes on as it was saved, kept every move or only its newest
+moves, whatever **Settings ▸ Solver ▸ Keep only the newest moves from the
+first move** now says. One exception: a search of the board's own puzzle
+(optimized paths), paused with **Relaxed puzzle** off and continued with
+it ticked, makes **Continue** ask **Continue as the Relaxed Puzzle?** (unless
+it is paused at its disk stop: **Cache Disk Full** then offers the same
+switch, and its plain **Continue** unticks the box)
+
+- From a search that keeps every move, **Free Disk and Continue as
+  Relaxed** is the disk stop's switch above, without the disk lines.
+- From a search that keeps only its newest moves, **Continue as Relaxed**
+  writes its newest three moves at each end again in the relaxed puzzle's
+  numbering and goes on from there. It is offered on boards with one or two
+  cells that no block fills (such as "1 to 8 Heart" and "1 to 6 Heart");
+  on others it is grayed with why, and **Abort**, then **Solve** as
+  **Relaxed**, is the way.
+
+**Continue as It Was** carries the search on as it was saved, as Optimized
+Paths, and **Cancel** leaves the solve paused.
+
+If the saved search cannot be switched (no room, a move missing, or the
+rare check of the first move after the switch finding what it should not),
+nothing of the new search is kept and the message says why: carry it on
+without the switch, or **Abort**, then **Solve**, with another search type.
+A search an earlier version saved from the start alone cannot be switched;
+it goes on as it was.
+
+A search that keeps only its newest moves stops going deeper where its two
+ends meet. The **Performance Analysis** then shows, in place of the move
+under way, which half of the path is being made, how many moves it has
+(with the relaxed puzzle, not until it is found), how deep its search has
+gone and for how long it has run, and it estimates no moves to come. The
+Details line says the same.
 
 ### Options for stacking puzzles
 
@@ -507,7 +563,7 @@ Closing the question leaves the solve paused; **Continue** tries again.
 | **Solve** | Runs the search from the start. Old results of this problem are removed. |
 | **Continue** | Shown in place of Solve while the solve runs or is paused, a paused solve opened from a file and a saved search included. Carries on the paused search. To start over instead, press **Abort**, then **Solve**. |
 | **Pause** | Stops the search where it can be carried on. Save the puzzle to keep the paused search in the file. |
-| **Abort** | Shown while the solve runs or is paused, a paused solve opened from a file included. Stops at once and throws away everything kept of this problem's solve: its results, the paused state and any saved search. This can't be undone. One exception: during a sliding search carried on in Efficiency mode from a paused search that is still kept, it throws away only the new search and leaves the solve paused (see [Options for sliding puzzles](#options-for-sliding-puzzles)). |
+| **Abort** | Shown while the solve runs or is paused, a paused solve opened from a file included. Stops at once and throws away everything kept of this problem's solve: its results, the paused state and any saved search. This can't be undone. One exception: during a sliding search carried on by a switch from a paused search that is still kept, it throws away only the new search and leaves the solve paused (see [Options for sliding puzzles](#options-for-sliding-puzzles)). |
 | **Reset** | Shown in place of Abort once the solve is over. Throws away this problem's results, so it is unsolved again; **Undo** brings them back. |
 
 A solve is a step of its own in **Edit ▸ Undo** (**Undo Solve P1**), and so

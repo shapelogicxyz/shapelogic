@@ -1266,10 +1266,12 @@ Result<bool> Document::slideFullSaved(Id problem, const sliding::SlidingOptions&
   if (!sliding::isSliding(*puzzle_) || isActive(solveState(problem))) {
     return false;
   }
-  sliding::SlidingOptions off = options;
-  off.efficiency = false;
-  off.windowFromSaved = false;
-  return sliding::pendingSavedNamed(*puzzle_, puzzle_->getProblem(*p), off);
+  // every level kept: of these options' puzzle, or of the board's own where
+  // they ask for the relaxed puzzle (what a switch to it is made from)
+  const Problem& pr = puzzle_->getProblem(*p);
+  return sliding::pendingSavedNamed(*puzzle_, pr, sliding::fullOptionsOf(options, false)) ||
+         (options.relaxedPuzzle &&
+          sliding::pendingSavedNamed(*puzzle_, pr, sliding::fullOptionsOf(options, true)));
 }
 
 Result<sliding::SlideCarryPlan> Document::slideCarryPlan(

@@ -225,6 +225,8 @@
      "slideHalf": null,
      "slideCarriedFrom": null,
      "slideRewrite": null,
+     "slideParts": null,
+     "slideWindowEdge": null,
      "slideFreed": null
     }
    }
@@ -253,7 +255,7 @@
     "state": "finished",
     "progress": {
      "stage": "done",
-     "elapsedMs": 60,
+     "elapsedMs": 55,
      "usedMs": 0,
      "piece": 0,
      "pieces": 0,
@@ -286,6 +288,8 @@
      "slideHalf": null,
      "slideCarriedFrom": null,
      "slideRewrite": null,
+     "slideParts": null,
+     "slideWindowEdge": null,
      "slideFreed": null
     }
    }

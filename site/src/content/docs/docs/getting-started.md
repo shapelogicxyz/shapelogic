@@ -134,7 +134,7 @@ application data folder:
 Under it, **Offload folder** picks a folder on another disk (a NAS or an
 external drive) for the older moves of the sliding searches, so that the
 cache folder's disk keeps its room for the moves a search is working on.
-A search that keeps every move (Efficiency mode off) moves there the moves
+A search that keeps every move moves there the moves
 it keeps only to trace its solution back, once they are 4 moves old: each is
 copied, checked, and then deleted from the cache folder. What the search
 compares against stays in the cache folder, so a network is fast enough: a
@@ -156,7 +156,10 @@ moves there, which takes a few minutes over a network.
 - How much it may take is set under **Solver ▸ Disk space**. **View ▸
   Manage Cache and Autosave Files** lists what it holds with the search it
   belongs to, and deletes them together.
-- Efficiency mode keeps no older moves, so it moves nothing there.
+- A search that keeps only its newest moves reads all of them at every
+  move, so it moves nothing there while the cache folder's disk has room;
+  with **Solver ▸ Use it when the cache disk is full** on, the older of
+  them go there when that disk is full, and the search goes on, slower.
 - If the chosen folder can't be written when ShapeLogic starts (a disk that
   is not connected), ShapeLogic goes back to the default folder and tells
   you.
