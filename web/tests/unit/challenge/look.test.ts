@@ -64,7 +64,7 @@ describe('the looks', () => {
       }
       expect(lookFiles(look).length).toBeGreaterThan(0);
       // 8 Heart's tray has a floor picture and a border with its logo
-      if (look.name === 'heart8-v1') {
+      if (look.name.startsWith('heart8-')) {
         expect(look.floor).not.toBeNull();
         expect(look.border?.picture).not.toBeNull();
       }

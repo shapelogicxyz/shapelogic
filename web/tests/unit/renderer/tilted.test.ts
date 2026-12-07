@@ -2,13 +2,31 @@
 //
 // A Tilted Square puzzle in the front end (decision 0045): the words for a
 // tray, the map from the board's grid to the tray's frame, the tray's
-// picture, File ▸ New's order, the piece colors around the board, and the
-// Solver's Pieces may be turned over.
+// picture, File ▸ New's order, the piece colors around the board, the
+// Solver's Pieces may be turned over, and its other tilts (decision 0056):
+// the switch, the tabs' labels and states, the words of another tilt's
+// card and of the Run section, the try's record, the pager with a tilt.
 
 import { describe, expect, it } from 'vitest';
 
 import { LIMITS } from '../../../src/engine/api.generated.ts';
-import type { Tray } from '../../../src/engine/api.generated.ts';
+import type { OtherTilt, Tray } from '../../../src/engine/api.generated.ts';
+import type { EngineApi } from '../../../src/engine/client-types.ts';
+import { SolutionPager } from '../../../src/renderer/solver/pager.ts';
+import { BOXES } from '../../../src/renderer/solver/boxes.ts';
+import { boxesShown } from '../../../src/renderer/solver/settings.ts';
+import {
+  sameTilt,
+  tiltEmptyText,
+  tiltFoot,
+  tiltLabel,
+  tiltName,
+  tiltProgress,
+  tiltTabs,
+  tiltsIdleText,
+  tiltsRunText,
+} from '../../../src/renderer/state/other-tilts.ts';
+import { Solves } from '../../../src/renderer/state/solves.ts';
 import { newOrder } from '../../../src/renderer/shell/files-order.ts';
 import { chipColor, setBoardCount, shapeColor } from '../../../src/renderer/shell/piece-colors.ts';
 import {
@@ -395,5 +413,250 @@ describe('the pieces a tray change leaves off the board', () => {
     expect(unfitNote(new Set(['p1']), shapes)).toBe(
       'S2 and S3 no longer fit the board: no place has every cell on a whole cell',
     );
+  });
+});
+
+/** One of the other tilts as the engine sends it. */
+const tilt = (o: Partial<OtherTilt> & Pick<OtherTilt, 'down' | 'over'>): OtherTilt => ({
+  degrees: (Math.atan2(o.down, o.over) * 180) / Math.PI,
+  state: 'finished',
+  assemblies: 0,
+  atLeast: false,
+  boards: 1,
+  tried: 1,
+  ...o,
+});
+
+/** Triple Play's tray at 1 down 3 over: its six other tilts, every one tried. */
+const SIX: OtherTilt[] = [
+  tilt({ down: 0, over: 1, boards: 1, tried: 1 }),
+  tilt({ down: 1, over: 1, boards: 3, tried: 3 }),
+  tilt({ down: 1, over: 2, boards: 4, tried: 4 }),
+  tilt({ down: 1, over: 4, boards: 9, tried: 9 }),
+  tilt({ down: 1, over: 5, boards: 10, tried: 10 }),
+  tilt({ down: 1, over: 6, boards: 12, tried: 12 }),
+];
+
+describe('Also try other tilts', () => {
+  it('is on unless a problem stored it off, shown and stored for a tilted puzzle only', () => {
+    expect(DEFAULT_OPTIONS.otherTilts).toBe(true);
+    expect(readOptions({}).otherTilts).toBe(true);
+    expect(readOptions({ otherTilts: false }).otherTilts).toBe(false);
+    const off = { ...DEFAULT_OPTIONS, otherTilts: false };
+    expect(writeOptions(off, {}, 'brick', true).otherTilts).toBe(false);
+    expect(writeOptions(off, {}, 'brick').otherTilts).toBeUndefined();
+    // under Pieces may be turned over, on the tilted card only
+    const shown = boxesShown('tilted', 'options');
+    expect(shown.indexOf('otherTilts')).toBe(shown.indexOf('flipPieces') + 1);
+    expect(boxesShown('brick', 'options')).not.toContain('otherTilts');
+    expect(BOXES.find((b) => b.name === 'otherTilts')?.setting).toBe(false);
+  });
+
+  it('never reaches the solve: the engine reads the stored setting', () => {
+    expect(
+      'otherTilts' in solveOptions({ ...DEFAULT_OPTIONS, otherTilts: false }, DEFAULT_LIMITS),
+    ).toBe(false);
+  });
+});
+
+describe('the other tilts in words', () => {
+  it('names a tilt short and in words', () => {
+    expect(tiltLabel(0, 1)).toBe('Straight');
+    expect(tiltLabel(1, 3)).toBe('1:3');
+    expect(tiltLabel(2, 3)).toBe('2:3');
+    expect(tiltName(0, 1)).toBe('straight');
+    expect(tiltName(1, 2)).toBe('1 down 2 over');
+    expect(sameTilt({ down: 1, over: 2 }, { down: 1, over: 2 })).toBe(true);
+    expect(sameTilt({ down: 1, over: 2 }, null)).toBe(false);
+    expect(sameTilt(null, null)).toBe(true);
+  });
+
+  it('labels the tabs: the own tilt first with the solve’s count, then six zeros', () => {
+    const tabs = tiltTabs({ down: 1, over: 3, degrees: 18.43, assemblies: 2 }, SIX);
+    expect(tabs.map((t) => `${t.label} · ${t.count}`)).toEqual([
+      '1:3 · 2',
+      'Straight · 0',
+      '1:1 · 0',
+      '1:2 · 0',
+      '1:4 · 0',
+      '1:5 · 0',
+      '1:6 · 0',
+    ]);
+    expect(tabs[0]).toMatchObject({ key: 'own', own: true, has: true, state: 'own' });
+    expect(tabs[0]?.title).toBe(
+      '1 down 3 over (18.43°), this tray’s placement: 2 assemblies as the solve counts them',
+    );
+    // the zeros are plain, the angle in the title; and they count arrangements
+    expect(tabs[3]).toMatchObject({ key: '1:2', has: false, state: 'finished' });
+    expect(tabs[3]?.title).toBe(
+      '1 down 2 over (26.57°), every placement of the grid: 0 assemblies, each arrangement of the pieces once; 4 boards tried',
+    );
+    // an unsolved problem: a dash on its own tab
+    expect(tiltTabs({ down: 1, over: 3, degrees: 18.43, assemblies: null }, [])[0]?.count).toBe(
+      '–',
+    );
+  });
+
+  it('shows each state: a dash not tried, progress under way, at least when stopped or at the limit', () => {
+    const tabs = tiltTabs(
+      { down: 1, over: 2, degrees: 26.57, assemblies: 0 },
+      [
+        tilt({ down: 0, over: 1, assemblies: 99363, atLeast: true, boards: 1, tried: 0 }),
+        tilt({ down: 1, over: 3, assemblies: 1, boards: 6, tried: 6 }),
+        tilt({ down: 1, over: 4, state: 'running', boards: 6, tried: 2 }),
+        tilt({ down: 1, over: 5, state: 'stopped', assemblies: 3, boards: 10, tried: 4 }),
+        tilt({ down: 1, over: 6, state: 'waiting', boards: 0, tried: 0 }),
+      ],
+      0.5,
+    );
+    expect(tabs.map((t) => t.count)).toEqual(['0', '≥ 99,363', '1', '41%', '≥ 3', '–']);
+    expect(tabs.map((t) => t.has)).toEqual([false, true, true, false, true, false]);
+    expect(tabs[3]?.progress).toBeCloseTo(2.5 / 6);
+    expect(tabs[3]?.title).toBe('1 down 4 over (14.04°): trying board 3 of 6');
+    expect(tabs[4]?.title).toBe(
+      '1 down 5 over (11.31°): stopped, 4 of 10 boards tried; at least 3 assemblies',
+    );
+    expect(tabs[5]?.title).toBe('1 down 6 over (9.46°): not tried yet');
+    expect(tiltProgress(tilt({ down: 1, over: 4, state: 'running', boards: 0, tried: 0 }), 1)).toBe(
+      0,
+    );
+  });
+
+  it('says plainly why another tilt lists nothing, and what its list holds', () => {
+    expect(tiltEmptyText(tilt({ down: 1, over: 2, boards: 4, tried: 4 }))).toEqual({
+      head: 'No assemblies at 1 down 2 over',
+      body: 'The pieces fit no placement of the grid at this tilt.',
+    });
+    expect(tiltEmptyText(tilt({ down: 1, over: 2, state: 'waiting' })).head).toBe(
+      'Not tried at 1 down 2 over yet',
+    );
+    expect(
+      tiltEmptyText(tilt({ down: 1, over: 2, state: 'running', boards: 6, tried: 2 })),
+    ).toEqual({
+      head: 'Trying 1 down 2 over…',
+      body: 'Board 3 of 6: the assemblies appear here when the tilt is through.',
+    });
+    expect(
+      tiltEmptyText(tilt({ down: 0, over: 1, state: 'stopped', boards: 6, tried: 2 })).head,
+    ).toBe('Stopped with the grid straight');
+    expect(tiltFoot(tilt({ down: 1, over: 3, assemblies: 2, boards: 6, tried: 6 }), 2)).toBe(
+      '2 assemblies · 6 boards tried',
+    );
+    expect(
+      tiltFoot(
+        tilt({ down: 0, over: 1, assemblies: 99363, atLeast: true, boards: 1, tried: 0 }),
+        100,
+      ),
+    ).toBe('at least 99,363 assemblies · 100 kept · 0 of 1 board tried');
+  });
+
+  it('tells the try in the Run section, and offers it where tilts are not tried', () => {
+    expect(
+      tiltsRunText([
+        tilt({ down: 0, over: 1 }),
+        tilt({ down: 1, over: 4, state: 'running', boards: 6, tried: 2 }),
+      ]),
+    ).toBe('Other tilts: 1:4, board 3 of 6');
+    expect(tiltsRunText([tilt({ down: 0, over: 1, state: 'waiting' })])).toBe(
+      'Other tilts: starting…',
+    );
+    expect(tiltsIdleText(SIX)).toBeNull();
+    expect(tiltsIdleText([])).toBeNull();
+    expect(tiltsIdleText(SIX.map((t) => ({ ...t, state: 'waiting' as const })))).toEqual({
+      text: 'Other tilts not tried',
+      untried: 6,
+    });
+    expect(
+      tiltsIdleText([
+        ...SIX.slice(0, 4),
+        tilt({ down: 1, over: 5, state: 'stopped', boards: 10, tried: 3 }),
+        tilt({ down: 1, over: 6, state: 'waiting', boards: 0, tried: 0 }),
+      ]),
+    ).toEqual({ text: 'Other tilts: 4 of 6 tried, the try stopped', untried: 2 });
+  });
+});
+
+describe('the try of the other tilts as its events tell it', () => {
+  /** Events made up for the solve records. */
+  function eventBus(): { on: EngineApi['on']; emit: (event: string, params: unknown) => void } {
+    const handlers = new Map<string, ((p: unknown) => void)[]>();
+    return {
+      on: ((event: string, h: (p: unknown) => void) => {
+        handlers.set(event, [...(handlers.get(event) ?? []), h]);
+        return () => undefined;
+      }) as EngineApi['on'],
+      emit: (event, params) => {
+        for (const h of handlers.get(event) ?? []) {
+          h(params);
+        }
+      },
+    };
+  }
+  const told = (tilts: OtherTilt[], o: object = {}): object => ({
+    problem: 'p1',
+    total: tilts.length,
+    done: 0,
+    current: 0.25,
+    stopped: false,
+    failure: null,
+    tilts,
+    ...o,
+  });
+
+  it('is under way from its progress to its end, and a new run drops it', () => {
+    const bus = eventBus();
+    const s = new Solves(bus);
+    const kinds: string[] = [];
+    s.subscribe((c) => kinds.push(c.kind));
+    expect(s.get('p1').tilts).toBeNull();
+    bus.emit('tray.tiltsProgress', told(SIX));
+    expect(s.get('p1').tilts).toMatchObject({ active: true, current: 0.25 });
+    bus.emit('tray.tiltsEnded', told(SIX, { stopped: true }));
+    expect(s.get('p1').tilts).toMatchObject({ active: false, stopped: true });
+    expect(kinds).toEqual(['tilts', 'tilts']);
+    // one this client started is under way at once, its end always told
+    s.tiltsStarting('p1');
+    expect(s.get('p1').tilts?.active).toBe(true);
+    bus.emit('solve.state', { problem: 'p1', state: 'assembling' });
+    expect(s.get('p1').tilts).toBeNull();
+  });
+});
+
+describe('a tilt’s assemblies paged', () => {
+  it('asks solution.page with the tilt, sorted by the found order or the pieces only', async () => {
+    const asked: unknown[] = [];
+    const engine = {
+      call: (method: string, params: unknown) => {
+        asked.push([method, params]);
+        return Promise.resolve({
+          total: 1,
+          disassembled: 0,
+          offset: 0,
+          solutionsVersion: 3,
+          rows: [],
+        });
+      },
+    } as unknown as Pick<EngineApi, 'call'>;
+    const pager = new SolutionPager(engine, 'p1', 'moves', true, { down: 1, over: 3 });
+    expect(pager.sortBy).toBe('list');
+    pager.want(0, 10);
+    await Promise.resolve();
+    expect(asked[0]).toEqual([
+      'solution.page',
+      {
+        problem: 'p1',
+        tilt: { down: 1, over: 3 },
+        sortBy: 'list',
+        descending: true,
+        offset: 0,
+        limit: 100,
+      },
+    ]);
+    // the problem's own: no tilt
+    new SolutionPager(engine, 'p1', 'moves', false).want(0, 10);
+    expect(asked[1]).toEqual([
+      'solution.page',
+      { problem: 'p1', sortBy: 'moves', descending: false, offset: 0, limit: 100 },
+    ]);
   });
 });

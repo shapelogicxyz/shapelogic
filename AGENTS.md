@@ -279,3 +279,17 @@ thread).
    plan, ready to commit). An engine addition is its own commit before the
    front end's (`Engine: <method>`); an audit's fixes one of their own after
    it.
+
+## Production data
+
+The challenge's live D1 database and R2 bucket (`site/challenge-api/`)
+hold players' solves, and nothing there can be undone for good: R2 keeps
+no deleted object and D1's Time Travel reaches back 30 days. Reading is
+fine. Before any write (a migration, a name hidden, a row deleted, records
+put back, a deploy that gives a board a new puzzle version) run `just
+challenge-backup [label]`, which keeps the whole database and every record
+in `backups/production/database/` beside the repo, and say where it went.
+Never delete without a `WHERE` that names the rows, and never only to
+clear a leaderboard: a board given a new puzzle version starts empty by
+itself (`site/challenge-api/README.md`, "Backups"). The `backups/` folder
+is for every production backup, under a folder for each kind.

@@ -35,17 +35,22 @@ export async function toSolver(page: Page): Promise<void> {
 }
 
 /**
- * Waits until nothing is under way: no edit, no run, the cards at the
- * engine's revision (what the bridge changed included).
+ * Waits until nothing is under way: no edit, no run, no try of a tilted
+ * problem's other tilts (which a finished solve starts: the document is
+ * frozen until it ends), the cards at the engine's revision (what the
+ * bridge changed included).
  */
 export async function solverSettled(page: Page): Promise<void> {
   await expect(page.locator('#stage')).toHaveAttribute('data-busy', '0');
   await expect(page.locator('#leftS')).toHaveAttribute('data-phase', 'none');
+  await expect(page.locator('#leftS')).not.toHaveAttribute('data-tilts', '1');
+  // the cards at the engine's revision, which shows no try under way
   await expect
     .poll(async () => {
       const snap = await engineCall<{ revision: number }>(page, 'document.get');
       const shown = Number(await page.getAttribute('#leftS', 'data-revision'));
-      return shown >= snap.revision;
+      const tilts = await page.getAttribute('#leftS', 'data-tilts');
+      return shown >= snap.revision && tilts !== '1';
     })
     .toBe(true);
 }

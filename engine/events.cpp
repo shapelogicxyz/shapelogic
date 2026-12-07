@@ -174,6 +174,43 @@ void pollFit(State& s, app::Id id, State::Watch& w, std::chrono::steady_clock::t
   w.fitting = false;
 }
 
+// The try of the tray's other tilts with one problem (decision 0056): the
+// one tray.tiltsStart started, or the one the document started as the
+// problem's solve finished (Document::poll), which is first seen here.
+void pollTilts(State& s, app::Id id, State::Watch& w, std::chrono::steady_clock::time_point now) {
+  const app::TrayEdits edits(s.document());
+  const bool trying = edits.tryingTilts(id);
+  if (!w.tilting) {
+    if (!trying) {
+      return;
+    }
+    w.tilting = true;
+    w.tiltsAt = {};
+  }
+  const Result<app::TiltFitProgress> t = edits.tiltsProgress(id);
+  if (!t) {
+    w.tilting = false;
+    return;
+  }
+  Json told = tiltsJson(s.document(), id, *t);
+  told["problem"] = problemName(id);
+  // A try that ended after this poll took in the ended work still freezes
+  // the document, and its last result is not the problem's yet: its end is
+  // told at the next poll (as a fit's).
+  if (trying) {
+    if (t->active && now - w.tiltsAt >= kProgressEvery) {
+      s.out.notify("tray.tiltsProgress", std::move(told));
+      w.tiltsAt = now;
+    }
+    return;
+  }
+  if (t->failure) {
+    logLine(s, LogLevel::Error, "Other Tilts Failed", problemTitle(s, id) + ": " + *t->failure);
+  }
+  s.out.notify("tray.tiltsEnded", std::move(told));
+  w.tilting = false;
+}
+
 // The assembly explorers being prepared (explore.openAssembly): how far
 // each build is, at most four times a second, and its end, when its handle
 // becomes an explorer or is given up with the reason. The builds that were
@@ -275,6 +312,7 @@ void pollEvents(State& s, std::chrono::steady_clock::time_point now,
     pollSolve(s, id, i, w, now);
     pollAnalysis(s, id, w, now);
     pollFit(s, id, w, now);
+    pollTilts(s, id, w, now);
   }
   // problems that are gone
   std::erase_if(s.watches, [&d](const auto& w) { return !d.problemIndex(w.first); });

@@ -159,6 +159,49 @@ If no placement takes the pieces, try an allowance: a small one can add whole
 rows of cells.
 :::
 
+## The other tilts
+
+A tilted tray is made for one tilt, and an assembly at another tilt is a
+second solution nobody meant. So when a solve of a tilted problem finishes,
+the Solver also tries the pieces at the tray's other tilts: straight, and
+1 down 1 over to 1 down 6 over, on every placement of the grid at each, the
+tray's width, height, walls and allowance as they are.
+
+![The Solutions card's tabs: no assembly at the tray's own 1 down 2 over, one at 1 down 3 over, drawn at that tilt.](../../../../assets/screens/tilted-other-tilts.png)
+
+The **Solutions** card then shows a row of tabs over its list: the tray's own
+tilt first (**1:3 · 2**: the solve's own assemblies), then each other tilt
+with its count (**Straight · 0**, **1:2 · 0**; hover a tab for its angle). A
+**0** at every other tilt is the good news: the pieces fit only the tray's
+own tilt. A tilt that takes the pieces stands out. A tilt not tried yet shows
+a dash, the one under way how far it is, and one whose try was stopped
+**≥** the assemblies found so far.
+
+The two counts are not quite the same measure. The own tab counts what the
+solve found on the tray's placement; another tilt's tab counts arrangements
+over every placement of the grid at that tilt, each once: an arrangement
+that fits on several boards, or is another turned or moved by whole cells
+(mirrored too, when **Pieces may be turned over** is on), is one.
+
+- Another tilt's tab lists its assemblies (**#** and **Pcs**), and the foot
+  says how many and how many boards were tried. Choose one and the view
+  draws it at its own tilt, on the board it was found on.
+- **Use this tilt** sets the tray to that tilt, the grid where the chosen
+  assembly lies: one step that **Undo** takes back. A solve then lists it
+  among the problem's solutions.
+- While the other tilts are tried, the **Run** section says which tilt and
+  board are under way and has a **Stop**: the puzzle can't be edited until
+  the try ends or is stopped. The tilts tried to the end are kept.
+- **Also try other tilts**, in the **Search Options** under **Pieces may be
+  turned over**, is on at first; turn it off and a solve tries nothing more.
+  **Try other tilts** in the Run section tries them by hand: for a problem
+  solved with the switch off, a try that was stopped, or a file saved before
+  the other tilts were tried.
+
+What was found at the other tilts is saved with the problem, as its
+solutions are, and goes with them: a new solve, **Reset**, or any change to
+the pieces or the tray drops it.
+
 ## The file
 
 A tilted puzzle is saved as a Brick puzzle file with the tray's settings and

@@ -211,6 +211,10 @@ struct State {
     /// A fit of the tray's placements (tray.fitPlacements) is reported.
     bool fitting = false;
     std::chrono::steady_clock::time_point fitAt{};
+    /// A try of the tray's other tilts is reported: the one tray.tiltsStart
+    /// started, or the one the document started as the solve finished.
+    bool tilting = false;
+    std::chrono::steady_clock::time_point tiltsAt{};
     /// solve.preview is on: the poll sends a picture of the search with
     /// each solve.progress.
     bool preview = false;
@@ -237,9 +241,9 @@ struct State {
   /// {revision}: the result of a mutating method.
   [[nodiscard]] Json changed() const { return Json{{"revision", revision()}}; }
   /// Replaces the document; drops the handles and what the events told,
-  /// after queueing a last solve.state idle, solution.analyseEnded and
-  /// tray.fitEnded for the old document's problems whose work the events
-  /// were reporting.
+  /// after queueing a last solve.state idle, solution.analyseEnded,
+  /// tray.fitEnded and tray.tiltsEnded for the old document's problems
+  /// whose work the events were reporting.
   void replaceDocument(app::Document d, std::optional<std::filesystem::path> from);
   /// Sends a frame now (before the reply) and describes it. Throws
   /// (std::runtime_error) inside a notification: no reply would refer to

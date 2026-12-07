@@ -13,3 +13,7 @@ html[data-density=minimal] .mcard .rd{margin-top:0}
 #leftS.slvfrozen .slv-optsec{pointer-events:none;opacity:.5}
 #leftS.slvfrozen #slvOptSec{pointer-events:auto;opacity:1}
 #leftS.slvfrozen #slvOptSec .slv-opts>:not(.live){pointer-events:none;opacity:.5}
+.slv-tiltrun{display:none}
+.slv-tiltrun.show{display:flex;align-items:center;gap:8px;margin-top:8px;padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:var(--panel2);font-size:calc(12.5px + var(--fs))}
+.slv-tiltrun .t{flex:1;min-width:0;font-weight:600;font-variant-numeric:tabular-nums}
+.slv-tiltrun .btn{flex:none}

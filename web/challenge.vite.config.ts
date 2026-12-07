@@ -133,7 +133,9 @@ export default defineConfig(({ command }) => {
         },
       },
     ],
-    server: { port: 5173 },
+    // its own port, held: the app's electron-vite dev takes 5173, and the site's
+    // `just challenge-dev` passes /challenge/play/ to this one (site/astro.config.mjs)
+    server: { port: 5180, strictPort: true },
     build: {
       outDir: test ? CHALLENGE_TEST_OUT : CHALLENGE_OUT,
       emptyOutDir: true,

@@ -15,6 +15,7 @@
 
 import { Quaternion, Vector3 } from 'three';
 
+import type { Tray } from '../../engine/api.generated.ts';
 import { EngineError } from '../../engine/errors.ts';
 import { meshArrays } from '../../engine/frames.ts';
 import type { MeshArrays } from '../../engine/frames.ts';
@@ -460,6 +461,20 @@ export class View3D {
     vp.dataset.solutionLayer = shown;
     vp.dataset.poses = this.solution.posesShown();
     vp.dataset.solutionPieces = this.solution.describe();
+    this.lookChanged();
+  }
+
+  /**
+   * The board of another tilt of a Tilted Square tray that the Solver's
+   * solution lies on (solution.get's with a tilt, decision 0056): the view's
+   * turn and the tray drawn around the pieces are that board's until it is
+   * put back (null: the tray's own).
+   */
+  setTiltBoard(board: Tray | null): void {
+    if (JSON.stringify(board) === JSON.stringify(this.tilted.board)) {
+      return;
+    }
+    this.tilted.board = board;
     this.lookChanged();
   }
 

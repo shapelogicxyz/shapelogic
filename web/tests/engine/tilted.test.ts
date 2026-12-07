@@ -6,7 +6,8 @@
 // the options the Solver makes of its stored settings (readOptions,
 // solveOptions), finds the assemblies its file holds. Every placement
 // (stage G): the boards of the fixture whose best placement takes no
-// pieces, and the fit that finds the one that does.
+// pieces, and the fit that finds the one that does. The other tilts
+// (decision 0056): each finished solve is followed by their try.
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
@@ -85,10 +86,23 @@ describe.skipIf(ENGINE === null)('Tilted Square fixtures', () => {
           60_000,
         );
         expect(end.state).toBe('finished');
+        // the finished solve starts the try of the other tilts (decision
+        // 0056), and the document is frozen until it ends
+        const tilts = await s.waitFor(
+          'tray.tiltsEnded',
+          (e) => e.problem === row.id,
+          start,
+          60_000,
+        );
+        expect(tilts.stopped).toBe(false);
+        expect(tilts.failure).toBeNull();
+        expect(tilts.done).toBe(6);
+        expect(tilts.tilts.map((t) => t.state)).toEqual(Array(6).fill('finished'));
         await s.drain(20);
         const again = await c.call('problem.get', { problem: row.id });
         expect(again.assemblies).toBe(f.assemblies[k]);
         expect(again.saved).toBe(f.assemblies[k]);
+        expect(again.otherTilts).toEqual(tilts.tilts);
       }
     });
   }
@@ -146,6 +160,9 @@ describe.skipIf(ENGINE === null)('Tilted Square fixtures', () => {
       60_000,
     );
     expect(solved.state).toBe('finished');
+    // the other tilts follow the solve: none takes the pieces
+    const tilts = await s.waitFor('tray.tiltsEnded', (e) => e.problem === problem, from, 60_000);
+    expect(tilts.tilts.map((t) => t.assemblies)).toEqual([0, 0, 0, 0, 0, 0]);
     await s.drain(20);
     expect((await c.call('problem.get', { problem })).assemblies).toBe(1);
   });

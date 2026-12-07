@@ -78,13 +78,17 @@ def solve(e, problem, flip):
     """Solves `problem` as the Solver does for a tilted puzzle: assemble
     only, the pieces turned over or not, the settings stored with it."""
     o = {"disassemble": False, "flipPieces": flip}
-    e.call("problem.setSolverSettings", {"problem": problem, "settings": o})
+    # The other tilts (decision 0056) are not the fixtures': switched off
+    # while the problem is solved, so that its end starts no try of them,
+    # and the stored settings without the switch after it, as before.
+    e.call("problem.setSolverSettings", {"problem": problem, "settings": {**o, "otherTilts": False}})
     start = len(e.events)
     e.call("solve.start", {"problem": problem, "options": o})
     state = wait_state(e, problem, ("finished", "error"), start)
     e.drain()
     if state != "finished":
         sys.exit(f"the solve ended {state}")
+    e.call("problem.setSolverSettings", {"problem": problem, "settings": o})
     return e.call("problem.get", {"problem": problem})["assemblies"]
 
 

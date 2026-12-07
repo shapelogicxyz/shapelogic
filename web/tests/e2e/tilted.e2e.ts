@@ -12,6 +12,10 @@
 // each, and Use puts the grid at the one that takes the pieces. The
 // dialog's other ways: the problem chosen with Pieces of, a count stopped,
 // a board used while a count runs, and Show more on a tray of many boards.
+// The other tilts (decision 0056, stage I of
+// docs/PLAN_FINISHED/TILTED-SQUARE-DEEP-CHECKS.md): tried after each finished
+// solve, their tabs over the Solutions list, another tilt's assembly drawn
+// at its own tilt and used, and the switch that turns the try off.
 
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
@@ -331,6 +335,168 @@ test('Triple Play opened and solved: turned over, and one face up', async () => 
     await expect(page.locator('#pop [data-k="at"]')).toBeVisible();
     await expect(page.locator('#pop [data-k^="ad"]')).toHaveCount(0);
     await page.keyboard.press('Escape');
+  } finally {
+    await a.close();
+  }
+});
+
+/** The Solutions card's tabs as they read: "1:3 · 2". */
+async function tiltTabTexts(page: Page): Promise<string[]> {
+  return page
+    .locator('#slvTiltTabs .ttab')
+    .evaluateAll((els) =>
+      els.map(
+        (e) =>
+          `${e.querySelector('b')?.textContent ?? ''} · ${e.querySelector('.tn')?.textContent ?? ''}`,
+      ),
+    );
+}
+
+test('the other tilts: tried after a solve, their tabs, an assembly at another tilt drawn and used, the switch', async () => {
+  const a = await launch();
+  const page = a.page;
+  try {
+    // Triple Play, one face up: 2 assemblies at the tray's 1 down 3 over;
+    // the file was made before the other tilts: six not tried
+    await openFixture(page, 'tilted/TriplePlay.xmpuzzle');
+    await toSolver(page);
+    const problem = (await docOf(page)).problems[1]?.id ?? '';
+    await page.click(`#slvProbs .row[data-id="${problem}"]`);
+    await solverSettled(page);
+    await expect(page.locator('#slvTiltTabs')).toBeVisible();
+    expect(await tiltTabTexts(page)).toEqual([
+      '1:3 · 2',
+      'Straight · –',
+      '1:1 · –',
+      '1:2 · –',
+      '1:4 · –',
+      '1:5 · –',
+      '1:6 · –',
+    ]);
+    await expect(page.locator('#slvTiltRun')).toContainText('Other tilts not tried');
+    await expect(page.locator('#slvTiltRun [data-r="tiltsStart"]')).toBeEnabled();
+
+    // solved again: the try follows by itself, and the pieces fit no other tilt
+    await runButton(page, 'reset');
+    await confirm(page, /^Reset the problem\?$/, true);
+    await solverSettled(page);
+    await runButton(page, 'start');
+    await runEnded(page, 'finished');
+    expect(await tiltTabTexts(page)).toEqual([
+      '1:3 · 2',
+      'Straight · 0',
+      '1:1 · 0',
+      '1:2 · 0',
+      '1:4 · 0',
+      '1:5 · 0',
+      '1:6 · 0',
+    ]);
+    await expect(page.locator('#slvTiltTabs .ttab.has')).toHaveCount(1);
+    await expect(page.locator('#slvTiltRun')).toBeHidden();
+    // a zero says so plainly
+    await page.click('#slvTiltTabs [data-tilt="1:2"]');
+    await expect(page.locator('#slvSel .slv-tiltempty')).toHaveText(
+      'No assemblies at 1 down 2 overThe pieces fit no placement of the grid at this tilt.',
+    );
+    await page.click('#slvTiltTabs [data-tilt="own"]');
+    await expect(page.locator('#slvList .lrow')).toHaveCount(2);
+
+    // the tray at 1 down 2 over: no assembly of its own, the one at 1:3 listed
+    await engineCall(page, 'tray.set', { tray: { over: 2, down: 1 } });
+    await solverSettled(page);
+    await runButton(page, 'start');
+    await runEnded(page, 'finished');
+    await expect(page.locator('#slvAsm')).toHaveText('0');
+    expect(await tiltTabTexts(page)).toEqual([
+      '1:2 · 0',
+      'Straight · 0',
+      '1:1 · 0',
+      '1:3 · 1',
+      '1:4 · 0',
+      '1:5 · 0',
+      '1:6 · 0',
+    ]);
+    await expect(page.locator('#slvTiltTabs .ttab.has')).toHaveAttribute('data-tilt', '1:3');
+    await expect(page.locator('#vp')).toHaveAttribute('data-tray-turn', '26.57');
+    await page.click('#slvTiltTabs [data-tilt="1:3"]');
+    await expect(page.locator('#slvList .lrow')).toHaveCount(1);
+    await expect(page.locator('#slvFoot')).toHaveText('1 assembly · 6 boards tried');
+    await expect(page.locator('#slvHead button')).toHaveText(['#', 'Pcs']);
+    await expect(page.locator('#slvAct [data-a="manage"]')).toHaveCount(0);
+    // drawn at its own tilt, on its own board
+    await page.click('#slvList .lrow[data-i="0"]');
+    await expect(page.locator('#splayer')).toHaveAttribute('data-tilt', '1:3');
+    await expect(page.locator('#vp')).toHaveAttribute('data-tray-turn', '18.43');
+    await expect(page.locator('#vp')).toHaveAttribute('data-solution-pieces', /.+/);
+    const [shown] = await engineCall<{ rows: { id: string }[] }>(page, 'solution.page', {
+      problem,
+      tilt: { down: 1, over: 3 },
+    }).then((r) => r.rows);
+    const { board } = await engineCall<{ board: { shiftX: number; shiftY: number } }>(
+      page,
+      'solution.get',
+      { problem, solution: shown?.id ?? '', tilt: { down: 1, over: 3 } },
+    );
+    // back on the own tab, the tray's own turn
+    await page.click('#slvTiltTabs [data-tilt="own"]');
+    await expect(page.locator('#vp')).toHaveAttribute('data-tray-turn', '26.57');
+    await page.click('#slvTiltTabs [data-tilt="1:3"]');
+    await page.click('#slvList .lrow[data-i="0"]');
+    await expect(page.locator('#splayer')).toHaveAttribute('data-tilt', '1:3');
+
+    // Use this tilt: the tray at 1:3, the grid on the assembly's board; a solve finds it
+    await page.click('#slvAct [data-a="useTilt"]');
+    await solverSettled(page);
+    const used = (await docOf(page)).tray;
+    expect(used).toMatchObject({
+      down: 1,
+      over: 3,
+      placement: 'custom',
+      shiftX: board.shiftX,
+      shiftY: board.shiftY,
+    });
+    await expect(page.locator('#slvTiltTabs .ttab.on')).toHaveAttribute('data-tilt', 'own');
+    await runButton(page, 'start');
+    await runEnded(page, 'finished');
+    await expect(page.locator('#slvAsm')).not.toHaveText('0');
+    // undone twice: the solve, then the tray back at 1:2 with what was found there
+    await page.keyboard.press('Control+z');
+    await solverSettled(page);
+    await page.keyboard.press('Control+z');
+    await solverSettled(page);
+    expect((await docOf(page)).tray).toMatchObject({ down: 1, over: 2, placement: 'best' });
+    expect(await tiltTabTexts(page)).toEqual([
+      '1:2 · 0',
+      'Straight · 0',
+      '1:1 · 0',
+      '1:3 · 1',
+      '1:4 · 0',
+      '1:5 · 0',
+      '1:6 · 0',
+    ]);
+
+    // the switch off: a solve tries nothing, Try other tilts does it by hand
+    await page.click('#slvOptHead');
+    const sw = page.locator('#slvOpts [data-o="otherTilts"]');
+    await expect(sw).toHaveAttribute('aria-checked', 'true');
+    await sw.click();
+    await solverSettled(page);
+    await expect(sw).toHaveAttribute('aria-checked', 'false');
+    await page.click('#slvOptHead');
+    await runButton(page, 'start');
+    await runEnded(page, 'finished');
+    expect((await tiltTabTexts(page)).slice(1)).toEqual([
+      'Straight · –',
+      '1:1 · –',
+      '1:3 · –',
+      '1:4 · –',
+      '1:5 · –',
+      '1:6 · –',
+    ]);
+    await page.click('#slvTiltRun [data-r="tiltsStart"]');
+    await solverSettled(page);
+    await expect(page.locator('#slvTiltTabs .ttab.has')).toHaveAttribute('data-tilt', '1:3');
+    await expect(page.locator('#slvTiltRun')).toBeHidden();
   } finally {
     await a.close();
   }

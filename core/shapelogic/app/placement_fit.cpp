@@ -39,19 +39,14 @@ void PlacementFit::onStop() {
 
 bool PlacementFit::tryBoard(std::size_t index) {
   // the board of this placement, in place of the last one's
-  // NOLINTNEXTLINE(bugprone-unchecked-optional-access): asserted by the constructor
-  tilted::Tray tray = *puzzle_->tray();
-  tray.placement = tilted::Tray::Placement::Custom;
+  tilted::Placed at;
   {
     const std::lock_guard<std::mutex> lock(mutex_);
-    tray.shiftX = boards_[index].board.shiftX;
-    tray.shiftY = boards_[index].board.shiftY;
+    at = boards_[index].board;
   }
-  const tilted::Layout lay = tilted::layout(tray);
-  puzzle_->setTray(std::move(tray));
-  fillTrayBoard(puzzle_->getShape(0), lay);
+  // NOLINTNEXTLINE(bugprone-unchecked-optional-access): asserted by the constructor
+  setScratchBoard(*puzzle_, *puzzle_->tray(), at);
   Problem& problem = puzzle_->getProblem(0);
-  problem.removeAllSolutions();
 
   SolveSession session(*puzzle_, problem, options_);
   // the solve is seen by stop() and progress() while it is here
@@ -88,8 +83,7 @@ bool PlacementFit::tryBoard(std::size_t index) {
         // A board with fewer cells than the pieces, or one a piece fits
         // nowhere on, is an error to a solve; here it is a board that takes
         // no pieces, and the next one is tried.
-        if (why && (why->assembler == AssemblerError::TooManyUnits ||
-                    why->assembler == AssemblerError::CannotPlace)) {
+        if (why && boardTakesNone(*why)) {
           state = SolveState::Finished;
           assemblies = 0;
         } else {

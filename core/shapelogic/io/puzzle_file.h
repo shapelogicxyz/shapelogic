@@ -82,7 +82,10 @@ enum ProblemPart : unsigned int {
   kProblemSolutions = 32,
   /// <play>: the game played by hand.
   kProblemPlay = 64,
-  kProblemAll = 127,
+  /// <otherTilts>: a tilted problem tried at the tray's other tilts
+  /// (decision 0056).
+  kProblemOtherTilts = 128,
+  kProblemAll = 255,
 };
 
 /// Names for what a problem's element names by its place in the puzzle: its

@@ -168,7 +168,7 @@ describe('the challenges', () => {
     ).toEqual([
       'heart8-b1: the id is used twice',
       'heart8-b1: the same start and goal as heart8-b1',
-      'other: no snapshot of problem 0000000000000000 of heart8-v1-0ee0214ab0b291e5',
+      'other: no snapshot of problem 0000000000000000 of heart8-v2-8f161ff63706fab6',
       'heart8-b2: the record limit is 0',
       'twin: the same start and goal as heart8-b1',
     ]);
@@ -182,10 +182,11 @@ describe('sameGame', () => {
     expect(sameGame(problem('heart8-b2'), problem('heart8-b3'))).toBe(false);
   });
 
-  it('finds a board whose goal is another board’s (the old file’s Board 2)', () => {
+  it('finds a board whose start is another board’s, with the same goal (8 Heart’s boards share one)', () => {
     const b1 = problem('heart8-b1');
     const b2 = problem('heart8-b2');
-    expect(sameGame(b1, { ...b2, goals: b1.goals })).toBe(true);
+    expect(sameGame(b1, b2)).toBe(false);
+    expect(sameGame(b1, { ...b2, pieces: b1.pieces })).toBe(true);
   });
 
   it('does not depend on the order the parts are listed in', () => {

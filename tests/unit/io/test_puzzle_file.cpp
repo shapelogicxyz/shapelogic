@@ -1363,9 +1363,9 @@ const XmlElement& childOf(const XmlElement& e, std::string_view name) {
   return *it;
 }
 
-constexpr std::array<io::ProblemPart, 7> kProblemParts = {
+constexpr std::array<io::ProblemPart, 8> kProblemParts = {
     io::kProblemDefinition, io::kProblemLayout,    io::kProblemSolverOptions, io::kProblemCounts,
-    io::kProblemPending,    io::kProblemSolutions, io::kProblemPlay};
+    io::kProblemPending,    io::kProblemSolutions, io::kProblemPlay,          io::kProblemOtherTilts};
 
 // Checks a puzzle's file against its parts; adds to `seen` the problem
 // parts that held something.
@@ -1487,7 +1487,8 @@ TEST_CASE("puzzle file: the parts of a problem and of a shape are their whole el
 
   // what no fixture holds: attributes and children kept from a later
   // version (of the puzzle, of a problem), a problem's stored Solver
-  // settings, a paused solve's assemblies still to take apart
+  // settings, a paused solve's assemblies still to take apart, a tilted
+  // problem's other tilts
   const Puzzle kept = parse(
       "<puzzle version=\"2\" later=\"1\"><gridType type=\"0\"/><colors/><shapes>"
       "<voxel x=\"2\" y=\"1\" z=\"1\" hx=\"1\" weight=\"3\" name=\"a\" type=\"0\">##</voxel>"
@@ -1497,6 +1498,8 @@ TEST_CASE("puzzle file: the parts of a problem and of a shape are their whole el
       "<solverOptions reduce=\"0\"/><bitmap/><later><more/></later>"
       "<pending><item counted=\"1\" assembly=\"4\" solution=\"2\">"
       "<assembly>1 0 0 0 0 0 0 0</assembly></item></pending>"
+      "<otherTilts><tilt down=\"0\" over=\"1\" boards=\"2\" tried=\"2\" assemblies=\"0\" "
+      "atLeast=\"0\" finished=\"1\"/></otherTilts>"
       "</problem></problems><comment popup=\"\">notes</comment><later/></puzzle>");
   checkParts(kept, seen);
   CHECK_THAT(io::restText(kept), ContainsSubstring("later=\"1\""));

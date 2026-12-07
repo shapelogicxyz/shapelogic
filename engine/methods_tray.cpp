@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // tray.* (api/tray.json): a Tilted Square puzzle's tray (decision 0045), its
-// placements and the job that tries them all (stage G).
+// placements and the job that tries them all (stage G), and the try of its
+// other tilts (decision 0056).
 #include "convert.h"
 #include "engine.h"
 
@@ -76,6 +77,65 @@ Json placementFitJson(const app::PlacementFitProgress& f) {
               {"stopped", f.stopped},
               {"failure", f.failure ? Json(*f.failure) : Json(nullptr)},
               {"boards", std::move(boards)}};
+}
+
+Json otherTiltsJson(const std::vector<app::TiltProgress>& tilts) {
+  Json out = Json::array();
+  for (const app::TiltProgress& t : tilts) {
+    tilted::Tray at;
+    at.down = t.slope.down;
+    at.over = t.slope.over;
+    out.push_back(Json{{"down", t.slope.down},
+                       {"over", t.slope.over},
+                       {"degrees", at.degrees()},
+                       {"state", nameOf(tiltStateNames(), t.state)},
+                       {"assemblies", t.assemblies},
+                       {"atLeast", t.atLeast},
+                       {"boards", t.boards},
+                       {"tried", t.tried}});
+  }
+  return out;
+}
+
+Json tiltsJson(const app::Document& d, app::Id problem, const app::TiltFitProgress& t) {
+  // every tilt of the tray as the document has it, whichever of them the
+  // try is for: what the problem's summary lists
+  std::vector<app::TiltProgress> tilts;
+  if (const Result<unsigned int> index = d.problemIndex(problem)) {
+    tilts = d.readProblem(*index,
+                          [&d, problem](const Problem& pr) { return d.otherTilts(problem, pr); });
+  }
+  unsigned int done = 0;
+  for (const app::TiltProgress& tilt : tilts) {
+    done += tilt.state == app::TiltState::Finished ? 1U : 0U;
+  }
+  return Json{{"total", tilts.size()},
+              {"done", done},
+              {"current", t.current},
+              {"stopped", t.stopped},
+              {"failure", t.failure ? Json(*t.failure) : Json(nullptr)},
+              {"tilts", otherTiltsJson(tilts)}};
+}
+
+RpcResult<TiltSlope> readTiltSlope(const Json& given) {
+  if (!given.is_object()) {
+    return std::unexpected(invalidParams("'tilt' must be an object"));
+  }
+  Params p(given);
+  TiltSlope slope;
+  slope.down = static_cast<unsigned int>(p.integer("down", 0, 1));
+  slope.over = static_cast<unsigned int>(p.integer("over", 1, kMaxOtherTiltOver));
+  if (RpcResult<void> e = p.finish(); !e) {
+    RpcError err = e.error();
+    err.message = "tilt: " + err.message;
+    return std::unexpected(err);
+  }
+  if (!isOtherTilt(slope)) {
+    return std::unexpected(toRpc(Error{
+        Errc::InvalidArgument, "tilt: the tilts tried are straight (0 down 1 over) and 1 down 1 "
+                               "over to 1 down 6 over"}));
+  }
+  return slope;
 }
 
 Json trayJson(const app::Document& d) {
@@ -242,6 +302,34 @@ Reply trayFitPlacementsStatus(State& s, Params& p) {
   return j;
 }
 
+Reply trayTiltsStart(State& s, Params& p) {
+  const app::Id problem = p.id("problem", IdKind::Problem);
+  const Json given = p.has("options") ? p.value("options") : Json(nullptr);
+  SLE_CHECK(p.finish());
+  SLE_TRY(const SolveOptions options, solveOptionsFrom(s, given));
+  SLE_TRY(const unsigned int total, app::TrayEdits(s.document()).tiltsStart(problem, options));
+  State::Watch& w = s.watches[problem];
+  w.tilting = true;
+  w.tiltsAt = {};
+  return Json{{"total", total}, {"revision", s.revision()}};
+}
+
+Reply trayTiltsStop(State& s, Params& p) {
+  const app::Id problem = p.id("problem", IdKind::Problem);
+  SLE_CHECK(p.finish());
+  SLE_CHECK(app::TrayEdits(s.document()).tiltsStop(problem));
+  return Json::object();
+}
+
+Reply trayTiltsStatus(State& s, Params& p) {
+  const app::Id problem = p.id("problem", IdKind::Problem);
+  SLE_CHECK(p.finish());
+  SLE_TRY(const app::TiltFitProgress t, app::TrayEdits(s.document()).tiltsProgress(problem));
+  Json j = tiltsJson(s.document(), problem, t);
+  j["active"] = t.active;
+  return j;
+}
+
 }  // namespace
 
 void addTrayMethods(MethodTable& t) {
@@ -252,6 +340,9 @@ void addTrayMethods(MethodTable& t) {
   t["tray.fitPlacements"] = trayFitPlacements;
   t["tray.fitPlacementsStop"] = trayFitPlacementsStop;
   t["tray.fitPlacementsStatus"] = trayFitPlacementsStatus;
+  t["tray.tiltsStart"] = trayTiltsStart;
+  t["tray.tiltsStop"] = trayTiltsStop;
+  t["tray.tiltsStatus"] = trayTiltsStatus;
 }
 
 }  // namespace sl::engine

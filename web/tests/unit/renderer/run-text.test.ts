@@ -52,6 +52,8 @@ function view(o: Partial<Mutable<RunView>> = {}): RunView {
     sliding: false,
     stacking: false,
     analysing: false,
+    tilting: false,
+    tiltTab: null,
     savedSearch: null,
     continueStartsOver: false,
     readyToSolve: true,

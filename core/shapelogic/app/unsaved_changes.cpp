@@ -17,6 +17,7 @@
 #include "shapelogic/model/solution.h"
 #include "shapelogic/model/stacking.h"
 #include "shapelogic/model/stacking_types.h"
+#include "shapelogic/model/tilt_result.h"
 #include "shapelogic/model/tilted_tray.h"
 #include "shapelogic/solve/panex_search.h"
 #include "shapelogic/solve/sliding_search.h"
@@ -586,6 +587,13 @@ ProblemNow problemNow(const Puzzle& puzzle, const Problem& problem, unsigned int
     }
   }
   r.pending = pending.value();
+  if (!problem.otherTilts().empty()) {
+    r.otherTilts = hashOf(io::problemText(puzzle, problem, io::kProblemOtherTilts)) | 1U;
+    r.tilts = problem.otherTilts().size();
+    for (const TiltResult& t : problem.otherTilts()) {
+      r.tiltAssemblies += t.assemblies;
+    }
+  }
   r.mark = problem.lastSolutionId();
   r.state = problem.getSolveState();
   if (r.state != ProblemState::Unsolved) {
@@ -1388,7 +1396,8 @@ void compareResults(Rows& out, Id id, std::size_t at, const ProblemBase& wasProb
   const SolutionsSeen& seen = sameText ? asFile : seenNow;
   // (a solve that runs is told whatever it has changed so far)
   if (!runOf(context, id).running && was.counts == is.counts && was.pending == is.pending &&
-      sameSolutions && wasProblem.search.starts == isProblem.search.starts) {
+      was.otherTilts == is.otherTilts && sameSolutions &&
+      wasProblem.search.starts == isProblem.search.starts) {
     // The solve is as the file has it. Its search may not be: one the
     // problem no longer finds under the name it has now, or one a solve
     // since undone left behind.
@@ -1435,6 +1444,20 @@ void compareResults(Rows& out, Id id, std::size_t at, const ProblemBase& wasProb
     } else {
       // (an analysis run again over solutions that had theirs)
       add(ChangeKind::Disassemblies, ChangeSeverity::Lost, "solutions taken apart again");
+    }
+  }
+  // the other tilts' results (decision 0056): found since the save, or the
+  // file's removed (an edit of the problem clears them with its solutions)
+  if (was.otherTilts != is.otherTilts) {
+    if (is.otherTilts != 0) {
+      add(ChangeKind::Solve, ChangeSeverity::Lost,
+          "tried at " + counted(is.tilts, "other tilt") + ": " +
+              (is.tiltAssemblies == 0
+                   ? std::string("no assembly")
+                   : counted(is.tiltAssemblies, "assembly", "assemblies")));
+    } else {
+      add(ChangeKind::Solve, ChangeSeverity::Removed,
+          "results at the other tilts removed (Save removes them from the file)");
     }
   }
   // a solve that runs, or a paused search and what carries it on: told in
@@ -2140,6 +2163,9 @@ void writeProblem(BaseWriter& w, const ProblemBase& p) {
   const ResultsBase& r = p.results;
   w.n(r.counts);
   w.n(r.pending);
+  w.n(r.otherTilts);
+  w.n(r.tilts);
+  w.n(r.tiltAssemblies);
   w.n(r.content);
   w.n(r.saved);
   w.n(r.apart);
@@ -2171,6 +2197,9 @@ ProblemBase readProblem(BaseReader& r) {
   ResultsBase& res = p.results;
   res.counts = r.n();
   res.pending = r.n();
+  res.otherTilts = r.n();
+  res.tilts = r.n();
+  res.tiltAssemblies = r.n();
   res.content = r.n();
   res.saved = r.n();
   res.apart = r.n();

@@ -171,7 +171,7 @@ with **File ▸ New ▸ Tilted Square**.
   `test_engine.cpp` (the end of a fit told once the document is free).
   Gates: see `docs/handoff/tilted-square.md`.
 - [x] Stages H0, H and I (the other tilts): not built here; moved on 2026-12-05
-  to `docs/PLAN_REVIEW/TILTED-SQUARE-DEEP-CHECKS.md`. This plan is finished
+  to `docs/PLAN_FINISHED/TILTED-SQUARE-DEEP-CHECKS.md`. This plan is finished
   with stage G.
 
 ## Who builds each stage
@@ -527,7 +527,7 @@ them.
 ## The other tilts (stages H and I): moved
 
 Stages H0, H and I were never built. They were moved on 2026-12-05 to
-`docs/PLAN_REVIEW/TILTED-SQUARE-DEEP-CHECKS.md`, with the user's answers of
+`docs/PLAN_FINISHED/TILTED-SQUARE-DEEP-CHECKS.md`, with the user's answers of
 2026-11-24 that shaped them.
 
 ## Not in this plan

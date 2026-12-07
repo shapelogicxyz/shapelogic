@@ -31,7 +31,9 @@
 // (tmp/Abe-Runaway.xmpuzzle and "tmp/Abe-ClimbPro Series.xmpuzzle" of
 // 2026-12-06, with the user's pictures; Climb Pro with its four solution
 // problems of Climb Pro 24 dropped) and puzzle-abc-v1 ("tmp/Abe-ABC
-// Puzzle.xmpuzzle" of 2026-12-06), these three with --jpeg. The engine runs with search
+// Puzzle.xmpuzzle" of 2026-12-06), these three with --jpeg, and heart8-v2
+// ("tmp/Abe.1 to 8 Heart Finished.xmpuzzle" of 2026-12-07, Boards 2 and 3
+// corrected, its pictures already JPEG) with --jpeg. The engine runs with search
 // folders of the run's own (withEngine): aborting a paused problem may
 // delete its saved search, and must never reach the user's.
 

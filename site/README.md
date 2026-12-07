@@ -40,9 +40,9 @@ npm test          # the app's Help URLs are pages of dist/ (build first)
   committed, as the demo is: `just challenge-build` rebuilds it (in a
   second, no Emscripten), and `npm test` fails when what it imports changed
   since (`tests/challenge.test.mjs` checks `manifest.json`), so rebuild and
-  commit it with a change there. The puzzle file it plays is
-  `public/challenge/puzzles/heart8-v1.xmpuzzle`; a changed file is a new
-  version (`heart8-v2`), never an edit. The pages call the challenge's API,
+  commit it with a change there. The puzzle files it plays are in
+  `public/challenge/puzzles/` (8 Heart's is `heart8-v2.xmpuzzle`); a
+  changed file is a new version (`heart8-v3`), never an edit. The pages call the challenge's API,
   `https://api.shapelogic.xyz` (`challenge-api/`, below). `just
   challenge-dev` runs the site, the play page and a local API together;
   `just challenge-e2e` runs the play page's specs.

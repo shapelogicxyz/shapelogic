@@ -49,7 +49,7 @@ const SETS = [
   ["climb-pro-24", "Climb Pro 24", ["climb24"]],
   ["puzzle-abc", "Puzzle-ABC", ["puzzle-abc"]],
 ];
-const FILES = ["kuroko-dairu-v1", "heart8-v1", "climb-pro-v1", "runaway-v1", "puzzle-abc-v1"];
+const FILES = ["kuroko-dairu-v1", "heart8-v2", "climb-pro-v1", "runaway-v1", "puzzle-abc-v1"];
 const GALLERY = "https://puzzleworld.org/SlidingBlockPuzzles/gallery.htm";
 
 const built = (path) => readFileSync(resolve(DIST, path), "utf8");
@@ -154,7 +154,7 @@ test("each puzzle's page shows its boards, their leaderboards and its puzzle fil
     const pictures = [
       ...html.matchAll(/<img class="ch-goal" src="([^"]+)" width="(\d+)" height="(\d+)" alt="([^"]+)"/g),
     ];
-    const starts = slug.startsWith("climb-pro");
+    const starts = slug === "heart8" || slug.startsWith("climb-pro");
     const listed = starts ? goals.starts : goals.goals;
     assert.deepEqual(
       pictures.map((m) => m[1]),
@@ -173,16 +173,16 @@ test("each puzzle's page shows its boards, their leaderboards and its puzzle fil
     assert.doesNotMatch(text, /breadth-first|solved these boards by hand/, slug);
     assert.doesNotMatch(text, /no one|nobody|unsolved|never been solved/i, slug);
   }
-  // 8 Heart's cards as they were: each board's goal; Climb Pro's boards by their starts
+  // 8 Heart's and Climb Pro's boards share a goal: their cards show the starts
   const heart = built("challenge/heart8/index.html").replace(/\s+/g, " ");
   for (const n of [1, 2, 3]) {
-    assert.ok(heart.includes(`>Board ${n} Goal</h3>`), `no card titled Board ${n} Goal`);
+    assert.ok(heart.includes(`>Board ${n} Start</h3>`), `no card titled Board ${n} Start`);
   }
   assert.ok(built("challenge/climb-pro-12/index.html").includes(">Board 1 Start</h3>"));
 });
 
 test("the play page's looks are served: every picture their manifests name (stage 11)", () => {
-  for (const name of ["heart8-v1", "kuroko-dairu-v1", "runaway-v1", "climb-pro-v1", "puzzle-abc-v1"]) {
+  for (const name of ["heart8-v2", "kuroko-dairu-v1", "runaway-v1", "climb-pro-v1", "puzzle-abc-v1"]) {
     const look = JSON.parse(readFileSync(resolve(ROOT, `web/src/challenge/looks/${name}.json`), "utf8"));
     assert.equal(look.base, `/challenge/puzzles/${name}/`);
     const files = [
@@ -195,7 +195,7 @@ test("the play page's looks are served: every picture their manifests name (stag
     ].filter((f, i, all) => all.indexOf(f) === i);
     assert.ok(files.length > 0, name);
     // 8 Heart's: every piece's shape, the floor and the border with its logo
-    if (name === "heart8-v1") {
+    if (name.startsWith("heart8-")) {
       assert.equal(files.length, 21);
     }
     let total = 0;
@@ -262,7 +262,7 @@ test("the guide's challenge page links the challenges and says what the user's w
   assert.ok(html.includes('href="https://puzzleworld.org/SlidingBlockPuzzles/gallery.htm"'));
   const text = html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
   assert.ok(text.includes("People have solved these boards by hand"));
-  assert.ok(text.includes("no computer has found an optimal solution with a breadth-first search"));
+  assert.doesNotMatch(text, /breadth-first|no computer/);
   assert.doesNotMatch(text, /no one|nobody|unsolved|never been solved/i);
   // in the guide's sidebar
   assert.ok(built("docs/index.html").includes('href="/docs/challenge/"'));

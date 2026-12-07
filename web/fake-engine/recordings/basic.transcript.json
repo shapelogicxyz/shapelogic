@@ -532,7 +532,8 @@
      "searched": 0,
      "searchDepth": 0,
      "triedApart": 0,
-     "slideGrid": 0
+     "slideGrid": 0,
+     "otherTilts": []
     }
    ],
    "rodSets": [],
@@ -1696,11 +1697,12 @@
    "assemblies": 1,
    "solutions": 1,
    "saved": 1,
-   "timeMs": 47,
+   "timeMs": 28,
    "searched": 1866,
    "searchDepth": 0,
    "triedApart": 1,
    "slideGrid": 0,
+   "otherTilts": [],
    "parts": [
     {
      "shape": "s1",
@@ -2375,8 +2377,8 @@
     "state": "finished",
     "progress": {
      "stage": "done",
-     "elapsedMs": 52,
-     "usedMs": 47,
+     "elapsedMs": 60,
+     "usedMs": 28,
      "piece": 0,
      "pieces": 0,
      "prepare": null,

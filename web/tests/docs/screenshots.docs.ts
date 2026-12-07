@@ -12,7 +12,18 @@ import { basename, resolve } from 'node:path';
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 
-import { BUILT, command, ENGINE, FIXTURES, launch, openFixture, ROOT, settle } from '../e2e/app.ts';
+import {
+  BUILT,
+  command,
+  docOf,
+  ENGINE,
+  engineCall,
+  FIXTURES,
+  launch,
+  openFixture,
+  ROOT,
+  settle,
+} from '../e2e/app.ts';
 import { runButton, runEnded, toSolver } from '../e2e/solver.ts';
 
 test.skip(ENGINE === null || !BUILT, 'needs the release engine and `npm run build`');
@@ -121,6 +132,31 @@ test('the tilted placements screenshot', async () => {
     );
     await expect(page.locator('#placementsDlg .plc-row .plc-pic svg')).toHaveCount(6);
     await shot(page, 'tilted-placements');
+  } finally {
+    await app.close();
+  }
+});
+
+// the other tilts (decision 0056): Triple Play's second problem with its
+// tray set to 1 down 2 over and solved, the 1:3 tab chosen and its one
+// assembly drawn at that tilt
+test('the tilted other tilts screenshot', async () => {
+  mkdirSync(OUT, { recursive: true });
+  const app = await launch({ scale: 2 });
+  const { page } = app;
+  try {
+    await openNested(page, 'tilted/TriplePlay.xmpuzzle');
+    await toSolver(page);
+    const problem = (await docOf(page)).problems[1]?.id ?? '';
+    await page.click(`#slvProbs .row[data-id="${problem}"]`);
+    await engineCall(page, 'tray.set', { tray: { over: 2, down: 1 } });
+    await settle(page);
+    await runButton(page, 'start');
+    await runEnded(page, 'finished');
+    await page.click('#slvTiltTabs [data-tilt="1:3"]');
+    await page.click('#slvList .lrow[data-i="0"]');
+    await expect(page.locator('#vp')).toHaveAttribute('data-tray-turn', '18.43');
+    await shot(page, 'tilted-other-tilts');
   } finally {
     await app.close();
   }

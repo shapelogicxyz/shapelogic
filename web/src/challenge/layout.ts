@@ -5,15 +5,18 @@
 // keeps the page's own flow). Wide, a desktop's or a tablet's: the game's
 // buttons stacked at the board's top right as in the app's Play, the goal
 // under them (challenge.css lays them out). Upright, a phone or a narrow
-// window held so: the page is the screen, the move counter and a Menu
-// button above the board at its full width, the goal's board under it
-// with its label, always shown, in the room left. Sideways, a phone held
-// so: the board as high as the screen, the move counter and the Menu
-// button over its tray's top corners, and the goal's board with its label
-// in the width left beside it, or in the menu where that width would draw
-// it at less than GOAL_CELL_SIDE a cell. The menu, a modal dialog, holds
-// Undo, Redo, Restart, the link to all the challenges and the
-// notes (How to play, what is recorded). The parts
+// window held so: the page is the screen, a row above the board at its
+// full width (the move counter, Undo and Redo as wide as each other in the
+// room left, Menu), the goal's board under it with its label, always
+// shown, in the room left. Sideways, a phone held so: the board as high as
+// the screen and, in the width left beside it, a column with the goal's
+// board and its label (where that width draws it at GOAL_CELL_SIDE a cell
+// or more; else the goal is in the menu) and under it the counter, Menu,
+// Undo and Redo as buttons; where the width left is less than SIDE_MIN,
+// those four over the tray's top corners instead (the counter at the left,
+// the others at the right). The menu, a modal dialog, holds Restart, the
+// link to all the challenges and the notes (How to play, what is
+// recorded). The parts
 // are moved, not copied, so the page's order is the order seen and every
 // id stays one element.
 
@@ -40,6 +43,12 @@ const TAG_MAX = 34;
 /** The least cell, in CSS px, the goal's board may have beside the board held sideways. */
 export const GOAL_CELL_SIDE = 8;
 
+/** The least width, in CSS px, for the column beside the board held sideways (one button a row). */
+export const SIDE_MIN = 96;
+
+/** The gap, in CSS px, between the buttons over the tray's corner held sideways. */
+const TAG_GAP = 6;
+
 /** The board's frame's padding, both sides together, and the gap before the goal (challenge.css). */
 const FRAME_PAD = 8;
 const GOAL_GAP = 16;
@@ -58,6 +67,8 @@ export class PageLayout {
   private raf = 0;
   /** The board drawing's height to its width, as last set on the page. */
   private aspect = ASPECT_GUESS;
+  /** Held sideways, the column beside the board is shown (else the buttons are over the tray). */
+  private sideCol = false;
   /** Held sideways, the goal is beside the board (else in the menu). */
   private goalSide = false;
 
@@ -121,9 +132,11 @@ export class PageLayout {
     body.toggle('ch-phone', mode !== 'wide');
     body.toggle('ch-upright', mode === 'upright');
     body.toggle('ch-sideways', mode === 'sideways');
-    // held sideways the goal starts in the menu; fit puts it beside the board when there is room
+    // held sideways the goal starts in the menu and the buttons over the
+    // tray; fit puts them in the column beside the board when there is room
+    this.sideCol = false;
     this.goalSide = false;
-    body.remove('ch-goalside');
+    body.remove('ch-sidecol', 'ch-goalside');
     if (mode === 'wide') {
       const menu = byId<HTMLDialogElement>('chMenu');
       if (menu.open) {
@@ -135,13 +148,41 @@ export class PageLayout {
     } else {
       byId('chMenuGame').append(bar);
       byId('chBoards').before(byId('chLines'));
-      byId(mode === 'upright' ? 'chGoalBox' : 'chMenuGoal').append(goal);
+      if (mode === 'upright') {
+        byId('chSideBar').before(goal);
+      } else {
+        byId('chMenuGoal').append(goal);
+      }
       byId('chMenuNotes').append(notes);
       // the menu kept short: How to play opens on a tap
       how?.removeAttribute('open');
     }
+    this.placeButtons();
     side.hidden = mode !== 'wide';
     return true;
+  }
+
+  // the counter, Undo, Redo and Menu in this order held upright, the
+  // counter, Menu, Undo and Redo held sideways: wide, Undo and Redo in the
+  // game's buttons after the counter there (the other two are hidden); in
+  // the column beside the board held sideways; else above the board's frame
+  // (the row held upright, over the tray held sideways)
+  private placeButtons(): void {
+    const tag = byId('chMovesTag');
+    const undo = byId('chUndo');
+    const redo = byId('chRedo');
+    const btn = byId('chMenuBtn');
+    const order = this.mode === 'sideways' ? [tag, btn, undo, redo] : [tag, undo, redo, btn];
+    if (this.mode === 'wide') {
+      byId('chFrame').before(tag, btn);
+      byId('chMoves').after(undo, redo);
+    } else if (this.sideCol) {
+      byId('chSideBar').append(...order);
+      byId('chSideBar').before(byId('chLines'));
+    } else {
+      byId('chFrame').before(...order);
+      byId('chBoards').before(byId('chLines'));
+    }
   }
 
   /** The move counter and the Menu button fitted to the board, once a frame at most. */
@@ -156,32 +197,32 @@ export class PageLayout {
   }
 
   private fit(): void {
-    const tag = byId('chMovesTag');
-    const btn = byId('chMenuBtn');
-    if (this.mode !== 'sideways') {
-      for (const e of [tag, btn]) {
-        e.style.removeProperty('top');
-        e.style.removeProperty('left');
-        e.style.removeProperty('right');
-        e.style.removeProperty('height');
-        e.style.removeProperty('font-size');
-      }
-    }
+    // in the order placeButtons gives them held sideways
+    const items = ['chMovesTag', 'chMenuBtn', 'chUndo', 'chRedo'].map((id) => byId(id));
     if (this.mode === 'upright') {
       this.fitAspect();
     } else if (this.mode === 'sideways') {
       this.fitAspect();
-      this.placeGoal();
-      this.overTray(tag, btn);
+      this.placeSide();
+    }
+    if (this.mode === 'sideways' && !this.sideCol) {
+      this.overTray(items);
+    } else {
+      for (const e of items) {
+        for (const p of ['top', 'left', 'right', 'height', 'font-size']) {
+          e.style.removeProperty(p);
+        }
+      }
     }
   }
 
-  // held sideways: the goal beside the board when the width the board
-  // leaves at the full height (the frame as wide as the board, from
-  // --ch-aspect) draws the goal's columns at GOAL_CELL_SIDE a cell or more,
-  // else in the menu; known from the board's proportion, not the room it
-  // has now, so moving the goal does not change the answer
-  private placeGoal(): void {
+  // held sideways, from the width the board leaves at the full height (the
+  // frame as wide as the board, from --ch-aspect): the column beside it when
+  // that width is SIDE_MIN or more, and the goal in it when that width draws
+  // the goal's columns at GOAL_CELL_SIDE a cell or more (else in the menu);
+  // known from the board's proportion, not the room it has now, so moving
+  // the parts does not change the answer
+  private placeSide(): void {
     const svg = byId('chBoard').firstElementChild;
     const cell = Number(svg?.getAttribute('data-cell'));
     if (!(svg instanceof SVGSVGElement) || !(cell > 0)) {
@@ -195,11 +236,28 @@ export class PageLayout {
     const w = r.width - n(style.paddingLeft) - n(style.paddingRight);
     const h = r.height - n(style.paddingTop) - n(style.paddingBottom);
     const board = (h - FRAME_PAD) / this.aspect + FRAME_PAD;
-    const beside = w - board - GOAL_GAP >= cols * GOAL_CELL_SIDE;
+    const room = w - board - GOAL_GAP;
+    const sideCol = room >= SIDE_MIN;
+    const beside = sideCol && room >= cols * GOAL_CELL_SIDE;
+    const body = document.body.classList;
+    if (sideCol !== this.sideCol) {
+      this.sideCol = sideCol;
+      body.toggle('ch-sidecol', sideCol);
+      this.placeButtons();
+    }
     if (beside !== this.goalSide) {
       this.goalSide = beside;
-      document.body.classList.toggle('ch-goalside', beside);
-      byId(beside ? 'chGoalBox' : 'chMenuGoal').append(byId('chGoalFrame'));
+      body.toggle('ch-goalside', beside);
+      const goal = byId('chGoalFrame');
+      if (beside) {
+        byId('chSideBar').before(goal);
+      } else {
+        byId('chMenuGoal').append(goal);
+      }
+    }
+    // past the record limit, Solved and Your solve: between the goal and the buttons
+    if (sideCol) {
+      byId('chSideBar').before(byId('chLines'));
     }
   }
 
@@ -224,11 +282,12 @@ export class PageLayout {
     }
   }
 
-  // held sideways, over the tray's top corners: on its rim when it is thick
-  // enough (a border such as 8 Heart's, its logo in the middle), else just
-  // above the tray, else over its top; left and right as far in as the
-  // floor, so not over a playable cell
-  private overTray(tag: HTMLElement, btn: HTMLElement): void {
+  // held sideways without the column, over the tray's top corners: on its
+  // rim when it is thick enough (a border such as 8 Heart's, its logo in the
+  // middle), else just above the tray, else over its top; left and right as
+  // far in as the floor, so not over a playable cell: the counter at the
+  // left, Redo at the right and Undo and Menu leftward from it
+  private overTray(items: readonly HTMLElement[]): void {
     const tray = document.querySelector('#chBoard .pl-trayline');
     const floor = document.querySelector('#chBoard .pl-hollow');
     if (tray === null || floor === null) {
@@ -242,12 +301,20 @@ export class PageLayout {
     const top =
       rim >= TAG_MIN ? (t.top + f.top - h) / 2 : t.top - b.top >= h + 8 ? t.top - h - 6 : t.top + 4;
     const inset = Math.max(f.left - t.left, h / 2);
-    for (const e of [tag, btn]) {
+    for (const e of items) {
       e.style.top = px(top - b.top);
       e.style.height = px(h);
       e.style.fontSize = px(h * 0.5);
     }
+    const [tag, ...right] = items;
+    if (tag === undefined) {
+      return;
+    }
     tag.style.left = px(t.left + inset - b.left);
-    btn.style.right = px(b.right - t.right + inset);
+    let at = b.right - t.right + inset;
+    for (const e of right.reverse()) {
+      e.style.right = px(at);
+      at += e.getBoundingClientRect().width + TAG_GAP;
+    }
   }
 }

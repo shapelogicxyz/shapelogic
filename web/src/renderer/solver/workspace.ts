@@ -22,18 +22,25 @@
 // Abort for a saved search (not the original's cb_BtnStart question,
 // Continue or Start Over: starting over is Abort, then Solve) (solve.status.savedSearch, the
 // original's abortable), the Panex or stacking search on the Activity
-// line, the board (stacking.board) for the player. From docs/mockup/index.html:
+// line, the board (stacking.board) for the player. A Tilted Square problem
+// (decision 0056): its other tilts in tabs over the solutions (`tiltTab`:
+// that tilt's kept assemblies paged, each drawn on its own board), the try
+// of them after a finished solve or by hand (`tilting`, which freezes the
+// problem as an analysis does), its Stop, and Use this tilt (tray.set at
+// the board an assembly lies on). From docs/mockup/index.html:
 // `renderSolver`, `svSelect`, `svManage`, `svTag`, `svStatus`, `svKey`
 // and the Solver keydown handlers, and `SV`.
 
 import { LIMITS } from '../../engine/api.generated.ts';
 import type {
   Methods,
+  OtherTilt,
   ProblemDetail,
   ProblemSummary,
   SolutionRow,
   SolveProgress,
   SolveState,
+  TiltSlope,
 } from '../../engine/api.generated.ts';
 import { EngineError, isQuietError } from '../../engine/errors.ts';
 import type { Edits } from '../state/edits.ts';
@@ -79,6 +86,8 @@ import { RunQuestions } from './run-questions.ts';
 import { withSearchType } from './search-type.ts';
 import { emptyText, statusLine, tagHtml } from './run-text.ts';
 import { openPlacements } from '../entities/placements-dialog.ts';
+import { sameTilt, tiltName } from '../state/other-tilts.ts';
+import { unfitIds, unfitNote } from '../state/tilted.ts';
 import {
   defaultLimits,
   DEFAULT_OPTIONS,
@@ -142,6 +151,12 @@ export class SolverWorkspace {
   descending = false;
   view: 'list' | 'slider' = 'list';
   pager: SolutionPager | null = null;
+  /**
+   * The Solutions card's tab of a Tilted Square problem: null for the tray's
+   * own tilt (the solve's solutions), else one of the other tilts (its kept
+   * assemblies).
+   */
+  tiltTab: TiltSlope | null = null;
   /** The solution selected: its place in the sorted list and its id. */
   sel = -1;
   selId: string | null = null;
@@ -294,8 +309,11 @@ export class SolverWorkspace {
       problem: () => this.current,
       detail: () => this.detail,
       options: () => this.optionsNow(),
+      // (another tilt's assembly is no solution of the problem's)
       solution: () =>
-        this.selId !== null && this.player.row?.id === this.selId ? this.player.row : null,
+        this.selId !== null && this.player.row?.id === this.selId && this.player.tilt === null
+          ? this.player.row
+          : null,
       assemblable: () =>
         this.detail !== null && this.detail.result !== null && this.detail.pieces > 0,
       changed: () => {
@@ -394,6 +412,11 @@ export class SolverWorkspace {
       }
       if (c.kind === 'analysis' && c.problem !== null) {
         this.analysisChanged(c.problem);
+      }
+      if (c.kind === 'tilts' && c.problem !== null && c.problem === this.current) {
+        // the tabs' counts and the tilt under way
+        this.solCard.render();
+        this.tiltsChanged(c.problem);
       }
       if (c.kind === 'progress' && c.problem !== null) {
         this.followCarry(c.problem);
@@ -834,10 +857,50 @@ export class SolverWorkspace {
     );
   }
 
-  /** Whether the problem shown is analysed now. */
+  /**
+   * Whether the problem shown is analysed now: a take-apart, or a Tilted
+   * Square problem's other tilts tried (`tilting`): either freezes it.
+   */
   get analysing(): boolean {
     const r = this.record;
-    return (this.problem?.analysing ?? false) || r?.analysis?.active === true;
+    return (this.problem?.analysing ?? false) || r?.analysis?.active === true || this.tilting;
+  }
+
+  /**
+   * Whether the other tilts of the problem shown are being tried (decision
+   * 0056): its try's progress came and its end not yet, or the snapshot
+   * shows a tilt under way (a quick try may end before any progress).
+   */
+  get tilting(): boolean {
+    const p = this.problem;
+    return (
+      p !== null &&
+      (this.record?.tilts?.active === true || p.otherTilts.some((t) => t.state === 'running'))
+    );
+  }
+
+  /**
+   * The other tilts of the problem shown as freshest known: the try's last
+   * progress while it runs, else the snapshot's ([] off a tilted puzzle).
+   */
+  get otherTilts(): OtherTilt[] {
+    const live = this.record?.tilts;
+    if (live?.active === true && live.tilts.length > 0) {
+      return live.tilts;
+    }
+    return this.problem?.otherTilts ?? [];
+  }
+
+  /** How far the board under way of the tilts' try is (0 to 1). */
+  get tiltCurrent(): number {
+    const live = this.record?.tilts;
+    return live?.active === true ? live.current : 0;
+  }
+
+  /** The other tilt of the tab shown, or null on the tray's own. */
+  get shownTilt(): OtherTilt | null {
+    const t = this.tiltTab;
+    return t === null ? null : (this.otherTilts.find((x) => sameTilt(x, t)) ?? null);
   }
 
   /** Whether a run of the problem shown is under way or ending. */
@@ -997,6 +1060,7 @@ export class SolverWorkspace {
     this.board = null;
     this.savedSearch = null;
     this.continueStartsOver = false;
+    this.tiltTab = null;
     this.preview.clear();
     byId('leftS').dataset.revision = '';
     this.newPager(true);
@@ -1102,6 +1166,7 @@ export class SolverWorkspace {
       this.inseparables.clear();
       this.analysisRun = null;
       this.launched.clear();
+      this.tiltTab = null;
       this.changeWaiters = [];
       this.player.close();
       this.preview.clear();
@@ -1112,6 +1177,7 @@ export class SolverWorkspace {
       const ids = snap.problems.map((p) => p.id);
       if (this.current === null || !ids.includes(this.current)) {
         this.current = snap.problems[0]?.id ?? null;
+        this.tiltTab = null;
         this.detail = null;
         this.board = null;
         this.savedSearch = null;
@@ -1283,6 +1349,11 @@ export class SolverWorkspace {
     const left = byId('leftS');
     left.dataset.problem = this.current ?? '';
     left.dataset.revision = String(revision);
+    if (this.tiltTab !== null && this.shownTilt === null) {
+      // the tray's tilt changed: the tab's tilt is no other tilt now
+      this.tiltTab = null;
+      this.newPager(true);
+    }
     if (this.pager === null && this.current !== null) {
       this.newPager(false);
     }
@@ -1321,7 +1392,13 @@ export class SolverWorkspace {
       this.solCard.render();
       return;
     }
-    const pager = new SolutionPager(this.store.engine, id, this.sortBy, this.descending);
+    const pager = new SolutionPager(
+      this.store.engine,
+      id,
+      this.sortBy,
+      this.descending,
+      this.tiltTab,
+    );
     pager.onError((e) => {
       reportError(e, 'The solutions could not be read');
     });
@@ -1382,7 +1459,7 @@ export class SolverWorkspace {
     if (row === null || tab !== 'solver' || this.pager?.current(this.sel, this.sel + 1) !== true) {
       return;
     }
-    this.player.show(this.current, row);
+    this.player.show(this.current, row, this.tiltTab);
     this.explorer.refresh();
   }
 
@@ -1418,6 +1495,119 @@ export class SolverWorkspace {
     this.sel = 0;
     this.selId = null;
     this.newPager(false);
+  }
+
+  // ---- the other tilts of a Tilted Square problem (decision 0056) ----
+
+  /** Shows a tab of the Solutions card: the tray's own tilt (null), or another. */
+  selectTilt(tilt: TiltSlope | null): void {
+    if (sameTilt(tilt, this.tiltTab)) {
+      return;
+    }
+    this.tiltTab = tilt === null ? null : { down: tilt.down, over: tilt.over };
+    // a tilt's list has no disassemblies to sort by
+    if (tilt !== null && (this.sortBy === 'level' || this.sortBy === 'moves')) {
+      this.sortBy = 'list';
+      this.descending = false;
+    }
+    this.newPager(true);
+    this.render();
+  }
+
+  /** Try other tilts: the problem's pieces at the tilts without a finished result (tray.tiltsStart, one undo step). */
+  async tryTilts(): Promise<void> {
+    const problem = this.current;
+    if (problem === null || !this.tilted || this.busyNow()) {
+      return;
+    }
+    if (this.edits.refuse(this.store.solving)) {
+      return;
+    }
+    await this.edits.mutate(
+      'Try other tilts',
+      () =>
+        this.store.engine
+          .call('tray.tiltsStart', { problem, options: this.optionsNow() })
+          .then((r) => {
+            // under way from the reply on: its end is told (tray.tiltsEnded)
+            this.solves.tiltsStarting(problem);
+            return r;
+          }),
+      (r) => this.whenShown(r),
+    );
+  }
+
+  /** Stops the try of the other tilts; the tilts finished are kept. */
+  async stopTilts(): Promise<void> {
+    const problem = this.current;
+    if (problem === null || !this.tilting) {
+      return;
+    }
+    try {
+      await this.store.engine.call('tray.tiltsStop', { problem });
+    } catch (e) {
+      // ended meanwhile: nothing to stop
+      if (!(e instanceof EngineError && e.errc === 'invalid_state')) {
+        reportError(e, 'Stop');
+      }
+    }
+  }
+
+  // a try of the problem shown ended: what stopped it, when it was no stop asked for
+  private tiltsChanged(problem: string): void {
+    const t = this.solves.peek(problem)?.tilts;
+    if (t === null || t === undefined || t.active || t.failure === null) {
+      return;
+    }
+    flash(`The other tilts could not be tried: ${t.failure}`, 6000);
+  }
+
+  /**
+   * Use this tilt: the tray set to the tilt of the assembly shown, the grid
+   * at the board it lies on (tray.set, one undo step); a solve then lists
+   * it among the problem's solutions.
+   */
+  async useTilt(): Promise<void> {
+    const tilt = this.tiltTab;
+    const b = this.player.tiltBoard;
+    if (
+      this.current === null ||
+      tilt === null ||
+      b === null ||
+      this.player.tilt === null ||
+      this.player.row?.id !== this.selId ||
+      this.calling
+    ) {
+      return;
+    }
+    if (this.edits.refuse(this.running || this.analysing || this.store.solving)) {
+      return;
+    }
+    const unfit = unfitIds(this.store.snapshot?.shapes ?? []);
+    const done = await this.edits.mutate(
+      'Use this tilt',
+      () =>
+        this.store.engine.call('tray.set', {
+          tray: {
+            over: b.over,
+            down: b.down,
+            placement: 'custom',
+            shiftX: b.shiftX,
+            shiftY: b.shiftY,
+          },
+        }),
+      (r) => this.whenShown(r),
+    );
+    if (done === null) {
+      return;
+    }
+    this.selectTilt(null);
+    const note = unfitNote(unfit, this.store.snapshot?.shapes ?? []);
+    flash(
+      note ??
+        `The tray is ${b.down === 0 ? 'straight' : `at ${tiltName(b.down, b.over)}`}, the grid where the assembly lies: Solve lists it`,
+      6000,
+    );
   }
 
   // ---- options (stored with the problem: problem.setSolverSettings) ----
@@ -1624,6 +1814,11 @@ export class SolverWorkspace {
       this.sel = -1;
       this.selId = null;
       this.player.show(null, null);
+      if (this.tiltTab !== null) {
+        // its solutions are what it finds: the tray's own tab
+        this.tiltTab = null;
+        this.newPager(true);
+      }
     }
     await this.launchRun(problem, kind, options);
   }
@@ -1878,7 +2073,8 @@ export class SolverWorkspace {
     const problem = this.current;
     const row = this.selected;
     const total = this.pager?.total ?? 0;
-    if (problem === null || total === 0) {
+    // another tilt's assemblies are the try's, not the problem's to remove
+    if (problem === null || total === 0 || this.tiltTab !== null) {
       return;
     }
     if (this.edits.refuse(this.running || this.analysing)) {
@@ -1947,7 +2143,7 @@ export class SolverWorkspace {
   async deleteDisassembly(one: boolean): Promise<void> {
     const problem = this.current;
     const row = this.selected;
-    if (problem === null || (one && row === null)) {
+    if (problem === null || (one && row === null) || this.tiltTab !== null) {
       return;
     }
     if (this.edits.refuse(this.running || this.analysing)) {
@@ -1977,7 +2173,12 @@ export class SolverWorkspace {
   async analyse(which: 'one' | 'all' | 'missing'): Promise<void> {
     const problem = this.current;
     const row = this.selected;
-    if (problem === null || (which === 'one' && row === null) || this.analysing) {
+    if (
+      problem === null ||
+      (which === 'one' && row === null) ||
+      this.analysing ||
+      this.tiltTab !== null
+    ) {
       return;
     }
     if (this.edits.refuse(this.running)) {
@@ -2014,7 +2215,11 @@ export class SolverWorkspace {
   /** Stops the analysis; what it finished is kept. */
   async stopAnalysis(): Promise<void> {
     const problem = this.current;
-    if (problem === null || !this.analysing) {
+    // (not for the other tilts' try, which analysing counts too)
+    if (
+      problem === null ||
+      !((this.problem?.analysing ?? false) || this.record?.analysis?.active === true)
+    ) {
       return;
     }
     try {

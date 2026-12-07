@@ -1161,6 +1161,47 @@ now. Another placement of the grid in the tray may take them." with **Try
 every placement**, which opens the Placements dialog (13.5) for the
 problem and counts at once with the options shown.
 
+**The other tilts** (decision 0056). **Also try other tilts** in Search
+Options, under Pieces may be turned over, on at first, stored with the
+problem (`otherTilts`, absent meaning on): after a solve that finishes,
+the engine tries the problem's pieces at the tray's other tilts (straight,
+1 down 1 over to 1 down 6 over, without the tray's own), on every
+placement at each.
+- Tabs over the Solutions list (`#slvTiltTabs`, wrapping in a narrow card;
+  words in `state/other-tilts.ts`): the tray's own tilt first ("1:3 · 2",
+  the solve's count, `ProblemSummary.assemblies`; its title "1 down 3 over
+  (18.43°), this tray's placement: 2 assemblies as the solve counts
+  them"), then the others in the engine's order ("Straight · 0", "1:2 · 0";
+  the title names the angle and says the count is of arrangements over
+  every placement, each once). A tilt not tried shows "–", the one under
+  way its progress ("41%", with a bar), a stopped one or one past the
+  limit "≥ n". A tilt with assemblies stands out (the warning color); the
+  zeros are plain.
+- Another tilt's tab: its kept assemblies (`solution.page` with `tilt`),
+  columns # and Pcs (sorts by the found order and by pieces only), no DA
+  column, no Manage menu: **Use this tilt** in its place. The foot: "2
+  assemblies · 6 boards tried" ("at least 99,363 assemblies · 100 kept · 0
+  of 1 board tried"). Empty, it says why: "No assemblies at 1 down 2 over.
+  The pieces fit no placement of the grid at this tilt." (not tried yet,
+  under way and stopped have their own lines). A row is drawn on its own
+  board (`solution.get` with `tilt`): the view's turn and the tray around
+  the pieces are that board's (`View3D.setTiltBoard`) until the own tab or
+  a row of it is shown; no playback. The player says "An assembly at 1
+  down 3 over, drawn on the board it was found on. Use this tilt sets the
+  tray there." **Use this tilt**: `tray.set` with the board's over, down,
+  custom placement and shift, one undo step; the own tab is shown and the
+  status says "The tray is at 1 down 3 over, the grid where the assembly
+  lies: Solve lists it". Export's Solution Pieces is off on these rows.
+- The Run section (`#slvTiltRun`): from the moment the solve ends, while
+  the try runs (its progress came and no end, or the snapshot shows a tilt
+  running), "Other tilts: 1:4, board 3 of 6" and **Stop**
+  (`tray.tiltsStop`); Activity "Trying the other tilts"; the problem is
+  frozen as during an analysis (Solve, the options, Reset and Manage
+  grayed). On a solved problem with tilts not tried to the end: "Other
+  tilts not tried" (or "Other tilts: 4 of 6 tried, the try stopped") and
+  **Try other tilts** (`tray.tiltsStart` with the options shown, one undo
+  step). `#leftS[data-tilts]` is 1 while a try runs.
+
 ### 13.5 Placements
 A dialog (`#placementsDlg`, `entities/placements-dialog.ts`) of every board
 the grid can give in the tray (`tray.placements`), opened by

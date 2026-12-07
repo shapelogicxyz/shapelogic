@@ -24,8 +24,10 @@ namespace sl::engine {
 // keepAssemblies (Always show Assemblies), optimizedPaths (Automatically
 // use optimized paths), flipPieces (a tilted tray's pieces may be turned
 // over), efficiency (a sliding solve's Efficiency mode, read as the two
-// after it), relaxed (the search type Relaxed) and newestOnly (keep only
-// the newest moves from the first move).
+// after it), relaxed (the search type Relaxed), newestOnly (keep only
+// the newest moves from the first move) and otherTilts (a tilted tray's
+// other tilts tried after a solve, decision 0056: the one the core reads
+// itself, storedOtherTilts).
 const std::vector<std::string_view>& solverBoxNames() {
   static const std::vector<std::string_view> n = {
       "disassemble",   "checkRotations", "justCount",      "justLevels",
@@ -33,7 +35,7 @@ const std::vector<std::string_view>& solverBoxNames() {
       "nestedSlides",  "partialNested",  "verticalMoves",  "anyOrientation",
       "mirroredOrientations",            "highMemory",     "autosave",
       "keepAssemblies", "optimizedPaths", "flipPieces",     "efficiency",
-      "relaxed",       "newestOnly"};
+      "relaxed",       "newestOnly",     "otherTilts"};
   return n;
 }
 

@@ -4,7 +4,8 @@
 /// @file
 /// What the background jobs share: a thread of their own, a stop, whether
 /// they still run, how many of their items are done, and what ended them
-/// early (cleanup item 11.12). A document's are Analysis and PlacementFit;
+/// early (cleanup item 11.12). A document's are Analysis, PlacementFit and
+/// TiltFit;
 /// AssemblyExplorerBuild (explorers.h) is kept by whoever opened the
 /// explorer. New code.
 
@@ -32,6 +33,7 @@ class BackgroundJob {
   enum class Kind : std::uint8_t {
     Analysis,      ///< saved assemblies taken apart (analysis.h)
     PlacementFit,  ///< a tilted tray's placements tried (placement_fit.h)
+    TiltFit,       ///< a tilted tray's other tilts tried (tilt_fit.h)
   };
 
   virtual ~BackgroundJob();

@@ -440,6 +440,9 @@ Problem readProblem(const XmlElement& e, const Puzzle& puzzle) {
         A::assemblerVersion(prob) = str;
         A::assemblerState(prob) = c.text;
       }
+    } else if (c.name == "otherTilts") {
+      keep.known(kSlotOtherTilts);
+      readOtherTilts(c, pieces, puzzle.getGridType(), prob);
     } else if (c.name == "play") {
       keep.known(kSlotPlay);
       // the front end's text; a longer one than any game is dropped. The
@@ -470,6 +473,13 @@ Problem readProblem(const XmlElement& e, const Puzzle& puzzle) {
   for (const PendingAssembly& p : prob.getPending()) {
     if (p.assembly.placementCount() != pieces) {
       error(e, "not the right number of placements in assembly");
+    }
+  }
+  for (const TiltResult& t : prob.otherTilts()) {
+    for (const TiltAssembly& a : t.kept) {
+      if (a.assembly.placementCount() != pieces) {
+        error(e, "not the right number of placements in assembly");
+      }
     }
   }
 
@@ -792,6 +802,12 @@ void writeProblem(XmlWriter& xml, const Puzzle& puzzle, const Problem& prob,
       writeSolution(xml, prob.getSavedSolution(i), rot);
     }
     xml.endTag(tag);
+  }
+  if (definition) {
+    writeKept(xml, kept, kSlotOtherTilts);
+  }
+  if ((parts & kProblemOtherTilts) != 0) {
+    writeOtherTilts(xml, prob);
   }
   if (definition) {
     writeKept(xml, kept, kSlotPlay);

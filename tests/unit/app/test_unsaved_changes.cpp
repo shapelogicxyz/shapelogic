@@ -1845,6 +1845,53 @@ TEST_CASE("unsaved changes: a search that finished is told as the solve it left"
   }
 }
 
+// A tilted problem tried at the tray's other tilts (decision 0056): the
+// results are what a solve left, lost without a save, and removed from the
+// file by an edit that clears them with the solutions.
+TEST_CASE("unsaved changes: the results at the other tilts", "[app][changes][tilted]") {
+  const ScratchDir scratch("changes_other_tilts");
+  Document d = fixture(On::Tilted);
+  const Id p = problemAt(d, 0);
+  saveAs(d, scratch);
+  REQUIRE(TrayEdits(d).tiltsStart(p, SolveOptions{}).has_value());
+  // (a job stays the document's until a poll() has put its results in)
+  for (int tries = 0; tries < 6000; tries++) {
+    const bool active = d.solving();
+    bool took = false;
+    while (d.poll()) {
+      took = true;
+    }
+    if (!took && !active) {
+      break;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  }
+  REQUIRE_FALSE(d.solving());
+  REQUIRE_FALSE(d.puzzle().getProblem(0).otherTilts().empty());
+  const UnsavedChanges tried = d.unsavedChanges();
+  REQUIRE(tried.entries.size() == 1);
+  CHECK(tried.entries[0].kind == ChangeKind::Solve);
+  CHECK(tried.entries[0].severity == ChangeSeverity::Lost);
+  CHECK(tried.entries[0].problem == p);
+  CHECK(tried.entries[0].text.starts_with("tried at "));
+  CHECK(tried.entries[0].text.find(" other tilts: ") != std::string::npos);
+  // a rescue copy carries the base that tells it
+  const Document rescued = sl::test::rescueOf(d);
+  CHECK(rescued.unsavedChanges() == sl::test::asRescued(tried, d, rescued));
+
+  saveAs(d, scratch);
+  CHECK(d.unsavedChanges().entries.empty());
+  REQUIRE(d.solveReset(p, "").has_value());
+  REQUIRE(d.puzzle().getProblem(0).otherTilts().empty());
+  const UnsavedChanges reset = d.unsavedChanges();
+  CHECK(std::ranges::any_of(reset.entries, [p](const UnsavedChange& e) {
+    return e.problem == p && e.severity == ChangeSeverity::Removed &&
+           e.text == "results at the other tilts removed (Save removes them from the file)";
+  }));
+  REQUIRE(d.undo().has_value());
+  CHECK(d.unsavedChanges().entries.empty());
+}
+
 // Every word of a search's line by the functions alone: the solves and the
 // cache folders are what the test says they are.
 TEST_CASE("unsaved changes: the words of a search, by what is known of it", "[app][changes]") {

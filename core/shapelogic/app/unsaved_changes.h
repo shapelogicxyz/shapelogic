@@ -247,6 +247,13 @@ struct ResultsBase {
   /// The assemblies a paused solve has still to take apart: how many, and
   /// their numbers.
   std::uint64_t pending = 0;
+  /// A tilted problem tried at the tray's other tilts (decision 0056): the
+  /// hash of what the file writes of it (io::kProblemOtherTilts), 0 with
+  /// none; and, to word a difference with, how many tilts and their
+  /// assemblies (the least where a count is "at least").
+  std::uint64_t otherTilts = 0;
+  std::uint64_t tilts = 0;
+  std::uint64_t tiltAssemblies = 0;
   std::uint64_t list = 0;  ///< the solutions in order
   std::uint64_t set = 0;   ///< the same whatever their order
   /// The solutions as the file writes them (io::kProblemSolutions), hashed,
@@ -571,7 +578,7 @@ struct ChangeContext {
 
 /// The version of the text changeBaseText writes. A digest made another
 /// way is another version: a text of a version not this one is refused.
-inline constexpr unsigned int kChangeBaseVersion = 1;
+inline constexpr unsigned int kChangeBaseVersion = 2;
 /// The longest text changeBaseText answers; a longer one is none.
 inline constexpr std::size_t kMaxChangeBaseBytes = std::size_t{1} << 20;
 /// The most runs of new solutions a problem's are written as; with more,

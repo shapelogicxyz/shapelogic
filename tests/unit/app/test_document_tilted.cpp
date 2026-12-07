@@ -773,6 +773,9 @@ TEST_CASE("tilted document: the best placement is not always the one the pieces 
   // the most whole cells takes no pieces, others do
   Document d = withPieces(otherDiagonalTray(), kTriplePlay);
   const Id problem = d.problemIds()[0];
+  // the other tilts are not this case's: without the switch off the solve
+  // taken in below would start them, and the problem would be theirs
+  REQUIRE(d.setSolverOptions(problem, {{"otherTilts", "0"}}).has_value());
   CHECK(solved(d) == 0);
   const tilted::Tray before = *d.puzzle().tray();
   const tilted::Placements& listed = d.trayPlacements();

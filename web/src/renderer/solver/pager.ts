@@ -9,10 +9,13 @@
 // of an old page stay shown until their new page comes. The list is read
 // again when the engine says it changed: solve.solutionsAdded with a
 // version other than the pages' (one with the same is no news and is
-// ignored), or a document.changed naming the problem (`refresh`).
+// ignored), or a document.changed naming the problem (`refresh`). With a
+// tilt, the assemblies kept of one of a tilted problem's other tilts
+// (solution.page with tilt, decision 0056): sorted by the found order or
+// the pieces only, each row's id good with that tilt only.
 // Platform-free (no DOM), for the unit tests and the fake engine.
 
-import type { SolutionRow } from '../../engine/api.generated.ts';
+import type { SolutionRow, TiltSlope } from '../../engine/api.generated.ts';
 import type { EngineApi } from '../../engine/client-types.ts';
 import { isQuietError } from '../../engine/errors.ts';
 
@@ -31,6 +34,8 @@ export class SolutionPager {
   readonly problem: string;
   readonly sortBy: SortKey;
   readonly descending: boolean;
+  /** One of the other tilts (its kept assemblies), or null for the problem's solutions. */
+  readonly tilt: TiltSlope | null;
   /** The number of rows (null until a page came). */
   total: number | null = null;
   /** The rows with a disassembly (null until a page came); kept assemblies are the rest. */
@@ -52,11 +57,14 @@ export class SolutionPager {
     problem: string,
     sortBy: SortKey,
     descending: boolean,
+    tilt: TiltSlope | null = null,
   ) {
     this.engine = engine;
     this.problem = problem;
-    this.sortBy = sortBy;
+    // a tilt's list has no disassemblies to sort by
+    this.sortBy = tilt !== null && (sortBy === 'level' || sortBy === 'moves') ? 'list' : sortBy;
     this.descending = descending;
+    this.tilt = tilt;
   }
 
   /** Listens to new rows; returns the unsubscribe. */
@@ -163,12 +171,15 @@ export class SolutionPager {
         'solution.page',
         {
           problem: this.problem,
+          ...(this.tilt === null ? {} : { tilt: this.tilt }),
           sortBy: this.sortBy,
           descending: this.descending,
           offset: n * PAGE,
           limit: PAGE,
         },
-        { coalesce: `page:${this.problem}:${String(n)}` },
+        {
+          coalesce: `page:${this.problem}:${this.tilt === null ? '' : `${String(this.tilt.down)}:${String(this.tilt.over)}:`}${String(n)}`,
+        },
       )
       .then(
         (r) => {

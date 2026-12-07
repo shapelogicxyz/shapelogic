@@ -13,7 +13,12 @@
 // keeps no mark of a failed take-apart). From docs/mockup/index.html:
 // `renderSvSel`, `svMetaHTML`, `svDaCell`, `renderSvSortAct`, `renderPcs`,
 // `renderSolverPlayer`, `svPreview`, `SVMENU`, `SVSORT`, `TG`,
-// `svKeepFocus` and their handlers in `svWire`.
+// `svKeepFocus` and their handlers in `svWire`. A Tilted Square problem
+// (decision 0056): a row of tabs over the list, the tray's own tilt first,
+// then its other tilts with their counts (state/other-tilts.ts says them);
+// another tilt's tab lists its kept assemblies (# and Pcs, no DA column and
+// no Manage menu: a tilted problem is assembled only), each drawn on its own
+// board, with Use this tilt in Manage's place.
 
 import './solutions-card.css';
 import type { SolutionRow } from '../../engine/api.generated.ts';
@@ -23,6 +28,7 @@ import { openPop } from '../shell/popover.ts';
 import { hex } from '../shell/piece-colors.ts';
 import { onPrefs, prefs, setPrefs } from '../shell/prefs.ts';
 import { isActive } from '../state/solves.ts';
+import { atTilt, tiltEmptyText, tiltFoot, tiltName, tiltTabs } from '../state/other-tilts.ts';
 import type { SortKey } from './pager.ts';
 import type { Family } from './settings.ts';
 import type { SlideForecast } from '../../engine/api.generated.ts';
@@ -190,12 +196,60 @@ export class SolutionsCard {
 
   /** Draws the card. */
   render(): void {
+    this.renderTabs();
     this.renderSel();
     this.renderPlayer();
     this.renderAnalysis();
     this.renderSort();
     this.renderActions();
     this.renderChips();
+  }
+
+  // ---- the other tilts' tabs (a Tilted Square problem) ----
+
+  /** The tabs over the list: the tray's own tilt, then the other tilts; none off a tilted puzzle. */
+  private renderTabs(): void {
+    const ws = this.ws;
+    const el = byId('slvTiltTabs');
+    const tray = ws.store.snapshot?.tray ?? null;
+    const p = ws.problem;
+    if (tray === null || p === null || !ws.tilted) {
+      el.classList.remove('show');
+      el.dataset.trying = '0';
+      setHtml(el, '');
+      return;
+    }
+    const own = ws.tiltTab === null;
+    const tabs = tiltTabs(
+      { down: tray.down, over: tray.over, degrees: tray.degrees, assemblies: p.assemblies },
+      ws.otherTilts,
+      ws.tiltCurrent,
+    );
+    const shown = own ? 'own' : `${String(ws.tiltTab?.down)}:${String(ws.tiltTab?.over)}`;
+    el.classList.add('show');
+    el.dataset.trying = ws.tilting ? '1' : '0';
+    setHtml(
+      el,
+      tabs
+        .map((t) => {
+          const on = t.key === shown;
+          const cls = [
+            'ttab',
+            on ? 'on' : '',
+            t.has ? 'has' : '',
+            t.state === 'finished' && !t.has ? 'zero' : '',
+            t.state,
+          ]
+            .filter((c) => c !== '')
+            .join(' ');
+          const bar =
+            t.progress === null
+              ? ''
+              : `<i class="tbar" style="width:${(t.progress * 100).toFixed(1)}%"></i>`;
+          return `<button class="${cls}" role="tab" aria-selected="${String(on)}" data-tilt="${t.key}" data-state="${t.state}" title="${esc(t.title)}"><b>${esc(t.label)}</b><span class="tsep">·</span><span class="tn">${esc(t.count)}</span>${bar}</button>`;
+        })
+        .join(''),
+    );
   }
 
   // ---- the list or the slider ----
@@ -222,7 +276,19 @@ export class SolutionsCard {
 
   /** Whether the list shows the disassemblies and the assemblies under headings of their own (the saved order only). */
   private grouped(): boolean {
-    return this.kind() === 'both' && this.ws.sortBy === 'list' && !this.ws.descending;
+    return (
+      this.ws.tiltTab === null &&
+      this.kind() === 'both' &&
+      this.ws.sortBy === 'list' &&
+      !this.ws.descending
+    );
+  }
+
+  /** The sort buttons of the list shown: another tilt's assemblies have no disassembly to sort by. */
+  private sorts(): typeof SORTS {
+    return this.ws.tiltTab === null
+      ? SORTS
+      : SORTS.filter(([k]) => k === 'assembly' || k === 'pieces');
   }
 
   /** Where row i of the list sits: below the headings before it. */
@@ -236,6 +302,7 @@ export class SolutionsCard {
     const pager = ws.pager;
     const n = pager?.total ?? 0;
     byId('slvCount').textContent = String(n);
+    const tilt = ws.tiltTab === null ? null : ws.shownTilt;
     for (const b of byId('slvViewSeg').querySelectorAll<HTMLElement>('button')) {
       b.classList.toggle('on', b.dataset.v === ws.view);
     }
@@ -243,6 +310,16 @@ export class SolutionsCard {
     box.dataset.total = String(n);
     box.dataset.sort = `${ws.sortBy}:${ws.descending ? 'desc' : 'asc'}`;
     box.dataset.version = String(pager?.version ?? '');
+    box.dataset.tilt = tilt === null ? '' : `${String(tilt.down)}:${String(tilt.over)}`;
+    if (n === 0 && tilt !== null) {
+      // another tilt with no assembly kept: why, plainly
+      const why = pager?.total === null ? null : tiltEmptyText(tilt);
+      setHtml(
+        box,
+        `<div class="slv-nav"><div class="slv-empty slv-tiltempty" style="margin:0" data-state="${tilt.state}">${why === null ? '<b>Reading the assemblies…</b>' : `<b>${esc(why.head)}</b>${esc(why.body)}`}</div></div>`,
+      );
+      return;
+    }
     if (n === 0) {
       // the Performance Analysis drawn in a box of its own: as the run's
       // progress comes, the card (what scrolls) stays, and so does its scroll
@@ -419,13 +496,28 @@ export class SolutionsCard {
       });
     }
     const arrow = (k: SortKey): string => (ws.sortBy === k ? ` ${ws.descending ? '▼' : '▲'}` : '');
+    const tilt = ws.tiltTab === null ? null : ws.shownTilt;
+    const head = byId('slvHead');
+    head.classList.toggle('tilt', tilt !== null);
     setHtml(
-      byId('slvHead'),
-      SORTS.map(
-        ([k, t, , tip]) =>
-          `<button data-sort="${k}" class="${ws.sortBy === k ? 'on' : ''}" title="${esc(tip)}${ws.sortBy === k ? ' — click again to reverse, a third time for the saved order' : ''}">${t}${arrow(k)}</button>`,
-      ).join('') + '<span title="Disassembly status">DA</span>',
+      head,
+      this.sorts()
+        .map(
+          ([k, t, , tip]) =>
+            `<button data-sort="${k}" class="${ws.sortBy === k ? 'on' : ''}" title="${esc(tip)}${ws.sortBy === k ? ' — click again to reverse, a third time for the saved order' : ''}">${t}${arrow(k)}</button>`,
+        )
+        .join('') + (tilt === null ? '<span title="Disassembly status">DA</span>' : ''),
     );
+    if (tilt !== null) {
+      byId('slvFoot').textContent = tiltFoot(tilt, n);
+      const d = density();
+      const fh =
+        parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--fh')) || 0;
+      this.rowHeight = (d === 'minimal' ? 26 : d === 'compact' ? 16 : 28) + fh;
+      byId('slvSpace').style.height = `${String(this.rowTop(n, 0) + 6)}px`;
+      this.renderRows();
+      return;
+    }
     const [dis, asm] = this.split(n);
     const count = (k: number, one: string, many: string): string =>
       `${String(k)} ${k === 1 ? one : many}`;
@@ -476,6 +568,11 @@ export class SolutionsCard {
         html += `<div class="lrow ph" style="top:${top}px" data-i="${String(i)}"><span class="c1 mut">…</span></div>`;
         continue;
       }
+      if (ws.tiltTab !== null) {
+        // another tilt's assembly: its number and its pieces
+        html += `<div class="lrow tilt ${i === ws.sel ? 'sel' : ''}" role="option" aria-selected="${String(i === ws.sel)}" style="top:${top}px" data-i="${String(i)}" data-id="${r.id}" data-index="${String(r.index)}"><span class="c1">${String(r.assembly + 1)}</span><span class="c4">${String(r.pieces)}</span></div>`;
+        continue;
+      }
       this.maxSteps = Math.max(this.maxSteps, r.steps ?? 0);
       const has = r.disassembly !== 'none';
       const da = daCell(r, ws.inseparable(r.id));
@@ -492,14 +589,17 @@ export class SolutionsCard {
     const i = Math.max(0, ws.sel);
     const row = ws.selected;
     const box = byId('slvSel');
+    const tilt = ws.tiltTab;
     const meta =
       row === null
         ? ''
-        : (() => {
-            const da = daCell(row, ws.inseparable(row.id));
-            const has = row.disassembly !== 'none';
-            return `<div><small>Assembly</small><b>#${String(row.assembly + 1)}</b></div><div><small>Level</small><b title="${esc(row.movesText ?? '')}">${has ? esc(row.movesText ?? '') : '—'}</b></div><div><small>Moves</small><b>${has ? movesOf(row) : '—'}</b></div><div><small>Pieces</small><b>${String(row.pieces)}</b></div><div><small>Disassembly</small><b title="${da[2]}">${row.disassembly === 'tree' ? 'stored' : row.disassembly === 'summary' ? 'level only' : ws.inseparable(row.id) ? 'none exists' : 'not checked'}</b></div><div><small>Position</small><b>${String(i + 1)} / ${String(n)}</b></div>`;
-          })();
+        : tilt !== null
+          ? `<div><small>Assembly</small><b>#${String(row.assembly + 1)}</b></div><div><small>Pieces</small><b>${String(row.pieces)}</b></div><div><small>Position</small><b>${String(i + 1)} / ${String(n)}</b></div><div style="grid-column:1 / -1"><small>Tilt</small><b>${esc(tiltName(tilt.down, tilt.over))}</b></div>`
+          : (() => {
+              const da = daCell(row, ws.inseparable(row.id));
+              const has = row.disassembly !== 'none';
+              return `<div><small>Assembly</small><b>#${String(row.assembly + 1)}</b></div><div><small>Level</small><b title="${esc(row.movesText ?? '')}">${has ? esc(row.movesText ?? '') : '—'}</b></div><div><small>Moves</small><b>${has ? movesOf(row) : '—'}</b></div><div><small>Pieces</small><b>${String(row.pieces)}</b></div><div><small>Disassembly</small><b title="${da[2]}">${row.disassembly === 'tree' ? 'stored' : row.disassembly === 'summary' ? 'level only' : ws.inseparable(row.id) ? 'none exists' : 'not checked'}</b></div><div><small>Position</small><b>${String(i + 1)} / ${String(n)}</b></div>`;
+            })();
     const slider = document.getElementById('slvSlider') as HTMLInputElement | null;
     if (slider !== null && box.contains(slider)) {
       // updated in place: a slider drawn again drops the drag under way
@@ -554,7 +654,12 @@ export class SolutionsCard {
     setHtml(
       byId('slvSort'),
       n > 0 && ws.view === 'slider'
-        ? `<div class="slv-lab">Sort by</div><div class="seg">${SORTS.map(([k, , t, tip]) => `<button data-sort="${k}" class="${ws.sortBy === k ? 'on' : ''}" title="${esc(tip)}${ws.sortBy === k ? ' — click again to reverse' : ''}" ${n < 2 ? 'disabled' : ''}><span>${t}</span>${ws.sortBy === k ? `<i class="arr">${ws.descending ? '▼' : '▲'}</i>` : ''}</button>`).join('')}</div>`
+        ? `<div class="slv-lab">Sort by</div><div class="seg">${this.sorts()
+            .map(
+              ([k, , t, tip]) =>
+                `<button data-sort="${k}" class="${ws.sortBy === k ? 'on' : ''}" title="${esc(tip)}${ws.sortBy === k ? ' — click again to reverse' : ''}" ${n < 2 ? 'disabled' : ''}><span>${t}</span>${ws.sortBy === k ? `<i class="arr">${ws.descending ? '▼' : '▲'}</i>` : ''}</button>`,
+            )
+            .join('')}</div>`
         : '',
     );
   }
@@ -569,9 +674,15 @@ export class SolutionsCard {
     const ws = this.ws;
     const n = ws.pager?.total ?? 0;
     const busy = ws.running || ws.analysing || ws.calling;
+    const tilt = ws.tiltTab;
+    // another tilt's assembly: the tray set there, in Manage's place
+    const first =
+      tilt === null
+        ? `<button class="btn" data-a="manage" ${n === 0 || busy ? 'disabled' : ''} title="Delete solutions, or analyse or delete their disassemblies">Manage solutions ▾</button>`
+        : `<button class="btn" data-a="useTilt" ${ws.selected === null || busy ? 'disabled' : ''} title="${esc(`Set the tray ${tilt.down === 0 ? 'straight' : `to ${tiltName(tilt.down, tilt.over)}`}, the grid at the board the chosen assembly lies on; a solve then lists it (Undo puts the tray back)`)}">Use this tilt</button>`;
     setHtml(
       byId('slvAct'),
-      `<button class="btn" data-a="manage" ${n === 0 || busy ? 'disabled' : ''} title="Delete solutions, or analyse or delete their disassemblies">Manage solutions ▾</button><button class="btn" data-a="export" title="Export the chosen solution’s pieces, an image of the view, the shapes or the solution’s animation">Export ▾</button>`,
+      `${first}<button class="btn" data-a="export" title="Export the chosen solution’s pieces, an image of the view, the shapes or the solution’s animation">Export ▾</button>`,
     );
     this.renderAnalysis();
   }
@@ -589,7 +700,8 @@ export class SolutionsCard {
         'pieces',
         'Solution Pieces (STL)…',
         'Export each piece type used in the chosen solution as its own STL file, for 3D printing the pieces of this solution',
-        ws.selected !== null,
+        // (not another tilt's assembly: it is no solution of the problem's)
+        ws.selected !== null && ws.tiltTab === null,
       ) +
       '<hr><div class="ph">File ▸ Export</div>' +
       item(
@@ -645,6 +757,14 @@ export class SolutionsCard {
           ? 'Choose a solution in the list to play its disassembly.'
           : 'Nothing to play yet — run the solver to find assemblies.';
       setHtml(el, head() + `<div class="msg"><span>${msg}</span></div>`);
+      return;
+    }
+    if (pl.tilt !== null) {
+      setHtml(
+        el,
+        head() +
+          `<div class="msg"><span>${esc(`An assembly ${atTilt(pl.tilt.down, pl.tilt.over)}, drawn on the board it was found on. Use this tilt sets the tray there.`)}</span></div>`,
+      );
       return;
     }
     if (row.disassembly !== 'tree') {
@@ -813,6 +933,14 @@ export class SolutionsCard {
       return true;
     };
     byId('slvSort').addEventListener('click', sortClick);
+    byId('slvTiltTabs').addEventListener('click', (e) => {
+      const b = (e.target as Element).closest<HTMLElement>('[data-tilt]');
+      const m = /^(\d+):(\d+)$/.exec(b?.dataset.tilt ?? '');
+      if (b === null) {
+        return;
+      }
+      ws.selectTilt(m === null ? null : { down: Number(m[1]), over: Number(m[2]) });
+    });
     const sel = byId('slvSel');
     sel.addEventListener('click', (e) => {
       if (sortClick(e)) {
@@ -869,6 +997,10 @@ export class SolutionsCard {
           },
           true,
         );
+        return;
+      }
+      if (b.dataset.a === 'useTilt') {
+        void ws.useTilt();
         return;
       }
       if (b.dataset.a !== 'manage') {

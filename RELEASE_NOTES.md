@@ -4,6 +4,12 @@ The changes in each ShapeLogic release, newest first. The installers for every
 release are on the [GitHub releases page](https://github.com/shapelogicxyz/shapelogic/releases),
 and [Install](https://shapelogic.xyz/docs/install/) says which file to download.
 
+## Unreleased
+
+### What's new
+
+- **Tilted Square: the other tilts.** A tilted tray is made for one tilt, so after a solve finishes the Solver now also tries the pieces at the tray's other tilts (straight, and 1 down 1 over to 1 down 6 over), on every placement of the grid. Tabs over the Solutions list show the tray's own tilt and each other tilt with its count: a 0 at every other tilt means the pieces fit only the tilt they were made for. Choose another tilt's tab to list its assemblies and see each drawn at that tilt; **Use this tilt** sets the tray there. The Run section shows the try and its **Stop**; **Also try other tilts** in the Search Options turns it off, and **Try other tilts** runs it by hand. What was found is saved with the problem. Read the [guide page](https://shapelogic.xyz/docs/puzzle-types/tilted-square/#the-other-tilts).
+
 ## [ShapeLogic v2.3](https://github.com/shapelogicxyz/shapelogic/releases/tag/v2.3) (4 December 2026)
 
 ### What's new

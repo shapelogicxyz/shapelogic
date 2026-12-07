@@ -219,8 +219,8 @@ the end, and those older moves are about half of what it keeps on disk. An
 ▸ General ▸ Offload folder**), takes them as the search goes on, so the
 cache folder's disk keeps its room for the moves the search works on. The
 search reads nothing there until it traces the solution back, so a network
-is fast enough. See [Getting started](/docs/getting-started/) for the
-setting.
+is fast enough. See [Data Storage
+Options](/docs/data-storage/#the-offload-folder) for the setting.
 
 A search that keeps only its newest moves (after **Free Disk and
 Continue**) reads all of them at every move, so they stay in the cache

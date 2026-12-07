@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "tray.json",
   "title": "Tilted trays",
-  "description": "A Tilted Square puzzle's tray (decision 0045; not in the original): a cube-grid puzzle with a tray (Snapshot.tray), made by document.new with tray. Its first shape is the board, made from the tray and never edited: shape.delete, shape.duplicate, shape.move, shape.setCells, shape.setBox and shape.task refuse it, and it is no piece. Every shape has the board's size, one layer: shape.create makes one of that size, shape.resize is refused. A piece's cells lie on the board's whole cells: an edit changes nothing elsewhere, and a shape task that would leave a piece off them is refused. A problem's result is the board (problem.create sets it; problem.setResult to another shape and problem.clearResult are refused). solution.toShapes is unsupported. All refusals here are invalid_argument unless said. The grid can lie in the tray in more ways than the one in use: tray.placements lists every board worth trying, and tray.fitPlacements counts a problem's assemblies on each.",
+  "description": "A Tilted Square puzzle's tray (decision 0045; not in the original): a cube-grid puzzle with a tray (Snapshot.tray), made by document.new with tray. Its first shape is the board, made from the tray and never edited: shape.delete, shape.duplicate, shape.move, shape.setCells, shape.setBox and shape.task refuse it, and it is no piece. Every shape has the board's size, one layer: shape.create makes one of that size, shape.resize is refused. A piece's cells lie on the board's whole cells: an edit changes nothing elsewhere, and a shape task that would leave a piece off them is refused. A problem's result is the board (problem.create sets it; problem.setResult to another shape and problem.clearResult are refused). solution.toShapes is unsupported. All refusals here are invalid_argument unless said. The grid can lie in the tray in more ways than the one in use: tray.placements lists every board worth trying, and tray.fitPlacements counts a problem's assemblies on each. The pieces may also fit at another tilt (decision 0056): after a solve that ends finished, or by tray.tiltsStart, a problem's pieces are tried at the other tilts of the tray, and each tilt's assemblies are the problem's (ProblemSummary.otherTilts, solution.page and solution.get with tilt).",
   "methods": {
     "tray.set": {
       "summary": "Sets the tray's settings (Tilt & tolerance): the fields given, over the tray's. The board is made again; every piece gets its size and is moved by whole cells to the place nearest its old one where all its cells are whole cells (one with no such place stays near its old place, and its fits is false); the problems lose their solutions. A new width or height keeps the walls still inside the tray. invalid_argument when a piece is larger than the new board (the message names it) or down is above over. unsupported on a puzzle without a tray. Refused while anything is solved. One undo step; nothing changes, no step.",
@@ -219,6 +219,91 @@
       "errors": [
         "not_found"
       ]
+    },
+    "tray.tiltsStart": {
+      "summary": "Tries a problem's pieces at the other tilts of the tray (decision 0056): for each tilt in turn, every board the tray gives at that slope, the problem solved on each by the ordinary solve on a copy, and the boards' assemblies made one list (OtherTilt). What the engine starts by itself when a tilted problem's solve ends finished (SolverSettings.otherTilts), started by hand: for a problem solved with that off, or a try that was stopped. The tilts with a finished result are kept and the others tried (every one when all are finished). A job: returns at once, reports through tray.tiltsProgress and tray.tiltsEnded, stops with tray.tiltsStop; each tilt's result goes into the problem as the tilt ends (a document.changed each: ProblemSummary.otherTilts, solution.page with tilt). options are the solve's (flipPieces, threads, solver; keepAtMost and keepEach for the assemblies kept to show). Refused (invalid_state) while the problem is being solved, analyzed or tried already; invalid_argument when the problem has no pieces; unsupported on a puzzle without a tray. While it runs the document is frozen as while solving. One undo step (\"Try other tilts P1\", as a take-apart's): undo takes its results out and gives back those they replaced; the try the engine starts itself has none, its results go with its solve's step.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "problem": {
+            "$ref": "types.json#/$defs/ProblemId"
+          },
+          "options": {
+            "$ref": "types.json#/$defs/SolveOptions"
+          }
+        },
+        "required": [
+          "problem"
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "total": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Tilts to try."
+          },
+          "revision": {
+            "$ref": "types.json#/$defs/Revision"
+          }
+        },
+        "required": [
+          "total",
+          "revision"
+        ],
+        "additionalProperties": false
+      },
+      "errors": [
+        "not_found",
+        "invalid_argument",
+        "invalid_state",
+        "unsupported"
+      ]
+    },
+    "tray.tiltsStop": {
+      "summary": "Stops a try of the other tilts; the tilts finished are kept, the one under way keeps what it found (state stopped). Does not wait: tray.tiltsEnded follows.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "problem": {
+            "$ref": "types.json#/$defs/ProblemId"
+          }
+        },
+        "required": [
+          "problem"
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "$ref": "types.json#/$defs/Empty"
+      },
+      "errors": [
+        "not_found",
+        "invalid_state"
+      ]
+    },
+    "tray.tiltsStatus": {
+      "summary": "Where the other tilts of a problem stand: a try running, or every tilt as the problem holds it and how the last try ended (kept until the next one starts). No tilts on a puzzle without a tray.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "problem": {
+            "$ref": "types.json#/$defs/ProblemId"
+          }
+        },
+        "required": [
+          "problem"
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "$ref": "#/$defs/TiltsProgress"
+      },
+      "errors": [
+        "not_found"
+      ]
     }
   },
   "events": {
@@ -232,6 +317,18 @@
       "summary": "A fit ended (through, stopped, or ended early by an error: failure says what). document.changed follows (nothing changed but solving). The problems of a document that is replaced get one with stopped true after the replacing call's reply.",
       "params": {
         "$ref": "#/$defs/FitEvent"
+      }
+    },
+    "tray.tiltsProgress": {
+      "summary": "A try of the other tilts as it goes (the one tray.tiltsStart started, or the one a finished solve started); at most four times a second.",
+      "params": {
+        "$ref": "#/$defs/TiltsEvent"
+      }
+    },
+    "tray.tiltsEnded": {
+      "summary": "A try of the other tilts ended (through, stopped, or ended early by an error: failure says what). document.changed follows (the last tilt's result, and solving is over). The problems of a document that is replaced get one with stopped true after the replacing call's reply.",
+      "params": {
+        "$ref": "#/$defs/TiltsEvent"
       }
     }
   },
@@ -401,6 +498,110 @@
         "stopped",
         "failure",
         "boards"
+      ],
+      "additionalProperties": false
+    },
+    "TiltsProgress": {
+      "type": "object",
+      "properties": {
+        "active": {
+          "type": "boolean"
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The other tilts there are: tilts' length."
+        },
+        "done": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The tilts finished, those kept from an earlier try with them."
+        },
+        "current": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "description": "How far the solve of the board under way is."
+        },
+        "stopped": {
+          "type": "boolean",
+          "description": "Ended before every tilt was finished (stopped, or by an error)."
+        },
+        "failure": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "What ended it early, when it was no stop: a solve that could not start, or an internal error."
+        },
+        "tilts": {
+          "type": "array",
+          "items": {
+            "$ref": "types.json#/$defs/OtherTilt"
+          },
+          "description": "Every other tilt of the tray, as ProblemSummary.otherTilts has them: the one under way running (the board under way is its tried plus one, of its boards)."
+        }
+      },
+      "required": [
+        "active",
+        "total",
+        "done",
+        "current",
+        "stopped",
+        "failure",
+        "tilts"
+      ],
+      "additionalProperties": false
+    },
+    "TiltsEvent": {
+      "type": "object",
+      "properties": {
+        "problem": {
+          "$ref": "types.json#/$defs/ProblemId"
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The other tilts there are: tilts' length."
+        },
+        "done": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The tilts finished, those kept from an earlier try with them."
+        },
+        "current": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "description": "How far the solve of the board under way is."
+        },
+        "stopped": {
+          "type": "boolean",
+          "description": "Ended before every tilt was finished (stopped, or by an error)."
+        },
+        "failure": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "What ended it early, when it was no stop: a solve that could not start, or an internal error."
+        },
+        "tilts": {
+          "type": "array",
+          "items": {
+            "$ref": "types.json#/$defs/OtherTilt"
+          },
+          "description": "Every other tilt of the tray, as ProblemSummary.otherTilts has them: the one under way running (the board under way is its tried plus one, of its boards)."
+        }
+      },
+      "required": [
+        "problem",
+        "total",
+        "done",
+        "current",
+        "stopped",
+        "failure",
+        "tilts"
       ],
       "additionalProperties": false
     }

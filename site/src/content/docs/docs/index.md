@@ -35,6 +35,8 @@ Prism and Cairo Prism.
   turn, and the two solver types.
 - [Solve Notation](/docs/solve-notation/): assemblies, solutions, levels and
   the dotted level code.
+- [Data Storage Options](/docs/data-storage/): the cache and offload
+  folders, and how sliding and stacking searches use less disk.
 - [Command Line Tool](/docs/command-line/): solve puzzles from a terminal or
   a script.
 

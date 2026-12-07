@@ -11,7 +11,7 @@
 
 import { defineConfig } from '@playwright/test';
 
-/** The preview server's port: not the dev server's 5173 nor wrangler's 8787. */
+/** The preview server's port: not the dev server's 5180 nor wrangler's 8787. */
 const PORT = 4791;
 
 /** The specs' API's port: not `just challenge-api-dev`'s 8787 either. */

@@ -817,6 +817,8 @@ TEST_CASE("change audit: every command tells what it changed", "[app][audit]") {
       {"analyseStop", "asks a job to stop; its end tells (poll)"},
       {"fitPlacementsStart", "a job on a puzzle of its own: the document's stays as it is"},
       {"fitPlacementsStop", "asks that job to stop"},
+      {"tiltsStart", "a job: audited in the case of the runs below"},
+      {"tiltsStop", "asks that job to stop; its end tells (poll)"},
   };
   // What the list of what changed since the save (unsavedChanges) does with
   // each command left out: a command of the table gets the list's checks
@@ -844,6 +846,9 @@ TEST_CASE("change audit: every command tells what it changed", "[app][audit]") {
       {"analyseStop", "changes nothing itself; what the analysis finished is compared"},
       {"fitPlacementsStart", "works on a puzzle of its own: nothing of the document to list"},
       {"fitPlacementsStop", "as fitPlacementsStart"},
+      {"tiltsStart",
+       "its results at the other tilts are compared with the base's: the case of the runs below"},
+      {"tiltsStop", "changes nothing itself; what the try finished is compared"},
   };
   for (const auto& [name, why] : leftOut) {
     INFO(name << " is left out of the table without a decision about the list of changes");
@@ -1157,6 +1162,11 @@ TEST_CASE("change audit: a run and an analysis tell what they changed", "[app][a
          o.which = AnalyseWhich::All;
          return refusal(d.analyseStart(problemAt(d, 0), o));
        }},
+      {"tiltsStart: the other tilts of a tilted problem tried by hand", On::Tilted,
+       [](Document&) {},
+       [](Document& d) {
+         return refusal(TrayEdits(d).tiltsStart(problemAt(d, 0), SolveOptions{}));
+       }},
   };
   const sl::test::ScratchDir scratch("change_audit_runs");
   for (const Job& job : jobs) {
@@ -1173,19 +1183,28 @@ TEST_CASE("change audit: a run and an analysis tell what they changed", "[app][a
     std::uint32_t told = d.lastChange().what;
     std::vector<Id> named = d.lastChange().problems;
     // the end, which poll() tells (a job stays the document's until a
-    // poll() has put its results in)
+    // poll() has put its results in); true when a poll() took anything in
     const auto tell = [&] {
+      bool took = false;
       while (d.poll()) {
+        took = true;
         told |= d.lastChange().what;
         named.insert(named.end(), d.lastChange().problems.begin(),
                      d.lastChange().problems.end());
       }
+      return took;
     };
-    for (int tries = 0; tries < 6000 && d.solving(); tries++) {
-      tell();
+    // Until nothing runs and a poll() after that takes nothing in: the
+    // poll() that takes in a tilted problem's finished solve starts the
+    // try of its other tilts (decision 0056), whose results are the run's
+    // too.
+    for (int tries = 0; tries < 6000; tries++) {
+      const bool active = d.solving();
+      if (!tell() && !active) {
+        break;
+      }
       std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
-    tell();
     REQUIRE_FALSE(d.solving());
     const Held after = hold(d);
     const Differs changed = differs(before, after);

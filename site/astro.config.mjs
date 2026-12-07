@@ -30,7 +30,7 @@ const demoIndex = {
 };
 
 // `just challenge-dev` (SL_CHALLENGE_DEV=1) runs the challenge's play page
-// on its own dev server (web/challenge.vite.config.ts, port 5173, with the
+// on its own dev server (web/challenge.vite.config.ts, port 5180, with the
 // local API): /challenge/play/ is passed to it, so the play page, its
 // replays and the leaderboards' script of /challenge/ are the sources live.
 
@@ -39,7 +39,7 @@ export default defineConfig({
   vite: {
     plugins: [demoIndex],
     server: challengeDev
-      ? { proxy: { '/challenge/play': { target: 'http://localhost:5173', ws: true } } }
+      ? { proxy: { '/challenge/play': { target: 'http://localhost:5180', ws: true } } }
       : {},
   },
   // the landing page's inline links need the spaces around them kept
@@ -140,6 +140,7 @@ export default defineConfig({
             { label: 'Piece Weights', slug: 'docs/piece-weights' },
             { label: 'Piece Rotations (TIC)', slug: 'docs/piece-rotations' },
             { label: 'Solve Notation', slug: 'docs/solve-notation' },
+            { label: 'Data Storage Options', slug: 'docs/data-storage' },
             { label: 'Command Line Tool', slug: 'docs/command-line' },
           ],
         },

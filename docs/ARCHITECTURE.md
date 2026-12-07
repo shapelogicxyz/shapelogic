@@ -52,7 +52,7 @@ programs: nothing in the core calls it).
 | `python/` | `shapelogic`, the Python module (pybind11, decision 0018): `src/` the bindings, `tests/` its tests, `pyproject.toml` its wheel; see `python/README.md` |
 | `api/` | the JSON Schema of the engine's methods and events, its validator (`apischema.py`) and the generator of `docs/API.md`; see `api/README.md` |
 | `web/` | the front end (decision 0013): `src/` (the map below), `tools/` (the API types' generator, packaging, the demo's build, the recorded sessions, the challenge's puzzle files and rules snapshots: `challenge-puzzle.ts`, `challenge-snapshot.ts`, its looks' pictures: `challenge-look.ts`, and the `/challenge/` pages' board pictures, each board's goal and start: `challenge-goals.ts`, how long its rules take to replay a game: `challenge-replay-time.ts`, and its page's build: `build-challenge.ts` over `challenge.vite.config.ts`, its inputs in `inputs-hash.ts`; `challenge-api-server.ts`, the API its specs call: `wrangler dev --local` with a scratch state; `challenge-seed.ts`, three solves of the test challenge put into a local API's D1 and R2: `just challenge-seed`), `fake-engine/` (recorded sessions replayed as a transport), `tests/` (unit, engine, e2e, docs; `challenge/`, the test challenge's puzzle file and the page's specs, `drag.ts` their drags, `leaderboard.html` the site's leaderboard markup the leaderboard spec fills, `playwright.challenge.config.ts`); see `web/README.md`; Node 22, the packages pinned in `web/package.json` (three.js 0.186.1, Playwright 1.64.0, gltf-validator for the tests) |
-| `site/challenge-api/` | the website challenge's API, a Cloudflare Worker on `api.shapelogic.xyz` (decision 0052; `README.md` there: the API, local runs, the data, go-live): `src/index.ts` (the router, CORS, errors as JSON), `solves.ts` (a start token; a solve verified with `web/src/challenge/solve-format.ts` and stored: the index in D1, the record in R2; a solve's name), `leaderboard.ts` (the ranked reads: the pages there are, every challenge's first rows in one reply, a rank, a stored record; what each may cost in rows of D1: kept under its leaderboard's version, a minute behind at most), `tokens.ts` (the HMAC start and edit tokens, the solves' ids, a resend key's hash), `http.ts` (JSON replies, a body read with its bytes counted, the rate limiters' key), `env.ts` (the bindings and the Worker's own limits), `warmup.ts` (a made-up game of every board verified when an isolate starts); `migrations/` (the D1 schema: `0001_solves.sql` the index, `0002_boards.sql` the counts triggers keep of it, a leaderboard's total and version and its tally by moves, `0003_rank_by_date.sql` the rank index: moves, then the earlier solve); `wrangler.jsonc` (the bindings; no secret); `test/` (Vitest inside workerd with a local D1 and R2: `just challenge-api-test`; `cpu/`, the measuring Worker and its records; `meter.ts`, a D1 binding that counts the rows a request read); `scripts/` (`cpu.ts`: `just challenge-api-cpu`, the CPU a record costs against the free plan's 10 ms; `hide.ts`: `just challenge-hide`; `export.ts`: `just challenge-export`, the solves for research, the index from D1 and each record through the public API, as `solves.jsonl` and `summary.csv`, written by `export-data.ts`, which `test/export.test.ts` checks inside workerd and `web/tests/challenge/export.spec.ts` runs against the specs' local API; `smoke.ts`: `just challenge-smoke`, the live API checked from outside after a deploy with requests it refuses or only reads, paced under the zone's rate limiting rule) |
+| `site/challenge-api/` | the website challenge's API, a Cloudflare Worker on `api.shapelogic.xyz` (decision 0052; `README.md` there: the API, local runs, the data, go-live): `src/index.ts` (the router, CORS, errors as JSON), `solves.ts` (a start token; a solve verified with `web/src/challenge/solve-format.ts` and stored: the index in D1, the record in R2; a solve's name), `leaderboard.ts` (the ranked reads: the pages there are, every challenge's first rows in one reply, a rank, a stored record; what each may cost in rows of D1: kept under its leaderboard's version, a minute behind at most), `tokens.ts` (the HMAC start and edit tokens, the solves' ids, a resend key's hash), `http.ts` (JSON replies, a body read with its bytes counted, the rate limiters' key), `env.ts` (the bindings and the Worker's own limits), `warmup.ts` (a made-up game of every board verified when an isolate starts); `migrations/` (the D1 schema: `0001_solves.sql` the index, `0002_boards.sql` the counts triggers keep of it, a leaderboard's total and version and its tally by moves, `0003_rank_by_date.sql` the rank index: moves, then the earlier solve); `wrangler.jsonc` (the bindings; no secret); `test/` (Vitest inside workerd with a local D1 and R2: `just challenge-api-test`; `cpu/`, the measuring Worker and its records; `meter.ts`, a D1 binding that counts the rows a request read); `scripts/` (`cpu.ts`: `just challenge-api-cpu`, the CPU a record costs against the free plan's 10 ms; `hide.ts`: `just challenge-hide`; `backup.ts`: `just challenge-backup`, the whole D1 as SQL and every record from R2, kept in `backups/production/database/` beside the repo before any change to the live data; `export.ts`: `just challenge-export`, the solves for research, the index from D1 and each record through the public API, as `solves.jsonl` and `summary.csv`, written by `export-data.ts`, which `test/export.test.ts` checks inside workerd and `web/tests/challenge/export.spec.ts` runs against the specs' local API; `smoke.ts`: `just challenge-smoke`, the live API checked from outside after a deploy with requests it refuses or only reads, paced under the zone's rate limiting rule) |
 | `tests/unit/<module>/` | Catch2 tests, one binary `sl_tests` (`app`, `base`, `engine`, `grid`, `io`, `mesh`, `model`, `solve`): every `.cpp` under `tests/unit` is built (a glob), the helpers are headers; `tests/unit/scratch_dir.h`'s `ScratchDir` is the tests' one way to a temp folder (a name of the process's own) |
 | `tests/contract/` | the engine's contract tests: `shapelogic_engine` driven as a subprocess, every message checked against `api/` |
 | `tests/cli/` | `test_cli.py` (ctest `cli`): `shapelogic_cli`'s options, refusals and modes on the fixtures |
@@ -162,10 +162,11 @@ Files in `core/shapelogic/model/`:
 - `stacking.{h,cpp}`: stacking puzzles (decision 0015): discs, stacks, `setupError`, `layoutBoard`, what the searches read and make; `stacking_play.h`'s functions at its end.
 - `stacking_play.h`: a stacking puzzle played by hand (decision 0042): `playStart`, `playMoves`, `playReplay`, `positionRefusal`, `positionMap`.
 - `stacking_types.h`: `RodSet` (rods, height, size and distance rules, Panex columns with a pocket and an outside channel), `DiskRef`, `StackMap`.
+- `tilt_result.h`: what trying a tilted problem's pieces at another tilt of its tray found (decision 0056): `TiltSlope`, `kOtherTilts`, `TiltResult` with its kept `TiltAssembly`s; `Problem::otherTilts` holds them.
 - `tilted_tray.{h,cpp}`: a Tilted Square tray (decision 0045, namespace `tilted`): `Tray`, `layout`, `bestShift`, `canonicalShift`, `placements`.
 - `xml_element.h`: `XmlElement` (the tree the reader builds) and `PreservedXml` (file content kept without being modeled).
 
-Rules (decisions 0014, 0015, 0021, 0027, 0042, 0044, 0045):
+Rules (decisions 0014, 0015, 0021, 0027, 0042, 0044, 0045, 0056):
 - Checked value for value against the original (`tests/data/model_dump.txt`).
 - No locks and no atomics (the original's problem had both). While a
   `SolveSession` runs it alone writes its problem, under its own lock;
@@ -186,6 +187,9 @@ Rules (decisions 0014, 0015, 0021, 0027, 0042, 0044, 0045):
 - A Tilted Square rectangle is by rule the square with the rows or columns
   beyond it walled; the tests hold the two equal, cell for cell and in the
   best count. The board's shape is made by `app/document_tilted.cpp`.
+- A tilted problem's other tilts (`Problem::otherTilts`) are solutions to the
+  model: dropped with them (`removeAllSolutions`, any edit of the problem),
+  renumbered with the pieces, not copied by `copyWithoutSolutions`.
 
 ## io
 
@@ -196,12 +200,12 @@ Files in `core/shapelogic/io/`:
 - `paused_solve.{h,cpp}`: the paused solve file (`.slsolve`, the original's BTSOLVE2), both ways, streamed; `readPausedSolve`, the one reader (a file's stream or bytes'), each section held to what is left of the file.
 - `puzzle_file.{h,cpp}`: `loadPuzzle`, `parsePuzzle`, `readPuzzle`, `savePuzzle`, `writePuzzle`: the `<puzzle>` around its elements; and the parts of the file as text, by the writers themselves (`problemText` by `ProblemPart`, under the document's ids with `PlaceNames`; `shapeAttributesText`, `trayText`, `rodSetText`, `notesText`, `restText`), which the document hashes to compare itself with its saved state (`app/unsaved_changes.h`).
 - `puzzle_file_internal.h`: what the element files share (internal): the model's write access, `Keeper`, the slot enums, the bounds on a file's numbers (`kMaxFileCoordinate`, `kMaxSlideDepth`; a tree's depth is the model's `kMaxSeparationDepth`), each element's reader and writer.
-- `puzzle_file_{voxel,solution,problem,tray}.cpp`: one element each, its reader, its writer and its known attributes (`_problem` with stacking, slide marks, rod sets and `giveUids`).
+- `puzzle_file_{voxel,solution,problem,tray}.cpp`: one element each, its reader, its writer and its known attributes (`_problem` with stacking, slide marks, rod sets and `giveUids`; `_tray` with a problem's `<otherTilts>`).
 - `xml_document.{h,cpp}`: the tree built from the parser, within `XmlLimits` (16 million elements, 4096 attributes an element, 5000 levels), and a tree written back.
 - `xml_pull_parser.{h,cpp}`: the original's parser (internal; its `XmlParseError` never leaves the module).
 - `xml_writer.{h,cpp}`: `XmlWriter`, the original's output layout; it refuses an attribute given twice in a tag (a writer's new attribute goes into its reader's list of known ones, or the next save would hold it twice).
 
-Rules (decisions 0006, 0008, 0017, 0038, 0044, 0045, 0046):
+Rules (decisions 0006, 0008, 0017, 0038, 0044, 0045, 0046, 0056):
 - `.xmpuzzle` is gzip-compressed XML; plain XML is read too. Errors are
   `Result` values (`ParseError` with the line, `IoError`). **A file is
   untrusted**, a saved search's too: what is read from one is bounded where
@@ -217,15 +221,17 @@ Rules (decisions 0006, 0008, 0017, 0038, 0044, 0045, 0046):
   one a uid from its place and definition (as written: pinned), the same at
   every open, but the first of each definition paused before uids, which
   keeps none so that its saved search, named without one, is still found.
-- What this program adds is written only when present, so other files are
-  written as before: pictures (`<images>`, a PNG or JPEG in base64 each, and
-  `image…` attributes on a `<voxel>`), a game played by hand (`<play moves at>` last in a `<problem>`, the front end's text,
-  dropped past `Problem::kMaxPlayStateBytes`, with its count of moves and the move shown; a
-  `<play>` of v2.3 has the text alone, its counts not known), a tray's border (`border…` attributes on the board's `<voxel>`, only where they differ from none), the tilted
-  tray (`<tray>` after `<gridType>`: `size` for a square, else `width` and
-  `height`, `over`, `down`, `allowance`, `placement`, `shiftX`, `shiftY` in
-  as few digits as read back alike, `walls` row by row, `#` a wall). A
-  `<tray>` the reader cannot take is kept as it is; another grid's is dropped.
+- What this program adds is written only when present, so other files are written as before:
+  pictures (`<images>`, a PNG or JPEG in base64 each, and `image…` attributes on a `<voxel>`), a
+  game played by hand (`<play moves at>` last in a `<problem>`: the front end's text, dropped past
+  `Problem::kMaxPlayStateBytes`, its count of moves and the move shown, not known in a v2.3 file), a
+  tray's border (`border…` attributes on the board's `<voxel>` where not none), the tilted tray
+  (`<tray>` after `<gridType>`: `size` for a square, else `width` and `height`, `over`, `down`,
+  `allowance`, `placement`, `shiftX`, `shiftY` in as few digits as read back alike, `walls` row by
+  row, `#` a wall). A `<tray>` the reader cannot take is kept as it is; another grid's is dropped. A
+  tilted problem's other tilts (`<otherTilts>` after its solutions, 0056): a `<tilt down over boards
+  tried assemblies atLeast finished>` each, its kept assemblies `<solution shiftX shiftY>`; a tilt
+  the reader cannot take is left out.
 - **Safe writes** (`gzip_file.h`): beside the file, checked once closed,
   synced, then renamed over it (the folder synced), puzzle, paused solve and
   saved searches' `state.bin` alike, so a failed save leaves the old file;
@@ -391,14 +397,14 @@ Rules (decisions 0016, 0022, 0023, 0025):
 
 Files in `core/shapelogic/app/`:
 - `analysis.{h,cpp}`: `Analysis`, saved assemblies taken apart afterwards on a thread of its own.
-- `background_job.{h,cpp}`: `BackgroundJob`, what `Analysis`, `PlacementFit` and `AssemblyExplorerBuild` share (the thread, the stop, active, the done count, the failure); the document keeps the first two in one map by (problem, kind), the engine the third by its handle.
+- `background_job.{h,cpp}`: `BackgroundJob`, what `Analysis`, `PlacementFit`, `TiltFit` and `AssemblyExplorerBuild` share (the thread, the stop, active, the done count, the failure); the document keeps the first three in one map by (problem, kind), the engine the last by its handle.
 - `document.{h,cpp}`: `Document` (`slideCarryPlan` for `sliding.resumeAdvice`): the puzzle, ids, revision, dirty flag, undo history, the queries, solving, analyses, files, playback and explorers; each kind's own commands are its friends `SlidingEdits`, `TrayEdits` and `StackingEdits` (below), which only their engine methods and tests include.
 - `document_commands.cpp`: the editing commands, from the original GUI's callbacks; what each tells of its change is audited against what the saved file shows changed (`tests/unit/app/test_change_audit.cpp`, which finds the commands in `document.h` and the three kinds' headers: a new one gets its row there), and a call that changes nothing leaves no step and no revision.
 - `document_play.cpp`: the Play tab's games held by the document (decision 0039, amended): `setPlayState`, `playStates`, `playUnsaved`; the live games beside the problems (`play_`) and the file's games they are compared with (`playFile_`: a hash and a count each), the live ones given to the writers (`liveGames`, `io::PlayGames`).
 - `document_internal.h`: the undo steps, a run's among them (internal to `document*.cpp`): a step holds what its command changed (`touchProblemSettings` where no solution changes: the problem without them) and the ids it named (`Step::ids`: the edit counts of the list of changes), and the steps are kept to the depth and to `DocumentSettings::undoBytes` (512 MiB; the newest always stays); the commands' shared forms (`editShapeField`, `editProblemField`, `moveInList`).
 - `document_sliding.cpp`, `sliding_edits.h`: the sliding commands (decision 0014), `SlidingEdits`: start/goal shapes, starts and goals, stamps, layouts; and what the generic commands do for a sliding puzzle (its problems following an edited board, `syncSliding`).
 - `document_stacking.cpp`, `stacking_edits.h`: the stacking commands (decision 0015), `StackingEdits`: rod sets, disc sizes, stacks; and the generic commands' stacking parts (`refuseOnStacking`, a new disc, the shared saved searches).
-- `document_tilted.cpp`, `tray_edits.h`: a document with a tilted tray (decision 0045): its queries (`Document::trayLayout`, `trayPlacements`, `fitsTray`) and its commands, `TrayEdits` (the tray, its walls, the trying of every placement).
+- `document_tilted.cpp`, `tray_edits.h`: a document with a tilted tray (decision 0045): its queries (`Document::trayLayout`, `trayPlacements`, `fitsTray`) and its commands, `TrayEdits` (the tray, its walls, the trying of every placement, the trying of the other tilts: decision 0056, `Document::otherTilts`, `startTilts`).
 - `explorers.{h,cpp}`: `AssemblyExplorer` (its matrix the solve's, `solveSetup`; made in two steps: `copy()` under the problem's lock, `build()` from the copy alone) with `AssemblyExplorerBuild`, its build as a job the engine keeps, and `MovementExplorer`, each on a copy of the puzzle.
 - `layer_geometry.{h,cpp}`: `layerGeometry`, the grid editor's drawing of a layer.
 - `placement_fit.{h,cpp}`: `PlacementFit`, a problem's assemblies counted on each board of the tray's placements.
@@ -406,18 +412,19 @@ Files in `core/shapelogic/app/`:
 - `queries.{h,cpp}`: `problemFit`, `shapeTable`, `shapeInfo` (one row of it), `shapeStatusLine`, `isNotchable`, `isMillable`, `problemKind`, `rodSetLayout`, `stlPieces`.
 - `shape_tools.{h,cpp}`: the tool tabs' tasks per grid (`isNudge` the one test of a nudge) and the grid editor's cell tools.
 - `solve_setup.{h,cpp}`: `solveRefusal` and `prepareShapesForSolving`, the Document's rules before a solve, which the Python module and the CLI's `--save` call too.
-- `tray_board.h`: a tilted tray's board and the pieces on it (`fillTrayBoard`, `onTray`, `keepOnTray`, `fitToTray`; internal, defined in `document_tilted.cpp`).
+- `tilt_fit.{h,cpp}`: `TiltFit`, a problem's pieces tried at the other tilts of the tray (decision 0056): every board of each tilt solved, the boards' assemblies one list through `AssemblyForms`.
+- `tray_board.h`: a tilted tray's board and the pieces on it (`fillTrayBoard`, `onTray`, `keepOnTray`, `fitToTray`; `setScratchBoard` and `boardTakesNone` for the jobs' own puzzles; internal, defined in `document_tilted.cpp`).
 - `unsaved_changes.{h,cpp}`: what changed since the save (`Document::unsavedChanges`): `ChangeBase`, a digest of each part of the saved state by the document's ids (the writer's text of the part hashed, the parts a problem names under their places in the base, a shape's cells from the voxel's bytes, a problem's solutions by their ids and disassembly stamps, and where they are few by the text the file writes of them, `ResultsBase::content`, so that the same solutions found again are the file's), `changeStateOf` (a part removed and made again the same stands under the base's id) and `compareChanges`, the list of how the document differs from it: its kinds, severities, words, the rows made one, the limit and the caps; and the line of a solve that runs or of a paused sliding or stacking search: what the cache folders hold of it (`searchOnDisk`) and whether the saved file carries it on, by the name the file's problem gives its searches (`SearchBase`) and the solve as its session has it (`RunNow`), and the line of a search saved under a name the problem had that the document no longer finds (`searchOnDiskNamed`: the saved file's name, which Save would leave behind, and those the document's own solves started under, `SearchesMade` from `Document::searchNames_`, with whether an undo or a redo brings the solve back); and the base a rescue copy carries (`changeBaseText`, `changeBaseFromText`: versioned text keyed by the copy's places, a problem's new solutions as runs of them).
 
-Rules (decisions 0011, 0014, 0015, 0027, 0033, 0039, 0044, 0045):
+Rules (decisions 0011, 0014, 0015, 0027, 0033, 0039, 0044, 0045, 0056):
 - The owner calls the document from one thread. A command checks first and
   changes after, so a refused one changes nothing; each is one undo step
   (a drag's group still gives every change a revision), the start of a run
   or a take-apart too (0011's amendment; `solveAbort` is not undoable), and
   adds its bits to `lastChange_` beside its helpers', never over them.
   `poll()` puts in what background work did as a revision of its own.
-- While a run, an analysis or a tray's placement fit is active
-  (`solving()`), shapes, lists and the solving problems are frozen; runs and
+- While a run, an analysis, a tray's placement fit or a try of its other
+  tilts is active (`solving()`), shapes, lists and the solving problems are frozen; runs and
   analyses only read shapes (hotspots reset and caches warmed before the
   first starts) and write their own problem, so they run side by side.
   `solveAbort` is the hard stop of a solve under way and refused otherwise:
@@ -431,28 +438,17 @@ Rules (decisions 0011, 0014, 0015, 0027, 0033, 0039, 0044, 0045):
   removes the others with a notice (`ChangeSet::notice`). What the
   original grayed out is refused (groups, the count of a piece a stamp
   needs), but for its problems: made, copied and deleted as on other grids.
-- The Play tab's games are held beside the document (`play_`, by problem
-  id), never in an undo step or a `ChangeSet`: `setPlayState` moves no
-  revision, sends nothing and leaves `dirty()` as it was, and is allowed
-  while a run is active (no `Problem` is written: the writers are given
-  the live games, and they wait for the run's end). `playUnsaved()` says
-  whether a live game differs from the file's (text and count of moves,
-  the move shown aside), the file's taken at construction and set by a
-  save, unknown after `markUnsaved`. A removed problem keeps its game for
-  the undo that brings it back.
-- The list of unsaved changes is a comparison, never a log: `unsavedChanges()`
-  sets the document against the base taken when it was opened, made or saved
-  (`takeBase`), so no command tells it anything and an undo back to the saved
-  state lists nothing. It is empty only when the file would be the same, and then
-  always but for a shape's hotspot, the move a game shows, a running solve, equal
-  shapes swapped and a search left in the cache (the change audit;
-  `test_puzzle_file.cpp`: the texts hashed are the whole elements). A disassembly
-  set in place stamps its solution, or the list would miss it. A paused search is
-  "carried on" by the saved file only where the file's problem names its searches
-  as this one is saved (a sliding one also paused at the same starts and
-  settings); any doubt is told as lost, as is a search under a name the problem
-  had that nothing finds now. The folders are only read; an answer that tells a
-  search or a run is not kept. A rescue copy's unfit base is refused.
+- The Play tab's games are held beside the document (`play_`, by problem id),
+  in no undo step or `ChangeSet`: `setPlayState` moves no revision, sends
+  nothing, leaves `dirty()`, works during a run (the writers take the live games).
+  `playUnsaved()`: a game differs from the file's; a removed problem keeps its.
+- The list of unsaved changes compares the document with the base taken at an
+  open, a New or a save (`takeBase`), never a log: it is empty exactly when the
+  file would be the same, but for a hotspot, the move a game shows, a running
+  solve, equal shapes swapped and a cache search (the change audit). A take-apart
+  set in place stamps its solution. A paused search is carried on only where the
+  file's problem names its searches as this one's; any doubt, or a search nothing
+  finds now, is lost. Folders are only read; a rescue copy's unfit base is refused.
 - Stacking: since decision 0044 each problem's uid names its search folder,
   so copies have their own. Two problems share one only when both were
   paused before uids with the same rules and stacks; then one run at a time
@@ -464,6 +460,12 @@ Rules (decisions 0011, 0014, 0015, 0027, 0033, 0039, 0044, 0045):
   place, and one with none stays where it was (`fitsTray()` tells).
   `PlacementFit` runs an ordinary `SolveSession` per board, so a count is
   what the Solver would find there.
+- The other tilts (0056): `poll()` starts a `TiltFit` on a tilted problem's
+  finished solve unless its stored `otherTilts` is off (no undo step: the
+  solve's); `TrayEdits::tiltsStart` does it by hand for the unfinished tilts
+  (a step, `RunKind::Tilts`). Each tilt's result goes in at a `poll()`, a
+  revision each, and goes and comes back with the solutions. A tilt counts
+  arrangements: one moved by whole cells, quarter-turned (or mirrored) is one.
 - Checked against the original: the analysis (`tests/data/analysed_by_original/`,
   byte for byte), the layer drawing (its corner formulas), the playback's
   tracks (`app_dump.txt`).
@@ -492,7 +494,7 @@ Rules (decisions 0012, 0028, 0043):
   no frame); a run's last `solve.state` and an analysis's end come before
   the `document.changed` of their results. The revision clients see never goes back (a new document
   counts on from the old one). Handles hold copies and survive edits; a new
-  document drops them. Long work (a solve, an analysis, a fit, an assembly explorer's matrix: `explore.ready`) runs on a thread of its own, its stop asked for on the main thread, never waited for there; `solution.page` keeps its order in `State` (`PageOrder`).
+  document drops them. Long work (a solve, an analysis, a fit, a try of the other tilts, an assembly explorer's matrix: `explore.ready`) runs on a thread of its own, its stop asked for on the main thread, never waited for there; `solution.page` keeps its order in `State` (`PageOrder`).
 - A malformed or oversized line is answered, never fatal; `Params` refuses
   missing, mistyped and unknown fields as the schema does; `core/` never
   sees JSON. An exception outside a handler is logged; the engine ends by
@@ -627,13 +629,13 @@ Files in `web/src/challenge/`:
 - `goals.json`: the `/challenge/` pages' board pictures (`tools/challenge-goals.ts`: the play page's Show goal, `goals`, and its board at the start, `starts`, taken in Chrome; each file's size and SHA-256, and the look's it was drawn in, null for a version without a look), read by `site/src/challenge-sets.ts` and the challenge pages.
 - `host.ts`: the page's side of `renderer/play/board.ts`: `boardModel` (the board drawn from the snapshot in the version's look, its problem's own tray's floor and border, no goals, no names), `goalBoard` (Show goal's board: every piece on its goal), `boardPicture`, `boardBorder`, `challengeHost` (a `BoardHost` whose `reach` and `pushes` are the rules' at once, stops and a push's moves unmarked: the page asks the goal after a move; a straight drag past a piece's last stop pushes the row ahead, always, and `pushed` hands the push's moves to the page).
 - `index.html`, `main.ts`: the challenge page (`/challenge/play/?c=<id>`, built into `site/public/challenge/play/` by `tools/build-challenge.ts`): its markup and CSP (`connect-src` the API's origin, written at build), and the entry that finds `?c=` (an unknown id links to `/challenge/`) and `&replay=` (`replay.ts`); its imports reach no shell, Solver, document or engine module (`tests/unit/challenge/imports.test.ts`).
-- `layout.ts`: `PageLayout`, where the play page's parts go for the screen (stage 11): wide (the buttons beside the board), upright (a phone or a narrow window: the counter and Menu above the board, the goal under it), sideways (a phone: the board alone, the counter and Menu over the tray's top corners, the goal in the menu); the menu, a modal `<dialog>` the parts are moved into (Undo, Redo, Restart, the notes); followed as the screen turns.
+- `layout.ts`: `PageLayout`, where the play page's parts go for the screen (stage 11): wide (the buttons beside the board), upright (a phone or a narrow window: the counter, Undo, Redo and Menu above the board, the goal under it), sideways (a phone: the board as high as the screen; beside it, where there is room, a column with the goal (in the menu where it would be too small) and the counter, Menu, Undo and Redo under it, otherwise the four over the tray's top corners); the menu, a modal `<dialog>` the parts are moved into (Restart, the notes); followed as the screen turns.
 - `look.ts`, `looks/`: a puzzle version's look (stage 11): its pieces', floor's and tray border's pictures as web-sized files in `site/public/challenge/puzzles/<name>/` (each tray's, `trays`, where the problems lie in trays of their own: Climb Pro), the manifest `looks/<name>.json` (`tools/challenge-look.ts` from the user's file, through the release engine; the source's and each file's SHA-256, checked by `tests/unit/challenge/look.test.ts`), `lookOf`, `trayLook`, `lookFiles`; a presentation layer the rules never read; platform-free.
 - `my-solves.ts`: what the page keeps besides the game: the player's solves (pending with their record until the API answers, then recorded with id, rank and edit token, or refused; capped), the last name, the game's start token; `withMemory`, a store that keeps in memory what localStorage refuses; platform-free, the store passed in.
 - `names.ts`: the names a challenge solve may carry: `cleanName` (NFKC, trimmed, spaces collapsed; 1 to 24 letters, digits, spaces and `. _ - '`, none drawn blank; Latin not mixed with Cyrillic or Greek; no address or link; a short block list on a folded form, look-alikes read as Latin letters), `NAME_REFUSALS`; the page and the API Worker both check with it; platform-free.
 - `page.ts`: `ChallengePage`: one challenge played: the board, the counter (the record's counted moves), Undo, Redo, Restart (asked first; a new game after a solve and once no solve of the game can be recorded), Show goal (the finished tray as a second board beside it, a third of the width, under the buttons; on a phone always shown, `layout.ts`), a push of a row logged as its moves, one action each, made at one moment (`actAll`: the moves after one that gives the goal are not made), the line past the record limit, the Solved banner and its live announcement; the game timed from its first move with no clock shown (the dialog says the solve time); the game kept in `localStorage` after each action; the start token asked for at the first move, a solve within the limits kept with a resend key and sent at once (`dialog.ts` says how it went), pending solves sent again by Retry and on each load; what localStorage refuses kept in memory.
 - `progress.ts`: the page's game: each action logged with its time as the solve record wants it (`act`; a move at least the 100 ms floor after the action before it, so a push's k moves made at one moment are logged 100 ms apart and its times run ahead of the clock by (k − 1) × 100 ms until the player pauses), the game through `renderer/play/game.ts`, the solve that ends it (`isGoal`), `recordable`, `gameFull` (a log past `MAX_LOG`, or a game begun more than `MAX_MS` ago: Restart then begins a new game), the text kept per challenge and version (`progressText`, `restoreProgress`: a game the rules refuse is dropped); platform-free.
-- `puzzles/`: each puzzle version's rules snapshot (`<puzzle>.json`, `tools/challenge-snapshot.ts`, checked against the release engine by `tests/engine/challenge-snapshot.test.ts`: `heart8-v1`, `kuroko-dairu-v1`, `climb-pro-v1`, `runaway-v1`, `puzzle-abc-v1` and the two test puzzles); never edited once shipped.
+- `puzzles/`: each puzzle version's rules snapshot (`<puzzle>.json`, `tools/challenge-snapshot.ts`, checked against the release engine by `tests/engine/challenge-snapshot.test.ts`: `heart8-v1`, `heart8-v2`, `kuroko-dairu-v1`, `climb-pro-v1`, `runaway-v1`, `puzzle-abc-v1` and the two test puzzles); never edited once shipped.
 - `replay.ts`: `ReplayPage`, a recorded solve played back on the page's board, read only (`?c=<id>&replay=<solve id>`): who (in a `<bdi>`), moves, date (no time, as on the leaderboards); Start, Back, Play, Step, End, a slider and the speed, each move drawn along its route; Download moves.
 - `rules/board.ts`: the challenge's play rules, the board (decision 0051): a snapshot's problem made ready (`boardOf`: cells, the holes of each outline, none with nested slides off, the goals), a `Position` (`positionOf`, `startPosition`, `placesOf`, `movePieces`), `isGoalPosition`, and the scratch play.ts works in, marked by stamps (`stampsOf`) so a call cut off mid-way leaves nothing a later one reads; ported from `slide_board.{h,cpp}`, `sliding_play.cpp` and `layoutRefusal`; platform-free.
 - `rules/play.ts`: the rules the challenge page plays by and the API Worker verifies with (decision 0051): `reach` (playReach's groups and stops, in its order), `checkMove`, `isGoal`, `replay` (playReplay's refusals, word for word), `routes` (fewestTurns: the route a replay draws a move along), `push` (playPush: a row pushed ahead of a dragged group, one move per unit, its lengths and refusals word for word, `PUSH_REFUSALS`; the page's only, never the Worker's), and the same of a `Position` (`reachAt`, `checkMoveAt`, `replayFrom`, `routeAt`, `routesFrom`, `pushAt`, `nestedGroup`); ported from `sliding_play.cpp` (with its `Pusher`) and `slide_board.cpp`; platform-free.
@@ -650,9 +652,10 @@ Files in `web/src/renderer/`:
 
 Files in `web/src/renderer/state/`:
 - `edits.ts`: `Edits`: a mutating call awaited until the page shows its revision; `refuse`, `refuseList`; `#stage[data-busy]`.
+- `other-tilts.ts`: the words of a tilted problem's other tilts (decision 0056): the Solutions card's tabs (`tiltTabs`), another tilt's empty card and foot, the Run section's line and its offer (DOM-free).
 - `placements.ts`: the words of a tray's Placements dialog.
 - `revision-waits.ts`: `RevisionWaits` and `whenShown`: calls waiting for a view to show a revision, released by a newer document too (DOM-free).
-- `solves.ts`: `Solves`, the solve records, one per problem (DOM-free).
+- `solves.ts`: `Solves`, the solve records, one per problem: the run, an analysis, the try of the other tilts (DOM-free).
 - `stacking.ts`: what the stacking screens work out (DOM-free).
 - `store.ts`: `Store`, the mirror of the engine: status, info, settings, `Snapshot`, `generation`, `whenRevision`, the documents' replacements (`rescuedAt`: the revision of the rescue copy reopened), `save` (`playSource.flush()` first: the Play tab's last changes sent), `sendGame` (`document.setPlayState`; `playSent` counts the answers), `unsaved` (`dirty`, or `playUnsaved`: the newest of the snapshot's and a sent game's answer), `wantedSettings`.
 - `tilted.ts`: a Tilted Square puzzle's words and `trayPicture`.
@@ -731,7 +734,7 @@ Files in `web/src/renderer/view3d/`:
 - `solution.ts`: `SolutionScene`: a solution's pieces posed, framed on the result.
 - `stacking-layer.ts`: `StackingLayer`: a stacking puzzle's board (the rod set, the Puzzle's stacking, the player's pegs).
 - `svg.ts`: the vector image (File ▸ Export ▸ Vector Image).
-- `tilted-layer.ts`: `TiltedLayer`: a Tilted Square puzzle's turn, tray, home view and board cells.
+- `tilted-layer.ts`: `TiltedLayer`: a Tilted Square puzzle's turn, tray, home view and board cells; in the Solver, another tilt's board in the tray's place (`View3D.setTiltBoard`).
 - `toolbar.{ts,css}`: the view's toolbar and Display menu.
 - `tray-border.ts`: a tray's border in 3D (decision 0046).
 - `tray3d.ts`: `TrayScene`, a tilted tray's outline, walls and cells (decision 0045).
@@ -781,19 +784,19 @@ Files in `web/src/renderer/solver/`:
 - `live-preview.ts`: `LivePreview`, the newest `solve.preview` on the view's preview layer.
 - `long-search.ts`: the notice when a sliding search's Time used crosses 5 and 25 hours in this page (`LongSearchClock`), the ways of searching it offers for the search under way (Continue as Relaxed, Use Less Disk, Start Over with Optimized Paths, Skip for Now; none: no notice; no switch for a search from the start alone, a piece without a goal by sliding.tray's placed) and the options each sends (DOM-free); `SolverWorkspace` shows it and makes the choice (a pause, then Continue with the switch's options; Abort, then Solve).
 - `option-text.ts`: the Search Options' names and help.
-- `pager.ts`: `SolutionPager`, `solution.page` in pages of 100 by `solutionsVersion` (DOM-free).
+- `pager.ts`: `SolutionPager`, `solution.page` in pages of 100 by `solutionsVersion`, or one other tilt's kept assemblies (DOM-free).
 - `performance.ts`: the Performance Analysis of a sliding solve (once the ends of a search keeping only its newest moves met, the half of the path being made; how such a search is stored, `SlideStorage`, and the level its switch writes again).
-- `player.ts`: `Player`, the disassembly player.
+- `player.ts`: `Player`, the disassembly player; another tilt's assembly drawn on its board.
 - `poses.ts`: `PoseTrack`, a playback's poses in chunks, interpolated (DOM-free).
 - `offload-offer.ts`: the words of the offer to keep a sliding search going with the offload folder when its next move does not fit the cache disk (decision 0054).
 - `switch-offer.ts`: the words and buttons of Cache Disk Full (Keep Going (Slower), Free Disk and Continue, as Relaxed, Pause, by the stop's fields) and of Continue with the type changed to Relaxed, each button with a plain description and its details; the default, and what Switch by itself makes (DOM-free; decision 0055).
 - `search-type.ts`: the words of Choose Search Type, Solve's question on a sliding board that fits a grid (full search, optimized paths, and with nested slides where the board has the relaxed puzzle Relaxed: sliding.gridAdvice's relaxed), and the options each choice sends.
 - `problem-note.ts`: the note beside each problem in the Solver's list.
-- `run-card.{ts,css}`: the left card: problems, options, the run.
+- `run-card.{ts,css}`: the left card: problems, options, the run, the other tilts' try (its Stop, Try other tilts).
 - `run-questions.ts`: `RunQuestions`: a run's note at its end, Choose Search Type, Full Search, optimized paths, Continue in the storage the search was saved in (`askContinue`; with the type changed to Relaxed, `askRelaxed`), a search from the start alone, a cache folder that cannot be written, Cache Disk Full at a disk stop and at Continue after it (`offerSwitch`, decisions 0054, 0055; Settings ▸ Solver's When the disk fills; at Continue the switches' room read again from sliding.resumeAdvice and the disk's free space from the main process, `freshOffers`).
 - `run-text.ts`: a run's words over `RunView`: the tag, the empty scene, the status bar, the counters, Activity and Details (a sliding search's storage, a level made in parts, the window's edge) (DOM-free).
 - `settings.ts`: the options over a problem's stored `SolverSettings`; `defaultsOf`; the solvers' names.
-- `solutions-card.{ts,css}`: the right card: the list, the player's controls, analysis, Manage.
+- `solutions-card.{ts,css}`: the right card: the list, the player's controls, analysis, Manage; a tilted problem's tabs of its other tilts and their lists, Use this tilt.
 - `span.ts`: the time counters as words.
 - `stats-panel.ts`: `StatsPanel`, the debug statistics.
 - `to-shapes-form.ts`, `to-shapes.ts`: Edit ▸ Convert Assemblies to Pieces.
@@ -851,13 +854,11 @@ Rules (AGENTS.md's; decisions 0012, 0013, 0034, 0036, 0043, 0051):
   to a path its save dialog gave that window for that kind, once; it replaces any file through `replace-file.ts`.
 - One engine, rescue slot and goal window per window; the first window to
   hold a file owns it, the others hold it read-only (0036).
-- The Play tab's games (0039, amended): the page keeps each game, the
-  engine its latest copy, sent whole (`play/game-sender.ts`, never a
-  delta, coalesced) and flushed (`Store.playSource.flush()`) before every
-  reader: a save, the Unsaved changes question, the rescue copy's write.
-  A send names the snapshot's revision and is no edit (no revision, no
-  `document.changed`); `Store.unsaved` is `dirty` or `playUnsaved`, and
-  the rescue copy follows it.
+- The Play tab's games (0039, amended): the engine holds each one's latest
+  copy, sent whole and coalesced (`play/game-sender.ts`), flushed
+  (`Store.playSource.flush()`) before a save, the Unsaved changes question
+  and the rescue write; a send is no edit. `Store.unsaved` is `dirty` or
+  `playUnsaved`, and the rescue copy follows it.
 - The version is the git tag's (`tools/project-version.ts` and
   `cmake/ProjectVersion.cmake`, one rule; `__SL_VERSION__`): the app's,
   packaging's, and the one `NodeTransport.start` requires of the engine;

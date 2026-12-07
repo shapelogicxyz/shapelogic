@@ -94,6 +94,19 @@ void State::replaceDocument(app::Document d, std::optional<std::filesystem::path
         queuedEvents.emplace_back("tray.fitEnded", std::move(ended));
       }
     }
+    // (a try the document started itself is watched from the poll after)
+    // NOLINTNEXTLINE(bugprone-unchecked-optional-access): the engine always holds a document
+    if (w.tilting || app::TrayEdits(*doc).tryingTilts(id)) {
+      // NOLINTNEXTLINE(bugprone-unchecked-optional-access): the engine always holds a document
+      const Result<app::TiltFitProgress> t = app::TrayEdits(*doc).tiltsProgress(id);
+      if (t) {
+        // NOLINTNEXTLINE(bugprone-unchecked-optional-access): the engine always holds a document
+        Json ended = tiltsJson(*doc, id, *t);
+        ended["problem"] = problem;
+        ended["stopped"] = true;
+        queuedEvents.emplace_back("tray.tiltsEnded", std::move(ended));
+      }
+    }
   }
   // revisions go on from the old document's
   revisionBase_ = revision() + 1;
