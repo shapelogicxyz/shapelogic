@@ -28,7 +28,10 @@
 // Solutions with Just Levels, Just count and the one solver of its board (syncSolverTypeMenu, mainwindow_help.cpp),
 // Solve and Continue grayed without a board or with invalid
 // stacks ("Fix the puzzle on the Puzzle tab first"), Continue in Solve's
-// place for a saved search ("Carry on …").
+// place for a saved search ("Carry on …"). A Tilted Square problem
+// (decision 0056): the try of its other tilts after the solve's progress,
+// from the moment the solve ends, with its Stop ("Other tilts: 1:4, board 3
+// of 6"), and Try other tilts on a solved problem with tilts not tried.
 
 import './run-card.css';
 import { isActive } from '../state/solves.ts';
@@ -62,6 +65,7 @@ import {
 } from './settings.ts';
 import type { BoxName, SearchOptions } from './settings.ts';
 import { problemNote } from './problem-note.ts';
+import { tiltsIdleText, tiltsRunText } from '../state/other-tilts.ts';
 import { activity, counts, details, savingFor, shortCount } from './run-text.ts';
 import type { FinishedSolve } from './problem-note.ts';
 import { formatSpan } from './span.ts';
@@ -533,12 +537,53 @@ export class RunCard {
           ? ''
           : `<span class="slv-fail" id="slvFail" style="grid-column:1 / -1">${ic('warn', 14)}<span>The solve failed: ${esc(fail.message)}</span></span>`),
     );
+    this.renderTilts();
     const leftCard = byId('leftS');
     leftCard.dataset.state = s;
     leftCard.dataset.phase = r?.phase ?? 'none';
     leftCard.dataset.end = String(r?.endRevision ?? -1);
     leftCard.dataset.assemblies = c.assemblies === null ? '' : String(c.assemblies);
     leftCard.dataset.solutions = c.solutions === null ? '' : String(c.solutions);
+  }
+
+  /**
+   * A tilted problem's other tilts: the try under way and its Stop, or Try
+   * other tilts on a solved problem with tilts not tried; nothing else.
+   * `#leftS[data-tilts]` is 1 while a try runs (the e2e tests wait on it).
+   */
+  private renderTilts(): void {
+    const ws = this.ws;
+    const el = byId('slvTiltRun');
+    const p = ws.problem;
+    const trying = ws.tilting;
+    byId('leftS').dataset.tilts = trying ? '1' : '0';
+    if (p === null || !ws.tilted) {
+      el.classList.remove('show');
+      setHtml(el, '');
+      return;
+    }
+    const tilts = ws.otherTilts;
+    if (trying) {
+      el.classList.add('show');
+      setHtml(
+        el,
+        `<span class="t" id="slvTiltText">${esc(tiltsRunText(tilts))}</span><button class="btn sm" data-r="tiltsStop" title="Stop trying the other tilts: the tilts tried to the end are kept">Stop</button>`,
+      );
+      return;
+    }
+    const idle = tiltsIdleText(tilts);
+    const solved = p.state === 'solved' && !isActive(ws.stateOf(p.id));
+    if (idle === null || !solved) {
+      el.classList.remove('show');
+      setHtml(el, '');
+      return;
+    }
+    const busy = ws.calling || ws.running || ws.analysing;
+    el.classList.add('show');
+    setHtml(
+      el,
+      `<span class="t" id="slvTiltText">${esc(idle.text)}</span><button class="btn sm" data-r="tiltsStart" ${busy ? 'disabled' : ''} title="Try the pieces at the tray’s other tilts not tried to the end, on every placement of the grid (one undo step)">Try other tilts</button>`,
+    );
   }
 
   private wire(): void {
@@ -609,6 +654,17 @@ export class RunCard {
       }
     };
     byId('slvRun').addEventListener('click', runClicked);
+    byId('slvTiltRun').addEventListener('click', (e) => {
+      const b = (e.target as Element).closest<HTMLButtonElement>('button[data-r]');
+      if (b === null || b.disabled) {
+        return;
+      }
+      if (b.dataset.r === 'tiltsStop') {
+        void ws.stopTilts();
+      } else if (b.dataset.r === 'tiltsStart') {
+        void ws.tryTilts();
+      }
+    });
     byId('slvSortBy').addEventListener('change', (e) => {
       const t = e.target as HTMLSelectElement;
       if (t.dataset.o === 'sortBy') {

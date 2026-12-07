@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // New code (decision 0056, stage H of
-// docs/PLAN_REVIEW/TILTED-SQUARE-DEEP-CHECKS.md).
+// docs/PLAN_FINISHED/TILTED-SQUARE-DEEP-CHECKS.md).
 #include "shapelogic/app/tilt_fit.h"
 
 #include "shapelogic/app/tray_board.h"

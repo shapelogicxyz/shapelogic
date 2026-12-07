@@ -3,7 +3,7 @@
 
 /// @file
 /// Trying a Tilted Square problem's pieces at the other tilts of its tray
-/// (decision 0056, stage H of docs/PLAN_REVIEW/TILTED-SQUARE-DEEP-CHECKS.md):
+/// (decision 0056, stage H of docs/PLAN_FINISHED/TILTED-SQUARE-DEEP-CHECKS.md):
 /// for each tilt in turn, every board the tray gives at that slope
 /// (tilted::placements()), the problem solved on each by an ordinary solve
 /// on a puzzle of the job's own, and the boards' assemblies made one list:

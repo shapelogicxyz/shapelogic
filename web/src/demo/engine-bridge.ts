@@ -22,7 +22,7 @@ export const SEARCH_REFUSED =
   'searches run in the app, not in this demo (Download ShapeLogic to solve)';
 
 const SEARCHES =
-  /^(solve\.(start|prepare|continue)|solution\.analyse|tray\.fitPlacements|explore\.(openAssembly|openMovements|analyse))$/;
+  /^(solve\.(start|prepare|continue)|solution\.analyse|tray\.(fitPlacements|tiltsStart)|explore\.(openAssembly|openMovements|analyse))$/;
 
 /** The events a played run sends to the renderer, as the engine's would come. */
 export interface RunEvents {

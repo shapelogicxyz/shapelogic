@@ -16,8 +16,10 @@ import type {
   SolveProgress,
   SolveState,
   StackingSolver,
+  TiltSlope,
 } from '../../engine/api.generated.ts';
 import { esc } from '../shell/html.ts';
+import { tiltLabel } from '../state/other-tilts.ts';
 import { isActive } from '../state/solves.ts';
 import type { SolveRecord } from '../state/solves.ts';
 import { sizeText } from '../state/stacking.ts';
@@ -77,6 +79,10 @@ export interface RunView {
   readonly sliding: boolean;
   readonly stacking: boolean;
   readonly analysing: boolean;
+  /** A Tilted Square problem's other tilts are being tried (analysing is true then too). */
+  readonly tilting: boolean;
+  /** The other tilt whose assemblies the Solutions card shows; null for the problem's own. */
+  readonly tiltTab: TiltSlope | null;
   /** A stacking problem's saved search (only whether there is one counts here). */
   readonly savedSearch: unknown;
   readonly continueStartsOver: boolean;
@@ -128,7 +134,7 @@ export function tagHtml(v: RunView): string {
   const live = v.previewShown
     ? `<span class="mute">· Live preview${phase !== null ? ` (on hold: ${phaseTag(phase)})` : half !== null ? ` (${halfTag(half)})` : ''}</span>`
     : '';
-  return `<span class="chip" style="${v.probChip()}">${esc(p.label)}</span><span class="nm">${esc(p.name) || 'Problem'}</span>${ex !== '' ? ex : cur ? `<span class="mute">· Solution ${String(v.sel + 1)} of ${String(n)}</span>` : live}`;
+  return `<span class="chip" style="${v.probChip()}">${esc(p.label)}</span><span class="nm">${esc(p.name) || 'Problem'}</span>${ex !== '' ? ex : cur ? `<span class="mute">· ${v.tiltTab === null ? 'Solution' : `${tiltLabel(v.tiltTab.down, v.tiltTab.over)}: assembly`} ${String(v.sel + 1)} of ${String(n)}</span>` : live}`;
 }
 
 /** The message over an empty scene (the mockup's renderSolverScene's). */
@@ -254,6 +260,9 @@ function solverName(v: RunView): string {
 export function activity(v: RunView): string {
   const r = v.record;
   const p = v.problem;
+  if (v.tilting) {
+    return 'Trying the other tilts';
+  }
   if (v.analysing) {
     return 'Analysing disassemblies';
   }

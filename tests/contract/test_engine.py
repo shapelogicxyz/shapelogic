@@ -3315,7 +3315,7 @@ PENTOMINOES = (
 @test
 def tilted_tilts(e):
     """The other tilts of a tilted tray (decision 0056, stage H of
-    docs/PLAN_REVIEW/TILTED-SQUARE-DEEP-CHECKS.md): when a tilted problem's
+    docs/PLAN_FINISHED/TILTED-SQUARE-DEEP-CHECKS.md): when a tilted problem's
     solve ends finished the engine tries its pieces at the six other tilts,
     on every board of each. Triple Play fits at 1 down 3 over only."""
     slopes = lambda tilts: [(t["down"], t["over"]) for t in tilts]  # noqa: E731

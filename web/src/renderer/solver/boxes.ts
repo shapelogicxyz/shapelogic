@@ -58,6 +58,16 @@ export const BOXES = [
     def: true,
     setting: false,
   },
+  // the other tilts tried after a finished solve (decision 0056): stored
+  // with the problem, which the engine reads (absent is on)
+  {
+    name: 'otherTilts',
+    at: 'options',
+    shows: ['tilted'],
+    stored: ['tilted'],
+    def: true,
+    setting: false,
+  },
   { name: 'justCount', at: 'options', shows: ALL, stored: ALL, def: false, setting: true },
   {
     name: 'justLevels',

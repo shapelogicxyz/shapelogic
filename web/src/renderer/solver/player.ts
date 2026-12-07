@@ -19,7 +19,11 @@
 // in `svWire`. A stacking solution (docs/webui-spec.md, section 9.3) steps
 // in transfers (the engine's steps), its discs placed by their centers
 // (the original's ensureHotspot) around the board's middle, as the poses
-// are, with the board's pegs drawn around them (view3d/board.ts).
+// are, with the board's pegs drawn around them (view3d/board.ts). An
+// assembly of one of a Tilted Square tray's other tilts (decision 0056) is
+// read with its tilt (solution.get's board): drawn on that board, the
+// view's turn and tray its (View3D.setTiltBoard), framed on its box; it has
+// no playback (a tilted tray's pieces are not taken apart).
 
 import type {
   BoardLayout,
@@ -27,6 +31,8 @@ import type {
   Placement,
   ProblemDetail,
   SolutionRow,
+  TiltSlope,
+  Tray,
 } from '../../engine/api.generated.ts';
 import { isQuietError } from '../../engine/errors.ts';
 import { meshArrays, poseArrays } from '../../engine/frames.ts';
@@ -84,6 +90,10 @@ export class Player {
   /** The solution shown: its problem, row and placements. */
   problem: string | null = null;
   row: SolutionRow | null = null;
+  /** The other tilt the solution is of (its row's id is that tilt's), or null. */
+  tilt: TiltSlope | null = null;
+  /** The board an other tilt's solution lies on, once read (solution.get's). */
+  tiltBoard: Tray | null = null;
   pieces: PlayerPiece[] = [];
   /** The open playback, its steps (0: the single pose) and level text. */
   handle: string | null = null;
@@ -128,13 +138,27 @@ export class Player {
     return this.row?.id ?? null;
   }
 
-  /** Shows a solution (null: none): assembled at once, its playback after a moment. */
-  show(problem: string | null, row: SolutionRow | null): void {
+  /**
+   * Shows a solution (null: none): assembled at once, its playback after a
+   * moment; with a tilt, an assembly of that other tilt, drawn on its board.
+   */
+  show(problem: string | null, row: SolutionRow | null, tilt: TiltSlope | null = null): void {
     const store = this.host.store;
+    const sameTilt =
+      tilt === this.tilt ||
+      (tilt !== null &&
+        this.tilt !== null &&
+        tilt.down === this.tilt.down &&
+        tilt.over === this.tilt.over);
+    if (tilt === null) {
+      // the tray's own tilt in the view again
+      this.host.view.setTiltBoard(null);
+    }
     if (
       row !== null &&
       problem === this.problem &&
       row.id === this.row?.id &&
+      sameTilt &&
       store.generation === this.generation
     ) {
       // the same solution (a re-read list): its row may say more now
@@ -152,6 +176,7 @@ export class Player {
     this.close();
     this.problem = problem;
     this.row = row;
+    this.tilt = row === null ? null : tilt;
     this.generation = store.generation;
     this.t = 0;
     this.stop();
@@ -174,9 +199,11 @@ export class Player {
       return;
     }
     const t = this.t;
+    const tilt = this.tilt;
     this.close();
     this.problem = problem;
     this.row = row;
+    this.tilt = tilt;
     this.t = t;
     const n = ++this.token;
     void this.loadAssembled(n, problem, row);
@@ -203,6 +230,8 @@ export class Player {
     this.shown = 'none';
     this.problem = null;
     this.row = null;
+    this.tilt = null;
+    this.tiltBoard = null;
     this.pieces = [];
     this.loads.clear();
     this.mark();
@@ -251,12 +280,22 @@ export class Player {
   private async loadAssembled(n: number, problem: string, row: SolutionRow): Promise<void> {
     const store = this.host.store;
     const snap = store.snapshot;
+    const tilt = this.tilt;
     try {
-      const got = await store.engine.call('solution.get', { problem, solution: row.id });
+      const got = await store.engine.call('solution.get', {
+        problem,
+        solution: row.id,
+        ...(tilt === null ? {} : { tilt }),
+      });
       if (n !== this.token || snap === null) {
         return;
       }
       this.row = got.row;
+      if (tilt !== null) {
+        // the board it lies on stands for the tray in the view
+        this.tiltBoard = got.board ?? null;
+        this.host.view.setTiltBoard(this.tiltBoard);
+      }
       this.pieces = piecesOf(got.placements, this.host.detail(), store);
       this.host.changed();
       const { extent, centring } = this.frame();
@@ -306,6 +345,11 @@ export class Player {
         this.shown = 'assembled';
       }
       this.mark();
+      if (tilt !== null) {
+        // another tilt's assembly has no playback: it is shown as found
+        this.host.changed();
+        return;
+      }
       // the playback once the choice rests
       window.clearTimeout(this.openTimer);
       this.opening = 'timer';
@@ -428,6 +472,16 @@ export class Player {
 
   /** What the view frames and what the pieces are centerd on (solutionFrame). */
   private frame(): { extent: [number, number, number]; centring: [number, number, number] } {
+    const b = this.tilt === null ? null : this.tiltBoard;
+    if (b !== null) {
+      // another tilt's board: its box, as the result's is the tray's own
+      const extent = gridExtent(this.host.store.snapshot?.grid ?? 'bricks', [
+        b.box[0],
+        b.box[1],
+        1,
+      ]);
+      return { extent, centring: extent };
+    }
     return solutionFrame(this.host.store, this.host.detail(), this.host.board());
   }
 
@@ -677,6 +731,8 @@ export class Player {
       return;
     }
     el.dataset.solution = this.row?.id ?? '';
+    el.dataset.tilt =
+      this.tilt === null ? '' : `${String(this.tilt.down)}:${String(this.tilt.over)}`;
     el.dataset.ready = this.ready ? '1' : '0';
     el.dataset.steps = String(this.steps);
     el.dataset.t = this.t.toFixed(3);

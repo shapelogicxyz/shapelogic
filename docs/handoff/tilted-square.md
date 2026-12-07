@@ -6,7 +6,7 @@ rectangular trays) are described in the plan's Status and in
 docs/ARCHITECTURE.md; this note is Stage F's (fixture, guide and finish)
 and, at its end, Stage G's (every placement), the last of the plan. Stage H
 (the other tilts, core and engine) is the first of
-[docs/PLAN_REVIEW/TILTED-SQUARE-DEEP-CHECKS.md](../PLAN_REVIEW/TILTED-SQUARE-DEEP-CHECKS.md),
+[docs/PLAN_FINISHED/TILTED-SQUARE-DEEP-CHECKS.md](../PLAN_FINISHED/TILTED-SQUARE-DEEP-CHECKS.md),
 decision 0056; its note is the last section.
 
 ## Done (Stage F)
@@ -367,3 +367,88 @@ passed.
   be turned over; the one list removes what that finds twice.
 - The CLI does not try the other tilts, and the tray's own tilt is not
   tried on its other placements: both are left for the review of stage I.
+
+## Done (Stage I: the other tilts in the Solver; 2026-12-07)
+
+The front end of decision 0056; docs/webui-spec.md section 13.4 says what
+each part does, the guide's "The other tilts" section how it reads.
+
+### What was built
+- `web/src/renderer/state/other-tilts.ts`: the words (DOM-free): the tabs
+  (`tiltTabs`: the own tilt with the solve's count, the others with "0",
+  "–", "41%", "≥ n"; titles that say which count is which), another tilt's
+  empty card and foot, the Run section's line and its offer.
+- `Solves` keeps the try's events per problem (`tilts`:
+  `tray.tiltsProgress`, `tray.tiltsEnded`; `tiltsStarting` for a try this
+  client started; a new run drops it). `SolverWorkspace.tilting` is the
+  record's `active` or a tilt `running` in the snapshot (a quick try may
+  end before any progress; the first snapshot after the solve may show
+  every tilt `waiting` while its progress already came). `analysing`
+  counts it, so Solve, the options, Reset, Manage and the placements'
+  offer are grayed while it runs.
+- The Solutions card: `#slvTiltTabs` over the list; `tiltTab` picks the
+  list (`SolutionPager` with `tilt`; level and moves sorts fall back to
+  the saved order); rows # and Pcs; Use this tilt in Manage's place;
+  Export's Solution Pieces off on those rows; Delete and the analyses do
+  nothing there; the explorers are not offered another tilt's row.
+- The player reads a tilt's row with `solution.get` and its `tilt`, frames
+  it on the board's box and opens no playback; `View3D.setTiltBoard` puts
+  the board in the tray's place for `TiltedLayer` (the turn, the outline
+  and walls around the pieces; the Shapes and Puzzle views keep the
+  tray's own). `#vp[data-tray-turn]` and `#splayer[data-tilt]` are the
+  e2e marks.
+- The Run section: `#slvTiltRun` with "Other tilts: 1:4, board 3 of 6" and
+  Stop while a try runs, "Other tilts not tried" with Try other tilts on a
+  solved problem with tilts not finished; `#leftS[data-tilts]`.
+- The switch: `otherTilts` in `solver/boxes.ts` (tilted puzzles, stored,
+  default on, no setting of the settings dialog), after Pieces may be
+  turned over. It never goes into `SolveOptions`: the engine reads the
+  stored setting.
+- The demo refuses `tray.tiltsStart` with the other searches
+  (`web/src/demo/engine-bridge.ts`); its played runs start no try, so the
+  demo's tabs show dashes.
+
+### What differs from the plan's text
+- The tabs' progress of the tilt under way is a percentage of its boards
+  with a bar under the tab, not "board 3 of 6" (that is the Run section's
+  line), so a tab never reads like a count.
+- The tilt tab's assemblies have no playback (the engine has no
+  `playback.open` with a tilt; a tilted tray's pieces are not taken apart
+  anyway): the player says which tilt it is drawn at.
+- Starting a new Solve goes back to the own tab.
+- The e2e race is fixed in `tests/e2e/solver.ts`'s `solverSettled` (which
+  `runEnded` ends with): it waits until the cards show the engine's
+  revision with no try under way, for every spec, not only tilted's.
+
+### Tests
+- `tests/unit/renderer/tilted.test.ts`: the switch, the words (labels,
+  each state, the empty cards, the foot, the Run section's line and offer),
+  the try's record, the pager with a tilt (9 new cases).
+- `tests/e2e/tilted.e2e.ts`, a new test: Triple Play's One face up opened
+  (six dashes, Try other tilts offered), solved again (2 and six zeros, the
+  try waited for), a zero's card, the tray set to 1:2 and solved (0, and 1
+  at 1:3 standing out), the 1:3 tab's list and foot, its row drawn at
+  18.43°, back to 26.57° on the own tab, Use this tilt (the board's shift)
+  and a solve that finds it, two undos back to 1:2 with the results, the
+  switch off (nothing tried, dashes) and Try other tilts by hand.
+- `tests/docs/screenshots.docs.ts`: `tilted-other-tilts.png` for the
+  guide; `tilted-solver.png` and `tilted-placements.png` retaken (the tabs
+  show in them).
+
+### Gates (Stage I)
+On a machine other sessions loaded: `just app-check`; `just app-test` (91
+files, 1144 tests, 116 s against 83 s expected); `npm run build`, then
+`tilted.e2e.ts` three times (8 tests each) and `solver.e2e.ts` once (10
+tests); `just site-demo`, `just site-build`. All passed. The C++ changed
+only in comments (the plan's new path, in `tilt_fit.{h,cpp}` and
+`test_tilt_fit.cpp`): `just check` on those sources passed.
+Not run: the rest of the e2e suite (every spec waits in `solverSettled`,
+which now also reads `#leftS[data-tilts]`), `just site-demo --check`.
+
+### Left open
+- The plan's questions for the review of stage I: whether the tray's own
+  tilt should also try its other placements, and whether the CLI should
+  run the other tilts.
+- The EightByEight fixture's straight tilt counted 99,353 in one run here
+  and 99,363 in stage H's: the arrangements among the first 100,000
+  assemblies found depend on the order the threads find them in.

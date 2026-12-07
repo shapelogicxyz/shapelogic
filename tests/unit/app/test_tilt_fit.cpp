@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The other tilts of a tilted tray (decision 0056, stage H of
-// docs/PLAN_REVIEW/TILTED-SQUARE-DEEP-CHECKS.md): the form that makes the
+// docs/PLAN_FINISHED/TILTED-SQUARE-DEEP-CHECKS.md): the form that makes the
 // boards' assemblies one list, the job, and what the document does with it.
 
 #include "shapelogic/app/document.h"

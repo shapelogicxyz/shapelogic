@@ -72,7 +72,21 @@ tilt" after a solve.
   (1135 tests), the tilted e2e spec as it is (7 tests, three times): all
   passed. Not run: `just test-all`, the whole of `just test-asan` and
   `just test-tsan`, the rest of the e2e suite.
-- [ ] Stage I: the other tilts in the Solver.
+- [x] Stage I: the other tilts in the Solver (2026-12-07). The switch
+  (`otherTilts` in `solver/boxes.ts`), the tabs over the Solutions list
+  and another tilt's list (`state/other-tilts.ts`, `solutions-card.ts`,
+  `SolutionPager` with `tilt`), its rows drawn on their own board
+  (`Player`, `View3D.setTiltBoard`), Use this tilt, the try's progress and
+  Stop and Try other tilts in the Run section (`run-card.ts`, `Solves`'
+  `tilts`); the guide's "The other tilts" section and screenshot, webui-spec
+  13.4, the release notes, the demo rebuilt (and refusing
+  `tray.tiltsStart`). What differs (a tab's progress is a percentage, no
+  playback for another tilt's row, the e2e race fixed in `solverSettled`
+  for every spec) and the gates are in `docs/handoff/tilted-square.md`'s
+  last section: `just app-check`, `just app-test` (1144 tests), the tilted
+  e2e spec three times (8 tests), the solver spec once, `just site-demo`,
+  `just site-build`, all passed. The two questions below are still for
+  the review.
 
 ## Who builds each stage
 
@@ -80,7 +94,7 @@ tilt" after a solve.
 |---|---|---|---|---|
 | 0 | The worktree and its builds | Low | Opus 5.5 High | Done |
 | H | The other tilts: the job, the kept assemblies, the file, the engine | High: assemblies of many boards made one list without losing or doubling one | Fable 5.2 High | Done |
-| I | The other tilts in the Solver | Medium: tabs, a second list, the 3D view at another tilt | Opus 5.5 High | Planned |
+| I | The other tilts in the Solver | Medium: tabs, a second list, the 3D view at another tilt | Opus 5.5 High | Done |
 
 The rule behind the choice: Fable for the stages where a wrong answer is
 hard to see (counts and boards that tests must pin exactly), Opus for the

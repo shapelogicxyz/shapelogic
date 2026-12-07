@@ -1,7 +1,7 @@
 # 0056: Other tilts: a tilted problem tried at the tray's other tilts
 
 **Status:** accepted (2026-12-07); stage H of
-`docs/PLAN_REVIEW/TILTED-SQUARE-DEEP-CHECKS.md` (the core and the engine)
+`docs/PLAN_FINISHED/TILTED-SQUARE-DEEP-CHECKS.md` (the core and the engine)
 is in the code; the Solver's part is stage I. Builds on decision 0045 (the
 tray, its placements, `PlacementFit`) and follows decision 0011 (an
 analysis freezes the document). `core/shapelogic/model/tilt_result.h`

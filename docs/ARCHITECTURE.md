@@ -647,9 +647,10 @@ Files in `web/src/renderer/`:
 
 Files in `web/src/renderer/state/`:
 - `edits.ts`: `Edits`: a mutating call awaited until the page shows its revision; `refuse`, `refuseList`; `#stage[data-busy]`.
+- `other-tilts.ts`: the words of a tilted problem's other tilts (decision 0056): the Solutions card's tabs (`tiltTabs`), another tilt's empty card and foot, the Run section's line and its offer (DOM-free).
 - `placements.ts`: the words of a tray's Placements dialog.
 - `revision-waits.ts`: `RevisionWaits` and `whenShown`: calls waiting for a view to show a revision, released by a newer document too (DOM-free).
-- `solves.ts`: `Solves`, the solve records, one per problem (DOM-free).
+- `solves.ts`: `Solves`, the solve records, one per problem: the run, an analysis, the try of the other tilts (DOM-free).
 - `stacking.ts`: what the stacking screens work out (DOM-free).
 - `store.ts`: `Store`, the mirror of the engine: status, info, settings, `Snapshot`, `generation`, `whenRevision`, the documents' replacements, `save` (with `playSource`'s games), `unsaved` (the engine's changes or the Play tab's games), `wantedSettings`.
 - `tilted.ts`: a Tilted Square puzzle's words and `trayPicture`.
@@ -726,7 +727,7 @@ Files in `web/src/renderer/view3d/`:
 - `solution.ts`: `SolutionScene`: a solution's pieces posed, framed on the result.
 - `stacking-layer.ts`: `StackingLayer`: a stacking puzzle's board (the rod set, the Puzzle's stacking, the player's pegs).
 - `svg.ts`: the vector image (File ▸ Export ▸ Vector Image).
-- `tilted-layer.ts`: `TiltedLayer`: a Tilted Square puzzle's turn, tray, home view and board cells.
+- `tilted-layer.ts`: `TiltedLayer`: a Tilted Square puzzle's turn, tray, home view and board cells; in the Solver, another tilt's board in the tray's place (`View3D.setTiltBoard`).
 - `toolbar.{ts,css}`: the view's toolbar and Display menu.
 - `tray-border.ts`: a tray's border in 3D (decision 0046).
 - `tray3d.ts`: `TrayScene`, a tilted tray's outline, walls and cells (decision 0045).
@@ -776,19 +777,19 @@ Files in `web/src/renderer/solver/`:
 - `live-preview.ts`: `LivePreview`, the newest `solve.preview` on the view's preview layer.
 - `long-search.ts`: the notice when a sliding search's Time used crosses 5 and 25 hours in this page (`LongSearchClock`), the ways of searching it offers for the search under way (Continue as Relaxed, Use Less Disk, Start Over with Optimized Paths, Skip for Now; none: no notice; no switch for a search from the start alone, a piece without a goal by sliding.tray's placed) and the options each sends (DOM-free); `SolverWorkspace` shows it and makes the choice (a pause, then Continue with the switch's options; Abort, then Solve).
 - `option-text.ts`: the Search Options' names and help.
-- `pager.ts`: `SolutionPager`, `solution.page` in pages of 100 by `solutionsVersion` (DOM-free).
+- `pager.ts`: `SolutionPager`, `solution.page` in pages of 100 by `solutionsVersion`, or one other tilt's kept assemblies (DOM-free).
 - `performance.ts`: the Performance Analysis of a sliding solve (once the ends of a search keeping only its newest moves met, the half of the path being made; how such a search is stored, `SlideStorage`, and the level its switch writes again).
-- `player.ts`: `Player`, the disassembly player.
+- `player.ts`: `Player`, the disassembly player; another tilt's assembly drawn on its board.
 - `poses.ts`: `PoseTrack`, a playback's poses in chunks, interpolated (DOM-free).
 - `offload-offer.ts`: the words of the offer to keep a sliding search going with the offload folder when its next move does not fit the cache disk (decision 0054).
 - `switch-offer.ts`: the words and buttons of Cache Disk Full (Keep Going (Slower), Free Disk and Continue, as Relaxed, Pause, by the stop's fields) and of Continue with the type changed to Relaxed, each button with a plain description and its details; the default, and what Switch by itself makes (DOM-free; decision 0055).
 - `search-type.ts`: the words of Choose Search Type, Solve's question on a sliding board that fits a grid (full search, optimized paths, and with nested slides where the board has the relaxed puzzle Relaxed: sliding.gridAdvice's relaxed), and the options each choice sends.
 - `problem-note.ts`: the note beside each problem in the Solver's list.
-- `run-card.{ts,css}`: the left card: problems, options, the run.
+- `run-card.{ts,css}`: the left card: problems, options, the run, the other tilts' try (its Stop, Try other tilts).
 - `run-questions.ts`: `RunQuestions`: a run's note at its end, Choose Search Type, Full Search, optimized paths, Continue in the storage the search was saved in (`askContinue`; with the type changed to Relaxed, `askRelaxed`), a search from the start alone, a cache folder that cannot be written, Cache Disk Full at a disk stop and at Continue after it (`offerSwitch`, decisions 0054, 0055; Settings ▸ Solver's When the disk fills; at Continue the switches' room read again from sliding.resumeAdvice and the disk's free space from the main process, `freshOffers`).
 - `run-text.ts`: a run's words over `RunView`: the tag, the empty scene, the status bar, the counters, Activity and Details (a sliding search's storage, a level made in parts, the window's edge) (DOM-free).
 - `settings.ts`: the options over a problem's stored `SolverSettings`; `defaultsOf`; the solvers' names.
-- `solutions-card.{ts,css}`: the right card: the list, the player's controls, analysis, Manage.
+- `solutions-card.{ts,css}`: the right card: the list, the player's controls, analysis, Manage; a tilted problem's tabs of its other tilts and their lists, Use this tilt.
 - `span.ts`: the time counters as words.
 - `stats-panel.ts`: `StatsPanel`, the debug statistics.
 - `to-shapes-form.ts`, `to-shapes.ts`: Edit ▸ Convert Assemblies to Pieces.

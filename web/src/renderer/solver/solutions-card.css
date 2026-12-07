@@ -81,3 +81,17 @@ html[data-density=minimal] .lhead{padding:4px 8px 4px 10px}
 .lbody .lrow{position:absolute;left:0;right:0}
 .lrow.ph{cursor:default}
 .slv-empty .slv-try{display:block;margin:10px auto 0}
+.slv-tilts{display:none}
+.slv-tilts.show{display:flex;flex-wrap:wrap;gap:4px;padding:8px 10px 6px;border-bottom:1px solid var(--line);flex:none}
+.slv-tilts .ttab{position:relative;overflow:hidden;display:inline-flex;align-items:baseline;gap:4px;padding:3px 8px;border:1px solid var(--line);border-radius:7px;background:transparent;color:var(--muted);font:inherit;font-size:calc(12px + var(--fs));font-variant-numeric:tabular-nums;cursor:pointer}
+.slv-tilts .ttab b{font-weight:600;color:var(--text)}
+.slv-tilts .ttab .tsep{opacity:.6}
+.slv-tilts .ttab:hover{background:var(--panel2)}
+.slv-tilts .ttab.zero .tn{color:var(--muted)}
+.slv-tilts .ttab.has{border-color:var(--warn)}
+.slv-tilts .ttab.has .tn{color:var(--warn);font-weight:700}
+.slv-tilts .ttab.own.has{border-color:var(--line)}
+.slv-tilts .ttab.own.has .tn{color:var(--text)}
+.slv-tilts .ttab.on{background:var(--accentSoft);border-color:var(--accent)}
+.slv-tilts .ttab .tbar{position:absolute;left:0;bottom:0;height:2px;background:var(--accent)}
+.lhead.tilt,.lrow.tilt,html[data-density] .lhead.tilt,html[data-density] .lrow.tilt{grid-template-columns:60px 1fr}
