@@ -172,7 +172,7 @@ struct Options {
   /// --slide-min-free-gb; the offload folder --slide-offload-dir (empty:
   /// none) and its limits --slide-offload-max-gb, --slide-offload-max-percent,
   /// --slide-offload-min-free-gb; --slide-offload-when-full (a window's
-  /// levels moved there when the disk is full, decision 0051); and the A/B
+  /// levels moved there when the disk is full, decision 0054); and the A/B
   /// switches --slide-offload-mbps (the moves held to that many MB/s),
   /// --slide-offload-read-mbps and --slide-offload-latency-ms (the reads
   /// there paced as over a network) and --slide-offload-same-disk.

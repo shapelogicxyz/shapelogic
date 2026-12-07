@@ -45,13 +45,20 @@ import type { ShapeImage, ShapeSummary } from '../src/engine/api.generated.ts';
 import type { EngineClient } from '../src/engine/client.ts';
 import { fromBase64 } from '../src/engine/base64.ts';
 import { lookFiles } from '../src/challenge/look.ts';
-import type { LookBorder, LookPicture, LookShape, PuzzleLook } from '../src/challenge/look.ts';
+import type {
+  LookBorder,
+  LookPicture,
+  LookShape,
+  LookTray,
+  PuzzleLook,
+} from '../src/challenge/look.ts';
 import { puzzleVersion } from '../src/challenge/snapshot.ts';
 import type { ProblemSnapshot, PuzzleSnapshot } from '../src/challenge/snapshot.ts';
 import { shownBorder, trayBox } from '../src/renderer/shell/tray-border.ts';
 import {
   buildSnapshot,
   readSnapshot,
+  problemUids,
   ROOT,
   sha256,
   SNAPSHOT_DIR,
@@ -410,45 +417,82 @@ async function makeLook(
     });
   }
 
-  // the tray's floor picture, over its box
-  let floor: LookPicture | null = null;
-  const trayImages = tray?.images ?? [];
-  const floorFirst = trayImages[0];
-  if (floorFirst !== undefined) {
-    const made = await onePicture(
-      sharp,
-      await sources(trayImages),
-      [floorFirst.box[2], floorFirst.box[3]],
-      FLOOR_CELL_PX,
-    );
-    floor = written('tray floor', floorFirst, made);
-  }
-
-  // the border: its pictures as one over the tray's outer rectangle as the board lays it
-  // (tray-border.ts's borderImage: the file's box was the board's when they were applied)
-  let border: LookBorder | null = null;
-  const b = shownBorder(tray);
-  if (b !== null) {
-    let picture: LookPicture | null = null;
-    const bFirst = b.images[0];
-    if (bFirst !== undefined) {
-      const rim = b.thickness > 0 ? b.thickness : 0.28;
-      const outer = trayBox(start.board.size, rim);
+  // a tray's floor picture over its box, and its border: its pictures as one over the tray's
+  // outer rectangle as the board lays it (tray-border.ts's borderImage: the file's box was
+  // the board's when they were applied); `label` names the files
+  const trayPictures = async (
+    trayShape: ShapeSummary | undefined,
+    size: readonly number[],
+    label: string,
+  ): Promise<{ floor: LookPicture | null; border: LookBorder | null }> => {
+    let floor: LookPicture | null = null;
+    const trayImages = trayShape?.images ?? [];
+    const floorFirst = trayImages[0];
+    if (floorFirst !== undefined) {
       const made = await onePicture(
         sharp,
-        await sources(b.images),
-        [outer[2], outer[3]],
-        BORDER_CELL_PX,
+        await sources(trayImages),
+        [floorFirst.box[2], floorFirst.box[3]],
+        FLOOR_CELL_PX,
       );
-      picture = written('tray border', bFirst, made);
+      floor = written(`${label} floor`, floorFirst, made);
     }
-    border = {
-      round: b.corners === 'round',
-      material: b.material,
-      color: b.color,
-      thickness: b.thickness,
-      picture,
-    };
+    let border: LookBorder | null = null;
+    const b = shownBorder(trayShape);
+    if (b !== null) {
+      let picture: LookPicture | null = null;
+      const bFirst = b.images[0];
+      if (bFirst !== undefined) {
+        const rim = b.thickness > 0 ? b.thickness : 0.28;
+        const outer = trayBox(size, rim);
+        const made = await onePicture(
+          sharp,
+          await sources(b.images),
+          [outer[2], outer[3]],
+          BORDER_CELL_PX,
+        );
+        picture = written(`${label} border`, bFirst, made);
+      }
+      border = {
+        round: b.corners === 'round',
+        material: b.material,
+        color: b.color,
+        thickness: b.thickness,
+        picture,
+      };
+    }
+    return { floor, border };
+  };
+  const { floor, border } = await trayPictures(tray, start.board.size, 'tray');
+
+  // problems in trays of their own (Climb Pro's three sizes): each tray's floor and border,
+  // the first problem's tray as the look's own
+  const ids = (await client.call('problem.list')).problems.map((p) => p.id);
+  const uids = await problemUids(client);
+  const byTray = new Map<string, { uids: string[]; size: readonly number[] }>();
+  for (const p of rules.problems) {
+    const id = ids[uids.indexOf(p.uid)];
+    const board =
+      id === undefined ? null : (await client.call('sliding.playStart', { problem: id })).board;
+    if (board == null) {
+      throw new SnapshotError(`${source}: problem ${p.uid} has no board`);
+    }
+    const t = byTray.get(board.shape) ?? { uids: [], size: board.size };
+    t.uids.push(p.uid);
+    byTray.set(board.shape, t);
+  }
+  let trays: LookTray[] | undefined;
+  if (byTray.size > 1) {
+    trays = [];
+    for (const [shapeId, t] of byTray) {
+      const own = shapes.find((s) => s.id === shapeId);
+      trays.push({
+        problems: t.uids,
+        ...(shapeId === start.board.shape
+          ? { floor, border }
+          : await trayPictures(own, t.size, `tray ${t.size.slice(0, 2).join('x')}`)),
+      });
+    }
   }
 
   return {
@@ -462,6 +506,7 @@ async function makeLook(
     shapes: lookShapes,
     floor,
     border,
+    ...(trays === undefined ? {} : { trays }),
   };
 }
 

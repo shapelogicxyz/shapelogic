@@ -1012,7 +1012,7 @@ struct SavedSide {
   // search's folder.
   std::vector<std::uint32_t> storedAt;
   // Where `prev` and `cur` are, the same way: only a window's `prev` is
-  // ever moved (decision 0051), its newest level never; 0 otherwise.
+  // ever moved (decision 0054), its newest level never; 0 otherwise.
   std::uint32_t prevAt = 0;
   std::uint32_t curAt = 0;
   // Of a search with a window of levels carried on, as the relaxed puzzle's,
@@ -1101,7 +1101,7 @@ struct SavedSearch {
   // The search's folders in offload folders that hold levels it keeps
   // (SavedSide::storedAt; decision 0050), as absolute paths, each named as
   // the search's own folder is. A state that names one is BTSLSV05, or with
-  // a window of levels BTSLSV07 (decision 0051); a carried-on search's
+  // a window of levels BTSLSV07 (decision 0054); a carried-on search's
   // (SavedSide::carriedFrom) is BTSLSV08 with them or without.
   std::vector<std::string> offloadDirs;
   // Of a search carried on as the relaxed puzzle's (SavedSide::carriedFrom
@@ -1137,7 +1137,7 @@ std::filesystem::path storedPath(const std::filesystem::path& dir, const SavedSe
                                  std::size_t i);
 
 // The file of the newest level or the one before of end `side`, the same
-// way (a window's level before the newest may be moved: decision 0051).
+// way (a window's level before the newest may be moved: decision 0054).
 std::filesystem::path levelPath(const std::filesystem::path& dir, const SavedSearch& st, int side,
                                 SavedLevel which);
 

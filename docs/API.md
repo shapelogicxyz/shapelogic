@@ -216,7 +216,7 @@ Announces a binary frame: exactly 'bytes' raw bytes follow this line at once; th
 | `slideOffloadDiskGB` | number | required | The most the levels a sliding search moved to slideOffloadFolder may take there, in GB; 0, the default: no such limit. Once full, the older levels stay in slideFolder. |
 | `slideOffloadDiskPercent` | number | required | The most they may take there in percent of the size of slideOffloadFolder's disk; 0, the default: no such limit. |
 | `slideOffloadMinFreeGB` | number | required | The free space the levels moved leave on slideOffloadFolder's disk, in GB; 0, the default: 2 GB or a twentieth of what was free when the search began. |
-| `slideOffloadWhenFull` | boolean | required | Whether a sliding search with a window of levels (SlidingOptions.efficiency) whose disk in slideFolder has no room for its next level moves its window's older levels to slideOffloadFolder instead of stopping (decision 0051): each end's levels before its newest, only as many as the room lacks (waited for: solve.progress slidePhase offloading; those the level after will lack moved while it is made), never an end's newest level, read there in order from then on, so that each level takes longer by what reading them over the network takes (about 1.5 to 2 times over a 1 Gb network share). A paused search's state (BTSLSV07) names each where it is: solve.continue reads them there whatever this setting is then. False, the default: such a search stops, saved, and solve.status's slideDiskStop says whether this would let it go on. A search that keeps every level moves its old levels whether or not. |
+| `slideOffloadWhenFull` | boolean | required | Whether a sliding search with a window of levels (SlidingOptions.efficiency) whose disk in slideFolder has no room for its next level moves its window's older levels to slideOffloadFolder instead of stopping (decision 0054): each end's levels before its newest, only as many as the room lacks (waited for: solve.progress slidePhase offloading; those the level after will lack moved while it is made), never an end's newest level, read there in order from then on, so that each level takes longer by what reading them over the network takes (about 1.5 to 2 times over a 1 Gb network share). A paused search's state (BTSLSV07) names each where it is: solve.continue reads them there whatever this setting is then. False, the default: such a search stops, saved, and solve.status's slideDiskStop says whether this would let it go on. A search that keeps every level moves its old levels whether or not. |
 | `panexFolder` | string | required | Where a stacking solve's Panex search saves itself, in a folder per puzzle (the original's SHAPELOGIC_PANEX_DIR): a paused stacking solve is its saved search there, which solve.continue carries on (also after the engine or the document ended), solve.start and solve.abort throw away, solve.status describes, and the paused solve's export and import carry. Empty saves nothing (a search that outgrows its memory then finds its path by solving halves again). Default: the user's cache folder's panex folder. |
 | `panexDiskGB` | number | required | The disk a saved search's levels may take, in GB (SHAPELOGIC_PANEX_DISK_GB); 0, the default: half the free space, at most 200 GB. The fuller it gets, the fewer levels are kept and the longer finding the path at the end takes. More than the disk has room for is held to its free space but a reserve, as slideDiskGB is. |
 | `searchMemoryGB` | number | required | The memory the sliding and stacking searches running at once share, in GB; 0, the default: half the machine's memory (engine.info's memoryBytes), at least 2 GB. Each search running gets an equal part, which shrinks when another starts and grows when one ends; a sliding search moves older levels to its files to keep to it, a stacking search stops at it (decision 0028). A change reaches the searches already running. It decides every solve's memory: a solve's highMemory plays no part, and a note of a search that ran out of memory or disk names Settings ▸ Solver. |
@@ -698,7 +698,7 @@ Errors: `not_found`, `invalid_state`
 
 ### `shape.setBorder`
 
-Changes the border of a sliding puzzle's board (decision 0046): whether its tray shows one, its corners, its material, its thickness and its color. Only the fields given change; one undo step. Refused (invalid_argument) for a shape that is no sliding puzzle's board.
+Changes the border of a sliding puzzle's board (decision 0046): whether its tray shows one, its corners, its material, its thickness, its color and its title. Only the fields given change; one undo step. Refused (invalid_argument) for a shape that is no sliding puzzle's board.
 
 Params:
 
@@ -710,6 +710,8 @@ Params:
 | `material` | [BorderMaterial](#bordermaterial) |  | The surface of a tray's border: plain, a fine grain, or wood grain (light brown unless the border has a color or a picture of its own). |
 | `thickness` | integer |  | 0 for a thin rim, else the rim's width in voxels. |
 | `color` | [Rgb](#rgb) or null |  | The border's own color, or null for none. |
+| `titlePlace` | [BorderTitlePlace](#bordertitleplace) |  | Where a tray's title is written on its border: nowhere, along the rim's top edge (the board's far side) or along its bottom edge. |
+| `title` | string |  | The tray's title, written on the rim where 'titlePlace' says; one line (a control character becomes a space). Refused (invalid_argument) over 200 bytes of UTF-8. |
 
 Result: [Changed](#changed)
 
@@ -1742,6 +1744,44 @@ Result:
 |---|---|---|---|
 | `steps.route` | SlideShift[] | required |  |
 | `steps.solved` | boolean | required |  |
+
+Errors: `not_found`, `unsupported`, `invalid_argument`
+
+### `sliding.playPush`
+
+What a drag of a group past the last cell it can reach in a straight line does: it pushes the pieces in its way ahead of it, in that direction only, as one move per unit pushed (the slide search's moves, made one after another). A unit is a piece alone; with nested slides, pieces each of which needs the other to move first become the smallest group sliding.playReach gives that holds them all, and a group whose pieces all move by one distance is carried as one move. Each unit moves by the push's length less the gaps behind it, so the farther pieces take up the gaps. 'lengths' has each length past the group's straight free run, nearest first: 'by' is how far the group moves and 'moves' the moves that make it, front unit first and the group's last, each with whether the position after it is the goal. They end at the first length that cannot be pushed, and 'refused' says why: a piece would be pushed into a wall, or the pieces are interlocked so that no order of one move each makes the push. In the layer only, whatever 'rules' says of vertical moves. Refused (invalid_argument) with the reason when 'places' is no position of the problem's pieces, 'movers' is no group that moves as one there, or 'direction' is not one step in the layer. Changes nothing.
+
+Params:
+
+| name | type | | description |
+|---|---|---|---|
+| `problem` | [ProblemId](#problemid) | required | A problem; also names its solve and its analysis. |
+| `places` | PlayPlaces | required | A position of a problem's pieces: for each piece of sliding.playStart's list, the lowest corner of its cells on the board. |
+| `movers` | integer[] | required | The group dragged: a group sliding.playReach gives, its pieces in any order. |
+| `direction` | SlideShift | required | One step in the layer: [1, 0, 0], [-1, 0, 0], [0, 1, 0] or [0, -1, 0]. |
+| `rules` | PlayRules |  |  |
+
+Result:
+
+| name | type | | description |
+|---|---|---|---|
+| `lengths` | object[] | required |  |
+| `refused` | string | required | Why the length after the last one cannot be pushed. |
+
+`lengths`:
+
+| name | type | | description |
+|---|---|---|---|
+| `lengths.by` | integer | required | How far the dragged group moves, in cells. |
+| `lengths.moves` | object[] | required |  |
+
+`lengths.moves`:
+
+| name | type | | description |
+|---|---|---|---|
+| `lengths.moves.movers` | integer[] | required | The pieces that move as one: the dragged group as given, else the carrying piece first. |
+| `lengths.moves.by` | SlideShift | required | A shift [dx, dy, dz] in cells. |
+| `lengths.moves.solved` | boolean | required | The position after the move is the goal. |
 
 Errors: `not_found`, `unsupported`, `invalid_argument`
 
@@ -3640,6 +3680,12 @@ The surface of a tray's border: plain, a fine grain, or wood grain (light brown 
 
 `"smooth"` \| `"textured"` \| `"wood"`
 
+### BorderTitlePlace
+
+Where a tray's title is written on its border: nowhere, along the rim's top edge (the board's far side) or along its bottom edge.
+
+`"none"` \| `"top"` \| `"bottom"`
+
 ### TrayBorder
 
 The border of a sliding puzzle's tray (decision 0046): the tray's body around its floor, a rim round the board's rectangle and the cells that are no floor. The views draw it when 'enabled'; the look is kept while it is off.
@@ -3651,6 +3697,8 @@ The border of a sliding puzzle's tray (decision 0046): the tray's body around it
 | `material` | [BorderMaterial](#bordermaterial) | required | The surface of a tray's border: plain, a fine grain, or wood grain (light brown unless the border has a color or a picture of its own). |
 | `color` | [Rgb](#rgb) or null | required | The border's own color; null for the board's (the wood's with the wood material). |
 | `thickness` | integer | required | The rim round the board's rectangle: 0 for thin (0.28 of a cell), else its width in voxels. |
+| `titlePlace` | [BorderTitlePlace](#bordertitleplace) | required | Where a tray's title is written on its border: nowhere, along the rim's top edge (the board's far side) or along its bottom edge. |
+| `title` | string | required | The tray's title, written on the rim where 'titlePlace' says (kept while it is 'none'); empty for none. |
 | `images` | [ShapeImage](#shapeimage)[] | required | Pictures over the whole tray, the rim included, shown on the border only (shape.setImage or shape.setImages with 'border'), the bottom one first; empty for none. Their 'src' and 'turn' count: the views lay them over the tray's outer rectangle as it is now, and 'box' is the board's rectangle when they were applied. |
 
 ### ImageFit
@@ -4047,7 +4095,7 @@ How far the building of an assembler's matrix, or its reduce, is (solve.progress
 | `slideForecast` | [SlideForecast](#slideforecast) or null | required | A sliding solve: the forecast from the times of the moves the slide search under way (or paused) has searched, and how long the move it is on has run. Null before a move is timed, and on other grids. |
 | `slidePickingUp` | boolean | required | A sliding solve's run is taking up the search it saved (after solve.continue: its level files opened, the arrangements visited read back, the level that waited to go among them put there) and searches no move yet, so the forecast's move has not begun to run and no solve.preview comes. Mostly a few seconds; in the later moves of a deep search now and then many minutes. False otherwise. |
 | `slidePickingUpMs` | integer | required | With slidePickingUp: how long the run has been taking its saved search up, in milliseconds. 0 otherwise. |
-| `slidePhase` | object or null | required | A sliding solve: the part of the move under way that visits no arrangement, while one runs, so that searched stands still and no solve.preview comes meanwhile (deep in a big search, for many minutes at a move's end). part: visited (the move's arrangements all expanded, it waits for the older moves to go into the arrangements already seen, a merge on one thread, with nested slides), merging (what the move reached merged into the next move's level, less the levels before it, and written), writing (levels in memory written to the disk to leave room for the next), saving (the search saved, so that a crash loses no more than this: autosave) goal (a move of the level reaches the goal, in a search from the start alone: the level is gone through again for its first arrangement that does, from which the path is read, so that every run gives the same path) or offloading (between two moves the disk of the engine's slideFolder is short of room, and the search waits for its old levels to be moved to slideOffloadFolder, which gives that room back; decision 0050; with slideOffloadWhenFull, an Efficiency mode search's window levels, decision 0051). done of total: arrangements for visited, merging and goal, bytes for writing, saving and offloading (total: what was to be moved as the part began; done: what has been moved since); total is known as the part begins and may shrink as a merge's stages come out smaller than they went in (goal ends before its total where the arrangement is found early). ms: how long the part has run. Null while the search expands a move, and on other grids. |
+| `slidePhase` | object or null | required | A sliding solve: the part of the move under way that visits no arrangement, while one runs, so that searched stands still and no solve.preview comes meanwhile (deep in a big search, for many minutes at a move's end). part: visited (the move's arrangements all expanded, it waits for the older moves to go into the arrangements already seen, a merge on one thread, with nested slides), merging (what the move reached merged into the next move's level, less the levels before it, and written), writing (levels in memory written to the disk to leave room for the next), saving (the search saved, so that a crash loses no more than this: autosave) goal (a move of the level reaches the goal, in a search from the start alone: the level is gone through again for its first arrangement that does, from which the path is read, so that every run gives the same path) or offloading (between two moves the disk of the engine's slideFolder is short of room, and the search waits for its old levels to be moved to slideOffloadFolder, which gives that room back; decision 0050; with slideOffloadWhenFull, an Efficiency mode search's window levels, decision 0054). done of total: arrangements for visited, merging and goal, bytes for writing, saving and offloading (total: what was to be moved as the part began; done: what has been moved since); total is known as the part begins and may shrink as a merge's stages come out smaller than they went in (goal ends before its total where the arrangement is found early). ms: how long the part has run. Null while the search expands a move, and on other grids. |
 | `slideHalf` | object or null | required | A sliding solve whose search keeps a window of levels (SlidingOptions.efficiency), once its two ends have met: which half of the path it is making (first: from the start to the arrangement the ends met at; second: from it to the goal), each a search of its own of so many moves (0 where they are not known until it is searched: a half searched on the board where the relaxed puzzle's search met, which takes that many or more, or where a search carried on as the relaxed puzzle's met (slideCarriedFrom) fewer as well; and at such a meeting a half searched in the relaxed puzzle, which takes no more than its end's depth, maybe fewer), how deep that search has gone (both of its ends) and for how long it has run. searchDepth stays where the ends met meanwhile, and slidePhase and searched tell of the half's search. Null otherwise, and on other grids. |
 | `slideCarriedFrom` | integer[] or null | required | A sliding solve whose search was carried on as the relaxed puzzle's from a saved search that keeps every level (SlidingOptions.efficiency with windowFromSaved, where sliding.resumeAdvice's carryOn is relaxed; docs/SLIDE-RELAXED-SWITCH-PLAN.md): how many moves deep the start end and the goal end of that saved search were, the move it was carried on from being their sum. Told once this run (or, while paused, the last run) has taken such a search up; null before, for any other search, after an abort or a refusal, and on other grids. |
 | `slideRewrite` | object or null | required | While a sliding solve's run carries a saved search that keeps every level on in Efficiency mode and writes its newest levels again in the keys of the search it makes (carryOn relaxed or ranked; slidePickingUp is true meanwhile, and slidePhase merging tells the level's arrangements): the level under way, level of the start or goal end of the saved search, with written of levels written before it. Null otherwise. |

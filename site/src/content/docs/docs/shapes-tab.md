@@ -333,6 +333,12 @@ voxel editor's grid shows no border.
 
 While the border is on, you can set how it looks:
 
+- **Tray title**: **None**, **Top** or **Bottom**. For Top or Bottom, type
+  the title in the box below it and press Enter (or click elsewhere). It is
+  written along the middle of the rim's top or bottom edge, in white or
+  black, whichever reads on the border, and squeezed to fit when it is long.
+  A thin rim gives small lettering; a thick one more room. Choosing None
+  hides the title but keeps its words for later.
 - **Corners**: **Rounded** or **Sharp** (square, at 90 degrees) outside
   corners.
 - **Color**: click the swatch to choose the border's color; **Default**

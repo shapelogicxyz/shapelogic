@@ -1,0 +1,166 @@
+---
+// A puzzle's page (/challenge/<slug>/, one for each card of /challenge/:
+// src/challenge-sets.ts): its boards, each with a picture (the finished
+// tray, or its start where the boards share one goal, then shown once
+// above them; made by web/tools/challenge-goals.ts, listed in
+// web/src/challenge/goals.json), its goal in words and Play; their
+// leaderboards (filled on the page by /challenge/play/boards.js, built from
+// web/src/challenge/boards.ts with the play page, which calls the challenge
+// API); the puzzle file to download for the desktop app. How moves are
+// counted, the credit and what is published are on /challenge/, linked.
+// In the landing page's style, not a guide page. Never that no one has
+// solved a board.
+import '../../styles/landing.css';
+import '../../styles/challenge.css';
+import goalPictures from '../../../../web/src/challenge/goals.json';
+import { CHALLENGE_SETS, shownBoards } from '../../challenge-sets.ts';
+import type { ChallengeSet } from '../../challenge-sets.ts';
+
+export function getStaticPaths() {
+  return CHALLENGE_SETS.map((set) => ({ params: { set: set.slug }, props: { set } }));
+}
+
+const { set } = Astro.props as { set: ChallengeSet };
+const boards = shownBoards(set);
+const first = boards[0];
+// the boards share one goal: its picture once, above their starts
+const shared =
+  set.picture === 'start' && first !== undefined
+    ? goalPictures.goals.find((g) => g.challenge === first.id)
+    : undefined;
+if (set.picture === 'start' && shared === undefined) {
+  throw new Error(`no goal picture for ${set.slug} (just challenge-goals)`);
+}
+const limit = (first?.limit ?? 1000).toLocaleString('en-US');
+const several = boards.length > 1;
+
+/** The challenge API's origin, as boards.js is built with it (site/tests/challenge.test.mjs). */
+const API = 'https://api.shapelogic.xyz';
+/** The staging API's, which boards.js calls on the site's preview copies (*.workers.dev; plan stage 10). */
+const API_STAGING = 'https://api-staging.shapelogic.xyz';
+// `just challenge-dev` serves the leaderboards' script from the page's dev server (astro.config.mjs),
+// whose client gives it the build's constants
+const dev = import.meta.env.DEV && process.env.SL_CHALLENGE_DEV === '1';
+const boardsScript = dev ? '/challenge/play/boards.ts' : '/challenge/play/boards.js';
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    {!import.meta.env.DEV && (
+      <meta
+        http-equiv="Content-Security-Policy"
+        content={`default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src ${API} ${API_STAGING}; object-src 'none'; base-uri 'none'; form-action 'none'`}
+      />
+    )}
+    <title>{set.title} | Minoru Abe Sliding Challenges | ShapeLogic</title>
+    <meta
+      name="description"
+      content={`${set.title}, a sliding block puzzle by Minoru Abe to play in your browser: ${several ? `${String(boards.length)} boards, each` : 'one board'} with a leaderboard of the fewest moves.`}
+    />
+    <link rel="icon" href="/assets/puzzle_icon.jpg" />
+  </head>
+  <body>
+    <header class="banner">
+      <a href="/"><img class="logo-bar" src="/assets/shapelogic_logo.png" alt="ShapeLogic home" width="795" height="132" /></a>
+    </header>
+
+    <main>
+      <nav class="crumb" aria-label="Breadcrumb">
+        <a href="/">ShapeLogic</a> › <a href="/challenge/">Challenge</a> › {set.title}
+      </nav>
+      <h1>{set.title}</h1>
+      <p class="lead">{set.blurb} How few moves does {several ? 'each board' : 'it'} take?</p>
+      <section aria-label="The boards">
+        <div class="boards">
+          {shared !== undefined && (
+            <article class="board-card goal-card" aria-labelledby="card-goal">
+              <h3 id="card-goal">Goal</h3>
+              <img
+                class="ch-goal"
+                src={shared.src}
+                width={shared.width}
+                height={shared.height}
+                alt={`The goal of ${set.title}: the tray with the pieces that have a goal where they must end`}
+                loading="lazy"
+                decoding="async"
+              />
+              <p>{set.sharedGoal}</p>
+            </article>
+          )}
+          {boards.map((b) => (
+            <article class="board-card" aria-labelledby={`card-${b.id}`}>
+              <h3 id={`card-${b.id}`}>{b.short} {set.picture === 'goal' ? 'Goal' : 'Start'}</h3>
+              <img
+                class="ch-goal"
+                src={b.picture.src}
+                width={b.picture.width}
+                height={b.picture.height}
+                alt={b.alt}
+                loading="lazy"
+                decoding="async"
+              />
+              {set.picture === 'goal' && <p>{b.goal}</p>}
+              <div class="actions">
+                <a class="play" href={b.play}>Play {b.short}</a>
+              </div>
+            </article>
+          ))}
+        </div>
+      </section>
+
+      <section aria-labelledby="ladders-heading">
+        <h2 id="ladders-heading">{several ? 'Leaderboards' : 'Leaderboard'}</h2>
+        <div class="ladders">
+          {boards.map((b) => (
+            <section class="ladder" aria-labelledby={`ladder-${b.id}`}>
+              <h3 id={`ladder-${b.id}`}>{b.short}</h3>
+              <div class="ch-board" data-ch-board={b.id} data-rows="10">
+                <p class="ch-state">Leaderboard unavailable</p>
+              </div>
+            </section>
+          ))}
+        </div>
+      </section>
+
+      <section aria-label="Research">
+        <p class="prose">
+          Every solve of up to {limit} moves is recorded with its moves, and the leaderboard of
+          {several ? ' each board' : ' the board'} is a race for the fewest. See
+          <a href="/challenge/#counting">how moves are counted</a> and
+          <a href="/challenge/#privacy">what is recorded and published</a>.
+        </p>
+      </section>
+
+      <section aria-labelledby="download-heading">
+        <h2 id="download-heading">Download the puzzle</h2>
+        <div class="credit">
+          <p>
+            <a href={`/challenge/puzzles/${set.file}`} download>{set.fileText}</a>
+          </p>
+          <p>
+            The puzzle file {several ? 'these boards come' : 'this board comes'} from, for the
+            ShapeLogic desktop app: open it there to play {several ? 'the boards' : 'the board'}.
+            Puzzle by Minoru Abe: browse his designs in the
+            <a href="https://puzzleworld.org/SlidingBlockPuzzles/gallery.htm">Minoru Abe Gallery</a>.
+          </p>
+        </div>
+      </section>
+
+      <p><a href="/challenge/">&larr; All the challenges</a></p>
+    </main>
+
+    <footer>
+      <img src="/assets/puzzle_icon.jpg" alt="" width="40" height="40" />
+      <p>
+        ShapeLogic is free open-source software, built and maintained by Colin Deisenroth.<br />
+        Contact: <a href="mailto:shapelogic.xyz@gmail.com">shapelogic.xyz@gmail.com</a>
+      </p>
+    </footer>
+
+    {dev && <script is:inline type="module" src="/challenge/play/@vite/client"></script>}
+    <script is:inline type="module" src={boardsScript}></script>
+  </body>
+</html>

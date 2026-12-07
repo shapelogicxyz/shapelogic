@@ -143,6 +143,17 @@ folder's disk is short of room, the search waits for the moves to catch up
 instead of stopping. At the end the solution is traced back through the
 moves there, which takes a few minutes over a network.
 
+A search that keeps only its newest moves (after **Free Disk and
+Continue**, or with **Keep only the newest moves from the first move**)
+reads them all at every move, so none goes there while the cache folder's
+disk has room. When that disk has no room for the next move, the search
+stops, saved, and the Solver's **Cache Disk Full** offers **Keep Going
+(Slower)**: the older of those moves go there and are read there, and the
+search goes on, slower (about 1.5 to 2 times over a 1 Gb network share,
+little slower on a fast drive). **Use it when the cache disk is full**
+(**Settings ▸ Solver**, shown once an offload folder is set) does so
+without asking.
+
 - **Choose Folder…** makes a `ShapeLogic` folder in the folder you choose
   and checks at once that it can write there. A folder inside the cache
   folder is refused.
@@ -156,10 +167,6 @@ moves there, which takes a few minutes over a network.
 - How much it may take is set under **Solver ▸ Disk space**. **View ▸
   Manage Cache and Autosave Files** lists what it holds with the search it
   belongs to, and deletes them together.
-- A search that keeps only its newest moves reads all of them at every
-  move, so it moves nothing there while the cache folder's disk has room;
-  with **Solver ▸ Use it when the cache disk is full** on, the older of
-  them go there when that disk is full, and the search goes on, slower.
 - If the chosen folder can't be written when ShapeLogic starts (a disk that
   is not connected), ShapeLogic goes back to the default folder and tells
   you.

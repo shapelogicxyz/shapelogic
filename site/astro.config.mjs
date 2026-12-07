@@ -87,7 +87,7 @@ export default defineConfig({
           attrs: { target: '_blank' },
         },
         { label: 'Demo App', slug: 'docs/demo-app' },
-        { label: '8 Heart Challenge', slug: 'docs/challenge' },
+        { label: 'Sliding Challenges', slug: 'docs/challenge' },
         {
           label: 'Start here',
           items: [

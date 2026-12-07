@@ -1409,7 +1409,9 @@ reached a meeting, so each stop left its search saved.
   that is itself short (tested on pretended disks in stages 2 and 3).
   Nothing was wrong: no crash, no refusal, the moves as deep as asked.
 
-Written: decision 0054 (docs/decisions/0054-search-type-apart-from-storage.md:
+Written: decision 0055 (docs/decisions/0055-search-type-apart-from-storage.md;
+written as 0054 and renumbered when main, whose offload decision took 0054,
+was merged in:
 the model, the five answers, Free Disk and Continue, the offers, the
 fixtures' and Board 1's measurements); the guide (puzzle-types/sliding.md's
 disk stop and "Which search to use", solver-tab.md's Relaxed puzzle box,
@@ -1417,7 +1419,7 @@ Choose Search Type, parts, "When the disk fills: Free Disk and Continue",
 "Carrying a paused search on as the relaxed puzzle" and Abort's row,
 command-line.md's `--slide-efficiency` and a table from the app's types and
 storage to the options, getting-started.md's offload folder); the numbers
-changed none of it. ARCHITECTURE.md: decision 0054 in the rules and in
+changed none of it. ARCHITECTURE.md: decision 0055 in the rules and in
 place of this plan's links; the session's Abort rules in a switch's words.
 This plan moved to docs/PLAN_FINISHED/ and the links to it fixed.
 

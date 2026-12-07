@@ -130,4 +130,43 @@ struct PlayReplay {
                                             std::span<const PlayMove> moves,
                                             const PlayRules& rules);
 
+/// One length of a push: how far the dragged group goes, and the moves that
+/// take it there.
+struct PlayPushLength {
+  /// How far the dragged group moves, in cells.
+  int by = 0;
+  /// One move per unit pushed, front unit first and the dragged group's
+  /// last: each one move as playReach has them, made one after another.
+  std::vector<PlayMove> moves;
+  /// For each move, the position after it is the goal.
+  std::vector<bool> solved;
+};
+
+/// What a push of a group in one direction can do.
+struct PlayPush {
+  /// Each length past the group's straight free run, nearest first, up to
+  /// the first that cannot be pushed.
+  std::vector<PlayPushLength> lengths;
+  /// Why the length after the last one cannot be pushed.
+  std::string refused;
+};
+
+/// The pushes of the group `movers` of the position `places` in
+/// `direction`, one step in the layer: past the last cell the group can
+/// reach in a straight line, it moves the pieces in its way ahead of it, in
+/// that direction only. A push is one move per unit pushed: a piece alone,
+/// or with nested slides a group the search moves as one (pieces each of
+/// which needs the other to move first, inside one such group, become that
+/// group; a group whose pieces all move by one distance is carried as one
+/// move). Each unit moves by the push's length less the gaps behind it; the
+/// lengths end where a piece would be pushed into a wall, or where the
+/// pieces are interlocked so that no order of one move each makes the push.
+/// Vertical moves play no part. InvalidArgument when the places are no
+/// position of the problem, `movers` is no group that moves as one there,
+/// or the direction is not one step in the layer.
+[[nodiscard]] Result<PlayPush> playPush(const Puzzle& puzzle, const Problem& problem,
+                                        std::span<const TrayCell> places,
+                                        std::span<const unsigned int> movers,
+                                        const SlideShift& direction, const PlayRules& rules);
+
 }  // namespace sl::sliding

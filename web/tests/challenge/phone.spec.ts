@@ -195,6 +195,15 @@ test('held sideways on a small phone the goal is in the menu, beside its buttons
   const dialog = page.locator('#chMenu');
   await expect(dialog).toBeVisible();
   await expect(dialog.locator('#chGoalBoard .pl-piece')).toHaveCount(20);
+  // the goal is drawn again once the open menu gives it its room: measured when it has settled
+  await expect
+    .poll(async () => {
+      const a = await page.locator('#chGoalBoard svg').boundingBox();
+      await page.waitForTimeout(100);
+      const b = await page.locator('#chGoalBoard svg').boundingBox();
+      return a !== null && b !== null && a.width === b.width;
+    })
+    .toBe(true);
   const goal = await box(page, '#chGoalBoard svg');
   const restart = await box(page, '#chRestart');
   expect(goal.x).toBeGreaterThan(restart.x + restart.width);

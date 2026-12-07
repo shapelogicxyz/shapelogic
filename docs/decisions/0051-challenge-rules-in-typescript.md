@@ -1,9 +1,13 @@
 # 0051: The challenge's play rules in TypeScript
 
-**Status:** accepted; `web/src/challenge/rules/board.ts` (`boardOf`,
+**Status:** accepted; amended 2026-12-05 (a push of a row, below) and
+2026-12-06 (nested slides off, below);
+`web/src/challenge/rules/board.ts` (`boardOf`,
 `positionOf`, `startPosition`, `movePieces`, `isGoalPosition`),
 `web/src/challenge/rules/play.ts` (`reach`, `checkMove`, `isGoal`, `replay`,
-`reachAt`, `checkMoveAt`, `replayFrom`, `nestedGroup`, `REFUSALS`),
+`reachAt`, `checkMoveAt`, `replayFrom`, `nestedGroup`, `REFUSALS`, `push`,
+`pushAt`, `PUSH_REFUSALS`), `web/src/challenge/host.ts` and
+`web/src/challenge/page.ts` (the push on the page),
 `web/src/challenge/snapshot.ts` and `web/tools/challenge-snapshot.ts` (what
 a snapshot can hold), `web/tests/engine/challenge-parity.test.ts`,
 `web/tests/unit/challenge/rules.test.ts`, `web/tests/helpers/pictures.ts`,
@@ -85,8 +89,8 @@ and the same for three mutations of it: a wrong shift, a group without a
 nested piece, a move through a piece. Some games start from the goal, the
 copies either way round, so the verdicts are not all "no". It plays:
 
-- the three boards of 8 Heart and the test challenge, ten games each (five
-  each on the boards below);
+- every challenge board, ten games each (five each on the boards below):
+  since 2026-12-06 also Kuroko & Dairu, Climb Pro and Runaway;
 - Board 1 with the goal of one Hole taken off (a shape with fewer goals
   than copies);
 - eight sliding fixtures a snapshot can hold, with nested slides on: the
@@ -149,3 +153,87 @@ test that fails the next front-end run after a drift. The app itself
   every entry of the rules off at every read of its arguments and compares
   what the rules answer afterwards. The replay costs what it did (12.2 ms
   for the 20,000 moves).
+
+## Amendment (2026-12-05): a push of a row
+
+The Play tab gained a push (docs/PLAN_REVIEW/SLIDE-PUSH-PLAN.md, the
+engine's `sliding.playPush`): a straight drag past a group's last stop
+moves the pieces in its way ahead of it, one move per unit pushed, each
+length's moves front unit first. The user chose to have it on the
+challenge page too (the plan's open point 5), so the port grew it:
+
+- `pushAt` (`push` of places) is `playPush` and its `Pusher` read from
+  `sliding_play.cpp`, within the subset (one layer, whole nesting): the
+  units (the dragged group, every other piece alone), the distance rule
+  repeated to a fixed point, a wall in any unit's way ending the lengths,
+  the greedy order (groups of several pieces before pieces alone, a group
+  only while it still moves as one, then the pieces' order), a cycle of
+  waiting units made the smallest group where the push starts that holds
+  it, groups moving by one distance carried as one move. Its refusals are
+  the engine's word for word (`PUSH_REFUSALS`): a length pushed into a
+  wall or interlocked ends the lengths; movers that name no pieces, are no
+  group, or a direction that is no step in the layer are a RangeError, as
+  the engine's `invalid_argument`. It gives no `solved` marks, as `reach`
+  gives none: the page asks the goal after each move. It works on copies
+  of the position and marks the scratch only through `nestedGroup`'s
+  stamps, and the unit test's cut-off check covers it.
+- The page offers it always (no Push Rows button): `challengeHost` answers
+  `pushes` from `push` and hands `pushed` moves to the page, which logs
+  them as k move actions made at one moment (`actAll`); a move that gives
+  the goal ends the game, so the moves after it are not made.
+- The record, `verify` and the Worker are unchanged, and the Worker never
+  pushes: a push is plain moves in the log. `progress.ts`'s `act` already
+  logs each move at least `MIN_MOVE_MS` (100 ms) after the action before
+  it, which is exactly the Worker's `too_fast` floor, so k moves at one
+  moment are logged 100 ms apart and accepted; the logged times then run
+  ahead of the clock by (k − 1) × 100 ms until the player pauses, which a
+  timed solve's 5 s of slack (decision 0052) absorbs unless some 50 pushed
+  moves come without a pause. `npm run cpu` need not run again: what a
+  record costs the Worker did not change.
+- The parity test pushes too: at every step of every game, two pieces
+  chosen by a generator of their own (so the games are the ones they
+  were), with each group the engine gives them, each of the four ways,
+  are pushed by the port and by `sliding.playPush`, and must agree on
+  every length, its moves (movers in order, shifts) and the refusal, and
+  each move's goal verdict with the engine's `solved` mark; refusals of
+  what is no push are compared word for word. In `just app-test` that is
+  205,696 pushes, 34,533 lengths and 63,345 moves, among them 10,811
+  lengths whose pieces move different distances, 23,604 moves of a group
+  (carried, or a cycle made one), 3,476 moves that give the goal, and 83
+  pushes refused as interlocked (the chain picture, the nested test
+  fixture and three of the fuzz fixtures).
+  The unit test has the engine's hand cases of `[push]` within the subset.
+  The parity test takes about 14 s more for it (32 s alone).
+
+## Amendment (2026-12-06): nested slides off
+
+The user asked for more of Minoru Abe's puzzles on the site: Kuroko &
+Dairu, Climb Pro 12, 15 and 24, and Runaway. Every problem of Kuroko &
+Dairu and of Climb Pro is saved with nested slides off, and the snapshot
+tool refused them for that alone. Turning nested slides on in the shipped
+files would have changed the puzzles' rules, so the port grew the case
+instead, as the Consequences above allow:
+
+- The snapshot keeps the problem's own setting (`SnapshotRules.nestedSlides`
+  is a boolean; partial nesting and vertical moves are still refused).
+- `boardOf` keeps no holes in a piece's outline when nested slides are off,
+  as the engine's `PlayBoard::place` keeps no outline (`nested ?
+  outlineOf(v) : Cell3List()`). `nestedGroup` then finds every piece
+  alone, so `reachAt` gives the piece alone and no group (`playMovers`),
+  `checkMoveAt` refuses a move of several pieces as no group
+  (`movesAsOne`), and a push carries no group and makes no cycle one
+  (`Pusher::carry` returns at once, and no start set holds two pieces):
+  pieces that wait on each other are refused as interlocked. Nothing else
+  of the rules reads the setting.
+- None of Kuroko & Dairu's or Climb Pro's pieces has a pocket, so on those
+  boards the play is the same either way; the setting is kept as the file
+  has it all the same, and the moves file of a solve carries it.
+- The parity test asks the engine with each subject's own rules, plays the
+  eleven new boards as every challenge board is played, and plays two
+  fixtures with pockets without nested slides
+  (`test_sliding_nested.xmpuzzle`, `slide_wide_keys.xmpuzzle`), where the
+  difference shows: 22 pushes refused as interlocked on the first, agreed
+  with the engine. A nested-off board must make no move or push of several
+  pieces. The unit test has the cup and its piece without nested slides.
+- The challenge records, `verify` and the Worker are unchanged; the Worker
+  bundles the new snapshots (it must be deployed again for the new boards).

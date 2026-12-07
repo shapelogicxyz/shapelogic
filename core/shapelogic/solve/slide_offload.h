@@ -34,7 +34,7 @@ namespace sl::sliding::detail {
 inline constexpr std::string_view kPartialSuffix = ".partial";
 
 /// What a reader of a window's level in the offload folder brings in at a
-/// time, at the least (decision 0051): such a level is read in key order,
+/// time, at the least (decision 0054): such a level is read in key order,
 /// once a level, by each merge thread over its range, so pieces this large
 /// make every read a sequential one over a network share, whose small
 /// random reads cost a round trip each (19 ms over the user's NAS).
@@ -65,7 +65,7 @@ Result<std::uint64_t> offloadCopy(const std::filesystem::path& from,
 /// cores that are free. The search hands it jobs and takes what is done
 /// (take), between two levels; it never touches the search's sets, only
 /// paths. It also deletes files there (remove), before any copy: a window's
-/// level that has left the window (decision 0051), whose file a network
+/// level that has left the window (decision 0054), whose file a network
 /// share may take a while to let go of. Destroyed, it stops the copy under
 /// way (its partial file goes) and drops the jobs left.
 class OffloadMover {

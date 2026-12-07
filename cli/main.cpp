@@ -578,7 +578,7 @@ struct JsonTotals {
   std::string slideReason;
   bool slideSaved = false;
   // The switches that would let a search stopped for the disk go on with
-  // an offload folder (decision 0051); empty when they would not.
+  // an offload folder (decision 0054); empty when they would not.
   std::string slideOffload;
   // Of such a search that keeps every level: what Free Disk and Continue
   // would do, keeping its puzzle and as the relaxed puzzle, as JSON with
@@ -1438,7 +1438,7 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
             }
             if (search.outcome == sl::sliding::SlideOutcome::Disk) {
               slideCutReason = search.error;
-              // the offload folder would let it go on (decision 0051): the
+              // the offload folder would let it go on (decision 0054): the
               // switches to carry it on with
               slideOffloadHint.clear();
               if (search.diskStop && search.diskStop->offloadHelps) {
@@ -1731,7 +1731,7 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
     if (json.slideCut > 0) {
       std::printf(",\"cut\":%u,\"reason\":\"%s\",\"saved\":%s", json.slideCut,
                   jsonText(json.slideReason).c_str(), json.slideSaved ? "true" : "false");
-      // the switches that would let it go on with an offload folder (decision 0051)
+      // the switches that would let it go on with an offload folder (decision 0054)
       if (!json.slideOffload.empty()) {
         std::printf(",\"offload\":\"%s\"", jsonText(json.slideOffload).c_str());
       }

@@ -28,6 +28,224 @@
       "bytes": 42156,
       "sha256": "ad6b0058ad796eaf5a8f9878db8fbe60afb632c48c8b6e55c6f5c75403ac786b",
       "look": "09c514d0e3ad31d3c2c28d60286b5228b214e672c817698b8c5dbcfbc5eb49ab"
+    },
+    {
+      "challenge": "kuroko-dairu",
+      "src": "/challenge/puzzles/kuroko-dairu-v1/goals/kuroko-dairu.webp",
+      "width": 800,
+      "height": 591,
+      "bytes": 55990,
+      "sha256": "1774d9bcf5ba4f62c4fe4af94c1efe23136a605ca46da557b395e358cd2687ab",
+      "look": "965c4c4f4569ae4027882786f8e832c26b80288fc03e0b9ecd7da67409a25d3f"
+    },
+    {
+      "challenge": "climb12-b1",
+      "src": "/challenge/puzzles/climb-pro-v1/goals/climb12-b1.webp",
+      "width": 800,
+      "height": 940,
+      "bytes": 32088,
+      "sha256": "5599841848d4c11eeee7f2ac97fa88a8f9e44aaafd000a26f006d249335b9aa6",
+      "look": "a3c9eb062821ba7ec4547acb08e0195c00cc05ab5ffc5cdbbcb256d5c2f6ba6b"
+    },
+    {
+      "challenge": "climb12-b2",
+      "src": "/challenge/puzzles/climb-pro-v1/goals/climb12-b2.webp",
+      "width": 800,
+      "height": 940,
+      "bytes": 32088,
+      "sha256": "5599841848d4c11eeee7f2ac97fa88a8f9e44aaafd000a26f006d249335b9aa6",
+      "look": "a3c9eb062821ba7ec4547acb08e0195c00cc05ab5ffc5cdbbcb256d5c2f6ba6b"
+    },
+    {
+      "challenge": "climb12-b3",
+      "src": "/challenge/puzzles/climb-pro-v1/goals/climb12-b3.webp",
+      "width": 800,
+      "height": 940,
+      "bytes": 32088,
+      "sha256": "5599841848d4c11eeee7f2ac97fa88a8f9e44aaafd000a26f006d249335b9aa6",
+      "look": "a3c9eb062821ba7ec4547acb08e0195c00cc05ab5ffc5cdbbcb256d5c2f6ba6b"
+    },
+    {
+      "challenge": "climb12-b4",
+      "src": "/challenge/puzzles/climb-pro-v1/goals/climb12-b4.webp",
+      "width": 800,
+      "height": 940,
+      "bytes": 32088,
+      "sha256": "5599841848d4c11eeee7f2ac97fa88a8f9e44aaafd000a26f006d249335b9aa6",
+      "look": "a3c9eb062821ba7ec4547acb08e0195c00cc05ab5ffc5cdbbcb256d5c2f6ba6b"
+    },
+    {
+      "challenge": "climb15-b1",
+      "src": "/challenge/puzzles/climb-pro-v1/goals/climb15-b1.webp",
+      "width": 800,
+      "height": 1219,
+      "bytes": 43922,
+      "sha256": "aaed74ad5dc6937e2b968275c309ca6c5cf87a1d85e2582bea5be5bab7c2d129",
+      "look": "a3c9eb062821ba7ec4547acb08e0195c00cc05ab5ffc5cdbbcb256d5c2f6ba6b"
+    },
+    {
+      "challenge": "climb15-b2",
+      "src": "/challenge/puzzles/climb-pro-v1/goals/climb15-b2.webp",
+      "width": 800,
+      "height": 1219,
+      "bytes": 43922,
+      "sha256": "aaed74ad5dc6937e2b968275c309ca6c5cf87a1d85e2582bea5be5bab7c2d129",
+      "look": "a3c9eb062821ba7ec4547acb08e0195c00cc05ab5ffc5cdbbcb256d5c2f6ba6b"
+    },
+    {
+      "challenge": "climb15-b3",
+      "src": "/challenge/puzzles/climb-pro-v1/goals/climb15-b3.webp",
+      "width": 800,
+      "height": 1219,
+      "bytes": 43922,
+      "sha256": "aaed74ad5dc6937e2b968275c309ca6c5cf87a1d85e2582bea5be5bab7c2d129",
+      "look": "a3c9eb062821ba7ec4547acb08e0195c00cc05ab5ffc5cdbbcb256d5c2f6ba6b"
+    },
+    {
+      "challenge": "climb15-b4",
+      "src": "/challenge/puzzles/climb-pro-v1/goals/climb15-b4.webp",
+      "width": 800,
+      "height": 1219,
+      "bytes": 43922,
+      "sha256": "aaed74ad5dc6937e2b968275c309ca6c5cf87a1d85e2582bea5be5bab7c2d129",
+      "look": "a3c9eb062821ba7ec4547acb08e0195c00cc05ab5ffc5cdbbcb256d5c2f6ba6b"
+    },
+    {
+      "challenge": "climb24",
+      "src": "/challenge/puzzles/climb-pro-v1/goals/climb24.webp",
+      "width": 800,
+      "height": 1112,
+      "bytes": 61898,
+      "sha256": "1ede0b477df25ca864ef7631361dcf324899e6d78bef7260a2251d61e43e136e",
+      "look": "a3c9eb062821ba7ec4547acb08e0195c00cc05ab5ffc5cdbbcb256d5c2f6ba6b"
+    },
+    {
+      "challenge": "runaway",
+      "src": "/challenge/puzzles/runaway-v1/goals/runaway.webp",
+      "width": 800,
+      "height": 450,
+      "bytes": 51790,
+      "sha256": "a53211b69efc572332db0fc137e8b7bba47677001ef09e66b92dacf5e09efc30",
+      "look": "ce1531744d7a1f7aa644a5658aea67ec5e1c00b5972811f580901a760905d320"
+    },
+    {
+      "challenge": "puzzle-abc",
+      "src": "/challenge/puzzles/puzzle-abc-v1/goals/puzzle-abc.webp",
+      "width": 800,
+      "height": 913,
+      "bytes": 39992,
+      "sha256": "2eafa920f06f64ba494e92aaadac3651718cefcc1f937a0c851553a024ed8b98",
+      "look": "d2658375994a0c38f0bcb5749ec7f8fdf023bf8e0ca4cdd987f4eb476d1d3aca"
+    }
+  ],
+  "starts": [
+    {
+      "challenge": "kuroko-dairu",
+      "src": "/challenge/puzzles/kuroko-dairu-v1/starts/kuroko-dairu.webp",
+      "width": 800,
+      "height": 590,
+      "bytes": 56456,
+      "sha256": "013609e74c9282099f05a6c751c200e3b3bde0967d9e232ea7bac50bf1120af5",
+      "look": "965c4c4f4569ae4027882786f8e832c26b80288fc03e0b9ecd7da67409a25d3f"
+    },
+    {
+      "challenge": "climb12-b1",
+      "src": "/challenge/puzzles/climb-pro-v1/starts/climb12-b1.webp",
+      "width": 800,
+      "height": 942,
+      "bytes": 23308,
+      "sha256": "a1d919b4898f9f522515c335e5b8853185517358ecd62713958ba75f5a679670",
+      "look": "a3c9eb062821ba7ec4547acb08e0195c00cc05ab5ffc5cdbbcb256d5c2f6ba6b"
+    },
+    {
+      "challenge": "climb12-b2",
+      "src": "/challenge/puzzles/climb-pro-v1/starts/climb12-b2.webp",
+      "width": 800,
+      "height": 942,
+      "bytes": 23292,
+      "sha256": "71e4c183bdde888e7e5fc5a079bbc8a72ca25555dabfdb54252ba13a7fbdc903",
+      "look": "a3c9eb062821ba7ec4547acb08e0195c00cc05ab5ffc5cdbbcb256d5c2f6ba6b"
+    },
+    {
+      "challenge": "climb12-b3",
+      "src": "/challenge/puzzles/climb-pro-v1/starts/climb12-b3.webp",
+      "width": 800,
+      "height": 942,
+      "bytes": 23662,
+      "sha256": "b62055bf8dfe5fc31f5df9426ca1e012310882d7c5c40cc1b18bc0c47266a493",
+      "look": "a3c9eb062821ba7ec4547acb08e0195c00cc05ab5ffc5cdbbcb256d5c2f6ba6b"
+    },
+    {
+      "challenge": "climb12-b4",
+      "src": "/challenge/puzzles/climb-pro-v1/starts/climb12-b4.webp",
+      "width": 800,
+      "height": 942,
+      "bytes": 23262,
+      "sha256": "73495257b814acf4b833b3dc5102582784ff06e1fee48186a4c85f0f6fe54113",
+      "look": "a3c9eb062821ba7ec4547acb08e0195c00cc05ab5ffc5cdbbcb256d5c2f6ba6b"
+    },
+    {
+      "challenge": "climb15-b1",
+      "src": "/challenge/puzzles/climb-pro-v1/starts/climb15-b1.webp",
+      "width": 800,
+      "height": 1222,
+      "bytes": 28464,
+      "sha256": "555f1f0879a433d0ad02722ebcdae7e5b1425e62bb2e7901eef6f2528440c6f7",
+      "look": "a3c9eb062821ba7ec4547acb08e0195c00cc05ab5ffc5cdbbcb256d5c2f6ba6b"
+    },
+    {
+      "challenge": "climb15-b2",
+      "src": "/challenge/puzzles/climb-pro-v1/starts/climb15-b2.webp",
+      "width": 800,
+      "height": 1222,
+      "bytes": 28810,
+      "sha256": "d0e20c07d3d03a58d4c040fb402b2541a5456676639fdbf69e7e1cb59b4903c3",
+      "look": "a3c9eb062821ba7ec4547acb08e0195c00cc05ab5ffc5cdbbcb256d5c2f6ba6b"
+    },
+    {
+      "challenge": "climb15-b3",
+      "src": "/challenge/puzzles/climb-pro-v1/starts/climb15-b3.webp",
+      "width": 800,
+      "height": 1222,
+      "bytes": 28460,
+      "sha256": "c259a32630d3b52bdbc2a874e4b7ec742198f76a7bb3b7f20a000500ea00f1ee",
+      "look": "a3c9eb062821ba7ec4547acb08e0195c00cc05ab5ffc5cdbbcb256d5c2f6ba6b"
+    },
+    {
+      "challenge": "climb15-b4",
+      "src": "/challenge/puzzles/climb-pro-v1/starts/climb15-b4.webp",
+      "width": 800,
+      "height": 1222,
+      "bytes": 28660,
+      "sha256": "ceaf7a820daf62bf7232188552843099dc7d58302160d7c8df0ec8a1428c19b8",
+      "look": "a3c9eb062821ba7ec4547acb08e0195c00cc05ab5ffc5cdbbcb256d5c2f6ba6b"
+    },
+    {
+      "challenge": "climb24",
+      "src": "/challenge/puzzles/climb-pro-v1/starts/climb24.webp",
+      "width": 800,
+      "height": 1111,
+      "bytes": 31848,
+      "sha256": "cd0383d9651f4284e238f49a9eebb0944900b4638174541eafaeb233acdbd202",
+      "look": "a3c9eb062821ba7ec4547acb08e0195c00cc05ab5ffc5cdbbcb256d5c2f6ba6b"
+    },
+    {
+      "challenge": "runaway",
+      "src": "/challenge/puzzles/runaway-v1/starts/runaway.webp",
+      "width": 800,
+      "height": 447,
+      "bytes": 52820,
+      "sha256": "a70485e3859ee5694dcb5ecc6de8b986c2d50b387529916022776cf5728ef686",
+      "look": "ce1531744d7a1f7aa644a5658aea67ec5e1c00b5972811f580901a760905d320"
+    },
+    {
+      "challenge": "puzzle-abc",
+      "src": "/challenge/puzzles/puzzle-abc-v1/starts/puzzle-abc.webp",
+      "width": 800,
+      "height": 912,
+      "bytes": 41234,
+      "sha256": "84602a39bef44e16ba961cbe46bdeeaa6dcbaf2e2c70b6c80ac686165a878d6c",
+      "look": "d2658375994a0c38f0bcb5749ec7f8fdf023bf8e0ca4cdd987f4eb476d1d3aca"
     }
   ]
 }

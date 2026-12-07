@@ -7,12 +7,14 @@
 // broken picture, no failed request), the logo's border picture on the
 // tray, no names, no goal outlines or tint, no lines between the floor's
 // cells, no Carry button; the header line centered; the game's buttons at
-// the board's top right, one column, in their order, no clock; Show goal
+// the board's top right, one column, in their order, no clock (the goal,
+// shown at first, hidden); Show goal
 // puts them in columns of three (a seventh would start a third) and the finished tray
 // under them, about a third of the width with a gap; Hide goal takes it
 // away. A phone's screen is phone.spec.ts's.
 // With the goal shown a game of the test challenge carries with Shift and
-// is recorded by the specs' API as before.
+// is recorded by the specs' API as before. Climb Pro's boards, in trays
+// of three sizes, each draw their own tray's floor and border.
 
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
@@ -134,6 +136,9 @@ test.describe('8 Heart in its look', () => {
     await page.setViewportSize({ width: 1400, height: 900 });
     await page.goto('/challenge/play/?c=heart8-b1');
     await expect(page.locator('#chBoard .pl-piece')).toHaveCount(20);
+    // the goal is shown at first: hidden, the buttons are one column
+    await page.locator('#chGoal').click();
+    await expect(page.locator('#chGoalFrame')).toBeHidden();
     // the link, the title and the credit on one line, twice their first size, centered as one
     const back = await box(page, '.ch-top .ch-back');
     const title = await box(page, '#chTitle');
@@ -170,9 +175,23 @@ test.describe('8 Heart in its look', () => {
     const bad = failures(page);
     await page.goto('/challenge/play/?c=heart8-b1');
     await expect(page.locator('#chBoard .pl-piece')).toHaveCount(20);
+    // shown at first; hidden, the board as wide as it gets
+    await expect(page.locator('#chGoalFrame')).toBeVisible();
+    await expect(page.locator('#chGoal')).toHaveText('Hide goal');
+    await page.locator('#chGoal').click();
+    await expect(page.locator('#chGoalFrame')).toBeHidden();
+    await expect(page.locator('#chGoal')).toHaveText('Show goal');
+    await expect(page.locator('#chGoal')).toHaveAttribute('aria-expanded', 'false');
+    // the board drawn again in its wider room: measured once it has settled
+    await expect
+      .poll(async () => {
+        const a = (await box(page, '#chBoard svg')).width;
+        await page.waitForTimeout(100);
+        return a === (await box(page, '#chBoard svg')).width;
+      })
+      .toBe(true);
     const before = await box(page, '#chBoard svg');
     const all = (await box(page, '#chBoards')).width;
-    await expect(page.locator('#chGoalFrame')).toBeHidden();
     await page.locator('#chGoal').click();
     await expect(page.locator('#chGoal')).toHaveAttribute('aria-expanded', 'true');
     await expect(page.locator('#chGoal')).toHaveText('Hide goal');
@@ -253,6 +272,42 @@ test.describe('8 Heart in its look', () => {
   });
 });
 
+test.describe("Climb Pro's trays", () => {
+  test.beforeEach(async ({ context }) => {
+    await context.route('**/v1/**', (route) => route.abort());
+  });
+
+  test("each board's tray in its own floor and border, the picture cropped to its size", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1400, height: 900 });
+    const bad = failures(page);
+    for (const [id, tray] of [
+      ['climb12-b2', 'tray'],
+      ['climb15-b1', 'tray-5x8'],
+      ['climb24', 'tray-7x10'],
+    ] as const) {
+      await page.goto(`/challenge/play/?c=${id}`);
+      await expect(page.locator('#chBoard .pl-picture image')).toHaveAttribute(
+        'href',
+        `/challenge/puzzles/climb-pro-v1/${tray}-floor.webp`,
+      );
+      await expect(page.locator('#chBoard .pl-borderpic image')).toHaveAttribute(
+        'href',
+        `/challenge/puzzles/climb-pro-v1/${tray}-border.webp`,
+      );
+      // the goal's board is the same tray's
+      await expect(page.locator('#chGoalBoard .pl-picture image')).toHaveAttribute(
+        'href',
+        `/challenge/puzzles/climb-pro-v1/${tray}-floor.webp`,
+      );
+      await page.waitForLoadState('networkidle');
+      expect((await brokenPictures(page, '#chBoard')).broken, id).toEqual([]);
+    }
+    expect(bad).toEqual([]);
+  });
+});
+
 test('with the goal shown, a game that carries with Shift is recorded as before', async ({
   page,
   request,
@@ -261,7 +316,7 @@ test('with the goal shown, a game that carries with Shift is recorded as before'
   page.on('pageerror', (e) => errors.push(e.message));
   await page.goto('/challenge/play/?c=test-nested');
   await expect(page.locator('#chBoard .pl-piece')).toHaveCount(5);
-  await page.locator('#chGoal').click();
+  // the goal is shown from the start
   await expect(page.locator('#chGoalBoard .pl-piece')).toHaveCount(5);
   // the board drawn again in its narrower room (its ResizeObserver's, two frames on at most)
   await page.evaluate(

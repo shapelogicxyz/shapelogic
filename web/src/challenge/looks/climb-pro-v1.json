@@ -1,0 +1,177 @@
+{
+  "format": "shapelogic-challenge-look",
+  "version": 1,
+  "puzzle": "climb-pro-v1-f1a37edbcf4f31cb",
+  "name": "climb-pro-v1",
+  "source": "tmp/Abe-ClimbPro Series.xmpuzzle",
+  "sourceSha256": "9c0213a6d13800385dcf59c5fe67d93f48336eb535b1ab7779d7f71bd4e19b81",
+  "base": "/challenge/puzzles/climb-pro-v1/",
+  "shapes": [],
+  "floor": {
+    "file": "tray-floor.webp",
+    "sha256": "6fc8b1f87ce2a803429cdb51d8c8acddf53cc2446b650c51c817c090d89f682e",
+    "bytes": 9750,
+    "width": 200,
+    "height": 240,
+    "fit": "crop",
+    "box": [
+      0,
+      0,
+      5,
+      6
+    ],
+    "turn": 0
+  },
+  "border": {
+    "round": true,
+    "material": "smooth",
+    "color": null,
+    "thickness": 0,
+    "picture": {
+      "file": "tray-border.webp",
+      "sha256": "8b199a1d27ea6064c07c3c647fe6e0dec488f8c226923c4279d4168cd7f3ca3a",
+      "bytes": 2876,
+      "width": 311,
+      "height": 367,
+      "fit": "crop",
+      "box": [
+        0,
+        0,
+        5,
+        6
+      ],
+      "turn": 0
+    }
+  },
+  "trays": [
+    {
+      "problems": [
+        "c32164127fe4426e",
+        "78f9bd6dce9f3caf",
+        "fa522e1575b8e3bb",
+        "3a43b12d479a85ad"
+      ],
+      "floor": {
+        "file": "tray-floor.webp",
+        "sha256": "6fc8b1f87ce2a803429cdb51d8c8acddf53cc2446b650c51c817c090d89f682e",
+        "bytes": 9750,
+        "width": 200,
+        "height": 240,
+        "fit": "crop",
+        "box": [
+          0,
+          0,
+          5,
+          6
+        ],
+        "turn": 0
+      },
+      "border": {
+        "round": true,
+        "material": "smooth",
+        "color": null,
+        "thickness": 0,
+        "picture": {
+          "file": "tray-border.webp",
+          "sha256": "8b199a1d27ea6064c07c3c647fe6e0dec488f8c226923c4279d4168cd7f3ca3a",
+          "bytes": 2876,
+          "width": 311,
+          "height": 367,
+          "fit": "crop",
+          "box": [
+            0,
+            0,
+            5,
+            6
+          ],
+          "turn": 0
+        }
+      }
+    },
+    {
+      "problems": [
+        "7ba57bf4a04d3226",
+        "148d0a4a23987227",
+        "e5a8000028825ae4",
+        "406ea1d7f999c505"
+      ],
+      "floor": {
+        "file": "tray-5x8-floor.webp",
+        "sha256": "d0d206fa56cc0d6794564bd6181e7f2022c101e602b6194d90d087b75acdd0dc",
+        "bytes": 13368,
+        "width": 200,
+        "height": 320,
+        "fit": "crop",
+        "box": [
+          0,
+          0,
+          5,
+          8
+        ],
+        "turn": 0
+      },
+      "border": {
+        "round": true,
+        "material": "smooth",
+        "color": null,
+        "thickness": 0,
+        "picture": {
+          "file": "tray-5x8-border.webp",
+          "sha256": "a506aa76fea8fd7254cc9cfb498336417aeb5a18504afe342ce2a688420ff3bc",
+          "bytes": 3722,
+          "width": 311,
+          "height": 479,
+          "fit": "crop",
+          "box": [
+            0,
+            0,
+            5,
+            8
+          ],
+          "turn": 0
+        }
+      }
+    },
+    {
+      "problems": [
+        "42dcb7053de5bb96"
+      ],
+      "floor": {
+        "file": "tray-7x10-floor.webp",
+        "sha256": "225eb888c57b896c08d812aa8dd98d9e06bd0a96d9fa4fb73d1b76d824e2b783",
+        "bytes": 27726,
+        "width": 280,
+        "height": 400,
+        "fit": "crop",
+        "box": [
+          0,
+          0,
+          7,
+          10
+        ],
+        "turn": 0
+      },
+      "border": {
+        "round": true,
+        "material": "smooth",
+        "color": null,
+        "thickness": 0,
+        "picture": {
+          "file": "tray-7x10-border.webp",
+          "sha256": "ae4ff79bb38b7ccfee5811f6bdb2055aba5b9f58eb7c1c701c9593b3f549beac",
+          "bytes": 5952,
+          "width": 423,
+          "height": 591,
+          "fit": "crop",
+          "box": [
+            0,
+            0,
+            7,
+            10
+          ],
+          "turn": 0
+        }
+      }
+    }
+  ]
+}

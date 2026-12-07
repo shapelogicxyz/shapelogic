@@ -4,3 +4,7 @@
 .tborder .tbcolor{display:flex;align-items:center;gap:6px;flex:none}
 .tborder .tbsw{width:26px;height:26px;border-radius:6px;border:1px solid var(--line2);cursor:pointer;padding:0;flex:none}
 .tborder .tbsw:hover{border-color:var(--accent)}
+/* a little air above each setting under Show tray border (Corners, Color, Material, Thickness, Voxels) */
+.tborder .row2+.row2{margin-top:8px}
+.tborder .tbtitle input{flex:1;min-width:0;height:calc(28px + var(--fh));border:1px solid var(--line2);border-radius:6px;background:var(--panel);color:var(--text);font:inherit;padding:0 8px}
+.tborder .tbtitle input:focus{outline:none;border-color:var(--accent)}

@@ -17,7 +17,7 @@ import { describe, expect, it } from 'vitest';
 
 import { CHALLENGES, SNAPSHOTS } from '../../../src/challenge/challenges.ts';
 import goals from '../../../src/challenge/goals.json' with { type: 'json' };
-import { lookFiles, lookOf, LOOKS } from '../../../src/challenge/look.ts';
+import { lookFiles, lookOf, LOOKS, trayLook } from '../../../src/challenge/look.ts';
 import { puzzleVersion } from '../../../src/challenge/snapshot.ts';
 import {
   LOOK_BUDGET,
@@ -49,14 +49,32 @@ describe('the looks', () => {
       const snap = SNAPSHOTS.find((s) => puzzleVersion(s) === look.puzzle);
       expect(snap?.puzzle).toBe(look.name);
       expect(CHALLENGES.some((c) => c.puzzle === look.puzzle)).toBe(true);
-      for (const p of snap?.problems ?? []) {
-        for (const piece of p.pieces) {
-          const s = look.shapes.find((x) => x.shape === piece.shape);
-          expect(s?.name, `shape ${String(piece.shape)}`).toBe(piece.name);
-        }
+      // every piece in its picture, but Climb Pro's, whose pictures are only its trays'
+      const pieces = (snap?.problems ?? []).flatMap((p) => p.pieces);
+      if (look.name === 'climb-pro-v1') {
+        expect(look.shapes).toEqual([]);
+        expect(look.trays).toHaveLength(3);
       }
-      expect(look.floor).not.toBeNull();
-      expect(look.border?.picture).not.toBeNull();
+      for (const piece of look.name === 'climb-pro-v1' ? [] : pieces) {
+        const s = look.shapes.find((x) => x.shape === piece.shape);
+        expect(s?.name, `shape ${String(piece.shape)}`).toBe(piece.name);
+      }
+      for (const s of look.shapes) {
+        expect(pieces.find((q) => q.shape === s.shape)?.name).toBe(s.name);
+      }
+      expect(lookFiles(look).length).toBeGreaterThan(0);
+      // 8 Heart's tray has a floor picture and a border with its logo
+      if (look.name === 'heart8-v1') {
+        expect(look.floor).not.toBeNull();
+        expect(look.border?.picture).not.toBeNull();
+      }
+      // a look with trays of its own: every problem in one of them, the first's the look's own
+      if (look.trays !== undefined) {
+        const uids = look.trays.flatMap((t) => t.problems);
+        expect(uids.sort()).toEqual((snap?.problems ?? []).map((p) => p.uid).sort());
+        const first = snap?.problems[0]?.uid ?? '';
+        expect(trayLook(look, first)).toMatchObject({ floor: look.floor, border: look.border });
+      }
     },
   );
 
@@ -86,20 +104,40 @@ describe('the looks', () => {
   });
 });
 
-describe("the /challenge/ page's goal pictures", () => {
-  it('one a board, each the file goals.json names, drawn in the look as it is', () => {
-    const boards = CHALLENGES.filter((c) => c.test !== true);
-    expect(goals.goals.map((g) => g.challenge).sort()).toEqual(boards.map((c) => c.id).sort());
+describe("the /challenge/ pages' board pictures", () => {
+  const boards = CHALLENGES.filter((c) => c.test !== true);
+  // a picture of goals.json: the file it names, drawn in the look as it is, or in the
+  // pieces' colors for a version without a look (in a folder of the version's name)
+  const check = (g: (typeof goals.goals)[number], folder: string): void => {
+    const c = boards.find((x) => x.id === g.challenge);
+    expect(c, g.challenge).toBeDefined();
+    const look = lookOf(c?.puzzle ?? '');
+    const name = look?.name ?? SNAPSHOTS.find((s) => puzzleVersion(s) === c?.puzzle)?.puzzle;
+    expect(g.src).toBe(`/challenge/puzzles/${name ?? ''}/${folder}/${g.challenge}.webp`);
+    const bytes = readFileSync(resolve(ROOT, 'site/public', g.src.slice(1)));
+    expect(sha256(bytes)).toBe(g.sha256);
+    expect(bytes.length).toBe(g.bytes);
+    expect(webpSize(bytes)).toEqual([g.width, g.height]);
+    // drawn in this look: a changed look asks for `just challenge-goals`
+    expect(g.look).toBe(
+      look === undefined ? null : sha256(readFileSync(join(LOOK_DIR, `${look.name}.json`))),
+    );
+  };
+
+  it('one goal a board, each the file goals.json names, drawn in the look as it is', () => {
+    expect(goals.goals.map((g) => g.challenge)).toEqual(boards.map((c) => c.id));
     for (const g of goals.goals) {
-      const c = boards.find((x) => x.id === g.challenge);
-      const look = lookOf(c?.puzzle ?? '');
-      expect(look).toBeDefined();
-      const bytes = readFileSync(resolve(ROOT, 'site/public', g.src.slice(1)));
-      expect(sha256(bytes)).toBe(g.sha256);
-      expect(bytes.length).toBe(g.bytes);
-      expect(webpSize(bytes)).toEqual([g.width, g.height]);
-      // drawn in this look: a changed look asks for `just challenge-goals`
-      expect(g.look).toBe(sha256(readFileSync(join(LOOK_DIR, `${look?.name ?? ''}.json`))));
+      check(g, 'goals');
+    }
+  });
+
+  it('the starts it lists (the boards whose cards show them), each the file it names', () => {
+    // every Climb Pro board at least: their cards show the start (site/src/challenge-sets.ts)
+    for (const c of boards.filter((x) => x.id.startsWith('climb'))) {
+      expect(goals.starts.map((g) => g.challenge)).toContain(c.id);
+    }
+    for (const g of goals.starts) {
+      check(g, 'starts');
     }
   });
 });

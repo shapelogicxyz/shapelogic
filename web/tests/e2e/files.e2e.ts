@@ -166,7 +166,7 @@ const NEW_NAMES: Record<string, string> = {
   cairo: 'Cairo Prism',
 };
 
-test('File ▸ New on every grid: the grid chosen once, an empty clean puzzle', async () => {
+test('File ▸ New on every grid: the grid chosen once, an empty clean puzzle, shown on Shapes', async () => {
   const a = await launch();
   try {
     const { page } = a;
@@ -179,6 +179,8 @@ test('File ▸ New on every grid: the grid chosen once, an empty clean puzzle', 
     expect(grids.length).toBe(9);
     // Cancel keeps the puzzle
     await openFixture(page, 'Bermuda.xmpuzzle');
+    await page.keyboard.press('Control+3');
+    await expect(page.locator('#stage')).toHaveAttribute('data-tab', 'solver');
     await menu(page, 'new');
     expect(
       await page
@@ -215,13 +217,19 @@ test('File ▸ New on every grid: the grid chosen once, an empty clean puzzle', 
     await page.keyboard.press('Escape');
     await expect(page.locator('#newPuzzle')).toHaveCount(0);
     expect((await docOf(page)).grid).toBe('prisms');
-    for (const g of grids) {
+    // Cancel keeps the workspace too
+    await expect(page.locator('#stage')).toHaveAttribute('data-tab', 'solver');
+    for (const [i, g] of grids.entries()) {
+      // a new puzzle starts on Shapes, whichever workspace was shown
+      await page.keyboard.press(i % 2 === 0 ? 'Control+2' : 'Control+3');
+      await expect(page.locator('#stage')).not.toHaveAttribute('data-tab', 'entities');
       const gen = await page.getAttribute('#stage', 'data-generation');
       await page.keyboard.press('Control+n');
       const name = (await page.textContent(`#newPuzzle [data-grid="${g.grid}"]`)) ?? '';
       await page.click(`#newPuzzle [data-grid="${g.grid}"]`);
       await page.click('#newPuzzle [data-x="ok"]');
       await expect(page.locator('#stage')).not.toHaveAttribute('data-generation', gen ?? '');
+      await expect(page.locator('#stage')).toHaveAttribute('data-tab', 'entities');
       const snap = await docOf(page);
       expect(snap.grid).toBe(g.grid);
       expect(snap.shapes).toEqual([]);

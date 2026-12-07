@@ -80,7 +80,7 @@ constexpr std::array<char, 8> kStateMagicMetBefore = {'B', 'T', 'S', 'L', 'S', '
 // search's folder; a search with none moved is written as ever.
 constexpr std::array<char, 8> kStateMagicOffload = {'B', 'T', 'S', 'L', 'S', 'V', '0', '5'};
 // A search with a window of levels that moved some of its window's levels to
-// an offload folder because its own disk was full (decision 0051): written
+// an offload folder because its own disk was full (decision 0054): written
 // as BTSLSV03 is, then the offload folders and where each window level is
 // (each end's level before the newest and its newest, then its stored
 // levels). A name of its own, so that a build from before takes the state
@@ -431,7 +431,7 @@ std::string savedText(const SavedSearch& st) {
         .append(s.curAt != 0 ? "@" + std::to_string(s.curAt) : std::string())
         .append(", the one before ")
         .append(s.prev.empty() ? "none" : s.prev)
-        // moved to the offload folder of that number (decision 0051)
+        // moved to the offload folder of that number (decision 0054)
         .append(s.prevAt != 0 ? "@" + std::to_string(s.prevAt) : std::string())
         .append("; kept levels");
     if (s.stored.empty()) {

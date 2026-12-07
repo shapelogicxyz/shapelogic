@@ -1,0 +1,323 @@
+{
+  "format": "shapelogic-challenge-look",
+  "version": 1,
+  "puzzle": "puzzle-abc-v1-cb448bfec6eb2409",
+  "name": "puzzle-abc-v1",
+  "source": "tmp/Abe-ABC Puzzle.xmpuzzle",
+  "sourceSha256": "0415ae34bdc713ae77d3417667cadb78bd627b9c140fa8a41717c0194b44a108",
+  "base": "/challenge/puzzles/puzzle-abc-v1/",
+  "shapes": [
+    {
+      "shape": 1,
+      "name": "AB",
+      "origin": [
+        0,
+        0
+      ],
+      "picture": {
+        "file": "ab.webp",
+        "sha256": "2da402fb3565186164b187511213540f37a5084b2b3628d7cfef138af3f3352a",
+        "bytes": 1154,
+        "width": 192,
+        "height": 96,
+        "fit": "crop",
+        "box": [
+          0,
+          0,
+          2,
+          1
+        ],
+        "turn": 0
+      }
+    },
+    {
+      "shape": 2,
+      "name": "C",
+      "origin": [
+        0,
+        0
+      ],
+      "picture": {
+        "file": "c.webp",
+        "sha256": "a8d76de0f5df991857fda1562ded775a3edc4fdfa8abefd9c10e261617dca44f",
+        "bytes": 732,
+        "width": 96,
+        "height": 96,
+        "fit": "crop",
+        "box": [
+          0,
+          0,
+          1,
+          1
+        ],
+        "turn": 0
+      }
+    },
+    {
+      "shape": 3,
+      "name": "DEJ",
+      "origin": [
+        0,
+        0
+      ],
+      "picture": {
+        "file": "dej.webp",
+        "sha256": "a8177fb00e99dcf80b51826ca1eea99780abe6b85cd55c7d2c7599cf51f041e4",
+        "bytes": 1564,
+        "width": 192,
+        "height": 192,
+        "fit": "crop",
+        "box": [
+          0,
+          0,
+          2,
+          2
+        ],
+        "turn": 0
+      }
+    },
+    {
+      "shape": 4,
+      "name": "GHI",
+      "origin": [
+        0,
+        0
+      ],
+      "picture": {
+        "file": "ghi.webp",
+        "sha256": "b83a9a3adfead3aa3467c6c2f344e93172a6df9b076f4c3dadfd8b3acc47a00f",
+        "bytes": 1310,
+        "width": 288,
+        "height": 96,
+        "fit": "crop",
+        "box": [
+          0,
+          0,
+          3,
+          1
+        ],
+        "turn": 0
+      }
+    },
+    {
+      "shape": 5,
+      "name": "FKL",
+      "origin": [
+        0,
+        0
+      ],
+      "picture": {
+        "file": "fkl.webp",
+        "sha256": "c8560f698b6ae164d1cfd5bb3c7e70671203e13b1446c9e3fdd702269cb70613",
+        "bytes": 1432,
+        "width": 192,
+        "height": 192,
+        "fit": "crop",
+        "box": [
+          0,
+          0,
+          2,
+          2
+        ],
+        "turn": 0
+      }
+    },
+    {
+      "shape": 6,
+      "name": "M",
+      "origin": [
+        0,
+        0
+      ],
+      "picture": {
+        "file": "m.webp",
+        "sha256": "31324d1499f65249a885085ba5bb24e2ff2e548f4d6504b59dba5ce051750c42",
+        "bytes": 666,
+        "width": 96,
+        "height": 96,
+        "fit": "crop",
+        "box": [
+          0,
+          0,
+          1,
+          1
+        ],
+        "turn": 0
+      }
+    },
+    {
+      "shape": 7,
+      "name": "PQ",
+      "origin": [
+        0,
+        0
+      ],
+      "picture": {
+        "file": "pq.webp",
+        "sha256": "65044bb2f6568fe6a190f258a316367af4bd8b64c6bb6eba6f15c8e56854d517",
+        "bytes": 1206,
+        "width": 192,
+        "height": 96,
+        "fit": "crop",
+        "box": [
+          0,
+          0,
+          2,
+          1
+        ],
+        "turn": 0
+      }
+    },
+    {
+      "shape": 8,
+      "name": "NOST",
+      "origin": [
+        0,
+        0
+      ],
+      "picture": {
+        "file": "nost.webp",
+        "sha256": "6d4e169021f7bc233fa6b024655969ecae425bfc2c7197a2a1126dd9b68faa78",
+        "bytes": 2210,
+        "width": 192,
+        "height": 192,
+        "fit": "crop",
+        "box": [
+          0,
+          0,
+          2,
+          2
+        ],
+        "turn": 0
+      }
+    },
+    {
+      "shape": 9,
+      "name": "RW",
+      "origin": [
+        0,
+        0
+      ],
+      "picture": {
+        "file": "rw.webp",
+        "sha256": "60fe9ec0093349e52135e1a0fd98dcb160fc38ec8ebc0e097a48ac02b6b6512d",
+        "bytes": 1478,
+        "width": 96,
+        "height": 192,
+        "fit": "crop",
+        "box": [
+          0,
+          0,
+          1,
+          2
+        ],
+        "turn": 0
+      }
+    },
+    {
+      "shape": 10,
+      "name": "UZ",
+      "origin": [
+        0,
+        0
+      ],
+      "picture": {
+        "file": "uz.webp",
+        "sha256": "30926ed4a2fcf57fb4aee6b99d60f8af14aa595846921512607f02396cdbd727",
+        "bytes": 1046,
+        "width": 96,
+        "height": 192,
+        "fit": "crop",
+        "box": [
+          0,
+          0,
+          1,
+          2
+        ],
+        "turn": 0
+      }
+    },
+    {
+      "shape": 11,
+      "name": "V",
+      "origin": [
+        0,
+        0
+      ],
+      "picture": {
+        "file": "v.webp",
+        "sha256": "67a5cd50be3ffce83bcf62a05f7316a6e28dd1f086e5942240b4ab260132d344",
+        "bytes": 592,
+        "width": 96,
+        "height": 96,
+        "fit": "crop",
+        "box": [
+          0,
+          0,
+          1,
+          1
+        ],
+        "turn": 0
+      }
+    },
+    {
+      "shape": 12,
+      "name": "XY",
+      "origin": [
+        0,
+        0
+      ],
+      "picture": {
+        "file": "xy.webp",
+        "sha256": "db9441bb31bb5bb722be7c82bac2ce8dc0435692414efadb69cffe14668a5632",
+        "bytes": 1220,
+        "width": 192,
+        "height": 96,
+        "fit": "crop",
+        "box": [
+          0,
+          0,
+          2,
+          1
+        ],
+        "turn": 0
+      }
+    }
+  ],
+  "floor": {
+    "file": "tray-floor.webp",
+    "sha256": "a5d5a4534f29badf46fcf59049e857887500092d55a186a7591a31942eff175e",
+    "bytes": 17136,
+    "width": 200,
+    "height": 240,
+    "fit": "crop",
+    "box": [
+      0,
+      0,
+      5,
+      6
+    ],
+    "turn": 0
+  },
+  "border": {
+    "round": true,
+    "material": "smooth",
+    "color": null,
+    "thickness": 1,
+    "picture": {
+      "file": "tray-border.webp",
+      "sha256": "08a643df4e87272663306f2877a6c7734244fcfd6b55915cd41d2aaeea5b0b31",
+      "bytes": 5340,
+      "width": 392,
+      "height": 448,
+      "fit": "crop",
+      "box": [
+        0,
+        0,
+        5,
+        6
+      ],
+      "turn": 0
+    }
+  }
+}

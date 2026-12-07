@@ -6,13 +6,16 @@
 // a deeper board, the buttons beside the board that show or hide the
 // goal's tint and outlines, the grid and the pieces' names and draw the
 // pieces simple, one that opens a picture of the goal in a window of its
-// own (goal-picture.ts), a position saved as the problem's Start or Goal
-// (sliding.setLayout), and the moves as a file's text (moves-file.ts).
+// own (goal-picture.ts), Push Rows (a straight drag past a piece's last
+// stop pushes the row ahead: sliding.playPush, made as one move per piece
+// pushed; the setting kept with the others, prefs.ts's playPushRows), a
+// position saved as the problem's Start or Goal (sliding.setLayout), and
+// the moves as a file's text (moves-file.ts).
 //
 // The engine is asked what a position allows and keeps no game
-// (sliding.playStart, playReach, playReplay). The rules the problem does
-// not fix (nested slides, partial nesting) are read from its stored Solver
-// options; a piece stays in its layer when played by hand.
+// (sliding.playStart, playReach, playPush, playReplay). The rules the
+// problem does not fix (nested slides, partial nesting) are read from its
+// stored Solver options; a piece stays in its layer when played by hand.
 
 import type {
   Methods,
@@ -20,21 +23,23 @@ import type {
   ShapeImage,
   ShapeSummary,
 } from '../../engine/api.generated.ts';
+import { isEngineError } from '../../engine/errors.ts';
 import type { Store } from '../state/store.ts';
 import { byId, setHtml } from '../shell/dom.ts';
 import { ic } from '../shell/icons.ts';
 import { tab } from '../shell/layout.ts';
 import { copyColor, fromHex, shapeColor } from '../shell/piece-colors.ts';
 import { onPieceImage, stackPicture } from '../shell/piece-images.ts';
-import { onPrefs } from '../shell/prefs.ts';
-import { reportError } from '../shell/status.ts';
-import { shownBorder } from '../shell/tray-border.ts';
+import { onPrefs, prefs, setPrefs } from '../shell/prefs.ts';
+import { flash, reportError } from '../shell/status.ts';
+import { borderTitle, shownBorder } from '../shell/tray-border.ts';
 import { onTheme } from '../shell/theme.ts';
 import { readOptions } from '../solver/settings.ts';
 import { PlayBoard } from './board.ts';
 import { toggleButton } from './board-shell.ts';
-import type { BoardModel, BoardPiece, ReachGroup } from './board.ts';
-import { made, newGame, placesAt, withMoves } from './game.ts';
+import type { BoardModel, BoardPiece, PushAnswer, ReachGroup } from './board.ts';
+import { pushText } from './follow.ts';
+import { made, madeAll, newGame, placesAt, withMoves } from './game.ts';
 import type { AnyGame, Cell, Game, Move } from './game.ts';
 import type { Loaded, PlayKind, PlayKindHost } from './kind.ts';
 import { goalPicture } from './goal-picture.ts';
@@ -57,7 +62,8 @@ const OWN =
   `<button class="pl-big" id="plGoalWin" title="Show Goal Image: the board with every piece on its goal, in a window of its own to move and size as you like">${ic('image', 22)}<span>Show Goal Image</span></button>` +
   '<button class="pl-big" id="plGrid" aria-pressed="false"></button>' +
   '<button class="pl-big" id="plLabels" aria-pressed="false"></button>' +
-  '<button class="pl-big" id="plSimple" aria-pressed="false"></button>';
+  '<button class="pl-big" id="plSimple" aria-pressed="false"></button>' +
+  '<button class="pl-big" id="plPush" aria-pressed="false"></button>';
 
 export class SlidingPlay implements PlayKind {
   readonly grid = 'sliding';
@@ -102,6 +108,16 @@ export class SlidingPlay implements PlayKind {
           this.host.moved(made(mine(g), move, solved));
         }
       },
+      pushes: (movers, direction) => this.pushes(movers, direction),
+      pushed: (moves, solved) => {
+        const g = this.host.game();
+        if (g === null) {
+          return;
+        }
+        // one move each, merged as any move is, and the game shown once
+        this.host.moved(madeAll(mine(g), moves, solved));
+        flash(pushText(moves, true));
+      },
     });
     const redraw = (): void => {
       if (this.mounted) {
@@ -111,6 +127,9 @@ export class SlidingPlay implements PlayKind {
     onPrefs((changed) => {
       if (changed.includes('boardColorLight') || changed.includes('boardColorDark')) {
         redraw();
+      }
+      if (changed.includes('playPushRows') && this.mounted) {
+        this.showPushButton();
       }
     });
     // the tray's color follows the theme
@@ -163,6 +182,7 @@ export class SlidingPlay implements PlayKind {
       this.showGridButton();
       this.showLabelsButton();
       this.showSimpleButton();
+      this.showPushButton();
     } else {
       this.board.show(null, [], 0);
       byId('plOwn').innerHTML = '';
@@ -304,6 +324,7 @@ export class SlidingPlay implements PlayKind {
               color: border.color === null ? null : fromHex(border.color),
               thickness: border.thickness,
               picture: drawn(border.images),
+              title: borderTitle(border),
             },
       goals: start.goals.map((g) => {
         const i = indexOf(g.piece);
@@ -399,6 +420,33 @@ export class SlidingPlay implements PlayKind {
     }
   }
 
+  // the engine's answer to a drag past a group's straight run: what pushing
+  // the row ahead does; null with Push Rows off, and for an engine without
+  // the method (an older demo) or a group it does not push as one
+  private async pushes(movers: readonly number[], direction: Cell): Promise<PushAnswer | null> {
+    const g = this.host.game();
+    const problem = this.host.problem();
+    if (!prefs.playPushRows || g === null || problem === null) {
+      return null;
+    }
+    try {
+      const r = await this.store.engine.call('sliding.playPush', {
+        problem,
+        places: placesAt(mine(g)),
+        movers: [...movers],
+        direction,
+        rules: this.rules,
+      });
+      return this.host.game() === g ? r : null;
+    } catch (e) {
+      // (a group the engine does not push as one, an older demo's engine)
+      if (!isEngineError(e, 'invalid_argument') && !isEngineError(e, 'method_not_found')) {
+        reportError(e, 'Push the row');
+      }
+      return null;
+    }
+  }
+
   // the routes of the game's moves, read once for each list of moves
   async routes(game: AnyGame): Promise<void> {
     const g = mine(game);
@@ -432,7 +480,7 @@ export class SlidingPlay implements PlayKind {
   }
 
   renderOwn(game: AnyGame | null): void {
-    for (const id of ['plShades', 'plLines', 'plGrid', 'plLabels', 'plSimple']) {
+    for (const id of ['plShades', 'plLines', 'plGrid', 'plLabels', 'plSimple', 'plPush']) {
       byId<HTMLButtonElement>(id).disabled = game === null;
     }
     byId<HTMLButtonElement>('plGoalWin').disabled = game === null || this.start?.hasGoal !== true;
@@ -473,6 +521,10 @@ export class SlidingPlay implements PlayKind {
         this.simplePieces = !this.simplePieces;
         this.showSimpleButton();
         break;
+      case 'plPush':
+        // kept across sessions with the settings (the onPrefs listener draws the button)
+        setPrefs({ playPushRows: !prefs.playPushRows });
+        return;
       default:
         return;
     }
@@ -524,6 +576,22 @@ export class SlidingPlay implements PlayKind {
         icon: 'square',
         label: 'Simple Pieces',
         does: 'flat, square pieces in plain colors, in a flat square tray',
+      },
+    });
+  }
+
+  // pushing rows on or off, and the button that says which it will do
+  private showPushButton(): void {
+    toggleButton('plPush', !prefs.playPushRows, {
+      pressed: {
+        icon: 'arR',
+        label: 'Push Rows',
+        does: 'a straight drag past the last place a piece can go pushes the pieces in its way ahead of it, one move for each piece pushed',
+      },
+      released: {
+        icon: 'hand',
+        label: 'Stop Pushing Rows',
+        does: 'a drag stops at the pieces in its way, as each piece is moved on its own',
       },
     });
   }

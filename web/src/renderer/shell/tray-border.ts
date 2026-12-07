@@ -88,3 +88,33 @@ export function floorTest(cells: Iterable<readonly number[]>): (x: number, y: nu
   }
   return (x, y) => open.has(`${String(x)},${String(y)}`);
 }
+
+/** A tray's title as the views write it: on the rim's top edge (the board's far side) or its bottom. */
+export interface BorderTitle {
+  place: 'top' | 'bottom';
+  text: string;
+}
+
+/**
+ * The longest title the section's box takes, in characters: under the
+ * engine's 200 bytes of UTF-8 (kMaxBorderTitle) whatever is typed.
+ */
+export const MAX_BORDER_TITLE = 50;
+
+/** The names of the title's places, as the section lists them. */
+export const BORDER_TITLE_PLACES: readonly [TrayBorder['titlePlace'], string][] = [
+  ['none', 'None'],
+  ['top', 'Top'],
+  ['bottom', 'Bottom'],
+];
+
+/** The title a border shows: null when its place is none or its text is blank. */
+export function borderTitle(
+  b: { titlePlace: TrayBorder['titlePlace']; title: string } | null | undefined,
+): BorderTitle | null {
+  if (b == null || b.titlePlace === 'none') {
+    return null;
+  }
+  const text = b.title.trim();
+  return text === '' ? null : { place: b.titlePlace, text };
+}

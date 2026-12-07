@@ -50,6 +50,7 @@ using Names = std::vector<std::pair<std::string_view, E>>;
 [[nodiscard]] const Names<ImageFit>& imageFitNames();
 [[nodiscard]] const Names<BorderCorners>& borderCornersNames();
 [[nodiscard]] const Names<BorderMaterial>& borderMaterialNames();
+[[nodiscard]] const Names<BorderTitlePlace>& borderTitlePlaceNames();
 [[nodiscard]] const Names<LogSetting>& logSettingNames();
 [[nodiscard]] const Names<app::ImportFormat>& importFormatNames();
 [[nodiscard]] const Names<app::ColorPreset>& colorPresetNames();

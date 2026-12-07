@@ -6,6 +6,8 @@
 // reads on any piece color, which solution.ts places on the piece. A
 // sprite always faces the eye, so the text stays upright however the view
 // turns. Kept out of solution.ts, which is also compiled without the DOM.
+// Also a sliding tray's title as a texture (titleTexture), which
+// tray-border.ts lays flat on the rim, for the same reason.
 
 import { CanvasTexture, Sprite, SpriteMaterial } from 'three';
 
@@ -65,4 +67,36 @@ export function labelSprite(text: string): Sprite | null {
   s.userData.aspect = w / h;
   s.userData.pixels = px;
   return s;
+}
+
+/** A title's canvas: its height in pixels, and the words' share of it. */
+const TITLE_PX = 128;
+const TITLE_FONT = 0.7;
+
+/**
+ * A tray's title as a texture (tray-border.ts's TitleTexture): the words
+ * in `ink` on a clear ground, a little room at each end; null without a canvas.
+ */
+export function titleTexture(
+  text: string,
+  ink: string,
+): { texture: CanvasTexture; aspect: number } | null {
+  const c = document.createElement('canvas');
+  const g = c.getContext('2d');
+  if (g === null) {
+    return null;
+  }
+  const font = `600 ${String(Math.round(TITLE_PX * TITLE_FONT))}px system-ui, -apple-system, 'Segoe UI', sans-serif`;
+  g.font = font;
+  c.width = Math.max(TITLE_PX, Math.ceil(g.measureText(text).width) + TITLE_PX / 4);
+  c.height = TITLE_PX;
+  // the canvas's state went with its resize
+  g.font = font;
+  g.fillStyle = ink;
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillText(text, c.width / 2, TITLE_PX / 2);
+  const texture = new CanvasTexture(c);
+  texture.anisotropy = 4;
+  return { texture, aspect: c.width / c.height };
 }

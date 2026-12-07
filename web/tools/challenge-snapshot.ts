@@ -6,9 +6,11 @@
 // writes web/src/challenge/puzzles/<puzzle>.json (src/challenge/snapshot.ts
 // has its format). It refuses a problem outside what the challenge's
 // TypeScript rules cover: more than one layer, variable cells, partial
-// nesting, vertical moves, nested slides off, no goal, a goal that is no
-// whole piece, a start that is the goal; and two problems of one file that
-// are the same game.
+// nesting, vertical moves, no goal, a goal that is no whole piece, a start
+// that is the goal; and two problems of one file that are the same game.
+// Nested slides may be on or off: the snapshot keeps the problem's own
+// setting, and the rules play by it (decision 0051's amendment of
+// 2026-12-06).
 //
 //   node tools/challenge-snapshot.ts <file> <puzzle> [uid...]   (every problem without uids)
 //   node tools/challenge-snapshot.ts --check                     (every snapshot against the engine)
@@ -180,9 +182,6 @@ async function problemSnapshot(
   if (s.verticalMoves === true) {
     refuse('vertical moves are on');
   }
-  if (s.nestedSlides !== true) {
-    refuse('nested slides are off');
-  }
   const start = await client.call('sliding.playStart', { problem });
   if (start.error !== null) {
     refuse(start.error);
@@ -257,7 +256,7 @@ async function problemSnapshot(
   return {
     uid,
     name,
-    rules: { nestedSlides: true, partialNested: false, verticalMoves: false },
+    rules: { nestedSlides: s.nestedSlides === true, partialNested: false, verticalMoves: false },
     size: [board.size[0], board.size[1]],
     floor: board.cells.map((c) => xy(c.at, 'a floor cell')),
     pieces,

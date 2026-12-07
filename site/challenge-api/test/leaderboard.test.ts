@@ -412,18 +412,19 @@ describe('GET /v1/leaderboard/all', () => {
     expect(reply.headers.get('Cache-Control')).toBe('public, max-age=60');
     const got = await reply.json<{ boards: Board[]; mine?: unknown }>();
     expect(Object.keys(got)).toEqual(['boards']);
-    expect(got.boards.map((b) => b.challenge)).toEqual([
+    // in the registry's order, the test challenges with them here
+    expect(got.boards.map((b) => b.challenge)).toEqual(CHALLENGES.map((c) => c.id));
+    expect(got.boards.map((b) => b.challenge).slice(0, 4)).toEqual([
       'heart8-b1',
       'heart8-b2',
       'heart8-b3',
-      TEST.id,
+      'kuroko-dairu',
     ]);
-    expect(got.boards.map((b) => [b.total, b.offset, b.limit, b.rows.length])).toEqual([
-      [1, 0, 10, 1],
-      [0, 0, 10, 0],
-      [0, 0, 10, 0],
-      [12, 0, 10, 10],
-    ]);
+    expect(got.boards.map((b) => [b.total, b.offset, b.limit, b.rows.length])).toEqual(
+      CHALLENGES.map((c) =>
+        c.id === B1.id ? [1, 0, 10, 1] : c.id === TEST.id ? [12, 0, 10, 10] : [0, 0, 10, 0],
+      ),
+    );
     expect(got.boards[0]?.rows[0]).toMatchObject({ rank: 1, id: id(500), name: 'Abe' });
     for (const b of got.boards) {
       const one = await call('GET', `/v1/leaderboard/${b.challenge}`);
@@ -433,11 +434,9 @@ describe('GET /v1/leaderboard/all', () => {
     const live = await call('GET', '/v1/leaderboard/all', undefined, {
       env: { ALLOW_TEST_CHALLENGE: undefined },
     });
-    expect((await live.json<{ boards: Board[] }>()).boards.map((b) => b.challenge)).toEqual([
-      'heart8-b1',
-      'heart8-b2',
-      'heart8-b3',
-    ]);
+    expect((await live.json<{ boards: Board[] }>()).boards.map((b) => b.challenge)).toEqual(
+      CHALLENGES.filter((c) => c.test !== true).map((c) => c.id),
+    );
   });
 
   it("says where the visitor's solves stand, with mine", async () => {
@@ -450,9 +449,11 @@ describe('GET /v1/leaderboard/all', () => {
     const reply = await call('GET', `/v1/leaderboard/all?mine=${last},${id(500)},${id(7777)}`);
     expect(reply.status).toBe(200);
     const got = await reply.json<{ boards: Board[]; mine: unknown[] }>();
-    expect(got.boards).toHaveLength(4);
+    expect(got.boards).toHaveLength(CHALLENGES.length);
     // the twelfth is not among the ten rows shown; an id of no solve is left out
-    expect(got.boards[3]?.rows.some((r) => r.id === last)).toBe(false);
+    expect(got.boards.find((b) => b.challenge === TEST.id)?.rows.some((r) => r.id === last)).toBe(
+      false,
+    );
     expect(got.mine).toEqual([
       { id: last, challenge: TEST.id, puzzle: TEST.puzzle, rank: 12, total: 12 },
       { id: id(500), challenge: B1.id, puzzle: B1.puzzle, rank: 2, total: 2 },
@@ -470,7 +471,8 @@ describe('GET /v1/leaderboard/all', () => {
       `${last},`,
       `${last},${last}`,
       `${last}&mine=${id(500)}`,
-      [1, 2, 3, 4, 5].map(id).join(','),
+      // more ids than there are challenges
+      Array.from({ length: CHALLENGES.length + 1 }, (_, i) => id(i + 1)).join(','),
       `${last}%20`,
     ]) {
       const bad = await call('GET', `/v1/leaderboard/all?mine=${mine}`);

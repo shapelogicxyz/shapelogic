@@ -77,7 +77,7 @@ about 1.137 a move, so an end's levels about 1.29 apart.
   buy about one move more, for a fetch back of the next frontier at every
   step: not done.
 
-## What is built (decision 0051)
+## What is built (decision 0054)
 
 1. **Window levels on the offload folder when the disk is full**
    (`SlideOffload::whenFull`; engine `slideOffloadWhenFull`; CLI
@@ -135,7 +135,7 @@ about 1.137 a move, so an end's levels about 1.29 apart.
    stop. For a search that keeps every level the same offer sets the
    offload folder, whose moves of kept levels then free the room. The CLI
    prints the switches to carry on with.
-4. **Docs.** Decision record 0051, ARCHITECTURE.md lines in place,
+4. **Docs.** Decision record 0054, ARCHITECTURE.md lines in place,
    docs/API.md, `just app-gen`, the guide (command-line.md, solver-tab.md,
    puzzle-types/sliding.md, settings where the row is told), TEST-SUITES.md
    when times change, the demo rebuilt.
@@ -171,8 +171,8 @@ about 1.137 a move, so an end's levels about 1.29 apart.
 - [x] Stage 1: window levels on the offload folder when the disk is full (core, CLI)
 - [x] Stage 2: the disk stop's sizes and the offer (core, engine, API, CLI)
 - [x] Stage 3: the offer in the app (front end)
-- [ ] Stage 3b: the worktree for stage 4: the existing `feature_slide-offload-efficiency`, or made again
-- [ ] Stage 4: measured on Board 1, decision 0051, the guide, the demo
+- [x] Stage 3b: the worktree for stage 4: the existing `feature_slide-offload-efficiency`, or made again
+- [x] Stage 4: measured on Board 1, decision 0054, the guide, the demo
 
 ## Stage 0: this plan
 
@@ -371,7 +371,7 @@ Stages 0 to 3 are committed and on main.
   plan stays in the worktree's `docs/PLAN_REVIEW/`, where stage 4 keeps
   its Status, until it is finished and moves to `docs/PLAN_FINISHED/`.
 
-## Stage 4: measured on Board 1, decision 0051, the guide, the demo
+## Stage 4: measured on Board 1, decision 0054, the guide, the demo
 
 **Work.** Board 1 of "1 to 8 Heart" in Efficiency mode, `--slide-memory-mb
 128`, a local disk limit small enough that the window moves levels several
@@ -379,7 +379,28 @@ times, the NAS emulated (17 MB/s writes, 9 MB/s reads, 19 ms a request),
 each run under about 20 minutes, one at a time: without the folder (where
 it stops), with it to a deeper limit, and with no limit (the time without
 moves). `tmp/slide-offload-nas.sh` for the user's share. Decision record
-0051 with the numbers; ARCHITECTURE.md; the guide; TEST-SUITES.md;
+0054 with the numbers; ARCHITECTURE.md; the guide; TEST-SUITES.md;
 `just site-demo`, `just site-build`.
 
-**Commit message.** `Slide offload efficiency 4: measured on Board 1, decision 0051, the guide`
+**Commit message.** `Slide offload efficiency 4: measured on Board 1, decision 0054, the guide`
+
+Done (2026-12-05/06): main merged into the branch (45 commits; the stage 4
+work kept; the decision record renumbered 0054, since main's 0051 to 0053
+were taken by then, and the "decision 0051" comments, the API texts, the
+guide and the plan changed with it). Built dev and release. Measured on
+Board 1, 0.6 GB limit, 128 MB memory, the NAS emulated (17 MB/s moves, 9
+MB/s reads, 19 ms), depth limit 132, one run at a time (the machine's load
+average was 55 to 70 from other sessions, so times are rough):
+a (no folder) stopped at 63 + 63 moves after 331 s, "needs about 398 MB
+more", peak 721 MB; b (folder, `--slide-offload-when-full`) reached 66 + 65
+in 1,129 s (cut at the 20 minute cap), peak local 705 MB, 526 MB on the
+folder, 18 files moved, 54.8 s waited; c (no limit) 66 + 66 in 806 s, peak
+1,161 MB. b's and c's levels are the same, level for level; a level on the
+emulated share took 1.4 to 1.5 times as long (levels 64, 65). `--save` and
+`--json` cannot be combined and `--save` prints no per-level log, so the
+runs used `--json` (a depth-limited run has no path to lose). A folder on
+the search's own disk needs `--slide-offload-same-disk`. The defaults of
+`tmp/slide-offload-nas.sh` are 132 and 0.6. Decision 0054 holds the numbers;
+ARCHITECTURE.md, the guide, the demo and the site were rebuilt; the sliding
+unit filter passed (270 cases, 8 shards, 122 s under load); `just
+check-names` and `just app-check` clean.

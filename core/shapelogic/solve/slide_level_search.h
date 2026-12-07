@@ -1031,7 +1031,7 @@ class LevelSearch {
     // `away`: a level moved to the offload folder (decision 0050), that
     // file; it is not read here (only when the path is traced back), only
     // found; but a window's level, read at every level, is opened there
-    // (decision 0051)
+    // (decision 0054)
     auto openSet = [&](const std::string& name, SetPtr<Key>& into,
                        const std::filesystem::path& away = {}) {
       if (name.empty()) {
@@ -1101,7 +1101,7 @@ class LevelSearch {
       const std::string end = i == 0 ? "the start end" : "the goal end";
       side.depth = saved.depth;
       const std::string deep = " (" + std::to_string(saved.depth) + " moves deep)";
-      // (only a window's level before the newest is ever moved: decision 0051)
+      // (only a window's level before the newest is ever moved: decision 0054)
       const auto awayAt = [&](std::uint32_t at, SavedLevel which) {
         return at != 0 ? levelPath(folder_.place(), st, i, which) : std::filesystem::path();
       };
@@ -1570,7 +1570,7 @@ class LevelSearch {
       return set ? set->path().filename().string() : std::string();
     };
     // where a level is: one moved to the offload folder by its folder
-    // there (decisions 0050, 0051), 0 for the search's own
+    // there (decisions 0050, 0054), 0 for the search's own
     const auto atOf = [&](const SetPtr<Key>& set) {
       if (!set || !store_.away(*set)) {
         return std::uint32_t{0};
@@ -2741,7 +2741,7 @@ class LevelSearch {
       throttle_ = std::make_unique<levels::ReadThrottle>(o.readBytesPerSecond, o.readLatencyMs);
     }
     // (a window's levels go only when the disk is full and that is asked
-    // for: decision 0051)
+    // for: decision 0054)
     if (o.dir.empty() || (window_ != 0 && !o.whenFull) || !folder_.hasBase()) {
       return;
     }
@@ -2931,7 +2931,7 @@ class LevelSearch {
         continue;
       }
       const std::filesystem::path from = set->path();
-      // a window's level is read again at once: its index stays (decision 0051)
+      // a window's level is read again at once: its index stays (decision 0054)
       set->relocate(to, window_ != 0);
       placeAway(set);
       store_.refresh(set);
@@ -2948,7 +2948,7 @@ class LevelSearch {
     return took;
   }
 
-  // Whether a set is one of a window's levels now (decision 0051).
+  // Whether a set is one of a window's levels now (decision 0054).
   [[nodiscard]] bool inWindow(const SetPtr<Key>& set) const {
     for (const Side* side : {&fwd_, &bwd_}) {
       if (set == side->cur || set == side->prev ||
@@ -2962,7 +2962,7 @@ class LevelSearch {
   // A set whose file is in the offload folder now (moved, or taken up so
   // by a search carried on): its reads paced as over the network when the
   // A/B switch asks; a window's level also read in large pieces, and held
-  // in awaySets_ so that the mover deletes its file there (decision 0051).
+  // in awaySets_ so that the mover deletes its file there (decision 0054).
   void placeAway(const SetPtr<Key>& set) {
     set->setThrottle(throttle_.get());
     if (window_ != 0) {
@@ -2975,7 +2975,7 @@ class LevelSearch {
 
   // The window's levels in the offload folder that nothing else holds any
   // more (they left the window, and no save names them) are deleted there
-  // by the mover, never on the search's thread (decision 0051).
+  // by the mover, never on the search's thread (decision 0054).
   void offloadSweep() {
     std::erase_if(awaySets_, [&](SetPtr<Key>& set) {
       if (set.use_count() != 1) {
@@ -3013,7 +3013,7 @@ class LevelSearch {
     return lack;
   }
 
-  // The window's levels that may go to the offload folder (decision 0051),
+  // The window's levels that may go to the offload folder (decision 0054),
   // the first to go first: each end's levels before its newest, on the
   // search's disk and not being copied; never an end's newest level (the
   // next level's frontier, expanded once a pass, nor the other end's, the
@@ -3217,7 +3217,7 @@ class LevelSearch {
 
   // The search stops before the level after `next` (of `side`) for the
   // disk: SlideSearch::diskStop says why and whether the offload folder
-  // would let it go on (decision 0051). `need` is what making that level
+  // would let it go on (decision 0054). `need` is what making that level
   // takes in `parts`; byLimit, held by the disk the search may take, else
   // by `free`, the space free there; `used` what the sets take.
   void noteDiskStop(const Side& side, const Set& next, std::uint64_t need, unsigned int parts,
@@ -3973,7 +3973,7 @@ class LevelSearch {
       }
       // A window search whose disk has no room for the next level made at
       // once moves the window's older levels to the offload folder, when
-      // asked to (SlideOffload::whenFull; decision 0051): what the room
+      // asked to (SlideOffload::whenFull; decision 0054): what the room
       // lacks, waited for, and what the level after will lack (its need
       // and the level it adds, grown as this one grew), begun now so that
       // it is moved while the next level is made. Moved before more parts:
@@ -4666,7 +4666,7 @@ class LevelSearch {
   struct OffloadJob {
     std::weak_ptr<Set> set;
     std::filesystem::path to;
-    // a window's level, held while it is copied (decision 0051), so that
+    // a window's level, held while it is copied (decision 0054), so that
     // its file stays until the copy is done even when it leaves the window
     // meanwhile (on some systems a file being read cannot be deleted)
     SetPtr<Key> hold;
@@ -4684,7 +4684,7 @@ class LevelSearch {
   // A/B switch: SlideOffload::readBytesPerSecond, readLatencyMs); null for
   // none.
   std::unique_ptr<levels::ReadThrottle> throttle_;
-  // A window's levels in the offload folder (decision 0051), each held here
+  // A window's levels in the offload folder (decision 0054), each held here
   // too, so that one nothing else holds (it left the window, and no save
   // names it) is deleted there by the mover (offloadSweep), not by its set
   // on the search's thread.

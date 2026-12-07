@@ -14,7 +14,8 @@
 // A sliding puzzle's moves are counted as the solver counts them: one
 // piece going anywhere it can reach is one move, so a piece dragged again
 // straight after its own move goes on with that move (`canMerge`), and one
-// put back where the move began takes the move off.
+// put back where the move began takes the move off. A push of a row is
+// its moves made one by one (`madeAll`).
 
 /** A cell [x, y, z] of the board, or a shift in cells. */
 export type Cell = [number, number, number];
@@ -115,6 +116,16 @@ export function made(g: Game, move: Move, solved: boolean): Game {
     flags.push(solved);
   }
   return { ...g, moves, solved: flags, at: moves.length };
+}
+
+/**
+ * The game after several moves made one after another from the position
+ * shown (a push of a row: sliding.playPush), each as `made` makes it, so
+ * the first merges with the move before when the same pieces move.
+ * `solved[i]` says whether the position after move i is the goal.
+ */
+export function madeAll(g: Game, moves: readonly Move[], solved: readonly boolean[]): Game {
+  return moves.reduce((h, m, i) => made(h, m, solved[i] ?? false), g);
 }
 
 /** The game showing the position after `at` moves (held to the moves there are). */

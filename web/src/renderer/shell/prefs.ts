@@ -154,6 +154,8 @@ const BASE = {
   livePreview: bool(true),
   /** The Apply image dialog's Manual fit: the picture's edges snap to the grid's lines (Snap to grid). */
   imageSnap: bool(true),
+  /** The Play tab's Push Rows: a straight drag past a sliding piece's last stop pushes the row ahead (sliding.playPush). */
+  playPushRows: bool(true),
   /** Worker threads; 0 until the engine said (its 0 is every hardware thread). */
   threads: int(0, 0, LIMITS.settings.threads, 'threads'),
   /** The memory a sliding or stacking search may fill, in GB; 0 automatic. */
@@ -180,7 +182,7 @@ const BASE = {
   ),
   slideOffloadMinFreeGB: int(0, 0, LIMITS.settings.slideOffloadMinFreeGB, 'slideOffloadMinFreeGB'),
   /**
-   * The engine's slideOffloadWhenFull (decision 0051): a search keeping
+   * The engine's slideOffloadWhenFull (decision 0054): a search keeping
    * only its newest moves whose cache disk is full moves the older of them
    * to the offload folder instead of stopping (slower).
    */

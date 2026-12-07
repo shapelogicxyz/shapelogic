@@ -11,7 +11,7 @@
 // what to do when the cache folder cannot be written (decision 0028); and
 // when a sliding search stopped because its next move does not fit the
 // cache disk ("Cache Disk Full", at the stop's note and at Continue), how
-// to go on: with the offload folder (decision 0051), or by Free Disk and
+// to go on: with the offload folder (decision 0054), or by Free Disk and
 // Continue, keeping the type or as the relaxed puzzle
 // (docs/PLAN_FINISHED/SLIDE-SWITCH-PLAN.md), asked, or made by itself as
 // Settings ▸ Solver's "When the disk fills" says.
@@ -110,7 +110,7 @@ export class RunQuestions {
       }
       if (this.host.family() === 'sliding') {
         // stopped before a move the cache disk has no room for: the offload
-        // folder (decision 0051) and Free Disk and Continue
+        // folder (decision 0054) and Free Disk and Continue
         if (
           st.slideDiskStop !== null &&
           st.state === 'paused' &&
@@ -145,7 +145,7 @@ export class RunQuestions {
    * A sliding search stopped, saved, because its next move does not fit the
    * cache disk (solve.status's slideDiskStop): "Cache Disk Full"
    * (switch-offer.ts), with Keep Going (Slower) where the offload folder
-   * would let it go on (decision 0051: the folder chosen first when none is
+   * would let it go on (decision 0054: the folder chosen first when none is
    * set, slideOffloadWhenFull turned on; at Continue only while the search
    * does not use it already), Free Disk and Continue where the stop offers
    * it (freeDisk, keeping the type) and as the relaxed puzzle

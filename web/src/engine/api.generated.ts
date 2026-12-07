@@ -121,7 +121,7 @@ export interface Settings {
   /**
    * Whether a sliding search with a window of levels (SlidingOptions.efficiency) whose disk in
    * slideFolder has no room for its next level moves its window's older levels to
-   * slideOffloadFolder instead of stopping (decision 0051): each end's levels before its newest,
+   * slideOffloadFolder instead of stopping (decision 0054): each end's levels before its newest,
    * only as many as the room lacks (waited for: solve.progress slidePhase offloading; those the
    * level after will lack moved while it is made), never an end's newest level, read there in
    * order from then on, so that each level takes longer by what reading them over the network
@@ -1044,6 +1044,14 @@ export type BorderMaterial = 'smooth' | 'textured' | 'wood';
 export const BORDER_MATERIAL_VALUES = ['smooth', 'textured', 'wood'] as const satisfies readonly BorderMaterial[];
 
 /**
+ * Where a tray's title is written on its border: nowhere, along the rim's top edge (the board's
+ * far side) or along its bottom edge.
+ */
+export type BorderTitlePlace = 'none' | 'top' | 'bottom';
+/** BorderTitlePlace's values, in the schema's order. */
+export const BORDER_TITLE_PLACE_VALUES = ['none', 'top', 'bottom'] as const satisfies readonly BorderTitlePlace[];
+
+/**
  * The border of a sliding puzzle's tray (decision 0046): the tray's body around its floor, a rim
  * round the board's rectangle and the cells that are no floor. The views draw it when 'enabled';
  * the look is kept while it is off.
@@ -1060,6 +1068,12 @@ export interface TrayBorder {
    * @maximum 10
    */
   thickness: number;
+  titlePlace: BorderTitlePlace;
+  /**
+   * The tray's title, written on the rim where 'titlePlace' says (kept while it is 'none'); empty
+   * for none.
+   */
+  title: string;
   /**
    * Pictures over the whole tray, the rim included, shown on the border only (shape.setImage or
    * shape.setImages with 'border'), the bottom one first; empty for none. Their 'src' and 'turn'
@@ -2040,7 +2054,7 @@ export interface SolveProgress {
    * every run gives the same path) or offloading (between two moves the disk of the engine's
    * slideFolder is short of room, and the search waits for its old levels to be moved to
    * slideOffloadFolder, which gives that room back; decision 0050; with slideOffloadWhenFull, an
-   * Efficiency mode search's window levels, decision 0051). done of total: arrangements for
+   * Efficiency mode search's window levels, decision 0054). done of total: arrangements for
    * visited, merging and goal, bytes for writing, saving and offloading (total: what was to be
    * moved as the part began; done: what has been moved since); total is known as the part begins
    * and may shrink as a merge's stages come out smaller than they went in (goal ends before its
@@ -3823,8 +3837,9 @@ export interface Methods {
   };
   /**
    * Changes the border of a sliding puzzle's board (decision 0046): whether its tray shows one,
-   * its corners, its material, its thickness and its color. Only the fields given change; one undo
-   * step. Refused (invalid_argument) for a shape that is no sliding puzzle's board.
+   * its corners, its material, its thickness, its color and its title. Only the fields given
+   * change; one undo step. Refused (invalid_argument) for a shape that is no sliding puzzle's
+   * board.
    * (shape.json)
    */
   'shape.setBorder': {
@@ -3841,6 +3856,12 @@ export interface Methods {
       thickness?: number;
       /** The border's own color, or null for none. */
       color?: Rgb | null;
+      titlePlace?: BorderTitlePlace;
+      /**
+       * The tray's title, written on the rim where 'titlePlace' says; one line (a control
+       * character becomes a space). Refused (invalid_argument) over 200 bytes of UTF-8.
+       */
+      title?: string;
     };
     result: Changed;
     errors: 'not_found' | 'invalid_argument' | 'invalid_state';
@@ -4594,6 +4615,61 @@ export interface Methods {
       /** The first move that cannot be made (from 0); null when all were. */
       illegal: number | null;
       why: string | null;
+    };
+    errors: 'not_found' | 'unsupported' | 'invalid_argument';
+  };
+  /**
+   * What a drag of a group past the last cell it can reach in a straight line does: it pushes the
+   * pieces in its way ahead of it, in that direction only, as one move per unit pushed (the slide
+   * search's moves, made one after another). A unit is a piece alone; with nested slides, pieces
+   * each of which needs the other to move first become the smallest group sliding.playReach gives
+   * that holds them all, and a group whose pieces all move by one distance is carried as one move.
+   * Each unit moves by the push's length less the gaps behind it, so the farther pieces take up
+   * the gaps. 'lengths' has each length past the group's straight free run, nearest first: 'by' is
+   * how far the group moves and 'moves' the moves that make it, front unit first and the group's
+   * last, each with whether the position after it is the goal. They end at the first length that
+   * cannot be pushed, and 'refused' says why: a piece would be pushed into a wall, or the pieces
+   * are interlocked so that no order of one move each makes the push. In the layer only, whatever
+   * 'rules' says of vertical moves. Refused (invalid_argument) with the reason when 'places' is no
+   * position of the problem's pieces, 'movers' is no group that moves as one there, or 'direction'
+   * is not one step in the layer. Changes nothing.
+   * (sliding.json)
+   */
+  'sliding.playPush': {
+    params: {
+      problem: ProblemId;
+      places: PlayPlaces;
+      /**
+       * The group dragged: a group sliding.playReach gives, its pieces in any order.
+       * @minItems 1
+       */
+      movers: number[];
+      /** One step in the layer: [1, 0, 0], [-1, 0, 0], [0, 1, 0] or [0, -1, 0]. */
+      direction: SlideShift;
+      rules?: PlayRules;
+    };
+    result: {
+      lengths: ({
+        /**
+         * How far the dragged group moves, in cells.
+         * @minimum 1
+         */
+        by: number;
+        /** @minItems 1 */
+        moves: ({
+          /**
+           * The pieces that move as one: the dragged group as given, else the carrying piece
+           * first.
+           * @minItems 1
+           */
+          movers: number[];
+          by: SlideShift;
+          /** The position after the move is the goal. */
+          solved: boolean;
+        })[];
+      })[];
+      /** Why the length after the last one cannot be pushed. */
+      refused: string;
     };
     errors: 'not_found' | 'unsupported' | 'invalid_argument';
   };
@@ -5903,6 +5979,7 @@ export const METHOD_NAMES = [
   'sliding.clone',
   'sliding.gridAdvice',
   'sliding.place',
+  'sliding.playPush',
   'sliding.playReach',
   'sliding.playReplay',
   'sliding.playStart',

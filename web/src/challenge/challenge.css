@@ -31,6 +31,8 @@
   --shadow: 0 1px 2px rgba(15, 27, 45, 0.06), 0 4px 14px rgba(15, 27, 45, 0.06);
   /* the width of a button of the game's column, its readouts' too */
   --btn: 132px;
+  /* the app's Font size setting, which board.css's push badge adds to: none here */
+  --fs: 0px;
   color-scheme: light;
 }
 

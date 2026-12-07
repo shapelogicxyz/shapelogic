@@ -6,6 +6,7 @@
 .pl-tray{filter:drop-shadow(0 3px 5px rgba(0,0,0,.3))}
 .pl-trayfoot{stroke:rgba(0,0,0,.45);stroke-width:1}
 .pl-trayline{fill:none;stroke:rgba(0,0,0,.55);stroke-width:1}
+.pl-title{font-weight:600;letter-spacing:.02em;user-select:none}
 .pl-trayedge{fill:none;stroke:#fff;stroke-width:2}
 .pl-wood{opacity:.42;pointer-events:none}
 .pl-sunk{pointer-events:none}
@@ -24,3 +25,7 @@
 .pl-face{fill:url(#pl-sheen);stroke:rgba(0,0,0,.28);stroke-width:1}
 .pl-piece.drag .pl-body{filter:drop-shadow(2px 4px 5px rgba(0,0,0,.45))}
 .pl-name{text-anchor:middle;font-weight:600;pointer-events:none}
+/* a push of a row: the badge over the pointer (how many pieces, how many moves), in the theme's colors; the board holds it */
+.pl-board{position:relative}
+.pl-push{position:absolute;z-index:2;transform:translate(-50%,calc(-100% - 6px));padding:4px 10px;border-radius:10px;border:1px solid var(--accent);background:var(--panel);color:var(--text);box-shadow:var(--shadow);font-weight:600;font-size:calc(12.5px + var(--fs));font-variant-numeric:tabular-nums;white-space:nowrap;pointer-events:none}
+.pl-push.goal{border-color:var(--ok);color:var(--ok)}

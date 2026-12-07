@@ -1,0 +1,176 @@
+{
+  "format": "shapelogic-challenge-snapshot",
+  "version": 1,
+  "puzzle": "puzzle-abc-v1",
+  "source": "site/public/challenge/puzzles/puzzle-abc-v1.xmpuzzle",
+  "sha256": "cb448bfec6eb24093a6401e80b914564381ffee66b74f3ecae04d5f21f88fbff",
+  "problems": [
+    {
+      "uid": "9dc3f7c837d1b930",
+      "name": "Problem 1",
+      "rules": {"nestedSlides": false, "partialNested": false, "verticalMoves": false},
+      "size": [5,6],
+      "floor": [[0,0],[1,0],[2,0],[3,0],[4,0],[0,1],[1,1],[2,1],[3,1],[4,1],[0,2],[1,2],[2,2],[3,2],[4,2],[0,3],[1,3],[2,3],[3,3],[4,3],[0,4],[1,4],[2,4],[3,4],[4,4],[0,5],[1,5],[2,5],[3,5],[4,5]],
+      "pieces": [
+        {
+          "shape": 1,
+          "name": "AB",
+          "color": "#0000ff",
+          "cells": [[0,0],[1,0]],
+          "at": [0,2]
+        },
+        {
+          "shape": 2,
+          "name": "C",
+          "color": "#00ff00",
+          "cells": [[0,0]],
+          "at": [0,0]
+        },
+        {
+          "shape": 3,
+          "name": "DEJ",
+          "color": "#ff0000",
+          "cells": [[1,0],[0,1],[1,1]],
+          "at": [3,1]
+        },
+        {
+          "shape": 4,
+          "name": "GHI",
+          "color": "#00ffff",
+          "cells": [[0,0],[1,0],[2,0]],
+          "at": [2,5]
+        },
+        {
+          "shape": 5,
+          "name": "FKL",
+          "color": "#ffff00",
+          "cells": [[0,0],[1,0],[0,1]],
+          "at": [2,1]
+        },
+        {
+          "shape": 6,
+          "name": "M",
+          "color": "#ff00ff",
+          "cells": [[0,0]],
+          "at": [2,3]
+        },
+        {
+          "shape": 7,
+          "name": "PQ",
+          "color": "#000099",
+          "cells": [[0,0],[1,0]],
+          "at": [0,1]
+        },
+        {
+          "shape": 8,
+          "name": "NOST",
+          "color": "#009900",
+          "cells": [[0,0],[1,0],[0,1],[1,1]],
+          "at": [0,4]
+        },
+        {
+          "shape": 9,
+          "name": "RW",
+          "color": "#990000",
+          "cells": [[0,0],[0,1]],
+          "at": [3,3]
+        },
+        {
+          "shape": 10,
+          "name": "UZ",
+          "color": "#009999",
+          "cells": [[0,0],[0,1]],
+          "at": [4,3]
+        },
+        {
+          "shape": 11,
+          "name": "V",
+          "color": "#999900",
+          "cells": [[0,0]],
+          "at": [2,4]
+        },
+        {
+          "shape": 12,
+          "name": "XY",
+          "color": "#990099",
+          "cells": [[0,0],[1,0]],
+          "at": [0,3]
+        }
+      ],
+      "goals": [
+        {
+          "shape": 1,
+          "color": "#0000ff",
+          "pieces": [0],
+          "at": [[0,5]]
+        },
+        {
+          "shape": 2,
+          "color": "#00ff00",
+          "pieces": [1],
+          "at": [[2,5]]
+        },
+        {
+          "shape": 3,
+          "color": "#ff0000",
+          "pieces": [2],
+          "at": [[3,4]]
+        },
+        {
+          "shape": 4,
+          "color": "#00ffff",
+          "pieces": [3],
+          "at": [[1,4]]
+        },
+        {
+          "shape": 5,
+          "color": "#ffff00",
+          "pieces": [4],
+          "at": [[0,3]]
+        },
+        {
+          "shape": 6,
+          "color": "#ff00ff",
+          "pieces": [5],
+          "at": [[2,3]]
+        },
+        {
+          "shape": 7,
+          "color": "#000099",
+          "pieces": [6],
+          "at": [[0,2]]
+        },
+        {
+          "shape": 8,
+          "color": "#009900",
+          "pieces": [7],
+          "at": [[3,2]]
+        },
+        {
+          "shape": 9,
+          "color": "#990000",
+          "pieces": [8],
+          "at": [[2,1]]
+        },
+        {
+          "shape": 10,
+          "color": "#009999",
+          "pieces": [9],
+          "at": [[0,0]]
+        },
+        {
+          "shape": 11,
+          "color": "#999900",
+          "pieces": [10],
+          "at": [[1,1]]
+        },
+        {
+          "shape": 12,
+          "color": "#990099",
+          "pieces": [11],
+          "at": [[3,1]]
+        }
+      ]
+    }
+  ]
+}

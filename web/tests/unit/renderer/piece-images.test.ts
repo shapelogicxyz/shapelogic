@@ -240,6 +240,8 @@ describe('piece images', () => {
           material: 'smooth',
           color: null,
           thickness: 0,
+          titlePlace: 'none',
+          title: '',
           images: [image({ hash: 'p4' })],
         },
       },

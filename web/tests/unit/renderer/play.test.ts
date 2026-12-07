@@ -2,7 +2,9 @@
 //
 // The Play workspace's DOM-free parts (decision 0039): the game (the moves
 // made, the place in them, the merge of a piece moved again), the drag that
-// follows the pointer over the places the engine gave, a route's points
+// follows the pointer over the places the engine gave, a push of the row
+// ahead past the drag's end (the engine's moves drawn, then made one by
+// one; on the challenge page the rules' push), a route's points
 // for the playback, the moves file written, read and matched, and a game
 // as the puzzle's file keeps it.
 
@@ -13,13 +15,22 @@ import {
   alongRoute,
   follow,
   groupFor,
+  pushAim,
+  pushAt,
+  pushDrawn,
+  pushesOn,
+  pushShifts,
+  pushText,
   routeLength,
   slide,
   stopsIn,
+  straightRun,
 } from '../../../src/renderer/play/follow.ts';
+import type { PushMove } from '../../../src/renderer/play/follow.ts';
 import {
   canMerge,
   made,
+  madeAll,
   movesText,
   newGame,
   placesAt,
@@ -431,5 +442,229 @@ describe('a game as the file keeps it', () => {
       expect(savedGameAt(bad)).toBe(0);
       expect(savedGameMoves(bad)).toBe(0);
     }
+  });
+});
+
+describe('a push of the row ahead', () => {
+  // the plan's worked example, one row with a wall at the right:
+  // [A][B][ ][C][ ][ ]| with A (0) dragged right, B (1) touching it, C (2)
+  // a cell further: lengths 1, 2 and 3, as sliding.playPush gives them
+  const pushMove = (piece: number, x: number): PushMove => ({ movers: [piece], by: [x, 0, 0] });
+  const LENGTHS: PushMove[][] = [
+    [pushMove(1, 1), pushMove(0, 1)],
+    [pushMove(2, 1), pushMove(1, 2), pushMove(0, 2)],
+    [pushMove(2, 2), pushMove(1, 3), pushMove(0, 3)],
+  ];
+
+  it("is offered only by a host that answers pushes: on the challenge page the rules'", async () => {
+    const reach = (): Promise<null> => Promise.resolve(null);
+    const moved = (): void => undefined;
+    const pushes = (): Promise<null> => Promise.resolve(null);
+    interface Host {
+      reach: unknown;
+      moved: unknown;
+      pushes?: unknown;
+      pushed?: unknown;
+    }
+    const plain: Host = { reach, moved };
+    const half: Host = { reach, moved, pushes };
+    const both: Host = { reach, moved, pushes, pushed: moved };
+    expect([pushesOn(plain), pushesOn(half), pushesOn(both)]).toEqual([false, false, true]);
+    // the challenge page's host: host.ts draws with the DOM's types, which
+    // these tests are type-checked without, so it is imported by a name
+    // the checker does not follow
+    const hostFile = '../../../src/challenge/host.ts';
+    const { challengeHost } = (await import(/* @vite-ignore */ hostFile)) as {
+      challengeHost: (
+        problem: unknown,
+        page: {
+          places: () => Cell[] | null;
+          moved: () => void;
+          pushed: (moves: PushMove[]) => void;
+        },
+      ) => {
+        reach: unknown;
+        pushes?: (movers: number[], direction: Cell) => Promise<unknown>;
+        pushed?: (moves: PushMove[], solved: boolean[]) => void;
+      };
+    };
+    // the plan's worked example as a snapshot: [A][B][ ][C][ ][ ], no goals
+    const unit = (x: number): unknown => ({
+      shape: x + 1,
+      name: String(x),
+      color: '#808080',
+      cells: [[0, 0]],
+      at: [x, 0],
+    });
+    const row = {
+      size: [6, 1],
+      floor: [0, 1, 2, 3, 4, 5].map((x) => [x, 0]),
+      pieces: [unit(0), unit(1), unit(3)],
+      goals: [],
+      rules: { nestedSlides: true, partialNested: false, verticalMoves: false },
+    };
+    let shown: Cell[] | null = [
+      [0, 0, 0],
+      [1, 0, 0],
+      [3, 0, 0],
+    ];
+    const made: PushMove[][] = [];
+    const host = challengeHost(row, {
+      places: () => shown,
+      moved,
+      pushed: (moves) => made.push(moves),
+    });
+    expect(typeof host.reach).toBe('function');
+    expect(pushesOn(host)).toBe(true);
+    // the rules' lengths, every move unmarked (the page asks the goal itself)
+    // board.ts's PushAnswer, which these tests cannot import either
+    const answer = (await host.pushes?.([0], [1, 0, 0])) as {
+      lengths: { moves: (PushMove & { solved: boolean })[] }[];
+      refused: string;
+    } | null;
+    expect(
+      answer?.lengths.map((l) => l.moves.map((m) => ({ movers: m.movers, by: m.by }))),
+    ).toEqual(LENGTHS);
+    expect(answer?.lengths.flatMap((l) => l.moves.map((m) => m.solved))).not.toContain(true);
+    expect(answer?.refused).toBe('A piece would be pushed into a wall.');
+    // the moves go to the page, which logs them
+    host.pushed?.(LENGTHS[1] ?? [], [false, false, false]);
+    expect(made).toEqual([LENGTHS[1]]);
+    // nothing moves once the game is solved, and a group the rules do not push is none
+    expect(await host.pushes?.([0, 1], [1, 0, 0])).toBeNull();
+    shown = null;
+    expect(await host.pushes?.([0], [1, 0, 0])).toBeNull();
+  });
+
+  it('runs straight along one axis, or is no push', () => {
+    expect(pushAim([2.3, 0.1])).toEqual({ dir: [1, 0], along: 2.3 });
+    expect(pushAim([-1.2, -0.4])).toEqual({ dir: [-1, 0], along: 1.2 });
+    // along the other axis
+    expect(pushAim([0.2, -3])).toEqual({ dir: [0, -1], along: 3 });
+    // half a cell or more off the axis: not straight
+    expect(pushAim([2.3, 0.5])).toBeNull();
+    expect(pushAim([0.6, 1.4])).toBeNull();
+    // hardly moved
+    expect(pushAim([0.01, 0])).toBeNull();
+  });
+
+  it('keeps a push shown while the pointer stays within 45 degrees of its way', () => {
+    // a drift of 1.2 cells on a 3.5-cell drag: no push to start, kept once shown
+    expect(pushAim([3.5, 1.2])).toBeNull();
+    expect(pushAim([3.5, 1.2], [1, 0])).toEqual({ dir: [1, 0], along: 3.5 });
+    expect(pushAim([-1.5, 3], [0, 1])).toEqual({ dir: [0, 1], along: 3 });
+    // past the diagonal, or turned back: the strict band decides again
+    expect(pushAim([2, 2.1], [1, 0])).toBeNull();
+    expect(pushAim([-2, 0.1], [1, 0])).toEqual({ dir: [-1, 0], along: 2 });
+  });
+
+  it('starts at the end of the straight run from where the drag began', () => {
+    // the L of stops: two along the row, then up
+    const has = stopsIn([{ by: [1, 0, 0] }, { by: [2, 0, 0] }, { by: [2, 1, 0] }]);
+    expect(straightRun(has, [1, 0])).toBe(2);
+    expect(straightRun(has, [0, 1])).toBe(0);
+    expect(straightRun(has, [-1, 0])).toBe(0);
+  });
+
+  it('is at a length once the pointer is more than half a cell past the one before', () => {
+    // not past the end of a run of 1: the ordinary drag
+    expect(pushAt(1, 1, 4)).toBeNull();
+    expect(pushAt(0.4, 1, 4)).toBeNull();
+    // past it but not by half a cell: still the run's end, drawn toward the first length
+    expect(pushAt(1.25, 1, 4)).toEqual({ length: 1, part: 0.25 });
+    expect(pushAt(1.5, 1, 4)).toEqual({ length: 1, part: 0.5 });
+    // more than half a cell: the first length, drawn back toward the end or on toward the next
+    expect(pushAt(1.75, 1, 4)).toEqual({ length: 2, part: -0.25 });
+    expect(pushAt(2.25, 1, 4)).toEqual({ length: 2, part: 0.25 });
+    expect(pushAt(3.625, 1, 4)).toEqual({ length: 4, part: -0.375 });
+    // past the last length: held there
+    expect(pushAt(7, 1, 4)).toEqual({ length: 4, part: 0 });
+    // back below the half cell: no push again
+    expect(pushAt(1.45, 1, 4)?.length).toBe(1);
+    // no lengths at all: nothing to draw past the end
+    expect(pushAt(2.4, 1, 1)).toEqual({ length: 1, part: 0 });
+  });
+
+  it('draws each piece where the length takes it, part of the way to the next', () => {
+    expect(pushShifts(LENGTHS[1] ?? [])).toEqual(
+      new Map([
+        [2, [1, 0]],
+        [1, [2, 0]],
+        [0, [2, 0]],
+      ]),
+    );
+    // at the end of the run (0 cells): only the dragged piece, drawn toward length 1
+    expect(pushDrawn([0], [1, 0], 0, LENGTHS, 0, 0)).toEqual(new Map([[0, [0, 0]]]));
+    expect(pushDrawn([0], [1, 0], 0, LENGTHS, 0, 0.25)).toEqual(
+      new Map([
+        [0, [0.25, 0]],
+        [1, [0.25, 0]],
+      ]),
+    );
+    // between lengths 1 and 2: C begins to move, absorbing the gap
+    expect(pushDrawn([0], [1, 0], 0, LENGTHS, 1, 0.5)).toEqual(
+      new Map([
+        [1, [1.5, 0]],
+        [0, [1.5, 0]],
+        [2, [0.5, 0]],
+      ]),
+    );
+    // back from length 3 toward 2
+    expect(pushDrawn([0], [1, 0], 0, LENGTHS, 3, -0.5).get(2)).toEqual([1.5, 0]);
+  });
+
+  it('says how many pieces and moves', () => {
+    expect(pushText(LENGTHS[1] ?? [], false)).toBe('Push 3 pieces: 3 moves');
+    expect(pushText(LENGTHS[0] ?? [], true)).toBe('Pushed 2 pieces: 2 moves');
+    // a cup carried with what is in it: three pieces, one move
+    expect(pushText([{ movers: [4, 5, 6], by: [1, 0, 0] }], true)).toBe('Pushed 3 pieces: 1 move');
+  });
+
+  it('is made a move at a time, merged with the move before as any move is', () => {
+    const start: Cell[] = [
+      [0, 0, 0],
+      [1, 0, 0],
+      [3, 0, 0],
+    ];
+    const asMoves = (moves: readonly PushMove[]): Move[] =>
+      moves.map((m) => ({ movers: [...m.movers], by: [m.by[0] ?? 0, m.by[1] ?? 0, 0] }));
+    // a push of 3: three moves
+    let g = madeAll(newGame('k', start, false), asMoves(LENGTHS[2] ?? []), [false, false, true]);
+    expect(g.moves).toHaveLength(3);
+    expect(g.solved).toEqual([false, false, true]);
+    expect(placesAt(g)).toEqual([
+      [3, 0, 0],
+      [4, 0, 0],
+      [5, 0, 0],
+    ]);
+    // C moved just before: the push's first step goes on with C's move
+    g = madeAll(
+      made(newGame('k', start, false), move(2, 1, 0), false),
+      asMoves([pushMove(2, 1), pushMove(1, 3), pushMove(0, 3)]),
+      [false, false, false],
+    );
+    expect(g.moves).toEqual([
+      { movers: [2], by: [2, 0, 0] },
+      { movers: [1], by: [3, 0, 0] },
+      { movers: [0], by: [3, 0, 0] },
+    ]);
+    // C moved back just before: merged, its move goes nowhere and is dropped
+    const back: Cell[] = [
+      [0, 0, 0],
+      [1, 0, 0],
+      [3, 0, 0],
+    ];
+    g = madeAll(made(newGame('k', back, false), move(1, 1, 0), false), asMoves([pushMove(1, -1)]), [
+      false,
+    ]);
+    expect(g.moves).toEqual([]);
+    expect(g.at).toBe(0);
+    // Undo takes one move back at a time
+    g = madeAll(newGame('k', start, false), asMoves(LENGTHS[1] ?? []), [false, false, false]);
+    expect(placesAt(seek(g, 2))).toEqual([
+      [0, 0, 0],
+      [3, 0, 0],
+      [4, 0, 0],
+    ]);
   });
 });

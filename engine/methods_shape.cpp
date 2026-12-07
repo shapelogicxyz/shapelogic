@@ -263,6 +263,8 @@ Reply shapeSetBorder(State& s, Params& p) {
   if (p.has("color")) {
     change.color = readRgbOrNull(p, "color");
   }
+  change.titlePlace = p.optChoice("titlePlace", borderTitlePlaceNames());
+  change.title = p.optString("title");
   SLE_CHECK(p.finish());
   SLE_CHECK(s.document().setTrayBorder(shape, change));
   return s.changed();

@@ -772,7 +772,7 @@ describe('the stored settings read back', () => {
       slideOffloadWhenFull: true,
       panexDiskGB: 20,
     });
-    // the one engine setting that is on or off (decision 0051)
+    // the one engine setting that is on or off (decision 0054)
     expect(engineSettingsOf({ slideOffloadWhenFull: true })).toEqual({
       slideOffloadWhenFull: true,
     });

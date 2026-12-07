@@ -1,4 +1,4 @@
-# 0054: The search type apart from its storage; Free Disk and Continue at the disk stop
+# 0055: The search type apart from its storage; Free Disk and Continue at the disk stop
 
 **Status:** accepted (2026-12-06); amends decisions 0049 (Efficiency mode
 is no longer a box or a type), 0050 (the disk stop's order: parts, the
@@ -151,7 +151,12 @@ switch costs little and bounds better (0053).
   and its path at once.
 - Parts first, then the offload folder, then the switch: each later step
   gives up more (time, then a network's time, then the proof), so each is
-  reached only when the one before cannot help.
+  reached only when the one before cannot help. (For a search that already
+  keeps only its newest moves, with the offload folder's "Use it when the
+  cache disk is full" on, decision 0054 moves the window's older levels
+  before more parts: there a pass reads the frontier again, while a move
+  costs mostly the network beside the work. The order above is that of a
+  search keeping every level, and of the disk stop's offers.)
 - The cut deletes only what the switch never reads (0053's C1 and C2 name
   the levels it reads: the edge and the wall below it), and the cut state
   is on the disk before the first deletion, so every point of the order is

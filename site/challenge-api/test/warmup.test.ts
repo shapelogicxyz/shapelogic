@@ -22,7 +22,23 @@ const BOARDS = CHALLENGES.filter((c) => c.test !== true);
 
 describe('the warm-up', () => {
   it('ran on every board when the isolate started', () => {
-    expect(BOARDS.map((c) => c.id)).toEqual(['heart8-b1', 'heart8-b2', 'heart8-b3']);
+    expect(BOARDS.map((c) => c.id)).toEqual([
+      'heart8-b1',
+      'heart8-b2',
+      'heart8-b3',
+      'kuroko-dairu',
+      'climb12-b1',
+      'climb12-b2',
+      'climb12-b3',
+      'climb12-b4',
+      'climb15-b1',
+      'climb15-b2',
+      'climb15-b3',
+      'climb15-b4',
+      'climb24',
+      'runaway',
+      'puzzle-abc',
+    ]);
     expect(WARMED).toBe(BOARDS.length * WARM_ROUNDS);
     expect(warmUp()).toBe(WARMED);
   });
@@ -40,9 +56,10 @@ describe('the warm-up', () => {
       }
       expect(record.log.length).toBe(5 * WARM_MOVES);
       expect(record.log.length).toBeLessThanOrEqual(MAX_LOG);
-      // the walk's moves, less those the same pieces made twice in a row
+      // the walk's moves, less those the same pieces made twice in a row (often on Climb
+      // Pro's small trays, where few pieces can move: about 180 of the 400 are left there)
       const path = pathOf(job.problem, record.log);
-      expect(path.length).toBeGreaterThan(WARM_MOVES / 2);
+      expect(path.length, challenge.id).toBeGreaterThan(WARM_MOVES / 3);
       expect(path.length).toBeLessThanOrEqual(WARM_MOVES);
       expect(await verify(record, job.challenge, job.problem), challenge.id).toEqual({
         reason: 'not_solved',

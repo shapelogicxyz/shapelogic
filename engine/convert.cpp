@@ -134,6 +134,13 @@ const Names<BorderMaterial>& borderMaterialNames() {
   return n;
 }
 
+const Names<BorderTitlePlace>& borderTitlePlaceNames() {
+  static const Names<BorderTitlePlace> n = {{"none", BorderTitlePlace::None},
+                                            {"top", BorderTitlePlace::Top},
+                                            {"bottom", BorderTitlePlace::Bottom}};
+  return n;
+}
+
 const Names<LogSetting>& logSettingNames() {
   static const Names<LogSetting> n = {
       {"off", LogSetting::Off}, {"info", LogSetting::Info}, {"debug", LogSetting::Debug}};
@@ -410,6 +417,8 @@ Json trayBorder(const Puzzle& puzzle, const Voxel& v) {
               {"material", nameOf(borderMaterialNames(), b.material)},
               {"color", color},
               {"thickness", b.thickness},
+              {"titlePlace", nameOf(borderTitlePlaceNames(), b.titlePlace)},
+              {"title", b.title},
               {"images", shapeImages(puzzle, b.images)}};
 }
 

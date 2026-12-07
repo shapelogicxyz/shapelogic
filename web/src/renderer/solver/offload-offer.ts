@@ -51,7 +51,7 @@ export function offloadKeepText(stop: SlideDiskStop, place: OffloadPlace | null)
 }
 
 /**
- * The offer's words (decision 0051): what the next move needs and what the
+ * The offer's words (decision 0054): what the next move needs and what the
  * cache disk has, what keeping going with the offload folder does and
  * costs, and the folder (or that one is to be chosen).
  */

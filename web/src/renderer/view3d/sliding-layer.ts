@@ -18,13 +18,20 @@ import { borderPicture } from '../shell/piece-images.ts';
 import type { PiecePicture } from '../shell/picture-math.ts';
 import { prefs } from '../shell/prefs.ts';
 import { reportError } from '../shell/status.ts';
-import { borderColor, borderRim, floorTest, shownBorder } from '../shell/tray-border.ts';
+import {
+  borderColor,
+  borderRim,
+  borderTitle,
+  floorTest,
+  shownBorder,
+} from '../shell/tray-border.ts';
 import { HOME } from './camera.ts';
 import type { LayerHost, ViewLayer } from './layer.ts';
 import type { BuiltMesh } from './mesh.ts';
 import type { PiecesScene } from './pieces.ts';
 import type { SolutionModel, SolutionScene } from './solution.ts';
 import { floorOfMesh, TrayBorderMesh } from './tray-border.ts';
+import { titleTexture } from './labels.ts';
 import type { BorderLook } from './tray-border.ts';
 import { TrayView } from './trays.ts';
 import type { TrayModel } from './trays.ts';
@@ -56,8 +63,8 @@ export class SlidingLayer implements ViewLayer {
   private trayShown = false;
   private wallLoads = 0;
   /** A sliding tray's border (decision 0046): round the board shown, and round the Solver's pieces. */
-  private readonly shapeBorder = new TrayBorderMesh();
-  private readonly solutionBorder = new TrayBorderMesh();
+  private readonly shapeBorder = new TrayBorderMesh(titleTexture);
+  private readonly solutionBorder = new TrayBorderMesh(titleTexture);
   /** The Solver's result as its walls were read: its size and which cells are floor. */
   private solutionFloor: {
     shape: string;
@@ -190,6 +197,7 @@ export class SlidingLayer implements ViewLayer {
       material: b.material,
       lit: prefs.lights,
       picture: borderPicture(store.engine, s),
+      title: borderTitle(b),
     });
     const shape = store.shape;
     const b = sliding ? shownBorder(shape) : null;

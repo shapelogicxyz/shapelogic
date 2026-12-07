@@ -1147,7 +1147,7 @@ TEST_CASE("sliding session: a search out of disk pauses for Continue",
     CHECK(p.getProblem(0).getPending().size() == 1);
     CHECK(s.note().find("press Continue") != std::string::npos);
     CHECK_FALSE(std::filesystem::is_empty(dir));
-    // why, with the sizes (decision 0051): held by the disk it may take
+    // why, with the sizes (decision 0054): held by the disk it may take
     const std::optional<sliding::SlideDiskStop> stop = s.slideDiskStop();
     REQUIRE(stop.has_value());
     CHECK(stop->byLimit);

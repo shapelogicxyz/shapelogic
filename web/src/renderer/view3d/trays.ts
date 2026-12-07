@@ -16,7 +16,7 @@ import type { Store } from '../state/store.ts';
 import { esc } from '../shell/dom.ts';
 import { boardColor, hex, viewColor } from '../shell/piece-colors.ts';
 import { borderPicture } from '../shell/piece-images.ts';
-import { borderColor, borderRim, shownBorder } from '../shell/tray-border.ts';
+import { borderColor, borderRim, borderTitle, shownBorder } from '../shell/tray-border.ts';
 import type { TrayCopy } from '../entities/tray.ts';
 import { MeshSlot } from './shape-meshes.ts';
 import type { MeshAsk, MeshLease, ShapeMeshes } from './shape-meshes.ts';
@@ -24,6 +24,7 @@ import { SolutionScene } from './solution.ts';
 import type { PiecePicture } from '../shell/picture-math.ts';
 import type { ScenePiece, ScenePose, SolutionLook } from './solution.ts';
 import { floorOfMesh, TrayBorderMesh } from './tray-border.ts';
+import { titleTexture } from './labels.ts';
 
 /** The board and where the copies stand on it, on START and on GOAL. */
 export interface TrayModel {
@@ -54,7 +55,7 @@ export class TrayView {
   private readonly host: TraysHost;
   private readonly scene = new SolutionScene();
   /** The trays' borders (decision 0046): round START and round GOAL. */
-  private readonly border = new TrayBorderMesh();
+  private readonly border = new TrayBorderMesh(titleTexture);
   private lit = true;
   private model: TrayModel | null = null;
   /** The meshes shown (given back when replaced). */
@@ -105,6 +106,7 @@ export class TrayView {
       material: b.material,
       lit: this.lit,
       picture: borderPicture(store.engine, tray),
+      title: borderTitle(b),
     });
   }
 

@@ -3,7 +3,7 @@
 <!--
   The website's challenge page (docs/CHALLENGE-PLAN.md, stage 4), served at
   /challenge/play/?c=<id>: one board of a challenge that only plays, with
-  its move counter, Undo, Redo, Restart and Show goal stacked at the
+  its move counter, Undo, Redo, Restart and Hide goal stacked at the
   board's top right as in the app's Play (the finished tray under them,
   stage 11), the puzzle's pictures on it; on a phone the page is the
   screen: the move counter and a Menu button above the board and the goal
@@ -25,13 +25,13 @@
       content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'none'; worker-src 'none'; frame-src 'none'; object-src 'none'; media-src 'none'; base-uri 'none'; form-action 'none'"
     />
     <meta name="referrer" content="strict-origin-when-cross-origin" />
-    <title>8 Heart challenge · ShapeLogic</title>
+    <title>Minoru Abe Sliding Challenges · ShapeLogic</title>
     <link rel="icon" href="/favicon.jpg" />
   </head>
   <body>
     <header class="ch-top">
       <a class="ch-back" href="/challenge/">All challenges</a>
-      <h1 id="chTitle">The 8 Heart challenge</h1>
+      <h1 id="chTitle">Minoru Abe Sliding Challenges</h1>
       <p class="ch-credit" id="chCredit" hidden>
         Puzzle by
         <a href="https://puzzleworld.org/SlidingBlockPuzzles/gallery.htm" rel="noopener"
@@ -119,11 +119,11 @@
               <button
                 type="button"
                 id="chGoal"
-                aria-expanded="false"
+                aria-expanded="true"
                 aria-controls="chGoalFrame"
                 title="The finished tray beside the board: where each piece must end"
               >
-                Show goal
+                Hide goal
               </button>
             </div>
             <!-- past the record limit, Solved and Your solve, under the buttons as in the app's
@@ -160,13 +160,14 @@
               move.
             </li>
             <li>
-              A piece that cannot move alone carries the pieces nested in it, or moves with the
-              piece it is nested in. To carry first, hold Shift as you drag.
+              Where pieces nest, a piece that cannot move alone carries the pieces nested in it, or
+              moves with the piece it is nested in. To carry first, hold Shift as you drag.
             </li>
             <li>
-              The board is solved when every piece is on its goal; <b>Show goal</b> shows the
-              finished tray beside the board (on a phone it is under the board, or in the Menu).
-              Copies of a piece, such as the two Holes, may take either goal.
+              The board is solved when every piece with a goal is on it; the finished tray is shown
+              beside the board (on a phone it is under the board, or in the Menu), and
+              <b>Hide goal</b> takes it away. Copies of a piece, such as 8 Heart's two Holes, may
+              take either goal.
             </li>
             <li>
               Undo is free: moves undone are not counted. The solve time is measured from the first

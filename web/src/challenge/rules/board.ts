@@ -4,7 +4,8 @@
 // 0051): a problem's snapshot made ready to be played (each piece's cells
 // and the holes of its outline, the goals), and a position of its pieces
 // with the cells they cover. play.ts asks the rules of it. Narrowed to
-// what a snapshot can hold: one layer, no variable cells.
+// what a snapshot can hold: one layer, no variable cells, nested slides on
+// or off.
 //
 // Ported from core/shapelogic/solve/slide_board.cpp (cellsOf, outlineOf,
 // freeCells), core/shapelogic/solve/slide_board.h (GoalCheck: the
@@ -100,7 +101,8 @@ export interface Board {
   /**
    * The holes of each piece's outline, as grid steps from its corner: the
    * empty cells that have cells of the piece on both sides of them in
-   * their row or in their column (outlineOf less the piece's cells).
+   * their row or in their column (outlineOf less the piece's cells); none
+   * without nested slides.
    */
   readonly holes: readonly Int32Array[];
   /** How far each piece's cells reach from its corner: its width, then its height. */
@@ -173,11 +175,11 @@ export function boardOf(problem: ProblemSnapshot): Board {
     return had;
   }
   // the types say so already; a snapshot is JSON, and other rules would be played wrongly
-  const rules: { nestedSlides: boolean; partialNested: boolean; verticalMoves: boolean } =
+  const rules: { nestedSlides: unknown; partialNested: boolean; verticalMoves: boolean } =
     problem.rules;
-  if (!rules.nestedSlides || rules.partialNested || rules.verticalMoves) {
+  if (typeof rules.nestedSlides !== 'boolean' || rules.partialNested || rules.verticalMoves) {
     throw new RangeError(
-      'the challenge rules play nested slides only, without partial nesting or vertical moves',
+      'the challenge rules play nested slides on or off, without partial nesting or vertical moves',
     );
   }
   const [width, height] = problem.size;
@@ -192,7 +194,12 @@ export function boardOf(problem: ProblemSnapshot): Board {
     Int32Array.from(cells, (c) => c[1] * stride + c[0]);
   const n = problem.pieces.length;
   const cells = problem.pieces.map((p) => steps(p.cells));
-  const holes = problem.pieces.map((p) => steps(holesOf(p.cells)));
+  // without nested slides an outline is no more than the piece's cells, as the engine's
+  // PlayBoard::place keeps none: nestedGroup then finds every piece alone, so each move
+  // is of one piece and a push carries no group (Pusher::carry's early return)
+  const holes = problem.pieces.map((p) =>
+    steps(rules.nestedSlides === true ? holesOf(p.cells) : []),
+  );
   const box = new Int32Array(2 * n);
   problem.pieces.forEach((p, i) => {
     box[2 * i] = Math.max(0, ...p.cells.map((c) => c[0] + 1));

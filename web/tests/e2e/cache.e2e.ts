@@ -209,7 +209,7 @@ test('the offload folder is chosen and turned off, and its disk held as the Solv
       slideOffloadMinFreeGB: 50,
     });
   // the window levels of a search keeping only its newest moves there when
-  // the cache disk is full (decision 0051)
+  // the cache disk is full (decision 0054)
   await page.click('#setPg .switch[data-k="slideOffloadWhenFull"]');
   await expect
     .poll(() => engineCall(page, 'settings.get'))

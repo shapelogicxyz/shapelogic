@@ -1187,7 +1187,7 @@ def test_sliding_offload() -> None:
             "--slide-min-free-gb", "1", nested)
     check("--slide-disk-gb, --slide-disk-percent, --slide-min-free-gb", r.returncode == 0 and
           json.loads(r.stdout).get("dotlevel") == "47", f"{r.returncode} {r.stderr[-300:]!r}")
-    # a window of levels on a full disk (decision 0051): stopped, saved,
+    # a window of levels on a full disk (decision 0054): stopped, saved,
     # without --slide-offload-when-full; carried on with it, its older
     # levels moved there and read there, to the same solution
     win = ("--json", "--nested-slides", "--slide-window", "3", "--slide-files", "--slide-trace",

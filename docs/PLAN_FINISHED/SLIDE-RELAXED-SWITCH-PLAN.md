@@ -698,7 +698,7 @@ Rules:
   your report instead of going on.
 - When done: tick your step in the plan's Status and write its
   "Done (<date>): ..." paragraph as the stages of
-  docs/PLAN_REVIEW/SLIDE-OFFLOAD-EFFICIENCY-PLAN.md do (what was built, the tests,
+  docs/PLAN_FINISHED/SLIDE-OFFLOAD-EFFICIENCY-PLAN.md do (what was built, the tests,
   each run with its result and time, what was not tested and why). Add an
   ARCHITECTURE.md map line for each file added.
 

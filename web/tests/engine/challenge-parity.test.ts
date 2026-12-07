@@ -4,8 +4,9 @@
 // the release engine, which stays the truth (docs/PLAN_FINISHED/CHALLENGE-PLAN.md stage
 // 2, decision 0051): seeded random games on every challenge board, on
 // Board 1 with a goal taken off, on the sliding fixtures a snapshot can
-// hold and on hand boards built in the engine from pictures
-// (helpers/pictures.ts). At every step every piece's
+// hold (two of them without nested slides too) and on hand boards built in
+// the engine from pictures (helpers/pictures.ts), the engine asked with each
+// board's own rules (nested slides on or off). At every step every piece's
 // reach is the engine's (sliding.playReach: the groups, their movers and
 // their stops, in its order) and every stop's goal verdict is the
 // engine's `solved` mark; then a random stop is made. At the end the
@@ -13,9 +14,14 @@
 // first move refused and its words, and whether the end is the goal) on
 // the game and on its mutations: a wrong shift, a group without a nested
 // piece, a move through a piece; and each move made has the engine's
-// route (fewestTurns: the corners a replay draws it along). Some games start from the goal, so the
-// verdicts are not all "no". CHALLENGE_PARITY_GAMES=<n> plays n games a
-// board in place of 10.
+// route (fewestTurns: the corners a replay draws it along). At every step
+// too, a few pieces chosen by a generator of their own (so the games are
+// the same with or without it) are pushed with each group they move as,
+// each of the four ways (SLIDE-PUSH-PLAN.md stage 5): the port's push is
+// sliding.playPush's, its lengths, their moves and its refusal word for
+// word, and each move's goal verdict the engine's `solved` mark. Some games
+// start from the goal, so the verdicts are not all "no".
+// CHALLENGE_PARITY_GAMES=<n> plays n games a board in place of 10.
 
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -27,6 +33,8 @@ import { boardOf, positionOf } from '../../src/challenge/rules/board.ts';
 import {
   checkMove,
   isGoal,
+  push,
+  PUSH_REFUSALS,
   reach,
   REFUSALS,
   replay,
@@ -34,7 +42,7 @@ import {
   routes,
   routesFrom,
 } from '../../src/challenge/rules/play.ts';
-import type { Replay, RulesMove } from '../../src/challenge/rules/play.ts';
+import type { Push, Replay, RulesMove } from '../../src/challenge/rules/play.ts';
 import { sameGame } from '../../src/challenge/snapshot.ts';
 import type { ProblemSnapshot, Xy } from '../../src/challenge/snapshot.ts';
 import type { Cell, PlayMove } from '../../src/engine/api.generated.ts';
@@ -50,7 +58,15 @@ const asked = Number(process.env.CHALLENGE_PARITY_GAMES ?? '');
 const GAMES = Number.isInteger(asked) && asked > 0 ? asked : 10;
 /** Moves a game. */
 const MOVES = 150;
-const RULES = { nestedSlides: true } as const;
+/** Pieces pushed at each step of a game, with each of their groups, each of the four ways. */
+const PUSHED = 2;
+/** The four steps in the layer a push goes by. */
+const STEPS: readonly Xy[] = [
+  [1, 0],
+  [-1, 0],
+  [0, 1],
+  [0, -1],
+];
 
 /**
  * The sliding fixtures a snapshot can hold (one layer, no variable cells,
@@ -74,6 +90,17 @@ const FIXTURE_FILES = [
 
 type Reach = Reply<'sliding.playReach'>;
 type Replayed = Reply<'sliding.playReplay'>;
+type Pushed = Reply<'sliding.playPush'>;
+
+// a push as text: each length, its moves (movers and shift), then the refusal
+const pushText = (
+  lengths: { by: number; moves: { movers: number[]; by: readonly number[] }[] }[],
+  refused: string,
+): string =>
+  JSON.stringify([
+    lengths.map((l) => [l.by, l.moves.map((m) => [m.movers, m.by[0], m.by[1], m.by[2] ?? 0])]),
+    refused,
+  ]);
 
 /** A board to play: its snapshot, and the engine's problem of it once its document is open. */
 interface Subject {
@@ -111,11 +138,19 @@ const challengeSubjects: Subject[] = CHALLENGES.map((c) => ({
   },
 }));
 
-const fixtureSubjects: Subject[] = FIXTURE_FILES.map((file) => ({
-  name: file,
+/**
+ * Fixtures played without nested slides as well (decision 0051's amendment
+ * of 2026-12-06: a snapshot keeps a problem's nested slides off): the
+ * original's nested test and the uneven pieces that nest in each other, so
+ * cups and pockets that would carry are played where they carry nothing.
+ */
+const FLAT_FIXTURE_FILES = ['test_sliding_nested.xmpuzzle', 'slide_wide_keys.xmpuzzle'];
+
+const fixtureSubject = (file: string, nestedSlides: boolean): Subject => ({
+  name: nestedSlides ? file : `${file} without nested slides`,
   games: Math.max(5, Math.round(GAMES / 2)),
   load: async (s) => {
-    // the fixture's rules with nested slides on, as the snapshot tool wants them
+    // the fixture's rules with nested slides on or off, the other two off, as the snapshot tool wants them
     const bytes = readFileSync(resolve(ROOT, FIXTURES, 'sliding', file));
     await s.client.call('document.openBytes', { data: bytes.toString('base64') });
     for (const p of (await s.client.call('problem.list')).problems) {
@@ -124,7 +159,7 @@ const fixtureSubjects: Subject[] = FIXTURE_FILES.map((file) => ({
         problem: p.id,
         settings: {
           ...solverSettings,
-          nestedSlides: true,
+          nestedSlides,
           partialNested: false,
           verticalMoves: false,
         },
@@ -140,9 +175,15 @@ const fixtureSubjects: Subject[] = FIXTURE_FILES.map((file) => ({
     if (problem === undefined) {
       throw new Error(`${file} has no problem`);
     }
+    expect(problem.rules.nestedSlides).toBe(nestedSlides);
     return { problem, id: await idOf(s, problem.uid) };
   },
-}));
+});
+
+const fixtureSubjects: Subject[] = [
+  ...FIXTURE_FILES.map((file) => fixtureSubject(file, true)),
+  ...FLAT_FIXTURE_FILES.map((file) => fixtureSubject(file, false)),
+];
 
 /**
  * Board 1 with the goal of one Hole taken off: a shape with fewer goals
@@ -310,6 +351,18 @@ function seeded(seed: number): () => number {
   };
 }
 
+/**
+ * A subject's own number for its games' seeds, from its name (FNV-1a): a
+ * subject added to the list leaves the others' games as they were.
+ */
+function nameSeed(name: string): number {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < name.length; i++) {
+    h = Math.imul(h ^ name.charCodeAt(i), 0x01000193) >>> 0;
+  }
+  return h % 1_000_000;
+}
+
 const pick = <T>(rnd: () => number, list: readonly T[]): T | undefined =>
   list[Math.floor(rnd() * list.length)];
 
@@ -330,7 +383,7 @@ interface Step {
   stops: Set<string>;
 }
 
-/** What the mutations of all games came to. */
+/** What the mutations of all games came to, and the pushes compared. */
 interface Tally {
   steps: number;
   solvedStops: number;
@@ -338,6 +391,19 @@ interface Tally {
   wrongShift: number;
   withoutNested: number;
   throughPiece: number;
+  /** Pushes asked of both (a group and a way). */
+  pushes: number;
+  /** Their lengths, and the moves of those. */
+  pushLengths: number;
+  pushMoves: number;
+  /** Moves of a push that move a group of several pieces (a cycle made a group, or a group carried). */
+  pushGroupMoves: number;
+  /** Lengths whose pieces move by different distances. */
+  pushUneven: number;
+  /** Pushes refused as interlocked (the others end at a wall). */
+  pushInterlocked: number;
+  /** Moves of a push whose position is the goal. */
+  pushSolved: number;
 }
 
 /** The engine's verdict on a list of moves, as the port's Replay. */
@@ -362,11 +428,22 @@ class Table {
     wrongShift: 0,
     withoutNested: 0,
     throughPiece: 0,
+    pushes: 0,
+    pushLengths: 0,
+    pushMoves: 0,
+    pushGroupMoves: 0,
+    pushUneven: 0,
+    pushInterlocked: 0,
+    pushSolved: 0,
   };
+
+  /** The rules the engine is asked to play by: the problem's own (nested slides on or off). */
+  readonly rules: { nestedSlides: boolean };
 
   constructor(s: Session, problem: ProblemSnapshot, id: string, goalOf: ProblemSnapshot = problem) {
     this.s = s;
     this.problem = problem;
+    this.rules = { nestedSlides: problem.rules.nestedSlides };
     this.id = id;
     this.goalOf = goalOf;
   }
@@ -405,7 +482,7 @@ class Table {
         problem: this.id,
         places: cells3(places),
         moves: [...moves],
-        rules: RULES,
+        rules: this.rules,
       });
     } catch (e) {
       if (isEngineError(e, 'invalid_argument')) {
@@ -443,11 +520,73 @@ class Table {
   }
 
   /**
-   * One game of up to `count` random moves from `from`, every piece's
-   * reach and every stop's goal verdict compared on the way, then the
-   * replay of the game and of its mutations.
+   * The pushes of `pieces` at `places`, each group the engine gave for it
+   * (`groups`), each of the four ways: the port's is the engine's, and each
+   * move's goal verdict its `solved` mark.
    */
-  async game(from: Xy[], count: number, rnd: () => number, what: string): Promise<void> {
+  async samePushes(
+    places: readonly Xy[],
+    pieces: readonly number[],
+    groups: readonly Reach['groups'][],
+    at: string,
+  ): Promise<void> {
+    const { problem, id, s, tally } = this;
+    const asks = pieces.flatMap((piece) =>
+      (groups[piece] ?? []).flatMap((g) => STEPS.map((dir) => ({ movers: g.movers, dir }))),
+    );
+    const engine: Pushed[] = await Promise.all(
+      asks.map((a) =>
+        s.client.call('sliding.playPush', {
+          problem: id,
+          places: cells3(places),
+          movers: a.movers,
+          direction: [a.dir[0], a.dir[1], 0],
+          rules: this.rules,
+        }),
+      ),
+    );
+    asks.forEach((a, k) => {
+      const want = engine[k];
+      if (want === undefined) {
+        return;
+      }
+      const port: Push = push(problem, places, a.movers, a.dir);
+      const what = `${at}: ${JSON.stringify(a.movers)} pushed ${String(a.dir)}`;
+      expect(pushText(port.lengths, port.refused), what).toBe(pushText(want.lengths, want.refused));
+      tally.pushes++;
+      tally.pushInterlocked += want.refused === PUSH_REFUSALS.interlocked ? 1 : 0;
+      for (const length of want.lengths) {
+        tally.pushLengths++;
+        const distances = new Set(length.moves.map((m) => Math.abs(m.by[0]) + Math.abs(m.by[1])));
+        tally.pushUneven += distances.size > 1 ? 1 : 0;
+        let now: Xy[] = [...places];
+        for (const m of length.moves) {
+          now = shifted(now, m.movers, m.by);
+          const solved = isGoal(problem, now);
+          if (solved !== m.solved) {
+            expect(solved, `${what}, length ${String(length.by)}: solved`).toBe(m.solved);
+          }
+          tally.pushMoves++;
+          tally.pushGroupMoves += m.movers.length > 1 ? 1 : 0;
+          tally.pushSolved += m.solved ? 1 : 0;
+        }
+      }
+    });
+  }
+
+  /**
+   * One game of up to `count` random moves from `from`, every piece's
+   * reach and every stop's goal verdict compared on the way, and the pushes
+   * of PUSHED pieces chosen by `pushRnd`; then the replay of the game and
+   * of its mutations.
+   */
+  async game(
+    from: Xy[],
+    count: number,
+    rnd: () => number,
+    pushRnd: () => number,
+    what: string,
+  ): Promise<void> {
     const { problem, id, s, tally } = this;
     const n = problem.pieces.length;
     let places = from;
@@ -458,7 +597,12 @@ class Table {
       const now = cells3(places);
       const answers = await Promise.all(
         problem.pieces.map((_, piece) =>
-          s.client.call('sliding.playReach', { problem: id, places: now, piece, rules: RULES }),
+          s.client.call('sliding.playReach', {
+            problem: id,
+            places: now,
+            piece,
+            rules: this.rules,
+          }),
         ),
       );
       const choices: { movers: number[]; by: Xy; stops: Set<string> }[] = [];
@@ -487,6 +631,13 @@ class Table {
           }
         }
       }
+      const pushed = Array.from({ length: PUSHED }, () => Math.floor(pushRnd() * n));
+      await this.samePushes(
+        places,
+        [...new Set(pushed)],
+        answers.map((a) => a.groups),
+        at,
+      );
       if (choices.length === 0) {
         break;
       }
@@ -641,9 +792,10 @@ describe.skipIf(ENGINE === null)("the challenge's rules against the engine's", (
 
   const subjects = [...challengeSubjects, fewerGoals, ...fixtureSubjects, ...pictureSubjects];
 
-  it.each(subjects.map((x, i) => [x.name, x, i] as const))(
+  it.each(subjects.map((x) => [x.name, x] as const))(
     "%s: reach, goal verdicts and replays are the engine's",
-    async (_name, subject, index) => {
+    async (_name, subject) => {
+      const index = nameSeed(subject.name);
       const { problem, id, goalOf } = await subject.load(s);
       const table = new Table(s, problem, id, goalOf);
       let fromGoal = 0;
@@ -664,7 +816,7 @@ describe.skipIf(ENGINE === null)("the challenge's rules against the engine's", (
             fromGoal++;
           }
         }
-        await table.game(from, MOVES, rnd, what);
+        await table.game(from, MOVES, rnd, seeded(7919 * (index + 1) + g), what);
       }
       // the start is not the goal, for both
       expect(isGoal(problem, table.start)).toBe(false);
@@ -677,12 +829,32 @@ describe.skipIf(ENGINE === null)("the challenge's rules against the engine's", (
       if (fromGoal > 0) {
         expect(table.tally.solvedStops, 'stops that give the goal').toBeGreaterThan(0);
       }
-      if (CHALLENGES.some((c) => c.id === subject.name) || subject === fewerGoals) {
+      const challenge = CHALLENGES.some((c) => c.id === subject.name) || subject === fewerGoals;
+      if (challenge) {
         expect(fromGoal).toBeGreaterThan(0);
-        // every challenge board has cups that carry: all three mutations were made
+        expect(table.tally.throughPiece).toBeGreaterThan(0);
+        expect(table.tally.pushLengths).toBeGreaterThan(0);
+      }
+      if (!problem.rules.nestedSlides) {
+        // without nested slides every move and every push's move is of one piece
+        expect(table.tally.carried).toBe(0);
+        expect(table.tally.pushGroupMoves).toBe(0);
+      }
+      if (challenge && problem.rules.nestedSlides) {
+        // every nested challenge board has cups that carry: all three mutations were made
         expect(table.tally.carried).toBeGreaterThan(0);
         expect(table.tally.withoutNested).toBeGreaterThan(0);
         expect(table.tally.throughPiece).toBeGreaterThan(0);
+        // pushes of every kind but the interlocked: pieces moving different
+        // distances, groups moved, the goal reached
+        expect(table.tally.pushLengths).toBeGreaterThan(0);
+        expect(table.tally.pushUneven).toBeGreaterThan(0);
+        expect(table.tally.pushGroupMoves).toBeGreaterThan(0);
+        expect(table.tally.pushSolved).toBeGreaterThan(0);
+      }
+      // the chain's group held through a nested piece: pushes refused as interlocked
+      if (subject.name === 'the picture "chain"') {
+        expect(table.tally.pushInterlocked).toBeGreaterThan(0);
       }
     },
     600_000,
@@ -717,7 +889,7 @@ describe.skipIf(ENGINE === null)("the challenge's rules against the engine's", (
           problem: id,
           places: cells3(places),
           piece: 0,
-          rules: RULES,
+          rules: table.rules,
         }),
         name,
       ).rejects.toSatisfy((e) => isEngineError(e, 'invalid_argument'));
@@ -729,12 +901,56 @@ describe.skipIf(ENGINE === null)("the challenge's rules against the engine's", (
         problem: id,
         places: cells3(start),
         piece: problem.pieces.length,
-        rules: RULES,
+        rules: table.rules,
       }),
     ).rejects.toSatisfy((e) => isEngineError(e, 'invalid_argument'));
 
-    // moves that are none, in the engine's words
+    // pushes that are none, in the engine's words (no movers at all is the API's to refuse)
     const n = problem.pieces.length;
+    const noPush: [string, number[], number[]][] = [
+      [PUSH_REFUSALS.names, [n], [1, 0, 0]],
+      [PUSH_REFUSALS.names, [0, 0], [1, 0, 0]],
+      [PUSH_REFUSALS.notAsOne, [0, 1], [1, 0, 0]],
+      // the pieces first, then the direction, as the engine orders them
+      [PUSH_REFUSALS.names, [n], [0, 0, 1]],
+      [PUSH_REFUSALS.direction, [0], [0, 0, 1]],
+      [PUSH_REFUSALS.direction, [0], [1, 1, 0]],
+      [PUSH_REFUSALS.direction, [0], [2, 0, 0]],
+      [PUSH_REFUSALS.direction, [0], [0, 0, 0]],
+    ];
+    for (const [why, movers, direction] of noPush) {
+      const what = `${JSON.stringify(movers)} pushed ${JSON.stringify(direction)}`;
+      const engine = await s.client
+        .call('sliding.playPush', {
+          problem: id,
+          places: cells3(start),
+          movers,
+          direction: [direction[0] ?? 0, direction[1] ?? 0, direction[2] ?? 0],
+          rules: table.rules,
+        })
+        .then(
+          () => '',
+          (e: unknown) => (isEngineError(e, 'invalid_argument') ? e.detail : String(e)),
+        );
+      expect(engine, what).toBe(why);
+      expect(() => push(problem, start, movers, direction), what).toThrow(why);
+    }
+    // places that are no position: both refuse
+    for (const [name, places] of none) {
+      await expect(
+        s.client.call('sliding.playPush', {
+          problem: id,
+          places: cells3(places),
+          movers: [0],
+          direction: [1, 0, 0],
+          rules: table.rules,
+        }),
+        name,
+      ).rejects.toSatisfy((e) => isEngineError(e, 'invalid_argument'));
+      expect(() => push(problem, places, [0], [1, 0]), name).toThrow(RangeError);
+    }
+
+    // moves that are none, in the engine's words
     // a piece that can move alone, a group that can, and a stop of each
     const groups = problem.pieces.flatMap((_, piece) => reach(problem, start, piece));
     const alone = groups.find((g) => g.movers.length === 1 && g.stops.length > 0);

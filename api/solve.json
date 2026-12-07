@@ -93,7 +93,7 @@
             "oneOf": [
               {
                 "type": "object",
-                "description": "The last run of a sliding solve paused because a start's search stopped, saved, before a level that would not fit the disk of the engine's slideFolder (decision 0051): what that level needs and the room there was, so that the Solver can offer to keep going with the offload folder. solve.continue carries the search on (with more room, or with slideOffloadFolder and slideOffloadWhenFull set first when offload says it would help).",
+                "description": "The last run of a sliding solve paused because a start's search stopped, saved, before a level that would not fit the disk of the engine's slideFolder (decision 0054): what that level needs and the room there was, so that the Solver can offer to keep going with the offload folder. solve.continue carries the search on (with more room, or with slideOffloadFolder and slideOffloadWhenFull set first when offload says it would help).",
                 "properties": {
                   "needBytes": {"type": "integer", "minimum": 0, "description": "The room the next level needs there: what making it takes (in the parts it would be made in) and, held by the free space, the reserve and what memory holds."},
                   "freeBytes": {"type": "integer", "minimum": 0, "description": "The room there was for it: the free space there, or with byLimit what the disk the search may take (slideDiskGB, slideDiskPercent) left of it."},

@@ -146,7 +146,8 @@ def shape_images(e):
 
     # the board's tray has a border (decision 0046): off at first, its look kept
     check(board["border"] == {"enabled": False, "corners": "round", "material": "smooth",
-                              "color": None, "thickness": 0, "images": []}, f"the border {board['border']}")
+                              "color": None, "thickness": 0, "titlePlace": "none", "title": "",
+                              "images": []}, f"the border {board['border']}")
     check(next(x for x in e.call("document.get")["shapes"] if x["id"] == s)["border"] is None,
           "a piece has no border")
     r = e.call("shape.setBorder", {"shape": tray, "enabled": True, "corners": "sharp",
@@ -169,6 +170,11 @@ def shape_images(e):
     e.fails("shape.setBorder", {"shape": s, "enabled": True}, "invalid_argument")
     e.fails("shape.setBorder", {"shape": tray, "corners": "wavy"}, "invalid_params")
     e.fails("shape.setBorder", {"shape": tray, "thickness": 11}, "invalid_params")
+    e.call("shape.setBorder", {"shape": tray, "titlePlace": "bottom", "title": "Red Donkey"})
+    b = next(x for x in e.call("document.get")["shapes"] if x["id"] == tray)["border"]
+    check(b["titlePlace"] == "bottom" and b["title"] == "Red Donkey", f"the border's title {b}")
+    e.fails("shape.setBorder", {"shape": tray, "titlePlace": "left"}, "invalid_params")
+    e.fails("shape.setBorder", {"shape": tray, "title": "x" * 201}, "invalid_argument")
     e.fails("shape.setImage", {"shape": s, "image": im["image"], "fit": "crop",
                                "src": [0, 0, 60, 40], "border": True}, "invalid_argument")
 
@@ -1869,7 +1875,7 @@ def sliding_continue_starts_over(e):
 @test
 def sliding_disk_stop(e):
     # a search whose next level would not fit the disk it may take stops,
-    # saved, and solve.status says what that level needs (decision 0051)
+    # saved, and solve.status says what that level needs (decision 0054)
     was = e.call("settings.get")
     try:
         with tempfile.TemporaryDirectory() as tmp:
@@ -2285,12 +2291,53 @@ def sliding_play(e):
     cells = {tuple(c["at"]): c["state"] for c in e.call("sliding.playStart", {"problem": p})["board"]["cells"]}
     check(cells[(2, 1, 0)] == "variable" and cells[(0, 0, 0)] == "fixed", f"the corridor {cells}")
 
+    # a push: on a row of four, the domino at the left pushes the unit into
+    # the free cell at the right end, its goal: the unit first, then the domino
+    e.call("document.new", {"grid": "sliding"})
+    one = e.call("shape.create", {"size": [1, 1, 1]})["shape"]
+    e.call("shape.setCells", {"shape": one, "tool": "fixed", "cells": [[0, 0, 0]]})
+    two = e.call("shape.create", {"size": [2, 1, 1]})["shape"]
+    e.call("shape.setCells", {"shape": two, "tool": "fixed", "cells": [[0, 0, 0], [1, 0, 0]]})
+    tray = e.call("sliding.addStartGoal", {"size": [4, 1]})["shape"]
+    p = e.call("problem.create")["problem"]
+    e.call("problem.setResult", {"problem": p, "shape": tray})
+    e.call("sliding.place", {"tray": tray, "problem": p, "piece": two, "at": [0, 0], "goal": False})
+    e.call("sliding.place", {"tray": tray, "problem": p, "piece": one, "at": [2, 0], "goal": False})
+    e.call("sliding.place", {"tray": tray, "problem": p, "piece": one, "at": [3, 0], "goal": True})
+    start = e.call("sliding.playStart", {"problem": p})
+    check(start["error"] is None, f"played {start}")
+    places = [x["at"] for x in start["pieces"]]
+    i_one = [x["piece"] for x in start["pieces"]].index(one)
+    i_two = 1 - i_one
+    push = e.call("sliding.playPush", {"problem": p, "places": places, "movers": [i_two],
+                                       "direction": [1, 0, 0], "rules": {"nestedSlides": True}})
+    check(push == {"lengths": [{"by": 1, "moves": [
+        {"movers": [i_one], "by": [1, 0, 0], "solved": True},
+        {"movers": [i_two], "by": [1, 0, 0], "solved": True}]}],
+        "refused": "A piece would be pushed into a wall."}, f"the push {push}")
+    push = e.call("sliding.playPush", {"problem": p, "places": places, "movers": [i_one], "direction": [-1, 0, 0]})
+    check(push["lengths"] == [] and "wall" in push["refused"], f"into the wall {push}")
+    e.fails("sliding.playPush", {"problem": p, "places": places, "movers": [i_one], "direction": [0, 0, 1]},
+            "invalid_argument")
+    e.fails("sliding.playPush", {"problem": p, "places": places, "movers": [0, 1], "direction": [1, 0, 0]},
+            "invalid_argument")
+    e.fails("sliding.playPush", {"problem": p, "places": places, "movers": [2], "direction": [1, 0, 0]},
+            "invalid_argument")
+    e.fails("sliding.playPush", {"problem": p, "places": places, "movers": [], "direction": [1, 0, 0]},
+            "invalid_params")
+    e.fails("sliding.playPush", {"problem": p, "places": places, "movers": [0], "direction": [1, 0]},
+            "invalid_params")
+    e.fails("sliding.playPush", {"problem": p, "places": places[:1], "movers": [0], "direction": [1, 0, 0]},
+            "invalid_argument")
+
     # other grids are not played
     e.call("document.new", {"grid": "bricks"})
     q = e.call("problem.create")["problem"]
     e.fails("sliding.playStart", {"problem": q}, "unsupported")
     e.fails("sliding.playReach", {"problem": q, "places": [], "piece": 0}, "unsupported")
     e.fails("sliding.playReplay", {"problem": q, "places": [], "moves": []}, "unsupported")
+    e.fails("sliding.playPush", {"problem": q, "places": [], "movers": [0], "direction": [1, 0, 0]},
+            "unsupported")
     e.fails("sliding.setLayout", {"problem": q, "goal": False, "places": []}, "unsupported")
 
 
