@@ -253,14 +253,23 @@ export class Store {
   /**
    * Reopens a rescue copy (its file, which the engine wrote: document.saveRescue):
    * the document stands for its file (`path`, or none) and has unsaved changes.
+   * `base`, the record's comparison with the saved file, gives the engine
+   * back the changes the document had (none, or one that does not fit the
+   * copy: they are not known).
    */
   async openRescue(
     file: string,
     path: string | null,
     name: string,
     revision: number | null = null,
+    base?: string,
   ): Promise<void> {
-    const snap = await this.engine.call('document.open', { path: file, as: path, dirty: true });
+    const snap = await this.engine.call(
+      'document.open',
+      base === undefined || base === ''
+        ? { path: file, as: path, dirty: true }
+        : { path: file, as: path, dirty: true, base },
+    );
     this.replaced(snap, path === null ? name : null, revision);
   }
 

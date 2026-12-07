@@ -12,7 +12,8 @@
 // change, and one answered while the copy was written writes it again. When the engine dies, the host starts another with an empty
 // document; the copy is then offered (Reopen: the engine opens the copy's
 // file as the document it was, with its file and its unsaved changes:
-// document.open {as, dirty}). A copy left by a session that ended without closing (the app
+// document.open {as, dirty}, and the record's `base`, so the changes listed
+// are the ones before the death). A copy left by a session that ended without closing (the app
 // died) is offered when the app starts. Nothing is written or removed while
 // an offer waits for its answer (a newer offer, after another death, takes
 // an older one's place: the copy stays for it), and a copy not answered yet
@@ -308,7 +309,8 @@ export class Rescue {
       );
       if (k === 'open') {
         try {
-          await this.store.openRescue(found.file, info.path, info.name, info.revision);
+          // with the record's base, the changes listed are those before the death
+          await this.store.openRescue(found.file, info.path, info.name, info.revision, info.base);
           if (info.path !== null) {
             // held by this window: read-only when another window owns the file
             this.app.claimPath(info.path);

@@ -38,7 +38,7 @@ import { basename, join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 
-import type { Snapshot } from '../../src/engine/api.generated.ts';
+import type { Snapshot, UnsavedChanges } from '../../src/engine/api.generated.ts';
 import { CLOSE_TAKEN_MS } from '../../src/main/renderer-watch.ts';
 import { fileName, SWEEP } from '../helpers/fixtures.ts';
 import {
@@ -290,6 +290,14 @@ test('an engine killed after edits: restarted, the rescue copy offered and reope
     await expect(page.locator('#fname')).toHaveText('Bermuda.xmpuzzle');
     await settled(page);
     const before = await docOf(page);
+    // a game played by hand on the first problem (as the Play tab sends it;
+    // the edits below write the copy that holds it)
+    const problem = before.problems[0]?.id ?? '';
+    await engineCall(page, 'document.setPlayState', {
+      problem,
+      revision: before.revision,
+      game: { text: 'a game of three moves', moves: 3, at: 2 },
+    });
     // edits: a shape duplicated by its key, the notes by their dialog
     await page.click('#shapeList .row >> nth=0');
     await page.keyboard.press('Control+d');
@@ -303,6 +311,16 @@ test('an engine killed after edits: restarted, the rescue copy offered and reope
     await rescued(page);
     const edited = await docOf(page);
     expect(existsSync(join(a.userData, '__rescue.xmpuzzle'))).toBe(true);
+    // the list of changes since the file was opened, the game's line among
+    // it; the rescue record carries what it is compared with (stage 7)
+    const listed = await engineCall<UnsavedChanges>(page, 'document.changes', {});
+    expect(listed.origin).toBe('opened');
+    expect(listed.entries.find((e) => e.kind === 'game')?.moves).toBe(3);
+    expect(listed.entries.map((e) => e.kind)).toContain('notes');
+    const record = JSON.parse(readFileSync(join(a.userData, '__rescue.json'), 'utf8')) as {
+      base?: unknown;
+    };
+    expect(typeof record.base).toBe('string');
     // gzip-compressed (cleanup item 4.5): a large document's plain XML, in
     // base64, was too long a line for the engine to open again
     expect([...readFileSync(join(a.userData, '__rescue.xmpuzzle')).subarray(0, 2)]).toEqual([
@@ -328,6 +346,14 @@ test('an engine killed after edits: restarted, the rescue copy offered and reope
     expect(back.dirty).toBe(true);
     expect(back.notes).toBe('rescued notes');
     expect(back.shapes.map((s) => s.name)).toEqual(edited.shapes.map((s) => s.name));
+    // the same list as before the death, from the file as it was opened
+    // (ids by place: the reopened document's are its own)
+    const relisted = await engineCall<UnsavedChanges>(page, 'document.changes', {});
+    expect(relisted.origin).toBe('rescued');
+    const words = (u: UnsavedChanges): unknown[] =>
+      u.entries.map((e) => [e.kind, e.severity, e.subject, e.text, e.edits, e.moves]);
+    expect(words(relisted)).toEqual(words(listed));
+    expect(relisted.entries.find((e) => e.kind === 'game')?.moves).toBe(3);
     await expect(page.locator('#stage')).toHaveAttribute('data-dirty', '1');
     // the document never crossed IPC (cleanup item 10.11): the engine wrote
     // the copy (the main process's call) and opened it by its path

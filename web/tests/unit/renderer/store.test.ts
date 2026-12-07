@@ -201,6 +201,26 @@ describe('the store', () => {
     expect(store.displayName).toBe('Untitled');
   });
 
+  it('gives the engine back a rescue copy’s base, and none when the record has none', async () => {
+    const f = new FakeEngine();
+    const store = new Store(f.link);
+    await running(f);
+    const reopened = store.openRescue('/data/__rescue.xmpuzzle', '/p/x.xmpuzzle', 'x', 12, 'b1');
+    expect(f.calls.map((c) => [c.method, c.params])).toEqual([
+      [
+        'document.open',
+        { path: '/data/__rescue.xmpuzzle', as: '/p/x.xmpuzzle', dirty: true, base: 'b1' },
+      ],
+    ]);
+    f.answer('document.open', snapshot(5, ['s1']));
+    await reopened;
+    // an empty one is no base (the engine would list the changes as not known either way)
+    const empty = store.openRescue('/data/__rescue.xmpuzzle', null, 'Untitled', 13, '');
+    expect(f.calls[0]?.params).toEqual({ path: '/data/__rescue.xmpuzzle', as: null, dirty: true });
+    f.answer('document.open', snapshot(6, ['s1']));
+    await empty;
+  });
+
   it('keeps the revision a rescue copy was written at for the document it reopened', async () => {
     const f = new FakeEngine();
     const store = new Store(f.link);

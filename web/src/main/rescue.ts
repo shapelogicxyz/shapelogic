@@ -6,10 +6,11 @@
 // crosses IPC; plain XML from earlier versions, which opens as well), kept
 // in the app's data directory while the document has unsaved changes,
 // with a record of what it stands for (`__rescue.json`: the document's
-// file, its name, the revision, the time, and a hash of the copy). After
+// file, its name, the revision, the time, the comparison with the saved
+// file the engine gave with the copy (`base`), and a hash of the copy). After
 // an engine's death, or at the next start after the app itself died, the
 // renderer offers it, and the engine opens the copy by its path
-// (document.open with `as` and `dirty`). The engine replaces the copy
+// (document.open with `as`, `dirty` and the record's `base`). The engine replaces the copy
 // whole (a temporary file beside it, synced, renamed), then the record is
 // replaced through replace-file.ts: a crash between the two leaves a
 // record whose hash does not match the copy, and such a copy is offered as
@@ -36,6 +37,21 @@ import type { RescueCopy, RescueInfo } from '../engine/app-bridge.ts';
 import { replaceFile } from './replace-file.ts';
 
 const sha = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
+
+/**
+ * The longest `base` a record keeps (UTF-8 bytes), the engine's own bound:
+ * past it the record has none, and the reopened document's changes are
+ * not known.
+ */
+export const MAX_RESCUE_BASE = 1 << 20;
+
+/** What the engine answers when it has written the copy (document.saveRescue). */
+export interface RescueSaved {
+  /** The revision the copy holds. */
+  revision: number;
+  /** The comparison with the saved file; empty when not known. */
+  base: string;
+}
 
 /** A slot's file names without their extension: `__rescue`, `__rescue-1`, …. */
 const stem = (slot: number): string => (slot === 0 ? '__rescue' : `__rescue-${String(slot)}`);
@@ -73,20 +89,31 @@ export class RescueStore {
   /**
    * Writes the copy and its record: `save` has the engine write the copy to
    * the file it is given (document.saveRescue) and answers the revision it
-   * holds. `save` is called at once, before this returns (the caller's
+   * holds and its `base`, which the record keeps (none when empty or past
+   * MAX_RESCUE_BASE; `info`'s own is never kept). `save` is called at once, before this returns (the caller's
    * engine call then goes ahead of any later call of the window); the
    * record follows once the copy is whole.
    */
-  write(save: (file: string) => Promise<number>, info: RescueInfo): Promise<void> {
+  write(save: (file: string) => Promise<RescueSaved>, info: RescueInfo): Promise<void> {
     // the engine writes into the folder, which must be there first
     mkdirSync(this.dir, { recursive: true });
     const saved = save(this.file);
     // a failure is this call's, never the chain's (nor unhandled)
     saved.catch(() => undefined);
     return this.then(async () => {
-      const revision = await saved;
+      const { revision, base } = await saved;
       const bytes = await readFile(this.file);
-      await replaceFile(this.record, JSON.stringify({ ...info, revision, sha256: sha(bytes) }));
+      const record: RescueInfo & { sha256: string } = {
+        path: info.path,
+        name: info.name,
+        revision,
+        time: info.time,
+        sha256: sha(bytes),
+      };
+      if (base !== '' && Buffer.byteLength(base, 'utf8') <= MAX_RESCUE_BASE) {
+        record.base = base;
+      }
+      await replaceFile(this.record, JSON.stringify(record));
     });
   }
 
@@ -106,6 +133,10 @@ export class RescueStore {
         (v as unknown as Record<string, unknown>).sha256 === sha(new Uint8Array(bytes))
       ) {
         info = { path: v.path, name: v.name, revision: v.revision, time: v.time };
+        // a record of an earlier version has none: the changes are not known
+        if (v.base !== undefined && v.base !== '') {
+          info.base = v.base;
+        }
       }
     } catch {
       // no record, or not ours: a copy of an unknown puzzle

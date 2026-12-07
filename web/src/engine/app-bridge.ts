@@ -448,6 +448,15 @@ export interface RescueInfo {
   revision: number;
   /** When it was written (ms since 1970). */
   time: number;
+  /**
+   * The comparison with the saved file, as the engine gave it with the copy
+   * (document.saveRescue's `base`, opaque, at most 1 MiB): document.open
+   * takes it back, so the reopened document lists the changes it had.
+   * Absent when the engine did not know them, in a record of an earlier
+   * version, or when the record does not match the copy; written by the
+   * main process alone (a window's own is not kept).
+   */
+  base?: string;
 }
 
 /** A rescue copy on disk: its file (document.open's `path`) and its record. */
@@ -985,7 +994,8 @@ export function isRescueInfo(v: unknown): v is RescueInfo {
     (r.path === null || (typeof r.path === 'string' && r.path !== '')) &&
     typeof r.name === 'string' &&
     typeof r.revision === 'number' &&
-    typeof r.time === 'number'
+    typeof r.time === 'number' &&
+    (r.base === undefined || typeof r.base === 'string')
   );
 }
 
