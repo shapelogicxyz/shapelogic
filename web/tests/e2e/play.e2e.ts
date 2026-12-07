@@ -10,7 +10,9 @@
 // with nested slides a piece carrying what is nested in it, and moving
 // what it is nested in when pushed into its walls; the game saved with the
 // puzzle, offered back when the Play tab is shown, and left out of the
-// next save after Start Over.
+// next save after Start Over; a straight drag past a piece's last stop
+// pushing the row ahead, one move for each piece pushed, refused at a
+// wall, and not made with Push Rows off.
 
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -553,6 +555,153 @@ test('File ▸ Save keeps the game; it is offered back on the Play tab, or left 
     await toPlay(page);
     await expectGame(page, 0, 0, false);
     await expect(page.locator('#playRestore')).toHaveCount(0);
+  } finally {
+    await a.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a straight drag past the last stop pushes the row ahead: one move a piece, plain moves', async () => {
+  const a = await launch();
+  const page = a.page;
+  const dir = mkdtempSync(join(tmpdir(), 'sl-e2e-play-push-'));
+  const path = join(dir, 'push.slmoves');
+  try {
+    // one row of six cells, no goal: [A][ ][B][C][ ][ ]
+    await newDocument(page, 'sliding');
+    const tray = (
+      await engineCall<{ shape: string }>(page, 'sliding.addStartGoal', { size: [6, 1] })
+    ).shape;
+    const { problem } = await engineCall<{ problem: string }>(page, 'problem.create');
+    await engineCall(page, 'problem.setResult', { problem, shape: tray });
+    let revision = 0;
+    for (const x of [0, 2, 3]) {
+      const { shape } = await engineCall<{ shape: string }>(page, 'shape.create', {
+        size: [1, 1, 1],
+      });
+      await engineCall(page, 'shape.setCells', { shape, tool: 'fixed', cells: [[0, 0, 0]] });
+      revision = (
+        await engineCall<{ revision: number }>(page, 'sliding.place', {
+          tray,
+          problem,
+          piece: shape,
+          at: [x, 0],
+          goal: false,
+        })
+      ).revision;
+    }
+    await expect(page.locator('#stage')).toHaveAttribute('data-revision', String(revision));
+    await toPlay(page);
+    const board = page.locator('#playBoard');
+    const badge = page.locator('#playBoard > .pl-push');
+    // where the pieces stand, by their cells along the row
+    const row = async (...xs: number[]): Promise<void> => {
+      await expect(page.locator('.pl-piece')).toHaveCount(xs.length);
+      for (const x of xs) {
+        await expect(page.locator(`.pl-piece[data-at="${String(x)},0,0"]`)).toHaveCount(1);
+      }
+    };
+    await row(0, 2, 3);
+    await expect(page.locator('#plPush')).toHaveText('Stop Pushing Rows');
+
+    // A dragged two cells right: one to the row, one more pushing B and C ahead
+    const cell = Number(await page.locator('.pl-svg').getAttribute('data-cell'));
+    const box = await page.locator('.pl-piece[data-at="0,0,0"]').boundingBox();
+    const x = (box?.x ?? 0) + cell / 2;
+    const y = (box?.y ?? 0) + (box?.height ?? 0) - cell / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + 2 * cell, y, { steps: 8 });
+    // the badge while the push is drawn, and the moves it would make
+    await expect(board).toHaveAttribute('data-push', '3');
+    await expect(badge).toHaveText('Push 3 pieces: 3 moves');
+    // pulled back to the row: the ordinary drag again, no push
+    await page.mouse.move(x + cell, y, { steps: 4 });
+    await expect(board).not.toHaveAttribute('data-push');
+    await expect(badge).toHaveCount(0);
+    // and out again: let go there, the push is made
+    await page.mouse.move(x + 2 * cell, y, { steps: 4 });
+    await expect(board).toHaveAttribute('data-push', '3');
+    await page.mouse.up();
+    await expect(board).not.toHaveAttribute('data-drag');
+    await expect(board).not.toHaveAttribute('data-push');
+    await expect(badge).toHaveCount(0);
+    await expectGame(page, 3, 3, false);
+    await row(2, 3, 4);
+    await expect(page.locator('#plCount')).toHaveText('3 moves');
+    await expect(page.locator('#stText')).toHaveText('Pushed 3 pieces: 3 moves');
+
+    // Undo goes back a move at a time: the dragged piece last made, first undone
+    await page.click('#plUndo');
+    await expectGame(page, 3, 2, false);
+    await row(0, 3, 4);
+    await page.click('#plUndo');
+    await expectGame(page, 3, 1, false);
+    await row(0, 2, 4);
+    await page.click('#plUndo');
+    await expectGame(page, 3, 0, false);
+    await row(0, 2, 3);
+    await expect(page.locator('#plUndo')).toBeDisabled();
+    // Redo makes the front piece's move first
+    await page.click('#plRedo');
+    await expectGame(page, 3, 1, false);
+    await row(0, 2, 4);
+    await page.click('#plRedo');
+    await page.click('#plRedo');
+    await expectGame(page, 3, 3, false);
+    await row(2, 3, 4);
+
+    // the file holds three plain moves, one piece each, the front one first
+    await answerDialogs(page, { save: path });
+    await page.click('#plExport');
+    await expect(page.locator(STAGE)).toHaveAttribute('data-exported', '1');
+    const file = JSON.parse(readFileSync(path, 'utf8')) as {
+      version: number;
+      moves: Record<string, unknown>[];
+    };
+    expect(file.version).toBe(1);
+    expect(file.moves.map((m) => m.by)).toEqual([
+      [1, 0, 0],
+      [1, 0, 0],
+      [2, 0, 0],
+    ]);
+    for (const m of file.moves) {
+      expect(Object.keys(m).sort()).toEqual(['by', 'movers']);
+      expect(m.movers).toHaveLength(1);
+    }
+    expect(new Set(file.moves.map((m) => String(m.movers))).size).toBe(3);
+
+    // dragged on by three cells, the row goes the one cell there is: C is at the wall
+    await drag(page, '2,0,0', [[3, 0]]);
+    await expectGame(page, 6, 6, false);
+    await row(3, 4, 5);
+    // a push into the wall is refused: nothing moves, no badge
+    await drag(page, '3,0,0', [[1, 0]]);
+    await expectGame(page, 6, 6, false);
+    await row(3, 4, 5);
+    await drag(page, '4,0,0', [[1, 0]]);
+    await expectGame(page, 6, 6, false);
+    await row(3, 4, 5);
+
+    // Push Rows off: back at the start, the same drag stops at the row, one move
+    await page.click('#plReset');
+    await expectGame(page, 6, 0, false);
+    await row(0, 2, 3);
+    // Reset glides the pieces back: A is where it began before it is dragged
+    await expect(async () => {
+      expect((await page.locator('.pl-piece[data-at="0,0,0"]').boundingBox())?.x).toBe(box?.x);
+    }).toPass();
+    await page.click('#plPush');
+    await expect(page.locator('#plPush')).toHaveText('Push Rows');
+    await drag(page, '0,0,0', [[2, 0]]);
+    await expectGame(page, 1, 1, false);
+    await row(1, 2, 3);
+    // and on again, the row is pushed from there: three moves more (the front piece's is first)
+    await page.click('#plPush');
+    await expect(page.locator('#plPush')).toHaveText('Stop Pushing Rows');
+    await drag(page, '1,0,0', [[1, 0]]);
+    await expectGame(page, 4, 4, false);
+    await row(2, 3, 4);
   } finally {
     await a.close();
     rmSync(dir, { recursive: true, force: true });

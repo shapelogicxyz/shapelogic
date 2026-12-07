@@ -284,6 +284,7 @@ it all).
 | | Del | remove the selected solution (asks) |
 | | double-click row, click header | select and play, sort (again to reverse) |
 | Play | drag a piece, Shift+drag | slide it, anywhere it can reach one move; carry what is nested, or move what it is nested in, first |
+| | drag straight past the last stop | push the row ahead, one move for each unit pushed (the badge says how many); pull back to cancel; off with Stop Pushing Rows |
 | | Ctrl+Z / Shift+Ctrl+Z | undo / redo a move of the game |
 | | ← / →, Shift+← / Shift+→ | one move back / forward, to the Start / the last move |
 | | Space, Esc | play / pause the moves, pause |
@@ -640,6 +641,19 @@ This program's own: the original has no way to play a puzzle.
   for the problem the piece moves alone when it can step that way, else
   with what is nested in it; Shift carries first. Pieces stay in their
   layer.
+- **A push:** a drag that runs straight from where it began and goes more
+  than half a cell past the chosen group's last straight stop pushes the
+  pieces in its way ahead of it (`sliding.playPush`, asked once for the
+  group and direction when the pointer first passes that stop): every
+  pushed piece is drawn where the length nearest the pointer takes it, and
+  a badge over the pointer reads "Push 3 pieces: 3 moves" (", the goal"
+  when it ends there). Let go, and the moves are made one by one, the
+  front unit first, the dragged group last, and the status line reads
+  "Pushed 3 pieces: 3 moves"; Undo, Redo and the playback take them a move
+  at a time. Pulled back, the drag is the ordinary one again; a length
+  refused (a wall, interlocked pieces) moves nothing and shows nothing.
+  **Stop Pushing Rows** / **Push Rows**, with the board's buttons, turns
+  it off and on (the setting `playPushRows`, kept across sessions).
 - **Undo, Redo, playback:** one place in the game's moves; a step is
   drawn along its route (`sliding.playReplay`). `Ctrl+Z` and
   `Shift+Ctrl+Z` are the game's here, and Edit names them Undo Move and

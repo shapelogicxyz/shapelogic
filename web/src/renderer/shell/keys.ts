@@ -421,6 +421,11 @@ export const KEY_MAP: readonly KeyRow[] = [
   },
   {
     group: 'Play',
+    keys: '@Drag straight past the last stop',
+    does: 'Push the row ahead: one move for each unit pushed (the badge says how many); pull back to cancel; off with Stop Pushing Rows',
+  },
+  {
+    group: 'Play',
     keys: '@Drag a top disc',
     does: 'Stacking: put it on another rod (or click it, then the rod); every transfer is one move',
   },
