@@ -251,6 +251,9 @@ void writeTray(XmlWriter& xml, const tilted::Tray& t);
 /// when there are any.
 void writeRodSets(XmlWriter& xml, const Puzzle& puzzle);
 
-void writeProblem(XmlWriter& xml, const Puzzle& puzzle, const Problem& prob);
+/// A problem's element, with `play` as its game (<play>; none for an empty
+/// text): the document's live game, not always the problem's own.
+void writeProblem(XmlWriter& xml, const Puzzle& puzzle, const Problem& prob,
+                  const PlayGame& play);
 
 }  // namespace sl::io::detail

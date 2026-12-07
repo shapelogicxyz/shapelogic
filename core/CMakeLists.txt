@@ -6,6 +6,7 @@ add_library(sl_core STATIC
   shapelogic/app/background_job.cpp
   shapelogic/app/document.cpp
   shapelogic/app/document_commands.cpp
+  shapelogic/app/document_play.cpp
   shapelogic/app/document_sliding.cpp
   shapelogic/app/document_stacking.cpp
   shapelogic/app/document_tilted.cpp

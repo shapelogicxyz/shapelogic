@@ -9,15 +9,6 @@
 // its params, result and errors. Constraints the types cannot say (patterns,
 // ranges) are in the doc comments.
 
-// ---- document.json: Document and history ----
-
-/**
- * The problems' games to save (each problem at most once); the problems left out are saved with
- * none, so an empty list saves no game.
- * @maxItems 65536
- */
-export type PlayList = PlayState[];
-
 // ---- engine.json: Engine and settings ----
 
 /**
@@ -574,14 +565,47 @@ export type MovementExplorerHandle = string;
 export type Revision = number;
 
 /**
- * A problem's game played by hand as the file keeps it (the problem's <play> element): the front
- * end's text, which the engine only keeps and writes. At most 16 MiB; no control characters other
- * than tab and line breaks.
+ * A problem's game played by hand (the Play tab's), as the page pushes it (document.setPlayState)
+ * and the file keeps it (the problem's <play moves at>): the front end's text, which the engine
+ * only keeps and writes, at most 16 MiB with no control characters other than tab and line breaks;
+ * its count of moves (those taken back with Undo among them) and the move the board shows, at most
+ * `moves`.
+ */
+export interface PlayGame {
+  /** @minLength 1 */
+  text: string;
+  /**
+   * @minimum 0
+   * @maximum 16777216
+   */
+  moves: number;
+  /**
+   * @minimum 0
+   * @maximum 16777216
+   */
+  at: number;
+}
+
+/**
+ * A problem's live game (document.playStates): PlayGame's fields, `moves` and `at` absent when not
+ * known (a game a file of v2.3 kept: its text alone), and `saved` when it is the game the file has
+ * (by text and count of moves; the move shown aside).
  */
 export interface PlayState {
   problem: ProblemId;
   /** @minLength 1 */
   text: string;
+  /**
+   * @minimum 0
+   * @maximum 16777216
+   */
+  moves?: number;
+  /**
+   * @minimum 0
+   * @maximum 16777216
+   */
+  at?: number;
+  saved: boolean;
 }
 
 /**
@@ -1222,6 +1246,12 @@ export interface ProblemSummary {
 export interface Snapshot {
   revision: Revision;
   dirty: boolean;
+  /**
+   * A live game of the Play tab differs from the file's (document.setPlayState): an unsaved change
+   * beside `dirty`, which the games never move. Every live game counts after a rescue copy is
+   * reopened (document.open's `dirty`).
+   */
+  playUnsaved: boolean;
   grid: Grid;
   /** The file it was opened from or last saved to. */
   path: string | null;
@@ -2589,47 +2619,45 @@ export interface Methods {
   };
   /**
    * Saves (gzip, as the original) to the path given, or to the document's path; the document is
-   * clean afterwards. Refused while a solve runs: save at a save point (solve.savePoint). With
-   * `play`, the problems' games are those listed (none for the others) from this save on; without
-   * it each problem keeps the game the file had or the last save gave. Setting them is no edit: no
-   * undo step, and the document is no dirtier for them.
+   * clean afterwards. Refused while a solve runs: save at a save point (solve.savePoint). The
+   * problems' games are the live ones (document.setPlayState), which are the file's from then on
+   * (playUnsaved false).
    * (document.json)
    */
   'document.save': {
     params: {
       /** @minLength 1 */
       path?: string;
-      play?: PlayList;
     };
     result: {
       revision: Revision;
       path: string;
     };
-    errors: 'invalid_state' | 'io_error' | 'invalid_argument' | 'not_found';
+    errors: 'invalid_state' | 'io_error' | 'invalid_argument';
   };
   /**
-   * The file's bytes as plain XML, base64, without marking the document clean. document.openBytes
-   * takes them (or gzip-compressed bytes, as a .xmpuzzle file is). `play` as for document.save.
+   * The file's bytes as plain XML, base64, without marking the document clean, with the problems'
+   * live games (document.setPlayState). document.openBytes takes them (or gzip-compressed bytes,
+   * as a .xmpuzzle file is).
    * (document.json)
    */
   'document.saveBytes': {
-    params: {
-      play?: PlayList;
-    };
+    params: Record<string, never>;
     result: {
       data: string;
     };
-    errors: 'invalid_state' | 'invalid_argument' | 'not_found';
+    errors: 'invalid_state';
   };
   /**
    * Writes the rescue copy (the app's crash copy of a document with unsaved changes, as the
-   * original's __rescue.xmpuzzle) to the path given: the file's bytes gzip-compressed at the
-   * fastest level (not a save's level 9, so the bytes differ from a saved file's), replacing the
-   * file only once the new one is whole (a temporary file beside it, synced and renamed over it);
-   * the document is not marked clean. document.open with `as` and `dirty` reopens it. `revision`
-   * is the revision the caller last saw: when it is not of the open document (another was opened
-   * since, or a new engine runs after a crash), the copy would hold another puzzle and is refused
-   * (invalid_state). Refused while a solve runs, as saveBytes: write it at a save point.
+   * original's __rescue.xmpuzzle) to the path given: the file's bytes, with the problems' live
+   * games (document.setPlayState), gzip-compressed at the fastest level (not a save's level 9, so
+   * the bytes differ from a saved file's), replacing the file only once the new one is whole (a
+   * temporary file beside it, synced and renamed over it); the document is not marked clean.
+   * document.open with `as` and `dirty` reopens it. `revision` is the revision the caller last
+   * saw: when it is not of the open document (another was opened since, or a new engine runs after
+   * a crash), the copy would hold another puzzle and is refused (invalid_state). Refused while a
+   * solve runs, as saveBytes: write it at a save point.
    * (document.json)
    */
   'document.saveRescue': {
@@ -2657,9 +2685,9 @@ export interface Methods {
     errors: never;
   };
   /**
-   * The games played by hand the problems hold (each problem's <play> element, as the file had it
-   * or the last save's `play` gave it), in the problems' order; problems without one are left out.
-   * Allowed while solving.
+   * The problems' live games (the Play tab's, as the file had them or the page last pushed them:
+   * document.setPlayState), in the problems' order; problems without one are left out. `saved`:
+   * the game is the one the file has. Allowed while solving.
    * (document.json)
    */
   'document.playStates': {
@@ -2668,6 +2696,31 @@ export interface Methods {
       play: PlayState[];
     };
     errors: never;
+  };
+  /**
+   * Sets a problem's live game, the Play tab's game as it is played (decision 0039), or none
+   * (null): the page pushes the whole game after its changes, and the engine keeps the latest copy
+   * beside the document, as text it never reads, to write into every file it writes
+   * (document.save, saveBytes, saveRescue). No edit: no undo step, no revision, no
+   * document.changed, `dirty` unchanged; `unsaved` is the snapshot's `playUnsaved` after it.
+   * Allowed while solving (the files are written only when no run is active). `revision` is the
+   * revision the caller last saw: when it is not of the open document (another was opened since,
+   * or a new engine runs after a crash), the game is of another puzzle and is refused
+   * (invalid_state). A text with control characters other than tab and line breaks, one over 16
+   * MiB, or `at` above `moves` is refused (invalid_argument).
+   * (document.json)
+   */
+  'document.setPlayState': {
+    params: {
+      problem: ProblemId;
+      revision: Revision;
+      game: PlayGame | null;
+    };
+    result: {
+      /** A live game differs from the file's (Snapshot.playUnsaved) after the call. */
+      unsaved: boolean;
+    };
+    errors: 'not_found' | 'invalid_argument' | 'invalid_state';
   };
   /**
    * The puzzle's comment. Allowed while solving. Control characters other than tab, newline and
@@ -5899,6 +5952,7 @@ export const METHOD_NAMES = [
   'document.saveBytes',
   'document.saveRescue',
   'document.setNotes',
+  'document.setPlayState',
   'edit.begin',
   'edit.end',
   'edit.history',

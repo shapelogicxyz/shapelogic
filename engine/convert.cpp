@@ -612,6 +612,7 @@ Json snapshot(const State& s) {
   Json j = Json::object();
   j["revision"] = s.revision();
   j["dirty"] = d.dirty();
+  j["playUnsaved"] = d.playUnsaved();
   j["grid"] = nameOf(gridNames(), p.getGridType().getType());
   j["path"] = s.path ? Json(s.path->string()) : Json(nullptr);
   j["notes"] = p.getComment();

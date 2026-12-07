@@ -11,7 +11,9 @@
 #include "shapelogic/model/sliding.h"
 #include "shapelogic/model/stacking.h"
 
+#include <algorithm>
 #include <array>
+#include <cstdint>
 #include <cstdio>
 #include <map>
 #include <sstream>
@@ -39,6 +41,17 @@ unsigned int countAttribute(const XmlElement& e, const char* name, unsigned int 
     return fallback;
   }
   return static_cast<unsigned int>(v);
+}
+
+/// A count of a game's <play> (moves, at): digits alone, at most
+/// Problem::kMaxPlayMoves; -1 for anything else, missing included.
+std::int64_t playCount(const std::string& str) {
+  if (str.empty() || str.size() > 9 ||
+      !std::all_of(str.begin(), str.end(), [](char c) { return c >= '0' && c <= '9'; })) {
+    return -1;
+  }
+  const std::int64_t v = std::stoll(str);
+  return v <= Problem::kMaxPlayMoves ? v : -1;
 }
 
 }  // namespace
@@ -156,7 +169,7 @@ void giveUids(Puzzle& puzzle) {
     Problem def = prob.copyDefinition();
     A::uid(def) = 0;
     XmlWriter xml;
-    writeProblem(xml, puzzle, def);
+    writeProblem(xml, puzzle, def, def.getPlayState());
     const std::string text = xml.str();
     if (uid == 0 && prob.getSolveState() == ProblemState::Solving &&
         legacy.insert(text).second) {
@@ -427,9 +440,16 @@ Problem readProblem(const XmlElement& e, const Puzzle& puzzle) {
       }
     } else if (c.name == "play") {
       keep.known(kSlotPlay);
-      // the front end's text; a longer one than any game is dropped
+      // the front end's text; a longer one than any game is dropped. The
+      // counts are known when both are there and fit (a file of v2.3 has
+      // none: its `at` is inside the text, which the front end reads)
       if (c.text.size() <= Problem::kMaxPlayStateBytes) {
-        prob.setPlayState(c.text);
+        PlayGame game{c.text, playCount(c.attribute("moves")), playCount(c.attribute("at"))};
+        if (game.moves < 0 || game.at < 0 || game.at > game.moves) {
+          game.moves = -1;
+          game.at = -1;
+        }
+        prob.setPlayState(std::move(game));
       }
     } else {
       keep.unknown(c);
@@ -567,7 +587,8 @@ void writeRodSets(XmlWriter& xml, const Puzzle& puzzle) {
   xml.endTag("rodSets");
 }
 
-void writeProblem(XmlWriter& xml, const Puzzle& puzzle, const Problem& prob) {
+void writeProblem(XmlWriter& xml, const Puzzle& puzzle, const Problem& prob,
+                  const PlayGame& play) {
   const PreservedXml& kept = prob.preserved();
 
   xml.newTag("problem");
@@ -723,9 +744,13 @@ void writeProblem(XmlWriter& xml, const Puzzle& puzzle, const Problem& prob) {
     xml.endTag(tag);
   }
   writeKept(xml, kept, kSlotPlay);
-  if (!prob.getPlayState().empty()) {
+  if (!play.text.empty()) {
     xml.newTag("play");
-    xml.addContent(prob.getPlayState());
+    if (play.moves >= 0 && play.at >= 0) {
+      xml.newAttrib("moves", play.moves);
+      xml.newAttrib("at", play.at);
+    }
+    xml.addContent(play.text);
     xml.endTag("play");
   }
   writeKept(xml, kept, kSlotPlay + 1);

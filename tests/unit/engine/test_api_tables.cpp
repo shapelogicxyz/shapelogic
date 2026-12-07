@@ -396,6 +396,11 @@ TEST_CASE("api tables: the schema's maxima are the engine's and the core's bound
       {"sliding.json#/$defs/TraySize/items", app::kMaxStartGoalSide},
       // a solve's take-apart workers
       {"types.json#/$defs/SolveOptions/properties/takeApartWorkers", kMaxTakeApartWorkers},
+      // a game's count of moves and move shown (document.setPlayState)
+      {"types.json#/$defs/PlayGame/properties/moves", Problem::kMaxPlayMoves},
+      {"types.json#/$defs/PlayGame/properties/at", Problem::kMaxPlayMoves},
+      {"types.json#/$defs/PlayState/properties/moves", Problem::kMaxPlayMoves},
+      {"types.json#/$defs/PlayState/properties/at", Problem::kMaxPlayMoves},
       // the engine's own bounds (convert.h)
       {"document.json#/methods/document.exportPuzzlecad/params/properties/lip",
        static_cast<double>(kMaxLip)},

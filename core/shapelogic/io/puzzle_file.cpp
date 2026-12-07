@@ -13,6 +13,7 @@
 // reads and writes the <puzzle> around them.
 
 #include "shapelogic/io/puzzle_file.h"
+#include "shapelogic/base/assert.h"
 #include "shapelogic/base/base64.h"
 #include "shapelogic/base/int_cast.h"
 #include "shapelogic/io/gzip_file.h"
@@ -287,7 +288,8 @@ Result<Puzzle> loadPuzzle(const std::filesystem::path& path) {
   }
 }
 
-std::string writePuzzle(const Puzzle& puzzle) {
+std::string writePuzzle(const Puzzle& puzzle, const PlayGames* games) {
+  SL_ASSERT(games == nullptr || games->size() == puzzle.getNumberOfProblems());
   const PreservedXml& kept = puzzle.preserved();
   XmlWriter xml;
 
@@ -354,7 +356,13 @@ std::string writePuzzle(const Puzzle& puzzle) {
   writeKept(xml, kept, kSlotProblems);
   xml.newTag("problems");
   for (unsigned int i = 0; i < puzzle.getNumberOfProblems(); i++) {
-    writeProblem(xml, puzzle, puzzle.getProblem(i));
+    const Problem& prob = puzzle.getProblem(i);
+    if (games == nullptr) {
+      writeProblem(xml, puzzle, prob, prob.getPlayState());
+    } else {
+      const PlayGame* game = (*games)[i];
+      writeProblem(xml, puzzle, prob, game != nullptr ? *game : PlayGame{});
+    }
   }
   xml.endTag("problems");
 
@@ -373,8 +381,9 @@ std::string writePuzzle(const Puzzle& puzzle) {
   return xml.str();
 }
 
-Result<void> savePuzzle(const Puzzle& puzzle, const std::filesystem::path& path) {
-  return writeGzipFile(path, writePuzzle(puzzle));
+Result<void> savePuzzle(const Puzzle& puzzle, const std::filesystem::path& path,
+                        const PlayGames* games) {
+  return writeGzipFile(path, writePuzzle(puzzle, games));
 }
 
 }  // namespace sl::io

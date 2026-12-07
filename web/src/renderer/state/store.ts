@@ -14,7 +14,7 @@ import { baseName } from '../shell/paths.ts';
 import type {
   Grid,
   Methods,
-  PlayState,
+  PlayGame,
   Settings,
   ShapeSummary,
   Snapshot,
@@ -49,15 +49,23 @@ export type StoreChange =
   /** What the file would hold beyond the engine's document changed (`PlaySource`): unsaved or saved. */
   | { kind: 'unsaved' };
 
+/** A problem's game as a save writes it (PlaySource.toSave). */
+export interface SavedPlay {
+  problem: string;
+  game: PlayGame;
+}
+
 /**
  * What a save writes beside the engine's document: the Play tab's games,
- * which the page holds (play/workspace.ts), in each problem's <play>.
+ * which the page holds (play/workspace.ts), in each problem's <play>. The
+ * save hands them to the engine first (document.setPlayState), which
+ * writes its live games.
  */
 export interface PlaySource {
   /** The games to save (each problem's at most once), or null to keep those the file had. */
-  toSave(): PlayState[] | null;
-  /** A save wrote `play` (toSave's list, taken just before). */
-  saved(play: PlayState[] | null): void;
+  toSave(): SavedPlay[] | null;
+  /** A save wrote these games (toSave's list, taken just before). */
+  saved(play: SavedPlay[] | null): void;
   /** The games differ from those the file has. */
   unsaved(): boolean;
 }
@@ -259,13 +267,23 @@ export class Store {
    * Returns the file's path.
    */
   async save(path?: string): Promise<string> {
-    // the Play tab's games go with it (null: the file's stay as they were)
+    // the Play tab's games go with it (null: the file's stay as they were):
+    // the engine writes the games it holds, each problem's handed to it
+    // first, none for a problem not listed
     const source = this.playSource;
     const play = source?.toSave() ?? null;
-    const r = await this.engine.call('document.save', {
-      ...(path === undefined ? {} : { path }),
-      ...(play === null ? {} : { play }),
-    });
+    const snap = this.snapshot;
+    if (play !== null && snap !== null) {
+      const games = new Map(play.map((s) => [s.problem, s.game]));
+      for (const p of snap.problems) {
+        await this.engine.call('document.setPlayState', {
+          problem: p.id,
+          revision: snap.revision,
+          game: games.get(p.id) ?? null,
+        });
+      }
+    }
+    const r = await this.engine.call('document.save', path === undefined ? {} : { path });
     source?.saved(play);
     // the save has a revision of its own; the snapshot read after it shows the document clean
     this.reloadSnapshot();

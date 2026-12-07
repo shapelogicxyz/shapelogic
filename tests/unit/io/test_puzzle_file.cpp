@@ -215,20 +215,49 @@ TEST_CASE("puzzle file: a problem's game played by hand is kept in its <play>", 
   // the front end's text, written last in the problem, after content it does not know
   const std::string game = R"({"format":"shapelogic-moves","at":1,"x":"<&>"})";
   Puzzle p = parse(withProblem(" state=\"0\"", "<bitmap/><later/>"));
-  CHECK(p.getProblem(0).getPlayState().empty());
+  CHECK(p.getProblem(0).getPlayState().text.empty());
   CHECK_THAT(io::writePuzzle(p), !ContainsSubstring("<play>"));
-  p.getProblem(0).setPlayState(game);
+  p.getProblem(0).setPlayState(PlayGame{game, -1, -1});
   const std::string out = io::writePuzzle(p);
   CHECK_THAT(out, ContainsSubstring("<later/>\n   <play>{&quot;format&quot;"));
   const Puzzle back = parse(out);
-  CHECK(back.getProblem(0).getPlayState() == game);
+  CHECK(back.getProblem(0).getPlayState() == PlayGame{game, -1, -1});
   CHECK(back.getProblem(0).preserved().children.size() == 1);
   CHECK(io::writePuzzle(back) == out);
   // one longer than any game is dropped as the file is read
   const std::string longer(Problem::kMaxPlayStateBytes + 1, 'x');
   const Puzzle dropped = parse(withProblem("", "<bitmap/><play>" + longer + "</play>"));
-  CHECK(dropped.getProblem(0).getPlayState().empty());
+  CHECK(dropped.getProblem(0).getPlayState().text.empty());
   CHECK(dropped.getProblem(0).preserved().children.empty());
+}
+
+TEST_CASE("puzzle file: a game's count of moves and move shown round trip in <play>",
+          "[io][file][play]") {
+  Puzzle p = parse(withProblem(" state=\"0\"", "<bitmap/>"));
+  p.getProblem(0).setPlayState(PlayGame{"moves", 34, 20});
+  const std::string out = io::writePuzzle(p);
+  CHECK_THAT(out, ContainsSubstring("<play moves=\"34\" at=\"20\">moves</play>"));
+  const Puzzle back = parse(out);
+  CHECK(back.getProblem(0).getPlayState() == PlayGame{"moves", 34, 20});
+  CHECK(io::writePuzzle(back) == out);
+  // the games given to the writer go in place of the problems' own
+  const PlayGame live{"live", 3, 2};
+  const io::PlayGames games{&live};
+  CHECK_THAT(io::writePuzzle(p, &games), ContainsSubstring("<play moves=\"3\" at=\"2\">live</play>"));
+  const io::PlayGames none{nullptr};
+  CHECK_THAT(io::writePuzzle(p, &none), !ContainsSubstring("<play"));
+  CHECK(p.getProblem(0).getPlayState() == PlayGame{"moves", 34, 20});
+  // a v2.3 file's <play>: the text alone, its counts not known
+  const Puzzle old = parse(withProblem("", "<bitmap/><play>{\"at\":2}</play>"));
+  CHECK(old.getProblem(0).getPlayState() == PlayGame{R"({"at":2})", -1, -1});
+  // counts that do not fit are not known: one missing, not a number, `at`
+  // past `moves`, past the bound
+  for (const char* attrs : {R"( moves="3")", R"( moves="x" at="1")", R"( moves="2" at="3")",
+                            R"( moves="-1" at="0")", R"( moves="99999999" at="1")"}) {
+    INFO(attrs);
+    const Puzzle odd = parse(withProblem("", std::string("<bitmap/><play") + attrs + ">g</play>"));
+    CHECK(odd.getProblem(0).getPlayState() == PlayGame{"g", -1, -1});
+  }
 }
 
 TEST_CASE("puzzle file: unknown solution content is kept", "[io][file]") {

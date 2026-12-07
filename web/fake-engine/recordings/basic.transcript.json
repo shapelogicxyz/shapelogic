@@ -21,6 +21,7 @@
   {
    "revision": 1,
    "dirty": false,
+   "playUnsaved": false,
    "grid": "prisms",
    "path": "tests/data/puzzles/Bermuda.xmpuzzle",
    "notes": "Name: Bermuda\nDesigned by: Bill Cutler\nThis is a puzzle using the triangular gridspace. You can see\nthat several layers of triangles can be stacked on top of one\nanother ",
@@ -1695,7 +1696,7 @@
    "assemblies": 1,
    "solutions": 1,
    "saved": 1,
-   "timeMs": 23,
+   "timeMs": 47,
    "searched": 1866,
    "searchDepth": 0,
    "triedApart": 1,
@@ -2374,8 +2375,8 @@
     "state": "finished",
     "progress": {
      "stage": "done",
-     "elapsedMs": 55,
-     "usedMs": 23,
+     "elapsedMs": 52,
+     "usedMs": 47,
      "piece": 0,
      "pieces": 0,
      "prepare": null,

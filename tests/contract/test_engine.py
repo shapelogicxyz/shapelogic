@@ -475,42 +475,75 @@ def document_files(e):
 
 @test
 def document_play_states(e):
-    # the Play tab's games, kept in the file and given back as they were saved
+    # the Play tab's games, held beside the document (document.setPlayState),
+    # written into the files it writes and given back as they were saved
     snap = e.call("document.new", {"grid": "sliding"})
     check(e.call("document.playStates") == {"play": []}, "a new puzzle has no game")
+    check(snap["playUnsaved"] is False, "a new puzzle: no game unsaved")
     e.call("problem.create")
     e.call("problem.create")
     snap = e.call("document.get")
     p1, p2 = (p["id"] for p in snap["problems"])
+    rev = snap["revision"]
+    game = {"text": '{"format":"shapelogic-moves","text":"<&>"}', "moves": 34, "at": 20}
+    # a push: no revision, no edit, unsaved beside dirty
+    check(e.call("document.setPlayState", {"problem": p2, "revision": rev, "game": game}) == {"unsaved": True},
+          "a push answers unsaved")
+    after = e.call("document.get")
+    check(after["revision"] == rev and after["playUnsaved"] and after["canUndo"] == snap["canUndo"]
+          and after["dirty"] == snap["dirty"], "a push moves neither the revision, the undo nor dirty")
+    check(e.call("document.playStates") == {"play": [{"problem": p2, **game, "saved": False}]},
+          "the live game, not saved")
     with tempfile.TemporaryDirectory() as tmp:
         path = pathlib.Path(tmp) / "played.xmpuzzle"
-        game = '{"format":"shapelogic-moves","at":2,"text":"<&>"}'
-        e.call("document.save", {"path": str(path), "play": [{"problem": p2, "text": game}]})
-        check(not e.call("document.get")["dirty"], "clean after a save with games")
-        check(e.call("document.playStates") == {"play": [{"problem": p2, "text": game}]},
-              "the game given to the save")
-        # reopened: the problem's game as saved
-        reopened = e.call("document.open", {"path": str(path)})
+        # the rescue copy holds the game, which a reopened copy gives back unsaved
+        copy = pathlib.Path(tmp) / "__rescue.xmpuzzle"
+        e.call("document.saveRescue", {"path": str(copy), "revision": rev})
+        check(b'<play moves="34" at="20">' in gzip.decompress(copy.read_bytes()), "the copy holds the game")
+        reopened = e.call("document.open", {"path": str(copy), "as": None, "dirty": True})
         q2 = reopened["problems"][1]["id"]
-        check(e.call("document.playStates") == {"play": [{"problem": q2, "text": game}]},
+        check(reopened["playUnsaved"], "a reopened copy's games are unsaved")
+        check(e.call("document.playStates") == {"play": [{"problem": q2, **game, "saved": False}]},
+              "the copy's game with its counts")
+        # a push with the revision of the document before: refused
+        e.fails("document.setPlayState", {"problem": q2, "revision": rev, "game": None}, "invalid_state")
+        e.fails("document.setPlayState", {"problem": q2, "revision": reopened["revision"] + 1, "game": None},
+                "invalid_state")
+        rev = reopened["revision"]
+        # saved: the live games are the file's
+        e.call("document.save", {"path": str(path)})
+        check(not e.call("document.get")["playUnsaved"], "a save takes the games as the file's")
+        check(e.call("document.playStates") == {"play": [{"problem": q2, **game, "saved": True}]},
+              "the game saved")
+        e.fails("document.save", {"play": []}, "invalid_params")
+        e.fails("document.saveBytes", {"play": []}, "invalid_params")
+        # the move shown alone is no unsaved change; none (Start Over) is
+        rev = e.call("document.get")["revision"]
+        shown = {**game, "at": 3}
+        check(e.call("document.setPlayState", {"problem": q2, "revision": rev, "game": shown}) == {"unsaved": False},
+              "the move shown alone")
+        check(e.call("document.setPlayState", {"problem": q2, "revision": rev, "game": None}) == {"unsaved": True},
+              "the file's game set aside")
+        check(b"<play" not in base64.b64decode(e.call("document.saveBytes")["data"]), "saveBytes: no game")
+        reread = e.call("document.open", {"path": str(path)})
+        r1, r2 = (p["id"] for p in reread["problems"])
+        check(e.call("document.playStates") == {"play": [{"problem": r2, **game, "saved": True}]},
               "the game read back")
-        # a save without play keeps them; an empty list drops them
-        e.call("document.save")
-        check(len(e.call("document.playStates")["play"]) == 1, "kept without play")
-        data = e.call("document.saveBytes", {"play": []})["data"]
-        check(b"<play>" not in base64.b64decode(data), "saveBytes with no games")
-        e.call("document.save", {"play": []})
-        e.call("document.open", {"path": str(path)})
-        check(e.call("document.playStates") == {"play": []}, "dropped by an empty list")
-        q1 = e.call("document.get")["problems"][0]["id"]
-        e.fails("document.save", {"play": [{"problem": "p999", "text": "x"}]}, "not_found")
-        e.fails("document.save", {"play": [{"problem": q1, "text": "x"}, {"problem": q1, "text": "y"}]},
+        rev = reread["revision"]
+        e.fails("document.setPlayState", {"problem": "p999", "revision": rev, "game": game}, "not_found")
+        e.fails("document.setPlayState", {"problem": r1, "revision": rev, "game": {**game, "text": "a\x01b"}},
                 "invalid_argument")
-        e.fails("document.save", {"play": [{"problem": q1, "text": "a\x01b"}]}, "invalid_argument")
-        e.fails("document.save", {"play": [{"problem": q1}]}, "invalid_params")
-        e.fails("document.save", {"play": [{"problem": q1, "text": ""}]}, "invalid_params")
-        e.fails("document.save", {"play": {"problem": q1, "text": "x"}}, "invalid_params")
-        check(e.call("document.playStates") == {"play": []}, "a refused list sets nothing")
+        e.fails("document.setPlayState", {"problem": r1, "revision": rev, "game": {**game, "at": 35}},
+                "invalid_argument")
+        e.fails("document.setPlayState", {"problem": r1, "revision": rev, "game": {**game, "text": ""}},
+                "invalid_params")
+        e.fails("document.setPlayState", {"problem": r1, "revision": rev, "game": {"text": "x"}}, "invalid_params")
+        e.fails("document.setPlayState", {"problem": r1, "revision": rev, "game": {**game, "extra": 1}},
+                "invalid_params")
+        e.fails("document.setPlayState", {"problem": r1, "revision": rev}, "invalid_params")
+        e.fails("document.setPlayState", {"problem": r1, "revision": rev, "game": "x"}, "invalid_params")
+        check(e.call("document.playStates") == {"play": [{"problem": r2, **game, "saved": True}]},
+              "a refused game sets nothing")
     e.fails("document.openBytes", {"data": "%%%"}, "invalid_argument")
     e.fails("document.openBytes", {"data": base64.b64encode(b"<puzzle").decode()}, "parse_error")
     e.call("document.new", {"grid": "bricks"})
@@ -1104,6 +1137,12 @@ def pause_continue_and_the_guards(e):
     # and what goes on
     check("burr_plate" in e.call("document.exportPuzzlecad", {"problem": p})["text"], "the Puzzlecad export")
     e.call("document.setNotes", {"text": "while solving"})
+    # the Play tab's game is pushed while a run is active; the copy waits
+    rev = e.call("document.get")["revision"]
+    played = {"text": "g", "moves": 1, "at": 1}
+    check(e.call("document.setPlayState", {"problem": p, "revision": rev, "game": played}) == {"unsaved": True},
+          "a push while solving")
+    e.fails("document.saveRescue", {"path": "/tmp/never.xmpuzzle", "revision": rev}, "invalid_state")
     e.call("color.edit", {"color": c1, "rgb": "#00ff00"})
     e.call("problem.rename", {"problem": other, "name": "not solving"})
     # a problem added at the end, new or a copy of the one being solved

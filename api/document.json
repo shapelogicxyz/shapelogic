@@ -97,12 +97,11 @@
       "errors": ["unsupported", "invalid_argument", "invalid_state"]
     },
     "document.save": {
-      "summary": "Saves (gzip, as the original) to the path given, or to the document's path; the document is clean afterwards. Refused while a solve runs: save at a save point (solve.savePoint). With `play`, the problems' games are those listed (none for the others) from this save on; without it each problem keeps the game the file had or the last save gave. Setting them is no edit: no undo step, and the document is no dirtier for them.",
+      "summary": "Saves (gzip, as the original) to the path given, or to the document's path; the document is clean afterwards. Refused while a solve runs: save at a save point (solve.savePoint). The problems' games are the live ones (document.setPlayState), which are the file's from then on (playUnsaved false).",
       "params": {
         "type": "object",
         "properties": {
-          "path": {"type": "string", "minLength": 1},
-          "play": {"$ref": "#/$defs/PlayList"}
+          "path": {"type": "string", "minLength": 1}
         },
         "additionalProperties": false
       },
@@ -112,25 +111,21 @@
         "required": ["revision", "path"],
         "additionalProperties": false
       },
-      "errors": ["invalid_state", "io_error", "invalid_argument", "not_found"]
+      "errors": ["invalid_state", "io_error", "invalid_argument"]
     },
     "document.saveBytes": {
-      "summary": "The file's bytes as plain XML, base64, without marking the document clean. document.openBytes takes them (or gzip-compressed bytes, as a .xmpuzzle file is). `play` as for document.save.",
-      "params": {
-        "type": "object",
-        "properties": {"play": {"$ref": "#/$defs/PlayList"}},
-        "additionalProperties": false
-      },
+      "summary": "The file's bytes as plain XML, base64, without marking the document clean, with the problems' live games (document.setPlayState). document.openBytes takes them (or gzip-compressed bytes, as a .xmpuzzle file is).",
+      "params": {"type": "object", "properties": {}, "additionalProperties": false},
       "result": {
         "type": "object",
         "properties": {"data": {"type": "string"}},
         "required": ["data"],
         "additionalProperties": false
       },
-      "errors": ["invalid_state", "invalid_argument", "not_found"]
+      "errors": ["invalid_state"]
     },
     "document.saveRescue": {
-      "summary": "Writes the rescue copy (the app's crash copy of a document with unsaved changes, as the original's __rescue.xmpuzzle) to the path given: the file's bytes gzip-compressed at the fastest level (not a save's level 9, so the bytes differ from a saved file's), replacing the file only once the new one is whole (a temporary file beside it, synced and renamed over it); the document is not marked clean. document.open with `as` and `dirty` reopens it. `revision` is the revision the caller last saw: when it is not of the open document (another was opened since, or a new engine runs after a crash), the copy would hold another puzzle and is refused (invalid_state). Refused while a solve runs, as saveBytes: write it at a save point.",
+      "summary": "Writes the rescue copy (the app's crash copy of a document with unsaved changes, as the original's __rescue.xmpuzzle) to the path given: the file's bytes, with the problems' live games (document.setPlayState), gzip-compressed at the fastest level (not a save's level 9, so the bytes differ from a saved file's), replacing the file only once the new one is whole (a temporary file beside it, synced and renamed over it); the document is not marked clean. document.open with `as` and `dirty` reopens it. `revision` is the revision the caller last saw: when it is not of the open document (another was opened since, or a new engine runs after a crash), the copy would hold another puzzle and is refused (invalid_state). Refused while a solve runs, as saveBytes: write it at a save point.",
       "params": {
         "type": "object",
         "properties": {
@@ -154,7 +149,7 @@
       "result": {"$ref": "types.json#/$defs/Snapshot"}
     },
     "document.playStates": {
-      "summary": "The games played by hand the problems hold (each problem's <play> element, as the file had it or the last save's `play` gave it), in the problems' order; problems without one are left out. Allowed while solving.",
+      "summary": "The problems' live games (the Play tab's, as the file had them or the page last pushed them: document.setPlayState), in the problems' order; problems without one are left out. `saved`: the game is the one the file has. Allowed while solving.",
       "params": {"type": "object", "properties": {}, "additionalProperties": false},
       "result": {
         "type": "object",
@@ -162,6 +157,26 @@
         "required": ["play"],
         "additionalProperties": false
       }
+    },
+    "document.setPlayState": {
+      "summary": "Sets a problem's live game, the Play tab's game as it is played (decision 0039), or none (null): the page pushes the whole game after its changes, and the engine keeps the latest copy beside the document, as text it never reads, to write into every file it writes (document.save, saveBytes, saveRescue). No edit: no undo step, no revision, no document.changed, `dirty` unchanged; `unsaved` is the snapshot's `playUnsaved` after it. Allowed while solving (the files are written only when no run is active). `revision` is the revision the caller last saw: when it is not of the open document (another was opened since, or a new engine runs after a crash), the game is of another puzzle and is refused (invalid_state). A text with control characters other than tab and line breaks, one over 16 MiB, or `at` above `moves` is refused (invalid_argument).",
+      "params": {
+        "type": "object",
+        "properties": {
+          "problem": {"$ref": "types.json#/$defs/ProblemId"},
+          "revision": {"$ref": "types.json#/$defs/Revision"},
+          "game": {"oneOf": [{"$ref": "types.json#/$defs/PlayGame"}, {"type": "null"}]}
+        },
+        "required": ["problem", "revision", "game"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {"unsaved": {"type": "boolean", "description": "A live game differs from the file's (Snapshot.playUnsaved) after the call."}},
+        "required": ["unsaved"],
+        "additionalProperties": false
+      },
+      "errors": ["not_found", "invalid_argument", "invalid_state"]
     },
     "document.setNotes": {
       "summary": "The puzzle's comment. Allowed while solving. Control characters other than tab, newline and carriage return are refused (the file is XML 1.0); a name (shape.rename, problem.rename) refuses line breaks as well, since an attribute would give them back as spaces.",
@@ -231,14 +246,6 @@
         "required": ["revision", "what", "shapes", "problems"],
         "additionalProperties": false
       }
-    }
-  },
-  "$defs": {
-    "PlayList": {
-      "type": "array",
-      "items": {"$ref": "types.json#/$defs/PlayState"},
-      "maxItems": 65536,
-      "description": "The problems' games to save (each problem at most once); the problems left out are saved with none, so an empty list saves no game."
     }
   }
 }

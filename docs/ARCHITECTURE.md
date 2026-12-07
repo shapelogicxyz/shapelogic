@@ -219,8 +219,9 @@ Rules (decisions 0006, 0008, 0017, 0038, 0044, 0045, 0046):
   keeps none so that its saved search, named without one, is still found.
 - What this program adds is written only when present, so other files are
   written as before: pictures (`<images>`, a PNG or JPEG in base64 each, and
-  `image…` attributes on a `<voxel>`), a game played by hand (`<play>` last in a `<problem>`, the front end's text,
-  dropped past `Problem::kMaxPlayStateBytes`), a tray's border (`border…` attributes on the board's `<voxel>`, only where they differ from none), the tilted
+  `image…` attributes on a `<voxel>`), a game played by hand (`<play moves at>` last in a `<problem>`, the front end's text,
+  dropped past `Problem::kMaxPlayStateBytes`, with its count of moves and the move shown; a
+  `<play>` of v2.3 has the text alone, its counts not known), a tray's border (`border…` attributes on the board's `<voxel>`, only where they differ from none), the tilted
   tray (`<tray>` after `<gridType>`: `size` for a square, else `width` and
   `height`, `over`, `down`, `allowance`, `placement`, `shiftX`, `shiftY` in
   as few digits as read back alike, `walls` row by row, `#` a wall). A
@@ -393,6 +394,7 @@ Files in `core/shapelogic/app/`:
 - `background_job.{h,cpp}`: `BackgroundJob`, what `Analysis`, `PlacementFit` and `AssemblyExplorerBuild` share (the thread, the stop, active, the done count, the failure); the document keeps the first two in one map by (problem, kind), the engine the third by its handle.
 - `document.{h,cpp}`: `Document` (`slideCarryPlan` for `sliding.resumeAdvice`): the puzzle, ids, revision, dirty flag, undo history, the queries, solving, analyses, files, playback and explorers; each kind's own commands are its friends `SlidingEdits`, `TrayEdits` and `StackingEdits` (below), which only their engine methods and tests include.
 - `document_commands.cpp`: the editing commands, from the original GUI's callbacks; what each tells of its change is audited against what the saved file shows changed (`tests/unit/app/test_change_audit.cpp`, which finds the commands in `document.h` and the three kinds' headers: a new one gets its row there), and a call that changes nothing leaves no step and no revision.
+- `document_play.cpp`: the Play tab's games held by the document (decision 0039, amended): `setPlayState`, `playStates`, `playUnsaved`; the live games beside the problems (`play_`) and the file's games they are compared with (`playFile_`: a hash and a count each), the live ones given to the writers (`liveGames`, `io::PlayGames`).
 - `document_internal.h`: the undo steps, a run's among them (internal to `document*.cpp`): a step holds what its command changed (`touchProblemSettings` where no solution changes: the problem without them), and the steps are kept to the depth and to `DocumentSettings::undoBytes` (512 MiB; the newest always stays); the commands' shared forms (`editShapeField`, `editProblemField`, `moveInList`).
 - `document_sliding.cpp`, `sliding_edits.h`: the sliding commands (decision 0014), `SlidingEdits`: start/goal shapes, starts and goals, stamps, layouts; and what the generic commands do for a sliding puzzle (its problems following an edited board, `syncSliding`).
 - `document_stacking.cpp`, `stacking_edits.h`: the stacking commands (decision 0015), `StackingEdits`: rod sets, disc sizes, stacks; and the generic commands' stacking parts (`refuseOnStacking`, a new disc, the shared saved searches).
@@ -428,6 +430,15 @@ Rules (decisions 0011, 0014, 0015, 0027, 0033, 0039, 0044, 0045):
   removes the others with a notice (`ChangeSet::notice`). What the
   original grayed out is refused (groups, the count of a piece a stamp
   needs), but for its problems: made, copied and deleted as on other grids.
+- The Play tab's games are held beside the document (`play_`, by problem
+  id), never in an undo step or a `ChangeSet`: `setPlayState` moves no
+  revision, sends nothing and leaves `dirty()` as it was, and is allowed
+  while a run is active (no `Problem` is written: the writers are given
+  the live games, and they wait for the run's end). `playUnsaved()` says
+  whether a live game differs from the file's (text and count of moves,
+  the move shown aside), the file's taken at construction and set by a
+  save, unknown after `markUnsaved`. A removed problem keeps its game for
+  the undo that brings it back.
 - Stacking: since decision 0044 each problem's uid names its search folder,
   so copies have their own. Two problems share one only when both were
   paused before uids with the same rules and stacks; then one run at a time
@@ -629,7 +640,7 @@ Files in `web/src/renderer/state/`:
 - `revision-waits.ts`: `RevisionWaits` and `whenShown`: calls waiting for a view to show a revision, released by a newer document too (DOM-free).
 - `solves.ts`: `Solves`, the solve records, one per problem (DOM-free).
 - `stacking.ts`: what the stacking screens work out (DOM-free).
-- `store.ts`: `Store`, the mirror of the engine: status, info, settings, `Snapshot`, `generation`, `whenRevision`, the documents' replacements, `save` (with `playSource`'s games), `unsaved` (the engine's changes or the Play tab's games), `wantedSettings`.
+- `store.ts`: `Store`, the mirror of the engine: status, info, settings, `Snapshot`, `generation`, `whenRevision`, the documents' replacements, `save` (`playSource`'s games handed to the engine first, `document.setPlayState`), `unsaved` (the engine's changes or the Play tab's games), `wantedSettings`.
 - `tilted.ts`: a Tilted Square puzzle's words and `trayPicture`.
 
 Files in `web/src/renderer/shell/`:

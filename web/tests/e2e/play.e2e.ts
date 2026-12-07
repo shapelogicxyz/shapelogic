@@ -473,8 +473,8 @@ test('File ▸ Save keeps the game; it is offered back on the Play tab, or left 
     [
       ...gunzipSync(readFileSync(file))
         .toString('utf8')
-        .matchAll(/<play>([^<]*)<\/play>/g),
-    ].map((m) => m[1] ?? '');
+        .matchAll(/<play( [^>]*)?>([^<]*)<\/play>/g),
+    ].map((m) => `${m[1] ?? ''}|${m[2] ?? ''}`);
   // File ▸ Save, waited for: a save has a revision of its own
   const save = async (): Promise<void> => {
     const before = await stage.getAttribute('data-revision');
@@ -511,6 +511,8 @@ test('File ▸ Save keeps the game; it is offered back on the Play tab, or left 
     const saved = plays();
     expect(saved).toHaveLength(1);
     expect(saved[0]).toContain('&quot;at&quot;:1');
+    // with its count of moves and the move shown
+    expect(saved[0]).toMatch(/^ moves="2" at="1"\|/);
     // a move is an unsaved change, and Save takes it
     await page.click('#plRedo');
     await expectGame(page, 2, 2, true);

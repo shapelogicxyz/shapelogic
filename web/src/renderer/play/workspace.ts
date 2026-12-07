@@ -13,8 +13,9 @@
 // keeps no game; the game is this page's (game.ts): the start, the moves
 // and the place in them shown, kept for each problem while the document is
 // open. File ▸ Save writes each problem's game into the puzzle's file (its
-// moves file's text and the move shown, saved-game.ts; document.save's
-// `play`, through Store.playSource), and the games count as unsaved
+// moves file's text and the move shown, saved-game.ts; handed to the
+// engine by Store.save through Store.playSource, document.setPlayState,
+// before document.save writes the games it holds), and the games count as unsaved
 // changes until then. A file opened with games is asked about the first
 // time the tab is shown: Restore gives each problem its game back as it is
 // played (imported as a moves file is, so a game the puzzle no longer
@@ -28,10 +29,10 @@
 
 import './workspace.css';
 import { puzzleStem } from '../shell/paths.ts';
-import type { PlayState, ProblemSummary } from '../../engine/api.generated.ts';
+import type { ProblemSummary } from '../../engine/api.generated.ts';
 import type { SlApp } from '../../engine/app-bridge.ts';
 import type { Edits } from '../state/edits.ts';
-import type { PlaySource, Store } from '../state/store.ts';
+import type { PlaySource, SavedPlay, Store } from '../state/store.ts';
 import { problemChipStyle } from '../puzzle/counts.ts';
 import { askConfirm } from '../shell/confirm.ts';
 import { askChoice, tell } from '../shell/dialog.ts';
@@ -408,13 +409,23 @@ export class PlayWorkspace implements PlaySource {
   }
 
   /** The games a save writes: the games played, and the file's not played yet. */
-  toSave(): PlayState[] | null {
+  toSave(): SavedPlay[] | null {
+    return (
+      this.savedTexts()?.map(({ problem, text }) => {
+        const moves = savedGameMoves(text);
+        return { problem, game: { text, moves, at: Math.min(savedGameAt(text), moves) } };
+      }) ?? null
+    );
+  }
+
+  // each problem's text a save writes: the games played, and the file's not played yet
+  private savedTexts(): { problem: string; text: string }[] | null {
     const snap = this.store.snapshot;
     if (this.kind === null || snap === null) {
       // not a puzzle that is played: the file's games stay
       return null;
     }
-    const out: PlayState[] = [];
+    const out: { problem: string; text: string }[] = [];
     for (const p of snap.problems) {
       const text = this.texts.get(p.id) ?? this.held.get(p.id);
       if (text !== undefined) {
@@ -425,16 +436,16 @@ export class PlayWorkspace implements PlaySource {
   }
 
   /** A save wrote these games: they are the file's now. */
-  saved(play: PlayState[] | null): void {
+  saved(play: SavedPlay[] | null): void {
     if (play !== null) {
-      this.inFile = new Map(play.map((s) => [s.problem, s.text]));
+      this.inFile = new Map(play.map((s) => [s.problem, s.game.text]));
     }
     this.noteUnsaved();
   }
 
   /** The games differ from the file's. */
   unsaved(): boolean {
-    const play = this.toSave();
+    const play = this.savedTexts();
     if (play === null) {
       return false;
     }

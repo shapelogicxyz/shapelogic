@@ -152,56 +152,20 @@ Reply documentConvertGrid(State& s, Params& p) {
   return snapshot(s);
 }
 
-// document.save's and saveBytes's `play`: the problems' games, each problem once
-std::optional<std::vector<app::Document::PlayState>> readPlay(Params& p) {
-  if (!p.has("play")) {
-    return std::nullopt;
-  }
-  const Json& list = p.value("play");
-  std::vector<app::Document::PlayState> out;
-  if (!list.is_array() || list.size() > kMaxPlayList) {
-    p.fail("'play' must be a list of at most " + std::to_string(kMaxPlayList) + " games");
-    return out;
-  }
-  for (const Json& v : list) {
-    const Json* problem = v.is_object() && v.contains("problem") ? &v.at("problem") : nullptr;
-    const Json* text = v.is_object() && v.contains("text") ? &v.at("text") : nullptr;
-    const std::optional<std::uint64_t> id =
-        problem != nullptr && problem->is_string()
-            ? parseId(IdKind::Problem, problem->get<std::string>())
-            : std::nullopt;
-    if (!id || text == nullptr || !text->is_string() || text->get<std::string>().empty() ||
-        v.size() != 2) {
-      p.fail("each of 'play' must be {problem, text}: a problem id and its game's text");
-      return {};
-    }
-    out.push_back(app::Document::PlayState{*id, text->get<std::string>()});
-  }
-  return out;
-}
-
 Reply documentSave(State& s, Params& p) {
   const std::optional<std::string> given = p.optString("path");
-  const std::optional<std::vector<app::Document::PlayState>> play = readPlay(p);
   SLE_CHECK(p.finish());
   if (!given && !s.path) {
     return coreError(Errc::InvalidArgument, "the document has no file yet: give a path");
   }
   const std::filesystem::path path = given ? std::filesystem::path(*given) : *s.path;
-  if (play) {
-    SLE_CHECK(s.document().setPlayStates(*play));
-  }
   SLE_CHECK(s.document().save(path));
   s.path = path;
   return Json{{"revision", s.revision()}, {"path", path.string()}};
 }
 
 Reply documentSaveBytes(State& s, Params& p) {
-  const std::optional<std::vector<app::Document::PlayState>> play = readPlay(p);
   SLE_CHECK(p.finish());
-  if (play) {
-    SLE_CHECK(s.document().setPlayStates(*play));
-  }
   SLE_TRY(const std::string bytes, s.document().saveBytes());
   return Json{{"data", base64Encode(bytes)}};
 }
@@ -235,10 +199,56 @@ Reply documentPlayStates(State& s, Params& p) {
   SLE_CHECK(p.finish());
   Json list = Json::array();
   for (app::Document::PlayState& st : s.document().playStates()) {
-    list.push_back(Json{{"problem", formatId(IdKind::Problem, st.problem)},
-                        {"text", std::move(st.text)}});
+    Json j{{"problem", formatId(IdKind::Problem, st.problem)},
+           {"text", std::move(st.game.text)},
+           {"saved", st.saved}};
+    // the counts are not known of a v2.3 file's game
+    if (st.game.moves >= 0) {
+      j["moves"] = st.game.moves;
+      j["at"] = st.game.at;
+    }
+    list.push_back(std::move(j));
   }
   return Json{{"play", std::move(list)}};
+}
+
+// a game as the page pushes it: {text, moves, at}, or null for none
+std::optional<PlayGame> readPlayGame(Params& p) {
+  const Json& given = p.value("game");
+  if (given.is_null()) {
+    return std::nullopt;
+  }
+  if (!given.is_object()) {
+    p.fail("'game' must be {text, moves, at} or null");
+    return std::nullopt;
+  }
+  Params g(given);
+  PlayGame game{g.string("text"), g.integer("moves", 0, Problem::kMaxPlayMoves),
+                g.integer("at", 0, Problem::kMaxPlayMoves)};
+  if (RpcResult<void> e = g.finish(); !e) {
+    p.fail("game: " + e.error().message);
+    return std::nullopt;
+  }
+  if (game.text.empty()) {
+    p.fail("game: 'text' cannot be empty");
+  }
+  return game;
+}
+
+Reply documentSetPlayState(State& s, Params& p) {
+  const app::Id problem = p.id("problem", IdKind::Problem);
+  const auto revision =
+      static_cast<std::uint64_t>(p.integer("revision", 0, std::numeric_limits<std::int64_t>::max()));
+  std::optional<PlayGame> game = readPlayGame(p);
+  SLE_CHECK(p.finish());
+  // a game pushed for the document the page saw: one opened since has a
+  // problem of the same id that is not its problem
+  if (revision < s.documentSince() || revision > s.revision()) {
+    return coreError(Errc::InvalidState, "the document is not the one of that revision");
+  }
+  // no edit: no revision and no document.changed
+  SLE_CHECK(s.document().setPlayState(problem, std::move(game)));
+  return Json{{"unsaved", s.document().playUnsaved()}};
 }
 
 Reply documentSetNotes(State& s, Params& p) {
@@ -293,6 +303,7 @@ void addDocumentMethods(MethodTable& t) {
   t["document.saveRescue"] = documentSaveRescue;
   t["document.get"] = documentGet;
   t["document.playStates"] = documentPlayStates;
+  t["document.setPlayState"] = documentSetPlayState;
   t["document.setNotes"] = documentSetNotes;
   t["edit.undo"] = editUndo;
   t["edit.redo"] = editRedo;

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // A game as the puzzle's file keeps it (each problem's <play> element,
-// document.save's `play`): the game's moves file (moves-file.ts,
+// document.setPlayState's game): the game's moves file (moves-file.ts,
 // stack-moves-file.ts) with `at`, the move the board showed. The moves
 // file's readers pass over `at`, so the text is read back as a moves file
 // is imported: taken only by the same board and start, every move made

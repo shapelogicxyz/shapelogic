@@ -13,14 +13,28 @@
     "AssemblyExplorerHandle": {"type": "string", "pattern": "^ax[1-9][0-9]*$", "description": "An assembly explorer opened by explore.openAssembly."},
     "MovementExplorerHandle": {"type": "string", "pattern": "^mx[1-9][0-9]*$", "description": "A movement explorer opened by explore.openMovements."},
     "Revision": {"type": "integer", "minimum": 0, "description": "The document's revision; every change increments it."},
+    "PlayGame": {
+      "type": "object",
+      "description": "A problem's game played by hand (the Play tab's), as the page pushes it (document.setPlayState) and the file keeps it (the problem's <play moves at>): the front end's text, which the engine only keeps and writes, at most 16 MiB with no control characters other than tab and line breaks; its count of moves (those taken back with Undo among them) and the move the board shows, at most `moves`.",
+      "properties": {
+        "text": {"type": "string", "minLength": 1},
+        "moves": {"type": "integer", "minimum": 0, "maximum": 16777216},
+        "at": {"type": "integer", "minimum": 0, "maximum": 16777216}
+      },
+      "required": ["text", "moves", "at"],
+      "additionalProperties": false
+    },
     "PlayState": {
       "type": "object",
-      "description": "A problem's game played by hand as the file keeps it (the problem's <play> element): the front end's text, which the engine only keeps and writes. At most 16 MiB; no control characters other than tab and line breaks.",
+      "description": "A problem's live game (document.playStates): PlayGame's fields, `moves` and `at` absent when not known (a game a file of v2.3 kept: its text alone), and `saved` when it is the game the file has (by text and count of moves; the move shown aside).",
       "properties": {
         "problem": {"$ref": "#/$defs/ProblemId"},
-        "text": {"type": "string", "minLength": 1}
+        "text": {"type": "string", "minLength": 1},
+        "moves": {"type": "integer", "minimum": 0, "maximum": 16777216},
+        "at": {"type": "integer", "minimum": 0, "maximum": 16777216},
+        "saved": {"type": "boolean"}
       },
-      "required": ["problem", "text"],
+      "required": ["problem", "text", "saved"],
       "additionalProperties": false
     },
     "Changed": {
@@ -267,6 +281,7 @@
       "properties": {
         "revision": {"$ref": "#/$defs/Revision"},
         "dirty": {"type": "boolean"},
+        "playUnsaved": {"type": "boolean", "description": "A live game of the Play tab differs from the file's (document.setPlayState): an unsaved change beside `dirty`, which the games never move. Every live game counts after a rescue copy is reopened (document.open's `dirty`)."},
         "grid": {"$ref": "#/$defs/Grid"},
         "path": {"type": ["string", "null"], "description": "The file it was opened from or last saved to."},
         "notes": {"type": "string"},
@@ -280,7 +295,7 @@
         "tray": {"oneOf": [{"$ref": "#/$defs/Tray"}, {"type": "null"}], "description": "A Tilted Square puzzle's tray (tray.json); null on any other puzzle. A puzzle with a tray is on the bricks grid."},
         "notice": {"type": "string", "description": "What opening the file changed, to tell the user (the original's load message). Only in the result of document.open, document.openBytes and solve.importPaused, and only when there is something to tell."}
       },
-      "required": ["revision", "dirty", "grid", "path", "notes", "canUndo", "canRedo", "solving", "shapes", "colors", "problems", "rodSets", "tray"],
+      "required": ["revision", "dirty", "playUnsaved", "grid", "path", "notes", "canUndo", "canRedo", "solving", "shapes", "colors", "problems", "rodSets", "tray"],
       "additionalProperties": false
     },
     "TrayPlacement": {"enum": ["best", "custom"], "description": "How the grid is placed in a tilted tray: where the most cells are whole, or where the user put it."},

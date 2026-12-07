@@ -11,9 +11,11 @@
 
 #include "shapelogic/app/document.h"
 #include "shapelogic/base/int_cast.h"
+#include "shapelogic/base/solve_state.h"
 #include "shapelogic/grid/voxel.h"
 #include "shapelogic/io/puzzle_file.h"
 #include "shapelogic/model/assembly.h"
+#include "shapelogic/model/disassembly.h"
 #include "shapelogic/model/problem.h"
 #include "shapelogic/model/puzzle.h"
 #include "shapelogic/model/solution.h"
@@ -24,6 +26,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 
@@ -99,37 +102,191 @@ TEST_CASE("document: new, open, save, and the ids of what it holds", "[app][docu
   std::filesystem::remove(tmp);
 }
 
-TEST_CASE("document: the games played by hand go with the next save, as no edit",
-          "[app][document]") {
+// The Play tab's games (decision 0039, amended): held beside the document,
+// written into every file it writes, never an edit.
+TEST_CASE("document: a game set is unsaved, and no edit", "[app][document][play]") {
   Document d = openFixture("PelikanBurr.xmpuzzle");
-  REQUIRE_FALSE(d.problemIds().empty());
-  CHECK(d.playStates().empty());
   const Id p = firstProblem(d);
+  CHECK(d.playStates().empty());
+  CHECK_FALSE(d.playUnsaved());
+  // a redo step to keep: the game must leave the document's history alone
+  roundTrip(d, [p](Document& x) { return x.renameProblem(p, "renamed"); });
+  REQUIRE(d.undo().has_value());
+  REQUIRE(d.canRedo());
   const std::uint64_t rev = d.revision();
-  REQUIRE(d.setPlayStates({{p, "a game"}}).has_value());
+  const bool undo = d.canUndo();
+  const bool dirty = d.dirty();
+  CHECK(d.setPlayState(p, PlayGame{"a game", 34, 34}).value());
+  CHECK(d.playUnsaved());
   CHECK(d.revision() == rev);
-  CHECK_FALSE(d.dirty());
-  CHECK(d.history().undo.empty());
+  CHECK(d.canUndo() == undo);
+  CHECK(d.canRedo());
+  CHECK(d.dirty() == dirty);
   REQUIRE(d.playStates().size() == 1);
   CHECK(d.playStates()[0].problem == p);
-  CHECK(d.playStates()[0].text == "a game");
-  // saved, and read back with the file
-  Result<std::string> bytes = d.saveBytes();
-  REQUIRE(bytes.has_value());
-  Result<Document> back = Document::openBytes(*bytes);
-  REQUIRE(back.has_value());
-  REQUIRE(back->playStates().size() == 1);
-  CHECK(back->playStates()[0].text == "a game");
-  // refused whole: nothing is set
-  CHECK(d.setPlayStates({{p, "x"}, {p, "y"}}).error().code == Errc::InvalidArgument);
-  CHECK(d.setPlayStates({{p, std::string("a\x01")}}).error().code == Errc::InvalidArgument);
-  CHECK(d.setPlayStates({{p, std::string(Problem::kMaxPlayStateBytes + 1, 'x')}}).error().code ==
+  CHECK(d.playStates()[0].game == PlayGame{"a game", 34, 34});
+  CHECK_FALSE(d.playStates()[0].saved);
+  // the same again changes nothing; the move shown alone changes the game
+  CHECK_FALSE(d.setPlayState(p, PlayGame{"a game", 34, 34}).value());
+  CHECK(d.setPlayState(p, PlayGame{"a game", 34, 20}).value());
+  CHECK(d.revision() == rev);
+  // back to the file's game (none): saved again
+  CHECK(d.setPlayState(p, std::nullopt).value());
+  CHECK_FALSE(d.setPlayState(p, std::nullopt).value());
+  CHECK_FALSE(d.playUnsaved());
+  CHECK(d.revision() == rev);
+  CHECK(d.canRedo());
+}
+
+TEST_CASE("document: a save writes the live games and takes them as the file's",
+          "[app][document][play]") {
+  const ScratchDir scratch("play_save");
+  Document d = openFixture("PelikanBurr.xmpuzzle");
+  const Id p = firstProblem(d);
+  REQUIRE(d.setPlayState(p, PlayGame{"a game", 34, 20}).has_value());
+  // the bytes hold the live game; the problem's own <play> waits for a save
+  const std::string bytes = d.saveBytes().value();
+  CHECK(bytes.find("<play moves=\"34\" at=\"20\">a game</play>") != std::string::npos);
+  CHECK(problem0(d).getPlayState().text.empty());
+  CHECK(io::writePuzzle(d.puzzle()).find("<play") == std::string::npos);
+  CHECK(d.playUnsaved());
+  // a failed save changes nothing
+  CHECK_FALSE(d.save(scratch.path() / "no such folder" / "x.xmpuzzle").has_value());
+  CHECK(d.playUnsaved());
+  CHECK(problem0(d).getPlayState().text.empty());
+  const std::filesystem::path file = scratch.path() / "played.xmpuzzle";
+  REQUIRE(d.save(file).has_value());
+  CHECK_FALSE(d.playUnsaved());
+  CHECK(d.playStates().at(0).saved);
+  CHECK(problem0(d).getPlayState() == PlayGame{"a game", 34, 20});
+  // another move shown: still the file's game; another move: not
+  REQUIRE(d.setPlayState(p, PlayGame{"a game", 34, 3}).has_value());
+  CHECK_FALSE(d.playUnsaved());
+  CHECK(d.playStates().at(0).saved);
+  REQUIRE(d.setPlayState(p, PlayGame{"a game and one", 35, 35}).has_value());
+  CHECK(d.playUnsaved());
+  // the file read back: its game is the live one and the file's, counts and all
+  Document back = Document::open(file).value();
+  REQUIRE(back.playStates().size() == 1);
+  CHECK(back.playStates()[0].game == PlayGame{"a game", 34, 20});
+  CHECK(back.playStates()[0].saved);
+  CHECK_FALSE(back.playUnsaved());
+  // set aside (Start Over): the file has one, the document none
+  REQUIRE(back.setPlayState(back.problemIds()[0], std::nullopt).has_value());
+  CHECK(back.playUnsaved());
+  CHECK(back.saveBytes().value().find("<play") == std::string::npos);
+}
+
+TEST_CASE("document: edits, undo and redo leave the games as they are",
+          "[app][document][play]") {
+  Document d = openFixture("PelikanBurr.xmpuzzle");
+  const Id p = firstProblem(d);
+  REQUIRE(d.setPlayState(p, PlayGame{"a game", 2, 1}).has_value());
+  roundTrip(d, [p](Document& x) { return x.renameProblem(p, "renamed"); });
+  REQUIRE(d.undo().has_value());
+  REQUIRE(d.redo().has_value());
+  REQUIRE(d.playStates().size() == 1);
+  CHECK(d.playStates()[0].game == PlayGame{"a game", 2, 1});
+  // a problem removed: its game out of the lists and the files, back with an undo
+  const Id q = d.duplicateProblem(p).value();
+  REQUIRE(d.setPlayState(q, PlayGame{"its game", 1, 1}).has_value());
+  REQUIRE(d.deleteProblem(q).has_value());
+  CHECK(d.playStates().size() == 1);
+  CHECK(d.saveBytes().value().find("its game") == std::string::npos);
+  CHECK(d.setPlayState(q, PlayGame{"x", 1, 1}).error().code == Errc::NotFound);
+  REQUIRE(d.undo().has_value());
+  REQUIRE(d.playStates().size() == 2);
+  CHECK(d.playStates()[1].problem == q);
+  CHECK(d.playStates()[1].game == PlayGame{"its game", 1, 1});
+  CHECK(d.saveBytes().value().find("its game") != std::string::npos);
+}
+
+TEST_CASE("document: a rescue copy reopened has every live game unsaved",
+          "[app][document][play]") {
+  Document d = openFixture("PelikanBurr.xmpuzzle");
+  REQUIRE(d.setPlayState(firstProblem(d), PlayGame{"a game", 5, 4}).has_value());
+  Document copy = Document::openBytes(d.saveBytes().value()).value();
+  CHECK_FALSE(copy.playUnsaved());
+  copy.markUnsaved();
+  CHECK(copy.dirty());
+  CHECK(copy.playUnsaved());
+  REQUIRE(copy.playStates().size() == 1);
+  CHECK(copy.playStates()[0].game == PlayGame{"a game", 5, 4});
+  CHECK_FALSE(copy.playStates()[0].saved);
+  // no live game: nothing of the games is unsaved
+  REQUIRE(copy.setPlayState(copy.problemIds()[0], std::nullopt).has_value());
+  CHECK_FALSE(copy.playUnsaved());
+}
+
+TEST_CASE("document: a game that cannot be kept is refused, nothing set",
+          "[app][document][play]") {
+  Document d = openFixture("PelikanBurr.xmpuzzle");
+  const Id p = firstProblem(d);
+  REQUIRE(d.setPlayState(p, PlayGame{"a game", 2, 2}).has_value());
+  const auto refusedWith = [&d, p](PlayGame g) {
+    return d.setPlayState(p, std::move(g)).error().code;
+  };
+  CHECK(refusedWith(PlayGame{"", 0, 0}) == Errc::InvalidArgument);
+  CHECK(refusedWith(PlayGame{std::string("a\x01"), 1, 1}) == Errc::InvalidArgument);
+  CHECK(refusedWith(PlayGame{std::string(Problem::kMaxPlayStateBytes + 1, 'x'), 1, 1}) ==
         Errc::InvalidArgument);
-  CHECK(d.setPlayStates({{12345, "x"}}).error().code == Errc::NotFound);
-  CHECK(d.playStates()[0].text == "a game");
-  // a problem left out has none
-  REQUIRE(d.setPlayStates({}).has_value());
-  CHECK(d.playStates().empty());
+  CHECK(refusedWith(PlayGame{"g", 3, 4}) == Errc::InvalidArgument);
+  CHECK(refusedWith(PlayGame{"g", -1, 0}) == Errc::InvalidArgument);
+  CHECK(refusedWith(PlayGame{"g", -2, -2}) == Errc::InvalidArgument);
+  CHECK(refusedWith(PlayGame{"g", Problem::kMaxPlayMoves + 1, 0}) == Errc::InvalidArgument);
+  CHECK(d.setPlayState(12345, PlayGame{"g", 1, 1}).error().code == Errc::NotFound);
+  REQUIRE(d.playStates().size() == 1);
+  CHECK(d.playStates()[0].game == PlayGame{"a game", 2, 2});
+  // tabs and line breaks are text; unknown counts go together
+  CHECK(d.setPlayState(p, PlayGame{"a\tb\r\nc", -1, -1}).value());
+}
+
+TEST_CASE("document: a grid conversion carries the live games, which no file has",
+          "[app][document][play]") {
+  Document d = openFixture("PelikanBurr.xmpuzzle");
+  REQUIRE(d.setPlayState(firstProblem(d), PlayGame{"a game", 2, 2}).has_value());
+  Result<Document> converted = d.convertGrid(GridKind::Rhombic);
+  REQUIRE(converted.has_value());
+  REQUIRE(converted->playStates().size() == 1);
+  CHECK(converted->playStates()[0].problem == converted->problemIds()[0]);
+  CHECK(converted->playStates()[0].game == PlayGame{"a game", 2, 2});
+  CHECK_FALSE(converted->playStates()[0].saved);
+  CHECK(converted->playUnsaved());
+}
+
+// A push is allowed while a solve runs (decision 0039: Play is allowed
+// then): the games are the document's map, never the problem the run
+// holds, and the writers wait for the run's end as they did.
+TEST_CASE("document: games set while a sliding solve runs leave the run alone",
+          "[app][document][play][parallel]") {
+  const ScratchDir scratch("play_while_solving");
+  Document d = openFixture("test_sliding_solver.xmpuzzle");
+  const Id p = firstProblem(d);
+  SolveOptions o;
+  o.disassemble = true;
+  o.threads = 2;
+  o.sliding.workDir = (scratch.path() / "sliding").string();
+  REQUIRE(d.solveStart(p, o).has_value());
+  std::int64_t n = 0;
+  do {
+    n++;
+    REQUIRE(d.setPlayState(p, PlayGame{"game " + std::to_string(n), n, n / 2}).value());
+    CHECK(d.playUnsaved());
+    CHECK(d.playStates().size() == 1);
+    // the writers are refused while the run is active, as before
+    if (isActive(d.solveState(p))) {
+      CHECK(d.saveBytes().error().code == Errc::InvalidState);
+    }
+  } while (isActive(d.solveState(p)) || n < 100);
+  REQUIRE(d.solveWait(p).has_value());
+  (void)d.poll();
+  // the run's answer as without the games: one solution of 81 moves
+  const Problem& solved = problem0(d);
+  REQUIRE(solved.getNumberOfSavedSolutions() == 1);
+  CHECK(solved.getSavedSolution(0).getDisassembly()->getMoves() == 81);
+  CHECK(solved.getPlayState().text.empty());
+  const std::string bytes = d.saveBytes().value();
+  CHECK(bytes.find(">game " + std::to_string(n) + "</play>") != std::string::npos);
 }
 
 TEST_CASE("document: notes", "[app][document]") {

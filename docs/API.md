@@ -328,14 +328,13 @@ Errors: `unsupported`, `invalid_argument`, `invalid_state`
 
 ### `document.save`
 
-Saves (gzip, as the original) to the path given, or to the document's path; the document is clean afterwards. Refused while a solve runs: save at a save point (solve.savePoint). With `play`, the problems' games are those listed (none for the others) from this save on; without it each problem keeps the game the file had or the last save gave. Setting them is no edit: no undo step, and the document is no dirtier for them.
+Saves (gzip, as the original) to the path given, or to the document's path; the document is clean afterwards. Refused while a solve runs: save at a save point (solve.savePoint). The problems' games are the live ones (document.setPlayState), which are the file's from then on (playUnsaved false).
 
 Params:
 
 | name | type | | description |
 |---|---|---|---|
 | `path` | string |  |  |
-| `play` | PlayList |  | The problems' games to save (each problem at most once); the problems left out are saved with none, so an empty list saves no game. |
 
 Result:
 
@@ -344,17 +343,15 @@ Result:
 | `revision` | [Revision](#revision) | required | The document's revision; every change increments it. |
 | `path` | string | required |  |
 
-Errors: `invalid_state`, `io_error`, `invalid_argument`, `not_found`
+Errors: `invalid_state`, `io_error`, `invalid_argument`
 
 ### `document.saveBytes`
 
-The file's bytes as plain XML, base64, without marking the document clean. document.openBytes takes them (or gzip-compressed bytes, as a .xmpuzzle file is). `play` as for document.save.
+The file's bytes as plain XML, base64, without marking the document clean, with the problems' live games (document.setPlayState). document.openBytes takes them (or gzip-compressed bytes, as a .xmpuzzle file is).
 
 Params:
 
-| name | type | | description |
-|---|---|---|---|
-| `play` | PlayList |  | The problems' games to save (each problem at most once); the problems left out are saved with none, so an empty list saves no game. |
+(none)
 
 Result:
 
@@ -362,11 +359,11 @@ Result:
 |---|---|---|---|
 | `data` | string | required |  |
 
-Errors: `invalid_state`, `invalid_argument`, `not_found`
+Errors: `invalid_state`
 
 ### `document.saveRescue`
 
-Writes the rescue copy (the app's crash copy of a document with unsaved changes, as the original's __rescue.xmpuzzle) to the path given: the file's bytes gzip-compressed at the fastest level (not a save's level 9, so the bytes differ from a saved file's), replacing the file only once the new one is whole (a temporary file beside it, synced and renamed over it); the document is not marked clean. document.open with `as` and `dirty` reopens it. `revision` is the revision the caller last saw: when it is not of the open document (another was opened since, or a new engine runs after a crash), the copy would hold another puzzle and is refused (invalid_state). Refused while a solve runs, as saveBytes: write it at a save point.
+Writes the rescue copy (the app's crash copy of a document with unsaved changes, as the original's __rescue.xmpuzzle) to the path given: the file's bytes, with the problems' live games (document.setPlayState), gzip-compressed at the fastest level (not a save's level 9, so the bytes differ from a saved file's), replacing the file only once the new one is whole (a temporary file beside it, synced and renamed over it); the document is not marked clean. document.open with `as` and `dirty` reopens it. `revision` is the revision the caller last saw: when it is not of the open document (another was opened since, or a new engine runs after a crash), the copy would hold another puzzle and is refused (invalid_state). Refused while a solve runs, as saveBytes: write it at a save point.
 
 Params:
 
@@ -395,7 +392,7 @@ Result: [Snapshot](#snapshot)
 
 ### `document.playStates`
 
-The games played by hand the problems hold (each problem's <play> element, as the file had it or the last save's `play` gave it), in the problems' order; problems without one are left out. Allowed while solving.
+The problems' live games (the Play tab's, as the file had them or the page last pushed them: document.setPlayState), in the problems' order; problems without one are left out. `saved`: the game is the one the file has. Allowed while solving.
 
 Params:
 
@@ -406,6 +403,26 @@ Result:
 | name | type | | description |
 |---|---|---|---|
 | `play` | [PlayState](#playstate)[] | required |  |
+
+### `document.setPlayState`
+
+Sets a problem's live game, the Play tab's game as it is played (decision 0039), or none (null): the page pushes the whole game after its changes, and the engine keeps the latest copy beside the document, as text it never reads, to write into every file it writes (document.save, saveBytes, saveRescue). No edit: no undo step, no revision, no document.changed, `dirty` unchanged; `unsaved` is the snapshot's `playUnsaved` after it. Allowed while solving (the files are written only when no run is active). `revision` is the revision the caller last saw: when it is not of the open document (another was opened since, or a new engine runs after a crash), the game is of another puzzle and is refused (invalid_state). A text with control characters other than tab and line breaks, one over 16 MiB, or `at` above `moves` is refused (invalid_argument).
+
+Params:
+
+| name | type | | description |
+|---|---|---|---|
+| `problem` | [ProblemId](#problemid) | required | A problem; also names its solve and its analysis. |
+| `revision` | [Revision](#revision) | required | The document's revision; every change increments it. |
+| `game` | [PlayGame](#playgame) or null | required |  |
+
+Result:
+
+| name | type | | description |
+|---|---|---|---|
+| `unsaved` | boolean | required | A live game differs from the file's (Snapshot.playUnsaved) after the call. |
+
+Errors: `not_found`, `invalid_argument`, `invalid_state`
 
 ### `document.setNotes`
 
@@ -3422,14 +3439,27 @@ The document's revision; every change increments it.
 
 integer
 
+### PlayGame
+
+A problem's game played by hand (the Play tab's), as the page pushes it (document.setPlayState) and the file keeps it (the problem's <play moves at>): the front end's text, which the engine only keeps and writes, at most 16 MiB with no control characters other than tab and line breaks; its count of moves (those taken back with Undo among them) and the move the board shows, at most `moves`.
+
+| name | type | | description |
+|---|---|---|---|
+| `text` | string | required |  |
+| `moves` | integer | required |  |
+| `at` | integer | required |  |
+
 ### PlayState
 
-A problem's game played by hand as the file keeps it (the problem's <play> element): the front end's text, which the engine only keeps and writes. At most 16 MiB; no control characters other than tab and line breaks.
+A problem's live game (document.playStates): PlayGame's fields, `moves` and `at` absent when not known (a game a file of v2.3 kept: its text alone), and `saved` when it is the game the file has (by text and count of moves; the move shown aside).
 
 | name | type | | description |
 |---|---|---|---|
 | `problem` | [ProblemId](#problemid) | required | A problem; also names its solve and its analysis. |
 | `text` | string | required |  |
+| `moves` | integer |  |  |
+| `at` | integer |  |  |
+| `saved` | boolean | required |  |
 
 ### Changed
 
@@ -3777,6 +3807,7 @@ Everything a front end shows of the document's lists.
 |---|---|---|---|
 | `revision` | [Revision](#revision) | required | The document's revision; every change increments it. |
 | `dirty` | boolean | required |  |
+| `playUnsaved` | boolean | required | A live game of the Play tab differs from the file's (document.setPlayState): an unsaved change beside `dirty`, which the games never move. Every live game counts after a rescue copy is reopened (document.open's `dirty`). |
 | `grid` | [Grid](#grid) | required | The grid of a puzzle, fixed for its life. hexagonal (hexagonal prisms in rows) and cairo (prisms on the Cairo pentagonal tiling) are this program's own (file type numbers 7 and 8): assembled and taken apart, with movement checks derived from their cells (decision 0025). |
 | `path` | string or null | required | The file it was opened from or last saved to. |
 | `notes` | string | required |  |

@@ -46,6 +46,7 @@ Document::Document(std::unique_ptr<Puzzle> puzzle, DocumentSettings settings)
     adoptTray();
   }
   assignIds();
+  takeFilePlay();
   // a file from the original may list a board below a piece
   if (sliding::isSliding(*puzzle_)) {
     boardsAbovePieces();
@@ -136,6 +137,14 @@ Result<Document> Document::convertGrid(GridKind target) const {
   }
   Document d(std::make_unique<Puzzle>(std::move(*p)), settings_);
   d.solveDirty_ = true;
+  // the games go with their problems, by place; no file holds them
+  d.playFile_ = std::map<Id, FileGame>{};
+  for (unsigned int i = 0; i < ids_.problems.size() && i < d.ids_.problems.size(); i++) {
+    const auto it = play_.find(ids_.problems[i]);
+    if (it != play_.end()) {
+      d.play_[d.ids_.problems[i]] = it->second;
+    }
+  }
   return d;
 }
 
@@ -214,9 +223,16 @@ Result<void> Document::save(const std::filesystem::path& path) {
   if (Result<void> r = checkNotSolving(); !r) {
     return r;
   }
-  if (Result<void> r = io::savePuzzle(*puzzle_, path); !r) {
+  const io::PlayGames games = liveGames();
+  if (Result<void> r = io::savePuzzle(*puzzle_, path, &games); !r) {
     return r;
   }
+  // the live games are the file's now (no run is active: the problems
+  // are the document's to write)
+  for (unsigned int i = 0; i < ids_.problems.size(); i++) {
+    puzzle_->getProblem(i).setPlayState(games[i] != nullptr ? *games[i] : PlayGame{});
+  }
+  filePlayFromLive();
   cleanStamp_ = currentStamp();
   solveDirty_ = false;
   revision_++;
@@ -228,7 +244,8 @@ Result<std::string> Document::saveBytes() const {
   if (Result<void> r = checkNotSolving(); !r) {
     return std::unexpected(r.error());
   }
-  return io::writePuzzle(*puzzle_);
+  const io::PlayGames games = liveGames();
+  return io::writePuzzle(*puzzle_, &games);
 }
 
 bool Document::dirty() const { return solveDirty_ || currentStamp() != cleanStamp_; }

@@ -750,8 +750,8 @@ stage that wrote the code at issue, never to the auditor or the writer.
 ## Status
 
 - [x] Stage 0: this plan (revised 2026-12-04 for the user's decision on the Play tab's games)
-- [ ] Stage 0b: the worktree (`feature/changes-since-save`), from main — Opus 5.5, low
-- [ ] Stage 1: the Play tab's game held by the engine, written in the rescue copy (core, engine, API) — Opus 5.5, high
+- [x] Stage 0b: the worktree (`feature/changes-since-save`), from main — Opus 5.5, low (2026-12-07: made from d7972df, main with the sliding Switch and the Play tab's push of a row, which main is about to receive; the Resume prerequisite skipped, since no file of it is needed; `just build`, `just build release` and `just app-install` there)
+- [x] Stage 1: the Play tab's game held by the engine, written in the rescue copy (core, engine, API) — Opus 5.5, high (2026-12-07: `document_play.cpp`, `document.setPlayState`, `Snapshot.playUnsaved`, `<play moves at>`; `PlayGame` is the model's (`model/problem.h`, which `io` writes from) and its bound `Problem::kMaxPlayMoves`, the core checking it too; an empty text is refused; until stage 2 `Store.save` pushes the page's games with `document.setPlayState` just before `document.save`, so a save keeps them as before; the push of a row changes nothing here: it is k plain moves of the game)
 - [ ] Stage 2: the Play tab pushes its game; the rescue copy keeps it (web) — Opus 5.5, high
 - [ ] Stage 3: the base and the list (core) — Fable 5.2, high
 - [ ] Stage 4: solves and saved searches in the list (core) — Fable 5.2, xhigh

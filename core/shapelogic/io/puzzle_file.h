@@ -11,12 +11,14 @@
 /// gridtype.cpp.
 
 #include "shapelogic/base/error.h"
+#include "shapelogic/model/problem.h"
 #include "shapelogic/model/puzzle.h"
 #include "shapelogic/model/xml_element.h"
 
 #include <filesystem>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace sl::io {
 
@@ -34,10 +36,19 @@ namespace sl::io {
 /// file is an IoError; everything else wrong with it a ParseError.
 [[nodiscard]] Result<Puzzle> loadPuzzle(const std::filesystem::path& path);
 
-/// The puzzle as XML text, in the original's layout.
-[[nodiscard]] std::string writePuzzle(const Puzzle& puzzle);
+/// Each problem's game to write in place of the problem's own
+/// (Problem::getPlayState), by the problem's place; null for none. The
+/// document's live games go so into the file without a Problem written
+/// beside a run (app::Document::setPlayState).
+using PlayGames = std::vector<const PlayGame*>;
 
-/// Saves the puzzle gzip-compressed, as the original does.
-[[nodiscard]] Result<void> savePuzzle(const Puzzle& puzzle, const std::filesystem::path& path);
+/// The puzzle as XML text, in the original's layout; with `games`, one
+/// for each problem, those are the problems' <play>.
+[[nodiscard]] std::string writePuzzle(const Puzzle& puzzle, const PlayGames* games = nullptr);
+
+/// Saves the puzzle gzip-compressed, as the original does; `games` as for
+/// writePuzzle.
+[[nodiscard]] Result<void> savePuzzle(const Puzzle& puzzle, const std::filesystem::path& path,
+                                      const PlayGames* games = nullptr);
 
 }  // namespace sl::io
