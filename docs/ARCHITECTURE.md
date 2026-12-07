@@ -256,7 +256,7 @@ Files in `core/shapelogic/solve/`:
 - `movement_cache.{h,cpp}`, `movement_cache_{bricks,prisms,derived}.cpp`: `MovementCache` and its grids' kinds, `makeMovementCache()`.
 - `movement_checks.{h,cpp}`: the movement checks derived from the cells (decision 0025): `movementDirections`, `deriveMovementChecks`, `movementChecks`.
 - `node_hash.{h,cpp}`: `NodeHash`, `CountingNodeHash`: sets of take-apart positions.
-- `panex_search.{h,cpp}`: the Panex search (`panex::solve`, `PanexSearch`, `Outcome`), `runsOnPanexSearch` (which stacking solves run on it) and its saved searches (decision 0015), a `state.bin`'s keys checked (`Rules::holds`) before one is decoded.
+- `panex_search.{h,cpp}`: the Panex search (`panex::solve`, `PanexSearch`, `Outcome`), `runsOnPanexSearch` (which stacking solves run on it) and its saved searches (decision 0015; `savedFolderNamed`: one by its folder's name alone, for the list of changes), a `state.bin`'s keys checked (`Rules::holds`) before one is decoded.
 - `placement_finder.{h,cpp}`: `PlacementFinder`, a rotated piece's placements in the result, in the original's order.
 - `prepare_progress.h`: `PrepareCounters` / `PrepareProgress`, the preparation's counts for progress displays.
 - `resume_state.h`: `SplitSearchState<Task>` and the saved position's tail (`K` / `T C S`, then the weights `W`).
@@ -407,7 +407,7 @@ Files in `core/shapelogic/app/`:
 - `shape_tools.{h,cpp}`: the tool tabs' tasks per grid (`isNudge` the one test of a nudge) and the grid editor's cell tools.
 - `solve_setup.{h,cpp}`: `solveRefusal` and `prepareShapesForSolving`, the Document's rules before a solve, which the Python module and the CLI's `--save` call too.
 - `tray_board.h`: a tilted tray's board and the pieces on it (`fillTrayBoard`, `onTray`, `keepOnTray`, `fitToTray`; internal, defined in `document_tilted.cpp`).
-- `unsaved_changes.{h,cpp}`: what changed since the save (`Document::unsavedChanges`): `ChangeBase`, a digest of each part of the saved state by the document's ids (the writer's text of the part hashed, the parts a problem names under their places in the base, a shape's cells from the voxel's bytes, a problem's solutions by their ids and disassembly stamps), `changeStateOf` and `compareChanges`, the list of how the document differs from it: its kinds, severities, words, the rows made one, the limit and the caps; and the line of a solve that runs or of a paused sliding or stacking search: what the cache folders hold of it (`searchOnDisk`) and whether the saved file carries it on, by the name the file's problem gives its searches (`SearchBase`) and the solve as its session has it (`RunNow`); and the base a rescue copy carries (`changeBaseText`, `changeBaseFromText`: versioned text keyed by the copy's places, a problem's new solutions as runs of them).
+- `unsaved_changes.{h,cpp}`: what changed since the save (`Document::unsavedChanges`): `ChangeBase`, a digest of each part of the saved state by the document's ids (the writer's text of the part hashed, the parts a problem names under their places in the base, a shape's cells from the voxel's bytes, a problem's solutions by their ids and disassembly stamps, and where they are few by the text the file writes of them, `ResultsBase::content`, so that the same solutions found again are the file's), `changeStateOf` (a part removed and made again the same stands under the base's id) and `compareChanges`, the list of how the document differs from it: its kinds, severities, words, the rows made one, the limit and the caps; and the line of a solve that runs or of a paused sliding or stacking search: what the cache folders hold of it (`searchOnDisk`) and whether the saved file carries it on, by the name the file's problem gives its searches (`SearchBase`) and the solve as its session has it (`RunNow`), and the line of a search saved under a name the problem had that the document no longer finds (`searchOnDiskNamed`: the saved file's name, which Save would leave behind, and those the document's own solves started under, `SearchesMade` from `Document::searchNames_`, with whether an undo or a redo brings the solve back); and the base a rescue copy carries (`changeBaseText`, `changeBaseFromText`: versioned text keyed by the copy's places, a problem's new solutions as runs of them).
 
 Rules (decisions 0011, 0014, 0015, 0027, 0033, 0039, 0044, 0045):
 - The owner calls the document from one thread. A command checks first and
@@ -441,18 +441,18 @@ Rules (decisions 0011, 0014, 0015, 0027, 0033, 0039, 0044, 0045):
   save, unknown after `markUnsaved`. A removed problem keeps its game for
   the undo that brings it back.
 - The list of unsaved changes is a comparison, never a log: `unsavedChanges()`
-  sets the document against the base taken when it was opened, made or
-  saved (`takeBase`), so no command tells it anything and an undo back to
-  the saved state lists nothing. It is empty exactly when the file would be
-  the same, a shape's hotspot, the move a game shows and a running solve aside
-  (the change audit proves it over every command; `test_puzzle_file.cpp` that
-  the texts hashed are the whole elements). A disassembly set in place stamps
-  its solution (`Problem::setSolutionDisassembly`), or the list would miss it.
-  A paused search is "carried on" by the saved file only where the file's
-  problem names its searches as this one is saved (a sliding one also paused
-  at the same starts and stored settings); any doubt is told as lost. The cache
-  folders are only read; an answer that tells a search or a run is not kept.
-  A rescue copy's base (`adoptChangeBase`) unfit for it is refused: not known.
+  sets the document against the base taken when it was opened, made or saved
+  (`takeBase`), so no command tells it anything and an undo back to the saved
+  state lists nothing. It is empty only when the file would be the same, and then
+  always but for a shape's hotspot, the move a game shows, a running solve, equal
+  shapes swapped and a search left in the cache (the change audit;
+  `test_puzzle_file.cpp`: the texts hashed are the whole elements). A disassembly
+  set in place stamps its solution, or the list would miss it. A paused search is
+  "carried on" by the saved file only where the file's problem names its searches
+  as this one is saved (a sliding one also paused at the same starts and
+  settings); any doubt is told as lost, as is a search under a name the problem
+  had that nothing finds now. The folders are only read; an answer that tells a
+  search or a run is not kept. A rescue copy's unfit base is refused.
 - Stacking: since decision 0044 each problem's uid names its search folder,
   so copies have their own. Two problems share one only when both were
   paused before uids with the same rules and stacks; then one run at a time

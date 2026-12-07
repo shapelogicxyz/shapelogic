@@ -17547,6 +17547,23 @@ TEST_CASE("sliding: what a problem's saved searches hold, with a search made fro
     CHECK(states.offloaded == 1);
     CHECK(states.depth == all.depth);
     CHECK(states.bytes == 0);
+    // By the name alone (savedSummaryNamed: what the list looks under
+    // where the problem has come to another name since): the same.
+    const SlideSaved named = savedSummaryNamed(key, work.string());
+    CHECK(named.folders == all.folders);
+    CHECK(named.offloaded == all.offloaded);
+    CHECK(named.bytes == all.bytes);
+    CHECK(named.depth == all.depth);
+    CHECK(named.bothEnds == all.bothEnds);
+    CHECK(savedSummaryNamed(key, work.string(), false).bytes == 0);
+    CHECK(savedSummaryNamed(key, work.string(), false).folders == all.folders);
+    // the other problem's under its name; none under a name nothing has,
+    // under the name 0 (no name) or without a folder to look in
+    CHECK(savedSummaryNamed(key + 1, work.string()).folders ==
+          std::vector<std::string>{other.string()});
+    CHECK(savedSummaryNamed(key + 2, work.string()).folders.empty());
+    CHECK(savedSummaryNamed(0, work.string()).folders.empty());
+    CHECK(savedSummaryNamed(key, "").folders.empty());
   }
   // the offload folder not there (a drive not connected): its levels count
   // nothing, and the folder is still named
@@ -17572,4 +17589,7 @@ TEST_CASE("sliding: what a problem's saved searches hold, with a search made fro
   edited.getProblem(0).renewUid();
   CHECK(savedSearchesKey(edited, edited.getProblem(0)) != key);
   CHECK(savedSummary(edited, edited.getProblem(0), work.string()).folders.empty());
+  // ... which are still there, under the name the problem had
+  CHECK(savedSummaryNamed(key, work.string()).folders.size() == 3);
+  CHECK(savedSummaryNamed(key, work.string()).depth == std::array<unsigned int, 2>{12, 0});
 }

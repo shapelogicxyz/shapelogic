@@ -66,6 +66,11 @@ Lines lines(const UnsavedChanges& list) {
   return out;
 }
 Lines lines(const Document& d) { return lines(d.unsavedChanges()); }
+// Whether a list has a line.
+bool hasLine(const UnsavedChanges& list, const std::string& line) {
+  const Lines all = lines(list);
+  return std::ranges::find(all, line) != all.end();
+}
 
 // The one entry of a list.
 UnsavedChange only(const Document& d) {
@@ -651,28 +656,50 @@ TEST_CASE("unsaved changes: a brick puzzle solved, and solved again", "[app][cha
     CHECK(list.entries[1].text.find("arrangement") == std::string::npos);
   }
   saveAs(d, scratch);
-  // solved again
+  const std::string saved = d.saveBytes().value();
+  const std::uint64_t firstId = d.puzzle().getProblem(0).getSavedSolution(0).getId();
+  // Solved again: the same answer, under another id. The file would write
+  // the solution as it has it, so none is told as found or removed (audit
+  // A, F4); only the solve's own line, when its counts differ from the
+  // file's, and the time it took is one of them ("solved again (under a
+  // second)").
   solve(d);
+  REQUIRE(d.puzzle().getProblem(0).getNumberOfSavedSolutions() == 1);
+  REQUIRE(d.puzzle().getProblem(0).getSavedSolution(0).getId() != firstId);
   {
     const UnsavedChanges list = d.unsavedChanges();
-    REQUIRE(list.entries.size() >= 2);
-    CHECK(list.entries[0].kind == ChangeKind::Solutions);
-    CHECK(list.entries[0].text == "1 solution found");
-    CHECK(std::ranges::all_of(list.entries, [](const UnsavedChange& e) {
-      return e.severity == ChangeSeverity::Lost || e.severity == ChangeSeverity::Removed;
-    }));
-    // The solutions are told by their ids, so the same answer found again
-    // is listed: one found, the file's removed. The solve's own line stands
-    // between them when its counts differ from the file's, and the time it
-    // took is one of them ("solved again (under a second)").
     const Lines text = lines(list);
-    REQUIRE(text.size() >= 2);
-    REQUIRE(text.size() <= 3);
-    CHECK(text.front() == "Problem “Problem”: 1 solution found");
-    CHECK(text.back() == "Problem “Problem”: 1 solution removed (Save removes it from the file)");
-    if (text.size() == 3) {
-      CHECK(text[1].starts_with("Problem “Problem”: solved again ("));
+    REQUIRE(text.size() <= 1);
+    if (text.size() == 1) {
+      CHECK(text[0].starts_with("Problem “Problem”: solved again ("));
+      CHECK(list.entries[0].kind == ChangeKind::Solve);
+      CHECK(list.entries[0].severity == ChangeSeverity::Lost);
     }
+    // nothing listed exactly when the file would be the same
+    CHECK(text.empty() == (d.saveBytes().value() == saved));
+    CHECK(list.dirty);
+    CHECK(list.sameAsSaved == text.empty());
+    // and the document reopened from a rescue copy lists the same
+    const Document r = sl::test::rescueOf(d);
+    CHECK(lines(r) == text);
+  }
+  // one solution of the two removed since: by their ids again, as found and
+  // removed (which of the file's it is, the ids alone cannot say)
+  {
+    Document two = fixture(On::ManySolutions);
+    const Id q = problemAt(two, 0);
+    REQUIRE(two.puzzle().getProblem(0).getNumberOfSavedSolutions() == 3);
+    solve(two);
+    const std::uint64_t found = two.puzzle().getProblem(0).getNumberOfSavedSolutions();
+    if (found == 3) {
+      // (the fixture's solutions are assemblies alone, the solve's are
+      // taken apart: not the file's text)
+      CHECK_FALSE(lines(two).empty());
+    }
+    REQUIRE(two.deleteSolutions(q, SolutionsToDelete::After, solutionAt(two, 0)).has_value());
+    CHECK(std::ranges::any_of(two.unsavedChanges().entries, [](const UnsavedChange& e) {
+      return e.kind == ChangeKind::SolutionsRemoved;
+    }));
   }
   // a problem added and solved: its solutions are lost with it
   saveAs(d, scratch);
@@ -716,12 +743,15 @@ TEST_CASE("unsaved changes: solutions taken apart by an analysis", "[app][change
     CHECK(e.subject + ": " + e.text == name + "3 solutions taken apart");
     CHECK(e.problem == p);
   }
-  // saved, then taken apart again: the solutions keep their ids, and the
-  // list tells it all the same
+  // Saved, then taken apart again: the solutions keep their ids and get
+  // new stamps, and the take-aparts found are the ones the file has. The
+  // file would be the same, and nothing is listed (audit A, F4).
   saveAs(d, scratch);
   CHECK(lines(d).empty());
+  const std::string saved = d.saveBytes().value();
   analyse();
-  CHECK(lines(d) == Lines{name + "solutions taken apart again"});
+  CHECK(d.saveBytes().value() == saved);
+  CHECK(lines(d).empty());
   // The two take-aparts are one undo step (a run after a run of its kind
   // adds none), which goes back to before the first: the file has the
   // take-aparts the document has no more.
@@ -733,7 +763,26 @@ TEST_CASE("unsaved changes: solutions taken apart by an analysis", "[app][change
     CHECK(e.text == "take-aparts of 3 solutions removed");
   }
   REQUIRE(d.redo().has_value());
-  CHECK(lines(d) == Lines{name + "solutions taken apart again"});
+  CHECK(lines(d).empty());
+  // Where the solutions are too many for their text to be compared (here: a
+  // base without it), a take-apart run again is told, the trees being the
+  // same or not: by the stamps alone.
+  {
+    const Ids ids(d);
+    ChangeBase base = changeBaseOf(d.puzzle(), ids.ids());
+    REQUIRE(base.problems.at(p).results.content != 0);
+    base.problems.at(p).results.content = 0;
+    Puzzle again = d.puzzle();
+    Problem& pr = again.getProblem(0);
+    for (unsigned int i = 0; i < pr.getNumberOfSavedSolutions(); i++) {
+      REQUIRE(pr.getSavedSolution(i).getDisassembly() != nullptr);
+      Separation tree(*pr.getSavedSolution(i).getDisassembly());
+      pr.setSolutionDisassembly(i, std::move(tree));
+    }
+    CHECK(lines(listOf(again, ids, base)) == Lines{name + "solutions taken apart again"});
+    // with the text: the same
+    CHECK(lines(listOf(again, ids, changeBaseOf(d.puzzle(), ids.ids()))).empty());
+  }
 }
 
 TEST_CASE("unsaved changes: 4,200 solutions found are one line", "[app][changes]") {
@@ -1269,6 +1318,17 @@ const UnsavedChange* searchIn(const UnsavedChanges& list, Id problem) {
     return e.kind == ChangeKind::Search && e.problem == problem;
   });
   return it == list.entries.end() ? nullptr : &*it;
+}
+
+// Every entry of a problem's searches in a list, in its order.
+std::vector<UnsavedChange> searchesIn(const UnsavedChanges& list, Id problem) {
+  std::vector<UnsavedChange> out;
+  for (const UnsavedChange& e : list.entries) {
+    if (e.kind == ChangeKind::Search && e.problem == problem) {
+      out.push_back(e);
+    }
+  }
+  return out;
 }
 
 bool tellsSearch(const UnsavedChanges& list) {
@@ -2021,6 +2081,882 @@ TEST_CASE("unsaved changes: the words of a search, by what is known of it", "[ap
     CHECK(e.text.starts_with("search paused"));
     CHECK(e.text.ends_with(fate));
     CHECK(e.bytes == disk.bytes);
+  }
+}
+
+// ---- a search saved under a name the problem had (audit A, F1 and F3) ---------------
+//
+// A sliding problem's saved searches go by a key of its board, its starts
+// and goals and its pieces (sliding::savedSearchesKey), and the marks name
+// shapes by their places: a shape moved in the list or a board added gives
+// the problem another key while its solve stays as it is. An undo or an
+// abort takes the solve away and leaves its search in the cache. The list
+// tells each search the document as it is no longer finds.
+
+namespace {
+
+const std::string kFileAlone =
+    "only the saved file’s paused solve finds it: after Save nothing carries it on";
+
+// What is saved of the first problem's searches as a document's problem
+// names them now.
+std::vector<std::string> foundBy(const Document& of, const ChangeQuery& query) {
+  return sliding::savedFolders(of.puzzle(), of.puzzle().getProblem(0), query.slideFolder);
+}
+
+// The fifteen puzzle's file with its solve paused six moves deep, its
+// search in the query's folder.
+std::filesystem::path pausedSlideFile(const ScratchDir& scratch, const ChangeQuery& query) {
+  Document d = openFixture("sliding/slide_swapped_fifteen.xmpuzzle");
+  saveAs(d, scratch);
+  runToItsStop(d, problemAt(d, 0), slideTo(query, 6), false);
+  REQUIRE(d.solveState(problemAt(d, 0)) == SolveState::Paused);
+  saveAs(d, scratch);
+  return scratch.path() / "saved.xmpuzzle";
+}
+
+}  // namespace
+
+// Audit A, F1: the file has the solve paused, its search in the cache. An
+// edit that leaves the solve as it is and gives the problem another name
+// for its searches listed only itself ("Shapes: reordered"), and Save then
+// wrote a paused solve that begins again at the first move.
+TEST_CASE("unsaved changes: a paused sliding search that Save would leave behind is told",
+          "[app][changes][sliding][parallel]") {
+  const ScratchDir scratch("changes_slide_left_by_save");
+  const ChangeQuery query = foldersIn(scratch.path());
+  const std::filesystem::path file = pausedSlideFile(scratch, query);
+  const std::string name = "Problem “START/GOAL 1”";
+  struct Edit {
+    const char* what;
+    std::function<void(Document&)> make;
+    std::string line;
+  };
+  const std::vector<Edit> edits = {
+      {"a piece moved in the list",
+       [](Document& d) { REQUIRE(d.moveShape(shapeAt(d, 1), 2).has_value()); },
+       "Shapes: reordered"},
+      {"a board added",
+       [](Document& d) { REQUIRE(SlidingEdits(d).addStartGoal({2, 2, 1}).has_value()); },
+       "Board B2: added"},
+      {"a shape made and moved up among the pieces",
+       [](Document& d) {
+         const Id made = d.createShape().value();
+         REQUIRE(d.moveShape(made, 1).has_value());
+       },
+       "Shape S1: added"},
+  };
+  for (const Edit& edit : edits) {
+    INFO(edit.what);
+    Result<Document> opened = Document::open(file);
+    REQUIRE(opened.has_value());
+    Document& d = *opened;
+    const Id p = problemAt(d, 0);
+    const std::vector<std::string> saved = foundBy(d, query);
+    REQUIRE(saved.size() == 1);
+    CHECK(lines(d, query).empty());
+    edit.make(d);
+    // the solve is as the file has it, and no longer finds its search
+    REQUIRE(d.puzzle().getProblem(0).getSolveState() == ProblemState::Solving);
+    REQUIRE(foundBy(d, query).empty());
+    const UnsavedChanges list = d.unsavedChanges(query);
+    const std::vector<UnsavedChange> told = searchesIn(list, p);
+    REQUIRE(told.size() == 1);
+    const UnsavedChange& e = told[0];
+    CHECK(e.severity == ChangeSeverity::Lost);
+    CHECK(e.subject == name);
+    CHECK(e.text == "search paused 6 moves deep (3 + 3), " + sizeIn(e.text) +
+                        " in the cache folder; " + kFileAlone);
+    CHECK(e.text.size() <= kMaxChangeText);
+    CHECK(e.folders == saved);
+    CHECK(e.bytes == bytesBelow(saved));
+    // first in the list, the edit after it
+    REQUIRE(list.entries.size() >= 2);
+    CHECK(list.entries[0] == e);
+    CHECK(hasLine(list, edit.line));
+    CHECK_FALSE(list.sameAsSaved);
+    // asked without the folders, nothing is said of the disk
+    CHECK_FALSE(tellsSearch(d.unsavedChanges()));
+    // And so it is. Don't Save: the file as it is finds the search.
+    {
+      Result<Document> again = Document::open(file);
+      REQUIRE(again.has_value());
+      CHECK(foundBy(*again, query) == saved);
+      CHECK_FALSE(again->continueStartsOver(problemAt(*again, 0), query.slideFolder).value());
+    }
+    // Save: the file written finds none, and Continue begins at the first move.
+    {
+      Result<Document> written = Document::openBytes(d.saveBytes().value());
+      REQUIRE(written.has_value());
+      REQUIRE(written->puzzle().getProblem(0).getSolveState() == ProblemState::Solving);
+      CHECK(foundBy(*written, query).empty());
+      CHECK(written->continueStartsOver(problemAt(*written, 0), query.slideFolder).value());
+    }
+    // the document reopened from a rescue copy says the same
+    {
+      const Document r = sl::test::rescueOf(d);
+      const std::vector<UnsavedChange> again = searchesIn(r.unsavedChanges(query), problemAt(r, 0));
+      REQUIRE(again.size() == 1);
+      CHECK(again[0].text == e.text);
+      CHECK(again[0].severity == ChangeSeverity::Lost);
+    }
+    // undone: the problem finds its search again, and nothing is listed
+    while (d.canUndo()) {
+      REQUIRE(d.undo().has_value());
+    }
+    CHECK(foundBy(d, query) == saved);
+    CHECK(lines(d, query).empty());
+  }
+
+  // Carried on in this document, then the piece moved: the file's paused
+  // solve still finds the search (two moves further than the file says),
+  // and the document's no longer does.
+  {
+    Result<Document> opened = Document::open(file);
+    REQUIRE(opened.has_value());
+    Document& d = *opened;
+    const Id p = problemAt(d, 0);
+    runToItsStop(d, p, slideTo(query, 8), true);
+    REQUIRE(d.solveState(p) == SolveState::Paused);
+    CHECK(searchOf(d, query, p).severity == ChangeSeverity::Edit);
+    const std::vector<std::string> saved = foundBy(d, query);
+    REQUIRE(d.moveShape(shapeAt(d, 1), 2).has_value());
+    const std::vector<UnsavedChange> told = searchesIn(d.unsavedChanges(query), p);
+    REQUIRE(told.size() == 1);
+    CHECK(told[0].severity == ChangeSeverity::Lost);
+    CHECK(told[0].text == "search paused 8 moves deep (4 + 4), " + sizeIn(told[0].text) +
+                              " in the cache folder; " + kFileAlone);
+    CHECK(told[0].folders == saved);
+    // Continue all the same (it begins again, under the problem's new
+    // name): two searches, the document's own and the one the file finds.
+    CHECK(d.continueStartsOver(p, query.slideFolder).value());
+    runToItsStop(d, p, slideTo(query, 4), true);
+    REQUIRE(d.solveState(p) == SolveState::Paused);
+    const std::vector<UnsavedChange> both = searchesIn(d.unsavedChanges(query), p);
+    REQUIRE(both.size() == 2);
+    CHECK(both[0].severity == ChangeSeverity::Lost);
+    CHECK(both[0].text == "search paused 4 moves deep (2 + 2), " + sizeIn(both[0].text) +
+                              " in the cache folder; " +
+                              nothingCarries("the saved file has the problem as it was"));
+    CHECK(both[0].folders == foundBy(d, query));
+    CHECK(both[1].severity == ChangeSeverity::Lost);
+    CHECK(both[1].text == "saved search 8 moves deep (4 + 4), " + sizeIn(both[1].text) +
+                              " in the cache folder; " + kFileAlone);
+    CHECK(both[1].folders == saved);
+  }
+}
+
+// Audit A, F1, the solve paused in this document: the file has the problem
+// unsolved, the search is in the cache, and then a piece is moved in the
+// list. The line said "not saved on disk, so Continue begins it again"
+// though the search is on the disk, under the name the problem had.
+TEST_CASE("unsaved changes: a paused search saved under the name the problem had before an edit",
+          "[app][changes][sliding][parallel]") {
+  const ScratchDir scratch("changes_slide_left_by_edit");
+  const ChangeQuery query = foldersIn(scratch.path());
+  Document d = openFixture("sliding/slide_swapped_fifteen.xmpuzzle");
+  saveAs(d, scratch);
+  const Id p = problemAt(d, 0);
+  runToItsStop(d, p, slideTo(query, 6), false);
+  REQUIRE(d.solveState(p) == SolveState::Paused);
+  const std::vector<std::string> saved = foundBy(d, query);
+  REQUIRE(saved.size() == 1);
+  const std::string own = searchOf(d, query, p).text;
+  CHECK(own.ends_with(nothingCarries("the saved file has no paused solve")));
+
+  REQUIRE(d.moveShape(shapeAt(d, 1), 2).has_value());
+  REQUIRE(d.puzzle().getProblem(0).getSolveState() == ProblemState::Solving);
+  REQUIRE(foundBy(d, query).empty());
+  {
+    const std::vector<UnsavedChange> told = searchesIn(d.unsavedChanges(query), p);
+    REQUIRE(told.size() == 1);
+    CHECK(told[0].severity == ChangeSeverity::Lost);
+    CHECK(told[0].text == "search paused 6 moves deep (3 + 3), " + sizeIn(told[0].text) +
+                              " in the cache folder; the puzzle has changed since, so Continue "
+                              "begins it again unless Undo brings it back");
+    CHECK(told[0].text.size() <= kMaxChangeText);
+    CHECK(told[0].folders == saved);
+    CHECK(told[0].bytes == bytesBelow(saved));
+    // Continue would begin again, as the line says
+    CHECK(d.continueStartsOver(p, query.slideFolder).value());
+  }
+  // The document reopened from a rescue copy has no step to undo, and knows
+  // the search by the saved file's name for the problem's searches: never
+  // "not saved on disk".
+  {
+    const Document r = sl::test::rescueOf(d);
+    const std::vector<UnsavedChange> told = searchesIn(r.unsavedChanges(query), problemAt(r, 0));
+    REQUIRE(told.size() == 1);
+    CHECK(told[0].severity == ChangeSeverity::Lost);
+    CHECK(told[0].text == "search paused 6 moves deep (3 + 3), " + sizeIn(told[0].text) +
+                              " in the cache folder; the puzzle has changed since, so Continue "
+                              "begins it again");
+    CHECK(told[0].folders == saved);
+  }
+  // Saved so: the file's paused solve begins again too. The search is
+  // still told, as one no paused solve finds (it is on the disk, and Undo
+  // still gives the problem the name it is saved under).
+  REQUIRE(d.save(scratch.path() / "moved.xmpuzzle").has_value());
+  {
+    const UnsavedChanges list = d.unsavedChanges(query);
+    REQUIRE(list.entries.size() == 1);
+    const UnsavedChange& e = list.entries[0];
+    CHECK(e.kind == ChangeKind::Search);
+    CHECK(e.severity == ChangeSeverity::Lost);
+    CHECK(e.text == "saved search 6 moves deep (3 + 3), " + sizeIn(e.text) +
+                        " in the cache folder; no paused solve finds it, so nothing carries it "
+                        "on unless Undo brings its solve back");
+    CHECK(e.folders == saved);
+    CHECK_FALSE(list.dirty);
+    CHECK_FALSE(list.sameAsSaved);
+  }
+  // and so it does: the move undone, the search is the problem's again
+  REQUIRE(d.undo().has_value());
+  CHECK(foundBy(d, query) == saved);
+  {
+    const std::vector<UnsavedChange> told = searchesIn(d.unsavedChanges(query), p);
+    REQUIRE(told.size() == 1);
+    CHECK(told[0].text.starts_with("search paused 6 moves deep (3 + 3), "));
+    CHECK(told[0].text.ends_with(nothingCarries("the saved file has the problem as it was")));
+    CHECK(told[0].folders == saved);
+  }
+  // the search deleted (View ▸ Manage Cache): nothing is saved, under any name
+  REQUIRE(d.redo().has_value());
+  std::filesystem::remove_all(query.slideFolder);
+  CHECK(lines(d, query).empty());
+}
+
+// Audit A, F3: the file has the problem unsolved; a solve paused with its
+// search in the cache, then undone. The list was empty and said "as it was
+// saved" while the search stayed in the cache, found again only by Redo.
+TEST_CASE("unsaved changes: the search a solve since undone left in the cache",
+          "[app][changes][sliding][parallel]") {
+  const ScratchDir scratch("changes_slide_left_by_undo");
+  const ChangeQuery query = foldersIn(scratch.path());
+  Document d = openFixture("sliding/slide_swapped_fifteen.xmpuzzle");
+  saveAs(d, scratch);
+  const Id p = problemAt(d, 0);
+  runToItsStop(d, p, slideTo(query, 6), false);
+  REQUIRE(d.solveState(p) == SolveState::Paused);
+  const std::vector<std::string> saved = foundBy(d, query);
+  REQUIRE(saved.size() == 1);
+  const std::string left = "saved search 6 moves deep (3 + 3), ";
+  const std::string nothing =
+      " in the cache folder; no paused solve finds it, so nothing carries it on";
+
+  // the run undone: the puzzle is as the file has it, the search is not gone
+  REQUIRE(d.undo().has_value());
+  REQUIRE(d.puzzle().getProblem(0).getSolveState() == ProblemState::Unsolved);
+  REQUIRE(foundBy(d, query) == saved);
+  {
+    const UnsavedChanges list = d.unsavedChanges(query);
+    REQUIRE(list.entries.size() == 1);
+    const UnsavedChange& e = list.entries[0];
+    CHECK(e.kind == ChangeKind::Search);
+    CHECK(e.severity == ChangeSeverity::Lost);
+    CHECK(e.problem == p);
+    CHECK(e.text == left + sizeIn(e.text) + nothing + " unless Redo brings its solve back");
+    CHECK(e.text.size() <= kMaxChangeText);
+    CHECK(e.folders == saved);
+    CHECK(e.bytes == bytesBelow(saved));
+    CHECK(list.dirty);
+    CHECK_FALSE(list.sameAsSaved);
+    // asked without the folders nothing is known of the disk: as it was saved
+    const UnsavedChanges plain = d.unsavedChanges();
+    CHECK(plain.entries.empty());
+    CHECK(plain.sameAsSaved);
+  }
+  // and Redo does: the paused solve is back, with its search
+  REQUIRE(d.redo().has_value());
+  {
+    const std::vector<UnsavedChange> told = searchesIn(d.unsavedChanges(query), p);
+    REQUIRE(told.size() == 1);
+    CHECK(told[0].text.starts_with("search paused 6 moves deep (3 + 3), "));
+    CHECK(told[0].text.ends_with(nothingCarries("the saved file has no paused solve")));
+  }
+  // Undone again, then another edit: no step brings the solve back any
+  // more. The search is still told, as what it is: not a loss of this
+  // question's making.
+  REQUIRE(d.undo().has_value());
+  REQUIRE(d.setNotes("after the undo").has_value());
+  {
+    const UnsavedChanges list = d.unsavedChanges(query);
+    const std::vector<UnsavedChange> told = searchesIn(list, p);
+    REQUIRE(told.size() == 1);
+    CHECK(told[0].severity == ChangeSeverity::Edit);
+    CHECK(told[0].text == left + sizeIn(told[0].text) + nothing);
+    CHECK(told[0].folders == saved);
+    CHECK(lines(list).back() == "Notes: changed");
+  }
+  REQUIRE(d.undo().has_value());
+  {
+    const UnsavedChanges list = d.unsavedChanges(query);
+    REQUIRE(list.entries.size() == 1);
+    CHECK(list.entries[0].kind == ChangeKind::Search);
+    CHECK_FALSE(list.sameAsSaved);
+  }
+  // the search deleted: as it was saved
+  std::filesystem::remove_all(query.slideFolder);
+  {
+    const UnsavedChanges list = d.unsavedChanges(query);
+    CHECK(list.entries.empty());
+    CHECK(list.dirty);
+    CHECK(list.sameAsSaved);
+  }
+}
+
+// Audit A, F3: the file has the solve paused; the solve aborted, or reset
+// by an edit of a piece. "results of the solve removed (Save removes them
+// from the file)" said nothing of the search, which stays in the cache and
+// which Save leaves with nothing to carry it on.
+TEST_CASE("unsaved changes: the file's paused search after its solve was aborted or reset",
+          "[app][changes][sliding][parallel]") {
+  const ScratchDir scratch("changes_slide_left_by_abort");
+  const ChangeQuery query = foldersIn(scratch.path());
+  const std::filesystem::path file = pausedSlideFile(scratch, query);
+  const std::string name = "Problem “START/GOAL 1”";
+  struct Edit {
+    const char* what;
+    std::function<void(Document&)> make;
+    std::string solve;
+  };
+  const std::vector<Edit> edits = {
+      {"the solve aborted",
+       [](Document& d) { REQUIRE(d.solveAbort(problemAt(d, 0)).has_value()); },
+       "results of the solve removed (Save removes them from the file)"},
+      {"a cell of a piece edited",
+       [](Document& d) {
+         REQUIRE(d.editCells(shapeAt(d, 1), CellTool::Variable, 0, 0, {{0, 0, 0}}).has_value());
+       },
+       "results of the solve removed (Save removes them from the file)"},
+      {"a piece deleted",
+       [](Document& d) { REQUIRE(d.deleteShape(d.shapeIds().back()).has_value()); },
+       "no longer solved: the problem changed"},
+  };
+  for (const Edit& edit : edits) {
+    INFO(edit.what);
+    Result<Document> opened = Document::open(file);
+    REQUIRE(opened.has_value());
+    Document& d = *opened;
+    const Id p = problemAt(d, 0);
+    const std::vector<std::string> saved = foundBy(d, query);
+    REQUIRE(saved.size() == 1);
+    edit.make(d);
+    REQUIRE(d.puzzle().getProblem(0).getSolveState() != ProblemState::Solving);
+    const UnsavedChanges list = d.unsavedChanges(query);
+    const std::vector<UnsavedChange> told = searchesIn(list, p);
+    REQUIRE(told.size() == 1);
+    CHECK(told[0].severity == ChangeSeverity::Lost);
+    CHECK(told[0].text == "saved search 6 moves deep (3 + 3), " + sizeIn(told[0].text) +
+                              " in the cache folder; " + kFileAlone);
+    CHECK(told[0].folders == saved);
+    CHECK(told[0].bytes == bytesBelow(saved));
+    // beside the solve's own line, not in place of it
+    const auto solve = std::ranges::find(list.entries, ChangeKind::Solve, &UnsavedChange::kind);
+    REQUIRE(solve != list.entries.end());
+    CHECK(solve->severity == ChangeSeverity::Removed);
+    CHECK(solve->subject + ": " + solve->text == name + ": " + edit.solve);
+    // And so it is: the search is still on the disk, the file as it is
+    // finds it, and the file Save writes has no paused solve for it.
+    CHECK(bytesBelow(saved) > 0);
+    {
+      Result<Document> again = Document::open(file);
+      REQUIRE(again.has_value());
+      CHECK(foundBy(*again, query) == saved);
+    }
+    {
+      Result<Document> written = Document::openBytes(d.saveBytes().value());
+      REQUIRE(written.has_value());
+      CHECK(written->puzzle().getProblem(0).getSolveState() != ProblemState::Solving);
+    }
+    // undone (an abort is no step), the list is empty again
+    if (d.canUndo()) {
+      REQUIRE(d.undo().has_value());
+      CHECK(lines(d, query).empty());
+    }
+  }
+
+  // The problem deleted: its line names the file's paused solve, and the
+  // search has a line of its own after it (of no problem the document has).
+  {
+    Result<Document> opened = Document::open(file);
+    REQUIRE(opened.has_value());
+    Document& d = *opened;
+    const std::vector<std::string> saved = foundBy(d, query);
+    REQUIRE(saved.size() == 1);
+    REQUIRE(d.deleteProblem(problemAt(d, 0)).has_value());
+    const UnsavedChanges list = d.unsavedChanges(query);
+    CHECK(hasLine(list, name + ": removed (the saved file has its paused solve)"));
+    const auto search = std::ranges::find(list.entries, ChangeKind::Search, &UnsavedChange::kind);
+    REQUIRE(search != list.entries.end());
+    CHECK(search->severity == ChangeSeverity::Lost);
+    CHECK(search->subject == name);
+    CHECK(search->problem == 0);
+    CHECK(search->text == "saved search 6 moves deep (3 + 3), " + sizeIn(search->text) +
+                              " in the cache folder; " + kFileAlone);
+    CHECK(search->folders == saved);
+    CHECK(search->bytes == bytesBelow(saved));
+    CHECK(std::ranges::count(list.entries, ChangeKind::Search, &UnsavedChange::kind) == 1);
+    // asked without the folders: the problem's line alone
+    CHECK_FALSE(tellsSearch(d.unsavedChanges()));
+    REQUIRE(d.undo().has_value());
+    CHECK(lines(d, query).empty());
+  }
+}
+
+// The same of a stacking problem: its saved search goes by the rules, the
+// stacks and the uid, so a disc moved at the start gives it another name
+// while the file's problem still finds the search.
+TEST_CASE("unsaved changes: a stacking search the saved file finds and the document does not",
+          "[app][changes][stacking][parallel]") {
+  const ScratchDir scratch("changes_stack_left");
+  const ChangeQuery query = foldersIn(scratch.path());
+  const std::filesystem::path file = scratch.path() / "saved.xmpuzzle";
+  SolveOptions o;
+  o.disassemble = true;
+  o.threads = 1;
+  o.stacking.workDir = query.panexFolder;
+  o.stacking.solver = stacking::StackingSolver::Panex;
+  std::string folder;
+  std::uint64_t depth = 0;
+  {
+    Document d = openFixture("stacking/stack_panex_swap_5.xmpuzzle");
+    saveAs(d, scratch);
+    const Id p = problemAt(d, 0);
+    REQUIRE(d.solveStart(p, o).has_value());
+    untilDeep(d, p, 4);
+    REQUIRE(d.solvePause(p).has_value());
+    REQUIRE(d.solveWait(p).has_value());
+    (void)d.poll();
+    REQUIRE(d.solveState(p) == SolveState::Paused);
+    saveAs(d, scratch);
+    folder = panex::searchFolder(d.puzzle(), d.puzzle().getProblem(0), query.panexFolder);
+    depth = d.puzzle().getProblem(0).getSearchDepth();
+  }
+  Result<Document> opened = Document::open(file);
+  REQUIRE(opened.has_value());
+  Document& d = *opened;
+  const Id p = problemAt(d, 0);
+  REQUIRE(d.savedSearch(p, query.panexFolder).value().has_value());
+  CHECK(lines(d, query).empty());
+  REQUIRE(StackingEdits(d).moveDisc(p, false, 0, 0, 1).has_value());
+  REQUIRE_FALSE(d.savedSearch(p, query.panexFolder).value().has_value());
+  {
+    const UnsavedChanges list = d.unsavedChanges(query);
+    const std::vector<UnsavedChange> told = searchesIn(list, p);
+    REQUIRE(told.size() == 1);
+    CHECK(told[0].severity == ChangeSeverity::Lost);
+    CHECK(told[0].text == "saved search " + std::to_string(depth) + " moves deep, " +
+                              sizeIn(told[0].text) + " in the cache folder; " + kFileAlone);
+    CHECK(told[0].folders == std::vector<std::string>{folder});
+    CHECK(told[0].bytes == bytesBelow(told[0].folders));
+    CHECK(hasLine(list, "Problem P1: start position changed (1 edit)"));
+    // the file as it is finds the search; the file Save writes does not
+    Result<Document> again = Document::open(file);
+    REQUIRE(again.has_value());
+    CHECK(again->savedSearch(problemAt(*again, 0), query.panexFolder).value().has_value());
+    Result<Document> written = Document::openBytes(d.saveBytes().value());
+    REQUIRE(written.has_value());
+    CHECK_FALSE(
+        written->savedSearch(problemAt(*written, 0), query.panexFolder).value().has_value());
+  }
+  REQUIRE(d.undo().has_value());
+  CHECK(lines(d, query).empty());
+}
+
+// The words of a search left behind by the functions alone: the solves, the
+// steps and the cache folders are what the test says they are.
+TEST_CASE("unsaved changes: the words of a search saved under a name the problem had",
+          "[app][changes]") {
+  const Document d = fixture(On::Sliding);
+  const Ids ids(d);
+  const Id id = problemAt(d, 0);
+  // the fixture's problem as a pause leaves it, twelve moves deep: so the
+  // file has it
+  Puzzle paused = d.puzzle();
+  const Assembly start = paused.getProblem(0).getSavedSolution(0).getAssembly();
+  {
+    Problem& pr = paused.getProblem(0);
+    pr.removeAllSolutions();
+    pr.markSolving();
+    pr.addPending(PendingAssembly{Assembly(start), false, 0, 0});
+    pr.setSearchStats(1000, 12, 0);
+  }
+  const ChangeBase file = changeBaseOf(paused, ids.ids());
+  const std::uint64_t fileName = file.problems.at(id).search.name;
+  REQUIRE(fileName != 0);
+  // the same under another name for its searches (as a shape moved in the
+  // list gives it: here another uid)
+  Puzzle renamed = paused;
+  renamed.getProblem(0).renewUid();
+  const std::uint64_t newName = searchNameOf(renamed, renamed.getProblem(0));
+  REQUIRE(newName != fileName);
+
+  // what is saved, by name
+  SearchOnDisk search;
+  search.found = true;
+  search.folders = {"/cache/sliding/slide-1"};
+  search.bytes = 412'000'000'000ULL;
+  search.ends = {106, 104};
+  search.bothEnds = true;
+  std::map<std::uint64_t, SearchOnDisk> saved{{fileName, search}};
+  std::map<Id, SearchesMade> made;
+  ChangeContext context;
+  context.searches = &made;
+  context.onDisk = [&](Id, bool) -> std::optional<SearchOnDisk> {
+    // (the test's puzzles are `paused` or `renamed`: asked by the latter)
+    return SearchOnDisk{};
+  };
+  std::vector<std::uint64_t> asked;
+  context.onDiskNamed = [&](std::uint64_t name) -> std::optional<SearchOnDisk> {
+    asked.push_back(name);
+    const auto it = saved.find(name);
+    return it == saved.end() ? SearchOnDisk{} : it->second;
+  };
+  const auto toldOf = [&](const Puzzle& now, const ChangeBase& base) {
+    const UnsavedChanges list = listWith(now, ids, base, context);
+    std::vector<UnsavedChange> out = searchesIn(list, id);
+    for (const UnsavedChange& e : out) {
+      CHECK(e.text.size() <= kMaxChangeText);
+    }
+    return out;
+  };
+  const std::string lead = "search paused 210 moves deep (106 + 104), 412 GB in the cache folder; ";
+  const std::string leftLead =
+      "saved search 210 moves deep (106 + 104), 412 GB in the cache folder; ";
+
+  SECTION("the saved file finds it, the document does not") {
+    std::vector<UnsavedChange> told = toldOf(renamed, file);
+    REQUIRE(told.size() == 1);
+    CHECK(told[0].severity == ChangeSeverity::Lost);
+    CHECK(told[0].text == lead + kFileAlone);
+    CHECK(told[0].folders == search.folders);
+    CHECK(told[0].bytes == search.bytes);
+    CHECK(asked == std::vector<std::uint64_t>{fileName});
+    // nothing under that name either: the solve is as the file has it, and
+    // nothing is told (as before the change)
+    saved.clear();
+    CHECK(toldOf(renamed, file).empty());
+    saved[fileName] = search;
+    // the names the same: nothing is looked for
+    asked.clear();
+    CHECK(toldOf(paused, file).empty());
+    CHECK(asked.empty());
+    // no file holds the puzzle: none finds the search, which may be this
+    // document's own all the same
+    context.fileHeld = false;
+    told = toldOf(renamed, file);
+    REQUIRE(told.size() == 1);
+    CHECK(told[0].text == lead + "the puzzle has changed since, so Continue begins it again");
+    context.fileHeld = true;
+    // nothing known of the cache folders: nothing said
+    context.onDiskNamed = nullptr;
+    CHECK(toldOf(renamed, file).empty());
+  }
+
+  SECTION("the solve gone from the document, the file's still paused") {
+    // (the fixture as it is: solved)
+    std::vector<UnsavedChange> told = toldOf(d.puzzle(), file);
+    REQUIRE(told.size() == 1);
+    CHECK(told[0].severity == ChangeSeverity::Lost);
+    CHECK(told[0].text == leftLead + kFileAlone);
+    // a saved state that tells no depth: the file's count
+    saved[fileName].ends = {0, 0};
+    told = toldOf(d.puzzle(), file);
+    REQUIRE(told.size() == 1);
+    CHECK(told[0].text == "saved search 12 moves deep, 412 GB in the cache folder; " + kFileAlone);
+  }
+
+  SECTION("the document's own, saved before a change") {
+    // the file has the problem solved; the document paused it, then changed
+    const ChangeBase solved = changeBaseOf(d.puzzle(), ids.ids());
+    const std::uint64_t was = solved.problems.at(id).search.name;
+    REQUIRE(was == fileName);
+    const std::string fate = "the puzzle has changed since, so Continue begins it again";
+    std::vector<UnsavedChange> told = toldOf(renamed, solved);
+    REQUIRE(told.size() == 1);
+    CHECK(told[0].severity == ChangeSeverity::Lost);
+    CHECK(told[0].text == lead + fate);
+    // what an undo or a redo of its solve would do
+    made[id].undo = true;
+    CHECK(toldOf(renamed, solved).at(0).text == lead + fate + " unless Undo brings it back");
+    made[id].redo = true;
+    // (too long with the ends: they go first)
+    CHECK(toldOf(renamed, solved).at(0).text ==
+          "search paused 210 moves deep, 412 GB in the cache folder; " + fate +
+              " unless Undo or Redo brings it back");
+    made[id].undo = false;
+    CHECK(toldOf(renamed, solved).at(0).text == lead + fate + " unless Redo brings it back");
+    // under a name of its own solves that the file never had
+    made[id] = SearchesMade{{4711}, true, false};
+    saved.clear();
+    saved[4711] = search;
+    told = toldOf(renamed, solved);
+    REQUIRE(told.size() == 1);
+    CHECK(told[0].text == lead + fate + " unless Undo brings it back");
+    // nothing under any name: not saved
+    saved.clear();
+    told = toldOf(renamed, solved);
+    REQUIRE(told.size() == 1);
+    CHECK(told[0].text == "search paused 12 moves deep: not saved on disk, so Continue begins it "
+                          "again");
+    CHECK(told[0].folders.empty());
+  }
+
+  SECTION("left by a solve no longer in the document") {
+    // the file has the problem solved, and so has the document again: the
+    // search of a solve since undone, under the name the problem has
+    const ChangeBase solved = changeBaseOf(d.puzzle(), ids.ids());
+    const std::string fate = "no paused solve finds it, so nothing carries it on";
+    made[id] = SearchesMade{{fileName}, false, true};
+    UnsavedChanges list = listWith(d.puzzle(), ids, solved, context);
+    REQUIRE(list.entries.size() == 1);
+    CHECK(list.entries[0].kind == ChangeKind::Search);
+    CHECK(list.entries[0].severity == ChangeSeverity::Lost);
+    CHECK(list.entries[0].text == leftLead + fate + " unless Redo brings its solve back");
+    made[id] = SearchesMade{{fileName}, true, false};
+    CHECK(toldOf(d.puzzle(), solved).at(0).text ==
+          leftLead + fate + " unless Undo brings its solve back");
+    made[id] = SearchesMade{{fileName}, true, true};
+    CHECK(toldOf(d.puzzle(), solved).at(0).text ==
+          "saved search 210 moves deep, 412 GB in the cache folder; " + fate +
+              " unless Undo or Redo brings its solve back");
+    // no step brings it back: told, and no loss of the question's
+    made[id] = SearchesMade{{fileName}, false, false};
+    list = listWith(d.puzzle(), ids, solved, context);
+    REQUIRE(list.entries.size() == 1);
+    CHECK(list.entries[0].severity == ChangeSeverity::Edit);
+    CHECK(list.entries[0].text == leftLead + fate);
+    // The document's paused solve finds its own search: the one it names
+    // is not looked for under that name, and another the document's solves
+    // saved is told beside it.
+    context.onDisk = [&](Id, bool) -> std::optional<SearchOnDisk> { return search; };
+    made[id] = SearchesMade{{4711, fileName}, true, false};
+    saved[4711] = search;
+    saved[4711].folders = {"/cache/sliding/slide-2"};
+    saved[4711].ends = {3, 2};
+    saved[4711].bytes = 1500;
+    asked.clear();
+    Puzzle on = paused;
+    on.getProblem(0).setSearchStats(900000, 210, 0);
+    const std::vector<UnsavedChange> told = toldOf(on, file);
+    // (what is lost stands first)
+    REQUIRE(told.size() == 2);
+    CHECK(told[0].text == "saved search 5 moves deep (3 + 2), 1.5 KB in the cache folder; " + fate +
+                              " unless Undo brings its solve back");
+    CHECK(told[0].severity == ChangeSeverity::Lost);
+    CHECK(told[0].folders == saved[4711].folders);
+    CHECK(told[1].text == lead + "the saved file carries it on from here");
+    CHECK(told[1].severity == ChangeSeverity::Edit);
+    CHECK(told[1].folders == search.folders);
+    CHECK(asked == std::vector<std::uint64_t>{4711});
+  }
+
+  SECTION("numbers too long for the line never cut what becomes of the search") {
+    saved[fileName].ends = {5000, 4999};
+    saved[fileName].bytes = 1'200'000'000'000ULL;
+    saved[fileName].offloaded = true;
+    CHECK(toldOf(renamed, file).at(0).text ==
+          "search paused 9,999 moves deep, 1.2 TB in the cache and offload folders; " + kFileAlone);
+    saved[fileName].ends = {4000000000U, 4000000000U};
+    saved[fileName].bytes = 0xFFFFFFFFFFFFFFFFULL;
+    made[id] = SearchesMade{{fileName}, true, true};
+    const ChangeBase solved = changeBaseOf(d.puzzle(), ids.ids());
+    for (const std::vector<UnsavedChange>& told :
+         {toldOf(renamed, file), toldOf(renamed, solved), toldOf(d.puzzle(), solved)}) {
+      REQUIRE(told.size() == 1);
+      INFO(told[0].text);
+      CHECK((told[0].text.starts_with("search paused") ||
+             told[0].text.starts_with("saved search")));
+      CHECK((told[0].text.ends_with(kFileAlone) ||
+             told[0].text.ends_with(" unless Undo or Redo brings it back") ||
+             told[0].text.ends_with(" unless Undo or Redo brings its solve back")));
+      CHECK(told[0].bytes == 0xFFFFFFFFFFFFFFFFULL);
+    }
+  }
+}
+
+// ---- the same again is no change (audit A, F4) ---------------------------------------
+
+// Solutions are told by their ids, which a solve run again gives anew: where
+// the file would write the same solutions, none is found or removed.
+TEST_CASE("unsaved changes: the same solutions under other ids are the file's",
+          "[app][changes]") {
+  const Document d = fixture(On::ManySolutions);
+  const Ids ids(d);
+  const Id id = problemAt(d, 0);
+  const ChangeBase base = changeBaseOf(d.puzzle(), ids.ids());
+  REQUIRE(base.problems.at(id).results.content != 0);
+  // a solution added as it is in the fixture: another id
+  const auto copyOf = [](Problem& pr, const Solution& s) {
+    if (s.getDisassembly() != nullptr) {
+      pr.addSolution(Assembly(s.getAssembly()), Separation(*s.getDisassembly()),
+                     s.getAssemblyNumber(), s.getSolutionNumber());
+    } else if (s.getSeparationInfo() != nullptr) {
+      pr.addSolution(Assembly(s.getAssembly()), SeparationInfo(*s.getSeparationInfo()),
+                     s.getAssemblyNumber(), s.getSolutionNumber());
+    } else {
+      pr.addSolution(Assembly(s.getAssembly()), s.getAssemblyNumber());
+    }
+  };
+  const auto takeAll = [](Problem& pr) {
+    while (pr.getNumberOfSavedSolutions() > 0) {
+      pr.removeSolution(0);
+    }
+  };
+  // every solution taken out and put in again as it was (but one left out)
+  const auto again = [&](Puzzle& p, unsigned int leaveOut) {
+    Problem& pr = p.getProblem(0);
+    const Problem& was = d.puzzle().getProblem(0);
+    takeAll(pr);
+    addSolutions(pr, [&] {
+      for (unsigned int i = 0; i < was.getNumberOfSavedSolutions(); i++) {
+        if (i != leaveOut) {
+          copyOf(pr, was.getSavedSolution(i));
+        }
+      }
+    });
+  };
+  Puzzle same = d.puzzle();
+  again(same, 99);
+  REQUIRE(same.getProblem(0).getNumberOfSavedSolutions() == 3);
+  REQUIRE(same.getProblem(0).getSavedSolution(0).getId() !=
+          d.puzzle().getProblem(0).getSavedSolution(0).getId());
+  {
+    const UnsavedChanges list = listOf(same, ids, base);
+    INFO([&list] {
+      std::string text;
+      for (const std::string& l : lines(list)) {
+        text += l + "\n";
+      }
+      return text;
+    }());
+    // exactly when the file would write the problem the same
+    const bool sameText = io::problemText(same, same.getProblem(0), io::kProblemAll) ==
+                          io::problemText(d.puzzle(), d.puzzle().getProblem(0), io::kProblemAll);
+    CHECK(sameText);
+    CHECK(list.entries.empty() == sameText);
+  }
+  // one of them left out: not the file's solutions, and told by the ids
+  Puzzle fewer = d.puzzle();
+  again(fewer, 1);
+  {
+    const UnsavedChanges list = listOf(fewer, ids, base);
+    CHECK(hasLine(list, "Problem P1: 2 solutions found"));
+    CHECK(hasLine(list, "Problem P1: 3 solutions removed (Save removes them from the file)"));
+  }
+  // the same in another order: told (the file would write another order)
+  Puzzle turned = d.puzzle();
+  {
+    Problem& pr = turned.getProblem(0);
+    const Problem& was = d.puzzle().getProblem(0);
+    takeAll(pr);
+    addSolutions(pr, [&] {
+      for (unsigned int i = was.getNumberOfSavedSolutions(); i-- > 0;) {
+        copyOf(pr, was.getSavedSolution(i));
+      }
+    });
+  }
+  CHECK_FALSE(listOf(turned, ids, base).entries.empty());
+  // Without the text (a base of more solutions than are compared so): by
+  // the ids, the same solutions read as found and removed.
+  ChangeBase byIds = base;
+  byIds.problems.at(id).results.content = 0;
+  {
+    const UnsavedChanges list = listOf(same, ids, byIds);
+    CHECK(hasLine(list, "Problem P1: 3 solutions found"));
+    CHECK(hasLine(list, "Problem P1: 3 solutions removed (Save removes them from the file)"));
+  }
+  // more solutions than the text is taken of: none in the base
+  {
+    Puzzle many = d.puzzle();
+    Problem& pr = many.getProblem(0);
+    const Assembly one = pr.getSavedSolution(0).getAssembly();
+    addSolutions(pr, [&] {
+      for (std::uint64_t i = 0; i < kMaxChangeContentSolutions; i++) {
+        pr.addSolution(Assembly(one));
+      }
+    });
+    CHECK(changeBaseOf(many, ids.ids()).problems.at(id).results.content == 0);
+  }
+}
+
+// A shape, a color or a rod set removed and made again the same, at the
+// same place: the file would be the same, and nothing is listed.
+TEST_CASE("unsaved changes: a part removed and made again the same is no change",
+          "[app][changes]") {
+  const ScratchDir scratch("changes_same_again");
+  SECTION("a shape") {
+    Document d = fixture(On::Cube);
+    // a spare shape of two cells at the end of the list, saved so
+    const Id made = sl::test::piece(d, 2, 1, {{0, 0, 0}, {1, 0, 0}});
+    saveAs(d, scratch);
+    const std::string saved = d.saveBytes().value();
+    REQUIRE(d.deleteShape(made).has_value());
+    CHECK(lines(d) == Lines{"Shape S10: removed"});
+    const Id again = sl::test::piece(d, 2, 1, {{0, 0, 0}, {1, 0, 0}});
+    REQUIRE(again != made);
+    REQUIRE(d.saveBytes().value() == saved);
+    {
+      const UnsavedChanges list = d.unsavedChanges();
+      CHECK(list.entries.empty());
+      CHECK(list.dirty);
+      CHECK(list.sameAsSaved);
+      // the document reopened from a rescue copy says the same
+      CHECK(lines(sl::test::rescueOf(d)).empty());
+    }
+    // not the same: another cell, another name, another place
+    REQUIRE(d.editCells(again, CellTool::Erase, 0, 0, {{1, 0, 0}}).has_value());
+    CHECK(lines(d) == Lines{"Shape S10: added", "Shape S10: removed"});
+    REQUIRE(d.undo().has_value());
+    CHECK(lines(d).empty());
+    REQUIRE(d.renameShape(again, "Spare").has_value());
+    CHECK(lines(d) == Lines{"Shape “Spare”: added", "Shape S10: removed"});
+    REQUIRE(d.undo().has_value());
+    REQUIRE(d.moveShape(again, 8).has_value());
+    CHECK_FALSE(lines(d).empty());
+    CHECK(d.saveBytes().value() != saved);
+    REQUIRE(d.undo().has_value());
+    CHECK(lines(d).empty());
+    // a piece of a problem: named by the problem as the file's shape was
+    const Id p2 = problemAt(d, 1);
+    REQUIRE(d.addPiece(p2, again).has_value());
+    saveAs(d, scratch);
+    const std::string withPiece = d.saveBytes().value();
+    REQUIRE(d.deleteShape(again).has_value());
+    CHECK_FALSE(lines(d).empty());
+    const Id third = sl::test::piece(d, 2, 1, {{0, 0, 0}, {1, 0, 0}});
+    REQUIRE(d.addPiece(p2, third).has_value());
+    CHECK(lines(d).empty() == (d.saveBytes().value() == withPiece));
+    CHECK(d.saveBytes().value() == withPiece);
+  }
+  SECTION("a color") {
+    Document d = fixture(On::Cube);
+    const Id made = d.addColor(Rgb{10, 20, 30}).value();
+    saveAs(d, scratch);
+    const std::string saved = d.saveBytes().value();
+    REQUIRE(d.deleteColor(made).has_value());
+    CHECK_FALSE(lines(d).empty());
+    REQUIRE(d.addColor(Rgb{10, 20, 30}).has_value());
+    REQUIRE(d.saveBytes().value() == saved);
+    CHECK(lines(d).empty());
+    CHECK(lines(sl::test::rescueOf(d)).empty());
+    REQUIRE(d.undo().has_value());
+    REQUIRE(d.addColor(Rgb{10, 20, 31}).has_value());
+    const UnsavedChanges other = d.unsavedChanges();
+    CHECK(hasLine(other, "Color C3: added"));
+    CHECK(hasLine(other, "Color C3: removed"));
+  }
+  SECTION("a rod set") {
+    Document d = fixture(On::Stacking);
+    const Id made = StackingEdits(d).addRodSet().value();
+    saveAs(d, scratch);
+    const std::string saved = d.saveBytes().value();
+    REQUIRE(StackingEdits(d).deleteRodSet(made).has_value());
+    CHECK_FALSE(lines(d).empty());
+    REQUIRE(StackingEdits(d).addRodSet().has_value());
+    CHECK(lines(d).empty() == (d.saveBytes().value() == saved));
+    CHECK(d.saveBytes().value() == saved);
   }
 }
 

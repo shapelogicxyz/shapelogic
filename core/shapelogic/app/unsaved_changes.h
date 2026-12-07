@@ -21,7 +21,14 @@
 /// The list says what the document's search has there and whether the saved
 /// file would carry it on (ChangeKind::Search), from the problem's name for
 /// its searches then and now, the solve's run and the folders, which are
-/// only read.
+/// only read. A change can give a problem another name while its solve
+/// stays as it is (a sliding problem's marks name shapes by their places: a
+/// shape moved in the list, a board added), and an undo or an abort can
+/// take the solve away while its search stays in the cache: so the list
+/// also looks for the searches saved under the names the problem had (the
+/// saved file's, and those the document's own solves saved under:
+/// SearchesMade), and tells each one that the document as it is no longer
+/// finds, with what would still carry it on.
 ///
 /// A rescue copy carries the base (changeBaseText), so that the document
 /// reopened from it after a crash lists what it listed before: the base is
@@ -54,7 +61,9 @@ using Id = std::uint64_t;
 enum class ChangeKind : std::uint8_t {
   Solutions,         ///< solutions the saved file does not have
   Solve,             ///< what a solve found beside them: its state and counts
-  Search,            ///< a solve that runs, or a paused search and what carries it on
+  /// A solve that runs; a paused search and what carries it on; a saved
+  /// search that nothing in the document finds any more.
+  Search,
   Game,              ///< a game played by hand that the file does not have
   GameRemoved,       ///< the file's game set aside
   Disassemblies,     ///< solutions taken apart, or their take-aparts removed
@@ -81,7 +90,10 @@ enum class ChangeKind : std::uint8_t {
 
 /// What Don't Save, or Save, does to what an entry names.
 enum class ChangeSeverity : std::uint8_t {
-  Lost,     ///< Don't Save throws away what took computing or playing
+  /// Don't Save throws away what took computing or playing. Also a saved
+  /// search that Save, or either choice, leaves with nothing to carry it
+  /// on: its line says which.
+  Lost,
   Removed,  ///< Save takes it out of the file
   Edit,
   Minor,    ///< only an order, or a number
@@ -158,6 +170,12 @@ inline constexpr std::size_t kMaxChangeRow = 5;
 /// The new solutions whose moves a list reads at most: with more, it tells
 /// their count alone.
 inline constexpr std::uint64_t kMaxChangeMovesRead = 10000;
+/// The most solutions of a problem, and the most moves of them all
+/// together, whose text is hashed (ResultsBase::content): with more, the
+/// solutions are told by their ids alone, and the same ones found again
+/// read as found and removed.
+inline constexpr std::uint64_t kMaxChangeContentSolutions = 64;
+inline constexpr std::uint64_t kMaxChangeContentMoves = 4096;
 
 /// What a list is asked with.
 struct ChangeQuery {
@@ -231,6 +249,14 @@ struct ResultsBase {
   std::uint64_t pending = 0;
   std::uint64_t list = 0;  ///< the solutions in order
   std::uint64_t set = 0;   ///< the same whatever their order
+  /// The solutions as the file writes them (io::kProblemSolutions), hashed,
+  /// where they are few (kMaxChangeContentSolutions,
+  /// kMaxChangeContentMoves): the same solutions under other ids (a solve
+  /// run again that found what the file has) are then known as the file's.
+  /// 0 where it was not taken: of a base, with more solutions than that; of
+  /// the document now, also where the base has none or the ids are the
+  /// base's (problemNow).
+  std::uint64_t content = 0;
   std::uint64_t saved = 0;  ///< how many solutions are saved
   std::uint64_t apart = 0;  ///< how many of them have their full disassembly
   /// Problem::lastSolutionId(): a solution with a higher id was found since.
@@ -369,13 +395,15 @@ struct ProblemNow {
 /// A problem's digest, and its solutions the base's results `was` do not
 /// have (those above its mark, and those its `added` names; all of them
 /// for a problem the base does not have: null). `index` is its place;
-/// `names` what its text calls the parts it names (changeStateOf). Reads
-/// the problem alone and what no solve writes of the puzzle, so it may be
-/// called while the problem's solve does not write it
+/// `names` what its text calls the parts it names (changeStateOf). The
+/// solutions' text is hashed (ResultsBase::content) for a base (`forBase`),
+/// and else only where `was` has it and names as many solutions by other
+/// ids. Reads the problem alone and what no solve writes of the puzzle, so
+/// it may be called while the problem's solve does not write it
 /// (Document::readProblem).
 [[nodiscard]] ProblemNow problemNow(const Puzzle& puzzle, const Problem& problem,
                                     unsigned int index, const ChangeIds& names,
-                                    const ResultsBase* was);
+                                    const ResultsBase* was, bool forBase = false);
 
 /// The document as it is now: the base it would have, and each problem's
 /// new solutions.
@@ -402,7 +430,10 @@ using ProblemReader =
 /// not have by its id, apart from every place); without a base, by their
 /// places: so a part moved in its list changes no problem's digest, and a
 /// rescue copy's base is compared with the reopened document as it was with
-/// the one that wrote it.
+/// the one that wrote it. A shape, color or rod set the base does not have
+/// whose digest is that of one the base has and the puzzle lacks (a part
+/// removed and made again the same) stands under that one's id: the state
+/// then names ids of the base, not of the puzzle, for those parts.
 [[nodiscard]] ChangeState changeStateOf(const Puzzle& puzzle, const ChangeIds& ids,
                                         const ChangeBase* base, const ProblemReader& read);
 
@@ -465,6 +496,42 @@ struct SearchOnDisk {
 /// list tells.
 using SearchOnDiskReader = std::function<std::optional<SearchOnDisk>(Id problem, bool sizes)>;
 
+/// What names a problem's saved searches now (SearchBase::name): a sliding
+/// problem's key, a stacking problem's folder; 0 where it has none.
+[[nodiscard]] std::uint64_t searchNameOf(const Puzzle& puzzle, const Problem& problem);
+
+/// What is saved in the query's folders under a name the searches of a
+/// problem of this puzzle had (SearchBase::name), whatever the problem has
+/// become since: a sliding problem's saved searches
+/// (sliding::savedSummaryNamed), a stacking problem's folder
+/// (panex::savedFolderNamed), with the bytes of their files. None when that
+/// is not known (searchOnDisk). Reads the folders; writes nothing. Not
+/// while a run writes a stacking search.
+[[nodiscard]] std::optional<SearchOnDisk> searchOnDiskNamed(const Puzzle& puzzle,
+                                                            std::uint64_t name,
+                                                            const ChangeQuery& query);
+
+/// Reads what is saved under a name a problem's searches had
+/// (searchOnDiskNamed); none when not known.
+using SearchNamedReader = std::function<std::optional<SearchOnDisk>(std::uint64_t name)>;
+
+/// The most names of a problem's searches a document keeps
+/// (SearchesMade::names).
+inline constexpr std::size_t kMaxSearchNames = 4;
+
+/// What the document's own solves of a problem saved, for the comparison:
+/// where a search may be that no paused solve finds any more.
+struct SearchesMade {
+  /// The names (SearchBase::name) the problem's searches had when the
+  /// document started its solves, the latest last (kMaxSearchNames at
+  /// most).
+  std::vector<std::uint64_t> names;
+  /// An undo step, a redo step is a solve of the problem: Undo, Redo can
+  /// bring a paused solve back.
+  bool undo = false;
+  bool redo = false;
+};
+
 /// What the comparison takes beside the two states.
 struct ChangeContext {
   /// The live games and the file's, by problem id (Document's play_ and
@@ -479,6 +546,11 @@ struct ChangeContext {
   /// What the searches have saved in the cache folders; unset: not known,
   /// and nothing is said of the disk.
   SearchOnDiskReader onDisk;
+  /// The same under a name a problem's searches had before; unset: not
+  /// known, and no search left behind is told.
+  SearchNamedReader onDiskNamed;
+  /// What the document's own solves saved, by problem id; null: nothing.
+  const std::map<Id, SearchesMade>* searches = nullptr;
   /// Whether a file holds the base (not a new puzzle, an import, a
   /// conversion or a paused solve file opened): only a saved file can carry
   /// a paused search on.

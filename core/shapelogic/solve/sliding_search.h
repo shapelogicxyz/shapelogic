@@ -2262,6 +2262,14 @@ struct SlideSaved {
 [[nodiscard]] SlideSaved savedSummary(const Puzzle& puzzle, const Problem& problem,
                                       const std::string& workDir, bool bytes = true);
 
+/// savedSummary of the searches saved in workDir under a name
+/// (savedSearchesKey) that a problem had, whatever the problem has become
+/// since: what the list of changes looks for where a problem no longer goes
+/// by the name its search was saved under (a shape moved in the list gives
+/// it another). Nothing for the name 0.
+[[nodiscard]] SlideSaved savedSummaryNamed(std::uint64_t name, const std::string& workDir,
+                                           bool bytes = true);
+
 /// Whether Continue would search all over again what Solve would: a paused
 /// solve (the problem left solving) whose starts all wait for their search
 /// (Problem::getPending), none of them searched to its end (no assembly

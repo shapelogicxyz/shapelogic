@@ -3590,13 +3590,13 @@ The 3D view's bevelled cells, the same closed with the wire-frame faces flagged,
 
 ### ChangeEntryKind
 
-What an entry of document.changes is about: solutions the saved file does not have; what a solve found beside them; a solve that runs or a paused search and what carries it on; a game played by hand the file does not have, or the file's game set aside; solutions taken apart or their take-aparts removed; the file's solutions removed; a problem added, removed, or its definition (name, pieces, result, groups, color rules), its starts, goals or stacks, its stored Solver settings changed; a shape added, removed, or changed (cells, name, weight, color), its pictures, a board's border; a color added, removed or changed; the notes; the tray; the rod sets; a list in another order; whatever else the file holds.
+What an entry of document.changes is about: solutions the saved file does not have; what a solve found beside them; a solve that runs, a paused search and what carries it on, or a saved search that nothing in the document finds any more (one the saved file's paused solve alone finds, which Save would leave behind; one of a solve since undone); a game played by hand the file does not have, or the file's game set aside; solutions taken apart or their take-aparts removed; the file's solutions removed; a problem added, removed, or its definition (name, pieces, result, groups, color rules), its starts, goals or stacks, its stored Solver settings changed; a shape added, removed, or changed (cells, name, weight, color), its pictures, a board's border; a color added, removed or changed; the notes; the tray; the rod sets; a list in another order; whatever else the file holds.
 
 `"solutions"` \| `"solve"` \| `"search"` \| `"game"` \| `"gameRemoved"` \| `"disassemblies"` \| `"solutionsRemoved"` \| `"problemAdded"` \| `"problemRemoved"` \| `"problem"` \| `"layout"` \| `"solverSettings"` \| `"shapeAdded"` \| `"shapeRemoved"` \| `"shape"` \| `"images"` \| `"border"` \| `"colorAdded"` \| `"colorRemoved"` \| `"color"` \| `"notes"` \| `"tray"` \| `"rodSets"` \| `"order"` \| `"other"`
 
 ### ChangeSeverity
 
-What becomes of an entry of document.changes: lost, Don't Save throws away what took computing or playing; removed, Save takes it out of the file; edit, an edit; minor, only an order or a number.
+What becomes of an entry of document.changes: lost, Don't Save throws away what took computing or playing (of a search entry: the saved search is left with nothing to carry it on, by Don't Save, by Save or by either: its text says which); removed, Save takes it out of the file; edit, an edit; minor, only an order or a number.
 
 `"lost"` \| `"removed"` \| `"edit"` \| `"minor"`
 
@@ -3612,8 +3612,8 @@ One line of document.changes: the front end shows `subject`: `text` and works no
 
 | name | type | | description |
 |---|---|---|---|
-| `kind` | [ChangeEntryKind](#changeentrykind) | required | What an entry of document.changes is about: solutions the saved file does not have; what a solve found beside them; a solve that runs or a paused search and what carries it on; a game played by hand the file does not have, or the file's game set aside; solutions taken apart or their take-aparts removed; the file's solutions removed; a problem added, removed, or its definition (name, pieces, result, groups, color rules), its starts, goals or stacks, its stored Solver settings changed; a shape added, removed, or changed (cells, name, weight, color), its pictures, a board's border; a color added, removed or changed; the notes; the tray; the rod sets; a list in another order; whatever else the file holds. |
-| `severity` | [ChangeSeverity](#changeseverity) | required | What becomes of an entry of document.changes: lost, Don't Save throws away what took computing or playing; removed, Save takes it out of the file; edit, an edit; minor, only an order or a number. |
+| `kind` | [ChangeEntryKind](#changeentrykind) | required | What an entry of document.changes is about: solutions the saved file does not have; what a solve found beside them; a solve that runs, a paused search and what carries it on, or a saved search that nothing in the document finds any more (one the saved file's paused solve alone finds, which Save would leave behind; one of a solve since undone); a game played by hand the file does not have, or the file's game set aside; solutions taken apart or their take-aparts removed; the file's solutions removed; a problem added, removed, or its definition (name, pieces, result, groups, color rules), its starts, goals or stacks, its stored Solver settings changed; a shape added, removed, or changed (cells, name, weight, color), its pictures, a board's border; a color added, removed or changed; the notes; the tray; the rod sets; a list in another order; whatever else the file holds. |
+| `severity` | [ChangeSeverity](#changeseverity) | required | What becomes of an entry of document.changes: lost, Don't Save throws away what took computing or playing (of a search entry: the saved search is left with nothing to carry it on, by Don't Save, by Save or by either: its text says which); removed, Save takes it out of the file; edit, an edit; minor, only an order or a number. |
 | `subject` | string | required | What it is about, as the lists name it ("Problem “Board 1”", "Shape S3", "Notes"); of several entries made one, "12 shapes". At most 80 bytes. |
 | `text` | string | required | What changed ("1 solution found (212 moves)", "cells and name changed"). At most 160 bytes. |
 | `problem` | [ProblemId](#problemid) |  | A problem; also names its solve and its analysis. |
@@ -3621,7 +3621,7 @@ One line of document.changes: the front end shows `subject`: `text` and works no
 | `color` | [ColorId](#colorid) |  | A constraint color. |
 | `edits` | integer |  | How many edits of the part can be undone back to the saved state; absent when none or not known. |
 | `moves` | integer |  | A game's count of moves, when known. |
-| `folders` | string[] |  | Of a paused search saved in the cache folders: its folders' full paths (those in the cache folder, then those in an offload folder). |
+| `folders` | string[] |  | Of a search saved in the cache folders (a paused solve's, or one nothing in the document finds any more): its folders' full paths (those in the cache folder, then those in an offload folder). |
 | `bytes` | integer |  | With `folders`: the bytes of their files. |
 
 ### UnsavedChanges
@@ -3632,7 +3632,7 @@ document.changes's answer: how the document differs from its saved state.
 |---|---|---|---|
 | `revision` | [Revision](#revision) | required | The document's revision the answer is of. |
 | `dirty` | boolean | required | The document has unsaved changes: the snapshot's `dirty` or `playUnsaved`. |
-| `sameAsSaved` | boolean | required | Dirty, and nothing differs: changes made and undone (a solve undone, an edit and its reverse). Never of a state no file holds (imported, converted, importedPaused). |
+| `sameAsSaved` | boolean | required | Dirty, and nothing is listed: changes made and undone (an edit and its reverse; a solve undone, unless its saved search is still in the cache folders, which is a search entry). Never of a state no file holds (imported, converted, importedPaused). |
 | `origin` | [ChangeOrigin](#changeorigin) | required | What document.changes compares with: opened, the file as opened or last saved; new, a new, empty puzzle (the list is what was added); imported, another program's file (no ShapeLogic file holds it yet); converted, a puzzle converted to another grid (the file holds the puzzle it was); importedPaused, a paused solve file opened; rescued, the file a rescue copy was of, by the base the copy carried; rescuedUnknown, a rescue copy reopened without it: the changes are not known in detail (one entry says so). |
 | `entries` | [ChangeEntry](#changeentry)[] | required | At most the limit asked: the lost ones first (by problem), then the removed ones, the edits and the minor ones, each in the lists' order. |
 | `more` | integer | required | How many entries the limit left out. |

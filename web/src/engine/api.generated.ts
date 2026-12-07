@@ -814,13 +814,15 @@ export const CHANGE_KIND_VALUES = ['shapes', 'colors', 'problems', 'solutions', 
 
 /**
  * What an entry of document.changes is about: solutions the saved file does not have; what a solve
- * found beside them; a solve that runs or a paused search and what carries it on; a game played by
- * hand the file does not have, or the file's game set aside; solutions taken apart or their
- * take-aparts removed; the file's solutions removed; a problem added, removed, or its definition
- * (name, pieces, result, groups, color rules), its starts, goals or stacks, its stored Solver
- * settings changed; a shape added, removed, or changed (cells, name, weight, color), its pictures,
- * a board's border; a color added, removed or changed; the notes; the tray; the rod sets; a list
- * in another order; whatever else the file holds.
+ * found beside them; a solve that runs, a paused search and what carries it on, or a saved search
+ * that nothing in the document finds any more (one the saved file's paused solve alone finds,
+ * which Save would leave behind; one of a solve since undone); a game played by hand the file does
+ * not have, or the file's game set aside; solutions taken apart or their take-aparts removed; the
+ * file's solutions removed; a problem added, removed, or its definition (name, pieces, result,
+ * groups, color rules), its starts, goals or stacks, its stored Solver settings changed; a shape
+ * added, removed, or changed (cells, name, weight, color), its pictures, a board's border; a color
+ * added, removed or changed; the notes; the tray; the rod sets; a list in another order; whatever
+ * else the file holds.
  */
 export type ChangeEntryKind =
   | 'solutions'
@@ -853,8 +855,9 @@ export const CHANGE_ENTRY_KIND_VALUES = ['solutions', 'solve', 'search', 'game',
 
 /**
  * What becomes of an entry of document.changes: lost, Don't Save throws away what took computing
- * or playing; removed, Save takes it out of the file; edit, an edit; minor, only an order or a
- * number.
+ * or playing (of a search entry: the saved search is left with nothing to carry it on, by Don't
+ * Save, by Save or by either: its text says which); removed, Save takes it out of the file; edit,
+ * an edit; minor, only an order or a number.
  */
 export type ChangeSeverity = 'lost' | 'removed' | 'edit' | 'minor';
 /** ChangeSeverity's values, in the schema's order. */
@@ -910,8 +913,9 @@ export interface ChangeEntry {
    */
   moves?: number;
   /**
-   * Of a paused search saved in the cache folders: its folders' full paths (those in the cache
-   * folder, then those in an offload folder).
+   * Of a search saved in the cache folders (a paused solve's, or one nothing in the document finds
+   * any more): its folders' full paths (those in the cache folder, then those in an offload
+   * folder).
    */
   folders?: string[];
   /**
@@ -928,8 +932,9 @@ export interface UnsavedChanges {
   /** The document has unsaved changes: the snapshot's `dirty` or `playUnsaved`. */
   dirty: boolean;
   /**
-   * Dirty, and nothing differs: changes made and undone (a solve undone, an edit and its reverse).
-   * Never of a state no file holds (imported, converted, importedPaused).
+   * Dirty, and nothing is listed: changes made and undone (an edit and its reverse; a solve
+   * undone, unless its saved search is still in the cache folders, which is a search entry). Never
+   * of a state no file holds (imported, converted, importedPaused).
    */
   sameAsSaved: boolean;
   origin: ChangeOrigin;

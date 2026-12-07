@@ -276,10 +276,29 @@ TEST_CASE("stacking session: abort throws the saved search away", "[stacking][pa
   s.wait();
   REQUIRE(s.state() == SolveState::Paused);
   REQUIRE_FALSE(panex::savedSearch(puz, pr, workDir()).empty());
+  // The saved search by the name of its folder alone (savedFolderNamed:
+  // what the list of changes looks under where the problem has come to
+  // another name since): this one, and no other.
+  const std::string folder = panex::searchFolder(puz, pr, workDir());
+  const std::uint64_t name =
+      std::stoull(std::filesystem::path(folder).filename().string(), nullptr, 16);
+  CHECK(panex::savedFolderNamed(name, workDir()) == folder);
+  CHECK(panex::savedFolderNamed(name + 1, workDir()).empty());
+  CHECK(panex::savedFolderNamed(name, "").empty());
+  {
+    // a state saved for another search under this folder's name is not it
+    const ScratchDir elsewhere("stack_saved_named");
+    const std::filesystem::path copy = elsewhere.path() / "0000000000000001";
+    std::filesystem::create_directories(copy);
+    std::filesystem::copy_file(std::filesystem::path(folder) / "state.bin", copy / "state.bin");
+    CHECK(panex::savedFolderNamed(1, elsewhere.path().string()).empty());
+    CHECK(panex::savedFolderNamed(name, elsewhere.path().string()).empty());
+  }
   s.abort();
   CHECK(s.state() == SolveState::Idle);
   CHECK(pr.getSolveState() == ProblemState::Unsolved);
   CHECK(panex::savedSearch(puz, pr, workDir()).empty());
+  CHECK(panex::savedFolderNamed(name, workDir()).empty());
 
   // and while it runs
   REQUIRE(s.start().has_value());

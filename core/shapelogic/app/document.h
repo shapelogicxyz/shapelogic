@@ -306,7 +306,10 @@ class Document {
   /// under its solve's lock, its new solutions counted by their ids, and
   /// told as running. A paused sliding or stacking search is told with what
   /// it has saved in the query's folders and whether the saved file carries
-  /// it on (ChangeKind::Search); the folders are read, never written. The
+  /// it on (ChangeKind::Search), and so is a search saved under a name the
+  /// problem had that nothing in the document finds any more (the saved
+  /// file's, which Save would leave behind; one of a solve since undone);
+  /// the folders are read, never written. The
   /// answer is kept until the document, a problem's solutions or a game
   /// changes, but never one worked out while a solve ran or that tells a
   /// search: the folders change without the document.
@@ -1081,6 +1084,13 @@ class Document {
   /// clears them. Negative past the saved state. A decoration of the list
   /// ("3 edits"), never what decides an entry.
   std::map<Id, std::int32_t> edits_;
+  /// The names the searches of each sliding or stacking problem had
+  /// (searchNameOf) when a solve of it started here, the latest last
+  /// (kMaxSearchNames at most): where the list looks for a search that no
+  /// paused solve finds any more (a solve undone, a shape moved in the list
+  /// after it). Kept for as long as the document: no undo takes a search
+  /// out of the cache folder.
+  std::map<Id, std::vector<std::uint64_t>> searchNames_;
   /// The last answer of unsavedChanges() and what it was worked out from.
   /// None while it would say anything of a search or a run (unsavedChanges).
   struct ChangesKept {

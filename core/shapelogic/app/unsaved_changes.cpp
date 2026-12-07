@@ -33,6 +33,7 @@
 #include <limits>
 #include <map>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
@@ -448,6 +449,27 @@ std::pair<std::uint64_t, std::uint64_t> keptDigest(const Problem& problem,
   return {list.value(), set};
 }
 
+// The hash of a problem's solutions as the file writes them
+// (ResultsBase::content), never 0; 0 where they are too many to write for
+// it. The bound is looked at first, by a walk that reads no more of a
+// solution than how many moves it has.
+std::uint64_t solutionsContent(const Puzzle& puzzle, const Problem& problem) {
+  const unsigned int n = problem.getNumberOfSavedSolutions();
+  if (n > kMaxChangeContentSolutions) {
+    return 0;
+  }
+  std::uint64_t moves = 0;
+  for (unsigned int i = 0; i < n; i++) {
+    if (const Disassembly* d = problem.getSavedSolution(i).getDisassemblyInfo(); d != nullptr) {
+      moves += d->sumMoves();
+      if (moves > kMaxChangeContentMoves) {
+        return 0;
+      }
+    }
+  }
+  return hashOf(io::problemText(puzzle, problem, io::kProblemSolutions)) | 1U;
+}
+
 // What names a stacking problem's saved search: its folder's name, the
 // same in every work folder (sixteen hex digits: the search's fingerprint
 // of the rules, the stacks and the uid). 0 where the search has no place.
@@ -466,21 +488,34 @@ std::uint64_t stackingSearchName(const Puzzle& puzzle, const Problem& problem) {
   return value;
 }
 
+}  // namespace
+
+// (of the problem's definition alone: nothing a run writes is read)
+std::uint64_t searchNameOf(const Puzzle& puzzle, const Problem& problem) {
+  if (sliding::isSliding(puzzle)) {
+    return sliding::savedSearchesKey(puzzle, problem);
+  }
+  if (stacking::isStacking(puzzle)) {
+    return stackingSearchName(puzzle, problem);
+  }
+  return 0;
+}
+
+namespace {
+
 // What a problem's saved searches go by (SearchBase).
 SearchBase searchBaseOf(const Puzzle& puzzle, const Problem& problem) {
   SearchBase s;
   s.paused = problem.getSolveState() == ProblemState::Solving;
   s.uid = problem.getUid();
+  s.name = searchNameOf(puzzle, problem);
   if (sliding::isSliding(puzzle)) {
-    s.name = sliding::savedSearchesKey(puzzle, problem);
     s.grid = problem.getSlideGrid();
     if (s.paused) {
       s.waiting = problem.getPending().size();
       // (by place: an assembly names its pieces by their order alone)
       s.starts = hashOf(io::problemText(puzzle, problem, io::kProblemPending));
     }
-  } else if (stacking::isStacking(puzzle)) {
-    s.name = stackingSearchName(puzzle, problem);
   }
   s.named = s.name != 0 && (s.uid != 0 || s.paused);
   return s;
@@ -489,7 +524,7 @@ SearchBase searchBaseOf(const Puzzle& puzzle, const Problem& problem) {
 }  // namespace
 
 ProblemNow problemNow(const Puzzle& puzzle, const Problem& problem, unsigned int index,
-                      const ChangeIds& names, const ResultsBase* was) {
+                      const ChangeIds& names, const ResultsBase* was, bool forBase) {
   const io::PlaceNames placeNames{names.shapes, names.colors, names.rodSets};
   ProblemNow now;
   ProblemBase& d = now.digest;
@@ -565,6 +600,12 @@ ProblemNow problemNow(const Puzzle& puzzle, const Problem& problem, unsigned int
   const unsigned int stepsPerMove =
       sliding::isSliding(puzzle) ? 1 : stacking::isStacking(puzzle) ? stacking::kStepsPerMove : 0;
   walkSolutions(problem, was, stepsPerMove, r, now.seen);
+  // The solutions' text: of a base; and of the document where the base has
+  // it and as many solutions under other ids (the same ones found again?).
+  if (forBase ||
+      (was != nullptr && was->content != 0 && was->list != r.list && was->saved == r.saved)) {
+    r.content = solutionsContent(puzzle, problem);
+  }
   d.search = searchBaseOf(puzzle, problem);
   return now;
 }
@@ -598,6 +639,38 @@ std::optional<SearchOnDisk> searchOnDisk(const Puzzle& puzzle, const Problem& pr
       if (sizes) {
         out.bytes = folderFileBytes(std::span<const std::filesystem::path>(&folder, 1));
       }
+    }
+    return out;
+  }
+  return std::nullopt;
+}
+
+std::optional<SearchOnDisk> searchOnDiskNamed(const Puzzle& puzzle, std::uint64_t name,
+                                              const ChangeQuery& query) {
+  if (sliding::isSliding(puzzle)) {
+    if (query.slideFolder.empty()) {
+      return std::nullopt;
+    }
+    sliding::SlideSaved saved = sliding::savedSummaryNamed(name, query.slideFolder);
+    SearchOnDisk out;
+    out.found = !saved.folders.empty();
+    out.offloaded = saved.offloaded != 0;
+    out.folders = std::move(saved.folders);
+    out.bytes = saved.bytes;
+    out.ends = saved.depth;
+    out.bothEnds = saved.bothEnds;
+    return out;
+  }
+  if (stacking::isStacking(puzzle)) {
+    if (query.panexFolder.empty()) {
+      return std::nullopt;
+    }
+    SearchOnDisk out;
+    const std::filesystem::path folder = panex::savedFolderNamed(name, query.panexFolder);
+    out.found = !folder.empty();
+    if (out.found) {
+      out.folders.push_back(folder.string());
+      out.bytes = folderFileBytes(std::span<const std::filesystem::path>(&folder, 1));
     }
     return out;
   }
@@ -682,6 +755,44 @@ std::vector<Id> namesOf(std::span<const Id> ids, const std::vector<Id>* base) {
   return names;
 }
 
+// A part removed and made again the same is the base's part: each id of
+// `ids` that the base does not have, whose digest is that of a part the
+// base has and the puzzle no longer does (its label with it: so its place
+// among its kind, unless it has a name), stands under that part's id from
+// here on, in `ids` and in `parts`. The file writes such a part as it wrote
+// the one it had: nothing of it came or went. Whether it stands where that
+// one stood is the lists' order to tell, and what the problems name they
+// name by these ids (namesOf).
+template <class Part>
+void sameAgain(const std::vector<Id>& baseIds, const std::map<Id, Part>& baseParts,
+               std::vector<Id>& ids, std::map<Id, Part>& parts) {
+  std::vector<Id> gone;
+  for (const Id id : baseIds) {
+    if (!parts.contains(id)) {
+      gone.push_back(id);
+    }
+  }
+  if (gone.empty()) {
+    return;
+  }
+  for (Id& id : ids) {
+    if (baseParts.contains(id)) {
+      continue;
+    }
+    const Part& part = parts.at(id);
+    const auto same = std::ranges::find_if(
+        gone, [&](Id was) { return baseParts.at(was) == part; });
+    if (same == gone.end()) {
+      continue;
+    }
+    auto node = parts.extract(id);
+    node.key() = *same;
+    parts.insert(std::move(node));
+    id = *same;
+    gone.erase(same);
+  }
+}
+
 }  // namespace
 
 ChangeState changeStateOf(const Puzzle& puzzle, const ChangeIds& ids, const ChangeBase* base,
@@ -690,9 +801,17 @@ ChangeState changeStateOf(const Puzzle& puzzle, const ChangeIds& ids, const Chan
   state.base = changePartsOf(puzzle, ids);
   state.stacking = stacking::isStacking(puzzle);
   state.arrangements = sliding::isSliding(puzzle) || state.stacking;
-  const std::vector<Id> shapeNames = namesOf(ids.shapes, base ? &base->shapeIds : nullptr);
-  const std::vector<Id> colorNames = namesOf(ids.colors, base ? &base->colorIds : nullptr);
-  const std::vector<Id> rodSetNames = namesOf(ids.rodSets, base ? &base->rodSetIds : nullptr);
+  if (base != nullptr) {
+    sameAgain(base->shapeIds, base->shapes, state.base.shapeIds, state.base.shapes);
+    sameAgain(base->colorIds, base->colors, state.base.colorIds, state.base.colors);
+    sameAgain(base->rodSetIds, base->rodSets, state.base.rodSetIds, state.base.rodSets);
+  }
+  const std::vector<Id> shapeNames =
+      namesOf(state.base.shapeIds, base ? &base->shapeIds : nullptr);
+  const std::vector<Id> colorNames =
+      namesOf(state.base.colorIds, base ? &base->colorIds : nullptr);
+  const std::vector<Id> rodSetNames =
+      namesOf(state.base.rodSetIds, base ? &base->rodSetIds : nullptr);
   const ChangeIds names{shapeNames, colorNames, {}, rodSetNames};
   for (unsigned int i = 0; i < ids.problems.size(); i++) {
     const Id id = ids.problems[i];
@@ -703,7 +822,9 @@ ChangeState changeStateOf(const Puzzle& puzzle, const ChangeIds& ids, const Chan
       }
     }
     ProblemNow now;
-    read(i, [&](const Problem& problem) { now = problemNow(puzzle, problem, i, names, was); });
+    read(i, [&](const Problem& problem) {
+      now = problemNow(puzzle, problem, i, names, was, base == nullptr);
+    });
     state.base.problems.emplace(id, std::move(now.digest));
     state.seen.emplace(id, std::move(now.seen));
   }
@@ -961,16 +1082,68 @@ SearchFate searchFate(const ProblemBase* was, const ProblemBase& is, bool slidin
   return {ChangeSeverity::Edit, "the saved file carries it on from here"};
 }
 
-// The row of a problem's search: of a solve that runs; and on a sliding or
-// stacking puzzle of a paused search, where its solve differs from the
-// file's: what it has saved in the cache folders, and whether the saved
-// file carries it on (searchFate). `was` is the file's problem; null for a
-// problem the file does not have. False, with no row, when there is no
-// such search to tell or too little is known of it: its solve is then told
-// by what the file would hold of it (compareResults).
-bool searchRow(Rows& out, Id id, std::size_t at, const ProblemBase* was, const ProblemBase& is,
-               const ChangeState& now, const ChangeContext& context) {
-  const RunNow run = runOf(context, id);
+// The line of a saved search: "search paused 210 moves deep (106 + 104),
+// 412 GB in the cache folder; " and what becomes of it (`fate`). `lead` is
+// what it is ("search paused", "saved search"); its depth is the saved
+// state's where that tells one (a sliding search's), else `known`. What
+// becomes of the search is never what the cap cuts: with numbers too long
+// for the line the ends go first, then the folders, then the rest.
+std::string searchLine(std::string_view lead, std::uint64_t known, const SearchOnDisk& disk,
+                       std::string_view fate) {
+  const std::uint64_t saved = std::uint64_t{disk.ends[0]} + disk.ends[1];
+  const std::string deep = std::string(lead) + deepText(saved != 0 ? saved : known);
+  const std::string ends = saved != 0 && disk.bothEnds ? endsText(disk) : std::string();
+  const std::string size = ", " + diskSize(disk.bytes);
+  const std::string_view where =
+      disk.offloaded ? " in the cache and offload folders; " : " in the cache folder; ";
+  const auto line = [&fate](std::initializer_list<std::string_view> parts) {
+    std::string text;
+    for (const std::string_view part : parts) {
+      text += part;
+    }
+    text += fate;
+    return text;
+  };
+  std::string text = line({deep, ends, size, where});
+  if (text.size() > kMaxChangeText) {
+    text = line({deep, size, where});
+  }
+  if (text.size() > kMaxChangeText) {
+    text = line({deep, size, " saved; "});
+  }
+  if (text.size() > kMaxChangeText) {
+    text = line({lead, "; "});
+  }
+  return text;
+}
+
+// What a paused solve has of its search under the name its problem gives
+// it now (ownSearchRow).
+enum class OwnSearch : std::uint8_t {
+  None,     ///< no paused search to tell, or too little known of it
+  Told,     ///< its row is in the list
+  Unsaved,  ///< paused, and nothing is saved under the name: its row is still to make
+};
+
+// The row of a paused search as the problem names it now: what it has
+// saved in the cache folders, and whether the saved file carries it on
+// (searchFate). Unsaved, with no row yet, where nothing is saved under the
+// name: the search may be saved under a name the problem had (leftRows).
+OwnSearch ownSearchRow(Rows& out, Id id, std::size_t at, const ProblemBase* was,
+                       const ProblemBase& is, const ChangeState& now, const RunNow& run,
+                       const ChangeContext& context) {
+  const bool sliding = now.arrangements && !now.stacking;
+  const ResultsBase& r = is.results;
+  // Paused: a sliding problem left solving; a stacking problem whose search
+  // is saved, or whose run stopped short (its state says "solved" then).
+  if (sliding && r.state != ProblemState::Solving) {
+    return OwnSearch::None;
+  }
+  const std::optional<SearchOnDisk> disk =
+      context.onDisk ? context.onDisk(id, true) : std::nullopt;
+  if (now.stacking && !run.paused && !(disk && disk->found)) {
+    return OwnSearch::None;
+  }
   // (no noun: a search's row never joins a row of entries made one)
   const auto add = [&](ChangeSeverity severity, std::string text) -> UnsavedChange& {
     Row& row = out.add(ChangeKind::Search, severity, is.subject, std::move(text), Group::Problems,
@@ -978,6 +1151,169 @@ bool searchRow(Rows& out, Id id, std::size_t at, const ProblemBase* was, const P
     row.entry.problem = id;
     return row.entry;
   };
+  if (!disk) {
+    // Nothing is known of the cache folders. A sliding solve is told as the
+    // file would hold it; a stacking one not, which the file calls solved.
+    if (sliding) {
+      return OwnSearch::None;
+    }
+    add(ChangeSeverity::Lost, "search paused" + deepText(r.searchDepth) + ", not finished");
+    return OwnSearch::Told;
+  }
+  if (!disk->found) {
+    // Nothing of it is saved under its name: Continue searches from the
+    // first move. Not said of a sliding solve with no start waiting (its
+    // assembly search is what paused), nor of one whose saved search is
+    // kept unread.
+    if (sliding && (is.search.waiting == 0 || run.savedUnread)) {
+      return OwnSearch::None;
+    }
+    return OwnSearch::Unsaved;
+  }
+  const SearchFate fate = searchFate(was, is, sliding, context);
+  UnsavedChange& entry =
+      add(fate.severity, searchLine("search paused", r.searchDepth, *disk, fate.text));
+  entry.folders = disk->folders;
+  entry.bytes = disk->bytes;
+  return OwnSearch::Told;
+}
+
+// A name a problem's searches had, where one may still be saved.
+struct LeftName {
+  std::uint64_t name = 0;
+  /// The saved file's problem gives its searches this name, and so carries
+  /// on what is saved under it.
+  bool file = false;
+};
+
+// The names a problem's searches had that the document as it is no longer
+// finds them by: the saved file's, where the file carries a search on (a
+// sliding problem's only while the file has it paused), and those the
+// document's own solves saved under, the latest first. `is` is the problem
+// now; null for one the document no longer has. With `own` (the paused
+// solve finds nothing under its name) the file's name also where the file
+// does not carry a search on: the document's solve may have saved under it
+// (after a rescue copy reopened, nothing else tells).
+std::vector<LeftName> leftNames(Id id, const ProblemBase* was, const ProblemBase* is,
+                                bool sliding, bool own, const ChangeContext& context) {
+  std::vector<LeftName> out;
+  // the name the document's paused solve looks under: a sliding problem's
+  // while it is left solving; a stacking problem's whatever its state
+  const std::uint64_t mine =
+      is != nullptr && (!sliding || is->results.state == ProblemState::Solving) ? is->search.name
+                                                                                : 0;
+  const auto add = [&out, mine](std::uint64_t name, bool file) {
+    if (name != 0 && name != mine &&
+        std::ranges::none_of(out, [name](const LeftName& l) { return l.name == name; })) {
+      out.push_back({name, file});
+    }
+  };
+  if (was != nullptr) {
+    const SearchBase& file = was->search;
+    const bool carries = context.fileHeld && file.named && (!sliding || file.paused);
+    if (carries || own) {
+      add(file.name, carries);
+    }
+  }
+  if (context.searches != nullptr) {
+    if (const auto made = context.searches->find(id); made != context.searches->end()) {
+      for (const std::uint64_t name : std::views::reverse(made->second.names)) {
+        add(name, false);
+      }
+    }
+  }
+  return out;
+}
+
+// " unless Undo brings it back": what an undo or a redo of the problem's
+// solve would do for a search nothing carries on; empty where the document
+// has no such step.
+std::string unlessBroughtBack(Id id, std::string_view what, const ChangeContext& context) {
+  if (context.searches == nullptr) {
+    return {};
+  }
+  const auto made = context.searches->find(id);
+  if (made == context.searches->end() || (!made->second.undo && !made->second.redo)) {
+    return {};
+  }
+  const std::string_view by =
+      made->second.undo && made->second.redo ? "Undo or Redo" : made->second.undo ? "Undo" : "Redo";
+  return " unless " + std::string(by) + " brings " + std::string(what) + " back";
+}
+
+// The rows of the saved searches a problem left behind: saved under a name
+// its searches had (leftNames), found in the cache folders, and found by
+// no paused solve of the document as it is. What becomes of each:
+// - the saved file's problem finds it (LeftName::file): Don't Save keeps
+//   what carries it on, and Save leaves it with nothing that does (a shape
+//   moved in the list or a board added gave the problem another name; or
+//   the solve was aborted, undone past the save, or reset by an edit);
+// - else nothing does, unless an undo or a redo brings its solve back (a
+//   solve undone, or a change after it that gave the problem another name).
+// Each is lost (what took the computing is on the disk, and closing the
+// document leaves nothing that would carry it on), but the one no step of
+// the document brings back and no paused solve waits for: that one is told
+// as an edit is, for what the cache folder holds. `is` is the problem now;
+// null for one the document no longer has (its rows name no problem). With
+// `own` the first one found is the paused solve's own search, told in
+// place of "not saved on disk": true when it was.
+bool leftRows(Rows& out, Id id, std::size_t at, const ProblemBase* was, const ProblemBase* is,
+              bool sliding, bool own, const ChangeContext& context) {
+  if (!context.onDiskNamed || (was == nullptr && is == nullptr)) {
+    return false;
+  }
+  const std::string& subject = is != nullptr ? is->subject : was->subject;
+  bool took = false;
+  for (const LeftName& left : leftNames(id, was, is, sliding, own, context)) {
+    const std::optional<SearchOnDisk> disk = context.onDiskNamed(left.name);
+    if (!disk || !disk->found) {
+      continue;
+    }
+    const bool mine = own && !took;
+    std::string fate;
+    ChangeSeverity severity = ChangeSeverity::Lost;
+    if (left.file) {
+      fate = "only the saved file\xE2\x80\x99s paused solve finds it: after Save nothing carries "
+             "it on";
+    } else if (mine) {
+      fate = "the puzzle has changed since, so Continue begins it again" +
+             unlessBroughtBack(id, "it", context);
+    } else {
+      const std::string back = unlessBroughtBack(id, "its solve", context);
+      fate = "no paused solve finds it, so nothing carries it on" + back;
+      if (back.empty()) {
+        severity = ChangeSeverity::Edit;
+      }
+    }
+    // the depth the problem keeps, where the saved state tells none: the
+    // document's of its own search, the file's of the file's
+    const std::uint64_t known = mine && is != nullptr           ? is->results.searchDepth
+                                : left.file && was != nullptr ? was->results.searchDepth
+                                                              : 0;
+    Row& row = out.add(ChangeKind::Search, severity, subject,
+                       searchLine(mine ? "search paused" : "saved search", known, *disk, fate),
+                       Group::Problems, at);
+    row.entry.problem = is != nullptr ? id : 0;
+    row.entry.folders = disk->folders;
+    row.entry.bytes = disk->bytes;
+    took = took || mine;
+  }
+  return took;
+}
+
+// The rows of a problem's search: of a solve that runs; and on a sliding or
+// stacking puzzle of a paused search, where its solve or the name of its
+// searches differs from the file's: what it has saved in the cache folders,
+// and whether the saved file carries it on (ownSearchRow); and of the
+// searches saved under a name the problem had, which nothing in the
+// document finds any more (leftRows). `was` is the file's problem; null
+// for a problem the file does not have. True when a row stands in place of
+// the solve's state; false when there is no such search to tell or too
+// little is known of it: its solve is then told by what the file would
+// hold of it (compareResults), beside any search left behind.
+bool searchRow(Rows& out, Id id, std::size_t at, const ProblemBase* was, const ProblemBase& is,
+               const ChangeState& now, const ChangeContext& context) {
+  const RunNow run = runOf(context, id);
   const bool sliding = now.arrangements && !now.stacking;
   if (run.running) {
     std::string text = "solve running";
@@ -993,94 +1329,70 @@ bool searchRow(Rows& out, Id id, std::size_t at, const ProblemBase* was, const P
         }
       }
     }
-    add(ChangeSeverity::Lost, text + ". Save pauses it at a save point and saves it.");
+    // (no noun: a search's row never joins a row of entries made one)
+    out.add(ChangeKind::Search, ChangeSeverity::Lost, is.subject,
+            text + ". Save pauses it at a save point and saves it.", Group::Problems, at)
+        .entry.problem = id;
     return true;
   }
   if (!now.arrangements) {
     return false;
   }
   const ResultsBase& r = is.results;
-  if (was != nullptr && was->results.counts == r.counts && was->results.pending == r.pending &&
-      was->search.starts == is.search.starts) {
-    // the solve is as the file has it: so is what carries its search on
-    return false;
+  // The solve is as the file has it, and its searches go by the name the
+  // file's problem gives them: so is what carries its search on. Under
+  // another name (a shape moved in the list, a board added) the file's
+  // paused solve and this one look for different searches.
+  const bool asFile = was != nullptr && was->results.counts == r.counts &&
+                      was->results.pending == r.pending && was->search.starts == is.search.starts;
+  OwnSearch own = OwnSearch::None;
+  if (!asFile || was->search.name != is.search.name) {
+    own = ownSearchRow(out, id, at, was, is, now, run, context);
   }
-  // Paused: a sliding problem left solving; a stacking problem whose search
-  // is saved, or whose run stopped short (its state says "solved" then).
-  if (sliding && r.state != ProblemState::Solving) {
-    return false;
-  }
-  const std::optional<SearchOnDisk> disk =
-      context.onDisk ? context.onDisk(id, true) : std::nullopt;
-  if (now.stacking && !run.paused && !(disk && disk->found)) {
-    return false;
-  }
-  if (!disk) {
-    // Nothing is known of the cache folders. A sliding solve is told as the
-    // file would hold it; a stacking one not, which the file calls solved.
-    if (sliding) {
+  // (a stacking solve paused in memory has no other name to look under: an
+  // edit of its stacks ends it)
+  const bool took =
+      leftRows(out, id, at, was, &is, sliding, sliding && own == OwnSearch::Unsaved, context);
+  if (own == OwnSearch::Unsaved && !took) {
+    if (asFile) {
+      // nothing of the solve differs from the file's, and no search of it
+      // is found under either name: as it was before the change
       return false;
     }
-    add(ChangeSeverity::Lost, "search paused" + deepText(r.searchDepth) + ", not finished");
+    out.add(ChangeKind::Search, ChangeSeverity::Lost, is.subject,
+            "search paused" + deepText(r.searchDepth) +
+                ": not saved on disk, so Continue begins it again",
+            Group::Problems, at)
+        .entry.problem = id;
     return true;
   }
-  if (!disk->found) {
-    // Nothing of it is saved: Continue searches from the first move. Not
-    // said of a sliding solve with no start waiting (its assembly search is
-    // what paused), nor of one whose saved search is kept unread.
-    if (sliding && (is.search.waiting == 0 || run.savedUnread)) {
-      return false;
-    }
-    add(ChangeSeverity::Lost, "search paused" + deepText(r.searchDepth) +
-                                  ": not saved on disk, so Continue begins it again");
-    return true;
-  }
-  // the saved search's own depth, where its state tells it (a sliding one's)
-  const std::uint64_t saved = std::uint64_t{disk->ends[0]} + disk->ends[1];
-  const std::uint64_t depth = saved != 0 ? saved : r.searchDepth;
-  const SearchFate fate = searchFate(was, is, sliding, context);
-  const std::string deep = "search paused" + deepText(depth);
-  const std::string ends = saved != 0 && disk->bothEnds ? endsText(*disk) : std::string();
-  const std::string size = ", " + diskSize(disk->bytes);
-  const std::string_view where =
-      disk->offloaded ? " in the cache and offload folders; " : " in the cache folder; ";
-  const auto line = [&fate](std::initializer_list<std::string_view> parts) {
-    std::string text;
-    for (const std::string_view part : parts) {
-      text += part;
-    }
-    text += fate.text;
-    return text;
-  };
-  // What becomes of the search is never what the cap cuts: with numbers too
-  // long for the line the ends go first, then the folders, then the rest.
-  std::string text = line({deep, ends, size, where});
-  if (text.size() > kMaxChangeText) {
-    text = line({deep, size, where});
-  }
-  if (text.size() > kMaxChangeText) {
-    text = line({deep, size, " saved; "});
-  }
-  if (text.size() > kMaxChangeText) {
-    text = line({"search paused; "});
-  }
-  UnsavedChange& entry = add(fate.severity, std::move(text));
-  entry.folders = disk->folders;
-  entry.bytes = disk->bytes;
-  return true;
+  return own == OwnSearch::Told || took;
 }
 
 // What a solve left in a problem, against what the file has of it.
 void compareResults(Rows& out, Id id, std::size_t at, const ProblemBase& wasProblem,
-                    const ProblemBase& isProblem, const SolutionsSeen& seen,
+                    const ProblemBase& isProblem, const SolutionsSeen& seenNow,
                     const ChangeState& now, const ChangeContext& context) {
   const ResultsBase& was = wasProblem.results;
   const ResultsBase& is = isProblem.results;
   const std::string& subject = isProblem.subject;
   const bool arrangements = now.arrangements;
+  // The solutions under other ids than the file's, and the text the file
+  // writes of them the same (a solve run again that found what the file
+  // has): they are the file's, and none of them is found or removed.
+  const bool sameText = was.list != is.list && was.content != 0 && was.content == is.content;
+  const bool sameSolutions = was.list == is.list || sameText;
+  SolutionsSeen asFile;
+  asFile.kept = was.saved;
+  asFile.keptApart = was.apart;
+  const SolutionsSeen& seen = sameText ? asFile : seenNow;
   // (a solve that runs is told whatever it has changed so far)
   if (!runOf(context, id).running && was.counts == is.counts && was.pending == is.pending &&
-      was.list == is.list && wasProblem.search.starts == isProblem.search.starts) {
+      sameSolutions && wasProblem.search.starts == isProblem.search.starts) {
+    // The solve is as the file has it. Its search may not be: one the
+    // problem no longer finds under the name it has now, or one a solve
+    // since undone left behind.
+    (void)searchRow(out, id, at, &wasProblem, isProblem, now, context);
     return;
   }
   const std::size_t before = out.rows.size();
@@ -1115,7 +1427,7 @@ void compareResults(Rows& out, Id id, std::size_t at, const ProblemBase& wasProb
   } else if (seen.keptApart < was.apart && seen.kept == was.saved) {
     add(ChangeKind::Disassemblies, ChangeSeverity::Removed,
         "take-aparts of " + counted(was.apart - seen.keptApart, "solution") + " removed");
-  } else if (was.list != is.list && seen.added == 0 && seen.kept == was.saved) {
+  } else if (!sameSolutions && seen.added == 0 && seen.kept == was.saved) {
     if (was.set == is.set) {
       out.add(ChangeKind::Order, ChangeSeverity::Minor, subject, "solutions reordered",
               Group::Problems, at, "problem")
@@ -1552,6 +1864,9 @@ UnsavedChanges compareChanges(const ChangeBase& base, const ChangeState& now,
                 has.empty() ? std::string("removed")
                             : "removed (the saved file has " + joined(has) + ")",
                 Group::Problems, at, "problem");
+        // its searches in the cache folders, which nothing in the document
+        // finds any more: a line each, after this one
+        (void)leftRows(out, id, at, &p, nullptr, now.arrangements && !now.stacking, false, context);
       });
   for (std::size_t i = 0; i < is.problemIds.size(); i++) {
     const Id id = is.problemIds[i];
@@ -1825,6 +2140,7 @@ void writeProblem(BaseWriter& w, const ProblemBase& p) {
   const ResultsBase& r = p.results;
   w.n(r.counts);
   w.n(r.pending);
+  w.n(r.content);
   w.n(r.saved);
   w.n(r.apart);
   w.n(static_cast<std::uint64_t>(r.state));
@@ -1855,6 +2171,7 @@ ProblemBase readProblem(BaseReader& r) {
   ResultsBase& res = p.results;
   res.counts = r.n();
   res.pending = r.n();
+  res.content = r.n();
   res.saved = r.n();
   res.apart = r.n();
   res.state = static_cast<ProblemState>(r.upTo(static_cast<std::uint64_t>(ProblemState::Unknown)));

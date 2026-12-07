@@ -368,6 +368,33 @@ UnsavedChanges Document::unsavedChanges(const ChangeQuery& asked) const {
       }
       return searchOnDisk(*puzzle_, puzzle_->getProblem(*p), query, sizes);
     };
+    // The same under a name a problem's searches had. A stacking folder
+    // named so may be one a run is writing (two problems paused before
+    // uids share theirs): not looked at while anything runs.
+    context.onDiskNamed = [this, &query,
+                           running](std::uint64_t name) -> std::optional<SearchOnDisk> {
+      if (running && stacking::isStacking(*puzzle_)) {
+        return std::nullopt;
+      }
+      return searchOnDiskNamed(*puzzle_, name, query);
+    };
+    // what the document's own solves saved, and whether an undo or a redo
+    // would bring a solve back
+    std::map<Id, SearchesMade> searches;
+    for (const auto& [id, names] : searchNames_) {
+      searches[id].names = names;
+    }
+    for (const Step& step : undo_) {
+      if (step.run == RunKind::Solve) {
+        searches[step.runOf].undo = true;
+      }
+    }
+    for (const Step& step : redo_) {
+      if (step.run == RunKind::Solve) {
+        searches[step.runOf].redo = true;
+      }
+    }
+    context.searches = &searches;
     // only a file carries a paused search on: a new puzzle, an import, a
     // conversion and a paused solve file opened have none yet
     context.fileHeld = origin_ == ChangeOrigin::Opened || origin_ == ChangeOrigin::Rescued;
@@ -1203,6 +1230,9 @@ Result<void> Document::solveLaunch(Id problem, const SolveOptions& options, Laun
   if (Result<void> r = s.setOptions(options); !r) {
     return r;
   }
+  // (read before the run starts: of the problem's definition alone, which
+  // a run does not write)
+  const std::uint64_t searchName = searchNameOf(*puzzle_, puzzle_->getProblem(*p));
   Result<void> r = mode == LaunchMode::Start     ? s.start()
                    : mode == LaunchMode::Prepare ? s.prepare()
                                                  : s.resume();
@@ -1212,6 +1242,17 @@ Result<void> Document::solveLaunch(Id problem, const SolveOptions& options, Laun
   step.started = true;
   solveDirty_ = true;
   runsStarted_.insert(problem);
+  // the name its search is saved under, for the list of changes
+  // (searchNames_): no command changes the problem while the run goes on
+  if (searchName != 0) {
+    const std::uint64_t name = searchName;
+    std::vector<std::uint64_t>& names = searchNames_[problem];
+    std::erase(names, name);
+    names.push_back(name);
+    if (names.size() > kMaxSearchNames) {
+      names.erase(names.begin());
+    }
+  }
   lastChange_ = ChangeSet{kChangeSolutions | kChangeProblems, {}, {problem}, {}};
   changed(lastChange_.what);
   return {};

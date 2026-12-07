@@ -426,7 +426,9 @@ document now, read through `readProblem` for problems a run writes. The
 answer, `UnsavedChanges`: `entries` (at most `limit`), `more` (entries left
 out), `moreLost` (of those, how many are lost), `origin`, `dirty`
 (`dirty() || playUnsaved()`), `sameAsSaved` (dirty, and no entry: changes
-made and undone).
+made and undone; asked with the cache folders, a search left in the cache
+is an entry, so it is not said while an undone solve's search is there:
+"Searches left behind" below).
 
 An entry, `UnsavedChange`: `kind`, `severity` (`lost`, `removed`, `edit`,
 `minor`), `subject` ("Problem “Board 1”", "Shape “Heart”", "Board B1",
@@ -471,6 +473,28 @@ the problem's lock: the list can be sorted (`sortSolutions`), so it is not
 in id order. Moves are read from the first new solutions only
 (`Disassembly::sumMoves()`), the fewest of them when there are more than
 three.
+
+**The same again is no change** (audit A's fixes, 2026-12-07). Ids are
+given anew to what is made again, so by ids alone the same answer solved
+again read "1 solution found" beside "1 solution removed", and a shape
+deleted and made again "added" beside "removed", though the file would be
+the same. So the base also keeps a hash of the solutions as the file
+writes them (`ResultsBase::content`; of a problem with at most 64
+solutions of at most 4,096 moves together: `kMaxChangeContentSolutions`,
+`kMaxChangeContentMoves`), and as many solutions under other ids whose
+text is the same are the file's: none found, none removed, none "taken
+apart again" (the solve's counts and time are told as ever: "solved again
+(…)" where they differ). Past those bounds the ids decide, as before. And
+a shape, color or rod set the base does not have whose digest is that of
+one the base has and the document lacks stands under that one's id
+(`sameAgain`, in `changeStateOf`): made again the same at the same place
+it lists nothing, elsewhere "reordered". Never the other way: both are
+taken only where what the file would write is equal. Left as it was: two
+equal shapes that changed places read "Shapes: reordered" (two equal
+boards also "Board B1: renumbered"): 20 of the 344,543 steps of the
+audit's fuzz, and nothing else, list something while the file is the same.
+The base costs more for the text: 9 ms for the largest fixture in the
+debug build (0.7 ms before), 1.3% of its load, within the budget of 5%.
 
 **A game** is told by comparing the live game with the file's: a live game
 whose text or count differs is `game` (lost), with the live count and,
@@ -534,6 +558,63 @@ The per-end depths ("106 + 104") are given where the session or the saved
 state tells them (stage 4 finds where: the two-ended progress and the
 state `sliding::pendingCarryPlan` reads); else the total depth. Nothing of
 this deletes or writes a folder.
+
+**Searches left behind** (audit A's fixes, 2026-12-07). A search can stop
+being found while the solve stays as the file has it, and a solve can go
+while its search stays in the cache:
+- A problem comes to another name for its searches. A sliding problem's
+  key (`sliding::savedSearchesKey`) has its starts and goals, whose marks
+  name shapes by their places: a shape moved in the list, a shape made and
+  moved up among the pieces, or a board added gives another key while the
+  state, the counts and the waiting starts stay the file's. A stacking
+  problem's folder goes by its stacks, which Move disc changes. The key is
+  not changed for this: searches saved by earlier versions go by it.
+- The paused solve goes and its folders stay: an undo of the run, an abort
+  of a solve the file has paused (no session: nothing is deleted), an edit
+  that resets the solve, the problem deleted.
+
+So the comparison also looks under the names the problem's searches had:
+the saved file's (`SearchBase::name`, where the file carries a search on:
+a sliding problem's while the file has it paused) and those the document's
+own solves started under (`Document::searchNames_`, the last four of a
+problem; `sliding::savedSummaryNamed`, `panex::savedFolderNamed`). Each
+search found there that no paused solve of the document finds is a
+`search` entry with its folders and bytes (the lost ones stand first, so
+before the edit that caused them):
+
+| What still finds the search | Entry (severity) |
+|---|---|
+| The saved file's paused solve alone | "search paused 6 moves deep (3 + 3), 1.5 KB in the cache folder; only the saved file’s paused solve finds it: after Save nothing carries it on" (lost). "saved search …" where the document has no paused solve of the problem any more (aborted, reset, the problem deleted: beside "results of the solve removed (Save removes them from the file)"), or has begun another search since |
+| Nothing: the document's paused solve saved it before a change | "search paused 6 moves deep (3 + 3), 1.5 KB in the cache folder; the puzzle has changed since, so Continue begins it again unless Undo brings it back" (lost). In place of "not saved on disk", which is said only where nothing is found under any of the names |
+| Nothing: its solve is no longer in the document (undone) | "saved search 6 moves deep (3 + 3), 1.5 KB in the cache folder; no paused solve finds it, so nothing carries it on unless Redo brings its solve back" (lost; edit where no step would bring a solve back: it is told for what the cache holds, and neither choice changes it) |
+
+"unless Undo", "unless Redo" or "unless Undo or Redo brings it back" is
+said when an undo or a redo step of the document is a solve of the
+problem. A line too long for the cap drops the ends, then the folders,
+never what becomes of the search. Such an entry makes the list non-empty,
+so `sameAsSaved` is not said beside it; asked without the cache folders
+nothing is known of the disk, and the list is as before. Not told: a
+search under a name older than the problem's last four solves here; a
+search that a Save already made left behind, where no solve of this
+document started it (the first row's case once saved: the line before the
+Save was the warning); and after a rescue reopen what went by the names of
+the document's own solves, which the copy's base does not carry: the saved
+file's name is still looked under, so the first two rows hold where the
+search is saved under that name (without the Undo hint), the third row is
+not told, and a search begun here under a name the file never had (an
+unsaved change of the starts before its solve, another after its pause)
+reads "not saved on disk" again. Carrying the names in the base's text
+would close that (open).
+
+**For stage 8.** A `search` entry's own words say which choice leaves the
+search with nothing to carry it on: Don't Save ("so after Don’t Save
+nothing carries it on"), Save ("after Save nothing carries it on") or
+either ("so Continue begins it again", "so nothing carries it on"). All
+are `lost`, so a group titled "Lost if you don’t save" would contradict
+the second: the `search` entries need a title that fits them all (their
+own group, "Saved searches", or the lost group's title without "if you
+don’t save"), and the Don't Save tip must not count the Save ones among
+what Don't Save throws away.
 
 ### Rescue copies and crash recovery (stage 5)
 
@@ -761,6 +842,7 @@ stage that wrote the code at issue, never to the auditor or the writer.
 - [x] Stage 5: the base of a rescue copy (core) — Opus 5.5, high (2026-12-07: `Document::changeBaseText` and `adoptChangeBase` over `changeBaseText` and `changeBaseFromText` in `unsaved_changes.{h,cpp}`: versioned text (`kChangeBaseVersion`), numbers and length-prefixed texts, at most 1 MiB, each part of the base in its order with its place in the copy or none, a part the copy lacks given an id the document never gave. Beyond the stage as written: the parts a problem's text names were hashed under the document's ids, which no copy keeps, so they are now hashed under their places in the base (a part the base lacks under its id, apart from every place), the same in every process: the problems' digests travel as they are, and the equivalence holds as before; `ProblemReader` became a visitor and `problemNow` takes the base's results. A problem's new solutions come back as `ResultsBase::added` (the copy's ids at the runs written), or past 1,000 runs as `unplaced` (a count, its take-aparts counted off too, no moves told: "1,001 solutions found"); the digest of the others is the copy's where the writer found them as the base had them, else made to differ, so "reordered" and "taken apart again" read as before. The check of the copy is the count of each list, each shape's cells and each problem's count of solutions; a base of another version, cut short, with more after its end, of another document or of the same puzzle with a part, a cell or a solution more is refused, `RescuedUnknown`. A file's base comes back as `Rescued`; a new puzzle's, an import's, a conversion's and a paused solve file's stay what they were, so no saved file is said to carry a search on. `adoptChangeBase` does `markUnsaved` first and answers whether the base was taken. The round trip is in the change audit after every command of its table, its undo and its undo past a save, and after each run: the same list, ids by place, the edit counts with it. Shown to fail without their change: the names by place (18 checks), the new solutions by place, the check of the copy. ASan on `[changes]` and `"[app][audit]"` clean. ARCHITECTURE.md's 500-line cap leaves the rule one line. For stage 6: call `changeBaseText()` right after `saveBytes()` (both refused or empty while solving; empty also when the changes are not known), and `adoptChangeBase(base)` in place of `markUnsaved()` when `document.open` has a `base`; the text is ASCII but for the names, as long as they are)
 - [x] Stage 6: engine and API — Opus 5.5, high (2026-12-07: `document.changes {limit?}` (0 to 1000, default 100; 0 the counts alone), answering `UnsavedChanges` with the engine's revision, the settings' `slideFolder` and `panexFolder` as the query's; an entry's ids only of parts the document has, `edits` only when positive, `moves` only when known, `bytes` only with `folders`; no errors, allowed while solving. `document.saveRescue` answers `base` (empty when not known), taken right after `saveBytes`; `document.open` and `openBytes` take `base` only with `dirty` (else invalid_params) and call `adoptChangeBase` in place of `markUnsaved`, a base that does not fit being no error (`rescuedUnknown`). The schema already had `ChangeKind` (document.changed's `what`), so the entry's enum is `ChangeEntryKind`, beside `ChangeSeverity` and `ChangeOrigin`; their tables `changeEntryKindNames`, `changeSeverityNames`, `changeOriginNames` in `convert.{h,cpp}` with `unsavedChangesJson`, each value named (`test_api_tables.cpp`), and the `limit` maximum tied to `kMaxChangeLimit`. `npm run record` gave only other timings and counts of the paused runs (no recorded session calls these methods), so the recordings were kept as they were. The site's demo rebuilt (its engine was stale since stage 3). The contract case (`document_changes`): an edit and its undo, the limit, a game sent (its line, no revision), a solve's solutions while it runs (no revision), the base given back to `open` and `openBytes` (the same list, ids by place, `rescued`), a base without `dirty`, one that does not fit and none; shown to fail with `markUnsaved` in place of `adoptChangeBase`. In process, `[engine][changes][parallel]`: the list asked between the polls of a run, then after its end. ASan on both clean. For audit A and stages 7 to 9: the base is opaque text, at most 1 MiB (the core's bound; the schema has no maxLength), and names in it that are not valid UTF-8 are replaced on the way out, so such a base is refused when given back (not known, never wrong); the answer of `document.changes` is kept by the core only while nothing runs and no search is told)
 - [ ] Audit A: stages 1 to 6 — Fable 5.2, a fresh agent, high
+  - 2026-12-07: no-go (F1); fixed by new agents. First fixer (core, Fable 5.2; F1, F3, F4; the web findings F2, F5, F6 are the second fixer's): **F1** a paused search that the document no longer finds is told, lost, by looking under the names the problem's searches had ("Searches left behind" in the Design: the saved file's name, `SearchBase::name`, and those the document's own solves started under, `Document::searchNames_`; `sliding::savedSummaryNamed`, `panex::savedFolderNamed`, `searchOnDiskNamed`, `SearchesMade`, `leftRows` in `unsaved_changes.cpp`): the file's paused search after a shape moved in the list, a board added or a shape made and moved up reads "…; only the saved file’s paused solve finds it: after Save nothing carries it on", and a search paused in this document before such a change "…; the puzzle has changed since, so Continue begins it again unless Undo brings it back" in place of "not saved on disk"; the sliding key is unchanged (earlier versions' searches go by it); the same holds for a stacking search after Move disc, which the audit had not tried. **F3** the search of a solve since undone is an entry ("saved search …; no paused solve finds it, so nothing carries it on unless Redo brings its solve back"), so `sameAsSaved` is no longer said beside it; a file's paused solve aborted, reset by an edit or deleted with its problem has the line of the first kind beside "results of the solve removed". **F4** the same solutions under other ids are the file's where their text is (`ResultsBase::content`, up to 64 solutions and 4,096 moves; in the base's text, version kept at 1 as nothing has shipped), and a shape, color or rod set removed and made again the same stands under the base's id (`sameAgain`); two equal shapes swapped still read "reordered" (left, documented). Each audit sequence is a `[changes]` case (eight new, two rewritten: 10 cases, 36 assertions fail with the changes taken out), and the two lookups by name have their checks in `test_sliding_saved.cpp` and `test_stacking_session.cpp`. The audit's fuzz again after the fix (6,000 seeds of 60 steps over the five fixtures, 344,543 steps): no list empty with a differing file, no `sameAsSaved` with one, no rescue copy listing otherwise, no exception; 20 steps list something while the file is the same, all of them equal shapes swapped. The API's words follow (`ChangeEntryKind`, `ChangeSeverity`, `sameAsSaved`, `folders` in `api/types.json`; `docs/API.md` and `api.generated.ts` generated again; no method or field changed). Left for the coordinator: the audit's P1 and P2 (outside the plan), and a note for stage 8 in the Design (a `search` line lost by Save must not stand under "Lost if you don’t save").
 - [ ] Stage 7: the rescue record carries the base (web) — Opus 5.5, medium
 - [ ] Stage 8: the Unsaved changes question lists the changes (web) — Opus 5.5, high
 - [ ] Stage 9: the mark's tooltip and list (web) — Opus 5.5, medium
@@ -1131,7 +1213,9 @@ origins, the Don't Save tip with the lost count, a game's among it);
 flushed, the loading line, the 2 s fallback, the failure line),
 `confirmDiscard` and `close` as now; `files.css` (the scrolled list, the
 lost group marked by color and a word, not color alone). The Play tab's
-lines come from the engine: no file of `play/` is touched.
+lines come from the engine: no file of `play/` is touched. The `search`
+entries get a title that fits what each line says ("For stage 8" under
+"Solves and saved searches": some are lost by Save, not by Don't Save).
 `resume-text.ts`, `run-questions.ts` and `dialog.ts` are not touched.
 
 **Tests.** Unit, `changes-text.test.ts` (new): each origin, each group,
