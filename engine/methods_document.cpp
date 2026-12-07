@@ -212,7 +212,7 @@ Reply documentPlayStates(State& s, Params& p) {
   return Json{{"play", std::move(list)}};
 }
 
-// a game as the page pushes it: {text, moves, at}, or null for none
+// a game as the page sends it: {text, moves, at}, or null for none
 std::optional<PlayGame> readPlayGame(Params& p) {
   const Json& given = p.value("game");
   if (given.is_null()) {
@@ -241,7 +241,7 @@ Reply documentSetPlayState(State& s, Params& p) {
       static_cast<std::uint64_t>(p.integer("revision", 0, std::numeric_limits<std::int64_t>::max()));
   std::optional<PlayGame> game = readPlayGame(p);
   SLE_CHECK(p.finish());
-  // a game pushed for the document the page saw: one opened since has a
+  // a game sent for the document the page saw: one opened since has a
   // problem of the same id that is not its problem
   if (revision < s.documentSince() || revision > s.revision()) {
     return coreError(Errc::InvalidState, "the document is not the one of that revision");

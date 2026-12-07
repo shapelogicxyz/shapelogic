@@ -11,7 +11,8 @@
 // `engineCall` asks the app's own engine through the page's bridge (what
 // the engine holds, not what the UI shows), and `launch({ callLog })` has
 // the main process log every call of the renderer with how it ended
-// (SHAPELOGIC_CALL_LOG).
+// (SHAPELOGIC_CALL_LOG). `killEngine`, `killForOffer` and `rescued` kill
+// the engine (and wait for the rescue copy's offer) and wait for the copy.
 
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
@@ -612,4 +613,34 @@ export function engines(mainPid: number): number[] {
   } catch {
     return [];
   }
+}
+
+/** Kills the app's engine and waits for the next one its host starts. */
+export async function killEngine(page: Page): Promise<void> {
+  const main = appOf(page).process().pid ?? 0;
+  const [pid] = engines(main);
+  expect(pid).toBeDefined();
+  process.kill(pid ?? 0, 'SIGKILL');
+  await expect.poll(() => engines(main).some((p) => p !== pid), { timeout: 15_000 }).toBe(true);
+}
+
+/** Kills the engine and waits for the rescue copy's offer after its restart (newer than any shown). */
+export async function killForOffer(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const shown = document.getElementById('rescueAsk');
+    if (shown !== null) {
+      shown.dataset.older = '1';
+    }
+  });
+  await killEngine(page);
+  await expect(page.locator('#rescueAsk:not([data-older])')).toBeVisible({ timeout: 15_000 });
+}
+
+/** Waits until the rescue copy holds the document's revision. */
+export async function rescued(page: Page): Promise<number> {
+  const rev = (await docOf(page)).revision;
+  await expect(page.locator('#stage')).toHaveAttribute('data-rescued', String(rev), {
+    timeout: 10_000,
+  });
+  return rev;
 }

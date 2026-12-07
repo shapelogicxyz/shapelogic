@@ -46,28 +46,20 @@ export type StoreChange =
   | { kind: 'changed'; change: EventParams<'document.changed'> }
   | { kind: 'selection' }
   | { kind: 'settings' }
-  /** What the file would hold beyond the engine's document changed (`PlaySource`): unsaved or saved. */
-  | { kind: 'unsaved' };
-
-/** A problem's game as a save writes it (PlaySource.toSave). */
-export interface SavedPlay {
-  problem: string;
-  game: PlayGame;
-}
+  /** The Play tab's games became unsaved or saved (a game sent: its answer; a snapshot tells it too). */
+  | { kind: 'unsaved' }
+  /** The engine answered a game the Play tab sent (`Store.playSent` grew): the rescue copy is due. */
+  | { kind: 'play' };
 
 /**
- * What a save writes beside the engine's document: the Play tab's games,
- * which the page holds (play/workspace.ts), in each problem's <play>. The
- * save hands them to the engine first (document.setPlayState), which
- * writes its live games.
+ * The Play tab's games as the engine's readers need them: the page sends
+ * each problem's game to the engine as it is played (play/game-sender.ts,
+ * document.setPlayState), and `flush` sends what still waits, resolving
+ * once the engine answered: called before a save, the question about
+ * unsaved changes and the rescue copy's write.
  */
 export interface PlaySource {
-  /** The games to save (each problem's at most once), or null to keep those the file had. */
-  toSave(): SavedPlay[] | null;
-  /** A save wrote these games (toSave's list, taken just before). */
-  saved(play: SavedPlay[] | null): void;
-  /** The games differ from those the file has. */
-  unsaved(): boolean;
+  flush(): Promise<void>;
 }
 
 export class Store {
@@ -94,8 +86,21 @@ export class Store {
   generation = 0;
   /** The engine settings each engine is given when it starts (the stored ones). */
   wantedSettings: () => Partial<Settings> = () => ({});
-  /** What a save writes beside the document (the Play tab's games), or null. */
+  /** The Play tab's games, flushed before the engine's readers of them, or null. */
   playSource: PlaySource | null = null;
+  /**
+   * A live game of the Play tab differs from the file's: the newest of the
+   * snapshot's `playUnsaved` and a sent game's answer (the engine answers
+   * in order, so the last answer received is the newest).
+   */
+  playUnsaved = false;
+  /** Counts the games sent and answered (the rescue copy writes again when it grew during a write). */
+  playSent = 0;
+  /**
+   * The revision the rescue copy the document was reopened from was written
+   * at (its record's), or null when the document came another way.
+   */
+  rescuedAt: number | null = null;
   /** Problems the store met (calls that failed), for the status bar. */
   private readonly errorHandlers = new Set<(e: unknown) => void>();
   /** What a change or an opened file did beyond what was asked (the original's message boxes). */
@@ -154,16 +159,35 @@ export class Store {
 
   /**
    * The document has changes no file holds: the engine's (`Snapshot.dirty`)
-   * or the Play tab's games since they were saved.
+   * or the Play tab's games (`playUnsaved`).
    */
   get unsaved(): boolean {
     const snap = this.snapshot;
-    return snap !== null && (snap.dirty || this.playSource?.unsaved() === true);
+    return snap !== null && (snap.dirty || this.playUnsaved);
   }
 
-  /** What the file would hold beyond the engine's document changed: the top bar and menus look again. */
-  unsavedChanged(): void {
-    this.emit({ kind: 'unsaved' });
+  /**
+   * Sends a problem's game to the engine (document.setPlayState; null: none)
+   * at `revision`, the snapshot's: no edit, so no revision and no
+   * document.changed; the answer says whether the games are unsaved now.
+   * Rejects with the engine's error (play/game-sender.ts handles them).
+   */
+  async sendGame(problem: string, revision: number, game: PlayGame | null): Promise<void> {
+    const generation = this.generation;
+    const r = await this.engine.call('document.setPlayState', { problem, revision, game });
+    if (generation !== this.generation) {
+      return;
+    }
+    this.playSent++;
+    this.setPlayUnsaved(r.unsaved);
+    this.emit({ kind: 'play' });
+  }
+
+  private setPlayUnsaved(unsaved: boolean): void {
+    if (unsaved !== this.playUnsaved) {
+      this.playUnsaved = unsaved;
+      this.emit({ kind: 'unsaved' });
+    }
   }
 
   /** Whether calls can be made now. */
@@ -221,9 +245,14 @@ export class Store {
    * Reopens a rescue copy (its file, which the engine wrote: document.saveRescue):
    * the document stands for its file (`path`, or none) and has unsaved changes.
    */
-  async openRescue(file: string, path: string | null, name: string): Promise<void> {
+  async openRescue(
+    file: string,
+    path: string | null,
+    name: string,
+    revision: number | null = null,
+  ): Promise<void> {
     const snap = await this.engine.call('document.open', { path: file, as: path, dirty: true });
-    this.replaced(snap, path === null ? name : null);
+    this.replaced(snap, path === null ? name : null, revision);
   }
 
   /** Opens a paused solve (.slsolve) as a new, untitled document; its problem. */
@@ -267,24 +296,9 @@ export class Store {
    * Returns the file's path.
    */
   async save(path?: string): Promise<string> {
-    // the Play tab's games go with it (null: the file's stay as they were):
-    // the engine writes the games it holds, each problem's handed to it
-    // first, none for a problem not listed
-    const source = this.playSource;
-    const play = source?.toSave() ?? null;
-    const snap = this.snapshot;
-    if (play !== null && snap !== null) {
-      const games = new Map(play.map((s) => [s.problem, s.game]));
-      for (const p of snap.problems) {
-        await this.engine.call('document.setPlayState', {
-          problem: p.id,
-          revision: snap.revision,
-          game: games.get(p.id) ?? null,
-        });
-      }
-    }
+    // the engine writes the games it holds: the Play tab's last changes are sent first
+    await this.playSource?.flush();
     const r = await this.engine.call('document.save', path === undefined ? {} : { path });
-    source?.saved(play);
     // the save has a revision of its own; the snapshot read after it shows the document clean
     this.reloadSnapshot();
     await this.whenRevision(r.revision);
@@ -292,9 +306,10 @@ export class Store {
   }
 
   // another document took the place of the old one
-  private replaced(snap: Snapshot, name: string | null): void {
+  private replaced(snap: Snapshot, name: string | null, rescuedAt: number | null = null): void {
     this.snapshotLoads++; // a reload under way answers for the old document
     this.displayName = name;
+    this.rescuedAt = rescuedAt;
     this.generation++;
     this.selected = null;
     this.setSnapshot(snap, false);
@@ -333,6 +348,7 @@ export class Store {
     const n = ++this.infoLoads;
     if (restarted) {
       this.displayName = null;
+      this.rescuedAt = null;
       this.generation++;
       this.selected = null;
     }
@@ -373,6 +389,8 @@ export class Store {
 
   private setSnapshot(snap: Snapshot, restarted: boolean): void {
     this.snapshot = snap;
+    // told by the 'document' change below; the newest answer wins
+    this.playUnsaved = snap.playUnsaved;
     // the boards take no piece color: a sliding puzzle's trays, a tilted puzzle's board
     setBoardCount(snap.tray != null ? 1 : snap.shapes.filter(isTray).length);
     if (this.selected === null || !snap.shapes.some((s) => s.id === this.selected)) {

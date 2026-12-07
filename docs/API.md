@@ -392,7 +392,7 @@ Result: [Snapshot](#snapshot)
 
 ### `document.playStates`
 
-The problems' live games (the Play tab's, as the file had them or the page last pushed them: document.setPlayState), in the problems' order; problems without one are left out. `saved`: the game is the one the file has. Allowed while solving.
+The problems' live games (the Play tab's, as the file had them or the page last sent them: document.setPlayState), in the problems' order; problems without one are left out. `saved`: the game is the one the file has. Allowed while solving.
 
 Params:
 
@@ -406,7 +406,7 @@ Result:
 
 ### `document.setPlayState`
 
-Sets a problem's live game, the Play tab's game as it is played (decision 0039), or none (null): the page pushes the whole game after its changes, and the engine keeps the latest copy beside the document, as text it never reads, to write into every file it writes (document.save, saveBytes, saveRescue). No edit: no undo step, no revision, no document.changed, `dirty` unchanged; `unsaved` is the snapshot's `playUnsaved` after it. Allowed while solving (the files are written only when no run is active). `revision` is the revision the caller last saw: when it is not of the open document (another was opened since, or a new engine runs after a crash), the game is of another puzzle and is refused (invalid_state). A text with control characters other than tab and line breaks, one over 16 MiB, or `at` above `moves` is refused (invalid_argument).
+Sets a problem's live game, the Play tab's game as it is played (decision 0039), or none (null): the page sends the whole game after its changes, and the engine keeps the latest copy beside the document, as text it never reads, to write into every file it writes (document.save, saveBytes, saveRescue). No edit: no undo step, no revision, no document.changed, `dirty` unchanged; `unsaved` is the snapshot's `playUnsaved` after it. Allowed while solving (the files are written only when no run is active). `revision` is the revision the caller last saw: when it is not of the open document (another was opened since, or a new engine runs after a crash), the game is of another puzzle and is refused (invalid_state). A text with control characters other than tab and line breaks, one over 16 MiB, or `at` above `moves` is refused (invalid_argument).
 
 Params:
 
@@ -3441,7 +3441,7 @@ integer
 
 ### PlayGame
 
-A problem's game played by hand (the Play tab's), as the page pushes it (document.setPlayState) and the file keeps it (the problem's <play moves at>): the front end's text, which the engine only keeps and writes, at most 16 MiB with no control characters other than tab and line breaks; its count of moves (those taken back with Undo among them) and the move the board shows, at most `moves`.
+A problem's game played by hand (the Play tab's), as the page sends it (document.setPlayState) and the file keeps it (the problem's <play moves at>): the front end's text, which the engine only keeps and writes, at most 16 MiB with no control characters other than tab and line breaks; its count of moves (those taken back with Undo among them) and the move the board shows, at most `moves`.
 
 | name | type | | description |
 |---|---|---|---|

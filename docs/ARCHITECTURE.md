@@ -640,7 +640,7 @@ Files in `web/src/renderer/state/`:
 - `revision-waits.ts`: `RevisionWaits` and `whenShown`: calls waiting for a view to show a revision, released by a newer document too (DOM-free).
 - `solves.ts`: `Solves`, the solve records, one per problem (DOM-free).
 - `stacking.ts`: what the stacking screens work out (DOM-free).
-- `store.ts`: `Store`, the mirror of the engine: status, info, settings, `Snapshot`, `generation`, `whenRevision`, the documents' replacements, `save` (`playSource`'s games handed to the engine first, `document.setPlayState`), `unsaved` (the engine's changes or the Play tab's games), `wantedSettings`.
+- `store.ts`: `Store`, the mirror of the engine: status, info, settings, `Snapshot`, `generation`, `whenRevision`, the documents' replacements (`rescuedAt`: the revision of the rescue copy reopened), `save` (`playSource.flush()` first: the Play tab's last changes sent), `sendGame` (`document.setPlayState`; `playSent` counts the answers), `unsaved` (`dirty`, or `playUnsaved`: the newest of the snapshot's and a sent game's answer), `wantedSettings`.
 - `tilted.ts`: a Tilted Square puzzle's words and `trayPicture`.
 
 Files in `web/src/renderer/shell/`:
@@ -683,7 +683,7 @@ Files in `web/src/renderer/shell/`:
 - `popover.ts`: the popover menu, drawn over the dialogs (a dialog's menu takes the arrow keys, Tab and Esc first).
 - `prefs.ts`: the settings as the client holds them: one record per setting (`PREFS`: default, kind, choices or range, the engine's name), from which the type, the defaults, `validPrefs` and the one engine map (`engineSettingsOf`) come; a disk held one way at a time (`diskLimitChange`, decision 0050).
 - `release-notes.ts`: a release's notes as HTML for the update dialog.
-- `rescue.ts`: `Rescue`: the rescue copy written and offered.
+- `rescue.ts`: `Rescue`: the rescue copy written while `Store.unsaved` (the Play tab's games flushed first, written again when one was answered during the write: `#stage[data-rescued-play]`) and offered.
 - `settings.{ts,css}`: the settings dialog (the cache and offload folders' rows with what their searches take of their disks; `chooseOffloadFolder`, `useOffloadWhenFull` for the Solver's offer).
 - `status.ts`: the status bar, flashes, `reportError`.
 - `theme.ts`: theme, density, font size, card widths.
@@ -806,10 +806,11 @@ Files in `web/src/renderer/play/`:
 - `moves-file.ts`: the `.slmoves` file of a sliding game.
 - `outline.ts`: a set of cells' outline as one SVG path.
 - `room.ts`: where a board stands in its frame.
-- `saved-game.ts`: a game as the puzzle's file keeps it (a problem's `<play>`, `document.save`'s `play`): its moves file's text with `at`, the move shown (`savedGameText`, `savedGameAt`, `savedGameMoves`).
+- `game-sender.ts`: `GameSender`, the Play tab's games sent to the engine (`document.setPlayState`, decision 0039's second amendment of 2026-12-07): the whole game each time, 250 ms after the last change and at least once a second, one call in flight, `flush()` before every reader, the refusals dropped or told once (DOM-free). Called sending, never pushing: a push is the row gesture.
+- `saved-game.ts`: a game as the puzzle's file keeps it (a problem's `<play moves at>`): `playGameOf` (a `PlayState` with its counts, read from the text of a v2.3 file's game, which held `at` inside: `savedGameAt`, `savedGameMoves`).
 - `sliding.ts`, `stacking.{ts,css}`: the two kinds (decisions 0039 and 0042); the sliding kind's `pushes` (`sliding.playPush`) and Push Rows (prefs.ts's `playPushRows`, on by default).
 - `stack-board.{ts,css}`, `stack-game.ts`, `stack-look.ts`, `stack-moves-file.ts`: a stacking game's board, moves, drawing (DOM-free) and `.slmoves` file.
-- `workspace.{ts,css}`: the Play workspace (shown only for a sliding or stacking puzzle); its games saved with the puzzle (`Store.playSource`) and offered back the first time the tab is shown after a file with games opens (Restore, Start Over).
+- `workspace.{ts,css}`: the Play workspace (shown only for a sliding or stacking puzzle); its games sent to the engine as they are played (`game-sender.ts`; `Store.playSource` flushes them), so saves and the rescue copy hold them; offered back the first time the tab is shown after a file with games opens (Restore, Start Over: set aside, an unsaved change), and without the question when the engine's games are not all the file's (a reload of the page, a rescue copy reopened); after the engine's death the games it held sent again over the reopened copy's (the same revision and count of problems).
 
 Rules (AGENTS.md's; decisions 0012, 0013, 0034, 0036, 0043, 0051):
 - The engine is the truth; the client computes only what the engine cannot
@@ -834,6 +835,13 @@ Rules (AGENTS.md's; decisions 0012, 0013, 0034, 0036, 0043, 0051):
   to a path its save dialog gave that window for that kind, once; it replaces any file through `replace-file.ts`.
 - One engine, rescue slot and goal window per window; the first window to
   hold a file owns it, the others hold it read-only (0036).
+- The Play tab's games (0039, amended): the page keeps each game, the
+  engine its latest copy, sent whole (`play/game-sender.ts`, never a
+  delta, coalesced) and flushed (`Store.playSource.flush()`) before every
+  reader: a save, the Unsaved changes question, the rescue copy's write.
+  A send names the snapshot's revision and is no edit (no revision, no
+  `document.changed`); `Store.unsaved` is `dirty` or `playUnsaved`, and
+  the rescue copy follows it.
 - The version is the git tag's (`tools/project-version.ts` and
   `cmake/ProjectVersion.cmake`, one rule; `__SL_VERSION__`): the app's,
   packaging's, and the one `NodeTransport.start` requires of the engine;

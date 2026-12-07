@@ -486,12 +486,12 @@ def document_play_states(e):
     p1, p2 = (p["id"] for p in snap["problems"])
     rev = snap["revision"]
     game = {"text": '{"format":"shapelogic-moves","text":"<&>"}', "moves": 34, "at": 20}
-    # a push: no revision, no edit, unsaved beside dirty
+    # a game sent: no revision, no edit, unsaved beside dirty
     check(e.call("document.setPlayState", {"problem": p2, "revision": rev, "game": game}) == {"unsaved": True},
-          "a push answers unsaved")
+          "a game sent answers unsaved")
     after = e.call("document.get")
     check(after["revision"] == rev and after["playUnsaved"] and after["canUndo"] == snap["canUndo"]
-          and after["dirty"] == snap["dirty"], "a push moves neither the revision, the undo nor dirty")
+          and after["dirty"] == snap["dirty"], "a game sent moves neither the revision, the undo nor dirty")
     check(e.call("document.playStates") == {"play": [{"problem": p2, **game, "saved": False}]},
           "the live game, not saved")
     with tempfile.TemporaryDirectory() as tmp:
@@ -505,7 +505,7 @@ def document_play_states(e):
         check(reopened["playUnsaved"], "a reopened copy's games are unsaved")
         check(e.call("document.playStates") == {"play": [{"problem": q2, **game, "saved": False}]},
               "the copy's game with its counts")
-        # a push with the revision of the document before: refused
+        # a game sent with the revision of the document before: refused
         e.fails("document.setPlayState", {"problem": q2, "revision": rev, "game": None}, "invalid_state")
         e.fails("document.setPlayState", {"problem": q2, "revision": reopened["revision"] + 1, "game": None},
                 "invalid_state")
@@ -1137,11 +1137,11 @@ def pause_continue_and_the_guards(e):
     # and what goes on
     check("burr_plate" in e.call("document.exportPuzzlecad", {"problem": p})["text"], "the Puzzlecad export")
     e.call("document.setNotes", {"text": "while solving"})
-    # the Play tab's game is pushed while a run is active; the copy waits
+    # the Play tab's game is sent while a run is active; the copy waits
     rev = e.call("document.get")["revision"]
     played = {"text": "g", "moves": 1, "at": 1}
     check(e.call("document.setPlayState", {"problem": p, "revision": rev, "game": played}) == {"unsaved": True},
-          "a push while solving")
+          "a game sent while solving")
     e.fails("document.saveRescue", {"path": "/tmp/never.xmpuzzle", "revision": rev}, "invalid_state")
     e.call("color.edit", {"color": c1, "rgb": "#00ff00"})
     e.call("problem.rename", {"problem": other, "name": "not solving"})

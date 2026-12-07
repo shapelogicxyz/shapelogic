@@ -126,6 +126,8 @@ export class Files {
    * Don't Save, Cancel); true when it may go.
    */
   async confirmDiscard(action: string): Promise<boolean> {
+    // the Play tab's last moves reach the engine first: its answer says whether they are saved
+    await this.flushPlay();
     if (!this.store.unsaved) {
       return true;
     }
@@ -137,6 +139,13 @@ export class Files {
       return (await this.save()) && this.clean();
     }
     return false;
+  }
+
+  // the Play tab's games still waiting, sent (the engine not running: nothing to send them to)
+  private async flushPlay(): Promise<void> {
+    if (this.store.running) {
+      await this.store.playSource?.flush();
+    }
   }
 
   /** The question about unsaved changes before something: Save, Don't Save or Cancel (null). */
@@ -406,7 +415,8 @@ export class Files {
     this.app.closeTaken();
     this.closing = true;
     try {
-      // the engine's changes, or the Play tab's games
+      // the engine's changes, or the Play tab's games (their last moves sent first)
+      await this.flushPlay();
       const unsaved = this.store.unsaved;
       if (unsaved && !this.store.running) {
         // the engine is not running (it died, or could not be kept running):

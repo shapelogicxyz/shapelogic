@@ -49,11 +49,7 @@ import {
   remap,
   serialize,
 } from '../../../src/renderer/play/moves-file.ts';
-import {
-  savedGameAt,
-  savedGameMoves,
-  savedGameText,
-} from '../../../src/renderer/play/saved-game.ts';
+import { playGameOf, savedGameAt, savedGameMoves } from '../../../src/renderer/play/saved-game.ts';
 
 const START: Cell[] = [
   [0, 0, 0],
@@ -426,11 +422,27 @@ describe('a game as the file keeps it', () => {
     moves: [move(0, 1, 0), move(0, 0, -1)],
   });
 
-  it('is the moves file with the move shown, read back as a moves file', () => {
-    const kept = savedGameText(text, 1);
-    expect(kept).not.toContain('\n');
+  it('is the moves file, its counts beside it (document.playStates)', () => {
+    expect(playGameOf({ problem: 'p1', text, moves: 2, at: 1, saved: true })).toEqual({
+      text,
+      moves: 2,
+      at: 1,
+    });
+  });
+
+  it('of a v2.3 file, has its counts read from the text, which a moves file reader takes', () => {
+    // v2.3 wrote the move shown into the text and no counts beside it
+    const kept = JSON.stringify({ ...(JSON.parse(text) as object), at: 1 });
     expect(savedGameAt(kept)).toBe(1);
     expect(savedGameMoves(kept)).toBe(2);
+    expect(playGameOf({ problem: 'p1', text: kept, saved: true })).toEqual({
+      text: kept,
+      moves: 2,
+      at: 1,
+    });
+    // a move shown past the moves is taken as the last
+    const past = JSON.stringify({ ...(JSON.parse(text) as object), at: 9 });
+    expect(playGameOf({ problem: 'p1', text: past, saved: false }).at).toBe(2);
     const file = parse(kept);
     expect(typeof file === 'string' ? file : file.moves).toEqual(
       (parse(text) as { moves: Move[] }).moves,

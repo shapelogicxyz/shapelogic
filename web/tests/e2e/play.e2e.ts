@@ -10,11 +10,16 @@
 // with nested slides a piece carrying what is nested in it, and moving
 // what it is nested in when pushed into its walls; the game saved with the
 // puzzle, offered back when the Play tab is shown, and left out of the
-// next save after Start Over; a straight drag past a piece's last stop
-// pushing the row ahead, one move for each piece pushed, refused at a
-// wall, and not made with Push Rows off.
+// next save after Start Over (an unsaved change), the move shown alone
+// none; the game sent to the engine as it is played, so the rescue copy
+// keeps it: Reopen after the engine or the whole app was killed, and a
+// reload of the page, give it back without the question, and a game
+// played while a sliding solve runs reaches the journal's copy; a
+// straight drag past a piece's last stop pushing the row ahead, one move
+// for each piece pushed, refused at a wall, and not made with Push Rows
+// off.
 
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
@@ -27,12 +32,14 @@ import {
   BUILT,
   ENGINE,
   engineCall,
+  killForOffer,
   launch,
   menu,
   newDocument,
   openFixture,
 } from './app.ts';
 import { drag, expectGame, spaceThrice, STAGE, toPlay } from './play.ts';
+import { runButton, solverSettled, toSolver } from './solver.ts';
 
 test.skip(ENGINE === null || !BUILT, 'needs the release engine and `npm run build`');
 
@@ -41,6 +48,10 @@ interface Board {
   tray: string;
   one: string;
   two: string;
+}
+
+interface PlayStates {
+  play: { problem: string; text: string; moves?: number; at?: number; saved: boolean }[];
 }
 
 interface Start {
@@ -463,12 +474,13 @@ test('Show Goal Image opens the board with each piece on its goal in a window of
   }
 });
 
-test('File ▸ Save keeps the game; it is offered back on the Play tab, or left out after Start Over', async () => {
+test('File ▸ Save keeps the game; it is offered back on the Play tab, or set aside by Start Over', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'sl-e2e-play-save-'));
   const file = join(dir, 'played.xmpuzzle');
   const a = await launch();
   const page = a.page;
   const stage = page.locator('#stage');
+  const mark = page.locator('#fname .dirty');
   const plays = (): string[] =>
     [
       ...gunzipSync(readFileSync(file))
@@ -504,34 +516,46 @@ test('File ▸ Save keeps the game; it is offered back on the Play tab, or left 
     await expectGame(page, 2, 2, true);
     await page.click('#plUndo');
     await expectGame(page, 2, 1, true);
-    // saved with the puzzle: the moves and the one shown
+    // saved with the puzzle: the moves file, its count of moves and the move shown beside it
     await answerDialogs(page, { save: file });
     await menu(page, 'saveAs');
     await expect(stage).toHaveAttribute('data-dirty', '0');
+    await expect(mark).toHaveCount(0);
     const saved = plays();
     expect(saved).toHaveLength(1);
-    expect(saved[0]).toContain('&quot;at&quot;:1');
-    // with its count of moves and the move shown
     expect(saved[0]).toMatch(/^ moves="2" at="1"\|/);
-    // a move is an unsaved change, and Save takes it
+    // the text is the moves file alone (v2.3 kept the move shown inside it)
+    const text = (saved[0] ?? '').split('|')[1]?.replaceAll('&quot;', '"') ?? '';
+    expect(Object.keys(JSON.parse(text) as object)).not.toContain('at');
+    // the move shown alone is no unsaved change: the engine has it, the puzzle stays saved
     await page.click('#plRedo');
     await expectGame(page, 2, 2, true);
-    await expect(stage).toHaveAttribute('data-dirty', '1');
-    await page.click('#plUndo');
-    await expectGame(page, 2, 1, true);
+    await expect
+      .poll(async () => (await engineCall<PlayStates>(page, 'document.playStates')).play[0]?.at)
+      .toBe(2);
     await expect(stage).toHaveAttribute('data-dirty', '0');
+    // a move is an unsaved change: the top bar's mark, which Save takes away
+    await drag(page, '2,1,0', [[-1, 0]]);
+    await expectGame(page, 3, 3, false);
+    await expect(stage).toHaveAttribute('data-dirty', '1');
+    await expect(mark).toBeVisible();
+    await save();
+    await expect(mark).toHaveCount(0);
+    const third = plays();
+    expect(third).toHaveLength(1);
+    expect(third[0]).toMatch(/^ moves="3" at="3"\|/);
 
     // opened again: asked only once the Play tab is shown, and Restore gives the game back
     await reopen();
     await expect(page.locator('#playRestore')).toHaveCount(0);
     await page.click('.rbtn[data-tab=play]');
     await expect(page.locator('#playRestore')).toBeVisible();
-    await expect(page.locator('#playRestore')).toContainText('2 moves');
+    await expect(page.locator('#playRestore')).toContainText('3 moves');
     await page.click('#playRestore [data-x="restore"]');
-    await expectGame(page, 2, 1, true);
+    await expectGame(page, 3, 3, false);
     await expect(stage).toHaveAttribute('data-dirty', '0');
-    await page.click('#plRedo');
-    await expectGame(page, 2, 2, true);
+    await page.click('#plUndo');
+    await expectGame(page, 3, 2, true);
 
     // opened again, closed unanswered: a save keeps the file's game, and it is asked again
     await reopen();
@@ -540,16 +564,18 @@ test('File ▸ Save keeps the game; it is offered back on the Play tab, or left 
     await page.keyboard.press('Escape');
     await expect(page.locator('#playRestore')).toHaveCount(0);
     await expectGame(page, 0, 0, false);
+    await expect(stage).toHaveAttribute('data-dirty', '0');
     await save();
-    expect(plays()).toEqual(saved);
+    expect(plays()).toEqual(third);
     await page.click('.rbtn[data-tab=puzzle]');
     await page.click('.rbtn[data-tab=play]');
     await expect(page.locator('#playRestore')).toBeVisible();
 
-    // Start Over: the game from the Start, nothing unsaved, and the next save leaves it out
+    // Start Over: the game from the Start, the saved game set aside (an
+    // unsaved change), and the next save leaves it out
     await page.click('#playRestore [data-x="fresh"]');
     await expectGame(page, 0, 0, false);
-    await expect(stage).toHaveAttribute('data-dirty', '0');
+    await expect(stage).toHaveAttribute('data-dirty', '1');
     await save();
     expect(plays()).toEqual([]);
     // and opened again, nothing is asked
@@ -560,6 +586,202 @@ test('File ▸ Save keeps the game; it is offered back on the Play tab, or left 
   } finally {
     await a.close();
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+/** The <play> elements of the rescue copy in an app's data folder: their attributes and text. */
+function copyPlays(userData: string): string[] {
+  const copy = join(userData, '__rescue.xmpuzzle');
+  if (!existsSync(copy)) {
+    return [];
+  }
+  return [
+    ...gunzipSync(readFileSync(copy))
+      .toString('utf8')
+      .matchAll(/<play( [^>]*)?>([^<]*)<\/play>/g),
+  ].map((m) => `${m[1] ?? ''}|${m[2] ?? ''}`);
+}
+
+/** Waits until the engine holds the problem's game with these counts (sent and answered). */
+async function engineHolds(page: Page, moves: number, at: number): Promise<void> {
+  await expect
+    .poll(async () => {
+      const g = (await engineCall<PlayStates>(page, 'document.playStates')).play[0];
+      return `${String(g?.moves)} ${String(g?.at)}`;
+    })
+    .toBe(`${String(moves)} ${String(at)}`);
+}
+
+/** Waits until the rescue copy was written after every game the engine answered. */
+async function rescuedPlay(page: Page): Promise<void> {
+  const stage = page.locator('#stage');
+  const sent = Number(await stage.getAttribute('data-play-sent'));
+  expect(sent).toBeGreaterThan(0);
+  await expect
+    .poll(async () => Number(await stage.getAttribute('data-rescued-play')), { timeout: 10_000 })
+    .toBeGreaterThanOrEqual(sent);
+}
+
+/** The puzzle built, saved under `file` (clean), and three moves played with one taken back. */
+async function playedOnSaved(page: Page, file: string): Promise<void> {
+  const stage = page.locator('#stage');
+  await build(page);
+  await answerDialogs(page, { save: file });
+  await menu(page, 'saveAs');
+  await expect(stage).toHaveAttribute('data-dirty', '0');
+  await toPlay(page);
+  await drag(page, '0,1,0', [[2, 0]]);
+  await drag(page, '0,0,0', [[1, 0]]);
+  await drag(page, '2,1,0', [[-1, 0]]);
+  await expectGame(page, 3, 3, false);
+  await page.click('#plUndo');
+  await expectGame(page, 3, 2, true);
+  // only the game differs from the file: unsaved all the same
+  await expect(stage).toHaveAttribute('data-dirty', '1');
+  await expect(page.locator('#fname .dirty')).toBeVisible();
+  await engineHolds(page, 3, 2);
+}
+
+test('a game in progress is kept by the rescue copy: the engine killed, Reopen gives it back without the question', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sl-e2e-play-rescue-'));
+  const file = join(dir, 'kept.xmpuzzle');
+  const a = await launch();
+  const page = a.page;
+  try {
+    await playedOnSaved(page, file);
+    // the saved puzzle had no copy; the game alone wrote one, with the moves and the move shown
+    await rescuedPlay(page);
+    const kept = copyPlays(a.userData);
+    expect(kept).toHaveLength(1);
+    expect(kept[0]).toMatch(/^ moves="3" at="2"\|/);
+    // another move in place of the one taken back, and the engine killed at
+    // once, before the game is sent or the copy written: the page keeps it
+    await drag(page, '2,1,0', [[-2, 0]]);
+    await expectGame(page, 3, 3, false);
+    await killForOffer(page);
+    // the copy offered and reopened: its game, with the moves of the last
+    // moments the page sent again, back on the Play tab, not asked about
+    await page.locator('#rescueAsk [data-x="open"]').click();
+    await expect(page.locator('#fname')).toHaveText('kept.xmpuzzle●');
+    await toPlay(page);
+    await expectGame(page, 3, 3, false);
+    await expect(page.locator('.pl-piece[data-at="0,1,0"]')).toHaveCount(1);
+    await expect(page.locator('#playRestore')).toHaveCount(0);
+    await expect(page.locator('#stage')).toHaveAttribute('data-dirty', '1');
+    await engineHolds(page, 3, 3);
+    // the game goes on from there
+    await page.click('#plUndo');
+    await expectGame(page, 3, 2, true);
+  } finally {
+    await a.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a game in progress survives the whole app killed: the copy offered at the next start gives it back', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sl-e2e-play-died-'));
+  const userData = join(dir, 'data');
+  mkdirSync(userData);
+  const file = join(dir, 'died.xmpuzzle');
+  const first = await launch({ userData });
+  try {
+    await playedOnSaved(first.page, file);
+    await rescuedPlay(first.page);
+  } finally {
+    // the app dies: no close, no question
+    process.kill(first.app.process().pid ?? 0, 'SIGKILL');
+  }
+  const a = await launch({ userData });
+  const page = a.page;
+  try {
+    const ask = page.locator('#rescueAsk');
+    await expect(ask).toBeVisible();
+    await expect(ask).toContainText('did not close properly');
+    await ask.locator('[data-x="open"]').click();
+    await expect(page.locator('#fname')).toHaveText('died.xmpuzzle●');
+    await toPlay(page);
+    await expectGame(page, 3, 2, true);
+    await expect(page.locator('#playRestore')).toHaveCount(0);
+  } finally {
+    await a.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a reload of the page takes the games back from the engine, without the question', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sl-e2e-play-reload-'));
+  const file = join(dir, 'reloaded.xmpuzzle');
+  const a = await launch();
+  const page = a.page;
+  try {
+    await playedOnSaved(page, file);
+    // View ▸ Reload: the page goes, the engine and its document stay
+    await page.reload();
+    await expect(page.locator('#stage')).toHaveAttribute('data-engine', 'running');
+    await expect(page.locator('#fname')).toHaveText('reloaded.xmpuzzle●');
+    await toPlay(page);
+    await expectGame(page, 3, 2, true);
+    await expect(page.locator('#playRestore')).toHaveCount(0);
+    // still unsaved (the copy follows it), and Save takes it
+    await expect
+      .poll(() => copyPlays(a.userData).map((p) => p.split('|')[0]))
+      .toEqual([' moves="3" at="2"']);
+    await expect(page.locator('#stage')).toHaveAttribute('data-dirty', '1');
+    await menu(page, 'save');
+    await expect(page.locator('#stage')).toHaveAttribute('data-dirty', '0');
+    const saved = [
+      ...gunzipSync(readFileSync(file))
+        .toString('utf8')
+        .matchAll(/<play( [^>]*)>/g),
+    ].map((m) => m[1]);
+    expect(saved).toEqual([' moves="3" at="2"']);
+    // saved, the rescue copy the game wrote goes
+    await expect.poll(() => existsSync(join(a.userData, '__rescue.xmpuzzle'))).toBe(false);
+  } finally {
+    await a.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a game played while a sliding solve runs is sent, and the journal’s copy at its save point holds it', async () => {
+  test.setTimeout(120_000);
+  const a = await launch({ autosave: 1 });
+  const page = a.page;
+  try {
+    // the fifteen with two tiles swapped: searched far longer than the test
+    await openFixture(page, 'sliding/slide_swapped_fifteen.xmpuzzle');
+    await toSolver(page);
+    await page.click('#slvMode [data-m="dis"]');
+    await solverSettled(page);
+    await runButton(page, 'start');
+    await expect(page.locator('#leftS')).toHaveAttribute('data-state', 'assembling');
+    // a tile slid into the empty cell on the Play tab while the search runs
+    await toPlay(page);
+    const cells = await page
+      .locator('.pl-piece')
+      .evaluateAll((els) => els.map((e) => e.getAttribute('data-at') ?? ''));
+    expect(cells).toHaveLength(15);
+    let empty: number[] = [];
+    for (let x = 0; x < 4; x++) {
+      for (let y = 0; y < 4; y++) {
+        if (!cells.includes(`${String(x)},${String(y)},0`)) {
+          empty = [x, y];
+        }
+      }
+    }
+    const [ex = 0, ey = 0] = empty;
+    const dx = ex > 0 ? -1 : 1;
+    await drag(page, `${String(ex + dx)},${String(ey)},0`, [[-dx, 0]]);
+    await expectGame(page, 1, 1, false);
+    // accepted while solving: the engine holds it, and the run goes on
+    await engineHolds(page, 1, 1);
+    await expect(page.locator('#leftS')).toHaveAttribute('data-state', 'assembling');
+    // the journal's save point writes the copy, with the game
+    await expect
+      .poll(() => copyPlays(a.userData).map((p) => p.split('|')[0]), { timeout: 60_000 })
+      .toEqual([' moves="1" at="1"']);
+  } finally {
+    await a.close();
   }
 });
 

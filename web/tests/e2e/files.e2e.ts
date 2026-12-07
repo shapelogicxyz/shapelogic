@@ -53,11 +53,13 @@ import {
   engineCall,
   engines,
   FIXTURES,
+  killForOffer,
   launch,
   menu,
   menuItem,
   openFixture,
   readCallLog,
+  rescued,
   settled,
   windowCount,
 } from './app.ts';
@@ -111,27 +113,6 @@ async function closeTheWindow(page: Page): Promise<void> {
   });
 }
 
-/** Kills the app's engine and waits for the next one its host starts. */
-async function killEngine(page: Page): Promise<void> {
-  const main = appOf(page).process().pid ?? 0;
-  const [pid] = engines(main);
-  expect(pid).toBeDefined();
-  process.kill(pid ?? 0, 'SIGKILL');
-  await expect.poll(() => engines(main).some((p) => p !== pid), { timeout: 15_000 }).toBe(true);
-}
-
-/** Kills the engine and waits for the rescue copy's offer after its restart (newer than any shown). */
-async function killForOffer(page: Page): Promise<void> {
-  await page.evaluate(() => {
-    const shown = document.getElementById('rescueAsk');
-    if (shown !== null) {
-      shown.dataset.older = '1';
-    }
-  });
-  await killEngine(page);
-  await expect(page.locator('#rescueAsk:not([data-older])')).toBeVisible({ timeout: 15_000 });
-}
-
 /** Opens a puzzle file by File ▸ Open, changes its notes, and waits for the rescue copy. */
 async function editFile(page: Page, file: string, notes: string): Promise<void> {
   await answerDialogs(page, { open: file });
@@ -142,15 +123,6 @@ async function editFile(page: Page, file: string, notes: string): Promise<void> 
   await expect(page.locator('#stage')).toHaveAttribute('data-dirty', '1');
   await settled(page);
   await rescued(page);
-}
-
-/** Waits until the rescue copy holds the document's revision. */
-async function rescued(page: Page): Promise<number> {
-  const rev = (await docOf(page)).revision;
-  await expect(page.locator('#stage')).toHaveAttribute('data-rescued', String(rev), {
-    timeout: 10_000,
-  });
-  return rev;
 }
 
 /** The names New lists the grids by (the original's grid selector). */

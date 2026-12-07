@@ -254,7 +254,7 @@ TEST_CASE("document: a grid conversion carries the live games, which no file has
   CHECK(converted->playUnsaved());
 }
 
-// A push is allowed while a solve runs (decision 0039: Play is allowed
+// Setting a game is allowed while a solve runs (decision 0039: Play is allowed
 // then): the games are the document's map, never the problem the run
 // holds, and the writers wait for the run's end as they did.
 TEST_CASE("document: games set while a sliding solve runs leave the run alone",
