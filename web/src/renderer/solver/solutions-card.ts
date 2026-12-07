@@ -327,7 +327,7 @@ export class SolutionsCard {
     const half = live !== null ? ws.slideHalf : null;
     const g = ws.solves.peek(id)?.progress ?? null;
     const rewrite = active ? (g?.slideRewrite ?? null) : null;
-    return `<div class="slv-empty slv-perf" id="slvPerf">${performanceHtml(f, !active, elapsed, picking, phase, half, rewrite, g?.slideCarriedFrom ?? null)}</div>`;
+    return `<div class="slv-empty slv-perf" id="slvPerf">${performanceHtml(f, !active, elapsed, picking, phase, half, rewrite, ws.slideStorage)}</div>`;
   }
 
   /**

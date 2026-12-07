@@ -287,7 +287,7 @@ export class RunCard {
   private renderMode(): void {
     const ws = this.ws;
     const o = ws.options;
-    const { disabled } = normalize(o, null, ws.family, ws.canDisassemble);
+    const { disabled } = normalize(o, null, ws.family, ws.canDisassemble, ws.boardRelaxed);
     const dis = o.disassemble;
     if (ws.stacking) {
       // Find Solutions (updateSolverOptionCheckboxes; Just Levels is in the search options)
@@ -318,12 +318,18 @@ export class RunCard {
     const ws = this.ws;
     const o = ws.options;
     const lim = ws.limits;
-    const { disabled } = normalize(o, null, ws.family, ws.canDisassemble);
+    const { disabled } = normalize(o, null, ws.family, ws.canDisassemble, ws.boardRelaxed);
     const tip = (k: BoxName): string => (ws.stacking ? (STACKING_TIP[k] ?? TIP[k]) : TIP[k]);
     const sw = (k: BoxName): string =>
       `<div class="row2${isSub(k) ? ' sub' : ''}"><div class="t">${LABEL[k]}<small>${tip(k)}</small></div>${switchHtml({ on: o[k], off: disabled.has(k), tip: tip(k), data: { o: k } })}</div>`;
     // how many differ from the defaults (the settings dialog's Search Options)
-    const def = normalize(defaultsOf(ws.family), null, ws.family, ws.canDisassemble).options;
+    const def = normalize(
+      defaultsOf(ws.family),
+      null,
+      ws.family,
+      ws.canDisassemble,
+      ws.boardRelaxed,
+    ).options;
     const defLim = defaultLimits();
     const brick = !ws.sliding && !ws.stacking;
     // the card's boxes of the puzzle type, in the order it lists them (solver/boxes.ts)

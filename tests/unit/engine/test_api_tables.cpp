@@ -304,6 +304,8 @@ TEST_CASE("api tables: every Names table is the schema's enum", "[engine][api]")
       "sliding.json#/methods/sliding.resumeAdvice/result/properties/carryOn",
       // progressJson's slideRewrite: an end, from a number (convert_solve.cpp)
       "types.json#/$defs/SolveProgress/properties/slideRewrite/oneOf/0/properties/end",
+      // progressJson's slideParts: an end, from a number (convert_solve.cpp)
+      "types.json#/$defs/SolveProgress/properties/slideParts/oneOf/0/properties/end",
       // fitJson, progressJson's stopKind, slidePhaseJson and slideHalf, failureJson,
       // solutionRow (convert.cpp)
       "types.json#/$defs/FitStats/properties/verdict",

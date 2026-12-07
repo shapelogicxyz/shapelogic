@@ -120,11 +120,23 @@ export const BOXES = [
     def: false,
     setting: true,
   },
-  // for a puzzle with many pieces and moves, chosen by problem: no default to set
+  // the search type Relaxed (with optimized paths), chosen by problem: no
+  // default to set; grayed where the board has no relaxed puzzle
   {
-    name: 'efficiency',
+    name: 'relaxed',
     at: 'options',
     shows: ['sliding'],
+    stored: ['sliding'],
+    def: false,
+    setting: false,
+  },
+  // keeping only the newest moves from the first move, of a problem saved
+  // with Efficiency mode on (settings.ts's readOptions): not on the card;
+  // Settings ▸ Solver sets it for every new Solve (prefs.slideNewestOnly)
+  {
+    name: 'newestOnly',
+    at: 'options',
+    shows: [],
     stored: ['sliding'],
     def: false,
     setting: false,

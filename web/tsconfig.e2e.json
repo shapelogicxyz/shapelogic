@@ -13,8 +13,10 @@
     "tests/docs/**/*.ts",
     "tests/e2e/**/*.ts",
     "tests/challenge/**/*.ts",
+    "tests/unit/dom/**/*.ts",
     "tools/project-version.ts",
     "tools/build-demo.ts",
-    "src/renderer/env.d.ts"
+    "src/renderer/env.d.ts",
+    "src/renderer/assets.d.ts"
   ]
 }

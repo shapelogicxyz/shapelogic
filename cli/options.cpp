@@ -212,8 +212,8 @@ void usage(HelpKind kind) {
         "          many moves: with --nested-slides and --optimized-paths, a search\n"
         "          from both ends keeps a window of 3 levels (--slide-window 3), keys\n"
         "          a board of grid cells by its rank (--slide-ranked), searches its\n"
-        "          relaxed puzzle (--slide-relaxed) and makes each level in as many\n"
-        "          parts as the disk needs (--slide-parts 0); a --slide-window or\n"
+        "          relaxed puzzle (--slide-relaxed), its levels in as many parts as\n"
+        "          the disk needs, as every search's; a --slide-window or\n"
         "          --slide-parts given as well is kept. Far less disk and memory: a\n"
         "          solution of the relaxed puzzle may have a few more moves than the\n"
         "          fewest (the line \"relaxed:\" says how many at most). Without\n"
@@ -239,7 +239,11 @@ void usage(HelpKind kind) {
         "          the same number of moves (with --slide-relaxed see there). A\n"
         "          search from the start alone ignores it.\n"
         "          Its saved search is its own: the same command carries it on, in\n"
-        "          the half it stopped in when the ends had met.\n"
+        "          the half it stopped in when the ends had met. With 4 or more the\n"
+        "          oldest level is the window's edge: a repeat found there means\n"
+        "          older ones may go unseen (the moves found are still right, but a\n"
+        "          start with no solution might not end), and the line \"edge:\"\n"
+        "          says so (with --json \"windowEdge\", the count, 0 or more).\n"
         "  --slide-window-from-saved\n"
         "          with --slide-window N or --slide-efficiency: a search saved\n"
         "          without the option (from both\n"
@@ -282,6 +286,42 @@ void usage(HelpKind kind) {
         "          search with the window is made from (--slide-window-from-saved)\n"
         "          is kept, in this run and after it, for comparisons: nothing is\n"
         "          deleted. The search itself is the same either way.\n"
+        "  --slide-free-disk\n"
+        "          with --slide-window-from-saved (Free Disk and Continue): where the\n"
+        "          disk has no room for the switch beside the saved search that keeps\n"
+        "          every level, but has once what the switch never reads of it is\n"
+        "          gone, its state is written again naming only the levels the switch\n"
+        "          takes (\"cut\"), the rest of its files (its visited sets, its older\n"
+        "          levels, in an offload folder too) are deleted, then the switch is\n"
+        "          made; the line \"cut:\" says so. There is no way back to the saved\n"
+        "          search as it was, and only the switch carries a cut one on (a run\n"
+        "          stopped or killed after the cut is carried on by the same command).\n"
+        "          With room beside it, nothing is deleted; with too little room even\n"
+        "          so, nothing is deleted and the tool says why. Where the first level\n"
+        "          made as the relaxed puzzle's finds an arrangement in its guard\n"
+        "          (--slide-wall-extra), a cut search, which has no older levels to\n"
+        "          take along, is carried on as the board's own search with the window\n"
+        "          instead (the line \"board window:\" says why). Not with\n"
+        "          --slide-keep-saved. A search that keeps every level and stops\n"
+        "          for the disk says what this would do, with the switches to give\n"
+        "          (a window of 3 with --optimized-paths, of 4 for a full search,\n"
+        "          whose oldest level is watched: see --slide-window; with --json\n"
+        "          \"freeDisk\", and \"freeDiskRelaxed\" as the relaxed puzzle); so\n"
+        "          does --slide-carry-check.\n"
+        "  --slide-relaxed-from-window\n"
+        "          with --slide-window-from-saved and --slide-relaxed (or\n"
+        "          --slide-efficiency), on a board that has the relaxed puzzle: a\n"
+        "          search saved with the window and without --slide-relaxed (which\n"
+        "          the same options without this carry on as it is) is carried on as\n"
+        "          the relaxed puzzle's search, before a search saved keeping every\n"
+        "          level: each end's window levels are written again in the relaxed\n"
+        "          puzzle's keys (in one pass from ranked keys), and the first level\n"
+        "          made at each end is looked up in them alone. Only on a board with\n"
+        "          1 or 2 cells no block fills, where no first level has been found\n"
+        "          to come back further; with more, or a search whose ends have met,\n"
+        "          nothing is written and the tool says why. The moves where the ends\n"
+        "          meet are as with --slide-window-from-saved's relaxed switch; the\n"
+        "          saved search is deleted the same way (--slide-keep-saved keeps it).\n"
         "  --slide-wall-extra N\n"
         "          with --slide-window-from-saved, where a saved search is carried on\n"
         "          as the relaxed puzzle's: each end takes its window's levels and,\n"
@@ -336,17 +376,19 @@ void usage(HelpKind kind) {
         "          more than the fewest). Any other board or search runs as without it,\n"
         "          and --slide-trace says why. Its saved search is its own.\n"
         "  --slide-parts N\n"
-        "          make each level of the search in N passes (1 to 64; 1, the default,\n"
-        "          makes it at once): each pass works out the level's moves again\n"
-        "          and keeps the arrangements in its range of the keys, so the disk a\n"
-        "          level takes while it is made (several times the level, at once) is\n"
-        "          the level and about an Nth of the rest. The same levels and the\n"
-        "          same solution, in more time: about N times a level's moves. 0\n"
-        "          leaves it to the disk: a level is made at once while the disk has\n"
-        "          room for that, else in the fewest passes that fit (at most 8), and\n"
-        "          the search stops for the disk only when 8 do not fit. A saved\n"
-        "          search is carried on with any N. --slide-trace tells the passes of\n"
-        "          each level (\"parts N\") and what its making took of the disk.\n"
+        "          make each level of the search in N passes (1 to 64; 1 makes it at\n"
+        "          once): each pass works out the level's moves again and keeps the\n"
+        "          arrangements in its range of the keys, so the disk a level takes\n"
+        "          while it is made (several times the level, at once) is the level\n"
+        "          and about an Nth of the rest. The same levels and the same\n"
+        "          solution, in more time: about N times a level's moves. 0, the\n"
+        "          default, leaves it to the disk: a level is made at once while the\n"
+        "          disk has room for that, else in the fewest passes that fit (at\n"
+        "          most 8), and the search stops for the disk only when 8 do not fit\n"
+        "          (--progress tells such a level). A saved search is carried on\n"
+        "          with any N. --slide-trace tells the passes of each level\n"
+        "          (\"parts N\"), why the disk asked for them, and what its making\n"
+        "          took of the disk.\n"
         "  --slide-disk-gb N\n"
         "          the disk the search may take in its folder, in GB (in place of\n"
         "          SHAPELOGIC_SLIDE_DISK_GB; 0: half the free space, at most 200 GB)\n"
@@ -659,6 +701,10 @@ std::optional<int> parseArgs(int argc, char** argv, Options& o) {
       o.slideWindowFromSaved = true;
     } else if (a == "--slide-keep-saved") {
       o.slideKeepSaved = true;
+    } else if (a == "--slide-free-disk") {
+      o.slideFreeDisk = true;
+    } else if (a == "--slide-relaxed-from-window") {
+      o.slideRelaxedFromWindow = true;
     } else if (a == "--slide-carry-check") {
       o.slideCarryCheck = true;
       o.disassemble = true;
@@ -687,6 +733,7 @@ std::optional<int> parseArgs(int argc, char** argv, Options& o) {
     } else if (a == "--slide-trace") {
       o.slideTrace = true;
     } else if (a == "--slide-parts") {
+      o.slidePartsAsked = true;
       if (!hasValue || !parseCount(argv[i + 1], &o.slideParts) ||
           o.slideParts > sl::sliding::kSlideMaxParts) {
         std::fprintf(stderr, "shapelogic_cli: %s requires a number from 0 to %u\n", argv[i],

@@ -1,17 +1,34 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // Choose Search Type, Solve's question on a sliding board that fits a grid
-// (src/renderer/solver/search-type.ts): its words with nested slides and
-// without, and the options each choice sends.
+// (src/renderer/solver/search-type.ts): its words with nested slides on a
+// board with the relaxed puzzle, on one without, and without nested
+// slides, and the options each choice sends.
 
 import { describe, expect, it } from 'vitest';
 
-import { searchTypeText, withSearchType } from '../../src/renderer/solver/search-type.ts';
+import {
+  offersRelaxed,
+  searchTypeText,
+  withSearchType,
+} from '../../src/renderer/solver/search-type.ts';
+import type { SearchTypeBoard } from '../../src/renderer/solver/search-type.ts';
 import { DEFAULT_LIMITS, readOptions, solveOptions } from '../../src/renderer/solver/settings.ts';
 
+const board = (o: Partial<SearchTypeBoard> = {}): SearchTypeBoard => ({
+  grid: 9,
+  stops: 12345,
+  gridStops: 678,
+  nested: true,
+  relaxed: true,
+  relaxedWhy: null,
+  ...o,
+});
+
 describe('Choose Search Type', () => {
-  it('explains the three types with nested slides', () => {
-    const t = searchTypeText(9, 12345, 678, true);
+  it('explains the three types with nested slides on a board with the relaxed puzzle', () => {
+    expect(offersRelaxed(board())).toBe(true);
+    const t = searchTypeText(board());
     expect(t.startsWith('This board fits a 9-cell grid, so it can be searched three ways.')).toBe(
       true,
     );
@@ -20,53 +37,60 @@ describe('Choose Search Type', () => {
     );
     expect(t).toContain('Optimized Paths: every piece stops only on the grid');
     expect(t).toContain('(678 places)');
-    // how the types fit together: the mode is optimized paths in less disk,
-    // with the relaxed puzzle, switched to later from where a search is
     expect(t).toContain(
-      'Efficiency Mode: optimized paths stored in far less disk, for a puzzle whose every piece has a goal, with the relaxed puzzle for a little more depth.',
+      'Relaxed: optimized paths where a small piece alone in a cell of the grid may be anywhere in it',
     );
     expect(t).toContain('the note says how many at most');
+    expect(t).toContain('(Continue with Relaxed puzzle ticked), or at its disk stop.');
+    // the storage is no type
+    expect(t).toContain('keeps every move on disk while there is room');
+    expect(t).toContain('Settings ▸ Solver');
     expect(t).toContain(
-      'A search begun with Optimized Paths can be carried on in Efficiency mode later from where it is (Continue with Efficiency mode ticked), at little cost: so Efficiency mode is the one to start in only for a search expected to be very long. Once in it, a search cannot go back.',
+      'turn on Automatically use optimized paths in the Search Options: Relaxed puzzle there then says',
     );
-    expect(t).toContain('Automatically use optimized paths');
-    expect(t).not.toContain('needs Allow Nested Slides');
+    expect(t).not.toMatch(/Efficiency/);
   });
 
-  it('explains two, and why Efficiency mode is missing, without them', () => {
-    const t = searchTypeText(2, 40, 12, false);
-    expect(t.startsWith('This board fits a 2-cell grid, so it can be searched two ways.')).toBe(
+  it('explains two, and why Relaxed is missing', () => {
+    const none = board({ relaxed: false, relaxedWhy: 'the tables fit no key' });
+    expect(offersRelaxed(none)).toBe(false);
+    const t = searchTypeText(none);
+    expect(t.startsWith('This board fits a 9-cell grid, so it can be searched two ways.')).toBe(
       true,
     );
-    expect(t).not.toContain('Efficiency Mode:');
-    expect(t).not.toContain('carried on in Efficiency mode later');
     expect(t).toContain(
-      'Efficiency mode, for long searches that would fill the disk, needs Allow Nested Slides.',
+      'Relaxed is not offered: this board has no relaxed puzzle (the tables fit no key).',
     );
+    expect(t).not.toContain('Relaxed: optimized paths');
+    const flat = searchTypeText(board({ nested: false }));
+    expect(offersRelaxed(board({ nested: false }))).toBe(false);
+    expect(flat).toContain('two ways');
+    expect(flat).toContain('needs Allow Nested Slides.');
   });
 
   it('sends each choice’s options for that solve only', () => {
     const base = solveOptions(
-      readOptions({ nestedSlides: true, efficiency: true }, undefined, 'sliding'),
+      readOptions({ nestedSlides: true, relaxed: true }, undefined, 'sliding'),
       DEFAULT_LIMITS,
       'sliding',
     );
-    expect(base.sliding?.optimizedPaths).toBe(false);
-    expect(base.sliding?.efficiency).toBe(true);
+    expect(base.sliding).toMatchObject({ optimizedPaths: false, relaxed: true });
     const full = withSearchType(base, 'full');
     expect(full.sliding?.optimizedPaths).toBe(false);
     const optimized = withSearchType(base, 'optimized');
-    expect(optimized.sliding).toMatchObject({ optimizedPaths: true, efficiency: false });
-    const off = withSearchType(
-      { ...base, sliding: { ...base.sliding, efficiency: false } },
-      'efficiency',
+    expect(optimized.sliding).toMatchObject({ optimizedPaths: true, relaxed: false });
+    const relaxed = withSearchType(
+      { ...base, sliding: { ...base.sliding, relaxed: false } },
+      'relaxed',
     );
-    expect(off.sliding).toMatchObject({ optimizedPaths: true, efficiency: true });
-    expect(off.sliding?.windowFromSaved).toBeUndefined();
+    expect(relaxed.sliding).toMatchObject({ optimizedPaths: true, relaxed: true });
+    // the type alone: no storage, no switch
+    expect(relaxed.sliding?.windowFromSaved).toBeUndefined();
+    expect(relaxed.sliding?.efficiency).toBeUndefined();
     // the options given are left as they were
-    expect(base.sliding).toMatchObject({ optimizedPaths: false, efficiency: true });
+    expect(base.sliding).toMatchObject({ optimizedPaths: false, relaxed: true });
     // nothing for a solve that is not sliding
     const brick = solveOptions(readOptions({}), DEFAULT_LIMITS);
-    expect(withSearchType(brick, 'efficiency')).toBe(brick);
+    expect(withSearchType(brick, 'relaxed')).toBe(brick);
   });
 });

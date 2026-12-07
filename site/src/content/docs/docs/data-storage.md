@@ -20,34 +20,39 @@ memory and disk a search may take is set in **Settings ▸ Solver**: see
 
 For some puzzle types the solver can cut the disk a search needs
 drastically, by keeping less of it on disk without changing the answer.
-Most of these work without being asked for; the largest, Efficiency mode,
-is an option of the problem.
+Most of these work without being asked for; the largest, keeping only the
+newest moves, is offered when the disk fills.
 
-- **Only the newest moves until the two ends meet.** A sliding search with
-  **Efficiency mode** on searches from the start and from the goal at once,
-  and keeps only its newest three moves at each end on disk, not every move
-  it has made. When the two ends meet in the middle, it finds the path as
-  two much smaller searches: from the start to where they met, and from
-  there to the goal. On a long search this takes about a sixth of the disk,
-  so the search gets some 30 moves deeper on the same disk, and the
-  solution has the same number of moves. The price: a search that keeps
-  only its newest moves can't prove that a start has no solution. See
-  [Which search to use](/docs/puzzle-types/sliding/#which-search-to-use).
-- **Fewer older moves, worked out again.** Without Efficiency mode, a
-  sliding search keeps every move to trace the solution back at the end.
+- **Only the newest moves until the two ends meet.** When a sliding
+  search's disk fills, the Solver's **Cache Disk Full** offers **Free Disk
+  and Continue**: from there on the search keeps only its newest few moves
+  at each end on disk (it searches from the start and from the goal at
+  once), not every move it has made. **Keep only the newest moves from the
+  first move** (**Settings ▸ Solver**) does so from the start, for a search
+  known beforehand to be very long. When the two ends meet in the middle,
+  it finds the path as two much smaller searches: from the start to where
+  they met, and from there to the goal. On a long search this takes about a
+  sixth of the disk, so the search gets some 30 moves deeper on the same
+  disk, and the solution has the same number of moves. The price: a search
+  that keeps only its newest moves can't prove that a start has no
+  solution. See [When the disk fills](/docs/solver-tab/#when-the-disk-fills-free-disk-and-continue)
+  and [Which search to use](/docs/puzzle-types/sliding/#which-search-to-use).
+- **Fewer older moves, worked out again.** A sliding search that keeps
+  every move keeps them to trace the solution back at the end.
   Once those older moves take half of its disk space, or leave too little
   room for the next move, it keeps fewer of them and works out the missing
   ones again at the end, which takes longer but needs less disk.
 - **Smaller arrangements.** On a board made of a grid's cells, with blocks
   that fill whole cells and small pieces that sit in one cell each, a search
   with **Allow Nested Slides** and optimized paths numbers each arrangement
-  in 64 bits: half the memory and smaller files. Efficiency mode also lets
-  a small piece alone in a cell be anywhere in it (the *relaxed puzzle*),
-  so there are fewer arrangements to keep at all.
+  in 64 bits: half the memory and smaller files. The **Relaxed** search
+  type also lets a small piece alone in a cell be anywhere in it (the
+  *relaxed puzzle*), so there are fewer arrangements to keep at all; unlike
+  the rest of this list it may cost a few moves.
 - **Compressed files.** Every file a sliding search writes is compressed,
   about a third smaller.
-- **A move in passes.** When the disk is short, an Efficiency mode search
-  makes its next move in several passes instead of stopping.
+- **A move in passes.** When the disk is short, a sliding search makes its
+  next move in several passes instead of stopping: slower, the same moves.
 - **Levels worked out again (stacking).** The Panex Solver saves the levels
   of its search within **Stacking disk space**. Less disk never stops the
   search; finding the path at the end only takes longer.
@@ -89,7 +94,7 @@ application data folder:
 **Settings ▸ General ▸ Offload folder**, under the cache folder, picks a folder on another disk (a NAS or an
 external drive) for the older moves of the sliding searches, so that the
 cache folder's disk keeps its room for the moves a search is working on.
-A search that keeps every move (Efficiency mode off) moves there the moves
+A search that keeps every move moves there the moves
 it keeps only to trace its solution back, once they are 4 moves old: each is
 copied, checked, and then deleted from the cache folder. What the search
 compares against stays in the cache folder, so a network is fast enough: a
@@ -98,14 +103,16 @@ folder's disk is short of room, the search waits for the moves to catch up
 instead of stopping. At the end the solution is traced back through the
 moves there, which takes a few minutes over a network.
 
-With Efficiency mode a search keeps only its newest moves and reads them
-all at every move, so none goes there while the cache folder's disk has
-room. When that disk has no room for the next move, the search stops,
-saved, and the Solver offers to keep going with the offload folder: the
-older of those moves go there and are read there, and the search goes on,
-slower (about 1.5 to 2 times over a 1 Gb network share, little slower on a
-fast drive). **Use it when the cache disk is full** (**Settings ▸
-Solver**, shown once an offload folder is set) does so without asking.
+A search that keeps only its newest moves (after **Free Disk and
+Continue**, or with **Keep only the newest moves from the first move**)
+reads them all at every move, so none goes there while the cache folder's
+disk has room. When that disk has no room for the next move, the search
+stops, saved, and the Solver's **Cache Disk Full** offers **Keep Going
+(Slower)**: the older of those moves go there and are read there, and the
+search goes on, slower (about 1.5 to 2 times over a 1 Gb network share,
+little slower on a fast drive). **Use it when the cache disk is full**
+(**Settings ▸ Solver**, shown once an offload folder is set) does so
+without asking.
 
 - **Choose Folder…** makes a `ShapeLogic` folder in the folder you choose
   and checks at once that it can write there. A folder inside the cache
@@ -120,7 +127,6 @@ Solver**, shown once an offload folder is set) does so without asking.
 - How much it may take is set under **Solver ▸ Disk space**. **View ▸
   Manage Cache and Autosave Files** lists what it holds with the search it
   belongs to, and deletes them together.
-- Efficiency mode keeps no older moves, so it moves nothing there.
 - If the chosen folder can't be written when ShapeLogic starts (a disk that
   is not connected), ShapeLogic goes back to the default folder and tells
   you.

@@ -14,14 +14,17 @@
 // running). What else ShapeLogic leaves there is named too: a sliding
 // search of version 1.5 or earlier (`search-<key>`, never saved), and a
 // paused solve's import that stopped part way (`<folder>.import`), and a
-// search being carried on in Efficiency mode from one saved with it off
-// that stopped part way (`<folder>.making`). A problem's search kept with
-// Efficiency mode off beside its search in the mode is an item of its own,
-// so that it can be deleted alone (told by the signatures of their
-// `state.bin`), said to be deleted by itself once the new search has made
-// its first moves while the mode's state names it so (stage 6b of
-// docs/SLIDE-RELAXED-SWITCH-PLAN.md); a folder whose deletion so was cut
-// short (its `state.deleting`) is named as such. The
+// switch to newest moves only from a search that kept every level that
+// stopped part way (`<folder>.making`). The search a switch was made from,
+// kept beside the search it made (keeping only the newest moves, or as the
+// relaxed puzzle), is an item of its own, so that it can be deleted alone
+// (told by the signatures of their `state.bin`), said to be deleted by
+// itself once the new search has made its first moves while the new
+// search's state names it so (stage 6b of docs/SLIDE-RELAXED-SWITCH-PLAN.md);
+// a folder whose deletion so was cut short (its `state.deleting`) is named
+// as such. A search cut by Free Disk and Continue (BTSLSV10: docs/
+// PLAN_FINISHED/SLIDE-SWITCH-PLAN.md, item 2) is the problem's search, "being
+// switched": only the switch carries it on. The
 // solves' lock files are not listed (decision 0035: a solve removes those
 // nobody holds; only the system knows which are held), nor the files the
 // system's file browser writes. Anything else in the two folders is one
@@ -64,15 +67,15 @@ const IMPORT_NAME: Readonly<Record<'sliding' | 'stacking', RegExp>> = {
 };
 
 /**
- * The folder a paused sliding search kept with Efficiency mode off is
- * carried on into in Efficiency mode (core/shapelogic/solve/slide_saved.cpp,
+ * The folder a paused sliding search that kept every level is switched into
+ * to keep only its newest moves (core/shapelogic/solve/slide_saved.cpp,
  * convertToWindow), under the new search's name, until all its levels are in.
  */
 const MAKING_NAME = /^(slide-[0-9a-f]{16})\.making$/;
 
 /**
- * The signatures of a sliding search's state.bin (slide_saved.cpp) that are
- * Efficiency mode's: a window of levels (BTSLSV07 with some of its levels in
+ * The signatures of a sliding search's state.bin (slide_saved.cpp) that
+ * keep only the newest moves: a window of levels (BTSLSV07 with some of its levels in
  * the offload folder, decision 0054; BTSLSV08 carried on as the relaxed
  * puzzle's from a search that kept every level, or any window that still
  * has that search to delete: docs/SLIDE-RELAXED-SWITCH-PLAN.md), and the
@@ -85,13 +88,18 @@ const WINDOW_STATES = new Set(['BTSLSV03', 'BTSLSV07', 'BTSLSV08', ...MEETING_ST
 /** The states that can name a saved search still to be deleted (slide_saved.cpp's putSource). */
 const SOURCE_STATES = new Set(['BTSLSV08', 'BTSLSV09']);
 
+/** A search that kept every level cut by Free Disk and Continue (kStateMagicCut): only the switch carries it on. */
+const CUT_STATE = 'BTSLSV10';
+
 /**
  * The saved search a BTSLSV08 or BTSLSV09 state names as still to be
  * deleted, by its folder's name; null for none. The record is the last
  * thing in the state: a byte of 1, the search's key (its folder is
  * `slide-` and the key in sixteen hex digits), its ends' depths (two
  * 32-bit) and what it had visited (64-bit); once its deletion is begun a
- * byte of 2, and after those the bytes the deletion frees (64-bit). All in
+ * byte of 2, and after those the bytes the deletion frees (64-bit); for a
+ * saved search with a window (the later relaxed switch's) a byte of 3, or
+ * of 4 once begun, with its window (32-bit) after what it had visited. All in
  * the machine's order: little endian on every platform ShapeLogic builds
  * for. Read from its end, it is taken for one only when its key is that
  * of a folder beside it (`folders`), so a state without one is never read
@@ -101,6 +109,8 @@ export function sourceNamed(state: Uint8Array, folders: readonly string[]): stri
   for (const [flag, size] of [
     [1, 25],
     [2, 33],
+    [3, 29],
+    [4, 37],
   ] as const) {
     if (state.length < 8 + size) {
       continue;
@@ -279,23 +289,25 @@ interface Group {
   link: LinkRecord | null;
   /**
    * A search's leftover ShapeLogic knows: an older version's search, an
-   * import cut short, a carrying on in Efficiency mode cut short.
+   * import cut short, a switch to newest moves only cut short.
    */
   leftover?: 'older' | 'import' | 'making' | 'offloaded' | 'deleting';
   /** Its folders in offload folders (decision 0050): deleted with it, listed by name in its id. */
   offloaded?: string[];
   /**
-   * A sliding problem's saved searches, told apart once it was carried on in
-   * Efficiency mode: the mode's (`efficiency`), and the search kept with the
-   * mode off that it was made from (`kept`), each an item of its own.
+   * A sliding problem's saved searches, told apart once a switch carried it
+   * on: the search it made (`newest`, keeping only the newest moves), and
+   * the search it was made from (`kept`), each an item of its own.
    */
-  mode?: 'efficiency' | 'kept';
+  mode?: 'newest' | 'kept';
   /**
-   * The kept search, named by the mode's as still to be deleted: it goes by
-   * itself once the new search no longer needs it (stage 6b of
+   * The kept search, named by the new one as still to be deleted: it goes
+   * by itself once the new search no longer needs it (stage 6b of
    * docs/SLIDE-RELAXED-SWITCH-PLAN.md).
    */
   toDelete?: boolean;
+  /** A search cut by Free Disk and Continue among its folders (CUT_STATE): being switched. */
+  cut?: boolean;
 }
 
 const baseName = (path: string): string => path.split(/[\\/]/).pop() ?? path;
@@ -336,14 +348,14 @@ function named(g: Group): { title: string; about: string } {
     return {
       title: `Sliding search${of}${problem} being deleted`,
       about:
-        'A paused sliding search that kept every level, which the Efficiency mode search carried on from it was deleting by itself, no longer needing it, when that stopped part way (the app or the computer stopped). It is no saved search any more: nothing can carry it on. ShapeLogic finishes deleting it when the Efficiency mode search is next carried on, or when the solve ends; deleting it now is safe.',
+        'A paused sliding search that the search a switch carried on from it was deleting by itself, no longer needing it, when that stopped part way (the app or the computer stopped). It is no saved search any more: nothing can carry it on. ShapeLogic finishes deleting it when that search is next carried on, or when the solve ends; deleting it now is safe.',
     };
   }
   if (g.leftover === 'making') {
     return {
-      title: `Unfinished carrying on in Efficiency mode of a paused sliding solve${of}${problem}`,
+      title: `Unfinished switch to newest moves only of a paused sliding solve${of}${problem}`,
       about:
-        'A paused sliding search saved with Efficiency mode off was being carried on in Efficiency mode (Continue): its newest moves are put here first, and the folder takes the new search’s name once they are all in; this one was left when that stopped part way (the app or the computer stopped). The saved search it was made from is as it was. Nothing uses it; deleting it is safe, and ShapeLogic deletes it by itself at a start once nothing has changed it for a week.',
+        'A paused sliding search that kept every level was being switched to keeping only its newest moves (Continue): its newest moves are put here first, and the folder takes the new search’s name once they are all in; this one was left when that stopped part way (the app or the computer stopped). The saved search it was made from is as it was. Nothing uses it; deleting it is safe, and ShapeLogic deletes it by itself at a start once nothing has changed it for a week.',
     };
   }
   if (g.leftover === 'import') {
@@ -374,22 +386,28 @@ function named(g: Group): { title: string; about: string } {
         g.kind === 'sliding' && g.roots.length > 1
           ? ` It holds the searches of ${String(g.roots.length)} starts.`
           : '';
+      if (g.saved && g.cut === true) {
+        return {
+          title: `Paused sliding solve${of}${problem}, being switched`,
+          about: `A sliding search that kept every level, cut by Free Disk and Continue to the levels its switch to keeping only the newest moves takes (the rest were deleted to free the disk), with the search the switch makes once that has begun. Continue carries the switch on; it can no longer go on keeping every level, and Abort throws it away.${starts} Deleting it frees the space; the solve then starts again from the beginning.`,
+        };
+      }
       if (g.saved && g.mode === 'kept' && g.toDelete === true) {
         return {
-          title: `Paused sliding solve${of}${problem}, kept with Efficiency mode off, deleted by itself once the new search has made its first moves`,
-          about: `A sliding search saved with Efficiency mode off, which the solve was then carried on from in Efficiency mode (that search is an item of its own). It is deleted by itself once the new search has made its first moves (its first move at each end, or, where its two ends meet first, once the path through them is found), which frees its space. Until then Abort while the new search runs goes back to it, and Continue with Efficiency mode off carries it on if the new search was refused.${starts} Deleting it now frees the space at once and leaves the Efficiency mode search as it is, but Abort can then no longer go back to it.`,
+          title: `Paused sliding solve${of}${problem}, the search a switch was made from, deleted by itself once the new search has made its first moves`,
+          about: `The paused sliding search a switch carried the solve on from (to keeping only the newest moves, or as the relaxed puzzle); the search it made is an item of its own. It is deleted by itself once the new search has made its first moves (its first move at each end, or, where its two ends meet first, once the path through them is found), which frees its space. Until then Abort while the new search runs goes back to it, and Continue with the Relaxed puzzle box off carries it on if the new search was refused.${starts} Deleting it now frees the space at once and leaves the new search as it is, but Abort can then no longer go back to it.`,
         };
       }
       if (g.saved && g.mode === 'kept') {
         return {
-          title: `Paused sliding solve${of}${problem}, kept with Efficiency mode off`,
-          about: `A sliding search saved with Efficiency mode off, which the solve was then carried on from in Efficiency mode (that search is an item of its own). It is kept as it was: Continue with Efficiency mode off carries it on.${starts} Deleting it frees the space and leaves the Efficiency mode search as it is.`,
+          title: `Paused sliding solve${of}${problem}, kept with every level`,
+          about: `A sliding search that kept every level, which the solve was then carried on from keeping only its newest moves (that search is an item of its own). It is kept as it was: Continue with the Relaxed puzzle box off carries it on.${starts} Deleting it frees the space and leaves the other search as it is.`,
         };
       }
-      if (g.saved && g.mode === 'efficiency') {
+      if (g.saved && g.mode === 'newest') {
         return {
-          title: `Paused sliding solve${of}${problem}, in Efficiency mode`,
-          about: `A sliding search of Efficiency mode, saved when its solve was paused or stopped (Pause, a save, the crash recovery journal), so Continue carries it on where it was; the search with Efficiency mode off it was made from is an item of its own.${starts} Deleting it frees the space; the solve then starts that search again from the beginning.`,
+          title: `Paused sliding solve${of}${problem}, keeping only the newest moves`,
+          about: `A sliding search that keeps only its newest moves, saved when its solve was paused or stopped (Pause, a save, the crash recovery journal), so Continue carries it on where it was; the search that kept every level it was made from is an item of its own.${starts} Deleting it frees the space; the solve then starts that search again from the beginning.`,
         };
       }
       if (g.saved) {
@@ -479,11 +497,19 @@ async function searchGroups(
     groups.push({ kind: 'other', roots: other, saved: false, link: null });
   }
   if (kind === 'sliding') {
+    // a saved search with no link is an item of its own
+    const linked = new Set(byLink.values());
+    for (const g of groups) {
+      if (g.saved && g.kind === 'sliding' && !linked.has(g) && g.roots[0] !== undefined) {
+        g.cut = (await stateOf(g.roots[0]))?.sig === CUT_STATE;
+      }
+    }
     for (const g of [...byLink.values()]) {
-      const { kept, toDelete } = await keptBesideEfficiency(g.roots);
+      const { kept, toDelete, cut } = await keptBesideNewest(g.roots);
+      g.cut = cut;
       if (kept.length > 0) {
         g.roots = g.roots.filter((r) => !kept.includes(r));
-        g.mode = 'efficiency';
+        g.mode = 'newest';
         // the searches the mode's names as still to be deleted, and the others
         const going = kept.filter((r) => toDelete.includes(r));
         const staying = kept.filter((r) => !toDelete.includes(r));
@@ -493,7 +519,13 @@ async function searchGroups(
           [staying, false],
         ] as const) {
           if (roots.length > 0) {
-            groups.splice(at++, 0, { ...g, roots: [...roots], mode: 'kept', toDelete: deleting });
+            groups.splice(at++, 0, {
+              ...g,
+              roots: [...roots],
+              mode: 'kept',
+              toDelete: deleting,
+              cut: false,
+            });
           }
         }
       }
@@ -516,20 +548,23 @@ async function stateOf(
 }
 
 /**
- * Of one problem's saved sliding searches, those kept with Efficiency mode
- * off beside its searches in the mode (a window of levels, or the meeting
- * of its ends): none when it has no search in the mode. A search that keeps
- * every level is otherwise the search of a half of a path the mode makes
- * once its two ends met, which begins after the meeting is written and is
- * part of it. `toDelete`: those of them a search of the mode names as still
- * to be deleted (sourceNamed), which go by themselves.
+ * Of one problem's saved sliding searches, those that kept every level
+ * beside its searches that keep only the newest moves (a window of levels,
+ * or the meeting of its ends): none when it has no such search. A search
+ * that keeps every level is otherwise the search of a half of a path such a
+ * search makes once its two ends met, which begins after the meeting is
+ * written and is part of it; a search cut by Free Disk and Continue is the
+ * problem's search, being switched (`cut`), never kept beside. `toDelete`:
+ * those kept that a search keeping the newest moves names as still to be
+ * deleted (sourceNamed), which go by themselves.
  */
-async function keptBesideEfficiency(
+async function keptBesideNewest(
   roots: readonly string[],
-): Promise<{ kept: string[]; toDelete: string[] }> {
+): Promise<{ kept: string[]; toDelete: string[]; cut: boolean }> {
   const states = await Promise.all(roots.map((r) => stateOf(r)));
+  const cut = states.some((st) => st?.sig === CUT_STATE);
   if (!states.some((st) => st !== null && WINDOW_STATES.has(st.sig))) {
-    return { kept: [], toDelete: [] };
+    return { kept: [], toDelete: [], cut };
   }
   const meetings = states
     .filter((st) => st !== null && MEETING_STATES.has(st.sig))
@@ -540,6 +575,7 @@ async function keptBesideEfficiency(
       st !== null &&
       st !== undefined &&
       !WINDOW_STATES.has(st.sig) &&
+      st.sig !== CUT_STATE &&
       !meetings.some((met) => met <= st.time)
     );
   });
@@ -547,7 +583,7 @@ async function keptBesideEfficiency(
   const named = states.flatMap((st) =>
     st !== null && SOURCE_STATES.has(st.sig) ? [sourceNamed(st.bytes, names)] : [],
   );
-  return { kept, toDelete: kept.filter((r) => named.includes(basename(r))) };
+  return { kept, toDelete: kept.filter((r) => named.includes(basename(r))), cut };
 }
 
 /** The rescue copy's files (the copy, its record, their temporary files). */

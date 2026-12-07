@@ -1368,7 +1368,8 @@ def sliding_grid_advice(e):
     tray = e.call("sliding.addStartGoal", {"size": [4, 4]})["shape"]
     p = e.call("problem.create")["problem"]
     e.call("problem.setResult", {"problem": p, "shape": tray})
-    check(e.call("sliding.gridAdvice", {"problem": p}) == {"grid": 0, "stops": 0, "gridStops": 0},
+    check(e.call("sliding.gridAdvice", {"problem": p}) == {"grid": 0, "stops": 0, "gridStops": 0,
+                                                           "relaxed": False, "relaxedWhy": None},
           "no starts: no grid")
     for b, start, goal in zip(blocks, ([0, 1], [2, 1], [0, 3]), ([2, 3], [0, 3], [2, 1])):
         check(e.call("sliding.place", {"tray": tray, "problem": p, "piece": b, "at": start,
@@ -1377,13 +1378,17 @@ def sliding_grid_advice(e):
                                        "goal": True})["placed"], "a goal")
     a = e.call("sliding.gridAdvice", {"problem": p})
     # each block stops at 9 places on the empty board, 4 of them on the grid
-    check(a == {"grid": 2, "stops": 27, "gridStops": 12}, f"the advice {a}")
+    check({k: a[k] for k in ("grid", "stops", "gridStops")} == {"grid": 2, "stops": 27,
+                                                                "gridStops": 12},
+          f"the advice {a}")
+    # three blocks and no small piece: the relaxed puzzle is the board's own
+    check(a["relaxed"] is (a["relaxedWhy"] is None), f"relaxed or why {a}")
     check(e.call("document.get")["problems"][0]["slideGrid"] == 0, "no solve, no grid kept")
     e.fails("sliding.gridAdvice", {"problem": "p999"}, "not_found")
     # no paused solve, so no saved search to carry on from the start alone
     nested = {"disassemble": True, "sliding": {"nestedSlides": True, "optimizedPaths": True}}
     nothing = {"fromStartAlone": False, "savedAs": "none", "fullSaved": False, "carryOn": "none",
-               "carry": None}
+               "carry": None, "carryWhy": None}
     check(e.call("sliding.resumeAdvice", {"problem": p}) == nothing, "nothing paused")
     check(e.call("sliding.resumeAdvice", {"problem": p, "options": nested}) == nothing,
           "nothing paused, with nested slides on the grid")
@@ -1413,7 +1418,9 @@ def sliding_grid_advice(e):
         e.call("sliding.place", {"tray": tray, "problem": p, "piece": piece, "at": start, "goal": False})
         e.call("sliding.place", {"tray": tray, "problem": p, "piece": piece, "at": goal, "goal": True})
     check(e.call("sliding.tray", {"tray": tray, "problem": p})["error"] is None, "solvable")
-    check(e.call("sliding.gridAdvice", {"problem": p})["grid"] == 2, "a grid of 2")
+    a = e.call("sliding.gridAdvice", {"problem": p})
+    check(a["grid"] == 2, "a grid of 2")
+    check(a["relaxed"] is (a["relaxedWhy"] is None), f"relaxed or why {a}")
     start = len(e.events)
     e.call("solve.start", {"problem": p, "options": {"disassemble": True,
                                                      "sliding": {"optimizedPaths": True}}})
@@ -1450,14 +1457,19 @@ def sliding_resume_advice(e):
             snap = e.call("document.open", {"path": str(paused / "cup_and_blocks.xmpuzzle")})
             p = snap["problems"][0]["id"]
             check(snap["problems"][0]["slideGrid"] == 3, "the grid it was paused with")
-            check(e.call("sliding.resumeAdvice", {"problem": p, "options": nested}) ==
+            # (the switch to newest moves only would refuse it, and says why)
+            alone_why = (f"The saved search in {os.path.join(tmp, name)} cannot be carried on with "
+                         "a window of levels: it goes from the start alone, and a window needs a "
+                         "search from both ends. It is kept as it is.")
+            advice = e.call("sliding.resumeAdvice", {"problem": p, "options": nested})
+            check(advice ==
                   {"fromStartAlone": True, "savedAs": "full", "fullSaved": True, "carryOn": "none",
-                   "carry": None},
-                  "saved from the start alone")
+                   "carry": None, "carryWhy": alone_why},
+                  f"saved from the start alone {advice}")
             # not the search a solve without the grid looks for
             check(e.call("sliding.resumeAdvice", {"problem": p, "options": {"disassemble": True}}) ==
                   {"fromStartAlone": False, "savedAs": "none", "fullSaved": False, "carryOn": "none",
-                   "carry": None},
+                   "carry": None, "carryWhy": None},
                   "another search without optimized paths")
             # Efficiency mode: saved with it off; carried on in it, the search from
             # the start alone is refused (it needs one from both ends that keeps
@@ -1471,7 +1483,7 @@ def sliding_resume_advice(e):
             for options in (efficient, from_saved):
                 check(e.call("sliding.resumeAdvice", {"problem": p, "options": options}) ==
                       {"fromStartAlone": False, "savedAs": "full", "fullSaved": True,
-                       "carryOn": "none", "carry": None},
+                       "carryOn": "none", "carry": None, "carryWhy": alone_why},
                       f"saved with it off {options}")
             if not again:
                 start = len(e.events)
@@ -1480,10 +1492,9 @@ def sliding_resume_advice(e):
                       "refused, paused")
                 note = e.call("solve.status", {"problem": p})["note"]
                 check(note is not None and
-                      note.startswith("The paused search could not be carried on in Efficiency "
-                                      "mode.") and "There is no saved search of this start to carry on with a "
-                      "window of levels" in note and
-                      "turn Efficiency mode off, then Continue" in note, f"the note {note!r}")
+                      note.startswith("The paused search could not be switched.") and
+                      alone_why in note and
+                      "Continue it without the switch" in note, f"the note {note!r}")
                 check(os.listdir(tmp) == [name], "the saved search kept")
             start = len(e.events)
             e.call("solve.start" if again else "solve.continue", {"problem": p, "options": nested})
@@ -1493,7 +1504,7 @@ def sliding_resume_advice(e):
             check(not os.listdir(tmp), "no saved search left")
             check(e.call("sliding.resumeAdvice", {"problem": p, "options": nested}) ==
                   {"fromStartAlone": False, "savedAs": "none", "fullSaved": False, "carryOn": "none",
-                   "carry": None},
+                   "carry": None, "carryWhy": None},
                   "nothing paused any more")
             if again:
                 # solved again in Efficiency mode: the same moves, its halves told
@@ -1528,6 +1539,9 @@ def sliding_carried_on_as_relaxed(e):
     nested = {"disassemble": True, "sliding": {"nestedSlides": True, "optimizedPaths": True}}
     efficient = {"disassemble": True, "sliding": {**nested["sliding"], "efficiency": True}}
     from_saved = {"disassemble": True, "sliding": {**efficient["sliding"], "windowFromSaved": True}}
+    # Free Disk and Continue (docs/PLAN_FINISHED/SLIDE-SWITCH-PLAN.md): with
+    # room for the switch beside the saved search, the switch as without it
+    free_disk = {"disassemble": True, "sliding": {**from_saved["sliding"], "freeDisk": True}}
     with tempfile.TemporaryDirectory() as tmp:
         def tree():
             return sorted((os.path.relpath(os.path.join(d, n), tmp),
@@ -1535,6 +1549,9 @@ def sliding_carried_on_as_relaxed(e):
                           for d, dirs, files in os.walk(tmp) for n in dirs + files)
         try:
             p = e.call("document.open", {"path": str(heart)})["problems"][0]["id"]
+            # the board has the relaxed puzzle, told before any solve
+            grid = e.call("sliding.gridAdvice", {"problem": p})
+            check(grid["relaxed"] is True and grid["relaxedWhy"] is None, f"relaxed {grid}")
             # a budget of a few hundred bytes stops it once both ends have a
             # move (at a byte it stops before the goal end began: a search
             # from the start alone, which no window is made from)
@@ -1555,6 +1572,10 @@ def sliding_carried_on_as_relaxed(e):
             status = e.call("solve.status", {"problem": p})
             check(status["progress"]["slideCarriedFrom"] is None and
                   status["progress"]["slideFreed"] is None, "not carried on, nothing deleted")
+            # (paused: no level under way, in parts or at once)
+            check(status["progress"]["slideParts"] is None, "paused, no level made in parts")
+            # (no window of 4 levels or more: no edge to count)
+            check(status["progress"]["slideWindowEdge"] is None, "no window's edge")
             check(status["abortKeepsPaused"] is False, "paused: an abort throws it away")
             before = tree()
             full_bytes = sum(size for name, size, _ in before
@@ -1571,6 +1592,19 @@ def sliding_carried_on_as_relaxed(e):
                   carry.get("roomFree", 0) < carry.get("room", 0) and
                   "have to be written again in the relaxed puzzle's keys" in (carry.get("roomWhy") or ""),
                   f"the relaxed switch, no room for it {advice}")
+            # the disk stop tells Free Disk and Continue, each switch by its own
+            # room check: the relaxed one as Continue's plan of it does
+            stop = status["slideDiskStop"] or {}
+            told = stop.get("freeDiskRelaxed") or {}
+            own = stop.get("freeDisk") or {}
+            check(stop.get("byLimit") is True and told == carry.get("freeDisk") and
+                  all(f.get("helps") is (f.get("needBytes", 1) <= f.get("roomBytes", 0)) and
+                      (f.get("helps") or f.get("cuts")) for f in (told, own)) and
+                  # (a budget of a few hundred bytes: no room even with the cut)
+                  told.get("helps") is False and told.get("needBytes", 0) > told.get("roomBytes", 0) and
+                  # (optimized paths: Efficiency mode's window of 3, both)
+                  told.get("window") == 3 and own.get("window") == 3,
+                  f"Free Disk and Continue told at the stop {stop} {carry}")
             # the same whatever the options say of windowFromSaved, and none
             # where Efficiency mode plays no part (no nested slides)
             check(e.call("sliding.resumeAdvice", {"problem": p, "options": from_saved}) == advice,
@@ -1585,15 +1619,18 @@ def sliding_carried_on_as_relaxed(e):
                   roomy["carry"]["roomFree"] >= roomy["carry"]["room"] and
                   roomy["carry"]["from"] == carry.get("from"), f"room for it {roomy}")
             check(tree() == before, "nothing written by the advice")
+            check(roomy["carry"]["freeDisk"]["helps"] is True and
+                  roomy["carry"]["freeDisk"]["cuts"] is False, f"room beside it {roomy}")
             start = len(e.events)
-            e.call("solve.continue", {"problem": p, "options": from_saved})
+            e.call("solve.continue", {"problem": p, "options": free_disk})
             check(wait_state(e, p, ["paused", "finished", "error"], start) == "finished",
                   "carried on to its end")
             status = e.call("solve.status", {"problem": p})
             progress = status["progress"]
             check(progress["slideCarriedFrom"] == carry.get("from") and progress["slideRewrite"] is None,
                   f"carried on from the saved search's depths {progress['slideCarriedFrom']}")
-            check(progress["slideFreed"] == {"folder": os.path.join(tmp, saved[0]), "bytes": full_bytes}
+            check(progress["slideFreed"] == {"folder": os.path.join(tmp, saved[0]), "bytes": full_bytes,
+                                             "window": 0}
                   and full_bytes > 0, f"the saved search deleted, and told {progress['slideFreed']}")
             check(status["abortKeepsPaused"] is False, "finished: nothing to keep")
             check(e.call("sliding.resumeAdvice", {"problem": p, "options": nested})["fullSaved"] is False,
@@ -1615,6 +1652,190 @@ def sliding_carried_on_as_relaxed(e):
         finally:
             e.call("settings.set", {"slideFolder": was["slideFolder"], "slideDiskGB": was["slideDiskGB"],
                                     "searchMemoryGB": was["searchMemoryGB"]})
+
+
+def _stopped_by_disk(e, p, tmp, options, advice_options, wanted, budgets):
+    """Solves `p` with `options` on disk budgets of a few hundred bytes until
+    one pauses it with a search saved that resumeAdvice with `advice_options`
+    tells `wanted` of (carryOn); its advice. Each that does not is aborted."""
+    for budget in budgets:
+        e.call("settings.set", {"slideFolder": tmp, "slideDiskGB": budget, "searchMemoryGB": 1e-9})
+        start = len(e.events)
+        e.call("solve.start", {"problem": p, "options": options})
+        if wait_state(e, p, ["paused", "finished", "error"], start) != "paused":
+            # (through on this budget, or stopped before both ends began)
+            continue
+        advice = e.call("sliding.resumeAdvice", {"problem": p, "options": advice_options})
+        if advice["carryOn"] == wanted:
+            return advice
+        e.call("solve.abort", {"problem": p})
+    raise ContractError(f"no budget stopped it so that the switch is {wanted}")
+
+
+@test
+def sliding_switches_by_type_and_storage(e):
+    # The search type apart from its storage (docs/PLAN_FINISHED/SLIDE-SWITCH-
+    # PLAN.md, stage 6a): relaxed and newestOnly. Efficiency mode is the two
+    # together: Continue's advice is the same for both, and a search saved with
+    # the mode is carried on by them. At a disk stop, Free Disk and Continue
+    # that keeps the board's puzzle is newestOnly with windowFromSaved and
+    # freeDisk: told by the stop as by the advice, then carried on so to the
+    # path, the saved search deleted (slideFreed, window 0).
+    heart = FIXTURES / "sliding" / "slide_relaxed_heart.xmpuzzle"
+    was = e.call("settings.get")
+    nested = {"disassemble": True, "sliding": {"nestedSlides": True, "optimizedPaths": True}}
+    efficient = {"disassemble": True, "sliding": {**nested["sliding"], "efficiency": True}}
+    split = {"disassemble": True, "sliding": {**nested["sliding"], "relaxed": True, "newestOnly": True}}
+    newest = {"disassemble": True, "sliding": {**nested["sliding"], "newestOnly": True}}
+    own_switch = {"disassemble": True, "sliding": {**newest["sliding"], "windowFromSaved": True,
+                                                   "freeDisk": True}}
+    budgets = (3.5e-7, 3e-7, 4e-7, 2.5e-7, 4.5e-7)
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            p = e.call("document.open", {"path": str(heart)})["problems"][0]["id"]
+            relaxed_advice = _stopped_by_disk(e, p, tmp, nested, efficient, "relaxed", budgets)
+            check(e.call("sliding.resumeAdvice", {"problem": p, "options": split}) == relaxed_advice,
+                  "Efficiency mode's advice is the relaxed puzzle's with newest moves only")
+            advice = e.call("sliding.resumeAdvice", {"problem": p, "options": newest})
+            carry = advice["carry"] or {}
+            stop = e.call("solve.status", {"problem": p})["slideDiskStop"] or {}
+            check(advice["savedAs"] == "full" and advice["fullSaved"] is True and
+                  advice["carryOn"] == "linked" and advice["carryWhy"] is None and
+                  carry.get("window") == 0 and (carry.get("freeDisk") or {}).get("window") == 3 and
+                  stop.get("freeDisk") == carry.get("freeDisk") and
+                  stop.get("freeDiskRelaxed") == (relaxed_advice["carry"] or {}).get("freeDisk"),
+                  f"the board's own window, told as the stop tells it {advice} {stop}")
+            e.call("settings.set", {"slideDiskGB": 0, "searchMemoryGB": was["searchMemoryGB"]})
+            saved = os.listdir(tmp)
+            start = len(e.events)
+            e.call("solve.continue", {"problem": p, "options": own_switch})
+            check(wait_state(e, p, ["paused", "finished", "error"], start) == "finished",
+                  "Free Disk and Continue, the board's own window, to the path")
+            status = e.call("solve.status", {"problem": p})
+            freed = status["progress"]["slideFreed"] or {}
+            check(freed.get("folder") == os.path.join(tmp, saved[0]) and freed.get("window") == 0,
+                  f"the saved search deleted {freed}")
+            check("other search options" not in (status["note"] or ""), f"the note {status['note']!r}")
+            page = e.call("solution.page", {"problem": p})
+            check([r["moves"] for r in page["rows"]] == [3], f"the board's path {page['rows']}")
+            check(not os.listdir(tmp), "no saved search left")
+            # saved with Efficiency mode, carried on with the relaxed puzzle and
+            # newest moves only: the same search, nothing refused or made beside it
+            _stopped_by_disk(e, p, tmp, efficient, split, "none",
+                             (1e-7, 1.5e-7, 2e-7) + budgets)
+            advice = e.call("sliding.resumeAdvice", {"problem": p, "options": split})
+            check(advice["savedAs"] == "efficiency" and advice["carryWhy"] is None,
+                  f"saved with the mode, found by the two {advice}")
+            check(e.call("sliding.resumeAdvice", {"problem": p, "options": efficient}) == advice,
+                  "and told the same as the mode")
+            saved = os.listdir(tmp)
+            check(len(saved) == 1, f"the mode's search saved {saved}")
+            e.call("settings.set", {"slideDiskGB": 0, "searchMemoryGB": was["searchMemoryGB"]})
+            start = len(e.events)
+            e.call("solve.continue", {"problem": p, "options": split})
+            check(wait_state(e, p, ["paused", "finished", "error"], start) == "finished",
+                  "carried on by the two to the path")
+            note = e.call("solve.status", {"problem": p})["note"] or ""
+            check("other search options" not in note and "could not be carried on" not in note,
+                  f"the note {note!r}")
+            page = e.call("solution.page", {"problem": p})
+            check([r["moves"] for r in page["rows"]] == [3], f"the path {page['rows']}")
+            check(not os.listdir(tmp), "no saved search left")
+    finally:
+        e.call("settings.set", {"slideFolder": was["slideFolder"], "slideDiskGB": was["slideDiskGB"],
+                                "searchMemoryGB": was["searchMemoryGB"]})
+
+
+@test
+def sliding_full_search_window_of_four(e):
+    # A full search (no optimized paths) with nested slides from both ends,
+    # stopped by the disk: its stop offers Free Disk and Continue with a
+    # window of 4, which newestOnly with windowFromSaved and freeDisk makes
+    # (docs/PLAN_FINISHED/SLIDE-SWITCH-PLAN.md, answer 4): told by the advice as
+    # by the stop, carried on to the full search's 47 moves, the window's edge
+    # told (slideWindowEdge, its count 0).
+    nested_board = FIXTURES / "sliding" / "test_sliding_nested.xmpuzzle"
+    was = e.call("settings.get")
+    full = {"disassemble": True, "sliding": {"nestedSlides": True}}
+    newest = {"disassemble": True, "sliding": {"nestedSlides": True, "newestOnly": True}}
+    switch = {"disassemble": True, "sliding": {**newest["sliding"], "windowFromSaved": True,
+                                               "freeDisk": True}}
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            p = e.call("document.open", {"path": str(nested_board)})["problems"][0]["id"]
+            advice = _stopped_by_disk(e, p, tmp, full, newest, "linked", (3e-5, 2e-5, 5e-5))
+            carry = advice["carry"] or {}
+            stop = e.call("solve.status", {"problem": p})["slideDiskStop"] or {}
+            check((carry.get("freeDisk") or {}).get("window") == 4 and
+                  stop.get("freeDisk") == carry.get("freeDisk") and stop.get("freeDiskRelaxed") is None,
+                  f"the window of 4, told as the stop tells it {advice} {stop}")
+            e.call("settings.set", {"slideDiskGB": 0, "searchMemoryGB": was["searchMemoryGB"]})
+            start = len(e.events)
+            e.call("solve.continue", {"problem": p, "options": switch})
+            check(wait_state(e, p, ["paused", "finished", "error"], start) == "finished",
+                  "carried on with a window of 4 to the path")
+            edges = [x["params"]["progress"]["slideWindowEdge"] for x in e.events[start:]
+                     if x["method"] == "solve.progress" and x["params"]["problem"] == p]
+            check(any(x is not None for x in edges) and
+                  all(x is None or x == {"window": 4, "repeats": 0} for x in edges),
+                  f"the window's edge told {edges[-5:]}")
+            page = e.call("solution.page", {"problem": p})
+            check([r["moves"] for r in page["rows"]] == [47], f"the full search's moves {page['rows']}")
+            check(not os.listdir(tmp), "no saved search left")
+    finally:
+        e.call("settings.set", {"slideFolder": was["slideFolder"], "slideDiskGB": was["slideDiskGB"],
+                                "searchMemoryGB": was["searchMemoryGB"]})
+
+
+@test
+def sliding_relaxed_from_window(e):
+    # The later relaxed switch (docs/PLAN_FINISHED/SLIDE-SWITCH-PLAN.md, answer
+    # 2): a search with newest moves only of the heart (one or two empty
+    # cells), stopped by the disk, then Continue with the type changed to
+    # Relaxed (relaxed, relaxedFromWindow, windowFromSaved): told before
+    # (carryOn relaxed, its window 3), carried on as the relaxed puzzle's from
+    # its depths (slideCarriedFrom) to the path, the search it was made from
+    # deleted and told so (slideFreed, window 3; the note's words).
+    heart = FIXTURES / "sliding" / "slide_relaxed_heart.xmpuzzle"
+    was = e.call("settings.get")
+    newest = {"disassemble": True, "sliding": {"nestedSlides": True, "optimizedPaths": True,
+                                               "newestOnly": True}}
+    relaxed = {"disassemble": True, "sliding": {**newest["sliding"], "relaxed": True}}
+    switch = {"disassemble": True, "sliding": {**relaxed["sliding"], "windowFromSaved": True,
+                                               "relaxedFromWindow": True}}
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            p = e.call("document.open", {"path": str(heart)})["problems"][0]["id"]
+            advice = _stopped_by_disk(e, p, tmp, newest, switch, "relaxed",
+                                      (3.5e-7, 3e-7, 4e-7, 2.5e-7, 4.5e-7, 5e-7, 6e-7))
+            carry = advice["carry"] or {}
+            check(advice["savedAs"] == "window" and carry.get("window") == 3 and
+                  carry.get("levels", 0) >= 2 and carry.get("freeDisk") is None and
+                  advice["carryWhy"] is None,
+                  f"told before {advice}")
+            # (without relaxedFromWindow it would be carried on as it is)
+            plain = e.call("sliding.resumeAdvice", {"problem": p, "options": relaxed})
+            check(plain["carryOn"] == "none" and plain["savedAs"] == "window", f"as it is {plain}")
+            saved = os.listdir(tmp)
+            e.call("settings.set", {"slideDiskGB": 0, "searchMemoryGB": was["searchMemoryGB"]})
+            start = len(e.events)
+            e.call("solve.continue", {"problem": p, "options": switch})
+            check(wait_state(e, p, ["paused", "finished", "error"], start) == "finished",
+                  "carried on as the relaxed puzzle's to the path")
+            status = e.call("solve.status", {"problem": p})
+            progress = status["progress"]
+            freed = progress["slideFreed"] or {}
+            check(progress["slideCarriedFrom"] == carry.get("from") and
+                  freed.get("folder") == os.path.join(tmp, saved[0]) and freed.get("window") == 3,
+                  f"carried on from its depths, the search deleted {progress}")
+            check("The search that kept only its newest 3 levels at each end (" in (status["note"] or ""),
+                  f"the note {status['note']!r}")
+            page = e.call("solution.page", {"problem": p})
+            check([r["moves"] for r in page["rows"]] == [3], f"the board's path {page['rows']}")
+            check(not os.listdir(tmp), "no saved search left")
+    finally:
+        e.call("settings.set", {"slideFolder": was["slideFolder"], "slideDiskGB": was["slideDiskGB"],
+                                "searchMemoryGB": was["searchMemoryGB"]})
 
 
 @test
@@ -1670,6 +1891,9 @@ def sliding_disk_stop(e):
             check(stop is not None and stop["byLimit"] is True and stop["needBytes"] > 0 and
                   stop["freeBytes"] == 0 and isinstance(stop["offload"], bool) and stop["movableBytes"] >= 0,
                   f"the stop {stop}")
+            # (no nested slides: no switch to newest moves only)
+            check(stop["freeDisk"] is None and stop["freeDiskRelaxed"] is None,
+                  f"no Free Disk and Continue {stop}")
             check(st["note"] is not None and "its next move needs about" in st["note"], f"the note {st['note']!r}")
             e.call("solve.abort", {"problem": p})
             check(e.call("solve.status", {"problem": p})["slideDiskStop"] is None, "none once aborted")

@@ -3,42 +3,45 @@
 // The Solver's questions and notes around a run (cleanup item 13.2): a
 // sliding or stacking run's note at its end, with Full Search after
 // optimized paths found nothing (decision 0029); at Solve, the search type
-// (full, optimized paths, Efficiency mode); at Continue, the mode the paused search was saved in
-// (Efficiency mode), whether to carry one saved with it off on in it (as
-// the relaxed puzzle where the board has one, carry-text.ts), and
-// whether to carry on a search an earlier version saved from the start
-// alone (decision 0033); after a run's end,
+// (full, optimized paths, Relaxed: search-type.ts); at Continue, the storage
+// the paused search was saved in (every level, or only its newest moves),
+// whether to carry one on as the relaxed puzzle when the type was changed
+// to Relaxed (switch-offer.ts), and whether to carry on a search an earlier
+// version saved from the start alone (decision 0033); after a run's end,
 // what to do when the cache folder cannot be written (decision 0028); and
 // when a sliding search stopped because its next move does not fit the
-// cache disk, at the stop's note and at Continue, whether to keep going
-// with the offload folder (decision 0054).
+// cache disk ("Cache Disk Full", at the stop's note and at Continue), how
+// to go on: with the offload folder (decision 0054), or by Free Disk and
+// Continue, keeping the type or as the relaxed puzzle
+// (docs/PLAN_FINISHED/SLIDE-SWITCH-PLAN.md), asked, or made by itself as
+// Settings ▸ Solver's "When the disk fills" says.
 // What an answer does (a new run, Continue, Abort) is the workspace's,
 // through `RunQuestionsHost`.
 
-import type { SolveOptions } from '../../engine/api.generated.ts';
+import type { SlideFreeDisk, SolveOptions } from '../../engine/api.generated.ts';
 import { EngineError } from '../../engine/errors.ts';
 import type { Store } from '../state/store.ts';
 import { askChoice, tell, VIEW_LOGS } from '../shell/dialog.ts';
 import type { DialogButton } from '../shell/dialog.ts';
 import { prefs } from '../shell/prefs.ts';
-import {
-  chooseCacheFolder,
-  chooseOffloadFolder,
-  openSettings,
-  useCacheFreeSpace,
-  useOffloadWhenFull,
-} from '../shell/settings.ts';
+import { chooseCacheFolder, chooseOffloadFolder, useOffloadWhenFull } from '../shell/settings.ts';
 import { flash, reportError } from '../shell/status.ts';
-import { backToKept, carryButtons, carryQuestion, noteWithAdvice } from './carry-text.ts';
+import { noteWithAdvice } from './carry-text.ts';
 import type { ResumeAdvice } from './carry-text.ts';
-import { LABEL } from './option-text.ts';
-import { offloadOfferText } from './offload-offer.ts';
 import type { OffloadPlace, SlideDiskStop } from './offload-offer.ts';
 import { noteIsTrouble } from './problem-note.ts';
-import { searchTypeText } from './search-type.ts';
+import { offersRelaxed, searchTypeText } from './search-type.ts';
 import type { SearchType } from './search-type.ts';
-import { continueMode, withEfficiency } from './settings.ts';
+import { freeDiskOptions, withRelaxed, withStorage } from './settings.ts';
 import type { Family } from './settings.ts';
+import {
+  relaxedOffer,
+  switchButtons,
+  switchByItself,
+  switchText,
+  switchTitle,
+} from './switch-offer.ts';
+import type { SwitchOffer } from './switch-offer.ts';
 
 /** What the questions read of the workspace, and the runs an answer starts. */
 export interface RunQuestionsHost {
@@ -54,8 +57,26 @@ export interface RunQuestionsHost {
   searchFully(problem: string): Promise<void>;
   /** Continue the problem's paused solve with the options it was started with. */
   carryOn(problem: string): Promise<void>;
+  /** The options the problem's run was started with (the workspace's launchOptions). */
+  optionsOf(problem: string): SolveOptions;
+  /** Continue the problem's paused solve with these options. */
+  carryOnWith(problem: string, options: SolveOptions): Promise<void>;
+  /** Stores the problem's Relaxed puzzle box (the type a switch as the relaxed puzzle makes). */
+  setRelaxed(problem: string, on: boolean): Promise<void>;
   /** Abort the problem's solve. */
   abortSolve(problem: string): Promise<void>;
+  /** What the cache folder's disk has free now, in bytes; null when not known (the demo). */
+  diskFree(): Promise<number | null>;
+}
+
+/** Free Disk and Continue's offers at Continue, read again, and the options they go from. */
+interface FreshOffers {
+  /** The run's options with the type its saved search has (the board's own where the box was ticked since). */
+  base: SolveOptions;
+  keep: SlideFreeDisk | null;
+  relaxed: SlideFreeDisk | null;
+  /** The cache folder's disk free now, for a stop held by the free space. */
+  freeNow?: number;
 }
 
 /** The questions and notes of the Solver's runs. */
@@ -88,9 +109,19 @@ export class RunQuestions {
         return;
       }
       if (this.host.family() === 'sliding') {
-        // stopped before a move the cache disk has no room for (decision 0054)
-        if (st.slideDiskStop?.offload === true && st.state === 'paused') {
-          await this.offerOffload(problem, st.note, st.slideDiskStop, 'note');
+        // stopped before a move the cache disk has no room for: the offload
+        // folder (decision 0054) and Free Disk and Continue
+        if (
+          st.slideDiskStop !== null &&
+          st.state === 'paused' &&
+          (await this.offerSwitch(
+            problem,
+            st.note,
+            st.slideDiskStop,
+            st.progress.searchDepth,
+            'note',
+          )) !== false
+        ) {
           return;
         }
         const p = await store.engine.call('problem.get', { problem });
@@ -112,64 +143,95 @@ export class RunQuestions {
 
   /**
    * A sliding search stopped, saved, because its next move does not fit the
-   * cache disk, and the offload folder would let it go on (solve.status's
-   * slideDiskStop, decision 0054): keep going with it (the folder chosen
-   * first when none is set; slideOffloadWhenFull turned on), or stop. At
-   * the note a yes continues the solve; at Continue (`at` 'continue') it
-   * answers true, a plain Continue false, Cancel null.
+   * cache disk (solve.status's slideDiskStop): "Cache Disk Full"
+   * (switch-offer.ts), with Keep Going (Slower) where the offload folder
+   * would let it go on (decision 0054: the folder chosen first when none is
+   * set, slideOffloadWhenFull turned on; at Continue only while the search
+   * does not use it already), Free Disk and Continue where the stop offers
+   * it (freeDisk, keeping the type) and as the relaxed puzzle
+   * (freeDiskRelaxed, which ticks the Relaxed puzzle box), or Pause (the
+   * solve left paused; key `stop`); each button a row with its description
+   * beside it. At Continue the switches' room and the disk's free space are
+   * read again (freshOffers): the stop's were of the stop. At the
+   * note (`at` 'note') an answer that goes on continues the solve, and with
+   * Settings ▸ Solver's "When the disk fills: Switch by itself" the default
+   * switch is made without asking where it has room; false when nothing is
+   * offered (the note is the caller's to tell). At Continue: the options
+   * of a switch chosen, true for the offload folder (Continue goes on as
+   * ever), 'asIs' for a plain Continue, false when nothing is offered (no
+   * question asked), null when canceled.
    */
-  async offerOffload(
+  async offerSwitch(
     problem: string,
     note: string | null,
     stop: SlideDiskStop,
+    move: number,
     at: 'note' | 'continue',
-  ): Promise<boolean | null> {
+    options?: SolveOptions,
+  ): Promise<SolveOptions | boolean | 'asIs' | null> {
     const gen = this.host.store.generation;
-    const info = await window.slApp.offloadFolder();
-    // (the demo has no offload folder: nothing to offer)
-    if (info === null) {
-      if (at === 'note' && note !== null) {
-        tell(note, noteIsTrouble(note));
-      }
-      return false;
-    }
+    // (the demo has no offload folder: nothing of it to offer)
+    const info = stop.offload ? await window.slApp.offloadFolder() : null;
+    const offloadOffered =
+      info !== null && (at === 'note' || !prefs.slideOffloadWhenFull || info.folder === null);
+    const folder = info?.folder ?? null;
     const place: OffloadPlace | null =
-      info.folder === null ? null : { folder: info.folder, free: info.use?.free ?? null };
-    const text = `${note === null ? '' : `${note}\n\n`}${offloadOfferText(stop, place)}`;
-    const keep = {
-      key: 'offload',
-      label: place === null ? 'Choose Offload Folder…' : 'Keep Going (Slower)',
-      kind: 'pri' as const,
-      default: true,
-      tip:
-        place === null
-          ? 'Choose a folder on another disk, then keep going with the older moves there'
-          : 'Keep going with the older moves in the offload folder',
-    };
-    const k = await askChoice(
-      'offloadOffer',
-      'Cache Disk Full',
-      text,
-      at === 'note'
-        ? [
-            {
-              key: 'stop',
-              label: 'Stop',
-              tip: 'Leave the solve paused: free some disk space, then Continue',
-            },
-            keep,
-          ]
-        : [
-            { key: 'cancel', label: 'Cancel', tip: 'Leave the solve paused' },
-            { key: 'plain', label: 'Continue', tip: 'Continue without the offload folder' },
-            keep,
-          ],
-    );
+      folder === null ? null : { folder, free: info?.use?.free ?? null };
+    const run = (): SolveOptions => options ?? this.host.optionsOf(problem);
+    // at Continue the stop's offers and room are of the stop: read again
+    // (the user may have freed disk or raised the limit since)
+    const fresh: FreshOffers =
+      at === 'continue'
+        ? await this.freshOffers(problem, run(), stop)
+        : { base: run(), keep: stop.freeDisk, relaxed: stop.freeDiskRelaxed };
     if (gen !== this.host.store.generation) {
       return null;
     }
+    const offer: SwitchOffer = {
+      at,
+      stop,
+      ...(offloadOffered ? { offload: place } : {}),
+      keep: fresh.keep,
+      relaxed: fresh.relaxed,
+      move,
+      ...(fresh.freeNow === undefined ? {} : { freeNow: fresh.freeNow }),
+    };
+    if (!offloadOffered && offer.keep === null && offer.relaxed === null) {
+      return false;
+    }
+    const byItself = prefs.slideWhenFull === 'Switch by itself' ? switchByItself(offer) : null;
+    let k: string | null = byItself;
+    if (k === null) {
+      const text = `${note === null ? '' : `${note}\n\n`}${switchText(offer)}`;
+      k = await askChoice('diskFull', switchTitle(offer), text, switchButtons(offer));
+    } else {
+      flash(
+        `The cache disk is full: going on from move ${move.toLocaleString('en-US')} keeping only the newest moves${k === 'freeDiskRelaxed' ? ', as the relaxed puzzle' : ''} (Settings ▸ Solver ▸ When the disk fills)`,
+        6000,
+      );
+    }
+    if (gen !== this.host.store.generation) {
+      return null;
+    }
+    if (k === 'freeDisk' || k === 'freeDiskRelaxed') {
+      const relaxed = k === 'freeDiskRelaxed';
+      const o = freeDiskOptions(fresh.base, relaxed);
+      // the type the switch makes is the problem's from now on: its later
+      // Continue finds the search by it (Free Disk and Continue of the
+      // board's own search, the box ticked since, ticks it off again)
+      if (relaxed || (run().sliding?.relaxed === true && fresh.base.sliding?.relaxed !== true)) {
+        await this.host.setRelaxed(problem, relaxed);
+      }
+      if (at === 'continue') {
+        return o;
+      }
+      if (!this.host.calling()) {
+        await this.host.carryOnWith(problem, o);
+      }
+      return true;
+    }
     if (k !== 'offload') {
-      return k === 'plain' ? false : null;
+      return at === 'note' ? true : k === 'plain' ? 'asIs' : null;
     }
     if (place === null && !(await chooseOffloadFolder())) {
       return null;
@@ -184,6 +246,47 @@ export class RunQuestions {
       await this.host.carryOn(problem);
     }
     return true;
+  }
+
+  /**
+   * Free Disk and Continue's offers at Continue of a solve paused at its
+   * disk stop, read again from sliding.resumeAdvice (its carry.freeDisk, by
+   * the switch's own room check), not the stop's, which were worked out at
+   * the stop: keeping the type, and as the relaxed puzzle where the stop
+   * offered it; a switch resumeAdvice no longer makes is not offered, and
+   * where it cannot be read the stop's offer stays. The options go from the
+   * saved search's type: the board's own where the Relaxed puzzle box was
+   * ticked since (resumeAdvice of the options with it off finds that
+   * search). For a stop held by the free space, the disk's free space now.
+   */
+  private async freshOffers(
+    problem: string,
+    options: SolveOptions,
+    stop: SlideDiskStop,
+  ): Promise<FreshOffers> {
+    const advise = (o: SolveOptions): Promise<ResumeAdvice | null> =>
+      this.host.store.engine
+        .call('sliding.resumeAdvice', { problem, options: o })
+        .catch(() => null);
+    let base = options;
+    if (options.sliding?.relaxed === true) {
+      const own = await advise(withRelaxed(options, false));
+      if (own?.savedAs === 'full' || own?.savedAs === 'cut') {
+        base = withRelaxed(options, false);
+      }
+    }
+    const offerOf = (a: ResumeAdvice | null, was: SlideFreeDisk | null): SlideFreeDisk | null =>
+      a === null ? was : a.carryOn === 'none' ? null : (a.carry?.freeDisk ?? was);
+    const keep =
+      stop.freeDisk === null
+        ? null
+        : offerOf(await advise(freeDiskOptions(base, false)), stop.freeDisk);
+    const relaxed =
+      stop.freeDiskRelaxed === null || base.sliding?.relaxed === true
+        ? stop.freeDiskRelaxed
+        : offerOf(await advise(freeDiskOptions(base, true)), stop.freeDiskRelaxed);
+    const free = stop.byLimit ? null : await this.host.diskFree().catch(() => null);
+    return { base, keep, relaxed, ...(free === null ? {} : { freeNow: free }) };
   }
 
   /**
@@ -211,34 +314,46 @@ export class RunQuestions {
   /**
    * Continue on a sliding puzzle (sliding.resumeAdvice): the options the
    * paused search goes on with, or null when a question was canceled or
-   * dismissed (the solve stays paused). A paused search goes on in the mode
-   * it was saved in: Efficiency mode on or off as its saved search was made,
-   * whatever the box says now. One saved with the mode off, Continue with
-   * the box on, asks whether to carry it on in the mode (windowFromSaved:
-   * made from the saved search, as the relaxed puzzle where the board has
-   * one, the saved search deleted by the new search once it no longer
-   * needs it: askEfficiency) or as it was; not one an earlier version saved
-   * from the start alone, which the mode cannot take up. One of the mode
-   * whose path was refused with that saved search still beside it (its
-   * note says so) goes back to that one with the box off. And a search an
-   * earlier version saved from the start alone, where a new search would go
-   * from both ends (decision 0033), asks whether to carry it on so, saying
-   * that Abort, then Solve, uses the far faster search.
+   * dismissed (the solve stays paused). Paused at its disk stop, "Cache
+   * Disk Full" is asked first (offerSwitch). A paused search goes on in the
+   * storage it was saved in, whatever the setting of a new Solve says
+   * (savedAs): only its newest moves (efficiency), every level (full), or,
+   * cut by Free Disk and Continue, by that switch alone (cut). The type is
+   * the options': a search of the board's own puzzle with the Relaxed puzzle
+   * box ticked since (a full search of it, or one keeping its newest moves:
+   * savedAs window) asks whether to carry it on as the relaxed puzzle (the
+   * switch from every level, or the later relaxed switch, refused with why
+   * where it does not apply) or as it was. And a search an earlier version
+   * saved from the start alone, where a new search would go from both ends
+   * (decision 0033), asks whether to carry it on so, saying that Abort, then
+   * Solve, uses the far faster search. One question at most: once "Cache
+   * Disk Full" was answered with a plain Continue, the search goes on as it
+   * was saved, with nothing more asked (the Relaxed puzzle box ticked off
+   * again where the switch would have asked, as Continue as It Was does).
    */
   async askContinue(problem: string, options: SolveOptions): Promise<SolveOptions | null> {
-    // paused because the next move did not fit the cache disk, and the
-    // offload folder is not used for it yet: offered first (decision 0054)
-    let note: string | null = null;
+    let move = 0;
+    // a question was answered already: Continue asks no second one
+    let asked = false;
     try {
       const st = await this.host.store.engine.call('solve.status', { problem });
-      note = st.note;
-      const info = st.slideDiskStop?.offload === true ? await window.slApp.offloadFolder() : null;
-      if (
-        st.slideDiskStop?.offload === true &&
-        (!prefs.slideOffloadWhenFull || info?.folder === null)
-      ) {
-        if ((await this.offerOffload(problem, null, st.slideDiskStop, 'continue')) === null) {
+      move = st.progress.searchDepth;
+      if (st.slideDiskStop !== null) {
+        const r = await this.offerSwitch(
+          problem,
+          null,
+          st.slideDiskStop,
+          move,
+          'continue',
+          options,
+        );
+        if (r === null) {
           return null;
+        }
+        if (r === 'asIs') {
+          asked = true;
+        } else if (typeof r !== 'boolean') {
+          return r;
         }
       }
     } catch (e) {
@@ -253,67 +368,64 @@ export class RunQuestions {
           reportError(e, 'The saved search could not be looked at');
           return null;
         });
-    let advice = await advise(options);
+    const advice = await advise(options);
     if (advice === null) {
       return options;
     }
+    const relaxedNow = options.sliding?.relaxed === true;
     let o = options;
-    // (the mode plays a part only with nested slides, which solveOptions
-    // asks of it, and on a grid: optimized paths)
-    const boxOn = options.sliding?.efficiency === true && options.sliding.optimizedPaths === true;
-    const mode = continueMode(advice.savedAs, boxOn);
-    // a search of the mode refused at its meeting while the search that kept
-    // every level it was made from is still there (its note says so, and
-    // the engine that it is saved): with the box off that one is carried
-    // on, as the engine allows
-    const toKept = backToKept(mode, boxOn, note, advice);
-    if (toKept) {
-      o = withEfficiency(options, false);
-      flash(
-        `Carried on with ${LABEL.efficiency} off: the paused search that kept every level`,
-        4000,
-      );
-    } else if (mode === 'efficiency' || mode === 'window') {
-      o = withEfficiency(options, true, mode === 'window');
-    } else if (mode === 'off' || mode === 'ask') {
-      o = withEfficiency(options, false);
-    }
-    if (mode === 'ask') {
-      // not a search an earlier version saved from the start alone: the
-      // mode takes up only one from both ends
-      const off = await advise(o);
-      if (off === null) {
-        return o;
-      }
-      advice = off;
-      if (!off.fromStartAlone) {
-        const inMode = await this.askEfficiency(off, () => advise(o));
-        if (inMode === null) {
+    switch (advice.savedAs) {
+      case 'efficiency':
+        o = withStorage(options, 'newest');
+        break;
+      case 'cut':
+        o = withStorage(options, 'switch');
+        break;
+      case 'window': {
+        // the board's own search keeping its newest moves, the box ticked
+        // since: as it was, or the later relaxed switch
+        const r = asked
+          ? await this.asItWas(problem, options, 'window')
+          : await this.askRelaxed(problem, options, 'window', move, advise);
+        if (r === null) {
           return null;
         }
-        if (inMode) {
-          o = withEfficiency(options, true, true);
-        }
+        o = r;
+        break;
       }
+      case 'full': {
+        // of the board's own puzzle, the box ticked since (its advice with
+        // the box off finds it too), or of the relaxed puzzle from the first
+        // move
+        // (one an earlier version saved from the start alone no switch takes up)
+        const own = relaxedNow ? await advise(withRelaxed(options, false)) : null;
+        if (own?.savedAs === 'full' && own.fromStartAlone) {
+          o = withStorage(withRelaxed(options, false), 'full');
+        } else if (own?.savedAs === 'full') {
+          const r = asked
+            ? await this.asItWas(problem, options, 'full')
+            : await this.askRelaxed(problem, options, 'full', move, advise);
+          if (r === null) {
+            return null;
+          }
+          o = r;
+        } else {
+          o = withStorage(options, 'full');
+        }
+        break;
+      }
+      case 'none':
+        break;
     }
-    if (
-      !toKept &&
-      o.sliding?.efficiency !== options.sliding?.efficiency &&
-      advice.savedAs !== 'full'
-    ) {
-      flash(
-        `Carried on with ${LABEL.efficiency} ${o.sliding?.efficiency === true ? 'on' : 'off'}, as the paused search was saved`,
-        4000,
-      );
-    }
-    if (o !== options && advice.savedAs !== 'full') {
+    let last = advice;
+    if (o !== options && advice.savedAs !== 'none') {
       const again = await advise(o);
       if (again === null) {
         return o;
       }
-      advice = again;
+      last = again;
     }
-    if (!advice.fromStartAlone) {
+    if (!last.fromStartAlone || asked) {
       return o;
     }
     const k = await askChoice(
@@ -339,58 +451,85 @@ export class RunQuestions {
   }
 
   /**
-   * Continue with Efficiency mode on, of a search saved with it off
-   * (docs/SLIDE-RELAXED-SWITCH-PLAN.md, stage 7): what the mode would make
-   * of it, from resumeAdvice's carryOn and carry (`first`; `again` asks
-   * once more): true to carry it on in the mode, false to carry it on as it
-   * was, null when canceled. With no room for the levels it writes again,
-   * the mode is grayed and, where the disk has the room, Use Free Space
-   * holds the cache disk by the free space left and asks again, or Disk
-   * Settings… opens the disk's settings.
+   * Continue with the type changed to Relaxed, of a paused search of the
+   * board's own puzzle (`from`: one that keeps every level, or one keeping
+   * its newest moves): "Continue as the Relaxed Puzzle?" (switch-offer.ts),
+   * from resumeAdvice of the switch (Free Disk and Continue as Relaxed; the
+   * later relaxed switch, relaxedFromWindow, refused with carryWhy on a
+   * board of 3 or more empty cells). The options of the answer: the switch,
+   * or the search as it was saved (Optimized Paths, its storage); null when
+   * canceled.
    */
-  private async askEfficiency(
-    first: ResumeAdvice,
-    again: () => Promise<ResumeAdvice | null>,
-  ): Promise<boolean | null> {
-    let advice = first;
-    for (;;) {
-      const gen = this.host.store.generation;
-      const use = await window.slApp.cacheUse().catch(() => null);
-      const q = carryQuestion(advice, { by: prefs.slideDiskBy, free: use?.free ?? null });
-      const k = await askChoice('efficiencyFromSaved', q.title, q.text, carryButtons(q));
-      if (gen !== this.host.store.generation) {
-        return null;
-      }
-      if (k === 'freeSpace') {
-        try {
-          await useCacheFreeSpace();
-        } catch (e) {
-          reportError(e, 'The setting was not taken');
-          return null;
-        }
-        const next = await again();
-        if (next === null) {
-          return null;
-        }
-        advice = next;
-        continue;
-      }
-      if (k === 'settings') {
-        openSettings('perf');
-        return null;
-      }
-      return k === null || k === 'cancel' ? null : k === 'efficiency';
+  private async askRelaxed(
+    problem: string,
+    options: SolveOptions,
+    from: 'full' | 'window',
+    move: number,
+    advise: (o: SolveOptions) => Promise<ResumeAdvice | null>,
+  ): Promise<SolveOptions | null> {
+    const gen = this.host.store.generation;
+    const switched = withRelaxed(
+      withStorage(options, from === 'full' ? 'switch' : 'laterRelaxed'),
+      true,
+    );
+    const advice = await advise(switched);
+    if (advice === null || gen !== this.host.store.generation) {
+      return null;
     }
+    const made = advice.carryOn !== 'none' ? advice.carry : null;
+    const offer: SwitchOffer = {
+      at: 'type',
+      stop: null,
+      keep: null,
+      relaxed: relaxedOffer(made),
+      move: made === null ? move : made.from[0] + made.from[1],
+      from,
+      ...(made === null ? {} : { bytes: made.bytes }),
+      why: advice.carryWhy,
+    };
+    const k = await askChoice(
+      'switchRelaxed',
+      switchTitle(offer),
+      switchText(offer),
+      switchButtons(offer),
+    );
+    if (gen !== this.host.store.generation) {
+      return null;
+    }
+    if (k === 'asItWas') {
+      return this.asItWas(problem, options, from);
+    }
+    return k === 'freeDiskRelaxed' ? switched : null;
+  }
+
+  /**
+   * Continue as It Was of a paused search of the board's own puzzle whose
+   * Relaxed puzzle box was ticked since: the options it was saved with
+   * (Optimized Paths, its storage), and the box ticked off again, since it
+   * says what the search is, so that the next Continue does not ask once
+   * more.
+   */
+  private async asItWas(
+    problem: string,
+    options: SolveOptions,
+    from: 'full' | 'window',
+  ): Promise<SolveOptions> {
+    await this.host.setRelaxed(problem, false);
+    return from === 'full'
+      ? withStorage(withRelaxed(options, false), 'full')
+      : withStorage(options, 'fromWindow');
   }
 
   /**
    * Solve on a sliding puzzle whose Automatically use optimized paths is
    * off (decision 0029): when the board fits a grid (sliding.gridAdvice),
    * which search this solve makes: every stop, the grid's stops, or, with
-   * nested slides, Efficiency mode (decision 0049) on the grid's stops.
-   * 'full' too when the board fits no grid; null when the question was
-   * canceled. `options` are the Solver's: nested slides decide whether
-   * Efficiency mode is offered, and its box which choice is the default.
+   * nested slides on a board that has the relaxed puzzle, the relaxed
+   * puzzle on the grid's stops (docs/PLAN_FINISHED/SLIDE-SWITCH-PLAN.md, "The
+   * model"). 'full' too when the board fits no grid; null when the question
+   * was canceled. `options` are the Solver's: nested slides decide whether
+   * Relaxed is offered, and the Relaxed puzzle box which choice is the
+   * default.
    */
   async askSearchType(problem: string, options: SolveOptions): Promise<SearchType | null> {
     let advice;
@@ -403,9 +542,9 @@ export class RunQuestions {
     if (advice.grid === 0) {
       return 'full';
     }
-    const nested = options.sliding?.nestedSlides === true;
-    const pick: SearchType =
-      nested && options.sliding?.efficiency === true ? 'efficiency' : 'optimized';
+    const board = { ...advice, nested: options.sliding?.nestedSlides === true };
+    const three = offersRelaxed(board);
+    const pick: SearchType = three && options.sliding?.relaxed === true ? 'relaxed' : 'optimized';
     const buttons: DialogButton[] = [
       { key: 'cancel', label: 'Cancel', tip: 'Solve nothing' },
       {
@@ -416,14 +555,14 @@ export class RunQuestions {
       {
         key: 'optimized',
         label: 'Optimized Paths',
-        tip: 'Search only the stops on the grid, for this solve',
+        tip: 'Search only the stops on the grid',
       },
     ];
-    if (nested) {
+    if (three) {
       buttons.push({
-        key: 'efficiency',
-        label: 'Efficiency Mode',
-        tip: 'Search the stops on the grid in Efficiency mode, for this solve',
+        key: 'relaxed',
+        label: 'Relaxed',
+        tip: 'Search the stops on the grid as the relaxed puzzle, where a small piece alone in a cell may be anywhere in it',
       });
     }
     for (const b of buttons) {
@@ -432,13 +571,8 @@ export class RunQuestions {
         b.default = true;
       }
     }
-    const k = await askChoice(
-      'searchType',
-      'Choose Search Type',
-      searchTypeText(advice.grid, advice.stops, advice.gridStops, nested),
-      buttons,
-    );
-    return k === 'full' || k === 'optimized' || k === 'efficiency' ? k : null;
+    const k = await askChoice('searchType', 'Choose Search Type', searchTypeText(board), buttons);
+    return k === 'full' || k === 'optimized' || k === 'relaxed' ? k : null;
   }
 
   /**

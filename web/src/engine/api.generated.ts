@@ -1435,11 +1435,11 @@ export interface Part {
  * front end decides what they mean). Settings of other versions are kept as strings. These names
  * are the file's and stay: SolveOptions uses the API's (deepSymmetry is completeRotations,
  * strictColors is strictColors, justLevels is justLevels; nestedSlides, partialNested,
- * verticalMoves, anyOrientation, mirroredOrientations, optimizedPaths, efficiency and highMemory
- * are sliding's nestedSlides, partialNested, verticalMoves, anyOrientation, mirroredOrientations,
- * optimizedPaths, efficiency and highMemory, a sliding puzzle's solverType, the original's fast,
- * deep or full, is kept as stored and plays no part: there is one sliding solver). highMemory
- * belongs to the stacking solvers too.
+ * verticalMoves, anyOrientation, mirroredOrientations, optimizedPaths, efficiency, relaxed,
+ * newestOnly and highMemory are sliding's nestedSlides, partialNested, verticalMoves,
+ * anyOrientation, mirroredOrientations, optimizedPaths, efficiency, relaxed, newestOnly and
+ * highMemory, a sliding puzzle's solverType, the original's fast, deep or full, is kept as stored
+ * and plays no part: there is one sliding solver). highMemory belongs to the stacking solvers too.
  */
 export interface SolverSettings {
   disassemble?: boolean;
@@ -1457,8 +1457,18 @@ export interface SolverSettings {
   mirroredOrientations?: boolean;
   /** Automatically use optimized paths (not in the original). */
   optimizedPaths?: boolean;
-  /** A sliding puzzle's Efficiency mode (SlidingOptions.efficiency; not in the original). */
+  /**
+   * A sliding puzzle's Efficiency mode (SlidingOptions.efficiency; not in the original): read as
+   * relaxed and newestOnly (see there).
+   */
   efficiency?: boolean;
+  /** A sliding puzzle's search type Relaxed (SlidingOptions.relaxed; not in the original). */
+  relaxed?: boolean;
+  /**
+   * A sliding puzzle's search keeping only the newest moves from the first move
+   * (SlidingOptions.newestOnly; not in the original).
+   */
+  newestOnly?: boolean;
   highMemory?: boolean;
   autosave?: boolean;
   /** Always show Assemblies (not in the original). */
@@ -1662,26 +1672,27 @@ export interface SlidingOptions {
    */
   optimizedPaths?: boolean;
   /**
-   * Efficiency mode, for a puzzle with many pieces and many moves (docs/SLIDE-EFFICIENCY-PLAN.md):
-   * with nestedSlides and a grid (optimizedPaths), a search from both ends keeps only its newest 3
-   * levels at each end and makes its path of two halves that join where the ends met (far less
-   * disk, the same number of moves), keys an arrangement by its rank where the board is made of
-   * grid cells with blocks and small pieces (half the memory), searches the relaxed puzzle there
-   * (a small piece alone in a cell counts as anywhere in it: a third fewer arrangements; its path
-   * is replayed on the board, adding a move wherever a small piece must go to another stop, so a
-   * solution may have up to that many more moves than the fewest, and the note says so), and makes
-   * each level in as many passes as the free disk needs. Without nested slides or a grid it plays
-   * no part, nor for a search that cannot go from both ends. Its saved searches are its own: a
-   * paused search is carried on in the mode it was saved in (sliding.resumeAdvice's savedAs;
-   * solve.continue refuses another), or one saved with it off (keeping every level, from both
-   * ends) is carried on in it with windowFromSaved, as the relaxed puzzle where the board has one
-   * (sliding.resumeAdvice's carryOn). Off (the default), every search is as it was.
+   * Efficiency mode, kept for older clients and problems saved with it
+   * (docs/SLIDE-EFFICIENCY-PLAN.md): the same as relaxed and newestOnly together where it applies,
+   * with nestedSlides and a grid (optimizedPaths): a window of 3 levels at each end, the relaxed
+   * puzzle in its ranked keys where the board has one. So it names the same saved searches as they
+   * do there, and those are found and carried on as they were. Without nested slides or a grid it
+   * plays no part, nor for a search that cannot go from both ends (where relaxed and newestOnly
+   * differ: newestOnly keeps a window of 4 for a full search). A problem saved with it on reads as
+   * relaxed and newestOnly where its search ran with nestedSlides on a grid
+   * (ProblemSummary.slideGrid, or sliding.gridAdvice's grid, above 1), relaxed kept even where the
+   * board has no relaxed puzzle (it names the search so), and as neither elsewhere. Off (the
+   * default), every search is as the other options say.
    */
   efficiency?: boolean;
   /**
-   * With efficiency, at solve.continue: a start whose search was saved with Efficiency mode off
-   * (keeping every level, from both ends) is carried on in Efficiency mode from the depth it
-   * reached, the search the mode would make of it (sliding.resumeAdvice's carryOn tells which,
+   * With newestOnly (or efficiency), at solve.continue: the switch to newest moves only
+   * (docs/PLAN_FINISHED/SLIDE-SWITCH-PLAN.md). A start whose search was saved keeping every level,
+   * from both ends (with these options but newestOnly off; with relaxed, also the board's own
+   * search, relaxed off), is carried on with a window of levels from the depth it reached, the
+   * search these options make of it: with relaxed the relaxed puzzle's where the board has one,
+   * else the board's own with a window of 3 (optimizedPaths) or 4 (a full search,
+   * SolveProgress.slideWindowEdge watching its edge) (sliding.resumeAdvice's carryOn tells which,
    * with the levels it takes and the room it needs): where the board has the relaxed puzzle, the
    * relaxed puzzle's search, each end's newest levels (the window's and, below them, the wall its
    * first level is looked up in) written again in the relaxed puzzle's keys, the moves counted on
@@ -1705,15 +1716,125 @@ export interface SlidingOptions {
    * start whose Efficiency mode search was made so is carried on with this too, and so is one made
    * before such a search was carried on as the relaxed puzzle's (sliding.resumeAdvice's savedAs
    * window). A start with neither is refused before anything is searched: the run pauses, the
-   * solve's note says why, and the saved search is kept. Ignored without efficiency.
+   * solve's note says why, and the saved search is kept. Ignored without newestOnly or efficiency.
    */
   windowFromSaved?: boolean;
+  /**
+   * With windowFromSaved, at solve.continue: Free Disk and Continue
+   * (docs/PLAN_FINISHED/SLIDE-SWITCH-PLAN.md), the switch at the disk stop of a search that keeps
+   * every level. Where the disk of slideFolder has room for the switch beside the saved search, it
+   * is the switch as without this. Where it has not, but has once what the switch never reads of
+   * the saved search is gone, the saved search is cut first: its state written again naming only
+   * the levels the switch takes (written and synced before anything is deleted), then its visited
+   * sets and its older levels deleted, with their copies in the offload folder; then the switch is
+   * made. There is no way back to the saved search as it was: sliding.resumeAdvice's savedAs is
+   * cut from then on, solve.continue carries it on only with windowFromSaved and the options of a
+   * switch from it (with this or not), and solve.abort throws it away. Where even that leaves too
+   * little room, the run is refused with nothing deleted, and the note says why. solve.status's
+   * slideDiskStop (freeDisk, freeDiskRelaxed) and sliding.resumeAdvice's carry (freeDisk) tell
+   * beforehand which it would be. Where the relaxed puzzle's switch from a cut search cannot go on
+   * (its guard finds an arrangement, or the cut kept too few levels for its wall), the search is
+   * carried on as the board's own with the window instead, and the note says so. Ignored without
+   * windowFromSaved.
+   */
+  freeDisk?: boolean;
+  /**
+   * The search type Relaxed (docs/PLAN_FINISHED/SLIDE-SWITCH-PLAN.md, "The model"): with
+   * nestedSlides and a grid (optimizedPaths), the relaxed puzzle: a small piece alone in a cell of
+   * the grid counts as anywhere in it (about a third fewer arrangements); its path is replayed on
+   * the board, adding a move wherever a small piece must go to another stop, so a solution may
+   * have up to that many more moves than the fewest (the note says how many at most). Its keys are
+   * ranked. Part of which saved search a solve finds whenever it applies, whether or not the board
+   * has the relaxed puzzle: where it has none (no cell model, stops in a cell not one move apart,
+   * a goal of more than one arrangement and the like) the search is optimizedPaths' own, but named
+   * apart, as Efficiency mode named it, so a front end keeps this as it was on such a board.
+   * Without nested slides or a grid it plays no part, in the search or its name. Off (the
+   * default): the board's own puzzle.
+   */
+  relaxed?: boolean;
+  /**
+   * Keep only the newest moves from the first move (the storage,
+   * docs/PLAN_FINISHED/SLIDE-SWITCH-PLAN.md, "The model"): with nestedSlides, a search from both
+   * ends keeps only its newest levels at each end, 3 on a grid (optimizedPaths), 4 for a full
+   * search (whose oldest level is the window's edge: SolveProgress.slideWindowEdge), and makes its
+   * path of two halves that join where the ends met: far less disk and the same moves, but a start
+   * with no solution may never end, and the path is two more small searches once the ends meet. A
+   * search that cannot go from both ends keeps every level whatever this says. With these options
+   * it names the search Free Disk and Continue makes at a disk stop (solve.status's slideDiskStop:
+   * freeDisk with relaxed as the search had it, freeDiskRelaxed with relaxed), so that search is
+   * carried on with it from then on. Off (the default): every level kept while the disk has room.
+   */
+  newestOnly?: boolean;
+  /**
+   * With relaxed (or efficiency), newestOnly and windowFromSaved, at solve.continue: the later
+   * relaxed switch (docs/PLAN_FINISHED/SLIDE-SWITCH-PLAN.md, answer 2). A start whose search was
+   * saved with the window of these options but of the board's own puzzle (relaxed off:
+   * sliding.resumeAdvice's savedAs window) is carried on as the relaxed puzzle's from the depth it
+   * reached: each end's window levels written again in the relaxed puzzle's keys (one pass from
+   * ranked keys), the first level made at each end looked up in them, the moves counted on from
+   * that depth (SolveProgress.slideCarriedFrom), so that the note says the board's fewest moves
+   * are at least the moves where its ends met. Only on a board of 1 or 2 empty cells: on one of
+   * more it is refused before anything is written, the run pauses and the note says why
+   * (sliding.resumeAdvice's carryWhy says it beforehand); Abort, then Solve with relaxed, is the
+   * way there. The search it was made from is kept until each end of the search made has made a
+   * level, then deleted (SolveProgress.slideFreed, with its window); solve.abort until then
+   * cancels only the search made and keeps the solve paused (solve.status's abortKeepsPaused).
+   * Without it such a search is carried on as it is. Ignored without windowFromSaved and relaxed
+   * or efficiency.
+   */
+  relaxedFromWindow?: boolean;
   /**
    * Hold up to half the machine's memory in arrangements, not about 2 GB (the original's Enable
    * High Memory). The engine's searchMemoryGB setting decides the memory instead, so this plays no
    * part.
    */
   highMemory?: boolean;
+}
+
+/**
+ * What Free Disk and Continue (SlidingOptions.freeDisk) would do with a paused sliding search that
+ * keeps every level, worked out by the switch's own room check, nothing written: told at its disk
+ * stop (solve.status's slideDiskStop) and for Continue (sliding.resumeAdvice's carry).
+ */
+export interface SlideFreeDisk {
+  /**
+   * True when the switch has room, beside the saved search or once its cut has freed what the
+   * switch never reads: the run goes on. False: it is refused with nothing deleted.
+   */
+  helps: boolean;
+  /**
+   * True when the saved search is cut first, its files the switch never reads deleted (the disk
+   * has no room for the switch beside it), or was cut by an earlier run: there is no way back to
+   * it as it was. False: nothing of it is deleted before the switch (it is deleted by the search
+   * made from it once that no longer needs it, as after any switch).
+   */
+  cuts: boolean;
+  /**
+   * What the cut deletes on the disk of slideFolder: the saved search's visited sets and its
+   * levels below those the switch takes (their copies in the offload folder not counted).
+   * @minimum 0
+   */
+  freesBytes: number;
+  /**
+   * What the switch needs on that disk: what it writes (nothing where it links the levels) and the
+   * first level the search made then makes.
+   * @minimum 0
+   */
+  needBytes: number;
+  /**
+   * The room it has for that: beside the saved search, or with cuts once the cut has freed
+   * freesBytes (the disk the search may use: slideDiskGB, slideDiskPercent, slideMinFreeGB). helps
+   * is needBytes at most roomBytes; the room it lacks otherwise is the difference.
+   * @minimum 0
+   */
+  roomBytes: number;
+  /**
+   * The window of levels the search made by the switch keeps: 3 for a search with optimized paths
+   * (Efficiency mode's), 4 for a full search, whose oldest level is the window's edge
+   * (SolveProgress.slideWindowEdge).
+   * @minimum 3
+   */
+  window: number;
 }
 
 /**
@@ -1996,17 +2117,63 @@ export interface SolveProgress {
     levels: number;
   } | null;
   /**
-   * A sliding solve whose search was made in Efficiency mode from a saved search that keeps every
-   * level (SlidingOptions.windowFromSaved) and has deleted that saved search, no longer needing
-   * it: the folder it was in and the bytes that freed on the disk (a file the search made holds a
-   * link to frees nothing). Told from the run that deleted it while the solve is carried on; null
-   * until then, for any other solve, where what was in the folder was kept (the run's note says
-   * why), after solve.abort and a new solve, and on other grids.
+   * While a sliding solve's search makes the level under way in parts because the disk is short
+   * (every search's levels are made as the disk needs: at once while it has room, else in the
+   * fewest passes, at most 8, whose need fits the free space;
+   * docs/PLAN_FINISHED/SLIDE-SWITCH-PLAN.md, stage 1): which level of the start or goal end it is
+   * (its depth there), in how many parts, the space the disk had free as it began and what making
+   * it at once would need there (with what the search holds in memory, which a save writes). Each
+   * part works out the level's moves again, so the level takes about that many times as long; the
+   * levels, the solution and the saved search are those of a level made at once. Null otherwise,
+   * and on other grids.
+   */
+  slideParts: {
+    end: 'start' | 'goal';
+    /** @minimum 1 */
+    level: number;
+    /** @minimum 2 */
+    parts: number;
+    /** @minimum 0 */
+    freeBytes: number;
+    /** @minimum 0 */
+    needBytes: number;
+  } | null;
+  /**
+   * A sliding solve whose search keeps a window of 4 levels or more (the switch of a full search
+   * by Free Disk and Continue keeps 4; docs/PLAN_FINISHED/SLIDE-SWITCH-PLAN.md, answer 4): the
+   * window, and the one-way repeats found in its oldest level over the whole search (a search
+   * carried on counts on from its saved count), told as the search is taken up and after every
+   * level. 0 says no repeat reached the window's edge; above 0, older repeats may go unseen, so a
+   * start with no solution might not end (the moves found are right), and the solve's note says so
+   * at its end. Told while the run is under way and once it stopped; null for any other search,
+   * before such a search has begun in this run, and on other grids.
+   */
+  slideWindowEdge: {
+    /** @minimum 4 */
+    window: number;
+    /** @minimum 0 */
+    repeats: number;
+  } | null;
+  /**
+   * A sliding solve whose search was made by a switch to newest moves only from a saved search
+   * that keeps every level, or by the later relaxed switch from a search with a window
+   * (SlidingOptions.windowFromSaved, relaxedFromWindow), and has deleted that saved search, no
+   * longer needing it: the folder it was in and the bytes that freed on the disk (a file the
+   * search made holds a link to frees nothing). Told from the run that deleted it while the solve
+   * is carried on; null until then, for any other solve, where what was in the folder was kept
+   * (the run's note says why), after solve.abort and a new solve, and on other grids.
    */
   slideFreed: {
     folder: string;
     /** @minimum 0 */
     bytes: number;
+    /**
+     * The window of levels that saved search kept: 0 where it kept every level; where it was the
+     * board's own search with a window carried on as the relaxed puzzle's
+     * (SlidingOptions.relaxedFromWindow), that window (3).
+     * @minimum 0
+     */
+    window: number;
   } | null;
 }
 
@@ -4125,7 +4292,8 @@ export interface Methods {
    * cells some piece (a block) measures a multiple of and on whose lines every such piece starts
    * and fills its goals, and that leaves fewer stops; with it, every piece stops only where pieces
    * of its cells start or fill a goal, or where it fits in a block's hole. The Solver asks before
-   * a solve whether to use it (SlidingOptions.optimizedPaths). Changes nothing.
+   * a solve whether to use it (SlidingOptions.optimizedPaths), and whether the board has the
+   * relaxed puzzle (relaxed). Changes nothing.
    * (sliding.json)
    */
   'sliding.gridAdvice': {
@@ -4150,6 +4318,20 @@ export interface Methods {
        * @minimum 0
        */
       gridStops: number;
+      /**
+       * True when the board has the relaxed puzzle (SlidingOptions.relaxed: the search type
+       * Relaxed) for a search with nestedSlides alone (not partialNested, the other options at
+       * their defaults) on that grid, worked out from the layout the problem's starts give,
+       * nothing searched; the Solver offers the type and its box only then. False without a grid,
+       * and where relaxedWhy says why not.
+       */
+      relaxed: boolean;
+      /**
+       * With a grid and relaxed false, why the board has no relaxed puzzle, in the engine's words
+       * (no whole start layout, no cell model, stops in a cell that are not one move apart, a goal
+       * of more than one arrangement and the like); null otherwise.
+       */
+      relaxedWhy: string | null;
     };
     errors: 'not_found' | 'unsupported';
   };
@@ -4183,43 +4365,57 @@ export interface Methods {
        */
       fromStartAlone: boolean;
       /**
-       * Which mode the saved searches of the paused solve's starts were made in, the options'
-       * Efficiency mode tried each way (SlidingOptions.efficiency): efficiency, a search begun in
-       * Efficiency mode (Continue carries it on with efficiency on); window, one carried on in
-       * Efficiency mode from a saved search with it off (Continue carries it on with efficiency
-       * and windowFromSaved); full, one with Efficiency mode off (Continue carries it on so, or
-       * with efficiency and windowFromSaved in Efficiency mode); none, nothing saved under these
-       * names, nothing paused, and while the problem's run is active. Where Efficiency mode plays
-       * no part (no nested slides, no grid) full or none.
+       * How the saved searches of the paused solve's starts are kept, the options' storage tried
+       * each way: with a window of levels as these options keep it (SlidingOptions.newestOnly;
+       * where they keep every level, as Efficiency mode, efficiency, kept it), then keeping every
+       * level (newestOnly and efficiency off; with relaxed, of the relaxed puzzle, then of the
+       * board's own). efficiency, a search with the window these options name, begun so or made by
+       * a switch (Continue carries it on with them); window, one with that window named without
+       * the relaxed puzzle: carried on in Efficiency mode from a saved search with it off before
+       * such a search was carried on as the relaxed puzzle's (Continue carries it on with
+       * efficiency and windowFromSaved), or the board's own search with newest moves only where
+       * these options ask for relaxed (Continue carries it on as it is with windowFromSaved, or as
+       * the relaxed puzzle's with relaxedFromWindow); full, one with Efficiency mode off (Continue
+       * carries it on so, or with efficiency and windowFromSaved in Efficiency mode); cut, one
+       * with Efficiency mode off cut by Free Disk and Continue (SlidingOptions.freeDisk), told so
+       * where any start's search is: it names only the levels the switch takes, so Continue
+       * carries it on only with efficiency and windowFromSaved (the switch made from it, freeDisk
+       * or not), and with Efficiency mode off is refused; none, nothing saved under these names,
+       * nothing paused, and while the problem's run is active. Where no window applies (no nested
+       * slides; efficiency without a grid) full, cut or none.
        */
-      savedAs: 'none' | 'full' | 'efficiency' | 'window';
+      savedAs: 'none' | 'full' | 'efficiency' | 'window' | 'cut';
       /**
-       * True when a start the paused solve keeps for its next run has a search saved with
-       * Efficiency mode off, one that keeps every level, under the name these options give it with
-       * the mode off (SlidingOptions.efficiency and windowFromSaved off, whatever they say): what
-       * solve.continue with Efficiency mode off carries on, beside whatever else is saved (savedAs
-       * full, or efficiency where a search of the mode was refused at its meeting with that saved
-       * search kept beside it: the solve's note says so). False otherwise: nothing paused or saved
-       * so, the saved search deleted (by the search made from it in Efficiency mode, or from the
-       * cache), and while the problem's run is active.
+       * True when a start the paused solve keeps for its next run has a search saved that keeps
+       * every level, under the name these options give it keeping every level
+       * (SlidingOptions.newestOnly, efficiency, windowFromSaved and relaxedFromWindow off,
+       * whatever they say; with relaxed, as it is or off): what solve.continue with those options
+       * carries on, beside whatever else is saved (savedAs full, or efficiency where a search of
+       * the mode was refused at its meeting with that saved search kept beside it: the solve's
+       * note says so). False otherwise: nothing paused or saved so, the saved search deleted (by
+       * the search made from it in Efficiency mode, or from the cache), and while the problem's
+       * run is active.
        */
       fullSaved: boolean;
       /**
-       * What solve.continue in Efficiency mode (these options with SlidingOptions.efficiency and
-       * windowFromSaved on, whatever they say) would make of the paused solve's saved search that
-       * keeps every level (savedAs full), worked out with the switch's own plan and room check,
-       * nothing written: relaxed, the relaxed puzzle's search carried on from it (each end's
-       * newest levels written again in the relaxed puzzle's keys, the moves counted on from its
-       * depth: SolveProgress.slideCarriedFrom; docs/SLIDE-RELAXED-SWITCH-PLAN.md); ranked, the
-       * board's own search with a window in ranked keys (the window's levels written again in
-       * them: a board with ranked keys and no relaxed puzzle, its search saved in other keys by an
-       * earlier version); linked, the board's own search with a window whose levels are hard links
-       * to the saved search's files (no disk taken; copies where the volume has no links: such a
-       * board's search saved in ranked keys, as a solve with nested slides on a grid saves it
-       * there); none, nothing that would be made: nothing paused or saved, a search with the
-       * window saved already (carried on as it is), Efficiency mode playing no part (no nested
-       * slides, no grid), a saved search the switch would refuse (not from both ends, a level
-       * missing), and while the problem's run is active.
+       * What solve.continue with the switch to newest moves only these options ask for
+       * (SlidingOptions.newestOnly, with relaxed or not, and windowFromSaved on whatever it says;
+       * where they keep every level, Efficiency mode's switch: efficiency on) would make of the
+       * paused solve's saved search that keeps every level (savedAs full), or with
+       * relaxedFromWindow of its search with a window as the relaxed puzzle's (savedAs window),
+       * worked out with the switch's own plan and room check, nothing written: relaxed, the
+       * relaxed puzzle's search carried on from it (each end's newest levels written again in the
+       * relaxed puzzle's keys, the moves counted on from its depth:
+       * SolveProgress.slideCarriedFrom; docs/SLIDE-RELAXED-SWITCH-PLAN.md); ranked, the board's
+       * own search with a window in ranked keys (the window's levels written again in them: a
+       * board with ranked keys and no relaxed puzzle, its search saved in other keys by an earlier
+       * version); linked, the board's own search with a window whose levels are hard links to the
+       * saved search's files (no disk taken; copies where the volume has no links: such a board's
+       * search saved in ranked keys, as a solve with nested slides on a grid saves it there);
+       * none, nothing that would be made: nothing paused or saved, a search with the window saved
+       * already (carried on as it is), no window applying (no nested slides), a saved search the
+       * switch would refuse (not from both ends, a level missing, for relaxedFromWindow a board of
+       * 3 or more empty cells: carryWhy), and while the problem's run is active.
        */
       carryOn: 'none' | 'relaxed' | 'ranked' | 'linked';
       /**
@@ -4240,7 +4436,13 @@ export interface Methods {
        * and deleted by the search made from it once each end of that search has made its first
        * level, or, where its ends meet before that, once the path through their meeting is joined
        * (SolveProgress.slideFreed; SlidingOptions.windowFromSaved says when exactly): the disk it
-       * takes is free for the search from then on. Null with carryOn none.
+       * takes is free for the search from then on. freeDisk: what Free Disk and Continue
+       * (SlidingOptions.freeDisk) would do before this switch, by the switch's own room check,
+       * whatever the options say of freeDisk: where the disk has no room for the switch beside the
+       * saved search, whether it has once the cut has freed what the switch never reads (null for
+       * the later relaxed switch, which cuts nothing: its room is room and roomWhy). window: the
+       * window of levels the saved search keeps, 0 for one that keeps every level, its window (3)
+       * for the later relaxed switch (relaxedFromWindow). Null with carryOn none.
        */
       carry: {
         /**
@@ -4259,7 +4461,18 @@ export interface Methods {
         /** @minimum 0 */
         roomFree: number;
         roomWhy: string | null;
+        freeDisk: SlideFreeDisk | null;
+        /** @minimum 0 */
+        window: number;
       } | null;
+      /**
+       * With carryOn none, why the switch would be refused, in its own words, where a start has a
+       * saved search it refuses: above all with relaxedFromWindow, a search with a window on a
+       * board of 3 or more empty cells (it is kept as it is: carried on as it is, or Abort, then
+       * Solve with relaxed), or a saved search the switch cannot read. Null otherwise: a switch
+       * that would be made, nothing to switch.
+       */
+      carryWhy: string | null;
     };
     errors: 'not_found' | 'unsupported' | 'invalid_argument';
   };
@@ -4836,6 +5049,28 @@ export interface Methods {
          * slideOffloadWhenFull) nor found the one set unusable.
          */
         offload: boolean;
+        /**
+         * Of a search that keeps every level, from both ends with nestedSlides: what Free Disk and
+         * Continue that keeps the search's puzzle would do: the switch to the board's own search
+         * with a window of levels (window: 3 on a grid, optimizedPaths; 4 for a full search, whose
+         * oldest level is the window's edge, SolveProgress.slideWindowEdge), in the saved search's
+         * keys (its levels linked to the saved search's files), with SlidingOptions.freeDisk:
+         * solve.continue makes it with newestOnly, windowFromSaved and freeDisk on, relaxed as the
+         * search had it (the CLI's --slide-window N --slide-window-from-saved --slide-free-disk),
+         * and the search made is carried on with newestOnly from then on. Null where it cannot be
+         * made: a search with a window already (Efficiency mode), no nested slides, a search from
+         * the start alone, a saved search the switch would refuse.
+         */
+        freeDisk: SlideFreeDisk | null;
+        /**
+         * The same of Free Disk and Continue as the relaxed puzzle (solve.continue with
+         * SlidingOptions.relaxed, newestOnly, windowFromSaved and freeDisk, or efficiency for
+         * newestOnly and relaxed: sliding.resumeAdvice's carryOn relaxed; the search made is
+         * carried on with relaxed and newestOnly from then on), which may cost a few moves (the
+         * note says how many at most). Null where the board has no relaxed puzzle, for a full
+         * search (no grid), and where freeDisk is null.
+         */
+        freeDiskRelaxed: SlideFreeDisk | null;
       } | null;
       /**
        * True when solve.continue would search a sliding problem all over again, as solve.start
@@ -4847,13 +5082,14 @@ export interface Methods {
        */
       continueStartsOver: boolean;
       /**
-       * True when solve.abort now would cancel only the search a sliding run carries on in
-       * Efficiency mode from a saved search that keeps every level, and leave the solve paused
-       * with that saved search (SlidingOptions.windowFromSaved): the run is active, its search
-       * carries such a saved search on, and that search is still saved as one, not yet deleted by
-       * the search made from it (SolveProgress.slideFreed, which a restart of the engine does not
-       * keep). What the run's end judges at the abort itself, read now: the saved search may be
-       * deleted between the two. False otherwise: solve.abort throws the solve away.
+       * True when solve.abort now would cancel only the search a sliding run made by a switch from
+       * a saved search that keeps every level (or, with SlidingOptions.relaxedFromWindow, from a
+       * search with a window), and leave the solve paused with that saved search
+       * (SlidingOptions.windowFromSaved): the run is active, its search carries such a saved
+       * search on, and that search is still saved as one, not yet deleted by the search made from
+       * it (SolveProgress.slideFreed, which a restart of the engine does not keep). What the run's
+       * end judges at the abort itself, read now: the saved search may be deleted between the two.
+       * False otherwise: solve.abort throws the solve away.
        */
       abortKeepsPaused: boolean;
     };

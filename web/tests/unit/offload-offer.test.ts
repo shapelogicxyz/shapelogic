@@ -23,6 +23,8 @@ describe('the offload offer', () => {
       byLimit: false,
       movableBytes: 80e9,
       offload: true,
+      freeDisk: null,
+      freeDiskRelaxed: null,
     };
     const set = offloadOfferText(stop, { folder: '/Volumes/NAS/ShapeLogic', free: 5.1e12 });
     expect(set).toContain('needs about 51.0 GB on the cache folder’s disk, which has 12.0 GB free');

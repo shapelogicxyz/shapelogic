@@ -130,8 +130,10 @@ struct Options {
   /// path replayed on the board
   bool slideRelaxed = false;
   /// --slide-parts N: each level made in N passes, each a range of the keys
-  /// (1: at once; 0: as many as the free disk space asks for)
-  unsigned int slideParts = 1;
+  /// (1: at once; 0, the default: as many as the free disk space asks for);
+  /// slidePartsAsked: given at all
+  unsigned int slideParts = 0;
+  bool slidePartsAsked = false;
   /// --slide-wall-extra N: with --slide-window-from-saved, where a saved
   /// search is carried on as the relaxed puzzle's: the levels each end
   /// takes past those its first level can come back to (1: the guard)
@@ -141,6 +143,17 @@ struct Options {
   /// made from (--slide-window-from-saved) is kept: without it that search
   /// deletes it once it no longer needs it
   bool slideKeepSaved = false;
+  /// --slide-free-disk: with --slide-window-from-saved, Free Disk and
+  /// Continue (SlideSettings::freeDisk): where the disk has no room for the
+  /// switch beside the saved search that keeps every level, what the switch
+  /// never reads of it is deleted first, then the switch is made
+  bool slideFreeDisk = false;
+  /// --slide-relaxed-from-window: with --slide-window-from-saved and the
+  /// relaxed puzzle (--slide-relaxed or --slide-efficiency), the later
+  /// relaxed switch (SlideSettings::relaxedFromWindow): a saved search of
+  /// the board with the window is carried on as the relaxed puzzle's, on a
+  /// board of 1 or 2 empty cells
+  bool slideRelaxedFromWindow = false;
   /// --slide-carry-check: with --slide-window N or --slide-efficiency, what
   /// --slide-window-from-saved would make of each start's saved search
   /// that keeps every level, told and nothing more: nothing searched or
@@ -159,7 +172,7 @@ struct Options {
   /// --slide-min-free-gb; the offload folder --slide-offload-dir (empty:
   /// none) and its limits --slide-offload-max-gb, --slide-offload-max-percent,
   /// --slide-offload-min-free-gb; --slide-offload-when-full (a window's
-  /// levels moved there when the disk is full, decision 0051); and the A/B
+  /// levels moved there when the disk is full, decision 0054); and the A/B
   /// switches --slide-offload-mbps (the moves held to that many MB/s),
   /// --slide-offload-read-mbps and --slide-offload-latency-ms (the reads
   /// there paced as over a network) and --slide-offload-same-disk.

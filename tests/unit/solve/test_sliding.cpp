@@ -2965,7 +2965,7 @@ TEST_CASE("sliding: a solve of the relaxed puzzle keeps its path replayed, with 
   }));
   // the note: how far the solution may be from the shortest
   const std::string note =
-      "Efficiency mode found the solution through the relaxed puzzle, where a small piece alone "
+      "The search found the solution through the relaxed puzzle, where a small piece alone "
       "in a cell may be anywhere in it: the goal is 2 moves from the start there, and the "
       "solution, every step a move of the board, has 3, so it may be up to 1 move longer than "
       "the shortest.";

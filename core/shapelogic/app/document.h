@@ -687,16 +687,18 @@ class Document {
       Id problem, const sliding::SlidingOptions& options) const;
 
   /// Whether a start of a sliding problem's paused solve has a search saved
-  /// with Efficiency mode off, one that keeps every level, under the name
-  /// these options give it with the mode off (sliding::pendingSavedNamed,
-  /// sliding.resumeAdvice's fullSaved): what Continue with the mode off
+  /// that keeps every level, under the name these options give it keeping
+  /// every level (sliding::fullOptionsOf: newestOnly and Efficiency mode
+  /// off; with relaxedPuzzle, as it is or off) (sliding::pendingSavedNamed,
+  /// sliding.resumeAdvice's fullSaved): what Continue with those options
   /// carries on, beside whatever else is saved. False while the problem's
   /// run is active, and on the other grids.
   [[nodiscard]] Result<bool> slideFullSaved(Id problem,
                                             const sliding::SlidingOptions& options) const;
 
-  /// What Continue in Efficiency mode (efficiency and windowFromSaved) would
-  /// make of a sliding problem's paused search that keeps every level
+  /// What Continue with a switch to newest moves only (these options' own,
+  /// else Efficiency mode's: sliding::windowOptionsOf; and windowFromSaved)
+  /// would make of a sliding problem's paused search that keeps every level
   /// (sliding::pendingCarryPlan, sliding.resumeAdvice), nothing written.
   /// `options` are the solve's. Nothing (SlideCarryOn::None) while the
   /// problem's run is active, and on the other grids.
