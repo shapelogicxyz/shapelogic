@@ -65,6 +65,43 @@
     },
     "MeshStyle": {"enum": ["drawing", "wireframe", "flat", "stl", "uniform"], "description": "The 3D view's bevelled cells, the same closed with the wire-frame faces flagged, flat faces with edge lines, the STL export's mesh at the view's own parameters, or the uniform mesher's solid (every edge of the piece chamfered to one width whatever its angle, concave edges too; neighboring cells joined by flat strips, so the checker alone shows the cells; closed; on the sphere grid the drawing mesh). The STL style is (the original's \"Draw pieces like STL export\": gap 0.02 and bevel 0.05 of a cell with the interior chamfers, the sphere grid's balls at two recursions; closed; the flat mesh where the mesher fails). The STL style's cell faces carry the checker flag, as the others', and bevels are flagged 16; the original drew it in one color. It is made with the Manifold library on the prism, rhombic and tetra-octa grids and takes a while for large shapes (seconds in a release build)."},
     "ChangeKind": {"enum": ["shapes", "colors", "problems", "solutions", "notes", "rodSets", "tray"]},
+    "ChangeEntryKind": {"enum": ["solutions", "solve", "search", "game", "gameRemoved", "disassemblies", "solutionsRemoved", "problemAdded", "problemRemoved", "problem", "layout", "solverSettings", "shapeAdded", "shapeRemoved", "shape", "images", "border", "colorAdded", "colorRemoved", "color", "notes", "tray", "rodSets", "order", "other"], "description": "What an entry of document.changes is about: solutions the saved file does not have; what a solve found beside them; a solve that runs or a paused search and what carries it on; a game played by hand the file does not have, or the file's game set aside; solutions taken apart or their take-aparts removed; the file's solutions removed; a problem added, removed, or its definition (name, pieces, result, groups, color rules), its starts, goals or stacks, its stored Solver settings changed; a shape added, removed, or changed (cells, name, weight, color), its pictures, a board's border; a color added, removed or changed; the notes; the tray; the rod sets; a list in another order; whatever else the file holds."},
+    "ChangeSeverity": {"enum": ["lost", "removed", "edit", "minor"], "description": "What becomes of an entry of document.changes: lost, Don't Save throws away what took computing or playing; removed, Save takes it out of the file; edit, an edit; minor, only an order or a number."},
+    "ChangeOrigin": {"enum": ["opened", "new", "imported", "converted", "importedPaused", "rescued", "rescuedUnknown"], "description": "What document.changes compares with: opened, the file as opened or last saved; new, a new, empty puzzle (the list is what was added); imported, another program's file (no ShapeLogic file holds it yet); converted, a puzzle converted to another grid (the file holds the puzzle it was); importedPaused, a paused solve file opened; rescued, the file a rescue copy was of, by the base the copy carried; rescuedUnknown, a rescue copy reopened without it: the changes are not known in detail (one entry says so)."},
+    "ChangeEntry": {
+      "type": "object",
+      "description": "One line of document.changes: the front end shows `subject`: `text` and works nothing out. The ids are of the parts it is about that the document still has.",
+      "properties": {
+        "kind": {"$ref": "#/$defs/ChangeEntryKind"},
+        "severity": {"$ref": "#/$defs/ChangeSeverity"},
+        "subject": {"type": "string", "description": "What it is about, as the lists name it (\"Problem “Board 1”\", \"Shape S3\", \"Notes\"); of several entries made one, \"12 shapes\". At most 80 bytes."},
+        "text": {"type": "string", "description": "What changed (\"1 solution found (212 moves)\", \"cells and name changed\"). At most 160 bytes."},
+        "problem": {"$ref": "#/$defs/ProblemId"},
+        "shape": {"$ref": "#/$defs/ShapeId"},
+        "color": {"$ref": "#/$defs/ColorId"},
+        "edits": {"type": "integer", "minimum": 1, "description": "How many edits of the part can be undone back to the saved state; absent when none or not known."},
+        "moves": {"type": "integer", "minimum": 0, "description": "A game's count of moves, when known."},
+        "folders": {"type": "array", "items": {"type": "string"}, "description": "Of a paused search saved in the cache folders: its folders' full paths (those in the cache folder, then those in an offload folder)."},
+        "bytes": {"type": "integer", "minimum": 0, "description": "With `folders`: the bytes of their files."}
+      },
+      "required": ["kind", "severity", "subject", "text"],
+      "additionalProperties": false
+    },
+    "UnsavedChanges": {
+      "type": "object",
+      "description": "document.changes's answer: how the document differs from its saved state.",
+      "properties": {
+        "revision": {"$ref": "#/$defs/Revision", "description": "The document's revision the answer is of."},
+        "dirty": {"type": "boolean", "description": "The document has unsaved changes: the snapshot's `dirty` or `playUnsaved`."},
+        "sameAsSaved": {"type": "boolean", "description": "Dirty, and nothing differs: changes made and undone (a solve undone, an edit and its reverse). Never of a state no file holds (imported, converted, importedPaused)."},
+        "origin": {"$ref": "#/$defs/ChangeOrigin"},
+        "entries": {"type": "array", "items": {"$ref": "#/$defs/ChangeEntry"}, "description": "At most the limit asked: the lost ones first (by problem), then the removed ones, the edits and the minor ones, each in the lists' order."},
+        "more": {"type": "integer", "minimum": 0, "description": "How many entries the limit left out."},
+        "moreLost": {"type": "integer", "minimum": 0, "description": "Of those, how many are lost."}
+      },
+      "required": ["revision", "dirty", "sameAsSaved", "origin", "entries", "more", "moreLost"],
+      "additionalProperties": false
+    },
     "SolutionsVersion": {"type": "integer", "minimum": 0, "description": "A counter the problem moves on every change of its saved list (a solution added, removed, re-sorted or edited), kept while the document is open: solution.page and solve.solutionsAdded carry it, so pages read at one value belong together and a client knows when to page again."},
     "SortBy": {"enum": ["unsorted", "moves", "level", "rotations"], "description": "Where a new solution goes in the saved list while solving: the original's sort-by choice."},
     "ArrayRef": {

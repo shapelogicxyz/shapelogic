@@ -473,7 +473,7 @@ Rules (decisions 0011, 0014, 0015, 0027, 0033, 0039, 0044, 0045):
 Files in `engine/`:
 - `app_log.{h,cpp}`: the engine's lines for the app's log (the `log` setting: `off`, `info`, `debug`).
 - `convert_solve.cpp`: `convert.h`'s solving part: the stored solver settings, the solve options in, progress, stats and failures out.
-- `convert.{h,cpp}`: the schema's enum names, the engine's own bounds of its inputs and the JSON of the items (snapshot, summaries, fit, meshes as frames, solution rows, placements; the solving part in `convert_solve.cpp`, the tray's in `methods_tray.cpp` beside `readTraySettings`).
+- `convert.{h,cpp}`: the schema's enum names, the engine's own bounds of its inputs and the JSON of the items (snapshot, summaries, fit, meshes as frames, solution rows, placements, the list of what changed since the save; the solving part in `convert_solve.cpp`, the tray's in `methods_tray.cpp` beside `readTraySettings`).
 - `engine.{h,cpp}`: `Engine` (the dispatcher: `handleLine`, `poll`, `run`), `State`, `Settings`, the method table.
 - `events.cpp`: `document.changed` and the poll's events (solves, analyses, fits, assembly explorers being prepared).
 - `main.cpp`: the process's entry.
@@ -499,9 +499,9 @@ Rules (decisions 0012, 0028, 0043):
   letting its document go (at end of input, shutdown or a refused write).
 - `Settings` carry what the core may not read from the environment (the
   search folders, disk budgets, `searchMemoryGB`: one `MemoryShare` for all
-  running searches, 0028) into every solve's options; a `solve.continue`
-  without options of a solve paused in memory goes on with its last run's
-  (0043) and these settings as they are now.
+  running searches, 0028) into every solve's options and `document.changes`;
+  a `solve.continue` without options of a solve paused in memory goes on
+  with its last run's (0043) and these settings as they are now.
 - Tested in process (`tests/unit/engine/`) and as a subprocess
   (`tests/contract/`: every message against the schema, every errc one the
   method declares, every method called with success; against the dev, ASan

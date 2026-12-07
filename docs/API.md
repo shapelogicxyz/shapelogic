@@ -243,7 +243,7 @@ Errors: `invalid_argument`
 
 ### `document.open`
 
-Opens a .xmpuzzle file (gzip or plain XML; one that inflates to more than 256 MiB is refused as parse_error); what this version does not model is kept. The document's path is the file read, unless `as` says otherwise (a rescue copy, document.saveRescue). The open document goes as with document.new.
+Opens a .xmpuzzle file (gzip or plain XML; one that inflates to more than 256 MiB is refused as parse_error); what this version does not model is kept. The document's path is the file read, unless `as` says otherwise (a rescue copy, document.saveRescue, reopened with `dirty` and its `base`). The open document goes as with document.new.
 
 Params:
 
@@ -252,6 +252,7 @@ Params:
 | `path` | string | required |  |
 | `as` | string or null |  | The file the document stands for instead of `path`: the document's path, where document.save writes (a rescue copy of a puzzle that has a file); null for none (a rescue copy of an untitled puzzle). |
 | `dirty` | boolean |  | The document starts with unsaved changes (a rescue copy): dirty until saved. |
+| `base` | string |  | Only with `dirty` (else invalid_params): the base the rescue copy carried (document.saveRescue's `base`, as it was given), so that document.changes lists what it listed before the copy was written. One that is empty, of another version, cut short or not of this copy is no error: the changes are then not known in detail (document.changes's origin rescuedUnknown), as without it. |
 
 Result: [Snapshot](#snapshot)
 
@@ -268,6 +269,7 @@ Params:
 | `data` | string | required |  |
 | `path` | string |  | The file these bytes stand for: the document's path, where document.save writes (a rescue copy of a puzzle that has a file). |
 | `dirty` | boolean |  | The document starts with unsaved changes (a rescue copy): dirty until saved. |
+| `base` | string |  | Only with `dirty` (else invalid_params): the base the rescue copy carried (document.saveRescue's `base`, as it was given), so that document.changes lists what it listed before the copy was written. One that is empty, of another version, cut short or not of this copy is no error: the changes are then not known in detail (document.changes's origin rescuedUnknown), as without it. |
 
 Result: [Snapshot](#snapshot)
 
@@ -363,7 +365,7 @@ Errors: `invalid_state`
 
 ### `document.saveRescue`
 
-Writes the rescue copy (the app's crash copy of a document with unsaved changes, as the original's __rescue.xmpuzzle) to the path given: the file's bytes, with the problems' live games (document.setPlayState), gzip-compressed at the fastest level (not a save's level 9, so the bytes differ from a saved file's), replacing the file only once the new one is whole (a temporary file beside it, synced and renamed over it); the document is not marked clean. document.open with `as` and `dirty` reopens it. `revision` is the revision the caller last saw: when it is not of the open document (another was opened since, or a new engine runs after a crash), the copy would hold another puzzle and is refused (invalid_state). Refused while a solve runs, as saveBytes: write it at a save point.
+Writes the rescue copy (the app's crash copy of a document with unsaved changes, as the original's __rescue.xmpuzzle) to the path given: the file's bytes, with the problems' live games (document.setPlayState), gzip-compressed at the fastest level (not a save's level 9, so the bytes differ from a saved file's), replacing the file only once the new one is whole (a temporary file beside it, synced and renamed over it); the document is not marked clean. document.open with `as` and `dirty` reopens it. `revision` is the revision the caller last saw: when it is not of the open document (another was opened since, or a new engine runs after a crash), the copy would hold another puzzle and is refused (invalid_state). Refused while a solve runs, as saveBytes: write it at a save point. `base` goes with the copy: document.open with it lists the changes as they were.
 
 Params:
 
@@ -377,6 +379,7 @@ Result:
 | name | type | | description |
 |---|---|---|---|
 | `revision` | [Revision](#revision) | required | The revision the copy holds. |
+| `base` | string | required | What document.changes compares the document with (the file as opened or last saved), as this copy needs it: text for document.open's or openBytes's `base` when the copy is reopened, to keep as it is beside the copy and read nothing of. At most 1 MiB; empty when the changes are not known in detail (a copy reopened without its base) or it would be longer. |
 
 Errors: `invalid_state`, `io_error`
 
@@ -389,6 +392,18 @@ Params:
 (none)
 
 Result: [Snapshot](#snapshot)
+
+### `document.changes`
+
+How the document differs from its saved state (the file as opened or last saved, or what it began as: `origin`), worked out when asked by comparing the two, never from a log of the edits: an edit undone lists nothing. Each entry is one part and kind ("Problem “Board 1”": "1 solution found (212 moves)"), the lost ones first (what Don't Save throws away: solutions found, a solve's results, a search no saved file carries on, a game played by hand), then the removed ones (what Save takes out of the file), the edits and the minor ones; at most `limit` (default 100), `more` telling how many were left out and `moreLost` how many of those are lost. A paused sliding or stacking search is told with what it has saved in the settings' folders (slideFolder, panexFolder), which are read, never written. A query: no revision, no document.changed. Allowed while solving: a run's solutions are counted as they come, without a revision, and its problem told as running. `revision` is the document's when the answer was worked out: an answer is of that revision and of the games sent before it (document.setPlayState).
+
+Params:
+
+| name | type | | description |
+|---|---|---|---|
+| `limit` | integer |  | The most entries to answer (default 100); 0 for the counts alone. |
+
+Result: [UnsavedChanges](#unsavedchanges)
 
 ### `document.playStates`
 
@@ -3572,6 +3587,56 @@ The 3D view's bevelled cells, the same closed with the wire-frame faces flagged,
 ### ChangeKind
 
 `"shapes"` \| `"colors"` \| `"problems"` \| `"solutions"` \| `"notes"` \| `"rodSets"` \| `"tray"`
+
+### ChangeEntryKind
+
+What an entry of document.changes is about: solutions the saved file does not have; what a solve found beside them; a solve that runs or a paused search and what carries it on; a game played by hand the file does not have, or the file's game set aside; solutions taken apart or their take-aparts removed; the file's solutions removed; a problem added, removed, or its definition (name, pieces, result, groups, color rules), its starts, goals or stacks, its stored Solver settings changed; a shape added, removed, or changed (cells, name, weight, color), its pictures, a board's border; a color added, removed or changed; the notes; the tray; the rod sets; a list in another order; whatever else the file holds.
+
+`"solutions"` \| `"solve"` \| `"search"` \| `"game"` \| `"gameRemoved"` \| `"disassemblies"` \| `"solutionsRemoved"` \| `"problemAdded"` \| `"problemRemoved"` \| `"problem"` \| `"layout"` \| `"solverSettings"` \| `"shapeAdded"` \| `"shapeRemoved"` \| `"shape"` \| `"images"` \| `"border"` \| `"colorAdded"` \| `"colorRemoved"` \| `"color"` \| `"notes"` \| `"tray"` \| `"rodSets"` \| `"order"` \| `"other"`
+
+### ChangeSeverity
+
+What becomes of an entry of document.changes: lost, Don't Save throws away what took computing or playing; removed, Save takes it out of the file; edit, an edit; minor, only an order or a number.
+
+`"lost"` \| `"removed"` \| `"edit"` \| `"minor"`
+
+### ChangeOrigin
+
+What document.changes compares with: opened, the file as opened or last saved; new, a new, empty puzzle (the list is what was added); imported, another program's file (no ShapeLogic file holds it yet); converted, a puzzle converted to another grid (the file holds the puzzle it was); importedPaused, a paused solve file opened; rescued, the file a rescue copy was of, by the base the copy carried; rescuedUnknown, a rescue copy reopened without it: the changes are not known in detail (one entry says so).
+
+`"opened"` \| `"new"` \| `"imported"` \| `"converted"` \| `"importedPaused"` \| `"rescued"` \| `"rescuedUnknown"`
+
+### ChangeEntry
+
+One line of document.changes: the front end shows `subject`: `text` and works nothing out. The ids are of the parts it is about that the document still has.
+
+| name | type | | description |
+|---|---|---|---|
+| `kind` | [ChangeEntryKind](#changeentrykind) | required | What an entry of document.changes is about: solutions the saved file does not have; what a solve found beside them; a solve that runs or a paused search and what carries it on; a game played by hand the file does not have, or the file's game set aside; solutions taken apart or their take-aparts removed; the file's solutions removed; a problem added, removed, or its definition (name, pieces, result, groups, color rules), its starts, goals or stacks, its stored Solver settings changed; a shape added, removed, or changed (cells, name, weight, color), its pictures, a board's border; a color added, removed or changed; the notes; the tray; the rod sets; a list in another order; whatever else the file holds. |
+| `severity` | [ChangeSeverity](#changeseverity) | required | What becomes of an entry of document.changes: lost, Don't Save throws away what took computing or playing; removed, Save takes it out of the file; edit, an edit; minor, only an order or a number. |
+| `subject` | string | required | What it is about, as the lists name it ("Problem “Board 1”", "Shape S3", "Notes"); of several entries made one, "12 shapes". At most 80 bytes. |
+| `text` | string | required | What changed ("1 solution found (212 moves)", "cells and name changed"). At most 160 bytes. |
+| `problem` | [ProblemId](#problemid) |  | A problem; also names its solve and its analysis. |
+| `shape` | [ShapeId](#shapeid) |  | A shape, stable while the document is open. |
+| `color` | [ColorId](#colorid) |  | A constraint color. |
+| `edits` | integer |  | How many edits of the part can be undone back to the saved state; absent when none or not known. |
+| `moves` | integer |  | A game's count of moves, when known. |
+| `folders` | string[] |  | Of a paused search saved in the cache folders: its folders' full paths (those in the cache folder, then those in an offload folder). |
+| `bytes` | integer |  | With `folders`: the bytes of their files. |
+
+### UnsavedChanges
+
+document.changes's answer: how the document differs from its saved state.
+
+| name | type | | description |
+|---|---|---|---|
+| `revision` | [Revision](#revision) | required | The document's revision the answer is of. |
+| `dirty` | boolean | required | The document has unsaved changes: the snapshot's `dirty` or `playUnsaved`. |
+| `sameAsSaved` | boolean | required | Dirty, and nothing differs: changes made and undone (a solve undone, an edit and its reverse). Never of a state no file holds (imported, converted, importedPaused). |
+| `origin` | [ChangeOrigin](#changeorigin) | required | What document.changes compares with: opened, the file as opened or last saved; new, a new, empty puzzle (the list is what was added); imported, another program's file (no ShapeLogic file holds it yet); converted, a puzzle converted to another grid (the file holds the puzzle it was); importedPaused, a paused solve file opened; rescued, the file a rescue copy was of, by the base the copy carried; rescuedUnknown, a rescue copy reopened without it: the changes are not known in detail (one entry says so). |
+| `entries` | [ChangeEntry](#changeentry)[] | required | At most the limit asked: the lost ones first (by problem), then the removed ones, the edits and the minor ones, each in the lists' order. |
+| `more` | integer | required | How many entries the limit left out. |
+| `moreLost` | integer | required | Of those, how many are lost. |
 
 ### SolutionsVersion
 

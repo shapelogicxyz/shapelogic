@@ -438,6 +438,68 @@ TEST_CASE("engine: a solve's events, polled while it runs", "[engine][parallel]"
   CHECK_FALSE(h.engine.busy());
 }
 
+// document.changes while a solve runs (stage 6 of CHANGES-SINCE-SAVE-PLAN):
+// asked between the polls, the run's solutions are told as they come, with
+// no revision, and the problem as running; the run's end gives its revision
+// and the list then tells the solve finished.
+TEST_CASE("engine: document.changes while a solve runs", "[engine][changes][parallel]") {
+  const ScratchDir scratch("engine_changes");
+  Harness h;
+  h.result("document.new", {{"grid", "bricks"}});
+  const std::string box = h.result("shape.create", {{"size", {2, 4, 4}}})["shape"];
+  h.result("shape.setBox", {{"shape", box}, {"tool", "fixed"}, {"from", {0, 0, 0}}, {"to", {1, 3, 3}}});
+  const std::string domino = h.result("shape.create", {{"size", {2, 1, 1}}})["shape"];
+  h.result("shape.setBox", {{"shape", domino}, {"tool", "fixed"}, {"from", {0, 0, 0}}, {"to", {1, 0, 0}}});
+  const std::string p = h.result("problem.create")["problem"];
+  h.result("problem.setResult", {{"problem", p}, {"shape", box}});
+  h.result("problem.setPieceCount", {{"problem", p}, {"shape", domino}, {"min", 16}, {"max", 16}});
+  h.result("document.save", {{"path", (scratch.path() / "box.xmpuzzle").string()}});
+  CHECK(h.result("document.changes")["entries"].empty());
+
+  const std::uint64_t started =
+      h.result("solve.start", {{"problem", p}, {"options", {{"disassemble", true}, {"threads", 2}}}})["revision"];
+  // the entries of a kind about the problem
+  const auto has = [&p](const Json& list, const char* kind, const char* severity) {
+    return std::ranges::any_of(list["entries"], [&](const Json& e) {
+      return e["kind"] == kind && e["severity"] == severity && e.value("problem", "") == p;
+    });
+  };
+  bool finished = false;
+  bool foundWhileRunning = false;
+  for (int i = 0; i < 20000 && !finished; i++) {
+    h.out.str("");
+    h.engine.poll();
+    for (const Json& m : parse(h.out.str()).messages) {
+      finished = finished || (m["method"] == "solve.state" && m["params"]["state"] == "finished");
+    }
+    if (!finished && i % 5 == 0) {
+      const Json list = h.result("document.changes");
+      // (the run's solutions come with no revision: only a poll moves it)
+      CHECK(list["revision"] == started);
+      CHECK(list["dirty"] == true);
+      if (!has(list, "search", "lost")) {
+        // the run ended after the poll: told as running no more
+        CHECK_FALSE(h.engine.busy());
+        break;
+      }
+      foundWhileRunning = foundWhileRunning || has(list, "solutions", "lost");
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  while (h.engine.busy()) {
+    h.engine.poll();
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  h.out.str("");
+  h.engine.poll();
+  CHECK(foundWhileRunning);
+  const Json after = h.result("document.changes");
+  CHECK(after["revision"].get<std::uint64_t>() > started);
+  CHECK(has(after, "solutions", "lost"));
+  CHECK(has(after, "solve", "lost"));
+  CHECK_FALSE(has(after, "search", "lost"));
+}
+
 TEST_CASE("engine: a stacking solve's events, polled while it runs, paused and carried on",
           "[engine][parallel]") {
   // a Panex folder of the test's own (never the user's cache)

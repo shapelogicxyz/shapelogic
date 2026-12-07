@@ -17,6 +17,26 @@ namespace sl::engine {
 
 namespace {
 
+// A rescue copy's base (document.saveRescue's), given only with `dirty`.
+std::optional<std::string> readChangeBase(Params& p, bool dirty) {
+  std::optional<std::string> base = p.optString("base");
+  if (base && !dirty) {
+    p.fail("'base' goes only with 'dirty' (a rescue copy reopened)");
+  }
+  return base;
+}
+
+// A document opened as a rescue copy (`dirty`): unsaved until saved, and
+// compared with the base the copy carried when it is given (one that does
+// not fit leaves the changes not known: no error), before any solve.
+void reopened(app::Document& d, bool dirty, const std::optional<std::string>& base) {
+  if (base) {
+    (void)d.adoptChangeBase(*base);
+  } else if (dirty) {
+    d.markUnsaved();
+  }
+}
+
 Reply documentNew(State& s, Params& p) {
   const GridKind grid = p.choice("grid", gridNames());
   const bool tilted = p.has("tray");
@@ -57,12 +77,11 @@ Reply documentOpen(State& s, Params& p) {
     }
   }
   const bool dirty = p.optBoolean("dirty", false);
+  const std::optional<std::string> base = readChangeBase(p, dirty);
   SLE_CHECK(p.finish());
   SLE_TRY(app::Document d,
           app::Document::open(path, app::DocumentSettings{s.settings.undoDepth}));
-  if (dirty) {
-    d.markUnsaved();
-  }
+  reopened(d, dirty, base);
   s.replaceDocument(std::move(d), std::move(file));
   return openedSnapshot(s);
 }
@@ -71,6 +90,7 @@ Reply documentOpenBytes(State& s, Params& p) {
   const std::string data = p.string("data");
   const std::optional<std::string> path = p.optString("path");
   const bool dirty = p.optBoolean("dirty", false);
+  const std::optional<std::string> base = readChangeBase(p, dirty);
   SLE_CHECK(p.finish());
   const std::optional<std::string> bytes = base64Decode(data);
   if (!bytes) {
@@ -81,9 +101,7 @@ Reply documentOpenBytes(State& s, Params& p) {
   }
   SLE_TRY(app::Document d,
           app::Document::openBytes(*bytes, app::DocumentSettings{s.settings.undoDepth}));
-  if (dirty) {
-    d.markUnsaved();
-  }
+  reopened(d, dirty, base);
   s.replaceDocument(std::move(d),
                     path ? std::optional<std::filesystem::path>(*path) : std::nullopt);
   return openedSnapshot(s);
@@ -181,18 +199,32 @@ Reply documentSaveRescue(State& s, Params& p) {
     return coreError(Errc::InvalidState, "the document is not the one of that revision");
   }
   SLE_TRY(const std::string bytes, s.document().saveBytes());
+  // the base the copy carries, of the document as these bytes hold it
+  // (empty when the changes are not known)
+  std::string base = s.document().changeBaseText();
   // compressed (cleanup item 4.5: plain XML over about 48 MiB came back
   // from saveBytes in base64 longer than the 64 MiB line the engine reads),
   // at the fast level: the copy is written after every change, on the
   // thread that answers the edits, and level 9 took about as long again as
   // writing the XML
   SLE_CHECK(io::writeFileWhole(path, io::gzipCompress(bytes, io::kGzipFast)));
-  return Json{{"revision", s.revision()}};
+  return Json{{"revision", s.revision()}, {"base", std::move(base)}};
 }
 
 Reply documentGet(State& s, Params& p) {
   SLE_CHECK(p.finish());
   return snapshot(s);
+}
+
+Reply documentChanges(State& s, Params& p) {
+  app::ChangeQuery query;
+  query.limit = static_cast<unsigned int>(
+      p.optInteger("limit", app::kDefaultChangeLimit, 0, app::kMaxChangeLimit));
+  SLE_CHECK(p.finish());
+  // the folders a paused search is saved in, as the solves are given them
+  query.slideFolder = s.settings.slideFolder;
+  query.panexFolder = s.settings.panexFolder;
+  return unsavedChangesJson(s.document().unsavedChanges(query), s.revision());
 }
 
 Reply documentPlayStates(State& s, Params& p) {
@@ -302,6 +334,7 @@ void addDocumentMethods(MethodTable& t) {
   t["document.saveBytes"] = documentSaveBytes;
   t["document.saveRescue"] = documentSaveRescue;
   t["document.get"] = documentGet;
+  t["document.changes"] = documentChanges;
   t["document.playStates"] = documentPlayStates;
   t["document.setPlayState"] = documentSetPlayState;
   t["document.setNotes"] = documentSetNotes;

@@ -559,6 +559,93 @@ def document_play_states(e):
 
 
 @test
+def document_changes(e):
+    # what changed since the save (document.changes): a query, worked out
+    # by comparing the document with its saved state
+    snap = e.call("document.new", {"grid": "bricks"})
+    none = {"revision": snap["revision"], "dirty": False, "sameAsSaved": False, "origin": "new",
+            "entries": [], "more": 0, "moreLost": 0}
+    check(e.call("document.changes") == none, "a new puzzle: nothing")
+    s1 = e.call("shape.create", {"size": [2, 2, 2]})["shape"]
+    listed = e.call("document.changes")
+    check(listed["dirty"] and listed["entries"] == [
+        {"kind": "shapeAdded", "severity": "edit", "subject": "Shape S1", "text": "added", "shape": s1}],
+        f"a shape added {listed}")
+    check(listed["revision"] == e.call("document.get")["revision"], "the answer's revision is the document's")
+    e.call("edit.undo")
+    after = e.call("document.changes")
+    check(not after["dirty"] and after["entries"] == [], f"undone: nothing {after}")
+    check(e.call("document.changes", {"limit": 0}) == after, "limit 0")
+    e.fails("document.changes", {"limit": 1001}, "invalid_params")
+    e.fails("document.changes", {"limit": -1}, "invalid_params")
+    e.fails("document.changes", {"what": 1}, "invalid_params")
+
+    # a game sent: no revision, the game's line with its count
+    e.call("document.new", {"grid": "sliding"})
+    p = e.call("problem.create")["problem"]
+    rev = e.call("document.get")["revision"]
+    e.call("document.setPlayState", {"problem": p, "revision": rev,
+                                     "game": {"text": "moves", "moves": 34, "at": 34}})
+    listed = e.call("document.changes")
+    game = [x for x in listed["entries"] if x["kind"] == "game"]
+    check(listed["revision"] == rev and game == [
+        {"kind": "game", "severity": "lost", "subject": "Problem P1",
+         "text": "game played by hand, 34 moves, not saved", "problem": p, "moves": 34}],
+        f"a game sent {listed}")
+    check(e.call("document.changes", {"limit": 1})["more"] == len(listed["entries"]) - 1, "the rest counted")
+
+    p, box, d = domino_box(e, 2, 4, 5)
+    with tempfile.TemporaryDirectory() as tmp:
+        path = pathlib.Path(tmp) / "box.xmpuzzle"
+        e.call("document.save", {"path": str(path)})
+        check(e.call("document.changes")["entries"] == [], "saved: nothing")
+        # solutions found while a solve runs, with no revision
+        start = len(e.events)
+        rev = e.call("solve.start", {"problem": p, "options": {"disassemble": True, "threads": 1}})["revision"]
+        e.wait_event("solve.solutionsAdded", lambda q: q["problem"] == p and q["saved"] > 0, start=start)
+        listed = e.call("document.changes")
+        kinds = [(x["kind"], x["severity"], x.get("problem")) for x in listed["entries"]]
+        check(listed["revision"] == rev and ("solutions", "lost", p) in kinds, f"while solving {listed}")
+        e.call("solve.pause", {"problem": p})
+        check(wait_state(e, p, ("paused", "finished"), start) in ("paused", "finished"), "paused")
+        # an edit beside it
+        e.call("shape.rename", {"shape": d, "name": "Domino"})
+        before = e.call("document.changes")
+        check(len(before["entries"]) >= 2 and before["moreLost"] == 0, f"before the copy {before}")
+
+        # the rescue copy's base, given back with the copy: the same list
+        copy = pathlib.Path(tmp) / "__rescue.xmpuzzle"
+        written = e.call("document.saveRescue", {"path": str(copy), "revision": before["revision"]})
+        check(isinstance(written["base"], str) and written["base"], "saveRescue: a base")
+        e.fails("document.open", {"path": str(copy), "as": str(path), "base": written["base"]}, "invalid_params")
+        e.fails("document.open", {"path": str(copy), "as": str(path), "dirty": False, "base": written["base"]},
+                "invalid_params")
+        e.call("document.open", {"path": str(copy), "as": str(path), "dirty": True, "base": written["base"]})
+        back = e.call("document.changes")
+        q = e.call("document.get")["problems"][0]["id"]
+        d2 = e.call("document.get")["shapes"][1]["id"]
+        rekeyed = [{**x, **({"problem": q} if "problem" in x else {}), **({"shape": d2} if "shape" in x else {})}
+                   for x in before["entries"]]
+        check(back["origin"] == "rescued" and back["dirty"] and back["entries"] == rekeyed,
+              f"the list after the copy reopened {back} against {before}")
+        data = base64.b64encode(copy.read_bytes()).decode()
+        e.fails("document.openBytes", {"data": data, "base": written["base"]}, "invalid_params")
+        e.call("document.openBytes", {"data": data, "path": str(path), "dirty": True, "base": written["base"]})
+        check(e.call("document.changes")["entries"] == back["entries"], "openBytes with the base")
+        # a base that does not fit the copy, or none: not known, no error
+        unknown = {"kind": "other", "severity": "lost"}
+        for given in ({"base": "shapelogic-change-base 99"}, {"base": ""}, {}):
+            e.call("document.open", {"path": str(copy), "dirty": True, **given})
+            listed = e.call("document.changes")
+            check(listed["origin"] == "rescuedUnknown" and len(listed["entries"]) == 1
+                  and listed["entries"][0].items() >= unknown.items(), f"{given}: not known {listed}")
+        # whose copy carries no base
+        rev = e.call("document.get")["revision"]
+        check(e.call("document.saveRescue", {"path": str(copy), "revision": rev})["base"] == "",
+              "a copy of a document whose changes are not known: no base")
+
+
+@test
 def undo_redo_and_groups(e):
     e.call("document.new", {"grid": "bricks"})
     s1 = e.call("shape.create", {"size": [3, 3, 3]})["shape"]
