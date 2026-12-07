@@ -15,14 +15,23 @@
 /// hold is compared without a line here. The cells of a shape are hashed
 /// from the voxel's bytes, and the solutions of a problem are told by their
 /// ids, which a problem never gives twice.
+///
+/// A paused sliding or stacking search is not in the file: it is in the
+/// cache folders, found again by a name made of the problem (decision 0044).
+/// The list says what the document's search has there and whether the saved
+/// file would carry it on (ChangeKind::Search), from the problem's name for
+/// its searches then and now, the solve's run and the folders, which are
+/// only read.
 
 #include "shapelogic/model/problem.h"
 #include "shapelogic/model/puzzle.h"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -36,7 +45,7 @@ using Id = std::uint64_t;
 enum class ChangeKind : std::uint8_t {
   Solutions,         ///< solutions the saved file does not have
   Solve,             ///< what a solve found beside them: its state and counts
-  Search,            ///< a paused or running search (stage 4)
+  Search,            ///< a solve that runs, or a paused search and what carries it on
   Game,              ///< a game played by hand that the file does not have
   GameRemoved,       ///< the file's game set aside
   Disassemblies,     ///< solutions taken apart, or their take-aparts removed
@@ -99,7 +108,9 @@ struct UnsavedChange {
   std::int32_t edits = 0;
   /// A game's count of moves; -1 when not known or no game's entry.
   std::int64_t moves = -1;
-  /// A search's folders and their bytes (stage 4).
+  /// Of a paused search saved in the cache folders: its folders (those in
+  /// the cache folder, then those in an offload folder) and the bytes of
+  /// their files. Empty and 0 for any other entry.
   std::vector<std::string> folders;
   std::uint64_t bytes = 0;
 
@@ -143,6 +154,12 @@ inline constexpr std::uint64_t kMaxChangeMovesRead = 10000;
 struct ChangeQuery {
   /// The most entries to answer (kMaxChangeLimit at most).
   unsigned int limit = kDefaultChangeLimit;
+  /// Where the sliding and the stacking searches are saved (the engine's
+  /// Settings::slideFolder and panexFolder; the solves' workDir): what a
+  /// paused search has there is read to tell it, nothing written. Empty:
+  /// not known, and the list says nothing of the disk.
+  std::string slideFolder;
+  std::string panexFolder;
 };
 
 // ---- the base ---------------------------------------------------------------------
@@ -220,6 +237,39 @@ struct ResultsBase {
   bool operator==(const ResultsBase&) const = default;
 };
 
+/// What a problem's saved searches go by: whether a file that holds the
+/// problem so carries on a search saved in the cache folders. Each value is
+/// of the problem's content alone (no document id), the same in every
+/// process.
+struct SearchBase {
+  /// Left solving (ProblemState::Solving): the file holds a paused solve,
+  /// which Continue carries on. A stacking problem's paused solve is its
+  /// saved search alone, whatever its state.
+  bool paused = false;
+  /// The problem's uid (decision 0044); 0 for one paused by a version
+  /// before uids.
+  std::uint64_t uid = 0;
+  /// What names its saved searches: a sliding problem's key
+  /// (sliding::savedSearchesKey: the uid, the board with its starts and
+  /// goals, the pieces), a stacking problem's folder (panex::searchFolder:
+  /// the uid, the rules, the stacks). 0 where it has none.
+  std::uint64_t name = 0;
+  /// Whether the file read again gives the problem that name. Not for a
+  /// problem without a uid that is not paused: it gets its uid as it is
+  /// read (io: giveUids), and its searches another name.
+  bool named = false;
+  /// The starts a paused sliding solve keeps for its next run
+  /// (Problem::getPending): how many, and their layouts as the file writes
+  /// them. Another start's search is another search.
+  std::uint64_t waiting = 0;
+  std::uint64_t starts = 0;
+  /// The grid of the optimized paths a sliding solve searched on
+  /// (Problem::getSlideGrid): a search is named by it too.
+  unsigned int grid = 0;
+
+  bool operator==(const SearchBase&) const = default;
+};
+
 /// A problem's digest. The texts are written under the document's ids
 /// (io::PlaceNames), so a shape moved in its list changes no problem.
 struct ProblemBase {
@@ -240,6 +290,7 @@ struct ProblemBase {
   std::uint64_t goal = 0;
   std::uint64_t board = 0;  ///< a stacking problem's rod set
   ResultsBase results;
+  SearchBase search;
 
   bool operator==(const ProblemBase&) const = default;
 };
@@ -313,6 +364,9 @@ struct ChangeState {
   /// The puzzle's solves search arrangements and its solutions have moves
   /// (sliding and stacking puzzles): what the list says of a solve.
   bool arrangements = false;
+  /// A stacking puzzle: a problem's paused solve is its saved search (the
+  /// file says "solved" of a search that was stopped), not its state.
+  bool stacking = false;
 };
 
 /// Reads problem `index` for changeStateOf: problemNow(puzzle, the
@@ -336,6 +390,54 @@ struct LiveGame {
   std::int64_t at = -1;
 };
 
+/// A problem's solve as its session has it, for the comparison.
+struct RunNow {
+  /// A run is active: the problem is being solved.
+  bool running = false;
+  /// Paused in memory (SolveState::Paused).
+  bool paused = false;
+  /// Its last sliding run found its start's saved search unreadable, and
+  /// kept it (decision 0041): Continue tries it again.
+  bool savedUnread = false;
+  /// Of a running sliding or stacking search: how many moves deep it is,
+  /// both ends together (SolveProgress::searchDepth); 0 before its first.
+  std::uint64_t depth = 0;
+};
+
+/// What a problem's search has saved in the cache folders (searchOnDisk).
+struct SearchOnDisk {
+  /// A saved search of the problem is there: Continue has one to carry on.
+  bool found = false;
+  /// Its folders, those in an offload folder last (`offloaded`: there are
+  /// some), and the bytes of their files.
+  std::vector<std::string> folders;
+  bool offloaded = false;
+  std::uint64_t bytes = 0;
+  /// A sliding search: how deep its two ends are, the start end's first,
+  /// and whether it goes from both. All 0 for a stacking search, whose
+  /// depth the problem keeps.
+  std::array<unsigned int, 2> ends{};
+  bool bothEnds = false;
+};
+
+/// What is saved of a problem's search in the query's folders: a sliding
+/// problem's saved searches (sliding::savedSummary), a stacking problem's
+/// (panex::savedSearch). None when that is not known: the query has no
+/// folder for the puzzle's kind, or the puzzle is of another kind. Reads the
+/// problem's definition and the folders; writes nothing. Without `sizes`
+/// the files are not looked at (bytes 0): the states alone, for the depths
+/// of a search that runs, with no walk of a folder its run writes or of an
+/// offload folder. Not while a run writes a stacking problem's folder.
+[[nodiscard]] std::optional<SearchOnDisk> searchOnDisk(const Puzzle& puzzle,
+                                                       const Problem& problem,
+                                                       const ChangeQuery& query,
+                                                       bool sizes = true);
+
+/// Reads what a problem's search has saved (searchOnDisk, with `sizes` or
+/// not); none when not known. Called only for a problem whose search the
+/// list tells.
+using SearchOnDiskReader = std::function<std::optional<SearchOnDisk>(Id problem, bool sizes)>;
+
 /// What the comparison takes beside the two states.
 struct ChangeContext {
   /// The live games and the file's, by problem id (Document's play_ and
@@ -344,6 +446,16 @@ struct ChangeContext {
   const std::map<Id, FileGame>* file = nullptr;
   /// The edits that can be undone back to the saved state, by id.
   const std::map<Id, std::int32_t>* edits = nullptr;
+  /// The problems' solves, by problem id (a problem without a session has
+  /// none); null: none is known to run or to be paused in memory.
+  const std::map<Id, RunNow>* runs = nullptr;
+  /// What the searches have saved in the cache folders; unset: not known,
+  /// and nothing is said of the disk.
+  SearchOnDiskReader onDisk;
+  /// Whether a file holds the base (not a new puzzle, an import, a
+  /// conversion or a paused solve file opened): only a saved file can carry
+  /// a paused search on.
+  bool fileHeld = true;
   ChangeQuery query;
 };
 

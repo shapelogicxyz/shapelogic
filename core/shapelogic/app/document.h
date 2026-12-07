@@ -287,9 +287,13 @@ class Document {
   /// out when asked, by comparing the document with the digest it took of
   /// that state (the base), the live games with the file's; undone edits
   /// list nothing. Allowed while solving: a problem being solved is read
-  /// under its solve's lock, its new solutions counted by their ids. The
+  /// under its solve's lock, its new solutions counted by their ids, and
+  /// told as running. A paused sliding or stacking search is told with what
+  /// it has saved in the query's folders and whether the saved file carries
+  /// it on (ChangeKind::Search); the folders are read, never written. The
   /// answer is kept until the document, a problem's solutions or a game
-  /// changes.
+  /// changes, but never one worked out while a solve ran or that tells a
+  /// search: the folders change without the document.
   [[nodiscard]] UnsavedChanges unsavedChanges(const ChangeQuery& query = {}) const;
 
   [[nodiscard]] const DocumentSettings& settings() const { return settings_; }
@@ -1060,10 +1064,11 @@ class Document {
   /// ("3 edits"), never what decides an entry.
   std::map<Id, std::int32_t> edits_;
   /// The last answer of unsavedChanges() and what it was worked out from.
+  /// None while it would say anything of a search or a run (unsavedChanges).
   struct ChangesKept {
     std::uint64_t revision = 0;
     std::uint64_t playSends = 0;
-    unsigned int limit = 0;
+    ChangeQuery query;
     std::vector<std::uint64_t> solutionsVersions;
     UnsavedChanges answer;
   };

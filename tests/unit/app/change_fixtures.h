@@ -28,6 +28,13 @@ namespace sl::test {
 
 enum class On : std::uint8_t { Cube, ManySolutions, Sliding, Stacking, Tilted };
 
+// A list of at most `limit` entries, asked with no cache folders.
+inline app::ChangeQuery upTo(unsigned int limit) {
+  app::ChangeQuery query;
+  query.limit = limit;
+  return query;
+}
+
 inline app::Id piece(app::Document& d, unsigned int w, unsigned int h,
                     const std::vector<app::CellEdit>& cells) {
   const app::Id s = d.createShape(std::array<unsigned int, 3>{w, h, 1}).value();

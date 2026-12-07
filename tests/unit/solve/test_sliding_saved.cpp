@@ -1240,6 +1240,28 @@ TEST_CASE("sliding: a saved search that keeps every level is carried on with a w
           CHECK(std::filesystem::hard_link_count(e.path()) == (copy ? 1U : 2U));
         }
         CHECK(snapshot(fullFolder) == was);
+        {
+          // What the list of changes since the save tells of the two
+          // (changes since save, stage 4; savedSummary): both folders, and
+          // a level the two hold under two names once, so the full
+          // search's files and what the search made has of its own.
+          const SlideSaved told = savedSummary(g.puz, g.pr(), dir.string());
+          CHECK(told.folders == savedFolders(g.puz, g.pr(), dir.string()));
+          CHECK(told.folders.size() == 2);
+          CHECK(told.offloaded == 0);
+          std::uint64_t bytes = 0;
+          for (const auto& [fileName, file] : was) {
+            bytes += file.size;
+          }
+          for (const auto& e : std::filesystem::directory_iterator(windowFolder)) {
+            if (copy || e.path().filename() == "state.bin") {
+              bytes += e.file_size();
+            }
+          }
+          CHECK(told.bytes == bytes);
+          CHECK(told.depth[0] + told.depth[1] == depth);
+          CHECK(told.bothEnds);
+        }
 
         // carried on: its own saved search now, to the path
         SlideSearch rest = windowed(copy);
@@ -15125,6 +15147,23 @@ TEST_CASE("sliding session: a paused solve is carried on in Efficiency mode from
   const std::string carried = both[0] == full ? both[1] : both[0];
   CHECK(stateMagic(carried) == "BTSLSV08");
   CHECK(snapshot(full) == was);
+  {
+    // What the list of changes since the save tells of the two (changes
+    // since save, stage 4; savedSummary): both folders, every file of
+    // theirs, and the deeper search's depth, the search made a level on.
+    const SlideSaved all = savedSummary(g.puz, pr, dir.string());
+    CHECK(all.folders == both);
+    CHECK(all.offloaded == 0);
+    std::uint64_t bytes = 0;
+    for (const std::string& folder : both) {
+      for (const auto& e : std::filesystem::directory_iterator(folder)) {
+        bytes += e.file_size();
+      }
+    }
+    CHECK(all.bytes == bytes);
+    CHECK(all.depth[0] + all.depth[1] == 5);
+    CHECK(all.bothEnds);
+  }
   CHECK(pr.getPending().size() == 1);
   // the mode's own search from here on
   CHECK(pendingSavedAs(g.puz, pr, efficient.sliding) == SlideSavedAs::Efficiency);
@@ -17409,4 +17448,128 @@ TEST_CASE("sliding session: the later relaxed switch refused on a board of three
   CHECK(savedFolders(g.puz, pr, dir.string()) == std::vector<std::string>{window});
   s.abort();
   std::filesystem::remove_all(dir);
+}
+
+// What the list of changes since the save tells of a problem's saved
+// searches (changes since save, stage 4; app/unsaved_changes.h): every
+// folder of the problem's and no other problem's, a level that a search
+// made by a switch holds with the search it was made from once (decisions
+// 0053 and 0055), the levels in an offload folder with them (decisions
+// 0050 and 0054), and how deep the deepest of them is.
+TEST_CASE("sliding: what a problem's saved searches hold, with a search made from another and "
+          "an offload folder",
+          "[sliding][saved][offload][changes]") {
+  const ScratchDir scratch("slide_saved_summary");
+  const std::filesystem::path work = scratch.path() / "work";
+  const std::filesystem::path nas = std::filesystem::absolute(scratch.path() / "nas");
+  const SlideFixture f = slideFixture(4, 5, kKlotski);
+  const std::uint64_t key = savedSearchesKey(f.puz, f.pr());
+  REQUIRE(key != 0);
+  const auto fileOf = [](const std::filesystem::path& p, std::size_t n) {
+    std::ofstream out(p, std::ios::binary);
+    out << std::string(n, 'k');
+  };
+  const auto stateBytes = [](const std::filesystem::path& folder) {
+    return std::filesystem::file_size(folder / "state.bin");
+  };
+  // nothing saved; no folder to look in
+  CHECK(savedSummary(f.puz, f.pr(), work.string()).folders.empty());
+  CHECK(savedSummary(f.puz, f.pr(), work.string()).bytes == 0);
+  CHECK(savedSummary(f.puz, f.pr(), "").folders.empty());
+
+  // the search that keeps every level, 9 moves deep (5 + 4)
+  const std::filesystem::path full = work / "slide-00000000000000aa";
+  std::filesystem::create_directories(full);
+  sliding::detail::SavedSearch st;
+  st.problemKey = key;
+  st.searchKey = 0xaa;
+  st.nested = true;
+  st.bidirectional = true;
+  st.side[0] = {5, "000010.keys", "000011.keys", {{1, "000001.keys"}, {2, "000002.keys"}}, {}};
+  st.side[1] = {4, "000012.keys", "000013.keys", {{1, "000003.keys"}}, {}};
+  REQUIRE(sliding::detail::writeState(full, st));
+  fileOf(full / "000001.keys", 1000);
+  fileOf(full / "000002.keys", 2000);
+  fileOf(full / "000011.keys", 4000);
+  {
+    const SlideSaved one = savedSummary(f.puz, f.pr(), work.string());
+    CHECK(one.folders == std::vector<std::string>{full.string()});
+    CHECK(one.offloaded == 0);
+    CHECK(one.bytes == 7000 + stateBytes(full));
+    CHECK(one.depth == std::array<unsigned int, 2>{5, 4});
+    CHECK(one.bothEnds);
+  }
+
+  // The search made from it, 11 moves deep (6 + 5): two of its levels are
+  // the full search's files under a second name, one is its own, and an
+  // older one is in its offload folder.
+  const std::filesystem::path made = work / "slide-00000000000000bb";
+  const std::filesystem::path away = nas / made.filename();
+  std::filesystem::create_directories(made);
+  std::filesystem::create_directories(away);
+  sliding::detail::SavedSearch next = st;
+  next.searchKey = 0xbb;
+  next.side[0] = {6, "000002.keys", "000011.keys", {{3, "000020.keys"}}, {1}};
+  next.side[1] = {5, "000012.keys", "000021.keys", {}, {}};
+  next.offloadDirs = {away.string()};
+  REQUIRE(sliding::detail::writeState(made, next));
+  std::error_code ec;
+  std::filesystem::create_hard_link(full / "000002.keys", made / "000002.keys", ec);
+  if (ec) {
+    SKIP("no hard links in the temp folder: " << ec.message());
+  }
+  std::filesystem::create_hard_link(full / "000011.keys", made / "000011.keys", ec);
+  REQUIRE_FALSE(ec);
+  fileOf(made / "000021.keys", 300);
+  fileOf(away / "000020.keys", 50000);
+  // another problem's search, and a folder without a state that reads: not this problem's
+  const std::filesystem::path other = work / "slide-00000000000000cc";
+  std::filesystem::create_directories(other);
+  sliding::detail::SavedSearch theirs = st;
+  theirs.problemKey = key + 1;
+  theirs.searchKey = 0xcc;
+  REQUIRE(sliding::detail::writeState(other, theirs));
+  fileOf(other / "000001.keys", 900000);
+  std::filesystem::create_directories(work / "slide-00000000000000dd");
+  fileOf(work / "slide-00000000000000dd" / "state.bin", 64);
+  {
+    const SlideSaved all = savedSummary(f.puz, f.pr(), work.string());
+    // the offload folder last
+    CHECK(all.folders == std::vector<std::string>{full.string(), made.string(), away.string()});
+    CHECK(all.offloaded == 1);
+    CHECK(all.bytes == 7000 + stateBytes(full) + stateBytes(made) + 300 + 50000);
+    // the deeper of the two
+    CHECK(all.depth == std::array<unsigned int, 2>{6, 5});
+    CHECK(all.bothEnds);
+    // the states alone, the files not looked at: the same but for the bytes
+    const SlideSaved states = savedSummary(f.puz, f.pr(), work.string(), false);
+    CHECK(states.folders == all.folders);
+    CHECK(states.offloaded == 1);
+    CHECK(states.depth == all.depth);
+    CHECK(states.bytes == 0);
+  }
+  // the offload folder not there (a drive not connected): its levels count
+  // nothing, and the folder is still named
+  std::filesystem::rename(nas, scratch.path() / "unplugged");
+  {
+    const SlideSaved all = savedSummary(f.puz, f.pr(), work.string());
+    CHECK(all.folders.size() == 3);
+    CHECK(all.offloaded == 1);
+    CHECK(all.bytes == 7000 + stateBytes(full) + stateBytes(made) + 300);
+  }
+  // the first of the folders the deeper, and from the start alone
+  st.side[0].depth = 12;
+  st.side[1].depth = 0;
+  st.bidirectional = false;
+  REQUIRE(sliding::detail::writeState(full, st));
+  {
+    const SlideSaved all = savedSummary(f.puz, f.pr(), work.string());
+    CHECK(all.depth == std::array<unsigned int, 2>{12, 0});
+    CHECK_FALSE(all.bothEnds);
+  }
+  // a problem that comes to another key (here: another uid) finds none of them
+  Puzzle edited = f.puz;
+  edited.getProblem(0).renewUid();
+  CHECK(savedSearchesKey(edited, edited.getProblem(0)) != key);
+  CHECK(savedSummary(edited, edited.getProblem(0), work.string()).folders.empty());
 }

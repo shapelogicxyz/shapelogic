@@ -2,7 +2,8 @@
 // The list of what changed since the save (Document::unsavedChanges,
 // app/unsaved_changes.h): each kind of entry and its words on the change
 // audit's fixtures, the games, undo and redo, the edit counts, the origins,
-// the rows made one, the limit and the caps, and what the list costs. That
+// the rows made one, the limit and the caps, a solve that runs and a paused
+// search with what carries it on, and what the list costs. That
 // the list is empty exactly when the file is the same is the change
 // audit's to prove (test_change_audit.cpp), over every command.
 #include "../scratch_dir.h"
@@ -25,6 +26,8 @@
 #include "shapelogic/model/stacking_types.h"
 #include "shapelogic/model/tilted_tray.h"
 #include "shapelogic/model/xml_element.h"
+#include "shapelogic/solve/panex_search.h"
+#include "shapelogic/solve/sliding_search.h"
 #include "shapelogic/solve/solve_session.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -975,8 +978,8 @@ TEST_CASE("unsaved changes: the answer follows what it was worked out from", "[a
   CHECK(d.unsavedChanges() == d.unsavedChanges());
   REQUIRE(d.setPlayState(problemAt(d, 0), PlayGame{"g", 1, 1}).value());
   CHECK(d.unsavedChanges().entries.size() == 2);
-  CHECK(d.unsavedChanges(ChangeQuery{1}).entries.size() == 1);
-  CHECK(d.unsavedChanges(ChangeQuery{1}).more == 1);
+  CHECK(d.unsavedChanges(sl::test::upTo(1)).entries.size() == 1);
+  CHECK(d.unsavedChanges(sl::test::upTo(1)).more == 1);
   CHECK(d.unsavedChanges().entries.size() == 2);
   REQUIRE(d.setPlayState(problemAt(d, 0), std::nullopt).value());
   CHECK(d.unsavedChanges().entries.size() == 1);
@@ -1177,7 +1180,7 @@ TEST_CASE("unsaved changes: the limit cuts the edits before what is lost", "[app
 
   for (unsigned int limit = 0; limit <= 10; limit++) {
     INFO("limit " << limit);
-    const UnsavedChanges cut = d.unsavedChanges(ChangeQuery{limit});
+    const UnsavedChanges cut = d.unsavedChanges(sl::test::upTo(limit));
     REQUIRE(cut.entries.size() == limit);
     CHECK(cut.more == 10 - limit);
     // the entries are the first of the whole list: no edit before a lost one
@@ -1187,7 +1190,7 @@ TEST_CASE("unsaved changes: the limit cuts the edits before what is lost", "[app
     CHECK_FALSE(cut.sameAsSaved);  // entries left out are differences too
   }
   // no more than the most a list answers
-  CHECK(d.unsavedChanges(ChangeQuery{4000000000U}) == all);
+  CHECK(d.unsavedChanges(sl::test::upTo(4000000000U)) == all);
 }
 
 TEST_CASE("unsaved changes: the most entries a list answers", "[app][changes]") {
@@ -1203,7 +1206,7 @@ TEST_CASE("unsaved changes: the most entries a list answers", "[app][changes]") 
   CHECK(usual.entries.size() == kDefaultChangeLimit);
   CHECK(usual.more == 1200 - kDefaultChangeLimit);
   CHECK(usual.moreLost == usual.more);
-  const UnsavedChanges most = d.unsavedChanges(ChangeQuery{5000});
+  const UnsavedChanges most = d.unsavedChanges(sl::test::upTo(5000));
   CHECK(most.entries.size() == kMaxChangeLimit);
   CHECK(most.more == 200);
 }
@@ -1231,6 +1234,789 @@ TEST_CASE("unsaved changes: a line is never longer than its cap", "[app][changes
   }
   CHECK(list.entries[0].subject.starts_with("Shape “éé"));
   CHECK(list.entries[1].subject.starts_with("Problem “ppp"));
+}
+
+// ---- solves and saved searches -------------------------------------------------------
+//
+// What the list says of a problem's search: a solve that runs; a paused
+// search with what it has saved in the cache folders and whether the saved
+// file carries it on; a paused search with nothing saved; a finished one.
+// "The saved file carries it on" is the one line that can tell the user a
+// search of days is safe, so each case that says it opens the file again
+// and finds the search. The searches are saved in the test's ScratchDir.
+
+namespace {
+
+// The list as the engine asks for it: with the folders the sliding and the
+// stacking searches are saved in.
+ChangeQuery foldersIn(const std::filesystem::path& work) {
+  ChangeQuery query;
+  query.slideFolder = (work / "sliding").string();
+  query.panexFolder = (work / "panex").string();
+  return query;
+}
+
+Lines lines(const Document& d, const ChangeQuery& query) { return lines(d.unsavedChanges(query)); }
+
+// The entry of a problem's search in a list; null when it has none.
+const UnsavedChange* searchIn(const UnsavedChanges& list, Id problem) {
+  const auto it = std::ranges::find_if(list.entries, [problem](const UnsavedChange& e) {
+    return e.kind == ChangeKind::Search && e.problem == problem;
+  });
+  return it == list.entries.end() ? nullptr : &*it;
+}
+
+bool tellsSearch(const UnsavedChanges& list) {
+  return std::ranges::any_of(list.entries,
+                             [](const UnsavedChange& e) { return e.kind == ChangeKind::Search; });
+}
+
+// The entry of a problem's search (there is one).
+UnsavedChange searchOf(const Document& d, const ChangeQuery& query, Id problem) {
+  const UnsavedChanges list = d.unsavedChanges(query);
+  const UnsavedChange* e = searchIn(list, problem);
+  REQUIRE(e != nullptr);
+  return *e;
+}
+
+// The bytes of the files below folders, by a walk of the test's own.
+std::uint64_t bytesBelow(const std::vector<std::string>& folders) {
+  std::uint64_t bytes = 0;
+  for (const std::string& folder : folders) {
+    for (const auto& e : std::filesystem::recursive_directory_iterator(folder)) {
+      if (e.is_regular_file()) {
+        bytes += e.file_size();
+      }
+    }
+  }
+  return bytes;
+}
+
+// "1.5 KB": the size a search's line tells, between its depth and its folder.
+std::string sizeIn(const std::string& text) {
+  const std::size_t to = text.find(" in the cache");
+  REQUIRE(to != std::string::npos);
+  const std::size_t from = text.rfind(", ", to);
+  REQUIRE(from != std::string::npos);
+  return text.substr(from + 2, to - from - 2);
+}
+
+std::string nothingCarries(const std::string& why) {
+  return why + ", so after Don’t Save nothing carries it on";
+}
+std::string mayNotCarry(const std::string& why) {
+  return why + ", so after Don’t Save it may not be carried on";
+}
+
+// A sliding solve that stops `depth` moves deep, as a save point stops it,
+// and saves its search in the query's folder (0: it goes on until paused).
+// With nested slides the search goes from both ends from its first level.
+SolveOptions slideTo(const ChangeQuery& query, unsigned int depth) {
+  SolveOptions o;
+  o.disassemble = true;
+  o.threads = 2;
+  o.sliding.nested = true;
+  o.sliding.workDir = query.slideFolder;
+  o.sliding.maxDepth = depth;
+  return o;
+}
+
+// Starts a problem's solve, or carries it on, and waits until it stopped.
+void runToItsStop(Document& d, Id problem, const SolveOptions& o, bool carryOn) {
+  const Result<void> began = carryOn ? d.solveResume(problem, o) : d.solveStart(problem, o);
+  INFO((began ? std::string() : began.error().message));
+  REQUIRE(began.has_value());
+  REQUIRE(d.solveWait(problem).has_value());
+  (void)d.poll();
+}
+
+// Waits until a problem's running search is `depth` moves deep.
+void untilDeep(const Document& d, Id problem, std::uint64_t depth) {
+  for (int i = 0; i < 60000 && isActive(d.solveState(problem)) &&
+                  d.solveProgress(problem).value().searchDepth < depth;
+       i++) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+}
+
+// The list of a puzzle by the functions alone, with what the test says of
+// the solves and of the cache folders.
+UnsavedChanges listWith(const Puzzle& p, const Ids& ids, const ChangeBase& base,
+                        const ChangeContext& context) {
+  return compareChanges(base, stateOf(p, ids, base), context);
+}
+
+}  // namespace
+
+// The plan's rows "paused, search in the cache" (carried on, and not) and
+// "paused in memory, nothing saved on disk", on a search that never ends
+// (fifteen pieces, two of them swapped).
+TEST_CASE("unsaved changes: a paused sliding search, and whether the saved file carries it on",
+          "[app][changes][sliding][parallel]") {
+  const ScratchDir scratch("changes_slide_search");
+  const ChangeQuery query = foldersIn(scratch.path());
+  Document d = openFixture("sliding/slide_swapped_fifteen.xmpuzzle");
+  saveAs(d, scratch);
+  const Id p = problemAt(d, 0);
+  const std::string name = "Problem “START/GOAL 1”";
+  const auto saved = [&query](const Document& of, unsigned int at) {
+    return sliding::savedFolders(of.puzzle(), of.puzzle().getProblem(at), query.slideFolder);
+  };
+
+  // Paused with its search in the cache, and the file has the problem
+  // unsolved: nothing would carry the search on.
+  runToItsStop(d, p, slideTo(query, 6), false);
+  REQUIRE(d.solveState(p) == SolveState::Paused);
+  {
+    const UnsavedChange e = searchOf(d, query, p);
+    CHECK(e.severity == ChangeSeverity::Lost);
+    CHECK(e.subject == name);
+    CHECK(e.text == "search paused 6 moves deep (3 + 3), " + sizeIn(e.text) +
+                        " in the cache folder; " +
+                        nothingCarries("the saved file has no paused solve"));
+    REQUIRE(e.folders.size() == 1);
+    CHECK(e.folders == saved(d, 0));
+    CHECK(e.bytes > 0);
+    CHECK(e.bytes == bytesBelow(e.folders));
+    CHECK(sizeIn(e.text).ends_with(" KB"));
+    // asked without the folders, nothing is said of the disk: the solve as
+    // the file would hold it
+    const UnsavedChanges plain = d.unsavedChanges();
+    CHECK_FALSE(tellsSearch(plain));
+    CHECK(entryOf(d, ChangeKind::Solve).text ==
+          "solve started: searched 6 moves deep, not finished");
+    CHECK(entryOf(d, ChangeKind::Solve).severity == ChangeSeverity::Lost);
+  }
+
+  // Saved, the solve paused: the file has the paused solve, and nothing is listed.
+  saveAs(d, scratch);
+  CHECK(lines(d, query).empty());
+
+  // Carried on two moves and paused again. The file's paused solve names
+  // the same search, which knows where it is: only the counts since the
+  // save go with Don't Save.
+  runToItsStop(d, p, slideTo(query, 8), true);
+  REQUIRE(d.solveState(p) == SolveState::Paused);
+  {
+    const UnsavedChanges list = d.unsavedChanges(query);
+    REQUIRE(list.entries.size() == 1);
+    const UnsavedChange& e = list.entries[0];
+    CHECK(e.kind == ChangeKind::Search);
+    CHECK(e.severity == ChangeSeverity::Edit);
+    CHECK(e.problem == p);
+    CHECK(e.text == "search paused 8 moves deep (4 + 4), " + sizeIn(e.text) +
+                        " in the cache folder; the saved file carries it on from here");
+    REQUIRE(e.folders.size() == 1);
+    CHECK(e.folders == saved(d, 0));
+    CHECK(e.bytes == bytesBelow(e.folders));
+    CHECK(list.dirty);
+    CHECK_FALSE(list.sameAsSaved);
+    // And so it does: the file opened again finds the search, and Continue
+    // takes it up eight moves deep.
+    Result<Document> again = Document::open(scratch.path() / "saved.xmpuzzle");
+    REQUIRE(again.has_value());
+    const Id q = problemAt(*again, 0);
+    CHECK(saved(*again, 0) == e.folders);
+    runToItsStop(*again, q, slideTo(query, 8), true);
+    const std::vector<LogLine> log = again->takeSolveLog(q);
+    const std::string carried = "Carried on the saved search in " + e.folders[0] +
+                                ": the start end 4 moves deep, the goal end 4,";
+    CHECK(std::ranges::any_of(log,
+                              [&carried](const LogLine& l) { return l.text.starts_with(carried); }));
+  }
+
+  // Its Solver settings stored anew since the save: the search is named by
+  // them too, so whether the file's solve finds it is in doubt, and doubt
+  // is told as lost.
+  REQUIRE(d.setSolverOptions(p, {{"slideEfficiency", "1"}}).has_value());
+  {
+    const UnsavedChange e = searchOf(d, query, p);
+    CHECK(e.severity == ChangeSeverity::Lost);
+    CHECK(e.text == "search paused 8 moves deep (4 + 4), " + sizeIn(e.text) +
+                        " in the cache folder; " +
+                        mayNotCarry("the saved file has other Solver settings"));
+  }
+  REQUIRE(d.undo().has_value());
+  CHECK(searchOf(d, query, p).severity == ChangeSeverity::Edit);
+
+  // The search's folder deleted (View ▸ Manage Cache): nothing is saved any
+  // more. Told at once, with no revision between: such an answer is not kept.
+  const std::uint64_t revision = d.revision();
+  std::filesystem::remove_all(query.slideFolder);
+  CHECK(d.revision() == revision);
+  {
+    const UnsavedChanges list = d.unsavedChanges(query);
+    CHECK(lines(list) ==
+          Lines{name + ": search paused 8 moves deep: not saved on disk, so Continue begins it "
+                       "again"});
+    REQUIRE(list.entries.size() == 1);
+    CHECK(list.entries[0].kind == ChangeKind::Search);
+    CHECK(list.entries[0].severity == ChangeSeverity::Lost);
+    CHECK(list.entries[0].folders.empty());
+    CHECK(list.entries[0].bytes == 0);
+  }
+
+  // Another definition: aborted, a goal taken off the board, solved anew
+  // and paused. The file's paused solve is of the board as it was, and its
+  // search has another name.
+  REQUIRE(d.solveAbort(p).has_value());
+  const Id board = shapeAt(d, d.puzzle().getProblem(0).getResultId());
+  REQUIRE(SlidingEdits(d).clearStampAt(board, 0, 0, 0, true).value());
+  runToItsStop(d, p, slideTo(query, 4), false);
+  REQUIRE(d.solveState(p) == SolveState::Paused);
+  {
+    const UnsavedChange e = searchOf(d, query, p);
+    CHECK(e.severity == ChangeSeverity::Lost);
+    CHECK(e.text == "search paused 4 moves deep, " + sizeIn(e.text) + " in the cache folder; " +
+                        nothingCarries("the saved file has the problem as it was"));
+    CHECK(e.folders == saved(d, 0));
+    // (the file's solve finds no search under its own name)
+    Result<Document> again = Document::open(scratch.path() / "saved.xmpuzzle");
+    REQUIRE(again.has_value());
+    CHECK(saved(*again, 0).empty());
+  }
+
+  // A problem no file has: a copy, solved and paused.
+  const Id copy = d.duplicateProblem(p).value();
+  runToItsStop(d, copy, slideTo(query, 4), false);
+  REQUIRE(d.solveState(copy) == SolveState::Paused);
+  {
+    const UnsavedChanges list = d.unsavedChanges(query);
+    const UnsavedChange* e = searchIn(list, copy);
+    REQUIRE(e != nullptr);
+    CHECK(e->severity == ChangeSeverity::Lost);
+    CHECK(e->subject == "Problem P2");
+    CHECK(e->text == "search paused 4 moves deep, " + sizeIn(e->text) + " in the cache folder; " +
+                         nothingCarries("no saved file has this problem"));
+    CHECK(e->folders == saved(d, 1));
+    CHECK(e->folders != saved(d, 0));
+    const auto added = std::ranges::find(list.entries, ChangeKind::ProblemAdded,
+                                         &UnsavedChange::kind);
+    REQUIRE(added != list.entries.end());
+    CHECK(added->text == "added, with a solve under way");
+    CHECK(added->severity == ChangeSeverity::Lost);
+    // the first problem's line beside it
+    CHECK(searchIn(list, p) != nullptr);
+  }
+
+  // The file's paused problem taken out of the document (its solve aborted
+  // first, as the commands ask): Save would take the paused solve out of
+  // the file.
+  REQUIRE(d.solveAbort(p).has_value());
+  REQUIRE(d.deleteProblem(p).has_value());
+  {
+    const UnsavedChanges list = d.unsavedChanges(query);
+    const auto removed = std::ranges::find(list.entries, ChangeKind::ProblemRemoved,
+                                           &UnsavedChange::kind);
+    REQUIRE(removed != list.entries.end());
+    CHECK(removed->text == "removed (the saved file has its paused solve)");
+    CHECK(removed->severity == ChangeSeverity::Removed);
+    CHECK(searchIn(list, p) == nullptr);
+  }
+}
+
+// The plan's row "running": whatever the file has.
+TEST_CASE("unsaved changes: a solve that runs is told as running",
+          "[app][changes][sliding][parallel]") {
+  const ScratchDir scratch("changes_slide_running");
+  const ChangeQuery query = foldersIn(scratch.path());
+  Document d = openFixture("sliding/slide_swapped_fifteen.xmpuzzle");
+  saveAs(d, scratch);
+  const Id p = problemAt(d, 0);
+  REQUIRE(d.solveStart(p, slideTo(query, 0)).has_value());
+  untilDeep(d, p, 2);
+  REQUIRE(isActive(d.solveState(p)));
+  {
+    const UnsavedChanges list = d.unsavedChanges(query);
+    const UnsavedChange* e = searchIn(list, p);
+    REQUIRE(e != nullptr);
+    INFO(e->text);
+    CHECK(e->severity == ChangeSeverity::Lost);
+    CHECK(e->subject == "Problem “START/GOAL 1”");
+    CHECK(e->text.starts_with("solve running, "));
+    CHECK(e->text.ends_with(" deep. Save pauses it at a save point and saves it."));
+    CHECK(e->folders.empty());
+    CHECK(e->bytes == 0);
+    CHECK(list.dirty);
+    CHECK_FALSE(list.sameAsSaved);
+    // in place of the state the file would hold, not beside it
+    CHECK(std::ranges::none_of(
+        list.entries, [](const UnsavedChange& c) { return c.kind == ChangeKind::Solve; }));
+    // and with no folders asked, running all the same
+    const UnsavedChanges plain = d.unsavedChanges();
+    REQUIRE(searchIn(plain, p) != nullptr);
+    CHECK(searchIn(plain, p)->text.starts_with("solve running"));
+  }
+  REQUIRE(d.solvePause(p).has_value());
+  REQUIRE(d.solveWait(p).has_value());
+  (void)d.poll();
+  // no longer running: the line of a running solve is gone at once (an
+  // answer worked out beside a run is not kept)
+  {
+    const UnsavedChanges list = d.unsavedChanges(query);
+    const UnsavedChange* e = searchIn(list, p);
+    CHECK((e == nullptr || !e->text.starts_with("solve running")));
+  }
+  REQUIRE(d.solveAbort(p).has_value());
+  CHECK_FALSE(tellsSearch(d.unsavedChanges(query)));
+}
+
+// A stacking problem's paused solve is its saved search, found by the name
+// of its folder (the rules, the stacks and the problem's uid), whatever
+// state the file has the problem in: with the uid in the file, the file
+// carries it on.
+TEST_CASE("unsaved changes: a paused stacking search is carried on by the file's uid",
+          "[app][changes][stacking][parallel]") {
+  const ScratchDir scratch("changes_stack_search");
+  const ChangeQuery query = foldersIn(scratch.path());
+  Document d = openFixture("stacking/stack_panex_swap_5.xmpuzzle");
+  saveAs(d, scratch);
+  const Id p = problemAt(d, 0);
+  REQUIRE(d.puzzle().getProblem(0).getUid() != 0);
+  SolveOptions o;
+  o.disassemble = true;
+  o.threads = 1;
+  o.stacking.workDir = query.panexFolder;
+  o.stacking.solver = stacking::StackingSolver::Panex;
+  const auto folderOf = [&query](const Document& of, unsigned int at) {
+    return panex::searchFolder(of.puzzle(), of.puzzle().getProblem(at), query.panexFolder);
+  };
+  const auto deep = [&d](unsigned int at) {
+    return std::to_string(d.puzzle().getProblem(at).getSearchDepth()) + " moves deep";
+  };
+  // a few moves on, then paused
+  const auto runOn = [&](Id problem, unsigned int at, bool carryOn) {
+    const std::uint64_t from = d.puzzle().getProblem(at).getSearchDepth();
+    REQUIRE((carryOn ? d.solveResume(problem, o) : d.solveStart(problem, o)).has_value());
+    untilDeep(d, problem, from + 4);
+    REQUIRE(d.solvePause(problem).has_value());
+    REQUIRE(d.solveWait(problem).has_value());
+    (void)d.poll();
+    REQUIRE(d.solveState(problem) == SolveState::Paused);
+  };
+
+  // running
+  REQUIRE(d.solveStart(p, o).has_value());
+  untilDeep(d, p, 4);
+  REQUIRE(isActive(d.solveState(p)));
+  {
+    const UnsavedChange e = searchOf(d, query, p);
+    INFO(e.text);
+    CHECK(e.severity == ChangeSeverity::Lost);
+    CHECK(e.text.starts_with("solve running, "));
+    CHECK(e.text.ends_with(" deep. Save pauses it at a save point and saves it."));
+  }
+  REQUIRE(d.solvePause(p).has_value());
+  REQUIRE(d.solveWait(p).has_value());
+  (void)d.poll();
+  REQUIRE(d.solveState(p) == SolveState::Paused);
+
+  // paused, its search saved: the file has the problem unsolved, and its uid
+  {
+    const UnsavedChanges list = d.unsavedChanges(query);
+    REQUIRE(list.entries.size() == 1);
+    const UnsavedChange& e = list.entries[0];
+    CHECK(e.kind == ChangeKind::Search);
+    CHECK(e.severity == ChangeSeverity::Edit);
+    CHECK(e.subject == "Problem P1");
+    CHECK(e.text == "search paused " + deep(0) + ", " + sizeIn(e.text) +
+                        " in the cache folder; the saved file carries it on from here");
+    CHECK(e.folders == std::vector<std::string>{folderOf(d, 0)});
+    CHECK(e.bytes > 0);
+    CHECK(e.bytes == bytesBelow(e.folders));
+    // And so it does: the file opened again names the same folder, and is
+    // told of the search there.
+    Result<Document> again = Document::open(scratch.path() / "saved.xmpuzzle");
+    REQUIRE(again.has_value());
+    CHECK(folderOf(*again, 0) == e.folders[0]);
+    CHECK(again->savedSearch(problemAt(*again, 0), query.panexFolder).value().has_value());
+  }
+  // asked without the folders: paused in memory, and no more is known
+  {
+    const UnsavedChange e = only(d);
+    CHECK(e.kind == ChangeKind::Search);
+    CHECK(e.severity == ChangeSeverity::Lost);
+    CHECK(e.text == "search paused " + deep(0) + ", not finished");
+  }
+  // A puzzle no file holds: the paused solve exported, and imported with
+  // its search into another cache folder. As imported nothing is listed
+  // (the origin says what it is); carried on, its search is in no saved
+  // file.
+  {
+    const std::filesystem::path file = scratch.path() / "swap.slsolve";
+    ChangeQuery there = query;
+    there.panexFolder = (scratch.path() / "panex-there").string();
+    REQUIRE(d.exportPaused(p, file, {query.panexFolder, true}).has_value());
+    auto imported = Document::importPaused(file, {}, there.panexFolder);
+    REQUIRE(imported.has_value());
+    Document& e = imported->first;
+    const Id q = imported->second;
+    CHECK(e.unsavedChanges(there).origin == ChangeOrigin::ImportedPaused);
+    CHECK(lines(e, there).empty());
+    SolveOptions t = o;
+    t.stacking.workDir = there.panexFolder;
+    const std::uint64_t from = e.puzzle().getProblem(0).getSearchDepth();
+    REQUIRE(e.solveResume(q, t).has_value());
+    untilDeep(e, q, from + 4);
+    REQUIRE(e.solvePause(q).has_value());
+    REQUIRE(e.solveWait(q).has_value());
+    (void)e.poll();
+    REQUIRE(e.solveState(q) == SolveState::Paused);
+    const UnsavedChange c = searchOf(e, there, q);
+    CHECK(c.severity == ChangeSeverity::Lost);
+    CHECK(c.text == "search paused " +
+                        std::to_string(e.puzzle().getProblem(0).getSearchDepth()) +
+                        " moves deep, " + sizeIn(c.text) + " in the cache folder; " +
+                        nothingCarries("the puzzle is in no saved file"));
+    CHECK(c.bytes == bytesBelow(c.folders));
+  }
+  // saved, and carried on: the same
+  saveAs(d, scratch);
+  CHECK(lines(d, query).empty());
+  runOn(p, 0, true);
+  CHECK(searchOf(d, query, p).severity == ChangeSeverity::Edit);
+  CHECK(searchOf(d, query, p).text.ends_with("; the saved file carries it on from here"));
+
+  // a problem no file has: a copy, with a uid of its own and so a search of its own
+  const Id copy = d.duplicateProblem(p).value();
+  runOn(copy, 1, false);
+  {
+    const UnsavedChanges list = d.unsavedChanges(query);
+    const UnsavedChange* e = searchIn(list, copy);
+    REQUIRE(e != nullptr);
+    CHECK(e->severity == ChangeSeverity::Lost);
+    CHECK(e->text == "search paused " + deep(1) + ", " + sizeIn(e->text) +
+                         " in the cache folder; " +
+                         nothingCarries("no saved file has this problem"));
+    CHECK(e->folders == std::vector<std::string>{folderOf(d, 1)});
+    CHECK(folderOf(d, 1) != folderOf(d, 0));
+    const auto added = std::ranges::find(list.entries, ChangeKind::ProblemAdded,
+                                         &UnsavedChange::kind);
+    REQUIRE(added != list.entries.end());
+    CHECK(added->text == "added, with a solve under way");
+    CHECK(added->severity == ChangeSeverity::Lost);
+    REQUIRE(searchIn(list, p) != nullptr);
+    CHECK(searchIn(list, p)->severity == ChangeSeverity::Edit);
+  }
+
+  // the folders deleted: nothing is saved of either
+  std::filesystem::remove_all(query.panexFolder);
+  {
+    const UnsavedChanges list = d.unsavedChanges(query);
+    for (const auto& [problem, at] : {std::pair<Id, unsigned int>{p, 0}, {copy, 1}}) {
+      const UnsavedChange* e = searchIn(list, problem);
+      REQUIRE(e != nullptr);
+      CHECK(e->severity == ChangeSeverity::Lost);
+      CHECK(e->text ==
+            "search paused " + deep(at) + ": not saved on disk, so Continue begins it again");
+      CHECK(e->folders.empty());
+    }
+  }
+
+  // The stacks changed since the save: the search saved now has another
+  // name than the file's problem gives its own.
+  REQUIRE(d.solveAbort(p, query.panexFolder).has_value());
+  REQUIRE(StackingEdits(d).moveDisc(p, false, 0, 0, 1).has_value());
+  runOn(p, 0, false);
+  {
+    const UnsavedChange e = searchOf(d, query, p);
+    CHECK(e.severity == ChangeSeverity::Lost);
+    CHECK(e.text == "search paused " + deep(0) + ", " + sizeIn(e.text) +
+                        " in the cache folder; " +
+                        nothingCarries("the saved file has the problem as it was"));
+    Result<Document> again = Document::open(scratch.path() / "saved.xmpuzzle");
+    REQUIRE(again.has_value());
+    CHECK(folderOf(*again, 0) != e.folders.at(0));
+    CHECK_FALSE(again->savedSearch(problemAt(*again, 0), query.panexFolder).value().has_value());
+  }
+}
+
+// The plan's row "finished": the solve it left, in the words of a solve,
+// and no search.
+TEST_CASE("unsaved changes: a search that finished is told as the solve it left",
+          "[app][changes][sliding][stacking][parallel]") {
+  const ScratchDir scratch("changes_search_finished");
+  const ChangeQuery query = foldersIn(scratch.path());
+  SECTION("sliding: paused in the cache, then carried on to its end") {
+    Document d = openFixture("sliding/slide_klotski.xmpuzzle");
+    const Id p = problemAt(d, 0);
+    saveAs(d, scratch);
+    SolveOptions o = slideTo(query, 10);
+    o.sliding.nested = false;
+    runToItsStop(d, p, o, false);
+    REQUIRE(d.solveState(p) == SolveState::Paused);
+    CHECK(searchOf(d, query, p).severity == ChangeSeverity::Lost);
+    o.sliding.maxDepth = 0;
+    runToItsStop(d, p, o, true);
+    REQUIRE(d.solveState(p) == SolveState::Finished);
+    const UnsavedChanges list = d.unsavedChanges(query);
+    CHECK_FALSE(tellsSearch(list));
+    // (and the holes the first solve of an older file sets up)
+    REQUIRE(list.entries.size() >= 2);
+    CHECK(list.entries[0].kind == ChangeKind::Solutions);
+    CHECK(list.entries[0].text.starts_with("1 solution found ("));
+    CHECK(list.entries[1].kind == ChangeKind::Solve);
+    CHECK(list.entries[1].severity == ChangeSeverity::Lost);
+    CHECK(list.entries[1].text.starts_with("solve finished"));
+    // a finished search keeps nothing in the cache
+    CHECK(sliding::savedFolders(d.puzzle(), d.puzzle().getProblem(0), query.slideFolder).empty());
+  }
+  SECTION("stacking") {
+    Document d = fixture(On::Stacking);
+    const Id p = problemAt(d, 1);
+    SolveOptions o;
+    o.disassemble = true;
+    o.threads = 1;
+    o.stacking.workDir = query.panexFolder;
+    runToItsStop(d, p, o, false);
+    REQUIRE(d.solveState(p) == SolveState::Finished);
+    const UnsavedChanges list = d.unsavedChanges(query);
+    CHECK_FALSE(tellsSearch(list));
+    REQUIRE(list.entries.size() == 2);
+    CHECK(list.entries[0].text == "1 solution found (42 moves)");
+    CHECK(list.entries[1].kind == ChangeKind::Solve);
+    CHECK(list.entries[1].severity == ChangeSeverity::Lost);
+    CHECK(list.entries[1].text.starts_with("solve finished"));
+  }
+}
+
+// Every word of a search's line by the functions alone: the solves and the
+// cache folders are what the test says they are.
+TEST_CASE("unsaved changes: the words of a search, by what is known of it", "[app][changes]") {
+  const Document d = fixture(On::Sliding);
+  const Ids ids(d);
+  const Id id = problemAt(d, 0);
+  // The fixture's problem as a pause leaves it: no solution yet, its start
+  // waiting, twelve moves deep. So the file has it; since then the search
+  // went on to 210 moves.
+  Puzzle p = d.puzzle();
+  const Assembly start = p.getProblem(0).getSavedSolution(0).getAssembly();
+  const auto waiting = [&start] { return PendingAssembly{Assembly(start), false, 0, 0}; };
+  {
+    Problem& pr = p.getProblem(0);
+    pr.removeAllSolutions();
+    pr.markSolving();
+    pr.addPending(waiting());
+    pr.setSearchStats(1000, 12, 0);
+  }
+  const ChangeBase base = changeBaseOf(p, ids.ids());
+  p.getProblem(0).setSearchStats(900000, 210, 0);
+
+  SearchOnDisk disk;
+  disk.found = true;
+  disk.folders = {"/cache/sliding/slide-1"};
+  disk.bytes = 412'000'000'000ULL;
+  disk.ends = {106, 104};
+  disk.bothEnds = true;
+  std::map<Id, RunNow> runs;
+  ChangeContext context;
+  context.runs = &runs;
+  // (a search that runs is asked of without its sizes)
+  bool sized = true;
+  context.onDisk = [&disk, &sized](Id, bool sizes) -> std::optional<SearchOnDisk> {
+    sized = sizes;
+    return disk;
+  };
+  // the search's entry of the puzzle `now` against the file
+  const auto toldOf = [&](const Puzzle& now, const ChangeBase& file) {
+    const UnsavedChanges list = listWith(now, ids, file, context);
+    const UnsavedChange* e = searchIn(list, id);
+    REQUIRE(e != nullptr);
+    CHECK(e->text.size() <= kMaxChangeText);
+    return *e;
+  };
+  const auto told = [&] { return toldOf(p, base); };
+  const std::string carried = "the saved file carries it on from here";
+
+  SECTION("paused, its search in the cache, and the file carries it on") {
+    UnsavedChange e = told();
+    CHECK(e.subject == "Problem P1");
+    CHECK(e.text == "search paused 210 moves deep (106 + 104), 412 GB in the cache folder; " +
+                        carried);
+    CHECK(e.severity == ChangeSeverity::Edit);
+    CHECK(e.folders == disk.folders);
+    CHECK(e.bytes == disk.bytes);
+    CHECK(sized);
+    // levels in an offload folder
+    disk.offloaded = true;
+    disk.folders.emplace_back("/nas/slide-1");
+    e = told();
+    CHECK(e.text ==
+          "search paused 210 moves deep (106 + 104), 412 GB in the cache and offload folders; " +
+              carried);
+    CHECK(e.folders.size() == 2);
+    disk.offloaded = false;
+    // from the start alone
+    disk.ends = {210, 0};
+    disk.bothEnds = false;
+    CHECK(told().text == "search paused 210 moves deep, 412 GB in the cache folder; " + carried);
+    // a saved search that tells no depth: the problem's own
+    disk.ends = {0, 0};
+    CHECK(told().text == "search paused 210 moves deep, 412 GB in the cache folder; " + carried);
+    // the saved search's depth, where the problem's count is behind it
+    disk.ends = {120, 100};
+    disk.bothEnds = true;
+    CHECK(told().text ==
+          "search paused 220 moves deep (120 + 100), 412 GB in the cache folder; " + carried);
+  }
+
+  SECTION("the size, in the cache manager's units") {
+    const std::vector<std::pair<std::uint64_t, std::string>> sizes = {
+        {0, "0 bytes"},
+        {1, "1 byte"},
+        {999, "999 bytes"},
+        {1000, "1.0 KB"},
+        {1754, "1.8 KB"},
+        {9940, "9.9 KB"},
+        {9960, "10 KB"},
+        {999'499, "999 KB"},
+        {999'500, "1.0 MB"},
+        {1'500'000, "1.5 MB"},
+        {34'000'000'000ULL, "34 GB"},
+        {1'200'000'000'000ULL, "1.2 TB"},
+        {2'000'000'000'000'000ULL, "2000 TB"},
+    };
+    for (const auto& [bytes, text] : sizes) {
+      disk.bytes = bytes;
+      CHECK(sizeIn(told().text) == text);
+    }
+  }
+
+  SECTION("what the file does not carry on") {
+    // no file holds the puzzle (new, imported, converted, a paused solve file)
+    context.fileHeld = false;
+    UnsavedChange e = told();
+    CHECK(e.severity == ChangeSeverity::Lost);
+    CHECK(e.text == "search paused 210 moves deep (106 + 104), 412 GB in the cache folder; " +
+                        nothingCarries("the puzzle is in no saved file"));
+    CHECK(e.folders == disk.folders);
+    context.fileHeld = true;
+    // the file has the problem solved, not paused
+    e = toldOf(p, changeBaseOf(d.puzzle(), ids.ids()));
+    CHECK(e.severity == ChangeSeverity::Lost);
+    CHECK(e.text == "search paused 210 moves deep (106 + 104), 412 GB in the cache folder; " +
+                        nothingCarries("the saved file has no paused solve"));
+    // the problem has another uid than the file's: its searches another name
+    Puzzle renamed = p;
+    renamed.getProblem(0).renewUid();
+    e = toldOf(renamed, base);
+    CHECK(e.severity == ChangeSeverity::Lost);
+    CHECK(e.text == "search paused 210 moves deep (106 + 104), 412 GB in the cache folder; " +
+                        nothingCarries("the saved file has the problem as it was"));
+  }
+
+  SECTION("in doubt is lost") {
+    // another start waits than the one the file's solve carries on
+    Puzzle other = p;
+    other.getProblem(0).addPending(waiting());
+    UnsavedChange e = toldOf(other, base);
+    CHECK(e.severity == ChangeSeverity::Lost);
+    CHECK(e.text == "search paused 210 moves deep (106 + 104), 412 GB in the cache folder; " +
+                        mayNotCarry("the saved file is paused at another start"));
+    // other Solver settings stored, or another grid of the optimized
+    // paths: a search is named by them too
+    Puzzle set = p;
+    set.getProblem(0).setSolverOptions({{"slideEfficiency", "1"}});
+    e = toldOf(set, base);
+    CHECK(e.severity == ChangeSeverity::Lost);
+    CHECK(e.text == "search paused 210 moves deep (106 + 104), 412 GB in the cache folder; " +
+                        mayNotCarry("the saved file has other Solver settings"));
+    Puzzle grid = p;
+    grid.getProblem(0).setSlideGrid(3);
+    e = toldOf(grid, base);
+    CHECK(e.severity == ChangeSeverity::Lost);
+    CHECK(e.text.ends_with(mayNotCarry("the saved file has other Solver settings")));
+  }
+
+  SECTION("running") {
+    runs[id] = RunNow{true, false, false, 210};
+    UnsavedChange e = told();
+    CHECK(e.severity == ChangeSeverity::Lost);
+    CHECK(e.text == "solve running, 210 moves deep (106 + 104). Save pauses it at a save point "
+                    "and saves it.");
+    CHECK(e.folders.empty());
+    CHECK(e.bytes == 0);
+    // (no walk of a folder the run writes, nor of an offload folder)
+    CHECK_FALSE(sized);
+    // its last save is of an earlier level: the total alone
+    disk.ends = {100, 104};
+    CHECK(told().text ==
+          "solve running, 210 moves deep. Save pauses it at a save point and saves it.");
+    // nothing known of the cache folders
+    context.onDisk = nullptr;
+    CHECK(told().text ==
+          "solve running, 210 moves deep. Save pauses it at a save point and saves it.");
+    // before its first move
+    runs[id].depth = 0;
+    CHECK(told().text == "solve running. Save pauses it at a save point and saves it.");
+    // told even when the run has changed nothing yet
+    runs[id].depth = 12;
+    Puzzle asSaved = p;
+    asSaved.getProblem(0).setSearchStats(1000, 12, 0);
+    CHECK(toldOf(asSaved, base).text ==
+          "solve running, 12 moves deep. Save pauses it at a save point and saves it.");
+    // a brick puzzle's solve has no depth to tell
+    const Document cube = fixture(On::Cube);
+    const Ids cubeIds(cube);
+    std::map<Id, RunNow> cubeRuns{{problemAt(cube, 0), RunNow{true, false, false, 7}}};
+    ChangeContext cubeContext;
+    cubeContext.runs = &cubeRuns;
+    const UnsavedChanges list = listWith(cube.puzzle(), cubeIds,
+                                         changeBaseOf(cube.puzzle(), cubeIds.ids()), cubeContext);
+    REQUIRE(list.entries.size() == 1);
+    CHECK(list.entries[0].kind == ChangeKind::Search);
+    CHECK(list.entries[0].severity == ChangeSeverity::Lost);
+    CHECK(list.entries[0].text == "solve running. Save pauses it at a save point and saves it.");
+  }
+
+  SECTION("paused with nothing saved on disk") {
+    disk = SearchOnDisk{};
+    UnsavedChange e = told();
+    CHECK(e.severity == ChangeSeverity::Lost);
+    CHECK(e.text == "search paused 210 moves deep: not saved on disk, so Continue begins it again");
+    CHECK(e.folders.empty());
+    const auto plain = [&](const Puzzle& now) {
+      const UnsavedChanges list = listWith(now, ids, base, context);
+      CHECK_FALSE(tellsSearch(list));
+      return std::ranges::any_of(list.entries, [](const UnsavedChange& c) {
+        return c.kind == ChangeKind::Solve && c.severity == ChangeSeverity::Lost;
+      });
+    };
+    // Not said of a saved search that is there and was not read (it is
+    // kept, and Continue tries it again), nor of a solve with no start
+    // waiting, nor when nothing is known of the cache folders: the solve
+    // is then told as the file would hold it.
+    runs[id] = RunNow{false, true, true, 0};
+    CHECK(plain(p));
+    runs.clear();
+    Puzzle none = p;
+    (void)none.getProblem(0).takePending();
+    CHECK(plain(none));
+    context.onDisk = nullptr;
+    CHECK(plain(p));
+  }
+
+  SECTION("numbers too long for the line never cut what becomes of the search") {
+    Puzzle other = p;
+    other.getProblem(0).addPending(waiting());
+    const std::string fate = mayNotCarry("the saved file is paused at another start");
+    // the ends go first
+    disk.ends = {5000, 4999};
+    disk.bytes = 1'200'000'000'000ULL;
+    CHECK(toldOf(other, base).text ==
+          "search paused 9,999 moves deep, 1.2 TB in the cache folder; " + fate);
+    // then the folders
+    disk.offloaded = true;
+    CHECK(toldOf(other, base).text == "search paused 9,999 moves deep, 1.2 TB saved; " + fate);
+    disk.ends = {4000000000U, 4000000000U};
+    CHECK(toldOf(other, base).text == "search paused 8,000,000,000 moves deep, 1.2 TB saved; " +
+                                          fate);
+    disk.bytes = 0xFFFFFFFFFFFFFFFFULL;
+    const UnsavedChange e = toldOf(other, base);
+    CHECK(e.text.starts_with("search paused"));
+    CHECK(e.text.ends_with(fate));
+    CHECK(e.bytes == disk.bytes);
+  }
 }
 
 // ---- what the list costs -------------------------------------------------------------
@@ -1265,7 +2051,7 @@ TEST_CASE("unsaved changes: the base costs little beside reading the file",
   const double list = fastestMs(5, [&d] {
     // (another limit each time: the answer is not the one kept)
     static unsigned int limit = 100;
-    REQUIRE(d.unsavedChanges(ChangeQuery{limit++}).entries.empty());
+    REQUIRE(d.unsavedChanges(sl::test::upTo(limit++)).entries.empty());
   });
   WARN("the largest fixture: load " << load << " ms, base " << base << " ms ("
                                     << 100.0 * base / load << "% of the load), list " << list
@@ -1283,12 +2069,12 @@ TEST_CASE("unsaved changes: the list of a shape of 2^24 cells", "[app][changes][
   saveAs(d, scratch);
   unsigned int limit = 100;
   const double same = fastestMs(5, [&d, &limit] {
-    REQUIRE(d.unsavedChanges(ChangeQuery{limit++}).entries.empty());
+    REQUIRE(d.unsavedChanges(sl::test::upTo(limit++)).entries.empty());
   });
   // one cell of the last word changed
   REQUIRE(d.editCells(s, CellTool::Fixed, 0, 0, {{255, 255, 255}}).has_value());
   const double changed = fastestMs(5, [&d, &limit] {
-    REQUIRE(d.unsavedChanges(ChangeQuery{limit++}).entries.size() == 1);
+    REQUIRE(d.unsavedChanges(sl::test::upTo(limit++)).entries.size() == 1);
   });
   CHECK(lines(d) == Lines{"Shape S1: cells changed (1 edit)"});
   WARN("a shape of 2^24 cells: the list " << same << " ms as saved, " << changed

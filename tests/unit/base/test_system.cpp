@@ -6,9 +6,14 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
 #include <optional>
+#include <string>
+#include <system_error>
 
 using sl::DiskBudget;
 using sl::diskBudgetFor;
@@ -19,6 +24,12 @@ using sl::test::ScratchDir;
 namespace {
 
 constexpr std::uint64_t kGB = 1000000000ULL;
+
+// A file of `n` bytes.
+void writeBytes(const std::filesystem::path& p, std::size_t n) {
+  std::ofstream out(p, std::ios::binary);
+  out << std::string(n, 'x');
+}
 
 }  // namespace
 
@@ -81,4 +92,64 @@ TEST_CASE("system: the memory budget is the one set, else 2 GB or with high half
   CHECK(memoryStates(100, false, kGB) == kGB / 100);
   // never none
   CHECK(memoryStates(2 * kGB, false, kGB) == 1);
+}
+
+// What a saved search takes on the disk, for the list of changes since the
+// save (changes since save, stage 4): a search made from another shares
+// level files with it by hard links (decision 0055), and "412 GB" told
+// twice over would be a number no disk shows.
+TEST_CASE("system: the bytes below folders count a file once, however many names it has",
+          "[base][system][changes]") {
+  const ScratchDir scratch("system_folder_bytes");
+  const std::filesystem::path full = scratch.path() / "slide-full";
+  const std::filesystem::path window = scratch.path() / "slide-window";
+  const std::filesystem::path away = scratch.path() / "nas" / "slide-window";
+  std::filesystem::create_directories(full / "parts");
+  std::filesystem::create_directories(window);
+  std::filesystem::create_directories(away);
+  writeBytes(full / "state.bin", 100);
+  writeBytes(full / "000001.keys", 1000);
+  writeBytes(full / "000002.keys", 1000);
+  writeBytes(full / "parts" / "000003.keys", 30);
+  writeBytes(window / "state.bin", 7);
+  writeBytes(away / "000004.keys", 5000);
+  // nothing there, no folders, an empty folder
+  CHECK(sl::folderFileBytes({}) == 0);
+  const std::array<std::filesystem::path, 1> none{scratch.path() / "not-there"};
+  CHECK(sl::folderFileBytes(none) == 0);
+  const std::array<std::filesystem::path, 1> one{full};
+  // the folders below too
+  CHECK(sl::folderFileBytes(one) == 2130);
+  const std::array<std::filesystem::path, 3> all{full, window, away};
+  CHECK(sl::folderFileBytes(all) == 7137);
+
+  // the window search's levels are the full search's own files, under two
+  // names of the same size as another file's: each counted once, in either
+  // order, and alone where only one folder is asked
+  std::error_code ec;
+  std::filesystem::create_hard_link(full / "000001.keys", window / "000001.keys", ec);
+  if (ec) {
+    SKIP("no hard links in the temp folder: " << ec.message());
+  }
+  std::filesystem::create_hard_link(full / "000002.keys", window / "000002.keys", ec);
+  REQUIRE_FALSE(ec);
+  CHECK(sl::folderFileBytes(all) == 7137);
+  const std::array<std::filesystem::path, 3> turned{away, window, full};
+  CHECK(sl::folderFileBytes(turned) == 7137);
+  const std::array<std::filesystem::path, 1> second{window};
+  CHECK(sl::folderFileBytes(second) == 2007);
+  // the first name deleted (the full search freed): the file is the window's alone
+  std::filesystem::remove(full / "000001.keys");
+  CHECK(sl::folderFileBytes(all) == 7137);
+  CHECK(sl::folderFileBytes(one) == 1130);
+
+  // a symbolic link is no file of the search's: neither it nor what it names
+  std::filesystem::create_symlink(away / "000004.keys", window / "link.keys", ec);
+  if (!ec) {
+    CHECK(sl::folderFileBytes(second) == 2007);
+    std::filesystem::create_directory_symlink(away, full / "linked-folder", ec);
+    if (!ec) {
+      CHECK(sl::folderFileBytes(one) == 1130);
+    }
+  }
 }

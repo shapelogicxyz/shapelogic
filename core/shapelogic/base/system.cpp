@@ -9,14 +9,19 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
+#include <set>
+#include <span>
 #include <system_error>
+#include <utility>
 
 #if defined(_WIN32)
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
 #include <io.h>
+#include <map>
 #include <windows.h>
 #elif defined(__APPLE__)
 #include <CoreFoundation/CoreFoundation.h>
@@ -164,6 +169,59 @@ std::optional<bool> sameDisk(const std::filesystem::path& a, const std::filesyst
   }
   return sa.st_dev == sb.st_dev;
 #endif
+}
+
+std::uint64_t folderFileBytes(std::span<const std::filesystem::path> folders) {
+  std::uint64_t bytes = 0;
+  // The files seen that have more than one name: one that is the same file
+  // as an earlier one was counted already. Told by the file's number on its
+  // disk; on Windows, which has none to read here, by asking the system of
+  // each earlier one of the same size.
+#if defined(_WIN32)
+  std::multimap<std::uintmax_t, std::filesystem::path> linked;
+#else
+  std::set<std::pair<std::uint64_t, std::uint64_t>> linked;
+#endif
+  for (const std::filesystem::path& folder : folders) {
+    std::error_code ec;
+    std::filesystem::recursive_directory_iterator it(
+        folder, std::filesystem::directory_options::skip_permission_denied, ec);
+    const std::filesystem::recursive_directory_iterator end;
+    for (; !ec && it != end; it.increment(ec)) {
+      std::error_code fileEc;
+      if (it->is_symlink(fileEc) || fileEc || !it->is_regular_file(fileEc) || fileEc) {
+        continue;
+      }
+      const std::uintmax_t size = it->file_size(fileEc);
+      if (fileEc) {
+        continue;
+      }
+      const std::uintmax_t names = it->hard_link_count(fileEc);
+      if (!fileEc && names > 1) {
+#if defined(_WIN32)
+        const auto [from, to] = linked.equal_range(size);
+        const bool counted = std::any_of(from, to, [&](const auto& seen) {
+          std::error_code sameEc;
+          return std::filesystem::equivalent(seen.second, it->path(), sameEc);
+        });
+        if (counted) {
+          continue;
+        }
+        linked.emplace(size, it->path());
+#else
+        struct stat st {};
+        if (::stat(it->path().c_str(), &st) == 0 &&
+            !linked.emplace(static_cast<std::uint64_t>(st.st_dev),
+                            static_cast<std::uint64_t>(st.st_ino))
+                 .second) {
+          continue;
+        }
+#endif
+      }
+      bytes += size;
+    }
+  }
+  return bytes;
 }
 
 std::string folderWriteError(const std::filesystem::path& dir) {

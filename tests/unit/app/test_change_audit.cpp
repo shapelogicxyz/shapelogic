@@ -944,7 +944,7 @@ TEST_CASE("change audit: every command tells what it changed", "[app][audit]") {
     // every shape and problem the command named whose part of the file
     // changed (a command may name one it left as it was: listed above as
     // overstated when a whole kind is)
-    const UnsavedChanges listed = d.unsavedChanges(ChangeQuery{kMaxChangeLimit});
+    const UnsavedChanges listed = d.unsavedChanges(sl::test::upTo(kMaxChangeLimit));
     {
       INFO("the list of changes:" << lines(listed));
       CHECK_FALSE(listed.entries.empty());
@@ -993,7 +993,7 @@ TEST_CASE("change audit: every command tells what it changed", "[app][audit]") {
       INFO("redo: changed " << kinds(changed.what) << ", told " << kinds(d.lastChange().what));
       CHECK(same(hold(d), after));
       CHECK((mustTell & ~d.lastChange().what) == 0);
-      CHECK(d.unsavedChanges(ChangeQuery{kMaxChangeLimit}) == listed);
+      CHECK(d.unsavedChanges(sl::test::upTo(kMaxChangeLimit)) == listed);
     }
   }
 
@@ -1199,7 +1199,7 @@ TEST_CASE("change audit: a run and an analysis tell what they changed", "[app][a
     }
     // the list of what changed since the save: what the run found is lost
     // without a save, under its problem; the hotspots it moved are not told
-    const UnsavedChanges listed = d.unsavedChanges(ChangeQuery{kMaxChangeLimit});
+    const UnsavedChanges listed = d.unsavedChanges(sl::test::upTo(kMaxChangeLimit));
     {
       INFO("the list of changes:" << lines(listed));
       CHECK(sameSaved(before, after) == listed.entries.empty());
@@ -1227,7 +1227,7 @@ TEST_CASE("change audit: a run and an analysis tell what they changed", "[app][a
     REQUIRE(d.redo().has_value());
     CHECK(same(hold(d), after));
     CHECK((changed.what & ~d.lastChange().what) == 0);
-    CHECK(d.unsavedChanges(ChangeQuery{kMaxChangeLimit}) == listed);
+    CHECK(d.unsavedChanges(sl::test::upTo(kMaxChangeLimit)) == listed);
   }
 }
 
@@ -1244,7 +1244,7 @@ TEST_CASE("change audit: the list of changes is empty exactly when the file is t
   const sl::test::ScratchDir scratch("change_audit_same");
   // `d` against the state `saved`, its base
   const auto check = [](const Document& d, const Held& saved, const char* when) {
-    const UnsavedChanges list = d.unsavedChanges(ChangeQuery{kMaxChangeLimit});
+    const UnsavedChanges list = d.unsavedChanges(sl::test::upTo(kMaxChangeLimit));
     const bool sameFile = sameSaved(saved, hold(d));
     INFO(when << ": the file is " << (sameFile ? "the same" : "another") << ", the list:"
               << lines(list));

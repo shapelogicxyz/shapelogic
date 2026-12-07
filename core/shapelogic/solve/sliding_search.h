@@ -2227,6 +2227,41 @@ struct SlideSearchName {
 [[nodiscard]] std::string savedCutFolder(const Puzzle& puzzle, const Problem& problem,
                                          const std::string& workDir);
 
+/// What names this problem's saved searches (the key their states carry,
+/// which savedFolders finds them by and solveLockPath is named after): the
+/// problem's uid, its board with the starts and goals, its pieces and their
+/// counts. A problem that comes to another key no longer finds the searches
+/// saved under this one. 0 without a result.
+[[nodiscard]] std::uint64_t savedSearchesKey(const Puzzle& puzzle, const Problem& problem);
+
+/// What is saved of this problem's searches in workDir, for telling the
+/// user what a paused solve has on the disk (app/unsaved_changes.h).
+struct SlideSaved {
+  /// savedFolders, then the folders in offload folders that their states
+  /// name (decision 0050), each once.
+  std::vector<std::string> folders;
+  /// How many of `folders`, the last ones, are in offload folders.
+  std::size_t offloaded = 0;
+  /// The bytes of the files in `folders`; a level that two searches hold
+  /// under two names (a search with a window of levels linked to the one it
+  /// was made from) once.
+  std::uint64_t bytes = 0;
+  /// Of the deepest of the searches (both its ends together): how deep its
+  /// start end and its goal end are, and whether it goes from both ends
+  /// (of a search from the start alone the goal end's is 0). Of a search
+  /// whose two ends met, the moves of the path's two halves.
+  std::array<unsigned int, 2> depth{};
+  bool bothEnds = false;
+};
+
+/// savedFolders with what they hold (SlideSaved): each state is read and,
+/// with `bytes`, the files are looked at (without: bytes 0, and no folder
+/// but the search's own is touched); nothing is changed. A folder in an
+/// offload folder that cannot be reached (a drive not connected) counts no
+/// bytes.
+[[nodiscard]] SlideSaved savedSummary(const Puzzle& puzzle, const Problem& problem,
+                                      const std::string& workDir, bool bytes = true);
+
 /// Whether Continue would search all over again what Solve would: a paused
 /// solve (the problem left solving) whose starts all wait for their search
 /// (Problem::getPending), none of them searched to its end (no assembly

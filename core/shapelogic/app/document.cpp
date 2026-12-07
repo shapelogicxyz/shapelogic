@@ -275,8 +275,26 @@ void Document::takeBase(ChangeOrigin origin) {
   changesKept_.reset();
 }
 
-UnsavedChanges Document::unsavedChanges(const ChangeQuery& query) const {
-  const unsigned int limit = std::min(query.limit, kMaxChangeLimit);
+UnsavedChanges Document::unsavedChanges(const ChangeQuery& asked) const {
+  ChangeQuery query = asked;
+  query.limit = std::min(query.limit, kMaxChangeLimit);
+  // The solves first: a run that is active now is told as running, whatever
+  // its problem reads as a moment later; one that is not cannot begin while
+  // this goes on (the owner's thread starts the runs).
+  std::map<Id, RunNow> runs;
+  bool running = false;
+  for (const auto& [id, session] : sessions_) {
+    const SolveState state = session->state();
+    RunNow run;
+    run.running = isActive(state);
+    run.paused = state == SolveState::Paused;
+    run.savedUnread = session->slideSavedUnread();
+    if (run.running) {
+      run.depth = session->progress().searchDepth;
+      running = true;
+    }
+    runs.emplace(id, run);
+  }
   // what the answer follows: every command and every end of a run is a
   // revision; a run's solutions come without one, and a game sent too
   std::vector<std::uint64_t> versions;
@@ -284,8 +302,10 @@ UnsavedChanges Document::unsavedChanges(const ChangeQuery& query) const {
   for (unsigned int i = 0; i < ids_.problems.size(); i++) {
     versions.push_back(readProblem(i, [](const Problem& pr) { return pr.solutionsVersion(); }));
   }
-  if (changesKept_ && changesKept_->revision == revision_ &&
-      changesKept_->playSends == playSends_ && changesKept_->limit == limit &&
+  if (!running && changesKept_ && changesKept_->revision == revision_ &&
+      changesKept_->playSends == playSends_ && changesKept_->query.limit == query.limit &&
+      changesKept_->query.slideFolder == query.slideFolder &&
+      changesKept_->query.panexFolder == query.panexFolder &&
       changesKept_->solutionsVersions == versions) {
     return changesKept_->answer;
   }
@@ -307,7 +327,22 @@ UnsavedChanges Document::unsavedChanges(const ChangeQuery& query) const {
     context.live = &live;
     context.file = playFile_ ? &*playFile_ : &none;
     context.edits = &edits_;
-    context.query.limit = limit;
+    context.runs = &runs;
+    // What a search has saved in the cache folders, read when the list
+    // tells that search. The problem's definition is read for the name of
+    // its searches, which no run writes; a stacking search's folder is not
+    // looked at while another problem's run writes it (sharedSearchActive).
+    context.onDisk = [this, &query](Id problem, bool sizes) -> std::optional<SearchOnDisk> {
+      const Result<unsigned int> p = problemIndex(problem);
+      if (!p || sharedSearchActive(*p, query.panexFolder)) {
+        return std::nullopt;
+      }
+      return searchOnDisk(*puzzle_, puzzle_->getProblem(*p), query, sizes);
+    };
+    // only a file carries a paused search on: a new puzzle, an import, a
+    // conversion and a paused solve file opened have none yet
+    context.fileHeld = origin_ == ChangeOrigin::Opened || origin_ == ChangeOrigin::Rescued;
+    context.query = query;
     list = compareChanges(*base_, now, context);
   }
   list.origin = origin_;
@@ -317,7 +352,19 @@ UnsavedChanges Document::unsavedChanges(const ChangeQuery& query) const {
   const bool held = origin_ == ChangeOrigin::Opened || origin_ == ChangeOrigin::New ||
                     origin_ == ChangeOrigin::Rescued;
   list.sameAsSaved = held && list.dirty && list.entries.empty() && list.more == 0;
-  changesKept_ = ChangesKept{revision_, playSends_, limit, std::move(versions), list};
+  // Kept for the next call, unless a solve ran or a search is told: a run's
+  // depth and what a search has in the cache folders change with no
+  // revision (the search's own saves, the cache manager, another window).
+  // A list cut short may tell one among the entries left out.
+  const bool search =
+      std::ranges::any_of(list.entries,
+                          [](const UnsavedChange& e) { return e.kind == ChangeKind::Search; }) ||
+      (list.more != 0 && (sliding::isSliding(*puzzle_) || stacking::isStacking(*puzzle_)));
+  if (running || search) {
+    changesKept_.reset();
+  } else {
+    changesKept_ = ChangesKept{revision_, playSends_, query, std::move(versions), list};
+  }
   return list;
 }
 

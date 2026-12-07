@@ -5,6 +5,7 @@
 #include "shapelogic/app/unsaved_changes.h"
 
 #include "shapelogic/base/assert.h"
+#include "shapelogic/base/system.h"
 #include "shapelogic/grid/shape_image.h"
 #include "shapelogic/grid/tray_border.h"
 #include "shapelogic/grid/voxel.h"
@@ -17,13 +18,19 @@
 #include "shapelogic/model/stacking.h"
 #include "shapelogic/model/stacking_types.h"
 #include "shapelogic/model/tilted_tray.h"
+#include "shapelogic/solve/panex_search.h"
+#include "shapelogic/solve/sliding_search.h"
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
+#include <initializer_list>
 #include <map>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -119,6 +126,8 @@ std::uint64_t cellsHash(const Voxel& v) {
 constexpr std::string_view kOpenQuote = "\xE2\x80\x9C";   // “
 constexpr std::string_view kCloseQuote = "\xE2\x80\x9D";  // ”
 constexpr std::string_view kEllipsis = "\xE2\x80\xA6";    // …
+// the button of the Unsaved changes question that throws the changes away
+constexpr std::string_view kDontSave = "Don\xE2\x80\x99t Save";  // Don’t Save
 
 // 4200 as "4,200"
 std::string number(std::uint64_t n) {
@@ -177,6 +186,26 @@ std::string byteSize(std::uint64_t bytes) {
   std::array<char, 32> buf{};
   // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg): a number with one decimal
   std::snprintf(buf.data(), buf.size(), "%.1f MB", static_cast<double>(bytes) / (1024.0 * 1024.0));
+  return buf.data();
+}
+
+// "412 GB", "1.2 TB": what a search takes on the disk, in the units the
+// cache manager tells sizes in (decimal; a digit after the point below 10).
+std::string diskSize(std::uint64_t bytes) {
+  if (bytes < 1000) {
+    return counted(bytes, "byte");
+  }
+  static constexpr std::array<const char*, 4> units{"KB", "MB", "GB", "TB"};
+  double v = static_cast<double>(bytes) / 1000.0;
+  std::size_t unit = 0;
+  // (what would round to 1000 is told as the next unit's 1.0)
+  while (v >= 999.5 && unit + 1 < units.size()) {
+    v /= 1000.0;
+    unit++;
+  }
+  std::array<char, 40> buf{};
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg): a number with at most one decimal
+  std::snprintf(buf.data(), buf.size(), v < 9.95 ? "%.1f %s" : "%.0f %s", v, units.at(unit));
   return buf.data();
 }
 
@@ -371,6 +400,44 @@ void walkSolutions(const Problem& problem, std::uint64_t mark, unsigned int step
   results.set = set;
 }
 
+// What names a stacking problem's saved search: its folder's name, the
+// same in every work folder (sixteen hex digits: the search's fingerprint
+// of the rules, the stacks and the uid). 0 where the search has no place.
+std::uint64_t stackingSearchName(const Puzzle& puzzle, const Problem& problem) {
+  const std::string folder = panex::searchFolder(puzzle, problem, "-");
+  if (folder.empty()) {
+    return 0;
+  }
+  const std::string name = std::filesystem::path(folder).filename().string();
+  std::uint64_t value = 0;
+  const auto [end, ec] = std::from_chars(name.data(), name.data() + name.size(), value, 16);
+  if (ec != std::errc() || end != name.data() + name.size() || value == 0) {
+    // (never a name that reads as none)
+    value = hashOf(name) | 1U;
+  }
+  return value;
+}
+
+// What a problem's saved searches go by (SearchBase).
+SearchBase searchBaseOf(const Puzzle& puzzle, const Problem& problem) {
+  SearchBase s;
+  s.paused = problem.getSolveState() == ProblemState::Solving;
+  s.uid = problem.getUid();
+  if (sliding::isSliding(puzzle)) {
+    s.name = sliding::savedSearchesKey(puzzle, problem);
+    s.grid = problem.getSlideGrid();
+    if (s.paused) {
+      s.waiting = problem.getPending().size();
+      // (by place: an assembly names its pieces by their order alone)
+      s.starts = hashOf(io::problemText(puzzle, problem, io::kProblemPending));
+    }
+  } else if (stacking::isStacking(puzzle)) {
+    s.name = stackingSearchName(puzzle, problem);
+  }
+  s.named = s.name != 0 && (s.uid != 0 || s.paused);
+  return s;
+}
+
 }  // namespace
 
 ProblemNow problemNow(const Puzzle& puzzle, const Problem& problem, unsigned int index,
@@ -449,7 +516,43 @@ ProblemNow problemNow(const Puzzle& puzzle, const Problem& problem, unsigned int
   const unsigned int stepsPerMove =
       sliding::isSliding(puzzle) ? 1 : stacking::isStacking(puzzle) ? stacking::kStepsPerMove : 0;
   walkSolutions(problem, mark, stepsPerMove, r, now.seen);
+  d.search = searchBaseOf(puzzle, problem);
   return now;
+}
+
+std::optional<SearchOnDisk> searchOnDisk(const Puzzle& puzzle, const Problem& problem,
+                                         const ChangeQuery& query, bool sizes) {
+  if (sliding::isSliding(puzzle)) {
+    if (query.slideFolder.empty()) {
+      return std::nullopt;
+    }
+    sliding::SlideSaved saved = sliding::savedSummary(puzzle, problem, query.slideFolder, sizes);
+    SearchOnDisk out;
+    out.found = !saved.folders.empty();
+    out.offloaded = saved.offloaded != 0;
+    out.folders = std::move(saved.folders);
+    out.bytes = saved.bytes;
+    out.ends = saved.depth;
+    out.bothEnds = saved.bothEnds;
+    return out;
+  }
+  if (stacking::isStacking(puzzle)) {
+    if (query.panexFolder.empty()) {
+      return std::nullopt;
+    }
+    SearchOnDisk out;
+    // (what Continue carries on: a state the search reads back)
+    out.found = !panex::savedSearch(puzzle, problem, query.panexFolder).empty();
+    if (out.found) {
+      const std::filesystem::path folder = panex::searchFolder(puzzle, problem, query.panexFolder);
+      out.folders.push_back(folder.string());
+      if (sizes) {
+        out.bytes = folderFileBytes(std::span<const std::filesystem::path>(&folder, 1));
+      }
+    }
+    return out;
+  }
+  return std::nullopt;
 }
 
 namespace {
@@ -509,7 +612,8 @@ ChangeState changeStateOf(const Puzzle& puzzle, const ChangeIds& ids, const Chan
                           const ProblemReader& read) {
   ChangeState state;
   state.base = changePartsOf(puzzle, ids);
-  state.arrangements = sliding::isSliding(puzzle) || stacking::isStacking(puzzle);
+  state.stacking = stacking::isStacking(puzzle);
+  state.arrangements = sliding::isSliding(puzzle) || state.stacking;
   for (unsigned int i = 0; i < ids.problems.size(); i++) {
     const Id id = ids.problems[i];
     std::uint64_t mark = 0;
@@ -706,11 +810,194 @@ std::string searchOf(const ResultsBase& r, bool arrangements) {
   return " (" + parts[0] + (parts.size() > 1 ? ", " + parts[1] : "") + ")";
 }
 
+RunNow runOf(const ChangeContext& context, Id id) {
+  if (context.runs == nullptr) {
+    return {};
+  }
+  const auto it = context.runs->find(id);
+  return it == context.runs->end() ? RunNow{} : it->second;
+}
+
+// " 210 moves deep"; nothing where no depth is known
+std::string deepText(std::uint64_t depth) {
+  return depth == 0 ? std::string() : " " + counted(depth, "move") + " deep";
+}
+
+// " (106 + 104)": the start end's depth and the goal end's
+std::string endsText(const SearchOnDisk& disk) {
+  return " (" + number(disk.ends[0]) + " + " + number(disk.ends[1]) + ")";
+}
+
+// What becomes of a paused search that is saved in the cache folders when
+// the user does not save: the saved file carries it on only where it holds
+// the problem under the name the search is saved by (SearchBase::name) and,
+// for a sliding search, paused at the same starts with the same settings.
+// Anything else, and anything in doubt, is told as lost. `was` is the
+// file's problem; null for a problem the file does not have.
+struct SearchFate {
+  ChangeSeverity severity = ChangeSeverity::Lost;
+  std::string text;
+};
+
+// "…, so after Don’t Save nothing carries it on"
+SearchFate orphaned(std::string_view why) {
+  return {ChangeSeverity::Lost,
+          std::string(why) + ", so after " + std::string(kDontSave) + " nothing carries it on"};
+}
+
+// "…, so after Don’t Save it may not be carried on"
+SearchFate inDoubt(std::string_view why) {
+  return {ChangeSeverity::Lost,
+          std::string(why) + ", so after " + std::string(kDontSave) + " it may not be carried on"};
+}
+
+SearchFate searchFate(const ProblemBase* was, const ProblemBase& is, bool sliding,
+                      const ChangeContext& context) {
+  if (!context.fileHeld) {
+    return orphaned("the puzzle is in no saved file");
+  }
+  if (was == nullptr) {
+    return orphaned("no saved file has this problem");
+  }
+  const SearchBase& file = was->search;
+  const SearchBase& mine = is.search;
+  // (a stacking problem's paused solve is its saved search, whatever the
+  // file's state: found again by its name alone)
+  if (sliding && !file.paused) {
+    return orphaned("the saved file has no paused solve");
+  }
+  if (!file.named || file.name != mine.name) {
+    return orphaned("the saved file has the problem as it was");
+  }
+  if (sliding && (file.waiting != mine.waiting || file.starts != mine.starts)) {
+    return inDoubt("the saved file is paused at another start");
+  }
+  if (sliding && (was->solverOptions != is.solverOptions || file.grid != mine.grid)) {
+    return inDoubt("the saved file has other Solver settings");
+  }
+  return {ChangeSeverity::Edit, "the saved file carries it on from here"};
+}
+
+// The row of a problem's search: of a solve that runs; and on a sliding or
+// stacking puzzle of a paused search, where its solve differs from the
+// file's: what it has saved in the cache folders, and whether the saved
+// file carries it on (searchFate). `was` is the file's problem; null for a
+// problem the file does not have. False, with no row, when there is no
+// such search to tell or too little is known of it: its solve is then told
+// by what the file would hold of it (compareResults).
+bool searchRow(Rows& out, Id id, std::size_t at, const ProblemBase* was, const ProblemBase& is,
+               const ChangeState& now, const ChangeContext& context) {
+  const RunNow run = runOf(context, id);
+  // (no noun: a search's row never joins a row of entries made one)
+  const auto add = [&](ChangeSeverity severity, std::string text) -> UnsavedChange& {
+    Row& row = out.add(ChangeKind::Search, severity, is.subject, std::move(text), Group::Problems,
+                       at);
+    row.entry.problem = id;
+    return row.entry;
+  };
+  const bool sliding = now.arrangements && !now.stacking;
+  if (run.running) {
+    std::string text = "solve running";
+    if (now.arrangements && run.depth != 0) {
+      text += "," + deepText(run.depth);
+      // each end's depth, where the search's last save stands at this depth
+      // (a sliding search's state is replaced whole: read beside the run)
+      if (sliding && context.onDisk) {
+        const std::optional<SearchOnDisk> disk = context.onDisk(id, false);
+        if (disk && disk->found && disk->bothEnds &&
+            std::uint64_t{disk->ends[0]} + disk->ends[1] == run.depth) {
+          text += endsText(*disk);
+        }
+      }
+    }
+    add(ChangeSeverity::Lost, text + ". Save pauses it at a save point and saves it.");
+    return true;
+  }
+  if (!now.arrangements) {
+    return false;
+  }
+  const ResultsBase& r = is.results;
+  if (was != nullptr && was->results.counts == r.counts && was->results.pending == r.pending &&
+      was->search.starts == is.search.starts) {
+    // the solve is as the file has it: so is what carries its search on
+    return false;
+  }
+  // Paused: a sliding problem left solving; a stacking problem whose search
+  // is saved, or whose run stopped short (its state says "solved" then).
+  if (sliding && r.state != ProblemState::Solving) {
+    return false;
+  }
+  const std::optional<SearchOnDisk> disk =
+      context.onDisk ? context.onDisk(id, true) : std::nullopt;
+  if (now.stacking && !run.paused && !(disk && disk->found)) {
+    return false;
+  }
+  if (!disk) {
+    // Nothing is known of the cache folders. A sliding solve is told as the
+    // file would hold it; a stacking one not, which the file calls solved.
+    if (sliding) {
+      return false;
+    }
+    add(ChangeSeverity::Lost, "search paused" + deepText(r.searchDepth) + ", not finished");
+    return true;
+  }
+  if (!disk->found) {
+    // Nothing of it is saved: Continue searches from the first move. Not
+    // said of a sliding solve with no start waiting (its assembly search is
+    // what paused), nor of one whose saved search is kept unread.
+    if (sliding && (is.search.waiting == 0 || run.savedUnread)) {
+      return false;
+    }
+    add(ChangeSeverity::Lost, "search paused" + deepText(r.searchDepth) +
+                                  ": not saved on disk, so Continue begins it again");
+    return true;
+  }
+  // the saved search's own depth, where its state tells it (a sliding one's)
+  const std::uint64_t saved = std::uint64_t{disk->ends[0]} + disk->ends[1];
+  const std::uint64_t depth = saved != 0 ? saved : r.searchDepth;
+  const SearchFate fate = searchFate(was, is, sliding, context);
+  const std::string deep = "search paused" + deepText(depth);
+  const std::string ends = saved != 0 && disk->bothEnds ? endsText(*disk) : std::string();
+  const std::string size = ", " + diskSize(disk->bytes);
+  const std::string_view where =
+      disk->offloaded ? " in the cache and offload folders; " : " in the cache folder; ";
+  const auto line = [&fate](std::initializer_list<std::string_view> parts) {
+    std::string text;
+    for (const std::string_view part : parts) {
+      text += part;
+    }
+    text += fate.text;
+    return text;
+  };
+  // What becomes of the search is never what the cap cuts: with numbers too
+  // long for the line the ends go first, then the folders, then the rest.
+  std::string text = line({deep, ends, size, where});
+  if (text.size() > kMaxChangeText) {
+    text = line({deep, size, where});
+  }
+  if (text.size() > kMaxChangeText) {
+    text = line({deep, size, " saved; "});
+  }
+  if (text.size() > kMaxChangeText) {
+    text = line({"search paused; "});
+  }
+  UnsavedChange& entry = add(fate.severity, std::move(text));
+  entry.folders = disk->folders;
+  entry.bytes = disk->bytes;
+  return true;
+}
+
 // What a solve left in a problem, against what the file has of it.
-void compareResults(Rows& out, Id id, std::size_t at, const std::string& subject,
-                    const ResultsBase& was, const ResultsBase& is, const SolutionsSeen& seen,
-                    bool arrangements) {
-  if (was.counts == is.counts && was.pending == is.pending && was.list == is.list) {
+void compareResults(Rows& out, Id id, std::size_t at, const ProblemBase& wasProblem,
+                    const ProblemBase& isProblem, const SolutionsSeen& seen,
+                    const ChangeState& now, const ChangeContext& context) {
+  const ResultsBase& was = wasProblem.results;
+  const ResultsBase& is = isProblem.results;
+  const std::string& subject = isProblem.subject;
+  const bool arrangements = now.arrangements;
+  // (a solve that runs is told whatever it has changed so far)
+  if (!runOf(context, id).running && was.counts == is.counts && was.pending == is.pending &&
+      was.list == is.list && wasProblem.search.starts == isProblem.search.starts) {
     return;
   }
   const std::size_t before = out.rows.size();
@@ -754,6 +1041,11 @@ void compareResults(Rows& out, Id id, std::size_t at, const std::string& subject
       // (an analysis run again over solutions that had theirs)
       add(ChangeKind::Disassemblies, ChangeSeverity::Lost, "solutions taken apart again");
     }
+  }
+  // a solve that runs, or a paused search and what carries it on: told in
+  // place of the state the file would hold
+  if (searchRow(out, id, at, &wasProblem, isProblem, now, context)) {
+    return;
   }
   if (was.counts != is.counts) {
     switch (is.state) {
@@ -866,7 +1158,7 @@ void compareGame(Rows& out, Id id, std::size_t at, const std::string& subject,
 }
 
 void compareProblem(Rows& out, Id id, std::size_t at, const ProblemBase& was,
-                    const ProblemBase& is, const SolutionsSeen& seen, bool arrangements,
+                    const ProblemBase& is, const SolutionsSeen& seen, const ChangeState& now,
                     const ChangeContext& context) {
   const std::string& subject = is.subject;
   // the edits are told once: on the first of the problem's own entries
@@ -916,7 +1208,7 @@ void compareProblem(Rows& out, Id id, std::size_t at, const ProblemBase& was,
   if (was.solverOptions != is.solverOptions) {
     add(ChangeKind::SolverSettings, "Solver settings changed");
   }
-  compareResults(out, id, at, subject, was.results, is.results, seen, arrangements);
+  compareResults(out, id, at, was, is, seen, now, context);
   compareGame(out, id, at, subject, context);
 }
 
@@ -1129,18 +1421,27 @@ UnsavedChanges compareChanges(const ChangeBase& base, const ChangeState& now,
         const ProblemBase& p = is.problems.at(id);
         const bool game = context.live != nullptr && context.live->contains(id);
         const bool results = p.results.saved != 0 || p.results.state != ProblemState::Unsolved;
+        // (its search, running or paused, has a line of its own after this
+        // one: no file has the problem, so none carries the search on)
+        Rows search;
+        const bool searching = searchRow(search, id, at, nullptr, p, now, context);
         std::string text = "added";
         if (p.results.saved != 0) {
           text += ", with " + counted(p.results.saved, "solution") + " found";
+        } else if (searching) {
+          text += ", with a solve under way";
         } else if (p.results.state == ProblemState::Solved) {
           text += ", and solved";
         } else if (results) {
           text += ", with a solve under way";
         }
         out.add(ChangeKind::ProblemAdded,
-                game || results ? ChangeSeverity::Lost : ChangeSeverity::Edit, p.subject,
-                std::move(text), Group::Problems, at, "problem")
+                game || results || searching ? ChangeSeverity::Lost : ChangeSeverity::Edit,
+                p.subject, std::move(text), Group::Problems, at, "problem")
             .entry.problem = id;
+        for (Row& row : search.rows) {
+          out.rows.push_back(std::move(row));
+        }
         // (its game has a line of its own, with its moves)
         compareGame(out, id, at, p.subject, context);
       },
@@ -1149,6 +1450,11 @@ UnsavedChanges compareChanges(const ChangeBase& base, const ChangeState& now,
         std::vector<std::string> has;
         if (p.results.saved != 0) {
           has.push_back("its " + counted(p.results.saved, "solution"));
+        }
+        // (left solving: Save takes the paused solve out of the file, and
+        // with it what carries a saved search of it on)
+        if (p.search.paused) {
+          has.emplace_back("its paused solve");
         }
         if (context.file != nullptr) {
           if (const auto game = context.file->find(id); game != context.file->end()) {
@@ -1169,8 +1475,7 @@ UnsavedChanges compareChanges(const ChangeBase& base, const ChangeState& now,
     if (const auto was = base.problems.find(id); was != base.problems.end()) {
       const auto seen = now.seen.find(id);
       compareProblem(out, id, i, was->second, is.problems.at(id),
-                     seen != now.seen.end() ? seen->second : SolutionsSeen{}, now.arrangements,
-                     context);
+                     seen != now.seen.end() ? seen->second : SolutionsSeen{}, now, context);
     }
   }
 

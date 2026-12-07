@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 
@@ -36,6 +37,13 @@ namespace sl {
 /// empty folder of the disk it is on, which this tells from the share.
 [[nodiscard]] std::optional<bool> sameDisk(const std::filesystem::path& a,
                                            const std::filesystem::path& b);
+
+/// The bytes of the files in `folders` and in the folders below them, for
+/// telling what a saved search takes on the disk: a file that has several
+/// names among them (a hard link) is counted once, a symbolic link not at
+/// all. A folder that is not there, or cannot be read (a drive that is not
+/// connected), counts nothing. Nothing is changed.
+[[nodiscard]] std::uint64_t folderFileBytes(std::span<const std::filesystem::path> folders);
 
 /// Why files cannot be written in `dir`, which is made first when it is not
 /// there; empty when they can. It writes a small file there and removes it

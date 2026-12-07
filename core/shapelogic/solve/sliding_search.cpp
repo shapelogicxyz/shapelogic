@@ -11,6 +11,7 @@
 #include "shapelogic/solve/sliding_search.h"
 
 #include "shapelogic/base/int_cast.h"
+#include "shapelogic/base/system.h"
 #include "shapelogic/grid/voxel.h"
 #include "shapelogic/model/assembly.h"
 #include "shapelogic/model/problem.h"
@@ -1629,6 +1630,42 @@ std::string savedCutFolder(const Puzzle& puzzle, const Problem& problem,
     }
   }
   return "";
+}
+
+std::uint64_t savedSearchesKey(const Puzzle& puzzle, const Problem& problem) {
+  return problem.resultValid() ? problemKeyOf(puzzle, problem) : 0;
+}
+
+SlideSaved savedSummary(const Puzzle& puzzle, const Problem& problem,
+                        const std::string& workDir, bool bytes) {
+  SlideSaved out;
+  std::vector<std::string> away;
+  for (const std::string& folder : savedFolders(puzzle, problem, workDir)) {
+    SavedSearch st;
+    if (!readState(folder, st, true)) {
+      // (gone since savedFolders looked, or no state this version reads whole)
+      continue;
+    }
+    out.folders.push_back(folder);
+    for (const std::string& dir : st.offloadDirs) {
+      if (std::ranges::find(away, dir) == away.end()) {
+        away.push_back(dir);
+      }
+    }
+    if (out.folders.size() == 1 ||
+        std::uint64_t{st.side[0].depth} + st.side[1].depth >
+            std::uint64_t{out.depth[0]} + out.depth[1]) {
+      out.depth = {st.side[0].depth, st.side[1].depth};
+      out.bothEnds = st.bidirectional;
+    }
+  }
+  out.offloaded = away.size();
+  out.folders.insert(out.folders.end(), away.begin(), away.end());
+  if (bytes) {
+    const std::vector<std::filesystem::path> paths(out.folders.begin(), out.folders.end());
+    out.bytes = folderFileBytes(paths);
+  }
+  return out;
 }
 
 bool pausedWithNothingSaved(const Puzzle& puzzle, const Problem& problem,
