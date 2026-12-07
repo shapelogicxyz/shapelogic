@@ -214,6 +214,14 @@ search works on. The search reads nothing there until it traces the
 solution back, so a network is fast enough. See [Getting
 started](/docs/getting-started/) for the setting.
 
+With Efficiency mode the search keeps only its newest moves and reads all of
+them at every move, so they stay in the cache folder while its disk has
+room. When the next move would not fit, the search stops, saved, and the
+Solver offers to keep going with the offload folder: the older of those
+moves go there and are read there in large pieces, so the search goes a few
+moves deeper (3 more at each end on one test board with a 0.6 GB cache disk), each move slower
+(about 1.5 to 2 times over a 1 Gb network share).
+
 ## Play: slide the pieces yourself
 
 A sliding puzzle has a **Play** tab to the right of Solver. Pick a problem

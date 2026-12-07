@@ -185,6 +185,7 @@ The tool has four modes. Which one runs depends on the options:
 | `--slide-disk-percent P` | At most `P` percent of the size of that disk; with `--slide-disk-gb` as well, the smaller counts. |
 | `--slide-min-free-gb N` | Stop, saved, before the free space on that disk falls below `N` GB. |
 | `--slide-offload-dir DIR` | A folder on another disk (a NAS, an external drive) that a search keeping every level moves its older levels to, so that its own disk keeps room. See [An offload folder](#an-offload-folder). |
+| `--slide-offload-when-full` | With `--slide-offload-dir`, a window of levels (`--slide-efficiency`) whose own disk has no room for its next level moves the window's older levels there instead of stopping, and reads them there (slower). See [An offload folder](#an-offload-folder). |
 | `--slide-offload-max-gb N`, `--slide-offload-max-percent P`, `--slide-offload-min-free-gb N` | The most the moved levels may take in the offload folder, in GB or in percent of that disk, and the space they leave free there (by default all but 2 GB or a twentieth of its free space). Once full, the rest stay in the search's own folder. |
 
 ### Stacking puzzles
@@ -826,8 +827,32 @@ long search writes into the levels it keeps.
 - The saved search and its folder there go together: at the end of the
   search, with `--restart`, and in the app's Cache Manager.
 
+With `--slide-efficiency` (or `--slide-window`) the search keeps only its
+newest levels and reads them all at every level, so nothing moves while its
+disk has room, and without more it stops, saved, before a level that would
+not fit: the output says how much the next move needs and how much is free,
+and, when moving levels would let it go on, the switches to run the same
+command with (`--json` adds them as `"offload"`). With
+`--slide-offload-dir DIR --slide-offload-when-full`:
+
+- Between two levels, when its disk (its `--slide-disk-gb`,
+  `--slide-disk-percent`, `--slide-min-free-gb`, or the disk itself) has no
+  room for the next level made at once, the window's older levels are
+  copied there, as many as the room lacks, and the search waits for them;
+  those the level after will lack are copied while the next level is made.
+  Each end's newest level never moves. Only then is a level made in parts.
+- A moved level is read there, in key order and in 4 MB pieces, once or
+  twice more before it leaves the window, when it is deleted there. Each
+  level then takes longer by what that reading takes: about 1.5 to 2 times
+  over a 1 Gb network share.
+- A paused search names each level where it is (its state is new, so an
+  earlier version cannot carry it on) and is carried on with or without the
+  options; with the folder not connected it is kept and nothing is searched.
+
 For benchmarks, `--slide-offload-mbps N` holds the moves to `N` MB/s (a
-slow network on a fast disk), `--slide-offload-same-disk` uses a folder on
+slow network on a fast disk), `--slide-offload-read-mbps N` and
+`--slide-offload-latency-ms N` hold the reads there to `N` MB/s in all and
+make each wait that long more, `--slide-offload-same-disk` uses a folder on
 the search's own disk, and `--slide-files` puts every level in a file from
 the first, as a long search's are.
 

@@ -525,7 +525,7 @@ optimized paths, a disk limit the full search stops on, runs under about
 Continue as Relaxed (its time, the disk at its peak and after); carried on
 to a deeper limit; the same without the relaxed puzzle. The decision
 record (the next free number in docs/decisions/: 0054 or later; the
-offload plan's stage 4 still needs one of its own, its text saying 0051,
+offload plan's stage 4 still needs one of its own, its text saying 0054,
 which the challenge rules took). ARCHITECTURE.md; the guide
 (puzzle-types/sliding.md's "Which search to use", solver-tab.md,
 command-line.md); TEST-SUITES.md when times change; `just site-build`.

@@ -182,7 +182,7 @@ const BASE = {
   ),
   slideOffloadMinFreeGB: int(0, 0, LIMITS.settings.slideOffloadMinFreeGB, 'slideOffloadMinFreeGB'),
   /**
-   * The engine's slideOffloadWhenFull (decision 0051): an Efficiency mode
+   * The engine's slideOffloadWhenFull (decision 0054): an Efficiency mode
    * search whose cache disk is full moves its older moves to the offload
    * folder instead of stopping (slower).
    */

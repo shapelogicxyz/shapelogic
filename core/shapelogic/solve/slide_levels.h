@@ -177,7 +177,7 @@ inline const std::uint8_t* getVarint(const std::uint8_t* p, const std::uint8_t* 
 }
 
 /// A network link's pace for the reads of the files a search keeps in its
-/// offload folder (an A/B switch, decision 0051: SlideOffload's
+/// offload folder (an A/B switch, decision 0054: SlideOffload's
 /// readBytesPerSecond and readLatencyMs, so that a NAS is emulated on a
 /// fast disk): every read takes its turn on one link at `bytesPerSecond`
 /// (0: no limit), whatever thread makes it, and then waits `latencyMs`, the
@@ -362,7 +362,7 @@ class KeySet {
   /// decision 0050): it is read there from now on, its index read again
   /// when needed. The file it was in is left as it is, for the caller to
   /// delete once no saved state names it. With `keepIndex` (a window's
-  /// level, read again at once, decision 0051) the index in memory stays,
+  /// level, read again at once, decision 0054) the index in memory stays,
   /// being the copy's too, and the file is opened there now; one that
   /// cannot be opened leaves the set released, so that its next read
   /// reports why.
@@ -382,7 +382,7 @@ class KeySet {
 
   /// The least each reader of the set brings in at a time (0: what the
   /// reader asks for): a set in the offload folder is read in large pieces
-  /// in order, never a chunk at a time (decision 0051).
+  /// in order, never a chunk at a time (decision 0054).
   void setReadAhead(std::size_t bytes) { minReadAhead_ = bytes; }
 
   /// The reads of the set's file paced by `t` (null: none).

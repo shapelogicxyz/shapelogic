@@ -567,7 +567,7 @@ TEST_CASE("slide offload: the search waits for the moves when its own disk is sh
     const SlideSearch with = onSmallDisk(fraction, 2000000, true);
     INFO("a disk of " << fraction << " of the search's most");
     if (with.depth > without.depth) {
-      // the stop told the kept levels the offload folder could take (decision 0051)
+      // the stop told the kept levels the offload folder could take (decision 0054)
       REQUIRE(without.diskStop.has_value());
       CHECK(without.diskStop->movableBytes > 0);
       CHECK(with.offloadedFiles > 0);
@@ -580,7 +580,7 @@ TEST_CASE("slide offload: the search waits for the moves when its own disk is sh
   CHECK(namesIn(off).empty());
 }
 
-// ---- A window of levels on a full disk (decision 0051) ----
+// ---- A window of levels on a full disk (decision 0054) ----
 
 namespace {
 

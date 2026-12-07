@@ -208,7 +208,7 @@ test('the offload folder is chosen and turned off, and its disk held as the Solv
       slideOffloadDiskPercent: 0,
       slideOffloadMinFreeGB: 50,
     });
-  // Efficiency mode's window levels there when the cache disk is full (decision 0051)
+  // Efficiency mode's window levels there when the cache disk is full (decision 0054)
   await page.click('#setPg .switch[data-k="slideOffloadWhenFull"]');
   await expect
     .poll(() => engineCall(page, 'settings.get'))

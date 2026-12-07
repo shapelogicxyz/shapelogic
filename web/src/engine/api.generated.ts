@@ -121,7 +121,7 @@ export interface Settings {
   /**
    * Whether a sliding search with a window of levels (SlidingOptions.efficiency) whose disk in
    * slideFolder has no room for its next level moves its window's older levels to
-   * slideOffloadFolder instead of stopping (decision 0051): each end's levels before its newest,
+   * slideOffloadFolder instead of stopping (decision 0054): each end's levels before its newest,
    * only as many as the room lacks (waited for: solve.progress slidePhase offloading; those the
    * level after will lack moved while it is made), never an end's newest level, read there in
    * order from then on, so that each level takes longer by what reading them over the network
@@ -1933,7 +1933,7 @@ export interface SolveProgress {
    * every run gives the same path) or offloading (between two moves the disk of the engine's
    * slideFolder is short of room, and the search waits for its old levels to be moved to
    * slideOffloadFolder, which gives that room back; decision 0050; with slideOffloadWhenFull, an
-   * Efficiency mode search's window levels, decision 0051). done of total: arrangements for
+   * Efficiency mode search's window levels, decision 0054). done of total: arrangements for
    * visited, merging and goal, bytes for writing, saving and offloading (total: what was to be
    * moved as the part began; done: what has been moved since); total is known as the part begins
    * and may shrink as a merge's stages come out smaller than they went in (goal ends before its

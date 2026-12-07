@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // The offer to keep a sliding search going with the offload folder
-// (src/renderer/solver/offload-offer.ts, decision 0051): the sizes in
+// (src/renderer/solver/offload-offer.ts, decision 0054): the sizes in
 // words, the stop by the free space and by the limit, a folder set or not.
 
 import { describe, expect, it } from 'vitest';

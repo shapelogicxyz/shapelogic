@@ -8043,7 +8043,7 @@ TEST_CASE("sliding: a carried-on search whose guard level holds an arrangement r
 // after the switch and before any level, and between any two levels, is
 // what every stepped run of carriedOnAsOracle goes through.)
 // The wall is never moved to an offload folder (docs/SLIDE-RELAXED-SWITCH-
-// PLAN.md, stage 4; decision 0051 moves a window's older levels there when
+// PLAN.md, stage 4; decision 0054 moves a window's older levels there when
 // the disk is full): a carried-on search on disks too small for it moves
 // its window's levels before the newest, which it then reads there, and
 // keeps each end's wall in its own folder until the end's first level is

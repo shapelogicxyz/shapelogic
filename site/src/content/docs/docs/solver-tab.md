@@ -454,6 +454,16 @@ Solver** (`Ctrl+,` or `⌘,` on a Mac):
   space to leave**. **Automatic** lets the older moves fill that disk but
   2 GB or a twentieth of what it had free. Once it is full, the older moves
   stay in the cache folder.
+- **Use it when the cache disk is full**, with an offload folder: an
+  Efficiency mode search whose cache folder's disk has no room for its next
+  move moves its older moves to the offload folder instead of stopping
+  (only as many as the room lacks, never its newest move), and reads them
+  there from then on, so each move takes longer: about 1.5 to 2 times over
+  a 1 Gb network share, little more on a fast drive. Off, the search stops,
+  saved, and the Solver asks: the message says how much the next move
+  needs and how much the disk has, and **Keep Going (Slower)** (or
+  **Choose Offload Folder…** when none is set) turns this on and continues;
+  **Continue** asks the same.
 - **Stacking disk space**: the disk the **Panex Solver** may take for the
   levels it saves. **Automatic** is half the free space, at most 200 GB.
   Less disk never stops the search, but finding the path at the end takes
@@ -465,7 +475,8 @@ damaged, or the drive it is on is not there, the solve stays paused and its
 message says which file and why. **Continue** tries again (reconnect the
 drive first, for example); **Solve** throws the saved search away and
 searches from the beginning. A sliding search whose older moves are in the
-offload folder waits the same way while that folder is not connected. A
+offload folder (with Efficiency mode or without) waits the same way while
+that folder is not connected. A
 paused brick solve is kept in the puzzle
 file: if its position cannot be restored (it was paused by another version,
 say), **Continue** reports that and the solutions found so far stay, and
