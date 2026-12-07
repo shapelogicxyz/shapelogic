@@ -19,7 +19,9 @@
 // straight drag past a piece's last stop pushing the row ahead, one move
 // for each piece pushed, refused at a wall, and not made with Push Rows
 // off. The question about unsaved changes lists a game played by hand
-// with its count of moves (CHANGES-SINCE-SAVE-PLAN.md, stage 8).
+// with its count of moves (CHANGES-SINCE-SAVE-PLAN.md, stage 8), and so
+// does the unsaved mark's tooltip, told again while the pointer stays on
+// it (stage 9).
 
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -713,6 +715,54 @@ test('the question before New lists the game played by hand with its moves; the 
     await expect(ask).toHaveCount(0);
     await page.keyboard.press('Escape');
     await expect(newDialog).toHaveCount(0);
+  } finally {
+    await a.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('the unsaved mark’s tooltip names the game with its count; told again while the pointer stays', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sl-e2e-play-mark-'));
+  const file = join(dir, 'marked.xmpuzzle');
+  const a = await launch();
+  const page = a.page;
+  const stage = page.locator('#stage');
+  const tip = page.locator('.hovertip');
+  const mark = page.getByRole('button', { name: /Unsaved changes/ });
+  try {
+    await build(page);
+    await answerDialogs(page, { save: file });
+    await menu(page, 'saveAs');
+    await expect(stage).toHaveAttribute('data-dirty', '0');
+    await expect(mark).toHaveCount(0);
+    await toPlay(page);
+    await drag(page, '0,1,0', [[2, 0]]);
+    await drag(page, '0,0,0', [[1, 0]]);
+    await drag(page, '2,1,0', [[-1, 0]]);
+    await expectGame(page, 3, 3, false);
+    // hovered: the game sent first, so its line has the board's count
+    await mark.hover();
+    await expect(tip).toBeVisible();
+    await expect(tip).toHaveText(
+      /^Unsaved changes:\s*Problem P1: game played by hand, 3 moves, not saved$/,
+    );
+    // one move back by key while the pointer stays: the line follows the
+    // game the engine answered (a key hides the tip; the held text is what it shows next)
+    await page.keyboard.press('ArrowLeft');
+    await expectGame(page, 3, 2, true);
+    await expect(mark).toHaveAttribute(
+      'data-hover-title',
+      /: game played by hand, 3 moves \(shown at move 2\), not saved$/,
+    );
+    // forward again and a fourth move: hovered again, the count has grown
+    await page.keyboard.press('ArrowRight');
+    await expectGame(page, 3, 3, false);
+    // (another piece: the same one dragged again goes on with its move)
+    await drag(page, '1,0,0', [[-1, 0]]);
+    await expectGame(page, 4, 4, false);
+    await mark.hover();
+    await expect(tip).toBeVisible();
+    await expect(tip).toContainText('game played by hand, 4 moves, not saved');
   } finally {
     await a.close();
     rmSync(dir, { recursive: true, force: true });

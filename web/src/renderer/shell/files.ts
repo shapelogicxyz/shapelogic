@@ -5,7 +5,8 @@
 // file dropped on the window (document.open by its path; a .slsolve file
 // is imported), Save and Save As (document.save; the original's
 // confirmDiscard before anything that replaces the puzzle: Save, Don't
-// Save, Cancel, above the list of what changed, changes-list.ts), the
+// Save, Cancel, above the list of what changed, changes-list.ts; the same
+// list in a dialog of its own from the top bar's unsaved mark), the
 // window's close with the same question, and the
 // paused solver state (solve.importPaused, solve.exportPaused). A save
 // while a solve runs is refused by the engine; it is offered at a save
@@ -191,6 +192,35 @@ export class Files {
       }
     });
     return answer.finally(stop);
+  }
+
+  /**
+   * The list of unsaved changes in a dialog of its own, from the top bar's
+   * mark (topbar.ts): Close (focused, so Enter only closes it), or Save.
+   * The Play tab's games are sent first; the list is the question's
+   * (changes-list.ts), kept current while it is shown.
+   */
+  async listChanges(): Promise<void> {
+    if (!this.store.running || this.store.snapshot === null) {
+      return;
+    }
+    await this.flushPlay();
+    const answer = openDialog({
+      id: 'unsavedList',
+      title: 'Unsaved changes',
+      wide: true,
+      body: '<div class="chg" id="unsavedListBox" role="region" aria-label="What changed" tabindex="0"></div>',
+      buttons: [
+        { key: '', label: 'Close', default: true },
+        { key: 'save', label: 'Save', kind: 'pri', tip: 'Save the puzzle' },
+      ],
+    });
+    // openDialog adds its element before it returns, on top
+    const list = topDialog()?.querySelector<HTMLElement>('.chg') ?? null;
+    const stop = list === null ? () => undefined : showChanges(list, this.store);
+    if ((await answer.finally(stop)) === 'save') {
+      await this.save();
+    }
   }
 
   // New's Tilted Square: the tray a new puzzle starts with, drawn as its example

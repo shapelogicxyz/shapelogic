@@ -6,7 +6,8 @@
 // changes undone, each origin's note (a rescue copy's changes not known in
 // detail said once), the loading and failure lines, and Don't Save's
 // tooltip with and without lost entries, with a game, never counting a
-// search.
+// search; the unsaved mark's tooltip (its first four lines, lost first,
+// then how many more).
 
 import { describe, expect, it } from 'vitest';
 
@@ -22,6 +23,9 @@ import {
   DROP_TIP,
   dropTip,
   LISTING,
+  MARK_LIMIT,
+  MARK_TIP,
+  markTitle,
   moreLine,
   NOT_LISTED,
   originNote,
@@ -240,5 +244,50 @@ describe('Don’t Save’s tooltip', () => {
     );
     // nor a rescue copy's line, which the plain words cover
     expect(dropTip(answer([UNKNOWN], { origin: 'rescuedUnknown' }))).toBe(DROP_TIP);
+  });
+});
+
+describe('the unsaved mark’s tooltip', () => {
+  it('names up to four lines in the engine’s order, lost first, then how many more', () => {
+    expect(MARK_LIMIT).toBe(4);
+    expect(markTitle(answer([GAME, SOLUTIONS, SHAPE, NOTES], { more: 1234 }))).toBe(
+      [
+        'Unsaved changes:',
+        'Problem “Board 1”: game played by hand, 34 moves, not saved',
+        'Problem “Board 1”: 1 solution found (212 moves)',
+        'Shape “Heart”: cells and name changed (3 edits)',
+        'Notes: changed',
+        '… and 1,234 more (click for the list)',
+      ].join('\n'),
+    );
+    // all of them told: no "more" line; one line alone
+    expect(markTitle(answer([SHAPE]))).toBe(
+      'Unsaved changes:\nShape “Heart”: cells and name changed (3 edits)',
+    );
+    // an answer of more than four keeps four and counts the rest with what was left out
+    expect(markTitle(answer([GAME, SOLUTIONS, LEFT, SHAPE, REMOVED, NOTES], { more: 1 }))).toMatch(
+      /\(3 edits\)\n… and 3 more \(click for the list\)$/,
+    );
+  });
+
+  it('says the changes undone, a rescue copy not known in detail, or the plain words', () => {
+    expect(markTitle(answer([], { sameAsSaved: true }))).toBe(
+      'Unsaved changes:\nThe changes were undone: the puzzle is as it was saved.',
+    );
+    expect(markTitle(answer([], { sameAsSaved: true, origin: 'new' }))).toBe(
+      'Unsaved changes:\nThe changes were undone: the puzzle is as it was made.',
+    );
+    expect(markTitle(answer([UNKNOWN], { origin: 'rescuedUnknown' }))).toMatch(
+      /^Unsaved changes:\nReopened from a rescue copy: which parts of the puzzle changed is not known/,
+    );
+    // the rescue copy's own line is never listed, the others are
+    expect(markTitle(answer([UNKNOWN, GAME], { origin: 'rescuedUnknown' }))).toBe(
+      'Unsaved changes:\nProblem “Board 1”: game played by hand, 34 moves, not saved',
+    );
+    expect(markTitle(null)).toBe(MARK_TIP);
+    expect(markTitle(answer([]))).toBe(MARK_TIP);
+    expect(markTitle(answer([], { more: 2 }))).toBe(
+      'Unsaved changes:\n… and 2 more (click for the list)',
+    );
   });
 });

@@ -663,8 +663,8 @@ Files in `web/src/renderer/shell/`:
 - `cache-files.{ts,css}`: the Manage Cache and Autosave Files dialog.
 - `cache-notice.{ts,css}`: the notice at the start of what the cache folder holds.
 - `cache-text.ts`: the cache files' words (DOM-free).
-- `changes-list.ts`: `showChanges`, the list of unsaved changes (`document.changes`) drawn into the Unsaved changes question: listing, then the answer, or "could not be listed" after 2 s or an error, never holding the question up; asked again while shown.
-- `changes-text.ts`: that list's words (DOM-free): the groups (lost if you don't save; the searches, whose lines say which choice loses them; the changes), the origins, the changes undone, Don't Save's tooltip.
+- `changes-list.ts`: `showChanges`, the list of unsaved changes (`document.changes`) drawn into the Unsaved changes question and the unsaved mark's dialog: listing, then the answer, or "could not be listed" after 2 s or an error, never holding the question up; asked again while shown.
+- `changes-text.ts`: that list's words (DOM-free): the groups (lost if you don't save; the searches, whose lines say which choice loses them; the changes), the origins, the changes undone, Don't Save's tooltip, the unsaved mark's tooltip (its first four lines).
 - `cli-tool.ts`: the Command Line Tool dialog.
 - `color-picker.{ts,css}`: the color picker in the popover.
 - `command-gate.ts`: document commands held for the first document or while a dialog is open, or dropped once the engine failed.
@@ -676,7 +676,7 @@ Files in `web/src/renderer/shell/`:
 - `engine-failure.ts`: the dialog when the engine cannot start.
 - `escape.ts`: Esc's step-back order.
 - `files-order.ts`: the order File ▸ New lists the grids in.
-- `files.{ts,css}`: `Files`: New, Open, Save, Save As, the Unsaved changes question (its list, `changes-list.ts`), the window's close, recent files, drops, paused solves, read-only files.
+- `files.{ts,css}`: `Files`: New, Open, Save, Save As, the Unsaved changes question (its list, `changes-list.ts`) and the same list from the unsaved mark, the window's close, recent files, drops, paused solves, read-only files.
 - `help.{ts,css}`: the F1 dialog over the one table, About, the Notes dialog.
 - `history.ts`: undo and redo, named by `edit.history`.
 - `html.ts`: `esc`, for modules the unit tests run without a DOM.
@@ -704,7 +704,7 @@ Files in `web/src/renderer/shell/`:
 - `status.ts`: the status bar, flashes, `reportError`.
 - `theme.ts`: theme, density, font size, card widths.
 - `tooltip.{ts,css}`: tooltips the page draws itself, the settings read at each hover ("Show tooltips", Minimal's captions).
-- `topbar.{ts,css}`: the file's name, path and dirty mark; the window's title.
+- `topbar.{ts,css}`: the file's name, path and unsaved mark (a button: its tooltip names the first changes, a click lists them); the window's title.
 - `tray-border.ts`: a tray's border as the views share it (decision 0046).
 - `updates.{ts,css}`: the update check and its dialog.
 - `widgets.ts`: the one stepper (`stepperHtml`, `wireSteppers`), switch (`switchHtml`; Space and Enter by `pressSwitch`), rename in place, list keys and keyboard map (`keysHtml`).

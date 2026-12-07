@@ -13,8 +13,9 @@
 //   on (Don't Save, Save or either), so the title claims nothing;
 // - "Changes": the edits, what Save takes out of the file, the orders.
 // Also the loading and failure lines, the origin's note, the changes
-// undone, "… and N more", and Don't Save's tooltip. DOM-free, for the unit
-// tests.
+// undone, "… and N more", Don't Save's tooltip, and the tooltip of the
+// unsaved mark after the puzzle's name (topbar.ts: its first lines, lost
+// first as the engine orders them). DOM-free, for the unit tests.
 
 import type { ChangeEntry, ChangeOrigin, UnsavedChanges } from '../../engine/api.generated.ts';
 import { esc } from './html.ts';
@@ -30,6 +31,15 @@ export const LIST_WAIT_MS = 2000;
 
 /** How many entries the question asks for. */
 export const LIST_LIMIT = 100;
+
+/** How many entries the unsaved mark's tooltip asks for. */
+export const MARK_LIMIT = 4;
+
+/** The unsaved mark's name for a screen reader (its tooltip says what changed). */
+export const MARK_LABEL = 'Unsaved changes: show the list';
+
+/** The unsaved mark's tooltip before the engine answers, or when it cannot. */
+export const MARK_TIP = 'Unsaved changes (click for the list)';
 
 /** Where Don't Save's words go when nothing would be lost. */
 export const DROP_TIP = 'Throw the unsaved changes away';
@@ -171,6 +181,38 @@ export function dropTip(c: UnsavedChanges | null): string {
   return rest === 0
     ? `${DROP_TIP}, with ${said}`
     : `${DROP_TIP}, with ${said} and the rest ${where}`;
+}
+
+/**
+ * The unsaved mark's tooltip: "Unsaved changes:", then the first lines of
+ * the answer asked with MARK_LIMIT (the engine puts the lost first), then
+ * "… and N more (click for the list)" where the limit left some out; the
+ * changes undone, or a rescue copy's changes not known in detail, said in
+ * place of the lines. `c` null: the list is not known (not asked yet, or
+ * the engine did not answer).
+ */
+export function markTitle(c: UnsavedChanges | null): string {
+  if (c === null) {
+    return MARK_TIP;
+  }
+  if (c.sameAsSaved) {
+    return `Unsaved changes:\n${sameAsSavedText(c.origin)}`;
+  }
+  const listed = c.entries.filter((e) => !unknownEntry(c, e));
+  const lines = listed.slice(0, MARK_LIMIT).map((e) => `${e.subject}: ${e.text}`);
+  // the lines the limit left out, and those of an answer asked with more
+  const more = c.more + Math.max(0, listed.length - MARK_LIMIT);
+  const note = originNote(c.origin);
+  if (lines.length === 0 && c.origin === 'rescuedUnknown' && note !== null) {
+    lines.push(note);
+  }
+  if (lines.length === 0 && more === 0) {
+    return MARK_TIP;
+  }
+  if (more > 0) {
+    lines.push(`… and ${n(more)} more (click for the list)`);
+  }
+  return `Unsaved changes:\n${lines.join('\n')}`;
 }
 
 /** An entry's line: its subject, then what changed; a search's folders in its tooltip. */
