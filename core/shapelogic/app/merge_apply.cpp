@@ -79,29 +79,6 @@ std::unexpected<Error> notApplied(const std::string& why) {
   return fail(Errc::Internal, "the merge was not applied, and nothing changed: " + why);
 }
 
-// Whose results a merged problem keeps when both have some: a finished
-// solve's over a paused one's over those of a problem edited since.
-int resultsRank(const Problem& problem) {
-  switch (problem.getSolveState()) {
-    case ProblemState::Solved:
-      return 3;
-    case ProblemState::Solving:
-      return 2;
-    case ProblemState::Unknown:
-      return 1;
-    case ProblemState::Unsolved:
-      break;
-  }
-  return 0;
-}
-
-// How much of a take-apart a solution holds: all of it, its summary, none.
-int takeApartRank(const Solution& solution) {
-  return solution.getDisassembly() != nullptr      ? 2
-         : solution.getSeparationInfo() != nullptr ? 1
-                                                   : 0;
-}
-
 // The shapes a problem names: its pieces, result and goal, and those its
 // stacks and its slide marks name.
 std::set<unsigned int> shapesNamed(const Problem& problem) {
@@ -173,6 +150,8 @@ class Document::MergeApplier {
         shapes_(plan.maps.shapes),
         colors_(plan.maps.colors),
         rodSets_(plan.maps.rodSets),
+        pairedShapes_(plan.maps.shapes),
+        pairedRodSets_(plan.maps.rodSets),
         problemsA_(pa_.getNumberOfProblems()) {
     for (const auto& [idB, idA] : plan.maps.pictures) {
       pictures_[static_cast<int>(idB)] = static_cast<int>(idA);
@@ -591,9 +570,11 @@ class Document::MergeApplier {
       now[d_.ids_.shapes[i]] = i;
     }
     const auto moved = [&](unsigned int place) { return now.at(before[place]); };
-    for (unsigned int& place : shapes_) {
-      if (place != kNoPlace) {
-        place = moved(place);
+    for (PlaceMap* map : {&shapes_, &pairedShapes_}) {
+      for (unsigned int& place : *map) {
+        if (place != kNoPlace) {
+          place = moved(place);
+        }
       }
     }
     for (auto& [a, b] : takenShapes_) {
@@ -658,6 +639,7 @@ class Document::MergeApplier {
       }
       d_.ids_.colors.push_back(d_.newId());
       colors_[data.placeB] = number - 1;
+      colorsAdded_.push_back(data.placeB);
       allProblems_ = true;
       what_ |= kChangeColors | kChangeProblems;
       outcome_.added.colors++;
@@ -751,6 +733,9 @@ class Document::MergeApplier {
       const unsigned int place = pa_.addShape(std::move(*v));
       d_.ids_.shapes.push_back(d_.newId());
       shapes_[data.placeB] = place;
+      if (pairedShapes_[data.placeB] == kNoPlace) {
+        pairedShapes_[data.placeB] = place;
+      }
       takenShapes_.emplace_back(place, data.placeB);
       changedShapes_.insert(place);
       what_ |= kChangeShapes;
@@ -906,6 +891,9 @@ class Document::MergeApplier {
       rodSet.name = name->second;
     }
     rodSets_[data.placeB] = pa_.addRodSet(rodSet);
+    if (pairedRodSets_[data.placeB] == kNoPlace) {
+      pairedRodSets_[data.placeB] = rodSets_[data.placeB];
+    }
     d_.ids_.rodSets.push_back(d_.newId());
     what_ |= kChangeRodSets;
     outcome_.added.rodSets++;
@@ -1100,6 +1088,7 @@ class Document::MergeApplier {
         const std::uint64_t id = A.adoptSolution(std::move(*at), ofA);
         checks.emplace_back(id, rawB.key(solution));
         brought.push_back(id);
+        outcome_.added.takeAparts++;
       }
       // (else A's stays: the same solution, with less of its take-apart)
     }
@@ -1303,6 +1292,40 @@ class Document::MergeApplier {
     return {};
   }
 
+  // A color of B added brings its rules into the problems both puzzles
+  // have: A's problem `p` gets, for each such color, the rules B's `q` has
+  // for it, in place of the one rule every problem is given with a new
+  // color (colorItem). A's problem had no rule for the color and no cell of
+  // its shapes is of it, so nothing a solve found changes; the list made
+  // again finds the two problems' rules the same. (A problem taken whole
+  // from B has B's rules already; the step holds the whole puzzle when a
+  // color is added.)
+  void bringRules(unsigned int p, unsigned int q) {
+    Problem& A = pa_.getProblem(p);
+    const Problem& B = pb_.getProblem(q);
+    for (const unsigned int j : colorsAdded_) {
+      const unsigned int here = colors_[j];
+      std::vector<std::uint32_t> given;
+      for (const std::uint32_t rule : A.getColorConstraints()) {
+        if (rule >> 16 == here || (rule & 0xFFFFU) == here) {
+          given.push_back(rule);
+        }
+      }
+      for (const std::uint32_t rule : given) {
+        A.disallowPlacement(pa_, (rule >> 16) + 1, (rule & 0xFFFFU) + 1);
+      }
+      for (const std::uint32_t rule : B.getColorConstraints()) {
+        const unsigned int piece = rule >> 16;
+        const unsigned int cell = rule & 0xFFFFU;
+        if ((piece != j && cell != j) || piece >= colors_.size() || cell >= colors_.size() ||
+            colors_[piece] == kNoPlace || colors_[cell] == kNoPlace) {
+          continue;  // (a rule with a color that was not taken stays there)
+        }
+        A.allowPlacement(pa_, colors_[piece] + 1, colors_[cell] + 1);
+      }
+    }
+  }
+
   // The game of A's problem at `place` (the file writes it in the problem's
   // element: the problem is told as changed).
   void setGame(unsigned int place, const PlayGame& game) {
@@ -1361,6 +1384,9 @@ class Document::MergeApplier {
           return r;
         }
       }
+    }
+    if (!(c == MergeChoice::TakeB && data.contentDiffers)) {
+      bringRules(p, q);
     }
     if (kids.settings && choice(*kids.settings) == MergeChoice::TakeB) {
       outcome_.replaced.settings++;
@@ -1439,10 +1465,9 @@ class Document::MergeApplier {
     const Problem& A = pa_.getProblem(t.a);
     const Problem& B = pb_.getProblem(t.b);
     // The names of the parts: A's by their places, B's by the places they
-    // have in A now. A color only one puzzle had when the list was made is
-    // named by none where A's own problem is compared (its rules for it are
-    // no part of a problem both have); a problem taken whole is compared
-    // with B's rules for B's colors too.
+    // have in A now. A color only A has is named by none (its rules are no
+    // part of a problem both have), and so is a color of B that was not
+    // taken.
     DefinitionNames namesA;
     DefinitionNames namesB;
     const auto name = [](const PlaceMap& map, std::size_t ofA, std::vector<std::uint64_t>& a,
@@ -1454,29 +1479,31 @@ class Document::MergeApplier {
         b.push_back(map[j] != kNoPlace ? map[j] : ofA + j);
       }
     };
-    name(shapes_, pa_.getNumberOfShapes(), namesA.shapes, namesB.shapes);
+    // A problem taken whole names B's parts as they came (a shape or a rod
+    // set added beside A's: the copy); A's own problem names the parts the
+    // list matched B's with (A's shape, not the copy beside it).
+    const PlaceMap& shapes = t.whole ? shapes_ : pairedShapes_;
+    const PlaceMap& rodSets = t.whole ? rodSets_ : pairedRodSets_;
+    name(shapes, pa_.getNumberOfShapes(), namesA.shapes, namesB.shapes);
     name(colors_, pa_.colorNumber(), namesA.colors, namesB.colors);
-    name(rodSets_, pa_.rodSetCount(), namesA.rodSets, namesB.rodSets);
+    name(rodSets, pa_.rodSetCount(), namesA.rodSets, namesB.rodSets);
     for (const unsigned int c : colorsOnlyA_) {
       namesA.colors[c] = kNoName;
     }
+    // (a color of B that was added came with its rules: bringRules)
     for (std::size_t j = 0; j < colors_.size(); j++) {
-      const bool onlyB = plan_.maps.colors[j] == kNoPlace;
-      if (colors_[j] == kNoPlace || (onlyB && !t.whole)) {
+      if (colors_[j] == kNoPlace) {
         namesB.colors[j] = kNoName;
-        if (colors_[j] != kNoPlace) {
-          namesA.colors[colors_[j]] = kNoName;
-        }
       }
     }
     if (problemDefinitionText(pa_, A, namesA) != problemDefinitionText(pb_, B, namesB)) {
       return notApplied(problemWords(t.a) + " is not the problem it is in " + plan_.otherName);
     }
     for (const unsigned int j : shapesNamed(B)) {
-      if (j >= shapes_.size() || shapes_[j] == kNoPlace) {
+      if (j >= shapes.size() || shapes[j] == kNoPlace) {
         return notApplied(problemWords(t.a) + " names a shape that was not taken");
       }
-      if (Result<void> r = sameShape(shapes_[j], j); !r) {
+      if (Result<void> r = sameShape(shapes[j], j); !r) {
         return r;
       }
     }
@@ -1512,6 +1539,12 @@ class Document::MergeApplier {
   PlaceMap shapes_;
   PlaceMap colors_;
   PlaceMap rodSets_;
+  // The same, but for a shape or a rod set added beside A's (keep both):
+  // there B's part stays with A's, which the list matched it with. What
+  // A's own problems name, where B's taken whole name the copy.
+  PlaceMap pairedShapes_;
+  PlaceMap pairedRodSets_;
+  std::vector<unsigned int> colorsAdded_;  // B's places of the colors added
   std::map<int, int> pictures_;  // B's picture ids to A's
   std::set<int> picturesBrought_;
   std::vector<unsigned int> colorsOnlyA_;

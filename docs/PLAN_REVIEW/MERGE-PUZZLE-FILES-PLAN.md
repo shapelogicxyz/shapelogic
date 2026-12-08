@@ -128,6 +128,39 @@ Matching runs in this order, because each step needs the one before it:
 pictures, colors, shapes, rod sets, problems, then each matched problem's
 solutions and game.
 
+**Audit A (2026-12-08): what its fixes changed in these rules.** The rule
+they follow: a merge by the defaults never loses anything either file has,
+and never changes how a part of either file looks. The sections below are
+amended in place; in short:
+
+- **A uid of its own.** A shape's uid names the shape unless it is only the
+  hash of its place and element (`io::placeMadeShapeUid`), a problem's
+  unless it is only the hash of its place and build
+  (`io::problemUidIsPlaceMade`, new): what a file without uids is given.
+  Two shapes, or two problems, that each carry a uid of their own, and not
+  the same one, are two parts: neither the role step nor the name-and-place
+  step pairs them (equal content still does). So what each copy added at
+  the end of its list is kept beside the other's (F1).
+- **Colors** left at the same place are one color only where a shape bears
+  the recolor out; else they are two colors and B's is added (F3).
+- **Rod sets** have no uid and are never matched by place: by their text,
+  by role, by their rules under another name (F1).
+- **Problems.** A uid that is place-made in both puzzles counts only with
+  the same definition; a uid of its own unless the two problems have no
+  shape in common (F4).
+- **Solutions.** The item is `equal` only when a merge would change
+  nothing: a fuller take-apart there (F2) or results that rank otherwise
+  (F7) make it `different`, and the list and the summary say so.
+- **Color rules.** The rules of a color B adds come with the color, on the
+  problems both have (F6).
+- **Keep both** is checked against the list's pairing, not against the
+  copy the merge adds (F5).
+
+Not changed, and still as the steps below say: two parts paired by role or
+by name and place of which at most one carries a uid of its own (a file
+from before uids against one saved since, or two such files) are one part
+that differs, A's kept by default.
+
 ### Pictures
 
 By bytes: `PuzzleImage::hash` (already worked out at load). Equal hash, same
@@ -138,10 +171,18 @@ renumbered to it.
 ### Colors
 
 1. Equal RGB: matched (the first unmatched of A for each of B, in order).
-2. Left over at the same place in both lists: matched as **different**
-   ("C2: #C80000 here, #0000C8 in Bob.xmpuzzle"), since a recolor keeps the
-   place.
-3. Else only in one.
+2. Left over at the same place in both lists, where a shape bears out
+   that the two are one color: matched as **different** ("C2: #C80000
+   here, #0000C8 in Bob.xmpuzzle"), since a recolor keeps the place, and
+   the shapes painted with it. A shape bears it out when it is matched by
+   uid and has a cell of A's color where B's has one of B's color, or when
+   a shape of each puzzle has the same cells, painted alike with the two
+   colors. (Shapes are matched by uid before this step.) By default A's
+   color stays, and B's shapes of it arrive in A's color: the RGB is the
+   one difference left, and `takeB` takes it.
+3. Else only in one: two colors left at one place that no shape bears out
+   are two colors (each copy added one of its own, and both landed at the
+   end of the list), and B's is added by default.
 
 The result is a map from B's color numbers to A's (an added color takes the
 next number; a merge that would pass `Puzzle::kMaxColors` is refused for the
@@ -161,6 +202,9 @@ and the hotspot. Matching:
    “Heart” here, “Heart 2” there"; "picture changed"). A hotspot that
    differs alone is not a difference to the user (a solve moved it) but the
    solutions are rebased (below).
+   Before it, since stage L: **the same uid**, where the uid names the
+   shape in either puzzle (it is not only the hash of the shape's place
+   and element, `io::placeMadeShapeUid`).
 2. **By role**: for each pair of problems matched by uid (below, step 1),
    their result shapes, their goal shapes and their parts at the same place
    in the parts list, when both are still unmatched, are the same shape
@@ -170,6 +214,11 @@ and the hotspot. Matching:
 3. **Same place and same name**, both unmatched: `different` (edited).
 4. Else `onlyA` or `onlyB`.
 
+Steps 2 and 3 never pair two shapes that each carry a uid of their own,
+and not the same one (audit A): an edit keeps a shape's uid, so those are
+two shapes, each made in its puzzle. Two people who each add a shape add it
+at the same place, the end of the list, and seldom name it.
+
 Content, not place and not name, comes first because a copy that deleted
 or moved a shape renumbers every shape after it, and two people rename
 freely; the role step catches a shape edited in one copy, which content
@@ -178,8 +227,13 @@ make all of this exact (open point 5).
 
 ### Rod sets (stacking) and the tray (Tilted Square)
 
-Rod sets: equal text as `writeRodSets` writes each: matched; at the same
-place but not equal: `different`; else only in one. The tray: equal or the
+Rod sets: equal text as `writeRodSets` writes each: matched; then the rod
+sets of two problems matched by uid (by role: the same rod set, its rules
+changed): `different`; then the same rules under another name: `different`
+("renamed"); else only in one, B's added by default. Never by place (audit
+A): a rod set has no uid, and the rod sets two copies each added stand at
+the same place. A rod set's name is no part of the definition of the
+problems on it. The tray: equal or the
 merge is refused ("The two puzzles have different trays: a Tilted Square
 puzzle has one"), since a Tilted Square puzzle has one board (shape 0) that
 the tray makes.
@@ -198,11 +252,21 @@ the same text over a shape that differs is not the same problem.
 Matching:
 
 1. **Same uid** (not 0): matched. This is the normal case for two copies.
+   Guarded as the shapes' uids are (audit A): a uid that in both puzzles
+   is only what a file without uids is given (the hash of the problem's
+   place and build, which names shapes by their places:
+   `io::problemUidIsPlaceMade`) is the same in any two such files with the
+   same build, so it counts only where the two definitions are the same
+   over the shapes matched by uid and by content; a uid of its own in
+   either puzzle counts unless the two problems have no shape in common in
+   any role (result, goal, pieces).
 2. Left over, **equal definition**: matched, one to one in list order,
    worded "matched by content (the uids differ)". This covers files of
    older versions whose problems were given uids from their places and one
    copy's problem moved, and a problem paused before uids (uid 0).
-3. Left over, **same name and same place**: matched as `different`.
+3. Left over, **same name and same place**: matched as `different`;
+   unless the two each carry a uid of their own and not the same one, or
+   have one uid that did not count at step 1 (audit A).
 4. Else only in one.
 
 A matched problem is `equal` when its definition, name and Solver settings
@@ -245,7 +309,11 @@ file's own shapes, so it does not depend on places, hotspots or ids:
   with another path is another solution.
 - Brick solutions with the same key but one with a full take-apart and the
   other with none or its summary: the same solution; the merge keeps the
-  fuller one.
+  fuller one. Where B's copy is the fuller one the solutions item is
+  `different` (audit A: "; 1 has more of its take-apart there",
+  `MergeSolutionCounts::fullerB`), `union` and `takeB` bring it, `keepA`
+  leaves it, and the summary counts it ("Adds the take-apart of 1
+  solution.").
 
 The cell form is used rather than the placements because placements depend
 on the hotspot, which a solve moves (above), and because a symmetric piece
@@ -653,7 +721,9 @@ unit test.
   the plan says, stale as a file of another program's may hold them.)
 - **Colors.** A color added gives every problem of A the rule "on itself",
   as Add color does; a problem taken from B gets that rule for each color
-  only A has. Under names (`io::PlaceNames`) the color rules are written in
+  only A has. Since audit A a problem both have gets B's rules of the
+  color added in place of that one (`bringRules`), and the color's item
+  says so ("; with its color rules in 1 problem both have"). Under names (`io::PlaceNames`) the color rules are written in
   the names' order, so two puzzles with the same colors at other places
   give the same definition text (they did not before: found here).
 - **Results** as the table says; where it says nothing: a paused solve
@@ -664,7 +734,12 @@ unit test.
   definitions are the same. Two paused problems whose results are the same
   to the last number (two copies of one file) are `equal`. A solution both
   have is kept in the copy with more of its take-apart (B's replaces A's in
-  its place, under a new id), where the solutions item is not `equal`.
+  its place, under a new id). Since audit A the solutions item is `equal`
+  only when a merge would change nothing: the same keys, no fuller copy
+  in B, and results that rank the same (Solved over paused over edited
+  since over never solved; `resultsRank`), so a solve paused there beside
+  a problem edited since here with the same saved solutions is `different`
+  ("; paused there, not here") and its position comes by default.
 - **Counts.** After solutions were added, the solutions counted are raised
   to the saved ones with a take-apart and the assemblies to the saved list
   (not on the sliding and stacking grids, whose solves count one assembly a
@@ -681,7 +756,9 @@ unit test.
   solution ids brought by problem (`Step::merge`), for stage 8's words.
 - **Verification.** Before the step is kept: each shape taken has B's
   cells and colors (by RGB), each problem taken or united into has B's
-  definition over the parts as they stand in A, each solution taken has in
+  definition over the parts as they stand in A (a problem united into,
+  over the parts the list paired: a shape or a rod set kept beside A's is
+  a copy the problem does not name; audit A), each solution taken has in
   A the key it has in B, each united list holds every key of both. The
   check reads the two puzzles, not the list's maps alone, so a list whose
   maps are wrong fails it (the tests send such lists: no hook in the core).
@@ -985,7 +1062,7 @@ stage that wrote the code at issue, never to the auditor or the writer.
 - [x] Stage 2: the solution key (core) — Fable 5.2, xhigh (built 2026-12-08: `SolutionKeyer`, `solutionSymmetry`, `savedSolutionKeys`, `commonSymmetry` and `SolutionRebaser` in `app/merge_keys.{h,cpp}`; see "As built" under "Solutions: the key"; `staleB` filled; 10,000 solutions of the six-piece burrs keyed in 53 ms and the list of two such copies made in 110 ms, release; tests in test_merge_keys.cpp)
 - [x] Stage 3: applying the merge, one undo step (core) — Fable 5.2, high (built 2026-12-08: `Document::applyMerge` in `app/merge_apply.cpp`, `MergeOutcome`, the model's remaps and `adoptSolution`; see "As built (stage 3)" under "Remapping B into A"; the change audit has two rows of it; found and fixed on the way: color rules under names are written in the names' order, and two paused problems with the same results are `equal`; tests in test_merge_apply.cpp)
 - [x] Stage 4: sliding, stacking and Tilted Square (core) — Fable 5.2, high (built 2026-12-08: in `app/merge.cpp` and `app/merge_apply.cpp`, no file added; the refusals of stage 3 (`laterStage`) are gone; see "As built (stage 4)" under "Grids", with the words of each Paused solves case; found and fixed on the way: a sliding problem's hole limit, which a solve sets, made a solved copy and a never solved one `different`, so on the sliding grid it is no part of the definition a merge compares; tests in test_merge_apply.cpp, `[merge][sliding]`, `[merge][stacking]`, `[merge][tilted]`)
-- [ ] Audit A: stages L to 4 — Fable 5.2, a fresh agent, xhigh
+- [x] Audit A: stages L to 4 — Fable 5.2, a fresh agent, xhigh (2026-12-08: go with fixes; fixed. Seven findings, each a case in test_merge_audit_a.cpp; see "Verdict" under "Audit A: stages L to 4" and the note at the top of "Identity")
 - [ ] Stage 5: command line and fixtures — Opus 5.5, medium
 - [ ] Stage 6: engine and API — Opus 5.5, high
 - [ ] Stage 7: File ▸ Merge 2 Puzzle Files… (web) — Opus 5.5, high
@@ -1220,6 +1297,34 @@ reports.
 6. **Cost**: the budgets measured again, one at a time.
 
 **Verdict.** Go, go with fixes, or no-go.
+
+**Verdict (2026-12-08): go with fixes; fixed.** The findings, each a case
+of `tests/unit/app/test_merge_audit_a.cpp` that failed until its fix, and
+the rule each changed (the note at the top of "Identity" has the rules):
+
+- **F1** Shapes, problems, sliding boards and rod sets that each copy
+  added were paired by place and name, and B's left out by default. Two
+  parts with uids of their own that differ are two parts; rod sets are
+  never matched by place.
+- **F2** A take-apart found only there never came: the item was `equal`.
+  It is `different` now, and the fuller copy comes by default.
+- **F3** A color each copy added read as one color changed, and B's shape
+  arrived in A's color. A recolor needs a shape that bears it out.
+- **F4** The first problems of two unrelated files from before uids have
+  the same uid (place and build) and were one problem. Such a uid counts
+  only with the same definition.
+- **F5** `keepBoth` of a renamed shape under a problem whose solutions are
+  united failed the merge's own check. The check reads the list's pairing.
+- **F6** A color rule of a color only B has was dropped unsaid. The rules
+  come with the color.
+- **F7** The Paused solves item promised a carry-on no choice gave
+  (edited since here, paused there, the same solutions). The solutions
+  item is `different` and B's results come by default.
+
+The properties ran with 1,000 seeds once, both sides adding colors now;
+the audit's random probes (1,000 seeds of edits on both sides, merged by
+the defaults and by random choices) no longer find a refusal, a part of
+either puzzle lost, or a second default merge with something to do.
 
 ## Stage 5: command line and fixtures
 

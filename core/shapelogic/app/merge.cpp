@@ -274,6 +274,30 @@ bool takesB(MergeChoice choice) {
          choice == MergeChoice::KeepBoth;
 }
 
+}  // namespace
+
+int resultsRank(const Problem& problem) {
+  switch (problem.getSolveState()) {
+    case ProblemState::Solved:
+      return 3;
+    case ProblemState::Solving:
+      return 2;
+    case ProblemState::Unknown:
+      return 1;
+    case ProblemState::Unsolved:
+      break;
+  }
+  return 0;
+}
+
+int takeApartRank(const Solution& solution) {
+  return solution.getDisassembly() != nullptr      ? 2
+         : solution.getSeparationInfo() != nullptr ? 1
+                                                   : 0;
+}
+
+namespace {
+
 // ---- the planner ------------------------------------------------------------------------
 
 class Planner {
@@ -309,13 +333,25 @@ class Planner {
       return std::move(plan_);
     }
     matchPictures();
+    ownUids();
+    matchShapesByUid();
     matchColors();
     keyShapes();
+    matchShapesByContent();
+    matchRodSets(true);
     matchProblemsByUid();
-    matchShapes();
+    matchShapesByRole();
+    matchRodSetsByRole();
+    matchRodSets(false);
+    matchShapesByPlace();
     slidingRoom();
-    matchRodSets();
-    nameParts();
+    nameParts(namesA_, namesB_);
+    for (unsigned int p = 0; p < pa_.getNumberOfProblems(); p++) {
+      textsA_.push_back(problemDefinitionText(pa_, pa_.getProblem(p), namesA_));
+    }
+    for (unsigned int q = 0; q < pb_.getNumberOfProblems(); q++) {
+      textsB_.push_back(problemDefinitionText(pb_, pb_.getProblem(q), namesB_));
+    }
     matchProblemsLeft();
 
     colorItems();
@@ -375,8 +411,106 @@ class Planner {
     }
   }
 
-  // Colors: equal RGB (the first free one of A for each of B, in order),
-  // then those left at the same place: a recolor keeps the place.
+  // The uids that name a part by themselves. A shape's does unless it is
+  // only the hash of the shape's place and element, and a problem's unless
+  // it is only the hash of its place and build: what a file without uids is
+  // given (io::placeMadeShapeUid, io::problemUidIsPlaceMade), which says no
+  // more than where the part stands and what it holds. Also what a shape is
+  // beside its cells (the boards among them).
+  void ownUids() {
+    for (unsigned int i = 0; i < pa_.getNumberOfShapes(); i++) {
+      ownShapeA_.push_back(uidNames(pa_, i));
+      attrsA_.push_back(attrsOf(pa_, i));
+    }
+    for (unsigned int j = 0; j < pb_.getNumberOfShapes(); j++) {
+      ownShapeB_.push_back(uidNames(pb_, j));
+      attrsB_.push_back(attrsOf(pb_, j));
+    }
+    for (unsigned int p = 0; p < pa_.getNumberOfProblems(); p++) {
+      ownProblemA_.push_back(pa_.getProblem(p).getUid() != 0 &&
+                             !io::problemUidIsPlaceMade(pa_, p));
+    }
+    for (unsigned int q = 0; q < pb_.getNumberOfProblems(); q++) {
+      ownProblemB_.push_back(pb_.getProblem(q).getUid() != 0 &&
+                             !io::problemUidIsPlaceMade(pb_, q));
+    }
+  }
+
+  // Two shapes that each carry a uid of their own, and not the same one,
+  // are two shapes: each was made in its puzzle (a new shape gets a random
+  // uid), however alike their places, names and roles are. Only equal cells
+  // still pair them (the same shape drawn twice is one shape to a merge).
+  [[nodiscard]] bool twoShapes(unsigned int i, unsigned int j) const {
+    return ownShapeA_[i] && ownShapeB_[j] && pa_.getShape(i).getUid() != pb_.getShape(j).getUid();
+  }
+
+  // Likewise two problems.
+  [[nodiscard]] bool twoProblems(unsigned int p, unsigned int q) const {
+    return ownProblemA_[p] && ownProblemB_[q] &&
+           pa_.getProblem(p).getUid() != pb_.getProblem(q).getUid();
+  }
+
+  // Whether a shape of each puzzle bears out that A's color `ca` and B's
+  // `cb` (places) are one color. Two shapes matched by their uid: a cell of
+  // `ca` in the one where the other has a cell of `cb` (the shape may have
+  // been edited besides). Two other shapes, unless they are two shapes by
+  // their uids: the same size and the same cells, the one with `ca` exactly
+  // where the other has `cb`.
+  [[nodiscard]] bool sharedColor(unsigned int ca, unsigned int cb) const {
+    const auto cellsOf = [](const Voxel& v, unsigned int color) {
+      std::vector<unsigned int> cells;
+      for (unsigned int c = 0; c < v.getXYZ(); c++) {
+        if (!v.isEmpty(c) && v.getColor(c) == color + 1) {
+          cells.push_back(c);
+        }
+      }
+      return cells;
+    };
+    for (unsigned int i = 0; i < pa_.getNumberOfShapes(); i++) {
+      const Voxel& va = pa_.getShape(i);
+      const std::vector<unsigned int> mine = cellsOf(va, ca);
+      if (mine.empty()) {
+        continue;
+      }
+      if (const unsigned int j = shapes_.ofA[i]; j != kNoPlace) {
+        const Voxel& vb = pb_.getShape(j);
+        const bool met = std::ranges::any_of(mine, [&](unsigned int c) {
+          unsigned int x = 0;
+          unsigned int y = 0;
+          unsigned int z = 0;
+          return va.indexToXYZ(c, &x, &y, &z) && x < vb.getX() && y < vb.getY() &&
+                 z < vb.getZ() && !vb.isEmpty(vb.getIndex(x, y, z)) &&
+                 vb.getColor(vb.getIndex(x, y, z)) == cb + 1;
+        });
+        if (met) {
+          return true;
+        }
+        continue;
+      }
+      for (unsigned int j = 0; j < pb_.getNumberOfShapes(); j++) {
+        const Voxel& vb = pb_.getShape(j);
+        if (!shapes_.freeB(j) || twoShapes(i, j) || va.getX() != vb.getX() ||
+            va.getY() != vb.getY() || va.getZ() != vb.getZ() || cellsOf(vb, cb) != mine) {
+          continue;
+        }
+        bool same = true;
+        for (unsigned int c = 0; same && c < va.getXYZ(); c++) {
+          same = va.getState(c) == vb.getState(c);
+        }
+        if (same) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  // Colors: equal RGB (the first free one of A for each of B, in order).
+  // Then those left at the same place whose shapes bear out that they are
+  // one color (sharedColor): a recolor keeps the place, and the shapes
+  // painted with it. Two colors left at one place that no shape bears out
+  // are two colors: each copy added one of its own, and both landed at the
+  // end of the list.
   void matchColors() {
     for (unsigned int j = 0; j < pb_.colorNumber(); j++) {
       for (unsigned int i = 0; i < pa_.colorNumber(); i++) {
@@ -387,7 +521,7 @@ class Planner {
       }
     }
     for (unsigned int j = 0; j < pb_.colorNumber() && j < pa_.colorNumber(); j++) {
-      if (colors_.freeA(j) && colors_.freeB(j)) {
+      if (colors_.freeA(j) && colors_.freeB(j) && sharedColor(j, j)) {
         colors_.pair(j, j);
       }
     }
@@ -406,15 +540,78 @@ class Planner {
   void keyShapes() {
     for (unsigned int i = 0; i < pa_.getNumberOfShapes(); i++) {
       keysA_.push_back(shapeContentKey(pa_.getShape(i)));
-      attrsA_.push_back(attrsOf(pa_, i));
     }
     for (unsigned int j = 0; j < pb_.getNumberOfShapes(); j++) {
       keysB_.push_back(shapeContentKey(pb_.getShape(j), colors_.ofB));
-      attrsB_.push_back(attrsOf(pb_, j));
     }
   }
 
+  // The shapes a problem names as pieces: its parts, and those its stacks
+  // and its starts and goals name.
+  [[nodiscard]] static std::set<unsigned int> piecesNamed(const Problem& problem) {
+    std::set<unsigned int> out = marksOf(problem);
+    for (const Part& part : problem.getParts()) {
+      out.insert(part.shapeId);
+    }
+    for (const stacking::StackMap* map : {&problem.startStacks(), &problem.goalStacks()}) {
+      for (const std::vector<stacking::DiskRef>& rod : map->rods) {
+        for (const stacking::DiskRef& disc : rod) {
+          out.insert(disc.shapeId);
+        }
+      }
+    }
+    return out;
+  }
+
+  // Whether two problems have no shape in common in any role, by the shapes
+  // matched so far (by uid and by cells): the result of the one is not the
+  // result of the other, nor the goal, and no piece of the one is a piece
+  // of the other. False when either names no shape.
+  [[nodiscard]] bool nothingInCommon(unsigned int p, unsigned int q) const {
+    const Problem& A = pa_.getProblem(p);
+    const Problem& B = pb_.getProblem(q);
+    const auto inA = [&](unsigned int j) {
+      return j < shapes_.ofB.size() ? shapes_.ofB[j] : kNoPlace;
+    };
+    if (shapesNamed(A).empty() || shapesNamed(B).empty()) {
+      return false;
+    }
+    if (A.resultValid() && B.resultValid() && inA(B.getResultId()) == A.getResultId()) {
+      return false;
+    }
+    if (A.goalValid() && B.goalValid() && inA(B.getGoalId()) == A.getGoalId()) {
+      return false;
+    }
+    const std::set<unsigned int> pieces = piecesNamed(A);
+    return std::ranges::none_of(piecesNamed(B), [&](unsigned int j) {
+      return inA(j) != kNoPlace && pieces.contains(inA(j));
+    });
+  }
+
+  // Whether two problems have the same definition over the parts matched so
+  // far (the shapes by uid and by cells, the colors, the rod sets by their
+  // rules), their own rod sets taken for one.
+  [[nodiscard]] bool sameBuild(unsigned int p, unsigned int q) const {
+    const Problem& A = pa_.getProblem(p);
+    const Problem& B = pb_.getProblem(q);
+    DefinitionNames a;
+    DefinitionNames b;
+    nameParts(a, b);
+    if (A.rodSetValid(pa_) && B.rodSetValid(pb_)) {
+      b.rodSets[B.getRodSetId()] = A.getRodSetId();
+    }
+    return problemDefinitionText(pa_, A, a) == problemDefinitionText(pb_, B, b);
+  }
+
   // Problems with the same uid: the normal case of two copies of one file.
+  // A uid that in both puzzles is only what a file without uids is given
+  // (the hash of the problem's place and its build, which names shapes by
+  // their places: io::problemUidIsPlaceMade) is the same in any two such
+  // files with the same build at the same place, whatever their shapes: it
+  // counts only where the two definitions are the same over the shapes
+  // matched by uid and by cells (sameBuild). And two problems with one uid
+  // that have no shape in common in any role are two problems (two such
+  // files, one of them changed since).
   void matchProblemsByUid() {
     std::map<std::uint64_t, std::vector<unsigned int>> byUid;
     for (unsigned int p = 0; p < pa_.getNumberOfProblems(); p++) {
@@ -430,9 +627,13 @@ class Planner {
       const std::uint64_t uid = pb_.getProblem(q).getUid();
       const auto it = byUid.find(uid);
       // (a uid two problems of one puzzle have names neither)
-      if (uid != 0 && it != byUid.end() && it->second.size() == 1 && seenB[uid] == 1) {
-        problems_.pair(it->second.front(), q);
-        problemsByUid_.emplace_back(it->second.front(), q);
+      if (uid == 0 || it == byUid.end() || it->second.size() != 1 || seenB[uid] != 1) {
+        continue;
+      }
+      const unsigned int p = it->second.front();
+      if (ownProblemA_[p] || ownProblemB_[q] ? !nothingInCommon(p, q) : sameBuild(p, q)) {
+        problems_.pair(p, q);
+        problemsByUid_.emplace_back(p, q);
       }
     }
   }
@@ -445,7 +646,15 @@ class Planner {
     return v.getUid() != 0 && v.getUid() != io::placeMadeShapeUid(v, index);
   }
 
-  void matchShapes() {
+  // A board is matched with a board, a piece with a piece: on the sliding
+  // grid the boards stand above the pieces and carry the problems' starts
+  // and goals, so one is never the other edited.
+  [[nodiscard]] bool alike(unsigned int i, unsigned int j) const {
+    return attrsA_[i].board == attrsB_[j].board;
+  }
+
+  // 0. The same uid, where it names the shape in either puzzle.
+  void matchShapesByUid() {
     const unsigned int na = pa_.getNumberOfShapes();
     const unsigned int nb = pb_.getNumberOfShapes();
 
@@ -454,14 +663,6 @@ class Planner {
       shapes_.pair(0, 0);
     }
 
-    // A board is matched with a board, a piece with a piece: on the sliding
-    // grid the boards stand above the pieces and carry the problems' starts
-    // and goals, so one is never the other edited.
-    const auto alike = [&](unsigned int i, unsigned int j) {
-      return attrsA_[i].board == attrsB_[j].board;
-    };
-
-    // 0. the same uid, where it names the shape in either puzzle
     std::map<std::uint64_t, std::vector<unsigned int>> byUid;
     for (unsigned int i = 0; i < na; i++) {
       if (const std::uint64_t uid = pa_.getShape(i).getUid(); uid != 0) {
@@ -480,13 +681,17 @@ class Planner {
       }
       const unsigned int i = it->second.front();
       if (shapes_.freeA(i) && shapes_.freeB(j) && alike(i, j) &&
-          (uidNames(pa_, i) || uidNames(pb_, j))) {
+          (ownShapeA_[i] || ownShapeB_[j])) {
         shapes_.pair(i, j);
       }
     }
+  }
 
-    // 1. equal content: several alike pair in list order, those with equal
-    // attributes first, then those with equal names
+  // 1. Equal content: several alike pair in list order, those with equal
+  // attributes first, then those with equal names.
+  void matchShapesByContent() {
+    const unsigned int na = pa_.getNumberOfShapes();
+    const unsigned int nb = pb_.getNumberOfShapes();
     for (int pass = 0; pass < 3; pass++) {
       for (unsigned int j = 0; j < nb; j++) {
         if (!shapes_.freeB(j)) {
@@ -505,11 +710,17 @@ class Planner {
         }
       }
     }
+  }
 
-    // 2. by role: the result, the goal and the parts at the same place of
-    // two problems matched by uid are the same shape, edited
+  // 2. By role: the result, the goal and the parts at the same place of two
+  // problems matched by uid are the same shape, edited; unless the two are
+  // two shapes by their uids (twoShapes: one was put in the other's place).
+  void matchShapesByRole() {
+    const unsigned int na = pa_.getNumberOfShapes();
+    const unsigned int nb = pb_.getNumberOfShapes();
     const auto role = [&](unsigned int i, unsigned int j) {
-      if (i < na && j < nb && shapes_.freeA(i) && shapes_.freeB(j) && alike(i, j)) {
+      if (i < na && j < nb && shapes_.freeA(i) && shapes_.freeB(j) && alike(i, j) &&
+          !twoShapes(i, j)) {
         shapes_.pair(i, j);
       }
     };
@@ -527,11 +738,17 @@ class Planner {
         role(A.getShapeIdOfPart(k), B.getShapeIdOfPart(k));
       }
     }
+  }
 
-    // 3. the same place and the same name
+  // 3. The same place and the same name, unless the two are two shapes by
+  // their uids: what each copy adds lands at the same place, the end of
+  // the list, and two shapes without a name have the same name.
+  void matchShapesByPlace() {
+    const unsigned int na = pa_.getNumberOfShapes();
+    const unsigned int nb = pb_.getNumberOfShapes();
     for (unsigned int j = 0; j < nb && j < na; j++) {
       if (shapes_.freeA(j) && shapes_.freeB(j) && attrsA_[j].name == attrsB_[j].name &&
-          attrsA_[j].board == attrsB_[j].board) {
+          alike(j, j) && !twoShapes(j, j)) {
         shapes_.pair(j, j);
       }
     }
@@ -654,28 +871,43 @@ class Planner {
     }
   }
 
-  // Rod sets: equal as the file writes them, then those left at the same
-  // place.
-  void matchRodSets() {
+  // A rod set's rules: all of it but its name.
+  [[nodiscard]] static bool sameRules(const stacking::RodSet& a, stacking::RodSet b) {
+    b.name = a.name;
+    return a == b;
+  }
+
+  // Rod sets, in three steps: equal as the file writes them (`named`); the
+  // rod sets two problems matched by uid stand on (matchRodSetsByRole: the
+  // same rod set, its rules changed); then those with the same rules under
+  // another name. A rod set has no uid, and what each copy adds lands at
+  // the same place, the end of the list: none is matched by its place.
+  void matchRodSets(bool named) {
     for (unsigned int j = 0; j < pb_.rodSetCount(); j++) {
-      for (unsigned int i = 0; i < pa_.rodSetCount(); i++) {
-        if (rodSets_.freeA(i) && pa_.getRodSet(i) == pb_.getRodSet(j)) {
+      for (unsigned int i = 0; rodSets_.freeB(j) && i < pa_.rodSetCount(); i++) {
+        if (rodSets_.freeA(i) && (named ? pa_.getRodSet(i) == pb_.getRodSet(j)
+                                        : sameRules(pa_.getRodSet(i), pb_.getRodSet(j)))) {
           rodSets_.pair(i, j);
-          break;
         }
-      }
-    }
-    for (unsigned int j = 0; j < pb_.rodSetCount() && j < pa_.rodSetCount(); j++) {
-      if (rodSets_.freeA(j) && rodSets_.freeB(j)) {
-        rodSets_.pair(j, j);
       }
     }
   }
 
-  // The names the definition texts go by: A's parts by their places, B's
-  // matched parts by their partner's place, B's other parts by numbers past
-  // A's.
-  void nameParts() {
+  void matchRodSetsByRole() {
+    for (const auto& [p, q] : problemsByUid_) {
+      const Problem& A = pa_.getProblem(p);
+      const Problem& B = pb_.getProblem(q);
+      if (A.rodSetValid(pa_) && B.rodSetValid(pb_) && rodSets_.freeA(A.getRodSetId()) &&
+          rodSets_.freeB(B.getRodSetId())) {
+        rodSets_.pair(A.getRodSetId(), B.getRodSetId());
+      }
+    }
+  }
+
+  // The names the definition texts go by, as the parts are matched now:
+  // A's parts by their places, B's matched parts by their partner's place,
+  // B's other parts by numbers past A's.
+  void nameParts(DefinitionNames& namesA, DefinitionNames& namesB) const {
     const auto name = [](const Pairing& pairing, std::vector<std::uint64_t>& a,
                          std::vector<std::uint64_t>& b) {
       for (std::size_t i = 0; i < pairing.ofA.size(); i++) {
@@ -685,26 +917,20 @@ class Planner {
         b.push_back(pairing.ofB[j] != kNoPlace ? pairing.ofB[j] : pairing.ofA.size() + j);
       }
     };
-    name(shapes_, namesA_.shapes, namesB_.shapes);
-    name(colors_, namesA_.colors, namesB_.colors);
-    name(rodSets_, namesA_.rodSets, namesB_.rodSets);
+    name(shapes_, namesA.shapes, namesB.shapes);
+    name(colors_, namesA.colors, namesB.colors);
+    name(rodSets_, namesA.rodSets, namesB.rodSets);
     // a color only one puzzle has: its rules are no part of a problem both
-    // have (DefinitionNames)
+    // have (DefinitionNames); those of a color of B come with the color
     for (std::size_t i = 0; i < colors_.ofA.size(); i++) {
       if (colors_.ofA[i] == kNoPlace) {
-        namesA_.colors[i] = kNoName;
+        namesA.colors[i] = kNoName;
       }
     }
     for (std::size_t j = 0; j < colors_.ofB.size(); j++) {
       if (colors_.ofB[j] == kNoPlace) {
-        namesB_.colors[j] = kNoName;
+        namesB.colors[j] = kNoName;
       }
-    }
-    for (unsigned int p = 0; p < pa_.getNumberOfProblems(); p++) {
-      textsA_.push_back(problemDefinitionText(pa_, pa_.getProblem(p), namesA_));
-    }
-    for (unsigned int q = 0; q < pb_.getNumberOfProblems(); q++) {
-      textsB_.push_back(problemDefinitionText(pb_, pb_.getProblem(q), namesB_));
     }
   }
 
@@ -720,11 +946,13 @@ class Planner {
     return out;
   }
 
-  // Whether B's problem is on a rod set whose match in A has other rules.
+  // Whether B's problem is on a rod set whose match in A has other rules
+  // (another name alone is the same rod set, as a shape renamed is the same
+  // piece).
   [[nodiscard]] bool rodSetDiffers(unsigned int q) const {
     const unsigned int r = pb_.getProblem(q).getRodSetId();
     return r < rodSets_.ofB.size() && rodSets_.ofB[r] != kNoPlace &&
-           !(pa_.getRodSet(rodSets_.ofB[r]) == pb_.getRodSet(r));
+           !sameRules(pa_.getRodSet(rodSets_.ofB[r]), pb_.getRodSet(r));
   }
 
   // The same problem in both: the same text over the matched parts, and
@@ -735,7 +963,11 @@ class Planner {
 
   // The problems no uid matched: by equal definition (one to one in list
   // order, those with the same name first), then by the same name and
-  // place.
+  // place; these last unless the two are two problems by their uids
+  // (twoProblems: what each copy adds lands at the end of the list, and two
+  // problems without a name have the same name), or have one uid that did
+  // not count (matchProblemsByUid: the definitions said no, and a place
+  // says less).
   void matchProblemsLeft() {
     for (const bool sameName : {true, false}) {
       for (unsigned int q = 0; q < pb_.getNumberOfProblems(); q++) {
@@ -754,8 +986,10 @@ class Planner {
       }
     }
     for (unsigned int q = 0; q < pb_.getNumberOfProblems() && q < pa_.getNumberOfProblems(); q++) {
+      const std::uint64_t uid = pa_.getProblem(q).getUid();
       if (problems_.freeA(q) && problems_.freeB(q) &&
-          pa_.getProblem(q).getName() == pb_.getProblem(q).getName()) {
+          pa_.getProblem(q).getName() == pb_.getProblem(q).getName() && !twoProblems(q, q) &&
+          (uid == 0 || uid != pb_.getProblem(q).getUid())) {
         problems_.pair(q, q);
       }
     }
@@ -1453,6 +1687,25 @@ class Planner {
       keys.b = there.under(keys.symmetry);
       stale = there.stale;
     }
+    // the solutions both hold of which B's copy holds more of its
+    // take-apart: a merge keeps the fuller copy (as it replaces them:
+    // Document::applyMerge)
+    std::uint64_t fuller = 0;
+    {
+      std::map<MergeKey, unsigned int> atA;
+      for (unsigned int s = 0; s < keys.a.size(); s++) {
+        atA.emplace(keys.a[s], s);
+      }
+      std::set<unsigned int> taken;
+      for (unsigned int s = 0; s < keys.b.size(); s++) {
+        const auto it = atA.find(keys.b[s]);
+        if (it != atA.end() &&
+            takeApartRank(B.getSavedSolution(s)) > takeApartRank(A.getSavedSolution(it->second)) &&
+            taken.insert(it->second).second) {
+          fuller++;
+        }
+      }
+    }
     const auto unique = [](std::vector<MergeKey>& v) {
       std::sort(v.begin(), v.end());
       v.erase(std::unique(v.begin(), v.end()), v.end());
@@ -1463,6 +1716,7 @@ class Planner {
     std::set_intersection(keys.a.begin(), keys.a.end(), keys.b.begin(), keys.b.end(),
                           std::back_inserter(common));
     MergeSolutionCounts counts;
+    counts.fullerB = fuller;
     counts.common = common.size();
     counts.onlyA = keys.a.size() - common.size();
     counts.onlyB = keys.b.size() - common.size();
@@ -1477,7 +1731,10 @@ class Planner {
     } else if (!hasResults(A)) {
       item.status = MergeStatus::OnlyB;
       choose(key, {MergeChoice::Add, MergeChoice::Skip}, MergeChoice::Add);
-    } else if (counts.onlyA == 0 && counts.onlyB == 0 && solvedA == solvedB) {
+    } else if (counts.onlyA == 0 && counts.onlyB == 0 && fuller == 0 &&
+               resultsRank(A) == resultsRank(B)) {
+      // the same list, each solution with as much of its take-apart here,
+      // and neither solve further than the other: a merge changes nothing
       item.status = MergeStatus::Equal;
       detail = keys.a.empty() ? "no solutions in either" : "the same " + counted(keys.a.size(), "solution");
     } else if (A.getSolveState() == ProblemState::Solving &&
@@ -1496,8 +1753,17 @@ class Planner {
       if (counts.common != 0 || (counts.onlyA != 0 && counts.onlyB != 0)) {
         detail += "; " + number(counts.common) + " in common";
       }
+      const bool pausedA = A.getSolveState() == ProblemState::Solving;
+      const bool pausedB = B.getSolveState() == ProblemState::Solving;
       if (solvedA != solvedB) {
         detail += solvedB ? "; solved there, not here" : "; solved here, not there";
+      } else if (pausedA != pausedB && hasResults(A) && hasResults(B)) {
+        detail += pausedB ? "; paused there, not here" : "; paused here, not there";
+      }
+      if (fuller != 0) {
+        detail += "; " + number(fuller) +
+                  (fuller == 1 ? " has more of its take-apart there"
+                               : " have more of their take-apart there");
       }
       // a solution found for pieces that were changed since: kept as it
       // is, and said
@@ -1771,7 +2037,7 @@ class Planner {
         parts.emplace_back("Solver settings differ");
       }
       const bool equal = parts.empty();
-      if (problemsByContent_.contains(p)) {
+      if (problemsByContent_.contains(p) && (A.getUid() != B.getUid() || A.getUid() == 0)) {
         parts.emplace_back(A.getUid() == 0 && B.getUid() == 0
                                ? "matched by content (neither has a uid)"
                                : "matched by content (the uids differ)");
@@ -1859,6 +2125,29 @@ class Planner {
                           " " + carriedAsNamedHere());
       }
     }
+    // a color only B has comes with its rules on the problems both have
+    for (unsigned int j = 0; j < pb_.colorNumber(); j++) {
+      if (!colors_.freeB(j) || !colorFits_[j]) {
+        continue;
+      }
+      std::uint64_t ruled = 0;
+      for (unsigned int q = 0; q < nb; q++) {
+        if (problems_.freeB(q)) {
+          continue;
+        }
+        // (every problem allows a new color on itself: that rule alone is
+        // what adding the color gives)
+        const std::set<std::uint32_t>& rules = pb_.getProblem(q).getColorConstraints();
+        const bool more = std::ranges::any_of(rules, [&](std::uint32_t rule) {
+          return (rule >> 16 == j) != ((rule & 0xFFFFU) == j);
+        });
+        ruled += more || !rules.contains((j << 16) | j) ? 1 : 0;
+      }
+      if (ruled != 0) {
+        plan_.items[colorItemB_[j]].detail +=
+            "; with its color rules in " + counted(ruled, "problem") + " both have";
+      }
+    }
     // the problems of A that stand on each rod set of A
     for (unsigned int p = 0; p < na; p++) {
       const Problem& A = pa_.getProblem(p);
@@ -1942,6 +2231,11 @@ class Planner {
   std::vector<MergeKey> keysB_;
   std::vector<ShapeAttrs> attrsA_;
   std::vector<ShapeAttrs> attrsB_;
+  // whether each part's uid names it by itself (ownUids)
+  std::vector<bool> ownShapeA_;
+  std::vector<bool> ownShapeB_;
+  std::vector<bool> ownProblemA_;
+  std::vector<bool> ownProblemB_;
   std::vector<std::pair<unsigned int, unsigned int>> problemsByUid_;
   std::set<unsigned int> problemsByContent_;  // A's places
   DefinitionNames namesA_;
@@ -2003,6 +2297,11 @@ std::string countsText(const MergePreview::Counts& c) {
   count(c.rodSets, "rod set");
   count(c.problems, "problem");
   count(c.solutions, "solution");
+  if (c.takeAparts != 0) {
+    parts.push_back(c.takeAparts == 1
+                        ? "the take-apart of 1 solution"
+                        : "the take-aparts of " + counted(c.takeAparts, "solution"));
+  }
   count(c.games, "game");
   if (c.settings != 0) {
     parts.push_back("the Solver settings of " + counted(c.settings, "problem"));
@@ -2269,10 +2568,13 @@ Result<MergePreview> mergePreview(const MergePlan& plan, const MergeChoices& cho
         if (data.contentDiffers || !item.solutions) {
           break;  // they follow their problem
         }
+        // (a solution both have comes in the copy with more of its take-apart)
         if (choice == MergeChoice::Union || (item.status == MergeStatus::OnlyB && added)) {
           out.added.solutions += item.solutions->onlyB;
+          out.added.takeAparts += item.solutions->fullerB;
         } else if (replaced) {
           out.added.solutions += item.solutions->onlyB;
+          out.added.takeAparts += item.solutions->fullerB;
           out.replaced.solutions += item.solutions->onlyA;
           out.replaces.push_back(item.subject + ": its " + counted(data.countA, "solution") +
                                  " here " + (data.countA == 1 ? "is" : "are") + " replaced by " +
@@ -2305,6 +2607,7 @@ Result<MergePreview> mergePreview(const MergePlan& plan, const MergeChoices& cho
             if (sibling.section == MergeSection::Solutions && sibling.parent == item.parent &&
                 sibling.solutions) {
               out.added.solutions += sibling.solutions->onlyB;
+              out.added.takeAparts += sibling.solutions->fullerB;
               out.replaced.solutions += sibling.solutions->onlyA;
             }
           }

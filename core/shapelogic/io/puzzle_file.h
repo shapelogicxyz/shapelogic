@@ -133,6 +133,18 @@ struct PlaceNames {
 /// a merge leaves those to its rules of content (app/merge.h).
 [[nodiscard]] std::uint64_t placeMadeShapeUid(const Voxel& shape, unsigned int place);
 
+/// Whether the uid of the problem at `place` is the one a problem gets
+/// there when its file gives it none (decision 0044): made of the place and
+/// the problem's definition as the file writes it (as it is now, with or
+/// without the Solver settings the app has stored since), which names the
+/// shapes by their places, not by their cells. The problems of any two
+/// files without uids that stand at the same place and have the same build
+/// ("the result is shape 1, two of shape 2") get the same uid, whatever
+/// their shapes are: such a uid names its problem by no more than where it
+/// stands and how it is built, and a merge asks the definition over the
+/// shapes themselves (app/merge.h). False for a problem without a uid.
+[[nodiscard]] bool problemUidIsPlaceMade(const Puzzle& puzzle, unsigned int place);
+
 /// A shape's element without its hotspot (a solve moves it), its cells,
 /// its uid and its history (`was`): what the shape is, not what names it,
 /// nor what a save writes of its earlier states. A shape removed and made

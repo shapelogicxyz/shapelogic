@@ -160,6 +160,65 @@ void readSlideMarks(const XmlElement& e, Problem& prob) {
 
 }  // namespace
 
+namespace {
+
+// One number mixed into an FNV-1a hash, byte by byte.
+void mixUid(std::uint64_t& h, std::uint64_t v) {
+  for (int b = 0; b < 8; b++) {
+    h ^= (v >> (8 * b)) & 0xFF;
+    h *= 1099511628211ULL;
+  }
+}
+
+// A problem's definition as giveUids hashes it: its element without its
+// uid and without what a solve left.
+std::string definitionForUid(const Puzzle& puzzle, const Problem& prob) {
+  Problem def = prob.copyDefinition();
+  ProblemFileAccess::uid(def) = 0;
+  XmlWriter xml;
+  writeProblem(xml, puzzle, def, def.getPlayState());
+  return xml.str();
+}
+
+// FNV-1a over the place, the definition and the uid it had.
+std::uint64_t placeUidOf(unsigned int place, std::uint64_t uid, const std::string& text) {
+  std::uint64_t h = 14695981039346656037ULL;
+  mixUid(h, place);
+  mixUid(h, uid);
+  for (const char ch : text) {
+    mixUid(h, static_cast<unsigned char>(ch));
+  }
+  return h;
+}
+
+}  // namespace
+
+bool uidIsPlaceMade(const Puzzle& puzzle, unsigned int place) {
+  const Problem& prob = puzzle.getProblem(place);
+  const std::uint64_t uid = prob.getUid();
+  if (uid == 0) {
+    return false;
+  }
+  const auto made = [&](const Problem& of) {
+    std::uint64_t h = placeUidOf(place, 0, definitionForUid(puzzle, of));
+    while (h == 0) {
+      mixUid(h, h);
+    }
+    return h;
+  };
+  if (uid == made(prob)) {
+    return true;
+  }
+  // (the app stores the Solver settings once the user sets one: a file
+  // without uids had none of them yet)
+  if (prob.getSolverOptions().empty()) {
+    return false;
+  }
+  Problem bare = prob.copyDefinition();
+  bare.setSolverOptions({});
+  return uid == made(bare);
+}
+
 void giveUids(Puzzle& puzzle) {
   using A = ProblemFileAccess;
   std::set<std::uint64_t> seen;
@@ -170,30 +229,14 @@ void giveUids(Puzzle& puzzle) {
     if (uid != 0 && seen.insert(uid).second) {
       continue;
     }
-    Problem def = prob.copyDefinition();
-    A::uid(def) = 0;
-    XmlWriter xml;
-    writeProblem(xml, puzzle, def, def.getPlayState());
-    const std::string text = xml.str();
+    const std::string text = definitionForUid(puzzle, prob);
     if (uid == 0 && prob.getSolveState() == ProblemState::Solving &&
         legacy.insert(text).second) {
       continue;
     }
-    // FNV-1a over the place, the definition and the uid it had
-    std::uint64_t h = 14695981039346656037ULL;
-    const auto mix = [&h](std::uint64_t v) {
-      for (int b = 0; b < 8; b++) {
-        h ^= (v >> (8 * b)) & 0xFF;
-        h *= 1099511628211ULL;
-      }
-    };
-    mix(i);
-    mix(uid);
-    for (const char ch : text) {
-      mix(static_cast<unsigned char>(ch));
-    }
+    std::uint64_t h = placeUidOf(i, uid, text);
     while (h == 0 || seen.contains(h)) {
-      mix(h);
+      mixUid(h, h);
     }
     A::uid(prob) = h;
     seen.insert(h);

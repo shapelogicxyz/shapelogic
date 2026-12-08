@@ -13,23 +13,49 @@
 /// without. The matching, in this order (each step needs those before it):
 ///
 /// - pictures by their bytes;
-/// - colors by RGB, then those left at the same place (a recolor);
-/// - problems by uid (decision 0044);
-/// - shapes by uid (decision 0044, amended) where the uid is more than the
-///   hash of the shape's place and element (io::placeMadeShapeUid: a shape
-///   of a file without uids is given that one, and two such uids being
-///   equal say only "the same place, the same element", which the rules of
-///   content settle better); then by equal content (shapeContentKey: several
-///   alike pair in list order, those with equal attributes and equal names
-///   first); then by role (the result, the goal and the parts at the same
-///   place of two problems matched by uid: the same shape edited); then by
-///   the same place and name;
-/// - rod sets by their rules, then those left at the same place;
+/// - shapes by uid (decision 0044, amended) where the uid names the shape
+///   in either puzzle: where it is more than the hash of the shape's place
+///   and element (io::placeMadeShapeUid: a shape of a file without uids is
+///   given that one, and two such uids being equal say only "the same
+///   place, the same element", which the rules of content settle better);
+/// - colors by RGB, then those left at the same place that a shape bears
+///   out to be one color recolored (a shape matched by uid with a cell of
+///   the one color where the other puzzle's has the other; or two shapes
+///   of the same cells, painted alike with the two). Two colors left at one
+///   place that no shape bears out are two colors: each copy added its own;
+/// - shapes by equal content (shapeContentKey: several alike pair in list
+///   order, those with equal attributes and equal names first);
+/// - rod sets by equal rules and name;
+/// - problems by uid (decision 0044). A uid that in both puzzles is only
+///   the hash of the problem's place and build (io::problemUidIsPlaceMade:
+///   what a file without uids is given, the same in any two such files of
+///   one build) counts only where the two definitions are the same over
+///   the parts matched so far; any other, unless the two problems have no
+///   shape in common in any role;
+/// - shapes by role (the result, the goal and the parts at the same place
+///   of two problems matched by uid: the same shape edited), then by the
+///   same place and name. Neither pairs two shapes that each carry a uid of
+///   their own, and not the same one: those are two shapes, each made in
+///   its puzzle, and only equal content makes them one;
+/// - rod sets by role (those of two problems matched by uid: the same rod
+///   set, its rules changed), then by the same rules under another name.
+///   Never by place: a rod set has no uid, and the rod sets two copies each
+///   added stand at the same place;
 /// - the problems left by equal definition (problemDefinitionText over the
-///   matched shapes), then by the same name and place;
+///   matched shapes), then by the same name and place, unless the two each
+///   carry a uid of their own and not the same one, or have one uid that
+///   did not count above;
 /// - for each matched problem its solutions (by their keys, SolutionKeyer:
 ///   what the solver tells apart, the merge does), its game, its stored
 ///   Solver settings and its paused solve; and the notes.
+///
+/// So by the defaults a merge loses nothing either puzzle has and changes
+/// no part of A: what is paired without a uid or equal content to say so
+/// is a part that differs, and A's is kept unless B's is chosen. A
+/// problem's saved solutions are the same in both only when a merge would
+/// change nothing: the same keys, no copy of B with more of its take-apart
+/// (takeApartRank; a merge keeps the fuller copy of a solution both have),
+/// and results that rank the same (resultsRank).
 ///
 /// A problem's definition counts as the same in both puzzles when its text
 /// is equal and every shape it names is matched with one of equal content:
@@ -110,6 +136,11 @@ struct MergeSolutionCounts {
   /// (SolutionKeyer::fits): found before the pieces were changed, whether
   /// A has them or not. A merge takes them as they are.
   std::uint64_t staleB = 0;
+  /// The solutions both have (among `common`) of which B's copy holds more
+  /// of its take-apart (all of it against its summary or none; its summary
+  /// against none): a merge keeps the fuller copy, so with these the list
+  /// is not the same in both, whatever the keys say.
+  std::uint64_t fullerB = 0;
   bool operator==(const MergeSolutionCounts&) const = default;
 };
 
@@ -257,6 +288,9 @@ struct MergePreview {
     std::uint32_t rodSets = 0;
     std::uint32_t problems = 0;
     std::uint64_t solutions = 0;
+    /// The solutions both puzzles have that come in B's copy, which holds
+    /// more of its take-apart (counted under `added` only).
+    std::uint64_t takeAparts = 0;
     std::uint32_t games = 0;
     std::uint32_t notes = 0;
     std::uint32_t settings = 0;
@@ -316,6 +350,17 @@ struct MergeOutcome {
 /// InvalidArgument for a choice of an item the plan does not have, or one
 /// the item does not allow; InvalidState for a plan with a refusal.
 [[nodiscard]] Result<MergePreview> mergePreview(const MergePlan& plan, const MergeChoices& choices);
+
+/// Whose results a merged problem keeps when both have some: a finished
+/// solve's (3) over a paused one's (2) over those of a problem edited since
+/// its solve (1); 0 for a problem never solved. The solutions lists of two
+/// problems are the same only when neither solve is further than the other.
+[[nodiscard]] int resultsRank(const Problem& problem);
+
+/// How much of a take-apart a solution holds: all of it (2), its summary
+/// (1), none (0). Of a solution both puzzles have a merge keeps the copy
+/// with more.
+[[nodiscard]] int takeApartRank(const Solution& solution);
 
 /// The API's and the reports' names of the enums: "shapes", "onlyB",
 /// "keepBoth".

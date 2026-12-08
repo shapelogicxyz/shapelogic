@@ -431,6 +431,10 @@ std::uint64_t placeMadeShapeUid(const Voxel& shape, unsigned int place) {
   return placeUid(shape, place, 0);
 }
 
+bool problemUidIsPlaceMade(const Puzzle& puzzle, unsigned int place) {
+  return uidIsPlaceMade(puzzle, place);
+}
+
 std::string shapeAttributesText(const Voxel& shape) {
   XmlWriter xml;
   writeVoxel(xml, shape, false, false);

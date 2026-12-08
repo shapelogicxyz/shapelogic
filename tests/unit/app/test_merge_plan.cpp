@@ -737,7 +737,7 @@ TEST_CASE("merge plan: the Solver settings, the games and the notes", "[app][mer
   }
 }
 
-TEST_CASE("merge plan: rod sets are matched by their rules, then by place",
+TEST_CASE("merge plan: rod sets are matched by their rules, then by the problem on them",
           "[app][merge][stacking]") {
   const Document a = fixture(On::Stacking);
   Document b = fixture(On::Stacking);

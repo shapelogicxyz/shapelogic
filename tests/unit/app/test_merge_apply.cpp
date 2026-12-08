@@ -2526,10 +2526,9 @@ void holdsBoth(const Document& merged, const MergePlan& plan) {
 TEST_CASE("merge apply: merged twice, either way round, and through a file", "[app][merge]") {
   for (unsigned int seed = 1; seed <= 8; seed++) {
     CAPTURE(seed);
-    // (two colors added apart at one place read as one color changed, so
-    // only one side adds colors: then nothing differs, each side only has
-    // more)
-    const Document a0 = edited(seed, "Here", 3, 2, false);
+    // (each side only has more: its own shapes, problems and colors, two
+    // colors added apart at one place among them)
+    const Document a0 = edited(seed, "Here", 3, 2, true);
     const Document b0 = edited(seed + 100, "There", 2, 3, true);
 
     Document a = openBytes(bytesOf(a0));

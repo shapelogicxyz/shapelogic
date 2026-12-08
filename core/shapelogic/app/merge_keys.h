@@ -93,7 +93,8 @@ inline constexpr std::uint64_t kNoName = ~std::uint64_t{0};
 /// own. A color only one puzzle has is named kNoName, and the color rules
 /// that name it are left out of the text: no cell of a shape both puzzles
 /// have is of that color, so such a rule changes nothing of a problem both
-/// have (and every problem gets one with each new color).
+/// have (and every problem gets one with each new color). A merge that
+/// adds the color brings its rules along (merge_apply.cpp).
 struct DefinitionNames {
   std::vector<std::uint64_t> shapes;
   std::vector<std::uint64_t> colors;

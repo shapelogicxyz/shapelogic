@@ -229,6 +229,10 @@ void readRodSets(const XmlElement& e, Puzzle& puzzle);
 // without one, is still its own; of such problems with the same
 // definition only the first does, as they shared one folder.
 void giveUids(Puzzle& puzzle);
+/// Whether the uid of the problem at `place` is the one giveUids makes for
+/// it there as it is now (before it is kept apart from the uids taken),
+/// with or without its stored Solver settings.
+bool uidIsPlaceMade(const Puzzle& puzzle, unsigned int place);
 
 // Every shape a uid of its own (decision 0044, amended), once the shapes are
 // as the file means them (after the sliding grid's conversions, which may
