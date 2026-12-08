@@ -342,8 +342,42 @@ solutions: 160 KB).
   file of the original and one the command line solved store none; the
   fixture `SolidSixPieceBurrs.xmpuzzle` is such a file: 314 solutions saved
   with mirror images kept, 179 without). The solutions of two problems are
-  compared under what both lists bear out (`commonSymmetry`,
-  `MergeSolutionKeys::symmetry`), so a merge never thins a list.
+  compared under what the two lists bear out **together** (`commonSymmetry`
+  of the two `SavedSolutionKeys`, `MergeSolutionKeys::symmetry`; audit B,
+  B3): what both problems' settings say, less every symmetry under which
+  any two solutions of the two lists would become one, both in one list or
+  one in each. So a merge never thins a list, and never joins two solutions
+  that either solve kept apart: a default merge never loses a solution.
+  - Until audit B each list was read alone, and the two compared under
+    what both bore out. Mirror twins split between the files then became
+    one: of the burrs' solutions 1 and 2, one in each file, the list said
+    "the same 1 solution", and A with 0 and 1 merged with B's 2 kept 2 of
+    the 3. Now they read "here 1, there 1; 0 in common" and the merge has
+    both; the same of two rotated copies.
+  - Merged again there is nothing to do: the merged list holds every
+    solution of both, so it and B's bear out what A's and B's did, B's are
+    all in it under that symmetry, and none is the fuller copy of another
+    of A's (no key is shared by two solutions that differ). The other way
+    round gives the same list. The property test compares the keys as they
+    are now: the merged list's are those of both, no more and no fewer.
+  - The price would be a solution kept twice, where two solves that both
+    drop such copies kept another copy each. Solves of this program do not,
+    whatever their settings: the matrix (its symmetry breaker and pivot)
+    is the problem's alone, every solve puts the hotspots at the same
+    place first (`SolveSession`), and of the copies of a solution the one
+    kept is the smallest by `Assembly::compare` under that pivot; mirror
+    images kept only takes the mirrors out of that comparison, rotations
+    kept takes it away, and the complete check adds to it. So with copies
+    dropped a solve keeps the very copy the solve that keeps them holds
+    (`checkAgainstSolver` on every grid, and the complete check on
+    `DemoPieceGenerator.xmpuzzle`; on every fixture a solve finishes on in
+    a few seconds: 48 problems, 13 with mirror images and 9 with rotated
+    copies dropped). Nor did the original keep another copy: a solve here
+    of each fixture problem with saved solutions (44) keeps the file's own
+    copies, the burrs' 179 among them, and `just regress-text` pins the
+    copy (the assemblies it prints). A file of a program that keeps
+    another copy would bring each such solution a second time ("0 in
+    common"), never lose one.
 - The states of a take-apart and of a path are places of the pieces'
   hotspots too (not steps from the assembly), so the path key takes each
   state's place through the piece's cells there, and the rebasing
@@ -979,7 +1013,9 @@ existing checks at Continue.
    solution keys per problem. Proven by a property test.
 9. **Never fewer solutions than the union**: for every matched problem
    with equal definitions, the merged problem's keys ⊇ keys(A) ∪ keys(B)
-   with `union`.
+   with `union`; the keys of the solutions as they are too (audit B, B3:
+   the two lists are read together, so no two solutions that differ share
+   a key).
 10. **Round trip**: every merge in the tests is saved, opened again, and
     planned against itself: everything `equal`.
 11. **Refusals change nothing**: grids, trays, colors past 63, marks past
@@ -1068,7 +1104,7 @@ stage that wrote the code at issue, never to the auditor or the writer.
 - [x] Stage 7: File ▸ Merge 2 Puzzle Files… (web) — Opus 5.5, high (built 2026-12-08: `web/src/renderer/shell/merge.{ts,css}` (`Merger`, the dialog), `merge-tree.ts` (DOM-free, `merge-tree.test.ts`), the command `mergePuzzle` in `app-bridge.ts`, `main/menu.ts` and `shell/app.ts`; an item's checkbox is on when it takes something of the other file (off: `keepA` or `skip`), turned on again with the choice picked last, else the default, else the first of union, add, join, takeB, keepBoth; the tree follows only the needs the other file alone has (`add`/`skip`), the engine resolves the rest, and Merge sends `merge.apply` the choices a `merge.preview` of the tree's resolved; the Games section is shown and merged (the engine merges them since stage 6), and `MergeHost.merged` is where stage 8 reloads the Play tab; the dialog's keys are a group of the one table, with no chord of their own (the actions of the rows above), driven by `keymap.e2e.ts`; the title's tip says the other file is read as last saved, always; `web/tests/e2e/merge.e2e.ts`: the cube pair and the sliding pair)
 - [x] Stage 8: Play games and the unsaved-changes list (web) — Opus 5.5, high (built 2026-12-08: `PlaySource.reload` (`play/workspace.ts`), the engine's games read again where a merge, its undo or its redo changed them (`GameSender.reread`: those problems take the engine's game, the others keep what the page played), called by `MergeHost.merged` when `outcome.games` is not empty and by `Store.undoRedo` (moved from `shell/history.ts`) around a step whose label is a merge's ("Merge “", `isMergeStep`; the games waiting sent before it); the games merged join the Play tab's question while it is unanswered; an `Engine:` part: the list of changes since the save words solutions a merge still done brought "N solutions merged from Bob.xmpuzzle" (a problem added whole: "added, with N solutions merged from Bob.xmpuzzle"), under a line per file, `ChangeKind::Merge` ("Merged from “Bob.xmpuzzle”: 41 solutions in 2 problems"), from `Document::mergedIds` (the merges' steps); so that a rescue copy lists the same (the change audit's rescue check), its base carries them by place, `kChangeBaseVersion` 3 (`Document::mergedCarried_`); Don't Save's tooltip leaves the merge's line out; tests in test_merge_apply.cpp, the contract suite, game-sender.test.ts, store.test.ts, changes-text.test.ts and merge.e2e.ts)
 - [x] Stage 9: decision record, docs, guide — Opus 5.5, medium (built 2026-12-08: `docs/decisions/0058-merging-puzzle-files.md`, written from the stages as built (stage L, the matching after audit A, the key and what a saved list bears out, the defaults, the games in the merge's step, paused searches, the API without `play`, the list of changes and `kChangeBaseVersion` 3, what was left); decision 0039 amended (a merge's games are in its step), 0044 and 0057 linked to it; `docs/ARCHITECTURE.md`'s `app` rules (a merge is one undo step, verified, the other document only read); `docs/webui-spec.md` §1 (the menu item and the dialog), §6 (the dialog's keys) and §7; the guide's new page `merging-files.md` (in the sidebar after Exports) with a screenshot of the dialog (`merge-dialog.png`, the new case "the merge dialog" in `web/tests/docs/guide-pages.docs.ts`, taken alone), `command-line.md` (`--merge`, the mode, the options, the report, the exit codes), `getting-started.md` (a section and a link) and `keyboard-shortcuts.md` (the dialog's keys); `just site-build` passes but for the demo's hash, stale since stage 6's `api/` change: `just site-demo` at the release)
-- [ ] Audit B: stages 5 to 9 — Opus 5.5, a fresh agent, `/code-review high`
+- [x] Audit B: stages 5 to 9 — Opus 5.5, a fresh agent, `/code-review high` (2026-12-08: go with fixes; fixed. Ten findings, B1 to B10: the core's are cases in test_merge_audit_b.cpp, the web's in merge-audit-b.test.ts, the flows in merge-audit-b.e2e.ts; B3 changed stage 2's rule, the two lists of solutions read together; see "Verdict" under "Audit B: stages 5 to 9" and "As built (stage 2)" under "Solutions: the key")
 
 ## Order, and what can be built apart
 
@@ -1466,6 +1502,36 @@ files.
 4. The words of the dialog, the CLI and the guide agree with the engine's.
 
 **Verdict.** Go, go with fixes, or no-go.
+
+**Verdict (2026-12-08): go with fixes; fixed.** Ten findings. The core's
+are cases of `tests/unit/app/test_merge_audit_b.cpp` that failed until
+their fixes, the web's of `web/tests/unit/renderer/merge-audit-b.test.ts`,
+the engine's a contract test, and the flows in the app are
+`web/tests/e2e/merge-audit-b.e2e.ts`:
+
+- **B1** Solutions a merge brought read "found" once the merge's undo step
+  was dropped (past the undo depth or budget). They are kept per document
+  (`Document::merged_`), as the edit counts are.
+- **B2** A rescue copy's base of version 2 (main writes it) was refused.
+  It is read as version 3 without merges.
+- **B3** Mirror twins split between the two files were taken for one
+  solution, and a default merge kept one of the two (stage 2's rule: each
+  list read alone). The two lists are read together: see "As built
+  (stage 2)" under "Solutions: the key".
+- **B4** A late send of the page's old game could overwrite the game a
+  merge's step set (an engine slower than 2 s). `GameSender.reread` takes
+  those problems out of the round under way.
+- **B5** Select all on the All filter replaced this puzzle's versions. It
+  turns on only add, union and join; replacing stays with an item's menu,
+  or Select all under Different.
+- **B6** `merge.open` did not check a name taken from a path. It does.
+- **B7** `--out` could be refused with the wrong message where an input's
+  folder cannot be read. Each path has its own error code.
+- **B8** A doc comment stood above the wrong function in `cli/main.cpp`.
+- **B9** `--solutions b` is worded "B's in place of A's where B has some".
+- **B10** A list refused at Merge (the puzzle changed since) left the
+  dialog on a list that could never be applied. The list is made again
+  and shown, saying so.
 
 ## Open points
 

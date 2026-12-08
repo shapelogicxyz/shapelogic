@@ -1674,15 +1674,16 @@ class Planner {
           detail + ": the problem differs, so they stay with the problem they were found for";
       return;
     }
-    // By what both solves take for one solution: a copy either of them
-    // kept apart stays apart.
+    // By what both solves take for one solution, as the two lists
+    // together bear it out: a copy either of them kept apart stays apart,
+    // a solution here and its mirror image there too.
     MergeSolutionKeys keys;
     keys.item = key;
     std::uint64_t stale = 0;
     {
       const SavedSolutionKeys here = savedSolutionKeys(pa_, A);
       const SavedSolutionKeys there = savedSolutionKeys(pb_, B);
-      keys.symmetry = commonSymmetry(here.symmetry, there.symmetry);
+      keys.symmetry = commonSymmetry(here, there);
       keys.a = here.under(keys.symmetry);
       keys.b = there.under(keys.symmetry);
       stale = there.stale;

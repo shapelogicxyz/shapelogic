@@ -320,12 +320,22 @@ void checkAgainstSolver(const Puzzle& p, unsigned int index, bool everyRotation)
     // (no mirror image is dropped where the key takes none for the same)
     CHECK(withMirrors.size() == kept.size());
   }
+  // Which copy of a solution a solve keeps is the problem's alone to say,
+  // whatever the solve drops: the one kept with mirror images dropped is,
+  // as it is, one the solve that keeps them holds. (Two lists are read
+  // together, commonSymmetry: two solves that kept another copy each of
+  // one solution would be taken to hold two solutions.)
+  const std::set<MergeKey> keptAsIs = setOf(keysOf(asIs, kept));
+  const std::set<MergeKey> mirrorsAsIs = setOf(keysOf(asIs, withMirrors));
+  CHECK(keptAsIs.size() == kept.size());
+  CHECK(std::ranges::includes(mirrorsAsIs, keptAsIs));
   // and what it drops as a rotated copy
   if (everyRotation) {
     const std::vector<Assembly> all = assembliesOf(p, pr, keeping(false, true));
     CHECK(all.size() >= withMirrors.size());
     CHECK(distinct(keysOf(asIs, all)) == all.size());
     CHECK(setOf(keysOf(keyer, all)) == classes);
+    CHECK(std::ranges::includes(setOf(keysOf(asIs, all)), mirrorsAsIs));
   }
 
   // Each solution turned by each symmetry of its result keeps its key, and
@@ -515,6 +525,29 @@ TEST_CASE("merge keys: the solutions of the six-piece burrs' solve", "[app][merg
   checkAgainstSolver(loadFixture("SolidSixPieceBurrs.xmpuzzle"), 0, true);
 }
 
+TEST_CASE("merge keys: the complete check keeps copies the usual solve keeps",
+          "[app][merge][slow]") {
+  // The piece generator's demo: 928 assemblies, 528 with every rotation of
+  // the grid and every shift compared (deepSymmetry), 1,760 with mirror
+  // images kept. Whatever a solve drops, what it keeps is as it is among
+  // what the solve that drops less keeps (checkAgainstSolver has the same
+  // of mirror images and rotated copies on every grid).
+  const Puzzle p = loadFixture("DemoPieceGenerator.xmpuzzle");
+  const Problem& pr = p.getProblem(0);
+  SolutionKeyer asIs(p, pr, kAsIs);
+  MatrixOptions complete;
+  complete.completeRotations = true;
+  const std::set<MergeKey> fewest = setOf(keysOf(asIs, assembliesOf(p, pr, complete)));
+  const std::set<MergeKey> usual = setOf(keysOf(asIs, assembliesOf(p, pr)));
+  const std::set<MergeKey> mirrors =
+      setOf(keysOf(asIs, assembliesOf(p, pr, keeping(true, false))));
+  CHECK(fewest.size() == 528);
+  CHECK(usual.size() == 928);
+  CHECK(mirrors.size() == 1760);
+  CHECK(std::ranges::includes(usual, fewest));
+  CHECK(std::ranges::includes(mirrors, usual));
+}
+
 TEST_CASE("merge keys: pieces of two parts changing places make another solution",
           "[app][merge]") {
   const Puzzle p = loadFixture("CubeInCage.xmpuzzle");
@@ -669,6 +702,193 @@ TEST_CASE("merge keys: mirror images, as the solver drops them", "[app][merge]")
     CHECK(distinct(keys.under(kMirrors)) == 179);
     CHECK(keys.stale == 0);
   }
+}
+
+// ---- two lists read together ------------------------------------------------------------
+
+namespace {
+
+// The keys of the problem's saved solutions made the assemblies of `list`
+// at `at`.
+SavedSolutionKeys keysOfList(const Puzzle& p, Problem& pr, const std::vector<Assembly>& list,
+                             std::initializer_list<std::size_t> at) {
+  std::vector<Assembly> chosen;
+  for (const std::size_t k : at) {
+    chosen.push_back(list.at(k));
+  }
+  saveAll(pr, chosen, chosen.size());
+  return savedSolutionKeys(p, pr);
+}
+
+// The copies of the one solution of the mirror demo's second problem, as
+// the solve that keeps every copy gives them (48), and which of them are
+// the first rotated copy of copy 0 and the first mirror image of it that
+// is no rotated copy.
+struct Copies {
+  std::vector<Assembly> all;
+  std::size_t rotated = 0;
+  std::size_t mirrored = 0;
+};
+
+Copies copiesOf(const Puzzle& p, const Problem& pr) {
+  Copies c;
+  c.all = assembliesOf(p, pr, keeping(false, true));
+  REQUIRE(c.all.size() == 48);
+  SolutionKeyer turnsOnly(p, pr, kRotations);
+  const MergeKey first = turnsOnly.key(solutionOf(c.all[0]));
+  for (std::size_t k = c.all.size() - 1; k > 0; k--) {
+    (turnsOnly.key(solutionOf(c.all[k])) == first ? c.rotated : c.mirrored) = k;
+  }
+  REQUIRE(c.rotated != 0);
+  REQUIRE(c.mirrored != 0);
+  return c;
+}
+
+}  // namespace
+
+TEST_CASE("merge keys: two lists are read together", "[app][merge]") {
+  Puzzle p = loadFixture("DemoMirrorParadox.xmpuzzle");
+
+  SECTION("a solution in one list and its mirror image in the other are two") {
+    Problem& pr = p.getProblem(0);
+    const std::vector<Assembly> kept = assembliesOf(p, pr);
+    const std::vector<Assembly> both = assembliesOf(p, pr, keeping(true, false));
+    REQUIRE(kept.size() == 1);
+    REQUIRE(both.size() == 2);
+    REQUIRE(pr.getSolverOptions().empty());
+    const SavedSolutionKeys one = keysOfList(p, pr, both, {0});
+    const SavedSolutionKeys other = keysOfList(p, pr, both, {1});
+    // neither list alone says that mirror images were kept
+    CHECK(one.stored == kMirrors);
+    CHECK(one.symmetry == kMirrors);
+    CHECK(other.symmetry == kMirrors);
+    CHECK(one.under(kMirrors) == other.under(kMirrors));
+    // together they hold a solution and its mirror image: kept apart
+    CHECK(commonSymmetry(one, other) == kRotations);
+    CHECK(commonSymmetry(other, one) == kRotations);
+    CHECK(one.under(kRotations) != other.under(kRotations));
+    // the same solution in both bears nothing out, nor does an empty list
+    CHECK(commonSymmetry(one, one) == kMirrors);
+    CHECK(commonSymmetry(one, keysOfList(p, pr, both, {})) == kMirrors);
+    // a list alone is read as before
+    const SavedSolutionKeys pair = keysOfList(p, pr, both, {0, 1});
+    CHECK(pair.symmetry == kRotations);
+    CHECK(commonSymmetry(pair, pair) == pair.symmetry);
+    CHECK(commonSymmetry(pair, one) == kRotations);
+
+    // The solve that drops mirror images keeps one of the two as it is: it
+    // is that solution in the one list, and its mirror image in the other.
+    const SavedSolutionKeys usual = keysOfList(p, pr, kept, {0});
+    const bool first = usual.under(kAsIs) == one.under(kAsIs);
+    CHECK((first || usual.under(kAsIs) == other.under(kAsIs)));
+    CHECK(commonSymmetry(usual, first ? one : other) == kMirrors);
+    CHECK(commonSymmetry(usual, first ? other : one) == kRotations);
+    CHECK(commonSymmetry(usual, pair) == kRotations);
+
+    // never more than both problems' settings say
+    pr.setSolverOptions({{"keepMirrors", "1"}});
+    const SavedSolutionKeys mirrorsStored = keysOfList(p, pr, both, {0});
+    CHECK(mirrorsStored.stored == kRotations);
+    CHECK(commonSymmetry(mirrorsStored, one) == kRotations);
+    CHECK(commonSymmetry(one, mirrorsStored) == kRotations);
+    pr.setSolverOptions({{"keepRotations", "1"}});
+    const SavedSolutionKeys rotationsStored = keysOfList(p, pr, both, {0});
+    CHECK(rotationsStored.stored == kAsIs);
+    CHECK(commonSymmetry(rotationsStored, one) == kAsIs);
+  }
+
+  SECTION("a solution in one list and a rotated copy in the other are two") {
+    Problem& pr = p.getProblem(1);
+    REQUIRE(pr.getSolverOptions().empty());
+    const Copies copies = copiesOf(p, pr);
+    const SavedSolutionKeys one = keysOfList(p, pr, copies.all, {0});
+    const SavedSolutionKeys rotated = keysOfList(p, pr, copies.all, {copies.rotated});
+    const SavedSolutionKeys mirrored = keysOfList(p, pr, copies.all, {copies.mirrored});
+    for (const SavedSolutionKeys* list : {&one, &rotated, &mirrored}) {
+      CHECK(list->symmetry == kMirrors);
+    }
+    CHECK(one.under(kRotations) == rotated.under(kRotations));
+    CHECK(one.under(kMirrors) == mirrored.under(kMirrors));
+    // a rotated copy: both solves kept rotated copies
+    CHECK(commonSymmetry(one, rotated) == kAsIs);
+    CHECK(commonSymmetry(rotated, one) == kAsIs);
+    // a mirror image that is no rotated copy: mirror images kept, at least
+    CHECK(commonSymmetry(one, mirrored) == kRotations);
+    CHECK(commonSymmetry(rotated, mirrored) == kRotations);
+  }
+}
+
+TEST_CASE("merge keys: a solution here and a copy of it there: the merge keeps both, once",
+          "[app][merge]") {
+  // The mirror demo's second problem, each file with one copy of its one
+  // solution: found with every copy kept and no setting stored (as the
+  // command line solves), then the lists thinned. Neither list says so
+  // alone; a merge that took the two for one would drop a solution that
+  // both solves count.
+  Puzzle p = loadFixture("DemoMirrorParadox.xmpuzzle");
+  Problem& pr = p.getProblem(1);
+  const Copies copies = copiesOf(p, pr);
+  const auto fileOf = [&](std::size_t copy) {
+    (void)keysOfList(p, pr, copies.all, {copy});
+    return io::writePuzzle(p);
+  };
+  // the solutions item of the second problem
+  const auto solutionsOf = [](const MergePlan& plan) -> const MergeItem& {
+    const auto it = std::ranges::find_if(plan.items, [&](const MergeItem& item) {
+      return item.section == MergeSection::Solutions && plan.data[item.key].placeA == 1;
+    });
+    REQUIRE(it != plan.items.end());
+    return *it;
+  };
+  const auto planOf = [](const Document& a, const Document& b) {
+    Result<MergePlan> plan = mergePlan(a, b, "Bob.xmpuzzle");
+    REQUIRE(plan.has_value());
+    return std::move(*plan);
+  };
+  const auto savedIn = [](const Document& d) {
+    return d.puzzle().getProblem(1).getNumberOfSavedSolutions();
+  };
+  const bool mirror = GENERATE(false, true);
+  CAPTURE(mirror);
+  const std::string here = fileOf(0);
+  const std::string there = fileOf(mirror ? copies.mirrored : copies.rotated);
+
+  Document a = openBytes(here);
+  const Document b = openBytes(there);
+  const MergePlan plan = planOf(a, b);
+  const MergeItem& item = solutionsOf(plan);
+  CHECK(item.status == MergeStatus::Different);
+  CHECK(item.choice == MergeChoice::Union);
+  CHECK(item.solutions == MergeSolutionCounts{1, 1, 0, 0});
+  CHECK(item.detail.starts_with("here 1, there 1; 0 in common"));
+  const Result<MergeOutcome> done = a.applyMerge(b, plan, {});
+  REQUIRE(done.has_value());
+  CHECK(done->changed);
+  CHECK(savedIn(a) == 2);
+  // this puzzle's list now bears it out alone
+  CHECK(savedSolutionKeys(a.puzzle(), a.puzzle().getProblem(1)).symmetry ==
+        (mirror ? kRotations : kAsIs));
+
+  // merged again: all of the other file is here, and nothing changes
+  const MergePlan again = planOf(a, b);
+  CHECK(solutionsOf(again).solutions == MergeSolutionCounts{1, 0, 1, 0});
+  const std::uint64_t revision = a.revision();
+  const Result<MergeOutcome> second = a.applyMerge(b, again, {});
+  REQUIRE(second.has_value());
+  CHECK_FALSE(second->changed);
+  CHECK(a.revision() == revision);
+  CHECK(savedIn(a) == 2);
+
+  // the other way round: the same two solutions
+  Document back = openBytes(there);
+  const Document a0 = openBytes(here);
+  REQUIRE(back.applyMerge(a0, planOf(back, a0), {}).has_value());
+  CHECK(savedIn(back) == 2);
+  CHECK(solutionsOf(planOf(a, back)).status == MergeStatus::Equal);
+  CHECK(solutionsOf(planOf(a, back)).detail == "the same 2 solutions");
+  // and through a file
+  const Document reread = openBytes(a.saveBytes().value());
+  CHECK(solutionsOf(planOf(a, reread)).status == MergeStatus::Equal);
 }
 
 TEST_CASE("merge keys: which solutions are one, by the problem", "[app][merge]") {
@@ -1418,8 +1638,9 @@ TEST_CASE("merge keys: the list says how many solutions there no longer fit",
 
 TEST_CASE("merge keys: the list of a copy solved here and the original's file",
           "[app][merge]") {
-  // The solve here keeps one of each solution's copies, the original kept
-  // one of its own choosing: the same solution by its key.
+  // The solve here keeps, of each solution's copies, the one the original
+  // kept: the same solution by its key, and as it is (else the two lists
+  // together would be taken to hold rotated copies, and the two for two).
   Document solved = openFixture("PelikanBurr.xmpuzzle");
   const Id id = solved.problemIds()[0];
   SolveOptions o;

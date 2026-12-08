@@ -221,9 +221,11 @@ struct MergeItemData {
 /// union a merge makes.
 struct MergeSolutionKeys {
   std::uint32_t item = 0;  ///< the solutions item
-  /// What the keys take for one solution: what both problems' solves do
-  /// (commonSymmetry of what their lists bear out, savedSolutionKeys). A
-  /// merge keys what it takes over by the same.
+  /// What the keys take for one solution: what both problems' solves do,
+  /// as their two lists together bear it out (commonSymmetry of their
+  /// savedSolutionKeys), so no two solutions that differ, in either list
+  /// or one in each, share a key. A merge keys what it takes over by the
+  /// same.
   SolutionSymmetry symmetry;
   std::vector<MergeKey> a;
   std::vector<MergeKey> b;

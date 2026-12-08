@@ -144,9 +144,8 @@ struct SolutionSymmetry {
 /// such a solve kept for one.
 [[nodiscard]] SolutionSymmetry solutionSymmetry(const Puzzle& puzzle, const Problem& problem);
 
-/// What both of two solves take for one solution: the solutions of two
-/// puzzles are compared by it, so that none that either solve kept apart
-/// are joined.
+/// What both of two solves take for one solution: no more than either
+/// does, so that none that either solve kept apart are joined.
 [[nodiscard]] constexpr SolutionSymmetry commonSymmetry(SolutionSymmetry a, SolutionSymmetry b) {
   const bool rotations = a.rotations && b.rotations;
   return SolutionSymmetry{rotations, rotations && a.mirrors && b.mirrors};
@@ -190,8 +189,8 @@ struct SolutionSymmetry {
 class SolutionKeyer {
  public:
   /// `symmetry`: what to take for one solution (solutionSymmetry, or
-  /// commonSymmetry of two problems'); no more of it is applied than the
-  /// problem has (symmetry()).
+  /// commonSymmetry of two problems' lists); no more of it is applied than
+  /// the problem has (symmetry()).
   SolutionKeyer(const Puzzle& puzzle, const Problem& problem, SolutionSymmetry symmetry);
   ~SolutionKeyer();
   SolutionKeyer(const SolutionKeyer&) = delete;
@@ -229,13 +228,18 @@ struct SavedSolutionKeys {
   /// under the result's rotations, [2] under its mirrors too
   /// (SolutionKeyer::keys).
   std::array<std::vector<MergeKey>, 3> keys;
-  /// The symmetry the list bears out: solutionSymmetry() of the problem,
-  /// less what would take two of its saved solutions for one though they
-  /// differ. A solve keeps one solution of each kind it tells apart, so a
-  /// list that holds a solution and its mirror image was made with mirror
-  /// images kept, whatever the stored settings say (a file the original
-  /// wrote and one the command line solved store none; a setting may be
-  /// changed after the solve).
+  /// What the problem and its stored Solver settings say its solve takes
+  /// for one solution: solutionSymmetry(), as far as the problem has it
+  /// (SolutionKeyer::symmetry). A level of `keys` past it holds the one
+  /// before it.
+  SolutionSymmetry stored;
+  /// The symmetry the list alone bears out: `stored`, less what would take
+  /// two of its saved solutions for one though they differ. A solve keeps
+  /// one solution of each kind it tells apart, so a list that holds a
+  /// solution and its mirror image was made with mirror images kept,
+  /// whatever the stored settings say (a file the original wrote and one
+  /// the command line solved store none; a setting may be changed after
+  /// the solve). Two lists are read together: commonSymmetry.
   SolutionSymmetry symmetry;
   /// The saved solutions that no longer fit their pieces
   /// (SolutionKeyer::fits).
@@ -248,9 +252,27 @@ struct SavedSolutionKeys {
 };
 
 /// The keys of the saved solutions of a problem (SavedSolutionKeys). Two
-/// problems' solutions are compared under commonSymmetry of the two
-/// `symmetry` members.
+/// problems' solutions are compared under commonSymmetry of the two.
 [[nodiscard]] SavedSolutionKeys savedSolutionKeys(const Puzzle& puzzle, const Problem& problem);
+
+/// The symmetry the saved solutions of two problems with the same
+/// definition are compared under: what both problems' settings say
+/// (`stored`), less what would take any two solutions of the two lists
+/// together for one though they differ, whichever list each is in. So a
+/// merge joins no two solutions that either solve kept apart, even when
+/// neither list alone shows that it did: a solution in one file and its
+/// mirror image in the other are two solutions (solved with mirror images
+/// kept and no setting stored, then each list thinned or its solve paused
+/// elsewhere), and so are two rotated copies.
+///
+/// The price would be a solution kept twice, where two solves that both
+/// drop such copies kept another copy each. A solve of this program does
+/// not: of the copies of a solution it keeps the smallest by an order the
+/// problem alone gives (Assembly::compare, the hotspots where every solve
+/// puts them), so with copies dropped it keeps the very copy a solve with
+/// them kept holds too.
+[[nodiscard]] SolutionSymmetry commonSymmetry(const SavedSolutionKeys& a,
+                                              const SavedSolutionKeys& b);
 
 /// The key of each saved solution of a problem, in the list's order, under
 /// `symmetry` (SolutionKeyer).

@@ -2537,6 +2537,15 @@ TEST_CASE("merge apply: merged twice, either way round, and through a file", "[a
     INFO(planText(first.plan));
     // the solutions: all of both
     holdsBoth(a, first.plan);
+    // each as it is: no solution of either puzzle is taken for a copy of
+    // one of the other's (the fixture's second and third solutions are
+    // mirror images; where each side kept one of them, the merge has both)
+    const std::set<MergeKey> either = [&] {
+      std::set<MergeKey> keys = keysOf(a0);
+      keys.merge(keysOf(b0));
+      return keys;
+    }();
+    CHECK(keysOf(a) == either);
     // everything of the other puzzle is here now
     const MergePlan after = planOf(a, b0);
     for (const MergeItem& it : after.items) {
@@ -2559,6 +2568,7 @@ TEST_CASE("merge apply: merged twice, either way round, and through a file", "[a
     Document b = openBytes(bytesOf(b0));
     const Merged back = merge(b, a0);
     holdsBoth(b, back.plan);
+    CHECK(keysOf(b) == either);
     const MergePlan across = planOf(a, b);
     INFO(planText(across));
     CHECK(allEqual(across));

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Audit B of the merge plan (docs/PLAN_REVIEW/MERGE-PUZZLE-FILES-PLAN.md,
-// stages 5 to 9). One case for each defect the audit found in the core,
-// each failing until it is fixed, saying what the plan asks for and whose
-// code is at issue; then what the audit checked and found right.
+// stages 5 to 9). One case for each defect the audit found in the core:
+// each failed until its fix was in, and says what the plan asks for and
+// whose code was at issue (B3 is followed by the rule as its fix left it);
+// then what the audit checked and found right.
 #include "app_test_helpers.h"
 #include "change_fixtures.h"
 #include "merge_test_helpers.h"
@@ -135,11 +136,11 @@ TEST_CASE("audit B: a rescue copy's base of version 2 is still read",
 // SolidSixPieceBurrs was solved with mirror images kept; its solutions 1 and
 // 2 are mirror twins. Neither list alone bears that out when the twins are
 // split between the two files (savedSolutionKeys: one of the pair in each),
-// so commonSymmetry joins them and the default merge (union) keeps one: a
-// solution of B is lost, and the Solutions item says "the same 1 solution"
-// of two files that hold different solutions. Together the two lists do
-// bear it out (they hold a pair of twins), and keeping both is the side
-// "nothing is lost by default" asks for.
+// so commonSymmetry of what each list bore out joined them and the default
+// merge (union) kept one: a solution of B was lost, and the Solutions item
+// said "the same 1 solution" of two files that hold different solutions.
+// Together the two lists do bear it out (they hold a pair of twins), and
+// keeping both is the side "nothing is lost by default" asks for.
 TEST_CASE("audit B: mirror twins split between the two files are both kept",
           "[app][merge][audit]") {
   SECTION("A has solutions 0 and 1, B has 2") {
@@ -158,6 +159,77 @@ TEST_CASE("audit B: mirror twins split between the two files are both kept",
     CHECK(count(plan, MergeSection::Solutions, MergeStatus::Different) == 1);
     REQUIRE(a.applyMerge(b, plan, {}).has_value());
     CHECK(a.puzzle().getProblem(0).getNumberOfSavedSolutions() == 2);
+  }
+}
+
+// The rule as the fix left it: the two lists are read together
+// (commonSymmetry of the two lists' keys), so a solution here and its mirror
+// image there are two solutions, as they are in one list. Merged again there
+// is nothing left to do, though this puzzle's list now bears out alone what
+// the two bore out together; the other way round gives the same list.
+TEST_CASE("audit B: mirror twins split between the two files: merged again, and the other way "
+          "round",
+          "[app][merge][audit]") {
+  for (const std::set<unsigned int>& here :
+       {std::set<unsigned int>{1}, std::set<unsigned int>{0, 1}, std::set<unsigned int>{2}}) {
+    const std::set<unsigned int> there = here.contains(2) ? std::set<unsigned int>{0, 1}
+                                                          : std::set<unsigned int>{2};
+    CAPTURE(here, there);
+    const std::size_t both = here.size() + there.size();
+    const auto saved = [](const Document& d) {
+      return d.puzzle().getProblem(0).getNumberOfSavedSolutions();
+    };
+    Document a = burrs(here);
+    const Document b = burrs(there);
+    {
+      const MergePlan plan = planOf(a, b);
+      INFO(planText(plan));
+      // nothing in common: the twins are two solutions
+      for (const MergeItem& it : plan.items) {
+        if (it.section == MergeSection::Solutions) {
+          REQUIRE(it.solutions.has_value());
+          CHECK(it.solutions->common == 0);
+          CHECK(it.solutions->onlyA == here.size());
+          CHECK(it.solutions->onlyB == there.size());
+        }
+      }
+      REQUIRE(a.applyMerge(b, plan, {}).has_value());
+    }
+    CHECK(saved(a) == both);
+
+    // merged again: every solution of the other file is here, nothing changes
+    const MergePlan again = planOf(a, b);
+    INFO(planText(again));
+    for (const MergeItem& it : again.items) {
+      if (it.section == MergeSection::Solutions) {
+        REQUIRE(it.solutions.has_value());
+        CHECK(it.solutions->onlyB == 0);
+        CHECK(it.solutions->fullerB == 0);
+        CHECK(it.solutions->common == there.size());
+      } else {
+        CHECK(it.status == MergeStatus::Equal);
+      }
+    }
+    const std::uint64_t revision = a.revision();
+    const std::size_t steps = a.history().undo.size();
+    const Result<MergeOutcome> second = a.applyMerge(b, again, {});
+    REQUIRE(second.has_value());
+    CHECK_FALSE(second->changed);
+    CHECK(a.revision() == revision);
+    CHECK(a.history().undo.size() == steps);
+    CHECK(saved(a) == both);
+
+    // the other way round: the same list, but for its order
+    Document back = burrs(there);
+    const Document a0 = burrs(here);
+    REQUIRE(back.applyMerge(a0, planOf(back, a0), {}).has_value());
+    CHECK(saved(back) == both);
+    const MergePlan across = planOf(a, back);
+    INFO(planText(across));
+    CHECK(allEqual(across));
+    // and through a file
+    const Document reopened = openBytes(bytesOf(a));
+    CHECK(allEqual(planOf(a, reopened)));
   }
 }
 

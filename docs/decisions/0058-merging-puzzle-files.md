@@ -1,8 +1,8 @@
 # 0058: Two puzzle files merged into one
 
 **Status:** accepted (2026-12-07); built by the stages of
-`docs/PLAN_REVIEW/MERGE-PUZZLE-FILES-PLAN.md` (L, 1 to 8, audit A's fixes;
-audit B to come). Builds on decision 0044 (a problem's uid, and since its
+`docs/PLAN_REVIEW/MERGE-PUZZLE-FILES-PLAN.md` (L, 1 to 8, the fixes of
+audits A and B). Builds on decision 0044 (a problem's uid, and since its
 amendment of 2026-12-08, stage L, a shape's uid and the `was` histories),
 0039 (the games, amended here: a merge's games are in its step), 0057 (the
 list of changes since the save, which names a merge), 0011 ("pause
@@ -132,11 +132,32 @@ solution's key is its start and its path, each state by the cells of the
 pieces there: no symmetry. Cells, not placements, because a placement
 depends on the hotspot, which a solve moves. Keys are 128-bit hashes.
 
-**What a saved list bears out** decides the symmetry the two lists are
+**What the saved lists bear out** decides the symmetry the two lists are
 compared under, not only the stored settings (`savedSolutionKeys`,
 `commonSymmetry`): a list holding a solution and its mirror image was
 made with mirror images kept, whatever a file of the original or of the
-command line stores. So a merge never thins a list.
+command line stores. The two lists are read **together** (audit B): what
+both problems' settings say, less every symmetry under which any two
+solutions of the two lists would become one, both in one list or one in
+each. So a merge never thins a list, and a solution in one file whose
+mirror image or rotated copy is in the other stays a solution of its own
+(each list read alone, as first built, such a pair was "the same 1
+solution" and a default merge kept one of the two). **A default merge
+never loses a solution**; merged again it finds nothing to do, since the
+merged list and B's bear out what A's and B's did.
+
+The price accepted is a solution kept twice where two solves that both
+drop such copies kept another copy each. Solves of this program do not,
+whatever their settings: the copy kept is the smallest by an order the
+problem alone gives (`Assembly::compare` under the matrix's pivot, the
+hotspots where every solve puts them), so with copies dropped a solve
+keeps the very copy a solve that keeps them holds, and the complete check
+a copy the usual solve holds (`checkAgainstSolver` and the complete
+check's case in `tests/unit/app/test_merge_keys.cpp`; `just regress-text`
+pins the copy by the assemblies it prints). The files of the original among the
+fixtures hold the copies a solve here keeps. A file of a program that
+keeps another copy would bring each such solution a second time, never
+lose one.
 
 **The list and its defaults.** One item per pair matched and per part of
 one file, with a status (`onlyA`, `onlyB`, `equal`, `different`), its

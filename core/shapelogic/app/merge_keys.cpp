@@ -804,6 +804,37 @@ std::vector<MergeKey> solutionKeys(const Puzzle& puzzle, const Problem& problem,
   return keys;
 }
 
+namespace {
+
+// `said`, less what the solutions of one list, or of two lists together
+// (`b`), bear out: a symmetry under which fewer of them differ than
+// without it takes two solutions for one that a solve kept apart. Both
+// lists' keys must be real as far as `said` goes (SavedSolutionKeys::stored).
+SolutionSymmetry borneOut(SolutionSymmetry said, const SavedSolutionKeys& a,
+                          const SavedSolutionKeys* b) {
+  if (!said.rotations) {
+    return {};
+  }
+  const auto differ = [&](std::size_t level) {
+    std::vector<MergeKey> all = a.keys[level];
+    if (b != nullptr) {
+      all.insert(all.end(), b->keys[level].begin(), b->keys[level].end());
+    }
+    std::sort(all.begin(), all.end());
+    return static_cast<std::size_t>(std::unique(all.begin(), all.end()) - all.begin());
+  };
+  const std::size_t turned = differ(1);
+  if (turned < differ(0)) {
+    return {};
+  }
+  if (said.mirrors && differ(2) < turned) {
+    said.mirrors = false;
+  }
+  return said;
+}
+
+}  // namespace
+
 SavedSolutionKeys savedSolutionKeys(const Puzzle& puzzle, const Problem& problem) {
   SolutionKeyer keyer(puzzle, problem, solutionSymmetry(puzzle, problem));
   SavedSolutionKeys out;
@@ -819,23 +850,14 @@ SavedSolutionKeys savedSolutionKeys(const Puzzle& puzzle, const Problem& problem
     }
     out.stale += keyer.fits(solution) ? 0 : 1;
   }
-  // What the list bears out: a symmetry under which fewer solutions differ
-  // than without it joins solutions its solve kept apart.
-  std::array<std::size_t, 3> differ{};
-  for (std::size_t level = 0; level < differ.size(); level++) {
-    std::vector<MergeKey> sorted = out.keys[level];
-    std::sort(sorted.begin(), sorted.end());
-    differ[level] = static_cast<std::size_t>(
-        std::unique(sorted.begin(), sorted.end()) - sorted.begin());
-  }
-  out.symmetry = keyer.symmetry();
-  if (differ[2] < differ[1]) {
-    out.symmetry.mirrors = false;
-  }
-  if (differ[1] < differ[0]) {
-    out.symmetry = {};
-  }
+  out.stored = keyer.symmetry();
+  out.symmetry = borneOut(out.stored, out, nullptr);
   return out;
+}
+
+SolutionSymmetry commonSymmetry(const SavedSolutionKeys& a, const SavedSolutionKeys& b) {
+  // (a level both problems' settings have is real in both lists' keys)
+  return borneOut(commonSymmetry(a.stored, b.stored), a, &b);
 }
 
 std::vector<MergeKey> solutionKeys(const Puzzle& puzzle, const Problem& problem) {
