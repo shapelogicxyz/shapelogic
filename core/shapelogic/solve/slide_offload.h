@@ -86,7 +86,9 @@ class OffloadMover {
   };
 
   /// `bytesPerSecond`: SlideOffload's (0: as fast as they go).
-  explicit OffloadMover(std::uint64_t bytesPerSecond);
+  /// `onlyWhenWaited` (SlideOffload::pace's WhenWaited, a test switch): a
+  /// copy begins only while waitDone waits.
+  explicit OffloadMover(std::uint64_t bytesPerSecond, bool onlyWhenWaited = false);
   ~OffloadMover();
   OffloadMover(const OffloadMover&) = delete;
   OffloadMover& operator=(const OffloadMover&) = delete;
@@ -105,7 +107,8 @@ class OffloadMover {
   [[nodiscard]] std::uint64_t pendingBytes() const;
   /// Waits until a job is done that has not been taken yet: true then;
   /// false at once when no job is left to do, and when `stop` asks for a
-  /// stop (heard every tenth of a second).
+  /// stop (heard every tenth of a second). A mover made onlyWhenWaited
+  /// begins its copies meanwhile.
   bool waitDone(const StopToken& stop);
   /// Drops the jobs not begun and stops the one under way (its partial
   /// file removed); the jobs done before stay to be taken, and the deletes
@@ -120,6 +123,7 @@ class OffloadMover {
   void main();
 
   std::uint64_t rate_;
+  bool onlyWhenWaited_;
   mutable std::mutex m_;
   std::condition_variable cv_;
   std::deque<Job> queue_;
@@ -129,6 +133,8 @@ class OffloadMover {
   std::size_t pending_ = 0;
   std::uint64_t pendingBytes_ = 0;
   bool running_ = false;
+  // the calls of waitDone waiting now (onlyWhenWaited_ copies only then)
+  int waiting_ = 0;
   bool quit_ = false;
   std::atomic<bool> stopCopy_{false};
   // lastFree's bytes; kUnknownFree when none

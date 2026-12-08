@@ -554,6 +554,8 @@ std::vector<Command> commands() {
       [](Document& d) { return refusal(d.setPieceCount(problemAt(d, 0), shapeAt(d, 1), 0, 0)); });
   add("setPieceCount", "a sliding piece without a start added", On::Sliding,
       [](Document& d) { return refusal(d.setPieceCount(problemAt(d, 0), shapeAt(d, 3), 1, 1)); });
+  add("setPieceCount", "below the copies a solution places", On::ManySolutions,
+      [](Document& d) { return refusal(d.setPieceCount(problemAt(d, 0), shapeAt(d, 13), 1, 1)); });
   add("setPieceCount", "a piece of a tilted problem", On::Tilted,
       [](Document& d) { return refusal(d.setPieceCount(problemAt(d, 0), shapeAt(d, 6), 1, 1)); });
   add("addPiece", "one more of a piece", On::Cube,
@@ -596,6 +598,9 @@ std::vector<Command> commands() {
   add("deleteSolutions", "those before the second", On::ManySolutions, [](Document& d) {
     return refusal(
         d.deleteSolutions(problemAt(d, 0), SolutionsToDelete::Before, solutionAt(d, 1)));
+  });
+  add("deleteShape", "the result, its solutions with it", On::ManySolutions, [](Document& d) {
+    return refusal(d.deleteShape(shapeAt(d, d.puzzle().getProblem(0).getResultId())));
   });
   add("deleteSolutions", "those after the first", On::ManySolutions, [](Document& d) {
     return refusal(d.deleteSolutions(problemAt(d, 0), SolutionsToDelete::After, solutionAt(d, 0)));
@@ -713,6 +718,33 @@ std::vector<Command> commands() {
   add("setStacks", "another start", On::Stacking, [](Document& d) {
     return refusal(StackingEdits(d).setStacks(problemAt(d, 0), false, {{}, {}, {0, 1, 2}}));
   });
+  // the stacks or the board of a solved problem edited: its solution goes
+  // (decision 0015, amended); solved with no work folder, so nothing is
+  // saved on disk
+  const auto solveHanoi = [](Document& d) {
+    SolveOptions o;
+    o.disassemble = true;
+    o.threads = 1;
+    const Result<void> started = d.solveStart(problemAt(d, 0), o);
+    INFO((started ? std::string() : started.error().message));
+    REQUIRE(started.has_value());
+    REQUIRE(d.solveWait(problemAt(d, 0)).has_value());
+    (void)d.poll();
+    REQUIRE(d.puzzle().getProblem(0).getNumberOfSavedSolutions() == 1);
+  };
+  add("moveDisc", "a disc of a solved problem's goal down", On::Stacking, [](Document& d) {
+    return refusal(StackingEdits(d).moveDisc(problemAt(d, 0), true, 1, 2, -1));
+  });
+  c.back().prepare = solveHanoi;
+  add("setProblemRodSet", "the other rod set, for a solved problem", On::Stacking,
+      [](Document& d) {
+        return refusal(StackingEdits(d).setProblemRodSet(problemAt(d, 0), rodSetAt(d, 1)));
+      });
+  c.back().prepare = solveHanoi;
+  add("placeDisc", "one more copy, on a solved problem", On::Stacking, [](Document& d) {
+    return refusal(StackingEdits(d).placeDisc(problemAt(d, 0), shapeAt(d, 0), 2, false));
+  });
+  c.back().prepare = solveHanoi;
   return c;
 }
 

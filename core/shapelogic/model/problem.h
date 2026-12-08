@@ -197,7 +197,8 @@ class Problem {
   // ---- parts and pieces -----------------------------------------------------
 
   /// The puzzle removed shape `shapeId`: drops its part and its uses, and
-  /// renumbers the shapes above it. Called by Puzzle::removeShape.
+  /// renumbers the shapes above it; a removed result takes the solutions
+  /// along, as clearResult does. Called by Puzzle::removeShape.
   void removeShape(unsigned int shapeId);
   /// The puzzle swapped two shapes. Called by Puzzle::exchangeShapes.
   void exchangeShapes(unsigned int shapeId1, unsigned int shapeId2);

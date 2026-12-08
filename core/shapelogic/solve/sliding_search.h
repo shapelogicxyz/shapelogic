@@ -238,6 +238,22 @@ enum class SlidePacking : std::uint8_t {
   Never,
 };
 
+/// When the copies to the offload folder are made, beside the levels
+/// (SlideOffload::pace, a test switch).
+enum class OffloadPace : std::uint8_t {
+  /// On the mover's thread as soon as they are handed to it, while the
+  /// search goes on: what every solve does.
+  Free,
+  /// The same, and between two levels the search waits for every copy
+  /// handed so far: a mover faster than any level, so that a test sees
+  /// levels moved however loaded the machine is.
+  EachLevel,
+  /// A copy begins only while the search waits for the copies, short of
+  /// room on its disk: a mover slower than any level, so that a test sees
+  /// that wait however loaded the machine is.
+  WhenWaited,
+};
+
 /// A second folder a slide search moves its old levels to (decision 0050),
 /// on another disk (a network share, say), so that the disk the search
 /// works on keeps its room for the levels being made. Only what the search
@@ -275,6 +291,10 @@ struct SlideOffload {
   /// A/B and test switch: the copies held to this many bytes a second, as
   /// over a slow network (0: as fast as they go).
   std::uint64_t bytesPerSecond = 0;
+  /// Test switch: when the copies are made, beside the levels. The tests
+  /// that look for levels moved, or for the wait between two levels, must
+  /// not depend on how fast the mover's thread runs beside the search's.
+  OffloadPace pace = OffloadPace::Free;
   /// A/B and test switches: the reads of the files there held to this many
   /// bytes a second, one link for every thread (0: as fast as they go), and
   /// each read waiting this many milliseconds more, a network's round trip

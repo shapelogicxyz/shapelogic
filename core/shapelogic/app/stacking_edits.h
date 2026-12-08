@@ -66,25 +66,30 @@ class StackingEdits {
   /// the original (cb_DiskList).
   Result<void> setDiscSize(Id shape, unsigned int size);
   /// The board a problem stands on (Set Start/Goal Rods: cb_ShapeToResult's
-  /// stacking branch); its stacks get the board's rods.
+  /// stacking branch); its stacks get the board's rods, and it loses its
+  /// solutions (the original kept them).
   Result<void> setProblemRodSet(Id problem, Id rodSet);
   /// Puts a copy of a disc on top of a rod of the start (goal false) or
   /// the goal (cb_AddShapeToProblem: placeOneDisk): the next copy not on
   /// that stacking, one more copy when every copy is; the rules are not
   /// enforced (setupError tells what breaks them). `rod` is a place of the
-  /// problem's stack map (the pocket column is the last).
+  /// problem's stack map (the pocket column is the last). The problem loses
+  /// its solutions.
   Result<void> placeDisc(Id problem, Id shape, unsigned int rod, bool goal);
   /// Puts a copy of every disc on a rod, largest first
   /// (cb_AddAllShapesToProblem); what was placed before a refusal stays.
+  /// The problem loses its solutions when any went.
   Result<DiscsPlaced> placeAllDiscs(Id problem, unsigned int rod, bool goal);
   /// Takes the disc at place `index` (from the bottom) of a rod off both
-  /// stackings, one copy fewer (cb_RemoveShapeFromProblem).
+  /// stackings, one copy fewer (cb_RemoveShapeFromProblem); the problem
+  /// loses its solutions.
   Result<void> removeDisc(Id problem, bool goal, unsigned int rod, unsigned int index);
   /// Empties the start's or the goal's rods; the counts stay, and the
   /// problem loses its solutions (cb_RemoveAllShapesFromProblem).
   Result<void> clearStacks(Id problem, bool goal);
   /// Swaps the disc at place `index` (from the bottom) with the one above
   /// (+1) or below (-1) it (cb_ProbShapeExchange); returns its new place.
+  /// The problem loses its solutions (the original kept them).
   Result<unsigned int> moveDisc(Id problem, bool goal, unsigned int rod, unsigned int index,
                                 int delta);
   /// Makes a position of `problem`'s discs its start (goal false) or its

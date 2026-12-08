@@ -181,7 +181,8 @@ Result<std::uint64_t> offloadCopy(const std::filesystem::path& from,
   return size;
 }
 
-OffloadMover::OffloadMover(std::uint64_t bytesPerSecond) : rate_(bytesPerSecond) {}
+OffloadMover::OffloadMover(std::uint64_t bytesPerSecond, bool onlyWhenWaited)
+    : rate_(bytesPerSecond), onlyWhenWaited_(onlyWhenWaited) {}
 
 OffloadMover::~OffloadMover() {
   {
@@ -258,7 +259,13 @@ bool OffloadMover::waitDone(const StopToken& stop) {
     if (stop.stopRequested()) {
       return false;
     }
+    waiting_++;
+    if (onlyWhenWaited_) {
+      // the thread may begin a copy now
+      cv_.notify_all();
+    }
     cv_.wait_for(lock, std::chrono::milliseconds(100));
+    waiting_--;
   }
 }
 
@@ -284,7 +291,10 @@ std::optional<std::uint64_t> OffloadMover::lastFree() const {
 void OffloadMover::main() {
   std::unique_lock<std::mutex> lock(m_);
   for (;;) {
-    cv_.wait(lock, [this] { return quit_ || !queue_.empty() || !removes_.empty(); });
+    cv_.wait(lock, [this] {
+      return quit_ || !removes_.empty() ||
+             (!queue_.empty() && (!onlyWhenWaited_ || waiting_ > 0));
+    });
     if (quit_) {
       return;
     }

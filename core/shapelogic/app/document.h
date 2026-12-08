@@ -783,8 +783,10 @@ class Document {
 
   /// Takes saved assemblies apart afterwards (solution.analyse) on a thread
   /// of its own. Refused while the problem is being solved or analysed,
-  /// for grids without a take-apart (sliding and stacking puzzles), and
-  /// when there is nothing to take apart. While it lasts the document is
+  /// for grids without a take-apart (sliding and stacking puzzles), for a
+  /// problem without a result shape (InvalidArgument: a file may keep
+  /// solutions without one), and when there is nothing to take apart.
+  /// While it lasts the document is
   /// frozen as while solving (decision 0011); its results go in at poll()
   /// once it has ended. Returns the number of assemblies to take apart.
   /// With any, it records an undo step as a run does, "Take apart P1"

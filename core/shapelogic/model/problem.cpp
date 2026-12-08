@@ -40,6 +40,20 @@ void swapStackIds(stacking::StackMap& map, unsigned int a, unsigned int b) {
   }
 }
 
+// Whether an assembly places any of its pieces from `from` up to `to`
+// (not included): a part's copies are slots in a row, and a solution that
+// places one past a lowered maximum no longer fits the problem. Every slot
+// is asked, not only the last: a solution places a part's first copies,
+// so one with two of six placed has its last slot free.
+bool placesAny(const Assembly& assembly, unsigned int from, unsigned int to) {
+  for (unsigned int i = from; i < to; i++) {
+    if (assembly.isPlaced(i)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 }  // namespace
 
 Problem Problem::copyDefinition() const {
@@ -113,9 +127,11 @@ void Problem::clearGoal() {
 
 void Problem::removeShape(unsigned int idx) {
   if (result_ == idx) {
+    // the solutions are placements in the result: without it no
+    // take-apart, playback or export can read them (kept, they made
+    // analyseStart fail an assertion)
     editProblem();
-    result_ = kNoShape;
-    slideMarks_.clear();
+    clearResult();
   }
 
   if (goal_ == idx) {
@@ -266,7 +282,7 @@ void Problem::setShapeMaximumUnchecked(unsigned int shape, unsigned int count) {
 
         std::size_t s = 0;
         while (s < solutions_.size()) {
-          if (solutions_[s].getAssembly().isPlaced(pieceIdx)) {
+          if (placesAny(solutions_[s].getAssembly(), pieceIdx, pieceIdx + part.max)) {
             eraseSolution(s);
           } else {
             solutions_[s].removePieces(pieceIdx, part.max);
@@ -293,7 +309,7 @@ void Problem::setShapeMaximumUnchecked(unsigned int shape, unsigned int count) {
 
         std::size_t s = 0;
         while (s < solutions_.size()) {
-          if (solutions_[s].getAssembly().isPlaced(pieceIdx + part.max - 1)) {
+          if (placesAny(solutions_[s].getAssembly(), pieceIdx + count, pieceIdx + part.max)) {
             eraseSolution(s);
           } else {
             solutions_[s].removePieces(pieceIdx + count, part.max - count);

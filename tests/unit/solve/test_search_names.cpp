@@ -451,6 +451,7 @@ TEST_CASE("search names: every option of the naming list changes a search's name
   other.offload.maxPercent = 40;
   other.offload.minFree = 1000000;
   other.offload.bytesPerSecond = 1000000;
+  other.offload.pace = sliding::OffloadPace::WhenWaited;
   other.offload.sameDiskOk = true;
   other.offload.whenFull = true;
   other.offload.readBytesPerSecond = 1000000;

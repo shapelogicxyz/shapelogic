@@ -2847,9 +2847,7 @@ class LevelSearch {
           if (!offloadFolderMade()) {
             return;
           }
-          if (!mover_) {
-            mover_ = std::make_unique<OffloadMover>(search_.offload.bytesPerSecond);
-          }
+          makeMover();
           const std::uint64_t id = nextJob_++;
           const std::filesystem::path to = offloadPlace_ / set->path().filename();
           moving_.emplace(set.get(), id);
@@ -2989,9 +2987,7 @@ class LevelSearch {
           std::error_code ec;
           std::filesystem::remove(file, ec);
         } else {
-          if (!mover_) {
-            mover_ = std::make_unique<OffloadMover>(search_.offload.bytesPerSecond);
-          }
+          makeMover();
           mover_->remove(file);
         }
       }
@@ -3078,15 +3074,29 @@ class LevelSearch {
       if (!offloadRoom(set->bytes()) || !offloadFolderMade()) {
         return;
       }
-      if (!mover_) {
-        mover_ = std::make_unique<OffloadMover>(search_.offload.bytesPerSecond);
-      }
+      makeMover();
       const std::uint64_t id = nextJob_++;
       const std::filesystem::path to = offloadPlace_ / set->path().filename();
       moving_.emplace(set.get(), id);
       jobs_.emplace(id, OffloadJob{set, to, set});
       mover_->add({id, set->path(), to, set->bytes()});
       coming += set->bytes();
+    }
+  }
+
+  // The mover, made with the first copy or delete it is handed.
+  void makeMover() {
+    if (!mover_) {
+      mover_ = std::make_unique<OffloadMover>(
+          search_.offload.bytesPerSecond, search_.offload.pace == OffloadPace::WhenWaited);
+    }
+  }
+
+  // SlideOffload::pace's EachLevel (a test switch): every copy handed to
+  // the mover done, and in its level's place, before the next level.
+  void offloadDrain() {
+    while (mover_ && mover_->waitDone(search_.stop)) {
+      (void)offloadCommit();
     }
   }
 
@@ -3918,6 +3928,9 @@ class LevelSearch {
       if (!offloadPlace_.empty()) {
         (void)offloadCommit();
         offloadQueue();
+        if (search_.offload.pace == OffloadPace::EachLevel) {
+          offloadDrain();
+        }
       }
       // (a search carried on with levels there may have none of its own)
       offloadSweep();

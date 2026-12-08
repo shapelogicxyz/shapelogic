@@ -709,10 +709,14 @@ TEST_CASE("stacking document: a position becomes the start or the goal", "[app][
                 [q](Document& x) { return StackingEdits(x).setStacks(q, false, Stacks{}); });
 }
 
-// Which edits drop a problem's solutions follows each callback: new rules
-// (cb_RodField) and an emptied stacking (changeProblem) do; a disc's size,
-// a disc moved and a board chosen do not.
-TEST_CASE("stacking document: what drops the solutions follows the GUI", "[app][stacking]") {
+// Which edits drop a problem's solutions: every edit of its start, goal or
+// board (a disc moved, placed or taken off, a board chosen, an emptied
+// stacking, a position saved) and new rules of its rod set; a disc's size
+// does not, as in the original (decision 0015, amended 2026-12-07: the
+// original kept them on a disc moved, placed or taken off and a board
+// chosen, a path for a start and goal the problem no longer had).
+TEST_CASE("stacking document: an edit of the stacks or the board drops the solutions",
+          "[app][stacking]") {
   const ScratchDir work("document_stacking");
   Document d = openFixture("stacking/stack_two_boards.xmpuzzle");
   const Id hanoi = d.rodSetIds()[0];
@@ -722,35 +726,77 @@ TEST_CASE("stacking document: what drops the solutions follows the GUI", "[app][
     REQUIRE(d.solveStart(p, findSolutions(work.path())).has_value());
     REQUIRE(d.solveWait(p).has_value());
   }
+  (void)d.poll();
   const auto saved = [&d](unsigned int problem) {
     return d.puzzle().getProblem(problem).getNumberOfSavedSolutions();
   };
+  const auto state = [&d](unsigned int problem) {
+    return d.puzzle().getProblem(problem).getSolveState();
+  };
   REQUIRE(saved(0) == 1);
   REQUIRE(saved(1) == 1);
+  REQUIRE(state(0) == ProblemState::Solved);
 
   REQUIRE(StackingEdits(d).setDiscSize(d.shapeIds()[2], 2).has_value());
   CHECK(saved(0) == 1);
-  REQUIRE(StackingEdits(d).moveDisc(p1, false, 0, 0, 1).has_value());
-  CHECK(saved(0) == 1);
-  REQUIRE(StackingEdits(d).setProblemRodSet(p2, hanoi).has_value());
-  CHECK(saved(1) == 1);
   REQUIRE(d.undo().has_value());
-  REQUIRE(d.undo().has_value());
-  REQUIRE(d.undo().has_value());
+
+  // each edit drops the edited problem's solution, leaves it unsolved and
+  // says so (solutions changed); undo gives the solution back, byte for
+  // byte, the other problem keeps its own throughout
+  const auto drops = [&](const char* what, unsigned int problem, auto&& edit) {
+    INFO(what);
+    const Id id = d.problemIds()[problem];
+    const test::DocState before = test::state(d);
+    REQUIRE(edit(d).has_value());
+    CHECK(saved(problem) == 0);
+    CHECK(state(problem) == ProblemState::Unsolved);
+    CHECK((d.lastChange().what & kChangeSolutions) != 0);
+    CHECK(d.lastChange().problems == std::vector<Id>{id});
+    CHECK(saved(1 - problem) == 1);
+    REQUIRE(d.undo().has_value());
+    CHECK(test::state(d) == before);
+    CHECK(saved(problem) == 1);
+    CHECK(state(problem) == ProblemState::Solved);
+  };
+  drops("a start disc moved", 0, [p1](Document& x) {
+    return StackingEdits(x).moveDisc(p1, false, 0, 0, 1);
+  });
+  drops("a goal disc moved", 0, [p1](Document& x) {
+    return StackingEdits(x).moveDisc(p1, true, 1, 2, -1);
+  });
+  drops("another board", 1, [p2, hanoi](Document& x) {
+    return StackingEdits(x).setProblemRodSet(p2, hanoi);
+  });
+  drops("a disc placed", 0, [&d, p1](Document& x) {
+    return StackingEdits(x).placeDisc(p1, d.shapeIds()[2], 2, false);
+  });
+  drops("every disc placed", 0, [p1](Document& x) {
+    return StackingEdits(x).placeAllDiscs(p1, 2, true);
+  });
+  drops("a disc taken off", 0, [p1](Document& x) {
+    return StackingEdits(x).removeDisc(p1, false, 0, 2);
+  });
+  drops("the start emptied", 0, [p1](Document& x) {
+    return StackingEdits(x).clearStacks(p1, false);
+  });
 
   // new rules: the problems on the rod set lose theirs, the others keep them
   stacking::RodSet four = d.puzzle().getRodSet(0);
   four.rodCount = 4;
   REQUIRE(StackingEdits(d).setRodSetRules(hanoi, four).has_value());
   CHECK(saved(0) == 0);
-  CHECK(d.puzzle().getProblem(0).getSolveState() == ProblemState::Unsolved);
+  CHECK(state(0) == ProblemState::Unsolved);
   CHECK(saved(1) == 1);
   CHECK(d.lastChange().problems == std::vector<Id>{p1});
   REQUIRE(d.undo().has_value());
   CHECK(saved(0) == 1);
 
-  REQUIRE(StackingEdits(d).clearStacks(p1, false).has_value());
-  CHECK(saved(0) == 0);
+  // a refused placement drops nothing and leaves no step
+  test::refused(d, Errc::InvalidArgument, [p1](Document& x) {
+    return StackingEdits(x).placeDisc(p1, x.shapeIds()[2], 9, false);
+  });
+  CHECK(saved(0) == 1);
 }
 
 // What the GUI's Problems tab did with its brick buttons on a stacking

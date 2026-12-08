@@ -190,6 +190,8 @@ Rules (decisions 0014, 0015, 0021, 0027, 0042, 0044, 0045, 0056):
 - A tilted problem's other tilts (`Problem::otherTilts`) are solutions to the
   model: dropped with them (`removeAllSolutions`, any edit of the problem),
   renumbered with the pieces, not copied by `copyWithoutSolutions`.
+- Solutions are placements in the result: removing its shape drops them, and a
+  lower maximum drops those that place any copy past it (`problem.cpp`).
 
 ## io
 

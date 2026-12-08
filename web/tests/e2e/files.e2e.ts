@@ -625,18 +625,21 @@ test('the question lists what changed, the lost first; undone: no question, or i
       'title',
       'Throw the unsaved changes away, with 2 solutions found and the rest listed under “Lost if you don’t save”',
     );
-    // axe-core finds nothing wrong in the question; in the dark theme in its
-    // list (the shared buttons' white on light red and light blue is below
-    // 4.5:1 there, in every dialog)
-    for (const [theme, part] of [
-      ['light', '#discard .cfm'],
-      ['dark', '#discard .cb'],
-    ] as const) {
+    // axe-core finds nothing wrong in the question, its buttons too, in
+    // either theme (the shared buttons' fills under white text, Don't Save's
+    // red and Save's blue, are the same in both: the dark theme's lighter
+    // accent and danger left them below 4.5:1, in every dialog)
+    for (const theme of ['light', 'dark'] as const) {
       await page.evaluate((t) => {
         document.documentElement.dataset.theme = t;
       }, theme);
+      await expect(ask.locator('.btn.danger')).toBeVisible();
+      await expect(ask.locator('.btn.pri')).toBeVisible();
       // (legacy mode: axe runs in the page; its other mode opens a page, which Electron refuses)
-      const axe = await new AxeBuilder({ page }).setLegacyMode(true).include(part).analyze();
+      const axe = await new AxeBuilder({ page })
+        .setLegacyMode(true)
+        .include('#discard .cfm')
+        .analyze();
       expect(axe.violations.map((v) => `${theme}: ${v.id}: ${v.help}`)).toEqual([]);
     }
     await page.evaluate(() => {

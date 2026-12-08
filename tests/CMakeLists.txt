@@ -94,7 +94,9 @@ sl_test_timeout(300 contract)
 # The shapelogic_cli command line: burrTxt's option rules, the refusals, --save, -a, -x.
 add_test(NAME cli COMMAND Python3::Interpreter tests/cli/test_cli.py
          --cli $<TARGET_FILE:shapelogic_cli> WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
-sl_test_timeout(120 cli)
+# its test functions side by side: 14 s alone, 58 s beside the quick unit
+# shards (Debug, 2026-12-07; in turn it was 40 s and 150 s)
+sl_test_timeout(180 cli)
 
 # The regression suite's fast tier (tests/regression): this build's CLI
 # against the recorded answers. The other tiers and the text runs are the

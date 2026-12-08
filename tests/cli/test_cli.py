@@ -7,6 +7,10 @@ What it prints is compared with the recorded runs by the regression suite
 option rules and exit codes, sliding and stacking puzzles solved with their
 options, and --save followed by -a and -x.
 
+The test_* functions run side by side, each with search folders of its own
+(cli_env), and each prints its time as it ends: a run cut short by ctest's
+time limit shows which ones finished and how long they took.
+
     python3 tests/cli/test_cli.py --cli build/dev/cli/shapelogic_cli
 """
 
@@ -19,6 +23,11 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
+import time
+import traceback
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
@@ -27,25 +36,50 @@ CUBE = PUZZLES / "CubeInCage.xmpuzzle"  # 96 assemblies, 1 solution (level 4.9.3
 
 CLI: Path = Path()
 failures: list[str] = []
-
+failures_lock = threading.Lock()
 
 # search folders of this run's own, never the user's cache: the suites run
 # side by side, and two solves of one problem cannot work in the same
-# folders (decision 0035)
+# folders (decision 0035). The test functions run side by side too, so each
+# has a folder of its own in FOLDERS (own_folder), set by run_test.
 FOLDERS = tempfile.TemporaryDirectory(prefix="sl_cli_")
-ENV = {**os.environ, "SHAPELOGIC_SLIDE_DIR": str(Path(FOLDERS.name) / "sliding"),
-       "SHAPELOGIC_PANEX_DIR": str(Path(FOLDERS.name) / "panex")}
+running = threading.local()
+
+
+def own_folder() -> Path:
+    """The running test function's folder: its search folders and its offload folder."""
+    folder: Path = running.folder
+    return folder
+
+
+def cli_env() -> dict[str, str]:
+    """The CLI's environment for the running test function: its own search folders."""
+    return {**os.environ, "SHAPELOGIC_SLIDE_DIR": str(own_folder() / "sliding"),
+            "SHAPELOGIC_PANEX_DIR": str(own_folder() / "panex")}
+
+
+def slide_files() -> list[tuple[str, int, int]]:
+    """The files in the running test function's sliding search folder: name, size, time."""
+    slides = own_folder() / "sliding"
+    return sorted((str(p.relative_to(slides)), p.stat().st_size, p.stat().st_mtime_ns)
+                  for p in slides.rglob("*") if p.is_file())
+
+
+def files_in(folder: Path) -> list[str]:
+    """The files under a folder, by their paths in it."""
+    return sorted(str(p.relative_to(folder)) for p in folder.rglob("*") if p.is_file())
 
 
 def run(*args: str | Path, timeout: float = 300) -> subprocess.CompletedProcess:
     return subprocess.run([str(CLI), *map(str, args)], capture_output=True, text=True, timeout=timeout,
-                          check=False, env=ENV)
+                          check=False, env=cli_env())
 
 
 def check(name: str, cond: bool, detail: str = "") -> None:
     if not cond:
-        failures.append(f"{name}: {detail}")
-        print(f"FAIL {name}  {detail}")
+        with failures_lock:
+            failures.append(f"{name}: {detail}")
+            print(f"FAIL {name}  {detail}", flush=True)
 
 
 def test_help_and_mistakes() -> None:
@@ -92,7 +126,7 @@ def test_help_and_mistakes() -> None:
     check("--panex-dir on a brick puzzle", r.returncode == 0, f"{r.returncode} {r.stderr!r}")
     for name in ("SHAPELOGIC_SLIDE_DISK_GB", "SHAPELOGIC_PANEX_DISK_GB"):
         r = subprocess.run([str(CLI), "-q", str(CUBE)], capture_output=True, text=True, timeout=300,
-                           check=False, env={**ENV, name: "-1"})
+                           check=False, env={**cli_env(), name: "-1"})
         check(f"{name}=-1 refused", r.returncode == 2 and f'{name} is "-1"' in r.stderr,
               f"{r.returncode} {r.stderr!r}")
     r = run("-t", "x", CUBE)
@@ -206,6 +240,12 @@ def test_sliding() -> None:
     r = run("--slide-max-depth", "5", CUBE)
     check("--slide-max-depth on a brick puzzle", r.returncode == 2 and
           "--slide-max-depth is for sliding puzzles; this is a brick puzzle" in r.stderr, r.stderr)
+
+
+def test_sliding_window() -> None:
+    """A window of levels: the two ends meet, the path made of two halves; stopped, carried on; a window of 2."""
+    slider = PUZZLES / "test_sliding_solver.xmpuzzle"
+    nested = PUZZLES / "sliding" / "test_sliding_nested.xmpuzzle"
     # a window of levels: the two ends meet after the path's 47 moves, and
     # the path is made of two halves, each traced as its own search
     whole = run("-d", "-p", "--nested-slides", nested)
@@ -289,21 +329,22 @@ def test_sliding() -> None:
     r = run("--slide-window", "3", CUBE)
     check("--slide-window on a brick puzzle", r.returncode == 2 and
           "--slide-window is for sliding puzzles; this is a brick puzzle" in r.stderr, r.stderr)
+
+
+def test_sliding_window_from_saved() -> None:
+    """A saved search that keeps every level carried on with a window of levels, kept or deleted."""
+    nested = PUZZLES / "sliding" / "test_sliding_nested.xmpuzzle"
     # a saved search that keeps every level, carried on with a window of
     # levels from where it stopped: with --slide-keep-saved it is left as it
     # is, every file of it (without, the search made from it deletes it
     # once it no longer needs it: below)
-    slides = Path(ENV["SHAPELOGIC_SLIDE_DIR"])
-
-    def files() -> list[tuple[str, int, int]]:
-        return sorted((str(p.relative_to(slides)), p.stat().st_size, p.stat().st_mtime_ns)
-                      for p in slides.rglob("*") if p.is_file())
+    slides = own_folder() / "sliding"
 
     r = run("--json", "--nested-slides", "--slide-max-depth", "20", nested)
     j = json.loads(r.stdout) if r.returncode == 0 else {}
     check("saved to 20, every level kept", j.get("cut") == 1 and j.get("saved") is True,
           f"{r.returncode} {r.stdout!r}")
-    kept = files()
+    kept = slide_files()
     r = run("-d", "--nested-slides", "--slide-trace", "--slide-window", "3", "--slide-window-from-saved",
             "--slide-keep-saved", nested)
     check("--slide-window-from-saved", r.returncode == 0 and "level: 47" in r.stdout and
@@ -313,7 +354,7 @@ def test_sliding() -> None:
           "is carried on with a window of 3 levels in " in r.stderr and
           "the start end 10 moves deep, the goal end 10" in r.stderr and
           "INFO: Carried on the saved search in " in r.stderr and
-          "INFO: The two halves of the path are joined: 47 moves" in r.stderr and files() == kept,
+          "INFO: The two halves of the path are joined: 47 moves" in r.stderr and slide_files() == kept,
           f"{r.returncode} {r.stdout[-300:]!r} {r.stderr[-300:]!r}")
     # stopped with the window, the same command carries the window's own on
     r = run("--json", "--nested-slides", "--slide-window", "3", "--slide-window-from-saved",
@@ -327,7 +368,7 @@ def test_sliding() -> None:
     check("--slide-window-from-saved, carried on", j.get("dotlevel") == "47" and j.get("solutions") == 1 and
           "fromSaved" not in j and "freed" not in j and
           "INFO: Carried on the saved search in " in r.stderr and
-          files() == kept, f"{r.returncode} {r.stdout!r}")
+          slide_files() == kept, f"{r.returncode} {r.stdout!r}")
     # without --slide-keep-saved (stage 6b): the search made from it deletes
     # it once each of its ends has made a level, and says what that freed
     # (the levels it holds links to are its own from then on); the path is
@@ -342,20 +383,20 @@ def test_sliding() -> None:
           freed[0].get("folder") == str(slides / Path(kept[0][0]).parent) and
           0 < freed[0].get("bytes", 0) < full_bytes and "why" not in freed[0] and
           "deletes it once it no longer needs it" in r.stderr and
-          ", which kept every level, is deleted (" in r.stderr and files() == [],
+          ", which kept every level, is deleted (" in r.stderr and slide_files() == [],
           f"{r.returncode} {r.stdout!r} {r.stderr[-600:]!r}")
     r = run("--json", "--nested-slides", "--slide-max-depth", "20", nested)
-    check("saved to 20 again", r.returncode == 0 and files() != [], f"{r.returncode} {r.stdout!r}")
+    check("saved to 20 again", r.returncode == 0 and slide_files() != [], f"{r.returncode} {r.stdout!r}")
     # the saved search that keeps every level goes on as ever
     r = run("--json", "--nested-slides", "--slide-trace", nested)
     check("every level kept, carried on after", r.returncode == 0 and
           json.loads(r.stdout).get("dotlevel") == "47" and "INFO: Carried on the saved search in " in r.stderr and
-          files() == [], f"{r.returncode} {r.stdout!r}")
+          slide_files() == [], f"{r.returncode} {r.stdout!r}")
     # nothing saved to carry on: refused, nothing searched
     r = run("-d", "--nested-slides", "--slide-window", "3", "--slide-window-from-saved", nested)
     check("--slide-window-from-saved with nothing saved", r.returncode == 1 and "level:" not in r.stdout and
           "shapelogic_cli: --slide-window-from-saved: There is no saved search of this start" in r.stderr and
-          files() == [], f"{r.returncode} {r.stdout!r} {r.stderr!r}")
+          slide_files() == [], f"{r.returncode} {r.stdout!r} {r.stderr!r}")
     for args, text in ((["--slide-window-from-saved"], "--slide-window-from-saved needs --slide-window N"),
                        (["--slide-window", "3", "--slide-window-from-saved", "--restart"],
                         "--slide-window-from-saved carries a saved search on, and --restart throws")):
@@ -364,6 +405,11 @@ def test_sliding() -> None:
     r = run("--slide-window-from-saved", CUBE)
     check("--slide-window-from-saved on a brick puzzle", r.returncode == 2 and
           "--slide-window-from-saved is for sliding puzzles; this is a brick puzzle" in r.stderr, r.stderr)
+
+
+def test_sliding_ranked_and_relaxed() -> None:
+    """Ranked keys and the relaxed puzzle on a board without cells: the same path, named apart."""
+    nested = PUZZLES / "sliding" / "test_sliding_nested.xmpuzzle"
     # ranked keys: the fixture is no board of grid cells, so its search runs
     # in its own keys, says why, and comes to the same path; its search is
     # named apart (asked for, ranked keys name it), so nothing is carried on
@@ -385,7 +431,7 @@ def test_sliding() -> None:
           r.stdout)
     r = run("--json", "--nested-slides", "--slide-trace", "--slide-ranked", nested)
     check("--slide-ranked, carried on", r.returncode == 0 and json.loads(r.stdout).get("dotlevel") == "47" and
-          "INFO: Carried on the saved search in " in r.stderr and files() == [], r.stdout)
+          "INFO: Carried on the saved search in " in r.stderr and slide_files() == [], r.stdout)
     r = run("--slide-ranked", CUBE)
     check("--slide-ranked on a brick puzzle", r.returncode == 2 and
           "--slide-ranked is for sliding puzzles; this is a brick puzzle" in r.stderr, r.stderr)
@@ -417,10 +463,15 @@ def test_sliding() -> None:
           r.stdout)
     r = run("--json", "--nested-slides", "--slide-trace", "--slide-relaxed", nested)
     check("--slide-relaxed, carried on", r.returncode == 0 and json.loads(r.stdout).get("dotlevel") == "47" and
-          "INFO: Carried on the saved search in " in r.stderr and files() == [], r.stdout)
+          "INFO: Carried on the saved search in " in r.stderr and slide_files() == [], r.stdout)
     r = run("--slide-relaxed", CUBE)
     check("--slide-relaxed on a brick puzzle", r.returncode == 2 and
           "--slide-relaxed is for sliding puzzles; this is a brick puzzle" in r.stderr, r.stderr)
+
+
+def test_sliding_parts() -> None:
+    """Levels made in parts and with little memory: the same levels, one saved search whatever the parts."""
+    nested = PUZZLES / "sliding" / "test_sliding_nested.xmpuzzle"
     # levels made in parts: the same levels, traced with their passes, and
     # the same path; with a memory of 1 MB the levels go to the disk, and the
     # log tells what the making of a level took there; one saved search
@@ -438,7 +489,7 @@ def test_sliding() -> None:
           level_lines(r.stderr) == level_lines(whole.stderr) and lines[-1].endswith(", parts 4") and
           all(", parts " in line for line in lines) and ", parts " not in whole.stderr and
           "of the disk at its most, in 4 parts; the next may take " in r.stderr and
-          " in 4 parts (" in r.stderr and files() == [], f"{r.returncode} {r.stdout!r} {r.stderr[-300:]!r}")
+          " in 4 parts (" in r.stderr and slide_files() == [], f"{r.returncode} {r.stdout!r} {r.stderr[-300:]!r}")
     r = run("--json", "--nested-slides", "--slide-trace", "--slide-parts", "4", "--slide-max-depth", "20",
             nested)
     j = json.loads(r.stdout) if r.returncode == 0 else {}
@@ -453,7 +504,7 @@ def test_sliding() -> None:
     check("--slide-parts 0, carried on", r.returncode == 0 and
           json.loads(r.stdout).get("dotlevel") == "47" and
           "INFO: Carried on the saved search in " in r.stderr and ", parts " not in r.stderr and
-          level_lines(r.stderr) == level_lines(whole.stderr)[30:] and files() == [],
+          level_lines(r.stderr) == level_lines(whole.stderr)[30:] and slide_files() == [],
           f"{r.returncode} {r.stdout!r}")
     # left to the disk by default: with room, the same levels as made at
     # once asked for by number, and nothing said of parts
@@ -461,7 +512,7 @@ def test_sliding() -> None:
     check("--slide-parts 1, as the default with room", r.returncode == 0 and
           json.loads(r.stdout).get("dotlevel") == "47" and ", parts " not in r.stderr and
           "parts: the disk is tight" not in r.stderr and "parts: the disk is tight" not in whole.stderr and
-          level_lines(r.stderr) == level_lines(whole.stderr) and files() == [],
+          level_lines(r.stderr) == level_lines(whole.stderr) and slide_files() == [],
           f"{r.returncode} {r.stdout!r}")
     r = run("--help", "sliding")
     check("help: parts left to the disk by default", "0, the\n          default, leaves it to the disk" in r.stdout,
@@ -476,6 +527,11 @@ def test_sliding() -> None:
         r = run(option, value, CUBE)
         check(f"{option} on a brick puzzle", r.returncode == 2 and
               f"{option} is for sliding puzzles; this is a brick puzzle" in r.stderr, r.stderr)
+
+
+def test_sliding_relaxed_board() -> None:
+    """A board of cells whose relaxed puzzle is a move short: --slide-relaxed, --slide-efficiency, carried on."""
+    nested = PUZZLES / "sliding" / "test_sliding_nested.xmpuzzle"
     # a board of grid cells made by hand whose relaxed puzzle is a move short
     # of the board (a cup leaves a small piece at a stop the heart cannot
     # take): the relaxed path of 2 moves replayed as the board's 3, the move
@@ -516,7 +572,7 @@ def test_sliding() -> None:
     check("--slide-efficiency without nested slides", r.returncode == 0 and "relaxed" not in j and
           same == plain_j, r.stdout)
     with tempfile.TemporaryDirectory() as tmp:
-        env = {**ENV, "SHAPELOGIC_SLIDE_DIR": tmp}
+        env = {**cli_env(), "SHAPELOGIC_SLIDE_DIR": tmp}
         r = subprocess.run([str(CLI), "-d", "--nested-slides", "--optimized-paths",
                             "--slide-efficiency", "--slide-window-from-saved", str(heart)],
                            capture_output=True, text=True, timeout=300, env=env)
@@ -646,6 +702,12 @@ def test_sliding() -> None:
               "level and which the search made from it no longer needs, is deleted\n" in r.stdout and
               folders() == {},
               f"{r.returncode} {r.stdout!r} {r.stderr[-600:]!r}")
+
+
+def test_sliding_ranked_board() -> None:
+    """Stage 11: the board saved in ranked keys by default, or in the keys of before."""
+    nested = PUZZLES / "sliding" / "test_sliding_nested.xmpuzzle"
+    heart = PUZZLES / "sliding" / "slide_relaxed_heart.xmpuzzle"
     # (stage 11) The same board saved by default: a search with nested slides
     # on a grid, from both ends of a board of cells, is keyed by rank
     # (--slide-trace's "key:" line), under the name --slide-ranked gives it;
@@ -654,12 +716,12 @@ def test_sliding() -> None:
     # check tells is the levels' bytes alone, each level's line says "in one
     # pass", and the path, the lines and the deletion are as above.
     with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as tmp_packed:
-        env = {**ENV, "SHAPELOGIC_SLIDE_DIR": tmp}
+        env = {**cli_env(), "SHAPELOGIC_SLIDE_DIR": tmp}
 
         def ranked(*args: str, into: str = tmp) -> subprocess.CompletedProcess[str]:
             return subprocess.run([str(CLI), "--json", "--nested-slides", "--optimized-paths", *args,
                                    str(heart)], capture_output=True, text=True, timeout=300,
-                                  env={**ENV, "SHAPELOGIC_SLIDE_DIR": into})
+                                  env={**cli_env(), "SHAPELOGIC_SLIDE_DIR": into})
 
         def names(folder: str) -> list[str]:
             return sorted(d.name for d in Path(folder).iterdir() if d.is_dir())
@@ -708,6 +770,12 @@ def test_sliding() -> None:
               f"{r.returncode} {r.stdout!r} {r.stderr[-800:]!r}")
     check("--slide-packed-keys in the help",
           "--slide-packed-keys  with --optimized-paths" in run("-h", "sliding").stdout)
+
+
+def test_sliding_switch() -> None:
+    """The switch into the relaxed puzzle's search: its lines, --slide-carry-check, --slide-keep-saved, --slide-free-disk."""
+    nested = PUZZLES / "sliding" / "test_sliding_nested.xmpuzzle"
+    heart = PUZZLES / "sliding" / "slide_relaxed_heart.xmpuzzle"
     # (stage 6) the switch's lines: a deeper board of cells (the unit tests'
     # deep cell board, 10 moves), saved 3 moves deep at each end, carried on
     # as the relaxed puzzle's from move 6 and a level more at each end: the
@@ -725,7 +793,7 @@ def test_sliding() -> None:
                                        for p in (False, True)):
         if True:
             with tempfile.TemporaryDirectory() as tmp:
-                env = {**ENV, "SHAPELOGIC_SLIDE_DIR": tmp}
+                env = {**cli_env(), "SHAPELOGIC_SLIDE_DIR": tmp}
 
                 def deep(*args: str) -> subprocess.CompletedProcess[str]:
                     return subprocess.run([str(CLI), "--json" if as_json else "-d", "--nested-slides",
@@ -796,7 +864,7 @@ def test_sliding() -> None:
                           f"{r.returncode} {r.stdout[-300:]!r}")
     # what --slide-carry-check asks for, and what it refuses
     with tempfile.TemporaryDirectory() as tmp:
-        env = {**ENV, "SHAPELOGIC_SLIDE_DIR": tmp}
+        env = {**cli_env(), "SHAPELOGIC_SLIDE_DIR": tmp}
         r = subprocess.run([str(CLI), "-q", "--nested-slides", "--optimized-paths", "--slide-efficiency",
                             "--slide-carry-check", str(heart)], capture_output=True, text=True,
                            timeout=300, env=env)
@@ -838,7 +906,7 @@ def test_sliding() -> None:
     check("--slide-free-disk in the help", "--slide-free-disk\n" in run("-h", "sliding").stdout and
           "the line \"cut:\" says so" in run("-h", "sliding").stdout)
     with tempfile.TemporaryDirectory() as tmp:
-        env = {**ENV, "SHAPELOGIC_SLIDE_DIR": tmp}
+        env = {**cli_env(), "SHAPELOGIC_SLIDE_DIR": tmp}
 
         def roomy(*args: str) -> subprocess.CompletedProcess[str]:
             return subprocess.run([str(CLI), "-d", "--nested-slides", "--slide-grid", "3", *args,
@@ -899,6 +967,13 @@ def test_sliding() -> None:
               "carried on with a window of 3 levels from the saved search in " in r.stdout and
               "level: 10\n" in r.stdout and "cut:" not in r.stdout and not any(Path(tmp).iterdir()),
               f"{r.returncode} {r.stdout!r} {r.stderr[-400:]!r}")
+
+
+def test_sliding_relaxed_from_window() -> None:
+    """--slide-relaxed-from-window: a window of levels saved, switched, carried on to the path."""
+    cells = PUZZLES / "sliding" / "slide_carried_cells.xmpuzzle"
+    nested = PUZZLES / "sliding" / "test_sliding_nested.xmpuzzle"
+    heart = PUZZLES / "sliding" / "slide_relaxed_heart.xmpuzzle"
     # --slide-relaxed-from-window (docs/PLAN_FINISHED/SLIDE-SWITCH-PLAN.md,
     # stage 5): of the switch into the relaxed puzzle's search alone, of
     # sliding puzzles; in the help. The deep cell board (one empty cell)
@@ -927,7 +1002,7 @@ def test_sliding() -> None:
           "--slide-relaxed-from-window\n" in run("-h", "sliding").stdout)
     for packed_keys in (False, True):
         with tempfile.TemporaryDirectory() as tmp:
-            env = {**ENV, "SHAPELOGIC_SLIDE_DIR": tmp}
+            env = {**cli_env(), "SHAPELOGIC_SLIDE_DIR": tmp}
             keys = "in the keys of before" if packed_keys else "in ranked keys"
 
             def windowed(*args: str) -> subprocess.CompletedProcess[str]:
@@ -982,6 +1057,11 @@ def test_sliding() -> None:
                   "are at least 10, and this path has 10: the fewest moves\nlevel: 10\n"
                   in r.stdout and "freed:" not in r.stdout and folders() == [],
                   f"{r.returncode} {r.stdout[-400:]!r} {folders()}")
+
+
+def test_sliding_full_search_switch() -> None:
+    """A full search's disk stop and the switches that carry it on; --slide-wall-extra."""
+    heart = PUZZLES / "sliding" / "slide_relaxed_heart.xmpuzzle"
     # A full search (no optimized paths) with nested slides from both ends
     # (docs/PLAN_FINISHED/SLIDE-SWITCH-PLAN.md, stage 4): its disk stop tells
     # Free Disk and Continue with a window of 4, and no relaxed switch; the
@@ -989,7 +1069,7 @@ def test_sliding() -> None:
     # edge count 0 ("windowEdge"), no "edge:" line.
     nested = PUZZLES / "sliding" / "test_sliding_nested.xmpuzzle"
     with tempfile.TemporaryDirectory() as tmp:
-        env = {**ENV, "SHAPELOGIC_SLIDE_DIR": tmp}
+        env = {**cli_env(), "SHAPELOGIC_SLIDE_DIR": tmp}
 
         def full(*args: str) -> subprocess.CompletedProcess[str]:
             return subprocess.run([str(CLI), "-d", "--nested-slides", *args, str(nested)],
@@ -1038,6 +1118,13 @@ def test_sliding() -> None:
     r = run("-h", "sliding")
     check("--slide-efficiency in the help", "--slide-efficiency\n          Efficiency mode" in r.stdout,
           r.stdout[:200])
+
+
+def test_sliding_more() -> None:
+    """The relaxed meeting, partial nesting, optimized paths, grids, keys and --save."""
+    slider = PUZZLES / "test_sliding_solver.xmpuzzle"
+    nested = PUZZLES / "sliding" / "test_sliding_nested.xmpuzzle"
+    heart = PUZZLES / "sliding" / "slide_relaxed_heart.xmpuzzle"
     # asked for the meeting alone, the relaxed search tells the relaxed
     # puzzle's moves (2), which the board's (3) are no fewer than: said in
     # every line, and in the JSON's "met"
@@ -1064,14 +1151,14 @@ def test_sliding() -> None:
             "--slide-ranked", "--slide-max-depth", "1", heart)
     j = json.loads(r.stdout) if r.returncode == 0 else {}
     check("--slide-relaxed --slide-ranked, stopped", j.get("cut") == 1 and j.get("saved") is True and
-          len({name.split("/")[0] for name, _, _ in files()}) == 1,
-          f"{r.returncode} {r.stdout!r} {files()}")
+          len({name.split("/")[0] for name, _, _ in slide_files()}) == 1,
+          f"{r.returncode} {r.stdout!r} {slide_files()}")
     r = run("--json", "--nested-slides", "--optimized-paths", "--slide-trace", "--slide-relaxed", heart)
     j = json.loads(r.stdout) if r.returncode == 0 else {}
     check("--slide-relaxed carries on the search saved with --slide-ranked too",
           j.get("dotlevel") == "3" and j.get("relaxedMoves") == 2 and
-          "INFO: Carried on the saved search in " in r.stderr and files() == [],
-          f"{r.returncode} {r.stdout!r} {files()}")
+          "INFO: Carried on the saved search in " in r.stderr and slide_files() == [],
+          f"{r.returncode} {r.stdout!r} {slide_files()}")
     r = run("-q", "-d", "--partial-nested", nested)
     check("partially nested", "1 solutions" in r.stdout, r.stdout)
     # optimized paths: a 4x5 tray fits no grid, so every stop is searched;
@@ -1141,12 +1228,9 @@ def test_sliding_offload() -> None:
     carried on without the option; a folder on the search's own disk moves
     nothing; the switches refused where they make no sense; the help."""
     nested = PUZZLES / "sliding" / "test_sliding_nested.xmpuzzle"
-    slides = Path(ENV["SHAPELOGIC_SLIDE_DIR"])
-    off = Path(FOLDERS.name) / "offload"
+    slides = own_folder() / "sliding"
+    off = own_folder() / "offload"
     off.mkdir(exist_ok=True)
-
-    def under(dir_: Path) -> list[str]:
-        return sorted(str(p.relative_to(dir_)) for p in dir_.rglob("*") if p.is_file())
 
     def level_lines(text: str) -> list[str]:
         return [line.split(", disk ")[0] for line in text.splitlines()
@@ -1162,47 +1246,31 @@ def test_sliding_offload() -> None:
     check("--slide-offload-dir", r.returncode == 0 and json.loads(r.stdout).get("dotlevel") == "47" and
           level_lines(r.stderr) == level_lines(whole.stderr) and
           "The path is traced back through " in r.stderr and "Offload folder: " in r.stderr and
-          under(off) == [] and under(slides) == [], f"{r.returncode} {r.stderr[-400:]!r}")
+          files_in(off) == [] and files_in(slides) == [], f"{r.returncode} {r.stderr[-400:]!r}")
     # stopped: its moved levels there, named by the state; carried on without the option
     r = run("--json", *disk, *moved, "--slide-max-depth", "30", nested)
     j = json.loads(r.stdout) if r.returncode == 0 else {}
     states = list(slides.rglob("state.bin"))
     check("--slide-offload-dir, stopped", j.get("cut") == 1 and j.get("saved") is True and
-          len(under(off)) > 0 and all(name.endswith(".keys") for name in under(off)) and
-          len(states) == 1 and states[0].read_bytes()[:8] == b"BTSLSV05", f"{r.stdout!r} {under(off)}")
+          len(files_in(off)) > 0 and all(name.endswith(".keys") for name in files_in(off)) and
+          len(states) == 1 and states[0].read_bytes()[:8] == b"BTSLSV05", f"{r.stdout!r} {files_in(off)}")
     r = run("--json", *disk, nested)
     check("carried on without --slide-offload-dir", r.returncode == 0 and
           json.loads(r.stdout).get("dotlevel") == "47" and
           "INFO: Carried on the saved search in " in r.stderr and
-          level_lines(r.stderr) == level_lines(whole.stderr)[30:] and under(off) == [] and
-          under(slides) == [], f"{r.returncode} {r.stderr[-400:]!r}")
+          level_lines(r.stderr) == level_lines(whole.stderr)[30:] and files_in(off) == [] and
+          files_in(slides) == [], f"{r.returncode} {r.stderr[-400:]!r}")
     # on the search's own disk: nothing moved, said so, the state as ever
     r = run("--json", *disk, "--slide-offload-dir", off, "--slide-max-depth", "30", nested)
     states = list(slides.rglob("state.bin"))
     check("--slide-offload-dir on the same disk", r.returncode == 0 and
           "No levels are moved to the offload folder: " in r.stderr and
-          "is on the disk of the search's folder" in r.stderr and under(off) == [] and
+          "is on the disk of the search's folder" in r.stderr and files_in(off) == [] and
           len(states) == 1 and states[0].read_bytes()[:8] == b"BTSLSV02", r.stderr[-400:])
     r = run("--json", "--nested-slides", "--restart", "--slide-disk-gb", "50", "--slide-disk-percent", "90",
             "--slide-min-free-gb", "1", nested)
     check("--slide-disk-gb, --slide-disk-percent, --slide-min-free-gb", r.returncode == 0 and
           json.loads(r.stdout).get("dotlevel") == "47", f"{r.returncode} {r.stderr[-300:]!r}")
-    # a window of levels on a full disk (decision 0054): stopped, saved,
-    # without --slide-offload-when-full; carried on with it, its older
-    # levels moved there and read there, to the same solution
-    win = ("--json", "--nested-slides", "--slide-window", "3", "--slide-files", "--slide-trace",
-           "--slide-disk-gb", "0.00002")
-    r = run(*win, nested)
-    j = json.loads(r.stdout) if r.returncode == 0 else {}
-    check("a window on a full disk stops", j.get("cut") == 1 and j.get("saved") is True and
-          under(off) == [], f"{r.stdout!r} {r.stderr[-300:]!r}")
-    r = run(*win, *moved, "--slide-offload-when-full", nested)
-    check("--slide-offload-when-full", r.returncode == 0 and
-          json.loads(r.stdout).get("dotlevel") == "47" and
-          "INFO: Carried on the saved search in " in r.stderr and
-          "When the search's disk has no room for the next level, the window's older levels go to " in r.stderr and
-          "Waited " in r.stderr and under(off) == [] and under(slides) == [],
-          f"{r.returncode} {r.stderr[-400:]!r}")
     for args, text in ((["--slide-offload-max-gb", "1"], "need --slide-offload-dir"),
                        (["--slide-offload-mbps", "100"], "need --slide-offload-dir"),
                        (["--slide-offload-when-full"], "need --slide-offload-dir"),
@@ -1227,7 +1295,31 @@ def test_sliding_offload() -> None:
         "--slide-min-free-gb N", "--slide-offload-mbps N", "--slide-offload-same-disk",
         "--slide-files", "--slide-offload-when-full", "--slide-offload-read-mbps N",
         "--slide-offload-latency-ms N")), r.stdout[-300:])
-    check("cleared", under(slides) == [] and under(off) == [], str(under(slides)))
+    check("cleared", files_in(slides) == [] and files_in(off) == [], str(files_in(slides)))
+
+
+def test_sliding_offload_window() -> None:
+    """A window of levels on a full disk (decision 0054): stopped, saved,
+    without --slide-offload-when-full; carried on with it, its older
+    levels moved there and read there, to the same solution."""
+    nested = PUZZLES / "sliding" / "test_sliding_nested.xmpuzzle"
+    slides = own_folder() / "sliding"
+    off = own_folder() / "offload"
+    off.mkdir(exist_ok=True)
+    moved = ("--slide-offload-dir", off, "--slide-offload-same-disk")
+    win = ("--json", "--nested-slides", "--slide-window", "3", "--slide-files", "--slide-trace",
+           "--slide-disk-gb", "0.00002")
+    r = run(*win, nested)
+    j = json.loads(r.stdout) if r.returncode == 0 else {}
+    check("a window on a full disk stops", j.get("cut") == 1 and j.get("saved") is True and
+          files_in(off) == [], f"{r.stdout!r} {r.stderr[-300:]!r}")
+    r = run(*win, *moved, "--slide-offload-when-full", nested)
+    check("--slide-offload-when-full", r.returncode == 0 and
+          json.loads(r.stdout).get("dotlevel") == "47" and
+          "INFO: Carried on the saved search in " in r.stderr and
+          "When the search's disk has no room for the next level, the window's older levels go to " in r.stderr and
+          "Waited " in r.stderr and files_in(off) == [] and files_in(slides) == [],
+          f"{r.returncode} {r.stderr[-400:]!r}")
 
 
 def test_an_empty_folder_variable_is_unset() -> None:
@@ -1235,7 +1327,7 @@ def test_an_empty_folder_variable_is_unset() -> None:
     # (sl::defaultSearchFolder): the search's folder is the cache folder's,
     # here under a home of the test's own (cleanup item 11.6)
     with tempfile.TemporaryDirectory() as tmp:
-        env = {**ENV, "SHAPELOGIC_SLIDE_DIR": "", "HOME": tmp, "XDG_CACHE_HOME": str(Path(tmp) / "xdg"),
+        env = {**cli_env(), "SHAPELOGIC_SLIDE_DIR": "", "HOME": tmp, "XDG_CACHE_HOME": str(Path(tmp) / "xdg"),
                "LOCALAPPDATA": str(Path(tmp) / "local")}
         r = subprocess.run([str(CLI), "-q", "-d", PUZZLES / "test_sliding_solver.xmpuzzle"],
                            capture_output=True, text=True, timeout=300, check=False, env=env)
@@ -1485,10 +1577,27 @@ def main() -> int:
     if not tests:
         print("no test_* functions found")
         return 1
-    for test in tests:
-        test()
+    # side by side: in turn the CLI's calls, a few tenths of a second each,
+    # added up to 40 s in the Debug build, over two minutes under the load
+    # of the unit shards beside it
+    began = time.monotonic()
+    with ThreadPoolExecutor(max_workers=min(len(tests), os.cpu_count() or 4)) as pool:
+        list(pool.map(run_test, tests))
+    print(f"{time.monotonic() - began:.1f} s in all")
     print(f"{'all passed' if not failures else f'{len(failures)} failed'}")
     return 1 if failures else 0
+
+
+def run_test(test: Callable[[], None]) -> None:
+    """Runs one test function in its own folder (own_folder); an exception fails it."""
+    # (a number, not the function's name, which the paths the CLI prints would carry)
+    running.folder = Path(tempfile.mkdtemp(dir=FOLDERS.name))
+    began = time.monotonic()
+    try:
+        test()
+    except Exception:  # noqa: BLE001 (any exception fails the test, the others go on)
+        check(f"{test.__name__} raised", False, traceback.format_exc())
+    print(f"{time.monotonic() - began:.1f} s: {test.__name__}", flush=True)
 
 
 if __name__ == "__main__":

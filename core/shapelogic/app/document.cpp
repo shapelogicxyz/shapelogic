@@ -1582,6 +1582,11 @@ Result<unsigned int> Document::analyseStart(Id problem, const AnalyseOptions& op
     return fail(Errc::Unsupported, "Sorry, this space grid doesn't have a disassembler (yet)!");
   }
   const Problem& pr = puzzle_->getProblem(*p);
+  // a take-apart starts from the pieces placed in the result (a file may
+  // keep solutions without one), as a solve refuses without it
+  if (!pr.resultValid()) {
+    return fail(Errc::InvalidArgument, "a result shape must be defined");
+  }
   std::vector<std::pair<std::uint64_t, Assembly>> work;
   for (unsigned int i = 0; i < pr.getNumberOfSavedSolutions(); i++) {
     const Solution& sol = pr.getSavedSolution(i);

@@ -27,8 +27,10 @@
 #include <filesystem>
 #include <memory>
 #include <optional>
+#include <regex>
 #include <set>
 #include <string>
+#include <vector>
 
 using namespace sl;
 using namespace sl::app;
@@ -43,6 +45,43 @@ Id firstShape(const Document& d) { return d.shapeIds().front(); }
 Id firstProblem(const Document& d) { return d.problemIds().front(); }
 
 const Problem& problem0(const Document& d) { return d.puzzle().getProblem(0); }
+
+// SolidSixPieceBurrs with its first three solutions (change_fixtures.h's):
+// 25 pieces of 0 to 6 copies each, the result the 26th shape.
+Document firstThreeSolutions() {
+  Document d = openFixture("SolidSixPieceBurrs.xmpuzzle");
+  const Id third = problem0(d).getSavedSolution(2).getId();
+  REQUIRE(d.deleteSolutions(firstProblem(d), SolutionsToDelete::After, third).has_value());
+  REQUIRE(problem0(d).getNumberOfSavedSolutions() == 3);
+  return d;
+}
+
+// The copies of shape `shape` that solution `i` of the first problem places.
+unsigned int copiesPlaced(const Document& d, unsigned int i, unsigned int shape) {
+  const Problem& pr = problem0(d);
+  const Assembly& a = pr.getSavedSolution(i).getAssembly();
+  unsigned int slot = 0;
+  for (unsigned int part = 0; part < pr.getNumberOfParts(); part++) {
+    const unsigned int max = pr.getPartMaximum(part);
+    if (pr.getShapeIdOfPart(part) == shape) {
+      unsigned int n = 0;
+      for (unsigned int j = slot; j < slot + max; j++) {
+        n += a.isPlaced(j) ? 1 : 0;
+      }
+      return n;
+    }
+    slot += max;
+  }
+  return 0;
+}
+
+std::vector<Id> solutionIds(const Document& d) {
+  std::vector<Id> v;
+  for (unsigned int i = 0; i < problem0(d).getNumberOfSavedSolutions(); i++) {
+    v.push_back(problem0(d).getSavedSolution(i).getId());
+  }
+  return v;
+}
 
 }  // namespace
 
@@ -313,9 +352,14 @@ TEST_CASE("document: games set while a sliding solve runs leave the run alone",
     REQUIRE(d.setPlayState(p, PlayGame{"game " + std::to_string(n), n, n / 2}).value());
     CHECK(d.playUnsaved());
     CHECK(d.playStates().size() == 1);
-    // the writers are refused while the run is active, as before
-    if (isActive(d.solveState(p))) {
-      CHECK(d.saveBytes().error().code == Errc::InvalidState);
+    // the writers are refused while the run is active, as before; the run
+    // may end between a look at its state and the write, so the write is
+    // tried once and a success only allowed once the run has ended
+    const Result<std::string> written = d.saveBytes();
+    if (written.has_value()) {
+      CHECK_FALSE(isActive(d.solveState(p)));
+    } else {
+      CHECK(written.error().code == Errc::InvalidState);
     }
   } while (isActive(d.solveState(p)) || n < 100);
   REQUIRE(d.solveWait(p).has_value());
@@ -395,6 +439,70 @@ TEST_CASE("document: shapes are made, copied, deleted, moved, named, weighed and
     CHECK(d.puzzle().getShape(0).getShapeColor() == -1);
     refused(d, Errc::InvalidArgument, [s](Document& x) { return x.setShapeColor(s, 0x1000000U); });
   }
+}
+
+// A problem's solutions are placements in its result: the result's shape
+// deleted takes them along, as Clear result does. (Kept, they made
+// analyseStart fail an assertion.)
+TEST_CASE("document: the result's shape deleted takes the solutions along", "[app][document]") {
+  Document d = firstThreeSolutions();
+  const Id p = firstProblem(d);
+  const Id result = d.shapeIds()[problem0(d).getResultId()];
+  roundTrip(d, [result](Document& x) { return x.deleteShape(result); });
+  CHECK_FALSE(problem0(d).resultValid());
+  CHECK(problem0(d).getNumberOfSavedSolutions() == 0);
+  CHECK(problem0(d).getSolveState() == ProblemState::Unsolved);
+  CHECK((d.lastChange().what & kChangeSolutions) != 0);
+  const Result<unsigned int> a = d.analyseStart(p, AnalyseOptions{});
+  REQUIRE_FALSE(a.has_value());
+  CHECK(a.error().code == Errc::InvalidArgument);
+  CHECK(a.error().message == "a result shape must be defined");
+}
+
+// Only a file can still hold solutions without a result (the loader keeps a
+// problem whose result is missing or past the shapes): what reads them
+// refuses, none fails an assertion.
+TEST_CASE("document: a file's solutions without a result are refused, not read",
+          "[app][document]") {
+  const std::string file = std::regex_replace(io::writePuzzle(firstThreeSolutions().puzzle()),
+                                              std::regex("<result id=\"[0-9]+\"/>"), "");
+  Document d = Document::openBytes(file).value();
+  const Id p = firstProblem(d);
+  REQUIRE_FALSE(problem0(d).resultValid());
+  REQUIRE(problem0(d).getNumberOfSavedSolutions() == 3);
+  const Id sol = problem0(d).getSavedSolution(0).getId();
+
+  AnalyseOptions all;
+  all.which = AnalyseWhich::All;
+  CHECK_NOTHROW([&] {
+    const Result<unsigned int> a = d.analyseStart(p, all);
+    REQUIRE_FALSE(a.has_value());
+    CHECK(a.error().code == Errc::InvalidArgument);
+    CHECK(a.error().message == "a result shape must be defined");
+  }());
+  CHECK_FALSE(d.analysing(p));
+  CHECK(d.history().undo.empty());
+  // what places pieces in the result refuses; what reads only the pieces
+  // (their moves apart, their meshes where they are, a fit's counts, an
+  // export, shapes made of them) answers; none throws (a failed assertion
+  // is thrown)
+  const auto refuses = [](auto&& call) {
+    bool refused = false;
+    CHECK_NOTHROW(refused = !call().has_value());
+    return refused;
+  };
+  CHECK(refuses([&] { return d.playback(p, sol); }));
+  CHECK(refuses([&] { return d.exploreAssembly(p, SolverType::Classic, {}); }));
+  CHECK(refuses([&] { return d.solveStart(p, SolveOptions{}); }));
+  CHECK_FALSE(refuses([&] { return d.exploreMovements(p, sol, false); }));
+  CHECK_FALSE(refuses([&] { return d.stlPieces(p, sol); }));
+  CHECK_FALSE(refuses([&] { return d.fit(p); }));
+  CHECK_FALSE(refuses([&] { return d.exportPuzzlecad(p, "probe"); }));
+  CHECK_FALSE(refuses([&] { return d.saveBytes(); }));
+  CHECK_NOTHROW((void)d.unsavedChanges());
+  AssemblyImport one;
+  one.solution = sol;
+  CHECK_FALSE(refuses([&] { return d.assembliesToShapes(p, one); }));
 }
 
 TEST_CASE("document: cells are edited with the tools, mirror and span", "[app][document]") {
@@ -770,6 +878,49 @@ TEST_CASE("document: the pieces of a problem", "[app][document]") {
     CHECK(problem0(d).getNumberOfPartGroups(part) == 0);
     refused(d, Errc::InvalidArgument, [p, spare](Document& x) { return x.setGroup(p, spare, 1); });
   }
+}
+
+// A solution places a part's first copies: one with two of six has its
+// last slot free. A lower maximum drops each solution that places a copy
+// past it and takes the free slots off the others; a higher minimum drops
+// those with fewer. (The fuzz audit: shape 13 or 21 of the first three
+// solutions, 0..6, set to 0..1 or 1..1 failed an assertion, since only the
+// last slot was asked and the second copy was then taken off as free.)
+TEST_CASE("document: a lower maximum drops the solutions that place more copies",
+          "[app][document]") {
+  const std::string bytes = firstThreeSolutions().saveBytes().value();
+  bool someDropped = false;
+  for (const unsigned int shape : {13U, 21U}) {
+    for (const auto& [min, max] : {std::pair{0U, 1U}, std::pair{1U, 1U}}) {
+      INFO("shape " << shape << " set to " << min << ".." << max);
+      Document d = Document::openBytes(bytes).value();
+      const Id p = firstProblem(d);
+      REQUIRE(problem0(d).getShapeMaximum(shape) == 6);
+      std::vector<Id> kept;
+      std::vector<unsigned int> keptCopies;
+      for (unsigned int i = 0; i < problem0(d).getNumberOfSavedSolutions(); i++) {
+        const unsigned int n = copiesPlaced(d, i, shape);
+        if (n >= min && n <= max) {
+          kept.push_back(problem0(d).getSavedSolution(i).getId());
+          keptCopies.push_back(n);
+        }
+      }
+      someDropped = someDropped || kept.size() < problem0(d).getNumberOfSavedSolutions();
+      const Id s = d.shapeIds()[shape];
+      roundTrip(d, [p, s, min, max](Document& x) { return x.setPieceCount(p, s, min, max); });
+      CHECK(problem0(d).getShapeMinimum(shape) == min);
+      CHECK(problem0(d).getShapeMaximum(shape) == max);
+      CHECK(solutionIds(d) == kept);
+      for (unsigned int i = 0; i < problem0(d).getNumberOfSavedSolutions(); i++) {
+        CHECK(problem0(d).getSavedSolution(i).getAssembly().placementCount() ==
+              problem0(d).getNumberOfPieces());
+        CHECK(copiesPlaced(d, i, shape) == keptCopies[i]);
+      }
+      CHECK((d.lastChange().what & kChangeSolutions) != 0);
+    }
+  }
+  // the fixture has solutions with two copies of these shapes
+  CHECK(someDropped);
 }
 
 TEST_CASE("document: color rules", "[app][document]") {

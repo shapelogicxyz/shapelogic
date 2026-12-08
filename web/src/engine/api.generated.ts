@@ -5683,7 +5683,7 @@ export interface Methods {
   };
   /**
    * The board a problem stands on (the original's Set Start/Goal Rods); its stacks get the board's
-   * rods. Its solutions stay.
+   * rods. The problem loses its solutions (the original kept them).
    * (stacking.json)
    */
   'stacking.setProblemRodSet': {
@@ -5698,8 +5698,9 @@ export interface Methods {
    * Puts a copy of a disc on top of a rod of the start or the goal (the Problems tab's Add): the
    * next copy not on that stacking, or one copy more when every copy is (the count of the disc
    * follows). The rules are not checked here, so a stacking can be built step by step:
-   * stacking.board's error tells what breaks them. Refused (invalid_argument) for a problem
-   * without a rod set ('Choose a rod set with Set Start/Goal Rods') and a rod not on the board.
+   * stacking.board's error tells what breaks them. The problem loses its solutions. Refused
+   * (invalid_argument) for a problem without a rod set ('Choose a rod set with Set Start/Goal
+   * Rods') and a rod not on the board.
    * (stacking.json)
    */
   'stacking.placeDisc': {
@@ -5719,7 +5720,8 @@ export interface Methods {
   };
   /**
    * Puts a copy of every disc on a rod, largest first so a size rule can still stack them (the
-   * Problems tab's Add all); what went before a refusal stays.
+   * Problems tab's Add all); what went before a refusal stays. The problem loses its solutions
+   * when any disc went.
    * (stacking.json)
    */
   'stacking.placeAll': {
@@ -5744,8 +5746,8 @@ export interface Methods {
   };
   /**
    * Takes a disc off (the Problems tab's Remove): that copy goes from the start and the goal, the
-   * later copies renumbered, one copy fewer. Refused (invalid_argument) on an empty rod ('That rod
-   * is empty').
+   * later copies renumbered, one copy fewer; the problem loses its solutions. Refused
+   * (invalid_argument) on an empty rod ('That rod is empty').
    * (stacking.json)
    */
   'stacking.removeDisc': {
@@ -5783,7 +5785,7 @@ export interface Methods {
   };
   /**
    * Swaps a disc with the one above (delta 1) or below (-1) it on its rod (the Problems tab's
-   * arrows). Its solutions stay.
+   * arrows). The problem loses its solutions (the original kept them).
    * (stacking.json)
    */
   'stacking.moveDisc': {

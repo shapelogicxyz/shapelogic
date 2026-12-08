@@ -77,7 +77,10 @@ std::string stateMagicOf(const std::filesystem::path& folder) {
 }
 
 // A nested search from both ends whose levels go to the disk at once, in
-// `work`, its old levels to `off` (empty: none).
+// `work`, its old levels to `off` (empty: none), each level's copies done
+// before the next level: what the cases look for (levels moved by a stop,
+// by the end) must not depend on how fast the mover's thread runs beside
+// the search's on a loaded machine.
 SlideSearch onDisk(const std::filesystem::path& work, const std::filesystem::path& off) {
   SlideSearch s = nestedSearch(3);
   s.threads = 2;
@@ -88,6 +91,7 @@ SlideSearch onDisk(const std::filesystem::path& work, const std::filesystem::pat
   if (!off.empty()) {
     s.offload.dir = off.string();
     s.offload.sameDiskOk = true;
+    s.offload.pace = OffloadPace::EachLevel;
   }
   return s;
 }
@@ -188,6 +192,19 @@ TEST_CASE("slide offload: a copy is whole and checked, and the mover makes them 
   CHECK_FALSE(std::filesystem::exists(off / "000030.keys.partial"));
   CHECK_FALSE(std::filesystem::exists(off / "000030.keys"));
   CHECK_FALSE(std::filesystem::exists(off / "000031.keys"));
+
+  // made to copy only while waited for: nothing begun until then, then done
+  sliding::detail::OffloadMover held(0, true);
+  held.add({6, from, off / "000040.keys", 3000008});
+  std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  CHECK_FALSE(std::filesystem::exists(off / "000040.keys"));
+  CHECK_FALSE(std::filesystem::exists(off / "000040.keys.partial"));
+  CHECK(held.pending() == 1);
+  REQUIRE(held.waitDone(none));
+  const std::vector<sliding::detail::OffloadMover::Done> heldDone = held.take();
+  REQUIRE(heldDone.size() == 1);
+  CHECK(heldDone[0].error.empty());
+  CHECK(readAll(off / "000040.keys") == readAll(from));
 }
 
 TEST_CASE("slide offload: the state names each level where it is", "[sliding][offload]") {
@@ -541,21 +558,35 @@ TEST_CASE("slide offload: the search waits for the moves when its own disk is sh
   REQUIRE(plain.diskBytes > 0);
 
   // a disk of `fraction` of what the search took at its most, with the
-  // moves held to `rate`
+  // moves held to `rate`, each begun only while the search waits for them:
+  // a mover slower than the levels however loaded the machine is (free,
+  // the copies of a slow level may all be done before the next needs the
+  // room, and nothing is waited for)
+  std::vector<std::string> told;
   auto onSmallDisk = [&](double fraction, std::uint64_t rate, bool offload) {
     SlideSearch s = onDisk(work, offload ? off : std::filesystem::path());
     s.measureLevelBytes = 1;
     s.diskReserve = 0;
     s.pretendDiskBytes = static_cast<std::uint64_t>(static_cast<double>(plain.diskBytes) * fraction);
     s.offload.bytesPerSecond = rate;
+    s.offload.pace = OffloadPace::WhenWaited;
+    told.clear();
+    s.onLog = [&](LogLevel, const std::string& text) { told.push_back(text); };
     (void)searched(g, s, fromGoal);
+    s.onLog = nullptr;
     discardSaved(g.puz, g.pr(), work.string());
     return s;
   };
+  const auto waitTold = [&]() {
+    return std::ranges::any_of(told, [](const std::string& t) {
+      return t.starts_with("The search's disk is short of room: it waits for its older levels");
+    });
+  };
   // On a disk the search without moves stops on, short of room for its
-  // next level, the search with them, held to 2 MB/s, waits for them between
-  // two levels and goes deeper (its visited sets, which stay, fill the disk
-  // in the end).
+  // next level, the search with them waits for them between two levels and
+  // goes deeper (its visited sets, which stay, fill the disk in the end).
+  // Held to 10 kB/s, a copy of one of these levels (a hundred bytes or so)
+  // takes a millisecond at least, and the first wait holds a whole copy.
   bool shown = false;
   for (int tenths = 9; tenths >= 5 && !shown; tenths--) {
     const double fraction = tenths / 10.0;
@@ -564,13 +595,15 @@ TEST_CASE("slide offload: the search waits for the moves when its own disk is sh
       continue;
     }
     CHECK(without.offloadWaitMs == 0);
-    const SlideSearch with = onSmallDisk(fraction, 2000000, true);
+    CHECK_FALSE(waitTold());
+    const SlideSearch with = onSmallDisk(fraction, 10000, true);
     INFO("a disk of " << fraction << " of the search's most");
     if (with.depth > without.depth) {
       // the stop told the kept levels the offload folder could take (decision 0054)
       REQUIRE(without.diskStop.has_value());
       CHECK(without.diskStop->movableBytes > 0);
       CHECK(with.offloadedFiles > 0);
+      CHECK(waitTold());
       CHECK(with.offloadWaitMs > 0);
       CHECK((with.outcome == SlideOutcome::Found || with.outcome == SlideOutcome::Disk));
       shown = true;
@@ -595,6 +628,9 @@ SlideSearch windowOnDisk(const std::filesystem::path& work, const std::filesyste
   s.meetingOnly = true;
   s.measureLevelBytes = 1;
   s.offload.whenFull = whenFull;
+  // the copies beside the levels, as in a solve: a window search waits for
+  // what the room lacks, whatever the mover's pace
+  s.offload.pace = OffloadPace::Free;
   return s;
 }
 

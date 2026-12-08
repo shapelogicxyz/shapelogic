@@ -594,7 +594,7 @@ shapelogic_cli --merge B.xmpuzzle [--out C.xmpuzzle] [--prefer a|b]
 
 ### The app (stages 7 and 8)
 
-**File ▸ Merge Puzzle File…** (`web/src/main/menu.ts`, after Save As, `doc`
+**File ▸ Merge 2 Puzzle Files…** (`web/src/main/menu.ts`, after Save As, `doc`
 enabled, off while solving), command `mergePuzzle` (an `AppCommand` in
 `web/src/engine/app-bridge.ts`, handled in `web/src/renderer/shell/app.ts`).
 It is not a command that replaces the document, so it is not in
@@ -794,7 +794,7 @@ stage that wrote the code at issue, never to the auditor or the writer.
 - [ ] Audit A: stages L to 4 — Fable 5.2, a fresh agent, xhigh
 - [ ] Stage 5: command line and fixtures — Opus 5.5, medium
 - [ ] Stage 6: engine and API — Opus 5.5, high
-- [ ] Stage 7: File ▸ Merge Puzzle File… (web) — Opus 5.5, high
+- [ ] Stage 7: File ▸ Merge 2 Puzzle Files… (web) — Opus 5.5, high
 - [ ] Stage 8: Play games and the unsaved-changes list (web) — Opus 5.5, high
 - [ ] Stage 9: decision record, docs, guide — Opus 5.5, medium
 - [ ] Audit B: stages 5 to 9 — Opus 5.5, a fresh agent, `/code-review high`
@@ -1076,7 +1076,7 @@ generated files are current.
 
 **Commit message.** `Engine: merge.open, merge.plan, merge.preview, merge.apply, merge.close, merge.shapeMesh`
 
-## Stage 7: File ▸ Merge Puzzle File…
+## Stage 7: File ▸ Merge 2 Puzzle Files…
 
 **Work.** `web/src/main/menu.ts` (the item, enabled with a document and no
 solve), `web/src/engine/app-bridge.ts` (`AppCommand` `mergePuzzle`),
@@ -1092,7 +1092,7 @@ tree, Space toggles).
 filter, Select all and none, tri-state, a need checked with its item and an
 item unchecked with its need, the choices sent). E2e: new
 `web/tests/e2e/merge.e2e.ts` on `tests/data/merge/cube_a` and `cube_b`:
-open A, File ▸ Merge Puzzle File… (the dialog path given as the other
+open A, File ▸ Merge 2 Puzzle Files… (the dialog path given as the other
 specs give it), the list shows the shape renamed and the problem added,
 the summary line, Merge: the Solver lists both problems' solutions; Undo:
 as before; Save As, reopen: merged. The sliding pair once (the boards and
@@ -1101,7 +1101,7 @@ games). Run five times in a row.
 **Done when.** The unit tests and the spec pass five times; the
 screenshots, if any reference one, reviewed.
 
-**Commit message.** `Merge 7: File > Merge Puzzle File…, the list of differences and the choices`
+**Commit message.** `Merge 7: File > Merge 2 Puzzle Files…, the list of differences and the choices`
 
 ## Stage 8: Play games and the unsaved-changes list
 

@@ -434,13 +434,14 @@ Result<void> StackingEdits::setProblemRodSet(Id problem, Id rodSet) {
     return {};
   }
   Document::StepGuard g(d_, "Set start/goal rods");
-  d_.touchProblemSettings(*p);
+  // another board is another puzzle: a path found on the old one may not
+  // hold here, as with new rules (setRodSetRules)
+  d_.problemChanged(*p);
   Problem& edited = d_.puzzle_->getProblem(*p);
   edited.setRodSetId(*r);
   stacking::syncMaps(*d_.puzzle_, edited);
-  d_.endSession(*p);
   d_.lastChange_.problems = {problem};
-  g.commit(kChangeProblems);
+  g.commit(kChangeProblems | kChangeSolutions);
   return {};
 }
 
@@ -465,7 +466,8 @@ Result<void> StackingEdits::placeDisc(Id problem, Id shape, unsigned int rod, bo
     SL_ASSERT_MSG(err == kPartFullText, "a disc placed without its rules did not go");
     return fail(Errc::InvalidArgument, err);
   }
-  d_.endSession(*p);
+  // a start or goal with one disc more: the paths found go (setStacks)
+  d_.problemChanged(*p);
   d_.lastChange_.problems = {problem};
   g.commit(kChangeProblems | kChangeSolutions);
   return {};
@@ -505,7 +507,7 @@ Result<DiscsPlaced> StackingEdits::placeAllDiscs(Id problem, unsigned int rod, b
     // nothing went: what was touched goes back with the guard
     return fail(Errc::InvalidArgument, out.error);
   }
-  d_.endSession(*p);
+  d_.problemChanged(*p);
   d_.lastChange_.problems = {problem};
   g.commit(kChangeProblems | kChangeSolutions);
   return out;
@@ -536,7 +538,7 @@ Result<void> StackingEdits::removeDisc(Id problem, bool goal, unsigned int rod,
   if (pr.getShapeMaximum(disk.shapeId) > 0) {
     pr.setShapeMaximum(*d_.puzzle_, disk.shapeId, pr.getShapeMaximum(disk.shapeId) - 1);
   }
-  d_.endSession(*p);
+  d_.problemChanged(*p);
   d_.lastChange_.problems = {problem};
   g.commit(kChangeProblems | kChangeSolutions);
   return {};
@@ -610,13 +612,14 @@ Result<unsigned int> StackingEdits::moveDisc(Id problem, bool goal, unsigned int
     return fail(Errc::InvalidArgument, "the disc cannot move further");
   }
   Document::StepGuard g(d_, "Move disc");
-  d_.touchProblemSettings(*p);
+  // the start or the goal changes: the solutions are paths between the old
+  // ones, dropped as a position saved drops them (setStacks)
+  d_.problemChanged(*p);
   const bool moved =
       stacking::moveDisk(*d_.puzzle_, d_.puzzle_->getProblem(*p), goal, rod, index, delta);
   SL_ASSERT_MSG(moved, "a disc that could move did not");
-  d_.endSession(*p);
   d_.lastChange_.problems = {problem};
-  g.commit(kChangeProblems);
+  g.commit(kChangeProblems | kChangeSolutions);
   return static_cast<unsigned int>(next);
 }
 

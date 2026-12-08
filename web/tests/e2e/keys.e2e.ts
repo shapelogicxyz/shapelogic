@@ -258,8 +258,12 @@ test('settings apply at once: theme, density, font size, tooltips', async () => 
         }),
     );
   await expect.poll(engineSettings).toMatchObject({ undoDepth: 100, threads: 1 });
-  // the search memory and disk space too, in sections of their own
-  await expect(page.locator('#setPg .setgrp')).toHaveText(['Memory', 'Disk space']);
+  // the search memory, disk space and sliding searches' choices too, in sections of their own
+  await expect(page.locator('#setPg .setgrp')).toHaveText([
+    'Memory',
+    'Disk space',
+    'Sliding searches',
+  ]);
   // the disk space sliders are stacked as the search memory's is: 10 GB, every 25 GB to 1 TB,
   // every 100 GB to 2 TB, every 500 GB to 5 TB
   const slideValue = page.locator('#setPg .rangebox:has(input[data-k="slideDiskGB"]) > b');

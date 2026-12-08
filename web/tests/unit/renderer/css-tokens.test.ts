@@ -48,6 +48,10 @@ const SAME_IN_BOTH: Record<string, string> = {
   '--error': 'var(--danger), which has its dark value',
   '--okFill': 'a banner under white text: the deep green reads in both themes',
   '--errorFill': 'a banner under white text: the deep red reads in both themes',
+  '--accentFill':
+    'a button or chip under white text: the dark accent leaves white below 4.5:1 (axe-core)',
+  '--dangerFill':
+    'a button under white text: the dark danger color leaves white below 4.5:1 (axe-core)',
 };
 
 /** The names a module finishes at run time (`var(--a${axis})`), by their start. */

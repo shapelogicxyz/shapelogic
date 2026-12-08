@@ -1,7 +1,7 @@
 # 0015: Stacking and Panex puzzles in the core and the CLI
 
 **Status:** accepted (deferred part 3a; amended by part 3b: the document
-and the engine); `core/shapelogic/model/stacking.h`,
+and the engine; amended 2026-12-07: edits of the stacks drop solutions); `core/shapelogic/model/stacking.h`,
 `core/shapelogic/model/stacking_types.h`, `core/shapelogic/solve/stack_search.h`,
 `core/shapelogic/solve/panex_search.h`, `core/shapelogic/io/blockpack.h`, the stacking run
 of `core/shapelogic/solve/solve_session.cpp`, `core/shapelogic/io/paused_solve.h`,
@@ -144,10 +144,17 @@ commands save the whole puzzle for undo. The rules of a rod set are
 written as cb_RodField wrote them (the counts clamped, the pocket only
 with Panex columns, the outside channel with three rods or more, "can
 move over" written off), the reads show them as its fields did. Which
-edits drop a problem's solutions follows each callback: new rules
-(cb_RodField) and an emptied stacking (changeProblem) do; a disc's size,
+edits drop a problem's solutions followed each callback: new rules
+(cb_RodField) and an emptied stacking (changeProblem) did; a disc's size,
 a disc moved, placed or taken off (through the counts' own rules), a
-board chosen do not. The rod sets are not changed while anything is
+board chosen did not. **Amended 2026-12-07:** every edit of a problem's
+start, goal or board drops its solutions (a disc moved, placed or taken
+off, Set Start/Goal Rods), as new rules, an emptied stacking and a
+position saved (decision 0042) do: a stacking solution is a path between
+the start and the goal it was found for, so one kept after they changed
+was stale, shown as the problem's answer while it no longer solved it (a
+defect of the original). A disc's size still keeps them, as the
+original did. The rod sets are not changed while anything is
 solved (the GUI grayed them out while a solve ran), a problem's stacks
 not while it is (decision 0011).
 
