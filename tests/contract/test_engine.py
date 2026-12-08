@@ -4064,13 +4064,24 @@ def merge_files(e):
     ev = e.wait_event("document.changed", lambda q: q["revision"] == done["revision"], start=start, timeout=10)
     check("problems" in ev["what"] and "solutions" in ev["what"], f"its event {ev}")
     check(e.call("edit.history")["undo"] == ["Merge “cube_b.xmpuzzle”"], "one undo step")
+    # the list of what changed since the save: the solution merged, not found,
+    # under the file's line
+    listed = e.call("document.changes")["entries"]
+    check(listed[0]["kind"] == "merge" and listed[0]["severity"] == "lost"
+          and listed[0]["subject"] == "Merged from “cube_b.xmpuzzle”" and listed[0]["text"] == "1 solution",
+          f"the merge's line {listed}")
+    check(any(x["kind"] == "solutions" and x.get("problem") == by_name["Pelikan 2"]["id"]
+              and x["text"] == "1 solution merged from cube_b.xmpuzzle" for x in listed), f"merged {listed}")
+    check(not any("found" in x["text"] for x in listed), f"none found {listed}")
 
     # undone: as it was; redone: merged
     e.call("edit.undo")
     back = e.call("document.get")
     check(len(back["problems"]) == 2 and back["problems"][1]["saved"] == 0, f"undone {back['problems']}")
+    check(not any(x["kind"] == "merge" for x in e.call("document.changes")["entries"]), "no merge listed")
     e.call("edit.redo")
     check(len(e.call("document.get")["problems"]) == 3, "redone")
+    check(e.call("document.changes")["entries"][0]["kind"] == "merge", "the merge listed again")
 
     # made again: nothing left to take, no step, no revision
     plan = e.call("merge.plan")

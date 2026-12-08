@@ -981,6 +981,10 @@ class Document {
   [[nodiscard]] ChangeIds changeIds() const;
   /// The problems as the digests read them: through readProblem.
   [[nodiscard]] ProblemReader problemReader() const;
+  /// The solutions merges brought, by problem, the oldest merge first: those
+  /// a rescue copy's base carried, then those of the merges still done
+  /// (Step::merge). Not of the merges undone.
+  [[nodiscard]] std::map<Id, std::vector<MergedIds>> mergedIds() const;
   Id newId() { return nextId_++; }
 
   // the guards of decision 0011
@@ -1198,6 +1202,11 @@ class Document {
   /// clears them. Negative past the saved state. A decoration of the list
   /// ("3 edits"), never what decides an entry.
   std::map<Id, std::int32_t> edits_;
+  /// The solutions merges brought that a rescue copy's base carried
+  /// (adoptChangeBase): the reopened document has no undo step of those
+  /// merges, so the list tells them "merged from" by these (mergedIds); a
+  /// new base clears them.
+  std::map<Id, std::vector<MergedIds>> mergedCarried_;
   /// The names the searches of each sliding or stacking problem had
   /// (searchNameOf) when a solve of it started here, the latest last
   /// (kMaxSearchNames at most): where the list looks for a search that no

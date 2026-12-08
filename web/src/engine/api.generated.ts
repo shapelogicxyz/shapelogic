@@ -1109,18 +1109,20 @@ export type ChangeKind =
 export const CHANGE_KIND_VALUES = ['shapes', 'colors', 'problems', 'solutions', 'notes', 'rodSets', 'tray'] as const satisfies readonly ChangeKind[];
 
 /**
- * What an entry of document.changes is about: solutions the saved file does not have; what a solve
- * found beside them; a solve that runs, a paused search and what carries it on, or a saved search
- * that nothing in the document finds any more (one the saved file's paused solve alone finds,
- * which Save would leave behind; one of a solve since undone); a game played by hand the file does
- * not have, or the file's game set aside; solutions taken apart or their take-aparts removed; the
- * file's solutions removed; a problem added, removed, or its definition (name, pieces, result,
- * groups, color rules), its starts, goals or stacks, its stored Solver settings changed; a shape
- * added, removed, or changed (cells, name, weight, color), its pictures, a board's border; a color
- * added, removed or changed; the notes; the tray; the rod sets; a list in another order; whatever
- * else the file holds.
+ * What an entry of document.changes is about: a file merged in (merge.apply), heading the lines of
+ * the solutions it brought that the saved file does not have; solutions the saved file does not
+ * have; what a solve found beside them; a solve that runs, a paused search and what carries it on,
+ * or a saved search that nothing in the document finds any more (one the saved file's paused solve
+ * alone finds, which Save would leave behind; one of a solve since undone); a game played by hand
+ * the file does not have, or the file's game set aside; solutions taken apart or their take-aparts
+ * removed; the file's solutions removed; a problem added, removed, or its definition (name,
+ * pieces, result, groups, color rules), its starts, goals or stacks, its stored Solver settings
+ * changed; a shape added, removed, or changed (cells, name, weight, color), its pictures, a
+ * board's border; a color added, removed or changed; the notes; the tray; the rod sets; a list in
+ * another order; whatever else the file holds.
  */
 export type ChangeEntryKind =
+  | 'merge'
   | 'solutions'
   | 'solve'
   | 'search'
@@ -1147,7 +1149,7 @@ export type ChangeEntryKind =
   | 'order'
   | 'other';
 /** ChangeEntryKind's values, in the schema's order. */
-export const CHANGE_ENTRY_KIND_VALUES = ['solutions', 'solve', 'search', 'game', 'gameRemoved', 'disassemblies', 'solutionsRemoved', 'problemAdded', 'problemRemoved', 'problem', 'layout', 'solverSettings', 'shapeAdded', 'shapeRemoved', 'shape', 'images', 'border', 'colorAdded', 'colorRemoved', 'color', 'notes', 'tray', 'rodSets', 'order', 'other'] as const satisfies readonly ChangeEntryKind[];
+export const CHANGE_ENTRY_KIND_VALUES = ['merge', 'solutions', 'solve', 'search', 'game', 'gameRemoved', 'disassemblies', 'solutionsRemoved', 'problemAdded', 'problemRemoved', 'problem', 'layout', 'solverSettings', 'shapeAdded', 'shapeRemoved', 'shape', 'images', 'border', 'colorAdded', 'colorRemoved', 'color', 'notes', 'tray', 'rodSets', 'order', 'other'] as const satisfies readonly ChangeEntryKind[];
 
 /**
  * What becomes of an entry of document.changes: lost, Don't Save throws away what took computing
@@ -3238,12 +3240,14 @@ export interface Methods {
    * How the document differs from its saved state (the file as opened or last saved, or what it
    * began as: `origin`), worked out when asked by comparing the two, never from a log of the
    * edits: an edit undone lists nothing. Each entry is one part and kind ("Problem “Board 1”": "1
-   * solution found (212 moves)"), the lost ones first (what Don't Save throws away: solutions
-   * found, a solve's results, a search no saved file carries on, a game played by hand), then the
-   * removed ones (what Save takes out of the file), the edits and the minor ones; at most `limit`
-   * (default 100), `more` telling how many were left out and `moreLost` how many of those are
-   * lost. A paused sliding or stacking search is told with what it has saved in the settings'
-   * folders (slideFolder, panexFolder), which are read, never written. A query: no revision, no
+   * solution found (212 moves)"; the solutions a merge still done brought "merged from
+   * Bob.xmpuzzle", under one line for that file, "Merged from “Bob.xmpuzzle”": "41 solutions in 2
+   * problems"), the lost ones first (what Don't Save throws away: solutions found, a solve's
+   * results, a search no saved file carries on, a game played by hand), then the removed ones
+   * (what Save takes out of the file), the edits and the minor ones; at most `limit` (default
+   * 100), `more` telling how many were left out and `moreLost` how many of those are lost. A
+   * paused sliding or stacking search is told with what it has saved in the settings' folders
+   * (slideFolder, panexFolder), which are read, never written. A query: no revision, no
    * document.changed. Allowed while solving: a run's solutions are counted as they come, without a
    * revision, and its problem told as running. `revision` is the document's when the answer was
    * worked out: an answer is of that revision and of the games sent before it

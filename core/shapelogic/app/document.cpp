@@ -304,8 +304,27 @@ std::string Document::changeBaseText() const {
   if (!base_ || !playFile_) {
     return {};
   }
-  return app::changeBaseText(*base_, ChangeCarried{origin_, *playFile_, edits_}, *puzzle_,
-                             changeIds(), problemReader());
+  return app::changeBaseText(*base_, ChangeCarried{origin_, *playFile_, edits_, mergedIds()},
+                             *puzzle_, changeIds(), problemReader());
+}
+
+std::map<Id, std::vector<MergedIds>> Document::mergedIds() const {
+  std::map<Id, std::vector<MergedIds>> merged = mergedCarried_;
+  for (const Step& step : undo_) {
+    if (!step.merge) {
+      continue;
+    }
+    const Step::Merge& merge = *step.merge;
+    for (const auto& [problem, ids] : merge.solutions) {
+      if (ids.empty()) {
+        continue;
+      }
+      MergedIds m{merge.otherName, ids};
+      std::ranges::sort(m.ids);
+      merged[problem].push_back(std::move(m));
+    }
+  }
+  return merged;
 }
 
 bool Document::adoptChangeBase(std::string_view text) {
@@ -321,6 +340,7 @@ bool Document::adoptChangeBase(std::string_view text) {
                                                          : taken->second.origin;
   playFile_ = std::move(taken->second.file);
   edits_ = std::move(taken->second.edits);
+  mergedCarried_ = std::move(taken->second.merged);
   return true;
 }
 
@@ -334,6 +354,7 @@ void Document::takeBase(ChangeOrigin origin, ChangeBase base) {
   base_ = std::move(base);
   origin_ = origin;
   edits_.clear();
+  mergedCarried_.clear();
   changesKept_.reset();
 }
 
@@ -509,6 +530,32 @@ UnsavedChanges Document::unsavedChanges(const ChangeQuery& asked) const {
       }
     }
     context.searches = &searches;
+    // The solutions merges brought that a problem has and the saved file
+    // does not: told as merged, not found. (Ids are never given twice in a
+    // problem, so an id a merge gave is that solution's while the problem
+    // has it.)
+    std::map<Id, std::vector<MergedSolutions>> merged;
+    for (const auto& [problem, files] : mergedIds()) {
+      const Result<unsigned int> p = problemIndex(problem);
+      if (!p) {
+        continue;
+      }
+      const auto was = base_->problems.find(problem);
+      const ResultsBase* results = was == base_->problems.end() ? nullptr : &was->second.results;
+      readProblem(*p, [&](const Problem& pr) {
+        for (const MergedIds& m : files) {
+          std::uint64_t n = 0;
+          for (unsigned int i = 0; i < pr.getNumberOfSavedSolutions(); i++) {
+            const Id id = pr.getSavedSolution(i).getId();
+            n += std::ranges::binary_search(m.ids, id) && isNewSolution(results, id) ? 1 : 0;
+          }
+          if (n != 0) {
+            merged[problem].push_back(MergedSolutions{m.from, n});
+          }
+        }
+      });
+    }
+    context.merged = &merged;
     // only a file carries a paused search on: a new puzzle, an import, a
     // conversion and a paused solve file opened have none yet
     context.fileHeld = origin_ == ChangeOrigin::Opened || origin_ == ChangeOrigin::Rescued;

@@ -244,7 +244,8 @@ const Names<unsigned int>& changeKindNames() {
 
 const Names<app::ChangeKind>& changeEntryKindNames() {
   using K = app::ChangeKind;
-  static const Names<K> n = {{"solutions", K::Solutions},
+  static const Names<K> n = {{"merge", K::Merge},
+                             {"solutions", K::Solutions},
                              {"solve", K::Solve},
                              {"search", K::Search},
                              {"game", K::Game},

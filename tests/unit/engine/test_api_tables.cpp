@@ -204,6 +204,7 @@ constexpr bool named(mesh::StlParameterType t) {
 constexpr bool named(app::ChangeKind k) {
   using K = app::ChangeKind;
   switch (k) {
+    case K::Merge:
     case K::Solutions:
     case K::Solve:
     case K::Search:

@@ -3,8 +3,9 @@
 // each choice of each section, what a taken item pulls in, the results of a
 // matched problem by the state of each side, solutions moved to other
 // hotspots, the refusals and the verification that change nothing, undo
-// and redo of the step byte for byte, and what holds for any two puzzles
-// (merging twice, either way round, through a file).
+// and redo of the step byte for byte, what holds for any two puzzles
+// (merging twice, either way round, through a file), and what the list of
+// what changed since the save says of the solutions a merge brought.
 #include "../scratch_dir.h"
 #include "app_test_helpers.h"
 #include "../model/model_test_helpers.h"
@@ -2569,5 +2570,136 @@ TEST_CASE("merge apply: merged twice, either way round, and through a file", "[a
     const Document reopened = openBytes(bytesOf(a));
     CHECK(allEqual(planOf(a, reopened)));
     CHECK(bytesOf(reopened) == bytesOf(a));
+  }
+}
+
+// ---- the list of what changed since the save ------------------------------------------------
+
+namespace {
+
+// The entries of the list of what changed since the save, a line each:
+// "subject: text".
+std::vector<std::string> changesOf(const Document& d) {
+  std::vector<std::string> lines;
+  for (const app::UnsavedChange& e : d.unsavedChanges().entries) {
+    lines.push_back(e.subject + ": " + e.text);
+  }
+  return lines;
+}
+
+}  // namespace
+
+TEST_CASE("merge apply: the list of what changed since the save tells the solutions merged, by file",
+          "[app][merge][changes]") {
+  const std::string head = "Merged from \xE2\x80\x9C" + std::string(kOther) + "\xE2\x80\x9D";
+
+  SECTION("a problem both have: the solutions only the other file had") {
+    Document a = burrs({0, 1});
+    const Document b = burrs({1, 2});
+    const Id p = a.problemIds()[0];
+    const Merged m = merge(a, b);
+    REQUIRE(m.outcome.solutions.at(p).size() == 1);
+    const app::UnsavedChanges list = a.unsavedChanges();
+    INFO(Catch::rangeToString(changesOf(a)));
+    REQUIRE(list.entries.size() >= 2);
+    // the file's line first, then its solutions under the problem's
+    CHECK(list.entries[0].kind == app::ChangeKind::Merge);
+    CHECK(list.entries[0].severity == app::ChangeSeverity::Lost);
+    CHECK(list.entries[0].subject == head);
+    CHECK(list.entries[0].text == "1 solution");
+    CHECK(list.entries[0].problem == 0);
+    CHECK(list.entries[1].kind == app::ChangeKind::Solutions);
+    CHECK(list.entries[1].severity == app::ChangeSeverity::Lost);
+    CHECK(list.entries[1].problem == p);
+    CHECK(list.entries[1].text == "1 solution merged from " + std::string(kOther));
+    for (const std::string& line : changesOf(a)) {
+      CHECK(line.find("found") == std::string::npos);
+    }
+
+    // undone: nothing merged is told; done again: told again
+    REQUIRE(a.undo().has_value());
+    for (const std::string& line : changesOf(a)) {
+      CHECK(line.find("erged") == std::string::npos);
+    }
+    REQUIRE(a.redo().has_value());
+    CHECK(changesOf(a).front() == head + ": 1 solution");
+
+    // a rescue copy of it tells the same (its base carries what came from where)
+    {
+      const Document rescued = sl::test::rescueOf(a);
+      CHECK(changesOf(rescued).front() == head + ": 1 solution");
+      CHECK(rescued.unsavedChanges() == sl::test::asRescued(a.unsavedChanges(), a, rescued));
+    }
+
+    // the merged solution removed: no longer told, nor its file
+    REQUIRE(a.deleteSolutions(p, app::SolutionsToDelete::One, m.outcome.solutions.at(p)[0])
+                .has_value());
+    for (const std::string& line : changesOf(a)) {
+      CHECK(line.find("erged") == std::string::npos);
+    }
+    REQUIRE(a.undo().has_value());
+    CHECK(changesOf(a).front() == head + ": 1 solution");
+
+    // saved: the file has them, and nothing is told
+    const Document saved = openBytes(bytesOf(a));
+    CHECK(saved.unsavedChanges().entries.empty());
+  }
+
+  SECTION("a problem only the other file has, added with its solutions") {
+    Document a0 = burrs({0, 1});
+    REQUIRE(a0.deleteProblem(a0.problemIds()[0]).has_value());
+    Document a = openBytes(bytesOf(a0));
+    const Document b = burrs({1, 2});
+    const Merged m = merge(a, b);
+    REQUIRE(m.outcome.problems.size() == 1);
+    const Id added = m.outcome.problems[0];
+    const std::vector<std::string> lines = changesOf(a);
+    INFO(Catch::rangeToString(lines));
+    REQUIRE(lines.size() >= 2);
+    CHECK(lines[0] == head + ": 2 solutions");
+    const app::UnsavedChanges list = a.unsavedChanges();
+    const auto it = std::ranges::find(list.entries, app::ChangeKind::ProblemAdded,
+                                      &app::UnsavedChange::kind);
+    REQUIRE(it != list.entries.end());
+    CHECK(it->problem == added);
+    CHECK(it->text == "added, with 2 solutions merged from " + std::string(kOther));
+  }
+
+  SECTION("two files merged in, one after the other: a line for each") {
+    // the first adds the problem with two of its three solutions, the
+    // second the third
+    Document a0 = burrs({0});
+    REQUIRE(a0.deleteProblem(a0.problemIds()[0]).has_value());
+    Document a = openBytes(bytesOf(a0));
+    const Document b = burrs({1, 2});
+    const Document c = burrs({0, 1, 2});
+    const Merged m = merge(a, b);
+    REQUIRE(m.outcome.problems.size() == 1);
+    const Id p = m.outcome.problems[0];
+    Result<MergePlan> plan = app::mergePlan(a, c, "Carol.xmpuzzle");
+    REQUIRE(plan.has_value());
+    INFO(planText(*plan));
+    const Result<MergeOutcome> second = a.applyMerge(c, *plan, {});
+    REQUIRE(second.has_value());
+    REQUIRE(second->solutions.at(p).size() == 1);
+    const std::vector<std::string> lines = changesOf(a);
+    INFO(Catch::rangeToString(lines));
+    REQUIRE(lines.size() >= 3);
+    CHECK(lines[0] == head + ": 2 solutions");
+    CHECK(lines[1] == "Merged from \xE2\x80\x9C" "Carol.xmpuzzle\xE2\x80\x9D: 1 solution");
+    const app::UnsavedChanges list = a.unsavedChanges();
+    const auto it = std::ranges::find(list.entries, app::ChangeKind::ProblemAdded,
+                                      &app::UnsavedChange::kind);
+    REQUIRE(it != list.entries.end());
+    CHECK(it->text == "added, with 2 solutions merged from " + std::string(kOther) +
+                          " and 1 solution merged from Carol.xmpuzzle");
+    {
+      const Document rescued = sl::test::rescueOf(a);
+      CHECK(rescued.unsavedChanges() == sl::test::asRescued(a.unsavedChanges(), a, rescued));
+    }
+    // the second undone: the first alone is told
+    REQUIRE(a.undo().has_value());
+    CHECK(changesOf(a).front() == head + ": 2 solutions");
+    CHECK(changesOf(a).at(1).find("Carol") == std::string::npos);
   }
 }

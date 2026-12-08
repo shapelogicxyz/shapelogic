@@ -45,6 +45,10 @@
 
 namespace sl::app {
 
+bool isNewSolution(const ResultsBase* was, std::uint64_t id) {
+  return was == nullptr || id > was->mark || std::ranges::binary_search(was->added, id);
+}
+
 namespace {
 
 // ---- hashing ------------------------------------------------------------------------
@@ -136,6 +140,7 @@ std::uint64_t cellsHash(const Voxel& v) {
 // list of what differs between two puzzles)
 using words::byteSize;
 using words::counted;
+using words::inQuotes;
 using words::isBoard;
 using words::joined;
 using words::number;
@@ -289,12 +294,6 @@ std::uint64_t marksHash(const SlideMarks& marks, bool goal, std::span<const Id> 
   return h.value();
 }
 
-// Whether a solution is one the base's results `was` do not have: above
-// its mark, or one it names as found since (a rescue copy's base). All are
-// of a problem the base does not have (null).
-bool isNewSolution(const ResultsBase* was, std::uint64_t id) {
-  return was == nullptr || id > was->mark || std::ranges::binary_search(was->added, id);
-}
 
 // What a solution is in the digest of a list: its id, the stamp of its
 // disassembly, and whether it holds one (a tree, or what separates it).
@@ -802,7 +801,19 @@ namespace {
 
 // where an entry stands among those of its severity: the file's order of
 // its parts
-enum class Group : std::uint8_t { Tray, Colors, Shapes, Pictures, RodSets, Problems, Notes, Order, Other };
+// (a merge's line heads the solutions it brought)
+enum class Group : std::uint8_t {
+  Merge,
+  Tray,
+  Colors,
+  Shapes,
+  Pictures,
+  RodSets,
+  Problems,
+  Notes,
+  Order,
+  Other
+};
 
 // An entry on its way into the list.
 struct Row {
@@ -818,8 +829,18 @@ struct Row {
   std::string suffix;
 };
 
+// The solutions told as merged from one file, and in how many problems:
+// what that file's line says.
+struct MergeTally {
+  std::string from;
+  std::uint64_t solutions = 0;
+  std::uint64_t problems = 0;
+};
+
 struct Rows {
   std::vector<Row> rows;
+  /// By file, in the order they were first told.
+  std::vector<MergeTally> merged;
 
   Row& add(ChangeKind kind, ChangeSeverity severity, std::string subject, std::string text,
            Group group, std::size_t at, std::string_view noun = {}) {
@@ -837,6 +858,46 @@ struct Rows {
 };
 
 bool has(const std::vector<Id>& ids, Id id) { return std::ranges::find(ids, id) != ids.end(); }
+
+// Of the `fresh` solutions problem `id` has that the base does not, those
+// merges brought (ChangeContext::merged), by file: never more than `fresh`
+// in all. Tallied in `out` for the files' lines.
+std::vector<std::pair<std::string, std::uint64_t>> mergedSolutions(Rows& out,
+                                                                   const ChangeContext& context,
+                                                                   Id id, std::uint64_t fresh) {
+  std::vector<std::pair<std::string, std::uint64_t>> from;
+  if (context.merged == nullptr) {
+    return from;
+  }
+  const auto it = context.merged->find(id);
+  if (it == context.merged->end()) {
+    return from;
+  }
+  std::uint64_t left = fresh;
+  for (const MergedSolutions& m : it->second) {
+    const std::uint64_t n = std::min(m.count, left);
+    if (n == 0) {
+      continue;
+    }
+    left -= n;
+    auto told = std::ranges::find(from, m.from, &std::pair<std::string, std::uint64_t>::first);
+    if (told != from.end()) {
+      told->second += n;
+    } else {
+      from.emplace_back(m.from, n);
+    }
+  }
+  for (const auto& [file, n] : from) {
+    auto tally = std::ranges::find(out.merged, file, &MergeTally::from);
+    if (tally == out.merged.end()) {
+      out.merged.push_back(MergeTally{file, 0, 0});
+      tally = out.merged.end() - 1;
+    }
+    tally->solutions += n;
+    tally->problems++;
+  }
+  return from;
+}
 
 // Whether the ids both lists have stand in another order.
 bool reordered(const std::vector<Id>& base, const std::vector<Id>& now) {
@@ -1358,8 +1419,19 @@ void compareResults(Rows& out, Id id, std::size_t at, const ProblemBase& wasProb
         .entry.problem = id;
   };
   if (seen.added > 0) {
-    add(ChangeKind::Solutions, ChangeSeverity::Lost,
-        counted(seen.added, "solution") + " found" + movesOf(seen));
+    // those a merge brought by the file they came from, the rest found
+    // (their moves told only where all of them were)
+    std::uint64_t found = seen.added;
+    for (const auto& [from, n] : mergedSolutions(out, context, id, seen.added)) {
+      add(ChangeKind::Solutions, ChangeSeverity::Lost,
+          counted(n, "solution") + " merged from " + from);
+      found -= n;
+    }
+    if (found > 0) {
+      add(ChangeKind::Solutions, ChangeSeverity::Lost,
+          counted(found, "solution") + " found" +
+              (found == seen.added ? movesOf(seen) : std::string()));
+    }
   }
   // the file's solutions the document still has, against how many it had
   if (seen.kept > was.saved) {
@@ -1628,6 +1700,7 @@ std::string_view rowText(ChangeKind kind) {
       return "solutions reordered";
     case ChangeKind::Solve:
       return "results of the solve removed (Save removes them from the file)";
+    case ChangeKind::Merge:
     case ChangeKind::Solutions:
     case ChangeKind::Search:
     case ChangeKind::Game:
@@ -1793,7 +1866,18 @@ UnsavedChanges compareChanges(const ChangeBase& base, const ChangeState& now,
         const bool searching = searchRow(search, id, at, nullptr, p, now, context);
         std::string text = "added";
         if (p.results.saved != 0) {
-          text += ", with " + counted(p.results.saved, "solution") + " found";
+          // (those a merge brought by the file they came from)
+          std::vector<std::string> with;
+          std::uint64_t found = p.results.saved;
+          for (const auto& [from, n] : mergedSolutions(out, context, id, p.results.saved)) {
+            with.push_back(counted(n, "solution") + " merged from " + from);
+            found -= n;
+          }
+          if (found > 0) {
+            with.push_back((with.empty() ? counted(found, "solution") : std::to_string(found)) +
+                           " found");
+          }
+          text += ", with " + joined(with);
         } else if (searching) {
           text += ", with a solve under way";
         } else if (p.results.state == ProblemState::Solved) {
@@ -1846,6 +1930,15 @@ UnsavedChanges compareChanges(const ChangeBase& base, const ChangeState& now,
       compareProblem(out, id, i, was->second, is.problems.at(id),
                      seen != now.seen.end() ? seen->second : SolutionsSeen{}, now, context);
     }
+  }
+
+  // ---- a line for each file merged in, heading the solutions it brought
+  for (std::size_t i = 0; i < out.merged.size(); i++) {
+    const MergeTally& m = out.merged[i];
+    out.add(ChangeKind::Merge, ChangeSeverity::Lost, "Merged from " + inQuotes(m.from),
+            counted(m.solutions, "solution") +
+                (m.problems > 1 ? " in " + counted(m.problems, "problem") : std::string()),
+            Group::Merge, i);
   }
 
   // ---- the notes, the lists' order, the rest
@@ -2312,6 +2405,51 @@ std::string changeBaseText(const ChangeBase& base, const ChangeCarried& carried,
     w.n(at);
     w.i(count);
   }
+  // the solutions merges brought, by the copy's problem, as runs of their
+  // places there (a file's with more runs than kMaxChangeRanges is left
+  // out: they are then told as found)
+  std::vector<std::pair<std::size_t, std::vector<std::pair<std::string, NewSolutions>>>> merged;
+  for (const auto& [id, files] : carried.merged) {
+    const std::optional<std::size_t> at = placeIn(problemAt, id);
+    if (!at) {
+      continue;
+    }
+    std::vector<std::pair<std::string, NewSolutions>> runs;
+    read(static_cast<unsigned int>(*at), [&files, &runs](const Problem& pr) {
+      for (const MergedIds& m : files) {
+        NewSolutions places;
+        for (unsigned int i = 0; i < pr.getNumberOfSavedSolutions(); i++) {
+          if (!std::ranges::binary_search(m.ids, pr.getSavedSolution(i).getId())) {
+            continue;
+          }
+          if (!places.runs.empty() && places.runs.back().second == i) {
+            places.runs.back().second = i + 1;
+          } else {
+            places.runs.emplace_back(i, i + 1);
+          }
+        }
+        if (!places.runs.empty() && places.runs.size() <= kMaxChangeRanges) {
+          runs.emplace_back(m.from, std::move(places));
+        }
+      }
+    });
+    if (!runs.empty()) {
+      merged.emplace_back(*at, std::move(runs));
+    }
+  }
+  w.n(merged.size());
+  for (const auto& [at, files] : merged) {
+    w.n(at);
+    w.n(files.size());
+    for (const auto& [from, places] : files) {
+      w.text(from);
+      w.n(places.runs.size());
+      for (const auto& [first, end] : places.runs) {
+        w.n(first);
+        w.n(end);
+      }
+    }
+  }
   w.word("end");
   if (w.size() > kMaxChangeBaseBytes) {
     return {};
@@ -2474,6 +2612,38 @@ std::optional<std::pair<ChangeBase, ChangeCarried>> changeBaseFromText(
       return std::nullopt;
     }
     carried.edits[of[*at]] = static_cast<std::int32_t>(count);
+  }
+  // the solutions merges brought: their places in the copy's problems
+  const std::uint64_t merged = r.n();
+  for (std::uint64_t k = 0; k < merged && r.ok(); k++) {
+    const std::optional<std::size_t> at = r.at(ids.problems.size());
+    const std::uint64_t files = r.n();
+    if (!at || !r.ok()) {
+      return std::nullopt;
+    }
+    const Problem& pr = copy.getProblem(static_cast<unsigned int>(*at));
+    const std::uint64_t n = pr.getNumberOfSavedSolutions();
+    std::vector<MergedIds>& into = carried.merged[ids.problems[*at]];
+    for (std::uint64_t f = 0; f < files && r.ok(); f++) {
+      MergedIds m;
+      m.from = r.text();
+      const std::uint64_t runs = r.upTo(kMaxChangeRanges);
+      std::uint64_t from = 0;
+      for (std::uint64_t j = 0; j < runs && r.ok(); j++) {
+        const std::uint64_t first = r.n();
+        const std::uint64_t end = r.n();
+        // (in order, apart, inside the list)
+        if (first < from || first >= end || end > n) {
+          return std::nullopt;
+        }
+        for (std::uint64_t i = first; i < end; i++) {
+          m.ids.push_back(pr.getSavedSolution(static_cast<unsigned int>(i)).getId());
+        }
+        from = end;
+      }
+      std::ranges::sort(m.ids);
+      into.push_back(std::move(m));
+    }
   }
   r.word("end");
   if (!r.ok() || !r.atEnd()) {
