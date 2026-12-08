@@ -6,7 +6,7 @@
 // changes undone, each origin's note (a rescue copy's changes not known in
 // detail said once), the loading and failure lines, and Don't Save's
 // tooltip with and without lost entries, with a game, never counting a
-// search; the unsaved mark's tooltip (its first four lines, lost first,
+// search or a merge's line; the unsaved mark's tooltip (its first four lines, lost first,
 // then how many more).
 
 import { describe, expect, it } from 'vitest';
@@ -90,6 +90,20 @@ const REMOVED: ChangeEntry = {
   problem: 'p3',
 };
 const NOTES: ChangeEntry = { kind: 'notes', severity: 'edit', subject: 'Notes', text: 'changed' };
+// a merge's line, and the solutions it brought under a problem's
+const MERGE: ChangeEntry = {
+  kind: 'merge',
+  severity: 'lost',
+  subject: 'Merged from “Bob.xmpuzzle”',
+  text: '41 solutions in 2 problems',
+};
+const MERGED: ChangeEntry = {
+  kind: 'solutions',
+  severity: 'lost',
+  subject: 'Problem “Board 2”',
+  text: '40 solutions merged from Bob.xmpuzzle',
+  problem: 'p2',
+};
 const UNKNOWN: ChangeEntry = {
   kind: 'other',
   severity: 'lost',
@@ -234,6 +248,20 @@ describe('Don’t Save’s tooltip', () => {
     // lost ones the limit left out are not pointed at: those listed are
     expect(dropTip(answer([GAME], { more: 3, moreLost: 2 }))).toBe(
       'Throw the unsaved changes away, with a game of 34 moves',
+    );
+  });
+
+  it('never counts a merge’s line, which heads the solutions it brought', () => {
+    expect(dropTip(answer([MERGE, MERGED]))).toBe(
+      'Throw the unsaved changes away, with 40 solutions merged from Bob.xmpuzzle',
+    );
+    expect(dropTip(answer([MERGE, MERGED, GAME]))).toBe(
+      'Throw the unsaved changes away, with 40 solutions merged from Bob.xmpuzzle and a game of 34 moves',
+    );
+    // it stands first among the lost, as the engine puts it
+    expect(changeGroups(answer([MERGE, MERGED, SHAPE]))[0]?.entries).toEqual([MERGE, MERGED]);
+    expect(markTitle(answer([MERGE, MERGED]))).toBe(
+      'Unsaved changes:\nMerged from “Bob.xmpuzzle”: 41 solutions in 2 problems\nProblem “Board 2”: 40 solutions merged from Bob.xmpuzzle',
     );
   });
 

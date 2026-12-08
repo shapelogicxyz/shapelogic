@@ -117,6 +117,33 @@ export class GameSender {
     }
   }
 
+  /**
+   * The engine's games read again (document.playStates) after a step that
+   * set some of them (a merge, its undo or redo: the merge plan's stage 8):
+   * the problems of `problems` whose game is not the one the page knows the
+   * engine holds or will hold, now known as the engine's, any game of theirs
+   * waiting dropped (the engine's game stands). The others keep what waits.
+   */
+  reread(games: ReadonlyMap<string, PlayGame>, problems: readonly string[]): string[] {
+    const changed: string[] = [];
+    for (const problem of problems) {
+      const game = games.get(problem) ?? null;
+      const held = this.sending.has(problem)
+        ? (this.sending.get(problem) ?? null)
+        : (this.known.get(problem) ?? null);
+      if (sameGame(held, game)) {
+        continue;
+      }
+      changed.push(problem);
+      this.known.set(problem, game);
+      this.waiting.delete(problem);
+    }
+    if (this.waiting.size === 0) {
+      this.cancel();
+    }
+    return changed;
+  }
+
   /** Games are waiting or being sent. */
   get busy(): boolean {
     return this.waiting.size > 0 || this.inFlight !== null;

@@ -15,7 +15,7 @@ import type { EngineStatus } from '../../../src/engine/client-types.ts';
 import { EngineError } from '../../../src/engine/errors.ts';
 import { MeshCache } from '../../../src/renderer/view3d/meshcache.ts';
 import { toBase64 } from '../../../src/engine/base64.ts';
-import { Store } from '../../../src/renderer/state/store.ts';
+import { isMergeStep, Store } from '../../../src/renderer/state/store.ts';
 import type { EngineLink } from '../../../src/renderer/state/store.ts';
 
 interface Call {
@@ -294,6 +294,7 @@ describe('the store', () => {
           flushes++;
           flushed = resolve;
         }),
+      reload: () => Promise.resolve(),
     };
     const saving = store.save('/p/x.xmpuzzle');
     await tick();
@@ -310,20 +311,66 @@ describe('the store', () => {
     expect(await saving).toBe('/p/x.xmpuzzle');
   });
 
+  it('sends the Play tab’s games before a merge’s undo or redo, and reloads them after', async () => {
+    const f = new FakeEngine();
+    const store = new Store(f.link);
+    await running(f);
+    const did: string[] = [];
+    store.playSource = {
+      flush: () => {
+        did.push('flush');
+        return Promise.resolve();
+      },
+      reload: () => {
+        did.push('reload');
+        return Promise.resolve();
+      },
+    };
+    // a merge's step: the games go first, the engine's are read again after its revision
+    const undone = store.undoRedo(false);
+    await tick();
+    f.answer('edit.history', { undo: ['Add shape', 'Merge “Bob.xmpuzzle”'], redo: [] });
+    await tick();
+    expect(did).toEqual(['flush']);
+    f.answer('edit.undo', { revision: 2 });
+    await tick();
+    expect(did).toEqual(['flush']);
+    f.emit('document.changed', { revision: 2, what: [], shapes: [], problems: [] });
+    f.answer('document.get', snapshot(2, ['s1', 's2']));
+    expect(await undone).toBe('Merge “Bob.xmpuzzle”');
+    expect(did).toEqual(['flush', 'reload']);
+    // any other step: neither
+    did.length = 0;
+    const redone = store.undoRedo(true);
+    await tick();
+    f.answer('edit.history', { undo: ['Add shape'], redo: ['Rename shape'] });
+    await tick();
+    f.answer('edit.redo', { revision: 3 });
+    await tick();
+    f.emit('document.changed', { revision: 3, what: [], shapes: [], problems: [] });
+    f.answer('document.get', snapshot(3, ['s1', 's2']));
+    expect(await redone).toBe('Rename shape');
+    expect(did).toEqual([]);
+    expect(isMergeStep('Merge “Carol.xmpuzzle”')).toBe(true);
+    expect(isMergeStep('Merge')).toBe(false);
+    expect(isMergeStep(undefined)).toBe(false);
+  });
+
   it('waits for the Play tab’s games a bounded time before a question (flushPlay)', async () => {
+    const reload = (): Promise<void> => Promise.resolve();
     const f = new FakeEngine();
     const store = new Store(f.link);
     // no engine running, or no Play tab: nothing to wait for
-    store.playSource = { flush: () => new Promise<void>(() => undefined) };
+    store.playSource = { flush: () => new Promise<void>(() => undefined), reload };
     expect(await store.flushPlay(10)).toBe(true);
     await running(f);
     store.playSource = null;
     expect(await store.flushPlay(10)).toBe(true);
     // answered: true
-    store.playSource = { flush: () => Promise.resolve() };
+    store.playSource = { flush: () => Promise.resolve(), reload };
     expect(await store.flushPlay(10_000)).toBe(true);
     // a stalled engine never answers: false after the wait, not held up for ever
-    store.playSource = { flush: () => new Promise<void>(() => undefined) };
+    store.playSource = { flush: () => new Promise<void>(() => undefined), reload };
     const t0 = Date.now();
     expect(await store.flushPlay(30)).toBe(false);
     expect(Date.now() - t0).toBeLessThan(2000);

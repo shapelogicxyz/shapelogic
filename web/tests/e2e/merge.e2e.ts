@@ -6,10 +6,13 @@
 // the problem added, the summary line, a choice changing it, the detail
 // with the shape's two pictures; Merge: both problems' solutions and the
 // problem added; Undo takes it back, Redo again; Save As and reopen:
-// merged; Cancel drops the other file) and the sliding pair once (the
-// boards' solutions and the game only the other file had).
+// merged; Cancel drops the other file) and the sliding pair (the boards'
+// solutions and the game only the other file had: stage 8, the Play tab
+// takes it, a save keeps it, and Undo takes it back from the tab and the
+// file).
 
-import { copyFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { gunzipSync } from 'node:zlib';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -28,6 +31,7 @@ import {
   menuItem,
   openFixture,
 } from './app.ts';
+import { expectGame, STAGE } from './play.ts';
 
 test.skip(ENGINE === null || !BUILT, 'needs the release engine and `npm run build`');
 
@@ -57,6 +61,34 @@ async function openMerge(page: Page, other: string): Promise<void> {
   await answerDialogs(page, { open: other });
   await menu(page, 'mergePuzzle');
   await expect(page.locator('#mergeFiles .mg-tree')).toBeVisible();
+}
+
+/** The games a puzzle file holds: each <play>'s count of moves. */
+function fileGames(path: string): string[] {
+  const bytes = readFileSync(path);
+  const text = (bytes[0] === 0x1f && bytes[1] === 0x8b ? gunzipSync(bytes) : bytes).toString(
+    'utf8',
+  );
+  return [...text.matchAll(/<play [^>]*moves="(\d+)"[^>]*>/g)].map((m) => m[1] ?? '');
+}
+
+/** Shows the Play tab (its question about the file's games may come up). */
+async function showPlay(page: Page): Promise<void> {
+  await page.click('.rbtn[data-tab=play]');
+  await expect(page.locator('#stage')).toHaveAttribute('data-tab', 'play');
+}
+
+/** Plays another problem on the Play tab, by its name. */
+async function playProblem(page: Page, name: string): Promise<void> {
+  await page.locator('#plProbs .row', { hasText: name }).click();
+  await expect(page.locator('#plProbs .row.sel')).toContainText(name);
+  await expect(page.locator(STAGE)).toHaveAttribute('data-game', '1');
+}
+
+/** File ▸ Save, waited for: the puzzle shown saved. */
+async function save(page: Page): Promise<void> {
+  await menu(page, 'save');
+  await expect(page.locator('#stage')).toHaveAttribute('data-dirty', '0');
 }
 
 /** The row of an item whose subject is this (the first). */
@@ -220,13 +252,96 @@ test('File ▸ Merge 2 Puzzle Files: a sliding pair, its boards’ solutions and
     await dlg.locator('[data-x="go"]').click();
     await expect(dlg).toHaveCount(0);
     await problemsAre(page, { 'Board 1': 1, 'Board 2': 1 });
-    // the engine holds both games (the Play tab hears of them in stage 8)
+    // the engine holds both games
     const doc = await docOf(page);
     const play = await engineCall<{ play: PlayState[] }>(page, 'document.playStates');
     expect(play.play.map((g) => doc.problems.find((p) => p.id === g.problem)?.name)).toEqual([
       'Board 1',
       'Board 2',
     ]);
+    // and the Play tab: the file's game and the one merged, asked about
+    // together (neither played yet), each given back as it is shown
+    await showPlay(page);
+    const ask = page.locator('#playRestore');
+    await expect(ask).toBeVisible();
+    await expect(ask).toContainText('2 moves');
+    await expect(ask).toContainText('3 moves');
+    await page.click('#playRestore [data-x="restore"]');
+    await expectGame(page, 2, 2, false);
+    await playProblem(page, 'Board 2');
+    await expectGame(page, 3, 3, false);
+
+    // saved, opened again: both games offered by the Play tab's question
+    await save(page);
+    expect(fileGames(a)).toEqual(['2', '3']);
+    await page.click('.rbtn[data-tab=puzzle]');
+    await openFixture(page, b);
+    await openFixture(page, a);
+    await showPlay(page);
+    await expect(ask).toBeVisible();
+    await expect(ask).toContainText('2 moves');
+    await expect(ask).toContainText('3 moves');
+    await page.click('#playRestore [data-x="restore"]');
+    await expectGame(page, 2, 2, false);
+    await playProblem(page, 'Board 2');
+    await expectGame(page, 3, 3, false);
+  } finally {
+    await app.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('File ▸ Merge 2 Puzzle Files: a game merged, then Undo and Redo: the Play tab and the file follow', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sl-e2e-merge-'));
+  const { a, b } = pair(dir, 'slide');
+  const app = await launch();
+  const page = app.page;
+  try {
+    await openFixture(page, a);
+    // the file's game restored and shown, Board 2 played from its Start
+    await showPlay(page);
+    await page.click('#playRestore [data-x="restore"]');
+    await expectGame(page, 2, 2, false);
+    await playProblem(page, 'Board 2');
+    await expectGame(page, 0, 0, false);
+
+    // merged from the Play tab: Board 2 takes the other file's game at once
+    await openMerge(page, b);
+    await page.locator('#mergeFiles [data-x="go"]').click();
+    await expect(page.locator('#mergeFiles')).toHaveCount(0);
+    await problemsAre(page, { 'Board 1': 1, 'Board 2': 1 });
+    await expectGame(page, 3, 3, false);
+    await expect(page.locator('#stage')).toHaveAttribute('data-dirty', '1');
+    await playProblem(page, 'Board 1');
+    await expectGame(page, 2, 2, false);
+    await playProblem(page, 'Board 2');
+    await expectGame(page, 3, 3, false);
+
+    // Undo (the document's, from another tab: Ctrl+Z on Play is the game's):
+    // Board 2 back at its Start, and the save leaves the other file's game out
+    await page.click('.rbtn[data-tab=puzzle]');
+    await menu(page, 'undo');
+    await problemsAre(page, { 'Board 1': 1, 'Board 2': 0 });
+    await showPlay(page);
+    await expectGame(page, 0, 0, false);
+    await save(page);
+    expect(fileGames(a)).toEqual(['2']);
+    await playProblem(page, 'Board 1');
+    await expectGame(page, 2, 2, false);
+
+    // Redo: the game merged again, on the tab and in the next save
+    await page.click('.rbtn[data-tab=puzzle]');
+    await expect
+      .poll(async () => (await menuItem(page, 'redo'))?.label)
+      .toBe('Redo Merge “slide_b.xmpuzzle”');
+    await menu(page, 'redo');
+    await problemsAre(page, { 'Board 1': 1, 'Board 2': 1 });
+    await showPlay(page);
+    await expectGame(page, 2, 2, false);
+    await playProblem(page, 'Board 2');
+    await expectGame(page, 3, 3, false);
+    await save(page);
+    expect(fileGames(a)).toEqual(['2', '3']);
   } finally {
     await app.close();
     rmSync(dir, { recursive: true, force: true });

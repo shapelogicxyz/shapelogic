@@ -7,7 +7,8 @@
 // moves)"); here they are put in groups whose titles say what Don't Save
 // does, so that every line under a title is true of it:
 // - "Lost if you don’t save": what took computing or playing (solutions,
-//   a solve, take-aparts, a game played by hand);
+//   a solve, take-aparts, a game played by hand; a file merged in heads
+//   the solutions it brought, "merged from" that file);
 // - "Searches": a solve running or a search saved in the cache folders,
 //   whose line says itself which choice leaves it with nothing to carry it
 //   on (Don't Save, Save or either), so the title claims nothing;
@@ -155,14 +156,16 @@ function gameWords(e: ChangeEntry): string {
  * where that is short ("…, with 1 solution found and a game of 34
  * moves"), else pointing at the group. The searches are left out: some
  * lines say Save, not Don't Save, leaves them with nothing to carry them
- * on. `c` null: the list is not known (loading, failed).
+ * on; so is a merge's line, which heads the solutions it brought (their
+ * own lines name them). `c` null: the list is not known (loading, failed).
  */
 export function dropTip(c: UnsavedChanges | null): string {
   if (c === null) {
     return DROP_TIP;
   }
   const lost = c.entries.filter(
-    (e) => e.kind !== 'search' && e.severity === 'lost' && !unknownEntry(c, e),
+    (e) =>
+      e.kind !== 'search' && e.kind !== 'merge' && e.severity === 'lost' && !unknownEntry(c, e),
   );
   // what can be named as it is: a game, and the solutions found (the engine's own words)
   const named = lost

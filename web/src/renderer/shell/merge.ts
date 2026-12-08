@@ -58,7 +58,8 @@ export interface MergeHost {
   readonly name: string;
   /**
    * The merge was made (`outcome.changed`), its revision reached. The Play
-   * tab reads the engine's games again here (stage 8: `outcome.games`).
+   * tab reads the engine's games again here when the merge set some
+   * (`outcome.games`).
    */
   merged(outcome: MergeOutcome): void;
 }

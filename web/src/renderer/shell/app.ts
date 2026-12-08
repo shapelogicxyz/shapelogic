@@ -267,9 +267,12 @@ export function startApp(saved: StoredState = {}): {
     get name() {
       return files.name;
     },
-    merged: () => {
-      // stage 8 of the plan: the Play tab reads the engine's games again
-      // (the outcome's `games`), so its next send keeps those the merge brought
+    merged: (outcome) => {
+      // the games the merge set are the engine's: the Play tab takes them,
+      // so its next send keeps them (undo and redo: history.ts)
+      if (outcome.games.length > 0) {
+        void play.reload();
+      }
     },
   });
   // the picture caches keep what the document names; after the views, which let go first

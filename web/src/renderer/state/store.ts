@@ -56,10 +56,30 @@ export type StoreChange =
  * each problem's game to the engine as it is played (play/game-sender.ts,
  * document.setPlayState), and `flush` sends what still waits, resolving
  * once the engine answered: called before a save, the question about
- * unsaved changes and the rescue copy's write.
+ * unsaved changes and the rescue copy's write. The engine sets games
+ * itself only by a merge (merge.apply) and the undo and redo of its step:
+ * `reload` takes them after those.
  */
 export interface PlaySource {
   flush(): Promise<void>;
+  /**
+   * Reads the engine's games again after a step that set some of them (a
+   * merge, its undo or redo): each problem whose game the engine changed
+   * takes the engine's, any other keeps the game played in the page.
+   * Resolves once they are taken.
+   */
+  reload(): Promise<void>;
+}
+
+/** How the engine names a merge's step (Document::applyMerge: Merge “Bob.xmpuzzle”). */
+const MERGE_STEP = 'Merge “';
+
+/** How long the Play tab's games waiting may take to reach the engine before a merge's undo or redo (ms). */
+const MERGE_FLUSH_MS = 2000;
+
+/** Whether an undo or redo step is a merge's: it holds the games the merge set. */
+export function isMergeStep(label: string | undefined): boolean {
+  return label?.startsWith(MERGE_STEP) ?? false;
 }
 
 export class Store {
@@ -223,6 +243,29 @@ export class Store {
       this.playUnsaved = unsaved;
       this.emit({ kind: 'unsaved' });
     }
+  }
+
+  /**
+   * Undoes or redoes one step (edit.undo, edit.redo) and waits for its
+   * revision; resolves with the step's label (edit.history), if known. A
+   * merge's step holds the Play tab's games it set (the merge plan's stage
+   * 8): before it the games waiting are sent, so the step's own stand after
+   * it, and after it the Play tab reads the engine's again
+   * (`playSource.reload`). Rejects with the engine's error.
+   */
+  async undoRedo(redo: boolean): Promise<string | undefined> {
+    const h = await this.engine.call('edit.history');
+    const label = redo ? h.redo[0] : h.undo.at(-1);
+    const merge = isMergeStep(label);
+    if (merge) {
+      await this.flushPlay(MERGE_FLUSH_MS);
+    }
+    const r = await this.engine.call(redo ? 'edit.redo' : 'edit.undo');
+    await this.whenRevision(r.revision);
+    if (merge) {
+      await this.playSource?.reload();
+    }
+    return label;
   }
 
   /** Whether calls can be made now. */
