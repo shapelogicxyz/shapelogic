@@ -8,6 +8,7 @@
 // audit's to prove (test_change_audit.cpp), over every command.
 #include "../scratch_dir.h"
 #include "app_test_helpers.h"
+#include "../model/model_test_helpers.h"
 #include "change_fixtures.h"
 
 #include "shapelogic/app/analysis.h"
@@ -31,6 +32,7 @@
 #include "shapelogic/solve/solve_session.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
 #include <array>
@@ -41,6 +43,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <thread>
 #include <utility>
@@ -2961,7 +2964,8 @@ TEST_CASE("unsaved changes: a part removed and made again the same is no change"
     CHECK(lines(d) == Lines{"Shape S10: removed"});
     const Id again = sl::test::piece(d, 2, 1, {{0, 0, 0}, {1, 0, 0}});
     REQUIRE(again != made);
-    REQUIRE(d.saveBytes().value() == saved);
+    // (its uid is another: what names it, not what it is)
+    REQUIRE(sl::test::withoutUids(d.saveBytes().value()) == sl::test::withoutUids(saved));
     {
       const UnsavedChanges list = d.unsavedChanges();
       CHECK(list.entries.empty());
@@ -2992,8 +2996,9 @@ TEST_CASE("unsaved changes: a part removed and made again the same is no change"
     CHECK_FALSE(lines(d).empty());
     const Id third = sl::test::piece(d, 2, 1, {{0, 0, 0}, {1, 0, 0}});
     REQUIRE(d.addPiece(p2, third).has_value());
-    CHECK(lines(d).empty() == (d.saveBytes().value() == withPiece));
-    CHECK(d.saveBytes().value() == withPiece);
+    const std::string now = sl::test::withoutUids(d.saveBytes().value());
+    CHECK(lines(d).empty() == (now == sl::test::withoutUids(withPiece)));
+    CHECK(now == sl::test::withoutUids(withPiece));
   }
   SECTION("a color") {
     Document d = fixture(On::Cube);
@@ -3471,4 +3476,178 @@ TEST_CASE("unsaved changes: a base too long for a rescue copy is none", "[app][c
   base.shapes.begin()->second.name = std::string(kMaxChangeBaseBytes, 'x');
   CHECK(changeBaseText(base, ChangeCarried{}, d.puzzle(), ids.ids(), readerOf(d.puzzle()))
             .empty());
+}
+
+// ---- shape uids and the digests of the saved states (decision 0044, amended) ----------
+
+namespace {
+
+// The base of the document as it is now, by places, as a save takes it.
+ChangeBase baseNow(const Document& d) {
+  return changeBaseOf(d.puzzle(),
+                      ChangeIds{d.shapeIds(), d.colorIds(), d.problemIds(), d.rodSetIds()});
+}
+std::uint64_t shapeDigest(const Document& d, unsigned int i) {
+  return historyDigest(baseNow(d).shapes.at(shapeAt(d, i)));
+}
+std::uint64_t problemDigest(const Document& d, unsigned int i) {
+  return historyDigest(baseNow(d).problems.at(problemAt(d, i)));
+}
+std::uint64_t uidOf(const Document& d, Id shape) {
+  const auto at = std::ranges::find(d.shapeIds(), shape);
+  REQUIRE(at != d.shapeIds().end());
+  return d.puzzle().getShape(static_cast<unsigned int>(at - d.shapeIds().begin())).getUid();
+}
+using History = std::vector<std::uint64_t>;
+// a digest as the file writes it
+std::string hex16(std::uint64_t v) {
+  std::string text(16, '0');
+  for (std::size_t i = 16; i-- > 0; v >>= 4) {
+    text[i] = "0123456789abcdef"[v & 15];
+  }
+  return text;
+}
+
+}  // namespace
+
+TEST_CASE("saved states: a shape keeps its uid; a new shape and a copy get their own",
+          "[app][changes][uid][merge]") {
+  const ScratchDir scratch("history_uids");
+  Document d = fixture(On::Cube);
+  const Id first = shapeAt(d, 0);
+  const std::uint64_t uid = uidOf(d, first);
+  CHECK(uid != 0);
+  // kept by edits, a move, their undo and a save
+  REQUIRE(d.renameShape(first, "Renamed").has_value());
+  REQUIRE(d.setShapeWeight(first, 4).has_value());
+  REQUIRE(d.moveShape(first, 3).has_value());
+  CHECK(uidOf(d, first) == uid);
+  REQUIRE(d.undo().has_value());
+  REQUIRE(d.undo().has_value());
+  CHECK(uidOf(d, first) == uid);
+  saveAs(d, scratch);
+  CHECK(d.puzzle().getShape(0).getHistory().size() == 1);
+  // a copy is a shape of its own: another uid, no saved states
+  const Id copy = d.duplicateShape(first).value();
+  CHECK(uidOf(d, copy) != uid);
+  CHECK(uidOf(d, copy) != 0);
+  CHECK(d.puzzle().getShape(d.puzzle().getNumberOfShapes() - 1).getHistory().empty());
+  const Id made = d.createShape().value();
+  std::set<std::uint64_t> uids;
+  for (const Id id : d.shapeIds()) {
+    uids.insert(uidOf(d, id));
+  }
+  CHECK(uids.size() == d.shapeIds().size());
+  CHECK_FALSE(uids.contains(0));
+  // the file keeps them all
+  saveAs(d, scratch);
+  Result<Document> again = Document::open(scratch.path() / "saved.xmpuzzle");
+  REQUIRE(again.has_value());
+  for (unsigned int i = 0; i < d.puzzle().getNumberOfShapes(); i++) {
+    CHECK(again->puzzle().getShape(i).getUid() == d.puzzle().getShape(i).getUid());
+    CHECK(again->puzzle().getShape(i).getHistory() == d.puzzle().getShape(i).getHistory());
+  }
+  CHECK(uidOf(d, made) != 0);
+}
+
+TEST_CASE("saved states: a save keeps the digest of each changed part's state before it",
+          "[app][changes][merge]") {
+  const ScratchDir scratch("history_saves");
+  Document d = fixture(On::Cube);
+  const Id shape = shapeAt(d, 0);
+  const Id problem = problemAt(d, 0);
+  const auto shapeHistory = [&d] { return d.puzzle().getShape(0).getHistory(); };
+  const auto problemHistory = [&d] { return d.puzzle().getProblem(0).getHistory(); };
+
+  // nothing changed: nothing kept
+  saveAs(d, scratch);
+  CHECK(shapeHistory().empty());
+  CHECK(problemHistory().empty());
+
+  // a shape renamed: its state as saved is kept, and nothing else's
+  const std::uint64_t opened = shapeDigest(d, 0);
+  REQUIRE(d.renameShape(shape, "Cage 2").has_value());
+  saveAs(d, scratch);
+  CHECK(shapeHistory() == History{opened});
+  CHECK(problemHistory().empty());
+  for (unsigned int i = 1; i < d.puzzle().getNumberOfShapes(); i++) {
+    CHECK(d.puzzle().getShape(i).getHistory().empty());
+  }
+  // saved again unchanged: the same
+  saveAs(d, scratch);
+  CHECK(shapeHistory() == History{opened});
+
+  // a problem renamed
+  const std::uint64_t problemOpened = problemDigest(d, 0);
+  REQUIRE(d.renameProblem(problem, "Renamed").has_value());
+  saveAs(d, scratch);
+  CHECK(problemHistory() == History{problemOpened});
+  CHECK(shapeHistory() == History{opened});
+
+  // a solve alone is no change of the definition (its results are not in
+  // the digest)
+  const std::uint64_t solvedBefore = problemDigest(d, 0);
+  solve(d);
+  saveAs(d, scratch);
+  CHECK(problemDigest(d, 0) == solvedBefore);
+  CHECK(problemHistory() == History{problemOpened});
+
+  // ten more changed saves: the eight newest states, newest first
+  History states{opened};
+  for (int i = 0; i < 10; i++) {
+    states.insert(states.begin(), shapeDigest(d, 0));
+    REQUIRE(d.renameShape(shape, "Cage " + std::to_string(i + 3)).has_value());
+    saveAs(d, scratch);
+  }
+  CHECK(shapeHistory() == History(states.begin(), states.begin() + io::kMaxHistory));
+
+  // the file holds them; opened again and saved unchanged, the same
+  Result<Document> again = Document::open(scratch.path() / "saved.xmpuzzle");
+  REQUIRE(again.has_value());
+  CHECK(again->puzzle().getShape(0).getHistory() == shapeHistory());
+  CHECK(again->puzzle().getProblem(0).getHistory() == problemHistory());
+  REQUIRE(again->save(scratch.path() / "again.xmpuzzle").has_value());
+  CHECK(again->puzzle().getShape(0).getHistory() == shapeHistory());
+}
+
+TEST_CASE("saved states: an undo past a save keeps what the save wrote",
+          "[app][changes][merge]") {
+  const ScratchDir scratch("history_undo");
+  Document d = fixture(On::Cube);
+  const Id shape = shapeAt(d, 0);
+  const std::uint64_t x = shapeDigest(d, 0);
+  REQUIRE(d.renameShape(shape, "Y").has_value());
+  saveAs(d, scratch);
+  const std::uint64_t y = shapeDigest(d, 0);
+  CHECK(d.puzzle().getShape(0).getHistory() == History{x});
+  // the undo puts back the shape from before the save: its history is
+  // still the one the save wrote, and a rescue copy writes that
+  REQUIRE(d.undo().has_value());
+  CHECK(d.puzzle().getShape(0).getHistory() == History{x});
+  CHECK_THAT(d.saveBytes().value(), Catch::Matchers::ContainsSubstring(
+                                        "was=\"" + hex16(x) + "\""));
+  // back at the first state, saved: the state left is kept first
+  saveAs(d, scratch);
+  CHECK(shapeDigest(d, 0) == x);
+  CHECK(d.puzzle().getShape(0).getHistory() == History{y, x});
+  // and a redo past that save keeps it too
+  REQUIRE(d.redo().has_value());
+  CHECK(d.puzzle().getShape(0).getHistory() == History{y, x});
+  saveAs(d, scratch);
+  // (x, the state left, moves to the front: each state once)
+  CHECK(d.puzzle().getShape(0).getHistory() == History{x, y});
+}
+
+TEST_CASE("saved states: a save that fails keeps nothing", "[app][changes][merge]") {
+  const ScratchDir scratch("history_failed");
+  Document d = fixture(On::Cube);
+  REQUIRE(d.renameShape(shapeAt(d, 0), "Y").has_value());
+  CHECK_FALSE(d.save(scratch.path() / "no such folder" / "saved.xmpuzzle").has_value());
+  CHECK(d.puzzle().getShape(0).getHistory().empty());
+  CHECK(d.dirty());
+  // and the next save keeps the state as opened once
+  const std::uint64_t y = shapeDigest(d, 0);
+  saveAs(d, scratch);
+  CHECK(d.puzzle().getShape(0).getHistory().size() == 1);
+  CHECK(d.puzzle().getShape(0).getHistory().front() != y);
 }

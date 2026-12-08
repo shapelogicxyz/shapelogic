@@ -903,6 +903,25 @@ class Document {
   /// Takes the base anew: the document as it is now is its saved state
   /// (at construction and after a save), the edit counts back to none.
   void takeBase(ChangeOrigin origin);
+  /// The same with the base already taken (save: of what it writes).
+  void takeBase(ChangeOrigin origin, ChangeBase base);
+  /// The histories (`was`) of the shapes and the problems, by place.
+  struct SavedHistories {
+    std::vector<std::vector<std::uint64_t>> shapes;
+    std::vector<std::vector<std::uint64_t>> problems;
+  };
+  /// The parts' histories as they hold them now.
+  [[nodiscard]] SavedHistories savedHistories() const;
+  /// The histories a save that writes `written` gives the parts: each
+  /// part's as last saved, with the base's digest of it put first where
+  /// the part changed since (app::historyDigest).
+  [[nodiscard]] SavedHistories historiesFor(const ChangeBase& written) const;
+  /// Gives the parts those histories (no edit: no step, no revision).
+  void putHistories(const SavedHistories& histories);
+  /// Gives each part the history the last save wrote of it (savedHistory_),
+  /// after an undo or a redo put back a copy of it from before that save:
+  /// so the part holds what the file holds, and a rescue copy writes it.
+  void keepSavedHistories();
   /// The ids of the parts, by place, for the digests.
   [[nodiscard]] ChangeIds changeIds() const;
   /// The problems as the digests read them: through readProblem.
@@ -1105,6 +1124,13 @@ class Document {
   /// (unsavedChanges); none when that state is not known (markUnsaved).
   /// Taken at construction and by save, never while anything runs.
   std::optional<ChangeBase> base_;
+  /// Each shape's and problem's history (`was`) as the last save wrote it,
+  /// by id: what the next save adds to, and what an undo or a redo gives
+  /// back to a part it puts back from before that save
+  /// (keepSavedHistories). A part the document has not saved yet has none
+  /// here (its own is the file's). Entries of parts removed stay, so the
+  /// undo that brings one back finds it.
+  std::map<Id, std::vector<std::uint64_t>> savedHistory_;
   /// What the saved state is.
   ChangeOrigin origin_ = ChangeOrigin::Opened;
   /// The edits of each shape, problem and color that can be undone back to

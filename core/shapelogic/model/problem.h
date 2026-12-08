@@ -140,6 +140,14 @@ class Problem {
   /// Gives the problem a new uid: its saved searches are no longer its own.
   void renewUid();
 
+  /// The digests of the problem's definition at its earlier saves, newest
+  /// first (at most io::kMaxHistory): each a state it was saved in before
+  /// it changed (Document::save), as a shape keeps them
+  /// (Voxel::getHistory). Not copied by copyDefinition: a copy is a
+  /// problem of its own.
+  [[nodiscard]] const std::vector<std::uint64_t>& getHistory() const { return history_; }
+  void setHistory(std::vector<std::uint64_t> history) { history_ = std::move(history); }
+
   [[nodiscard]] const std::string& getName() const { return name_; }
   void setName(const std::string& nm) { name_ = nm; }
 
@@ -551,6 +559,7 @@ class Problem {
   std::string name_;
   /// See getUid(); saved as the problem's uid attribute.
   std::uint64_t uid_ = 0;
+  std::vector<std::uint64_t> history_;
   std::vector<Part> parts_;
   unsigned int result_ = kNoShape;
   unsigned int goal_ = kNoShape;

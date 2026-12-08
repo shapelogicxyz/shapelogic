@@ -50,9 +50,11 @@ namespace {
 
 // A 64-bit hash of whole words: the cells of a 2^24-cell shape are hashed
 // each time the list is asked for, which a hash of single bytes (FNV-1a)
-// takes tens of milliseconds for. Never a name. Saved only in the base a
-// rescue copy carries (changeBaseText), to be compared by the same build of
-// this code: a digest made another way is another kChangeBaseVersion.
+// takes tens of milliseconds for. Never a name. Saved in the base a rescue
+// copy carries (changeBaseText), to be compared by the same build of this
+// code: a digest made another way is another kChangeBaseVersion; and, of a
+// shape's and a problem's saved states, in the files (historyDigest), so
+// this hash does not change.
 class Hasher {
  public:
   void u64(std::uint64_t v) {
@@ -837,6 +839,21 @@ ChangeState changeStateOf(const Puzzle& puzzle, const ChangeIds& ids, const Chan
     state.seen.emplace(id, std::move(now.seen));
   }
   return state;
+}
+
+std::uint64_t historyDigest(const ShapeBase& shape) {
+  Hasher h;
+  h.u64(shape.attributes);
+  h.u64(shape.cells);
+  return h.value();
+}
+
+std::uint64_t historyDigest(const ProblemBase& problem) {
+  Hasher h;
+  h.u64(problem.definition);
+  h.u64(problem.layout);
+  h.u64(problem.solverOptions);
+  return h.value();
 }
 
 ChangeBase changeBaseOf(const Puzzle& puzzle, const ChangeIds& ids) {

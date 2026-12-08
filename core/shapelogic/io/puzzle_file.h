@@ -15,6 +15,7 @@
 #include "shapelogic/model/puzzle.h"
 #include "shapelogic/model/xml_element.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <span>
@@ -37,6 +38,11 @@ namespace sl::io {
 /// A puzzle from a file, gzip-compressed or plain. A missing or unreadable
 /// file is an IoError; everything else wrong with it a ParseError.
 [[nodiscard]] Result<Puzzle> loadPuzzle(const std::filesystem::path& path);
+
+/// The most digests of earlier saved states a shape or a problem keeps
+/// (`was`: Voxel::getHistory, Problem::getHistory); the reader takes the
+/// first this many.
+inline constexpr std::size_t kMaxHistory = 8;
 
 /// Each problem's game to write in place of the problem's own
 /// (Problem::getPlayState), by the problem's place; null for none. The
@@ -85,7 +91,11 @@ enum ProblemPart : unsigned int {
   /// <otherTilts>: a tilted problem tried at the tray's other tilts
   /// (decision 0056).
   kProblemOtherTilts = 128,
-  kProblemAll = 255,
+  /// `was`: the digests of its definition at its earlier saves
+  /// (Problem::getHistory). In no digest the document hashes: they are
+  /// made of the other parts, and change only as a save writes them.
+  kProblemHistory = 256,
+  kProblemAll = 511,
 };
 
 /// Names for what a problem's element names by its place in the puzzle: its
@@ -105,7 +115,11 @@ struct PlaceNames {
                                       unsigned int parts, const PlaceNames* names = nullptr,
                                       const PlayGame& play = {});
 
-/// A shape's element without its hotspot (a solve moves it) and its cells.
+/// A shape's element without its hotspot (a solve moves it), its cells,
+/// its uid and its history (`was`): what the shape is, not what names it,
+/// nor what a save writes of its earlier states. A shape removed and made
+/// again the same reads as the one the base had (app/unsaved_changes.h),
+/// whatever its new uid.
 [[nodiscard]] std::string shapeAttributesText(const Voxel& shape);
 
 /// The puzzle's <tray>; empty without one.

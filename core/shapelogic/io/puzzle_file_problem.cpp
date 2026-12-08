@@ -204,19 +204,15 @@ Problem readProblem(const XmlElement& e, const Puzzle& puzzle) {
   prob.setName(e.attribute("name"));
 
   Keeper keep(prob.preserved());
-  keep.attributes(e, {"name", "uid", "state", "assemblies", "solutions", "time", "timeMs",
+  keep.attributes(e, {"name", "uid", "was", "state", "assemblies", "solutions", "time", "timeMs",
                       "searched", "searchDepth", "triedApart", "slideGrid", "slideLevelMs",
                       "maxHoles"});
 
   // 16 hex digits; anything else is no uid, which giveUids settles
-  std::string str = e.attribute("uid");
-  if (str.size() == 16 && std::ranges::all_of(str, [](char ch) {
-        return (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f');
-      })) {
-    A::uid(prob) = std::stoull(str, nullptr, 16);
-  }
+  A::uid(prob) = readUid(e.attribute("uid"));
+  prob.setHistory(readHistory(e.attribute("was")));
 
-  str = e.attribute("maxHoles");
+  std::string str = e.attribute("maxHoles");
   if (!str.empty()) {
     A::maxHoles(prob) = asUnsigned(atoiOf(str));
   }
@@ -637,10 +633,11 @@ void writeProblem(XmlWriter& xml, const Puzzle& puzzle, const Problem& prob,
       xml.newAttrib("name", prob.getName());
     }
     if (prob.getUid() != 0) {
-      char uid[17];
-      std::snprintf(uid, sizeof(uid), "%016llx", static_cast<unsigned long long>(prob.getUid()));
-      xml.newAttrib("uid", uid);
+      xml.newAttrib("uid", uidText(prob.getUid()));
     }
+  }
+  if ((parts & kProblemHistory) != 0 && !prob.getHistory().empty()) {
+    xml.newAttrib("was", historyText(prob.getHistory()));
   }
 
   if (counts) {

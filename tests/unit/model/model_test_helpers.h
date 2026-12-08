@@ -16,9 +16,9 @@
 
 namespace sl::test {
 
-/// A saved file without its problems' uid attributes (decision 0044): what
-/// the original wrote has none, and a file read without them gets new ones
-/// each time it is read.
+/// A saved file without its problems' and its shapes' uid attributes
+/// (decision 0044, amended): what the original wrote has none, and a new
+/// problem or shape gets a random one.
 inline std::string withoutUids(const std::string& xml) {
   static const std::regex uid(" uid=\"[0-9a-f]{16}\"");
   return std::regex_replace(xml, uid, "");

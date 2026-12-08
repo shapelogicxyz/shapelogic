@@ -79,6 +79,8 @@ namespace {
 // a solve left in it.
 struct ProblemText {
   std::string definition;
+  // the same without its history (`was`), which a save writes
+  std::string definitionButHistory;
   std::string results;
   // its <play>: the game the document holds for it (the live one, which a
   // save writes), a part of its own; and the same without the move shown
@@ -93,7 +95,8 @@ struct Held {
   std::vector<Id> problemIds;
   std::vector<Id> rodSetIds;
   std::map<Id, std::string> shapes;
-  // the shapes without their hotspots (hx, hy, hz), which a solve moves
+  // the shapes without their hotspots (hx, hy, hz), which a solve moves,
+  // and their histories (was), which a save writes
   std::map<Id, std::string> shapesButHotspot;
   std::map<Id, ProblemText> problems;
   std::string images;  // the pictures the shapes show
@@ -150,7 +153,8 @@ Held hold(const Document& d) {
       REQUIRE(e.children.size() == h.shapeIds.size());
       for (std::size_t i = 0; i < e.children.size(); i++) {
         h.shapes[h.shapeIds[i]] = textOf(e.children[i]);
-        h.shapesButHotspot[h.shapeIds[i]] = textOf(without(e.children[i], {"hx", "hy", "hz"}));
+        h.shapesButHotspot[h.shapeIds[i]] =
+            textOf(without(e.children[i], {"hx", "hy", "hz", "was"}));
       }
     } else if (e.name == "problems") {
       REQUIRE(e.children.size() == h.problemIds.size());
@@ -172,6 +176,7 @@ Held hold(const Document& d) {
           (isResultChild(c.name) ? results : definition).children.push_back(c);
         }
         p.definition = textOf(definition);
+        p.definitionButHistory = textOf(without(definition, {"was"}));
         p.results = textOf(results);
         p.version = d.puzzle().getProblem(static_cast<unsigned int>(i)).solutionsVersion();
       }
@@ -210,13 +215,16 @@ bool same(const Held& a, const Held& b) {
 }
 
 // Whether two documents hold the same as the list of what changed since
-// the save means it (Document::unsavedChanges): byte for byte but for two
+// the save means it (Document::unsavedChanges): byte for byte but for three
 // things the list leaves aside on purpose.
 // - The hotspot of a shape. A solve moves it (prepareShapesForSolving) and
 //   nothing shows it: listed, every solve would read as an edit of every
 //   shape. A run's undo step puts it back with the run's results.
 // - The move a game shows (<play at>). Looking back through a game is no
 //   change of it (the plan's open point 9); its text and its count are.
+// - The history of a shape or a problem (`was`): the digests of its earlier
+//   saved states, which only a save writes (Document::save), of the state
+//   the base was taken of; no command changes it.
 bool sameSaved(const Held& a, const Held& b) {
   if (a.shapeIds != b.shapeIds || a.colorIds != b.colorIds || a.problemIds != b.problemIds ||
       a.rodSetIds != b.rodSetIds || a.shapesButHotspot != b.shapesButHotspot ||
@@ -227,7 +235,8 @@ bool sameSaved(const Held& a, const Held& b) {
   }
   return std::ranges::all_of(a.problems, [&b](const auto& p) {
     const auto other = b.problems.find(p.first);
-    return other != b.problems.end() && other->second.definition == p.second.definition &&
+    return other != b.problems.end() &&
+           other->second.definitionButHistory == p.second.definitionButHistory &&
            other->second.results == p.second.results && other->second.game == p.second.game;
   });
 }

@@ -786,7 +786,7 @@ stage that wrote the code at issue, never to the auditor or the writer.
 
 - [x] Stage 0: this plan
 - [x] Stage 0b: the worktree (`feature/merge-files`), from main — Opus 5.5, low (from main at 2330008; Resume work kept as tmp/resume-dialog-uncommitted.patch, its worktree removed)
-- [ ] Stage L: identity recorded in files (optional; open point 5) — Opus 5.5, high
+- [x] Stage L: identity recorded in files (optional; open point 5) — Opus 5.5, high (built 2026-12-08: shape uids and `was` on shapes and problems, decision 0044 amended; the [merge] cases in test_puzzle_file.cpp and, for the document's saves, test_unsaved_changes.cpp)
 - [ ] Stage 1: matching and the plan (core) — Fable 5.2, high
 - [ ] Stage 2: the solution key (core) — Fable 5.2, xhigh
 - [ ] Stage 3: applying the merge, one undo step (core) — Fable 5.2, high

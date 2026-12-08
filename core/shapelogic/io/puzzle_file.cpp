@@ -126,6 +126,8 @@ Puzzle readPuzzleElement(const XmlElement& root) {
   // (the original).
   const bool problemMarks = root.attribute("slideMarks") == "problem";
   bool startMarks = false;
+  // the uids the file gives its shapes (0 for none), for giveShapeUids
+  std::vector<std::uint64_t> shapeUids;
   Keeper keep(puzzle.preserved());
   keep.attributes(root, {"version", "slideMarks"});
 
@@ -166,7 +168,9 @@ Puzzle readPuzzleElement(const XmlElement& root) {
       for (const XmlElement& v : c.children) {
         if (v.name == "voxel") {
           startMarks = startMarks || v.findAttribute("start") != nullptr;
-          puzzle.addShape(readVoxel(v, puzzle.getGridType()));
+          std::unique_ptr<Voxel> shape = readVoxel(v, puzzle.getGridType());
+          shapeUids.push_back(shape->getUid());
+          puzzle.addShape(std::move(shape));
         }
       }
     } else if (c.name == "rodSets") {
@@ -223,6 +227,7 @@ Puzzle readPuzzleElement(const XmlElement& root) {
     }
   }
   giveUids(puzzle);
+  giveShapeUids(puzzle, shapeUids);
   if (problemMarks || puzzle.getGridType().getType() != GridKind::Sliding) {
     // the marks are the problems': a shape carries none; and only the
     // sliding grid has marks at all (its grid classes alone move them as
@@ -413,7 +418,7 @@ std::string problemText(const Puzzle& puzzle, const Problem& problem, unsigned i
 
 std::string shapeAttributesText(const Voxel& shape) {
   XmlWriter xml;
-  writeVoxel(xml, shape, false);
+  writeVoxel(xml, shape, false, false);
   return xml.str();
 }
 

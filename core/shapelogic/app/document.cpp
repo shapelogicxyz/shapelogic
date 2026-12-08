@@ -243,20 +243,35 @@ Result<void> Document::save(const std::filesystem::path& path) {
   if (Result<void> r = checkNotSolving(); !r) {
     return r;
   }
+  // What is written is the next base. Each shape and problem that changed
+  // since the last one keeps that one's digest in its history (`was`),
+  // written with it; the histories go back as they were if the write fails.
+  // (No run is active: the problems are the document's to write.)
+  ChangeBase written = changeBaseOf(*puzzle_, changeIds());
+  const SavedHistories before = savedHistories();
+  const SavedHistories after = historiesFor(written);
+  putHistories(after);
   const io::PlayGames games = liveGames();
   if (Result<void> r = io::savePuzzle(*puzzle_, path, &games); !r) {
+    putHistories(before);
     return r;
   }
-  // the live games are the file's now (no run is active: the problems
-  // are the document's to write)
+  for (unsigned int i = 0; i < ids_.shapes.size(); i++) {
+    savedHistory_[ids_.shapes[i]] = after.shapes[i];
+  }
+  for (unsigned int i = 0; i < ids_.problems.size(); i++) {
+    savedHistory_[ids_.problems[i]] = after.problems[i];
+  }
+  // the live games are the file's now
   for (unsigned int i = 0; i < ids_.problems.size(); i++) {
     puzzle_->getProblem(i).setPlayState(games[i] != nullptr ? *games[i] : PlayGame{});
   }
   filePlayFromLive();
   cleanStamp_ = currentStamp();
   solveDirty_ = false;
-  // what was written is the saved state now
-  takeBase(ChangeOrigin::Opened);
+  // what was written is the saved state now (neither a history nor a game
+  // is in a digest: the base taken before the write is the file's)
+  takeBase(ChangeOrigin::Opened, std::move(written));
   revision_++;
   lastChange_ = ChangeSet{};
   return {};
@@ -312,10 +327,101 @@ bool Document::adoptChangeBase(std::string_view text) {
 void Document::takeBase(ChangeOrigin origin) {
   // (no run is active: at construction there is none, and a save is
   // refused while one is)
-  base_ = changeBaseOf(*puzzle_, changeIds());
+  takeBase(origin, changeBaseOf(*puzzle_, changeIds()));
+}
+
+void Document::takeBase(ChangeOrigin origin, ChangeBase base) {
+  base_ = std::move(base);
   origin_ = origin;
   edits_.clear();
   changesKept_.reset();
+}
+
+// ---- the histories of the saved states (`was`) --------------------------------------
+
+Document::SavedHistories Document::savedHistories() const {
+  SavedHistories h;
+  for (unsigned int i = 0; i < ids_.shapes.size(); i++) {
+    h.shapes.push_back(puzzle_->getShape(i).getHistory());
+  }
+  for (unsigned int i = 0; i < ids_.problems.size(); i++) {
+    h.problems.push_back(puzzle_->getProblem(i).getHistory());
+  }
+  return h;
+}
+
+namespace {
+
+// A history with `digest`, the state saved before, put first: once only,
+// and at most io::kMaxHistory of them.
+std::vector<std::uint64_t> withSaved(std::vector<std::uint64_t> history, std::uint64_t digest) {
+  std::erase(history, digest);
+  history.insert(history.begin(), digest);
+  if (history.size() > io::kMaxHistory) {
+    history.resize(io::kMaxHistory);
+  }
+  return history;
+}
+
+}  // namespace
+
+Document::SavedHistories Document::historiesFor(const ChangeBase& written) const {
+  // A part's history as last saved: savedHistory_ has it once the document
+  // saved it, else the part's own, as the file gave it.
+  const auto last = [this](Id id, const std::vector<std::uint64_t>& own) {
+    const auto it = savedHistory_.find(id);
+    return it != savedHistory_.end() ? it->second : own;
+  };
+  SavedHistories h;
+  for (unsigned int i = 0; i < ids_.shapes.size(); i++) {
+    const Id id = ids_.shapes[i];
+    std::vector<std::uint64_t> history = last(id, puzzle_->getShape(i).getHistory());
+    if (base_) {
+      if (const auto was = base_->shapes.find(id); was != base_->shapes.end()) {
+        const std::uint64_t before = historyDigest(was->second);
+        if (before != historyDigest(written.shapes.at(id))) {
+          history = withSaved(std::move(history), before);
+        }
+      }
+    }
+    h.shapes.push_back(std::move(history));
+  }
+  for (unsigned int i = 0; i < ids_.problems.size(); i++) {
+    const Id id = ids_.problems[i];
+    std::vector<std::uint64_t> history = last(id, puzzle_->getProblem(i).getHistory());
+    if (base_) {
+      if (const auto was = base_->problems.find(id); was != base_->problems.end()) {
+        const std::uint64_t before = historyDigest(was->second);
+        if (before != historyDigest(written.problems.at(id))) {
+          history = withSaved(std::move(history), before);
+        }
+      }
+    }
+    h.problems.push_back(std::move(history));
+  }
+  return h;
+}
+
+void Document::keepSavedHistories() {
+  for (unsigned int i = 0; i < ids_.shapes.size(); i++) {
+    if (const auto it = savedHistory_.find(ids_.shapes[i]); it != savedHistory_.end()) {
+      puzzle_->getShape(i).setHistory(it->second);
+    }
+  }
+  for (unsigned int i = 0; i < ids_.problems.size(); i++) {
+    if (const auto it = savedHistory_.find(ids_.problems[i]); it != savedHistory_.end()) {
+      puzzle_->getProblem(i).setHistory(it->second);
+    }
+  }
+}
+
+void Document::putHistories(const SavedHistories& histories) {
+  for (unsigned int i = 0; i < ids_.shapes.size(); i++) {
+    puzzle_->getShape(i).setHistory(histories.shapes[i]);
+  }
+  for (unsigned int i = 0; i < ids_.problems.size(); i++) {
+    puzzle_->getProblem(i).setHistory(histories.problems[i]);
+  }
 }
 
 UnsavedChanges Document::unsavedChanges(const ChangeQuery& asked) const {
@@ -868,6 +974,7 @@ Result<void> Document::undo() {
   for (auto it = step.parts.rbegin(); it != step.parts.rend(); ++it) {
     swapIn(*it);
   }
+  keepSavedHistories();
   for (const Id id : step.ids) {
     edits_[id]--;
   }
@@ -894,6 +1001,7 @@ Result<void> Document::redo() {
   for (Snapshot& s : step.parts) {
     swapIn(s);
   }
+  keepSavedHistories();
   for (const Id id : step.ids) {
     edits_[id]++;
   }

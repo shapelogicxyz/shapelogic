@@ -230,6 +230,30 @@ void readRodSets(const XmlElement& e, Puzzle& puzzle);
 // definition only the first does, as they shared one folder.
 void giveUids(Puzzle& puzzle);
 
+// Every shape a uid of its own (decision 0044, amended), once the shapes are
+// as the file means them (after the sliding grid's conversions, which may
+// add boards). `fromFile` holds the uids the file gave its shapes. A shape
+// whose uid is not among them (the file gave it none: Puzzle::addShape gave
+// it a random one, or a conversion made it) gets one made from its place
+// and its element (without uid and history), so that the same file opened
+// again names its shapes as before; so does a shape whose uid an earlier
+// one has (a version before shape uids kept `uid` as an attribute it did
+// not know, and copied it with Duplicate), which drops the history copied
+// with it.
+void giveShapeUids(Puzzle& puzzle, const std::vector<std::uint64_t>& fromFile);
+
+/// A uid as the file writes it: 16 lowercase hex digits.
+std::string uidText(std::uint64_t uid);
+/// A uid read from the file: exactly 16 lowercase hex digits; anything else
+/// (or none) is 0, no uid, which giveUids and giveShapeUids settle.
+std::uint64_t readUid(const std::string& text);
+/// A history (`was`) as the file writes it: the digests newest first, each
+/// as a uid is written, one space between.
+std::string historyText(const std::vector<std::uint64_t>& history);
+/// A history read from the file: the words that are digests as uidText
+/// writes them, at most kMaxHistory; a word that is not is passed over.
+std::vector<std::uint64_t> readHistory(const std::string& text);
+
 Problem readProblem(const XmlElement& e, const Puzzle& puzzle);
 
 /// <tray>: the tray of a Tilted Square puzzle. Nothing when a setting is
@@ -240,8 +264,9 @@ Problem readProblem(const XmlElement& e, const Puzzle& puzzle);
 std::optional<tilted::Tray> readTray(const XmlElement& e);
 
 /// A shape's element; with `whole` false, without its hotspot and its
-/// cells (shapeAttributesText).
-void writeVoxel(XmlWriter& xml, const Voxel& v, bool whole = true);
+/// cells (shapeAttributesText); with `identity` false, without its uid and
+/// its history (`was`).
+void writeVoxel(XmlWriter& xml, const Voxel& v, bool whole = true, bool identity = true);
 
 void writeAssembly(XmlWriter& xml, const Assembly& a);
 

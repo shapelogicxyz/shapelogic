@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <random>
 
 namespace sl {
 
@@ -37,6 +38,16 @@ Voxel::Voxel(unsigned int x, unsigned int y, unsigned int z, GridType gt, VoxelT
 Voxel::Voxel(const Voxel&) = default;
 
 Voxel::~Voxel() = default;
+
+void Voxel::renewUid() {
+  // 64 random bits; never 0, which is no uid
+  std::random_device rd;
+  std::uint64_t uid = 0;
+  while (uid == 0) {
+    uid = (static_cast<std::uint64_t>(rd()) << 32) ^ rd();
+  }
+  uid_ = uid;
+}
 
 unsigned int Voxel::getBiggestDimension() const {
   if (sx_ > sy_) {

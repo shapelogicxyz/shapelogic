@@ -447,6 +447,18 @@ using ProblemReader =
 /// The base of a puzzle no solve is writing.
 [[nodiscard]] ChangeBase changeBaseOf(const Puzzle& puzzle, const ChangeIds& ids);
 
+/// What a saved state of a shape or a problem is remembered by in the file
+/// (`was`: Voxel::getHistory, Problem::getHistory, kept by Document::save):
+/// of a shape, its attributes and cells (ShapeBase: neither its hotspot nor
+/// its uid); of a problem, its definition, layout and stored Solver
+/// settings (ProblemBase: not its results or game), taken from a base by
+/// places (changeBaseOf), as every process takes it. Saved in files, so
+/// the hashes and the texts they hash must not change: a digest made
+/// another way is no earlier state of any part, which a merge then reads as
+/// a change made on both sides.
+[[nodiscard]] std::uint64_t historyDigest(const ShapeBase& shape);
+[[nodiscard]] std::uint64_t historyDigest(const ProblemBase& problem);
+
 /// A problem's live game, for the comparison: its text's hash, its count of
 /// moves and the move shown (-1 each when not known).
 struct LiveGame {

@@ -435,7 +435,7 @@ TEST_CASE("puzzle file: voxel content, colors and goal marks", "[io][file]") {
   CHECK(v.getGoalPiece(3) == 1);
   // a shape's goal marks are read only to be given to the problems on a
   // start/goal shape (decision 0027): they are not written
-  CHECK_THAT(io::writePuzzle(p),
+  CHECK_THAT(test::withoutUids(io::writePuzzle(p)),
              ContainsSubstring("<voxel x=\"4\" y=\"1\" z=\"1\" hx=\"1\" weight=\"3\" name=\"n\" "
                                "diskSize=\"2\" color=\"#00FF10\" "
                                "type=\"0\">#1+63_#</voxel>"));
@@ -1177,7 +1177,7 @@ TEST_CASE("file: sliding start marks are read, written and converted from colors
   const std::string out = io::writePuzzle(*p);
   CHECK(out.find("slideMarks=\"problem\"") != std::string::npos);
   CHECK(out.find("<slideMarks start=\"2,0,0,3\" goal=\"0,2\"/>") != std::string::npos);
-  CHECK(out.find("<voxel x=\"2\" y=\"2\" z=\"1\" name=\"sg:1:\" type=\"0\">") !=
+  CHECK(test::withoutUids(out).find("<voxel x=\"2\" y=\"2\" z=\"1\" name=\"sg:1:\" type=\"0\">") !=
         std::string::npos);
   // read again: each problem's own, and a change to one stays its own
   Result<Puzzle> again1 = io::parsePuzzle(out);
@@ -1319,6 +1319,146 @@ TEST_CASE("puzzle file: a problem paused before uids keeps its saved search's na
   CHECK(io::writePuzzle(again) == out);
 }
 
+// ---- shape uids and saved states (decision 0044, amended) ---------------------------
+
+namespace {
+
+// A puzzle of `voxels` (the <voxel> elements) and one problem of `problem`
+// attributes over the first shape.
+std::string withShapes(const std::string& voxels, const std::string& problem = "") {
+  return "<puzzle version=\"2\"><gridType type=\"0\"/><colors/><shapes>" + voxels +
+         "</shapes><problems><problem" + problem +
+         " state=\"0\"><shapes><shape id=\"0\" count=\"1\"/></shapes><result id=\"0\"/>"
+         "<bitmap/></problem></problems><comment/></puzzle>";
+}
+
+std::vector<std::uint64_t> shapeUids(const Puzzle& p) {
+  std::vector<std::uint64_t> uids;
+  for (unsigned int i = 0; i < p.getNumberOfShapes(); i++) {
+    uids.push_back(p.getShape(i).getUid());
+  }
+  return uids;
+}
+
+}  // namespace
+
+TEST_CASE("puzzle file: shape uids and saved states are written and read back",
+          "[io][file][uid][merge]") {
+  const std::string in = withShapes(
+      "<voxel x=\"1\" y=\"1\" z=\"1\" name=\"a\" uid=\"00000000000000b1\" "
+      "was=\"0000000000000011 00000000000000ff\" type=\"0\">#</voxel>"
+      "<voxel x=\"2\" y=\"1\" z=\"1\" uid=\"00000000000000b2\" type=\"0\">##</voxel>",
+      " name=\"p\" uid=\"00000000000000c1\" was=\"0000000000000022\"");
+  const Puzzle p = parse(in);
+  CHECK(shapeUids(p) == std::vector<std::uint64_t>{0xb1, 0xb2});
+  CHECK(p.getShape(0).getHistory() == std::vector<std::uint64_t>{0x11, 0xff});
+  CHECK(p.getShape(1).getHistory().empty());
+  CHECK(p.getProblem(0).getHistory() == std::vector<std::uint64_t>{0x22});
+  // neither kept as an attribute it does not know
+  CHECK(p.getShape(0).getExtraAttributes().empty());
+  CHECK(p.getProblem(0).preserved().attributes.empty());
+  const std::string out = io::writePuzzle(p);
+  CHECK_THAT(out, ContainsSubstring("<voxel x=\"1\" y=\"1\" z=\"1\" name=\"a\" "
+                                    "uid=\"00000000000000b1\" "
+                                    "was=\"0000000000000011 00000000000000ff\" type=\"0\">"));
+  CHECK_THAT(out, ContainsSubstring("<problem name=\"p\" uid=\"00000000000000c1\" "
+                                    "was=\"0000000000000022\" state=\"0\">"));
+  // read again, the same
+  CHECK(io::writePuzzle(parse(out)) == out);
+
+  // kept by an edit, a move, a copy of the puzzle
+  Puzzle q = parse(out);
+  q.getShape(0).setName("renamed");
+  q.exchangeShapes(0, 1);
+  const Puzzle copy = q;
+  CHECK(shapeUids(copy) == std::vector<std::uint64_t>{0xb2, 0xb1});
+  CHECK(copy.getShape(1).getHistory() == std::vector<std::uint64_t>{0x11, 0xff});
+}
+
+TEST_CASE("puzzle file: a file without shape uids gives the same ones each time it is read",
+          "[io][file][uid][merge]") {
+  // two shapes alike in every cell, and one other
+  const std::string in = withShapes(
+      "<voxel x=\"1\" y=\"1\" z=\"1\" type=\"0\">#</voxel>"
+      "<voxel x=\"1\" y=\"1\" z=\"1\" type=\"0\">#</voxel>"
+      "<voxel x=\"2\" y=\"1\" z=\"1\" type=\"0\">##</voxel>");
+  const Puzzle a = parse(in);
+  const std::vector<std::uint64_t> uids = shapeUids(a);
+  CHECK(std::set<std::uint64_t>(uids.begin(), uids.end()).size() == 3);
+  CHECK(std::ranges::find(uids, 0) == uids.end());
+  CHECK(shapeUids(parse(in)) == uids);
+  // and the saved file keeps them
+  CHECK(shapeUids(parse(io::writePuzzle(a))) == uids);
+
+  // the fixtures too: an original sliding file, whose boards are made as it
+  // loads (convertLegacyStarts), among them
+  for (const char* name : {"CubeInCage.xmpuzzle", "test_sliding_solver.xmpuzzle",
+                           "test_stacking_hanoi.xmpuzzle", "tilted/TriplePlay.xmpuzzle",
+                           "new-grids/HexSlab.xmpuzzle"}) {
+    INFO(name);
+    const Puzzle first = test::loadFixture(name);
+    const std::vector<std::uint64_t> made = shapeUids(first);
+    CHECK(shapeUids(test::loadFixture(name)) == made);
+    CHECK(std::set<std::uint64_t>(made.begin(), made.end()).size() == made.size());
+    CHECK(std::ranges::find(made, 0) == made.end());
+  }
+}
+
+TEST_CASE("puzzle file: a shape uid an earlier shape has is made anew, and its history dropped",
+          "[io][file][uid][merge]") {
+  // a version before shape uids kept them as attributes it did not know and
+  // copied them with Duplicate; a uid that is no uid is none
+  const std::string in = withShapes(
+      "<voxel x=\"1\" y=\"1\" z=\"1\" uid=\"00000000000000b1\" was=\"0000000000000011\" "
+      "type=\"0\">#</voxel>"
+      "<voxel x=\"2\" y=\"1\" z=\"1\" uid=\"00000000000000b1\" was=\"0000000000000011\" "
+      "type=\"0\">##</voxel>"
+      "<voxel x=\"1\" y=\"1\" z=\"1\" uid=\"B1\" type=\"0\">#</voxel>"
+      "<voxel x=\"1\" y=\"1\" z=\"1\" uid=\"0000000000000000\" type=\"0\">#</voxel>");
+  const Puzzle p = parse(in);
+  const std::vector<std::uint64_t> uids = shapeUids(p);
+  CHECK(uids[0] == 0xb1);
+  CHECK(p.getShape(0).getHistory() == std::vector<std::uint64_t>{0x11});
+  CHECK(std::set<std::uint64_t>(uids.begin(), uids.end()).size() == 4);
+  CHECK(std::ranges::find(uids, 0) == uids.end());
+  CHECK(p.getShape(1).getHistory().empty());
+  // the same each time
+  CHECK(shapeUids(parse(in)) == uids);
+}
+
+TEST_CASE("puzzle file: a history keeps its first eight digests, and only digests",
+          "[io][file][uid][merge]") {
+  std::string was;
+  for (int i = 1; i <= 10; i++) {
+    const std::string word = std::string(15, '0') + "0123456789abcdef"[i];
+    was += (i == 1 ? "" : " ") + word;
+    if (i == 3) {
+      was += " nothex0000000000 12 00000000000000AB";  // passed over
+    }
+  }
+  const Puzzle p = parse(withShapes(
+      "<voxel x=\"1\" y=\"1\" z=\"1\" was=\"" + was + "\" type=\"0\">#</voxel>",
+      " was=\"  0000000000000000   0000000000000005 \""));
+  CHECK(p.getShape(0).getHistory() ==
+        std::vector<std::uint64_t>{1, 2, 3, 4, 5, 6, 7, 8});
+  CHECK(io::kMaxHistory == 8);
+  // (a digest may be 0)
+  CHECK(p.getProblem(0).getHistory() == std::vector<std::uint64_t>{0, 5});
+}
+
+TEST_CASE("puzzle file: a new shape has a uid of its own", "[io][model][uid][merge]") {
+  Puzzle p(GridType{});
+  const unsigned int a = p.addShape(1, 1, 1);
+  const unsigned int b = p.addShape(1, 1, 1);
+  CHECK(p.getShape(a).getUid() != 0);
+  CHECK(p.getShape(b).getUid() != 0);
+  CHECK(p.getShape(a).getUid() != p.getShape(b).getUid());
+  // a space with a uid keeps it (an undo puts a shape back so)
+  std::unique_ptr<Voxel> kept = p.getShape(a).clone();
+  const unsigned int c = p.addShape(std::move(kept));
+  CHECK(p.getShape(c).getUid() == p.getShape(a).getUid());
+}
+
 // ---- the parts of the file as text ---------------------------------------------------
 //
 // The document compares itself with its saved state by hashing the parts
@@ -1363,9 +1503,10 @@ const XmlElement& childOf(const XmlElement& e, std::string_view name) {
   return *it;
 }
 
-constexpr std::array<io::ProblemPart, 8> kProblemParts = {
-    io::kProblemDefinition, io::kProblemLayout,    io::kProblemSolverOptions, io::kProblemCounts,
-    io::kProblemPending,    io::kProblemSolutions, io::kProblemPlay,          io::kProblemOtherTilts};
+constexpr std::array<io::ProblemPart, 9> kProblemParts = {
+    io::kProblemDefinition, io::kProblemLayout,     io::kProblemSolverOptions,
+    io::kProblemCounts,     io::kProblemPending,    io::kProblemSolutions,
+    io::kProblemPlay,       io::kProblemOtherTilts, io::kProblemHistory};
 
 // Checks a puzzle's file against its parts; adds to `seen` the problem
 // parts that held something.
@@ -1405,7 +1546,8 @@ void checkParts(const Puzzle& p, std::set<unsigned int>& seen) {
     CHECK(holds(two) == both);
   }
 
-  // ---- the shapes: the element but its hotspot and its cells
+  // ---- the shapes: the element but its hotspot, its cells, its uid and its
+  // history
   const XmlElement& shapes = childOf(root, "shapes");
   REQUIRE(shapes.children.size() == p.getNumberOfShapes());
   for (unsigned int i = 0; i < p.getNumberOfShapes(); i++) {
@@ -1413,8 +1555,10 @@ void checkParts(const Puzzle& p, std::set<unsigned int>& seen) {
     XmlElement whole = shapes.children[i];
     const XmlElement attributes = elementOf(io::shapeAttributesText(p.getShape(i)));
     CHECK(attributes.text.empty());
+    // (and without what names it and its earlier saved states)
     std::erase_if(whole.attributes, [](const XmlAttribute& a) {
-      return a.name == "hx" || a.name == "hy" || a.name == "hz";
+      return a.name == "hx" || a.name == "hy" || a.name == "hz" || a.name == "uid" ||
+             a.name == "was";
     });
     whole.text.clear();
     CHECK(holds(attributes) == holds(whole));
@@ -1493,7 +1637,8 @@ TEST_CASE("puzzle file: the parts of a problem and of a shape are their whole el
       "<puzzle version=\"2\" later=\"1\"><gridType type=\"0\"/><colors/><shapes>"
       "<voxel x=\"2\" y=\"1\" z=\"1\" hx=\"1\" weight=\"3\" name=\"a\" type=\"0\">##</voxel>"
       "<voxel x=\"1\" y=\"1\" z=\"1\" type=\"0\">#</voxel></shapes>"
-      "<problems><problem later=\"2\" name=\"kept\" maxHoles=\"3\" state=\"1\" assemblies=\"4\" "
+      "<problems><problem later=\"2\" name=\"kept\" was=\"00000000000000aa\" maxHoles=\"3\" "
+      "state=\"1\" assemblies=\"4\" "
       "solutions=\"0\" time=\"7\"><shapes><shape id=\"1\" count=\"2\"/></shapes><result id=\"0\"/>"
       "<solverOptions reduce=\"0\"/><bitmap/><later><more/></later>"
       "<pending><item counted=\"1\" assembly=\"4\" solution=\"2\">"
@@ -1509,6 +1654,9 @@ TEST_CASE("puzzle file: the parts of a problem and of a shape are their whole el
   CHECK_THAT(io::problemText(kept, kept.getProblem(0), io::kProblemDefinition),
              ContainsSubstring("<more/>"));
   CHECK_THAT(io::shapeAttributesText(kept.getShape(0)), !ContainsSubstring("hx="));
+  CHECK_THAT(io::shapeAttributesText(kept.getShape(0)), !ContainsSubstring("uid="));
+  CHECK_THAT(io::problemText(kept, kept.getProblem(0), io::kProblemHistory),
+             ContainsSubstring("was=\"00000000000000aa\""));
   CHECK_THAT(io::shapeAttributesText(kept.getShape(0)), ContainsSubstring("weight=\"3\""));
 
   // every part held something somewhere: the sum was no sum of empty parts
