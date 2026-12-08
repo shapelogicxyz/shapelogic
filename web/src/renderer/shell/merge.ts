@@ -10,7 +10,11 @@
 // side, A's by shape.mesh and the other's by merge.shapeMesh, in the STL
 // dialog's small view), the summary line of merge.preview asked again
 // after each change of a choice, and Merge: merge.apply with the choices
-// the preview resolved, one undo step, then merge.close. The Play tab's
+// the preview resolved, one undo step, then merge.close. Below the list, a
+// checkbox for each file that holds data this version cannot read ("Keep
+// unrecognized data from <name>": this puzzle's checked, the other file's
+// not), each with More info: a dialog over this one with that data as
+// text, in the tags it sits in (the engine's; never HTML). The Play tab's
 // games are the engine's (decision 0057): they are flushed before the list
 // is made and before the merge. Two puzzles that cannot be merged (other
 // grids, other trays) are told so in a box; a list the puzzle changed
@@ -36,19 +40,26 @@ import { actionOf } from './keys.ts';
 import {
   choiceLabel,
   filterLabel,
+  KEEP_DEFAULTS,
+  keepBoxes,
   MERGE_FILTERS,
+  mergeParams,
   MergeTree,
   mergedText,
   SECTION_TITLES,
   statusText,
+  unrecognizedWords,
 } from './merge-tree.ts';
-import type { MergeFilter, MergeRow } from './merge-tree.ts';
+import type { KeepBox, KeepUnrecognized, MergeFilter, MergeRow } from './merge-tree.ts';
 import { pieceColor, viewColor } from './piece-colors.ts';
 import type { Rgb3 } from './piece-colors.ts';
 import { flash, reportError } from './status.ts';
 
 /** The dialog's element id. */
 const ID = 'mergeFiles';
+
+/** More info's element id: a file's unrecognized data, over the merge dialog. */
+const INFO_ID = 'mergeUnrecognized';
 
 /** How long the Play tab's games may take to reach the engine before the list is made or the merge done. */
 const FLUSH_MS = 2000;
@@ -181,6 +192,9 @@ class MergeDialog {
   private pictures: { a: StlPreview; b: StlPreview } | null = null;
   /** Counts the detail's pictures asked: an older answer is not drawn. */
   private drawn = 0;
+  /** The checkboxes below the list, and whose unrecognized data the merge keeps. */
+  private readonly boxes: KeepBox[];
+  private readonly keep: KeepUnrecognized = { ...KEEP_DEFAULTS };
 
   constructor(
     store: Store,
@@ -193,6 +207,7 @@ class MergeDialog {
     this.host = host;
     this.plan = plan;
     this.tree = new MergeTree(plan);
+    this.boxes = keepBoxes(plan, host.name);
     this.gen = gen;
     this.refusedBefore = refusedBefore;
   }
@@ -216,6 +231,7 @@ class MergeDialog {
         `<button class="btn" data-sel="none" title="Keep this puzzle’s part of every item shown, and leave out what only ${esc(other)} has">Select none</button></div>` +
         `<div class="mg-tree" role="tree" tabindex="0" aria-label="What differs" data-focus></div>` +
         `<div class="mg-detail" aria-live="polite"></div>` +
+        this.keepHtml() +
         `<p class="mg-sum" data-f="summary">…</p><ul class="mg-more" data-f="more"></ul>`,
       buttons: [
         { key: 'cancel', label: 'Cancel', tip: 'Close this dialog: nothing is merged' },
@@ -251,6 +267,44 @@ class MergeDialog {
     return this.refused;
   }
 
+  /** The checkboxes of the unrecognized data, one a file that holds some; none: nothing. */
+  private keepHtml(): string {
+    if (this.boxes.length === 0) {
+      return '';
+    }
+    const rows = this.boxes.map(
+      (b) =>
+        `<div class="mg-keeprow"><label title="${esc(`Kept, it is saved back unchanged; left out, it is not in the merged puzzle (${String(b.pieces)} ${b.pieces === 1 ? 'piece' : 'pieces'})`)}"><input type="checkbox" data-keep="${b.side}"${this.keep[b.side] ? ' checked' : ''}> ${esc(b.label)}</label> ` +
+        `<button type="button" class="dlg-more" data-info="${b.side}" title="${esc(`What ${b.name} holds that this version of ShapeLogic can’t read or use`)}">More info…</button></div>`,
+    );
+    return `<div class="mg-keep" data-f="keep">${rows.join('')}</div>`;
+  }
+
+  /** More info: a file's unrecognized data, in a dialog over this one (Esc or Close goes back). */
+  private moreInfo(side: 'a' | 'b'): void {
+    const box = this.boxes.find((b) => b.side === side);
+    if (box === undefined) {
+      return;
+    }
+    const words = unrecognizedWords(box.name);
+    void openDialog({
+      id: INFO_ID,
+      title: words.title,
+      wide: true,
+      body:
+        `<p>${esc(words.body)}</p><p class="mute">${esc(words.caption)}</p>` +
+        `<pre class="mg-xml" tabindex="0" data-focus aria-label="${esc(words.caption)}"></pre>`,
+      buttons: [
+        { key: 'close', label: 'Close', kind: 'pri', default: true, tip: 'Back to the merge' },
+      ],
+    });
+    // (the engine's text as text: never parsed as HTML)
+    const pre = document.getElementById(INFO_ID)?.querySelector('.mg-xml');
+    if (pre !== null && pre !== undefined) {
+      pre.textContent = box.text;
+    }
+  }
+
   /** Whether the dialog is still shown (it closes while calls are awaited). */
   private isOpen(): boolean {
     return this.el !== null;
@@ -265,6 +319,21 @@ class MergeDialog {
   }
 
   private wire(el: HTMLElement): void {
+    const keep = el.querySelector('.mg-keep');
+    keep?.addEventListener('change', (e) => {
+      const box = e.target as HTMLInputElement;
+      const side = box.dataset.keep;
+      if (side === 'a' || side === 'b') {
+        this.keep[side] = box.checked;
+        void this.askPreview();
+      }
+    });
+    keep?.addEventListener('click', (e) => {
+      const side = (e.target as Element).closest<HTMLElement>('[data-info]')?.dataset.info;
+      if (side === 'a' || side === 'b') {
+        this.moreInfo(side);
+      }
+    });
     el.querySelector('.mg-filters')?.addEventListener('click', (e) => {
       const b = (e.target as Element).closest<HTMLElement>('[data-filter]');
       const f = MERGE_FILTERS.find((x) => x === b?.dataset.filter);
@@ -672,11 +741,9 @@ class MergeDialog {
   private async askPreview(): Promise<MergePreview | null> {
     const turn = ++this.asked;
     try {
-      const p = await this.store.engine.call(
-        'merge.preview',
-        { choices: this.tree.choices() },
-        { coalesce: 'merge.preview' },
-      );
+      const p = await this.store.engine.call('merge.preview', mergeParams(this.tree, this.keep), {
+        coalesce: 'merge.preview',
+      });
       if (turn === this.asked && this.el !== null) {
         this.preview = p;
         this.showPreview(p);
@@ -720,7 +787,7 @@ class MergeDialog {
     }
     this.merging = true;
     const el = this.el;
-    const buttons = [...el.querySelectorAll<HTMLButtonElement>('button, select')];
+    const buttons = [...el.querySelectorAll<HTMLButtonElement>('button, select, .mg-keep input')];
     for (const b of buttons) {
       b.disabled = true;
     }
@@ -729,8 +796,12 @@ class MergeDialog {
     try {
       await this.store.flushPlay(FLUSH_MS);
       // the choices the needs resolve to, as the preview shows them
-      const p = await engine.call('merge.preview', { choices: this.tree.choices() });
-      const outcome = await engine.call('merge.apply', { choices: p.choices });
+      const params = mergeParams(this.tree, this.keep);
+      const p = await engine.call('merge.preview', params);
+      const outcome = await engine.call('merge.apply', {
+        choices: p.choices,
+        keepUnrecognized: params.keepUnrecognized,
+      });
       if (outcome.changed) {
         await this.store.whenRevision(outcome.revision);
       }

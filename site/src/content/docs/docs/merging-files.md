@@ -44,27 +44,24 @@ changes.
 ## How the two puzzles are matched
 
 ShapeLogic works out which part of one file is which part of the other,
-even when the copies have been edited:
+even when the copies have been edited, and it compares only what you can
+see: cells, names, colors, pictures, rules, solutions, games and the Solver
+settings the dialog shows.
 
-- **Problems** keep an id of their own in the file (it survives any copy
-  of the file), so a problem is matched with its copy even when it was
-  renamed or moved in the list. Two problems alike in every cell are
-  still two problems.
-- **Shapes** also keep an id, in files saved by a version of ShapeLogic
-  that has this menu item. A shape is matched by that id, by its cells, by
-  the part it plays in a problem both files have (an edited result, say),
-  and by its place and name. Two shapes the two people each added are both
-  kept (unless they have the same cells), never taken for one shape
-  edited.
+- **Shapes** are matched by their cells, by the part they play in a
+  problem both files have (an edited result, say), and by their place and
+  name.
+- **Problems** are matched with their copies even when they were renamed
+  or moved in the list; two problems alike in every cell that the two
+  people each made stay two problems.
 - **Colors** by their RGB values. A color changed in one copy is matched
   when a shape painted with it shows that it is the same color.
 - **Pictures** by their contents, **rod sets** (stacking puzzles) by their
   rules.
 
-A file saved by an earlier version has no shape ids. Its shapes are
-matched by their cells, their part in problems, and their place and name,
-which works for copies of one file; the list then shows a shape edited in
-one copy as one shape that differs.
+What a file keeps out of sight to tell its parts apart is sorted out
+without asking, so the merged puzzle is saved just as this version of
+ShapeLogic writes it, whichever versions saved the two files.
 
 ## The list of differences
 
@@ -72,7 +69,7 @@ one copy as one shape that differs.
 
 The dialog, **Merge “Bob.xmpuzzle” into “Heart.xmpuzzle”**, lists every part of
 both puzzles by section: **Shapes**, **Problems**, **Rod sets**,
-**Colors**, **Pictures**, **Notes** and **Other**. Under each problem both
+**Colors**, **Pictures** and **Notes**. Under each problem both
 files have are its **Solutions**, its **Game**, its **Solver settings** and
 its **Paused solve**. Each row says whether the part is only in the other
 file, only here, the same, or different, and how ("renamed: “Cage” here,
@@ -106,6 +103,22 @@ Some items come with others. A problem brought from the other file needs
 its shapes, colors and pictures, so they come with it ("needed: taken with
 what needs it"). A part whose name this puzzle already uses for another
 is added with the other file's name after it: "Board 1 (Bob)".
+
+## Data ShapeLogic can't read
+
+A file can hold data that this version of ShapeLogic can't read or use:
+written by another program that uses the .xmpuzzle format, such as
+BurrTools, or by a newer version of ShapeLogic. ShapeLogic keeps it and
+saves it back unchanged, so that program can still use it, but it is no
+part of the list.
+
+When either file holds some, a checkbox for that file is below the list:
+**Keep unrecognized data from Heart.xmpuzzle** (on by default) and **Keep
+unrecognized data from Bob.xmpuzzle** (off by default). Kept, the data is
+in the merged puzzle where it stood; left out, it is not. **More info…**
+beside a checkbox shows the file's unrecognized data as XML, with the tags
+it sits in; `Esc` or **Close** goes back to the merge. The summary says
+when the merge keeps the other file's data or leaves out this puzzle's.
 
 **Keys**, with the list focused: `↑` and `↓` move between rows, `→` opens
 a row and `←` closes it, `Space` turns the row's checkbox on or off,

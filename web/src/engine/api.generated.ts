@@ -215,8 +215,9 @@ export type StlValues = number[];
 /**
  * What an item is about. solutions (a matched problem's saved solutions and what its solve left),
  * games (its game played by hand), settings (its stored Solver settings) and pausedSolves (its
- * solve paused in either puzzle) belong to a problem's item (`parent`); other is what B's file
- * holds that this version does not read.
+ * solve paused in either puzzle) belong to a problem's item (`parent`); other is no longer given
+ * (what a file holds that this version does not read is the list's `unrecognized`, which no item
+ * is about).
  */
 export type MergeSection =
   | 'shapes'
@@ -263,6 +264,36 @@ export type MergeChoiceList = ({
   item: number;
   choice: MergeChoice;
 })[];
+
+/**
+ * The data a file holds that this version of ShapeLogic does not read or use (written by another
+ * program that uses the .xmpuzzle format, such as BurrTools, or by a newer ShapeLogic), which it
+ * keeps and saves back unchanged.
+ */
+export interface MergeUnrecognized {
+  /**
+   * Each unknown attribute and each unknown element is one; 0: the file has none.
+   * @minimum 0
+   */
+  pieces: number;
+  /**
+   * The pieces as XML in the elements they stand in (of those only the start and end tags, with a
+   * shape's or a problem's name and a comment with its label; each level indented two spaces):
+   * what a page shows as text. Empty with no pieces.
+   */
+  text: string;
+}
+
+/**
+ * Whose unrecognized data (MergePlan.unrecognized) the merged puzzle keeps: `a` the open puzzle's
+ * (default true; false removes it, in the merge's step), `b` B's (default false; true brings it in
+ * where it stood: into the puzzle, the shapes and problems both have, and with the parts and
+ * solutions of B added, none twice).
+ */
+export interface MergeKeepUnrecognized {
+  a?: boolean;
+  b?: boolean;
+}
 
 /**
  * The saved solutions of a matched problem with the same definition in both puzzles, by what the
@@ -329,9 +360,9 @@ export interface MergeItem {
 
 /**
  * The list of what differs. Items come in the order Colors, Pictures, Shapes, Rod sets, Problems
- * (each followed by its settings, solutions, game and paused solve), Notes, Other, so that an item
- * comes after those it needs; within a section this puzzle's parts in its order, then those only B
- * has in B's.
+ * (each followed by its settings, solutions, game and paused solve), Notes, so that an item comes
+ * after those it needs; within a section this puzzle's parts in its order, then those only B has
+ * in B's.
  */
 export interface MergePlan {
   /** The document's revision the list is of. */
@@ -341,6 +372,15 @@ export interface MergePlan {
   /** Why nothing can be merged (the grids or the trays differ); `items` is then empty. */
   refusal?: string;
   items: MergeItem[];
+  /**
+   * What each file holds that this version does not read (`a` the open puzzle's, `b` B's): no item
+   * is about it; merge.preview and merge.apply keep the open puzzle's and leave out B's unless
+   * `keepUnrecognized` says otherwise.
+   */
+  unrecognized: {
+    a: MergeUnrecognized;
+    b: MergeUnrecognized;
+  };
 }
 
 /**
@@ -3928,29 +3968,33 @@ export interface Methods {
   /**
    * What merge.apply would do with these choices, changing nothing (the dry run): the choices with
    * what a chosen item needs pulled in, the names B's parts get where this puzzle uses theirs,
-   * what of this puzzle would be replaced, and the summary line. Allowed while solving.
+   * what of this puzzle would be replaced, and the summary line (which says whether the
+   * unrecognized data of either file is kept or left out, as `keepUnrecognized` has it). Allowed
+   * while solving.
    * (merge.json)
    */
   'merge.preview': {
     params: {
       choices: MergeChoiceList;
+      keepUnrecognized?: MergeKeepUnrecognized;
     };
     result: MergePreview;
     errors: 'invalid_state' | 'invalid_argument';
   };
   /**
    * Merges B into the open puzzle as merge.preview of the same choices shows it: what a chosen
-   * item needs comes with it, as the preview pulled it in, so the choices sent to merge.preview
-   * are the ones to send here. One undo step, verified before it is kept (a mismatch puts
-   * everything back and is internal); then document.changed. A merge that changes nothing (B holds
-   * nothing this puzzle lacks, or every choice keeps this puzzle's) makes no step and keeps the
-   * revision. Refused while solving, and for a list made before the document last changed (make it
-   * again).
+   * item needs comes with it, as the preview pulled it in, so the choices (and `keepUnrecognized`)
+   * sent to merge.preview are the ones to send here. One undo step, verified before it is kept (a
+   * mismatch puts everything back and is internal); then document.changed. A merge that changes
+   * nothing (B holds nothing this puzzle lacks, or every choice keeps this puzzle's) makes no step
+   * and keeps the revision. Refused while solving, and for a list made before the document last
+   * changed (make it again).
    * (merge.json)
    */
   'merge.apply': {
     params: {
       choices: MergeChoiceList;
+      keepUnrecognized?: MergeKeepUnrecognized;
     };
     result: MergeOutcome;
     errors: 'invalid_state' | 'invalid_argument' | 'internal';

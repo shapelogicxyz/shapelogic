@@ -6,12 +6,21 @@
 // none over the items shown; a section's tri-state and its toggle; a need
 // only the other file has taken with its item, and an item left out with
 // its need; a different need left to the engine; the choice a checkbox
-// turned on again takes; the choices sent.
+// turned on again takes; the choices sent; the checkboxes of each file's
+// unrecognized data (shown only for a file that has some, this puzzle's
+// checked and the other's not, sent with the choices) and More info's words.
 
 import { describe, expect, it } from 'vitest';
 
 import type { MergeItem, MergePlan } from '../../../src/engine/api.generated.ts';
-import { mergedText, MergeTree } from '../../../src/renderer/shell/merge-tree.ts';
+import {
+  KEEP_DEFAULTS,
+  keepBoxes,
+  mergedText,
+  mergeParams,
+  MergeTree,
+  unrecognizedWords,
+} from '../../../src/renderer/shell/merge-tree.ts';
 
 /** An item with the fields a test does not name left plain. */
 function item(
@@ -38,6 +47,7 @@ function plan(): MergePlan {
   return {
     revision: 4,
     otherName: 'Bob.xmpuzzle',
+    unrecognized: { a: { pieces: 0, text: '' }, b: { pieces: 0, text: '' } },
     items: [
       item(0, { section: 'colors', status: 'onlyB', subject: 'Color C3', ...ADD }),
       item(1, { section: 'shapes', status: 'equal', subject: 'Shape “Result”', a: 's1', b: 's1' }),
@@ -349,5 +359,67 @@ describe('the merge list', () => {
     expect(mergedText('Bob.xmpuzzle', { ...outcome, changed: false })).toBe(
       'Nothing merged from “Bob.xmpuzzle”: this puzzle has all of it as chosen.',
     );
+  });
+});
+
+describe('the unrecognized data of each file', () => {
+  const xml = '<puzzle>\n  <printer model="Mk4"/>\n</puzzle>\n';
+
+  it('has a checkbox only for a file that holds some, this puzzle’s first', () => {
+    expect(keepBoxes(plan(), 'Ann.xmpuzzle')).toEqual([]);
+    const both: MergePlan = {
+      ...plan(),
+      unrecognized: { a: { pieces: 2, text: xml }, b: { pieces: 1, text: xml } },
+    };
+    expect(keepBoxes(both, 'Ann.xmpuzzle')).toEqual([
+      {
+        side: 'a',
+        name: 'Ann.xmpuzzle',
+        label: 'Keep unrecognized data from Ann.xmpuzzle',
+        pieces: 2,
+        text: xml,
+      },
+      {
+        side: 'b',
+        name: 'Bob.xmpuzzle',
+        label: 'Keep unrecognized data from Bob.xmpuzzle',
+        pieces: 1,
+        text: xml,
+      },
+    ]);
+    const onlyB: MergePlan = {
+      ...plan(),
+      unrecognized: { a: { pieces: 0, text: '' }, b: { pieces: 1, text: xml } },
+    };
+    expect(keepBoxes(onlyB, 'Ann.xmpuzzle').map((b) => b.side)).toEqual(['b']);
+  });
+
+  it('keeps this puzzle’s and leaves out the other file’s by default, and sends what the boxes say', () => {
+    expect(KEEP_DEFAULTS).toEqual({ a: true, b: false });
+    const tree = new MergeTree(plan());
+    const keep = { ...KEEP_DEFAULTS };
+    expect(mergeParams(tree, keep)).toEqual({
+      choices: tree.choices(),
+      keepUnrecognized: { a: true, b: false },
+    });
+    keep.a = false;
+    keep.b = true;
+    const sent = mergeParams(tree, keep);
+    expect(sent.keepUnrecognized).toEqual({ a: false, b: true });
+    // a copy: the boxes changed later do not change what was sent
+    keep.b = false;
+    expect(sent.keepUnrecognized.b).toBe(true);
+  });
+
+  it('says what the data is in More info', () => {
+    expect(unrecognizedWords('Bob.xmpuzzle')).toEqual({
+      title: 'Unrecognized data in Bob.xmpuzzle',
+      body:
+        'Bob.xmpuzzle holds data that this version of ShapeLogic can’t read or use. It was probably ' +
+        'written by another program that uses the .xmpuzzle format, such as BurrTools, or by a newer ' +
+        'version of ShapeLogic. Kept, it is saved back unchanged, so that program can still use it; ' +
+        'ShapeLogic itself ignores it. Left out, it is not in the merged puzzle.',
+      caption: 'The unrecognized parts, with the tags they sit in:',
+    });
   });
 });

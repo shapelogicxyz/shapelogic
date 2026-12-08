@@ -70,7 +70,7 @@ original GUI decides (section 7).
     **Select none** (keep this puzzle's part of every item
     shown, leave out what only the other file has);
   - the list, a tree by section (Shapes, Problems, Rod sets, Colors,
-    Pictures, Notes, Other; a problem's Solutions, Game, Solver settings and
+    Pictures, Notes; a problem's Solutions, Game, Solver settings and
     Paused solve under it), what is the same in both folded ("7 the same in
     both"). Each row: a checkbox (on: it takes something of the other file;
     a section's is tri-state over the items shown), the engine's subject and
@@ -85,7 +85,23 @@ original GUI decides (section 7).
     counts (only here, only there, in both, fuller there, no longer fit),
     the name given, what needs it, the warnings (a paused solve's), a
     problem's pieces and solutions here, and a shape's two pictures (This
-    puzzle, Bob.xmpuzzle);
+    puzzle, Bob.xmpuzzle). The list shows only what the user sees: a uid,
+    a line of saved states, a default stored or not, data this version
+    cannot read make no item, no difference and no warning (decision
+    0058's amendment of 2026-12-08);
+  - below the list, for each file that holds data this version cannot
+    read (`MergePlan.unrecognized`), a checkbox "Keep unrecognized data
+    from <file>" (this puzzle's checked, the other file's not; sent as
+    `keepUnrecognized`) and **More info…**: a dialog `#mergeUnrecognized`
+    over the merge dialog, "Unrecognized data in <file>", saying "<file>
+    holds data that this version of ShapeLogic can’t read or use. It was
+    probably written by another program that uses the .xmpuzzle format,
+    such as BurrTools, or by a newer version of ShapeLogic. Kept, it is
+    saved back unchanged, so that program can still use it; ShapeLogic
+    itself ignores it. Left out, it is not in the merged puzzle.", then
+    "The unrecognized parts, with the tags they sit in:" over a read-only
+    code view that scrolls (the engine's text, shown as text); Close or
+    Esc goes back to the merge;
   - the summary line of `merge.preview` ("Adds 1 problem, 1 solution;
     leaves 1 difference as it is."), asked again after each change, with
     what would be replaced and renamed under it;
@@ -365,6 +381,7 @@ it all).
 | | ← / → | close the row or go to the one it is under / open the row |
 | | Space | take the row's item from the other file, or not (a section: every item it shows) |
 | | Enter, Esc | merge as chosen, cancel (nothing is merged) |
+| Merge 2 Puzzle Files, More info | Esc | close it, back to the merge |
 | Dialogs | Esc, Enter, Space | close, commit, toggle |
 
 ## 7. Gaps: needed but not in the mockup

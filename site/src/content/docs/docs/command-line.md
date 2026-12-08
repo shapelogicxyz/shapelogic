@@ -1304,6 +1304,9 @@ differently. Two options change that:
 | `--solutions union` | The solutions of a problem both have: those of both, each once. The default. |
 | `--solutions a` | Only A's: `B`'s solutions of a problem both have are not added, even where only `B` solved it. A problem only `B` has still comes with its solutions. |
 | `--solutions b` | `B`'s solutions of a problem both have, in place of A's where `B` has some. Where `B` has none for a problem, A's stay. |
+| `--keep-unrecognized a` | Keep the unrecognized data of the file and leave out `B`'s: what a file holds that this version of ShapeLogic can't read or use (written by BurrTools, say, or by a newer ShapeLogic), which it saves back unchanged. The default. |
+| `--keep-unrecognized b`, `both`, `none` | Keep `B`'s instead, both files', or neither's. Kept, `B`'s data goes where it stood: into the puzzle, the shapes and problems both have, and the parts of `B` that are added. |
+| `--show-unrecognized` | Show each file's unrecognized data in the report, as XML with the tags it sits in. |
 | `--json` | The list, the dry run and (with `--out`) what the merge did, as one JSON object in the fields of the app's engine. |
 
 The report, for two copies of a puzzle where `B` renamed a shape, solved
@@ -1333,7 +1336,9 @@ Adds 1 problem, 1 solution; leaves 1 difference as it is.
 
 Each line is a part: `equal` (the same in both), `different`, `onlyA` (only
 in the file) or `onlyB` (only in `B`), the words of the difference, and
-after `->` what the merge does with it and the other choices. With `--out`
+after `->` what the merge does with it and the other choices. A file that
+holds unrecognized data has a line of its own under **Unrecognized data**
+("Heart.xmpuzzle holds 4 pieces of unrecognized data: kept"). With `--out`
 the report ends with `Written to Combined.xmpuzzle.`, after any notes of
 the merge (a paused search that Continue will start over, say).
 

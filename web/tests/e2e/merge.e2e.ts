@@ -63,13 +63,15 @@ async function openMerge(page: Page, other: string): Promise<void> {
   await expect(page.locator('#mergeFiles .mg-tree')).toBeVisible();
 }
 
+/** A puzzle file's XML (gzip or plain). */
+function fileText(path: string): string {
+  const bytes = readFileSync(path);
+  return (bytes[0] === 0x1f && bytes[1] === 0x8b ? gunzipSync(bytes) : bytes).toString('utf8');
+}
+
 /** The games a puzzle file holds: each <play>'s count of moves. */
 function fileGames(path: string): string[] {
-  const bytes = readFileSync(path);
-  const text = (bytes[0] === 0x1f && bytes[1] === 0x8b ? gunzipSync(bytes) : bytes).toString(
-    'utf8',
-  );
-  return [...text.matchAll(/<play [^>]*moves="(\d+)"[^>]*>/g)].map((m) => m[1] ?? '');
+  return [...fileText(path).matchAll(/<play [^>]*moves="(\d+)"[^>]*>/g)].map((m) => m[1] ?? '');
 }
 
 /** Shows the Play tab (its question about the file's games may come up). */
@@ -132,8 +134,9 @@ test('File ▸ Merge 2 Puzzle Files: the list, a choice, Merge, Undo, Save As', 
     await expect(dlg.locator('[data-f="summary"]')).toHaveText(
       'Adds 1 problem, 1 solution; leaves 1 difference as it is.',
     );
-    // the shapes alike folded
+    // the shapes alike folded; neither file holds unrecognized data: no checkbox of it
     await expect(dlg.locator('.mg-row[data-kind="same"]')).toContainText('7 the same in both');
+    await expect(dlg.locator('.mg-keep')).toHaveCount(0);
 
     // the detail: the engine's words and the shape's two pictures
     await cage.locator('.mg-t').click();
@@ -342,6 +345,85 @@ test('File ▸ Merge 2 Puzzle Files: a game merged, then Undo and Redo: the Play
     await expectGame(page, 3, 3, false);
     await save(page);
     expect(fileGames(a)).toEqual(['2', '3']);
+  } finally {
+    await app.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('File ▸ Merge 2 Puzzle Files: each file’s unrecognized data, More info, kept in the file saved', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sl-e2e-merge-'));
+  const { a, b } = pair(dir, 'unknown');
+  const app = await launch();
+  const page = app.page;
+  try {
+    await openFixture(page, a);
+    await openMerge(page, b);
+    const dlg = page.locator('#mergeFiles');
+    // a checkbox for each file, this puzzle's checked, the other's not;
+    // nothing of it in the list
+    const boxA = dlg.locator('[data-keep="a"]');
+    const boxB = dlg.locator('[data-keep="b"]');
+    await expect(dlg.locator('.mg-keeprow').nth(0)).toContainText(
+      'Keep unrecognized data from unknown_a.xmpuzzle',
+    );
+    await expect(dlg.locator('.mg-keeprow').nth(1)).toContainText(
+      'Keep unrecognized data from unknown_b.xmpuzzle',
+    );
+    await expect(boxA).toBeChecked();
+    await expect(boxB).not.toBeChecked();
+    await expect(dlg.locator('.mg-row', { hasText: 'Other' })).toHaveCount(0);
+    await expect(dlg.locator('[data-f="summary"]')).toHaveText(
+      'Adds 1 problem, 1 solution; leaves 1 difference as it is.',
+    );
+
+    // More info: the other file's data as XML in its tags; Esc goes back
+    await dlg.locator('[data-info="b"]').click();
+    const info = page.locator('#mergeUnrecognized');
+    await expect(info.locator('h3')).toHaveText('Unrecognized data in unknown_b.xmpuzzle');
+    await expect(info).toContainText('such as BurrTools, or by a newer version of ShapeLogic');
+    const code = info.locator('pre.mg-xml');
+    await expect(code).toContainText('<printer model="Mk4"/>');
+    await expect(code).toContainText('<problem name="Pelikan grouped"> <!-- P3 -->');
+    expect(await code.evaluate((el) => el.children.length)).toBe(0);
+    await page.keyboard.press('Escape');
+    await expect(info).toHaveCount(0);
+    await expect(dlg).toBeVisible();
+
+    // the other file's kept: said by the summary, merged, saved, opened again
+    await boxB.check();
+    await expect(dlg.locator('[data-f="summary"]')).toHaveText(
+      'Adds 1 problem, 1 solution; keeps the unrecognized data of unknown_b.xmpuzzle; leaves 1 difference as it is.',
+    );
+    await dlg.locator('[data-x="go"]').click();
+    await expect(dlg).toHaveCount(0);
+    await problemsAre(page, { 'Pelikan 1': 1, 'Pelikan 2': 1, 'Pelikan grouped': 0 });
+    const out = join(dir, 'merged.xmpuzzle');
+    await answerDialogs(page, { save: out });
+    await menu(page, 'saveAs');
+    await expect(page.locator('#stage')).toHaveAttribute('data-dirty', '0');
+    const text = fileText(out);
+    for (const piece of [
+      'madeWith="Tool 3"',
+      '<printer model="Mk4"/>',
+      '<laterTool version="3">',
+      'finish="gloss"',
+      '<hint text="corner first"/>',
+      '<hint text="group 1 first"/>',
+    ]) {
+      expect(text.split(piece).length - 1, piece).toBe(1);
+    }
+    await openFixture(page, out);
+    await problemsAre(page, { 'Pelikan 1': 1, 'Pelikan 2': 1, 'Pelikan grouped': 0 });
+    const again = await engineCall<{ unrecognized: { a: { pieces: number } } }>(
+      page,
+      'merge.open',
+      {
+        path: b,
+      },
+    ).then(() => engineCall<{ unrecognized: { a: { pieces: number } } }>(page, 'merge.plan'));
+    expect(again.unrecognized.a.pieces).toBe(8);
+    await engineCall(page, 'merge.close');
   } finally {
     await app.close();
     rmSync(dir, { recursive: true, force: true });

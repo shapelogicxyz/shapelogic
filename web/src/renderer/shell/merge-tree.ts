@@ -11,7 +11,8 @@
 // this puzzle); the needs followed as the list gives them (an item
 // taken takes what it needs and that only the other file has; such a need
 // left out leaves out the items that need it); and the choices sent to
-// merge.preview and merge.apply. The engine words every subject and
+// merge.preview and merge.apply, with whose unrecognized data is kept
+// (the checkboxes below the list, and More info's words). The engine words every subject and
 // detail and resolves the needs again (a different shape a problem needs
 // is the engine's to pull in): this module works nothing out of the
 // puzzles. Also the words of a merge made (the flash).
@@ -121,6 +122,67 @@ export function mergedText(other: string, outcome: MergeOutcome): string {
     return `Nothing merged from “${other}”: this puzzle has all of it as chosen.`;
   }
   return `Merged “${other}”. ${outcome.summary} Save As to keep the combined file under a new name; Undo takes the merge back.`;
+}
+
+/** Whose unrecognized data a merge keeps: merge.preview's and merge.apply's `keepUnrecognized`. */
+export interface KeepUnrecognized {
+  a: boolean;
+  b: boolean;
+}
+
+/** The defaults: this puzzle's kept, the other file's left out. */
+export const KEEP_DEFAULTS: Readonly<KeepUnrecognized> = { a: true, b: false };
+
+/** A checkbox below the list, "Keep unrecognized data from <name>", with its More info. */
+export interface KeepBox {
+  side: 'a' | 'b';
+  /** The file's name: this puzzle's as the top bar shows it, or the other file's. */
+  name: string;
+  label: string;
+  pieces: number;
+  /** The data as XML in the tags it sits in (the engine's; shown as text, never as HTML). */
+  text: string;
+}
+
+/** The checkboxes the dialog shows: one for each file that holds unrecognized data, this puzzle's first. */
+export function keepBoxes(plan: MergePlan, nameA: string): KeepBox[] {
+  const boxes: KeepBox[] = [];
+  const add = (side: 'a' | 'b', name: string): void => {
+    const u = plan.unrecognized[side];
+    if (u.pieces > 0) {
+      boxes.push({
+        side,
+        name,
+        label: `Keep unrecognized data from ${name}`,
+        pieces: u.pieces,
+        text: u.text,
+      });
+    }
+  };
+  add('a', nameA);
+  add('b', plan.otherName);
+  return boxes;
+}
+
+/** The words of More info about a file's unrecognized data. */
+export function unrecognizedWords(name: string): { title: string; body: string; caption: string } {
+  return {
+    title: `Unrecognized data in ${name}`,
+    body:
+      `${name} holds data that this version of ShapeLogic can’t read or use. It was probably ` +
+      'written by another program that uses the .xmpuzzle format, such as BurrTools, or by a ' +
+      'newer version of ShapeLogic. Kept, it is saved back unchanged, so that program can ' +
+      'still use it; ShapeLogic itself ignores it. Left out, it is not in the merged puzzle.',
+    caption: 'The unrecognized parts, with the tags they sit in:',
+  };
+}
+
+/** What merge.preview and merge.apply are sent: the items' choices and whose unrecognized data is kept. */
+export function mergeParams(
+  tree: MergeTree,
+  keep: Readonly<KeepUnrecognized>,
+): { choices: { item: number; choice: MergeChoice }[]; keepUnrecognized: KeepUnrecognized } {
+  return { choices: tree.choices(), keepUnrecognized: { a: keep.a, b: keep.b } };
 }
 
 /** The choices that leave the other file's part out: the checkbox off. */

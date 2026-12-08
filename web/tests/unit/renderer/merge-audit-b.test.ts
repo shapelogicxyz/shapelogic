@@ -139,6 +139,7 @@ function plan(): MergePlan {
   return {
     revision: 4,
     otherName: 'Bob.xmpuzzle',
+    unrecognized: { a: { pieces: 0, text: '' }, b: { pieces: 0, text: '' } },
     items: [
       item(0, { section: 'shapes', status: 'onlyB', subject: 'Shape “Rook”', b: 's9', ...ADD }),
       item(1, {
