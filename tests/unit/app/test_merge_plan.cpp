@@ -8,6 +8,7 @@
 #include "app_test_helpers.h"
 #include "../model/model_test_helpers.h"
 #include "change_fixtures.h"
+#include "merge_test_helpers.h"
 
 #include "shapelogic/app/document.h"
 #include "shapelogic/app/merge.h"
@@ -39,134 +40,11 @@ using namespace sl::test;
 
 namespace {
 
-constexpr const char* kOther = "Bob.xmpuzzle";
-
-Document openBytes(const std::string& bytes) {
-  Result<Document> d = Document::openBytes(bytes);
-  REQUIRE(d.has_value());
-  return std::move(*d);
-}
-
-std::string bytesOf(const Document& d) { return d.saveBytes().value(); }
-
 // A saved file without its shapes' uids, its problems' kept: what a version
 // before shape uids wrote.
 std::string withoutShapeUids(const std::string& xml) {
   static const std::regex uid("(<voxel[^>]*?) uid=\"[0-9a-f]{16}\"");
   return std::regex_replace(xml, uid, "$1");
-}
-
-MergePlan planOf(const Document& a, const Document& b) {
-  Result<MergePlan> plan = mergePlan(a, b, kOther);
-  REQUIRE(plan.has_value());
-  REQUIRE_FALSE(plan->refusal.has_value());
-  REQUIRE(plan->data.size() == plan->items.size());
-  for (std::size_t k = 0; k < plan->items.size(); k++) {
-    REQUIRE(plan->items[k].key == k);
-  }
-  return std::move(*plan);
-}
-
-MergePreview previewOf(const MergePlan& plan, const MergeChoices& choices = {}) {
-  Result<MergePreview> preview = mergePreview(plan, choices);
-  REQUIRE(preview.has_value());
-  return std::move(*preview);
-}
-
-// The plan as text, an item a line: its key, section and status, its
-// subject, its detail, its choices (the default starred), its needs, its
-// parent and its warnings.
-std::string planText(const MergePlan& plan) {
-  if (plan.refusal) {
-    return "refused: " + *plan.refusal + "\n";
-  }
-  std::string out;
-  for (const MergeItem& item : plan.items) {
-    out += std::to_string(item.key) + " " + std::string(toString(item.section)) + " " +
-           std::string(toString(item.status)) + " | " + item.subject + " | " + item.detail;
-    if (!item.choices.empty()) {
-      out += " |";
-      for (const MergeChoice c : item.choices) {
-        out += " " + std::string(toString(c)) + (c == item.choice ? "*" : "");
-      }
-    }
-    if (!item.needs.empty()) {
-      out += " | needs";
-      for (const std::uint32_t n : item.needs) {
-        out += " " + std::to_string(n);
-      }
-    }
-    if (item.parent) {
-      out += " | of " + std::to_string(*item.parent);
-    }
-    for (const std::string& w : item.warnings) {
-      out += " | ! " + w;
-    }
-    out += "\n";
-  }
-  return out;
-}
-
-// The item of a section with this subject (the first), or of a part by its
-// ids.
-const MergeItem& item(const MergePlan& plan, MergeSection section, std::string_view subject) {
-  for (const MergeItem& it : plan.items) {
-    if (it.section == section && it.subject == subject) {
-      return it;
-    }
-  }
-  FAIL("no " << toString(section) << " item " << subject << " in\n" << planText(plan));
-  return plan.items.front();
-}
-
-const MergeItem& itemOfA(const MergePlan& plan, MergeSection section, Id a) {
-  for (const MergeItem& it : plan.items) {
-    if (it.section == section && it.a == a) {
-      return it;
-    }
-  }
-  FAIL("no " << toString(section) << " item of A's " << a << " in\n" << planText(plan));
-  return plan.items.front();
-}
-
-const MergeItem& itemOfB(const MergePlan& plan, MergeSection section, Id b) {
-  for (const MergeItem& it : plan.items) {
-    if (it.section == section && it.b == b) {
-      return it;
-    }
-  }
-  FAIL("no " << toString(section) << " item of B's " << b << " in\n" << planText(plan));
-  return plan.items.front();
-}
-
-std::size_t count(const MergePlan& plan, MergeSection section, MergeStatus status) {
-  return static_cast<std::size_t>(
-      std::count_if(plan.items.begin(), plan.items.end(), [&](const MergeItem& it) {
-        return it.section == section && it.status == status;
-      }));
-}
-
-bool allEqual(const MergePlan& plan) {
-  return std::all_of(plan.items.begin(), plan.items.end(), [](const MergeItem& it) {
-    return it.status == MergeStatus::Equal && it.choices.empty() && it.needs.empty();
-  });
-}
-
-// Fills the first `n` empty cells of a shape.
-void fillEmpty(Document& d, Id shape, unsigned int n) {
-  const Voxel& v = d.puzzle().getShape(d.shapeIndex(shape).value());
-  std::vector<CellEdit> cells;
-  for (unsigned int i = 0; i < v.getXYZ() && cells.size() < n; i++) {
-    if (v.isEmpty(i)) {
-      unsigned int x = 0;
-      unsigned int y = 0;
-      unsigned int z = 0;
-      REQUIRE(v.indexToXYZ(i, &x, &y, &z));
-      cells.push_back({static_cast<int>(x), static_cast<int>(y), static_cast<int>(z)});
-    }
-  }
-  REQUIRE(cells.size() == n);
-  REQUIRE(d.editCells(shape, CellTool::Fixed, 0, 0, cells).value() == n);
 }
 
 // The cube fixture with its ninth shape (which no problem uses) first, so
@@ -176,8 +54,6 @@ std::string extraFirst() {
   REQUIRE(d.moveShape(d.shapeIds()[8], 0).has_value());
   return bytesOf(d);
 }
-
-PlayGame game(const std::string& text, std::int64_t moves) { return PlayGame{text, moves, moves}; }
 
 }  // namespace
 
@@ -366,6 +242,32 @@ TEST_CASE("merge plan: a color only one puzzle has changes no problem both have"
   CHECK(item.subject == "Color C3");
   CHECK(item.detail == "#008000");
   CHECK(item.choices == std::vector<MergeChoice>{MergeChoice::Add, MergeChoice::Skip});
+}
+
+TEST_CASE("merge plan: colors standing at other places leave the problems the same",
+          "[app][merge]") {
+  // there the first color was removed and made again: it stands last, and
+  // the shape painted with it is painted as before
+  const Document a = fixture(On::Cube);
+  Document b = fixture(On::Cube);
+  REQUIRE(b.deleteColor(b.colorIds()[0]).has_value());
+  const Id red = b.addColor(Rgb{200, 0, 0}).value();
+  REQUIRE(b.editCells(b.shapeIds().back(), CellTool::Fixed, red, 0, {{0, 0, 0}, {1, 0, 0}})
+              .has_value());
+  // a rule between the two colors, in both
+  Document rules = fixture(On::Cube);
+  REQUIRE(rules.setColorRule(rules.problemIds()[1], rules.colorIds()[0], rules.colorIds()[1], true)
+              .has_value());
+  REQUIRE(b.setColorRule(b.problemIds()[1], red, b.colorIds()[0], true).has_value());
+  const MergePlan plan = planOf(rules, b);
+  INFO(planText(plan));
+  CHECK(plan.maps.colors == PlaceMap{1, 0});
+  CHECK(allEqual(plan));
+  // and the rule the other way round is another problem
+  const MergePlan other = planOf(a, b);
+  CHECK(itemOfA(other, MergeSection::Problems, a.problemIds()[1]).status ==
+        MergeStatus::Different);
+  CHECK(itemOfA(other, MergeSection::Problems, a.problemIds()[0]).status == MergeStatus::Equal);
 }
 
 TEST_CASE("merge plan: several shapes alike pair in list order, those with equal names first",
@@ -594,9 +496,24 @@ TEST_CASE("merge plan: a problem paused before uids is matched by its definition
   // release v1.8.1 left this one paused: it has no uid, and keeps none
   const char* file = "tests/data/slide_paused_by_v1.8.1/cup_and_blocks.xmpuzzle";
   const Document a = std::move(Document::open(file).value());
-  const Document b = std::move(Document::open(file).value());
   REQUIRE(a.puzzle().getProblem(0).getUid() == 0);
   REQUIRE(a.puzzle().getProblem(0).getSolveState() == ProblemState::Solving);
+  {
+    // another copy of the file: the same position, nothing to choose
+    const Document copy = std::move(Document::open(file).value());
+    const MergePlan same = planOf(a, copy);
+    INFO(planText(same));
+    CHECK(allEqual(same));
+    CHECK(itemOfA(same, MergeSection::PausedSolves, a.problemIds()[0]).detail ==
+          "the same position: paused 1 move deep");
+  }
+  // a copy paused a little later
+  std::string later = bytesOf(a);
+  const std::size_t time = later.find(" timeMs=\"29\"");
+  REQUIRE(time != std::string::npos);
+  later.replace(time, 12, " timeMs=\"31\"");
+  const Document b = openBytes(later);
+  REQUIRE(b.puzzle().getProblem(0).getUid() == 0);
   const MergePlan plan = planOf(a, b);
   INFO(planText(plan));
   const MergeItem& problem = itemOfA(plan, MergeSection::Problems, a.problemIds()[0]);

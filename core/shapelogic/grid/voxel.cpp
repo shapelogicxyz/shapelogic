@@ -322,6 +322,24 @@ unsigned int Voxel::countState(int state) const {
   return n;
 }
 
+bool Voxel::remapColors(std::span<const unsigned int> map) {
+  // (an empty cell has no color: set())
+  for (unsigned int i = 0; i < voxels_; i++) {
+    const unsigned int color = getColor(i);
+    if (color != 0 && (color - 1 >= map.size() || map[color - 1] >= 63)) {
+      return false;
+    }
+  }
+  const BatchEdit batch(*this);
+  for (unsigned int i = 0; i < voxels_; i++) {
+    const unsigned int color = getColor(i);
+    if (color != 0 && map[color - 1] + 1 != color) {
+      setColor(i, map[color - 1] + 1);
+    }
+  }
+  return true;
+}
+
 void Voxel::translate(int dx, int dy, int dz, VoxelType filler) {
   std::vector<VoxelType> s2(sx_ * sy_ * sz_, filler);
   // where cell (x, y, z) goes: its index, or -1 when it is shifted out

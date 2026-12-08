@@ -288,6 +288,7 @@ class Planner {
         rodSets_(pa_.rodSetCount(), pb_.rodSetCount()),
         problems_(pa_.getNumberOfProblems(), pb_.getNumberOfProblems()) {
     plan_.revisionA = a.revision();
+    plan_.revisionB = b.revision();
     plan_.otherName = std::string(otherName);
     const std::vector<Document::PlayState> own = pageGames != nullptr ? *pageGames : a.playStates();
     for (const Document::PlayState& g : own) {
@@ -1302,6 +1303,14 @@ class Planner {
     } else if (counts.onlyA == 0 && counts.onlyB == 0 && solvedA == solvedB) {
       item.status = MergeStatus::Equal;
       detail = keys.a.empty() ? "no solutions in either" : "the same " + counted(keys.a.size(), "solution");
+    } else if (A.getSolveState() == ProblemState::Solving &&
+               B.getSolveState() == ProblemState::Solving) {
+      // two positions cannot be merged, and a solve carried on from one
+      // would find the other's solutions again as new ones: nothing to
+      // choose here, the solutions follow the position kept (pausedItem)
+      item.warnings.emplace_back(
+          "Both solves are paused: the merged problem keeps the solutions of the position that "
+          "is kept.");
     } else {
       choose(key, {MergeChoice::Union, MergeChoice::KeepA, MergeChoice::TakeB},
              MergeChoice::Union);
@@ -1380,7 +1389,9 @@ class Planner {
     return sliding::isSliding(pa_) || stacking::isStacking(pa_);
   }
 
-  void pausedItem(std::uint32_t parent, unsigned int p, unsigned int q) {
+  // `same`: the two problems have the same definition, so that one's
+  // position can stand for the other's.
+  void pausedItem(std::uint32_t parent, unsigned int p, unsigned int q, bool same) {
     const Problem& A = pa_.getProblem(p);
     const Problem& B = pb_.getProblem(q);
     const bool pausedA = A.getSolveState() == ProblemState::Solving;
@@ -1388,16 +1399,25 @@ class Planner {
     if (!pausedA && !pausedB) {
       return;
     }
-    const std::uint32_t key =
-        add(MergeSection::PausedSolves,
-            !pausedB ? MergeStatus::OnlyA : !pausedA ? MergeStatus::OnlyB : MergeStatus::Different,
-            plan_.items[parent].subject);
+    // the same position in both (two copies of one file): what the solve
+    // left is the same to the last number
+    const bool samePosition = pausedA && pausedB && same && A.sameResultsAs(B);
+    const std::uint32_t key = add(MergeSection::PausedSolves,
+                                  !pausedB       ? MergeStatus::OnlyA
+                                  : !pausedA     ? MergeStatus::OnlyB
+                                  : samePosition ? MergeStatus::Equal
+                                                 : MergeStatus::Different,
+                                  plan_.items[parent].subject);
     MergeItem& item = plan_.items[key];
     item.a = plan_.items[parent].a;
     item.b = plan_.items[parent].b;
     item.parent = parent;
     plan_.data[key].placeA = p;
     plan_.data[key].placeB = q;
+    if (samePosition) {
+      item.detail = "the same position: " + pausedText(A);
+      return;
+    }
     std::vector<std::string> parts;
     if (pausedA) {
       parts.push_back("here: " + pausedText(A));
@@ -1406,10 +1426,12 @@ class Planner {
       parts.push_back("there: " + pausedText(B));
     }
     item.detail = semicolons(parts);
-    if (pausedA && pausedB) {
-      // two positions cannot be merged: one is kept
+    if (pausedA && pausedB && same) {
+      // two positions cannot be merged: one is kept, with its solutions
       item.detail += "; one position is kept";
       choose(key, {MergeChoice::KeepA, MergeChoice::TakeB}, MergeChoice::KeepA);
+    } else if (pausedA && pausedB) {
+      item.detail += "; each stays with its problem";
     }
     if (pausedB) {
       item.warnings.emplace_back(
@@ -1472,6 +1494,8 @@ class Planner {
       plan_.data[key].contentDiffers = !same;
       plan_.data[key].countA = A.getNumberOfSavedSolutions();
       plan_.data[key].countB = B.getNumberOfSavedSolutions();
+      // (its game comes with a copy added beside A's)
+      plan_.data[key].bringsGame = gamesB_.contains(b_.problemIds()[q]);
       if (!equal) {
         std::vector<std::uint32_t> needs;
         const std::string blocked = problemNeeds(q, needs);
@@ -1496,7 +1520,7 @@ class Planner {
       }
       solutionsItem(key, p, q, same);
       gameItem(key, p, q);
-      pausedItem(key, p, q);
+      pausedItem(key, p, q, same);
     }
     for (unsigned int q = 0; q < nb; q++) {
       if (!problems_.freeB(q)) {
@@ -1918,6 +1942,14 @@ Result<MergePreview> mergePreview(const MergePlan& plan, const MergeChoices& cho
         if (replaced) {
           out.replaces.push_back(item.subject + ": the paused solve here is replaced by " + other +
                                  "\xE2\x80\x99s");
+          // its solutions come with the position, in place of those here
+          for (const MergeItem& sibling : items) {
+            if (sibling.section == MergeSection::Solutions && sibling.parent == item.parent &&
+                sibling.solutions) {
+              out.added.solutions += sibling.solutions->onlyB;
+              out.replaced.solutions += sibling.solutions->onlyA;
+            }
+          }
         }
         break;
       case MergeSection::Notes:

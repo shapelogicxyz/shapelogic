@@ -56,6 +56,10 @@
 
 namespace sl::app {
 
+struct MergePlan;
+struct MergeChoices;
+struct MergeOutcome;
+
 /// The largest space a command makes, in cells: a guard against sizes typed
 /// by mistake, far above any real puzzle (grid.geometry draws no larger).
 inline constexpr std::uint64_t kMaxShapeCells = std::uint64_t{1} << 24;
@@ -377,7 +381,9 @@ class Document {
   // beside the problems, never in an undo step and never in a ChangeSet,
   // and writes it into every file it writes (save, saveBytes, so the
   // rescue copy). A game is no edit: no step, no revision, dirty() as it
-  // was; playUnsaved() says whether the games differ from the file's.
+  // was; playUnsaved() says whether the games differ from the file's. The
+  // one exception is a merge (applyMerge): the games it sets are part of
+  // its step, so that undoing the merge gives back the games it replaced.
 
   /// A problem's live game (document.playStates): `saved` when it is the
   /// game the file has (by text and count of moves; the move shown aside).
@@ -568,6 +574,40 @@ class Document {
   Result<void> deleteDisassemblies(Id problem, std::optional<Id> solution);
   /// Turns assemblies into new shapes (solution.toShapes); returns their ids.
   Result<std::vector<Id>> assembliesToShapes(Id problem, const AssemblyImport& options);
+
+  // ---- merging another puzzle in (merge.h) ---------------------------------------
+
+  /// Merges another puzzle into this one (decision record to come; the plan
+  /// is docs/PLAN_REVIEW/MERGE-PUZZLE-FILES-PLAN.md): `plan` is mergePlan()
+  /// of this document and `other`, `choices` what to do with its items (an
+  /// item left out keeps its default). `other` is only read. One undo step,
+  /// "Merge “Bob.xmpuzzle”", or none when nothing changes (no revision
+  /// then). The choices are resolved as mergePreview resolves them (what a
+  /// taken item needs comes with it); B's parts are appended in B's order,
+  /// each number of B that names a part mapped to A's, the solutions moved
+  /// to A's hotspots where they differ; A's parts stay where they are, and
+  /// one is replaced only by a TakeB. Before the step is kept, every part
+  /// taken is keyed again in this document and compared with B's (shape
+  /// content, problem definition, each solution's key): on any mismatch
+  /// everything is put back and the merge refused (Internal).
+  ///
+  /// InvalidState while either document is solving, inside a group of
+  /// edits, for a plan with a refusal, and for a plan made at another
+  /// revision of either document ("make it again"). InvalidArgument for a
+  /// choice the plan's item does not allow, for one that contradicts what a
+  /// taken item needs (naming both), for a plan that is not of these two
+  /// documents, and for colors past Puzzle::kMaxColors. Unsupported (until
+  /// the sliding boards, rod sets and trays are merged, the plan's stage
+  /// 4) for a merge that on the sliding grid would add a shape or a
+  /// problem, or replace a shape's cells, a board or a problem's
+  /// definition, and for one that would replace a rod set. A refusal
+  /// changes nothing.
+  ///
+  /// lastChange() names the shapes and the problems changed or added (a
+  /// problem whose game the merge set among them); MergeOutcome says what
+  /// was added and replaced, and which solutions and games came in.
+  Result<MergeOutcome> applyMerge(const Document& other, const MergePlan& plan,
+                                  const MergeChoices& choices);
 
   // ---- sliding, tilted and stacking puzzles -------------------------------------
   //
@@ -865,7 +905,8 @@ class Document {
     std::vector<Id> rodSets;
   };
   /// What a snapshot saved: a shape, a problem, a color's value, the
-  /// notes, or everything.
+  /// notes, or everything; a shape or a problem added at the end; a
+  /// problem's game played by hand (a merge's alone).
   enum class SnapshotKind : std::uint8_t {
     Shape,
     Problem,
@@ -873,7 +914,8 @@ class Document {
     Notes,
     Whole,
     AppendedShape,
-    AppendedProblem
+    AppendedProblem,
+    Game
   };
   enum class LaunchMode : std::uint8_t { Start, Prepare, Resume };
   /// What a step stands for beside a command: a run of a solve, a
@@ -884,6 +926,8 @@ class Document {
   struct Step;
   class StepGuard;
   struct RunStepGuard;
+  /// What applyMerge does, step by step (merge_apply.cpp).
+  class MergeApplier;
 
   explicit Document(std::unique_ptr<Puzzle> puzzle, DocumentSettings settings);
   void assignIds();
@@ -976,6 +1020,10 @@ class Document {
   /// Before a problem is added at the end: undo takes it out again. Saves
   /// nothing, so it may be called while a run writes another problem.
   void touchAppendedProblem();
+  /// Before a merge sets the live game of problem `problem` (its id): the
+  /// step keeps the game it had, or that it had none. The only way a game
+  /// comes into a step (decision 0039's games are otherwise no edits).
+  void touchGame(Id problem);
   void swapIn(Snapshot& s);
   /// Opens the undo step of a run or a take-apart of problem `problem`
   /// (decision 0011, amended 2026-11-24), "Solve P1" or "Take apart P1":

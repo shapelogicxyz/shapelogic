@@ -7,6 +7,7 @@
 #include "shapelogic/grid/voxel.h"
 #include "shapelogic/model/problem.h"
 
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -32,6 +33,8 @@ struct Document::Snapshot {
   bool commentPopup = false;
   std::unique_ptr<Puzzle> whole;  // Whole, with the ids
   Ids ids;
+  Id gameOf = 0;                 // Game: the problem, and its live game (none: it has none)
+  std::optional<PlayGame> game;
 
   /// About the bytes the part holds, for the steps' budget: the cells of a
   /// shape, the solutions of a problem (the rest is small beside them).
@@ -56,6 +59,17 @@ struct Document::Step {
   /// (Document::edits_). None for a run's step, and for a command that
   /// names none (a list changed).
   std::vector<Id> ids;
+
+  /// A merge's step (Document::applyMerge): the file merged in, and the
+  /// solutions it brought, by problem id (their ids in that problem). Kept
+  /// with the step so that the list of what changed since the save can
+  /// tell solutions merged from solutions found (the merge plan's stage
+  /// 8); no undo or redo changes it.
+  struct Merge {
+    std::string otherName;
+    std::map<Id, std::vector<Id>> solutions;
+  };
+  std::optional<Merge> merge;
 
   /// About the bytes its parts hold (Snapshot::bytes), counted as the step
   /// goes onto the undo stack (count(): a pass over every solution it

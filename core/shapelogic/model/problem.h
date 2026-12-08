@@ -26,6 +26,7 @@
 #include <limits>
 #include <map>
 #include <set>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -103,6 +104,7 @@ struct PendingAssembly {
   bool counted = false;  ///< already counted in the assemblies, with these numbers
   std::uint64_t assemblyNumber = 0;
   std::uint64_t solutionNumber = 0;
+  bool operator==(const PendingAssembly&) const = default;
 };
 
 /// A less-than of saved solutions.
@@ -139,6 +141,9 @@ class Problem {
   [[nodiscard]] std::uint64_t getUid() const { return uid_; }
   /// Gives the problem a new uid: its saved searches are no longer its own.
   void renewUid();
+  /// Sets the uid: a merge's, where another copy's problem takes the place
+  /// of one of this puzzle's and keeps that one's name for good.
+  void setUid(std::uint64_t uid) { uid_ = uid; }
 
   /// The digests of the problem's definition at its earlier saves, newest
   /// first (at most io::kMaxHistory): each a state it was saved in before
@@ -214,6 +219,27 @@ class Problem {
   /// Drops the parts, result and goal that name shapes at or above
   /// `numShapes` (a problem copied from another puzzle).
   void dropShapesFrom(unsigned int numShapes);
+
+  // A problem taken into another puzzle (a merge of two files, app/merge.h)
+  // names that puzzle's parts: each number of it that names a shape, a
+  // color or a rod set goes through a map from its own puzzle's places to
+  // the other's (entry i is the new place of part i; 0xFFFFFFFF, kNoShape,
+  // for a part the other puzzle lacks). Each answers false, with nothing
+  // changed, when the problem names a part without an entry. The saved
+  // solutions stay as they are: they list their pieces by the parts'
+  // order, which no map changes.
+
+  /// The shapes: the parts', the result, the goal, the discs of the stacks
+  /// and the pieces of the slide marks (a marked piece cannot go past place
+  /// SlideMarks::kMaxMark - 1). Two shapes may not get one place.
+  [[nodiscard]] bool remapShapes(std::span<const unsigned int> map);
+  /// The colors of the color rules, both sides of each (place 0 is color
+  /// number 1). A rule that names a color past the map (one its own puzzle
+  /// does not have: a file may hold such a rule, which allows nothing) is
+  /// dropped.
+  [[nodiscard]] bool remapColors(std::span<const unsigned int> map);
+  /// The rod set; a problem without one stays so.
+  [[nodiscard]] bool remapRodSet(std::span<const unsigned int> map);
 
   /// Sets the minimum number of pieces of a shape (adding the part if needed).
   void setShapeMinimum(const Puzzle& puzzle, unsigned int shapeId, unsigned int count);
@@ -348,6 +374,29 @@ class Problem {
   }
   void setSlideLevelMs(std::vector<std::uint64_t> ms) { slideLevelMs_ = std::move(ms); }
 
+  /// What the problem names changed under it (a shape of its own replaced
+  /// by another: a merge's): what solving found no longer holds, as after
+  /// an edit of its pieces. The counts, the saved position, the assemblies
+  /// still to take apart and the other tilts' results go, and a problem
+  /// that was solving or solved is Unknown; the saved solutions stay.
+  void definitionChanged();
+
+  /// Takes what a solve left in `from`, a problem with the same definition
+  /// (the same one in another copy of the file), in place of its own: the
+  /// state, the counts, the time, the search's numbers, the saved position,
+  /// the assemblies still to take apart and the other tilts' results. The
+  /// saved solutions are not touched.
+  void takeResultsFrom(const Problem& from);
+
+  /// Whether takeResultsFrom(other) would change nothing.
+  [[nodiscard]] bool sameResultsAs(const Problem& other) const;
+
+  /// Raises the counts to what the saved list holds, where they are known
+  /// and lower: `assemblies` saved solutions, `solutions` of them with a
+  /// take-apart (a list united from two files may hold more than the one
+  /// solve counted). True when a count was raised.
+  bool raiseCounts(std::uint64_t assemblies, std::uint64_t solutions);
+
   /// Marks the problem as being solved (without a saved position).
   void markSolving() { state_ = ProblemState::Solving; }
   /// Marks solving as finished.
@@ -476,6 +525,14 @@ class Problem {
   /// The same, numbered with the current assembly and solution counts.
   void addSolution(Assembly assm, Separation disasm, unsigned int pos = 0xFFFFFFFF);
   void addSolution(Assembly assm, SeparationInfo disasm, unsigned int pos = 0xFFFFFFFF);
+
+  /// Takes a solution found elsewhere for this problem (the same problem in
+  /// another copy of the file: a merge's) as one of its own, at `pos`
+  /// (default: the end): it keeps its assembly and solution numbers, its
+  /// take-apart and its kept XML, and gets a new id of this problem's (its
+  /// disassembly stamp starts anew). Whatever the problem's state, which is
+  /// the caller's to keep right. The id it got.
+  std::uint64_t adoptSolution(Solution solution, unsigned int pos = 0xFFFFFFFF);
 
   /// Sets the full disassembly of a saved solution in place of whatever it
   /// had (an analysis's result), and stamps it with a new id of the

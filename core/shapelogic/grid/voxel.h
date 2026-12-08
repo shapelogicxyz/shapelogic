@@ -179,6 +179,14 @@ class Voxel {
     set(i, static_cast<VoxelType>((get(i) & 0x3u) | color << 2));
   }
 
+  /// Numbers the cells' colors as another list of colors has them (a shape
+  /// taken into another puzzle): color c (1 is the first) becomes map[c - 1]
+  /// + 1; neutral cells stay neutral (an empty cell has no color). False,
+  /// with nothing changed, when a cell's color has no
+  /// entry (it is past the map, or its entry is 0xFFFFFFFF or past the
+  /// 63rd color).
+  [[nodiscard]] bool remapColors(std::span<const unsigned int> map);
+
   /// The number of cells in a state, whatever their color.
   [[nodiscard]] unsigned int countState(int state) const;
 

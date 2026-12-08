@@ -532,6 +532,69 @@ int>)`, `Problem::remapColors(...)`, `Problem::remapRodSet(...)`,
 `SlideMarks::remap(...)`, `Voxel` cell colors through a map, each with its
 unit test.
 
+**As built (stage 3)**, where it says more than the above
+(`app/merge_apply.cpp`, `Document::applyMerge`, `MergeOutcome`):
+
+- **Refusals.** The list is of one state of each puzzle
+  (`MergePlan::revisionA` and the new `revisionB`); a choice said outright
+  that the needs overrule is refused, not overruled (InvalidArgument naming
+  the item and the one that needs it), so a caller that sends every choice
+  sends the resolved ones (`MergePreview::resolved`). A list that is not of
+  these two documents (its maps and places do not fit them) is
+  InvalidArgument. The 63 colors are the list's to refuse (it offers no
+  choice for a color that does not fit); the merge checks the count again.
+- **Order and names.** The parts come in the list's order (colors, shapes
+  with their pictures, rod sets, problems with their settings, solutions,
+  results and games, notes). A part of B added keeps B's uid (a shape's, a
+  problem's), unless it is added beside A's (`keepBoth`: a new uid, no
+  saved states) or A holds the uid already. A shape taken in place keeps
+  A's uid and history, and A's hotspot when its cells are the same; a
+  problem taken in place (its definition differs) keeps A's id and gets
+  B's uid, its solution ids counting on from A's (`countOnFrom`).
+- **A shape replaced under A's problems** leaves their solutions and takes
+  their counts (`Problem::definitionChanged`), as the preview says. (An
+  edit of the shape by hand removes the solutions; the merge keeps them as
+  the plan says, stale as a file of another program's may hold them.)
+- **Colors.** A color added gives every problem of A the rule "on itself",
+  as Add color does; a problem taken from B gets that rule for each color
+  only A has. Under names (`io::PlaceNames`) the color rules are written in
+  the names' order, so two puzzles with the same colors at other places
+  give the same definition text (they did not before: found here).
+- **Results** as the table says; where it says nothing: a paused solve
+  beside a problem edited since (Unknown) is the results source, and the
+  solutions are united. With both paused the solutions item has no choice:
+  the Paused solves item decides (`keepA`, or `takeB`: B's position, counts
+  and solutions, A's that B lacks removed), and only when the two
+  definitions are the same. Two paused problems whose results are the same
+  to the last number (two copies of one file) are `equal`. A solution both
+  have is kept in the copy with more of its take-apart (B's replaces A's in
+  its place, under a new id), where the solutions item is not `equal`.
+- **Counts.** After solutions were added, the solutions counted are raised
+  to the saved ones with a take-apart and the assemblies to the saved list
+  (not on the sliding and stacking grids, whose solves count one assembly a
+  start); `MergeOutcome::notes` says so.
+- **Hotspots.** B's solutions are moved to A's hotspots
+  (`SolutionRebaser`). A piece of A whose hotspot is not where a solve puts
+  it and that no solution of A is placed by gets it there first (as the
+  next solve would do without moving the saved solutions): the shape is
+  part of the step.
+- **Games.** A game the merge sets is part of the merge's undo step (a new
+  snapshot kind, the one exception to decision 0039's "beside the
+  document"), and its problem is told as changed; `MergeOutcome::games`
+  lists the problems. The step also records the other file's name and the
+  solution ids brought by problem (`Step::merge`), for stage 8's words.
+- **Verification.** Before the step is kept: each shape taken has B's
+  cells and colors (by RGB), each problem taken or united into has B's
+  definition over the parts as they stand in A, each solution taken has in
+  A the key it has in B, each united list holds every key of both. The
+  check reads the two puzzles, not the list's maps alone, so a list whose
+  maps are wrong fails it (the tests send such lists: no hook in the core).
+- **Left to stage 4**, refused before anything changes (Unsupported,
+  `laterStage`): on the sliding grid a shape or a problem added, a shape's
+  cells, a board or a problem's definition replaced; a rod set replaced.
+  A rod set and a stacking problem added go through the general code; a
+  paused sliding or stacking problem added beside A's is made Unknown.
+
 ## Where the work goes
 
 ### Engine-side merge into the open document (recommended)
@@ -823,7 +886,7 @@ stage that wrote the code at issue, never to the auditor or the writer.
 - [x] Stage L: identity recorded in files (optional; open point 5) — Opus 5.5, high (built 2026-12-08: shape uids and `was` on shapes and problems, decision 0044 amended; the [merge] cases in test_puzzle_file.cpp and, for the document's saves, test_unsaved_changes.cpp)
 - [x] Stage 1: matching and the plan (core) — Fable 5.2, high (built 2026-12-08: `app/merge.{h,cpp}`, `app/merge_keys.{h,cpp}`, `io::problemDefinitionText`; a shape's uid counts as identity unless both uids are only the hash of place and element, `io::placeMadeShapeUid`; a problem's definition is the same when its text is and its shapes' cells are, a rename aside; the solution key is the stand-in of raw placements; tests in test_merge_plan.cpp)
 - [x] Stage 2: the solution key (core) — Fable 5.2, xhigh (built 2026-12-08: `SolutionKeyer`, `solutionSymmetry`, `savedSolutionKeys`, `commonSymmetry` and `SolutionRebaser` in `app/merge_keys.{h,cpp}`; see "As built" under "Solutions: the key"; `staleB` filled; 10,000 solutions of the six-piece burrs keyed in 53 ms and the list of two such copies made in 110 ms, release; tests in test_merge_keys.cpp)
-- [ ] Stage 3: applying the merge, one undo step (core) — Fable 5.2, high
+- [x] Stage 3: applying the merge, one undo step (core) — Fable 5.2, high (built 2026-12-08: `Document::applyMerge` in `app/merge_apply.cpp`, `MergeOutcome`, the model's remaps and `adoptSolution`; see "As built (stage 3)" under "Remapping B into A"; the change audit has two rows of it; found and fixed on the way: color rules under names are written in the names' order, and two paused problems with the same results are `equal`; tests in test_merge_apply.cpp)
 - [ ] Stage 4: sliding, stacking and Tilted Square (core) — Fable 5.2, high
 - [ ] Audit A: stages L to 4 — Fable 5.2, a fresh agent, xhigh
 - [ ] Stage 5: command line and fixtures — Opus 5.5, medium

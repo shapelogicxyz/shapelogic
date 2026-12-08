@@ -33,6 +33,7 @@
 
 #include "shapelogic/app/analysis.h"
 #include "shapelogic/app/document.h"
+#include "shapelogic/app/merge.h"
 #include "shapelogic/app/shape_tools.h"
 #include "shapelogic/app/sliding_edits.h"
 #include "shapelogic/app/stacking_edits.h"
@@ -754,6 +755,53 @@ std::vector<Command> commands() {
     return refusal(StackingEdits(d).placeDisc(problemAt(d, 0), shapeAt(d, 0), 2, false));
   });
   c.back().prepare = solveHanoi;
+
+  // ---- a merge (app/merge.h): the other puzzle is the fixture again, edited
+  const auto merge = [](Document& d, const Document& other, bool takeAll) {
+    const Result<MergePlan> plan = mergePlan(d, other, "Other.xmpuzzle");
+    REQUIRE(plan.has_value());
+    MergeChoices choices;
+    if (takeAll) {
+      // every part that differs: the other puzzle's
+      for (const MergeItem& item : plan->items) {
+        if (std::ranges::find(item.choices, MergeChoice::TakeB) != item.choices.end()) {
+          choices.byItem[item.key] = MergeChoice::TakeB;
+        }
+      }
+    }
+    const Result<MergeOutcome> done = d.applyMerge(other, *plan, choices);
+    if (done) {
+      CHECK(done->changed);
+    }
+    return refusal(done);
+  };
+  add("applyMerge", "a copy with one shape edited and a problem added", On::Cube,
+      [merge](Document& d) {
+        Document other = fixture(On::Cube);
+        const Id shape = spare(other);
+        REQUIRE(other.editCells(shape, CellTool::Fixed, 0, 0, {{0, 1, 0}}).has_value());
+        const Id problem = other.createProblem().value();
+        REQUIRE(other.setPieceCount(problem, shape, 1, 2).has_value());
+        // (the shape as edited is added beside this puzzle's, for the
+        // problem that needs it)
+        return merge(d, other, false);
+      });
+  add("applyMerge", "a copy's edits of every kind, each taken in place", On::Cube,
+      [merge](Document& d) {
+        Document other = fixture(On::Cube);
+        REQUIRE(other.editCells(spare(other), CellTool::Fixed, 0, 0, {{0, 1, 0}}).has_value());
+        REQUIRE(other.editColor(colorAt(other, 0), Rgb{9, 9, 9}).has_value());
+        const Id color = other.addColor(Rgb{1, 2, 3}).value();
+        REQUIRE(other.editCells(spare(other), CellTool::Fixed, color, 0, {{1, 1, 0}}).has_value());
+        REQUIRE(other.renameProblem(problemAt(other, 1), "audit").has_value());
+        REQUIRE(other.setNotes("audit").has_value());
+        REQUIRE(other.setPlayState(problemAt(other, 0), PlayGame{"a game", 3, 3}).has_value());
+        return merge(d, other, true);
+      });
+  // the solved problem's solution is the other puzzle's alone
+  c.back().prepare = [](Document& d) {
+    REQUIRE(d.deleteSolutions(problemAt(d, 0), SolutionsToDelete::All).has_value());
+  };
   return c;
 }
 

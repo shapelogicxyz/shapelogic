@@ -38,7 +38,8 @@
 /// mergePreview() is the dry run: the choices resolved (what a chosen item
 /// needs is pulled in), the names B's parts get where A uses theirs, what of
 /// A would be replaced, and the summary line. Nothing here changes a
-/// document; the merge itself is Document::applyMerge (stage 3).
+/// document; the merge itself is Document::applyMerge (merge_apply.cpp), which
+/// answers with a MergeOutcome.
 ///
 /// The engine words every subject and detail; a front end works nothing
 /// out.
@@ -151,7 +152,8 @@ struct MergeItemData {
   std::uint64_t countB = 0;
   /// A shape of A: the problem items of A's problems that name it.
   std::vector<std::uint32_t> usedBy;
-  /// A problem only B has: it has a game, which comes with it.
+  /// A problem of B: it has a game, which comes with the problem where it
+  /// is added (Add, KeepBoth).
   bool bringsGame = false;
 };
 
@@ -172,6 +174,8 @@ struct MergeSolutionKeys {
 struct MergePlan {
   /// A's revision when the list was made: it is a list of that state only.
   std::uint64_t revisionA = 0;
+  /// B's, likewise (B is only read, but its owner may change it).
+  std::uint64_t revisionB = 0;
   /// B's file name, as the words name it: "Bob.xmpuzzle".
   std::string otherName;
   /// In the order Colors, Pictures, Shapes, Rod sets, Problems (each
@@ -232,6 +236,40 @@ struct MergePreview {
   };
   Counts added;
   Counts replaced;
+};
+
+/// What Document::applyMerge did.
+struct MergeOutcome {
+  /// False when the merge changed nothing (no undo step, no revision): B
+  /// held nothing A lacks, or every choice left A as it is.
+  bool changed = false;
+  /// The preview's summary of the choices as resolved.
+  std::string summary;
+  /// What was added and what of A was replaced, counted as it was done
+  /// (MergePreview's counts say the same beforehand, but for the solutions
+  /// in `notMerged`).
+  MergePreview::Counts added;
+  MergePreview::Counts replaced;
+  /// The shapes and problems added, by their new ids in A, in the order
+  /// added.
+  std::vector<Id> shapes;
+  std::vector<Id> problems;
+  /// The solutions the merge brought, by problem of A (its id): their ids
+  /// in that problem (Solution::getId), in the list's order. A problem
+  /// added whole has all of its solutions here.
+  std::map<Id, std::vector<Id>> solutions;
+  /// The problems of A whose game played by hand the merge set (a problem
+  /// added with its game among them): a front end that holds the games
+  /// reads these again (Document::playStates).
+  std::vector<Id> games;
+  /// Solutions of B that were left out because they could not be told to
+  /// fill the same cells over A's shapes (SolutionRebaser: a solution that
+  /// no longer fits its pieces, of a problem whose shapes' hotspots differ
+  /// between the two puzzles).
+  std::uint64_t notMerged = 0;
+  /// What the merge did that the list did not say: "Problem “Board 1”: the
+  /// solve counted 5 solutions; the merge keeps 7".
+  std::vector<std::string> notes;
 };
 
 /// The list of what differs between A (`a`, the open document) and B (`b`,

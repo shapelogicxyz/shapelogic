@@ -102,7 +102,9 @@ enum ProblemPart : unsigned int {
 /// pieces, result, goal, stacks and marks name shapes, its color rules
 /// colors, its board a rod set. With them (the document's ids, by place) a
 /// problem's text stays the same when a shape, a color or a rod set moves in
-/// its list, and changes when the problem names another one.
+/// its list, and changes when the problem names another one. The color
+/// rules, a set, are then written in the order of their colors' names, so
+/// two puzzles with the same colors at other places give the same text.
 struct PlaceNames {
   std::span<const std::uint64_t> shapes;
   std::span<const std::uint64_t> colors;

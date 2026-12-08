@@ -19,6 +19,8 @@
 #include <span>
 #include <sstream>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace sl::io::detail {
 
@@ -750,11 +752,36 @@ void writeProblem(XmlWriter& xml, const Puzzle& puzzle, const Problem& prob,
   if (definition) {
     writeKept(xml, kept, kSlotBitmap);
     xml.newTag("bitmap");
-    for (const std::uint32_t c : prob.getColorConstraints()) {
-      xml.newTag("pair");
-      xml.newAttrib("piece", placeName(colorNames, c >> 16));
-      xml.newAttrib("result", placeName(colorNames, c & 0xFFFF));
-      xml.endTag("pair");
+    if (colorNames == nullptr) {
+      for (const std::uint32_t c : prob.getColorConstraints()) {
+        xml.newTag("pair");
+        xml.newAttrib("piece", placeName(colorNames, c >> 16));
+        xml.newAttrib("result", placeName(colorNames, c & 0xFFFF));
+        xml.endTag("pair");
+      }
+    } else {
+      // Under names the rules are a set of names, written in the names'
+      // order: the same rules give one text wherever the colors stand in
+      // their list. (The document's ids rise with the places, so its texts
+      // are in the places' order as before.) A place the names do not reach
+      // goes after those they name.
+      using Name = std::pair<bool, std::uint64_t>;
+      const auto name = [colorNames](std::uint32_t place) {
+        return place < colorNames->size() ? Name{false, (*colorNames)[place]}
+                                          : Name{true, place};
+      };
+      std::vector<std::pair<std::pair<Name, Name>, std::uint32_t>> rules;
+      rules.reserve(prob.getColorConstraints().size());
+      for (const std::uint32_t c : prob.getColorConstraints()) {
+        rules.push_back({{name(c >> 16), name(c & 0xFFFF)}, c});
+      }
+      std::sort(rules.begin(), rules.end());
+      for (const auto& [named, c] : rules) {
+        xml.newTag("pair");
+        xml.newAttrib("piece", placeName(colorNames, c >> 16));
+        xml.newAttrib("result", placeName(colorNames, c & 0xFFFF));
+        xml.endTag("pair");
+      }
     }
     xml.endTag("bitmap");
 

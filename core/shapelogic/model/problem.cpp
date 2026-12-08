@@ -7,7 +7,10 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <limits>
 #include <random>
+#include <set>
+#include <span>
 #include <utility>
 
 namespace sl {
@@ -207,6 +210,94 @@ void Problem::dropShapesFrom(unsigned int numShapes) {
       std::erase_if(rod, [numShapes](const stacking::DiskRef& d) { return d.shapeId >= numShapes; });
     }
   }
+}
+
+// ---- a problem taken into another puzzle ------------------------------------------
+
+namespace {
+
+// Whether `map` has a place for part `i`.
+bool mapped(std::span<const unsigned int> map, unsigned int i) {
+  return i < map.size() && map[i] != kNoShape;
+}
+
+bool stacksMapped(const stacking::StackMap& stacks, std::span<const unsigned int> map) {
+  for (const std::vector<stacking::DiskRef>& rod : stacks.rods) {
+    for (const stacking::DiskRef& d : rod) {
+      if (!mapped(map, d.shapeId)) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+}  // namespace
+
+bool Problem::remapShapes(std::span<const unsigned int> map) {
+  std::set<unsigned int> places;
+  for (const Part& part : parts_) {
+    // (a part's shape is 16 bits wide)
+    if (!mapped(map, part.shapeId) || map[part.shapeId] > std::numeric_limits<unsigned short>::max() ||
+        !places.insert(map[part.shapeId]).second) {
+      return false;
+    }
+  }
+  if ((result_ != kNoShape && !mapped(map, result_)) || (goal_ != kNoShape && !mapped(map, goal_)) ||
+      !stacksMapped(startMap_, map) || !stacksMapped(goalMap_, map)) {
+    return false;
+  }
+  SlideMarks marks = slideMarks_;
+  if (!marks.remap(map)) {
+    return false;
+  }
+  slideMarks_ = std::move(marks);
+  for (Part& part : parts_) {
+    part.shapeId = static_cast<unsigned short>(map[part.shapeId]);
+  }
+  if (result_ != kNoShape) {
+    result_ = map[result_];
+  }
+  if (goal_ != kNoShape) {
+    goal_ = map[goal_];
+  }
+  for (stacking::StackMap* stacks : {&startMap_, &goalMap_}) {
+    for (std::vector<stacking::DiskRef>& rod : stacks->rods) {
+      for (stacking::DiskRef& d : rod) {
+        d.shapeId = map[d.shapeId];
+      }
+    }
+  }
+  return true;
+}
+
+bool Problem::remapColors(std::span<const unsigned int> map) {
+  std::set<std::uint32_t> rules;
+  for (const std::uint32_t rule : colorConstraints_) {
+    const unsigned int piece = rule >> 16;
+    const unsigned int result = rule & 0xFFFFU;
+    if (piece >= map.size() || result >= map.size()) {
+      continue;  // a rule of a color its puzzle does not have (a file's): it says nothing
+    }
+    if (!mapped(map, piece) || !mapped(map, result) || map[piece] > 0xFFFFU ||
+        map[result] > 0xFFFFU) {
+      return false;
+    }
+    rules.insert(map[piece] << 16 | map[result]);
+  }
+  colorConstraints_ = std::move(rules);
+  return true;
+}
+
+bool Problem::remapRodSet(std::span<const unsigned int> map) {
+  if (rodSetId_ == stacking::kNoRodSet) {
+    return true;
+  }
+  if (!mapped(map, rodSetId_)) {
+    return false;
+  }
+  rodSetId_ = map[rodSetId_];
+  return true;
 }
 
 void Problem::eraseSolution(std::size_t s) {
@@ -602,6 +693,48 @@ void Problem::makeUnknown() {
   slideLevelMs_.clear();
 }
 
+void Problem::definitionChanged() {
+  editProblem();
+  pending_.clear();
+}
+
+void Problem::takeResultsFrom(const Problem& from) {
+  state_ = from.state_;
+  numAssemblies_ = from.numAssemblies_;
+  numSolutions_ = from.numSolutions_;
+  assemblerState_ = from.assemblerState_;
+  assemblerVersion_ = from.assemblerVersion_;
+  usedMs_ = from.usedMs_;
+  searched_ = from.searched_;
+  searchDepth_ = from.searchDepth_;
+  triedApart_ = from.triedApart_;
+  slideGrid_ = from.slideGrid_;
+  slideLevelMs_ = from.slideLevelMs_;
+  pending_ = from.pending_;
+  otherTilts_ = from.otherTilts_;
+}
+
+bool Problem::sameResultsAs(const Problem& other) const {
+  return state_ == other.state_ && numAssemblies_ == other.numAssemblies_ &&
+         numSolutions_ == other.numSolutions_ && assemblerState_ == other.assemblerState_ &&
+         assemblerVersion_ == other.assemblerVersion_ && usedMs_ == other.usedMs_ &&
+         searched_ == other.searched_ && searchDepth_ == other.searchDepth_ &&
+         triedApart_ == other.triedApart_ && slideGrid_ == other.slideGrid_ &&
+         slideLevelMs_ == other.slideLevelMs_ && pending_ == other.pending_ &&
+         otherTilts_ == other.otherTilts_;
+}
+
+bool Problem::raiseCounts(std::uint64_t assemblies, std::uint64_t solutions) {
+  // (an unsolved problem has no counts, and an Unknown one's are gone)
+  if (state_ != ProblemState::Solving && state_ != ProblemState::Solved) {
+    return false;
+  }
+  const bool raised = numAssemblies_ < assemblies || numSolutions_ < solutions;
+  numAssemblies_ = std::max(numAssemblies_, assemblies);
+  numSolutions_ = std::max(numSolutions_, solutions);
+  return raised;
+}
+
 std::vector<PendingAssembly> Problem::takePending() {
   std::vector<PendingAssembly> out;
   out.swap(pending_);
@@ -773,6 +906,20 @@ void Problem::addSolution(Assembly assm, Separation disasm, unsigned int pos) {
 
 void Problem::addSolution(Assembly assm, SeparationInfo disasm, unsigned int pos) {
   addSolution(std::move(assm), std::move(disasm), numAssemblies_, numSolutions_, pos);
+}
+
+std::uint64_t Problem::adoptSolution(Solution solution, unsigned int pos) {
+  const std::uint64_t id = nextSolutionId_++;
+  solution.setId(id);
+  solution.setDisassemblyStamp(0);
+  if (pos < solutions_.size()) {
+    solutions_.insert(solutions_.begin() + pos, std::move(solution));
+    sortedUpTo_ = std::min<std::size_t>(sortedUpTo_, pos);
+  } else {
+    solutions_.push_back(std::move(solution));
+  }
+  touchSolutions();
+  return id;
 }
 
 void Problem::assignSolutionIds() {

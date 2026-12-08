@@ -10,6 +10,7 @@
 
 #include <cstddef>
 #include <limits>
+#include <span>
 #include <vector>
 
 namespace sl {
@@ -66,6 +67,29 @@ class SlideMarks {
   void clear() {
     start_.clear();
     goal_.clear();
+  }
+
+  /// Names the pieces by their places in another list of shapes (a problem
+  /// taken into another puzzle): a mark of shape s becomes one of shape
+  /// map[s]. False, with nothing changed, when a marked shape has no entry
+  /// (it is past the map, or its entry is 0xFFFFFFFF) or its new place is
+  /// past the last one a mark can name (kMaxMark).
+  [[nodiscard]] bool remap(std::span<const unsigned int> map) {
+    for (const std::vector<unsigned char>* marks : {&start_, &goal_}) {
+      for (const unsigned char mark : *marks) {
+        if (mark != 0 && (mark - 1U >= map.size() || map[mark - 1U] >= kMaxMark)) {
+          return false;
+        }
+      }
+    }
+    for (std::vector<unsigned char>* marks : {&start_, &goal_}) {
+      for (unsigned char& mark : *marks) {
+        if (mark != 0) {
+          mark = static_cast<unsigned char>(map[mark - 1U] + 1);
+        }
+      }
+    }
+    return true;
   }
 
   [[nodiscard]] bool operator==(const SlideMarks&) const = default;

@@ -560,6 +560,9 @@ std::size_t Document::Snapshot::bytes() const {
   if (problem) {
     n += problem->solutionBytes();
   }
+  if (game) {
+    n += game->text.size();
+  }
   if (whole) {
     for (unsigned int i = 0; i < whole->getNumberOfShapes(); i++) {
       n += whole->getShape(i).getXYZ() * sizeof(VoxelType);
@@ -846,6 +849,24 @@ void Document::touchAppendedProblem() {
   open_->parts.push_back(std::move(s));
 }
 
+void Document::touchGame(Id problem) {
+  touches_++;
+  SL_ASSERT_MSG(open_ != nullptr, "an edit outside a command");
+  // (a whole copy does not hold the games: they are kept beside the puzzle)
+  for (const Snapshot& s : open_->parts) {
+    if (s.kind == SnapshotKind::Game && s.gameOf == problem) {
+      return;
+    }
+  }
+  Snapshot s;
+  s.kind = SnapshotKind::Game;
+  s.gameOf = problem;
+  if (const auto it = play_.find(problem); it != play_.end()) {
+    s.game = it->second;
+  }
+  open_->parts.push_back(std::move(s));
+}
+
 void Document::touchWhole() {
   touches_++;
   if (covered(SnapshotKind::Whole, 0)) {
@@ -935,6 +956,21 @@ void Document::swapIn(Snapshot& s) {
         ids_.problems.push_back(s.ids.problems.front());
       }
       return;
+    case SnapshotKind::Game: {
+      std::optional<PlayGame> now;
+      const auto it = play_.find(s.gameOf);
+      if (it != play_.end()) {
+        now = std::move(it->second);
+        play_.erase(it);
+      }
+      if (s.game) {
+        play_[s.gameOf] = std::move(*s.game);
+      }
+      s.game = std::move(now);
+      // (an answer of unsavedChanges() kept from before is of other games)
+      playSends_++;
+      return;
+    }
   }
 }
 
