@@ -1595,7 +1595,7 @@ def merge_api_errors(value: object, name: str) -> list[str]:
 
 
 def test_merge() -> None:
-    """--merge (docs/PLAN_REVIEW/MERGE-PUZZLE-FILES-PLAN.md, stage 5) on the
+    """--merge (docs/PLAN_FINISHED/MERGE-PUZZLE-FILES-PLAN.md, stage 5) on the
     pairs of tests/data/merge: the dry run's report, the merge written and
     read again, --prefer, --solutions, --json, the refusals, and the merge
     made twice."""

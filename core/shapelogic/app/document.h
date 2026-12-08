@@ -578,7 +578,7 @@ class Document {
   // ---- merging another puzzle in (merge.h) ---------------------------------------
 
   /// Merges another puzzle into this one (decision record to come; the plan
-  /// is docs/PLAN_REVIEW/MERGE-PUZZLE-FILES-PLAN.md): `plan` is mergePlan()
+  /// is docs/PLAN_FINISHED/MERGE-PUZZLE-FILES-PLAN.md): `plan` is mergePlan()
   /// of this document and `other`, `choices` what to do with its items (an
   /// item left out keeps its default). `other` is only read. One undo step,
   /// "Merge “Bob.xmpuzzle”", or none when nothing changes (no revision

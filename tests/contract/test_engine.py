@@ -3967,7 +3967,7 @@ def solve_and_take_apart_are_undo_steps(e):
     check(e.call("problem.get", {"problem": p})["saved"] == 0, "no solutions")
 
 
-# ---- merging puzzle files (docs/PLAN_REVIEW/MERGE-PUZZLE-FILES-PLAN.md) -------------------------
+# ---- merging puzzle files (docs/PLAN_FINISHED/MERGE-PUZZLE-FILES-PLAN.md) -------------------------
 
 MERGE = ROOT / "tests" / "data" / "merge"
 

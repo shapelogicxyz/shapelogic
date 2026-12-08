@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// Audit B of docs/PLAN_REVIEW/MERGE-PUZZLE-FILES-PLAN.md (stages 5 to 9):
+// Audit B of docs/PLAN_FINISHED/MERGE-PUZZLE-FILES-PLAN.md (stages 5 to 9):
 // the flows merge.e2e.ts leaves out. Two puzzles on other grids refused in
 // a box, with nothing changed and the other file dropped; a list made stale
 // by an edit after it was made (the test's own engine call stands in for

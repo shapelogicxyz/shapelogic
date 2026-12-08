@@ -1,7 +1,7 @@
 # 0058: Two puzzle files merged into one
 
 **Status:** accepted (2026-12-07); built by the stages of
-`docs/PLAN_REVIEW/MERGE-PUZZLE-FILES-PLAN.md` (L, 1 to 8, the fixes of
+`docs/PLAN_FINISHED/MERGE-PUZZLE-FILES-PLAN.md` (L, 1 to 8, the fixes of
 audits A and B). Builds on decision 0044 (a problem's uid, and since its
 amendment of 2026-12-08, stage L, a shape's uid and the `was` histories),
 0039 (the games, amended here: a merge's games are in its step), 0057 (the

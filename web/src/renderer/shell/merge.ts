@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // File ▸ Merge 2 Puzzle Files… (stage 7 of
-// docs/PLAN_REVIEW/MERGE-PUZZLE-FILES-PLAN.md, "The app"): another puzzle
+// docs/PLAN_FINISHED/MERGE-PUZZLE-FILES-PLAN.md, "The app"): another puzzle
 // file chosen and read into the engine's side document (merge.open), the
 // list of what differs (merge.plan) shown as a tree with a checkbox per
 // section and item and a menu of choices per item, the filters, Select all

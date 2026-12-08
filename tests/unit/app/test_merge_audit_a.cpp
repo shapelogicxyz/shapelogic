@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Audit A of the merge plan (docs/PLAN_REVIEW/MERGE-PUZZLE-FILES-PLAN.md,
+// Audit A of the merge plan (docs/PLAN_FINISHED/MERGE-PUZZLE-FILES-PLAN.md,
 // stages L to 4). First one case for each defect the audit found (F1 to
 // F7): each failed until its fix was in, and says what the plan asks for
 // and which stage's code was at issue. Then the rules as the fixes left

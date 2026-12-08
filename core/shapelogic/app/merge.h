@@ -5,7 +5,7 @@
 /// Merging two puzzle files: the list of what differs between the open
 /// puzzle (A, which a merge goes into) and another one (B, which is only
 /// read), with what a merge would do with each difference
-/// (docs/PLAN_REVIEW/MERGE-PUZZLE-FILES-PLAN.md).
+/// (docs/PLAN_FINISHED/MERGE-PUZZLE-FILES-PLAN.md).
 ///
 /// mergePlan() matches A's parts with B's and makes the list: one item for
 /// each match and for each part only one puzzle has, with its status, the

@@ -262,7 +262,7 @@ export function startApp(saved: StoredState = {}): {
       return files.name;
     },
   });
-  // File ▸ Merge 2 Puzzle Files… (docs/PLAN_REVIEW/MERGE-PUZZLE-FILES-PLAN.md)
+  // File ▸ Merge 2 Puzzle Files… (docs/PLAN_FINISHED/MERGE-PUZZLE-FILES-PLAN.md)
   const merger = new Merger(store, app, {
     get name() {
       return files.name;

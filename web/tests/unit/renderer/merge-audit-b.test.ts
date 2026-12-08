@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// Audit B of docs/PLAN_REVIEW/MERGE-PUZZLE-FILES-PLAN.md (stages 5 to 9):
+// Audit B of docs/PLAN_FINISHED/MERGE-PUZZLE-FILES-PLAN.md (stages 5 to 9):
 // the defects found in the page's code, each a case that fails until it is
 // fixed. B4 (stage 8): the games a merge's undo or redo set, read again
 // while a round of sends is still under way (the flush before the step

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // merge.* (api/merge.json): another puzzle file merged into the open one
-// (docs/PLAN_REVIEW/MERGE-PUZZLE-FILES-PLAN.md). The other file is read
+// (docs/PLAN_FINISHED/MERGE-PUZZLE-FILES-PLAN.md). The other file is read
 // into a document no window shows (State::merge), which is never saved.
 #include "convert.h"
 #include "engine.h"

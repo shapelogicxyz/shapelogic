@@ -1,7 +1,7 @@
 # Merge fixtures
 
 Pairs of copies of one puzzle, each solved and edited apart, as two people
-would before merging their files (docs/PLAN_REVIEW/MERGE-PUZZLE-FILES-PLAN.md).
+would before merging their files (docs/PLAN_FINISHED/MERGE-PUZZLE-FILES-PLAN.md).
 `shapelogic_cli --merge` (`tests/cli/test_cli.py`, `test_merge`) and the
 app's merge spec read them. In each pair, `_a` is the puzzle a merge goes
 into and `_b` the other file.

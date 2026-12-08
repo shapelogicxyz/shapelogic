@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // The state of File ▸ Merge 2 Puzzle Files…'s list (stage 7 of
-// docs/PLAN_REVIEW/MERGE-PUZZLE-FILES-PLAN.md, "The app"), free of the DOM:
+// docs/PLAN_FINISHED/MERGE-PUZZLE-FILES-PLAN.md, "The app"), free of the DOM:
 // the engine's items (merge.plan) as a tree of sections, items and the
 // items of a problem (its solutions, game, Solver settings and paused
 // solve); each item's choice, a checkbox over it (on: something of the

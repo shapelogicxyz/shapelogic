@@ -91,7 +91,7 @@ before; decision 0035's lock keeps two solves out of one folder.
 
 ## Amendment: shape uids and saved states (decided 2026-12-08)
 
-docs/PLAN_REVIEW/MERGE-PUZZLE-FILES-PLAN.md (stage L, open point 5): two
+docs/PLAN_FINISHED/MERGE-PUZZLE-FILES-PLAN.md (stage L, open point 5): two
 people solve problems of copies of one file, which are later merged. With
 the problem uid the only identity a file carried, a merge had to match
 shapes by content, role, place and name, and could tell only that a part

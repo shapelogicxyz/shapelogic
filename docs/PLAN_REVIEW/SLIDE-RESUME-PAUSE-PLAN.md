@@ -925,7 +925,7 @@ then Continue with other options offers it as it was.
 
 **6.6 The docs.**
 - A decision record at the next free number (0058 is named by
-  docs/PLAN_REVIEW/MERGE-PUZZLE-FILES-PLAN.md): the pause at the level
+  docs/PLAN_FINISHED/MERGE-PUZZLE-FILES-PLAN.md): the pause at the level
   end, the question and its skip rule, the estimate and its bases, File ▸
   Save, the switch, close and quit, the CLI; amends decision 0034 (a save
   the user asks for may wait) and names 0043 for Resume. What was not

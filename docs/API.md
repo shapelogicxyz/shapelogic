@@ -3505,7 +3505,7 @@ One parameter of a grid's STL mesher (stlExporter_c's getParameterName, getParam
 
 ## Merging puzzle files
 
-Another puzzle file (B) merged into the open one (A): B is read into a side document that no window shows and that is never saved, the list of what differs is made (merge.plan), the choices tried (merge.preview, the dry run) and the merge made (merge.apply), one undo step, which edit.history names Merge “<name>”. The engine words every subject, detail, warning and summary; the page works nothing out (docs/PLAN_REVIEW/MERGE-PUZZLE-FILES-PLAN.md). A new document (document.new, open, openBytes, import, convertGrid, solve.importPaused) drops the side document and its list. The Play tab's games are compared and merged as the engine holds them (document.setPlayState): a page sends what it still holds back (its flush) before merge.plan and merge.apply.
+Another puzzle file (B) merged into the open one (A): B is read into a side document that no window shows and that is never saved, the list of what differs is made (merge.plan), the choices tried (merge.preview, the dry run) and the merge made (merge.apply), one undo step, which edit.history names Merge “<name>”. The engine words every subject, detail, warning and summary; the page works nothing out (docs/PLAN_FINISHED/MERGE-PUZZLE-FILES-PLAN.md). A new document (document.new, open, openBytes, import, convertGrid, solve.importPaused) drops the side document and its list. The Play tab's games are compared and merged as the engine holds them (document.setPlayState): a page sends what it still holds back (its flush) before merge.plan and merge.apply.
 
 ### `merge.open`
 

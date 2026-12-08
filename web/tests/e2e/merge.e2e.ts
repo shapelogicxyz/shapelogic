@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // File ▸ Merge 2 Puzzle Files… (stage 7 of
-// docs/PLAN_REVIEW/MERGE-PUZZLE-FILES-PLAN.md) on the fixtures of
+// docs/PLAN_FINISHED/MERGE-PUZZLE-FILES-PLAN.md) on the fixtures of
 // tests/data/merge: the cube pair (the list shows the shape renamed and
 // the problem added, the summary line, a choice changing it, the detail
 // with the shape's two pictures; Merge: both problems' solutions and the
