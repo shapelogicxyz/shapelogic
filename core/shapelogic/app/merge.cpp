@@ -5,6 +5,7 @@
 #include "shapelogic/app/merge.h"
 
 #include "shapelogic/app/list_words.h"
+#include "shapelogic/app/unsaved_changes.h"
 #include "shapelogic/base/assert.h"
 #include "shapelogic/grid/grid_type.h"
 #include "shapelogic/grid/shape_image.h"
@@ -312,6 +313,7 @@ class Planner {
     keyShapes();
     matchProblemsByUid();
     matchShapes();
+    slidingRoom();
     matchRodSets();
     nameParts();
     matchProblemsLeft();
@@ -452,6 +454,13 @@ class Planner {
       shapes_.pair(0, 0);
     }
 
+    // A board is matched with a board, a piece with a piece: on the sliding
+    // grid the boards stand above the pieces and carry the problems' starts
+    // and goals, so one is never the other edited.
+    const auto alike = [&](unsigned int i, unsigned int j) {
+      return attrsA_[i].board == attrsB_[j].board;
+    };
+
     // 0. the same uid, where it names the shape in either puzzle
     std::map<std::uint64_t, std::vector<unsigned int>> byUid;
     for (unsigned int i = 0; i < na; i++) {
@@ -470,7 +479,8 @@ class Planner {
         continue;
       }
       const unsigned int i = it->second.front();
-      if (shapes_.freeA(i) && shapes_.freeB(j) && (uidNames(pa_, i) || uidNames(pb_, j))) {
+      if (shapes_.freeA(i) && shapes_.freeB(j) && alike(i, j) &&
+          (uidNames(pa_, i) || uidNames(pb_, j))) {
         shapes_.pair(i, j);
       }
     }
@@ -483,7 +493,7 @@ class Planner {
           continue;
         }
         for (unsigned int i = 0; i < na; i++) {
-          if (!shapes_.freeA(i) || keysA_[i] != keysB_[j]) {
+          if (!shapes_.freeA(i) || keysA_[i] != keysB_[j] || !alike(i, j)) {
             continue;
           }
           if ((pass == 0 && attrsA_[i] != attrsB_[j]) ||
@@ -499,7 +509,7 @@ class Planner {
     // 2. by role: the result, the goal and the parts at the same place of
     // two problems matched by uid are the same shape, edited
     const auto role = [&](unsigned int i, unsigned int j) {
-      if (i < na && j < nb && shapes_.freeA(i) && shapes_.freeB(j)) {
+      if (i < na && j < nb && shapes_.freeA(i) && shapes_.freeB(j) && alike(i, j)) {
         shapes_.pair(i, j);
       }
     };
@@ -523,6 +533,123 @@ class Planner {
       if (shapes_.freeA(j) && shapes_.freeB(j) && attrsA_[j].name == attrsB_[j].name &&
           attrsA_[j].board == attrsB_[j].board) {
         shapes_.pair(j, j);
+      }
+    }
+  }
+
+  // Whether a problem of `puzzle` has a start or a goal of each shape.
+  static std::vector<bool> markedShapes(const Puzzle& puzzle) {
+    std::vector<bool> marked(puzzle.getNumberOfShapes(), false);
+    for (unsigned int p = 0; p < puzzle.getNumberOfProblems(); p++) {
+      for (const unsigned int shape : marksOf(puzzle.getProblem(p))) {
+        if (shape < marked.size()) {
+          marked[shape] = true;
+        }
+      }
+    }
+    return marked;
+  }
+
+  // The shapes a problem has a start or a goal of.
+  static std::set<unsigned int> marksOf(const Problem& problem) {
+    std::set<unsigned int> out;
+    const SlideMarks& marks = problem.slideMarks();
+    for (std::size_t i = 0; i < marks.size(); i++) {
+      for (const bool goal : {false, true}) {
+        if (const unsigned int mark = marks.get(i, goal); mark != 0) {
+          out.insert(mark - 1);
+        }
+      }
+    }
+    return out;
+  }
+
+  // On the sliding grid a start or a goal names its piece by the piece's
+  // place in the list, in a byte: only the first 255 shapes can have one
+  // (SlideMarks::kMaxMark). The boards stand above the pieces, so a board
+  // added moves every piece one place down. Worked out here, for the most
+  // a merge could add (every shape only B has, and every one that differs
+  // added beside A's), in the order a merge adds them: the boards of B there
+  // is no room for (one more would move a piece of A that has a start or a
+  // goal past the last place a mark can name), and the last place each
+  // piece of B could come to stand at, by which the problems with a start
+  // or a goal of it are refused (problemNeeds). So no choice the list
+  // offers loses a start or a goal.
+  //
+  // Also: the paused problems of A whose saved search a board added would
+  // leave behind. A sliding search is saved under a name made of the
+  // problem's uid, its board with its starts and goals (the pieces' places)
+  // and its pieces (sliding::savedSearchesKey), so pieces that move down
+  // the list give a paused problem another name.
+  void slidingRoom() {
+    const unsigned int na = pa_.getNumberOfShapes();
+    const unsigned int nb = pb_.getNumberOfShapes();
+    shapeNoRoomB_.assign(nb, std::string());
+    shapeHeldBackB_.assign(nb, false);
+    lastPlaceB_.assign(nb, 0);
+    if (!sliding::isSliding(pa_)) {
+      return;
+    }
+    for (unsigned int p = 0; p < pa_.getNumberOfProblems(); p++) {
+      const Problem& A = pa_.getProblem(p);
+      if (A.getSolveState() == ProblemState::Solving && !A.slideMarks().empty()) {
+        pausedMarkedA_.push_back(p);
+      }
+    }
+    // the shapes a merge could add, in the order it adds them
+    std::vector<unsigned int> order;
+    for (unsigned int i = 0; i < na; i++) {
+      const unsigned int j = shapes_.ofA[i];
+      if (j != kNoPlace && !(keysA_[i] == keysB_[j] && attrsA_[i] == attrsB_[j])) {
+        order.push_back(j);
+      }
+    }
+    for (unsigned int j = 0; j < nb; j++) {
+      if (shapes_.freeB(j)) {
+        order.push_back(j);
+      }
+    }
+    if (na + order.size() <= SlideMarks::kMaxMark) {
+      return;  // whatever is added, every shape stands where a mark can name it
+    }
+    // A's shapes as they stand once the boards are above the pieces
+    const std::vector<bool> markedA = markedShapes(pa_);
+    unsigned int boards = 0;
+    unsigned int pieces = 0;
+    std::vector<unsigned int> pieceAt(na, 0);  // a piece's place among the pieces
+    std::optional<unsigned int> lowest;        // A's last piece with a start or a goal
+    for (unsigned int i = 0; i < na; i++) {
+      if (attrsA_[i].board) {
+        boards++;
+        continue;
+      }
+      pieceAt[i] = pieces++;
+      if (markedA[i]) {
+        lowest = i;
+      }
+    }
+    std::vector<unsigned int> addedAt(nb, kNoPlace);
+    for (const unsigned int j : order) {
+      if (!attrsB_[j].board) {
+        addedAt[j] = pieces++;
+      } else if (lowest && boards + 1 + pieceAt[*lowest] >= SlideMarks::kMaxMark) {
+        shapeNoRoomB_[j] = "cannot be added: a board goes above the pieces, and " +
+                           shapeSubject(pa_, *lowest) +
+                           ", which has a start or a goal here, would move past the 255th place "
+                           "in the list, where a shape can have none";
+      } else {
+        boards++;
+      }
+    }
+    for (unsigned int j = 0; j < nb; j++) {
+      if (attrsB_[j].board) {
+        continue;
+      }
+      if (const unsigned int i = shapes_.ofB[j]; i != kNoPlace) {
+        lastPlaceB_[j] = boards + pieceAt[i];
+      }
+      if (addedAt[j] != kNoPlace) {
+        lastPlaceB_[j] = std::max(lastPlaceB_[j], boards + addedAt[j]);
       }
     }
   }
@@ -891,6 +1018,7 @@ class Planner {
       plan_.items[key].a = a_.shapeIds()[i];
       plan_.data[key].placeA = i;
       plan_.data[key].nameA = attrsA_[i].name;
+      plan_.data[key].board = attrsA_[i].board;
       if (!matched) {
         plan_.items[key].detail = shapeSize(pa_.getShape(i));
         continue;
@@ -903,6 +1031,8 @@ class Planner {
       if (equal) {
         continue;
       }
+      const bool slidingBoard = attrsA_[i].board && sliding::isSliding(pa_);
+      plan_.data[key].refits = slidingBoard && !sameCells;
       plan_.items[key].detail = shapeDetail(i, j);
       std::vector<std::uint32_t> needs;
       shapeBlockedB_[j] = shapeNeeds(j, needs);
@@ -913,9 +1043,18 @@ class Planner {
       } else if (pa_.tray() && i == 0) {
         // a tilted tray has one board
         choose(key, {MergeChoice::KeepA, MergeChoice::TakeB}, MergeChoice::KeepA);
+      } else if (!shapeNoRoomB_[j].empty()) {
+        // B's can take the place of A's, not stand beside it
+        choose(key, {MergeChoice::KeepA, MergeChoice::TakeB}, MergeChoice::KeepA);
+        plan_.items[key].warnings.push_back("beside this puzzle\xE2\x80\x99s it " +
+                                            shapeNoRoomB_[j]);
       } else {
         choose(key, {MergeChoice::KeepA, MergeChoice::TakeB, MergeChoice::KeepBoth},
                MergeChoice::KeepA);
+        if (slidingBoard && !pausedMarkedA_.empty()) {
+          plan_.items[key].warnings.push_back("Added beside this puzzle\xE2\x80\x99s, it " +
+                                              searchLeftBehind());
+        }
       }
     }
     for (unsigned int j = 0; j < nb; j++) {
@@ -928,11 +1067,33 @@ class Planner {
       plan_.items[key].detail = shapeSize(pb_.getShape(j));
       plan_.data[key].placeB = j;
       plan_.data[key].nameB = attrsB_[j].name;
+      plan_.data[key].board = attrsB_[j].board;
       std::vector<std::uint32_t> needs;
       shapeBlockedB_[j] = shapeNeeds(j, needs);
       plan_.items[key].needs = std::move(needs);
-      chooseOnlyB(key, shapeBlockedB_[j]);
+      chooseOnlyB(key, !shapeBlockedB_[j].empty() ? shapeBlockedB_[j] : shapeNoRoomB_[j]);
+      if (!plan_.items[key].choices.empty() && attrsB_[j].board && !pausedMarkedA_.empty()) {
+        // nothing is lost unless chosen: a paused search of A would be
+        shapeHeldBackB_[j] = true;
+        plan_.items[key].choice = MergeChoice::Skip;
+        plan_.items[key].warnings.push_back("Added, it " + searchLeftBehind() +
+                                            " Left out unless chosen.");
+      }
     }
+  }
+
+  // What a board added does to the paused problems of A: the end of a
+  // sentence that begins "Added, it".
+  [[nodiscard]] std::string searchLeftBehind() const {
+    std::string who = problemSubject(pa_, pausedMarkedA_.front());
+    if (pausedMarkedA_.size() > 1) {
+      who += " and " + counted(pausedMarkedA_.size() - 1, "more paused problem");
+    }
+    return "goes above the pieces, and every piece moves one place down the list. A paused "
+           "sliding search is saved under a name made of its pieces\xE2\x80\x99 places: " +
+           who + " would no longer find " + (pausedMarkedA_.size() > 1 ? "their" : "its") +
+           " saved search" + (pausedMarkedA_.size() > 1 ? "es" : "") +
+           ", and Continue would start over.";
   }
 
   // "rods 3 here, 4 there"
@@ -983,7 +1144,9 @@ class Planner {
       plan_.data[key].placeB = j;
       plan_.data[key].nameB = pb_.getRodSet(j).name;
       if (!equal) {
-        plan_.data[key].contentDiffers = true;
+        stacking::RodSet sameName = pb_.getRodSet(j);
+        sameName.name = pa_.getRodSet(i).name;
+        plan_.data[key].contentDiffers = !(sameName == pa_.getRodSet(i));
         plan_.items[key].detail = rodSetDetail(pa_.getRodSet(i), pb_.getRodSet(j));
         choose(key, {MergeChoice::KeepA, MergeChoice::TakeB, MergeChoice::KeepBoth},
                MergeChoice::KeepA);
@@ -1087,8 +1250,10 @@ class Planner {
           shapeOf(B.goalValid(), B.goalValid() ? B.getGoalId() : 0, true)) {
         parts.emplace_back("goal changed");
       }
-      if (A.maxHolesDefined() != B.maxHolesDefined() ||
-          (A.maxHolesDefined() && A.getMaxHoles() != B.getMaxHoles())) {
+      // (a sliding solve sets the limit itself: no part of the problem there)
+      if (!sliding::isSliding(pa_) &&
+          (A.maxHolesDefined() != B.maxHolesDefined() ||
+           (A.maxHolesDefined() && A.getMaxHoles() != B.getMaxHoles()))) {
         parts.emplace_back("hole limit changed");
       }
       if (rulesOf(A, namesA_) != rulesOf(B, namesB_)) {
@@ -1167,6 +1332,18 @@ class Planner {
           blocked = "needs " + shapeSubject(pb_, j) + " of " + plan_.otherName +
                     ", which cannot be taken";
         }
+        if (!shapeNoRoomB_[j].empty() && blocked.empty()) {
+          blocked = "needs " + shapeSubject(pb_, j) + " of " + plan_.otherName +
+                    ", which cannot be added";
+        }
+      }
+    }
+    // a start or a goal names its piece by a place among the first 255
+    for (const unsigned int j : marksOf(B)) {
+      if (j < lastPlaceB_.size() && lastPlaceB_[j] >= SlideMarks::kMaxMark && blocked.empty()) {
+        blocked = "has a start or a goal of " + shapeSubject(pb_, j) +
+                  ", which would stand past the 255th place in the list here: only the first "
+                  "255 shapes can have one";
       }
     }
     std::set<unsigned int> colors;
@@ -1433,13 +1610,132 @@ class Planner {
     } else if (pausedA && pausedB) {
       item.detail += "; each stays with its problem";
     }
-    if (pausedB) {
+    if (!searchInCache()) {
+      if (pausedB) {
+        item.warnings.emplace_back(
+            "Its position is in the file: it is carried on here when its results are kept.");
+      }
+      return;
+    }
+    // A sliding or stacking search: what the merge does with the positions,
+    // and where Continue finds a saved search afterwards.
+    const std::string& other = plan_.otherName;
+    const bool solvedA = A.getSolveState() == ProblemState::Solved;
+    const bool solvedB = B.getSolveState() == ProblemState::Solved;
+    bool comes = false;  // B's position may come to stand in A's problem
+    if (!same) {
+      if (pausedB) {
+        item.warnings.push_back("The problems differ, so a position stays with its own problem: " +
+                                other + "\xE2\x80\x99s is paused here where its problem is taken in "
+                                "place of this one.");
+        item.warnings.push_back(searchWhere() + " " + carriedAsNamedHere());
+      }
+    } else if (pausedA && pausedB) {
       item.warnings.emplace_back(
-          searchInCache()
-              ? "Its levels are in the cache of the computer that ran it; to carry it on here, "
-                "export it there (File \xE2\x96\xB8 Export \xE2\x96\xB8 Paused Solver State) and "
-                "import it here."
-              : "Its position is in the file: it is carried on here when its results are kept.");
+          "Two paused searches cannot be merged: one position is kept, with its counts and its "
+          "solutions, and the other is dropped from the merged file. No saved search is moved or "
+          "deleted.");
+      comes = true;
+    } else if (pausedB && solvedA) {
+      item.warnings.emplace_back(
+          "This puzzle\xE2\x80\x99s solve of the problem is finished: its results are kept, and "
+          "the position paused there is not taken.");
+    } else if (pausedB) {
+      item.warnings.emplace_back(
+          "With its solutions taken, the problem is paused here as it is there.");
+      comes = true;
+    } else if (solvedB) {
+      item.warnings.push_back(other + "\xE2\x80\x99s solve of the problem is finished: with the "
+                              "solutions united the problem is solved here, and the position "
+                              "paused here is dropped from the file (its saved search stays in "
+                              "the cache folder: nothing is deleted).");
+    }
+    if (comes) {
+      // the same name here and there: the same folder, on a computer that
+      // holds it
+      const bool sameName = searchNameOf(pa_, A) == searchNameOf(pb_, B);
+      const std::string why = A.getUid() != B.getUid()
+                                  ? "the two problems have different uids"
+                                  : sliding::isSliding(pa_)
+                                        ? "its pieces stand at other places in the list"
+                                        : "its discs stand at other places in the list";
+      item.warnings.push_back(
+          searchWhere() + " " +
+          (sameName
+               ? "The problem goes by the same name here, so Continue carries the search on where "
+                 "this computer holds it, and starts over where it does not (it says so first). "
+                 "To carry it on here from another computer, export it there (File \xE2\x96\xB8 "
+                 "Export \xE2\x96\xB8 Paused Solver State) and import it here."
+               : "The problem goes by another name here (" + why +
+                     "), so Continue starts over here (it says so first); the search itself is "
+                     "carried on from " + other + "."));
+    }
+    if (pausedB && allows(plan_.items[parent], MergeChoice::KeepBoth)) {
+      item.warnings.emplace_back(
+          "Added beside this puzzle\xE2\x80\x99s (keep both), the problem is a copy with a uid "
+          "of its own, which no saved search is named for: it is added with its solutions, as "
+          "not solved.");
+    }
+  }
+
+  // Where a sliding or stacking search paused in B is kept.
+  [[nodiscard]] std::string searchWhere() const {
+    return std::string("The saved search of the solve paused there is in the cache folder of the "
+                       "computer that ran it, under a name made of the problem\xE2\x80\x99s uid ") +
+           (sliding::isSliding(pa_)
+                ? "and its definition (its board with the starts and goals, its pieces and their "
+                  "places in the list)"
+                : "and its definition (its rod set\xE2\x80\x99s rules, its discs and its stacks)") +
+           ", not in the file.";
+  }
+
+  // What Continue does with a problem of B that comes to stand in A whole.
+  [[nodiscard]] static std::string carriedAsNamedHere() {
+    return "Continue carries the search on where this computer holds it under the name the "
+           "problem has here, and starts over where it does not (it says so first).";
+  }
+
+  // Whether a problem of A has this uid.
+  [[nodiscard]] bool uidOfA(std::uint64_t uid) const {
+    for (unsigned int p = 0; p < pa_.getNumberOfProblems(); p++) {
+      if (pa_.getProblem(p).getUid() == uid) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // Sliding: for each piece of A whose cells differ in B, the problems of A
+  // whose starts or goals of it would go with B's taken in its place: they
+  // are whole pieces as A draws it, not as B does (what
+  // sliding::dropChangedStamps drops once the shape is replaced).
+  void slidingUnmarks(const std::vector<std::uint32_t>& itemA) {
+    if (!sliding::isSliding(pa_)) {
+      return;
+    }
+    for (unsigned int i = 0; i < pa_.getNumberOfShapes() && i < SlideMarks::kMaxMark; i++) {
+      const unsigned int j = shapes_.ofA[i];
+      if (j == kNoPlace || attrsA_[i].board || keysA_[i] == keysB_[j] ||
+          sliding::isHiddenSlidingShape(&pa_.getShape(i))) {
+        continue;
+      }
+      for (unsigned int p = 0; p < pa_.getNumberOfProblems(); p++) {
+        const Problem& A = pa_.getProblem(p);
+        if (!sliding::usesStartMarks(pa_, A)) {
+          continue;
+        }
+        const unsigned int tray = A.getResultId();
+        const unsigned int copies = sliding::pieceCopies(pa_, tray, i, &A);
+        bool goes = false;
+        for (const bool goal : {false, true}) {
+          const auto split =
+              sliding::stampCopies(pa_.getShape(tray), A.slideMarks(), pb_.getShape(j), i, goal);
+          goes = goes || !split || split->size() > copies;
+        }
+        if (goes) {
+          plan_.data[shapeItemA_[i]].unmarks.push_back(itemA[p]);
+        }
+      }
     }
   }
 
@@ -1540,7 +1836,37 @@ class Planner {
       chooseOnlyB(key, blocked);
       // (its game comes with it)
       plan_.data[key].bringsGame = gamesB_.contains(b_.problemIds()[q]);
+      if (plan_.items[key].choices.empty()) {
+        continue;
+      }
+      // a board left out unless chosen keeps the problems on it out
+      for (const unsigned int j : shapesNamed(B)) {
+        if (j < shapeHeldBackB_.size() && shapeHeldBackB_[j]) {
+          plan_.items[key].choice = MergeChoice::Skip;
+          plan_.items[key].warnings.push_back(
+              "needs " + shapeSubject(pb_, j) + ", which is left out unless chosen (see there): "
+              "left out with it.");
+          break;
+        }
+      }
+      if (searchInCache() && B.getSolveState() == ProblemState::Solving) {
+        const bool uidHere = B.getUid() != 0 && uidOfA(B.getUid());
+        plan_.items[key].warnings.push_back(
+            uidHere ? "Its solve is paused there, and its uid names another problem here: it is "
+                      "added under a uid of its own, which no saved search is named for, with its "
+                      "solutions, as not solved."
+                    : "Its solve is paused there: added, it is paused here too. " + searchWhere() +
+                          " " + carriedAsNamedHere());
+      }
     }
+    // the problems of A that stand on each rod set of A
+    for (unsigned int p = 0; p < na; p++) {
+      const Problem& A = pa_.getProblem(p);
+      if (A.rodSetValid(pa_) && A.getRodSetId() < rodSetItemA_.size()) {
+        plan_.data[rodSetItemA_[A.getRodSetId()]].usedBy.push_back(itemA[p]);
+      }
+    }
+    slidingUnmarks(itemA);
     // the problems of A that name each shape of A
     for (unsigned int p = 0; p < na; p++) {
       for (const unsigned int i : shapesNamed(pa_.getProblem(p))) {
@@ -1631,6 +1957,13 @@ class Planner {
   std::vector<std::uint32_t> shapeItemA_;
   std::vector<std::uint32_t> shapeItemB_;
   std::vector<std::string> shapeBlockedB_;  // why B's shape cannot be taken; empty when it can
+  // sliding (slidingRoom): why B's shape cannot be added; the last place it
+  // could come to stand at; a board left out unless chosen; A's paused
+  // problems with starts or goals
+  std::vector<std::string> shapeNoRoomB_;
+  std::vector<unsigned int> lastPlaceB_;
+  std::vector<bool> shapeHeldBackB_;
+  std::vector<unsigned int> pausedMarkedA_;
   std::vector<std::uint32_t> rodSetItemA_;
   std::vector<std::uint32_t> rodSetItemB_;
 };
@@ -1861,7 +2194,19 @@ Result<MergePreview> mergePreview(const MergePlan& plan, const MergeChoices& cho
                 (saved != 0 ? "its " + counted(saved, "solution") +
                                   (saved == 1 ? " stays" : " stay") +
                                   ", its counts go (as after any edit of the shape)"
-                            : std::string("it follows the shape as replaced")));
+                            : std::string("it follows the shape as replaced")) +
+                // a sliding board: the starts and goals are placed on its cells
+                (data.refits ? "; its starts and goals stay where they still fit the board, and "
+                               "go where they do not"
+                             : ""));
+          }
+          // a sliding piece: its starts and goals are whole pieces as drawn
+          for (const std::uint32_t user : data.unmarks) {
+            if (eff[user] != MergeChoice::TakeB) {
+              out.replaces.push_back(items[user].subject + ": its starts and goals of " +
+                                     item.subject + " go (they are not the piece as " + other +
+                                     " has it)");
+            }
           }
         }
         break;
@@ -1881,6 +2226,19 @@ Result<MergePreview> mergePreview(const MergePlan& plan, const MergeChoices& cho
         if (replaced) {
           out.replaced.rodSets++;
           out.replaces.push_back(item.subject + " is replaced by " + other + "\xE2\x80\x99s");
+          for (const std::uint32_t user : data.usedBy) {
+            // (a problem replaced itself says so on its own line)
+            if (!data.contentDiffers || eff[user] == MergeChoice::TakeB) {
+              continue;
+            }
+            const std::uint64_t saved = plan.data[user].countA;
+            out.replaces.push_back(
+                items[user].subject + " stands on " + item.subject + ": " +
+                (saved != 0 ? "its " + counted(saved, "solution") +
+                                  (saved == 1 ? " stays" : " stay") +
+                                  ", its counts go (as after any change of the rules)"
+                            : std::string("it follows the rules as replaced")));
+          }
         }
         break;
       case MergeSection::Problems:

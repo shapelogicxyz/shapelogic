@@ -530,10 +530,15 @@ TEST_CASE("merge plan: a problem paused before uids is matched by its definition
   CHECK(paused.detail == "here: " + deep + "; there: " + deep + "; one position is kept");
   CHECK(paused.choices == std::vector<MergeChoice>{MergeChoice::KeepA, MergeChoice::TakeB});
   CHECK(paused.choice == MergeChoice::KeepA);
-  REQUIRE(paused.warnings.size() == 1);
-  CHECK(paused.warnings.front() ==
-        "Its levels are in the cache of the computer that ran it; to carry it on here, export it "
-        "there (File \xE2\x96\xB8 Export \xE2\x96\xB8 Paused Solver State) and import it here.");
+  // (the words of each case: test_merge_apply.cpp, "the words of a paused sliding solve")
+  REQUIRE(paused.warnings.size() == 2);
+  CHECK(paused.warnings[0] ==
+        "Two paused searches cannot be merged: one position is kept, with its counts and its "
+        "solutions, and the other is dropped from the merged file. No saved search is moved or "
+        "deleted.");
+  // no uid, the same board and pieces: the same name here and there
+  CHECK(paused.warnings[1].find("The problem goes by the same name here, so Continue carries the "
+                                "search on where this computer holds it") != std::string::npos);
 }
 
 TEST_CASE("merge plan: two problems alike in every cell, each with its uid, are never crossed",

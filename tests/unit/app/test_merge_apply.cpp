@@ -5,6 +5,7 @@
 // hotspots, the refusals and the verification that change nothing, undo
 // and redo of the step byte for byte, and what holds for any two puzzles
 // (merging twice, either way round, through a file).
+#include "../scratch_dir.h"
 #include "app_test_helpers.h"
 #include "../model/model_test_helpers.h"
 #include "change_fixtures.h"
@@ -21,7 +22,11 @@
 #include "shapelogic/model/problem.h"
 #include "shapelogic/model/puzzle.h"
 #include "shapelogic/model/puzzle_image.h"
+#include "shapelogic/model/slide_marks.h"
+#include "shapelogic/model/sliding.h"
 #include "shapelogic/model/solution.h"
+#include "shapelogic/model/stacking_types.h"
+#include "shapelogic/model/tilted_tray.h"
 #include "shapelogic/solve/solve_session.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -1505,7 +1510,7 @@ TEST_CASE("merge apply: a merge whose result is not the other puzzle's parts cha
   }
 }
 
-// ---- the other kinds of puzzle (their own rules: the plan's stage 4) -----------------------------
+// ---- the other kinds of puzzle: what goes through the general code ------------------------------
 
 TEST_CASE("merge apply: a stacking puzzle: a rod set and a problem on it added", "[app][merge]") {
   Document a = fixture(On::Stacking);
@@ -1638,37 +1643,794 @@ TEST_CASE("merge apply: a piece and a problem added to a tilted puzzle", "[app][
   CHECK(allEqual(planOf(a, b)));
 }
 
-TEST_CASE("merge apply: what the other kinds of puzzle need of their own is refused for now",
+// ---- sliding: boards, starts and goals, paused searches (the plan's stage 4) ---------------------
+
+namespace {
+
+// A sliding puzzle with two boards and a problem on each, both solvable and
+// neither solved: Board 1 of 3 by 2 with a unit piece from (0,0) to (2,0)
+// and a domino that starts at (1,1); Board 2 of 2 by 2 with the unit piece
+// from (0,0) to (1,1).
+std::string twoBoards() {
+  Document d(GridKind::Sliding);
+  const Id first = SlidingEdits(d).addStartGoal({3, 2, 1}).value();
+  const Id second = SlidingEdits(d).addStartGoal({2, 2, 1}).value();
+  const Id p1 = d.createProblem().value();
+  REQUIRE(d.setResult(p1, first).has_value());
+  const Id p2 = d.createProblem().value();
+  REQUIRE(d.setResult(p2, second).has_value());
+  const Id unit = piece(d, 1, 1, {{0, 0, 0}});
+  const Id domino = piece(d, 2, 1, {{0, 0, 0}, {1, 0, 0}});
+  REQUIRE(SlidingEdits(d).placeStamp(first, unit, 0, 0, 0, false, p1).value());
+  REQUIRE(SlidingEdits(d).placeStamp(first, domino, 1, 1, 0, false, p1).value());
+  REQUIRE(SlidingEdits(d).placeStamp(first, unit, 2, 0, 0, true, p1).value());
+  REQUIRE(SlidingEdits(d).placeStamp(second, unit, 0, 0, 0, false, p2).value());
+  REQUIRE(SlidingEdits(d).placeStamp(second, unit, 1, 1, 0, true, p2).value());
+  return bytesOf(d);
+}
+
+void solve(Document& d, Id problem) {
+  SolveOptions o;
+  o.disassemble = true;
+  o.threads = 1;
+  REQUIRE(d.solveStart(problem, o).has_value());
+  REQUIRE(d.solveWait(problem).has_value());
+  (void)d.poll();
+  REQUIRE(problemOf(d, problem).getSolveState() == ProblemState::Solved);
+  REQUIRE(problemOf(d, problem).getNumberOfSavedSolutions() > 0);
+}
+
+// What a solve left in a problem, as the file holds it.
+std::string resultsOf(const Document& d, const Problem& problem) {
+  return io::problemText(d.puzzle(), problem,
+                         io::kProblemSolutions | io::kProblemCounts | io::kProblemPending |
+                             io::kProblemOtherTilts);
+}
+
+std::vector<std::string> warningsOf(const MergePlan& plan, MergeSection section, Id a) {
+  return itemOfA(plan, section, a).warnings;
+}
+
+const std::string kSearchWhereSliding =
+    "The saved search of the solve paused there is in the cache folder of the computer that ran "
+    "it, under a name made of the problem\xE2\x80\x99s uid and its definition (its board with the "
+    "starts and goals, its pieces and their places in the list), not in the file.";
+const std::string kSearchWhereStacking =
+    "The saved search of the solve paused there is in the cache folder of the computer that ran "
+    "it, under a name made of the problem\xE2\x80\x99s uid and its definition (its rod "
+    "set\xE2\x80\x99s rules, its discs and its stacks), not in the file.";
+const std::string kSameName =
+    " The problem goes by the same name here, so Continue carries the search on where this "
+    "computer holds it, and starts over where it does not (it says so first). To carry it on "
+    "here from another computer, export it there (File \xE2\x96\xB8 Export \xE2\x96\xB8 Paused "
+    "Solver State) and import it here.";
+const std::string kAsNamedHere =
+    " Continue carries the search on where this computer holds it under the name the problem has "
+    "here, and starts over where it does not (it says so first).";
+const std::string kCopy =
+    "Added beside this puzzle\xE2\x80\x99s (keep both), the problem is a copy with a uid of its "
+    "own, which no saved search is named for: it is added with its solutions, as not solved.";
+const std::string kTaken = "With its solutions taken, the problem is paused here as it is there.";
+const char* const kSlidePaused = " state=\"1\" searchDepth=\"98\"";
+const char* const kSlidePausedLess = " state=\"1\" searchDepth=\"61\"";
+
+}  // namespace
+
+TEST_CASE("merge apply: two copies of a sliding puzzle, each solved on another board, with a "
+          "game each",
           "[app][merge][sliding]") {
-  SECTION("a shape added to a sliding puzzle") {
-    Document a = fixture(On::Sliding);
-    Document b = fixture(On::Sliding);
-    const Id fresh = piece(b, 1, 2, {{0, 0, 0}, {0, 1, 0}});
-    const MergePlan plan = planOf(a, b);
-    INFO(planText(plan));
-    const std::string why = refusedMerge(a, b, plan, {}, Errc::Unsupported);
-    CHECK(why.starts_with(itemOfB(plan, MergeSection::Shapes, fresh).subject + ": the shapes and "
-                          "problems of a sliding puzzle are not added or replaced by a merge yet"));
-    // left out, the rest is merged
-    REQUIRE(b.setNotes("Theirs").has_value());
-    REQUIRE(a.setNotes("").has_value());
-    const Merged m = merge(a, b, [&](const MergePlan& now, MergeChoices& choices) {
-      choices.byItem[itemOfB(now, MergeSection::Shapes, fresh).key] = MergeChoice::Skip;
-    });
-    CHECK(m.outcome.changed);
-    CHECK(a.puzzle().getComment() == "Theirs");
+  const std::string base = twoBoards();
+  Document a = openBytes(base);
+  Document there = openBytes(base);
+  const Id first = a.problemIds()[0];
+  const Id second = a.problemIds()[1];
+  solve(a, first);
+  REQUIRE(a.setPlayState(first, game("mine", 3)).has_value());
+  solve(there, there.problemIds()[1]);
+  REQUIRE(there.setPlayState(there.problemIds()[1], game("theirs", 5)).has_value());
+  const Document b = openBytes(bytesOf(there));
+  const std::string mine = resultsOf(a, problemOf(a, first));
+  const std::vector<Id> shapes = a.shapeIds();
+
+  const Merged m = merge(a, b);
+  INFO(planText(m.plan));
+  // both boards solved: this puzzle's as it was, the other as the file there has it
+  CHECK(problemOf(a, first).getSolveState() == ProblemState::Solved);
+  CHECK(resultsOf(a, problemOf(a, first)) == mine);
+  CHECK(problemOf(a, second).getSolveState() == ProblemState::Solved);
+  CHECK(resultsOf(a, problemOf(a, second)) == resultsOf(b, b.puzzle().getProblem(1)));
+  CHECK(m.outcome.added.solutions == b.puzzle().getProblem(1).getNumberOfSavedSolutions());
+  CHECK(m.outcome.solutions ==
+        std::map<Id, std::vector<Id>>{{second, solutionIds(problemOf(a, second))}});
+  // both games
+  CHECK(gamesOf(a) == std::to_string(first) + ": mine (3, at 3)\n" + std::to_string(second) +
+                          ": theirs (5, at 5)\n");
+  CHECK(m.outcome.added.games == 1);
+  CHECK(m.outcome.games == std::vector<Id>{second});
+  // no shape came or moved: the problem alone is told
+  CHECK(a.shapeIds() == shapes);
+  CHECK(m.told.problems == std::vector<Id>{second});
+  CHECK(m.outcome.notes.empty());
+  // merged again, and through a file: nothing more to take
+  CHECK_FALSE(merge(a, b).outcome.changed);
+  const Document again = openBytes(bytesOf(a));
+  for (const MergeItem& it : planOf(again, b).items) {
+    INFO(it.subject << ": " << it.detail);
+    CHECK((it.status == MergeStatus::Equal || it.status == MergeStatus::OnlyA));
   }
-  SECTION("a rod set replaced") {
-    Document a = fixture(On::Stacking);
-    Document b = fixture(On::Stacking);
-    REQUIRE(StackingEdits(b).renameRodSet(b.rodSetIds()[0], "Other name").has_value());
+}
+
+TEST_CASE("merge apply: a board added there goes above this puzzle's pieces, the starts and "
+          "goals following",
+          "[app][merge][sliding]") {
+  Document a = fixture(On::Sliding);
+  Document b = fixture(On::Sliding);
+  // both call their board "Tray"
+  REQUIRE(a.renameShape(a.shapeIds()[0], "Tray").has_value());
+  REQUIRE(b.renameShape(b.shapeIds()[0], "Tray").has_value());
+  // there: a second board of that name with a problem on it, and a new
+  // piece that shows a picture
+  const Id board = SlidingEdits(b).addStartGoal({2, 2, 1}).value();
+  REQUIRE(b.renameShape(board, "Tray").has_value());
+  const Id corner = b.createProblem().value();
+  REQUIRE(b.renameProblem(corner, "Corner").has_value());
+  REQUIRE(b.setResult(corner, board).has_value());
+  REQUIRE(b.puzzle().getNumberOfShapes() == 5);
+  const Id unit = b.shapeIds()[2];
+  REQUIRE(SlidingEdits(b).placeStamp(board, unit, 0, 0, 0, false, corner).value());
+  REQUIRE(SlidingEdits(b).placeStamp(board, unit, 1, 1, 0, true, corner).value());
+  const Id ell = piece(b, 2, 2, {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}});
+  REQUIRE(b.renameShape(ell, "Ell").has_value());
+  Document::ImageChoice picture;
+  picture.bytes = pngHeader(16, 8);
+  picture.src = {0, 0, 16, 8};
+  REQUIRE(b.setShapeImage(ell, picture).has_value());
+  const std::vector<Id> before = a.shapeIds();
+  REQUIRE(before.size() == 4);
+  const Id p = a.problemIds()[0];
+  const std::string results = resultsOf(a, problemOf(a, p));
+
+  const Merged m = merge(a, b);
+  INFO(planText(m.plan));
+  // the board under a name of its own, said beforehand
+  CHECK(m.preview.renames ==
+        std::vector<std::string>{"Board \xE2\x80\x9CTray\xE2\x80\x9D of Bob.xmpuzzle is added as "
+                                 "\xE2\x80\x9CTray (Bob)\xE2\x80\x9D"});
+  // the boards above the pieces, numbered by place; the ids with the shapes
+  REQUIRE(m.outcome.shapes.size() == 2);
+  CHECK(a.shapeIds() == std::vector<Id>{before[0], m.outcome.shapes[0], before[1], before[2],
+                                        before[3], m.outcome.shapes[1]});
+  CHECK(a.puzzle().getShape(0).getName() == "sg:1:Tray");
+  CHECK(a.puzzle().getShape(1).getName() == "sg:2:Tray (Bob)");
+  CHECK(a.puzzle().getShape(5).getName() == "Ell");
+  // the shapes now stand as they do there, so the starts and goals name
+  // the same places: this puzzle's problem followed its pieces down
+  const Problem& mine = problemOf(a, p);
+  CHECK(mine.getResultId() == 0);
+  CHECK(mine.slideMarks() == b.puzzle().getProblem(0).slideMarks());
+  CHECK(mine.getParts() == b.puzzle().getProblem(0).getParts());
+  CHECK(sliding::startGoalError(a.puzzle(), 0, &mine).empty());
+  CHECK(resultsOf(a, mine) == results);
+  // the problem added stands on the board added
+  REQUIRE(a.problemIds().size() == 2);
+  const Problem& added = a.puzzle().getProblem(1);
+  const Problem& theirs = problemOf(b, corner);
+  CHECK(added.getName() == "Corner");
+  CHECK(added.getResultId() == 1);
+  CHECK(added.slideMarks() == theirs.slideMarks());
+  CHECK(added.getParts() == theirs.getParts());
+  CHECK(sliding::startGoalError(a.puzzle(), 1, &added).empty());
+  // the picture came with the piece, under an id of this puzzle
+  CHECK(m.outcome.added.pictures == 1);
+  const ShapeImages& shown = a.puzzle().getShape(5).getImages();
+  REQUIRE(shown.size() == 1);
+  const PuzzleImage* image = a.puzzle().findImage(shown[0].id);
+  REQUIRE(image != nullptr);
+  CHECK(*image->bytes == pngHeader(16, 8));
+  // shapes moved in the list: the lists name none, every kind is told
+  CHECK(m.told.shapes.empty());
+  CHECK(m.told.problems.empty());
+  CHECK((m.told.what & (kChangeShapes | kChangeProblems)) == (kChangeShapes | kChangeProblems));
+  // all of the other puzzle is here: only the board's name differs
+  const MergePlan after = planOf(a, b);
+  INFO(planText(after));
+  for (const MergeItem& it : after.items) {
+    INFO(it.subject << ": " << it.detail);
+    CHECK((it.status == MergeStatus::Equal || it.section == MergeSection::Shapes));
+  }
+  CHECK(itemOfB(after, MergeSection::Shapes, board).detail ==
+        "renamed: \xE2\x80\x9CTray (Bob)\xE2\x80\x9D here, \xE2\x80\x9CTray\xE2\x80\x9D there");
+  CHECK(count(after, MergeSection::Shapes, MergeStatus::Different) == 1);
+  CHECK(count(after, MergeSection::Shapes, MergeStatus::OnlyB) == 0);
+  // through a file, and the problem added is solved here
+  Document again = openBytes(bytesOf(a));
+  CHECK(bytesOf(again) == bytesOf(a));
+  solve(again, again.problemIds()[1]);
+}
+
+TEST_CASE("merge apply: a shape added to a sliding puzzle, a piece and a board taken in place",
+          "[app][merge][sliding]") {
+  Document a = fixture(On::Sliding);
+  Document b = fixture(On::Sliding);
+  const Id p = a.problemIds()[0];
+  const std::string results = resultsOf(a, problemOf(a, p));
+  const std::string mine = io::problemDefinitionText(a.puzzle(), problemOf(a, p), {});
+
+  SECTION("a piece added stands last, and the solved problem stays as it is") {
+    const Id fresh = piece(b, 1, 2, {{0, 0, 0}, {0, 1, 0}});
+    REQUIRE(b.renameShape(fresh, "Bar").has_value());
+    const std::vector<Id> before = a.shapeIds();
+    const Merged m = merge(a, b);
+    INFO(planText(m.plan));
+    REQUIRE(m.outcome.shapes.size() == 1);
+    std::vector<Id> now = before;
+    now.push_back(m.outcome.shapes[0]);
+    CHECK(a.shapeIds() == now);
+    CHECK(a.puzzle().getShape(4).getName() == "Bar");
+    CHECK(resultsOf(a, problemOf(a, p)) == results);
+    CHECK(io::problemDefinitionText(a.puzzle(), problemOf(a, p), {}) == mine);
+    CHECK(allEqual(planOf(a, b)));
+  }
+  SECTION("a board's name taken: its number stays its place's") {
+    REQUIRE(b.renameShape(b.shapeIds()[0], "Tray").has_value());
+    const Merged m = merge(a, b, everyOf(MergeSection::Shapes, MergeChoice::TakeB));
+    INFO(planText(m.plan));
+    CHECK(a.puzzle().getShape(0).getName() == "sg:1:Tray");
+    CHECK(m.outcome.replaced.shapes == 1);
+    // the same cells: the problem on it is as it was
+    CHECK(resultsOf(a, problemOf(a, p)) == results);
+    CHECK(io::problemDefinitionText(a.puzzle(), problemOf(a, p), {}) == mine);
+    CHECK(allEqual(planOf(a, b)));
+  }
+  SECTION("a piece of other cells: this puzzle's starts of it go, as the dry run said") {
+    // there the domino lost a cell (and with it its start)
+    REQUIRE(b.editCells(b.shapeIds()[2], CellTool::Erase, 0, 0, {{1, 0, 0}}).has_value());
+    const Id domino = a.shapeIds()[2];
     const MergePlan plan = planOf(a, b);
     INFO(planText(plan));
+    const MergeItem& shape = itemOfA(plan, MergeSection::Shapes, domino);
+    REQUIRE(shape.status == MergeStatus::Different);
+    CHECK(plan.data[shape.key].unmarks ==
+          std::vector<std::uint32_t>{itemOfA(plan, MergeSection::Problems, p).key});
+    const Merged m = merge(a, b, [&](const MergePlan& now, MergeChoices& choices) {
+      choices.byItem[itemOfA(now, MergeSection::Shapes, domino).key] = MergeChoice::TakeB;
+    });
+    CHECK(m.preview.replaces ==
+          std::vector<std::string>{
+              "Shape S2 is replaced by Bob.xmpuzzle\xE2\x80\x99s",
+              "Problem P1 uses Shape S2: its 1 solution stays, its counts go (as after any edit "
+              "of the shape)",
+              "Problem P1: its starts and goals of Shape S2 go (they are not the piece as "
+              "Bob.xmpuzzle has it)"});
+    CHECK(m.outcome.notes ==
+          std::vector<std::string>{"Problem P1: its starts and goals of Shape S2 were removed "
+                                   "(they are not the piece as Bob.xmpuzzle has it)"});
+    const Problem& now = problemOf(a, p);
+    // the unit piece's start and goal stay, the domino's start is gone: as there
+    CHECK(now.slideMarks() == b.puzzle().getProblem(0).slideMarks());
+    CHECK_FALSE(now.slideMarks().empty());
+    CHECK(now.getSolveState() == ProblemState::Unknown);
+    CHECK(now.getNumberOfSavedSolutions() == 1);
+    const MergePlan after = planOf(a, b);
+    INFO(planText(after));
+    CHECK(count(after, MergeSection::Shapes, MergeStatus::Different) == 0);
+    CHECK(itemOfA(after, MergeSection::Problems, p).status == MergeStatus::Equal);
+  }
+  SECTION("a board of other cells: the starts and goals that still fit stay") {
+    // there a cell under the domino's start is a wall now (and the start gone)
+    const Voxel& tray = b.puzzle().getShape(0);
+    const SlideMarks& marks = b.puzzle().getProblem(0).slideMarks();
+    std::optional<CellEdit> wall;
+    for (unsigned int i = 0; i < tray.getXYZ(); i++) {
+      unsigned int x = 0;
+      unsigned int y = 0;
+      unsigned int z = 0;
+      if (marks.start(i) == 3 && tray.indexToXYZ(i, &x, &y, &z)) {
+        wall = CellEdit{static_cast<int>(x), static_cast<int>(y), static_cast<int>(z)};
+      }
+    }
+    REQUIRE(wall.has_value());
+    REQUIRE(b.editCells(b.shapeIds()[0], CellTool::Erase, 0, 0, {*wall}).has_value());
+    REQUIRE_FALSE(b.puzzle().getProblem(0).slideMarks() == a.puzzle().getProblem(0).slideMarks());
+    const Id board = a.shapeIds()[0];
+    const Merged m = merge(a, b, [&](const MergePlan& now, MergeChoices& choices) {
+      choices.byItem[itemOfA(now, MergeSection::Shapes, board).key] = MergeChoice::TakeB;
+    });
+    INFO(planText(m.plan));
+    CHECK(m.preview.replaces ==
+          std::vector<std::string>{
+              "Board B1 is replaced by Bob.xmpuzzle\xE2\x80\x99s",
+              "Problem P1 uses Board B1: its 1 solution stays, its counts go (as after any edit "
+              "of the shape); its starts and goals stay where they still fit the board, and go "
+              "where they do not"});
+    CHECK(m.outcome.notes ==
+          std::vector<std::string>{"Board B1: the starts and goals of S2 did not fit the board "
+                                   "as replaced and were removed"});
+    const Problem& now = problemOf(a, p);
+    CHECK(cellsOf(a.puzzle(), a.puzzle().getShape(0)) == cellsOf(b.puzzle(), b.puzzle().getShape(0)));
+    CHECK(now.slideMarks() == b.puzzle().getProblem(0).slideMarks());
+    CHECK_FALSE(now.slideMarks().empty());
+    CHECK(now.getSolveState() == ProblemState::Unknown);
+    CHECK(now.getNumberOfSavedSolutions() == 1);
+    const MergePlan after = planOf(a, b);
+    INFO(planText(after));
+    CHECK(count(after, MergeSection::Shapes, MergeStatus::Different) == 0);
+    CHECK(itemOfA(after, MergeSection::Problems, p).status == MergeStatus::Equal);
+  }
+  SECTION("a problem of other starts taken in place, with the piece it needs") {
+    // there the third piece has a start too, and the problem was solved again
+    const Id tray = b.shapeIds()[0];
+    REQUIRE(SlidingEdits(b).placeStamp(tray, b.shapeIds()[3], 0, 1, 0, false).value());
+    solve(b, b.problemIds()[0]);
+    const Document theirs = openBytes(bytesOf(b));
+    const Merged m = merge(a, theirs, everyOf(MergeSection::Problems, MergeChoice::TakeB));
+    INFO(planText(m.plan));
+    const Problem& now = problemOf(a, p);
+    CHECK(now.slideMarks() == theirs.puzzle().getProblem(0).slideMarks());
+    CHECK(resultsOf(a, now) == resultsOf(theirs, theirs.puzzle().getProblem(0)));
+    CHECK(m.outcome.replaced.problems == 1);
+    CHECK(allEqual(planOf(a, theirs)));
+  }
+}
+
+TEST_CASE("merge apply: a start or a goal that would pass the 255th shape is refused, in the "
+          "list and at the merge",
+          "[app][merge][sliding]") {
+  // a board, a problem on it and 253 unit pieces (254 shapes)
+  Document made(GridKind::Sliding);
+  const Id tray = SlidingEdits(made).addStartGoal({3, 2, 1}).value();
+  REQUIRE(made.setResult(made.createProblem().value(), tray).has_value());
+  for (int k = 0; k < 253; k++) {
+    (void)piece(made, 1, 1, {{0, 0, 0}});
+  }
+  const std::string base = bytesOf(made);
+  const std::string past = "would stand past the 255th place in the list";
+
+  SECTION("a board added would move this puzzle's last piece with a start past it") {
+    // here the 255th shape has a start
+    Document a = openBytes(base);
+    const Id last = piece(a, 1, 1, {{0, 0, 0}});
+    REQUIRE(SlidingEdits(a).placeStamp(a.shapeIds()[0], last, 0, 0, 0, false).value());
+    REQUIRE(a.puzzle().getProblem(0).slideMarks().start(
+                a.puzzle().getShape(0).getIndex(0, 1, 0)) +
+                a.puzzle().getProblem(0).slideMarks().start(
+                    a.puzzle().getShape(0).getIndex(0, 0, 0)) ==
+            SlideMarks::kMaxMark);
+    // there: a second board, and a problem on it
+    Document b = openBytes(base);
+    const Id board = SlidingEdits(b).addStartGoal({2, 2, 1}).value();
+    const Id second = b.createProblem().value();
+    REQUIRE(b.setResult(second, board).has_value());
+    MergePlan plan = planOf(a, b);
+    const MergeItem& shape = itemOfB(plan, MergeSection::Shapes, board);
+    CHECK(shape.choices.empty());
+    CHECK(shape.choice == MergeChoice::Skip);
+    CHECK(shape.warnings ==
+          std::vector<std::string>{
+              "cannot be added: a board goes above the pieces, and Shape S254, which has a start "
+              "or a goal here, would move past the 255th place in the list, where a shape can "
+              "have none"});
+    const MergeItem& problem = itemOfB(plan, MergeSection::Problems, second);
+    CHECK(problem.choices.empty());
+    CHECK(problem.warnings ==
+          std::vector<std::string>{"needs Board B2 of Bob.xmpuzzle, which cannot be added"});
+    // nothing of it is taken
+    const std::string marks = io::problemDefinitionText(a.puzzle(), a.puzzle().getProblem(0), {});
+    CHECK_FALSE(merge(a, b).outcome.changed);
+    // a list that offered it all the same: refused before anything changes
+    plan.items[shape.key].choices = {MergeChoice::Add, MergeChoice::Skip};
     MergeChoices choices;
-    every(MergeChoice::TakeB)(plan, choices);
-    REQUIRE_FALSE(choices.byItem.empty());
-    const std::string why = refusedMerge(a, b, plan, choices, Errc::Unsupported);
-    CHECK(why.ends_with(": a rod set is not replaced by a merge yet"));
+    choices.byItem[shape.key] = MergeChoice::Add;
+    const std::string why = refusedMerge(a, b, plan, choices, Errc::InvalidArgument);
+    CHECK(why == "Shape S254 has a start or a goal and " + past +
+                     ", where a shape can have none");
+    CHECK(io::problemDefinitionText(a.puzzle(), a.puzzle().getProblem(0), {}) == marks);
+  }
+  SECTION("a piece of the other puzzle with a start would stand past it here") {
+    // here two more pieces; there another one, the 255th there, with a start
+    Document a = openBytes(base);
+    (void)piece(a, 1, 1, {{0, 0, 0}});
+    (void)piece(a, 2, 1, {{0, 0, 0}, {1, 0, 0}});
+    Document b = openBytes(base);
+    const Id bar = piece(b, 3, 1, {{0, 0, 0}, {1, 0, 0}, {2, 0, 0}});
+    REQUIRE(b.renameShape(bar, "Bar").has_value());
+    REQUIRE(SlidingEdits(b).placeStamp(b.shapeIds()[0], bar, 0, 0, 0, false).value());
+    MergePlan plan = planOf(a, b);
+    INFO(planText(plan));
+    const Id p = a.problemIds()[0];
+    const MergeItem& problem = itemOfA(plan, MergeSection::Problems, p);
+    CHECK(problem.status == MergeStatus::Different);
+    CHECK(problem.choices.empty());
+    CHECK(problem.warnings ==
+          std::vector<std::string>{
+              "has a start or a goal of Shape \xE2\x80\x9C" "Bar\xE2\x80\x9D, which " + past +
+              " here: only the first 255 shapes can have one"});
+    // the piece itself comes, without the start
+    const std::size_t shapes = a.shapeIds().size();
+    const Merged m = merge(a, b);
+    CHECK(a.shapeIds().size() == shapes + 1);
+    CHECK(a.puzzle().getShape(static_cast<unsigned int>(shapes)).getName() == "Bar");
+    CHECK(a.puzzle().getProblem(0).slideMarks().empty());
+    // a list that offered the problem all the same: refused before anything changes
+    MergePlan again = planOf(a, b);
+    const MergeItem& still = itemOfA(again, MergeSection::Problems, p);
+    REQUIRE(still.choices.empty());
+    again.items[still.key].choices = {MergeChoice::KeepA, MergeChoice::TakeB};
+    MergeChoices choices;
+    choices.byItem[still.key] = MergeChoice::TakeB;
+    const std::string why = refusedMerge(a, b, again, choices, Errc::InvalidArgument);
+    CHECK(why.find(past) != std::string::npos);
+  }
+}
+
+TEST_CASE("merge apply: the words of a paused sliding solve, case by case",
+          "[app][merge][sliding]") {
+  const std::string base = twoBoards();
+  const Document unsolved = openBytes(base);
+  const Id p = unsolved.problemIds()[0];
+  const Document paused = openBytes(withResults(base, 0, kSlidePaused));
+  REQUIRE(paused.puzzle().getProblem(0).getSolveState() == ProblemState::Solving);
+  Document solving = openBytes(base);
+  solve(solving, solving.problemIds()[0]);
+  const Document solved = openBytes(bytesOf(solving));
+
+  SECTION("paused there, not solved here: paused here with its solutions") {
+    const MergePlan plan = planOf(unsolved, paused);
+    const MergeItem& item = itemOfA(plan, MergeSection::PausedSolves, p);
+    CHECK(item.status == MergeStatus::OnlyB);
+    CHECK(item.detail == "there: paused 98 moves deep");
+    CHECK(item.choices.empty());
+    CHECK(item.warnings == std::vector<std::string>{kTaken, kSearchWhereSliding + kSameName});
+  }
+  SECTION("paused there, solved here: this puzzle's results stay") {
+    const MergePlan plan = planOf(solved, paused);
+    CHECK(warningsOf(plan, MergeSection::PausedSolves, solved.problemIds()[0]) ==
+          std::vector<std::string>{
+              "This puzzle\xE2\x80\x99s solve of the problem is finished: its results are kept, "
+              "and the position paused there is not taken."});
+  }
+  SECTION("paused here, solved there: solved here once the solutions are united") {
+    const MergePlan plan = planOf(paused, solved);
+    const MergeItem& item = itemOfA(plan, MergeSection::PausedSolves, paused.problemIds()[0]);
+    CHECK(item.status == MergeStatus::OnlyA);
+    CHECK(item.detail == "here: paused 98 moves deep");
+    CHECK(item.warnings ==
+          std::vector<std::string>{
+              "Bob.xmpuzzle\xE2\x80\x99s solve of the problem is finished: with the solutions "
+              "united the problem is solved here, and the position paused here is dropped from "
+              "the file (its saved search stays in the cache folder: nothing is deleted)."});
+  }
+  SECTION("paused here, not solved there: nothing to say") {
+    const MergePlan plan = planOf(paused, unsolved);
+    CHECK(warningsOf(plan, MergeSection::PausedSolves, paused.problemIds()[0]).empty());
+  }
+  SECTION("paused in both, at other depths: one position is kept") {
+    const Document less = openBytes(withResults(base, 0, kSlidePausedLess));
+    const MergePlan plan = planOf(paused, less);
+    const MergeItem& item = itemOfA(plan, MergeSection::PausedSolves, paused.problemIds()[0]);
+    CHECK(item.detail ==
+          "here: paused 98 moves deep; there: paused 61 moves deep; one position is kept");
+    CHECK(item.choices == std::vector<MergeChoice>{MergeChoice::KeepA, MergeChoice::TakeB});
+    CHECK(item.warnings ==
+          std::vector<std::string>{
+              "Two paused searches cannot be merged: one position is kept, with its counts and "
+              "its solutions, and the other is dropped from the merged file. No saved search is "
+              "moved or deleted.",
+              kSearchWhereSliding + kSameName});
+  }
+  SECTION("paused there under another name: Continue starts over here") {
+    // here a piece was made and moved up among the pieces
+    Document a = openBytes(base);
+    const Id made = a.createShape().value();
+    REQUIRE(a.moveShape(made, 2).has_value());
+    const MergePlan plan = planOf(a, paused);
+    INFO(planText(plan));
+    CHECK(warningsOf(plan, MergeSection::PausedSolves, a.problemIds()[0]) ==
+          std::vector<std::string>{
+              kTaken, kSearchWhereSliding +
+                          " The problem goes by another name here (its pieces stand at other "
+                          "places in the list), so Continue starts over here (it says so first); "
+                          "the search itself is carried on from Bob.xmpuzzle."});
+  }
+  SECTION("paused there, the problem renamed there: a copy beside this one has no search") {
+    Document renamed = openBytes(base);
+    REQUIRE(renamed.renameProblem(renamed.problemIds()[0], "Other name").has_value());
+    const Document b = openBytes(withResults(bytesOf(renamed), 0, kSlidePaused));
+    const MergePlan plan = planOf(unsolved, b);
+    CHECK(warningsOf(plan, MergeSection::PausedSolves, p) ==
+          std::vector<std::string>{kTaken, kSearchWhereSliding + kSameName, kCopy});
+  }
+  SECTION("paused there, the problems differ: the position stays with its problem") {
+    Document edited = openBytes(base);
+    REQUIRE(SlidingEdits(edited)
+                .clearStamps(edited.shapeIds()[0], true, edited.problemIds()[0])
+                .value());
+    const Document b = openBytes(withResults(bytesOf(edited), 0, kSlidePaused));
+    const MergePlan plan = planOf(unsolved, b);
+    INFO(planText(plan));
+    const MergeItem& item = itemOfA(plan, MergeSection::PausedSolves, p);
+    CHECK(item.detail == "there: paused 98 moves deep");
+    CHECK(item.warnings ==
+          std::vector<std::string>{
+              "The problems differ, so a position stays with its own problem: "
+              "Bob.xmpuzzle\xE2\x80\x99s is paused here where its problem is taken in place of "
+              "this one.",
+              kSearchWhereSliding + kAsNamedHere, kCopy});
+  }
+  SECTION("a paused problem only the other puzzle has") {
+    Document more = openBytes(base);
+    const Id third = more.duplicateProblem(more.problemIds()[0]).value();
+    REQUIRE(more.renameProblem(third, "Third").has_value());
+    const Document b = openBytes(withResults(bytesOf(more), 2, kSlidePaused));
+    REQUIRE(b.puzzle().getProblem(2).getSolveState() == ProblemState::Solving);
+    const MergePlan plan = planOf(unsolved, b);
+    const MergeItem& item = itemOfB(plan, MergeSection::Problems, b.problemIds()[2]);
+    CHECK(item.detail == "2 pieces, no solutions, paused");
+    CHECK(item.warnings ==
+          std::vector<std::string>{"Its solve is paused there: added, it is paused here too. " +
+                                   kSearchWhereSliding + kAsNamedHere});
+    // added, it is paused here
+    Document a = openBytes(base);
+    merge(a, b);
+    REQUIRE(a.problemIds().size() == 3);
+    CHECK(a.puzzle().getProblem(2).getSolveState() == ProblemState::Solving);
+    CHECK(a.puzzle().getProblem(2).getUid() == b.puzzle().getProblem(2).getUid());
+  }
+}
+
+TEST_CASE("merge apply: a sliding solve paused there is paused here, and carried on where its "
+          "search is",
+          "[app][merge][sliding][parallel]") {
+  const ScratchDir ran("merge_slide_ran");      // the cache folder of the computer that ran it
+  const ScratchDir other("merge_slide_other");  // another computer's
+  const std::string there = (ran.path() / "sliding").string();
+  const std::string elsewhere = (other.path() / "sliding").string();
+  SolveOptions o;
+  o.disassemble = true;
+  o.threads = 2;
+  o.sliding.nested = true;
+  o.sliding.workDir = there;
+  o.sliding.maxDepth = 6;
+  const auto run = [](Document& d, Id problem, const SolveOptions& options, bool carryOn) {
+    const Result<void> began =
+        carryOn ? d.solveResume(problem, options) : d.solveStart(problem, options);
+    INFO((began ? std::string() : began.error().message));
+    REQUIRE(began.has_value());
+    REQUIRE(d.solveWait(problem).has_value());
+    (void)d.poll();
+  };
+  // there: the fifteen puzzle paused six moves deep
+  Document solving = openFixture("sliding/slide_swapped_fifteen.xmpuzzle");
+  run(solving, solving.problemIds()[0], o, false);
+  REQUIRE(solving.solveState(solving.problemIds()[0]) == SolveState::Paused);
+  const Document b = openBytes(bytesOf(solving));
+  const Problem& theirs = b.puzzle().getProblem(0);
+  REQUIRE(theirs.getSolveState() == ProblemState::Solving);
+  REQUIRE(theirs.getSearchDepth() == 6);
+
+  SECTION("into a copy never solved") {
+    Document a = openFixture("sliding/slide_swapped_fifteen.xmpuzzle");
+    const Id p = a.problemIds()[0];
+    const Merged m = merge(a, b);
+    INFO(planText(m.plan));
+    CHECK(warningsOf(m.plan, MergeSection::PausedSolves, p) ==
+          std::vector<std::string>{kTaken, kSearchWhereSliding + kSameName});
+    // paused here with the counts there
+    CHECK(problemOf(a, p).getSolveState() == ProblemState::Solving);
+    CHECK(resultsOf(a, problemOf(a, p)) == resultsOf(b, theirs));
+    CHECK(m.outcome.notes.empty());
+    // on another computer Continue starts over; on the one that ran it, it
+    // carries the search on
+    CHECK(a.continueStartsOver(p, elsewhere).value());
+    CHECK_FALSE(a.continueStartsOver(p, there).value());
+    SolveOptions further = o;
+    further.sliding.maxDepth = 8;
+    run(a, p, further, true);
+    REQUIRE(a.solveState(p) == SolveState::Paused);
+    CHECK(problemOf(a, p).getSearchDepth() == 8);
+  }
+  SECTION("into a copy whose pieces stand elsewhere: another name, said in the notes") {
+    Document a = openFixture("sliding/slide_swapped_fifteen.xmpuzzle");
+    const Id made = a.createShape().value();
+    REQUIRE(a.moveShape(made, 1).has_value());
+    const Id p = a.problemIds()[0];
+    const Merged m = merge(a, b);
+    INFO(planText(m.plan));
+    CHECK(problemOf(a, p).getSolveState() == ProblemState::Solving);
+    CHECK(m.outcome.notes ==
+          std::vector<std::string>{
+              "Problem \xE2\x80\x9CSTART/GOAL 1\xE2\x80\x9D: the search paused in Bob.xmpuzzle is "
+              "saved under another name than the problem has here: Continue starts over"});
+    CHECK(a.continueStartsOver(p, there).value());
+  }
+  SECTION("a board added to the paused puzzle is left out unless chosen") {
+    // this puzzle is the paused one; there a second board was added
+    Document a = openBytes(bytesOf(solving));
+    const Id p = a.problemIds()[0];
+    REQUIRE_FALSE(a.continueStartsOver(p, there).value());
+    Document more = openFixture("sliding/slide_swapped_fifteen.xmpuzzle");
+    const Id board = SlidingEdits(more).addStartGoal({2, 2, 1}).value();
+    const Id second = more.createProblem().value();
+    REQUIRE(more.setResult(second, board).has_value());
+    const MergePlan plan = planOf(a, more);
+    INFO(planText(plan));
+    const MergeItem& shape = itemOfB(plan, MergeSection::Shapes, board);
+    CHECK(shape.choices == std::vector<MergeChoice>{MergeChoice::Add, MergeChoice::Skip});
+    CHECK(shape.choice == MergeChoice::Skip);
+    CHECK(shape.warnings ==
+          std::vector<std::string>{
+              "Added, it goes above the pieces, and every piece moves one place down the list. "
+              "A paused sliding search is saved under a name made of its pieces\xE2\x80\x99 "
+              "places: Problem \xE2\x80\x9CSTART/GOAL 1\xE2\x80\x9D would no longer find its "
+              "saved search, and Continue would start over. Left out unless chosen."});
+    const MergeItem& problem = itemOfB(plan, MergeSection::Problems, second);
+    CHECK(problem.choice == MergeChoice::Skip);
+    CHECK(problem.warnings ==
+          std::vector<std::string>{"needs Board B2, which is left out unless chosen (see "
+                                   "there): left out with it."});
+    // by default nothing is lost: the paused solve stays as it is
+    {
+      const Merged m = merge(a, more);
+      CHECK_FALSE(m.outcome.changed);
+      CHECK_FALSE(a.continueStartsOver(p, there).value());
+    }
+    // chosen: the board comes, and the notes say what it cost
+    const Merged m = merge(a, more, [&](const MergePlan& now, MergeChoices& choices) {
+      choices.byItem[itemOfB(now, MergeSection::Problems, second).key] = MergeChoice::Add;
+    });
+    CHECK(m.preview.pulledIn == std::vector<std::uint32_t>{shape.key});
+    CHECK(a.puzzle().getNumberOfShapes() == more.puzzle().getNumberOfShapes());
+    CHECK(problemOf(a, p).getSolveState() == ProblemState::Solving);
+    CHECK(m.outcome.notes ==
+          std::vector<std::string>{
+              "Problem \xE2\x80\x9CSTART/GOAL 1\xE2\x80\x9D: its paused search is saved under the "
+              "name the problem had before the merge (its pieces moved in the list): Continue "
+              "starts over; undo the merge to carry the search on"});
+    CHECK(a.continueStartsOver(p, there).value());
+    REQUIRE(a.undo().has_value());
+    CHECK_FALSE(a.continueStartsOver(p, there).value());
+  }
+}
+
+// ---- stacking: rod sets, paused searches -------------------------------------------------------
+
+TEST_CASE("merge apply: a rod set replaced: its name, or its rules under this puzzle's problems",
+          "[app][merge][stacking]") {
+  Document a = fixture(On::Stacking);
+  Document b = fixture(On::Stacking);
+  const Id hanoi = a.problemIds()[0];
+  solve(a, hanoi);
+  const unsigned int saved = problemOf(a, hanoi).getNumberOfSavedSolutions();
+  const std::string results = resultsOf(a, problemOf(a, hanoi));
+
+  SECTION("its name alone") {
+    REQUIRE(StackingEdits(b).renameRodSet(b.rodSetIds()[0], "Other name").has_value());
+    const Merged m = merge(a, b, everyOf(MergeSection::RodSets, MergeChoice::TakeB));
+    INFO(planText(m.plan));
+    CHECK(a.puzzle().getRodSet(0).name == "Other name");
+    CHECK(m.outcome.replaced.rodSets == 1);
+    CHECK(m.preview.replaces ==
+          std::vector<std::string>{"Rod set \xE2\x80\x9CHanoi\xE2\x80\x9D is replaced by "
+                                   "Bob.xmpuzzle\xE2\x80\x99s"});
+    CHECK((m.told.what & kChangeRodSets) != 0);
+    // the rules are the same: the solved problem on it stays solved
+    CHECK(resultsOf(a, problemOf(a, hanoi)) == results);
+    const MergePlan after = planOf(a, b);
+    CHECK(count(after, MergeSection::RodSets, MergeStatus::Different) == 0);
+    CHECK(itemOfA(after, MergeSection::Problems, hanoi).status == MergeStatus::Equal);
+  }
+  SECTION("its rules: the problems on it keep their solutions and lose their counts") {
+    stacking::RodSet rules = b.puzzle().getRodSet(0);
+    rules.rodCount = 4;
+    REQUIRE(StackingEdits(b).setRodSetRules(b.rodSetIds()[0], rules).has_value());
+    const Merged m = merge(a, b, everyOf(MergeSection::RodSets, MergeChoice::TakeB));
+    INFO(planText(m.plan));
+    CHECK(a.puzzle().getRodSet(0) == b.puzzle().getRodSet(0));
+    CHECK(m.preview.replaces ==
+          std::vector<std::string>{
+              "Rod set \xE2\x80\x9CHanoi\xE2\x80\x9D is replaced by Bob.xmpuzzle\xE2\x80\x99s",
+              "Problem \xE2\x80\x9CHanoi\xE2\x80\x9D stands on Rod set \xE2\x80\x9CHanoi\xE2\x80\x9D: "
+              "its " + std::to_string(saved) + (saved == 1 ? " solution stays" : " solutions stay") +
+                  ", its counts go (as after any change of the rules)"});
+    const Problem& now = problemOf(a, hanoi);
+    CHECK(now.getSolveState() == ProblemState::Unknown);
+    CHECK(now.getNumberOfSavedSolutions() == saved);
+    // its stacks have the rods of the new rules, as the problem there has
+    CHECK(now.startStacks().rods.size() == 4);
+    CHECK(now.startStacks() == b.puzzle().getProblem(0).startStacks());
+    CHECK(now.goalStacks() == b.puzzle().getProblem(0).goalStacks());
+    // the other rod set and the problem on it are untouched
+    CHECK(a.puzzle().getProblem(1).getRodSetId() == 1);
+    const MergePlan after = planOf(a, b);
+    INFO(planText(after));
+    CHECK(count(after, MergeSection::RodSets, MergeStatus::Different) == 0);
+    CHECK(itemOfA(after, MergeSection::Problems, hanoi).status == MergeStatus::Equal);
+  }
+  SECTION("a problem taken with the rod set it stands on") {
+    stacking::RodSet rules = b.puzzle().getRodSet(0);
+    rules.rodCount = 4;
+    REQUIRE(StackingEdits(b).setRodSetRules(b.rodSetIds()[0], rules).has_value());
+    solve(b, b.problemIds()[0]);
+    const Document theirs = openBytes(bytesOf(b));
+    const Merged m = merge(a, theirs, every(MergeChoice::TakeB));
+    INFO(planText(m.plan));
+    CHECK(a.puzzle().getRodSet(0) == theirs.puzzle().getRodSet(0));
+    CHECK(resultsOf(a, problemOf(a, hanoi)) == resultsOf(theirs, theirs.puzzle().getProblem(0)));
+    CHECK(allEqual(planOf(a, theirs)));
+  }
+}
+
+TEST_CASE("merge apply: a stacking solve paused there is paused here; its search stays where "
+          "it ran",
+          "[app][merge][stacking]") {
+  Document a = fixture(On::Stacking);
+  const Id p = a.problemIds()[0];
+  const Document b = openBytes(
+      withResults(bytesOf(fixture(On::Stacking)), 0, " state=\"1\" assemblies=\"1\" solutions=\"0\""));
+  REQUIRE(b.puzzle().getProblem(0).getSolveState() == ProblemState::Solving);
+
+  const Merged m = merge(a, b);
+  INFO(planText(m.plan));
+  const MergeItem& item = itemOfA(m.plan, MergeSection::PausedSolves, p);
+  CHECK(item.status == MergeStatus::OnlyB);
+  CHECK(item.detail == "there: paused");
+  CHECK(item.warnings == std::vector<std::string>{kTaken, kSearchWhereStacking + kSameName});
+  CHECK(problemOf(a, p).getSolveState() == ProblemState::Solving);
+  // the problem goes by the name it has there: nothing to say
+  CHECK(m.outcome.notes.empty());
+  CHECK(allEqual(planOf(a, b)));
+}
+
+// ---- tilted: one tray, one board ---------------------------------------------------------------
+
+TEST_CASE("merge apply: tilted puzzles: the trays the same or nothing merged, the board matched "
+          "with the board",
+          "[app][merge][tilted]") {
+  Document a = fixture(On::Tilted);
+  SECTION("different trays: refused, and nothing changes") {
+    // the same tray one square wider
+    const tilted::Tray mine = *a.puzzle().tray();
+    const Document b = std::move(
+        Document::newTilted(tilted::withSize(mine, mine.width + 1, mine.height)).value());
+    Result<MergePlan> plan = app::mergePlan(a, b, kOther);
+    REQUIRE(plan.has_value());
+    REQUIRE(plan->refusal.has_value());
+    CHECK(*plan->refusal ==
+          "The two puzzles have different trays: a Tilted Square puzzle has one");
+    CHECK(plan->items.empty());
+    const std::string why = refusedMerge(a, b, *plan, {}, Errc::InvalidState);
+    CHECK(why == *plan->refusal);
+  }
+  SECTION("the same tray: the board is this puzzle's board, whatever else differs") {
+    Document b = fixture(On::Tilted);
+    // there a piece stands first among the pieces, and the board has a border
+    const Id moved = b.shapeIds().back();
+    REQUIRE(b.moveShape(moved, 1).has_value());
+    REQUIRE(b.puzzle().getShape(0).getUid() == a.puzzle().getShape(0).getUid());
+    const MergePlan plan = planOf(a, b);
+    INFO(planText(plan));
+    CHECK(plan.maps.shapes[0] == 0);
+    const MergeItem& board = itemOfA(plan, MergeSection::Shapes, a.shapeIds()[0]);
+    CHECK(board.b == b.shapeIds()[0]);
+    CHECK(board.subject.starts_with("Board"));
+    CHECK(plan.data[board.key].board);
+    // the pieces are matched whatever their places: nothing to merge
+    CHECK(allEqual(plan));
+    CHECK_FALSE(merge(a, b).outcome.changed);
+  }
+  SECTION("the same tray, two files without shape uids: board 0 with board 0") {
+    // (uids made of the place say nothing: the board is still paired first)
+    Document b = fixture(On::Tilted);
+    const Id fresh = b.createShape().value();
+    REQUIRE(b.renameShape(fresh, "More").has_value());
+    const MergePlan plan = planOf(a, b);
+    CHECK(plan.maps.shapes[0] == 0);
+    CHECK(count(plan, MergeSection::Shapes, MergeStatus::OnlyB) == 1);
+    const Merged m = merge(a, b);
+    CHECK(a.puzzle().getShape(0).getUid() == b.puzzle().getShape(0).getUid());
+    CHECK(a.puzzle().tray().has_value());
+    CHECK(io::trayText(a.puzzle()) == io::trayText(b.puzzle()));
+    CHECK(allEqual(planOf(a, b)));
   }
 }
 

@@ -103,7 +103,9 @@ struct DefinitionNames {
 /// A problem's definition as text (io::problemDefinitionText): its pieces
 /// with their counts and groups, result, goal, hole limit, color rules,
 /// stacks and slide marks, and the XML kept for it; not its name, uid,
-/// results, Solver settings or game. Every shape, color and rod set is
+/// results, Solver settings or game, and on the sliding grid not its hole
+/// limit (a solve sets that from the board and the pieces as it starts, so
+/// a copy solved once has one and a copy never solved has none). Every shape, color and rod set is
 /// written by its name in `names`, so two problems of two puzzles have the
 /// same text exactly when they are the same problem over the same parts.
 [[nodiscard]] std::string problemDefinitionText(const Puzzle& puzzle, const Problem& problem,

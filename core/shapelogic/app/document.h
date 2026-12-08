@@ -596,16 +596,27 @@ class Document {
   /// revision of either document ("make it again"). InvalidArgument for a
   /// choice the plan's item does not allow, for one that contradicts what a
   /// taken item needs (naming both), for a plan that is not of these two
-  /// documents, and for colors past Puzzle::kMaxColors. Unsupported (until
-  /// the sliding boards, rod sets and trays are merged, the plan's stage
-  /// 4) for a merge that on the sliding grid would add a shape or a
-  /// problem, or replace a shape's cells, a board or a problem's
-  /// definition, and for one that would replace a rod set. A refusal
-  /// changes nothing.
+  /// documents, for colors past Puzzle::kMaxColors, and on the sliding grid
+  /// for choices that would leave a piece with a start or a goal past the
+  /// 255th place in the list (the plan offers none). A refusal changes
+  /// nothing.
+  ///
+  /// On the sliding grid a merge that adds or changes shapes or problems
+  /// ends as every sliding edit does (syncSliding): the boards stand above
+  /// the pieces, so a board added moves A's pieces down the list, their
+  /// ids, starts and goals following. A piece replaced by one of other
+  /// cells loses the starts and goals that are not the piece as B has it; a
+  /// board replaced keeps those that still fit. A rod set replaced by one
+  /// of other rules takes the counts of A's problems on it, as a shape
+  /// replaced does. No saved search is moved or deleted: where a paused
+  /// sliding or stacking problem no longer goes by the name its search was
+  /// saved under, MergeOutcome::notes says so.
   ///
   /// lastChange() names the shapes and the problems changed or added (a
-  /// problem whose game the merge set among them); MergeOutcome says what
-  /// was added and replaced, and which solutions and games came in.
+  /// problem whose game the merge set among them), or, where shapes moved
+  /// in the list, names none (the lists themselves changed); MergeOutcome
+  /// says what was added and replaced, and which solutions and games came
+  /// in.
   Result<MergeOutcome> applyMerge(const Document& other, const MergePlan& plan,
                                   const MergeChoices& choices);
 

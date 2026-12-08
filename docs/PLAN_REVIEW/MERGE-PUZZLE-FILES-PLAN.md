@@ -498,6 +498,102 @@ The results (state, counts, time, `searched`, `searchDepth`, `slideGrid`,
 - Tilted Square (stage 4): equal trays or refused; shape 0 is the board in
   both and is matched to itself.
 
+**As built (stage 4)**, where it says more than the above (`app/merge.cpp`,
+`app/merge_apply.cpp`; no file added, nothing changed in the solver or the
+file format):
+
+- **Boards and pieces.** A board (a sliding start/goal shape, a tilted
+  tray's board) is matched only with a board, at every step of the
+  matching (`MergeItemData::board`). A board of B added keeps `sg:<n>:`
+  before the user's part of its name: the user's part is what collides
+  and is renamed ("Tray (Bob)"), the number is its place among the boards.
+- **The order.** A merge that on the sliding grid adds a shape or a
+  problem, replaces a shape's cells, a board or a problem's definition
+  ends as every sliding edit does, `Document::syncSliding` (boards above
+  the pieces, numbered, the parts following the starts and goals). What
+  the merge knows by place follows the shapes' ids to their new places
+  (`slidingOrder`), and every problem must be after it what it was before
+  (its board, its parts with their counts, its starts and goals by shape
+  id, the number of its solutions, its state: `slidingText`): if not, the
+  merge is put back ("not applied"). The general verification then runs on
+  the puzzle in its final order. Shapes moved, so `lastChange()` names no
+  part (the lists themselves changed).
+- **The 255th place.** The list works out where every shape would stand
+  with everything added (`slidingRoom`; only when the two puzzles together
+  could pass 255 shapes). A board that would move a piece with a start or
+  a goal past the 255th place has no choice and says why ("cannot be
+  added: a board goes above the pieces, and Shape S254, which has a start
+  or a goal here, would move past the 255th place in the list, where a
+  shape can have none"); a problem with a start or a goal of a piece that
+  would stand past it has none either ("has a start or a goal of Shape
+  “Bar”, which would stand past the 255th place in the list here: only the
+  first 255 shapes can have one"), and neither has one that needs such a
+  board. The rule is on the safe side: it counts every board and piece
+  that could be added, and a start or a goal a replaced problem would lose
+  still counts. The merge checks the resolved choices again before
+  anything changes (`slidingPlaces`, InvalidArgument).
+- **A piece or a board of other cells, taken in place.** A piece: the
+  starts and goals of A's problems that are not the piece as B draws it go
+  (`sliding::dropChangedStamps`, as after an edit of the piece); the list
+  names the problems (`MergeItemData::unmarks`), the dry run says "its
+  starts and goals of <Shape> go", and the merge refuses to drop one the
+  list did not name. A board: A's problems on it keep the starts and goals
+  that fit at the same cells of the board as replaced and lose the others
+  (`sliding::beginBoardEdit`, `applyBoardEdit`, as a board edited;
+  `MergeItemData::refits`); the notes name what went.
+- **A rod set replaced** (`takeB`): its name and rules in place. Where the
+  rules differ (`contentDiffers`), A's problems on it get their stacks
+  for the new rod count (`stacking::syncMaps`), keep their solutions and
+  lose their counts (`definitionChanged`), as the dry run says; the
+  verification compares the rod set with B's.
+- **The name of a saved search** (`searchNameOf`): a sliding search's is
+  made of the problem's uid, its board with the starts and goals as place
+  numbers, and its parts in order; a stacking search's of the uid, the rod
+  set's rules, the discs and the stacks. So a board added, which moves
+  every piece one place down, gives every paused sliding problem of A
+  another name, and Continue would start over. Where A has such a
+  problem, a board only B has is **left out unless chosen** (default
+  `skip`, with the words below), and so is a problem that needs it; a
+  board that can be added beside A's (`keepBoth`) carries the same warning.
+  When it is chosen all the same, and wherever a paused problem's name is
+  not the one its search was saved under once the merge is done,
+  `MergeOutcome::notes` says so ("…: its paused search is saved under the
+  name the problem had before the merge (its pieces moved in the list):
+  Continue starts over; undo the merge to carry the search on"; "…: the
+  search paused in Bob.xmpuzzle is saved under another name than the
+  problem has here: Continue starts over"). Undo gives the name back.
+- **The hole limit.** A sliding solve sets its problem's hole limit from
+  the board and the pieces (`sliding::syncMaxHoles`), so a copy solved or
+  paused once has one and a copy never solved has none. On the sliding
+  grid `app::problemDefinitionText` leaves it out: the two are the same
+  problem, and their solutions are united. (Stage 3's sliding test made
+  both copies from a solved one and did not meet it.)
+- **Tilted Square.** Stage 1 already refuses other trays and stage 3 adds
+  pieces and problems; the board is matched with the board at every step
+  now, and the tests cover both.
+
+The words of the Paused solves items on the sliding and stacking grids
+(an assembly grid keeps "Its position is in the file: it is carried on
+here when its results are kept."). *Where* is: "The saved search of the
+solve paused there is in the cache folder of the computer that ran it,
+under a name made of the problem’s uid and its definition (its board with
+the starts and goals, its pieces and their places in the list), not in the
+file." (stacking: "(its rod set’s rules, its discs and its stacks)").
+
+| Case | Words |
+|---|---|
+| Paused there, not solved here, the same name here | "With its solutions taken, the problem is paused here as it is there." Then *where* + " The problem goes by the same name here, so Continue carries the search on where this computer holds it, and starts over where it does not (it says so first). To carry it on here from another computer, export it there (File ▸ Export ▸ Paused Solver State) and import it here." |
+| The same, another name here | *where* + " The problem goes by another name here (the two problems have different uids \| its pieces stand at other places in the list \| its discs stand at other places in the list), so Continue starts over here (it says so first); the search itself is carried on from Bob.xmpuzzle." |
+| Paused there, solved here | "This puzzle’s solve of the problem is finished: its results are kept, and the position paused there is not taken." |
+| Paused here, solved there | "Bob.xmpuzzle’s solve of the problem is finished: with the solutions united the problem is solved here, and the position paused here is dropped from the file (its saved search stays in the cache folder: nothing is deleted)." |
+| Paused here only | no warning |
+| Paused in both, other positions (`keepA`, `takeB`) | "Two paused searches cannot be merged: one position is kept, with its counts and its solutions, and the other is dropped from the merged file. No saved search is moved or deleted." Then *where* + the same-name or other-name words |
+| Paused in both, the same position | detail "the same position: paused 98 moves deep", no warning |
+| The problems differ, paused there | "The problems differ, so a position stays with its own problem: Bob.xmpuzzle’s is paused here where its problem is taken in place of this one." Then *where* + " Continue carries the search on where this computer holds it under the name the problem has here, and starts over where it does not (it says so first)." |
+| Paused there, and the problem can be added beside this puzzle’s | also "Added beside this puzzle’s (keep both), the problem is a copy with a uid of its own, which no saved search is named for: it is added with its solutions, as not solved." |
+| A paused problem only there (on its Problems item) | "Its solve is paused there: added, it is paused here too. " + *where* + " Continue carries the search on where this computer holds it under the name the problem has here, and starts over where it does not (it says so first)."; or, its uid naming another problem here: "Its solve is paused there, and its uid names another problem here: it is added under a uid of its own, which no saved search is named for, with its solutions, as not solved." |
+| A board only there, a sliding problem paused here (on its Shapes item) | "Added, it goes above the pieces, and every piece moves one place down the list. A paused sliding search is saved under a name made of its pieces’ places: Problem “Board 1” would no longer find its saved search, and Continue would start over. Left out unless chosen." |
+
 ### Places, order and names
 
 - A's lists stay as they are. Shapes, colors, pictures, rod sets and
@@ -589,11 +685,12 @@ unit test.
   A the key it has in B, each united list holds every key of both. The
   check reads the two puzzles, not the list's maps alone, so a list whose
   maps are wrong fails it (the tests send such lists: no hook in the core).
-- **Left to stage 4**, refused before anything changes (Unsupported,
-  `laterStage`): on the sliding grid a shape or a problem added, a shape's
-  cells, a board or a problem's definition replaced; a rod set replaced.
-  A rod set and a stacking problem added go through the general code; a
-  paused sliding or stacking problem added beside A's is made Unknown.
+- **Left to stage 4** (built since: "As built (stage 4)" under "Grids"):
+  stage 3 refused, before anything changed (Unsupported, `laterStage`), on
+  the sliding grid a shape or a problem added, a shape's cells, a board or
+  a problem's definition replaced, and a rod set replaced. A rod set and a
+  stacking problem added go through the general code; a paused sliding or
+  stacking problem added beside A's is made Unknown.
 
 ## Where the work goes
 
@@ -887,7 +984,7 @@ stage that wrote the code at issue, never to the auditor or the writer.
 - [x] Stage 1: matching and the plan (core) — Fable 5.2, high (built 2026-12-08: `app/merge.{h,cpp}`, `app/merge_keys.{h,cpp}`, `io::problemDefinitionText`; a shape's uid counts as identity unless both uids are only the hash of place and element, `io::placeMadeShapeUid`; a problem's definition is the same when its text is and its shapes' cells are, a rename aside; the solution key is the stand-in of raw placements; tests in test_merge_plan.cpp)
 - [x] Stage 2: the solution key (core) — Fable 5.2, xhigh (built 2026-12-08: `SolutionKeyer`, `solutionSymmetry`, `savedSolutionKeys`, `commonSymmetry` and `SolutionRebaser` in `app/merge_keys.{h,cpp}`; see "As built" under "Solutions: the key"; `staleB` filled; 10,000 solutions of the six-piece burrs keyed in 53 ms and the list of two such copies made in 110 ms, release; tests in test_merge_keys.cpp)
 - [x] Stage 3: applying the merge, one undo step (core) — Fable 5.2, high (built 2026-12-08: `Document::applyMerge` in `app/merge_apply.cpp`, `MergeOutcome`, the model's remaps and `adoptSolution`; see "As built (stage 3)" under "Remapping B into A"; the change audit has two rows of it; found and fixed on the way: color rules under names are written in the names' order, and two paused problems with the same results are `equal`; tests in test_merge_apply.cpp)
-- [ ] Stage 4: sliding, stacking and Tilted Square (core) — Fable 5.2, high
+- [x] Stage 4: sliding, stacking and Tilted Square (core) — Fable 5.2, high (built 2026-12-08: in `app/merge.cpp` and `app/merge_apply.cpp`, no file added; the refusals of stage 3 (`laterStage`) are gone; see "As built (stage 4)" under "Grids", with the words of each Paused solves case; found and fixed on the way: a sliding problem's hole limit, which a solve sets, made a solved copy and a never solved one `different`, so on the sliding grid it is no part of the definition a merge compares; tests in test_merge_apply.cpp, `[merge][sliding]`, `[merge][stacking]`, `[merge][tilted]`)
 - [ ] Audit A: stages L to 4 — Fable 5.2, a fresh agent, xhigh
 - [ ] Stage 5: command line and fixtures — Opus 5.5, medium
 - [ ] Stage 6: engine and API — Opus 5.5, high

@@ -87,11 +87,18 @@ std::string problemDefinitionText(const Puzzle& puzzle, const Problem& problem,
   const bool any = std::ranges::any_of(problem.getColorConstraints(), [&](std::uint32_t rule) {
     return unnamed(rule >> 16) || unnamed(rule & 0xFFFFU);
   });
-  if (!any) {
+  // A sliding problem's hole limit is no part of what it is: a solve sets
+  // it from the board and the pieces as it starts (sliding::syncMaxHoles),
+  // so a copy that was solved has one and a copy that never was has none.
+  const bool holes = sliding::isSliding(puzzle) && problem.maxHolesDefined();
+  if (!any && !holes) {
     return io::problemDefinitionText(puzzle, problem, &by);
   }
   // without the rules of the colors the other puzzle lacks
   Problem def = problem.copyDefinition();
+  if (holes) {
+    def.setMaxHolesInvalid();
+  }
   for (const std::uint32_t rule : problem.getColorConstraints()) {
     if (unnamed(rule >> 16) || unnamed(rule & 0xFFFFU)) {
       def.disallowPlacement(puzzle, (rule >> 16) + 1, (rule & 0xFFFFU) + 1);

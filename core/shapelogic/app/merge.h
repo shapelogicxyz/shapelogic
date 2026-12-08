@@ -33,7 +33,22 @@
 ///
 /// A problem's definition counts as the same in both puzzles when its text
 /// is equal and every shape it names is matched with one of equal content:
-/// a shape renamed, or shown with another picture, is the same piece.
+/// a shape renamed, or shown with another picture, is the same piece. On
+/// the sliding grid the hole limit is no part of it (a solve sets it).
+///
+/// The kinds of puzzle with rules of their own. Sliding: a board (a
+/// start/goal shape) is matched only with a board; a board added goes above
+/// the pieces, which move down the list, and a start or a goal names its
+/// piece by a place among the first 255 (SlideMarks::kMaxMark), so what
+/// would put one past it is not offered and says why; a paused sliding
+/// search is saved under a name made of the pieces' places (searchNameOf),
+/// so a board whose adding would move the pieces of a paused problem of A
+/// is left out unless chosen. Stacking: a rod set replaced by one of other
+/// rules is A's problems' rules changed. Tilted Square: other trays are a
+/// refusal of the whole list, and the board is matched with the board.
+/// The Paused solves items say where a sliding or stacking search is (the
+/// cache folder of the computer that ran it), under which name, and
+/// whether Continue finds it here.
 ///
 /// mergePreview() is the dry run: the choices resolved (what a chosen item
 /// needs is pulled in), the names B's parts get where A uses theirs, what of
@@ -141,17 +156,30 @@ struct MergeItemData {
   /// it); a picture's has none.
   std::string nameA;
   std::string nameB;
-  /// A shape: its cells differ (not only its attributes). A problem: its
-  /// definition differs (not only its name or settings). A solutions item:
-  /// its problems' definitions differ, so each side's solutions go with
-  /// their own problem.
+  /// A shape: its cells differ (not only its attributes). A rod set: its
+  /// rules differ (not only its name). A problem: its definition differs
+  /// (not only its name or settings). A solutions item: its problems'
+  /// definitions differ, so each side's solutions go with their own problem.
   bool contentDiffers = false;
   /// A solutions item: the saved solutions in A and in B. A game: its
   /// count of moves in each (0 where not known).
   std::uint64_t countA = 0;
   std::uint64_t countB = 0;
-  /// A shape of A: the problem items of A's problems that name it.
+  /// A shape of A: the problem items of A's problems that name it. A rod
+  /// set of A: those of the problems that stand on it.
   std::vector<std::uint32_t> usedBy;
+  /// A shape: it is a board (a sliding puzzle's start/goal shape, a tilted
+  /// tray's board), in B where only B has it. A sliding board added goes
+  /// above the pieces, under the user's part of its name.
+  bool board = false;
+  /// A sliding piece whose cells differ: the problem items of A's problems
+  /// whose starts and goals of it go when B's replaces it (they are placed
+  /// as the piece is drawn, and are not the piece as B draws it).
+  std::vector<std::uint32_t> unmarks;
+  /// A sliding board whose cells differ: when B's replaces it, A's problems
+  /// on it keep the starts and goals that still fit at the same cells, and
+  /// lose the others.
+  bool refits = false;
   /// A problem of B: it has a game, which comes with the problem where it
   /// is added (Add, KeepBoth).
   bool bringsGame = false;

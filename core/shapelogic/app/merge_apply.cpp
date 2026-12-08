@@ -9,16 +9,33 @@
 // keyed again in A and compared with B's (verify); a merge that fails there
 // is put back by its StepGuard.
 //
-// Left to the plan's stage 4 (refused here, laterStage): on the sliding
-// grid a shape or a problem added, a shape's cells, a board or a problem's
-// definition replaced (the boards above the pieces, their numbers, the
-// stamps, the parts synced); and a rod set replaced (the stacks of the
-// problems on it).
+// What the kinds of puzzle need of their own:
+// - Sliding. A start or a goal names its piece by the piece's place, in a
+//   byte, and the boards stand above the pieces. Once shapes or problems
+//   came or changed, the puzzle is put in order as after any sliding edit
+//   (Document::syncSliding: the boards above the pieces, numbered by place,
+//   the parts following the starts and goals), the maps following the
+//   shapes to their new places (slidingOrder), and what each problem is
+//   must be the same after it as before. That no start or goal passes the
+//   255th place is checked before anything changes (slidingPlaces; the list
+//   offers no such choice). A piece replaced by one of other cells takes
+//   A's starts and goals of it that are not the piece as B draws it
+//   (sliding::dropChangedStamps, as an edit of the piece does); a board
+//   replaced by one of other cells leaves A's problems on it the starts and
+//   goals that fit at the same cells (sliding::applyBoardEdit, as a problem
+//   given another board keeps them): both as the list and the dry run said.
+// - Stacking. A rod set replaced gives A's problems on it stacks of the new
+//   rod count (stacking::syncMaps) and takes their counts.
+// - A paused sliding or stacking search is in the cache folder under a name
+//   made of the problem's uid and definition (searchNameOf); the merge moves
+//   no folder, and says in its notes where a paused problem's name is no
+//   longer the one its search was saved under.
 #include "shapelogic/app/document.h"
 #include "shapelogic/app/document_internal.h"
 #include "shapelogic/app/list_words.h"
 #include "shapelogic/app/merge.h"
 #include "shapelogic/app/merge_keys.h"
+#include "shapelogic/app/unsaved_changes.h"
 #include "shapelogic/base/assert.h"
 #include "shapelogic/grid/shape_image.h"
 #include "shapelogic/grid/tray_border.h"
@@ -26,6 +43,7 @@
 #include "shapelogic/model/problem.h"
 #include "shapelogic/model/puzzle.h"
 #include "shapelogic/model/puzzle_image.h"
+#include "shapelogic/model/slide_marks.h"
 #include "shapelogic/model/sliding.h"
 #include "shapelogic/model/solution.h"
 #include "shapelogic/model/stacking.h"
@@ -104,6 +122,20 @@ std::set<unsigned int> shapesNamed(const Problem& problem) {
       }
     }
   }
+  const SlideMarks& marks = problem.slideMarks();
+  for (std::size_t i = 0; i < marks.size(); i++) {
+    for (const bool goal : {false, true}) {
+      if (const unsigned int mark = marks.get(i, goal); mark != 0) {
+        out.insert(mark - 1);
+      }
+    }
+  }
+  return out;
+}
+
+// The shapes a sliding problem has a start or a goal of.
+std::set<unsigned int> marksOf(const Problem& problem) {
+  std::set<unsigned int> out;
   const SlideMarks& marks = problem.slideMarks();
   for (std::size_t i = 0; i < marks.size(); i++) {
     for (const bool goal : {false, true}) {
@@ -236,12 +268,20 @@ class Document::MergeApplier {
       return fail(Errc::InvalidArgument,
                   "a puzzle has at most " + std::to_string(Puzzle::kMaxColors) + " colors");
     }
-    return laterStage();
+    return slidingPlaces();
   }
 
   // The merge itself, inside the command's step. An error leaves the step
   // to its guard, which puts back what was changed.
   [[nodiscard]] Result<void> apply() {
+    // the names the saved searches of A's paused problems go by
+    if (searchInCache()) {
+      for (unsigned int p = 0; p < problemsA_; p++) {
+        if (pa_.getProblem(p).getSolveState() == ProblemState::Solving) {
+          pausedNames_[p] = searchNameOf(pa_, pa_.getProblem(p));
+        }
+      }
+    }
     // A's colors that B has none for: a problem taken from B allows each on
     // itself, as a problem of A was given the rule when the color was added
     {
@@ -252,11 +292,16 @@ class Document::MergeApplier {
         }
       }
     }
-    // what no targeted snapshot holds: a color or a rod set added
-    const bool whole = std::ranges::any_of(plan_.items, [this](const MergeItem& item) {
-      return (item.section == MergeSection::Colors || item.section == MergeSection::RodSets) &&
-             adds(item);
-    });
+    // what no targeted snapshot holds: a color or a rod set added, a rod
+    // set replaced, a sliding puzzle put in order
+    const bool whole = slidingSync_ ||
+                       std::ranges::any_of(plan_.items, [this](const MergeItem& item) {
+                         return ((item.section == MergeSection::Colors ||
+                                  item.section == MergeSection::RodSets) &&
+                                 adds(item)) ||
+                                (item.section == MergeSection::RodSets &&
+                                 choice(item) == MergeChoice::TakeB);
+                       });
     if (whole) {
       d_.touchWhole();
       d_.endSessions();
@@ -294,6 +339,12 @@ class Document::MergeApplier {
         return done;
       }
     }
+    if (slidingSync_) {
+      if (Result<void> r = slidingOrder(); !r) {
+        return r;
+      }
+    }
+    searchNotes();
     return {};
   }
 
@@ -310,6 +361,11 @@ class Document::MergeApplier {
     for (const auto& [a, b] : takenShapes_) {
       if (Result<void> r = sameShape(a, b); !r) {
         return r;
+      }
+    }
+    for (const auto& [a, b] : takenRodSets_) {
+      if (a >= pa_.rodSetCount() || !(pa_.getRodSet(a) == pb_.getRodSet(b))) {
+        return notApplied("a rod set does not have the rules it has in " + plan_.otherName);
       }
     }
     for (const Taken& t : takenProblems_) {
@@ -342,9 +398,15 @@ class Document::MergeApplier {
     return {};
   }
 
-  // What the command tells of its change (lastChange_'s lists); no shape
-  // and no problem moved or went, so the lists name all that changed.
+  // What the command tells of its change (lastChange_'s lists): no problem
+  // moved or went, and no shape but on the sliding grid, so the lists name
+  // all that changed.
   void report() {
+    if (listsMoved_) {
+      // shapes moved in the list: the lists themselves changed, and name no
+      // part (Document::syncSliding left them empty)
+      return;
+    }
     for (unsigned int i = 0; i < pa_.getNumberOfShapes(); i++) {
       if (changedShapes_.contains(i)) {
         d_.lastChange_.shapes.push_back(d_.ids_.shapes[i]);
@@ -394,36 +456,188 @@ class Document::MergeApplier {
            c == MergeChoice::KeepBoth;
   }
 
-  // What the plan's stage 4 builds: refused until then, before anything
-  // changes.
-  [[nodiscard]] Result<void> laterStage() const {
-    const bool slides = sliding::isSliding(pa_);
+  // A sliding or stacking search is kept in the cache folder of the
+  // computer that ran it, under a name of the problem's (searchNameOf).
+  [[nodiscard]] bool searchInCache() const {
+    return sliding::isSliding(pa_) || stacking::isStacking(pa_);
+  }
+
+  // On the sliding grid, before anything changes: whether the merge adds or
+  // changes shapes or problems, after which the puzzle is put in order
+  // (slidingOrder), and that the shapes as they will then stand (A's, then
+  // those added, the boards above the pieces) leave every piece with a
+  // start or a goal among the first 255, where a mark can name it. The list
+  // offers no choice that does not (its slidingRoom): one made otherwise is
+  // refused here.
+  [[nodiscard]] Result<void> slidingPlaces() {
+    if (!sliding::isSliding(pa_)) {
+      return {};
+    }
+    struct Standing {
+      bool board = false;
+      bool marked = false;
+      std::string subject;
+    };
+    std::vector<Standing> list;
+    list.reserve(pa_.getNumberOfShapes() + pb_.getNumberOfShapes());
+    for (unsigned int i = 0; i < pa_.getNumberOfShapes(); i++) {
+      list.push_back({sliding::isStartGoalShape(&pa_.getShape(i)), false,
+                      "Shape " + sliding::shapeLabel(pa_, i)});
+    }
+    // where B's shapes stand once added, before the boards move up
+    PlaceMap ofB = plan_.maps.shapes;
     for (const MergeItem& item : plan_.items) {
-      const MergeChoice c = choice(item);
       const MergeItemData& data = plan_.data[item.key];
-      const bool takes = adds(item) || c == MergeChoice::TakeB;
-      // On the sliding grid a shape added, a shape's cells replaced and a
-      // board replaced change the boards' order and numbers, the stamps and
-      // the problems' parts. A piece's name, look and picture taken in
-      // place change none of them.
-      const bool board = item.section == MergeSection::Shapes && c == MergeChoice::TakeB &&
-                         (sliding::isStartGoalShape(&pa_.getShape(data.placeA)) ||
-                          sliding::isStartGoalShape(&pb_.getShape(data.placeB)));
-      if (slides && takes &&
-          ((item.section == MergeSection::Shapes &&
-            (adds(item) || data.contentDiffers || board)) ||
-           (item.section == MergeSection::Problems && (adds(item) || data.contentDiffers)))) {
-        return fail(Errc::Unsupported,
-                    item.subject + ": the shapes and problems of a sliding puzzle are not added "
-                                   "or replaced by a merge yet, only its solutions, games, "
-                                   "settings, colors, notes and its pieces\xE2\x80\x99 names and "
-                                   "pictures");
-      }
-      if (item.section == MergeSection::RodSets && c == MergeChoice::TakeB) {
-        return fail(Errc::Unsupported, item.subject + ": a rod set is not replaced by a merge yet");
+      const MergeChoice c = choice(item);
+      if (item.section == MergeSection::Shapes && adds(item)) {
+        ofB[data.placeB] = static_cast<unsigned int>(list.size());
+        list.push_back({sliding::isStartGoalShape(&pb_.getShape(data.placeB)), false,
+                        item.subject + " of " + plan_.otherName});
+        slidingSync_ = true;
+      } else if (item.section == MergeSection::Shapes && c == MergeChoice::TakeB) {
+        // (a board is a board in both: the list pairs no board with a piece)
+        if (list[data.placeA].board != sliding::isStartGoalShape(&pb_.getShape(data.placeB))) {
+          return notOfThese();
+        }
+        slidingSync_ = slidingSync_ || data.contentDiffers || list[data.placeA].board;
+      } else if (item.section == MergeSection::Problems &&
+                 (adds(item) || (c == MergeChoice::TakeB && data.contentDiffers))) {
+        slidingSync_ = true;
       }
     }
+    for (unsigned int p = 0; p < pa_.getNumberOfProblems(); p++) {
+      for (const unsigned int shape : marksOf(pa_.getProblem(p))) {
+        if (shape < list.size()) {
+          list[shape].marked = true;
+        }
+      }
+    }
+    for (const MergeItem& item : plan_.items) {
+      const MergeItemData& data = plan_.data[item.key];
+      if (item.section != MergeSection::Problems ||
+          !(adds(item) || (choice(item) == MergeChoice::TakeB && data.contentDiffers))) {
+        continue;
+      }
+      for (const unsigned int shape : marksOf(pb_.getProblem(data.placeB))) {
+        if (shape < ofB.size() && ofB[shape] < list.size()) {
+          list[ofB[shape]].marked = true;
+        }
+      }
+    }
+    const unsigned int boards = static_cast<unsigned int>(
+        std::ranges::count_if(list, [](const Standing& s) { return s.board; }));
+    unsigned int place = boards;
+    for (const Standing& shape : list) {
+      if (shape.board) {
+        continue;
+      }
+      if (shape.marked && place >= SlideMarks::kMaxMark) {
+        return fail(Errc::InvalidArgument,
+                    shape.subject + " has a start or a goal and would stand past the 255th "
+                                    "place in the list, where a shape can have none");
+      }
+      place++;
+    }
     return {};
+  }
+
+  // What each sliding problem is, by the shapes' ids (which follow the
+  // shapes through the list): its board, its pieces and their counts, its
+  // starts and goals, how many solutions it holds and its state.
+  [[nodiscard]] std::string slidingText() const {
+    const auto id = [this](unsigned int shape) {
+      return shape < d_.ids_.shapes.size() ? std::to_string(d_.ids_.shapes[shape])
+                                           : std::string("?");
+    };
+    std::string out;
+    for (unsigned int p = 0; p < pa_.getNumberOfProblems(); p++) {
+      const Problem& problem = pa_.getProblem(p);
+      out += "problem on " + (problem.resultValid() ? id(problem.getResultId()) : "none") + ":";
+      for (const Part& part : problem.getParts()) {
+        out += " " + id(part.shapeId) + "x" + std::to_string(part.min) + "-" +
+               std::to_string(part.max);
+      }
+      const SlideMarks& marks = problem.slideMarks();
+      for (const bool goal : {false, true}) {
+        out += goal ? " goals" : " starts";
+        for (std::size_t i = 0; i < marks.size(goal); i++) {
+          const unsigned int mark = marks.get(i, goal);
+          out += " " + (mark == 0 ? std::string("-") : id(mark - 1));
+        }
+      }
+      out += " solutions " + std::to_string(problem.getNumberOfSavedSolutions()) + " state " +
+             std::to_string(static_cast<int>(problem.getSolveState())) + "\n";
+    }
+    return out;
+  }
+
+  // The sliding puzzle put in order once shapes or problems came or
+  // changed, as after any sliding edit (Document::syncSliding): the boards
+  // above the pieces, numbered by place, the problems' parts following
+  // their starts and goals. The shapes change places with it, and what the
+  // merge knows by place follows them. Nothing else may change: every
+  // problem is after it what it was before (slidingText), or the merge is
+  // not applied.
+  [[nodiscard]] Result<void> slidingOrder() {
+    const std::vector<Id> before = d_.ids_.shapes;
+    const std::string was = slidingText();
+    d_.syncSliding();
+    if (slidingText() != was) {
+      return notApplied("the boards could not be put above the pieces with every problem left "
+                        "as it was");
+    }
+    std::map<Id, unsigned int> now;
+    for (unsigned int i = 0; i < d_.ids_.shapes.size(); i++) {
+      now[d_.ids_.shapes[i]] = i;
+    }
+    const auto moved = [&](unsigned int place) { return now.at(before[place]); };
+    for (unsigned int& place : shapes_) {
+      if (place != kNoPlace) {
+        place = moved(place);
+      }
+    }
+    for (auto& [a, b] : takenShapes_) {
+      a = moved(a);
+    }
+    std::set<unsigned int> changed;
+    for (const unsigned int place : changedShapes_) {
+      changed.insert(moved(place));
+    }
+    changedShapes_ = std::move(changed);
+    listsMoved_ = true;
+    what_ |= kChangeShapes | kChangeProblems;
+    return {};
+  }
+
+  // Where a paused sliding or stacking problem no longer goes by the name
+  // its search was saved under, the notes say so: Continue starts over
+  // there (Document::continueStartsOver says it first), and the merge
+  // moved no folder.
+  void searchNotes() {
+    if (!searchInCache()) {
+      return;
+    }
+    std::set<unsigned int> theirs;
+    for (const auto& [p, q] : pausedFromB_) {
+      theirs.insert(p);
+      const Problem& problem = pa_.getProblem(p);
+      if (problem.getSolveState() == ProblemState::Solving &&
+          searchNameOf(pa_, problem) != searchNameOf(pb_, pb_.getProblem(q))) {
+        outcome_.notes.push_back(problemWords(p) + ": the search paused in " + plan_.otherName +
+                                 " is saved under another name than the problem has here: "
+                                 "Continue starts over");
+      }
+    }
+    for (const auto& [p, name] : pausedNames_) {
+      const Problem& problem = pa_.getProblem(p);
+      if (!theirs.contains(p) && problem.getSolveState() == ProblemState::Solving &&
+          searchNameOf(pa_, problem) != name) {
+        outcome_.notes.push_back(problemWords(p) +
+                                 ": its paused search is saved under the name the problem had "
+                                 "before the merge (its pieces moved in the list): Continue "
+                                 "starts over; undo the merge to carry the search on");
+      }
+    }
   }
 
   [[nodiscard]] std::string problemWords(unsigned int p) const {
@@ -525,7 +739,13 @@ class Document::MergeApplier {
         (*v)->setHistory({});
       }
       if (const auto name = preview_.names.find(item.key); name != preview_.names.end()) {
-        (*v)->setName(name->second);
+        // (a sliding board keeps "sg:<n>:" before the user's part of its name;
+        // its place among the boards gives it its number, slidingOrder)
+        if (sliding::isSliding(pa_)) {
+          sliding::setStartGoalUserName(v->get(), name->second);
+        } else {
+          (*v)->setName(name->second);
+        }
       }
       d_.touchAppendedShape();
       const unsigned int place = pa_.addShape(std::move(*v));
@@ -555,12 +775,71 @@ class Document::MergeApplier {
       // the same cells: A's solutions stay where its hotspot puts them
       (*v)->setHotspot(was.getHx(), was.getHy(), was.getHz());
     }
+    // A sliding board of other cells: the starts and goals of A's problems
+    // on it are noted by cell, each cell staying the one with its
+    // coordinates on the board as replaced.
+    const bool slides = sliding::isSliding(pa_) && data.contentDiffers;
+    std::optional<sliding::BoardEdit> refit;
+    if (slides && sliding::isStartGoalShape(&was)) {
+      const std::unique_ptr<Voxel> tagged = was.clone();
+      refit = sliding::beginBoardEdit(pa_, data.placeA, *tagged);
+      for (const unsigned int cell : refit->cells) {
+        unsigned int x = 0;
+        unsigned int y = 0;
+        unsigned int z = 0;
+        refit->moved.emplace_back();
+        if (was.indexToXYZ(cell, &x, &y, &z) && x < (*v)->getX() && y < (*v)->getY() &&
+            z < (*v)->getZ()) {
+          refit->moved.back().push_back((*v)->getIndex(x, y, z));
+        }
+      }
+    }
     d_.touchShape(data.placeA);
     (void)pa_.replaceShape(data.placeA, std::move(*v));
     takenShapes_.emplace_back(data.placeA, data.placeB);
     changedShapes_.insert(data.placeA);
     what_ |= kChangeShapes;
     outcome_.replaced.shapes++;
+    if (refit) {
+      // those that still fit stay, the others go (as the dry run said)
+      const std::vector<unsigned int> lost = sliding::applyBoardEdit(pa_, *refit);
+      if (!lost.empty()) {
+        std::string pieces;
+        for (const unsigned int piece : lost) {
+          pieces += (pieces.empty() ? "" : ", ") + sliding::shapeLabel(pa_, piece);
+        }
+        outcome_.notes.push_back(item.subject + ": the starts and goals of " + pieces +
+                                 " did not fit the board as replaced and were removed");
+      }
+      what_ |= kChangeProblems;
+    } else if (slides) {
+      // A piece of other cells: the starts and goals of it that are not the
+      // piece as it is now go, as after an edit of the piece; none but
+      // those the list named (MergeItemData::unmarks).
+      std::vector<SlideMarks> marks;
+      marks.reserve(problemsA_);
+      for (unsigned int p = 0; p < problemsA_; p++) {
+        marks.push_back(pa_.getProblem(p).slideMarks());
+      }
+      (void)sliding::dropChangedStamps(pa_, data.placeA);
+      std::set<unsigned int> named;
+      for (const std::uint32_t user : data.unmarks) {
+        named.insert(plan_.data[user].placeA);
+      }
+      for (unsigned int p = 0; p < problemsA_; p++) {
+        if (pa_.getProblem(p).slideMarks() == marks[p]) {
+          continue;
+        }
+        if (!named.contains(p)) {
+          return notApplied(problemWords(p) + " would lose starts or goals of " + item.subject +
+                            " that the list did not name");
+        }
+        outcome_.notes.push_back(problemWords(p) + ": its starts and goals of " + item.subject +
+                                 " were removed (they are not the piece as " + plan_.otherName +
+                                 " has it)");
+        what_ |= kChangeProblems;
+      }
+    }
     if (differs) {
       // A's problems that use it were solved for the shape as it was: their
       // solutions stay, their counts go (the preview said so)
@@ -586,10 +865,42 @@ class Document::MergeApplier {
   // ---- rod sets ----
 
   void rodSetItem(const MergeItem& item) {
-    if (!adds(item)) {
-      return;  // (one replaced: the plan's stage 4, refused in laterStage)
-    }
     const MergeItemData& data = plan_.data[item.key];
+    if (choice(item) == MergeChoice::TakeB) {
+      // in place: its name and its rules
+      stacking::RodSet& mine = pa_.getRodSet(data.placeA);
+      const stacking::RodSet& theirs = pb_.getRodSet(data.placeB);
+      stacking::RodSet renamed = mine;
+      renamed.name = theirs.name;
+      const bool rules = !(renamed == theirs);
+      mine = theirs;
+      takenRodSets_.emplace_back(data.placeA, data.placeB);
+      what_ |= kChangeRodSets;
+      outcome_.replaced.rodSets++;
+      if (!rules) {
+        return;
+      }
+      // A's problems on it were solved under the rules as they were: their
+      // stacks get the rods of the new ones (none is lost: a rod past the
+      // count stays while it holds discs), their solutions stay, their
+      // counts go (the preview said so)
+      for (unsigned int p = 0; p < problemsA_; p++) {
+        Problem& problem = pa_.getProblem(p);
+        if (!problem.rodSetValid(pa_) || problem.getRodSetId() != data.placeA) {
+          continue;
+        }
+        d_.endSession(p);
+        d_.touchProblem(p);
+        stacking::syncMaps(pa_, problem);
+        problem.definitionChanged();
+        changedProblems_.insert(p);
+        what_ |= kChangeProblems | kChangeSolutions;
+      }
+      return;
+    }
+    if (!adds(item)) {
+      return;
+    }
     stacking::RodSet rodSet = pb_.getRodSet(data.placeB);
     if (const auto name = preview_.names.find(item.key); name != preview_.names.end()) {
       rodSet.name = name->second;
@@ -811,6 +1122,9 @@ class Document::MergeApplier {
     if (results) {
       A.takeResultsFrom(B);
       moveResults(A, rebaser, item.subject);
+      if (A.getSolveState() == ProblemState::Solving) {
+        pausedFromB_.emplace_back(p, q);
+      }
     }
     if (added != 0 || !fuller.empty() || results) {
       A.setSolutionsWithRotations(only ? B.getSolutionsWithRotations()
@@ -917,6 +1231,9 @@ class Document::MergeApplier {
     if (const auto name = preview_.names.find(item.key); name != preview_.names.end()) {
       problem->setName(name->second);
     }
+    if (problem->getSolveState() == ProblemState::Solving) {
+      pausedFromB_.emplace_back(place, q);
+    }
     // (the game the file has of it: none, the file does not have it yet)
     problem->setPlayState({});
     d_.touchAppendedProblem();
@@ -964,6 +1281,9 @@ class Document::MergeApplier {
       problem->setSolverOptions(A.getSolverOptions());
     }
     problem->setPlayState(A.getPlayState());
+    if (problem->getSolveState() == ProblemState::Solving) {
+      pausedFromB_.emplace_back(p, q);
+    }
     const std::size_t removed = A.getNumberOfSavedSolutions();
     d_.touchProblem(p);
     d_.endSession(p);
@@ -1207,8 +1527,18 @@ class Document::MergeApplier {
   std::uint32_t what_ = 0;
   MergeOutcome outcome_;
 
+  // sliding: shapes or problems come or change, so the puzzle is put in
+  // order afterwards (slidingPlaces); the shapes moved in the list
+  bool slidingSync_ = false;
+  bool listsMoved_ = false;
+  // the paused sliding and stacking problems: A's, with the names of their
+  // searches before the merge; those whose position came from B's (A's, B's)
+  std::map<unsigned int, std::uint64_t> pausedNames_;
+  std::vector<std::pair<unsigned int, unsigned int>> pausedFromB_;
+
   // what verify() checks
   std::vector<std::pair<unsigned int, unsigned int>> takenShapes_;  // (A's place, B's)
+  std::vector<std::pair<unsigned int, unsigned int>> takenRodSets_;  // (A's place, B's)
   std::vector<Taken> takenProblems_;
   // by (A's problem, B's): each solution taken (its id in A) and its key in B
   std::map<std::pair<unsigned int, unsigned int>, std::vector<std::pair<std::uint64_t, MergeKey>>>
