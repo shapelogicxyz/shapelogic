@@ -697,6 +697,8 @@ Files in `web/src/renderer/shell/`:
 - `layout.{ts,css}`: the rail, cards, 3D focus, layouts per workspace; `setWorkspaceShown`.
 - `log-export.ts`, `log-files.{ts,css}`, `log-rows.ts`: the Log File Manager: its Export choices, the dialog, its rows.
 - `menus.ts`: `Menus`: the menu state sent to the main process; commands to their handlers.
+- `merge-tree.ts`: `MergeTree`, File ▸ Merge 2 Puzzle Files…'s list as a tree (sections; a problem's solutions, game, settings and paused solve under it; what is the same folded), each item's choice and checkbox, a section's tri-state, the filters, Select all and none over the items shown, the needs only the other file has followed (the rest are the engine's to resolve), the choices sent; the words of a merge made (DOM-free).
+- `merge.{ts,css}`: `Merger`, File ▸ Merge 2 Puzzle Files…: the other file chosen and read (`merge.open`), the list (`merge.plan`, the Play tab's games flushed first) or the refusal, the dialog (the tree and its keys from the one table, the detail pane with a shape's two pictures in the STL dialog's preview, `merge.preview`'s summary asked again after each change), Merge (`merge.apply` with the choices the preview resolved, its revision waited for), `merge.close` however it ends; `MergeHost.merged` is where the Play tab hears of the games merged (stage 8).
 - `new-grid-images/`: File ▸ New's example pictures.
 - `new-grids.ts`: what File ▸ New says about each grid (`NewKind`).
 - `paths.ts`: `baseName`, `puzzleStem`: file names as the dialogs show and propose them (DOM-free).
@@ -864,7 +866,7 @@ Rules (AGENTS.md's; decisions 0012, 0013, 0034, 0036, 0043, 0051, 0057):
 - The Play tab's games (0039, amended): the engine holds each one's latest
   copy, sent whole and coalesced (`play/game-sender.ts`), flushed
   (`Store.playSource.flush()`) before a save, the Unsaved changes question
-  (2 s at most) and the rescue write; a send is no edit. `Store.unsaved` is `dirty` or
+  (2 s at most), the rescue write, and a merge's list and the merge (2 s at most); a send is no edit. `Store.unsaved` is `dirty` or
   `playUnsaved`, and the rescue copy follows it.
 - The version is the git tag's (`tools/project-version.ts` and
   `cmake/ProjectVersion.cmake`, one rule; `__SL_VERSION__`): the app's,

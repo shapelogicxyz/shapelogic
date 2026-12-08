@@ -1,0 +1,40 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* merge.ts's rules: File ▸ Merge 2 Puzzle Files…'s dialog, after styles.css (its tokens, the shared controls, the layout), so at equal specificity these win. The bar of filters, the tree (a row: its twisty, checkbox, subject, words and menu of choices; rows of an item's parts indented; context rows dimmed), the detail pane with a shape's two pictures, the summary. Compact, as styles.css. */
+#mergeFiles .cfm.wide{width:min(980px,calc(100% - 48px))}
+.mg-bar{display:flex;align-items:center;gap:8px;margin:0 0 8px;flex-wrap:wrap}
+.mg-bar .seg{display:inline-flex}
+.mg-bar .seg button{flex:none}
+.mg-sp{flex:1}
+.mg-tree{height:calc(12 * (26px + var(--fh)) + 6px);flex:none;overflow:auto;border:1px solid var(--line2);border-radius:8px;background:var(--panel2);padding:2px}
+.mg-tree:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.mg-row{display:flex;align-items:center;gap:6px;min-height:calc(26px + var(--fh));box-sizing:border-box;padding:0 8px;border-radius:6px;cursor:default;user-select:none;font-size:calc(13px + var(--fs))}
+.mg-row:hover{background:var(--accentSoft)}
+.mg-row.cur{background:var(--accentSoft);box-shadow:inset 0 0 0 1px var(--accent)}
+.mg-row[data-level="2"]{padding-left:26px}
+.mg-row[data-level="3"]{padding-left:48px}
+.mg-row[data-level="4"]{padding-left:70px}
+.mg-row[data-kind="section"]{font-weight:600}
+.mg-row.ctx .mg-t,.mg-row.ctx .mg-d{opacity:.6}
+.mg-row[data-status="equal"] .mg-d,.mg-row[data-status="onlyA"] .mg-d{color:var(--muted)}
+.mg-row[data-status="different"] .mg-t::after{content:" ◐";color:var(--warn)}
+.mg-twisty{width:12px;flex:none;color:var(--muted);cursor:pointer;text-align:center}
+.mg-check{margin:0;flex:none;cursor:pointer}
+.mg-nocheck{width:13px;flex:none}
+.mg-t{flex:none;max-width:40%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mg-d{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text)}
+.mg-row[data-kind="section"] .mg-d,.mg-row[data-kind="same"] .mg-d{font-weight:400;color:var(--muted)}
+.mg-pulled{color:var(--accent)}
+.mg-warn{color:var(--warn)}
+.mg-choice{flex:none;max-width:220px;font-size:calc(12px + var(--fs))}
+.mg-none{padding:18px 12px;color:var(--muted);text-align:center}
+.mg-detail{min-height:150px;max-height:260px;overflow:auto;border-top:1px solid var(--line);margin-top:10px;padding-top:8px;font-size:calc(13px + var(--fs))}
+.mg-detail h4{margin:0 0 4px;font-size:calc(14px + var(--fs));overflow-wrap:anywhere}
+.cfm .cb .mg-detail p{margin:0 0 5px;line-height:1.4;user-select:text}
+.cfm .cb .mg-detail p.mg-warning{color:var(--warn)}
+.mg-pics{display:flex;gap:12px}
+.mg-pics figure{margin:0;display:flex;flex-direction:column;align-items:center;gap:2px}
+.mg-pics figure[hidden]{display:none}
+.mg-pic{width:180px;height:130px;border:1px solid var(--line);border-radius:6px;cursor:grab}
+.mg-pics figcaption{font-size:calc(11.5px + var(--fs));color:var(--muted)}
+.cfm .cb p.mg-sum{margin:8px 0 2px;font-weight:600}
+.mg-more{margin:0 0 4px;padding-left:18px;font-size:calc(12px + var(--fs));color:var(--muted)}

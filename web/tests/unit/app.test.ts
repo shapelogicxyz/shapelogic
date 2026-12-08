@@ -548,6 +548,7 @@ describe('the menus', () => {
       'open',
       'save',
       'saveAs',
+      'mergePuzzle',
       'undo',
       'notes',
       'toShapes',
@@ -581,6 +582,8 @@ describe('the menus', () => {
     expect(none().get('import.ps3d')?.enabled).toBe(true);
     expect(none().get('import.scad')?.enabled).toBe(true);
     expect(none().get('convertGrid')?.enabled).toBe(false);
+    // a merge goes into the open puzzle: none open, none to merge into
+    expect(none().get('mergePuzzle')?.enabled).toBe(false);
     expect(none().get('export.image')?.enabled).toBe(false);
     expect(items.get('undo')?.label).toBe('Undo Rename shape');
     // nothing open: only New, Open and the like
@@ -592,6 +595,7 @@ describe('the menus', () => {
     );
     expect(solving.get('toShapes')?.enabled).toBe(false);
     expect(solving.get('convertGrid')?.enabled).toBe(false);
+    expect(solving.get('mergePuzzle')?.enabled).toBe(false);
     expect(solving.get('exportPaused')?.enabled).toBe(false);
     const paused = commandItems(build({ ...state, paused: true }, 'darwin').template);
     expect(paused.get('exportPaused')?.enabled).toBe(true);

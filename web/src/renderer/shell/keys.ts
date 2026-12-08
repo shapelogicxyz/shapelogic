@@ -456,6 +456,26 @@ export const KEY_MAP: readonly KeyRow[] = [
   },
   { group: 'Explorers', keys: 'Esc', does: 'Close the explorer' },
 
+  // the merge dialog's list (shell/merge.ts) takes the actions of the rows above
+  {
+    group: 'Merge 2 Puzzle Files',
+    sub: 'File menu; focus in the list of what differs',
+    keys: '↑ / ↓ · Home / End',
+    does: 'Previous / next row · the first / last row',
+  },
+  {
+    group: 'Merge 2 Puzzle Files',
+    keys: '← / →',
+    does: 'Close the row, or go to the one it is under / open the row',
+  },
+  {
+    group: 'Merge 2 Puzzle Files',
+    keys: 'Space',
+    does: 'Take the row’s item from the other file, or not (a section: every item it shows)',
+  },
+  { group: 'Merge 2 Puzzle Files', keys: 'Enter', does: 'Merge as chosen' },
+  { group: 'Merge 2 Puzzle Files', keys: 'Esc', does: 'Cancel: nothing is merged' },
+
   { group: 'Dialogs and menus', keys: 'Esc', does: 'Close the dialog or menu' },
   { group: 'Dialogs and menus', keys: 'Enter', does: 'Commit an inline rename or a number field' },
   { group: 'Dialogs and menus', keys: 'Space / Enter', does: 'Toggle the focused switch' },
