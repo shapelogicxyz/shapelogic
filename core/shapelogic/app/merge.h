@@ -27,8 +27,9 @@
 /// - rod sets by their rules, then those left at the same place;
 /// - the problems left by equal definition (problemDefinitionText over the
 ///   matched shapes), then by the same name and place;
-/// - for each matched problem its solutions (solutionKeys), its game, its
-///   stored Solver settings and its paused solve; and the notes.
+/// - for each matched problem its solutions (by their keys, SolutionKeyer:
+///   what the solver tells apart, the merge does), its game, its stored
+///   Solver settings and its paused solve; and the notes.
 ///
 /// A problem's definition counts as the same in both puzzles when its text
 /// is equal and every shape it names is matched with one of equal content:
@@ -89,7 +90,9 @@ struct MergeSolutionCounts {
   std::uint64_t onlyA = 0;
   std::uint64_t onlyB = 0;
   std::uint64_t common = 0;
-  /// Solutions of B that no longer fit their pieces (stage 2).
+  /// The saved solutions of B that no longer fit their pieces
+  /// (SolutionKeyer::fits): found before the pieces were changed, whether
+  /// A has them or not. A merge takes them as they are.
   std::uint64_t staleB = 0;
   bool operator==(const MergeSolutionCounts&) const = default;
 };
@@ -153,10 +156,14 @@ struct MergeItemData {
 };
 
 /// The saved solutions of a matched problem with the same definition in
-/// both puzzles: their keys (solutionKeys), each side's sorted, for the
+/// both puzzles: their keys (SolutionKeyer), each side's sorted, for the
 /// union a merge makes.
 struct MergeSolutionKeys {
   std::uint32_t item = 0;  ///< the solutions item
+  /// What the keys take for one solution: what both problems' solves do
+  /// (commonSymmetry of what their lists bear out, savedSolutionKeys). A
+  /// merge keys what it takes over by the same.
+  SolutionSymmetry symmetry;
   std::vector<MergeKey> a;
   std::vector<MergeKey> b;
 };

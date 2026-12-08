@@ -253,6 +253,40 @@ can sit in the same cells under two transformations. Keys are 128-bit
 hashes of the canonical form, kept per problem as a sorted vector (10,000
 solutions: 160 KB).
 
+**As built (stage 2)**, where it says more than the above:
+
+- A piece's form is its cells and its **look** (the smallest transformation
+  that looks the same, `Voxel::normalizeTransformation`): a piece with cells
+  of two colors turned onto the same cells is another solution, as the
+  solver places it both ways.
+- The mirror twins are asked as the assemblers ask them:
+  `mirrorPairs(puzzle, problem, ranges)`, `ranges` true when a part's fewest
+  and most pieces differ (assembler 1 then drops mirror images even where a
+  piece has no twin), and only where the result mirrors onto itself. A
+  Tilted Square problem with `flipPieces` stored off is solved with limits
+  on the orientations, without the rotation check: no symmetry there.
+  `deepSymmetry` (the solver's `complete`) is not followed: it drops more,
+  so the key never joins what such a solve kept apart.
+- **What a saved list bears out** (`savedSolutionKeys`): a solve keeps one
+  solution of each kind it tells apart, so a list that holds a solution and
+  its mirror image was made with mirror images kept, and one that holds
+  rotated copies with rotations kept, whatever the stored settings say (a
+  file of the original and one the command line solved store none; the
+  fixture `SolidSixPieceBurrs.xmpuzzle` is such a file: 314 solutions saved
+  with mirror images kept, 179 without). The solutions of two problems are
+  compared under what both lists bear out (`commonSymmetry`,
+  `MergeSolutionKeys::symmetry`), so a merge never thins a list.
+- The states of a take-apart and of a path are places of the pieces'
+  hotspots too (not steps from the assembly), so the path key takes each
+  state's place through the piece's cells there, and the rebasing
+  (`SolutionRebaser`) moves the states' places with the placements. A
+  stacking disc is placed by its center wherever its shape's hotspot is
+  (`stacking::ensureHotspot`), so stacking solutions need no rebasing.
+- A solution "no longer fits" (`SolutionKeyer::fits`, `staleB`) when it has
+  not one placement for each piece, a part has fewer pieces placed than its
+  fewest, a piece lies off the result's cells or on another piece's, or (but
+  on a sliding board) a cell the result must have filled stays empty.
+
 ### The game
 
 Per matched problem: the two `<play>` texts, as bytes. Equal: `equal`.
@@ -788,7 +822,7 @@ stage that wrote the code at issue, never to the auditor or the writer.
 - [x] Stage 0b: the worktree (`feature/merge-files`), from main — Opus 5.5, low (from main at 2330008; Resume work kept as tmp/resume-dialog-uncommitted.patch, its worktree removed)
 - [x] Stage L: identity recorded in files (optional; open point 5) — Opus 5.5, high (built 2026-12-08: shape uids and `was` on shapes and problems, decision 0044 amended; the [merge] cases in test_puzzle_file.cpp and, for the document's saves, test_unsaved_changes.cpp)
 - [x] Stage 1: matching and the plan (core) — Fable 5.2, high (built 2026-12-08: `app/merge.{h,cpp}`, `app/merge_keys.{h,cpp}`, `io::problemDefinitionText`; a shape's uid counts as identity unless both uids are only the hash of place and element, `io::placeMadeShapeUid`; a problem's definition is the same when its text is and its shapes' cells are, a rename aside; the solution key is the stand-in of raw placements; tests in test_merge_plan.cpp)
-- [ ] Stage 2: the solution key (core) — Fable 5.2, xhigh
+- [x] Stage 2: the solution key (core) — Fable 5.2, xhigh (built 2026-12-08: `SolutionKeyer`, `solutionSymmetry`, `savedSolutionKeys`, `commonSymmetry` and `SolutionRebaser` in `app/merge_keys.{h,cpp}`; see "As built" under "Solutions: the key"; `staleB` filled; 10,000 solutions of the six-piece burrs keyed in 53 ms and the list of two such copies made in 110 ms, release; tests in test_merge_keys.cpp)
 - [ ] Stage 3: applying the merge, one undo step (core) — Fable 5.2, high
 - [ ] Stage 4: sliding, stacking and Tilted Square (core) — Fable 5.2, high
 - [ ] Audit A: stages L to 4 — Fable 5.2, a fresh agent, xhigh

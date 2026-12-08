@@ -1262,10 +1262,19 @@ class Planner {
           detail + ": the problem differs, so they stay with the problem they were found for";
       return;
     }
+    // By what both solves take for one solution: a copy either of them
+    // kept apart stays apart.
     MergeSolutionKeys keys;
     keys.item = key;
-    keys.a = solutionKeys(pa_, A);
-    keys.b = solutionKeys(pb_, B);
+    std::uint64_t stale = 0;
+    {
+      const SavedSolutionKeys here = savedSolutionKeys(pa_, A);
+      const SavedSolutionKeys there = savedSolutionKeys(pb_, B);
+      keys.symmetry = commonSymmetry(here.symmetry, there.symmetry);
+      keys.a = here.under(keys.symmetry);
+      keys.b = there.under(keys.symmetry);
+      stale = there.stale;
+    }
     const auto unique = [](std::vector<MergeKey>& v) {
       std::sort(v.begin(), v.end());
       v.erase(std::unique(v.begin(), v.end()), v.end());
@@ -1279,6 +1288,7 @@ class Planner {
     counts.common = common.size();
     counts.onlyA = keys.a.size() - common.size();
     counts.onlyB = keys.b.size() - common.size();
+    counts.staleB = stale;
     plan_.items[key].solutions = counts;
 
     const bool solvedA = A.getSolveState() == ProblemState::Solved;
@@ -1302,6 +1312,12 @@ class Planner {
       }
       if (solvedA != solvedB) {
         detail += solvedB ? "; solved there, not here" : "; solved here, not there";
+      }
+      // a solution found for pieces that were changed since: kept as it
+      // is, and said
+      if (stale != 0) {
+        detail += "; " + number(stale) + " there no longer " +
+                  (stale == 1 ? "fits its pieces" : "fit their pieces");
       }
     }
     item.detail = std::move(detail);
