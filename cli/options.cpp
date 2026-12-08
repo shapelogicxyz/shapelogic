@@ -104,6 +104,15 @@ void usage(HelpKind kind) {
       "    --keep-mirrors        keep mirrored solutions\n"
       "    --keep-rotations      keep rotated solutions\n"
       "    --drop-disassemblies  keep only the levels of each take-apart, not its moves\n"
+      "  --merge B.xmpuzzle [--out C.xmpuzzle] [--prefer a|b] [--solutions union|a|b]\n"
+      "          list what differs between the file (A) and B, and what a merge of B\n"
+      "          into A does with each difference (with --json as JSON); with --out,\n"
+      "          merge and write the result to C (never A or B). By default the parts\n"
+      "          only B has are added, the solutions of a problem both have united,\n"
+      "          and A's version kept of every part both have but differently:\n"
+      "    --prefer b            take B's version of those instead (a: A's, the default)\n"
+      "    --solutions union|a|b the solutions of a problem both have: both (the\n"
+      "                          default), A's only, or B's only\n"
       "  --version\n"
       "          print the version\n",
       stdout);
@@ -589,6 +598,27 @@ std::optional<int> parseArgs(int argc, char** argv, Options& o) {
         return kExitUsage;
       }
       o.saveTo = argv[++i];
+    } else if (a == "--merge" || a == "--out") {
+      if (!hasValue) {
+        std::fprintf(stderr, "shapelogic_cli: %s requires a puzzle file\n", argv[i]);
+        return kExitUsage;
+      }
+      (a == "--merge" ? o.mergeFrom : o.mergeOut) = argv[++i];
+    } else if (a == "--prefer") {
+      const std::string_view v = hasValue ? argv[i + 1] : "";
+      if (v != "a" && v != "b") {
+        std::fputs("shapelogic_cli: --prefer takes a or b\n", stderr);
+        return kExitUsage;
+      }
+      o.preferB = v == "b";
+      i++;
+    } else if (a == "--solutions") {
+      const std::string_view v = hasValue ? argv[i + 1] : "";
+      if (v != "union" && v != "a" && v != "b") {
+        std::fputs("shapelogic_cli: --solutions takes union, a or b\n", stderr);
+        return kExitUsage;
+      }
+      o.mergeSolutions = argv[++i];
     } else if (a == "--restart") {
       o.restart = true;
     } else if (a == "--count-only") {
@@ -897,6 +927,31 @@ std::optional<int> parseArgs(int argc, char** argv, Options& o) {
   if (o.file == nullptr) {
     usage();
     return kExitNoFile;
+  }
+
+  if (o.mergeFrom == nullptr) {
+    for (int i = 1; i < argc; i++) {
+      const std::string_view a = argv[i];
+      if (a == "--out" || a == "--prefer" || a == "--solutions") {
+        std::fprintf(stderr, "shapelogic_cli: %s goes with --merge\n", argv[i]);
+        return kExitUsage;
+      }
+    }
+  } else {
+    // the merge's own options and --json, nothing of a solve
+    for (int i = 1; i < argc; i++) {
+      const std::string_view a = argv[i];
+      if (a == "--merge" || a == "--out" || a == "--prefer" || a == "--solutions") {
+        i++;
+      } else if (a.size() > 1 && a[0] == '-' && a != "--json") {
+        std::fprintf(stderr,
+                     "shapelogic_cli: --merge takes only --out, --prefer, --solutions and --json, "
+                     "not %s\n",
+                     argv[i]);
+        return kExitUsage;
+      }
+    }
+    return std::nullopt;
   }
 
   if (o.json && (o.ask != Ask::None || !o.assemble || o.allProblems || o.printDisassembly ||

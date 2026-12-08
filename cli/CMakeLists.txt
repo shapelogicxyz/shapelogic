@@ -1,4 +1,4 @@
-add_executable(shapelogic_cli main.cpp options.cpp text_print.cpp)
+add_executable(shapelogic_cli main.cpp merge_report.cpp options.cpp text_print.cpp)
 target_link_libraries(shapelogic_cli PRIVATE sl_core)
 sl_set_warnings(shapelogic_cli)
 
