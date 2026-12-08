@@ -166,6 +166,21 @@ keys work while the explorer has the keyboard focus.
 | Movements: the first move that takes a piece that way | `Alt`+drag the piece in the 3D view (`⌥`+drag on a Mac) |
 | Close the explorer | `Esc` |
 
+## Merge 2 Puzzle Files
+
+These keys work in **File ▸ Merge 2 Puzzle Files…** while the list of what
+differs has the keyboard focus (see
+[Merging Puzzle Files](/docs/merging-files/)).
+
+| Action | Keys |
+|---|---|
+| Previous / next row | `↑` / `↓` |
+| The first / last row | `Home` / `End` |
+| Close the row, or go to the one it is under / open the row | `←` / `→` |
+| Take the row's item from the other file, or not (a section: every item it shows) | `Space` |
+| Merge as chosen | `Enter` (`Return` on a Mac) |
+| Cancel: nothing is merged | `Esc` |
+
 ## Dialogs and menus
 
 | Action | Keys |

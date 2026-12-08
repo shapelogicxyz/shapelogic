@@ -113,7 +113,7 @@ shapelogic_cli [options] file [options]
   tetrahedra-octahedra, hexagonal prisms and cairo prisms. Options that don't apply to the file's type are refused
   with a message, not ignored.
 
-The tool has four modes. Which one runs depends on the options:
+The tool has five modes. Which one runs depends on the options:
 
 | Mode | Chosen by | What it does |
 |---|---|---|
@@ -121,6 +121,7 @@ The tool has four modes. Which one runs depends on the options:
 | [Solve and save](#--save-solve-and-write-the-solved-file) | `--save FILE` | Solves as the app does, keeps the best solutions, and writes the solved puzzle to `FILE`. |
 | [Retake](#-x-take-the-saved-solutions-apart-again) | `-x` | Takes apart again the solutions already saved in the file. |
 | [Ask](#-a-read-information-from-the-file) | `-a s0`, `-a s1`, `-a c` | Prints the saved solutions or the comment, without solving. |
+| [Merge](#--merge-merge-two-puzzle-files) | `--merge B` | Lists what differs between the file and `B`, and with `--out` writes the two merged into a new file. Nothing is solved. |
 
 ## Options at a glance
 
@@ -144,6 +145,7 @@ The tool has four modes. Which one runs depends on the options:
 | `--json` | Print one JSON object with the result. Implies `-d -q -r`. |
 | `--progress` | Print a progress line to stderr once a second. |
 | `--save FILE` | Solve as the app does and write the solved puzzle to `FILE`. |
+| `--merge B` | Merge the puzzle file `B` into the file: the list of differences, and with `--out C` the merged puzzle written to `C`. |
 | `-h`, `--help [TYPE]` | Show the help; with `brick`, `sliding` or `stacking`, also that type's options. |
 | `--version` | Print the version. |
 
@@ -1271,6 +1273,74 @@ problem 0
 A shape that appears twice was used twice. Stacking problems have no result
 shape, so `-a s1` draws nothing for them.
 
+## `--merge`: merge two puzzle files
+
+```sh
+# What differs, and what a merge would do (the dry run: nothing is written)
+shapelogic_cli --merge Bob.xmpuzzle Heart.xmpuzzle
+
+# Merge Bob.xmpuzzle into Heart.xmpuzzle and write the result to a new file
+shapelogic_cli --merge Bob.xmpuzzle --out Combined.xmpuzzle Heart.xmpuzzle
+```
+
+`--merge B` does what the app's **File ▸ Merge 2 Puzzle Files…** does (see
+[Merging Puzzle Files](/docs/merging-files/)): it matches the parts of the
+file (A) with those of `B`, lists what differs, and merges `B` into A
+with the same defaults. Both files are only read.
+
+- **Without `--out`** it is a dry run: the list and the summary line, and
+  nothing is written.
+- **`--out C`** merges and writes the result to `C`. `C` may not be A or
+  `B`: the inputs are never overwritten.
+
+By default the parts only `B` has are added, the solutions of a problem
+both have are united, and A's version is kept of every part both have but
+differently. Two options change that:
+
+| Option | Meaning |
+|---|---|
+| `--prefer a` | Keep A's version of each part both have but differently. The default. |
+| `--prefer b` | Take `B`'s version of those instead. The solutions are left to `--solutions`, so `--prefer b` drops none. |
+| `--solutions union` | The solutions of a problem both have: those of both, each once. The default. |
+| `--solutions a` | Only A's: `B`'s solutions of a problem both have are not added, even where only `B` solved it. A problem only `B` has still comes with its solutions. |
+| `--solutions b` | `B`'s solutions of a problem both have, in place of A's. |
+| `--json` | The list, the dry run and (with `--out`) what the merge did, as one JSON object in the fields of the app's engine. |
+
+The report, for two copies of a puzzle where `B` renamed a shape, solved
+the second problem and added a third:
+
+```text
+Merge “Bob.xmpuzzle” into “Heart.xmpuzzle”
+
+Shapes
+  equal      Shape “Result”
+  different  Shape “Cage”: renamed: “Cage” here, “Box” there -> keepA [or takeB, keepBoth]
+  equal      Shape S3
+  …
+
+Problems
+  equal      Problem “Pelikan 1”
+    onlyA      [solutions] Problem “Pelikan 1”: here 1, there none; solved here, not there
+  equal      Problem “Pelikan 2”
+    onlyB      [solutions] Problem “Pelikan 2”: here none, there 1; solved there, not here -> add [or skip]
+  onlyB      Problem “Pelikan grouped”: 7 pieces, no solutions -> add [or skip]
+
+Notes
+  equal      Notes: the same
+
+Adds 1 problem, 1 solution; leaves 1 difference as it is.
+```
+
+Each line is a part: `equal` (the same in both), `different`, `onlyA` (only
+in the file) or `onlyB` (only in `B`), the words of the difference, and
+after `->` what the merge does with it and the other choices. With `--out`
+the report ends with `Written to Combined.xmpuzzle.`, after any notes of
+the merge (a paused search that Continue will start over, say).
+
+Two puzzles on different grids, or Tilted Square puzzles with different
+trays, cannot be merged: the reason goes to stderr and the exit code is
+`1`.
+
 ## Reading the drawings
 
 The drawings (from a solve without `-q`, and from `-s`, `-p` and `-a s1`) are
@@ -1307,8 +1377,8 @@ to move out.
 | Code | Meaning |
 |---|---|
 | `0` | Success. This includes a solve with 0 solutions, and, outside `--json`, a puzzle that cannot be set up (the reason is printed on stdout). |
-| `1` | No file was given. With `--json`, the puzzle cannot be set up or solved. A search stopped before its end, or the solver failed with `--save`. |
-| `2` | A usage error: an unknown or misplaced option, a missing value, options that don't go together or don't apply to the file's puzzle type, a problem number that doesn't exist, or a file that can't be read or written. |
+| `1` | No file was given. With `--json`, the puzzle cannot be set up or solved. A search stopped before its end, or the solver failed with `--save`. With `--merge`, the two puzzles cannot be merged (other grids or trays), or the merged file could not be written. |
+| `2` | A usage error: an unknown or misplaced option, a missing value, options that don't go together or don't apply to the file's puzzle type, a problem number that doesn't exist, a file that can't be read or written, or `--out` naming one of the files merged. |
 | `130` | A second Ctrl-C during a Panex search quit at once. |
 
 Messages about usage errors go to stderr and start with `shapelogic_cli:`.

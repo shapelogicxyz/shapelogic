@@ -115,6 +115,7 @@ export default defineConfig({
             { label: 'Keyboard Shortcuts', slug: 'docs/keyboard-shortcuts' },
             { label: 'Imports', slug: 'docs/imports' },
             { label: 'Exports', slug: 'docs/exports' },
+            { label: 'Merging Puzzle Files', slug: 'docs/merging-files' },
           ],
         },
         {

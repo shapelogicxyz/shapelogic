@@ -2,14 +2,16 @@
 //
 // The screenshots of the user guide's reference pages (the 3D Model Viewer,
 // the Shapes, Puzzle, Solver and Play tabs, color restrictions, piece
-// rotations, imports and exports, keyboard shortcuts, solve notation):
+// rotations, imports and exports, keyboard shortcuts, solve notation,
+// merging puzzle files):
 // whole-window shots and crops of single cards, toolbars and menus, so a
 // page can show the button it talks about. Written to
 // site/src/assets/screens/guide. Not a test of the app: run it with the
 // other guide screenshots (`just docs-screenshots`) when the UI changes.
 
-import { mkdirSync } from 'node:fs';
-import { basename, resolve } from 'node:path';
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, join, resolve } from 'node:path';
 
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
@@ -17,6 +19,7 @@ import type { Page } from '@playwright/test';
 import { rgbPng } from '../helpers/png.ts';
 
 import {
+  answerDialogs,
   BUILT,
   command,
   display,
@@ -468,5 +471,35 @@ test('the Play tab on a stacking puzzle', async () => {
     await crop(page, STACK, 'play-panex');
   } finally {
     await app.close();
+  }
+});
+
+test('the merge dialog', async () => {
+  // the cube pair of tests/data/merge, copied: the window takes the file it opens
+  const dir = mkdtempSync(join(tmpdir(), 'sl-docs-merge-'));
+  const merge = resolve(ROOT, 'tests/data/merge');
+  const a = join(dir, 'Heart.xmpuzzle');
+  const b = join(dir, 'Bob.xmpuzzle');
+  copyFileSync(join(merge, 'cube_a.xmpuzzle'), a);
+  copyFileSync(join(merge, 'cube_b.xmpuzzle'), b);
+  const app = await launch({ scale: 2 });
+  const { page } = app;
+  try {
+    await openFixture(page, a);
+    await answerDialogs(page, { open: b });
+    await menu(page, 'mergePuzzle');
+    const dlg = page.locator('#mergeFiles');
+    await expect(dlg.locator('.mg-tree')).toBeVisible();
+    await expect(dlg.locator('[data-f="summary"]')).toContainText('Adds 1 problem');
+    // the shape renamed in the other file, its two pictures in the detail
+    await dlg.locator('.mg-row', { hasText: 'Shape “Cage”' }).first().locator('.mg-t').click();
+    await expect(dlg.locator('.mg-detail canvas[data-pic="b"]')).toBeVisible();
+    await page.mouse.move(0, 0);
+    await page.waitForTimeout(800);
+    await crop(page, '#mergeFiles .cfm', 'merge-dialog');
+    await page.click('#mergeFiles [data-x="cancel"]');
+  } finally {
+    await app.close();
+    rmSync(dir, { recursive: true, force: true });
   }
 });

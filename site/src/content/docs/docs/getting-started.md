@@ -188,6 +188,13 @@ puzzle is as it was saved."
 If ShapeLogic stops unexpectedly, the rescue copy it reopens keeps this
 list too, so it still tells what the saved file lacks.
 
+## Two copies of one puzzle
+
+If two people solve different problems of copies of one file, **File ▸
+Merge 2 Puzzle Files…** puts their shapes, problems, solutions and games
+back into one puzzle, one undo step that you check before you save: see
+[Merging Puzzle Files](/docs/merging-files/).
+
 ## Several windows
 
 **File ▸ New Window** (`Shift+Ctrl+N`, `Shift+⌘N` on a Mac) opens another

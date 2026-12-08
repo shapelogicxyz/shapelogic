@@ -8,7 +8,7 @@
 amended 2026-12-08 (below): shapes have uids too, and shapes and problems
 keep the digests of their last saved states (`Voxel::getUid`, `getHistory`,
 `io/puzzle_file_voxel.cpp` `giveShapeUids`, `Document::save`,
-`app::historyDigest`)
+`app::historyDigest`), for the merge of two files (decision 0058)
 
 ## Context
 The user's "1 to 8 Heart" puzzle has three problems; the first two, "Board 1
@@ -126,7 +126,8 @@ stored Solver settings (not its results or game: a solve is no change of
 what the problem is). The histories as last saved are kept by id
 (`Document::savedHistory_`), so an undo or a redo that puts back a part from
 before a save gives it the history the save wrote; a save that fails puts
-the histories back as they were. A later merge reads them: B's current
+the histories back as they were. A later merge reads them (decision 0058
+reads the shape uids today; the histories wait for a three-way merge): B's current
 digest in A's history means only A changed the part since, and the other
 way round; in neither, both did.
 
