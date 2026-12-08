@@ -2138,7 +2138,6 @@ int saveMode(const Options& o, sl::Puzzle& puzzle) {
   return exitCode;
 }
 
-// Everything main does: the arguments, the puzzle file, the mode they ask for.
 // --merge: the list of what differs between the file (A) and B, the dry
 // run of a merge of B into A with the choices the options make, and with
 // --out the merge itself, written there. A and B are only read.
@@ -2146,10 +2145,15 @@ int mergeMode(const Options& o) {
   namespace fs = std::filesystem;
   // never onto either input: the same file by its path, or by what it is
   if (o.mergeOut != nullptr) {
-    std::error_code ec;
+    // (a path that cannot be made canonical, an input in a folder that
+    // cannot be read, is compared by neither: reading it says why)
+    std::error_code outError;
+    const fs::path out = fs::weakly_canonical(o.mergeOut, outError);
     for (const char* input : {o.file, o.mergeFrom}) {
-      if (fs::weakly_canonical(o.mergeOut, ec) == fs::weakly_canonical(input, ec) ||
-          fs::equivalent(o.mergeOut, input, ec)) {
+      std::error_code inError;
+      std::error_code sameError;
+      const fs::path in = fs::weakly_canonical(input, inError);
+      if ((!outError && !inError && out == in) || fs::equivalent(o.mergeOut, input, sameError)) {
         std::fprintf(stderr,
                      "shapelogic_cli: --out names \"%s\", which is merged: the inputs are only "
                      "read, so write the merged puzzle to another file\n",
@@ -2269,6 +2273,7 @@ int mergeMode(const Options& o) {
   return kExitOk;
 }
 
+// Everything main does: the arguments, the puzzle file, the mode they ask for.
 int run(int argc, char** argv) {
   Options o;
   if (const std::optional<int> code = sl::cli::parseArgs(argc, argv, o)) {

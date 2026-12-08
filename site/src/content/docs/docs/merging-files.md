@@ -87,9 +87,14 @@ the same in both is folded into one row.
   puzzle’s**, **Take Bob.xmpuzzle’s**, **Keep both** (the other file's
   shape or problem added beside this one), **Unite** (solutions) or **Join
   both** (the notes).
-- **Select all** takes every item shown from the other file; **Select
-  none** keeps this puzzle's part of every item shown and leaves out what
-  only the other file has.
+- **Select all** takes every item shown from the other file. Under
+  **All** it replaces nothing of this puzzle: it adds what only the other
+  file has, unites the solutions and joins the notes, and a shape, a game
+  or Solver settings that differ keep this puzzle's. To take the other
+  file's versions of those, pick **Take Bob.xmpuzzle’s** in a row's menu,
+  or use Select all under **Different**. A section's checkbox works the
+  same way. **Select none** keeps this puzzle's part of every item shown
+  and leaves out what only the other file has.
 - Below the list, the **detail** of the row you chose: for a shape, a
   picture of it from each file; for solutions, how many are only here,
   only there and in both.

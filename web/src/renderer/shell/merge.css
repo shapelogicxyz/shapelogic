@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* merge.ts's rules: File ▸ Merge 2 Puzzle Files…'s dialog, after styles.css (its tokens, the shared controls, the layout), so at equal specificity these win. The bar of filters, the tree (a row: its twisty, checkbox, subject, words and menu of choices; rows of an item's parts indented; context rows dimmed), the detail pane with a shape's two pictures, the summary. Compact, as styles.css. */
+/* merge.ts's rules: File ▸ Merge 2 Puzzle Files…'s dialog, after styles.css (its tokens, the shared controls, the layout), so at equal specificity these win. The bar of filters, the tree (a row: its twisty, checkbox, subject, words and menu of choices; rows of an item's parts indented; context rows dimmed), the detail pane with a shape's two pictures, the summary. The line saying the list was made again after Merge was refused. Compact, as styles.css. */
 #mergeFiles .cfm.wide{width:min(980px,calc(100% - 48px))}
+.cfm .cb p.mg-again{margin:0 0 8px;color:var(--warn);font-weight:600}
 .mg-bar{display:flex;align-items:center;gap:8px;margin:0 0 8px;flex-wrap:wrap}
 .mg-bar .seg{display:inline-flex}
 .mg-bar .seg button{flex:none}

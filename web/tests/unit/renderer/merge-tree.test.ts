@@ -216,18 +216,24 @@ describe('the merge list', () => {
       10: 'skip',
       11: 'keepA',
     });
-    // on: what keeps this puzzle's part first (unite, add, join), else the other's
+    // on, under All: only what replaces nothing of this puzzle (unite, add,
+    // join); the shape and the game that differ keep this puzzle's
     t.selectAll(true);
     expect(chosen(t)).toEqual({
       0: 'add',
-      2: 'takeB',
+      2: 'keepA',
       4: 'add',
       8: 'union',
-      9: 'takeB',
+      9: 'keepA',
       10: 'add',
       11: 'join',
     });
-    // under a filter, only the items it shows
+    // a replacing choice picked in an item's menu stays
+    t.setChoice(9, 'takeB');
+    t.selectAll(true);
+    expect(t.choiceOf(9)).toBe('takeB');
+    // under a filter, only the items it shows, the other file's taken where
+    // nothing else takes it (Different: what replaces this puzzle's too)
     t.selectAll(false);
     t.filter = 'different';
     t.selectAll(true);
@@ -244,13 +250,22 @@ describe('the merge list', () => {
 
   it('turns a section’s items over together: all on, then all off', () => {
     const t = new MergeTree(plan());
+    t.selectAll(false);
+    // on, under All: what replaces nothing (the shape only there), the
+    // shape that differs keeps this puzzle's
     t.toggle('s:shapes');
-    expect(chosen(t)).toMatchObject({ 2: 'takeB', 4: 'add' });
-    expect(t.rows().find((r) => r.id === 's:shapes')?.check).toBe('on');
+    expect(chosen(t)).toMatchObject({ 2: 'keepA', 4: 'add' });
+    expect(t.rows().find((r) => r.id === 's:shapes')?.check).toBe('mixed');
+    // all that could be turned on is: off
     t.toggle('s:shapes');
     // off: Rook left out takes the problem that needs it along
     expect(chosen(t)).toMatchObject({ 2: 'keepA', 4: 'skip', 10: 'skip' });
     expect(t.rows().find((r) => r.id === 's:shapes')?.check).toBe('off');
+    // under Different, the section on takes the other file's shape
+    t.filter = 'different';
+    t.toggle('s:shapes');
+    expect(chosen(t)).toMatchObject({ 2: 'takeB', 4: 'skip' });
+    t.filter = 'all';
     // an item's own toggle
     t.toggle('i:9');
     expect(t.choiceOf(9)).toBe('takeB');

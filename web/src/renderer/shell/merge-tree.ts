@@ -7,7 +7,8 @@
 // solve); each item's choice, a checkbox over it (on: something of the
 // other file is taken; off: this puzzle's stays, or the item is left out)
 // and the tri-state of a section; the filters, Select all and Select none
-// over the items shown; the needs followed as the list gives them (an item
+// over the items shown (on the All filter, Select all replaces nothing of
+// this puzzle); the needs followed as the list gives them (an item
 // taken takes what it needs and that only the other file has; such a need
 // left out leaves out the items that need it); and the choices sent to
 // merge.preview and merge.apply. The engine words every subject and
@@ -132,6 +133,15 @@ const OFF: ReadonlySet<MergeChoice> = new Set<MergeChoice>(['keepA', 'skip']);
  */
 const ON_ORDER: readonly MergeChoice[] = ['union', 'add', 'join', 'takeB', 'keepBoth'];
 
+/**
+ * The choices that replace nothing of this puzzle: all that Select all and
+ * a section's checkbox turn on under the All filter (nothing is lost by
+ * default, and a click meant as "everything back" must not replace this
+ * puzzle's shapes, games or settings). Replacing is an item's menu, or
+ * Select all under another filter (Different).
+ */
+const KEEPING: readonly MergeChoice[] = ['union', 'add', 'join'];
+
 /** A row of the list as shown: a section, an item, or the fold of a section's items that are the same. */
 export interface MergeRow {
   kind: 'section' | 'item' | 'same';
@@ -252,7 +262,43 @@ export class MergeTree {
     }
   }
 
-  /** A row's checkbox clicked (Space on it): an item turned over; a section's items shown all on, or all off when they were. */
+  /**
+   * Turns many items on or off at once (Select all, a section's checkbox):
+   * as setOn, but under the All filter an item is turned on only with a
+   * choice that replaces nothing of this puzzle (KEEPING); one with none is
+   * left as it is.
+   */
+  private setManyOn(items: readonly MergeItem[], on: boolean): void {
+    for (const i of items) {
+      if (!on || this.filter !== 'all') {
+        this.setOn(i.key, on);
+        continue;
+      }
+      const c = this.keepingChoice(i);
+      if (c !== null && !this.isOn(i.key)) {
+        this.setChoice(i.key, c);
+      }
+    }
+  }
+
+  /** The choice replacing nothing that an item turned on with others takes, or null: the last picked, the default, or the first of KEEPING it allows. */
+  private keepingChoice(item: MergeItem): MergeChoice | null {
+    const last = this.lastOn.get(item.key);
+    if (last !== undefined && KEEPING.includes(last)) {
+      return last;
+    }
+    if (KEEPING.includes(item.choice) && item.choices.includes(item.choice)) {
+      return item.choice;
+    }
+    return KEEPING.find((c) => item.choices.includes(c)) ?? null;
+  }
+
+  /**
+   * A row's checkbox clicked (Space on it): an item turned over; a section's
+   * items shown all on, or all off when they were. Under the All filter
+   * "all on" is every item on that can be turned on replacing nothing
+   * (setManyOn), so a second click turns them off.
+   */
   toggle(rowId: string): void {
     const row = this.parse(rowId);
     if (row === null) {
@@ -263,18 +309,21 @@ export class MergeTree {
       return;
     }
     const items = this.shownChoiceItems(row.section);
-    const on = !items.every((i) => this.isOn(i.key));
-    for (const i of items) {
-      this.setOn(i.key, on);
-    }
+    const can =
+      this.filter === 'all'
+        ? items.filter((i) => this.isOn(i.key) || this.keepingChoice(i) !== null)
+        : items;
+    this.setManyOn(items, !can.every((i) => this.isOn(i.key)));
   }
 
-  /** Select all (on) or Select none (off): every item the filter shows that has a choice. */
+  /**
+   * Select all (on) or Select none (off): every item the filter shows that
+   * has a choice; under the All filter Select all replaces nothing of this
+   * puzzle (setManyOn).
+   */
   selectAll(on: boolean): void {
     for (const s of TOP_SECTIONS) {
-      for (const i of this.shownChoiceItems(s)) {
-        this.setOn(i.key, on);
-      }
+      this.setManyOn(this.shownChoiceItems(s), on);
     }
   }
 

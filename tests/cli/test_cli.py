@@ -1698,6 +1698,22 @@ def test_merge() -> None:
         r = run("--merge", cube_b, "--out", target, cube_a)
         check(f"merge --out onto {target}", r.returncode == 2 and "only read" in r.stderr, r.stderr)
     check("merge onto an input wrote nothing", (cube_a.read_bytes(), cube_b.read_bytes()) == before)
+    # an input in a folder that cannot be read: "could not read", not taken
+    # for --out onto it (the paths that cannot be made canonical compare by
+    # neither); skipped where permissions do not hold (Windows, root)
+    locked = own_folder() / "locked"
+    locked.mkdir()
+    shutil.copyfile(cube_a, locked / "cube_a.xmpuzzle")
+    os.chmod(locked, 0)
+    try:
+        if not os.access(locked, os.R_OK):
+            for target in (locked / "merged.xmpuzzle", own_folder() / "merged-locked.xmpuzzle"):
+                r = run("--merge", cube_b, "--out", target, locked / "cube_a.xmpuzzle")
+                check(f"merge from a locked folder, --out {target.name}",
+                      r.returncode == 2 and "could not read" in r.stderr and "which is merged" not in r.stderr,
+                      r.stderr)
+    finally:
+        os.chmod(locked, 0o755)
     for args, text in ((["--out", out], "--out goes with --merge"),
                        (["--prefer", "b"], "--prefer goes with --merge"),
                        (["--merge", cube_b, "--prefer", "c"], "--prefer takes a or b"),

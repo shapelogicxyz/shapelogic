@@ -112,7 +112,8 @@ void usage(HelpKind kind) {
       "          and A's version kept of every part both have but differently:\n"
       "    --prefer b            take B's version of those instead (a: A's, the default)\n"
       "    --solutions union|a|b the solutions of a problem both have: both (the\n"
-      "                          default), A's only, or B's only\n"
+      "                          default), A's only, or B's in place of A's\n"
+      "                          where B has some\n"
       "  --version\n"
       "          print the version\n",
       stdout);

@@ -1303,7 +1303,7 @@ differently. Two options change that:
 | `--prefer b` | Take `B`'s version of those instead. The solutions are left to `--solutions`, so `--prefer b` drops none. |
 | `--solutions union` | The solutions of a problem both have: those of both, each once. The default. |
 | `--solutions a` | Only A's: `B`'s solutions of a problem both have are not added, even where only `B` solved it. A problem only `B` has still comes with its solutions. |
-| `--solutions b` | `B`'s solutions of a problem both have, in place of A's. |
+| `--solutions b` | `B`'s solutions of a problem both have, in place of A's where `B` has some. Where `B` has none for a problem, A's stay. |
 | `--json` | The list, the dry run and (with `--out`) what the merge did, as one JSON object in the fields of the app's engine. |
 
 The report, for two copies of a puzzle where `B` renamed a shape, solved

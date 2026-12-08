@@ -63,7 +63,11 @@ original GUI decides (section 7).
   disk, what a window holds unsaved of it not in the list):
   - a bar: **Show:** All, Different, Only in Bob.xmpuzzle, Only here, Same;
     **Select all** (take every item shown that has a choice from the
-    other file) and **Select none** (keep this puzzle's part of every item
+    other file; under All only what replaces nothing of this puzzle: add,
+    unite, join, so a shape, a game or Solver settings that differ keep
+    this puzzle's unless an item's menu or Select all under Different
+    takes the other's; a section's checkbox turned on likewise) and
+    **Select none** (keep this puzzle's part of every item
     shown, leave out what only the other file has);
   - the list, a tree by section (Shapes, Problems, Rod sets, Colors,
     Pictures, Notes, Other; a problem's Solutions, Game, Solver settings and
@@ -90,7 +94,11 @@ original GUI decides (section 7).
     and the status bar says "Merged “Bob.xmpuzzle”. <summary> Save As to
     keep the combined file under a new name; Undo takes the merge back.",
     with the merge's notes in a box when it has some. One undo step, games
-    included; refused while solving ("pause first").
+    included; refused while solving ("pause first"). A list the puzzle
+    changed under since it was made is refused by the engine: the dialog
+    makes the list again and shows it, a line above the bar saying "The
+    merge was not made: … This is the list made again from the puzzle as
+    it is now: check the choices and merge again."
 - **Workspace rail:** Entities (`Ctrl+1`), Puzzle (`Ctrl+2`), Solver (`Ctrl+3`);
   centerd in the top bar (the default) or a rail down the left side (Main
   tab bar location). While a sliding or a stacking puzzle is open a

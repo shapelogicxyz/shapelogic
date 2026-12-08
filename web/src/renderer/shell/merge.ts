@@ -13,8 +13,9 @@
 // the preview resolved, one undo step, then merge.close. The Play tab's
 // games are the engine's (decision 0057): they are flushed before the list
 // is made and before the merge. Two puzzles that cannot be merged (other
-// grids, other trays) are told so in a box. The other file is read from
-// its disk as last saved, never written.
+// grids, other trays) are told so in a box; a list the puzzle changed
+// under (merge.apply refuses it) is made again and shown, saying so. The
+// other file is read from its disk as last saved, never written.
 
 import './merge.css';
 import type {
@@ -129,18 +130,27 @@ export class Merger {
       return;
     }
     try {
-      await this.store.flushPlay(FLUSH_MS);
-      const plan = await engine.call('merge.plan', {});
-      if (this.store.generation !== gen) {
-        return;
+      // a list refused at Merge (the puzzle changed since it was made) is
+      // made again, and the dialog says why; at most as often as the user
+      // presses Merge
+      let refused: string | null = null;
+      for (;;) {
+        await this.store.flushPlay(FLUSH_MS);
+        const plan = await engine.call('merge.plan', {});
+        if (this.store.generation !== gen) {
+          return;
+        }
+        if (plan.refusal !== undefined) {
+          await askChoice('mergeRefused', 'Merge 2 Puzzle Files', plan.refusal, [
+            { key: 'ok', label: 'OK', kind: 'pri', default: true },
+          ]);
+          return;
+        }
+        refused = await new MergeDialog(this.store, this.host, plan, gen, refused).show();
+        if (refused === null) {
+          return;
+        }
       }
-      if (plan.refusal !== undefined) {
-        await askChoice('mergeRefused', 'Merge 2 Puzzle Files', plan.refusal, [
-          { key: 'ok', label: 'OK', kind: 'pri', default: true },
-        ]);
-        return;
-      }
-      await new MergeDialog(this.store, this.host, plan, gen).show();
     } catch (e) {
       reportError(e, 'Merge');
     } finally {
@@ -164,30 +174,45 @@ class MergeDialog {
   /** Counts the previews asked: only the newest one's answer is shown. */
   private asked = 0;
   private merging = false;
+  /** Why the list before this one was refused at Merge, said above the list; null for the first. */
+  private readonly refusedBefore: string | null;
+  /** Why merge.apply refused this list (the puzzle changed since it was made): the list is made again. */
+  private refused: string | null = null;
   private pictures: { a: StlPreview; b: StlPreview } | null = null;
   /** Counts the detail's pictures asked: an older answer is not drawn. */
   private drawn = 0;
 
-  constructor(store: Store, host: MergeHost, plan: MergePlan, gen: number) {
+  constructor(
+    store: Store,
+    host: MergeHost,
+    plan: MergePlan,
+    gen: number,
+    refusedBefore: string | null = null,
+  ) {
     this.store = store;
     this.host = host;
     this.plan = plan;
     this.tree = new MergeTree(plan);
     this.gen = gen;
+    this.refusedBefore = refusedBefore;
   }
 
-  async show(): Promise<void> {
+  /** Shows the dialog until it closes; resolves with why merge.apply refused the list when it must be made again, else null. */
+  async show(): Promise<string | null> {
     const other = this.plan.otherName;
     const shown = openDialog({
       id: ID,
       title: `Merge “${other}” into “${this.host.name}”`,
       wide: true,
       body:
+        (this.refusedBefore === null
+          ? ''
+          : `<p class="mg-again" data-f="again">${esc(`The merge was not made: ${this.refusedBefore}. This is the list made again from the puzzle as it is now: check the choices and merge again.`)}</p>`) +
         `<div class="mg-bar"><span class="mute">Show:</span><div class="seg mg-filters" role="group" aria-label="Show">${MERGE_FILTERS.map(
           (f) =>
             `<button data-filter="${f}" title="${esc(filterTip(f, other))}">${esc(filterLabel(f, other))}</button>`,
         ).join('')}</div><span class="mg-sp"></span>` +
-        `<button class="btn" data-sel="all" title="Take every item shown that has a choice from ${esc(other)}">Select all</button>` +
+        `<button class="btn" data-sel="all" title="Take every item shown that has a choice from ${esc(other)}: under All, only what replaces nothing here (what only ${esc(other)} has, solutions united, notes joined); under another filter, ${esc(other)}’s part in place of this puzzle’s too">Select all</button>` +
         `<button class="btn" data-sel="none" title="Keep this puzzle’s part of every item shown, and leave out what only ${esc(other)} has">Select none</button></div>` +
         `<div class="mg-tree" role="tree" tabindex="0" aria-label="What differs" data-focus></div>` +
         `<div class="mg-detail" aria-live="polite"></div>` +
@@ -207,7 +232,7 @@ class MergeDialog {
     });
     const el = document.getElementById(ID);
     if (el === null) {
-      return;
+      return null;
     }
     this.el = el;
     el.querySelector('h3')?.setAttribute(
@@ -223,6 +248,7 @@ class MergeDialog {
     this.pictures?.a.dispose();
     this.pictures?.b.dispose();
     this.pictures = null;
+    return this.refused;
   }
 
   /** Whether the dialog is still shown (it closes while calls are awaited). */
@@ -728,13 +754,21 @@ class MergeDialog {
       if (!this.isOpen()) {
         return;
       }
-      void this.askPreview();
-      if (isEngineError(e, 'invalid_state')) {
-        // decision 0011: a solve, or a list of another state of the puzzle
-        tell(`The merge was not made: ${e.detail}`);
-      } else {
-        reportError(e, 'Merge');
+      if (isEngineError(e, 'invalid_state') && this.store.generation !== this.gen) {
+        // another document: nothing to merge into
+        closeDialog(ID);
+        return;
       }
+      if (isEngineError(e, 'invalid_state')) {
+        // a list of another state of the puzzle (no solve starts while
+        // the dialog is open, and one running was refused above): made
+        // again (Merger.choose), the refusal said above it
+        this.refused = e.detail;
+        closeDialog(ID);
+        return;
+      }
+      void this.askPreview();
+      reportError(e, 'Merge');
     }
   }
 }
