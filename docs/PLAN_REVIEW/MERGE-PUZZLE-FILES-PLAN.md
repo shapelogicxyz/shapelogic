@@ -785,7 +785,7 @@ stage that wrote the code at issue, never to the auditor or the writer.
 ## Status
 
 - [x] Stage 0: this plan
-- [ ] Stage 0b: the worktree (`feature/merge-files`), from main — Opus 5.5, low
+- [x] Stage 0b: the worktree (`feature/merge-files`), from main — Opus 5.5, low (from main at 2330008; Resume work kept as tmp/resume-dialog-uncommitted.patch, its worktree removed)
 - [ ] Stage L: identity recorded in files (optional; open point 5) — Opus 5.5, high
 - [ ] Stage 1: matching and the plan (core) — Fable 5.2, high
 - [ ] Stage 2: the solution key (core) — Fable 5.2, xhigh
@@ -837,6 +837,9 @@ L (optional, any time; best first) ─┐
 **Work.**
 - First, the Resume work (branch `feature/resume-dialog`, in
   `feature_slide-relaxed-switch`) committed and on main (open point 9).
+  Done 2026-12-07: moot. The Resume work is kept only as
+  `tmp/resume-dialog-uncommitted.patch` and its worktree is removed; the
+  branch was made from main at 2330008.
 - From main, make the branch and its worktree:
   `git -C /Users/colin/git/shapelogic/shapelogic worktree add /Users/colin/git/shapelogic/feature_merge-files -b feature/merge-files main`.
 - Build there: `just build` (dev), `just build release`, `just app-install`.
@@ -1166,6 +1169,9 @@ files.
 **Verdict.** Go, go with fixes, or no-go.
 
 ## Open points
+
+The user accepted every recommendation below on 2026-12-07 (so stage L
+is built).
 
 1. **Into the open document, or a new file?** Recommendation: into the
    open document as one undo step (the user sees and checks the result,
