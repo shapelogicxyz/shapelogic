@@ -105,6 +105,7 @@ void usage(HelpKind kind) {
       "    --keep-rotations      keep rotated solutions\n"
       "    --drop-disassemblies  keep only the levels of each take-apart, not its moves\n"
       "  --merge B.xmpuzzle [--out C.xmpuzzle] [--prefer a|b] [--solutions union|a|b]\n"
+      "          [--keep-unrecognized a|b|both|none] [--show-unrecognized]\n"
       "          list what differs between the file (A) and B, and what a merge of B\n"
       "          into A does with each difference (with --json as JSON); with --out,\n"
       "          merge and write the result to C (never A or B). By default the parts\n"
@@ -114,6 +115,13 @@ void usage(HelpKind kind) {
       "    --solutions union|a|b the solutions of a problem both have: both (the\n"
       "                          default), A's only, or B's in place of A's\n"
       "                          where B has some\n"
+      "    --keep-unrecognized a|b|both|none\n"
+      "                          whose unrecognized data the merged puzzle keeps:\n"
+      "                          what a file holds that this version can't read or\n"
+      "                          use (from BurrTools or a newer ShapeLogic), saved\n"
+      "                          back unchanged; default a (A's kept, B's left out)\n"
+      "    --show-unrecognized   print each file's unrecognized data, with the tags\n"
+      "                          it sits in\n"
       "  --version\n"
       "          print the version\n",
       stdout);
@@ -620,6 +628,17 @@ std::optional<int> parseArgs(int argc, char** argv, Options& o) {
         return kExitUsage;
       }
       o.mergeSolutions = argv[++i];
+    } else if (a == "--keep-unrecognized") {
+      const std::string_view v = hasValue ? argv[i + 1] : "";
+      if (v != "a" && v != "b" && v != "both" && v != "none") {
+        std::fputs("shapelogic_cli: --keep-unrecognized takes a, b, both or none\n", stderr);
+        return kExitUsage;
+      }
+      o.keepUnrecognizedA = v == "a" || v == "both";
+      o.keepUnrecognizedB = v == "b" || v == "both";
+      i++;
+    } else if (a == "--show-unrecognized") {
+      o.showUnrecognized = true;
     } else if (a == "--restart") {
       o.restart = true;
     } else if (a == "--count-only") {
@@ -933,7 +952,8 @@ std::optional<int> parseArgs(int argc, char** argv, Options& o) {
   if (o.mergeFrom == nullptr) {
     for (int i = 1; i < argc; i++) {
       const std::string_view a = argv[i];
-      if (a == "--out" || a == "--prefer" || a == "--solutions") {
+      if (a == "--out" || a == "--prefer" || a == "--solutions" || a == "--keep-unrecognized" ||
+          a == "--show-unrecognized") {
         std::fprintf(stderr, "shapelogic_cli: %s goes with --merge\n", argv[i]);
         return kExitUsage;
       }
@@ -942,12 +962,13 @@ std::optional<int> parseArgs(int argc, char** argv, Options& o) {
     // the merge's own options and --json, nothing of a solve
     for (int i = 1; i < argc; i++) {
       const std::string_view a = argv[i];
-      if (a == "--merge" || a == "--out" || a == "--prefer" || a == "--solutions") {
+      if (a == "--merge" || a == "--out" || a == "--prefer" || a == "--solutions" ||
+          a == "--keep-unrecognized") {
         i++;
-      } else if (a.size() > 1 && a[0] == '-' && a != "--json") {
+      } else if (a.size() > 1 && a[0] == '-' && a != "--json" && a != "--show-unrecognized") {
         std::fprintf(stderr,
-                     "shapelogic_cli: --merge takes only --out, --prefer, --solutions and --json, "
-                     "not %s\n",
+                     "shapelogic_cli: --merge takes only --out, --prefer, --solutions, "
+                     "--keep-unrecognized, --show-unrecognized and --json, not %s\n",
                      argv[i]);
         return kExitUsage;
       }

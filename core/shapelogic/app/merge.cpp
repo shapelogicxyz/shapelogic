@@ -3,6 +3,7 @@
 // their parts, the items with their words, choices and needs, and the dry
 // run of a merge.
 #include "shapelogic/app/merge.h"
+#include "shapelogic/app/merge_unrecognized.h"
 
 #include "shapelogic/app/list_words.h"
 #include "shapelogic/app/unsaved_changes.h"
@@ -103,9 +104,12 @@ std::string movesText(std::int64_t moves) {
 
 // ---- a shape, as the matching sees it ---------------------------------------------------
 
-// What a shape is beside its cells, free of any number of its own file: its
-// pictures are told by their bytes. The hotspot is left out (a solve moves
-// it), and so are the uid and the history.
+// What a shape is beside its cells, as the user sees it, free of any number
+// of its own file: its pictures are told by their bytes. Left out is what
+// the user does not see: the hotspot (a solve moves it), the uid and the
+// history, and the attributes this version does not read (another
+// version's, kept with the shape: decision 0008), which a merge neither
+// compares nor shows.
 struct ShapeAttrs {
   std::string name;  // the user's name (a sliding board's without its number)
   bool board = false;
@@ -114,7 +118,6 @@ struct ShapeAttrs {
   unsigned int diskSize = 0;
   std::string pictures;
   std::string border;
-  std::string extra;
   bool operator==(const ShapeAttrs&) const = default;
 };
 
@@ -154,12 +157,6 @@ ShapeAttrs attrsOf(const Puzzle& puzzle, unsigned int index) {
                std::to_string(static_cast<int>(b.material)) + ' ' + std::to_string(b.color) + ' ' +
                std::to_string(b.thickness) + ' ' + std::to_string(static_cast<int>(b.titlePlace)) +
                '\n' + b.title + '\n' + picturesText(puzzle, b.images);
-  }
-  for (const auto& [name, value] : v.getExtraAttributes()) {
-    a.extra += name;
-    a.extra += '=';
-    a.extra += value;
-    a.extra += '\n';
   }
   return a;
 }
@@ -260,9 +257,107 @@ struct Pairing {
     ofA[a] = b;
     ofB[b] = a;
   }
+  void unpair(unsigned int a, unsigned int b) {
+    SL_ASSERT(ofA[a] == b && ofB[b] == a);
+    ofA[a] = kNoPlace;
+    ofB[b] = kNoPlace;
+  }
   [[nodiscard]] bool freeA(unsigned int a) const { return ofA[a] == kNoPlace; }
   [[nodiscard]] bool freeB(unsigned int b) const { return ofB[b] == kNoPlace; }
 };
+
+// ---- the Solver settings, as the user sees them ------------------------------------------
+
+// The puzzle types whose Solver shows other settings, as bits.
+constexpr std::uint8_t kBrick = 1;
+constexpr std::uint8_t kTilted = 2;
+constexpr std::uint8_t kSliding = 4;
+constexpr std::uint8_t kStacking = 8;
+constexpr std::uint8_t kEveryKind = kBrick | kTilted | kSliding | kStacking;
+
+std::uint8_t settingsKind(const Puzzle& puzzle) {
+  return sliding::isSliding(puzzle)    ? kSliding
+         : stacking::isStacking(puzzle) ? kStacking
+         : puzzle.tray()                ? kTilted
+                                        : kBrick;
+}
+
+// A check box of the Solver's card: its stored name, the puzzle types that
+// show it, and its value for a problem that stored none. The front end's
+// table (web/src/renderer/solver/boxes.ts) as shipped: a default the user
+// set otherwise in Settings is that computer's, which a merge cannot know.
+struct ShownBox {
+  std::string_view name;
+  std::uint8_t shows;
+  bool byDefault;
+};
+
+constexpr std::array<ShownBox, 18> kShownBoxes = {{
+    {"disassemble", kEveryKind, false},
+    {"checkRotations", kBrick, false},
+    {"keepAssemblies", kBrick, false},
+    {"flipPieces", kTilted, true},
+    {"otherTilts", kTilted, true},
+    {"justCount", kEveryKind, false},
+    {"justLevels", kBrick | kTilted | kStacking, false},
+    {"keepMirrors", kBrick | kTilted, false},
+    {"keepRotations", kBrick | kTilted, false},
+    {"deepSymmetry", kBrick | kTilted, false},
+    {"strictColors", kBrick | kTilted, true},
+    {"anyOrientation", kSliding, false},
+    {"mirroredOrientations", kSliding, false},
+    {"nestedSlides", kSliding, false},
+    {"partialNested", kSliding, false},
+    {"verticalMoves", kSliding, false},
+    {"optimizedPaths", kSliding, false},
+    {"relaxed", kSliding, false},
+}};
+
+// A problem's stored Solver settings as its Solver card shows them: each
+// box and choice the card of its puzzle type shows, with the value it shows
+// where the problem stored none. What no card shows (the original's
+// Autosave and High Memory, settings of other versions, a sliding puzzle's
+// solver type) is left out: two problems that differ only there, or only in
+// a default one stored and the other left unstored, are the same to the
+// user, and a merge neither lists nor asks about it.
+std::map<std::string, std::string> shownSettings(const Puzzle& puzzle, const Problem& problem) {
+  const std::map<std::string, std::string>& stored = problem.getSolverOptions();
+  const std::uint8_t kind = settingsKind(puzzle);
+  const auto valueOf = [&stored](std::string_view name) -> const std::string* {
+    const auto it = stored.find(std::string(name));
+    return it != stored.end() ? &it->second : nullptr;
+  };
+  std::map<std::string, std::string> shown;
+  for (const ShownBox& box : kShownBoxes) {
+    if ((box.shows & kind) == 0) {
+      continue;
+    }
+    // (a sliding or stacking puzzle's take-apart is checked at first)
+    bool on = box.byDefault || (box.name == "disassemble" && (kind == kSliding || kind == kStacking));
+    if (const std::string* v = valueOf(box.name)) {
+      on = *v == "1";
+    } else if (box.name == "relaxed" && kind == kSliding) {
+      // the Efficiency mode box of before reads as Relaxed puzzle (with
+      // nested slides)
+      const std::string* efficiency = valueOf("efficiency");
+      const std::string* nested = valueOf("nestedSlides");
+      on = efficiency != nullptr && *efficiency == "1" && nested != nullptr && *nested == "1";
+    }
+    shown[std::string(box.name)] = on ? "1" : "0";
+  }
+  // the choices: the solver of an assembling puzzle, and the sort
+  if (kind == kBrick || kind == kTilted) {
+    const std::string* solver = valueOf("solverType");
+    shown["solverType"] =
+        solver != nullptr && (*solver == "classic" || *solver == "crowell") ? *solver : "classic";
+  }
+  const std::string* sort = valueOf("sortBy");
+  shown["sortBy"] = sort != nullptr && (*sort == "unsorted" || *sort == "moves" ||
+                                        *sort == "level" || *sort == "rotations")
+                        ? *sort
+                        : "moves";
+  return shown;
+}
 
 bool allows(const MergeItem& item, MergeChoice choice) {
   return std::find(item.choices.begin(), item.choices.end(), choice) != item.choices.end();
@@ -337,6 +432,7 @@ class Planner {
     matchShapesByUid();
     matchColors();
     keyShapes();
+    preferEqualShapes();
     matchShapesByContent();
     matchRodSets(true);
     matchProblemsByUid();
@@ -360,7 +456,9 @@ class Planner {
     rodSetItems();
     problemItems();
     notesItem();
-    otherItem();
+    // (what else a file holds is the XML this version does not read, kept
+    // with A's puzzle as it is, never B's, and no item: decision 0008. The
+    // user sees none of it, so the list says nothing of it.)
 
     plan_.maps.shapes = shapes_.ofB;
     plan_.maps.colors = colors_.ofB;
@@ -687,6 +785,51 @@ class Planner {
     }
   }
 
+  // Whether two shapes are the same in all the user sees: cells, colors and
+  // attributes (the uid is no part of it).
+  [[nodiscard]] bool sameShape(unsigned int i, unsigned int j) const {
+    return keysA_[i] == keysB_[j] && attrsA_[i] == attrsB_[j] && alike(i, j);
+  }
+
+  // A pair the uid made of two shapes that differ gives way to a shape the
+  // same in all the user sees, on either side: what the user sees decides,
+  // and the uid is not seen. So a shape duplicated in one copy and the
+  // original then edited there is the copy, the same as the other puzzle's,
+  // beside the edited one, not one shape that differs beside a duplicate.
+  void preferEqualShapes() {
+    const unsigned int na = pa_.getNumberOfShapes();
+    const unsigned int nb = pb_.getNumberOfShapes();
+    for (unsigned int i = 0; i < na; i++) {
+      const unsigned int j = shapes_.ofA[i];
+      // (a tilted tray's board is the board, whatever it holds)
+      if (j == kNoPlace || sameShape(i, j) || (pa_.tray() && i == 0)) {
+        continue;
+      }
+      std::optional<unsigned int> theirs;  // of B, the same as A's `i`
+      for (unsigned int k = 0; k < nb && !theirs; k++) {
+        if (shapes_.freeB(k) && sameShape(i, k)) {
+          theirs = k;
+        }
+      }
+      std::optional<unsigned int> mine;  // of A, the same as B's `j`
+      for (unsigned int k = 0; k < na && !mine; k++) {
+        if (shapes_.freeA(k) && sameShape(k, j)) {
+          mine = k;
+        }
+      }
+      if (!theirs && !mine) {
+        continue;
+      }
+      shapes_.unpair(i, j);
+      if (theirs) {
+        shapes_.pair(i, *theirs);
+      }
+      if (mine) {
+        shapes_.pair(*mine, j);
+      }
+    }
+  }
+
   // 1. Equal content: several alike pair in list order, those with equal
   // attributes first, then those with equal names.
   void matchShapesByContent() {
@@ -961,6 +1104,56 @@ class Planner {
     return textsA_[p] == textsB_[q] && shapesThatDiffer(q).empty() && !rodSetDiffers(q);
   }
 
+  // Whether two problems are the same in all the user sees: definition,
+  // name and Solver settings (the uid is no part of it).
+  [[nodiscard]] bool sameProblem(unsigned int p, unsigned int q) const {
+    return sameDefinition(p, q) && pa_.getProblem(p).getName() == pb_.getProblem(q).getName() &&
+           sameSolverSettings(p, q);
+  }
+
+  [[nodiscard]] bool sameSolverSettings(unsigned int p, unsigned int q) const {
+    return shownSettings(pa_, pa_.getProblem(p)) == shownSettings(pb_, pb_.getProblem(q));
+  }
+
+  // As preferEqualShapes: a pair the uid made of two problems that differ
+  // gives way to a problem the same in all the user sees, on either side (a
+  // problem duplicated in one copy and the original then edited there).
+  void preferEqualProblems() {
+    const unsigned int na = pa_.getNumberOfProblems();
+    const unsigned int nb = pb_.getNumberOfProblems();
+    for (auto it = problemsByUid_.begin(); it != problemsByUid_.end();) {
+      const auto [p, q] = *it;
+      if (sameProblem(p, q)) {
+        ++it;
+        continue;
+      }
+      std::optional<unsigned int> theirs;  // of B, the same as A's `p`
+      for (unsigned int r = 0; r < nb && !theirs; r++) {
+        if (problems_.freeB(r) && sameProblem(p, r)) {
+          theirs = r;
+        }
+      }
+      std::optional<unsigned int> mine;  // of A, the same as B's `q`
+      for (unsigned int r = 0; r < na && !mine; r++) {
+        if (problems_.freeA(r) && sameProblem(r, q)) {
+          mine = r;
+        }
+      }
+      if (!theirs && !mine) {
+        ++it;
+        continue;
+      }
+      problems_.unpair(p, q);
+      if (theirs) {
+        problems_.pair(p, *theirs);
+      }
+      if (mine) {
+        problems_.pair(*mine, q);
+      }
+      it = problemsByUid_.erase(it);
+    }
+  }
+
   // The problems no uid matched: by equal definition (one to one in list
   // order, those with the same name first), then by the same name and
   // place; these last unless the two are two problems by their uids
@@ -969,6 +1162,7 @@ class Planner {
   // not count (matchProblemsByUid: the definitions said no, and a place
   // says less).
   void matchProblemsLeft() {
+    preferEqualProblems();
     for (const bool sameName : {true, false}) {
       for (unsigned int q = 0; q < pb_.getNumberOfProblems(); q++) {
         if (!problems_.freeB(q)) {
@@ -980,7 +1174,6 @@ class Planner {
             continue;
           }
           problems_.pair(p, q);
-          problemsByContent_.insert(p);
           break;
         }
       }
@@ -1197,9 +1390,6 @@ class Planner {
     }
     if (aa.border != ab.border) {
       parts.emplace_back("border changed");
-    }
-    if (aa.extra != ab.extra) {
-      parts.emplace_back("other attributes differ");
     }
     return semicolons(parts);
   }
@@ -1920,12 +2110,17 @@ class Planner {
     if (comes) {
       // the same name here and there: the same folder, on a computer that
       // holds it
-      const bool sameName = searchNameOf(pa_, A) == searchNameOf(pb_, B);
-      const std::string why = A.getUid() != B.getUid()
-                                  ? "the two problems have different uids"
-                                  : sliding::isSliding(pa_)
-                                        ? "its pieces stand at other places in the list"
-                                        : "its discs stand at other places in the list";
+      // (B's position, taken, brings the uid its search goes by, where no
+      // other problem here has it: Document::applyMerge)
+      Problem named = A.copyDefinition();
+      const bool uidTaken = B.getUid() != 0 && uidOfA(B.getUid(), p);
+      named.setUid(uidTaken ? A.getUid() : B.getUid());
+      const bool sameName = searchNameOf(pa_, named) == searchNameOf(pb_, B);
+      const std::string why =
+          !uidTaken
+              ? (sliding::isSliding(pa_) ? "its pieces stand at other places in the list"
+                                         : "its discs stand at other places in the list")
+              : "another problem here goes by part of that name";
       item.warnings.push_back(
           searchWhere() + " " +
           (sameName
@@ -1939,16 +2134,15 @@ class Planner {
     }
     if (pausedB && allows(plan_.items[parent], MergeChoice::KeepBoth)) {
       item.warnings.emplace_back(
-          "Added beside this puzzle\xE2\x80\x99s (keep both), the problem is a copy with a uid "
-          "of its own, which no saved search is named for: it is added with its solutions, as "
-          "not solved.");
+          "Added beside this puzzle\xE2\x80\x99s (keep both), the problem is a copy of its own, "
+          "which no saved search is named for: it is added with its solutions, as not solved.");
     }
   }
 
   // Where a sliding or stacking search paused in B is kept.
   [[nodiscard]] std::string searchWhere() const {
     return std::string("The saved search of the solve paused there is in the cache folder of the "
-                       "computer that ran it, under a name made of the problem\xE2\x80\x99s uid ") +
+                       "computer that ran it, under a name made from the problem ") +
            (sliding::isSliding(pa_)
                 ? "and its definition (its board with the starts and goals, its pieces and their "
                   "places in the list)"
@@ -1962,10 +2156,10 @@ class Planner {
            "problem has here, and starts over where it does not (it says so first).";
   }
 
-  // Whether a problem of A has this uid.
-  [[nodiscard]] bool uidOfA(std::uint64_t uid) const {
+  // Whether a problem of A, `but` aside, has this uid.
+  [[nodiscard]] bool uidOfA(std::uint64_t uid, unsigned int but = kNoPlace) const {
     for (unsigned int p = 0; p < pa_.getNumberOfProblems(); p++) {
-      if (pa_.getProblem(p).getUid() == uid) {
+      if (p != but && pa_.getProblem(p).getUid() == uid) {
         return true;
       }
     }
@@ -2026,7 +2220,7 @@ class Planner {
       }
       const Problem& B = pb_.getProblem(q);
       const bool same = sameDefinition(p, q);
-      const bool sameSettings = A.getSolverOptions() == B.getSolverOptions();
+      const bool sameSettings = sameSolverSettings(p, q);
       std::vector<std::string> parts;
       if (A.getName() != B.getName()) {
         parts.push_back(renamedText(A.getName(), B.getName()));
@@ -2038,11 +2232,8 @@ class Planner {
         parts.emplace_back("Solver settings differ");
       }
       const bool equal = parts.empty();
-      if (problemsByContent_.contains(p) && (A.getUid() != B.getUid() || A.getUid() == 0)) {
-        parts.emplace_back(A.getUid() == 0 && B.getUid() == 0
-                               ? "matched by content (neither has a uid)"
-                               : "matched by content (the uids differ)");
-      }
+      // (how the two were matched, by uid or by content, is not the user's:
+      // a uid is never seen, and the merge leaves one uid to both)
       const std::uint32_t key =
           add(MergeSection::Problems, equal ? MergeStatus::Equal : MergeStatus::Different,
               problemSubject(pa_, p));
@@ -2076,7 +2267,8 @@ class Planner {
         plan_.items[settings].a = plan_.items[key].a;
         plan_.items[settings].b = plan_.items[key].b;
         plan_.items[settings].parent = key;
-        plan_.items[settings].detail = settingsDetail(A.getSolverOptions(), B.getSolverOptions());
+        plan_.items[settings].detail =
+            settingsDetail(shownSettings(pa_, A), shownSettings(pb_, B));
         plan_.data[settings].placeA = p;
         plan_.data[settings].placeB = q;
         choose(settings, {MergeChoice::KeepA, MergeChoice::TakeB}, MergeChoice::KeepA);
@@ -2119,9 +2311,9 @@ class Planner {
       if (searchInCache() && B.getSolveState() == ProblemState::Solving) {
         const bool uidHere = B.getUid() != 0 && uidOfA(B.getUid());
         plan_.items[key].warnings.push_back(
-            uidHere ? "Its solve is paused there, and its uid names another problem here: it is "
-                      "added under a uid of its own, which no saved search is named for, with its "
-                      "solutions, as not solved."
+            uidHere ? "Its solve is paused there, and another problem here goes by part of the "
+                      "name its saved search is under: it is added as a problem of its own, which "
+                      "no saved search is named for, with its solutions, as not solved."
                     : "Its solve is paused there: added, it is paused here too. " + searchWhere() +
                           " " + carriedAsNamedHere());
       }
@@ -2206,16 +2398,6 @@ class Planner {
 
   // What B's file holds beside its parts (the XML this version does not
   // read): told, never merged.
-  void otherItem() {
-    if (io::restText(pa_) == io::restText(pb_)) {
-      return;
-    }
-    const std::uint32_t key = add(MergeSection::Other, MergeStatus::Different, "Other");
-    plan_.items[key].detail =
-        plan_.otherName + " has parts this version does not read, or other puzzle attributes: "
-                          "not merged";
-  }
-
   const Document& a_;
   const Document& b_;
   const Puzzle& pa_;
@@ -2238,7 +2420,6 @@ class Planner {
   std::vector<bool> ownProblemA_;
   std::vector<bool> ownProblemB_;
   std::vector<std::pair<unsigned int, unsigned int>> problemsByUid_;
-  std::set<unsigned int> problemsByContent_;  // A's places
   DefinitionNames namesA_;
   DefinitionNames namesB_;
   std::vector<std::string> textsA_;
@@ -2324,7 +2505,11 @@ Result<MergePlan> mergePlan(const Document& a, const Document& b, std::string_vi
     return fail(Errc::InvalidState,
                 "a problem of " + std::string(otherName) + " is being solved: pause it first");
   }
-  return Planner(a, b, otherName, pageGames).run();
+  Result<MergePlan> plan = Planner(a, b, otherName, pageGames).run();
+  if (plan && !plan->refusal) {
+    planUnrecognized(*plan, a.puzzle(), b.puzzle());
+  }
+  return plan;
 }
 
 Result<MergePreview> mergePreview(const MergePlan& plan, const MergeChoices& choices) {
@@ -2629,6 +2814,22 @@ Result<MergePreview> mergePreview(const MergePlan& plan, const MergeChoices& cho
     out.resolved[item.key] = choice;
   }
 
+  // ---- the unrecognized data ----
+  out.dropsUnrecognizedA = !choices.keepUnrecognizedA && plan.unrecognizedA.pieces != 0;
+  if (choices.keepUnrecognizedB) {
+    // (with A's left out, B's all comes, A's same pieces among it)
+    out.bringsUnrecognizedB =
+        std::ranges::any_of(plan.unrecognizedB.fresh, [&](const std::optional<std::uint32_t>& by) {
+          if (!by) {
+            return true;
+          }
+          const MergeChoice c = out.resolved.at(*by);
+          return c == MergeChoice::Add || c == MergeChoice::TakeB || c == MergeChoice::KeepBoth ||
+                 c == MergeChoice::Union;
+        }) ||
+        (out.dropsUnrecognizedA && plan.unrecognizedB.pieces != 0);
+  }
+
   // ---- the summary ----
   const std::string adds = countsText(out.added);
   const std::string replaces = countsText(out.replaced);
@@ -2642,11 +2843,18 @@ Result<MergePreview> mergePreview(const MergePlan& plan, const MergeChoices& cho
   } else if (replacesMore) {
     parts.emplace_back("replaces a paused solve");
   }
+  if (out.bringsUnrecognizedB) {
+    parts.push_back("keeps the unrecognized data of " + other);
+  }
+  if (out.dropsUnrecognizedA) {
+    parts.emplace_back("leaves out the unrecognized data of this puzzle");
+  }
+  const bool unrecognized = out.bringsUnrecognizedB || out.dropsUnrecognizedA;
   if (out.differencesLeft != 0) {
     parts.push_back("leaves " + counted(out.differencesLeft, "difference") +
                     (out.differencesLeft == 1 ? " as it is" : " as they are"));
   }
-  if (adds.empty() && replaces.empty() && !replacesMore) {
+  if (adds.empty() && replaces.empty() && !replacesMore && !unrecognized) {
     out.summary = out.differencesLeft == 0
                       ? "Nothing to merge: " + other + " holds nothing this puzzle lacks."
                       : "Changes nothing; " + parts.back() + ".";

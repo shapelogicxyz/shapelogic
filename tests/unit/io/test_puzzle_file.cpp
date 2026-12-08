@@ -1503,10 +1503,11 @@ const XmlElement& childOf(const XmlElement& e, std::string_view name) {
   return *it;
 }
 
-constexpr std::array<io::ProblemPart, 9> kProblemParts = {
+constexpr std::array<io::ProblemPart, 10> kProblemParts = {
     io::kProblemDefinition, io::kProblemLayout,     io::kProblemSolverOptions,
     io::kProblemCounts,     io::kProblemPending,    io::kProblemSolutions,
-    io::kProblemPlay,       io::kProblemOtherTilts, io::kProblemHistory};
+    io::kProblemPlay,       io::kProblemOtherTilts, io::kProblemHistory,
+    io::kProblemUid};
 
 // Checks a puzzle's file against its parts; adds to `seen` the problem
 // parts that held something.

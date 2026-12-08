@@ -89,7 +89,14 @@ Json planJson(const app::MergePlan& plan, std::uint64_t revision) {
   for (const MergeItem& item : plan.items) {
     items.push_back(itemJson(item));
   }
-  Json j{{"revision", revision}, {"otherName", plan.otherName}, {"items", std::move(items)}};
+  const auto unrecognized = [](const app::MergeUnrecognized& u) {
+    return Json{{"pieces", u.pieces}, {"text", u.text}};
+  };
+  Json j{{"revision", revision},
+         {"otherName", plan.otherName},
+         {"items", std::move(items)},
+         {"unrecognized",
+          Json{{"a", unrecognized(plan.unrecognizedA)}, {"b", unrecognized(plan.unrecognizedB)}}}};
   if (plan.refusal) {
     j["refusal"] = *plan.refusal;
   }
@@ -136,9 +143,24 @@ Json idsJson(IdKind kind, const std::vector<app::Id>& ids) {
   return list;
 }
 
-// merge.preview's and merge.apply's `choices`: each item once, by key.
+// merge.preview's and merge.apply's `choices`: each item once, by key; and
+// `keepUnrecognized`, which puzzle's unrecognized data the merge keeps.
 app::MergeChoices readChoices(Params& p) {
   app::MergeChoices out;
+  if (p.has("keepUnrecognized")) {
+    const Json& keep = p.value("keepUnrecognized");
+    if (!keep.is_object()) {
+      p.fail("'keepUnrecognized' must be {a, b}");
+      return out;
+    }
+    Params k(keep);
+    out.keepUnrecognizedA = k.optBoolean("a", out.keepUnrecognizedA);
+    out.keepUnrecognizedB = k.optBoolean("b", out.keepUnrecognizedB);
+    if (RpcResult<void> e = k.finish(); !e) {
+      p.fail("keepUnrecognized: " + e.error().message);
+      return out;
+    }
+  }
   const Json& list = p.value("choices");
   if (!list.is_array()) {
     p.fail("'choices' must be a list of {item, choice}");
@@ -277,6 +299,8 @@ Reply mergeApply(State& s, Params& p) {
   // without choices: it is given each item with choices, resolved.
   SLE_TRY(const app::MergePreview preview, app::mergePreview(plan, choices));
   app::MergeChoices resolved;
+  resolved.keepUnrecognizedA = choices.keepUnrecognizedA;
+  resolved.keepUnrecognizedB = choices.keepUnrecognizedB;
   for (const MergeItem& item : plan.items) {
     if (!item.choices.empty()) {
       resolved.byItem[item.key] = preview.resolved.at(item.key);

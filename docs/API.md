@@ -3545,13 +3545,14 @@ Errors: `invalid_state`
 
 ### `merge.preview`
 
-What merge.apply would do with these choices, changing nothing (the dry run): the choices with what a chosen item needs pulled in, the names B's parts get where this puzzle uses theirs, what of this puzzle would be replaced, and the summary line. Allowed while solving.
+What merge.apply would do with these choices, changing nothing (the dry run): the choices with what a chosen item needs pulled in, the names B's parts get where this puzzle uses theirs, what of this puzzle would be replaced, and the summary line (which says whether the unrecognized data of either file is kept or left out, as `keepUnrecognized` has it). Allowed while solving.
 
 Params:
 
 | name | type | | description |
 |---|---|---|---|
 | `choices` | MergeChoiceList | required | The choices made, each item at most once; an item left out keeps its default (MergeItem.choice). Only items with choices, and only those choices: else invalid_argument. |
+| `keepUnrecognized` | MergeKeepUnrecognized |  |  |
 
 Result: MergePreview
 
@@ -3559,13 +3560,14 @@ Errors: `invalid_state`, `invalid_argument`
 
 ### `merge.apply`
 
-Merges B into the open puzzle as merge.preview of the same choices shows it: what a chosen item needs comes with it, as the preview pulled it in, so the choices sent to merge.preview are the ones to send here. One undo step, verified before it is kept (a mismatch puts everything back and is internal); then document.changed. A merge that changes nothing (B holds nothing this puzzle lacks, or every choice keeps this puzzle's) makes no step and keeps the revision. Refused while solving, and for a list made before the document last changed (make it again).
+Merges B into the open puzzle as merge.preview of the same choices shows it: what a chosen item needs comes with it, as the preview pulled it in, so the choices (and `keepUnrecognized`) sent to merge.preview are the ones to send here. One undo step, verified before it is kept (a mismatch puts everything back and is internal); then document.changed. A merge that changes nothing (B holds nothing this puzzle lacks, or every choice keeps this puzzle's) makes no step and keeps the revision. Refused while solving, and for a list made before the document last changed (make it again).
 
 Params:
 
 | name | type | | description |
 |---|---|---|---|
 | `choices` | MergeChoiceList | required | The choices made, each item at most once; an item left out keeps its default (MergeItem.choice). Only items with choices, and only those choices: else invalid_argument. |
+| `keepUnrecognized` | MergeKeepUnrecognized |  |  |
 
 Result: MergeOutcome
 
@@ -3597,6 +3599,24 @@ Result: [MeshFrame](#meshframe)
 
 Errors: `invalid_state`, `not_found`, `invalid_argument`
 
+#### MergeUnrecognized
+
+The data a file holds that this version of ShapeLogic does not read or use (written by another program that uses the .xmpuzzle format, such as BurrTools, or by a newer ShapeLogic), which it keeps and saves back unchanged.
+
+| name | type | | description |
+|---|---|---|---|
+| `pieces` | integer | required | Each unknown attribute and each unknown element is one; 0: the file has none. |
+| `text` | string | required | The pieces as XML in the elements they stand in (of those only the start and end tags, with a shape's or a problem's name and a comment with its label; each level indented two spaces): what a page shows as text. Empty with no pieces. |
+
+#### MergeKeepUnrecognized
+
+Whose unrecognized data (MergePlan.unrecognized) the merged puzzle keeps: `a` the open puzzle's (default true; false removes it, in the merge's step), `b` B's (default false; true brings it in where it stood: into the puzzle, the shapes and problems both have, and with the parts and solutions of B added, none twice).
+
+| name | type | | description |
+|---|---|---|---|
+| `a` | boolean |  |  |
+| `b` | boolean |  |  |
+
 #### MergeSolutionCounts
 
 The saved solutions of a matched problem with the same definition in both puzzles, by what the solver tells apart: only here, only there, in both; staleB those of B that no longer fit their pieces (found before the pieces were changed; a merge takes them as they are); fullerB those in both whose copy in B holds more of its take-apart (a merge keeps the fuller copy).
@@ -3616,7 +3636,7 @@ One line of the list: a part both puzzles have, or one only one has.
 | name | type | | description |
 |---|---|---|---|
 | `key` | integer | required | Names the item in its list (its place in `items`). |
-| `section` | MergeSection | required | What an item is about. solutions (a matched problem's saved solutions and what its solve left), games (its game played by hand), settings (its stored Solver settings) and pausedSolves (its solve paused in either puzzle) belong to a problem's item (`parent`); other is what B's file holds that this version does not read. |
+| `section` | MergeSection | required | What an item is about. solutions (a matched problem's saved solutions and what its solve left), games (its game played by hand), settings (its stored Solver settings) and pausedSolves (its solve paused in either puzzle) belong to a problem's item (`parent`); other is no longer given (what a file holds that this version does not read is the list's `unrecognized`, which no item is about). |
 | `status` | MergeStatus | required | How the two puzzles stand on an item: only the open one (A) has it, only B, both alike, both but differently. |
 | `a` | [ShapeId](#shapeid) or [ColorId](#colorid) or [RodSetId](#rodsetid) or [ProblemId](#problemid) |  | The part in the open puzzle: a shape's, a color's, a rod set's or a problem's id (a problem's also on its solutions, game, settings and paused solve items); absent where it has none, and for pictures and the notes. |
 | `b` | [ShapeId](#shapeid) or [ColorId](#colorid) or [RodSetId](#rodsetid) or [ProblemId](#problemid) |  | The part in B, by the side document's ids (merge.shapeMesh draws a shape of it), as `a`. |
@@ -3631,7 +3651,7 @@ One line of the list: a part both puzzles have, or one only one has.
 
 #### MergePlan
 
-The list of what differs. Items come in the order Colors, Pictures, Shapes, Rod sets, Problems (each followed by its settings, solutions, game and paused solve), Notes, Other, so that an item comes after those it needs; within a section this puzzle's parts in its order, then those only B has in B's.
+The list of what differs. Items come in the order Colors, Pictures, Shapes, Rod sets, Problems (each followed by its settings, solutions, game and paused solve), Notes, so that an item comes after those it needs; within a section this puzzle's parts in its order, then those only B has in B's.
 
 | name | type | | description |
 |---|---|---|---|
@@ -3639,6 +3659,14 @@ The list of what differs. Items come in the order Colors, Pictures, Shapes, Rod 
 | `otherName` | string | required | B's file name, as the words name it. |
 | `refusal` | string |  | Why nothing can be merged (the grids or the trays differ); `items` is then empty. |
 | `items` | MergeItem[] | required |  |
+| `unrecognized` | object | required | What each file holds that this version does not read (`a` the open puzzle's, `b` B's): no item is about it; merge.preview and merge.apply keep the open puzzle's and leave out B's unless `keepUnrecognized` says otherwise. |
+
+`unrecognized`:
+
+| name | type | | description |
+|---|---|---|---|
+| `unrecognized.a` | MergeUnrecognized | required |  |
+| `unrecognized.b` | MergeUnrecognized | required |  |
 
 #### MergeCounts
 

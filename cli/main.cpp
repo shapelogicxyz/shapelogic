@@ -2198,6 +2198,8 @@ int mergeMode(const Options& o) {
   // b, and --solutions for the solutions of the problems both have
   using sl::app::MergeChoice;
   sl::app::MergeChoices choices;
+  choices.keepUnrecognizedA = o.keepUnrecognizedA;
+  choices.keepUnrecognizedB = o.keepUnrecognizedB;
   const auto allows = [](const sl::app::MergeItem& item, MergeChoice c) {
     return std::ranges::find(item.choices, c) != item.choices.end();
   };
@@ -2229,7 +2231,7 @@ int mergeMode(const Options& o) {
   }
   if (o.mergeOut == nullptr) {
     std::fputs((o.json ? sl::cli::mergeReportJson(*plan, &*preview, nullptr)
-                       : sl::cli::mergeReportText(*plan, *preview, nameA))
+                       : sl::cli::mergeReportText(*plan, *preview, nameA, choices, o.showUnrecognized))
                    .c_str(),
                stdout);
     return kExitOk;
@@ -2239,6 +2241,10 @@ int mergeMode(const Options& o) {
   // taken item needs comes with it): the merge refuses one the needs
   // overrule
   sl::app::MergeChoices resolved;
+  // a new file: the parts' uids made one even where nothing else changes
+  resolved.reconcileAlone = true;
+  resolved.keepUnrecognizedA = choices.keepUnrecognizedA;
+  resolved.keepUnrecognizedB = choices.keepUnrecognizedB;
   for (const sl::app::MergeItem& item : plan->items) {
     if (!item.choices.empty()) {
       resolved.byItem[item.key] = preview->resolved.at(item.key);
@@ -2259,7 +2265,7 @@ int mergeMode(const Options& o) {
     std::fputs(sl::cli::mergeReportJson(*plan, &*preview, &*done).c_str(), stdout);
     return kExitOk;
   }
-  std::string text = sl::cli::mergeReportText(*plan, *preview, nameA);
+  std::string text = sl::cli::mergeReportText(*plan, *preview, nameA, choices, o.showUnrecognized);
   for (const std::string& note : done->notes) {
     text += note + "\n";
   }

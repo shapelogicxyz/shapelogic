@@ -15,6 +15,7 @@ add_library(sl_core STATIC
   shapelogic/app/merge.cpp
   shapelogic/app/merge_apply.cpp
   shapelogic/app/merge_keys.cpp
+  shapelogic/app/merge_unrecognized.cpp
   shapelogic/app/placement_fit.cpp
   shapelogic/app/playback.cpp
   shapelogic/app/queries.cpp

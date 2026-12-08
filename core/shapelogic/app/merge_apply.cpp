@@ -35,11 +35,13 @@
 #include "shapelogic/app/list_words.h"
 #include "shapelogic/app/merge.h"
 #include "shapelogic/app/merge_keys.h"
+#include "shapelogic/app/merge_unrecognized.h"
 #include "shapelogic/app/unsaved_changes.h"
 #include "shapelogic/base/assert.h"
 #include "shapelogic/grid/shape_image.h"
 #include "shapelogic/grid/tray_border.h"
 #include "shapelogic/grid/voxel.h"
+#include "shapelogic/io/puzzle_file.h"
 #include "shapelogic/model/problem.h"
 #include "shapelogic/model/puzzle.h"
 #include "shapelogic/model/puzzle_image.h"
@@ -140,8 +142,12 @@ bool mapHolds(const PlaceMap& map, std::size_t ofB, std::size_t ofA) {
 
 class Document::MergeApplier {
  public:
-  MergeApplier(Document& a, const Document& b, const MergePlan& plan, const MergePreview& preview)
+  MergeApplier(Document& a, const Document& b, const MergePlan& plan, const MergePreview& preview,
+               const MergeChoices& choices)
       : d_(a),
+        reconcileAlone_(choices.reconcileAlone),
+        keepA_(choices.keepUnrecognizedA),
+        keepB_(choices.keepUnrecognizedB),
         pa_(*a.puzzle_),
         b_(b),
         pb_(b.puzzle()),
@@ -253,6 +259,21 @@ class Document::MergeApplier {
   // The merge itself, inside the command's step. An error leaves the step
   // to its guard, which puts back what was changed.
   [[nodiscard]] Result<void> apply() {
+    // what names A's parts, and their lines of saved states, before any
+    // change (reconcileIdentity)
+    for (unsigned int i = 0; i < pa_.getNumberOfShapes(); i++) {
+      const Voxel& v = pa_.getShape(i);
+      ownShapeA_.push_back(v.getUid() != 0 && v.getUid() != io::placeMadeShapeUid(v, i));
+      historyShapeA_.push_back(v.getHistory());
+    }
+    for (unsigned int p = 0; p < problemsA_; p++) {
+      ownProblemA_.push_back(pa_.getProblem(p).getUid() != 0 &&
+                             !io::problemUidIsPlaceMade(pa_, p));
+      historyProblemA_.push_back(pa_.getProblem(p).getHistory());
+    }
+    if (!keepA_) {
+      leaveOutA();
+    }
     // the names the saved searches of A's paused problems go by
     if (searchInCache()) {
       for (unsigned int p = 0; p < problemsA_; p++) {
@@ -323,9 +344,22 @@ class Document::MergeApplier {
         return r;
       }
     }
+    if (keepB_) {
+      bringB();
+    }
+    // what the user sees changed (a change makes the step); then the
+    // identities, in that step, where it is made
+    visible_ = !d_.open_->parts.empty();
+    if (visible_ || reconcileAlone_) {
+      reconcileIdentity();
+    }
     searchNotes();
     return {};
   }
+
+  // Whether the merge changed anything the user sees: the uids and the
+  // histories alone make no step of the app's.
+  [[nodiscard]] bool visible() const { return visible_; }
 
   // Every part taken from B keyed again in A and compared with B's: the
   // shapes' cells, the problems' definitions over the parts they name, each
@@ -681,6 +715,9 @@ class Document::MergeApplier {
   // A's numbers.
   [[nodiscard]] Result<std::unique_ptr<Voxel>> shapeOfB(unsigned int j) {
     std::unique_ptr<Voxel> v = pb_.getShape(j).clone();
+    if (!keepB_) {
+      v->setExtraAttributes({});
+    }
     if (!v->remapColors(colors_)) {
       return notApplied("a shape of " + plan_.otherName + " has a color that was not taken");
     }
@@ -754,6 +791,7 @@ class Document::MergeApplier {
     const Voxel& was = pa_.getShape(data.placeA);
     (*v)->setUid(was.getUid());
     (*v)->setHistory(was.getHistory());
+    (*v)->setExtraAttributes(unitedExtras(was.getExtraAttributes(), (*v)->getExtraAttributes()));
     // (a disc of another size is another piece to a stacking problem)
     const bool differs = data.contentDiffers || was.getDiskSize() != (*v)->getDiskSize();
     if (!data.contentDiffers) {
@@ -940,9 +978,15 @@ class Document::MergeApplier {
 
   // B's solution for A's shapes; none when it cannot be told to fill the
   // same cells there.
-  [[nodiscard]] static std::optional<Solution> moved(SolutionRebaser& rebaser,
-                                                     const Solution& solution) {
-    return rebaser.needed() ? rebaser.rebased(solution) : std::optional<Solution>(solution);
+  // (with B's unrecognized data where the user keeps it)
+  [[nodiscard]] std::optional<Solution> moved(SolutionRebaser& rebaser,
+                                              const Solution& solution) const {
+    std::optional<Solution> at =
+        rebaser.needed() ? rebaser.rebased(solution) : std::optional<Solution>(solution);
+    if (at) {
+      at->preserved() = keepB_ ? solution.preserved() : PreservedXml{};
+    }
+    return at;
   }
 
   // What a solve left in B's problem, made `target`'s (takeResultsFrom was
@@ -1084,6 +1128,8 @@ class Document::MergeApplier {
     for (const auto& [ofB, ofA] : fuller) {
       const Solution& solution = B.getSavedSolution(ofB);
       if (std::optional<Solution> at = moved(rebaser, solution)) {
+        // (what of it A's copy holds that this version does not read stays)
+        at->preserved() = unitedKept(A.getSavedSolution(ofA).preserved(), at->preserved());
         A.removeSolution(ofA);
         const std::uint64_t id = A.adoptSolution(std::move(*at), ofA);
         checks.emplace_back(id, rawB.key(solution));
@@ -1167,6 +1213,9 @@ class Document::MergeApplier {
                                            std::vector<std::pair<std::uint64_t, MergeKey>>& checks) {
     const Problem& B = pb_.getProblem(q);
     Problem problem = B;
+    if (!keepB_) {
+      problem.preserved() = PreservedXml{};
+    }
     (void)problem.removeSolutionsIf([](std::size_t, const Solution&) { return true; });
     if (replaces != nullptr) {
       problem.countOnFrom(*replaces);
@@ -1265,6 +1314,8 @@ class Document::MergeApplier {
       problem->setUid(A.getUid());
       problem->setHistory(A.getHistory());
     }
+    // what A's holds that this version does not read stays (unless left out)
+    problem->preserved() = unitedKept(A.preserved(), problem->preserved());
     // the Solver settings have an item of their own
     if (kids.settings && choice(*kids.settings) != MergeChoice::TakeB) {
       problem->setSolverOptions(A.getSolverOptions());
@@ -1432,6 +1483,200 @@ class Document::MergeApplier {
     what_ |= kChangeNotes;
   }
 
+  // ---- identity ----
+
+  [[nodiscard]] bool shapeUidUsed(std::uint64_t uid, unsigned int but) const {
+    for (unsigned int i = 0; i < pa_.getNumberOfShapes(); i++) {
+      if (i != but && pa_.getShape(i).getUid() == uid) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // One uid for each part both puzzles have, and every part of the merged
+  // puzzle with a uid of its own, none twice: nothing the user sees (a uid
+  // is no part of the list, which pairs what is the same in all the user
+  // sees whatever its uids), but what lets the next merge of these copies
+  // pair the parts by their uids. A part keeps A's uid where that names it
+  // (more than the hash of its place and content, which a file without
+  // uids gives: io::placeMadeShapeUid, io::problemUidIsPlaceMade); where it
+  // does not and B's does, A's takes B's, unless another part here has it.
+  // A paused problem goes by the uid its saved search is named for: B's
+  // where B's position came, else its own. The lines of saved states
+  // (`was`) of the two are united (unitedHistory: A's first, then B's it
+  // lacks, at most io::kMaxHistory): the merged part comes from both, so
+  // both lines are its past, which a later three-way merge reads; A's first
+  // since the merge goes into A, and the order stays one a second merge of
+  // the same B leaves as it is. Each change is in the merge's step and told
+  // as no change (no part of the lists of what changed, nor of the edit
+  // counts: the unsaved-changes digests leave uids and histories out).
+  // ---- the unrecognized data (merge_unrecognized.h) ----
+
+  // A's, all of it, removed before anything of B's comes in.
+  void leaveOutA() {
+    if (!pa_.preserved().empty()) {
+      d_.touchNotes();
+      pa_.preserved() = PreservedXml{};
+    }
+    for (unsigned int i = 0; i < pa_.getNumberOfShapes(); i++) {
+      if (!pa_.getShape(i).getExtraAttributes().empty()) {
+        d_.touchShape(i);
+        pa_.getShape(i).setExtraAttributes({});
+      }
+    }
+    for (unsigned int p = 0; p < pa_.getNumberOfProblems(); p++) {
+      const Problem& problem = pa_.getProblem(p);
+      bool solutions = false;
+      for (unsigned int s = 0; s < problem.getNumberOfSavedSolutions(); s++) {
+        solutions = solutions || !problem.getSavedSolution(s).preserved().empty();
+      }
+      if (solutions) {
+        d_.touchProblem(p);
+      } else if (!problem.preserved().empty()) {
+        d_.touchProblemSettings(p);
+      } else {
+        continue;
+      }
+      Problem& cleared = pa_.getProblem(p);
+      cleared.preserved() = PreservedXml{};
+      for (unsigned int s = 0; s < cleared.getNumberOfSavedSolutions(); s++) {
+        cleared.getSavedSolution(s).preserved() = PreservedXml{};
+      }
+    }
+  }
+
+  // B's where it stood: the puzzle's, and that of each shape and problem
+  // both have (what B's parts and solutions taken bring came with them).
+  void bringB() {
+    PreservedXml top = unitedKept(pa_.preserved(), pb_.preserved());
+    if (top.attributes.size() != pa_.preserved().attributes.size() ||
+        top.children.size() != pa_.preserved().children.size()) {
+      d_.touchNotes();
+      pa_.preserved() = std::move(top);
+    }
+    for (unsigned int j = 0; j < pb_.getNumberOfShapes(); j++) {
+      const unsigned int i = pairedShapes_[j];
+      if (plan_.maps.shapes[j] == kNoPlace || i == kNoPlace) {
+        continue;
+      }
+      const ExtraAttributes& mine = pa_.getShape(i).getExtraAttributes();
+      ExtraAttributes united = unitedExtras(mine, pb_.getShape(j).getExtraAttributes());
+      if (united.size() != mine.size()) {
+        d_.touchShape(i);
+        pa_.getShape(i).setExtraAttributes(std::move(united));
+      }
+    }
+    for (const MergeItem& item : plan_.items) {
+      if (item.section != MergeSection::Problems || item.status == MergeStatus::OnlyA ||
+          item.status == MergeStatus::OnlyB) {
+        continue;
+      }
+      const unsigned int p = plan_.data[item.key].placeA;
+      const PreservedXml& mine = pa_.getProblem(p).preserved();
+      PreservedXml united = unitedKept(mine, pb_.getProblem(plan_.data[item.key].placeB).preserved());
+      if (united.attributes.size() != mine.attributes.size() ||
+          united.children.size() != mine.children.size()) {
+        d_.touchProblemSettings(p);
+        pa_.getProblem(p).preserved() = std::move(united);
+      }
+    }
+  }
+
+  void reconcileIdentity() {
+    // the shapes both have: B's place, A's (where it stands now)
+    for (unsigned int j = 0; j < pb_.getNumberOfShapes(); j++) {
+      const unsigned int was = plan_.maps.shapes[j];
+      const unsigned int i = pairedShapes_[j];
+      if (was == kNoPlace || i == kNoPlace) {
+        continue;
+      }
+      const Voxel& theirs = pb_.getShape(j);
+      const Voxel& mine = pa_.getShape(i);
+      const bool ownB = theirs.getUid() != 0 && theirs.getUid() != io::placeMadeShapeUid(theirs, j);
+      std::uint64_t uid = mine.getUid();
+      if ((uid == 0 || (!ownShapeA_[was] && ownB)) && theirs.getUid() != 0 &&
+          !shapeUidUsed(theirs.getUid(), i)) {
+        uid = theirs.getUid();
+      }
+      std::vector<std::uint64_t> history =
+          unitedHistory(unitedHistory(mine.getHistory(), historyShapeA_[was]), theirs.getHistory());
+      if (uid != mine.getUid() || history != mine.getHistory()) {
+        d_.touchShape(i);
+        Voxel& v = pa_.getShape(i);
+        v.setUid(uid);
+        v.setHistory(std::move(history));
+      }
+    }
+    // the problems both have
+    for (const MergeItem& item : plan_.items) {
+      if (item.section != MergeSection::Problems || item.status == MergeStatus::OnlyA ||
+          item.status == MergeStatus::OnlyB) {
+        continue;
+      }
+      const unsigned int p = plan_.data[item.key].placeA;
+      const unsigned int q = plan_.data[item.key].placeB;
+      const Problem& theirs = pb_.getProblem(q);
+      const Problem& mine = pa_.getProblem(p);
+      const std::uint64_t ub = theirs.getUid();
+      std::uint64_t uid = mine.getUid();
+      if (mine.getSolveState() == ProblemState::Solving) {
+        // (0 too: a search a version before uids saved is named without one)
+        const bool fromB = std::ranges::find(pausedFromB_, std::pair{p, q}) != pausedFromB_.end();
+        if (fromB && (ub == 0 || !problemUidUsed(ub, p))) {
+          uid = ub;
+        }
+      } else {
+        const bool ownB = ub != 0 && !io::problemUidIsPlaceMade(pb_, q);
+        if ((uid == 0 || (!ownProblemA_[p] && ownB)) && ub != 0 && !problemUidUsed(ub, p)) {
+          uid = ub;
+        }
+      }
+      std::vector<std::uint64_t> history = unitedHistory(
+          unitedHistory(mine.getHistory(), historyProblemA_[p]), theirs.getHistory());
+      if (uid != mine.getUid() || history != mine.getHistory()) {
+        d_.touchProblemSettings(p);
+        Problem& problem = pa_.getProblem(p);
+        problem.setUid(uid);
+        problem.setHistory(std::move(history));
+      }
+    }
+    // every part with a uid, none twice (as a file read gets them): a new
+    // one where not, and no history (a part of its own)
+    std::set<std::uint64_t> seen;
+    for (unsigned int i = 0; i < pa_.getNumberOfShapes(); i++) {
+      const std::uint64_t uid = pa_.getShape(i).getUid();
+      if (uid != 0 && seen.insert(uid).second) {
+        continue;
+      }
+      d_.touchShape(i);
+      Voxel& v = pa_.getShape(i);
+      do {
+        v.renewUid();
+      } while (seen.contains(v.getUid()));
+      v.setHistory({});
+      seen.insert(v.getUid());
+    }
+    seen.clear();
+    for (unsigned int p = 0; p < pa_.getNumberOfProblems(); p++) {
+      const Problem& problem = pa_.getProblem(p);
+      const std::uint64_t uid = problem.getUid();
+      // a paused problem keeps the uid its saved search goes by, 0 too
+      if (problem.getSolveState() == ProblemState::Solving ||
+          (uid != 0 && seen.insert(uid).second)) {
+        seen.insert(uid);
+        continue;
+      }
+      d_.touchProblemSettings(p);
+      Problem& renewed = pa_.getProblem(p);
+      do {
+        renewed.renewUid();
+      } while (seen.contains(renewed.getUid()));
+      renewed.setHistory({});
+      seen.insert(renewed.getUid());
+    }
+  }
+
   // ---- verification ----
 
   // A's shape `a` has the cells of B's `b`, B's colors read by A's numbers.
@@ -1529,6 +1774,9 @@ class Document::MergeApplier {
   }
 
   Document& d_;
+  bool reconcileAlone_;  // the identities reconciled even where nothing else changes
+  bool keepA_;           // A's unrecognized data stays
+  bool keepB_;           // B's comes in
   Puzzle& pa_;
   const Document& b_;
   const Puzzle& pb_;
@@ -1568,6 +1816,14 @@ class Document::MergeApplier {
   // searches before the merge; those whose position came from B's (A's, B's)
   std::map<unsigned int, std::uint64_t> pausedNames_;
   std::vector<std::pair<unsigned int, unsigned int>> pausedFromB_;
+
+  // A's parts before the merge, by their places then: whether the uid
+  // names the part, and the line of saved states (reconcileIdentity)
+  std::vector<bool> ownShapeA_;
+  std::vector<std::vector<std::uint64_t>> historyShapeA_;
+  std::vector<bool> ownProblemA_;
+  std::vector<std::vector<std::uint64_t>> historyProblemA_;
+  bool visible_ = false;  // the merge changed what the user sees
 
   // what verify() checks
   std::vector<std::pair<unsigned int, unsigned int>> takenShapes_;  // (A's place, B's)
@@ -1622,7 +1878,7 @@ Result<MergeOutcome> Document::applyMerge(const Document& other, const MergePlan
                     std::string(toString(choice)) + why);
   }
 
-  MergeApplier merge(*this, other, plan, *preview);
+  MergeApplier merge(*this, other, plan, *preview, choices);
   if (Result<void> r = merge.check(); !r) {
     return std::unexpected(r.error());
   }
@@ -1638,8 +1894,9 @@ Result<MergeOutcome> Document::applyMerge(const Document& other, const MergePlan
   merge.report();
   MergeOutcome outcome = std::move(merge.outcome());
   outcome.summary = preview->summary;
-  // (whatever it changed it saved first: a part of the step)
-  outcome.changed = !open_->parts.empty();
+  // (whatever it changed it saved first: a part of the step; the uids and
+  // the histories reconciled alone are no change to tell)
+  outcome.changed = merge.visible();
   if (outcome.changed) {
     open_->merge = Step::Merge{plan.otherName, outcome.solutions};
   }

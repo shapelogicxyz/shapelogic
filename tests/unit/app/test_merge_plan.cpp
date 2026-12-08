@@ -469,7 +469,8 @@ TEST_CASE("merge plan: problems are matched by uid, then by definition, then by 
     const MergeItem& problem = itemOfA(plan, MergeSection::Problems, a.problemIds()[0]);
     CHECK(problem.b == b.problemIds()[1]);
     CHECK(problem.status == MergeStatus::Equal);
-    CHECK(problem.detail == "matched by content (the uids differ)");
+    // (how the two were matched is not the user's: no word of uids)
+    CHECK(problem.detail.empty());
     CHECK(itemOfA(plan, MergeSection::Problems, a.problemIds()[1]).b == b.problemIds()[0]);
     CHECK(itemOfA(plan, MergeSection::Solutions, a.problemIds()[0]).status == MergeStatus::Equal);
   }
@@ -486,8 +487,8 @@ TEST_CASE("merge plan: problems are matched by uid, then by definition, then by 
     CHECK(problem.detail == "pieces changed (S" + std::to_string(part + 1) + " 1 to 2)");
     CHECK(plan.data[problem.key].contentDiffers);
     // (the first problem, untouched, by its definition)
-    CHECK(itemOfA(plan, MergeSection::Problems, a.problemIds()[0]).detail ==
-          "matched by content (the uids differ)");
+    CHECK(itemOfA(plan, MergeSection::Problems, a.problemIds()[0]).status == MergeStatus::Equal);
+    CHECK(itemOfA(plan, MergeSection::Problems, a.problemIds()[0]).detail.empty());
   }
 }
 
@@ -519,7 +520,7 @@ TEST_CASE("merge plan: a problem paused before uids is matched by its definition
   const MergeItem& problem = itemOfA(plan, MergeSection::Problems, a.problemIds()[0]);
   CHECK(problem.b == b.problemIds()[0]);
   CHECK(problem.status == MergeStatus::Equal);
-  CHECK(problem.detail == "matched by content (neither has a uid)");
+  CHECK(problem.detail.empty());
 
   // paused in both: one position is kept, A's unless B's is chosen
   const MergeItem& paused = itemOfA(plan, MergeSection::PausedSolves, a.problemIds()[0]);
@@ -635,7 +636,10 @@ TEST_CASE("merge plan: the Solver settings, the games and the notes", "[app][mer
     REQUIRE(a.setSolverOptions(p1, {{"keepMirrors", "0"}, {"threads", "4"}}).has_value());
     REQUIRE(b.setSolverOptions(b.problemIds()[0], {{"keepMirrors", "1"}, {"threads", "4"}})
                 .has_value());
-    REQUIRE(b.setSolverOptions(b.problemIds()[1], {{"dropDisassemblies", "1"}}).has_value());
+    // a setting no Solver card shows (another version's), and a shown one
+    // stored at the value a problem that stored none shows: no difference
+    REQUIRE(b.setSolverOptions(b.problemIds()[1], {{"dropDisassemblies", "1"}, {"strictColors", "1"}})
+                .has_value());
     const MergePlan plan = planOf(a, b);
     INFO(planText(plan));
     const MergeItem& problem = itemOfA(plan, MergeSection::Problems, p1);
@@ -646,8 +650,10 @@ TEST_CASE("merge plan: the Solver settings, the games and the notes", "[app][mer
     CHECK(settings.parent == problem.key);
     CHECK(settings.detail == "Solver: keepMirrors: 0 here, 1 there");
     CHECK(settings.choices == std::vector<MergeChoice>{MergeChoice::KeepA, MergeChoice::TakeB});
-    CHECK(itemOfA(plan, MergeSection::Settings, p2).detail ==
-          "Solver: dropDisassemblies: not set here, 1 there");
+    CHECK(itemOfA(plan, MergeSection::Problems, p2).status == MergeStatus::Equal);
+    CHECK(std::ranges::none_of(plan.items, [&](const MergeItem& i) {
+      return i.section == MergeSection::Settings && i.a == p2;
+    }));
     // the settings are no part of what the problem is: the solutions are
     // the same
     CHECK(itemOfA(plan, MergeSection::Solutions, p1).status == MergeStatus::Equal);
@@ -655,7 +661,7 @@ TEST_CASE("merge plan: the Solver settings, the games and the notes", "[app][mer
     choices.byItem[settings.key] = MergeChoice::TakeB;
     const MergePreview preview = previewOf(plan, choices);
     CHECK(preview.summary ==
-          "Replaces the Solver settings of 1 problem; leaves 3 differences as they are.");
+          "Replaces the Solver settings of 1 problem; leaves 1 difference as it is.");
     CHECK(preview.replaces ==
           std::vector<std::string>{"Problem \xE2\x80\x9CProblem\xE2\x80\x9D: the Solver settings "
                                    "here are replaced by Bob.xmpuzzle\xE2\x80\x99s"});
@@ -810,29 +816,44 @@ TEST_CASE("merge plan: a solve paused in one of the two puzzles", "[app][merge]"
   CHECK(here.warnings.empty());
 }
 
-TEST_CASE("merge plan: what the other file holds that this version does not read is told",
+TEST_CASE("merge plan: what the user does not see is no difference and no item",
           "[app][merge]") {
+  // A file of a later version: XML this version does not read on the
+  // puzzle, a shape and a problem (kept with them, decision 0008), and
+  // Solver settings no card shows or stored at the value shown anyway.
   const std::string base = bytesOf(fixture(On::Cube));
-  const std::size_t end = base.rfind("</puzzle>");
-  REQUIRE(end != std::string::npos);
   std::string later = base;
+  const std::size_t end = later.rfind("</puzzle>");
+  REQUIRE(end != std::string::npos);
   later.insert(end, "<later thing=\"1\"/>");
+  const std::size_t voxel = later.find("<voxel ");
+  REQUIRE(voxel != std::string::npos);
+  later.insert(voxel + 7, "shine=\"2\" ");
+  const std::size_t problem = later.find("<problem ");
+  REQUIRE(problem != std::string::npos);
+  later.insert(problem + 9, "flavor=\"mint\" ");
+  const std::size_t shapes = later.find("<shapes>", problem);
+  REQUIRE(shapes != std::string::npos);
+  later.insert(shapes, "<hint text=\"look\"/>");
   const Document a = openBytes(base);
-  const Document b = openBytes(later);
+  Document b = openBytes(later);
+  REQUIRE(b.setSolverOptions(b.problemIds()[0], {{"autosave", "0"},
+                                                 {"highMemory", "1"},
+                                                 {"threads", "4"},
+                                                 {"strictColors", "1"},
+                                                 {"sortBy", "moves"}})
+              .has_value());
   const MergePlan plan = planOf(a, b);
-  const MergeItem& other = item(plan, MergeSection::Other, "Other");
-  CHECK(other.status == MergeStatus::Different);
-  CHECK(other.choices.empty());
-  CHECK(other.detail == "Bob.xmpuzzle has parts this version does not read, or other puzzle "
-                        "attributes: not merged");
-  // nothing of it is merged, and it is no difference a choice settles
+  INFO(planText(plan));
+  CHECK(allEqual(plan));
+  CHECK(std::ranges::none_of(plan.items, [](const MergeItem& i) {
+    return i.section == MergeSection::Other || i.section == MergeSection::Settings ||
+           !i.warnings.empty();
+  }));
   CHECK(previewOf(plan).summary ==
         "Nothing to merge: Bob.xmpuzzle holds nothing this puzzle lacks.");
-  // the same in both: no item
-  const MergePlan same = planOf(b, b);
-  CHECK(std::ranges::none_of(same.items, [](const MergeItem& i) {
-    return i.section == MergeSection::Other;
-  }));
+  // and the other way round: A's own kept XML says nothing either
+  CHECK(allEqual(planOf(b, a)));
 }
 
 TEST_CASE("merge plan: puzzles on other grids, or with other trays, are refused",

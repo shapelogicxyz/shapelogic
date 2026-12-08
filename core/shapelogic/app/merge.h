@@ -49,6 +49,15 @@
 ///   what the solver tells apart, the merge does), its game, its stored
 ///   Solver settings and its paused solve; and the notes.
 ///
+/// Only what the user sees is compared (decision 0058's amendment of
+/// 2026-12-08): a shape or a problem the same in all of it is paired with
+/// its equal before a pair the uids made, and no uid, history, unknown
+/// attribute, default stored or not, or Solver setting the dialog does not
+/// show makes a difference, an item or a word. The merge's step reconciles
+/// them (merge_apply.cpp). What a file holds that this version does not
+/// read is MergePlan::unrecognized, kept or left out by file
+/// (MergeChoices::keepUnrecognizedA and keepUnrecognizedB).
+///
 /// So by the defaults a merge loses nothing either puzzle has and changes
 /// no part of A: what is paired without a uid or equal content to say so
 /// is a part that differs, and A's is kept unless B's is chosen. A
@@ -110,7 +119,7 @@ enum class MergeSection : std::uint8_t {
   Settings,      ///< a matched problem's stored Solver settings
   PausedSolves,  ///< a matched problem paused in either puzzle
   RodSets,
-  Other,         ///< what B's file holds that this version does not read
+  Other,         ///< no longer listed: what a file holds that this version does not read is MergeUnrecognized
 };
 
 /// How A and B stand on an item.
@@ -231,6 +240,27 @@ struct MergeSolutionKeys {
   std::vector<MergeKey> b;
 };
 
+/// What a puzzle of a merge holds that this version does not read: the
+/// data another program that writes .xmpuzzle files (BurrTools) or a newer
+/// version of ShapeLogic put there, which the app keeps and writes back
+/// unchanged. A merge keeps A's and leaves out B's by default; the user
+/// says otherwise for each puzzle (MergeChoices::keepUnrecognizedA and
+/// keepUnrecognizedB). No item of the list is about it.
+struct MergeUnrecognized {
+  /// Each unknown attribute and each unknown element is one
+  /// (io::Unrecognized).
+  std::uint32_t pieces = 0;
+  /// The pieces as XML in the elements they stand in (io::unrecognizedData):
+  /// what the dialog's More info shows. Empty with no pieces.
+  std::string text;
+  /// B's only: its pieces that A lacks where a merge that keeps them puts
+  /// them, each with the item whose choice brings it (a part only B has,
+  /// added; the solutions of a matched problem, united or taken), or none
+  /// where any merge does (the puzzle's own, a matched shape's or
+  /// problem's). A solution both have keeps the copy's own.
+  std::vector<std::optional<std::uint32_t>> fresh;
+};
+
 /// The list of what differs, and what a merge needs to act on it.
 struct MergePlan {
   /// A's revision when the list was made: it is a list of that state only.
@@ -247,6 +277,9 @@ struct MergePlan {
   /// Why nothing can be merged (the grids or the trays differ); the list is
   /// then empty.
   std::optional<std::string> refusal;
+  /// What each puzzle holds that this version does not read.
+  MergeUnrecognized unrecognizedA;
+  MergeUnrecognized unrecognizedB;
 
   // ---- for the preview and the apply ----
   /// One for each item, at the same place.
@@ -263,6 +296,17 @@ struct MergePlan {
 /// The choices made: by item key; an item left out keeps its default.
 struct MergeChoices {
   std::map<std::uint32_t, MergeChoice> byItem;
+  /// The uids and the histories of the parts both puzzles have reconciled
+  /// even when the merge changes nothing the user sees, in a step of their
+  /// own (MergeOutcome::changed still false). For a merge written to a new
+  /// file (the command line's --out): the file is then what this version
+  /// writes. Off for the app's, where a step with nothing in it to see
+  /// would be an edit the user did not make.
+  bool reconcileAlone = false;
+  /// Whether the merged puzzle keeps the unrecognized data A holds (when
+  /// not, the merge removes it, in its step) and takes in B's.
+  bool keepUnrecognizedA = true;
+  bool keepUnrecognizedB = false;
 };
 
 /// What a merge with these choices would do: also the dry run.
@@ -300,12 +344,16 @@ struct MergePreview {
   };
   Counts added;
   Counts replaced;
+  /// The merge removes A's unrecognized data; it takes in B's that A lacks.
+  bool dropsUnrecognizedA = false;
+  bool bringsUnrecognizedB = false;
 };
 
 /// What Document::applyMerge did.
 struct MergeOutcome {
-  /// False when the merge changed nothing (no undo step, no revision): B
-  /// held nothing A lacks, or every choice left A as it is.
+  /// False when the merge changed nothing the user sees (no undo step, no
+  /// revision, unless MergeChoices::reconcileAlone made one for the uids):
+  /// B held nothing A lacks, or every choice left A as it is.
   bool changed = false;
   /// The preview's summary of the choices as resolved.
   std::string summary;

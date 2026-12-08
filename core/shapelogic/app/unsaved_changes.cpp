@@ -457,13 +457,15 @@ SearchBase searchBaseOf(const Puzzle& puzzle, const Problem& problem) {
 }  // namespace
 
 ProblemNow problemNow(const Puzzle& puzzle, const Problem& problem, unsigned int index,
-                      const ChangeIds& names, const ResultsBase* was, bool forBase) {
+                      const ChangeIds& names, const ResultsBase* was, bool forBase,
+                      bool withUid) {
   const io::PlaceNames placeNames{names.shapes, names.colors, names.rodSets};
   ProblemNow now;
   ProblemBase& d = now.digest;
   d.name = problem.getName();
   d.subject = subjectOf("Problem", d.name, "P" + std::to_string(index + 1));
-  d.definition = hashOf(io::problemText(puzzle, problem, io::kProblemDefinition, &placeNames));
+  d.definition = hashOf(io::problemText(
+      puzzle, problem, io::kProblemDefinition | (withUid ? io::kProblemUid : 0U), &placeNames));
   d.layout = hashOf(io::problemText(puzzle, problem, io::kProblemLayout, &placeNames));
   d.solverOptions =
       hashOf(io::problemText(puzzle, problem, io::kProblemSolverOptions, &placeNames));
@@ -763,7 +765,8 @@ ChangeState changeStateOf(const Puzzle& puzzle, const ChangeIds& ids, const Chan
     }
     ProblemNow now;
     read(i, [&](const Problem& problem) {
-      now = problemNow(puzzle, problem, i, names, was, base == nullptr);
+      now = problemNow(puzzle, problem, i, names, was, base == nullptr,
+                       base != nullptr && base->uidInDefinitions);
     });
     state.base.problems.emplace(id, std::move(now.digest));
     state.seen.emplace(id, std::move(now.seen));
@@ -2450,6 +2453,8 @@ std::string changeBaseText(const ChangeBase& base, const ChangeCarried& carried,
       }
     }
   }
+  // (version 4: how the definitions were hashed)
+  w.flag(base.uidInDefinitions);
   w.word("end");
   if (w.size() > kMaxChangeBaseBytes) {
     return {};
@@ -2466,9 +2471,9 @@ std::optional<std::pair<ChangeBase, ChangeCarried>> changeBaseFromText(
   BaseReader r(text);
   r.word(kBaseSignature);
   // (version 2 is version 3 without the merges' section: read as one with
-  // no merge)
+  // no merge; versions 2 and 3 hashed the definitions with the uids)
   const std::uint64_t version = r.n();
-  if ((version != kChangeBaseVersion && version != kOldestChangeBaseVersion) || !r.ok()) {
+  if (version < kOldestChangeBaseVersion || version > kChangeBaseVersion || !r.ok()) {
     return std::nullopt;
   }
   ChangeCarried carried;
@@ -2648,6 +2653,8 @@ std::optional<std::pair<ChangeBase, ChangeCarried>> changeBaseFromText(
       into.push_back(std::move(m));
     }
   }
+  // (before version 4 the definitions were hashed with the uids)
+  base.uidInDefinitions = version < 4 || r.flag();
   r.word("end");
   if (!r.ok() || !r.atEnd()) {
     return std::nullopt;

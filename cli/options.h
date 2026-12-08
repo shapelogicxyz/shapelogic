@@ -84,6 +84,12 @@ struct Options {
   /// --solutions union|a|b: what becomes of the solutions of a problem both
   /// have (app::MergeChoice Union, KeepA, TakeB); not given: union
   const char* mergeSolutions = nullptr;
+  /// --keep-unrecognized a|b|both|none: whose unrecognized data the merged
+  /// puzzle keeps (app::MergeChoices::keepUnrecognizedA, B); default a
+  bool keepUnrecognizedA = true;
+  bool keepUnrecognizedB = false;
+  /// --show-unrecognized: the report shows each file's unrecognized data
+  bool showUnrecognized = false;
 
   // A/B switches
   bool noSimd = false;

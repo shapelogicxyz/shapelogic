@@ -4090,6 +4090,22 @@ def merge_files(e):
           f"again {again}")
     check(e.call("edit.history")["undo"] == ["Merge “cube_b.xmpuzzle”"], "no second step")
 
+    # what each file holds that this version does not read: kept or left
+    # out by file, no item about it
+    check(plan["unrecognized"] == {"a": {"pieces": 0, "text": ""}, "b": {"pieces": 0, "text": ""}},
+          f"none {plan['unrecognized']}")
+    e.call("merge.preview", {"choices": [], "keepUnrecognized": {"a": False, "b": True}})
+    e.fails("merge.preview", {"choices": [], "keepUnrecognized": {"a": 1}}, "invalid_params")
+    e.call("document.open", {"path": str(MERGE / "unknown_a.xmpuzzle")})
+    e.call("merge.open", {"path": str(MERGE / "unknown_b.xmpuzzle")})
+    unknown = e.call("merge.plan")
+    check(unknown["unrecognized"]["a"]["pieces"] == 4 and unknown["unrecognized"]["b"]["pieces"] == 6,
+          f"pieces {unknown['unrecognized']}")
+    check(all(item["section"] != "other" for item in unknown["items"]), "no item about it")
+    kept = e.call("merge.apply", {"choices": [], "keepUnrecognized": {"b": True}})
+    check(kept["changed"], f"kept {kept}")
+    check(e.call("merge.plan")["unrecognized"]["a"]["pieces"] == 8, "B's came in")
+
     # closed: no list, no shapes
     check(e.call("merge.close") == {}, "closed")
     e.fails("merge.plan", {}, "invalid_state")

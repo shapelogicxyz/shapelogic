@@ -673,13 +673,11 @@ void writeProblem(XmlWriter& xml, const Puzzle& puzzle, const Problem& prob,
 
   xml.newTag("problem");
 
-  if (definition) {
-    if (!prob.getName().empty()) {
-      xml.newAttrib("name", prob.getName());
-    }
-    if (prob.getUid() != 0) {
-      xml.newAttrib("uid", uidText(prob.getUid()));
-    }
+  if (definition && !prob.getName().empty()) {
+    xml.newAttrib("name", prob.getName());
+  }
+  if ((parts & kProblemUid) != 0 && prob.getUid() != 0) {
+    xml.newAttrib("uid", uidText(prob.getUid()));
   }
   if ((parts & kProblemHistory) != 0 && !prob.getHistory().empty()) {
     xml.newAttrib("was", historyText(prob.getHistory()));

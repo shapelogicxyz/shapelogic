@@ -1718,11 +1718,72 @@ def test_merge() -> None:
                        (["--prefer", "b"], "--prefer goes with --merge"),
                        (["--merge", cube_b, "--prefer", "c"], "--prefer takes a or b"),
                        (["--merge", cube_b, "--solutions", "all"], "--solutions takes union, a or b"),
-                       (["--merge", cube_b, "-d"], "--merge takes only --out, --prefer, --solutions and --json"),
+                       (["--merge", cube_b, "-d"], "--merge takes only --out, --prefer, --solutions, --keep-unrecognized, --show-unrecognized and --json"),
                        (["--merge", cube_b, "--save", out], "--merge takes only"),
                        (["--merge", own_folder() / "missing.xmpuzzle"], "could not read")):
         r = run(*args, cube_a)
         check(f"merge mistake {args[-1]}", r.returncode == 2 and text in r.stderr, r.stderr)
+
+
+def test_merge_hidden_data() -> None:
+    """--merge says nothing of what the user does not see (decision 0058's
+    amendment of 2026-12-08): a copy without uids or with other ones is the
+    same puzzle, and the file written has one uid for each part; what a
+    file holds that this version does not read is told in one line a file,
+    kept or left out by --keep-unrecognized, shown by --show-unrecognized."""
+    import re
+    cube_a = MERGE / "cube_a.xmpuzzle"
+    # B: A without its uids and its lines of saved states (a version before
+    # them), as plain XML
+    bare = own_folder() / "bare.xmpuzzle"
+    bare.write_text(re.sub(r' (uid|was)="[0-9a-f,]*"', "", puzzle_xml(cube_a)))
+    r = run("--merge", bare, cube_a)
+    check("merge without uids", r.returncode == 0 and r.stdout.endswith(
+        "\nNothing to merge: bare.xmpuzzle holds nothing this puzzle lacks.\n"), r.stdout + r.stderr)
+    check("merge says nothing of uids", "uid" not in r.stdout.lower() and " id" not in r.stdout,
+          r.stdout)
+    out = own_folder() / "reconciled.xmpuzzle"
+    r = run("--merge", cube_a, "--out", out, bare)
+    xml = puzzle_xml(out)
+    uids = re.findall(r'<(?:voxel|problem) [^>]*?uid="([0-9a-f]{16})"', xml)
+    check("merge --out gives every part a uid", r.returncode == 0 and
+          len(uids) == xml.count("<voxel ") + xml.count("<problem ") and len(set(uids)) == len(uids) and
+          set(uids) == set(re.findall(r'uid="([0-9a-f]{16})"', puzzle_xml(cube_a))), r.stdout + r.stderr + xml[:600])
+
+    # the unrecognized data: a line a file, kept or not
+    ua, ub = MERGE / "unknown_a.xmpuzzle", MERGE / "unknown_b.xmpuzzle"
+    r = run("--merge", ub, ua)
+    lines = r.stdout.splitlines()
+    check("merge unrecognized lines", r.returncode == 0 and
+          "  unknown_a.xmpuzzle holds 4 pieces of unrecognized data: kept" in lines and
+          "  unknown_b.xmpuzzle holds 6 pieces of unrecognized data: left out" in lines and
+          '    <printer model="Mk4"/>' not in lines, r.stdout + r.stderr)
+    r = run("--merge", ub, "--keep-unrecognized", "both", "--show-unrecognized", ua)
+    lines = r.stdout.splitlines()
+    check("merge --show-unrecognized", r.returncode == 0 and
+          "  unknown_b.xmpuzzle holds 6 pieces of unrecognized data: kept" in lines and
+          '    <puzzle madeWith="Tool 3">' in lines and '      <printer model="Mk4"/>' in lines and
+          lines[-1] == "Adds 1 problem, 1 solution; keeps the unrecognized data of unknown_b.xmpuzzle; "
+          "leaves 1 difference as it is.", r.stdout + r.stderr)
+    for keep, has, lacks in (("both", ['madeWith="Tool 3"', '<printer model="Mk4"/>'], []),
+                             ("a", ['madeWith="Tool 3"'], ["<printer"]),
+                             ("b", ['<printer model="Mk4"/>'], ["madeWith"]),
+                             ("none", [], ["madeWith", "<printer", "<laterTool", "<hint"])):
+        merged = own_folder() / f"kept-{keep}.xmpuzzle"
+        r = run("--merge", ub, "--keep-unrecognized", keep, "--out", merged, ua)
+        xml = puzzle_xml(merged) if merged.exists() else ""
+        check(f"merge --keep-unrecognized {keep}", r.returncode == 0 and
+              all(xml.count(h) == 1 for h in has) and not any(x in xml for x in lacks), r.stdout + r.stderr)
+    r = run("--merge", ub, "--json", ua)
+    plan = json.loads(r.stdout).get("plan", {}) if r.returncode == 0 else {}
+    check("merge --json unrecognized", plan.get("unrecognized", {}).get("b", {}).get("pieces") == 6 and
+          not merge_api_errors(plan, "MergePlan"), r.stdout[:400] + str(merge_api_errors(plan, "MergePlan")))
+    for args, text in ((["--merge", ub, "--keep-unrecognized", "all"],
+                        "--keep-unrecognized takes a, b, both or none"),
+                       (["--show-unrecognized"], "--show-unrecognized goes with --merge"),
+                       (["--keep-unrecognized", "a"], "--keep-unrecognized goes with --merge")):
+        r = run(*args, ua)
+        check(f"merge mistake {args}", r.returncode == 2 and text in r.stderr, r.stderr)
 
 
 def main() -> int:

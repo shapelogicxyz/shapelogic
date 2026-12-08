@@ -18,10 +18,15 @@ namespace sl::cli {
 /// item with its status, its subject and detail, the choice the merge makes
 /// (after the needs) and the others it allows, and its warnings; then what
 /// was pulled in, the renames, what is replaced, and the summary line.
+/// A line for each file that holds unrecognized data
+/// (app::MergeUnrecognized): how many pieces, and whether the merge keeps
+/// them (`choices`); with `showUnrecognized` the data itself below it.
 /// `nameA`: the open puzzle's file name.
 [[nodiscard]] std::string mergeReportText(const app::MergePlan& plan,
                                           const app::MergePreview& preview,
-                                          std::string_view nameA);
+                                          std::string_view nameA,
+                                          const app::MergeChoices& choices,
+                                          bool showUnrecognized);
 
 /// The same as one JSON object, in the engine's API's fields and names
 /// (api/merge.json; its revisions are the open document's own):

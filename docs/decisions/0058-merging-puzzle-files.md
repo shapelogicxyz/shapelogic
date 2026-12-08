@@ -1,6 +1,8 @@
 # 0058: Two puzzle files merged into one
 
-**Status:** accepted (2026-12-07); built by the stages of
+**Status:** accepted (2026-12-07), amended 2026-12-08 (below: only what
+the user sees is compared; uids and the rest of what is hidden reconciled
+silently; the unrecognized data kept or left out by file); built by the stages of
 `docs/PLAN_FINISHED/MERGE-PUZZLE-FILES-PLAN.md` (L, 1 to 8, the fixes of
 audits A and B). Builds on decision 0044 (a problem's uid, and since its
 amendment of 2026-12-08, stage L, a shape's uid and the `was` histories),
@@ -79,7 +81,8 @@ same file opened twice agrees with itself. The histories are written for
 a later three-way merge (below); this merge reads only the uids.
 
 **Matching, A's parts with B's**, in this order, each step needing the
-one before it:
+one before it (the amendment of 2026-12-08 puts a part equal in all the
+user sees before a pair the uids made, and shows no uid anywhere):
 
 - **Pictures** by their bytes, whatever their ids.
 - **Colors** by RGB (the first unmatched of A for each of B, in order).
@@ -298,3 +301,75 @@ version 3 with no merge.
 - A solution deleted on purpose in one copy comes back with the union.
 - The list is not made while a solve runs, though only reading B would
   not need it stopped.
+
+## Amendment of 2026-12-08: what the user does not see
+
+**The user is shown only what they can see.** Two files written by
+different versions, one without uids, one with other uids, or one with
+data a newer version wrote, are the same puzzle where everything the user
+sees is the same. So:
+
+- **No uid shows anywhere**: not in an item, a detail ("matched by
+  content (the uids differ)" is gone), a warning, the summary, a Paused
+  solves item's words ("under a name made from the problem and its
+  definition"), the list of changes since the save, or the command line's
+  report.
+- **Content first.** A shape or a problem the same in all the user sees
+  (its cells, attributes and name; its definition, name and shown Solver
+  settings) is paired with its equal, even where the uids paired it with
+  another part (`preferEqualShapes`, `preferEqualProblems`).
+- **Hidden values are no difference**: a shape's unknown attributes, a
+  problem's kept XML (out of `io::problemDefinitionText`), the `was`
+  histories, and the Solver settings the dialog does not show or that
+  equal their default (`shownSettings`: the Solver settings boxes of
+  `web/src/renderer/solver/boxes.ts` by puzzle kind, with their defaults,
+  the old `efficiency` read as `relaxed`). The **Other** item is gone: the
+  section stays in the API's enum and is never given; what B holds that
+  this version does not read is `MergePlan::unrecognized` (below).
+- **The identity is reconciled in the merge's step, never listed.** Each
+  part both have ends with one uid: A's, unless A's is missing or only the
+  hash of its place and content and B's is its own, then B's (unless B's
+  names another part here); a paused sliding or stacking problem keeps
+  the uid its saved search goes by (B's where B's position came). Every
+  part then has a nonzero uid none other has (a part without one, or with
+  a second's, gets a new one and no history). The histories: A's line,
+  then those of B's digests it lacks, at most eight, so the same B merged
+  again changes nothing. A problem's uid is in none of the unsaved-changes
+  digests (`io::kProblemUid`; a rescue copy's base is version 4, whose
+  definitions are hashed without it; versions 2 and 3 hashed it and are
+  read so), so a uid taken from B lists no problem as changed. The app
+  makes no step for the identity alone (an edit the user did not make);
+  the command line's `--out` does (`MergeChoices::reconcileAlone`), since
+  its file is new.
+- **Saved as this version writes.** The merged document is written by
+  `writePuzzle` like any other: uids on every shape and problem, the
+  current element order and defaults; read and saved again, the same
+  bytes.
+
+**The unrecognized data**, what a file holds that this version does not
+read and keeps to write back (decision 0008: the puzzle's, a shape's, a
+problem's or a solution's unknown attributes and elements), is the user's
+to keep or leave out, by file: `MergeChoices::keepUnrecognizedA` (default
+on: off removes all of A's in the step) and `keepUnrecognizedB` (default
+off: on brings B's in where it stood: into the puzzle, the shapes and the
+problems both have, and with every part and solution of B that is added;
+an attribute A has keeps A's value, an element A has the same of is not
+doubled). A solution both have keeps the copy kept's own; a problem taken
+in place keeps A's problem-level data beside B's, its solutions being
+B's. The plan carries each file's pieces and their text
+(`io::unrecognizedData`: the unknown pieces in the elements they stand
+in, those shown only by their tags, with a shape's or a problem's name
+and its label as a comment), and for B the pieces A lacks with the item
+whose choice brings each, so the summary says "keeps the unrecognized
+data of Bob.xmpuzzle" or "leaves out the unrecognized data of this
+puzzle" only when the merge does it. The puzzle's own kept XML is in the
+notes' snapshot (`touchNotes`), so undo gives it back. The dialog shows a
+checkbox for each file that holds some ("Keep unrecognized data from
+<file>") with **More info…** (`#mergeUnrecognized`, the text shown as
+text); the command line has `--keep-unrecognized a|b|both|none` (default
+a), a line a file in its report, and `--show-unrecognized`. Files:
+`core/shapelogic/app/merge_unrecognized.{h,cpp}`,
+`core/shapelogic/io/puzzle_file.{h,cpp}` (`unrecognizedData`),
+`api/merge.json` (`MergeUnrecognized`, `MergeKeepUnrecognized`),
+`tests/data/merge/unknown_{a,b}.xmpuzzle`.
+

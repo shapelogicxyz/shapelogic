@@ -1029,6 +1029,8 @@ class Document {
   /// of the same step (in a group of edits) adds them.
   void touchProblemSettings(unsigned int index);
   void touchColor(unsigned int index);
+  /// The notes, with the puzzle's own XML this version does not read (a
+  /// merge keeps or leaves it out).
   void touchNotes();
   void touchWhole();
   /// Before a shape is added at the end: undo takes it out again.

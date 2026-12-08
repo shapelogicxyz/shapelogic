@@ -164,7 +164,8 @@ std::string itemJson(const MergeItem& item) {
 }  // namespace
 
 std::string mergeReportText(const MergePlan& plan, const MergePreview& preview,
-                            std::string_view nameA) {
+                            std::string_view nameA, const app::MergeChoices& choices,
+                            bool showUnrecognized) {
   std::string out = "Merge \xE2\x80\x9C" + plan.otherName + "\xE2\x80\x9D into \xE2\x80\x9C" +
                     std::string(nameA) + "\xE2\x80\x9D\n";
   std::string_view section;
@@ -220,6 +221,30 @@ std::string mergeReportText(const MergePlan& plan, const MergePreview& preview,
   };
   list("Renames", preview.renames);
   list("Replaces", preview.replaces);
+  // what a file holds that this version can't read or use
+  bool headed = false;
+  const auto unrecognized = [&](std::string_view name, const app::MergeUnrecognized& u, bool keep) {
+    if (u.pieces == 0) {
+      return;
+    }
+    if (!headed) {
+      out += "\nUnrecognized data\n";
+      headed = true;
+    }
+    out += "  " + std::string(name) + " holds " + std::to_string(u.pieces) +
+           (u.pieces == 1 ? " piece" : " pieces") + " of unrecognized data: " +
+           (keep ? "kept" : "left out") + "\n";
+    if (showUnrecognized) {
+      std::size_t at = 0;
+      while (at < u.text.size()) {
+        const std::size_t end = u.text.find('\n', at);
+        out += "    " + u.text.substr(at, end - at) + "\n";
+        at = end == std::string::npos ? u.text.size() : end + 1;
+      }
+    }
+  };
+  unrecognized(nameA, plan.unrecognizedA, choices.keepUnrecognizedA);
+  unrecognized(plan.otherName, plan.unrecognizedB, choices.keepUnrecognizedB);
   out += "\n" + preview.summary + "\n";
   return out;
 }
@@ -235,7 +260,11 @@ std::string mergeReportJson(const MergePlan& plan, const MergePreview* preview,
   for (std::size_t i = 0; i < plan.items.size(); i++) {
     out += (i == 0 ? "" : ",") + itemJson(plan.items[i]);
   }
-  out += "]}";
+  const auto unrecognized = [](const app::MergeUnrecognized& u) {
+    return "{\"pieces\":" + std::to_string(u.pieces) + ",\"text\":" + str(u.text) + "}";
+  };
+  out += "],\"unrecognized\":{\"a\":" + unrecognized(plan.unrecognizedA) +
+         ",\"b\":" + unrecognized(plan.unrecognizedB) + "}}";
   if (preview != nullptr) {
     out += ",\"preview\":{\"summary\":" + str(preview->summary) +
            ",\"pulledIn\":" + numbers(preview->pulledIn) + ",\"renames\":" +

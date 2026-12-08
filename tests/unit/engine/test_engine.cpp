@@ -1706,6 +1706,40 @@ TEST_CASE("engine: every change inside an edit group has its revision and its ev
   CHECK(h.result("shape.get", {{"shape", s}})["shape"]["fixed"] == 3);
 }
 
+TEST_CASE("engine: merge.* in process, the unrecognized data of each file", "[engine][merge]") {
+  Harness h;
+  h.result("document.open", {{"path", "tests/data/merge/unknown_a.xmpuzzle"}});
+  h.result("merge.open", {{"path", "tests/data/merge/unknown_b.xmpuzzle"}});
+  const Json plan = h.result("merge.plan");
+  CHECK(plan["unrecognized"]["a"]["pieces"] == 4);
+  CHECK(plan["unrecognized"]["b"]["pieces"] == 6);
+  CHECK(plan["unrecognized"]["b"]["text"].get<std::string>().find("<printer model=\"Mk4\"/>") !=
+        std::string::npos);
+  // no item is about it
+  for (const Json& item : plan["items"]) {
+    CHECK(item["section"] != "other");
+  }
+  // the defaults: A's kept, B's left out; said by the summary when not
+  CHECK(h.result("merge.preview", {{"choices", Json::array()}})["summary"] ==
+        "Adds 1 problem, 1 solution; leaves 1 difference as it is.");
+  CHECK(h.result("merge.preview",
+                 {{"choices", Json::array()}, {"keepUnrecognized", {{"a", false}, {"b", true}}}})
+            ["summary"] ==
+        "Adds 1 problem, 1 solution; keeps the unrecognized data of unknown_b.xmpuzzle; leaves out "
+        "the unrecognized data of this puzzle; leaves 1 difference as it is.");
+  CHECK(h.errc("merge.preview", {{"choices", Json::array()}, {"keepUnrecognized", true}}) ==
+        "invalid_params");
+  CHECK(h.errc("merge.preview",
+               {{"choices", Json::array()}, {"keepUnrecognized", {{"c", true}}}}) ==
+        "invalid_params");
+  // merged with B's kept: B's printer in the file saved, once
+  const Json done = h.result(
+      "merge.apply", {{"choices", Json::array()}, {"keepUnrecognized", {{"b", true}}}});
+  CHECK(done["changed"] == true);
+  const Json again = h.result("merge.plan");
+  CHECK(again["unrecognized"]["a"]["pieces"] == 8);
+}
+
 TEST_CASE("engine: merge.* in process, the side document dropped with the document",
           "[engine][merge]") {
   Harness h;

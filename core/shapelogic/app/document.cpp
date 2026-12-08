@@ -406,12 +406,31 @@ std::vector<std::uint64_t> withSaved(std::vector<std::uint64_t> history, std::ui
 
 }  // namespace
 
+std::vector<std::uint64_t> unitedHistory(std::vector<std::uint64_t> first,
+                                         const std::vector<std::uint64_t>& second) {
+  for (const std::uint64_t digest : second) {
+    if (first.size() >= io::kMaxHistory) {
+      break;
+    }
+    if (std::ranges::find(first, digest) == first.end()) {
+      first.push_back(digest);
+    }
+  }
+  if (first.size() > io::kMaxHistory) {
+    first.resize(io::kMaxHistory);
+  }
+  return first;
+}
+
 Document::SavedHistories Document::historiesFor(const ChangeBase& written) const {
   // A part's history as last saved: savedHistory_ has it once the document
-  // saved it, else the part's own, as the file gave it.
+  // saved it, with what a merge since gave the part beside it (the other
+  // puzzle's line of saved states: unitedHistory, which leaves the last
+  // save's as it is where no merge added any); else the part's own, as the
+  // file gave it.
   const auto last = [this](Id id, const std::vector<std::uint64_t>& own) {
     const auto it = savedHistory_.find(id);
-    return it != savedHistory_.end() ? it->second : own;
+    return it != savedHistory_.end() ? unitedHistory(it->second, own) : own;
   };
   SavedHistories h;
   for (unsigned int i = 0; i < ids_.shapes.size(); i++) {
@@ -444,14 +463,19 @@ Document::SavedHistories Document::historiesFor(const ChangeBase& written) const
 }
 
 void Document::keepSavedHistories() {
+  // (with what a merge's step put beside it, which the step's undo takes
+  // back: a part from before that save holds an older line of the same
+  // states, which adds nothing)
   for (unsigned int i = 0; i < ids_.shapes.size(); i++) {
     if (const auto it = savedHistory_.find(ids_.shapes[i]); it != savedHistory_.end()) {
-      puzzle_->getShape(i).setHistory(it->second);
+      Voxel& v = puzzle_->getShape(i);
+      v.setHistory(unitedHistory(it->second, v.getHistory()));
     }
   }
   for (unsigned int i = 0; i < ids_.problems.size(); i++) {
     if (const auto it = savedHistory_.find(ids_.problems[i]); it != savedHistory_.end()) {
-      puzzle_->getProblem(i).setHistory(it->second);
+      Problem& p = puzzle_->getProblem(i);
+      p.setHistory(unitedHistory(it->second, p.getHistory()));
     }
   }
 }
@@ -887,6 +911,7 @@ void Document::touchNotes() {
   s.kind = SnapshotKind::Notes;
   s.comment = puzzle_->getComment();
   s.commentPopup = puzzle_->getCommentPopup();
+  s.kept = puzzle_->preserved();
   open_->parts.push_back(std::move(s));
 }
 
@@ -978,6 +1003,7 @@ void Document::swapIn(Snapshot& s) {
       puzzle_->setCommentPopup(s.commentPopup);
       s.comment = std::move(comment);
       s.commentPopup = popup;
+      std::swap(puzzle_->preserved(), s.kept);
       return;
     }
     case SnapshotKind::Whole:

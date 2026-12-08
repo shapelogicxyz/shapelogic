@@ -1694,12 +1694,12 @@ std::vector<std::string> warningsOf(const MergePlan& plan, MergeSection section,
 
 const std::string kSearchWhereSliding =
     "The saved search of the solve paused there is in the cache folder of the computer that ran "
-    "it, under a name made of the problem\xE2\x80\x99s uid and its definition (its board with the "
-    "starts and goals, its pieces and their places in the list), not in the file.";
+    "it, under a name made from the problem and its definition (its board with the starts and "
+    "goals, its pieces and their places in the list), not in the file.";
 const std::string kSearchWhereStacking =
     "The saved search of the solve paused there is in the cache folder of the computer that ran "
-    "it, under a name made of the problem\xE2\x80\x99s uid and its definition (its rod "
-    "set\xE2\x80\x99s rules, its discs and its stacks), not in the file.";
+    "it, under a name made from the problem and its definition (its rod set\xE2\x80\x99s "
+    "rules, its discs and its stacks), not in the file.";
 const std::string kSameName =
     " The problem goes by the same name here, so Continue carries the search on where this "
     "computer holds it, and starts over where it does not (it says so first). To carry it on "
@@ -1709,8 +1709,8 @@ const std::string kAsNamedHere =
     " Continue carries the search on where this computer holds it under the name the problem has "
     "here, and starts over where it does not (it says so first).";
 const std::string kCopy =
-    "Added beside this puzzle\xE2\x80\x99s (keep both), the problem is a copy with a uid of its "
-    "own, which no saved search is named for: it is added with its solutions, as not solved.";
+    "Added beside this puzzle\xE2\x80\x99s (keep both), the problem is a copy of its own, which "
+    "no saved search is named for: it is added with its solutions, as not solved.";
 const std::string kTaken = "With its solutions taken, the problem is paused here as it is there.";
 const char* const kSlidePaused = " state=\"1\" searchDepth=\"98\"";
 const char* const kSlidePausedLess = " state=\"1\" searchDepth=\"61\"";

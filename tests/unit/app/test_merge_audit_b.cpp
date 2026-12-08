@@ -17,6 +17,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <numeric>
 #include <set>
 #include <string>
 #include <vector>
@@ -116,15 +117,39 @@ TEST_CASE("audit B: a rescue copy's base of version 2 is still read",
           "[app][merge][changes][audit]") {
   Document d = burrs({0, 1});
   REQUIRE(d.setNotes("a change no file has").has_value());
-  const std::string v3 = d.changeBaseText();
-  REQUIRE_FALSE(v3.empty());
+  const std::string v4 = d.changeBaseText();
+  REQUIRE_FALSE(v4.empty());
   // version 2 as main writes it: the same text without the merged section
-  // ("0 " before "end", no merge here)
-  const std::size_t version = v3.find(' ') + 1;
-  REQUIRE(v3.substr(version, 2) == std::to_string(kChangeBaseVersion) + " ");
-  REQUIRE(v3.ends_with(" 0 end "));
-  std::string v2 = v3.substr(0, version) + "2 " + v3.substr(version + 2);
-  v2 = v2.substr(0, v2.size() - std::string("0 end ").size()) + "end ";
+  // and the flag of version 4 ("0 0 " before "end", no merge here), its
+  // problems' definitions hashed with their uids (version 4 leaves them
+  // out: decision 0058's amendment of 2026-12-08)
+  const std::size_t version = v4.find(' ') + 1;
+  REQUIRE(v4.substr(version, 2) == std::to_string(kChangeBaseVersion) + " ");
+  REQUIRE(v4.ends_with(" 0 0 end "));
+  std::string v2 = v4.substr(0, version) + "2 " + v4.substr(version + 2);
+  v2 = v2.substr(0, v2.size() - std::string("0 0 end ").size()) + "end ";
+  std::vector<Id> shapes(d.shapeIds().size());
+  std::vector<Id> colors(d.colorIds().size());
+  std::vector<Id> rodSets(d.rodSetIds().size());
+  std::iota(shapes.begin(), shapes.end(), Id{0});
+  std::iota(colors.begin(), colors.end(), Id{0});
+  std::iota(rodSets.begin(), rodSets.end(), Id{0});
+  const ChangeIds names{shapes, colors, {}, rodSets};
+  for (unsigned int p = 0; p < d.puzzle().getNumberOfProblems(); p++) {
+    const Problem& problem = d.puzzle().getProblem(p);
+    const std::string now = " " + std::to_string(problemNow(d.puzzle(), problem, p, names, nullptr,
+                                                            true)
+                                                     .digest.definition) +
+                            " ";
+    const std::string old = " " + std::to_string(problemNow(d.puzzle(), problem, p, names, nullptr,
+                                                            true, true)
+                                                     .digest.definition) +
+                            " ";
+    REQUIRE(now != old);
+    const std::size_t at = v2.find(now);
+    REQUIRE(at != std::string::npos);
+    v2.replace(at, now.size(), old);
+  }
   Result<Document> copy = Document::openBytes(d.saveBytes().value());
   REQUIRE(copy.has_value());
   CHECK(copy->adoptChangeBase(v2));

@@ -128,6 +128,20 @@ Matching runs in this order, because each step needs the one before it:
 pictures, colors, shapes, rod sets, problems, then each matched problem's
 solutions and game.
 
+**Amendment (2026-12-08, after the plan was done): the user sees only
+what they can see.** Uids, `was` histories, defaults stored or not,
+Solver settings the dialog does not show, and data this version cannot
+read are never an item, a difference, a warning or words of the summary;
+the Other item is gone. A part the same in all the user sees is paired
+with its equal before a pair the uids made. The merge's step gives each
+part both have one uid (A's, or B's where A's is missing or only place
+made and B's is its own; a paused problem the one its saved search goes
+by), every part a uid of its own, and unites the histories (A's line, then
+B's digests it lacks), none of it listed as a change. The unrecognized
+data is kept or left out by file (two checkboxes, More info). Decision
+0058's amendment of 2026-12-08 has the rules; the sections below are as
+built before it.
+
 **Audit A (2026-12-08): what its fixes changed in these rules.** The rule
 they follow: a merge by the defaults never loses anything either file has,
 and never changes how a part of either file looks. The sections below are

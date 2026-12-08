@@ -366,6 +366,10 @@ struct ChangeBase {
   std::uint64_t tray = 0;   ///< io::trayText; 0 without a tray
   std::string trayWords;    ///< "10 by 8, tilt 1/2": what the list says of it
   std::uint64_t rest = 0;   ///< io::restText
+  /// The problems' definitions hashed with their uids, as a base of a
+  /// rescue copy written before version 4 has them, and compared so; a
+  /// base made since leaves the uid out (io::kProblemUid).
+  bool uidInDefinitions = false;
 
   bool operator==(const ChangeBase&) const = default;
 };
@@ -410,10 +414,13 @@ struct ProblemNow {
 /// and else only where `was` has it and names as many solutions by other
 /// ids. Reads the problem alone and what no solve writes of the puzzle, so
 /// it may be called while the problem's solve does not write it
-/// (Document::readProblem).
+/// (Document::readProblem). The definition is hashed without the uid,
+/// which the user never sees, unless `withUid` (an older base's way:
+/// ChangeBase::uidInDefinitions).
 [[nodiscard]] ProblemNow problemNow(const Puzzle& puzzle, const Problem& problem,
                                     unsigned int index, const ChangeIds& names,
-                                    const ResultsBase* was, bool forBase = false);
+                                    const ResultsBase* was, bool forBase = false,
+                                    bool withUid = false);
 
 /// The document as it is now: the base it would have, and each problem's
 /// new solutions.
@@ -621,8 +628,10 @@ struct ChangeContext {
 /// The version of the text changeBaseText writes. A digest made another
 /// way is another version: a text of a version not this one is refused,
 /// but for kOldestChangeBaseVersion.
-inline constexpr unsigned int kChangeBaseVersion = 3;
-/// The older version still read: version 2 is version 3 without the
+inline constexpr unsigned int kChangeBaseVersion = 4;
+/// The oldest version still read: version 3 is version 4 with the
+/// problems' definitions hashed with their uids
+/// (ChangeBase::uidInDefinitions), and version 2 is version 3 without the
 /// solutions merges brought (ChangeCarried::merged), read as one with no
 /// merge, so a rescue copy written before merges keeps its list.
 inline constexpr unsigned int kOldestChangeBaseVersion = 2;

@@ -70,8 +70,8 @@ using PlayGames = std::vector<const PlayGame*>;
 /// The parts of a problem's element (problemText): each attribute and child
 /// of the element is in exactly one.
 enum ProblemPart : unsigned int {
-  /// Its name, uid and hole limit, its pieces with their groups, its result
-  /// and goal, its color rules, and the XML kept for it.
+  /// Its name and hole limit, its pieces with their groups, its result and
+  /// goal, its color rules, and the XML kept for it.
   kProblemDefinition = 1,
   /// <stacking> and <slideMarks>: a stacking problem's rod set and stacks, a
   /// sliding problem's starts and goals.
@@ -95,7 +95,12 @@ enum ProblemPart : unsigned int {
   /// (Problem::getHistory). In no digest the document hashes: they are
   /// made of the other parts, and change only as a save writes them.
   kProblemHistory = 256,
-  kProblemAll = 511,
+  /// `uid`: what names it for good (decision 0044). In no digest the list
+  /// of changes since the save hashes (decision 0058's amendment of
+  /// 2026-12-08): a merge gives a problem the other copy's uid, which the
+  /// user never sees.
+  kProblemUid = 512,
+  kProblemAll = 1023,
 };
 
 /// Names for what a problem's element names by its place in the puzzle: its
@@ -119,7 +124,8 @@ struct PlaceNames {
 
 /// What a problem is, as text: its definition and its layout (kProblemDefinition
 /// and kProblemLayout) without its name and its uid, so neither what names
-/// it nor what a solve left, its stored Solver settings or its game. Under
+/// it nor what a solve left, its stored Solver settings or its game, nor
+/// the XML of it this version does not read (decision 0008). Under
 /// `names` two problems of two puzzles have the same text when they are the
 /// same problem over the parts given the same names: what a merge of two
 /// files compares (app/merge_keys.h).
@@ -165,5 +171,26 @@ struct PlaceNames {
 /// problems, tray and notes: the puzzle's attributes, its grid, and the XML
 /// kept for it.
 [[nodiscard]] std::string restText(const Puzzle& puzzle);
+
+/// What a puzzle holds that this version does not read and keeps to write
+/// back (decisions 0006 and 0008): the puzzle's, a shape's, a problem's or
+/// a solution's unknown attributes and elements.
+struct Unrecognized {
+  /// Each unknown attribute and each unknown element (with what it holds)
+  /// is one.
+  std::uint32_t pieces = 0;
+  /// The pieces as XML in the elements they stand in, each level indented
+  /// two spaces below the one it is in: of those elements only their start
+  /// and end tags, with the name a shape or a problem has and a comment
+  /// with its label; the unknown elements whole. Empty with no pieces.
+  std::string text;
+};
+
+/// The unrecognized data of `puzzle` (a merge shows it and lets the user
+/// keep or drop it: app/merge.h). `shapeLabels` and `problemLabels`, by
+/// place, are the labels the comments give (none past their ends).
+[[nodiscard]] Unrecognized unrecognizedData(const Puzzle& puzzle,
+                                            const std::vector<std::string>& shapeLabels,
+                                            const std::vector<std::string>& problemLabels);
 
 }  // namespace sl::io

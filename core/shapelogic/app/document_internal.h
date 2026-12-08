@@ -7,6 +7,7 @@
 #include "shapelogic/grid/voxel.h"
 #include "shapelogic/model/problem.h"
 
+#include <cstdint>
 #include <map>
 #include <memory>
 #include <optional>
@@ -31,6 +32,7 @@ struct Document::Snapshot {
   Rgb color;                      // Color
   std::string comment;             // Notes
   bool commentPopup = false;
+  PreservedXml kept;               // Notes: the puzzle's XML this version does not read
   std::unique_ptr<Puzzle> whole;  // Whole, with the ids
   Ids ids;
   Id gameOf = 0;                 // Game: the problem, and its live game (none: it has none)
@@ -196,5 +198,14 @@ void moveInList(unsigned int from, unsigned int to, Exchange exchange) {
 /// control characters other than tab, newline and carriage return, and
 /// with `oneLine` line breaks (a name is an attribute).
 Result<void> checkText(std::string_view text, bool oneLine, std::string_view what);
+
+/// Two histories of a part's saved states (`was`) as one: `first` as it is,
+/// then each of `second` it lacks, in order, at most io::kMaxHistory. The
+/// union of a merge (a part both puzzles had: both lines of saved states
+/// are its own now), and the history a save adds to (the last save's, with
+/// what a merge since put beside it). Merged again with the same `second`
+/// it stays as it is.
+[[nodiscard]] std::vector<std::uint64_t> unitedHistory(std::vector<std::uint64_t> first,
+                                                       const std::vector<std::uint64_t>& second);
 
 }  // namespace sl::app

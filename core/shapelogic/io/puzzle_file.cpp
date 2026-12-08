@@ -35,6 +35,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 #include "shapelogic/io/puzzle_file_internal.h"
@@ -419,9 +420,12 @@ std::string problemText(const Puzzle& puzzle, const Problem& problem, unsigned i
 std::string problemDefinitionText(const Puzzle& puzzle, const Problem& problem,
                                   const PlaceNames* names) {
   // the definition alone (no name, no results), and no uid: as giveUids
-  // takes a problem's definition
+  // takes a problem's definition; and none of the XML this version does
+  // not read (another version's, kept with the problem: decision 0008),
+  // which the user does not see
   Problem def = problem.copyDefinition();
   ProblemFileAccess::uid(def) = 0;
+  def.preserved() = PreservedXml{};
   XmlWriter xml;
   writeProblem(xml, puzzle, def, PlayGame{}, kProblemDefinition | kProblemLayout, names);
   return xml.str();
@@ -473,6 +477,260 @@ std::string restText(const Puzzle& puzzle) {
   }
   xml.endTag("puzzle");
   return xml.str();
+}
+
+namespace {
+
+// The text of unrecognizedData: each line indented two spaces a level.
+class Skeleton {
+ public:
+  void attributes(const std::vector<XmlAttribute>& attributes) {
+    for (const XmlAttribute& a : attributes) {
+      attribute(a.name, a.value);
+    }
+  }
+
+  void attribute(std::string_view name, std::string_view value) {
+    out_ += ' ';
+    out_ += name;
+    out_ += "=\"";
+    escape(value);
+    out_ += '"';
+  }
+
+  // A start tag left open for its attributes: close() or end() it.
+  void start(std::string_view name) {
+    indent();
+    out_ += '<';
+    out_ += name;
+  }
+
+  // The start tag closed, its content on the lines below, `label` its
+  // comment.
+  void close(std::string_view label) {
+    out_ += '>';
+    comment(label);
+    depth_++;
+  }
+
+  // The start tag closed as an empty element.
+  void end(std::string_view label) {
+    out_ += "/>";
+    comment(label);
+  }
+
+  // The end tag of the element close() left open.
+  void finish(std::string_view name) {
+    depth_--;
+    indent();
+    out_ += "</";
+    out_ += name;
+    out_ += ">\n";
+  }
+
+  // An element the reader did not know, whole.
+  void element(const XmlElement& e) {
+    start(e.name);
+    attributes(e.attributes);
+    if (e.children.empty() && e.text.empty()) {
+      end("");
+      return;
+    }
+    if (e.children.empty()) {
+      out_ += '>';
+      escape(e.text);
+      out_ += "</";
+      out_ += e.name;
+      out_ += ">\n";
+      return;
+    }
+    close("");
+    for (const XmlElement& c : e.children) {
+      element(c);
+    }
+    finish(e.name);
+  }
+
+  [[nodiscard]] std::string take() { return std::move(out_); }
+
+ private:
+  void indent() { out_.append(static_cast<std::size_t>(depth_) * 2, ' '); }
+
+  void comment(std::string_view label) {
+    if (!label.empty()) {
+      out_ += " <!-- ";
+      out_ += label;
+      out_ += " -->";
+    }
+    out_ += '\n';
+  }
+
+  void escape(std::string_view text) {
+    for (const char ch : text) {
+      switch (ch) {
+        case '&':
+          out_ += "&amp;";
+          break;
+        case '<':
+          out_ += "&lt;";
+          break;
+        case '>':
+          out_ += "&gt;";
+          break;
+        case '"':
+          out_ += "&quot;";
+          break;
+        case '\'':
+          out_ += "&apos;";
+          break;
+        default:
+          out_ += ch;
+      }
+    }
+  }
+
+  std::string out_;
+  int depth_ = 0;
+};
+
+std::uint32_t piecesOf(const PreservedXml& kept) {
+  return static_cast<std::uint32_t>(kept.attributes.size() + kept.children.size());
+}
+
+std::string labelOf(const std::vector<std::string>& labels, unsigned int place) {
+  return place < labels.size() ? labels[place] : std::string();
+}
+
+}  // namespace
+
+Unrecognized unrecognizedData(const Puzzle& puzzle, const std::vector<std::string>& shapeLabels,
+                              const std::vector<std::string>& problemLabels) {
+  Unrecognized out;
+  const PreservedXml& kept = puzzle.preserved();
+  out.pieces += piecesOf(kept);
+  std::vector<unsigned int> shapes;
+  for (unsigned int i = 0; i < puzzle.getNumberOfShapes(); i++) {
+    const std::size_t n = puzzle.getShape(i).getExtraAttributes().size();
+    if (n != 0) {
+      shapes.push_back(i);
+      out.pieces += static_cast<std::uint32_t>(n);
+    }
+  }
+  std::vector<unsigned int> problems;
+  for (unsigned int p = 0; p < puzzle.getNumberOfProblems(); p++) {
+    const Problem& problem = puzzle.getProblem(p);
+    std::uint32_t n = piecesOf(problem.preserved());
+    for (unsigned int s = 0; s < problem.getNumberOfSavedSolutions(); s++) {
+      n += piecesOf(problem.getSavedSolution(s).preserved());
+    }
+    if (n != 0) {
+      problems.push_back(p);
+      out.pieces += n;
+    }
+  }
+  if (out.pieces == 0) {
+    return out;
+  }
+
+  Skeleton text;
+  // the puzzle's own unknown elements stand where they stood among the
+  // shapes and the problems (writePuzzle)
+  const auto keptBefore = [&](unsigned int from, unsigned int to) {
+    for (const PreservedXml::Child& c : kept.children) {
+      if (c.slot >= from && c.slot <= to) {
+        text.element(c.element);
+      }
+    }
+  };
+  text.start("puzzle");
+  text.attributes(kept.attributes);
+  if (kept.children.empty() && shapes.empty() && problems.empty()) {
+    text.end("");
+    out.text = text.take();
+    return out;
+  }
+  text.close("");
+  keptBefore(0, kSlotShapes);
+  if (!shapes.empty()) {
+    text.start("shapes");
+    text.close("");
+    for (const unsigned int i : shapes) {
+      const Voxel& v = puzzle.getShape(i);
+      text.start("voxel");
+      if (!v.getName().empty()) {
+        text.attribute("name", v.getName());
+      }
+      for (const auto& [name, value] : v.getExtraAttributes()) {
+        text.attribute(name, value);
+      }
+      text.end(labelOf(shapeLabels, i));
+    }
+    text.finish("shapes");
+  }
+  keptBefore(kSlotShapes + 1, kSlotProblems);
+  if (!problems.empty()) {
+    text.start("problems");
+    text.close("");
+    for (const unsigned int p : problems) {
+      const Problem& problem = puzzle.getProblem(p);
+      const PreservedXml& own = problem.preserved();
+      text.start("problem");
+      if (!problem.getName().empty()) {
+        text.attribute("name", problem.getName());
+      }
+      text.attributes(own.attributes);
+      std::vector<unsigned int> solutions;
+      for (unsigned int s = 0; s < problem.getNumberOfSavedSolutions(); s++) {
+        if (!problem.getSavedSolution(s).preserved().empty()) {
+          solutions.push_back(s);
+        }
+      }
+      if (own.children.empty() && solutions.empty()) {
+        text.end(labelOf(problemLabels, p));
+        continue;
+      }
+      text.close(labelOf(problemLabels, p));
+      // (where writeProblem puts them: before the solutions or after)
+      for (const PreservedXml::Child& c : own.children) {
+        if (c.slot <= kSlotSolutions) {
+          text.element(c.element);
+        }
+      }
+      if (!solutions.empty()) {
+        const char* tag =
+            problem.getSolutionsWithRotations() ? "solutionsWithRotations" : "solutions";
+        text.start(tag);
+        text.close("");
+        for (const unsigned int s : solutions) {
+          const PreservedXml& sol = problem.getSavedSolution(s).preserved();
+          const std::string label = "solution " + std::to_string(s + 1);
+          text.start("solution");
+          text.attributes(sol.attributes);
+          if (sol.children.empty()) {
+            text.end(label);
+            continue;
+          }
+          text.close(label);
+          for (const PreservedXml::Child& c : sol.children) {
+            text.element(c.element);
+          }
+          text.finish("solution");
+        }
+        text.finish(tag);
+      }
+      for (const PreservedXml::Child& c : own.children) {
+        if (c.slot > kSlotSolutions) {
+          text.element(c.element);
+        }
+      }
+      text.finish("problem");
+    }
+    text.finish("problems");
+  }
+  keptBefore(kSlotProblems + 1, ~0U);
+  text.finish("puzzle");
+  out.text = text.take();
+  return out;
 }
 
 }  // namespace sl::io
