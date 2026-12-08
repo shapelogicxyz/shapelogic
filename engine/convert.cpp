@@ -291,6 +291,37 @@ const Names<app::ChangeOrigin>& changeOriginNames() {
   return n;
 }
 
+const Names<app::MergeSection>& mergeSectionNames() {
+  using S = app::MergeSection;
+  static const Names<S> n = {{"shapes", S::Shapes},
+                             {"colors", S::Colors},
+                             {"pictures", S::Pictures},
+                             {"problems", S::Problems},
+                             {"solutions", S::Solutions},
+                             {"games", S::Games},
+                             {"notes", S::Notes},
+                             {"settings", S::Settings},
+                             {"pausedSolves", S::PausedSolves},
+                             {"rodSets", S::RodSets},
+                             {"other", S::Other}};
+  return n;
+}
+
+const Names<app::MergeStatus>& mergeStatusNames() {
+  using S = app::MergeStatus;
+  static const Names<S> n = {
+      {"onlyA", S::OnlyA}, {"onlyB", S::OnlyB}, {"equal", S::Equal}, {"different", S::Different}};
+  return n;
+}
+
+const Names<app::MergeChoice>& mergeChoiceNames() {
+  using C = app::MergeChoice;
+  static const Names<C> n = {{"keepA", C::KeepA}, {"takeB", C::TakeB}, {"keepBoth", C::KeepBoth},
+                             {"union", C::Union}, {"join", C::Join},   {"add", C::Add},
+                             {"skip", C::Skip}};
+  return n;
+}
+
 const Names<unsigned int>& axisNames() {
   static const Names<unsigned int> n = {{"x", 0}, {"y", 1}, {"z", 2}};
   return n;

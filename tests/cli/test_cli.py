@@ -1584,6 +1584,16 @@ def saved_solutions(path: Path) -> dict[str, int]:
     return {name: body.count("<solution") - body.count("<solutions") for name, body in problems}
 
 
+def merge_api_errors(value: object, name: str) -> list[str]:
+    """What in value does not fit merge.json's $defs/<name>, the engine's
+    API (api/merge.json): --merge --json writes the API's JSON."""
+    sys.path.insert(0, str(ROOT / "api"))
+    from apischema import Api  # noqa: PLC0415
+    api = Api()
+    schema, file = api.resolve(f"merge.json#/$defs/{name}", "merge.json")
+    return api.errors(value, schema, file)
+
+
 def test_merge() -> None:
     """--merge (docs/PLAN_REVIEW/MERGE-PUZZLE-FILES-PLAN.md, stage 5) on the
     pairs of tests/data/merge: the dry run's report, the merge written and
@@ -1628,7 +1638,10 @@ def test_merge() -> None:
         "\nChanges nothing; leaves 1 difference as it is.\n"), r.stdout + r.stderr)
     r = run("--merge", cube_b, "--json", "--out", own_folder() / "again.xmpuzzle", out)
     j = json.loads(r.stdout) if r.returncode == 0 else {}
-    check("merge again changes nothing", j.get("outcome", {}).get("changed") is False, r.stdout + r.stderr)
+    check("merge --json outcome is the API's", not merge_api_errors({**j.get("outcome", {}), "revision": 0},
+                                                                   "MergeOutcome"), r.stdout)
+    check("merge again changes nothing", j.get("outcome", {}).get("changed") is False and
+          j["outcome"].get("solutions") == [] and j["outcome"].get("problems") == [], r.stdout + r.stderr)
     for k in ("slide", "stack"):
         merged = own_folder() / f"{k}.xmpuzzle"
         r = run("--merge", MERGE / f"{k}_b.xmpuzzle", "--out", merged, MERGE / f"{k}_a.xmpuzzle")
@@ -1661,10 +1674,14 @@ def test_merge() -> None:
           preview.get("summary") == "Adds 1 problem, 1 solution; leaves 1 difference as it is." and
           preview.get("added", {}).get("problems") == 1 and preview.get("differencesLeft") == 1 and
           "outcome" not in j, r.stdout + r.stderr)
+    check("merge --json is the API's", not merge_api_errors(plan, "MergePlan") and
+          not merge_api_errors(preview, "MergePreview"),
+          str(merge_api_errors(plan, "MergePlan") + merge_api_errors(preview, "MergePreview")))
     cage = [i for i in items if i.get("subject") == "Shape \u201cCage\u201d"]
     check("merge --json item", len(cage) == 1 and cage[0].get("section") == "shapes" and
           cage[0].get("status") == "different" and cage[0].get("choices") == ["keepA", "takeB", "keepBoth"] and
-          cage[0].get("choice") == "keepA" and {"a", "b", "needs", "warnings", "detail"} <= cage[0].keys(), str(cage))
+          cage[0].get("choice") == "keepA" and {"a", "b", "needs", "warnings", "detail"} <= cage[0].keys() and
+          cage[0]["a"] == "s2" and cage[0]["b"] == "s2", str(cage))  # ids as the engine's API writes them
     solutions = [i for i in items if i.get("section") == "solutions" and i.get("status") == "onlyB"]
     check("merge --json solutions", len(solutions) == 1 and solutions[0].get("solutions", {}).get("onlyB") == 1 and
           isinstance(solutions[0].get("parent"), int), str(solutions))

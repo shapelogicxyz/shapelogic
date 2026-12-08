@@ -50,6 +50,7 @@ follows it.
 - [Playback](#playback)
 - [Explorers](#explorers)
 - [Exports](#exports)
+- [Merging puzzle files](#merging-puzzle-files)
 - [Types](#types)
 
 ## Engine and settings
@@ -3501,6 +3502,208 @@ One parameter of a grid's STL mesher (stlExporter_c's getParameterName, getParam
 | `type` | `"number"` \| `"positiveNumber"` \| `"positiveInteger"` \| `"switch"` | required | The field: any number, a number of 0 or more, a whole number of 0 or more, or a check box (1 on, 0 off). |
 | `default` | number | required |  |
 | `tooltip` | string | required |  |
+
+## Merging puzzle files
+
+Another puzzle file (B) merged into the open one (A): B is read into a side document that no window shows and that is never saved, the list of what differs is made (merge.plan), the choices tried (merge.preview, the dry run) and the merge made (merge.apply), one undo step, which edit.history names Merge “<name>”. The engine words every subject, detail, warning and summary; the page works nothing out (docs/PLAN_REVIEW/MERGE-PUZZLE-FILES-PLAN.md). A new document (document.new, open, openBytes, import, convertGrid, solve.importPaused) drops the side document and its list. The Play tab's games are compared and merged as the engine holds them (document.setPlayState): a page sends what it still holds back (its flush) before merge.plan and merge.apply.
+
+### `merge.open`
+
+Reads B, the other file, into the side document, in place of an earlier one (and its list): from its `path` (as document.open reads it), or from its file's bytes in base64 (`data`) with the `name` its words give it. B is only read; it may be on another grid (merge.plan then answers with a refusal). Allowed while solving.
+
+Params:
+
+| name | type | | description |
+|---|---|---|---|
+| `path` | string |  |  |
+| `data` | string |  | B's file's bytes, base64, with `name`; instead of `path`. |
+| `name` | string |  | Only with `data`: B's file name as the words name it ("Bob.xmpuzzle"); at most 255 bytes, no control characters. |
+
+Result:
+
+| name | type | | description |
+|---|---|---|---|
+| `name` | string | required | B's file name, as the list's words give it: `path`'s last part, or `name`. |
+| `grid` | [Grid](#grid) | required | The grid of a puzzle, fixed for its life. hexagonal (hexagonal prisms in rows) and cairo (prisms on the Cairo pentagonal tiling) are this program's own (file type numbers 7 and 8): assembled and taken apart, with movement checks derived from their cells (decision 0025). |
+| `shapes` | integer | required |  |
+| `problems` | integer | required |  |
+| `solutions` | integer | required | The saved solutions of all of B's problems. |
+
+Errors: `io_error`, `parse_error`, `invalid_argument`
+
+### `merge.plan`
+
+Makes the list of what differs between the open puzzle and B (merge.open), in place of an earlier one: one item for each part both have and for each part only one has, with its status, the choices it allows, the default one and what it needs. The list is of this revision of the document only: merge.apply refuses it once the document changed. Two puzzles on different grids, or with different trays, give a list with a `refusal` and no items. Refused while solving (a solve writes its problem): pause first; the list made before stays.
+
+Params:
+
+(none)
+
+Result: MergePlan
+
+Errors: `invalid_state`
+
+### `merge.preview`
+
+What merge.apply would do with these choices, changing nothing (the dry run): the choices with what a chosen item needs pulled in, the names B's parts get where this puzzle uses theirs, what of this puzzle would be replaced, and the summary line. Allowed while solving.
+
+Params:
+
+| name | type | | description |
+|---|---|---|---|
+| `choices` | MergeChoiceList | required | The choices made, each item at most once; an item left out keeps its default (MergeItem.choice). Only items with choices, and only those choices: else invalid_argument. |
+
+Result: MergePreview
+
+Errors: `invalid_state`, `invalid_argument`
+
+### `merge.apply`
+
+Merges B into the open puzzle as merge.preview of the same choices shows it: what a chosen item needs comes with it, as the preview pulled it in, so the choices sent to merge.preview are the ones to send here. One undo step, verified before it is kept (a mismatch puts everything back and is internal); then document.changed. A merge that changes nothing (B holds nothing this puzzle lacks, or every choice keeps this puzzle's) makes no step and keeps the revision. Refused while solving, and for a list made before the document last changed (make it again).
+
+Params:
+
+| name | type | | description |
+|---|---|---|---|
+| `choices` | MergeChoiceList | required | The choices made, each item at most once; an item left out keeps its default (MergeItem.choice). Only items with choices, and only those choices: else invalid_argument. |
+
+Result: MergeOutcome
+
+Errors: `invalid_state`, `invalid_argument`, `internal`
+
+### `merge.close`
+
+Drops the side document and its list (none open: nothing to do).
+
+Params:
+
+(none)
+
+Result: [Empty](#empty)
+
+### `merge.shapeMesh`
+
+A shape of B as shape.mesh draws one of the open puzzle's: for the list's detail, beside A's (an item's `b`).
+
+Params:
+
+| name | type | | description |
+|---|---|---|---|
+| `shape` | [ShapeId](#shapeid) | required | B's shape, by the side document's id (an item's `b`). |
+| `style` | [MeshStyle](#meshstyle) |  | Default drawing. |
+| `transformation` | integer |  | As shape.mesh's. |
+
+Result: [MeshFrame](#meshframe)
+
+Errors: `invalid_state`, `not_found`, `invalid_argument`
+
+#### MergeSolutionCounts
+
+The saved solutions of a matched problem with the same definition in both puzzles, by what the solver tells apart: only here, only there, in both; staleB those of B that no longer fit their pieces (found before the pieces were changed; a merge takes them as they are); fullerB those in both whose copy in B holds more of its take-apart (a merge keeps the fuller copy).
+
+| name | type | | description |
+|---|---|---|---|
+| `onlyA` | integer | required |  |
+| `onlyB` | integer | required |  |
+| `common` | integer | required |  |
+| `staleB` | integer | required |  |
+| `fullerB` | integer | required |  |
+
+#### MergeItem
+
+One line of the list: a part both puzzles have, or one only one has.
+
+| name | type | | description |
+|---|---|---|---|
+| `key` | integer | required | Names the item in its list (its place in `items`). |
+| `section` | MergeSection | required | What an item is about. solutions (a matched problem's saved solutions and what its solve left), games (its game played by hand), settings (its stored Solver settings) and pausedSolves (its solve paused in either puzzle) belong to a problem's item (`parent`); other is what B's file holds that this version does not read. |
+| `status` | MergeStatus | required | How the two puzzles stand on an item: only the open one (A) has it, only B, both alike, both but differently. |
+| `a` | [ShapeId](#shapeid) or [ColorId](#colorid) or [RodSetId](#rodsetid) or [ProblemId](#problemid) |  | The part in the open puzzle: a shape's, a color's, a rod set's or a problem's id (a problem's also on its solutions, game, settings and paused solve items); absent where it has none, and for pictures and the notes. |
+| `b` | [ShapeId](#shapeid) or [ColorId](#colorid) or [RodSetId](#rodsetid) or [ProblemId](#problemid) |  | The part in B, by the side document's ids (merge.shapeMesh draws a shape of it), as `a`. |
+| `parent` | integer |  | The problem item a solutions, game, settings or paused solve item belongs to. |
+| `subject` | string | required | "Shape “Heart”", "Problem “Board 2”", "Color C3". |
+| `detail` | string | required | "3 cells differ", "here 3, there 5; 2 in common"; may be empty. |
+| `choices` | MergeChoice[] | required | The choices the item allows; empty when there is nothing to choose (an item only A has, an equal one, one that cannot be taken: its detail says why). |
+| `choice` | MergeChoice | required | The default choice; keepA where there is none to make. |
+| `needs` | integer[] | required | The items (keys) this one cannot be taken from B without: the shapes a problem names, the colors a shape's cells and a problem's rules use, the pictures a shape shows, a problem's rod set; only those this puzzle does not have the same. |
+| `solutions` | MergeSolutionCounts |  | A solutions item of two problems with the same definition. |
+| `warnings` | string[] | required |  |
+
+#### MergePlan
+
+The list of what differs. Items come in the order Colors, Pictures, Shapes, Rod sets, Problems (each followed by its settings, solutions, game and paused solve), Notes, Other, so that an item comes after those it needs; within a section this puzzle's parts in its order, then those only B has in B's.
+
+| name | type | | description |
+|---|---|---|---|
+| `revision` | [Revision](#revision) | required | The document's revision the list is of. |
+| `otherName` | string | required | B's file name, as the words name it. |
+| `refusal` | string |  | Why nothing can be merged (the grids or the trays differ); `items` is then empty. |
+| `items` | MergeItem[] | required |  |
+
+#### MergeCounts
+
+What a merge adds, or replaces, by kind; takeAparts: the solutions both have that come in B's copy, which holds more of its take-apart (counted under added only).
+
+| name | type | | description |
+|---|---|---|---|
+| `shapes` | integer | required |  |
+| `colors` | integer | required |  |
+| `pictures` | integer | required |  |
+| `rodSets` | integer | required |  |
+| `problems` | integer | required |  |
+| `solutions` | integer | required |  |
+| `takeAparts` | integer | required |  |
+| `games` | integer | required |  |
+| `notes` | integer | required |  |
+| `settings` | integer | required |  |
+
+#### MergePreview
+
+What a merge with the choices would do.
+
+| name | type | | description |
+|---|---|---|---|
+| `summary` | string | required | "Adds 3 shapes, 2 problems, 41 solutions; replaces 1 shape; leaves 2 differences as they are." |
+| `choices` | MergeChoiceList | required | Every item with choices and its choice once the needs are resolved: the choices sent, the defaults of those not sent, and what a chosen item pulled in. |
+| `pulledIn` | integer[] | required | The items taken though not chosen, because a chosen one needs them. |
+| `names` | object[] | required | The name each part of B added under a name this puzzle uses gets. |
+| `renames` | string[] | required | "Problem “Board 1” of Bob.xmpuzzle is added as “Board 1 (Bob)”". |
+| `replaces` | string[] | required | What of this puzzle a takeB replaces, and what follows from it. |
+| `differencesLeft` | integer | required | The different items left as this puzzle has them. |
+| `added` | MergeCounts | required |  |
+| `replaced` | MergeCounts | required |  |
+
+`names`:
+
+| name | type | | description |
+|---|---|---|---|
+| `names.item` | integer | required |  |
+| `names.name` | string | required |  |
+
+#### MergeOutcome
+
+What merge.apply did.
+
+| name | type | | description |
+|---|---|---|---|
+| `revision` | [Revision](#revision) | required | The document's revision; every change increments it. |
+| `changed` | boolean | required | False when the merge changed nothing: no undo step, the revision as it was. |
+| `summary` | string | required | The preview's summary of the choices as resolved. |
+| `added` | MergeCounts | required | As it was done (the preview's, but for the solutions in `notMerged`). |
+| `replaced` | MergeCounts | required |  |
+| `shapes` | [ShapeId](#shapeid)[] | required | The shapes added, in the order added. |
+| `problems` | [ProblemId](#problemid)[] | required | The problems added, in the order added. |
+| `solutions` | object[] | required | The solutions the merge brought, by problem (a problem added whole has all of its solutions here), in the list's order. |
+| `games` | [ProblemId](#problemid)[] | required | The problems whose game played by hand the merge set (a problem added with its game among them): a page that holds the games reads them again (document.playStates). Undo of the merge gives back the games it replaced. |
+| `notMerged` | integer | required | Solutions of B left out because they could not be told to fill the same cells over this puzzle's shapes. |
+| `notes` | string[] | required | What the merge did that the list did not say: "Problem “Board 1”: the solve counted 5 solutions; the merge keeps 7". |
+
+`solutions`:
+
+| name | type | | description |
+|---|---|---|---|
+| `solutions.problem` | [ProblemId](#problemid) | required | A problem; also names its solve and its analysis. |
+| `solutions.solutions` | [SolutionId](#solutionid)[] | required |  |
 
 ## Types
 

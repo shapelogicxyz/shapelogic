@@ -210,6 +210,239 @@ export interface StlParameter {
  */
 export type StlValues = number[];
 
+// ---- merge.json: Merging puzzle files ----
+
+/**
+ * What an item is about. solutions (a matched problem's saved solutions and what its solve left),
+ * games (its game played by hand), settings (its stored Solver settings) and pausedSolves (its
+ * solve paused in either puzzle) belong to a problem's item (`parent`); other is what B's file
+ * holds that this version does not read.
+ */
+export type MergeSection =
+  | 'shapes'
+  | 'colors'
+  | 'pictures'
+  | 'problems'
+  | 'solutions'
+  | 'games'
+  | 'notes'
+  | 'settings'
+  | 'pausedSolves'
+  | 'rodSets'
+  | 'other';
+/** MergeSection's values, in the schema's order. */
+export const MERGE_SECTION_VALUES = ['shapes', 'colors', 'pictures', 'problems', 'solutions', 'games', 'notes', 'settings', 'pausedSolves', 'rodSets', 'other'] as const satisfies readonly MergeSection[];
+
+/**
+ * How the two puzzles stand on an item: only the open one (A) has it, only B, both alike, both but
+ * differently.
+ */
+export type MergeStatus = 'onlyA' | 'onlyB' | 'equal' | 'different';
+/** MergeStatus's values, in the schema's order. */
+export const MERGE_STATUS_VALUES = ['onlyA', 'onlyB', 'equal', 'different'] as const satisfies readonly MergeStatus[];
+
+/**
+ * What a merge does with an item: keepA (the open puzzle's stays), takeB (B's replaces it, in
+ * place), keepBoth (B's is added beside it), union (solutions: these and those of B that this
+ * puzzle lacks), join (notes: these, then B's), add and skip (an item only B has: added or left
+ * out).
+ */
+export type MergeChoice = 'keepA' | 'takeB' | 'keepBoth' | 'union' | 'join' | 'add' | 'skip';
+/** MergeChoice's values, in the schema's order. */
+export const MERGE_CHOICE_VALUES = ['keepA', 'takeB', 'keepBoth', 'union', 'join', 'add', 'skip'] as const satisfies readonly MergeChoice[];
+
+/**
+ * The choices made, each item at most once; an item left out keeps its default (MergeItem.choice).
+ * Only items with choices, and only those choices: else invalid_argument.
+ */
+export type MergeChoiceList = ({
+  /**
+   * The item's key.
+   * @minimum 0
+   */
+  item: number;
+  choice: MergeChoice;
+})[];
+
+/**
+ * The saved solutions of a matched problem with the same definition in both puzzles, by what the
+ * solver tells apart: only here, only there, in both; staleB those of B that no longer fit their
+ * pieces (found before the pieces were changed; a merge takes them as they are); fullerB those in
+ * both whose copy in B holds more of its take-apart (a merge keeps the fuller copy).
+ */
+export interface MergeSolutionCounts {
+  /** @minimum 0 */
+  onlyA: number;
+  /** @minimum 0 */
+  onlyB: number;
+  /** @minimum 0 */
+  common: number;
+  /** @minimum 0 */
+  staleB: number;
+  /** @minimum 0 */
+  fullerB: number;
+}
+
+/** One line of the list: a part both puzzles have, or one only one has. */
+export interface MergeItem {
+  /**
+   * Names the item in its list (its place in `items`).
+   * @minimum 0
+   */
+  key: number;
+  section: MergeSection;
+  status: MergeStatus;
+  /**
+   * The part in the open puzzle: a shape's, a color's, a rod set's or a problem's id (a problem's
+   * also on its solutions, game, settings and paused solve items); absent where it has none, and
+   * for pictures and the notes.
+   */
+  a?: ShapeId | ColorId | RodSetId | ProblemId;
+  /** The part in B, by the side document's ids (merge.shapeMesh draws a shape of it), as `a`. */
+  b?: ShapeId | ColorId | RodSetId | ProblemId;
+  /**
+   * The problem item a solutions, game, settings or paused solve item belongs to.
+   * @minimum 0
+   */
+  parent?: number;
+  /** "Shape “Heart”", "Problem “Board 2”", "Color C3". */
+  subject: string;
+  /** "3 cells differ", "here 3, there 5; 2 in common"; may be empty. */
+  detail: string;
+  /**
+   * The choices the item allows; empty when there is nothing to choose (an item only A has, an
+   * equal one, one that cannot be taken: its detail says why).
+   */
+  choices: MergeChoice[];
+  /** The default choice; keepA where there is none to make. */
+  choice: MergeChoice;
+  /**
+   * The items (keys) this one cannot be taken from B without: the shapes a problem names, the
+   * colors a shape's cells and a problem's rules use, the pictures a shape shows, a problem's rod
+   * set; only those this puzzle does not have the same.
+   */
+  needs: number[];
+  /** A solutions item of two problems with the same definition. */
+  solutions?: MergeSolutionCounts;
+  warnings: string[];
+}
+
+/**
+ * The list of what differs. Items come in the order Colors, Pictures, Shapes, Rod sets, Problems
+ * (each followed by its settings, solutions, game and paused solve), Notes, Other, so that an item
+ * comes after those it needs; within a section this puzzle's parts in its order, then those only B
+ * has in B's.
+ */
+export interface MergePlan {
+  /** The document's revision the list is of. */
+  revision: Revision;
+  /** B's file name, as the words name it. */
+  otherName: string;
+  /** Why nothing can be merged (the grids or the trays differ); `items` is then empty. */
+  refusal?: string;
+  items: MergeItem[];
+}
+
+/**
+ * What a merge adds, or replaces, by kind; takeAparts: the solutions both have that come in B's
+ * copy, which holds more of its take-apart (counted under added only).
+ */
+export interface MergeCounts {
+  /** @minimum 0 */
+  shapes: number;
+  /** @minimum 0 */
+  colors: number;
+  /** @minimum 0 */
+  pictures: number;
+  /** @minimum 0 */
+  rodSets: number;
+  /** @minimum 0 */
+  problems: number;
+  /** @minimum 0 */
+  solutions: number;
+  /** @minimum 0 */
+  takeAparts: number;
+  /** @minimum 0 */
+  games: number;
+  /** @minimum 0 */
+  notes: number;
+  /** @minimum 0 */
+  settings: number;
+}
+
+/** What a merge with the choices would do. */
+export interface MergePreview {
+  /**
+   * "Adds 3 shapes, 2 problems, 41 solutions; replaces 1 shape; leaves 2 differences as they are."
+   */
+  summary: string;
+  /**
+   * Every item with choices and its choice once the needs are resolved: the choices sent, the
+   * defaults of those not sent, and what a chosen item pulled in.
+   */
+  choices: MergeChoiceList;
+  /** The items taken though not chosen, because a chosen one needs them. */
+  pulledIn: number[];
+  /** The name each part of B added under a name this puzzle uses gets. */
+  names: ({
+    /** @minimum 0 */
+    item: number;
+    name: string;
+  })[];
+  /** "Problem “Board 1” of Bob.xmpuzzle is added as “Board 1 (Bob)”". */
+  renames: string[];
+  /** What of this puzzle a takeB replaces, and what follows from it. */
+  replaces: string[];
+  /**
+   * The different items left as this puzzle has them.
+   * @minimum 0
+   */
+  differencesLeft: number;
+  added: MergeCounts;
+  replaced: MergeCounts;
+}
+
+/** What merge.apply did. */
+export interface MergeOutcome {
+  revision: Revision;
+  /** False when the merge changed nothing: no undo step, the revision as it was. */
+  changed: boolean;
+  /** The preview's summary of the choices as resolved. */
+  summary: string;
+  /** As it was done (the preview's, but for the solutions in `notMerged`). */
+  added: MergeCounts;
+  replaced: MergeCounts;
+  /** The shapes added, in the order added. */
+  shapes: ShapeId[];
+  /** The problems added, in the order added. */
+  problems: ProblemId[];
+  /**
+   * The solutions the merge brought, by problem (a problem added whole has all of its solutions
+   * here), in the list's order.
+   */
+  solutions: ({
+    problem: ProblemId;
+    solutions: SolutionId[];
+  })[];
+  /**
+   * The problems whose game played by hand the merge set (a problem added with its game among
+   * them): a page that holds the games reads them again (document.playStates). Undo of the merge
+   * gives back the games it replaced.
+   */
+  games: ProblemId[];
+  /**
+   * Solutions of B left out because they could not be told to fill the same cells over this
+   * puzzle's shapes.
+   * @minimum 0
+   */
+  notMerged: number;
+  /**
+   * What the merge did that the list did not say: "Problem “Board 1”: the solve counted 5
+   * solutions; the merge keeps 7".
+   */
+  notes: string[];
+}
+
 // ---- playback.json: Playback ----
 
 export interface Poses {
@@ -3638,6 +3871,115 @@ export interface Methods {
     errors: 'not_found';
   };
   /**
+   * Reads B, the other file, into the side document, in place of an earlier one (and its list):
+   * from its `path` (as document.open reads it), or from its file's bytes in base64 (`data`) with
+   * the `name` its words give it. B is only read; it may be on another grid (merge.plan then
+   * answers with a refusal). Allowed while solving.
+   * (merge.json)
+   */
+  'merge.open': {
+    params: {
+      /** @minLength 1 */
+      path?: string;
+      /** B's file's bytes, base64, with `name`; instead of `path`. */
+      data?: string;
+      /**
+       * Only with `data`: B's file name as the words name it ("Bob.xmpuzzle"); at most 255 bytes,
+       * no control characters.
+       * @minLength 1
+       */
+      name?: string;
+    };
+    result: {
+      /** B's file name, as the list's words give it: `path`'s last part, or `name`. */
+      name: string;
+      grid: Grid;
+      /** @minimum 0 */
+      shapes: number;
+      /** @minimum 0 */
+      problems: number;
+      /**
+       * The saved solutions of all of B's problems.
+       * @minimum 0
+       */
+      solutions: number;
+    };
+    errors: 'io_error' | 'parse_error' | 'invalid_argument';
+  };
+  /**
+   * Makes the list of what differs between the open puzzle and B (merge.open), in place of an
+   * earlier one: one item for each part both have and for each part only one has, with its status,
+   * the choices it allows, the default one and what it needs. The list is of this revision of the
+   * document only: merge.apply refuses it once the document changed. Two puzzles on different
+   * grids, or with different trays, give a list with a `refusal` and no items. Refused while
+   * solving (a solve writes its problem): pause first; the list made before stays.
+   * (merge.json)
+   */
+  'merge.plan': {
+    params: Record<string, never>;
+    result: MergePlan;
+    errors: 'invalid_state';
+  };
+  /**
+   * What merge.apply would do with these choices, changing nothing (the dry run): the choices with
+   * what a chosen item needs pulled in, the names B's parts get where this puzzle uses theirs,
+   * what of this puzzle would be replaced, and the summary line. Allowed while solving.
+   * (merge.json)
+   */
+  'merge.preview': {
+    params: {
+      choices: MergeChoiceList;
+    };
+    result: MergePreview;
+    errors: 'invalid_state' | 'invalid_argument';
+  };
+  /**
+   * Merges B into the open puzzle as merge.preview of the same choices shows it: what a chosen
+   * item needs comes with it, as the preview pulled it in, so the choices sent to merge.preview
+   * are the ones to send here. One undo step, verified before it is kept (a mismatch puts
+   * everything back and is internal); then document.changed. A merge that changes nothing (B holds
+   * nothing this puzzle lacks, or every choice keeps this puzzle's) makes no step and keeps the
+   * revision. Refused while solving, and for a list made before the document last changed (make it
+   * again).
+   * (merge.json)
+   */
+  'merge.apply': {
+    params: {
+      choices: MergeChoiceList;
+    };
+    result: MergeOutcome;
+    errors: 'invalid_state' | 'invalid_argument' | 'internal';
+  };
+  /**
+   * Drops the side document and its list (none open: nothing to do).
+   * (merge.json)
+   */
+  'merge.close': {
+    params: Record<string, never>;
+    result: Empty;
+    errors: never;
+  };
+  /**
+   * A shape of B as shape.mesh draws one of the open puzzle's: for the list's detail, beside A's
+   * (an item's `b`).
+   * (merge.json)
+   */
+  'merge.shapeMesh': {
+    params: {
+      /** B's shape, by the side document's id (an item's `b`). */
+      shape: ShapeId;
+      /** Default drawing. */
+      style?: MeshStyle;
+      /**
+       * As shape.mesh's.
+       * @minimum 0
+       */
+      transformation?: number;
+    };
+    result: MeshFrame;
+    errors: 'invalid_state' | 'not_found' | 'invalid_argument';
+  };
+  /**
    * Opens the playback of a saved solution. With its moves stored the poses follow the steps;
    * without them (not taken apart, found not to come apart, or only the level summary kept) steps
    * is 0 and every pose is the assembled one, so every solution is shown through one path.
@@ -6413,6 +6755,12 @@ export const METHOD_NAMES = [
   'export.stlParameters',
   'grid.geometry',
   'grid.neighbor',
+  'merge.apply',
+  'merge.close',
+  'merge.open',
+  'merge.plan',
+  'merge.preview',
+  'merge.shapeMesh',
   'playback.close',
   'playback.mesh',
   'playback.open',
@@ -6609,6 +6957,7 @@ export const LIMITS = {
 export const FRAME_PATHS = {
   'export.stl': 'frame',
   'export.stlMesh': 'frame',
+  'merge.shapeMesh': 'frame',
   'playback.mesh': 'frame',
   'playback.poses': 'frame',
   'playback.track': 'frame',

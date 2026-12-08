@@ -1,0 +1,235 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "merge.json",
+  "title": "Merging puzzle files",
+  "description": "Another puzzle file (B) merged into the open one (A): B is read into a side document that no window shows and that is never saved, the list of what differs is made (merge.plan), the choices tried (merge.preview, the dry run) and the merge made (merge.apply), one undo step, which edit.history names Merge “<name>”. The engine words every subject, detail, warning and summary; the page works nothing out (docs/PLAN_REVIEW/MERGE-PUZZLE-FILES-PLAN.md). A new document (document.new, open, openBytes, import, convertGrid, solve.importPaused) drops the side document and its list. The Play tab's games are compared and merged as the engine holds them (document.setPlayState): a page sends what it still holds back (its flush) before merge.plan and merge.apply.",
+  "methods": {
+    "merge.open": {
+      "summary": "Reads B, the other file, into the side document, in place of an earlier one (and its list): from its `path` (as document.open reads it), or from its file's bytes in base64 (`data`) with the `name` its words give it. B is only read; it may be on another grid (merge.plan then answers with a refusal). Allowed while solving.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "path": {"type": "string", "minLength": 1},
+          "data": {"type": "string", "description": "B's file's bytes, base64, with `name`; instead of `path`."},
+          "name": {"type": "string", "minLength": 1, "description": "Only with `data`: B's file name as the words name it (\"Bob.xmpuzzle\"); at most 255 bytes, no control characters."}
+        },
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "name": {"type": "string", "description": "B's file name, as the list's words give it: `path`'s last part, or `name`."},
+          "grid": {"$ref": "types.json#/$defs/Grid"},
+          "shapes": {"type": "integer", "minimum": 0},
+          "problems": {"type": "integer", "minimum": 0},
+          "solutions": {"type": "integer", "minimum": 0, "description": "The saved solutions of all of B's problems."}
+        },
+        "required": ["name", "grid", "shapes", "problems", "solutions"],
+        "additionalProperties": false
+      },
+      "errors": ["io_error", "parse_error", "invalid_argument"]
+    },
+    "merge.plan": {
+      "summary": "Makes the list of what differs between the open puzzle and B (merge.open), in place of an earlier one: one item for each part both have and for each part only one has, with its status, the choices it allows, the default one and what it needs. The list is of this revision of the document only: merge.apply refuses it once the document changed. Two puzzles on different grids, or with different trays, give a list with a `refusal` and no items. Refused while solving (a solve writes its problem): pause first; the list made before stays.",
+      "params": {"type": "object", "properties": {}, "additionalProperties": false},
+      "result": {"$ref": "#/$defs/MergePlan"},
+      "errors": ["invalid_state"]
+    },
+    "merge.preview": {
+      "summary": "What merge.apply would do with these choices, changing nothing (the dry run): the choices with what a chosen item needs pulled in, the names B's parts get where this puzzle uses theirs, what of this puzzle would be replaced, and the summary line. Allowed while solving.",
+      "params": {
+        "type": "object",
+        "properties": {"choices": {"$ref": "#/$defs/MergeChoiceList"}},
+        "required": ["choices"],
+        "additionalProperties": false
+      },
+      "result": {"$ref": "#/$defs/MergePreview"},
+      "errors": ["invalid_state", "invalid_argument"]
+    },
+    "merge.apply": {
+      "summary": "Merges B into the open puzzle as merge.preview of the same choices shows it: what a chosen item needs comes with it, as the preview pulled it in, so the choices sent to merge.preview are the ones to send here. One undo step, verified before it is kept (a mismatch puts everything back and is internal); then document.changed. A merge that changes nothing (B holds nothing this puzzle lacks, or every choice keeps this puzzle's) makes no step and keeps the revision. Refused while solving, and for a list made before the document last changed (make it again).",
+      "params": {
+        "type": "object",
+        "properties": {"choices": {"$ref": "#/$defs/MergeChoiceList"}},
+        "required": ["choices"],
+        "additionalProperties": false
+      },
+      "result": {"$ref": "#/$defs/MergeOutcome"},
+      "errors": ["invalid_state", "invalid_argument", "internal"]
+    },
+    "merge.close": {
+      "summary": "Drops the side document and its list (none open: nothing to do).",
+      "params": {"type": "object", "properties": {}, "additionalProperties": false},
+      "result": {"$ref": "types.json#/$defs/Empty"}
+    },
+    "merge.shapeMesh": {
+      "summary": "A shape of B as shape.mesh draws one of the open puzzle's: for the list's detail, beside A's (an item's `b`).",
+      "params": {
+        "type": "object",
+        "properties": {
+          "shape": {"$ref": "types.json#/$defs/ShapeId", "description": "B's shape, by the side document's id (an item's `b`)."},
+          "style": {"$ref": "types.json#/$defs/MeshStyle", "description": "Default drawing."},
+          "transformation": {"type": "integer", "minimum": 0, "description": "As shape.mesh's."}
+        },
+        "required": ["shape"],
+        "additionalProperties": false
+      },
+      "result": {"$ref": "types.json#/$defs/MeshFrame"},
+      "errors": ["invalid_state", "not_found", "invalid_argument"]
+    }
+  },
+  "$defs": {
+    "MergeSection": {
+      "enum": ["shapes", "colors", "pictures", "problems", "solutions", "games", "notes", "settings", "pausedSolves", "rodSets", "other"],
+      "description": "What an item is about. solutions (a matched problem's saved solutions and what its solve left), games (its game played by hand), settings (its stored Solver settings) and pausedSolves (its solve paused in either puzzle) belong to a problem's item (`parent`); other is what B's file holds that this version does not read."
+    },
+    "MergeStatus": {
+      "enum": ["onlyA", "onlyB", "equal", "different"],
+      "description": "How the two puzzles stand on an item: only the open one (A) has it, only B, both alike, both but differently."
+    },
+    "MergeChoice": {
+      "enum": ["keepA", "takeB", "keepBoth", "union", "join", "add", "skip"],
+      "description": "What a merge does with an item: keepA (the open puzzle's stays), takeB (B's replaces it, in place), keepBoth (B's is added beside it), union (solutions: these and those of B that this puzzle lacks), join (notes: these, then B's), add and skip (an item only B has: added or left out)."
+    },
+    "MergeChoiceList": {
+      "type": "array",
+      "description": "The choices made, each item at most once; an item left out keeps its default (MergeItem.choice). Only items with choices, and only those choices: else invalid_argument.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "item": {"type": "integer", "minimum": 0, "description": "The item's key."},
+          "choice": {"$ref": "#/$defs/MergeChoice"}
+        },
+        "required": ["item", "choice"],
+        "additionalProperties": false
+      }
+    },
+    "MergeSolutionCounts": {
+      "type": "object",
+      "description": "The saved solutions of a matched problem with the same definition in both puzzles, by what the solver tells apart: only here, only there, in both; staleB those of B that no longer fit their pieces (found before the pieces were changed; a merge takes them as they are); fullerB those in both whose copy in B holds more of its take-apart (a merge keeps the fuller copy).",
+      "properties": {
+        "onlyA": {"type": "integer", "minimum": 0},
+        "onlyB": {"type": "integer", "minimum": 0},
+        "common": {"type": "integer", "minimum": 0},
+        "staleB": {"type": "integer", "minimum": 0},
+        "fullerB": {"type": "integer", "minimum": 0}
+      },
+      "required": ["onlyA", "onlyB", "common", "staleB", "fullerB"],
+      "additionalProperties": false
+    },
+    "MergeItem": {
+      "type": "object",
+      "description": "One line of the list: a part both puzzles have, or one only one has.",
+      "properties": {
+        "key": {"type": "integer", "minimum": 0, "description": "Names the item in its list (its place in `items`)."},
+        "section": {"$ref": "#/$defs/MergeSection"},
+        "status": {"$ref": "#/$defs/MergeStatus"},
+        "a": {
+          "oneOf": [{"$ref": "types.json#/$defs/ShapeId"}, {"$ref": "types.json#/$defs/ColorId"}, {"$ref": "types.json#/$defs/RodSetId"}, {"$ref": "types.json#/$defs/ProblemId"}],
+          "description": "The part in the open puzzle: a shape's, a color's, a rod set's or a problem's id (a problem's also on its solutions, game, settings and paused solve items); absent where it has none, and for pictures and the notes."
+        },
+        "b": {
+          "oneOf": [{"$ref": "types.json#/$defs/ShapeId"}, {"$ref": "types.json#/$defs/ColorId"}, {"$ref": "types.json#/$defs/RodSetId"}, {"$ref": "types.json#/$defs/ProblemId"}],
+          "description": "The part in B, by the side document's ids (merge.shapeMesh draws a shape of it), as `a`."
+        },
+        "parent": {"type": "integer", "minimum": 0, "description": "The problem item a solutions, game, settings or paused solve item belongs to."},
+        "subject": {"type": "string", "description": "\"Shape “Heart”\", \"Problem “Board 2”\", \"Color C3\"."},
+        "detail": {"type": "string", "description": "\"3 cells differ\", \"here 3, there 5; 2 in common\"; may be empty."},
+        "choices": {"type": "array", "items": {"$ref": "#/$defs/MergeChoice"}, "description": "The choices the item allows; empty when there is nothing to choose (an item only A has, an equal one, one that cannot be taken: its detail says why)."},
+        "choice": {"$ref": "#/$defs/MergeChoice", "description": "The default choice; keepA where there is none to make."},
+        "needs": {"type": "array", "items": {"type": "integer", "minimum": 0}, "description": "The items (keys) this one cannot be taken from B without: the shapes a problem names, the colors a shape's cells and a problem's rules use, the pictures a shape shows, a problem's rod set; only those this puzzle does not have the same."},
+        "solutions": {"$ref": "#/$defs/MergeSolutionCounts", "description": "A solutions item of two problems with the same definition."},
+        "warnings": {"type": "array", "items": {"type": "string"}}
+      },
+      "required": ["key", "section", "status", "subject", "detail", "choices", "choice", "needs", "warnings"],
+      "additionalProperties": false
+    },
+    "MergePlan": {
+      "type": "object",
+      "description": "The list of what differs. Items come in the order Colors, Pictures, Shapes, Rod sets, Problems (each followed by its settings, solutions, game and paused solve), Notes, Other, so that an item comes after those it needs; within a section this puzzle's parts in its order, then those only B has in B's.",
+      "properties": {
+        "revision": {"$ref": "types.json#/$defs/Revision", "description": "The document's revision the list is of."},
+        "otherName": {"type": "string", "description": "B's file name, as the words name it."},
+        "refusal": {"type": "string", "description": "Why nothing can be merged (the grids or the trays differ); `items` is then empty."},
+        "items": {"type": "array", "items": {"$ref": "#/$defs/MergeItem"}}
+      },
+      "required": ["revision", "otherName", "items"],
+      "additionalProperties": false
+    },
+    "MergeCounts": {
+      "type": "object",
+      "description": "What a merge adds, or replaces, by kind; takeAparts: the solutions both have that come in B's copy, which holds more of its take-apart (counted under added only).",
+      "properties": {
+        "shapes": {"type": "integer", "minimum": 0},
+        "colors": {"type": "integer", "minimum": 0},
+        "pictures": {"type": "integer", "minimum": 0},
+        "rodSets": {"type": "integer", "minimum": 0},
+        "problems": {"type": "integer", "minimum": 0},
+        "solutions": {"type": "integer", "minimum": 0},
+        "takeAparts": {"type": "integer", "minimum": 0},
+        "games": {"type": "integer", "minimum": 0},
+        "notes": {"type": "integer", "minimum": 0},
+        "settings": {"type": "integer", "minimum": 0}
+      },
+      "required": ["shapes", "colors", "pictures", "rodSets", "problems", "solutions", "takeAparts", "games", "notes", "settings"],
+      "additionalProperties": false
+    },
+    "MergePreview": {
+      "type": "object",
+      "description": "What a merge with the choices would do.",
+      "properties": {
+        "summary": {"type": "string", "description": "\"Adds 3 shapes, 2 problems, 41 solutions; replaces 1 shape; leaves 2 differences as they are.\""},
+        "choices": {"$ref": "#/$defs/MergeChoiceList", "description": "Every item with choices and its choice once the needs are resolved: the choices sent, the defaults of those not sent, and what a chosen item pulled in."},
+        "pulledIn": {"type": "array", "items": {"type": "integer", "minimum": 0}, "description": "The items taken though not chosen, because a chosen one needs them."},
+        "names": {
+          "type": "array",
+          "description": "The name each part of B added under a name this puzzle uses gets.",
+          "items": {
+            "type": "object",
+            "properties": {"item": {"type": "integer", "minimum": 0}, "name": {"type": "string"}},
+            "required": ["item", "name"],
+            "additionalProperties": false
+          }
+        },
+        "renames": {"type": "array", "items": {"type": "string"}, "description": "\"Problem “Board 1” of Bob.xmpuzzle is added as “Board 1 (Bob)”\"."},
+        "replaces": {"type": "array", "items": {"type": "string"}, "description": "What of this puzzle a takeB replaces, and what follows from it."},
+        "differencesLeft": {"type": "integer", "minimum": 0, "description": "The different items left as this puzzle has them."},
+        "added": {"$ref": "#/$defs/MergeCounts"},
+        "replaced": {"$ref": "#/$defs/MergeCounts"}
+      },
+      "required": ["summary", "choices", "pulledIn", "names", "renames", "replaces", "differencesLeft", "added", "replaced"],
+      "additionalProperties": false
+    },
+    "MergeOutcome": {
+      "type": "object",
+      "description": "What merge.apply did.",
+      "properties": {
+        "revision": {"$ref": "types.json#/$defs/Revision"},
+        "changed": {"type": "boolean", "description": "False when the merge changed nothing: no undo step, the revision as it was."},
+        "summary": {"type": "string", "description": "The preview's summary of the choices as resolved."},
+        "added": {"$ref": "#/$defs/MergeCounts", "description": "As it was done (the preview's, but for the solutions in `notMerged`)."},
+        "replaced": {"$ref": "#/$defs/MergeCounts"},
+        "shapes": {"type": "array", "items": {"$ref": "types.json#/$defs/ShapeId"}, "description": "The shapes added, in the order added."},
+        "problems": {"type": "array", "items": {"$ref": "types.json#/$defs/ProblemId"}, "description": "The problems added, in the order added."},
+        "solutions": {
+          "type": "array",
+          "description": "The solutions the merge brought, by problem (a problem added whole has all of its solutions here), in the list's order.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "problem": {"$ref": "types.json#/$defs/ProblemId"},
+              "solutions": {"type": "array", "items": {"$ref": "types.json#/$defs/SolutionId"}}
+            },
+            "required": ["problem", "solutions"],
+            "additionalProperties": false
+          }
+        },
+        "games": {"type": "array", "items": {"$ref": "types.json#/$defs/ProblemId"}, "description": "The problems whose game played by hand the merge set (a problem added with its game among them): a page that holds the games reads them again (document.playStates). Undo of the merge gives back the games it replaced."},
+        "notMerged": {"type": "integer", "minimum": 0, "description": "Solutions of B left out because they could not be told to fill the same cells over this puzzle's shapes."},
+        "notes": {"type": "array", "items": {"type": "string"}, "description": "What the merge did that the list did not say: \"Problem “Board 1”: the solve counted 5 solutions; the merge keeps 7\"."}
+      },
+      "required": ["revision", "changed", "summary", "added", "replaced", "shapes", "problems", "solutions", "games", "notMerged", "notes"],
+      "additionalProperties": false
+    }
+  }
+}

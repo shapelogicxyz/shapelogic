@@ -99,15 +99,50 @@ std::string countsJson(const MergePreview::Counts& c) {
          "}";
 }
 
+// The prefix of the ids an item's `a` and `b` are written with, as the
+// engine's API writes them (s7, c2, r1, p9); empty for a picture's number
+// and for an item of no part, which the API leaves out.
+std::string_view idPrefix(MergeSection section) {
+  switch (section) {
+    case MergeSection::Shapes:
+      return "s";
+    case MergeSection::Colors:
+      return "c";
+    case MergeSection::RodSets:
+      return "r";
+    case MergeSection::Problems:
+    case MergeSection::Solutions:
+    case MergeSection::Games:
+    case MergeSection::Settings:
+    case MergeSection::PausedSolves:
+      return "p";
+    case MergeSection::Pictures:
+    case MergeSection::Notes:
+    case MergeSection::Other:
+      break;
+  }
+  return {};
+}
+
+// A list of ids as the API writes them.
+std::string ids(std::string_view prefix, const std::vector<app::Id>& list) {
+  std::string out = "[";
+  for (std::size_t i = 0; i < list.size(); i++) {
+    out += (i == 0 ? "\"" : ",\"") + std::string(prefix) + std::to_string(list[i]) + "\"";
+  }
+  return out + "]";
+}
+
 std::string itemJson(const MergeItem& item) {
   std::string out = "{\"key\":" + std::to_string(item.key) + ",\"section\":" +
                     str(app::toString(item.section)) + ",\"status\":" +
                     str(app::toString(item.status));
-  if (item.a) {
-    out += ",\"a\":" + std::to_string(*item.a);
+  const std::string_view prefix = idPrefix(item.section);
+  if (item.a && !prefix.empty()) {
+    out += ",\"a\":\"" + std::string(prefix) + std::to_string(*item.a) + "\"";
   }
-  if (item.b) {
-    out += ",\"b\":" + std::to_string(*item.b);
+  if (item.b && !prefix.empty()) {
+    out += ",\"b\":\"" + std::string(prefix) + std::to_string(*item.b) + "\"";
   }
   if (item.parent) {
     out += ",\"parent\":" + std::to_string(*item.parent);
@@ -206,10 +241,15 @@ std::string mergeReportJson(const MergePlan& plan, const MergePreview* preview,
            ",\"pulledIn\":" + numbers(preview->pulledIn) + ",\"renames\":" +
            strings(preview->renames) + ",\"replaces\":" + strings(preview->replaces) +
            ",\"differencesLeft\":" + std::to_string(preview->differencesLeft) + ",\"choices\":[";
+    // the items with choices, as merge.preview gives them
     bool first = true;
-    for (const auto& [key, choice] : preview->resolved) {
-      out += std::string(first ? "" : ",") + "{\"item\":" + std::to_string(key) +
-             ",\"choice\":" + str(app::toString(choice)) + "}";
+    for (const MergeItem& item : plan.items) {
+      const auto resolved = preview->resolved.find(item.key);
+      if (item.choices.empty() || resolved == preview->resolved.end()) {
+        continue;
+      }
+      out += std::string(first ? "" : ",") + "{\"item\":" + std::to_string(item.key) +
+             ",\"choice\":" + str(app::toString(resolved->second)) + "}";
       first = false;
     }
     out += "],\"names\":[";
@@ -223,15 +263,19 @@ std::string mergeReportJson(const MergePlan& plan, const MergePreview* preview,
            ",\"replaced\":" + countsJson(preview->replaced) + "}";
   }
   if (outcome != nullptr) {
-    std::uint64_t solutions = 0;
-    for (const auto& [problem, ids] : outcome->solutions) {
-      solutions += ids.size();
+    // merge.apply's fields, but the revision (the engine's own)
+    std::string solutions = "[";
+    for (const auto& [problem, list] : outcome->solutions) {
+      solutions += std::string(solutions.size() == 1 ? "" : ",") + "{\"problem\":\"p" +
+                   std::to_string(problem) + "\",\"solutions\":" + ids("sol", list) + "}";
     }
+    solutions += ']';
     out += ",\"outcome\":{\"changed\":" + std::string(outcome->changed ? "true" : "false") +
            ",\"summary\":" + str(outcome->summary) + ",\"added\":" + countsJson(outcome->added) +
            ",\"replaced\":" + countsJson(outcome->replaced) +
-           ",\"solutionsBrought\":" + std::to_string(solutions) +
-           ",\"games\":" + std::to_string(outcome->games.size()) +
+           ",\"shapes\":" + ids("s", outcome->shapes) +
+           ",\"problems\":" + ids("p", outcome->problems) + ",\"solutions\":" + solutions +
+           ",\"games\":" + ids("p", outcome->games) +
            ",\"notMerged\":" + std::to_string(outcome->notMerged) +
            ",\"notes\":" + strings(outcome->notes) + "}";
   }

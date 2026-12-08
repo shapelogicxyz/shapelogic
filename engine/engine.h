@@ -12,6 +12,7 @@
 
 #include "shapelogic/app/document.h"
 #include "shapelogic/app/explorers.h"
+#include "shapelogic/app/merge.h"
 #include "shapelogic/app/playback.h"
 #include "shapelogic/solve/solver_type.h"
 
@@ -161,6 +162,21 @@ struct State {
   /// Where it was opened from or last saved to.
   std::optional<std::filesystem::path> path;
 
+  /// The other file of a merge (merge.json): B read into a document no
+  /// window shows, which is never saved, and the list of what differs
+  /// between the open document and it (merge.plan). Dropped by merge.close
+  /// and with the open document (replaceDocument): a list of the old
+  /// document is no list of the new.
+  struct MergeSide {
+    app::Document doc;
+    /// B's file name, as the list's words give it.
+    std::string name;
+    /// The list last made (merge.plan), of the open document at one
+    /// revision: merge.apply refuses it once the document changed.
+    std::optional<app::MergePlan> plan;
+  };
+  std::optional<MergeSide> merge;
+
   /// Playbacks and explorers, by handle number (never reused).
   std::uint64_t nextHandle = 1;
   std::map<std::uint64_t, app::PlaybackSampler> playbacks;
@@ -240,7 +256,8 @@ struct State {
   [[nodiscard]] std::uint64_t documentSince() const { return revisionBase_; }
   /// {revision}: the result of a mutating method.
   [[nodiscard]] Json changed() const { return Json{{"revision", revision()}}; }
-  /// Replaces the document; drops the handles and what the events told,
+  /// Replaces the document; drops the handles, the other file of a merge
+  /// and its list, and what the events told,
   /// after queueing a last solve.state idle, solution.analyseEnded,
   /// tray.fitEnded and tray.tiltsEnded for the old document's problems
   /// whose work the events were reporting.
@@ -272,6 +289,7 @@ void addSlidingMethods(MethodTable& t);
 void addStackingMethods(MethodTable& t);
 void addExportMethods(MethodTable& t);
 void addTrayMethods(MethodTable& t);
+void addMergeMethods(MethodTable& t);
 
 /// Sends the events of the background work: solves, analyses, fits of a
 /// tray's placements, assembly explorers being prepared, and

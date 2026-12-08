@@ -120,6 +120,7 @@ void State::replaceDocument(app::Document d, std::optional<std::filesystem::path
   }
   pageOrders.clear();
   watches.clear();
+  merge.reset();
   doc.reset();
   doc.emplace(std::move(d));
   doc->setSettings(app::DocumentSettings{settings.undoDepth});
@@ -158,6 +159,7 @@ Engine::Engine(std::ostream& out, std::ostream& log)
   addStackingMethods(methods_);
   addExportMethods(methods_);
   addTrayMethods(methods_);
+  addMergeMethods(methods_);
 }
 
 namespace {

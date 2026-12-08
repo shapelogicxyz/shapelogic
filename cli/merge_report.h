@@ -23,10 +23,11 @@ namespace sl::cli {
                                           const app::MergePreview& preview,
                                           std::string_view nameA);
 
-/// The same as one JSON object: {"plan": {revision, otherName, refusal?,
-/// items}, "preview": {...}} with the names of merge.h's enums
-/// (app::toString), and "outcome" when the merge was made (`outcome` not
-/// null). `preview` may be null (a plan with a refusal has none).
+/// The same as one JSON object, in the engine's API's fields and names
+/// (api/merge.json; its revisions are the open document's own):
+/// {"plan": MergePlan, "preview": MergePreview}, and "outcome" (MergeOutcome
+/// without its revision) when the merge was made (`outcome` not null).
+/// `preview` may be null (a plan with a refusal has none).
 [[nodiscard]] std::string mergeReportJson(const app::MergePlan& plan,
                                           const app::MergePreview* preview,
                                           const app::MergeOutcome* outcome);

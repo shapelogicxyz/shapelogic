@@ -485,7 +485,7 @@ Files in `engine/`:
 - `engine.{h,cpp}`: `Engine` (the dispatcher: `handleLine`, `poll`, `run`), `State`, `Settings`, the method table.
 - `events.cpp`: `document.changed` and the poll's events (solves, analyses, fits, assembly explorers being prepared).
 - `main.cpp`: the process's entry.
-- `methods_{color,document,engine,explore,export,playback,problem,shape,sliding,solution,solve,stacking,tray}.cpp`: one file per schema file in `api/` (`document.*` with `edit.*`, `engine.*` with `settings.*`, `shape.*` with `grid.*`); the sliding play calls (`sliding.playStart`, `playReach`, `playReplay`, `playPush`, `setLayout`) in `methods_sliding.cpp`.
+- `methods_{color,document,engine,explore,export,merge,playback,problem,shape,sliding,solution,solve,stacking,tray}.cpp`: one file per schema file in `api/` (`document.*` with `edit.*`, `engine.*` with `settings.*`, `shape.*` with `grid.*`); the sliding play calls (`sliding.playStart`, `playReach`, `playReplay`, `playPush`, `setLayout`) in `methods_sliding.cpp`; `methods_merge.cpp`: another puzzle file merged into the open one (`merge.*`: the other file read into `State::merge`, a document no window shows and never saved, with the list `app::mergePlan` made of it; `merge.apply` sends `Document::applyMerge` every item's choice as `app::mergePreview` resolves the choices given).
 - `output.{h,cpp}`: `Output` (lines and frames), `FrameBuilder` (typed arrays at multiples of four, described for the reply).
 - `rpc.{h,cpp}`: the error codes (`Errc` → `-32001`…, `data.errc` on every error), `Params`, the ids, `SLE_TRY` / `SLE_CHECK`.
 - `wasm_main.cpp`: the engine compiled with Emscripten for the site's demo.
@@ -500,7 +500,7 @@ Rules (decisions 0012, 0028, 0043):
   no frame); a run's last `solve.state` and an analysis's end come before
   the `document.changed` of their results. The revision clients see never goes back (a new document
   counts on from the old one). Handles hold copies and survive edits; a new
-  document drops them. Long work (a solve, an analysis, a fit, a try of the other tilts, an assembly explorer's matrix: `explore.ready`) runs on a thread of its own, its stop asked for on the main thread, never waited for there; `solution.page` keeps its order in `State` (`PageOrder`).
+  document drops them, and a merge's other file and its list. Long work (a solve, an analysis, a fit, a try of the other tilts, an assembly explorer's matrix: `explore.ready`) runs on a thread of its own, its stop asked for on the main thread, never waited for there; `solution.page` keeps its order in `State` (`PageOrder`).
 - A malformed or oversized line is answered, never fatal; `Params` refuses
   missing, mistyped and unknown fields as the schema does; `core/` never
   sees JSON. An exception outside a handler is logged; the engine ends by
@@ -521,7 +521,7 @@ Files in `cli/`:
 - `dot_level.h`: the level text as burrTxt `--json` read it, and the best level of a solve.
 - `main.cpp`: the modes: the solve, `-x`, `-a`, `--save`, `--progress`, `--merge` (`mergeMode`: both files opened as documents, `app::mergePlan`, the choices of `--prefer` and `--solutions`, `app::mergePreview`, and with `--out` `Document::applyMerge` with every choice as the preview resolved it, then the save; never onto an input), sliding and stacking puzzles (`--slide-carry-check`, read-only: `printCarryCheck`, `carryCheckJson`; a carried-on search's lines, `printWall`, `wallJson`, and the saved search it deleted, `printFreed`, `freedJson`).
 - `options.{h,cpp}`: `Options`, `parseArgs`, `usage(kind)`: burrTxt's options and rules, burrTxt2's as long options for `--save`, the A/B switches.
-- `merge_report.{h,cpp}`: `--merge`'s report, as text (`mergeReportText`: by section each item with its status, the choice made and the others, and the core's words as they are) or JSON (`mergeReportJson`: the plan, the preview and the outcome, under merge.h's names).
+- `merge_report.{h,cpp}`: `--merge`'s report, as text (`mergeReportText`: by section each item with its status, the choice made and the others, and the core's words as they are) or JSON (`mergeReportJson`: the plan, the preview and the outcome in the engine API's fields and names, `api/merge.json`, which `tests/cli/test_cli.py` checks it against).
 - `text_print.{h,cpp}`: burrTxt's text drawings.
 
 Rules:
