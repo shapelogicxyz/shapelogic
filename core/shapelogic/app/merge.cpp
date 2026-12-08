@@ -1,0 +1,2012 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The list of what differs between two puzzles (merge.h): the matching of
+// their parts, the items with their words, choices and needs, and the dry
+// run of a merge.
+#include "shapelogic/app/merge.h"
+
+#include "shapelogic/app/list_words.h"
+#include "shapelogic/base/assert.h"
+#include "shapelogic/grid/grid_type.h"
+#include "shapelogic/grid/shape_image.h"
+#include "shapelogic/grid/tray_border.h"
+#include "shapelogic/io/puzzle_file.h"
+#include "shapelogic/model/puzzle_image.h"
+#include "shapelogic/model/slide_marks.h"
+#include "shapelogic/model/sliding.h"
+#include "shapelogic/model/stacking.h"
+#include "shapelogic/model/stacking_types.h"
+
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <cstdio>
+#include <iterator>
+#include <set>
+#include <tuple>
+#include <utility>
+
+namespace sl::app {
+
+namespace {
+
+using words::byteSize;
+using words::counted;
+using words::isBoard;
+using words::number;
+using words::inQuotes;
+using words::shapeLabel;
+using words::subjectOf;
+
+constexpr std::string_view kTimes = "\xC3\x97";  // ×
+
+// ---- words --------------------------------------------------------------------------
+
+// "#C80000"
+std::string colorText(Rgb c) {
+  std::array<char, 8> buf{};
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg): six hex digits
+  std::snprintf(buf.data(), buf.size(), "#%02X%02X%02X", c.r, c.g, c.b);
+  return buf.data();
+}
+
+// "4×3×3"
+std::string sizeText(const Voxel& v) {
+  std::string out = std::to_string(v.getX());
+  out += kTimes;
+  out += std::to_string(v.getY());
+  out += kTimes;
+  out += std::to_string(v.getZ());
+  return out;
+}
+
+// "a; b; c"
+std::string semicolons(const std::vector<std::string>& parts) {
+  std::string out;
+  for (const std::string& p : parts) {
+    out += (out.empty() ? "" : "; ") + p;
+  }
+  return out;
+}
+
+// "a, b, c"
+std::string commas(const std::vector<std::string>& parts) {
+  std::string out;
+  for (const std::string& p : parts) {
+    out += (out.empty() ? "" : ", ") + p;
+  }
+  return out;
+}
+
+// "renamed: “Heart” here, “Heart 2” there"
+std::string renamedText(const std::string& here, const std::string& there) {
+  if (here.empty()) {
+    return "named " + inQuotes(there) + " there, not named here";
+  }
+  if (there.empty()) {
+    return "named " + inQuotes(here) + " here, not named there";
+  }
+  return "renamed: " + inQuotes(here) + " here, " + inQuotes(there) + " there";
+}
+
+// "Bob" of "Bob.xmpuzzle"
+std::string stemOf(std::string_view fileName) {
+  const std::size_t dot = fileName.rfind('.');
+  return std::string(dot == std::string_view::npos || dot == 0 ? fileName
+                                                                : fileName.substr(0, dot));
+}
+
+// "34 moves", or "a game" when the count is not known
+std::string movesText(std::int64_t moves) {
+  return moves < 0 ? "a game" : counted(static_cast<std::uint64_t>(moves), "move");
+}
+
+// ---- a shape, as the matching sees it ---------------------------------------------------
+
+// What a shape is beside its cells, free of any number of its own file: its
+// pictures are told by their bytes. The hotspot is left out (a solve moves
+// it), and so are the uid and the history.
+struct ShapeAttrs {
+  std::string name;  // the user's name (a sliding board's without its number)
+  bool board = false;
+  int weight = 1;
+  int color = -1;
+  unsigned int diskSize = 0;
+  std::string pictures;
+  std::string border;
+  std::string extra;
+  bool operator==(const ShapeAttrs&) const = default;
+};
+
+// A picture stack as text: each picture by its bytes, with its fit, part,
+// box and turn.
+std::string picturesText(const Puzzle& puzzle, const ShapeImages& stack) {
+  std::string out;
+  for (const ShapeImage& im : stack) {
+    const PuzzleImage* file = puzzle.findImage(im.id);
+    out += file != nullptr ? file->hash + ":" + std::to_string(file->bytes->size()) : "none";
+    out += ' ';
+    out += imageFitName(im.fit);
+    for (const int v : im.src) {
+      out += ' ' + std::to_string(v);
+    }
+    for (const int v : im.box) {
+      out += ' ' + std::to_string(v);
+    }
+    out += ' ' + std::to_string(im.turn) + '\n';
+  }
+  return out;
+}
+
+ShapeAttrs attrsOf(const Puzzle& puzzle, unsigned int index) {
+  const Voxel& v = puzzle.getShape(index);
+  ShapeAttrs a;
+  a.board = isBoard(puzzle, index);
+  a.name = sliding::isSliding(puzzle) && a.board ? sliding::startGoalUserName(&v) : v.getName();
+  a.weight = v.getWeight();
+  a.color = v.getShapeColor();
+  a.diskSize = v.getDiskSize();
+  a.pictures = picturesText(puzzle, v.getImages());
+  const TrayBorder& b = v.getBorder();
+  if (!b.isDefault()) {
+    a.border = std::to_string(b.enabled ? 1 : 0) + ' ' +
+               std::to_string(static_cast<int>(b.corners)) + ' ' +
+               std::to_string(static_cast<int>(b.material)) + ' ' + std::to_string(b.color) + ' ' +
+               std::to_string(b.thickness) + ' ' + std::to_string(static_cast<int>(b.titlePlace)) +
+               '\n' + b.title + '\n' + picturesText(puzzle, b.images);
+  }
+  for (const auto& [name, value] : v.getExtraAttributes()) {
+    a.extra += name;
+    a.extra += '=';
+    a.extra += value;
+    a.extra += '\n';
+  }
+  return a;
+}
+
+// A cell's color as the other puzzle counts it: 0 neutral, a color's place
+// + 1, and a number no color has for one the map does not reach.
+std::uint64_t mappedColor(unsigned int color, const PlaceMap& map) {
+  if (color == 0) {
+    return 0;
+  }
+  const unsigned int place = color - 1;
+  return place < map.size() && map[place] != kNoPlace ? std::uint64_t{map[place]} + 1
+                                                       : (std::uint64_t{1} << 32) + place;
+}
+
+// How many cells of two shapes differ, laid corner on corner: in their
+// state, and (where the states agree) in their color.
+struct CellDiff {
+  std::uint64_t states = 0;
+  std::uint64_t colors = 0;
+};
+
+CellDiff cellDiff(const Voxel& a, const Voxel& b, const PlaceMap& colorsOfB) {
+  CellDiff d;
+  const int sx = static_cast<int>(std::max(a.getX(), b.getX()));
+  const int sy = static_cast<int>(std::max(a.getY(), b.getY()));
+  const int sz = static_cast<int>(std::max(a.getZ(), b.getZ()));
+  for (int z = 0; z < sz; z++) {
+    for (int y = 0; y < sy; y++) {
+      for (int x = 0; x < sx; x++) {
+        const int stateA = a.getState2(x, y, z);
+        const int stateB = b.getState2(x, y, z);
+        if (stateA != stateB) {
+          d.states++;
+        } else if (stateA != Voxel::kEmpty &&
+                   std::uint64_t{a.getColor2(x, y, z)} !=
+                       mappedColor(b.getColor2(x, y, z), colorsOfB)) {
+          d.colors++;
+        }
+      }
+    }
+  }
+  return d;
+}
+
+// The shapes a problem names: its pieces, result and goal, and those its
+// stacks and its slide marks name.
+std::set<unsigned int> shapesNamed(const Problem& problem) {
+  std::set<unsigned int> out;
+  for (const Part& part : problem.getParts()) {
+    out.insert(part.shapeId);
+  }
+  if (problem.resultValid()) {
+    out.insert(problem.getResultId());
+  }
+  if (problem.goalValid()) {
+    out.insert(problem.getGoalId());
+  }
+  for (const stacking::StackMap* map : {&problem.startStacks(), &problem.goalStacks()}) {
+    for (const std::vector<stacking::DiskRef>& rod : map->rods) {
+      for (const stacking::DiskRef& disc : rod) {
+        out.insert(disc.shapeId);
+      }
+    }
+  }
+  const SlideMarks& marks = problem.slideMarks();
+  for (std::size_t i = 0; i < marks.size(); i++) {
+    for (const bool goal : {false, true}) {
+      if (const unsigned int mark = marks.get(i, goal); mark != 0) {
+        out.insert(mark - 1);
+      }
+    }
+  }
+  return out;
+}
+
+// The pictures a shape shows: on its faces and on its tray's border.
+std::set<unsigned int> picturesShown(const Voxel& v) {
+  std::set<unsigned int> out;
+  for (const ShapeImages* stack : {&v.getImages(), &v.getBorder().images}) {
+    for (const ShapeImage& im : *stack) {
+      if (im.present()) {
+        out.insert(static_cast<unsigned int>(im.id));
+      }
+    }
+  }
+  return out;
+}
+
+// The pairing of two lists: each part's partner's place, or kNoPlace.
+struct Pairing {
+  std::vector<unsigned int> ofA;
+  std::vector<unsigned int> ofB;
+
+  Pairing(std::size_t a, std::size_t b) : ofA(a, kNoPlace), ofB(b, kNoPlace) {}
+  void pair(unsigned int a, unsigned int b) {
+    SL_ASSERT(ofA[a] == kNoPlace && ofB[b] == kNoPlace);
+    ofA[a] = b;
+    ofB[b] = a;
+  }
+  [[nodiscard]] bool freeA(unsigned int a) const { return ofA[a] == kNoPlace; }
+  [[nodiscard]] bool freeB(unsigned int b) const { return ofB[b] == kNoPlace; }
+};
+
+bool allows(const MergeItem& item, MergeChoice choice) {
+  return std::find(item.choices.begin(), item.choices.end(), choice) != item.choices.end();
+}
+
+// Whether an item with this choice brings B's part into A.
+bool takesB(MergeChoice choice) {
+  return choice == MergeChoice::Add || choice == MergeChoice::TakeB ||
+         choice == MergeChoice::KeepBoth;
+}
+
+// ---- the planner ------------------------------------------------------------------------
+
+class Planner {
+ public:
+  Planner(const Document& a, const Document& b, std::string_view otherName,
+          const std::vector<Document::PlayState>* pageGames)
+      : a_(a),
+        b_(b),
+        pa_(a.puzzle()),
+        pb_(b.puzzle()),
+        colors_(pa_.colorNumber(), pb_.colorNumber()),
+        shapes_(pa_.getNumberOfShapes(), pb_.getNumberOfShapes()),
+        rodSets_(pa_.rodSetCount(), pb_.rodSetCount()),
+        problems_(pa_.getNumberOfProblems(), pb_.getNumberOfProblems()) {
+    plan_.revisionA = a.revision();
+    plan_.otherName = std::string(otherName);
+    const std::vector<Document::PlayState> own = pageGames != nullptr ? *pageGames : a.playStates();
+    for (const Document::PlayState& g : own) {
+      if (!g.game.text.empty()) {
+        gamesA_[g.problem] = g.game;
+      }
+    }
+    for (const Document::PlayState& g : b.playStates()) {
+      if (!g.game.text.empty()) {
+        gamesB_[g.problem] = g.game;
+      }
+    }
+  }
+
+  MergePlan run() {
+    if (refused()) {
+      return std::move(plan_);
+    }
+    matchPictures();
+    matchColors();
+    keyShapes();
+    matchProblemsByUid();
+    matchShapes();
+    matchRodSets();
+    nameParts();
+    matchProblemsLeft();
+
+    colorItems();
+    pictureItems();
+    shapeItems();
+    rodSetItems();
+    problemItems();
+    notesItem();
+    otherItem();
+
+    plan_.maps.shapes = shapes_.ofB;
+    plan_.maps.colors = colors_.ofB;
+    plan_.maps.rodSets = rodSets_.ofB;
+    plan_.maps.pictures = pictures_;
+    for (unsigned int i = 0; i < pa_.getNumberOfShapes(); i++) {
+      plan_.shapeNamesA.push_back(attrsA_[i].name);
+    }
+    for (unsigned int p = 0; p < pa_.getNumberOfProblems(); p++) {
+      plan_.problemNamesA.push_back(pa_.getProblem(p).getName());
+    }
+    for (unsigned int r = 0; r < pa_.rodSetCount(); r++) {
+      plan_.rodSetNamesA.push_back(pa_.getRodSet(r).name);
+    }
+    return std::move(plan_);
+  }
+
+ private:
+  // ---- refusals ----
+
+  bool refused() {
+    const GridKind ga = pa_.getGridType().getType();
+    const GridKind gb = pb_.getGridType().getType();
+    if (ga != gb) {
+      plan_.refusal = "This puzzle is on the " + std::string(toString(ga)) + " grid and " +
+                      plan_.otherName + " on the " + std::string(toString(gb)) +
+                      " grid: only puzzles on the same grid can be merged";
+      return true;
+    }
+    if (io::trayText(pa_) != io::trayText(pb_)) {
+      plan_.refusal = "The two puzzles have different trays: a Tilted Square puzzle has one";
+      return true;
+    }
+    return false;
+  }
+
+  // ---- matching ----
+
+  // Pictures by their bytes, whatever their ids.
+  void matchPictures() {
+    for (const PuzzleImage& ib : pb_.images()) {
+      for (const PuzzleImage& ia : pa_.images()) {
+        if (ia.hash == ib.hash && *ia.bytes == *ib.bytes) {
+          pictures_[ib.id] = ia.id;
+          break;
+        }
+      }
+    }
+  }
+
+  // Colors: equal RGB (the first free one of A for each of B, in order),
+  // then those left at the same place: a recolor keeps the place.
+  void matchColors() {
+    for (unsigned int j = 0; j < pb_.colorNumber(); j++) {
+      for (unsigned int i = 0; i < pa_.colorNumber(); i++) {
+        if (colors_.freeA(i) && pa_.getColor(i) == pb_.getColor(j)) {
+          colors_.pair(i, j);
+          break;
+        }
+      }
+    }
+    for (unsigned int j = 0; j < pb_.colorNumber() && j < pa_.colorNumber(); j++) {
+      if (colors_.freeA(j) && colors_.freeB(j)) {
+        colors_.pair(j, j);
+      }
+    }
+    // the colors only B has take the next numbers; those past the most a
+    // puzzle holds do not fit
+    unsigned int count = pa_.colorNumber();
+    colorFits_.assign(pb_.colorNumber(), true);
+    for (unsigned int j = 0; j < pb_.colorNumber(); j++) {
+      if (colors_.freeB(j)) {
+        colorFits_[j] = count < Puzzle::kMaxColors;
+        count++;
+      }
+    }
+  }
+
+  void keyShapes() {
+    for (unsigned int i = 0; i < pa_.getNumberOfShapes(); i++) {
+      keysA_.push_back(shapeContentKey(pa_.getShape(i)));
+      attrsA_.push_back(attrsOf(pa_, i));
+    }
+    for (unsigned int j = 0; j < pb_.getNumberOfShapes(); j++) {
+      keysB_.push_back(shapeContentKey(pb_.getShape(j), colors_.ofB));
+      attrsB_.push_back(attrsOf(pb_, j));
+    }
+  }
+
+  // Problems with the same uid: the normal case of two copies of one file.
+  void matchProblemsByUid() {
+    std::map<std::uint64_t, std::vector<unsigned int>> byUid;
+    for (unsigned int p = 0; p < pa_.getNumberOfProblems(); p++) {
+      if (const std::uint64_t uid = pa_.getProblem(p).getUid(); uid != 0) {
+        byUid[uid].push_back(p);
+      }
+    }
+    std::map<std::uint64_t, unsigned int> seenB;
+    for (unsigned int q = 0; q < pb_.getNumberOfProblems(); q++) {
+      seenB[pb_.getProblem(q).getUid()]++;
+    }
+    for (unsigned int q = 0; q < pb_.getNumberOfProblems(); q++) {
+      const std::uint64_t uid = pb_.getProblem(q).getUid();
+      const auto it = byUid.find(uid);
+      // (a uid two problems of one puzzle have names neither)
+      if (uid != 0 && it != byUid.end() && it->second.size() == 1 && seenB[uid] == 1) {
+        problems_.pair(it->second.front(), q);
+        problemsByUid_.emplace_back(it->second.front(), q);
+      }
+    }
+  }
+
+  // Whether a shape's uid names it: one that is the hash of the shape's
+  // place and element (what a file without uids is given) says no more
+  // than where it stands and what it holds.
+  static bool uidNames(const Puzzle& puzzle, unsigned int index) {
+    const Voxel& v = puzzle.getShape(index);
+    return v.getUid() != 0 && v.getUid() != io::placeMadeShapeUid(v, index);
+  }
+
+  void matchShapes() {
+    const unsigned int na = pa_.getNumberOfShapes();
+    const unsigned int nb = pb_.getNumberOfShapes();
+
+    // a tilted tray's board is shape 0 in both, made by the tray
+    if (pa_.tray() && pb_.tray() && na > 0 && nb > 0) {
+      shapes_.pair(0, 0);
+    }
+
+    // 0. the same uid, where it names the shape in either puzzle
+    std::map<std::uint64_t, std::vector<unsigned int>> byUid;
+    for (unsigned int i = 0; i < na; i++) {
+      if (const std::uint64_t uid = pa_.getShape(i).getUid(); uid != 0) {
+        byUid[uid].push_back(i);
+      }
+    }
+    std::map<std::uint64_t, unsigned int> seenB;
+    for (unsigned int j = 0; j < nb; j++) {
+      seenB[pb_.getShape(j).getUid()]++;
+    }
+    for (unsigned int j = 0; j < nb; j++) {
+      const std::uint64_t uid = pb_.getShape(j).getUid();
+      const auto it = byUid.find(uid);
+      if (uid == 0 || it == byUid.end() || it->second.size() != 1 || seenB[uid] != 1) {
+        continue;
+      }
+      const unsigned int i = it->second.front();
+      if (shapes_.freeA(i) && shapes_.freeB(j) && (uidNames(pa_, i) || uidNames(pb_, j))) {
+        shapes_.pair(i, j);
+      }
+    }
+
+    // 1. equal content: several alike pair in list order, those with equal
+    // attributes first, then those with equal names
+    for (int pass = 0; pass < 3; pass++) {
+      for (unsigned int j = 0; j < nb; j++) {
+        if (!shapes_.freeB(j)) {
+          continue;
+        }
+        for (unsigned int i = 0; i < na; i++) {
+          if (!shapes_.freeA(i) || keysA_[i] != keysB_[j]) {
+            continue;
+          }
+          if ((pass == 0 && attrsA_[i] != attrsB_[j]) ||
+              (pass == 1 && attrsA_[i].name != attrsB_[j].name)) {
+            continue;
+          }
+          shapes_.pair(i, j);
+          break;
+        }
+      }
+    }
+
+    // 2. by role: the result, the goal and the parts at the same place of
+    // two problems matched by uid are the same shape, edited
+    const auto role = [&](unsigned int i, unsigned int j) {
+      if (i < na && j < nb && shapes_.freeA(i) && shapes_.freeB(j)) {
+        shapes_.pair(i, j);
+      }
+    };
+    for (const auto& [p, q] : problemsByUid_) {
+      const Problem& A = pa_.getProblem(p);
+      const Problem& B = pb_.getProblem(q);
+      if (A.resultValid() && B.resultValid()) {
+        role(A.getResultId(), B.getResultId());
+      }
+      if (A.goalValid() && B.goalValid()) {
+        role(A.getGoalId(), B.getGoalId());
+      }
+      const unsigned int parts = std::min(A.getNumberOfParts(), B.getNumberOfParts());
+      for (unsigned int k = 0; k < parts; k++) {
+        role(A.getShapeIdOfPart(k), B.getShapeIdOfPart(k));
+      }
+    }
+
+    // 3. the same place and the same name
+    for (unsigned int j = 0; j < nb && j < na; j++) {
+      if (shapes_.freeA(j) && shapes_.freeB(j) && attrsA_[j].name == attrsB_[j].name &&
+          attrsA_[j].board == attrsB_[j].board) {
+        shapes_.pair(j, j);
+      }
+    }
+  }
+
+  // Rod sets: equal as the file writes them, then those left at the same
+  // place.
+  void matchRodSets() {
+    for (unsigned int j = 0; j < pb_.rodSetCount(); j++) {
+      for (unsigned int i = 0; i < pa_.rodSetCount(); i++) {
+        if (rodSets_.freeA(i) && pa_.getRodSet(i) == pb_.getRodSet(j)) {
+          rodSets_.pair(i, j);
+          break;
+        }
+      }
+    }
+    for (unsigned int j = 0; j < pb_.rodSetCount() && j < pa_.rodSetCount(); j++) {
+      if (rodSets_.freeA(j) && rodSets_.freeB(j)) {
+        rodSets_.pair(j, j);
+      }
+    }
+  }
+
+  // The names the definition texts go by: A's parts by their places, B's
+  // matched parts by their partner's place, B's other parts by numbers past
+  // A's.
+  void nameParts() {
+    const auto name = [](const Pairing& pairing, std::vector<std::uint64_t>& a,
+                         std::vector<std::uint64_t>& b) {
+      for (std::size_t i = 0; i < pairing.ofA.size(); i++) {
+        a.push_back(i);
+      }
+      for (std::size_t j = 0; j < pairing.ofB.size(); j++) {
+        b.push_back(pairing.ofB[j] != kNoPlace ? pairing.ofB[j] : pairing.ofA.size() + j);
+      }
+    };
+    name(shapes_, namesA_.shapes, namesB_.shapes);
+    name(colors_, namesA_.colors, namesB_.colors);
+    name(rodSets_, namesA_.rodSets, namesB_.rodSets);
+    // a color only one puzzle has: its rules are no part of a problem both
+    // have (DefinitionNames)
+    for (std::size_t i = 0; i < colors_.ofA.size(); i++) {
+      if (colors_.ofA[i] == kNoPlace) {
+        namesA_.colors[i] = kNoName;
+      }
+    }
+    for (std::size_t j = 0; j < colors_.ofB.size(); j++) {
+      if (colors_.ofB[j] == kNoPlace) {
+        namesB_.colors[j] = kNoName;
+      }
+    }
+    for (unsigned int p = 0; p < pa_.getNumberOfProblems(); p++) {
+      textsA_.push_back(problemDefinitionText(pa_, pa_.getProblem(p), namesA_));
+    }
+    for (unsigned int q = 0; q < pb_.getNumberOfProblems(); q++) {
+      textsB_.push_back(problemDefinitionText(pb_, pb_.getProblem(q), namesB_));
+    }
+  }
+
+  // The shapes B's problem names whose match in A has other cells.
+  [[nodiscard]] std::vector<unsigned int> shapesThatDiffer(unsigned int q) const {
+    std::vector<unsigned int> out;
+    for (const unsigned int j : shapesNamed(pb_.getProblem(q))) {
+      if (j < shapes_.ofB.size() && shapes_.ofB[j] != kNoPlace &&
+          keysA_[shapes_.ofB[j]] != keysB_[j]) {
+        out.push_back(j);
+      }
+    }
+    return out;
+  }
+
+  // Whether B's problem is on a rod set whose match in A has other rules.
+  [[nodiscard]] bool rodSetDiffers(unsigned int q) const {
+    const unsigned int r = pb_.getProblem(q).getRodSetId();
+    return r < rodSets_.ofB.size() && rodSets_.ofB[r] != kNoPlace &&
+           !(pa_.getRodSet(rodSets_.ofB[r]) == pb_.getRodSet(r));
+  }
+
+  // The same problem in both: the same text over the matched parts, and
+  // every shape it names matched with one of the same cells.
+  [[nodiscard]] bool sameDefinition(unsigned int p, unsigned int q) const {
+    return textsA_[p] == textsB_[q] && shapesThatDiffer(q).empty() && !rodSetDiffers(q);
+  }
+
+  // The problems no uid matched: by equal definition (one to one in list
+  // order, those with the same name first), then by the same name and
+  // place.
+  void matchProblemsLeft() {
+    for (const bool sameName : {true, false}) {
+      for (unsigned int q = 0; q < pb_.getNumberOfProblems(); q++) {
+        if (!problems_.freeB(q)) {
+          continue;
+        }
+        for (unsigned int p = 0; p < pa_.getNumberOfProblems(); p++) {
+          if (!problems_.freeA(p) || !sameDefinition(p, q) ||
+              (sameName && pa_.getProblem(p).getName() != pb_.getProblem(q).getName())) {
+            continue;
+          }
+          problems_.pair(p, q);
+          problemsByContent_.insert(p);
+          break;
+        }
+      }
+    }
+    for (unsigned int q = 0; q < pb_.getNumberOfProblems() && q < pa_.getNumberOfProblems(); q++) {
+      if (problems_.freeA(q) && problems_.freeB(q) &&
+          pa_.getProblem(q).getName() == pb_.getProblem(q).getName()) {
+        problems_.pair(q, q);
+      }
+    }
+  }
+
+  // ---- items ----
+
+  std::uint32_t add(MergeSection section, MergeStatus status, std::string subject) {
+    MergeItem item;
+    item.key = static_cast<std::uint32_t>(plan_.items.size());
+    item.section = section;
+    item.status = status;
+    item.subject = std::move(subject);
+    plan_.items.push_back(std::move(item));
+    plan_.data.emplace_back();
+    return plan_.items.back().key;
+  }
+
+  void choose(std::uint32_t key, std::vector<MergeChoice> choices, MergeChoice byDefault) {
+    plan_.items[key].choices = std::move(choices);
+    plan_.items[key].choice = byDefault;
+  }
+
+  // An item only B has: added unless something it needs does not fit.
+  void chooseOnlyB(std::uint32_t key, const std::string& blocked) {
+    if (blocked.empty()) {
+      choose(key, {MergeChoice::Add, MergeChoice::Skip}, MergeChoice::Add);
+    } else {
+      plan_.items[key].choice = MergeChoice::Skip;
+      plan_.items[key].warnings.push_back(blocked);
+    }
+  }
+
+  [[nodiscard]] static std::string colorSubject(unsigned int index) {
+    return "Color " + Document::colorLabel(index);
+  }
+
+  void colorItems() {
+    colorItemA_.assign(pa_.colorNumber(), 0);
+    colorItemB_.assign(pb_.colorNumber(), 0);
+    for (unsigned int i = 0; i < pa_.colorNumber(); i++) {
+      const unsigned int j = colors_.ofA[i];
+      const bool matched = j != kNoPlace;
+      const bool equal = matched && pa_.getColor(i) == pb_.getColor(j);
+      const std::uint32_t key =
+          add(MergeSection::Colors,
+              !matched ? MergeStatus::OnlyA : equal ? MergeStatus::Equal : MergeStatus::Different,
+              colorSubject(i));
+      MergeItem& item = plan_.items[key];
+      MergeItemData& data = plan_.data[key];
+      item.a = a_.colorIds()[i];
+      data.placeA = i;
+      data.nameA = colorText(pa_.getColor(i));
+      colorItemA_[i] = key;
+      if (!matched) {
+        item.detail = data.nameA;
+        continue;
+      }
+      item.b = b_.colorIds()[j];
+      data.placeB = j;
+      data.nameB = colorText(pb_.getColor(j));
+      colorItemB_[j] = key;
+      if (equal) {
+        item.detail = data.nameA;
+      } else {
+        item.detail = data.nameA + " here, " + data.nameB + " there";
+        choose(key, {MergeChoice::KeepA, MergeChoice::TakeB}, MergeChoice::KeepA);
+      }
+    }
+    for (unsigned int j = 0; j < pb_.colorNumber(); j++) {
+      if (!colors_.freeB(j)) {
+        continue;
+      }
+      const std::uint32_t key = add(MergeSection::Colors, MergeStatus::OnlyB, colorSubject(j));
+      plan_.items[key].b = b_.colorIds()[j];
+      plan_.items[key].detail = colorText(pb_.getColor(j));
+      plan_.data[key].placeB = j;
+      plan_.data[key].nameB = plan_.items[key].detail;
+      colorItemB_[j] = key;
+      chooseOnlyB(key, colorFits_[j] ? std::string()
+                                     : "does not fit: a puzzle has at most " +
+                                           std::to_string(Puzzle::kMaxColors) + " colors");
+    }
+  }
+
+  // "340 KB, shown by Shape “Cat”"
+  [[nodiscard]] std::string pictureDetail(const Puzzle& puzzle, const PuzzleImage& image) const {
+    std::vector<std::string> by;
+    for (unsigned int s = 0; s < puzzle.getNumberOfShapes(); s++) {
+      if (picturesShown(puzzle.getShape(s)).contains(image.id)) {
+        by.push_back(shapeSubject(puzzle, s));
+      }
+    }
+    std::string out = byteSize(image.bytes->size());
+    if (!by.empty()) {
+      out += ", shown by " + by.front();
+      if (by.size() > 1) {
+        out += " and " + number(by.size() - 1) + " more";
+      }
+    }
+    return out;
+  }
+
+  // The pictures the files hold (those a shape shows). One only B has has
+  // no choice of its own: it comes with the shape that shows it.
+  void pictureItems() {
+    std::set<unsigned int> matchedA;
+    for (const auto& [idB, idA] : pictures_) {
+      if (pb_.imageUsed(idB)) {
+        matchedA.insert(idA);
+      }
+    }
+    unsigned int n = 0;
+    for (const PuzzleImage& image : pa_.images()) {
+      n++;
+      if (!pa_.imageUsed(image.id)) {
+        continue;
+      }
+      const bool both = matchedA.contains(image.id);
+      const std::uint32_t key = add(MergeSection::Pictures,
+                                    both ? MergeStatus::Equal : MergeStatus::OnlyA,
+                                    "Picture " + std::to_string(n));
+      plan_.items[key].a = image.id;
+      plan_.items[key].detail = pictureDetail(pa_, image);
+      for (const auto& [idB, idA] : pictures_) {
+        if (idA == image.id && pb_.imageUsed(idB)) {
+          plan_.items[key].b = idB;
+          break;
+        }
+      }
+    }
+    n = 0;
+    for (const PuzzleImage& image : pb_.images()) {
+      n++;
+      const auto match = pictures_.find(image.id);
+      if (!pb_.imageUsed(image.id) || (match != pictures_.end() && pa_.imageUsed(match->second))) {
+        continue;
+      }
+      const std::uint32_t key =
+          add(MergeSection::Pictures, MergeStatus::OnlyB, "Picture " + std::to_string(n));
+      plan_.items[key].b = image.id;
+      plan_.items[key].detail = pictureDetail(pb_, image) + ": comes with it";
+      plan_.items[key].choice = MergeChoice::Add;
+      pictureItemB_[image.id] = key;
+    }
+  }
+
+  [[nodiscard]] std::string shapeSubject(const Puzzle& puzzle, unsigned int index) const {
+    const ShapeAttrs& attrs = (&puzzle == &pa_ ? attrsA_ : attrsB_)[index];
+    return subjectOf(attrs.board ? "Board" : "Shape", attrs.name, shapeLabel(puzzle, index));
+  }
+
+  // The name a shape goes by inside a sentence: its name, or its label.
+  [[nodiscard]] std::string shapeShort(const Puzzle& puzzle, unsigned int index) const {
+    const std::string& name = (&puzzle == &pa_ ? attrsA_ : attrsB_)[index].name;
+    return name.empty() ? shapeLabel(puzzle, index) : name;
+  }
+
+  // "4×3×3, 30 cells"
+  [[nodiscard]] static std::string shapeSize(const Voxel& v) {
+    return sizeText(v) + ", " +
+           counted(v.countState(Voxel::kFilled) + v.countState(Voxel::kVariable), "cell");
+  }
+
+  // How two matched shapes differ, in words.
+  [[nodiscard]] std::string shapeDetail(unsigned int i, unsigned int j) const {
+    const Voxel& va = pa_.getShape(i);
+    const Voxel& vb = pb_.getShape(j);
+    const ShapeAttrs& aa = attrsA_[i];
+    const ShapeAttrs& ab = attrsB_[j];
+    std::vector<std::string> parts;
+    if (keysA_[i] != keysB_[j]) {
+      const CellDiff d = cellDiff(va, vb, colors_.ofB);
+      const std::uint64_t cells = d.states + d.colors;
+      const bool sameSize =
+          va.getX() == vb.getX() && va.getY() == vb.getY() && va.getZ() == vb.getZ();
+      if (!sameSize) {
+        parts.push_back(sizeText(va) + " here, " + sizeText(vb) + " there");
+      }
+      if (d.states == 0 && d.colors != 0) {
+        parts.push_back("colors differ in " + counted(d.colors, "cell"));
+      } else if (cells != 0) {
+        parts.push_back(counted(cells, "cell differs", "cells differ"));
+      }
+    }
+    if (aa.name != ab.name) {
+      parts.push_back(renamedText(aa.name, ab.name));
+    }
+    if (aa.board != ab.board) {
+      parts.emplace_back(aa.board ? "a board here, a piece there" : "a piece here, a board there");
+    }
+    if (aa.weight != ab.weight) {
+      parts.push_back("weight " + std::to_string(aa.weight) + " here, " +
+                      std::to_string(ab.weight) + " there");
+    }
+    if (aa.color != ab.color) {
+      parts.emplace_back("color changed");
+    }
+    if (aa.diskSize != ab.diskSize) {
+      parts.push_back("disc size " + std::to_string(aa.diskSize) + " here, " +
+                      std::to_string(ab.diskSize) + " there");
+    }
+    if (aa.pictures != ab.pictures) {
+      parts.emplace_back("picture changed");
+    }
+    if (aa.border != ab.border) {
+      parts.emplace_back("border changed");
+    }
+    if (aa.extra != ab.extra) {
+      parts.emplace_back("other attributes differ");
+    }
+    return semicolons(parts);
+  }
+
+  // What B's shape cannot be taken without: the colors of its cells and the
+  // pictures it shows that only B has. Answers why it cannot be taken at
+  // all (a color that does not fit); empty when it can.
+  std::string shapeNeeds(unsigned int j, std::vector<std::uint32_t>& needs) const {
+    const Voxel& v = pb_.getShape(j);
+    std::set<unsigned int> used;
+    for (unsigned int c = 0; c < v.getXYZ(); c++) {
+      if (!v.isEmpty(c) && v.getColor(c) != 0) {
+        used.insert(v.getColor(c) - 1);
+      }
+    }
+    std::string blocked;
+    for (const unsigned int color : used) {
+      if (color < pb_.colorNumber() && colors_.freeB(color)) {
+        needs.push_back(colorItemB_[color]);
+        if (!colorFits_[color] && blocked.empty()) {
+          blocked = "needs " + colorSubject(color) + " of " + plan_.otherName +
+                    ", which does not fit";
+        }
+      }
+    }
+    for (const unsigned int picture : picturesShown(v)) {
+      if (const auto it = pictureItemB_.find(picture); it != pictureItemB_.end()) {
+        needs.push_back(it->second);
+      }
+    }
+    return blocked;
+  }
+
+  void shapeItems() {
+    const unsigned int na = pa_.getNumberOfShapes();
+    const unsigned int nb = pb_.getNumberOfShapes();
+    shapeItemA_.assign(na, 0);
+    shapeItemB_.assign(nb, 0);
+    shapeBlockedB_.assign(nb, std::string());
+    for (unsigned int i = 0; i < na; i++) {
+      const unsigned int j = shapes_.ofA[i];
+      const bool matched = j != kNoPlace;
+      const bool sameCells = matched && keysA_[i] == keysB_[j];
+      const bool equal = sameCells && attrsA_[i] == attrsB_[j];
+      const std::uint32_t key =
+          add(MergeSection::Shapes,
+              !matched ? MergeStatus::OnlyA : equal ? MergeStatus::Equal : MergeStatus::Different,
+              shapeSubject(pa_, i));
+      shapeItemA_[i] = key;
+      plan_.items[key].a = a_.shapeIds()[i];
+      plan_.data[key].placeA = i;
+      plan_.data[key].nameA = attrsA_[i].name;
+      if (!matched) {
+        plan_.items[key].detail = shapeSize(pa_.getShape(i));
+        continue;
+      }
+      shapeItemB_[j] = key;
+      plan_.items[key].b = b_.shapeIds()[j];
+      plan_.data[key].placeB = j;
+      plan_.data[key].nameB = attrsB_[j].name;
+      plan_.data[key].contentDiffers = !sameCells;
+      if (equal) {
+        continue;
+      }
+      plan_.items[key].detail = shapeDetail(i, j);
+      std::vector<std::uint32_t> needs;
+      shapeBlockedB_[j] = shapeNeeds(j, needs);
+      plan_.items[key].needs = std::move(needs);
+      if (!shapeBlockedB_[j].empty()) {
+        // B's cannot be taken: nothing to choose
+        plan_.items[key].warnings.push_back(shapeBlockedB_[j]);
+      } else if (pa_.tray() && i == 0) {
+        // a tilted tray has one board
+        choose(key, {MergeChoice::KeepA, MergeChoice::TakeB}, MergeChoice::KeepA);
+      } else {
+        choose(key, {MergeChoice::KeepA, MergeChoice::TakeB, MergeChoice::KeepBoth},
+               MergeChoice::KeepA);
+      }
+    }
+    for (unsigned int j = 0; j < nb; j++) {
+      if (!shapes_.freeB(j)) {
+        continue;
+      }
+      const std::uint32_t key = add(MergeSection::Shapes, MergeStatus::OnlyB, shapeSubject(pb_, j));
+      shapeItemB_[j] = key;
+      plan_.items[key].b = b_.shapeIds()[j];
+      plan_.items[key].detail = shapeSize(pb_.getShape(j));
+      plan_.data[key].placeB = j;
+      plan_.data[key].nameB = attrsB_[j].name;
+      std::vector<std::uint32_t> needs;
+      shapeBlockedB_[j] = shapeNeeds(j, needs);
+      plan_.items[key].needs = std::move(needs);
+      chooseOnlyB(key, shapeBlockedB_[j]);
+    }
+  }
+
+  // "rods 3 here, 4 there"
+  [[nodiscard]] static std::string rodSetDetail(const stacking::RodSet& ra,
+                                                const stacking::RodSet& rb) {
+    std::vector<std::string> parts;
+    if (ra.name != rb.name) {
+      parts.push_back(renamedText(ra.name, rb.name));
+    }
+    if (ra.rodCount != rb.rodCount) {
+      parts.push_back("rods " + std::to_string(ra.rodCount) + " here, " +
+                      std::to_string(rb.rodCount) + " there");
+    }
+    stacking::RodSet sameName = rb;
+    sameName.name = ra.name;
+    sameName.rodCount = ra.rodCount;
+    if (!(ra == sameName)) {
+      parts.emplace_back("rules differ");
+    }
+    return semicolons(parts);
+  }
+
+  void rodSetItems() {
+    rodSetItemA_.assign(pa_.rodSetCount(), 0);
+    rodSetItemB_.assign(pb_.rodSetCount(), 0);
+    const auto subject = [](const Puzzle& puzzle, unsigned int index) {
+      return subjectOf("Rod set", puzzle.getRodSet(index).name, Document::rodSetLabel(index));
+    };
+    const auto rods = [](const stacking::RodSet& r) { return counted(r.rodCount, "rod"); };
+    for (unsigned int i = 0; i < pa_.rodSetCount(); i++) {
+      const unsigned int j = rodSets_.ofA[i];
+      const bool matched = j != kNoPlace;
+      const bool equal = matched && pa_.getRodSet(i) == pb_.getRodSet(j);
+      const std::uint32_t key =
+          add(MergeSection::RodSets,
+              !matched ? MergeStatus::OnlyA : equal ? MergeStatus::Equal : MergeStatus::Different,
+              subject(pa_, i));
+      rodSetItemA_[i] = key;
+      plan_.items[key].a = a_.rodSetIds()[i];
+      plan_.data[key].placeA = i;
+      plan_.data[key].nameA = pa_.getRodSet(i).name;
+      if (!matched) {
+        plan_.items[key].detail = rods(pa_.getRodSet(i));
+        continue;
+      }
+      rodSetItemB_[j] = key;
+      plan_.items[key].b = b_.rodSetIds()[j];
+      plan_.data[key].placeB = j;
+      plan_.data[key].nameB = pb_.getRodSet(j).name;
+      if (!equal) {
+        plan_.data[key].contentDiffers = true;
+        plan_.items[key].detail = rodSetDetail(pa_.getRodSet(i), pb_.getRodSet(j));
+        choose(key, {MergeChoice::KeepA, MergeChoice::TakeB, MergeChoice::KeepBoth},
+               MergeChoice::KeepA);
+      }
+    }
+    for (unsigned int j = 0; j < pb_.rodSetCount(); j++) {
+      if (!rodSets_.freeB(j)) {
+        continue;
+      }
+      const std::uint32_t key = add(MergeSection::RodSets, MergeStatus::OnlyB, subject(pb_, j));
+      rodSetItemB_[j] = key;
+      plan_.items[key].b = b_.rodSetIds()[j];
+      plan_.items[key].detail = rods(pb_.getRodSet(j));
+      plan_.data[key].placeB = j;
+      plan_.data[key].nameB = pb_.getRodSet(j).name;
+      chooseOnlyB(key, {});
+    }
+  }
+
+  [[nodiscard]] static std::string problemSubject(const Puzzle& puzzle, unsigned int index) {
+    return subjectOf("Problem", puzzle.getProblem(index).getName(), Document::problemLabel(index));
+  }
+
+  // "6 pieces, 1 solution", "6 pieces, no solutions, paused"
+  [[nodiscard]] static std::string problemSize(const Problem& problem) {
+    std::string out = counted(problem.getNumberOfPieces(), "piece");
+    const unsigned int saved = problem.getNumberOfSavedSolutions();
+    out += saved == 0 ? ", no solutions" : ", " + counted(saved, "solution");
+    if (problem.getSolveState() == ProblemState::Solving) {
+      out += ", paused";
+    }
+    return out;
+  }
+
+  // A part's count of pieces: "2", or "1-3".
+  [[nodiscard]] static std::string partCount(const Part& part) {
+    return part.min == part.max ? std::to_string(part.max)
+                                : std::to_string(part.min) + "-" + std::to_string(part.max);
+  }
+
+  // A problem's color rules as the names tell them, those of a color the
+  // other puzzle lacks left out.
+  [[nodiscard]] static std::set<std::pair<std::uint64_t, std::uint64_t>> rulesOf(
+      const Problem& problem, const DefinitionNames& names) {
+    const auto name = [&](std::uint32_t place) {
+      return place < names.colors.size() ? names.colors[place] : (std::uint64_t{1} << 32) + place;
+    };
+    std::set<std::pair<std::uint64_t, std::uint64_t>> rules;
+    for (const std::uint32_t rule : problem.getColorConstraints()) {
+      const std::pair<std::uint64_t, std::uint64_t> named{name(rule >> 16), name(rule & 0xFFFFU)};
+      if (named.first != kNoName && named.second != kNoName) {
+        rules.insert(named);
+      }
+    }
+    return rules;
+  }
+
+  [[nodiscard]] std::uint64_t shapeNameB(std::uint64_t place) const {
+    return place < namesB_.shapes.size() ? namesB_.shapes[place] : (std::uint64_t{1} << 32) + place;
+  }
+
+  // How the definitions of two matched problems differ, in words: what of
+  // them is not the same over the matched parts.
+  void definitionWords(unsigned int p, unsigned int q, std::vector<std::string>& parts) const {
+    const Problem& A = pa_.getProblem(p);
+    const Problem& B = pb_.getProblem(q);
+    if (textsA_[p] != textsB_[q]) {
+      const std::size_t before = parts.size();
+      // the pieces: which shapes, how many, in which groups
+      const std::vector<Part>& partsA = A.getParts();
+      const std::vector<Part>& partsB = B.getParts();
+      bool sameShapes = partsA.size() == partsB.size();
+      bool sameGroups = sameShapes;
+      std::vector<std::size_t> counts;
+      for (std::size_t k = 0; sameShapes && k < partsA.size(); k++) {
+        if (partsA[k].shapeId != shapeNameB(partsB[k].shapeId)) {
+          sameShapes = false;
+        } else if (partsA[k].min != partsB[k].min || partsA[k].max != partsB[k].max) {
+          counts.push_back(k);
+        }
+        sameGroups = sameGroups && partsA[k].groups == partsB[k].groups;
+      }
+      if (!sameShapes || counts.size() > 1) {
+        parts.emplace_back("pieces changed");
+      } else if (counts.size() == 1) {
+        const std::size_t k = counts.front();
+        parts.push_back("pieces changed (" + shapeShort(pa_, partsA[k].shapeId) + " " +
+                        partCount(partsA[k]) + " to " + partCount(partsB[k]) + ")");
+      }
+      if (sameShapes && !sameGroups) {
+        parts.emplace_back("groups changed");
+      }
+      const auto shapeOf = [&](bool valid, unsigned int id, bool ofB) -> std::uint64_t {
+        return !valid ? ~std::uint64_t{0} : ofB ? shapeNameB(id) : id;
+      };
+      if (shapeOf(A.resultValid(), A.resultValid() ? A.getResultId() : 0, false) !=
+          shapeOf(B.resultValid(), B.resultValid() ? B.getResultId() : 0, true)) {
+        parts.emplace_back("result changed");
+      }
+      if (shapeOf(A.goalValid(), A.goalValid() ? A.getGoalId() : 0, false) !=
+          shapeOf(B.goalValid(), B.goalValid() ? B.getGoalId() : 0, true)) {
+        parts.emplace_back("goal changed");
+      }
+      if (A.maxHolesDefined() != B.maxHolesDefined() ||
+          (A.maxHolesDefined() && A.getMaxHoles() != B.getMaxHoles())) {
+        parts.emplace_back("hole limit changed");
+      }
+      if (rulesOf(A, namesA_) != rulesOf(B, namesB_)) {
+        parts.emplace_back("color rules changed");
+      }
+      // a sliding problem's starts and goals, a stacking problem's stacks
+      for (const bool goal : {false, true}) {
+        const SlideMarks& ma = A.slideMarks();
+        const SlideMarks& mb = B.slideMarks();
+        bool same = ma.size(goal) == mb.size(goal);
+        for (std::size_t c = 0; same && c < ma.size(goal); c++) {
+          const unsigned int markB = mb.get(c, goal);
+          same = ma.get(c, goal) == (markB == 0 ? 0 : shapeNameB(markB - 1) + 1);
+        }
+        if (!same) {
+          parts.emplace_back(goal ? "goal layout differs" : "start layout differs");
+        }
+      }
+      const auto sameStacks = [&](const stacking::StackMap& sa, const stacking::StackMap& sb) {
+        if (sa.rods.size() != sb.rods.size()) {
+          return false;
+        }
+        for (std::size_t r = 0; r < sa.rods.size(); r++) {
+          if (sa.rods[r].size() != sb.rods[r].size()) {
+            return false;
+          }
+          for (std::size_t d = 0; d < sa.rods[r].size(); d++) {
+            if (sa.rods[r][d].shapeId != shapeNameB(sb.rods[r][d].shapeId) ||
+                sa.rods[r][d].instance != sb.rods[r][d].instance) {
+              return false;
+            }
+          }
+        }
+        return true;
+      };
+      const unsigned int rodB = B.getRodSetId();
+      const std::uint64_t rodNameB = rodB < namesB_.rodSets.size() ? namesB_.rodSets[rodB] : rodB;
+      if (!sameStacks(A.startStacks(), B.startStacks()) ||
+          !sameStacks(A.goalStacks(), B.goalStacks()) ||
+          (A.rodSetValid(pa_) || B.rodSetValid(pb_)) != (A.rodSetValid(pa_) && B.rodSetValid(pb_)) ||
+          (A.rodSetValid(pa_) && A.getRodSetId() != rodNameB)) {
+        parts.emplace_back("stacks differ");
+      }
+      if (parts.size() == before) {
+        // (the XML kept for it, or whatever the file comes to hold)
+        parts.emplace_back("definition differs");
+      }
+    }
+    const std::vector<unsigned int> shapes = shapesThatDiffer(q);
+    for (std::size_t k = 0; k < shapes.size() && k < 2; k++) {
+      parts.push_back("uses " + shapeSubject(pa_, shapes_.ofB[shapes[k]]) + ", which differs");
+    }
+    if (shapes.size() > 2) {
+      parts.push_back("uses " + counted(shapes.size() - 2, "more shape") + " that differ");
+    }
+    if (rodSetDiffers(q)) {
+      parts.emplace_back("its rod set differs");
+    }
+  }
+
+  // What B's problem cannot be taken without: the shapes it names that only
+  // B has or whose cells differ, the colors of its rules that only B has,
+  // its rod set. Answers why it cannot be taken at all; empty when it can.
+  std::string problemNeeds(unsigned int q, std::vector<std::uint32_t>& needs) const {
+    const Problem& B = pb_.getProblem(q);
+    std::string blocked;
+    for (const unsigned int j : shapesNamed(B)) {
+      if (j >= pb_.getNumberOfShapes()) {
+        continue;
+      }
+      const MergeItem& shape = plan_.items[shapeItemB_[j]];
+      if (shape.status == MergeStatus::OnlyB ||
+          (shape.status == MergeStatus::Different && plan_.data[shape.key].contentDiffers)) {
+        needs.push_back(shape.key);
+        if (!shapeBlockedB_[j].empty() && blocked.empty()) {
+          blocked = "needs " + shapeSubject(pb_, j) + " of " + plan_.otherName +
+                    ", which cannot be taken";
+        }
+      }
+    }
+    std::set<unsigned int> colors;
+    for (const std::uint32_t rule : B.getColorConstraints()) {
+      colors.insert(rule >> 16);
+      colors.insert(rule & 0xFFFFU);
+    }
+    for (const unsigned int color : colors) {
+      if (color < pb_.colorNumber() && colors_.freeB(color)) {
+        needs.push_back(colorItemB_[color]);
+        if (!colorFits_[color] && blocked.empty()) {
+          blocked = "needs " + colorSubject(color) + " of " + plan_.otherName +
+                    ", which does not fit";
+        }
+      }
+    }
+    if (const unsigned int r = B.getRodSetId(); r < pb_.rodSetCount()) {
+      const MergeItem& rodSet = plan_.items[rodSetItemB_[r]];
+      if (rodSet.status == MergeStatus::OnlyB || rodSet.status == MergeStatus::Different) {
+        needs.push_back(rodSet.key);
+      }
+    }
+    std::sort(needs.begin(), needs.end());
+    return blocked;
+  }
+
+  // "keepMirrors: 1 here, 0 there"
+  [[nodiscard]] static std::string settingsDetail(const std::map<std::string, std::string>& sa,
+                                                  const std::map<std::string, std::string>& sb) {
+    std::set<std::string> names;
+    for (const auto& [name, value] : sa) {
+      names.insert(name);
+    }
+    for (const auto& [name, value] : sb) {
+      names.insert(name);
+    }
+    std::vector<std::string> parts;
+    std::size_t more = 0;
+    for (const std::string& name : names) {
+      const auto ia = sa.find(name);
+      const auto ib = sb.find(name);
+      if (ia != sa.end() && ib != sb.end() && ia->second == ib->second) {
+        continue;
+      }
+      if (parts.size() == 3) {
+        more++;
+        continue;
+      }
+      parts.push_back(name + ": " + (ia != sa.end() ? ia->second : std::string("not set")) +
+                      " here, " + (ib != sb.end() ? ib->second : std::string("not set")) +
+                      " there");
+    }
+    std::string out = "Solver: " + semicolons(parts);
+    if (more != 0) {
+      out += "; and " + number(more) + " more";
+    }
+    return out;
+  }
+
+  // Whether a problem holds anything of a solve: saved solutions, or a
+  // state and counts.
+  static bool hasResults(const Problem& problem) {
+    return problem.getNumberOfSavedSolutions() != 0 ||
+           problem.getSolveState() != ProblemState::Unsolved;
+  }
+
+  // "3", "none"
+  static std::string savedText(const Problem& problem) {
+    const unsigned int n = problem.getNumberOfSavedSolutions();
+    return n == 0 ? "none" : number(n);
+  }
+
+  void solutionsItem(std::uint32_t parent, unsigned int p, unsigned int q, bool same) {
+    const Problem& A = pa_.getProblem(p);
+    const Problem& B = pb_.getProblem(q);
+    if (!hasResults(A) && !hasResults(B)) {
+      return;
+    }
+    const std::uint32_t key =
+        add(MergeSection::Solutions, MergeStatus::Different, plan_.items[parent].subject);
+    plan_.items[key].a = plan_.items[parent].a;
+    plan_.items[key].b = plan_.items[parent].b;
+    plan_.items[key].parent = parent;
+    plan_.data[key].placeA = p;
+    plan_.data[key].placeB = q;
+    plan_.data[key].countA = A.getNumberOfSavedSolutions();
+    plan_.data[key].countB = B.getNumberOfSavedSolutions();
+    std::string detail = "here " + savedText(A) + ", there " + savedText(B);
+    if (!same) {
+      // each side's solutions are of its own problem: nothing to choose
+      // here, they follow the problem's choice
+      plan_.data[key].contentDiffers = true;
+      plan_.items[key].detail =
+          detail + ": the problem differs, so they stay with the problem they were found for";
+      return;
+    }
+    MergeSolutionKeys keys;
+    keys.item = key;
+    keys.a = solutionKeys(pa_, A);
+    keys.b = solutionKeys(pb_, B);
+    const auto unique = [](std::vector<MergeKey>& v) {
+      std::sort(v.begin(), v.end());
+      v.erase(std::unique(v.begin(), v.end()), v.end());
+    };
+    unique(keys.a);
+    unique(keys.b);
+    std::vector<MergeKey> common;
+    std::set_intersection(keys.a.begin(), keys.a.end(), keys.b.begin(), keys.b.end(),
+                          std::back_inserter(common));
+    MergeSolutionCounts counts;
+    counts.common = common.size();
+    counts.onlyA = keys.a.size() - common.size();
+    counts.onlyB = keys.b.size() - common.size();
+    plan_.items[key].solutions = counts;
+
+    const bool solvedA = A.getSolveState() == ProblemState::Solved;
+    const bool solvedB = B.getSolveState() == ProblemState::Solved;
+    MergeItem& item = plan_.items[key];
+    if (!hasResults(B)) {
+      item.status = MergeStatus::OnlyA;
+    } else if (!hasResults(A)) {
+      item.status = MergeStatus::OnlyB;
+      choose(key, {MergeChoice::Add, MergeChoice::Skip}, MergeChoice::Add);
+    } else if (counts.onlyA == 0 && counts.onlyB == 0 && solvedA == solvedB) {
+      item.status = MergeStatus::Equal;
+      detail = keys.a.empty() ? "no solutions in either" : "the same " + counted(keys.a.size(), "solution");
+    } else {
+      choose(key, {MergeChoice::Union, MergeChoice::KeepA, MergeChoice::TakeB},
+             MergeChoice::Union);
+    }
+    if (item.status != MergeStatus::Equal) {
+      if (counts.common != 0 || (counts.onlyA != 0 && counts.onlyB != 0)) {
+        detail += "; " + number(counts.common) + " in common";
+      }
+      if (solvedA != solvedB) {
+        detail += solvedB ? "; solved there, not here" : "; solved here, not there";
+      }
+    }
+    item.detail = std::move(detail);
+    plan_.solutionKeys.push_back(std::move(keys));
+  }
+
+  void gameItem(std::uint32_t parent, unsigned int p, unsigned int q) {
+    const auto ga = gamesA_.find(a_.problemIds()[p]);
+    const auto gb = gamesB_.find(b_.problemIds()[q]);
+    const bool hasA = ga != gamesA_.end();
+    const bool hasB = gb != gamesB_.end();
+    if (!hasA && !hasB) {
+      return;
+    }
+    // the same game: the same text (the move shown aside)
+    const bool equal = hasA && hasB && ga->second.text == gb->second.text;
+    const std::uint32_t key =
+        add(MergeSection::Games,
+            !hasB ? MergeStatus::OnlyA : !hasA ? MergeStatus::OnlyB
+                    : equal ? MergeStatus::Equal : MergeStatus::Different,
+            plan_.items[parent].subject);
+    MergeItem& item = plan_.items[key];
+    item.a = plan_.items[parent].a;
+    item.b = plan_.items[parent].b;
+    item.parent = parent;
+    plan_.data[key].placeA = p;
+    plan_.data[key].placeB = q;
+    const std::int64_t movesA = hasA ? ga->second.moves : -1;
+    const std::int64_t movesB = hasB ? gb->second.moves : -1;
+    plan_.data[key].countA = movesA > 0 ? static_cast<std::uint64_t>(movesA) : 0;
+    plan_.data[key].countB = movesB > 0 ? static_cast<std::uint64_t>(movesB) : 0;
+    plan_.data[key].nameA = hasA ? movesText(movesA) : std::string();
+    plan_.data[key].nameB = hasB ? movesText(movesB) : std::string();
+    if (!hasB) {
+      item.detail = "here " + movesText(movesA);
+    } else if (!hasA) {
+      item.detail = "there " + movesText(movesB);
+      choose(key, {MergeChoice::Add, MergeChoice::Skip}, MergeChoice::Add);
+    } else if (equal) {
+      item.detail = "the same game (" + movesText(movesA) + ")";
+    } else {
+      item.detail = "here " + movesText(movesA) + ", there " + movesText(movesB);
+      choose(key, {MergeChoice::KeepA, MergeChoice::TakeB}, MergeChoice::KeepA);
+    }
+  }
+
+  // "paused 98 moves deep", "paused after 12 assemblies"
+  [[nodiscard]] std::string pausedText(const Problem& problem) const {
+    if (searchInCache()) {
+      return problem.getSearchDepth() != 0
+                 ? "paused " + counted(problem.getSearchDepth(), "move") + " deep"
+                 : "paused";
+    }
+    return "paused after " + counted(problem.getNumAssemblies(), "assembly", "assemblies");
+  }
+
+  // A sliding or stacking search is kept in the cache folder of the
+  // computer that ran it, not in the file.
+  [[nodiscard]] bool searchInCache() const {
+    return sliding::isSliding(pa_) || stacking::isStacking(pa_);
+  }
+
+  void pausedItem(std::uint32_t parent, unsigned int p, unsigned int q) {
+    const Problem& A = pa_.getProblem(p);
+    const Problem& B = pb_.getProblem(q);
+    const bool pausedA = A.getSolveState() == ProblemState::Solving;
+    const bool pausedB = B.getSolveState() == ProblemState::Solving;
+    if (!pausedA && !pausedB) {
+      return;
+    }
+    const std::uint32_t key =
+        add(MergeSection::PausedSolves,
+            !pausedB ? MergeStatus::OnlyA : !pausedA ? MergeStatus::OnlyB : MergeStatus::Different,
+            plan_.items[parent].subject);
+    MergeItem& item = plan_.items[key];
+    item.a = plan_.items[parent].a;
+    item.b = plan_.items[parent].b;
+    item.parent = parent;
+    plan_.data[key].placeA = p;
+    plan_.data[key].placeB = q;
+    std::vector<std::string> parts;
+    if (pausedA) {
+      parts.push_back("here: " + pausedText(A));
+    }
+    if (pausedB) {
+      parts.push_back("there: " + pausedText(B));
+    }
+    item.detail = semicolons(parts);
+    if (pausedA && pausedB) {
+      // two positions cannot be merged: one is kept
+      item.detail += "; one position is kept";
+      choose(key, {MergeChoice::KeepA, MergeChoice::TakeB}, MergeChoice::KeepA);
+    }
+    if (pausedB) {
+      item.warnings.emplace_back(
+          searchInCache()
+              ? "Its levels are in the cache of the computer that ran it; to carry it on here, "
+                "export it there (File \xE2\x96\xB8 Export \xE2\x96\xB8 Paused Solver State) and "
+                "import it here."
+              : "Its position is in the file: it is carried on here when its results are kept.");
+    }
+  }
+
+  void problemItems() {
+    const unsigned int na = pa_.getNumberOfProblems();
+    const unsigned int nb = pb_.getNumberOfProblems();
+    std::vector<std::uint32_t> itemA(na, 0);
+    for (unsigned int p = 0; p < na; p++) {
+      const Problem& A = pa_.getProblem(p);
+      const unsigned int q = problems_.ofA[p];
+      if (q == kNoPlace) {
+        const std::uint32_t key = add(MergeSection::Problems, MergeStatus::OnlyA,
+                                      problemSubject(pa_, p));
+        itemA[p] = key;
+        plan_.items[key].a = a_.problemIds()[p];
+        plan_.items[key].detail = problemSize(A);
+        plan_.data[key].placeA = p;
+        plan_.data[key].nameA = A.getName();
+        plan_.data[key].countA = A.getNumberOfSavedSolutions();
+        continue;
+      }
+      const Problem& B = pb_.getProblem(q);
+      const bool same = sameDefinition(p, q);
+      const bool sameSettings = A.getSolverOptions() == B.getSolverOptions();
+      std::vector<std::string> parts;
+      if (A.getName() != B.getName()) {
+        parts.push_back(renamedText(A.getName(), B.getName()));
+      }
+      if (!same) {
+        definitionWords(p, q, parts);
+      }
+      if (!sameSettings) {
+        parts.emplace_back("Solver settings differ");
+      }
+      const bool equal = parts.empty();
+      if (problemsByContent_.contains(p)) {
+        parts.emplace_back(A.getUid() == 0 && B.getUid() == 0
+                               ? "matched by content (neither has a uid)"
+                               : "matched by content (the uids differ)");
+      }
+      const std::uint32_t key =
+          add(MergeSection::Problems, equal ? MergeStatus::Equal : MergeStatus::Different,
+              problemSubject(pa_, p));
+      itemA[p] = key;
+      plan_.items[key].a = a_.problemIds()[p];
+      plan_.items[key].b = b_.problemIds()[q];
+      plan_.items[key].detail = semicolons(parts);
+      plan_.data[key].placeA = p;
+      plan_.data[key].placeB = q;
+      plan_.data[key].nameA = A.getName();
+      plan_.data[key].nameB = B.getName();
+      plan_.data[key].contentDiffers = !same;
+      plan_.data[key].countA = A.getNumberOfSavedSolutions();
+      plan_.data[key].countB = B.getNumberOfSavedSolutions();
+      if (!equal) {
+        std::vector<std::uint32_t> needs;
+        const std::string blocked = problemNeeds(q, needs);
+        plan_.items[key].needs = std::move(needs);
+        if (!blocked.empty()) {
+          plan_.items[key].warnings.push_back(blocked);
+        } else {
+          choose(key, {MergeChoice::KeepA, MergeChoice::TakeB, MergeChoice::KeepBoth},
+                 MergeChoice::KeepA);
+        }
+      }
+      if (!sameSettings) {
+        const std::uint32_t settings =
+            add(MergeSection::Settings, MergeStatus::Different, plan_.items[key].subject);
+        plan_.items[settings].a = plan_.items[key].a;
+        plan_.items[settings].b = plan_.items[key].b;
+        plan_.items[settings].parent = key;
+        plan_.items[settings].detail = settingsDetail(A.getSolverOptions(), B.getSolverOptions());
+        plan_.data[settings].placeA = p;
+        plan_.data[settings].placeB = q;
+        choose(settings, {MergeChoice::KeepA, MergeChoice::TakeB}, MergeChoice::KeepA);
+      }
+      solutionsItem(key, p, q, same);
+      gameItem(key, p, q);
+      pausedItem(key, p, q);
+    }
+    for (unsigned int q = 0; q < nb; q++) {
+      if (!problems_.freeB(q)) {
+        continue;
+      }
+      const Problem& B = pb_.getProblem(q);
+      const std::uint32_t key = add(MergeSection::Problems, MergeStatus::OnlyB,
+                                    problemSubject(pb_, q));
+      plan_.items[key].b = b_.problemIds()[q];
+      plan_.items[key].detail = problemSize(B);
+      plan_.data[key].placeB = q;
+      plan_.data[key].nameB = B.getName();
+      plan_.data[key].countB = B.getNumberOfSavedSolutions();
+      std::vector<std::uint32_t> needs;
+      const std::string blocked = problemNeeds(q, needs);
+      plan_.items[key].needs = std::move(needs);
+      chooseOnlyB(key, blocked);
+      // (its game comes with it)
+      plan_.data[key].bringsGame = gamesB_.contains(b_.problemIds()[q]);
+    }
+    // the problems of A that name each shape of A
+    for (unsigned int p = 0; p < na; p++) {
+      for (const unsigned int i : shapesNamed(pa_.getProblem(p))) {
+        if (i < shapeItemA_.size()) {
+          plan_.data[shapeItemA_[i]].usedBy.push_back(itemA[p]);
+        }
+      }
+    }
+  }
+
+  void notesItem() {
+    const std::string& ta = pa_.getComment();
+    const std::string& tb = pb_.getComment();
+    const bool same = ta == tb && pa_.getCommentPopup() == pb_.getCommentPopup();
+    if (ta.empty() && tb.empty() && same) {
+      return;
+    }
+    const std::uint32_t key =
+        add(MergeSection::Notes,
+            same ? MergeStatus::Equal : tb.empty() && !ta.empty() ? MergeStatus::OnlyA
+                   : ta.empty() && !tb.empty() ? MergeStatus::OnlyB : MergeStatus::Different,
+            "Notes");
+    MergeItem& item = plan_.items[key];
+    switch (item.status) {
+      case MergeStatus::Equal:
+        item.detail = "the same";
+        break;
+      case MergeStatus::OnlyA:
+        item.detail = "none there";
+        break;
+      case MergeStatus::OnlyB:
+        item.detail = "none here";
+        choose(key, {MergeChoice::Add, MergeChoice::Skip}, MergeChoice::Add);
+        break;
+      case MergeStatus::Different:
+        item.detail = ta == tb ? (pa_.getCommentPopup() ? "shown at opening here, not there"
+                                                        : "shown at opening there, not here")
+                               : "the texts differ";
+        choose(key,
+               ta == tb ? std::vector<MergeChoice>{MergeChoice::KeepA, MergeChoice::TakeB}
+                        : std::vector<MergeChoice>{MergeChoice::KeepA, MergeChoice::TakeB,
+                                                   MergeChoice::Join},
+               MergeChoice::KeepA);
+        break;
+    }
+  }
+
+  // What B's file holds beside its parts (the XML this version does not
+  // read): told, never merged.
+  void otherItem() {
+    if (io::restText(pa_) == io::restText(pb_)) {
+      return;
+    }
+    const std::uint32_t key = add(MergeSection::Other, MergeStatus::Different, "Other");
+    plan_.items[key].detail =
+        plan_.otherName + " has parts this version does not read, or other puzzle attributes: "
+                          "not merged";
+  }
+
+  const Document& a_;
+  const Document& b_;
+  const Puzzle& pa_;
+  const Puzzle& pb_;
+  MergePlan plan_;
+
+  std::map<unsigned int, unsigned int> pictures_;  // B's picture ids to A's
+  Pairing colors_;
+  Pairing shapes_;
+  Pairing rodSets_;
+  Pairing problems_;
+  std::vector<bool> colorFits_;  // by B's place: a color only B has that A has room for
+  std::vector<MergeKey> keysA_;
+  std::vector<MergeKey> keysB_;
+  std::vector<ShapeAttrs> attrsA_;
+  std::vector<ShapeAttrs> attrsB_;
+  std::vector<std::pair<unsigned int, unsigned int>> problemsByUid_;
+  std::set<unsigned int> problemsByContent_;  // A's places
+  DefinitionNames namesA_;
+  DefinitionNames namesB_;
+  std::vector<std::string> textsA_;
+  std::vector<std::string> textsB_;
+  std::map<Id, PlayGame> gamesA_;
+  std::map<Id, PlayGame> gamesB_;
+
+  std::vector<std::uint32_t> colorItemA_;
+  std::vector<std::uint32_t> colorItemB_;
+  std::map<unsigned int, std::uint32_t> pictureItemB_;  // the pictures only B has
+  std::vector<std::uint32_t> shapeItemA_;
+  std::vector<std::uint32_t> shapeItemB_;
+  std::vector<std::string> shapeBlockedB_;  // why B's shape cannot be taken; empty when it can
+  std::vector<std::uint32_t> rodSetItemA_;
+  std::vector<std::uint32_t> rodSetItemB_;
+};
+
+// ---- the preview ------------------------------------------------------------------------
+
+// A name of B's that A uses, made one of its own: "Board 1 (Bob)", then
+// "Board 1 (Bob 2)".
+std::string freeName(const std::string& name, const std::string& stem,
+                     const std::set<std::string>& used) {
+  for (unsigned int n = 1;; n++) {
+    std::string candidate = name;
+    candidate += " (";
+    candidate += stem;
+    if (n > 1) {
+      candidate += ' ';
+      candidate += std::to_string(n);
+    }
+    candidate += ')';
+    if (!used.contains(candidate)) {
+      return candidate;
+    }
+  }
+}
+
+// "3 shapes, 2 problems, 41 solutions"
+std::string countsText(const MergePreview::Counts& c) {
+  std::vector<std::string> parts;
+  const auto count = [&](std::uint64_t n, std::string_view one, std::string_view many = {}) {
+    if (n != 0) {
+      parts.push_back(counted(n, one, many));
+    }
+  };
+  count(c.shapes, "shape");
+  count(c.colors, "color");
+  count(c.pictures, "picture");
+  count(c.rodSets, "rod set");
+  count(c.problems, "problem");
+  count(c.solutions, "solution");
+  count(c.games, "game");
+  if (c.settings != 0) {
+    parts.push_back("the Solver settings of " + counted(c.settings, "problem"));
+  }
+  if (c.notes != 0) {
+    parts.emplace_back("the notes");
+  }
+  return commas(parts);
+}
+
+}  // namespace
+
+Result<MergePlan> mergePlan(const Document& a, const Document& b, std::string_view otherName,
+                            const std::vector<Document::PlayState>* pageGames) {
+  if (a.solving()) {
+    return fail(Errc::InvalidState, "a problem is being solved: pause it first");
+  }
+  if (b.solving()) {
+    return fail(Errc::InvalidState,
+                "a problem of " + std::string(otherName) + " is being solved: pause it first");
+  }
+  return Planner(a, b, otherName, pageGames).run();
+}
+
+Result<MergePreview> mergePreview(const MergePlan& plan, const MergeChoices& choices) {
+  if (plan.refusal) {
+    return fail(Errc::InvalidState, *plan.refusal);
+  }
+  SL_ASSERT(plan.data.size() == plan.items.size());
+  const std::vector<MergeItem>& items = plan.items;
+  std::vector<MergeChoice> eff;
+  eff.reserve(items.size());
+  for (const MergeItem& item : items) {
+    eff.push_back(item.choice);
+  }
+  for (const auto& [key, choice] : choices.byItem) {
+    if (key >= items.size()) {
+      return fail(Errc::InvalidArgument, "the list has no item " + std::to_string(key));
+    }
+    if (!allows(items[key], choice)) {
+      return fail(Errc::InvalidArgument,
+                  items[key].subject + " (item " + std::to_string(key) + ") cannot be " +
+                      std::string(toString(choice)));
+    }
+    eff[key] = choice;
+  }
+
+  MergePreview out;
+  const std::string& other = plan.otherName;
+
+  // ---- the needs: what a taken item cannot do without is taken with it ----
+  std::map<std::uint32_t, std::uint32_t> pulledBy;
+  for (bool changed = true; changed;) {
+    changed = false;
+    for (const MergeItem& item : items) {
+      if (!takesB(eff[item.key])) {
+        continue;
+      }
+      for (const std::uint32_t n : item.needs) {
+        const MergeItem& need = items[n];
+        if (need.section == MergeSection::Pictures) {
+          continue;  // a picture has no choice: settled below
+        }
+        if (need.status == MergeStatus::OnlyB && eff[n] == MergeChoice::Skip &&
+            allows(need, MergeChoice::Add)) {
+          eff[n] = MergeChoice::Add;
+        } else if (need.status == MergeStatus::Different && eff[n] == MergeChoice::KeepA &&
+                   allows(need, MergeChoice::KeepBoth)) {
+          // A's stays: B's is added beside it for the item that needs it
+          eff[n] = MergeChoice::KeepBoth;
+        } else {
+          continue;
+        }
+        pulledBy.emplace(n, item.key);
+        changed = true;
+      }
+    }
+  }
+  // a picture only B has comes with the shapes taken that show it
+  std::set<std::uint32_t> picturesNeeded;
+  for (const MergeItem& item : items) {
+    if (takesB(eff[item.key])) {
+      for (const std::uint32_t n : item.needs) {
+        if (items[n].section == MergeSection::Pictures) {
+          picturesNeeded.insert(n);
+        }
+      }
+    }
+  }
+  for (const MergeItem& item : items) {
+    if (item.section == MergeSection::Pictures && item.status == MergeStatus::OnlyB) {
+      eff[item.key] = picturesNeeded.contains(item.key) ? MergeChoice::Add : MergeChoice::Skip;
+    }
+  }
+  for (const auto& [n, by] : pulledBy) {
+    out.pulledIn.push_back(n);
+  }
+
+  // ---- the names of what is added ----
+  const std::string stem = stemOf(other);
+  const auto namesOf = [](const std::vector<std::string>& names) {
+    std::set<std::string> used;
+    for (const std::string& name : names) {
+      if (!name.empty()) {
+        used.insert(name);
+      }
+    }
+    return used;
+  };
+  std::set<std::string> shapeNames = namesOf(plan.shapeNamesA);
+  std::set<std::string> problemNames = namesOf(plan.problemNamesA);
+  std::set<std::string> rodSetNames = namesOf(plan.rodSetNamesA);
+  for (const MergeItem& item : items) {
+    const MergeChoice choice = eff[item.key];
+    const bool added = (item.status == MergeStatus::OnlyB && choice == MergeChoice::Add) ||
+                       choice == MergeChoice::KeepBoth;
+    std::set<std::string>* used = item.section == MergeSection::Shapes     ? &shapeNames
+                                  : item.section == MergeSection::Problems ? &problemNames
+                                  : item.section == MergeSection::RodSets  ? &rodSetNames
+                                                                           : nullptr;
+    if (!added || used == nullptr) {
+      continue;
+    }
+    const std::string& name = plan.data[item.key].nameB;
+    const auto pulled = pulledBy.find(item.key);
+    const bool beside = choice == MergeChoice::KeepBoth && pulled != pulledBy.end();
+    // (the subject of an item both have is A's: B's part goes by its kind
+    // and B's name)
+    const std::string kind = item.subject.substr(0, item.subject.find(' '));
+    const std::string theirs =
+        item.status == MergeStatus::OnlyB || name.empty()
+            ? item.subject
+            : item.section == MergeSection::RodSets ? subjectOf("Rod set", name, "")
+                                                    : subjectOf(kind, name, "");
+    std::string line;
+    if (beside) {
+      line += items[pulled->second].subject;
+      line += " needs ";
+      line += other;
+      line += "\xE2\x80\x99s ";  // ’s
+      line += theirs;
+      line += ": it is added";
+    } else {
+      line += theirs;
+      line += " of ";
+      line += other;
+      line += " is added";
+    }
+    if (!name.empty() && used->contains(name)) {
+      const std::string fresh = freeName(name, stem, *used);
+      used->insert(fresh);
+      out.names[item.key] = fresh;
+      out.renames.push_back(line + " as " + inQuotes(fresh));
+    } else {
+      if (!name.empty()) {
+        used->insert(name);
+      }
+      if (beside) {
+        out.renames.push_back(line + " beside this puzzle\xE2\x80\x99s");
+      }
+    }
+  }
+
+  // ---- what is added, what is replaced, what is left ----
+  for (const MergeItem& item : items) {
+    const MergeChoice choice = eff[item.key];
+    const MergeItemData& data = plan.data[item.key];
+    const bool added = (item.status == MergeStatus::OnlyB && choice == MergeChoice::Add) ||
+                       choice == MergeChoice::KeepBoth;
+    const bool replaced = choice == MergeChoice::TakeB;
+    if (item.status == MergeStatus::Different && !item.choices.empty() &&
+        choice == MergeChoice::KeepA) {
+      out.differencesLeft++;
+    }
+    switch (item.section) {
+      case MergeSection::Shapes:
+        out.added.shapes += added ? 1 : 0;
+        if (replaced) {
+          out.replaced.shapes++;
+          out.replaces.push_back(item.subject + " is replaced by " + other + "\xE2\x80\x99s");
+          for (const std::uint32_t user : data.usedBy) {
+            // (a problem replaced itself says so on its own line)
+            if (!data.contentDiffers || eff[user] == MergeChoice::TakeB) {
+              continue;
+            }
+            const std::uint64_t saved = plan.data[user].countA;
+            out.replaces.push_back(
+                items[user].subject + " uses " + item.subject + ": " +
+                (saved != 0 ? "its " + counted(saved, "solution") +
+                                  (saved == 1 ? " stays" : " stay") +
+                                  ", its counts go (as after any edit of the shape)"
+                            : std::string("it follows the shape as replaced")));
+          }
+        }
+        break;
+      case MergeSection::Colors:
+        out.added.colors += added ? 1 : 0;
+        if (replaced) {
+          out.replaced.colors++;
+          out.replaces.push_back(item.subject + " becomes " + data.nameB + " (it is " + data.nameA +
+                                 " here)");
+        }
+        break;
+      case MergeSection::Pictures:
+        out.added.pictures += added ? 1 : 0;
+        break;
+      case MergeSection::RodSets:
+        out.added.rodSets += added ? 1 : 0;
+        if (replaced) {
+          out.replaced.rodSets++;
+          out.replaces.push_back(item.subject + " is replaced by " + other + "\xE2\x80\x99s");
+        }
+        break;
+      case MergeSection::Problems:
+        if (added) {
+          out.added.problems++;
+          out.added.solutions += data.countB;
+          out.added.games += data.bringsGame ? 1 : 0;
+        }
+        if (replaced) {
+          out.replaced.problems++;
+          std::string line = item.subject + " is replaced by " + other + "\xE2\x80\x99s";
+          if (data.contentDiffers) {
+            out.replaced.solutions += data.countA;
+            out.added.solutions += data.countB;
+            if (data.countA != 0) {
+              line += ": its " + counted(data.countA, "solution") +
+                      " here, found for the problem as it is here, " +
+                      (data.countA == 1 ? "goes" : "go");
+              if (data.countB != 0) {
+                line += "; " + other + "\xE2\x80\x99s " + number(data.countB) + " come with it";
+              }
+            }
+          }
+          out.replaces.push_back(std::move(line));
+        }
+        break;
+      case MergeSection::Solutions: {
+        if (data.contentDiffers || !item.solutions) {
+          break;  // they follow their problem
+        }
+        if (choice == MergeChoice::Union || (item.status == MergeStatus::OnlyB && added)) {
+          out.added.solutions += item.solutions->onlyB;
+        } else if (replaced) {
+          out.added.solutions += item.solutions->onlyB;
+          out.replaced.solutions += item.solutions->onlyA;
+          out.replaces.push_back(item.subject + ": its " + counted(data.countA, "solution") +
+                                 " here " + (data.countA == 1 ? "is" : "are") + " replaced by " +
+                                 other + "\xE2\x80\x99s " + number(data.countB));
+        }
+        break;
+      }
+      case MergeSection::Games:
+        out.added.games += added ? 1 : 0;
+        if (replaced) {
+          out.replaced.games++;
+          out.replaces.push_back(item.subject + ": the game here (" + data.nameA +
+                                 ") is replaced by " + other + "\xE2\x80\x99s (" + data.nameB +
+                                 ")");
+        }
+        break;
+      case MergeSection::Settings:
+        if (replaced) {
+          out.replaced.settings++;
+          out.replaces.push_back(item.subject + ": the Solver settings here are replaced by " +
+                                 other + "\xE2\x80\x99s");
+        }
+        break;
+      case MergeSection::PausedSolves:
+        if (replaced) {
+          out.replaces.push_back(item.subject + ": the paused solve here is replaced by " + other +
+                                 "\xE2\x80\x99s");
+        }
+        break;
+      case MergeSection::Notes:
+        if (added || choice == MergeChoice::Join) {
+          out.added.notes++;
+        }
+        if (replaced) {
+          out.replaced.notes++;
+          out.replaces.push_back("The notes are replaced by " + other + "\xE2\x80\x99s");
+        }
+        break;
+      case MergeSection::Other:
+        break;
+    }
+    out.resolved[item.key] = choice;
+  }
+
+  // ---- the summary ----
+  const std::string adds = countsText(out.added);
+  const std::string replaces = countsText(out.replaced);
+  const bool replacesMore = !out.replaces.empty();
+  std::vector<std::string> parts;
+  if (!adds.empty()) {
+    parts.push_back("adds " + adds);
+  }
+  if (!replaces.empty()) {
+    parts.push_back("replaces " + replaces);
+  } else if (replacesMore) {
+    parts.emplace_back("replaces a paused solve");
+  }
+  if (out.differencesLeft != 0) {
+    parts.push_back("leaves " + counted(out.differencesLeft, "difference") +
+                    (out.differencesLeft == 1 ? " as it is" : " as they are"));
+  }
+  if (adds.empty() && replaces.empty() && !replacesMore) {
+    out.summary = out.differencesLeft == 0
+                      ? "Nothing to merge: " + other + " holds nothing this puzzle lacks."
+                      : "Changes nothing; " + parts.back() + ".";
+  } else {
+    out.summary = semicolons(parts) + ".";
+    out.summary[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(out.summary[0])));
+  }
+  return out;
+}
+
+std::string_view toString(MergeSection section) {
+  switch (section) {
+    case MergeSection::Shapes:
+      return "shapes";
+    case MergeSection::Colors:
+      return "colors";
+    case MergeSection::Pictures:
+      return "pictures";
+    case MergeSection::Problems:
+      return "problems";
+    case MergeSection::Solutions:
+      return "solutions";
+    case MergeSection::Games:
+      return "games";
+    case MergeSection::Notes:
+      return "notes";
+    case MergeSection::Settings:
+      return "settings";
+    case MergeSection::PausedSolves:
+      return "pausedSolves";
+    case MergeSection::RodSets:
+      return "rodSets";
+    case MergeSection::Other:
+      break;
+  }
+  return "other";
+}
+
+std::string_view toString(MergeStatus status) {
+  switch (status) {
+    case MergeStatus::OnlyA:
+      return "onlyA";
+    case MergeStatus::OnlyB:
+      return "onlyB";
+    case MergeStatus::Equal:
+      return "equal";
+    case MergeStatus::Different:
+      break;
+  }
+  return "different";
+}
+
+std::string_view toString(MergeChoice choice) {
+  switch (choice) {
+    case MergeChoice::KeepA:
+      return "keepA";
+    case MergeChoice::TakeB:
+      return "takeB";
+    case MergeChoice::KeepBoth:
+      return "keepBoth";
+    case MergeChoice::Union:
+      return "union";
+    case MergeChoice::Join:
+      return "join";
+    case MergeChoice::Add:
+      return "add";
+    case MergeChoice::Skip:
+      break;
+  }
+  return "skip";
+}
+
+}  // namespace sl::app

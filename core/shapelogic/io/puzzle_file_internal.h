@@ -241,6 +241,9 @@ void giveUids(Puzzle& puzzle);
 // not know, and copied it with Duplicate), which drops the history copied
 // with it.
 void giveShapeUids(Puzzle& puzzle, const std::vector<std::uint64_t>& fromFile);
+/// The uid giveShapeUids makes for a shape at `place` whose file gave it
+/// `fileUid` (0: none), before it is kept apart from the uids taken.
+std::uint64_t placeUid(const Voxel& v, unsigned int place, std::uint64_t fileUid);
 
 /// A uid as the file writes it: 16 lowercase hex digits.
 std::string uidText(std::uint64_t uid);

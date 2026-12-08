@@ -416,6 +416,21 @@ std::string problemText(const Puzzle& puzzle, const Problem& problem, unsigned i
   return xml.str();
 }
 
+std::string problemDefinitionText(const Puzzle& puzzle, const Problem& problem,
+                                  const PlaceNames* names) {
+  // the definition alone (no name, no results), and no uid: as giveUids
+  // takes a problem's definition
+  Problem def = problem.copyDefinition();
+  ProblemFileAccess::uid(def) = 0;
+  XmlWriter xml;
+  writeProblem(xml, puzzle, def, PlayGame{}, kProblemDefinition | kProblemLayout, names);
+  return xml.str();
+}
+
+std::uint64_t placeMadeShapeUid(const Voxel& shape, unsigned int place) {
+  return placeUid(shape, place, 0);
+}
+
 std::string shapeAttributesText(const Voxel& shape) {
   XmlWriter xml;
   writeVoxel(xml, shape, false, false);

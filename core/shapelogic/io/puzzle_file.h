@@ -115,6 +115,22 @@ struct PlaceNames {
                                       unsigned int parts, const PlaceNames* names = nullptr,
                                       const PlayGame& play = {});
 
+/// What a problem is, as text: its definition and its layout (kProblemDefinition
+/// and kProblemLayout) without its name and its uid, so neither what names
+/// it nor what a solve left, its stored Solver settings or its game. Under
+/// `names` two problems of two puzzles have the same text when they are the
+/// same problem over the parts given the same names: what a merge of two
+/// files compares (app/merge_keys.h).
+[[nodiscard]] std::string problemDefinitionText(const Puzzle& puzzle, const Problem& problem,
+                                                const PlaceNames* names = nullptr);
+
+/// The uid a shape at `place` gets when its file gives it none (decision
+/// 0044, amended): made of the place and the shape's element alone. A
+/// shape whose uid is this one is named by no more than where it stands and
+/// what it holds, so two such uids being equal in two files says only that:
+/// a merge leaves those to its rules of content (app/merge.h).
+[[nodiscard]] std::uint64_t placeMadeShapeUid(const Voxel& shape, unsigned int place);
+
 /// A shape's element without its hotspot (a solve moves it), its cells,
 /// its uid and its history (`was`): what the shape is, not what names it,
 /// nor what a save writes of its earlier states. A shape removed and made

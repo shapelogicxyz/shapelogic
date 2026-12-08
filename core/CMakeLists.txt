@@ -12,6 +12,8 @@ add_library(sl_core STATIC
   shapelogic/app/document_tilted.cpp
   shapelogic/app/explorers.cpp
   shapelogic/app/layer_geometry.cpp
+  shapelogic/app/merge.cpp
+  shapelogic/app/merge_keys.cpp
   shapelogic/app/placement_fit.cpp
   shapelogic/app/playback.cpp
   shapelogic/app/queries.cpp

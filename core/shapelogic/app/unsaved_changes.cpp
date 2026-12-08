@@ -4,6 +4,7 @@
 // makes the list's entries and their words.
 #include "shapelogic/app/unsaved_changes.h"
 
+#include "shapelogic/app/list_words.h"
 #include "shapelogic/base/assert.h"
 #include "shapelogic/base/system.h"
 #include "shapelogic/grid/shape_image.h"
@@ -131,41 +132,18 @@ std::uint64_t cellsHash(const Voxel& v) {
 
 // ---- words --------------------------------------------------------------------------
 
-constexpr std::string_view kOpenQuote = "\xE2\x80\x9C";   // “
-constexpr std::string_view kCloseQuote = "\xE2\x80\x9D";  // ”
+// (how a part is named and a count is told: list_words.h, shared with the
+// list of what differs between two puzzles)
+using words::byteSize;
+using words::counted;
+using words::isBoard;
+using words::joined;
+using words::number;
+using words::shapeLabel;
+using words::subjectOf;
 constexpr std::string_view kEllipsis = "\xE2\x80\xA6";    // …
 // the button of the Unsaved changes question that throws the changes away
 constexpr std::string_view kDontSave = "Don\xE2\x80\x99t Save";  // Don’t Save
-
-// 4200 as "4,200"
-std::string number(std::uint64_t n) {
-  std::string digits = std::to_string(n);
-  for (std::size_t at = digits.size(); at > 3; at -= 3) {
-    digits.insert(at - 3, ",");
-  }
-  return digits;
-}
-
-// "1 solution", "4,200 solutions"
-std::string counted(std::uint64_t n, std::string_view one, std::string_view many = {}) {
-  std::string out = number(n) + " ";
-  if (n == 1) {
-    return out + std::string(one);
-  }
-  return out + (many.empty() ? std::string(one) + "s" : std::string(many));
-}
-
-// "cells", "cells and name", "cells, name and weight"
-std::string joined(const std::vector<std::string>& words) {
-  std::string out;
-  for (std::size_t i = 0; i < words.size(); i++) {
-    if (i != 0) {
-      out += i + 1 == words.size() ? " and " : ", ";
-    }
-    out += words[i];
-  }
-  return out;
-}
 
 // "45 s", "3 min", "2 h 5 min"
 std::string duration(std::uint64_t ms) {
@@ -181,20 +159,6 @@ std::string duration(std::uint64_t ms) {
   }
   const std::uint64_t min = (s % 3600) / 60;
   return number(s / 3600) + " h" + (min != 0 ? " " + std::to_string(min) + " min" : "");
-}
-
-// "340 KB", "1.2 MB"
-std::string byteSize(std::uint64_t bytes) {
-  if (bytes < 1024) {
-    return counted(bytes, "byte");
-  }
-  if (bytes < 1024 * 1024) {
-    return number((bytes + 512) / 1024) + " KB";
-  }
-  std::array<char, 32> buf{};
-  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg): a number with one decimal
-  std::snprintf(buf.data(), buf.size(), "%.1f MB", static_cast<double>(bytes) / (1024.0 * 1024.0));
-  return buf.data();
 }
 
 // "412 GB", "1.2 TB": what a search takes on the disk, in the units the
@@ -225,23 +189,6 @@ std::string colorText(std::uint32_t rgb) {
   return buf.data();
 }
 
-// "Shape “Heart”", or "Shape S3" for one without a name
-std::string subjectOf(std::string_view kind, std::string_view name, std::string_view label) {
-  std::string out(kind);
-  if (name.empty()) {
-    if (!label.empty()) {
-      out += ' ';
-      out += label;
-    }
-    return out;
-  }
-  out += ' ';
-  out += kOpenQuote;
-  out += name;
-  out += kCloseQuote;
-  return out;
-}
-
 // At most `most` bytes, cut between characters, with "…" where cut.
 std::string capped(std::string text, std::size_t most) {
   if (text.size() <= most) {
@@ -258,22 +205,6 @@ std::string capped(std::string text, std::size_t most) {
 }
 
 // ---- the digests --------------------------------------------------------------------
-
-// the label a shape has in the lists (Document::shapeLabelOf), and whether
-// it is a board
-std::string shapeLabel(const Puzzle& puzzle, unsigned int index) {
-  if (puzzle.tray()) {
-    return index == 0 ? "B" : "S" + std::to_string(index);
-  }
-  return sliding::shapeLabel(puzzle, index);
-}
-
-bool isBoard(const Puzzle& puzzle, unsigned int index) {
-  if (puzzle.tray()) {
-    return index == 0;
-  }
-  return sliding::isSliding(puzzle) && sliding::isStartGoalShape(&puzzle.getShape(index));
-}
 
 std::uint64_t imagesHash(const ShapeImages& stack) {
   Hasher h;

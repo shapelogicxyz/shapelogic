@@ -1680,3 +1680,61 @@ TEST_CASE("puzzle file: a problem's text under the document's ids names no place
   CHECK_THAT(named, ContainsSubstring("<shape id=\"#80\" count=\"2\"/>"));
   CHECK_THAT(named, ContainsSubstring("<result id=\"#70\"/>"));
 }
+
+// ---- what a merge of two files compares (app/merge.h) ----------------------------------
+
+TEST_CASE("puzzle file: a problem's definition text is what it is, not what names it or what a "
+          "solve left",
+          "[io][file][merge]") {
+  Puzzle p = test::loadFixture("PelikanBurr.xmpuzzle");
+  const Problem& solved = p.getProblem(0);
+  REQUIRE(solved.getNumberOfSavedSolutions() > 0);
+  const std::string text = io::problemDefinitionText(p, solved);
+  CHECK_THAT(text, ContainsSubstring("<shapes>"));
+  CHECK_THAT(text, ContainsSubstring("<result id="));
+  CHECK_THAT(text, !ContainsSubstring(" name="));
+  CHECK_THAT(text, !ContainsSubstring(" uid="));
+  CHECK_THAT(text, !ContainsSubstring(" state="));
+  CHECK_THAT(text, !ContainsSubstring("<solutions"));
+  CHECK_THAT(text, !ContainsSubstring("<solverOptions"));
+
+  // a copy with another uid and another name, unsolved, with other Solver
+  // settings and a game: the same text
+  const unsigned int copy = p.addProblem(solved);
+  Problem& other = p.getProblem(copy);
+  other.setName("Another name");
+  other.setSolverOptions({{"keepMirrors", "1"}});
+  other.setPlayState(PlayGame{"a game", 1, 1});
+  REQUIRE(other.getUid() != p.getProblem(0).getUid());
+  CHECK(io::problemDefinitionText(p, other) == text);
+  // another count of a piece: another text
+  other.setShapeMaximum(p, other.getShapeIdOfPart(0), 3);
+  CHECK(io::problemDefinitionText(p, other) != text);
+
+  // under names, the parts are written by name
+  const std::vector<std::uint64_t> shapes = {70, 71, 72, 73, 74, 75, 76, 77};
+  const io::PlaceNames names{shapes, {}, {}};
+  CHECK_THAT(io::problemDefinitionText(p, p.getProblem(0), &names),
+             ContainsSubstring("<result id=\"#70\"/>"));
+}
+
+TEST_CASE("puzzle file: the uid made of a shape's place and element is the one a file without "
+          "uids gets",
+          "[io][file][uid][merge]") {
+  // (the fixtures have no uids: every shape's is made)
+  for (const char* name : {"PelikanBurr.xmpuzzle", "test_sliding_solver.xmpuzzle"}) {
+    INFO(name);
+    Puzzle p = test::loadFixture(name);
+    for (unsigned int i = 0; i < p.getNumberOfShapes(); i++) {
+      CHECK(p.getShape(i).getUid() == io::placeMadeShapeUid(p.getShape(i), i));
+      // at another place it would be another
+      CHECK(p.getShape(i).getUid() != io::placeMadeShapeUid(p.getShape(i), i + 1));
+    }
+    // a shape edited keeps its uid, which then says more than its place
+    // and its element do
+    const std::uint64_t uid = p.getShape(0).getUid();
+    p.getShape(0).setName("renamed");
+    CHECK(p.getShape(0).getUid() == uid);
+    CHECK(uid != io::placeMadeShapeUid(p.getShape(0), 0));
+  }
+}

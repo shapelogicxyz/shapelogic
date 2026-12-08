@@ -487,6 +487,27 @@ std::vector<std::uint64_t> readHistory(const std::string& text) {
   return history;
 }
 
+std::uint64_t placeUid(const Voxel& v, unsigned int place, std::uint64_t fileUid) {
+  // FNV-1a over the place, the uid it had in the file (none: 0; a uid
+  // given while reading is random) and its element without uid and
+  // history
+  XmlWriter xml;
+  writeVoxel(xml, v, true, false);
+  std::uint64_t h = 14695981039346656037ULL;
+  const auto mix = [&h](std::uint64_t value) {
+    for (int b = 0; b < 8; b++) {
+      h ^= (value >> (8 * b)) & 0xFF;
+      h *= 1099511628211ULL;
+    }
+  };
+  mix(place);
+  mix(fileUid);
+  for (const char ch : xml.str()) {
+    mix(static_cast<unsigned char>(ch));
+  }
+  return h;
+}
+
 void giveShapeUids(Puzzle& puzzle, const std::vector<std::uint64_t>& fromFile) {
   const std::set<std::uint64_t> given(fromFile.begin(), fromFile.end());
   std::set<std::uint64_t> seen;
@@ -497,25 +518,14 @@ void giveShapeUids(Puzzle& puzzle, const std::vector<std::uint64_t>& fromFile) {
     if (inFile && seen.insert(uid).second) {
       continue;
     }
-    // FNV-1a over the place, the uid it had in the file (none: 0; a uid
-    // given while reading is random) and its element without uid and
-    // history
-    XmlWriter xml;
-    writeVoxel(xml, v, true, false);
-    std::uint64_t h = 14695981039346656037ULL;
-    const auto mix = [&h](std::uint64_t value) {
+    std::uint64_t h = placeUid(v, i, inFile ? uid : 0);
+    // (one that is taken: mixed with itself until it is free)
+    while (h == 0 || seen.contains(h) || given.contains(h)) {
+      const std::uint64_t value = h;
       for (int b = 0; b < 8; b++) {
         h ^= (value >> (8 * b)) & 0xFF;
         h *= 1099511628211ULL;
       }
-    };
-    mix(i);
-    mix(inFile ? uid : 0);
-    for (const char ch : xml.str()) {
-      mix(static_cast<unsigned char>(ch));
-    }
-    while (h == 0 || seen.contains(h) || given.contains(h)) {
-      mix(h);
     }
     v.setUid(h);
     if (inFile) {

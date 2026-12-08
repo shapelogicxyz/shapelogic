@@ -1,0 +1,253 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+/// @file
+/// Merging two puzzle files: the list of what differs between the open
+/// puzzle (A, which a merge goes into) and another one (B, which is only
+/// read), with what a merge would do with each difference
+/// (docs/PLAN_REVIEW/MERGE-PUZZLE-FILES-PLAN.md).
+///
+/// mergePlan() matches A's parts with B's and makes the list: one item for
+/// each match and for each part only one puzzle has, with its status, the
+/// choices it allows, the default one, and the items it cannot be taken
+/// without. The matching, in this order (each step needs those before it):
+///
+/// - pictures by their bytes;
+/// - colors by RGB, then those left at the same place (a recolor);
+/// - problems by uid (decision 0044);
+/// - shapes by uid (decision 0044, amended) where the uid is more than the
+///   hash of the shape's place and element (io::placeMadeShapeUid: a shape
+///   of a file without uids is given that one, and two such uids being
+///   equal say only "the same place, the same element", which the rules of
+///   content settle better); then by equal content (shapeContentKey: several
+///   alike pair in list order, those with equal attributes and equal names
+///   first); then by role (the result, the goal and the parts at the same
+///   place of two problems matched by uid: the same shape edited); then by
+///   the same place and name;
+/// - rod sets by their rules, then those left at the same place;
+/// - the problems left by equal definition (problemDefinitionText over the
+///   matched shapes), then by the same name and place;
+/// - for each matched problem its solutions (solutionKeys), its game, its
+///   stored Solver settings and its paused solve; and the notes.
+///
+/// A problem's definition counts as the same in both puzzles when its text
+/// is equal and every shape it names is matched with one of equal content:
+/// a shape renamed, or shown with another picture, is the same piece.
+///
+/// mergePreview() is the dry run: the choices resolved (what a chosen item
+/// needs is pulled in), the names B's parts get where A uses theirs, what of
+/// A would be replaced, and the summary line. Nothing here changes a
+/// document; the merge itself is Document::applyMerge (stage 3).
+///
+/// The engine words every subject and detail; a front end works nothing
+/// out.
+
+#include "shapelogic/app/document.h"
+#include "shapelogic/app/merge_keys.h"
+#include "shapelogic/base/error.h"
+
+#include <cstdint>
+#include <map>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace sl::app {
+
+/// What an item of the list is about.
+enum class MergeSection : std::uint8_t {
+  Shapes,
+  Colors,
+  Pictures,
+  Problems,
+  Solutions,     ///< a matched problem's saved solutions and what its solve left
+  Games,         ///< a matched problem's game played by hand
+  Notes,
+  Settings,      ///< a matched problem's stored Solver settings
+  PausedSolves,  ///< a matched problem paused in either puzzle
+  RodSets,
+  Other,         ///< what B's file holds that this version does not read
+};
+
+/// How A and B stand on an item.
+enum class MergeStatus : std::uint8_t { OnlyA, OnlyB, Equal, Different };
+
+/// What a merge does with an item.
+enum class MergeChoice : std::uint8_t {
+  KeepA,     ///< A's stays as it is
+  TakeB,     ///< B's replaces A's, in place
+  KeepBoth,  ///< B's is added beside A's
+  Union,     ///< solutions: A's and those of B that A lacks
+  Join,      ///< notes: A's, then B's
+  Add,       ///< an item only B has: added
+  Skip,      ///< an item only B has: left out
+};
+
+/// The saved solutions of a matched problem, by key.
+struct MergeSolutionCounts {
+  std::uint64_t onlyA = 0;
+  std::uint64_t onlyB = 0;
+  std::uint64_t common = 0;
+  /// Solutions of B that no longer fit their pieces (stage 2).
+  std::uint64_t staleB = 0;
+  bool operator==(const MergeSolutionCounts&) const = default;
+};
+
+/// One line of the list: a match, or a part only one puzzle has.
+struct MergeItem {
+  /// Names the item within its plan (its place in MergePlan::items).
+  std::uint32_t key = 0;
+  MergeSection section = MergeSection::Other;
+  MergeStatus status = MergeStatus::Equal;
+  /// The part in A and in B, by the two documents' ids: a shape's, a
+  /// color's, a rod set's, a problem's (also for a problem's solutions,
+  /// game, settings and paused solve); a picture's PuzzleImage::id. None
+  /// for the notes.
+  std::optional<Id> a;
+  std::optional<Id> b;
+  /// The problem item a solutions, game, settings or paused solve item
+  /// belongs to.
+  std::optional<std::uint32_t> parent;
+  std::string subject;  ///< "Shape “Heart”", "Problem “Board 2”", "Color C3"
+  std::string detail;   ///< "3 cells differ", "here 3, there 5; 2 in common"
+  /// The choices the item allows; empty when there is nothing to choose
+  /// (an item only A has, an equal one, one that cannot be taken).
+  std::vector<MergeChoice> choices;
+  /// The default choice: KeepA where there is none to make.
+  MergeChoice choice = MergeChoice::KeepA;
+  /// The items this one cannot be taken from B without (their keys): the
+  /// shapes a problem names, the colors a shape's cells and a problem's
+  /// rules use, the pictures a shape shows, a problem's rod set; only those
+  /// that A does not already have the same.
+  std::vector<std::uint32_t> needs;
+  /// A solutions item of two problems with the same definition: its counts.
+  std::optional<MergeSolutionCounts> solutions;
+  std::vector<std::string> warnings;
+};
+
+/// What mergePreview and Document::applyMerge know of an item beyond what
+/// the list shows.
+struct MergeItemData {
+  /// The part's place in A's list and in B's (kNoPlace: not there); a
+  /// problem's for the items that belong to one.
+  unsigned int placeA = kNoPlace;
+  unsigned int placeB = kNoPlace;
+  /// The part's name in each puzzle (a sliding board's: the user's part of
+  /// it); a picture's has none.
+  std::string nameA;
+  std::string nameB;
+  /// A shape: its cells differ (not only its attributes). A problem: its
+  /// definition differs (not only its name or settings). A solutions item:
+  /// its problems' definitions differ, so each side's solutions go with
+  /// their own problem.
+  bool contentDiffers = false;
+  /// A solutions item: the saved solutions in A and in B. A game: its
+  /// count of moves in each (0 where not known).
+  std::uint64_t countA = 0;
+  std::uint64_t countB = 0;
+  /// A shape of A: the problem items of A's problems that name it.
+  std::vector<std::uint32_t> usedBy;
+  /// A problem only B has: it has a game, which comes with it.
+  bool bringsGame = false;
+};
+
+/// The saved solutions of a matched problem with the same definition in
+/// both puzzles: their keys (solutionKeys), each side's sorted, for the
+/// union a merge makes.
+struct MergeSolutionKeys {
+  std::uint32_t item = 0;  ///< the solutions item
+  std::vector<MergeKey> a;
+  std::vector<MergeKey> b;
+};
+
+/// The list of what differs, and what a merge needs to act on it.
+struct MergePlan {
+  /// A's revision when the list was made: it is a list of that state only.
+  std::uint64_t revisionA = 0;
+  /// B's file name, as the words name it: "Bob.xmpuzzle".
+  std::string otherName;
+  /// In the order Colors, Pictures, Shapes, Rod sets, Problems (each
+  /// followed by its settings, solutions, game and paused solve), Notes,
+  /// Other, so that an item comes after those it needs; within a section
+  /// A's parts in A's order, then those only B has in B's.
+  std::vector<MergeItem> items;
+  /// Why nothing can be merged (the grids or the trays differ); the list is
+  /// then empty.
+  std::optional<std::string> refusal;
+
+  // ---- for the preview and the apply ----
+  /// One for each item, at the same place.
+  std::vector<MergeItemData> data;
+  /// Where B's matched parts stand in A (a part only B has: kNoPlace).
+  MergeMaps maps;
+  std::vector<MergeSolutionKeys> solutionKeys;
+  /// The names A uses: a part of B added under one of them is renamed.
+  std::vector<std::string> shapeNamesA;
+  std::vector<std::string> problemNamesA;
+  std::vector<std::string> rodSetNamesA;
+};
+
+/// The choices made: by item key; an item left out keeps its default.
+struct MergeChoices {
+  std::map<std::uint32_t, MergeChoice> byItem;
+};
+
+/// What a merge with these choices would do: also the dry run.
+struct MergePreview {
+  /// "Adds 3 shapes, 2 problems and 41 solutions; replaces 1 shape; leaves
+  /// 2 differences as they are."
+  std::string summary;
+  /// The items taken though not chosen, because a chosen one needs them.
+  std::vector<std::uint32_t> pulledIn;
+  /// "Problem “Board 1” of Bob.xmpuzzle is added as “Board 1 (Bob)”".
+  std::vector<std::string> renames;
+  /// What of A a TakeB replaces, and what follows from it.
+  std::vector<std::string> replaces;
+  /// The different items left as A has them.
+  std::uint32_t differencesLeft = 0;
+  /// Every item's choice once the needs are resolved, by item key.
+  std::map<std::uint32_t, MergeChoice> resolved;
+  /// The name each part of B added under a name A uses gets, by item key.
+  std::map<std::uint32_t, std::string> names;
+  /// What the summary counts.
+  struct Counts {
+    std::uint32_t shapes = 0;
+    std::uint32_t colors = 0;
+    std::uint32_t pictures = 0;
+    std::uint32_t rodSets = 0;
+    std::uint32_t problems = 0;
+    std::uint64_t solutions = 0;
+    std::uint32_t games = 0;
+    std::uint32_t notes = 0;
+    std::uint32_t settings = 0;
+    bool operator==(const Counts&) const = default;
+  };
+  Counts added;
+  Counts replaced;
+};
+
+/// The list of what differs between A (`a`, the open document) and B (`b`,
+/// the other file opened as a document no window shows), `otherName` B's
+/// file name for the words. `pageGames`: A's games as the page holds them,
+/// in place of the document's own live ones (Document::playStates), for a
+/// caller that has not handed them over; null for the document's.
+/// InvalidState while either document is solving (a solve writes its
+/// problem): pause first. Two puzzles on different grids, or with different
+/// trays, give a plan with a refusal and no items.
+[[nodiscard]] Result<MergePlan> mergePlan(
+    const Document& a, const Document& b, std::string_view otherName,
+    const std::vector<Document::PlayState>* pageGames = nullptr);
+
+/// What a merge of `plan` with `choices` would do, changing nothing.
+/// InvalidArgument for a choice of an item the plan does not have, or one
+/// the item does not allow; InvalidState for a plan with a refusal.
+[[nodiscard]] Result<MergePreview> mergePreview(const MergePlan& plan, const MergeChoices& choices);
+
+/// The API's and the reports' names of the enums: "shapes", "onlyB",
+/// "keepBoth".
+[[nodiscard]] std::string_view toString(MergeSection section);
+[[nodiscard]] std::string_view toString(MergeStatus status);
+[[nodiscard]] std::string_view toString(MergeChoice choice);
+
+}  // namespace sl::app
