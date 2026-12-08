@@ -2465,7 +2465,10 @@ std::optional<std::pair<ChangeBase, ChangeCarried>> changeBaseFromText(
   }
   BaseReader r(text);
   r.word(kBaseSignature);
-  if (r.n() != kChangeBaseVersion || !r.ok()) {
+  // (version 2 is version 3 without the merges' section: read as one with
+  // no merge)
+  const std::uint64_t version = r.n();
+  if ((version != kChangeBaseVersion && version != kOldestChangeBaseVersion) || !r.ok()) {
     return std::nullopt;
   }
   ChangeCarried carried;
@@ -2614,7 +2617,7 @@ std::optional<std::pair<ChangeBase, ChangeCarried>> changeBaseFromText(
     carried.edits[of[*at]] = static_cast<std::int32_t>(count);
   }
   // the solutions merges brought: their places in the copy's problems
-  const std::uint64_t merged = r.n();
+  const std::uint64_t merged = version == kOldestChangeBaseVersion ? 0 : r.n();
   for (std::uint64_t k = 0; k < merged && r.ok(); k++) {
     const std::optional<std::size_t> at = r.at(ids.problems.size());
     const std::uint64_t files = r.n();

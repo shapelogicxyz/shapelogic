@@ -4160,6 +4160,23 @@ def merge_refused_while_solving(e):
     wait_state(e, p, ("idle",), stop, timeout=30)
 
 
+@test
+def merge_audit_b_open_checks_the_name_a_path_gives(e):
+    """Audit B of the merge plan (stage 6's merge.open): the other file's
+    name goes into the list's words, the undo step's label ("Merge
+    “<name>”") and the list of changes since the save, so merge.open
+    checks it (checkFileName: no control characters, not too long) when
+    it comes with `data`. The name a `path` gives must be checked the
+    same: a file name may hold a newline on macOS and Linux."""
+    e.call("document.open", {"path": str(MERGE / "cube_a.xmpuzzle")})
+    with tempfile.TemporaryDirectory() as tmp:
+        odd = pathlib.Path(tmp) / "Bob\nEve.xmpuzzle"
+        shutil.copyfile(MERGE / "cube_b.xmpuzzle", odd)
+        e.fails("merge.open", {"data": base64.b64encode(odd.read_bytes()).decode(),
+                               "name": odd.name}, "invalid_argument")
+        e.fails("merge.open", {"path": str(odd)}, "invalid_argument")
+
+
 def raw_reply(proc, rid):
     """Reads a raw engine's stdout up to the reply to request `rid`; the
     events on the way (none of these calls answers with a frame)."""

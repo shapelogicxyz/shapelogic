@@ -619,8 +619,13 @@ struct ChangeContext {
 // ---- the base a rescue copy carries -------------------------------------------------
 
 /// The version of the text changeBaseText writes. A digest made another
-/// way is another version: a text of a version not this one is refused.
+/// way is another version: a text of a version not this one is refused,
+/// but for kOldestChangeBaseVersion.
 inline constexpr unsigned int kChangeBaseVersion = 3;
+/// The older version still read: version 2 is version 3 without the
+/// solutions merges brought (ChangeCarried::merged), read as one with no
+/// merge, so a rescue copy written before merges keeps its list.
+inline constexpr unsigned int kOldestChangeBaseVersion = 2;
 /// The longest text changeBaseText answers; a longer one is none.
 inline constexpr std::size_t kMaxChangeBaseBytes = std::size_t{1} << 20;
 /// The most runs of new solutions a problem's are written as; with more,
@@ -657,8 +662,9 @@ struct ChangeCarried {
 /// (`copy`, `ids`), keyed by its ids: a part the copy no longer has gets an
 /// id of `newId`, which the document never gave. A problem's new solutions
 /// are known again by their places (ResultsBase::added). None when the text
-/// is not one of this version, is cut short, or does not fit the copy (its
-/// parts, cells, solutions or places): the changes are then not known.
+/// is not one of this version (or kOldestChangeBaseVersion), is cut short,
+/// or does not fit the copy (its parts, cells, solutions or places): the
+/// changes are then not known.
 /// No solve may write the copy's problems.
 [[nodiscard]] std::optional<std::pair<ChangeBase, ChangeCarried>> changeBaseFromText(
     std::string_view text, const Puzzle& copy, const ChangeIds& ids,

@@ -3509,7 +3509,7 @@ Another puzzle file (B) merged into the open one (A): B is read into a side docu
 
 ### `merge.open`
 
-Reads B, the other file, into the side document, in place of an earlier one (and its list): from its `path` (as document.open reads it), or from its file's bytes in base64 (`data`) with the `name` its words give it. B is only read; it may be on another grid (merge.plan then answers with a refusal). Allowed while solving.
+Reads B, the other file, into the side document, in place of an earlier one (and its list): from its `path` (as document.open reads it; its last part, the name its words give it, held to `name`'s rules), or from its file's bytes in base64 (`data`) with the `name` its words give it. B is only read; it may be on another grid (merge.plan then answers with a refusal). Allowed while solving.
 
 Params:
 

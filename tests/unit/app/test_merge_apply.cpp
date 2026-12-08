@@ -2645,6 +2645,31 @@ TEST_CASE("merge apply: the list of what changed since the save tells the soluti
     CHECK(saved.unsavedChanges().entries.empty());
   }
 
+  SECTION("the merge's step dropped from the undo steps: still told as merged") {
+    // (audit B, B1: the merged ids are the document's, as its edit counts
+    // are, not read from the steps kept)
+    Document a = burrs({0, 1});
+    const Document b = burrs({1, 2});
+    const Id p = a.problemIds()[0];
+    const Merged m = merge(a, b);
+    REQUIRE(m.outcome.solutions.at(p).size() == 1);
+    REQUIRE(a.setNotes("after the merge").has_value());
+    a.setSettings(app::DocumentSettings{1});
+    REQUIRE(a.history().undo.size() == 1);
+    const std::vector<std::string> lines = changesOf(a);
+    INFO(Catch::rangeToString(lines));
+    CHECK(lines.front() == head + ": 1 solution");
+    for (const std::string& line : lines) {
+      CHECK(line.find("found") == std::string::npos);
+    }
+    // a rescue copy tells the same
+    const Document rescued = sl::test::rescueOf(a);
+    CHECK(rescued.unsavedChanges() == sl::test::asRescued(a.unsavedChanges(), a, rescued));
+    // the notes undone: the merge stays done, and told
+    REQUIRE(a.undo().has_value());
+    CHECK(changesOf(a).front() == head + ": 1 solution");
+  }
+
   SECTION("a problem only the other file has, added with its solutions") {
     Document a0 = burrs({0, 1});
     REQUIRE(a0.deleteProblem(a0.problemIds()[0]).has_value());

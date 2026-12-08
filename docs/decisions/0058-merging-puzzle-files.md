@@ -18,7 +18,7 @@ slide marks), 0036 (several windows) and 0045 (the tray).
 `core/shapelogic/app/merge_apply.cpp` (`Document::applyMerge`, `verify`,
 `bringRules`, `slidingOrder`, `slidingPlaces`),
 `core/shapelogic/app/list_words.h`, `core/shapelogic/app/document.h`
-(`applyMerge`, `mergedIds`), `core/shapelogic/app/document_internal.h`
+(`applyMerge`, `merged_`), `core/shapelogic/app/document_internal.h`
 (`SnapshotKind::Game`, `Step::merge`),
 `core/shapelogic/app/unsaved_changes.{h,cpp}` (`ChangeKind::Merge`,
 `kChangeBaseVersion` 3), `core/shapelogic/model/problem.{h,cpp}`
@@ -167,7 +167,8 @@ from B is keyed again in A and compared with B (shape cells and colors by
 RGB, problem definitions over the parts the list paired, each solution's
 key, each united list holding every key of both). A mismatch puts
 everything back. A list made at another revision of either document is
-refused ("make it again"), and so is a merge while a solve runs.
+refused ("make it again"; the app's dialog then makes it again and shows
+it, saying so), and so is a merge while a solve runs.
 
 **The games are in the merge's step** (`SnapshotKind::Game`): an
 exception to decision 0039, whose games are in no step (amended there).
@@ -238,9 +239,13 @@ preview resolved. Its keys are a group of the one table.
 **The list of unsaved changes** words solutions a merge brought "merged
 from Bob.xmpuzzle", not "found", under one line per file ("Merged from
 “Bob.xmpuzzle”: 41 solutions in 2 problems", `ChangeKind::Merge`), from
-the merge steps (`Document::mergedIds`). A rescue copy's base carries
-them by place, so `kChangeBaseVersion` went from 2 to 3: the base of an
-older rescue copy is refused, and the copy reopens "not known in detail".
+the ids the merges still done brought (`Document::merged_`, kept per
+document as the edit counts are: a merge's step adds them, its undo takes
+them off, its redo adds them again, a save clears them; so a merge's step
+dropped past the undo depth leaves them "merged from"). A rescue copy's
+base carries them by place, so `kChangeBaseVersion` went from 2 to 3; a
+base of version 2 (a rescue copy written before merges) is read as one of
+version 3 with no merge.
 
 ## Consequences
 - Matching is by content as well as by identity, so two copies of a file

@@ -3361,6 +3361,15 @@ TEST_CASE("unsaved changes: a base that does not fit its copy is not taken", "[a
                   "shapelogic-change-base " + std::to_string(kChangeBaseVersion + 1) + " ");
     refused(later);
   }
+  SECTION("of a version before the oldest read") {
+    std::string earlier = text;
+    const std::string head = "shapelogic-change-base " + std::to_string(kChangeBaseVersion) + " ";
+    REQUIRE(earlier.starts_with(head));
+    earlier.replace(0, head.size(),
+                    "shapelogic-change-base " +
+                        std::to_string(kOldestChangeBaseVersion - 1) + " ");
+    refused(earlier);
+  }
   SECTION("cut short") {
     refused(text.substr(0, text.size() / 2));
     refused(text.substr(0, text.size() - 1));

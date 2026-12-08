@@ -284,6 +284,7 @@ void Document::markUnsaved() {
   base_.reset();
   origin_ = ChangeOrigin::RescuedUnknown;
   edits_.clear();
+  merged_.clear();
   changesKept_.reset();
 }
 
@@ -304,27 +305,46 @@ std::string Document::changeBaseText() const {
   if (!base_ || !playFile_) {
     return {};
   }
-  return app::changeBaseText(*base_, ChangeCarried{origin_, *playFile_, edits_, mergedIds()},
+  return app::changeBaseText(*base_, ChangeCarried{origin_, *playFile_, edits_, merged_},
                              *puzzle_, changeIds(), problemReader());
 }
 
-std::map<Id, std::vector<MergedIds>> Document::mergedIds() const {
-  std::map<Id, std::vector<MergedIds>> merged = mergedCarried_;
-  for (const Step& step : undo_) {
-    if (!step.merge) {
+void Document::addMerged(const Step& step) {
+  if (!step.merge) {
+    return;
+  }
+  for (const auto& [problem, ids] : step.merge->solutions) {
+    if (ids.empty()) {
       continue;
     }
-    const Step::Merge& merge = *step.merge;
-    for (const auto& [problem, ids] : merge.solutions) {
-      if (ids.empty()) {
-        continue;
-      }
-      MergedIds m{merge.otherName, ids};
-      std::ranges::sort(m.ids);
-      merged[problem].push_back(std::move(m));
+    MergedIds m{step.merge->otherName, ids};
+    std::ranges::sort(m.ids);
+    merged_[problem].push_back(std::move(m));
+  }
+}
+
+void Document::takeMerged(const Step& step) {
+  if (!step.merge) {
+    return;
+  }
+  for (const auto& [problem, ids] : step.merge->solutions) {
+    const auto it = merged_.find(problem);
+    if (ids.empty() || it == merged_.end()) {
+      continue;
+    }
+    MergedIds m{step.merge->otherName, ids};
+    std::ranges::sort(m.ids);
+    // (the step undone is the latest merge still done: its entry is the
+    // last one equal to it; a new base since has none)
+    std::vector<MergedIds>& files = it->second;
+    const auto last = std::ranges::find(files.rbegin(), files.rend(), m);
+    if (last != files.rend()) {
+      files.erase(std::next(last).base());
+    }
+    if (files.empty()) {
+      merged_.erase(it);
     }
   }
-  return merged;
 }
 
 bool Document::adoptChangeBase(std::string_view text) {
@@ -340,7 +360,7 @@ bool Document::adoptChangeBase(std::string_view text) {
                                                          : taken->second.origin;
   playFile_ = std::move(taken->second.file);
   edits_ = std::move(taken->second.edits);
-  mergedCarried_ = std::move(taken->second.merged);
+  merged_ = std::move(taken->second.merged);
   return true;
 }
 
@@ -354,7 +374,7 @@ void Document::takeBase(ChangeOrigin origin, ChangeBase base) {
   base_ = std::move(base);
   origin_ = origin;
   edits_.clear();
-  mergedCarried_.clear();
+  merged_.clear();
   changesKept_.reset();
 }
 
@@ -535,7 +555,7 @@ UnsavedChanges Document::unsavedChanges(const ChangeQuery& asked) const {
     // problem, so an id a merge gave is that solution's while the problem
     // has it.)
     std::map<Id, std::vector<MergedSolutions>> merged;
-    for (const auto& [problem, files] : mergedIds()) {
+    for (const auto& [problem, files] : merged_) {
       const Result<unsigned int> p = problemIndex(problem);
       if (!p) {
         continue;
@@ -1028,6 +1048,7 @@ void Document::pushStep(Step step) {
   for (const Id id : step.ids) {
     edits_[id]++;
   }
+  addMerged(step);
   undo_.push_back(std::move(step));
   redo_.clear();
   dropOldestSteps();
@@ -1061,6 +1082,7 @@ Result<void> Document::undo() {
   for (const Id id : step.ids) {
     edits_[id]--;
   }
+  takeMerged(step);
   const std::uint32_t what = step.what;
   redo_.push_back(std::move(step));
   lastChange_ = ChangeSet{};
@@ -1088,6 +1110,7 @@ Result<void> Document::redo() {
   for (const Id id : step.ids) {
     edits_[id]++;
   }
+  addMerged(step);
   const std::uint32_t what = step.what;
   // the step holds the state before it again, which may be the larger one
   step.count();

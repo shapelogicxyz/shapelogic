@@ -201,15 +201,20 @@ Reply mergeOpen(State& s, Params& p) {
       return coreError(Errc::InvalidArgument, "'path' is empty");
     }
     name = std::filesystem::path(*path).filename().string();
+    if (name.empty()) {
+      return coreError(Errc::InvalidArgument, "'path' names no file");
+    }
   } else {
     // NOLINTNEXTLINE(bugprone-unchecked-optional-access): checked above: data goes with a name
     name = *given;
     if (name.empty()) {
       return coreError(Errc::InvalidArgument, "'name' is empty");
     }
-    // the name goes into the list's words
-    SLE_CHECK(checkFileName(name));
   }
+  // the name goes into the list's words, the undo step's label and the list
+  // of changes since the save, whether given or a path's (a file's name may
+  // hold a newline on macOS and Linux)
+  SLE_CHECK(checkFileName(name));
   // B is only read: the document's settings keep no undo for it
   const app::DocumentSettings settings{0};
   Result<app::Document> d = [&]() -> Result<app::Document> {

@@ -181,8 +181,9 @@ a game not answered in time counts as unsaved.
   has none and its copy reopens "not known in detail".
 - Solutions a merge brought (decision 0058) are told "merged from
   Bob.xmpuzzle", not "found", under a line for the file
-  (`ChangeKind::Merge`, from the merges' steps); the base carries them, so
-  `kChangeBaseVersion` is 3 since, and a base of version 2 is refused.
+  (`ChangeKind::Merge`, kept per document as the edit counts are); the
+  base carries them, so `kChangeBaseVersion` is 3 since, and a base of
+  version 2 is read as one of version 3 with no merge.
 - A game played while a solve runs reaches the rescue copy at the
   journal's next save point, and never while a stacking solve runs (the
   engine refuses the document's bytes then, decision 0010). After an

@@ -64,7 +64,8 @@ struct Document::Step {
   /// solutions it brought, by problem id (their ids in that problem). Kept
   /// with the step so that the list of what changed since the save can
   /// tell solutions merged from solutions found (the merge plan's stage
-  /// 8); no undo or redo changes it.
+  /// 8): Document::merged_ takes them from it at its push and redo, and
+  /// gives them back at its undo. No undo or redo changes it.
   struct Merge {
     std::string otherName;
     std::map<Id, std::vector<Id>> solutions;
