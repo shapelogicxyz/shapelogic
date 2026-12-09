@@ -2244,7 +2244,14 @@ def sliding_pause_at_level_end(e):
             level = g["slideMove"]["level"]
             start = len(e.events)
             e.call("solve.pauseAtLevelEnd", {"problem": p, "on": True})
-            check(progress()["slidePauseAtEnd"], "asked")
+            # asked; or, on a busy machine, the level already ended and the
+            # run paused there before this status
+            g = progress()
+            check(g["slidePauseAtEnd"] or g["pausedAtLevelEnd"], f"asked {g}")
+            # the level under way now, if the run still goes: it pauses at
+            # this one's end at the latest (one more where a level ended as
+            # the progress was read, before it named the next)
+            last = g["slideMove"]["level"] if g["slideMove"] is not None else None
             check(wait_state(e, p, ["paused", "finished", "error"], start) == "paused", "paused at the level's end")
             st = status()
             g = st["progress"]
@@ -2253,24 +2260,36 @@ def sliding_pause_at_level_end(e):
             check(g["slideMove"] is None and not g["slideCanWait"] and not g["slidePauseAtEnd"],
                   f"no run: no move, nothing asked {g}")
             # the level under way finished: the search a level further (the
-            # next one, when the level ended between the progress and the call;
-            # the one before, when the progress came between two moves, which
-            # names the next)
+            # one before, when the progress came between two moves, which
+            # names the next). Levels may end between the progress and the
+            # call on a busy machine, so the level seen after the call bounds
+            # it from above, where there is one
             depth = e.call("problem.get", {"problem": p})["searchDepth"]
-            check(depth in (level - 1, level, level + 1), f"saved after move {level}: {depth}")
+            check(depth >= level - 1 and (last is None or depth <= last + 1),
+                  f"saved after move {level} (then {last}): {depth}")
             for on in (True, False):
                 e.fails("solve.pauseAtLevelEnd", {"problem": p, "on": on}, "invalid_state")
 
             # carried on, asked, then paused: solve.pause wins, and the run's end
-            # does not say it paused at the level's end
-            start = len(e.events)
-            e.call("solve.continue", {"problem": p})
-            e.wait_event("solve.progress", lambda x: x["problem"] == p and x["progress"]["slideCanWait"],
-                         start=start, timeout=600)
-            e.call("solve.pauseAtLevelEnd", {"problem": p, "on": True})
-            e.call("solve.pause", {"problem": p})
-            check(wait_state(e, p, ["paused", "finished", "error"], start) == "paused", "paused")
-            g = progress()
+            # does not say it paused at the level's end (a level that ends
+            # between the two calls pauses the run there first, as it must:
+            # carried on, and asked again)
+            for attempt in range(20):
+                start = len(e.events)
+                e.call("solve.continue", {"problem": p})
+                e.wait_event("solve.progress", lambda x: x["problem"] == p and x["progress"]["slideCanWait"],
+                             start=start, timeout=600)
+                e.call("solve.pauseAtLevelEnd", {"problem": p, "on": True})
+                try:
+                    e.call("solve.pause", {"problem": p})
+                except RpcFailure as f:
+                    check(f.errc == "invalid_state" and status()["state"] == "paused", f"refused: {f}")
+                check(wait_state(e, p, ["paused", "finished", "error"], start) == "paused", "paused")
+                g = progress()
+                if not g["pausedAtLevelEnd"]:
+                    break
+            else:
+                raise ContractError("every level ended between the wish and solve.pause")
             check(g["pausedAtLevelEnd"] is False and g["atSavePoint"] is False, f"paused by solve.pause {g}")
             e.call("solve.abort", {"problem": p})
 

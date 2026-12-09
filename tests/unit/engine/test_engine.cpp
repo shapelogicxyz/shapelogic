@@ -589,10 +589,28 @@ TEST_CASE("engine: a pause at the level end asked and taken back between polls",
   CHECK(h.errc("solve.pauseAtLevelEnd", {{"problem", p}, {"on", true}}) == "invalid_state");
   h.result("solve.start", {{"problem", p}, {"options", {{"disassemble", true}, {"threads", 2}}}});
 
+  // solve.status reads the progress before the state: a run that paused
+  // between the two is told paused with the progress of its last moment
+  // running (stopping, pausedAtLevelEnd not yet said), so read again until
+  // the two agree
   const auto status = [&] {
-    h.out.str("");
-    h.engine.poll();
-    return h.result("solve.status", {{"problem", p}});
+    Json st;
+    for (int i = 0; i < 1000; i++) {
+      h.out.str("");
+      h.engine.poll();
+      st = h.result("solve.status", {{"problem", p}});
+      if ((st["state"] == "paused") == (st["progress"]["stage"] == "paused")) {
+        break;
+      }
+    }
+    return st;
+  };
+  // a run under way, in whichever active state: a busy machine sees it
+  // prepare after the start, and may see any state the table allows
+  // (base/solve_state.h) before it reaches a level it can wait in
+  const auto running = [](const Json& st) {
+    return st["state"] == "preparing" || st["state"] == "assembling" ||
+           st["state"] == "draining";
   };
   // a run that paused at a level's end, carried on
   unsigned int pausedThere = 0;
@@ -615,7 +633,8 @@ TEST_CASE("engine: a pause at the level end asked and taken back between polls",
   };
 
   // asked and taken back by turns, a poll between each two, while the run
-  // can wait (a level that ends while it is asked pauses the run there)
+  // can wait (a level that ends while it is asked pauses the run there);
+  // until the run first tells it can wait, it is only waited for
   unsigned int asked = 0;
   for (int i = 0; i < 600000 && asked < 100; i++) {
     const Json st = status();
@@ -623,7 +642,8 @@ TEST_CASE("engine: a pause at the level end asked and taken back between polls",
       carryOn(st);
       continue;
     }
-    REQUIRE(st["state"] == "assembling");
+    INFO(st.dump());
+    REQUIRE(running(st));
     if (st["progress"]["slideCanWait"] == true) {
       ask(asked % 2 == 0);
       asked++;
@@ -644,7 +664,8 @@ TEST_CASE("engine: a pause at the level end asked and taken back between polls",
       carryOn(st);
       continue;
     }
-    REQUIRE(st["state"] == "assembling");
+    INFO(st.dump());
+    REQUIRE(running(st));
     const Json& g = st["progress"];
     if (g["stage"] == "search" && g["slidePauseAtEnd"] == false && g["slideMove"].is_object()) {
       level = g["slideMove"]["level"].get<std::uint64_t>();
@@ -663,7 +684,7 @@ TEST_CASE("engine: a pause at the level end asked and taken back between polls",
   Json st;
   for (int i = 0; i < 600000; i++) {
     st = status();
-    if (st["state"] != "assembling") {
+    if (!running(st)) {
       break;
     }
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
