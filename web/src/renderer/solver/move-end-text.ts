@@ -1,0 +1,584 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// The words of the question Pause, closing a window and quitting ask while
+// a solve runs (docs/PLAN_REVIEW/SLIDE-RESUME-PAUSE-PLAN.md, "The Pause
+// question" and "The close and quit question"): whether to ask at all
+// (`askWhen`: Pause skips a move losing a minute or less, close and quit
+// always ask), the default (`defaultChoice`: at the end of the move, unless
+// waiting would take far longer than the work it saves), the full
+// question's title, text and buttons per verb, the short form close and
+// quit ask when nothing or almost nothing would be lost, the question
+// asked while a pause waits, the waiting line, the flash once the run has
+// paused at the move's end, and the stopping line by the move's phase.
+// Everything is read from SolveProgress (slideMove, slideCanWait,
+// slidePhase), never worked out here; the engine says "level", these
+// words say "move". DOM-free, for the unit tests; move-end-question.ts
+// asks it.
+
+import type { SolveProgress } from '../../engine/api.generated.ts';
+import { counterText, durationText } from './performance.ts';
+import type { Family } from './settings.ts';
+
+/** What asks: the Pause button, a window's close, the app's quit. */
+export type MoveEndVerb = 'pause' | 'close' | 'quit';
+
+/** A sliding run's move under way (SolveProgress.slideMove). */
+export type SlideMove = NonNullable<SolveProgress['slideMove']>;
+
+/**
+ * One running solve, as the question reads it: built by `moveEndSolve`
+ * from the run's last progress, so that close can list several.
+ */
+export interface MoveEndSolve {
+  /** The problem's name as the Solver lists it. */
+  name: string;
+  family: Family;
+  /** slideMove: null on other grids, preparing, picking up, in a path's halves, between some phases. */
+  move: SlideMove | null;
+  /** slideCanWait: solve.pauseAtLevelEnd would be taken now. */
+  canWait: boolean;
+  /** slidePhase's part, which tells the visited wait (slideMove.cut says the rest). */
+  phase: NonNullable<SolveProgress['slidePhase']>['part'] | null;
+  /** searchDepth: the moves the search has made. */
+  depth: number;
+  solutions: number;
+}
+
+/** The fields of SolveProgress the question reads. */
+export type MoveEndProgress = Pick<
+  SolveProgress,
+  'slideMove' | 'slideCanWait' | 'slidePhase' | 'searchDepth' | 'solutions'
+>;
+
+/** One running solve's record from its last progress. */
+export function moveEndSolve(name: string, family: Family, p: MoveEndProgress): MoveEndSolve {
+  return {
+    name,
+    family,
+    move: p.slideMove,
+    canWait: p.slideCanWait,
+    phase: p.slidePhase?.part ?? null,
+    depth: p.searchDepth,
+    solutions: p.solutions,
+  };
+}
+
+/**
+ * Where the move stands: its expansion (each part's, an earlier part's
+ * merges and the goal's pass included: a pause there cuts it), the visited
+ * wait (expanded, waiting for the merge into the arrangements already
+ * seen: it cuts too, decided 13), its last merge (a pause lets it finish),
+ * or between two moves (nothing to lose).
+ */
+export type MovePhase = 'expansion' | 'visited' | 'lastMerge' | 'between';
+
+/** The phase from slideMove (cut and part are the truth, never slidePhase alone). */
+export function movePhase(m: SlideMove, phase: MoveEndSolve['phase']): MovePhase {
+  if (m.made || m.part === 0) {
+    return 'between';
+  }
+  if (!m.cut) {
+    return 'lastMerge';
+  }
+  return phase === 'visited' ? 'visited' : 'expansion';
+}
+
+/** The work Pause skips the question for: a minute or less (decided 2); the page parameter pauseAskAfter replaces it. */
+export const ASK_AFTER_MS = 60_000;
+
+/**
+ * The default flips to Now when the time left is at least so many times
+ * the work it saves (decided 1): 4 from the move's progress or a phase's,
+ * 8 from the moves' growth, the roughest. Kept from step 1.3's check, the
+ * estimate then 0.79 to 1.01 of the true time left at a move's midpoint
+ * (`progress`), 0.90 to 0.98 (`growth`).
+ */
+export const FLIP_RATIO: Readonly<Record<'progress' | 'phase' | 'growth', number>> = {
+  progress: 4,
+  phase: 4,
+  growth: 8,
+};
+
+/** A sliding move that loses more than `askAfterMs` and can wait for its end: the one worth the full question. */
+export function worthWaiting(s: MoveEndSolve, askAfterMs = ASK_AFTER_MS): boolean {
+  return (
+    s.family === 'sliding' &&
+    s.canWait &&
+    s.move !== null &&
+    s.move.cut &&
+    s.move.lostMs > askAfterMs
+  );
+}
+
+/**
+ * Which question to ask: `full` (Now, at the End of the Move, Cancel),
+ * `short` (close and quit only: Close or Quit, and Cancel) or `none`.
+ * Pause asks only for a sliding move losing more than a minute that can
+ * wait (decided 2); close and quit always ask while any solve runs
+ * (decided 15): the full question when some move is so, else the short
+ * form. `none` for close and quit only with no solve running.
+ */
+export function askWhen(
+  verb: MoveEndVerb,
+  solves: readonly MoveEndSolve[],
+  askAfterMs = ASK_AFTER_MS,
+): 'full' | 'short' | 'none' {
+  if (solves.some((s) => worthWaiting(s, askAfterMs))) {
+    return 'full';
+  }
+  return verb === 'pause' || solves.length === 0 ? 'none' : 'short';
+}
+
+/** What a button answers. */
+export type MoveEndChoice = 'now' | 'atEnd' | 'cancel' | 'keepWaiting' | 'takeBack';
+
+/**
+ * The full question's default: at the end of the move, unless the time
+ * left is far longer than the work it saves (FLIP_RATIO), judged on the
+ * move that would lose the most; unknown left keeps it at the end.
+ */
+export function defaultChoice(
+  solves: readonly MoveEndSolve[],
+  askAfterMs = ASK_AFTER_MS,
+): 'now' | 'atEnd' {
+  const m = biggest(solves, askAfterMs)?.move;
+  if (m?.leftMs == null || m.leftFrom === null) {
+    return 'atEnd';
+  }
+  return m.leftMs >= FLIP_RATIO[m.leftFrom] * m.lostMs ? 'now' : 'atEnd';
+}
+
+/** The move worth waiting for that would lose the most. */
+function biggest(solves: readonly MoveEndSolve[], askAfterMs: number): MoveEndSolve | undefined {
+  let best: MoveEndSolve | undefined;
+  for (const s of solves) {
+    if (worthWaiting(s, askAfterMs) && (best?.move?.lostMs ?? -1) < (s.move?.lostMs ?? 0)) {
+      best = s;
+    }
+  }
+  return best;
+}
+
+/**
+ * A time as the question says it: as counterText rounds it, never under a
+ * second, and in whole minutes above ten (step 1.3: "about", never a range
+ * or seconds the estimate cannot promise).
+ */
+export function timeText(ms: number): string {
+  if (ms >= 10 * 60_000) {
+    return durationText(Math.round(ms / 60_000) * 60_000);
+  }
+  return counterText(Math.max(ms, 1000));
+}
+
+/** "1,234". */
+const n = (x: number): string => x.toLocaleString('en-US');
+
+/**
+ * How long the move has left, as a sentence after "The search is on move
+ * N…": by what the estimate was worked out from and the move's phase.
+ */
+export function leftSentence(m: SlideMove, phase: MovePhase): string {
+  if (m.leftMs === null || m.leftFrom === null) {
+    return 'How long it has left is not known yet.';
+  }
+  const left = `About ${timeText(m.leftMs)} of it is left`;
+  switch (m.leftFrom) {
+    case 'progress':
+      return `${left}, from how far it has got through the move.`;
+    case 'growth':
+      return `${left}, judged from how the moves’ times grow.`;
+    case 'phase':
+      if (phase === 'visited') {
+        return `${left}: its merge into the arrangements already seen, then its last merge.`;
+      }
+      return phase === 'lastMerge'
+        ? `${left}: its last merge, from how far that has got.`
+        : `${left}, from how far the part under way has got.`;
+  }
+}
+
+/** "move 179", with the part under way of a move made in parts. */
+function moveName(m: SlideMove): string {
+  return m.parts > 1
+    ? `move ${n(m.level)} (part ${n(m.part)} of ${n(m.parts)}, the disk being short)`
+    : `move ${n(m.level)}`;
+}
+
+/** "the 178 moves before it are kept", or nothing on the first move. */
+function keptBefore(level: number, before = 'it'): string {
+  if (level <= 1) {
+    return '';
+  }
+  return level === 2
+    ? `; the move before ${before} is kept`
+    : `; the ${n(level - 1)} moves before ${before} are kept`;
+}
+
+/** A button of the question (dialog.ts's DialogButton, with the answer as its key). */
+export interface MoveEndButton {
+  key: MoveEndChoice;
+  label: string;
+  kind?: 'pri' | 'danger';
+  default?: boolean;
+  tip: string;
+}
+
+/** A question: its title, its paragraphs (plain text) and its buttons, left to right. */
+export interface MoveEndQuestion {
+  title: string;
+  paragraphs: string[];
+  buttons: MoveEndButton[];
+}
+
+const VERB: Record<MoveEndVerb, { now: string; atEnd: string; plain: string; does: string }> = {
+  pause: { now: 'Pause Now', atEnd: 'Pause at End of Move', plain: 'Pause', does: 'pauses' },
+  close: { now: 'Close Now', atEnd: 'Close at End of Move', plain: 'Close', does: 'closes' },
+  quit: { now: 'Quit Now', atEnd: 'Quit at End of Move', plain: 'Quit', does: 'quits' },
+};
+
+/** What the verb does once the moves have ended: "pauses it and saves it" and, for close and quit, closes the window. */
+function afterEnd(verb: MoveEndVerb, it: string, saved: string): string {
+  const pauses = `pauses ${it}, saves ${saved}`;
+  switch (verb) {
+    case 'pause':
+      return `pauses and saves ${saved}`;
+    case 'close':
+      return `${pauses} and closes the window by itself`;
+    case 'quit':
+      return `${pauses} and closes the window by itself, to finish the quit`;
+  }
+}
+
+/** The line of a sliding move worth waiting for: on which move, how long it ran, how long it has left. */
+function moveLine(s: MoveEndSolve, m: SlideMove, verb: MoveEndVerb, alone: boolean): string {
+  const who = verb === 'pause' && alone ? 'The search is on' : `${s.name} is solving, on`;
+  return `${who} ${moveName(m)}, which has run for ${timeText(m.runningMs)}. ${leftSentence(m, movePhase(m, s.phase))}`;
+}
+
+/**
+ * The full question: Now or at the End of the Move, for Pause (one solve)
+ * or close and quit (one line per solve; the others in the short form's
+ * words). Asked where askWhen says `full`.
+ */
+export function fullQuestion(
+  verb: MoveEndVerb,
+  solves: readonly MoveEndSolve[],
+  askAfterMs = ASK_AFTER_MS,
+): MoveEndQuestion {
+  const v = VERB[verb];
+  const long = solves.filter((s) => worthWaiting(s, askAfterMs));
+  const several = long.length > 1;
+  const alone = solves.length === 1;
+  const lines = solves.map((s) =>
+    s.move !== null && worthWaiting(s, askAfterMs)
+      ? moveLine(s, s.move, verb, alone)
+      : `${solveLine(s)} ${closingDoes(s, verb)}`,
+  );
+  const def = defaultChoice(solves, askAfterMs);
+  const paragraphs = alone ? lines : [lines.join(' ')];
+  if (def === 'now') {
+    paragraphs.push('Waiting would take far longer than the work it saves.');
+  }
+  const first = long[0];
+  const others = long.length < solves.length ? 'pauses the other solves at once, ' : '';
+  if (first?.move != null && !several) {
+    const m = first.move;
+    const of = alone ? '' : ` of ${first.name}`;
+    const after = alone
+      ? afterEnd(verb, verb === 'pause' ? 'it' : 'the solve', 'it')
+      : afterEnd(verb, 'that solve too', 'them');
+    const goesOn =
+      verb === 'pause'
+        ? `: Continue goes on from move ${n(m.level + 1)}, with nothing searched again. The search goes on meanwhile; press Pause again to pause at once or to keep searching.`
+        : '.';
+    paragraphs.push(
+      `${v.atEnd} ${others}waits until move ${n(m.level)}${of} is done, then ${after}${goesOn}`,
+    );
+    paragraphs.push(
+      `${v.now} ${v.does} at once. The ${timeText(m.lostMs)} of work on move ${n(m.level)}${of} is thrown away and searched again at Continue${keptBefore(m.level)}.`,
+    );
+  } else {
+    const named = long.map((s) => `move ${n(s.move?.level ?? 0)} of ${s.name}`);
+    const lost = long.map(
+      (s) => `${timeText(s.move?.lostMs ?? 0)} on move ${n(s.move?.level ?? 0)} of ${s.name}`,
+    );
+    const after = afterEnd(verb, others === '' ? 'each solve' : 'those solves too', 'them');
+    paragraphs.push(
+      `${v.atEnd} ${others}waits until each of these moves is done (${listText(named)}), then ${after}.`,
+    );
+    paragraphs.push(
+      `${v.now} ${v.does} at once. The work on those moves (${listText(lost)}) is thrown away and searched again at Continue; the moves before them are kept.`,
+    );
+  }
+  return {
+    title: `${v.plain} Now or at the End of the Move?`,
+    paragraphs,
+    buttons: [
+      { key: 'cancel', label: 'Cancel', tip: cancelTip(verb) },
+      {
+        key: 'now',
+        label: v.now,
+        kind: 'danger',
+        default: def === 'now',
+        tip: `${v.plain} at once, throwing away the work on the move under way`,
+      },
+      {
+        key: 'atEnd',
+        label: v.atEnd,
+        ...(def === 'atEnd' ? { kind: 'pri' as const, default: true } : {}),
+        tip: `Wait until the move is done, then ${verb === 'pause' ? 'pause' : 'pause and close'}, with nothing searched again`,
+      },
+    ],
+  };
+}
+
+/** "a, b and c". */
+function listText(items: readonly string[]): string {
+  return items.length <= 1
+    ? (items[0] ?? '')
+    : `${items.slice(0, -1).join(', ')} and ${items.at(-1) ?? ''}`;
+}
+
+function cancelTip(verb: MoveEndVerb): string {
+  return verb === 'pause'
+    ? 'Keep searching, with no pause'
+    : 'Keep the window open; the solve goes on';
+}
+
+/** "Problem 1 is solving (1,204 solutions so far).", "Problem 3 is solving, on move 12." */
+function solveLine(s: MoveEndSolve): string {
+  if (s.family === 'brick') {
+    return `${s.name} is solving (${n(s.solutions)} ${s.solutions === 1 ? 'solution' : 'solutions'} so far).`;
+  }
+  if (s.family === 'sliding' && s.move !== null) {
+    return `${s.name} is solving, on move ${n(s.move.level)}.`;
+  }
+  return `${s.name} is solving.`;
+}
+
+/** What closing (or quitting) does to a solve, by its kind, in the short form's words. */
+export function closingDoes(s: MoveEndSolve, verb: MoveEndVerb = 'close'): string {
+  const ing = verb === 'quit' ? 'Quitting' : 'Closing';
+  if (s.family === 'brick') {
+    return `${ing} pauses it where it stands, losing no work.`;
+  }
+  if (s.family === 'stacking') {
+    return `${ing} pauses it; its search is kept in the cache folder, and Continue carries it on from there when the file is opened again, while the folder is there.`;
+  }
+  const m = s.move;
+  if (m === null) {
+    return `${ing} pauses it; the moves it has made are kept in the cache folder.`;
+  }
+  const level = n(m.level);
+  switch (movePhase(m, s.phase)) {
+    case 'between':
+      return `${ing} pauses it at the end of move ${level}, losing no work; the moves are kept in the cache folder.`;
+    case 'lastMerge':
+      return `${ing} pauses it once move ${level}’s last merge is done, losing no work; the moves are kept in the cache folder.`;
+    default: {
+      const wait = s.canWait ? '' : ' (this search cannot wait for the move’s end)';
+      return `${ing} pauses it on move ${level}${wait}; the ${timeText(m.lostMs)} of work on that move is searched again at Continue${keptBefore(m.level)} in the cache folder.`;
+    }
+  }
+}
+
+/** What saving (asked next) does for a kind of solve. */
+function saveAdvice(family: Family, several: boolean): string {
+  const it = several ? 'them' : 'it';
+  if (family === 'brick') {
+    return `Save the puzzle (asked next) to keep ${it}: Continue carries ${it} on when the file is opened again. Without saving, what ${several ? 'they' : 'it'} found since the last save is lost.`;
+  }
+  if (family === 'sliding') {
+    return `Save the puzzle (asked next) so that the file carries the ${several ? 'searches' : 'search'} on.`;
+  }
+  return '';
+}
+
+/**
+ * The short form, for close and quit where askWhen says `short`: that a
+ * solve is running and what closing does to it, Close (Quit) and Cancel,
+ * the default.
+ */
+export function shortQuestion(
+  verb: 'close' | 'quit',
+  solves: readonly MoveEndSolve[],
+): MoveEndQuestion {
+  const v = VERB[verb];
+  const several = solves.length > 1;
+  const paragraphs = solves.map((s) => `${solveLine(s)} ${closingDoes(s, verb)}`);
+  if (several) {
+    const families = new Set(solves.map((s) => s.family));
+    const advice = (['brick', 'sliding'] as const)
+      .filter((f) => families.has(f))
+      .map((f) => saveAdvice(f, true));
+    if (advice.length > 0) {
+      paragraphs.push(
+        advice.length === 2
+          ? 'Save the puzzle (asked next) to keep them: Continue carries them on when the file is opened again.'
+          : (advice[0] ?? ''),
+      );
+    }
+  } else if (solves[0] !== undefined) {
+    const advice = saveAdvice(solves[0].family, false);
+    paragraphs[0] = advice === '' ? (paragraphs[0] ?? '') : `${paragraphs[0] ?? ''} ${advice}`;
+  }
+  return {
+    title: several ? 'Solves Are Running' : 'A Solve Is Running',
+    paragraphs,
+    buttons: [
+      {
+        key: 'now',
+        label: v.plain,
+        tip:
+          verb === 'quit' ? 'Pause the solves and quit' : 'Pause the solves and close this window',
+      },
+      { key: 'cancel', label: 'Cancel', kind: 'pri', default: true, tip: cancelTip(verb) },
+    ],
+  };
+}
+
+/** The question askWhen says to ask, or null (Pause: pause at once). */
+export function moveEndQuestion(
+  verb: MoveEndVerb,
+  solves: readonly MoveEndSolve[],
+  askAfterMs = ASK_AFTER_MS,
+): MoveEndQuestion | null {
+  const when = askWhen(verb, solves, askAfterMs);
+  if (when === 'full') {
+    return fullQuestion(verb, solves, askAfterMs);
+  }
+  return when === 'short' && verb !== 'pause' ? shortQuestion(verb, solves) : null;
+}
+
+/**
+ * The question asked while a pause (or a close) waits for the end of the
+ * move and the verb is asked again: Keep Waiting (the default), Now, or
+ * take the wait back (Keep Searching; Don't Close, Don't Quit).
+ */
+export function pendingQuestion(verb: MoveEndVerb, s: MoveEndSolve): MoveEndQuestion {
+  const v = VERB[verb];
+  const m = s.move;
+  const level = m?.level ?? s.depth + 1;
+  const phase = m === null ? 'expansion' : movePhase(m, s.phase);
+  const left =
+    m === null
+      ? `The search is on move ${n(level)}.`
+      : phase === 'between'
+        ? `Move ${n(level)} is done; the search stops at its end.`
+        : m.leftMs === null
+          ? `How long move ${n(level)} has left is not known yet.`
+          : phase === 'lastMerge'
+            ? `Move ${n(level)} is in its last merge: about ${timeText(m.leftMs)} of it is left.`
+            : `About ${timeText(m.leftMs)} of move ${n(level)} is left.`;
+  const window = verb === 'pause' ? '' : ' and closes the window';
+  const now = m?.cut
+    ? `${v.now} pauses at once and throws away the ${timeText(m.lostMs)} of work on it${window}.`
+    : phase === 'lastMerge'
+      ? `${v.now} pauses as soon as that merge is done${window}; nothing is thrown away.`
+      : `${v.now} pauses at once${window}; nothing is thrown away.`;
+  const back =
+    verb === 'pause'
+      ? 'Keep Searching takes the pause back: the search goes on past the move’s end.'
+      : `${verb === 'quit' ? 'Don’t Quit' : 'Don’t Close'} takes the ${verb} back: the window stays and the search goes on past the move’s end.`;
+  return {
+    title: `${v.plain} Waiting for the End of Move ${n(level)}`,
+    paragraphs: [`${left} ${now} ${back}`],
+    buttons: [
+      {
+        key: 'takeBack',
+        label: verb === 'pause' ? 'Keep Searching' : verb === 'quit' ? 'Don’t Quit' : 'Don’t Close',
+        tip: 'Take the wait back: the search goes on past the move’s end',
+      },
+      { key: 'now', label: v.now, kind: 'danger', tip: `${v.plain} at once` },
+      {
+        key: 'keepWaiting',
+        label: 'Keep Waiting',
+        kind: 'pri',
+        default: true,
+        tip: `Go on waiting for the end of move ${n(level)}`,
+      },
+    ],
+  };
+}
+
+/** The run card's tag while a pause waits. */
+export const PENDING_TAG = 'solving, pausing at move end';
+
+/** The Performance Analysis' word on the move under way's row while a pause waits. */
+export const PENDING_ROW = 'pauses at its end';
+
+/** The Pause button's tip while a pause waits for the end of move `level`. */
+export function pendingTip(level: number): string {
+  return `A pause waits for the end of move ${n(level)}; press for the choices`;
+}
+
+/**
+ * The waiting line (Activity, the status line; for close and quit the
+ * window's banner): the move, the time left counted down and the time
+ * into the move counted on `elapsedMs` after the progress was read.
+ */
+export function waitingLine(verb: MoveEndVerb, s: MoveEndSolve, elapsedMs = 0): string {
+  const m = s.move;
+  const level = m?.level ?? s.depth + 1;
+  const head =
+    verb === 'pause'
+      ? `Pausing at the end of move ${n(level)}`
+      : `${verb === 'quit' ? 'Quitting' : 'Closing'} when move ${n(level)} ends`;
+  if (m === null) {
+    return `${head}.`;
+  }
+  if (m.made || m.part === 0) {
+    return `${head}: the move is done, and the search stops at its end.`;
+  }
+  const into = `${timeText(m.runningMs + elapsedMs)} into the move`;
+  if (m.leftMs === null) {
+    return `${head} (${into}); how long it has left is not known yet.`;
+  }
+  const left = m.leftMs - elapsedMs;
+  return left < 1000
+    ? `${head} (${into}); it is taking longer than estimated.`
+    : `${head}: about ${timeText(left)} left (${into})`;
+}
+
+/**
+ * The flash once the run has paused at the end of the move: `depth` is the
+ * run's last searchDepth (the move it paused at the end of), not the move
+ * shown when the pause was asked.
+ */
+export function pausedFlash(depth: number): string {
+  return `Paused at the end of move ${n(depth)}: nothing will be searched again`;
+}
+
+/**
+ * The stopping line, by the phase of the move under way as the stop was
+ * asked (its last slideMove; null where none was told: then the move is
+ * not named): Pause cuts the move in its expansion and the visited wait,
+ * lets its last merge finish; Abort keeps nothing.
+ */
+export function stopLine(kind: 'pause' | 'abort', phase: MovePhase | null, level: number): string {
+  const move = `move ${n(level)}`;
+  if (kind === 'abort') {
+    switch (phase) {
+      case 'expansion':
+      case 'visited':
+        return `Aborting: ${move} is cut short; nothing is saved.`;
+      case 'lastMerge':
+        return `Aborting: finishing ${move}’s last merge; nothing is saved.`;
+      default:
+        return 'Aborting: waiting for the search to stop; nothing is saved.';
+    }
+  }
+  const then = 'then the search is saved to disk for Continue.';
+  switch (phase) {
+    case 'expansion':
+    case 'visited':
+      return `Pausing: ${move} is cut short (searched again at Continue); ${then}`;
+    case 'lastMerge':
+      return `Pausing: finishing ${move}’s last merge, which can’t be cut short; ${then}`;
+    case 'between':
+      return `Pausing at the end of ${move}; ${then}`;
+    default:
+      return `Pausing: waiting for the search to stop; ${then}`;
+  }
+}
