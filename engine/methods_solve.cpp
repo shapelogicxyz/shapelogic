@@ -117,6 +117,8 @@ Reply solveStatus(State& s, Params& p) {
   const app::Id problem = p.id("problem", IdKind::Problem);
   SLE_CHECK(p.finish());
   app::Document& d = s.document();
+  // the state told is the progress's own: read apart, a run that paused
+  // between the two reads would be told paused with its running progress
   SLE_TRY(const SolveProgress progress, d.solveProgress(problem));
   SLE_TRY(const SolveStats stats, d.solveStats(problem));
   const std::optional<SolveFailure> failure = d.solveFailure(problem);
@@ -132,7 +134,7 @@ Reply solveStatus(State& s, Params& p) {
                      {"ms", saved->ms},
                      {"levelBytes", saved->levelBytes}};
   }
-  return Json{{"state", solveStateName(d.solveState(problem))},
+  return Json{{"state", solveStateName(progress.state)},
               {"progress", progressJson(progress)},
               {"stats", statsJson(stats)},
               {"failure", failure ? failureJson(*failure) : Json(nullptr)},

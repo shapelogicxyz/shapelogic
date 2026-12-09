@@ -589,21 +589,13 @@ TEST_CASE("engine: a pause at the level end asked and taken back between polls",
   CHECK(h.errc("solve.pauseAtLevelEnd", {{"problem", p}, {"on", true}}) == "invalid_state");
   h.result("solve.start", {{"problem", p}, {"options", {{"disassemble", true}, {"threads", 2}}}});
 
-  // solve.status reads the progress before the state: a run that paused
-  // between the two is told paused with the progress of its last moment
-  // running (stopping, pausedAtLevelEnd not yet said), so read again until
-  // the two agree
+  // (solve.status tells the state its progress was taken in: a run that
+  // pauses as it is asked is told running and stopping, or paused with
+  // pausedAtLevelEnd said, never paused with its running progress)
   const auto status = [&] {
-    Json st;
-    for (int i = 0; i < 1000; i++) {
-      h.out.str("");
-      h.engine.poll();
-      st = h.result("solve.status", {{"problem", p}});
-      if ((st["state"] == "paused") == (st["progress"]["stage"] == "paused")) {
-        break;
-      }
-    }
-    return st;
+    h.out.str("");
+    h.engine.poll();
+    return h.result("solve.status", {{"problem", p}});
   };
   // a run under way, in whichever active state: a busy machine sees it
   // prepare after the start, and may see any state the table allows

@@ -78,6 +78,9 @@ struct SlideMove {
 
 /// A picture of a solve (solveProgress_c).
 struct SolveProgress {
+  /// The solve's state when the picture was taken: the one every other
+  /// field goes with (the session's own state may have moved on since).
+  SolveState state = SolveState::Idle;
   SolveStage stage = SolveStage::Idle;
   /// Milliseconds since this run started.
   std::uint64_t elapsedMs = 0;

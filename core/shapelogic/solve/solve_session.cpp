@@ -1454,6 +1454,7 @@ SolveProgress SolveSession::progress() const {
   p.elapsedMs = runMs();
 
   const SolveState st = state_.load();
+  p.state = st;
   bool stopping = false;
   bool rotations = false;
   bool slideRun = false;
