@@ -28,6 +28,7 @@ import {
   pendingQuestion,
   pendingTip,
   shortQuestion,
+  slideStopLine,
   stopLine,
   timeText,
   waitingLine,
@@ -477,5 +478,35 @@ describe('the stopping lines', () => {
       'Aborting: move 179 is cut short; nothing is saved.',
     );
     expect(stopLine('abort', 'lastMerge', 179)).toContain('finishing move 179’s last merge');
+  });
+
+  it('say the same of a save’s pause, which carries the search on', () => {
+    expect(stopLine('carryOn', 'expansion', 179)).toBe(
+      'Move 179 is cut short (searched again as the search carries on); then the search is saved to disk and carries on.',
+    );
+    expect(stopLine('carryOn', 'visited', 179)).toContain('Move 179 is cut short');
+    expect(stopLine('carryOn', 'lastMerge', 179)).toBe(
+      'Finishing move 179’s last merge, which can’t be cut short; then the search is saved to disk and carries on.',
+    );
+    expect(stopLine('carryOn', 'between', 179)).toBe(
+      'At the end of move 179; then the search is saved to disk and carries on.',
+    );
+    expect(stopLine('carryOn', null, 179)).not.toContain('179');
+  });
+
+  it('read the phase from the move last told', () => {
+    expect(slideStopLine('pause', { slideMove: move(), slidePhase: null })).toBe(
+      stopLine('pause', 'expansion', 179),
+    );
+    expect(
+      slideStopLine('pause', {
+        slideMove: move(),
+        slidePhase: { part: 'visited', done: 1, total: 2, ms: 1000 },
+      }),
+    ).toBe(stopLine('pause', 'visited', 179));
+    expect(slideStopLine('abort', { slideMove: move({ cut: false }), slidePhase: null })).toBe(
+      stopLine('abort', 'lastMerge', 179),
+    );
+    expect(slideStopLine('pause', null)).toBe(stopLine('pause', null, 0));
   });
 });

@@ -64,6 +64,7 @@ import {
   stackingSolverLabel,
 } from './settings.ts';
 import type { BoxName, SearchOptions } from './settings.ts';
+import { pendingTip } from './move-end-text.ts';
 import { problemNote } from './problem-note.ts';
 import { tiltsIdleText, tiltsRunText } from '../state/other-tilts.ts';
 import { activity, counts, details, savingFor, shortCount } from './run-text.ts';
@@ -166,7 +167,9 @@ export class RunCard {
                 ? 'save'
                 : g?.stage === 'stopping'
                   ? (g.stopKind ?? 'pause')
-                  : null,
+                  : ws.pausePending(q.id)
+                    ? 'wait'
+                    : null,
           );
           return `<div class="row" role="option" aria-selected="false" data-id="${q.id}" title="Solve this problem"><span class="chip" style="${problemChipStyle(n)}">${esc(q.label)}</span><span class="lbl">${esc(q.name) || 'Problem'}</span>${note.kind === 'none' ? '' : `<span class="st ${note.kind}">${esc(note.text)}</span>`}</div>`;
         })
@@ -459,6 +462,9 @@ export class RunCard {
       r.phase === 'active' &&
       isActive(s) &&
       r.progress?.stage !== 'stopping';
+    // a pause waiting for the end of the move: Pause asks what to do with it
+    const waits = ws.current !== null && ws.pausePending(ws.current);
+    const waitMove = r?.progress?.slideMove?.level ?? (r?.progress?.searchDepth ?? 0) + 1;
     const aborting = ws.abortMode;
     const btn = (k: string, label: string, on: boolean, tip: string, pri = false): string =>
       `<button data-r="${k}" class="${pri ? 'pri' : ''}" ${on ? '' : 'disabled'} title="${tip}">${label}</button>`;
@@ -495,7 +501,12 @@ export class RunCard {
     setHtml(
       byId('slvRun'),
       first +
-        btn('pause', 'Pause', canPause, 'Pause the search where it can be continued') +
+        btn(
+          'pause',
+          'Pause',
+          canPause,
+          waits ? esc(pendingTip(waitMove)) : 'Pause the search where it can be continued',
+        ) +
         (aborting
           ? btn(
               'abort',
@@ -541,9 +552,22 @@ export class RunCard {
     const leftCard = byId('leftS');
     leftCard.dataset.state = s;
     leftCard.dataset.phase = r?.phase ?? 'none';
+    // 1 while a pause waits for the end of the move (the e2e tests wait on it)
+    leftCard.dataset.pauseWaits = waits ? '1' : '0';
     leftCard.dataset.end = String(r?.endRevision ?? -1);
     leftCard.dataset.assemblies = c.assemblies === null ? '' : String(c.assemblies);
     leftCard.dataset.solutions = c.solutions === null ? '' : String(c.solutions);
+  }
+
+  /**
+   * The Activity line alone: each second while a pause waits for the end of
+   * the move, so that its times count on between progress reports.
+   */
+  renderActivity(): void {
+    const el = document.getElementById('slvActivity');
+    if (el !== null) {
+      el.textContent = activity(this.ws);
+    }
   }
 
   /**

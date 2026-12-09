@@ -557,9 +557,6 @@ export function pendingQuestion(verb: MoveEndVerb, s: MoveEndSolve): MoveEndQues
 /** The run card's tag while a pause waits. */
 export const PENDING_TAG = 'solving, pausing at move end';
 
-/** The Performance Analysis' word on the move under way's row while a pause waits. */
-export const PENDING_ROW = 'pauses at its end';
-
 /** The Pause button's tip while a pause waits for the end of move `level`. */
 export function pendingTip(level: number): string {
   return `A pause waits for the end of move ${n(level)}; press for the choices`;
@@ -606,9 +603,15 @@ export function pausedFlash(depth: number): string {
  * The stopping line, by the phase of the move under way as the stop was
  * asked (its last slideMove; null where none was told: then the move is
  * not named): Pause cuts the move in its expansion and the visited wait,
- * lets its last merge finish; Abort keeps nothing.
+ * lets its last merge finish; a save's pause (`carryOn`: the crash
+ * recovery copy, File ▸ Save) does the same and carries the search on;
+ * Abort keeps nothing.
  */
-export function stopLine(kind: 'pause' | 'abort', phase: MovePhase | null, level: number): string {
+export function stopLine(
+  kind: 'pause' | 'carryOn' | 'abort',
+  phase: MovePhase | null,
+  level: number,
+): string {
   const move = `move ${n(level)}`;
   if (kind === 'abort') {
     switch (phase) {
@@ -619,6 +622,20 @@ export function stopLine(kind: 'pause' | 'abort', phase: MovePhase | null, level
         return `Aborting: finishing ${move}’s last merge; nothing is saved.`;
       default:
         return 'Aborting: waiting for the search to stop; nothing is saved.';
+    }
+  }
+  if (kind === 'carryOn') {
+    const on = 'then the search is saved to disk and carries on.';
+    switch (phase) {
+      case 'expansion':
+      case 'visited':
+        return `Move ${n(level)} is cut short (searched again as the search carries on); ${on}`;
+      case 'lastMerge':
+        return `Finishing ${move}’s last merge, which can’t be cut short; ${on}`;
+      case 'between':
+        return `At the end of ${move}; ${on}`;
+      default:
+        return `Waiting for the search to stop; ${on}`;
     }
   }
   const then = 'then the search is saved to disk for Continue.';
@@ -633,4 +650,22 @@ export function stopLine(kind: 'pause' | 'abort', phase: MovePhase | null, level
     default:
       return `Pausing: waiting for the search to stop; ${then}`;
   }
+}
+
+/**
+ * The stopping line of a sliding run, from the progress that last told its
+ * move (the run's newest when it tells one, else the solve record's
+ * lastMove: slideMove is null while the search saves); null where neither
+ * did.
+ */
+export function slideStopLine(
+  kind: 'pause' | 'carryOn' | 'abort',
+  last: Pick<SolveProgress, 'slideMove' | 'slidePhase'> | null,
+): string {
+  const m = last?.slideMove ?? null;
+  return stopLine(
+    kind,
+    m === null ? null : movePhase(m, last?.slidePhase?.part ?? null),
+    m?.level ?? 0,
+  );
 }

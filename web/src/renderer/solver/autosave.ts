@@ -384,9 +384,12 @@ export class Autosave {
       return false;
     }
     const r = this.solves.peek(problem);
-    // till the run's end is told whole (its last progress), it is the save's
+    // till the run's end is told whole (its last progress), it is the save's,
+    // but for a sliding search at its save point with a pause waiting for
+    // the end of its move (slidePauseAtEnd): the engine takes that pause
+    // there, the run ends pausedAtLevelEnd, not atSavePoint, and stays paused
     if (r?.phase !== 'none' || r.launched) {
-      return true;
+      return !(this.pausing.get(problem) === 'savePoint' && r?.progress?.slidePauseAtEnd === true);
     }
     return this.pausedForSave(problem);
   }
@@ -540,7 +543,7 @@ export class Autosave {
         if (this.rescue !== null && (await this.rescue())) {
           this.saves++;
           byId('leftS').dataset.autosaved = String(this.saves);
-          flash('Crash recovery copy saved — the solve carries on');
+          this.journalFlash(paused);
         }
         return null;
       }
@@ -578,6 +581,19 @@ export class Autosave {
       this.journalling = null;
       this.saving = false;
       joined?.done(saved);
+    }
+  }
+
+  // What the journal's save says once the rescue copy is written: that the
+  // solves carry on, where one paused for it does (`finally` below). None
+  // does where each was paused by the user (a pause at the end of its move
+  // taken at the save point, pausedAtLevelEnd): then the workspace's flash
+  // of that pause is left up.
+  private journalFlash(paused: readonly string[]): void {
+    if (paused.some((p) => !this.held.has(p) && this.pausedForSave(p))) {
+      flash('Crash recovery copy saved — the solve carries on');
+    } else if (!paused.some((p) => this.solves.peek(p)?.progress?.pausedAtLevelEnd === true)) {
+      flash('Crash recovery copy saved');
     }
   }
 

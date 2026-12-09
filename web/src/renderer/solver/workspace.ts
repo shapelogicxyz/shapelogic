@@ -247,6 +247,10 @@ export class SolverWorkspace {
   /** The progress that last told the saved search is taken up, and when it came (`pickingUpMs`). */
   private pickSeen: { progress: SolveProgress; at: number } | null = null;
   private pickTimer: number | null = null;
+  /** The last progress of the problem shown and when it came (`progressAgeMs`). */
+  private progressSeen: { progress: SolveProgress; at: number } | null = null;
+  /** Counts the waiting line on each second while a pause waits for the end of the move (`followPauseWait`). */
+  private waitTimer: number | null = null;
   private loads = 0;
   private readonly waits = new RevisionWaits();
   /**
@@ -469,6 +473,7 @@ export class SolverWorkspace {
           this.renderTag();
         }
         this.followPickingUp();
+        this.followPauseWait();
       } else {
         // another problem's run: its note in the problems list
         this.runCard.renderProblems();
@@ -601,6 +606,43 @@ export class SolverWorkspace {
         this.renderTag();
       }
       this.followPickingUp();
+    }, 1000);
+  }
+
+  /**
+   * How long since the last progress of the problem shown came (0 with
+   * none): what the waiting line counts on between progress reports.
+   */
+  get progressAgeMs(): number {
+    const p = this.current === null ? null : (this.solves.peek(this.current)?.progress ?? null);
+    if (p === null) {
+      this.progressSeen = null;
+      return 0;
+    }
+    if (this.progressSeen?.progress !== p) {
+      this.progressSeen = { progress: p, at: performance.now() };
+    }
+    return performance.now() - this.progressSeen.at;
+  }
+
+  // While a pause waits for the end of the move of the problem shown, its
+  // Activity and status lines are drawn again each second, so that the time
+  // left counts down and the time into the move on between progress reports.
+  private followPauseWait(): void {
+    const id = this.current;
+    if (id === null || !this.pausePending(id)) {
+      if (this.waitTimer !== null) {
+        window.clearInterval(this.waitTimer);
+        this.waitTimer = null;
+      }
+      return;
+    }
+    this.waitTimer ??= window.setInterval(() => {
+      if (tab === 'solver') {
+        this.runCard.renderActivity();
+        updateStatus();
+      }
+      this.followPauseWait();
     }, 1000);
   }
 
@@ -2000,6 +2042,22 @@ export class SolverWorkspace {
     return r?.phase === 'active' && pauseWaits(r.progress, this.pauseWishes.get(problem));
   }
 
+  /**
+   * A pause waits for the end of the move of a problem's run and is shown
+   * so (the tag, Activity, the status line, the Pause button's tip, the
+   * Performance Analysis): not once the run is stopping (the end of the
+   * move taken, or a pause or an abort asked meanwhile) or being aborted.
+   */
+  pausePending(problem: string): boolean {
+    const r = this.solves.peek(problem);
+    return (
+      this.pauseWaiting(problem) &&
+      isActive(this.stateOf(problem)) &&
+      r?.progress?.stage !== 'stopping' &&
+      !this.isAborting(problem)
+    );
+  }
+
   /** A problem's run as the Pause question reads it, from its last progress (null before the first). */
   private moveEndSolveOf(problem: string): MoveEndSolve | null {
     const p = this.solves.peek(problem)?.progress ?? null;
@@ -2074,6 +2132,7 @@ export class SolverWorkspace {
     } finally {
       this.calling = false;
       this.render();
+      this.followPauseWait();
     }
   }
 

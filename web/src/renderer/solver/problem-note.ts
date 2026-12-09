@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // The note beside each problem in the Solver's problems list: its solve
-// under way (or being paused, aborted, or saved to carry on) or paused, else what a finished solve found (a sliding or
+// under way (or being paused, aborted, or saved to carry on, or waiting to
+// pause at the end of its move) or paused, else what a finished solve found (a sliding or
 // stacking puzzle's fewest moves, or no solution, said to be optimized when
 // a sliding solve held its stops to a grid; the other puzzles' assemblies,
 // or disassemblies when the problem takes them apart), its
@@ -11,6 +12,7 @@
 
 import type { ProblemSummary, SolveState } from '../../engine/api.generated.ts';
 import { isActive } from '../state/solves.ts';
+import { PENDING_TAG } from './move-end-text.ts';
 import type { Family } from './settings.ts';
 
 /**
@@ -49,7 +51,8 @@ export interface ProblemNote {
  * a run under way was asked to stop for (its progress's stopKind, or
  * `abort` from the user's Abort until it is shown, the run paused for a
  * save meanwhile too), or `save`: paused by a save that carries it on (the
- * crash recovery copy).
+ * crash recovery copy), or `wait`: a pause waits for the end of the sliding
+ * move under way (solve.pauseAtLevelEnd).
  */
 export function problemNote(
   state: SolveState,
@@ -58,13 +61,20 @@ export function problemNote(
   family: Family,
   found: FinishedSolve | null,
   pausedSearch = false,
-  stop: 'pause' | 'abort' | 'save' | null = null,
+  stop: 'pause' | 'abort' | 'save' | 'wait' | null = null,
 ): ProblemNote {
   if ((stop === 'save' || stop === 'abort') && (isActive(state) || state === 'paused')) {
     return { kind: 'solving', text: stop === 'save' ? 'saving' : 'aborting' };
   }
   if (isActive(state)) {
-    const text = stop === 'pause' ? 'pausing' : stop === 'abort' ? 'aborting' : 'solving';
+    const text =
+      stop === 'pause'
+        ? 'pausing'
+        : stop === 'abort'
+          ? 'aborting'
+          : stop === 'wait'
+            ? PENDING_TAG
+            : 'solving';
     return { kind: 'solving', text };
   }
   // paused in memory, or a started solve kept in the file

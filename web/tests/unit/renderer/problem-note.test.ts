@@ -29,6 +29,12 @@ describe('the problems list notes', () => {
     expect(problemNote('assembling', solved, 'brick', null).text).toBe('solving');
     // asked to stop: pausing, or aborting, until the run is through
     expect(problemNote('assembling', solved, 'sliding', null, false, 'pause').text).toBe('pausing');
+    // a pause waiting for the end of the move
+    expect(problemNote('assembling', solved, 'sliding', null, false, 'wait')).toEqual({
+      kind: 'solving',
+      text: 'solving, pausing at move end',
+    });
+    expect(problemNote('paused', solved, 'sliding', null, false, 'wait').text).toBe('paused');
     expect(problemNote('draining', solved, 'brick', null, false, 'abort').text).toBe('aborting');
     expect(problemNote('paused', solved, 'sliding', null, false, 'pause').text).toBe('paused');
     // paused by the crash recovery copy, to carry on: saving, not paused

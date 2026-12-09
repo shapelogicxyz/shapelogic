@@ -412,8 +412,40 @@ describe('the sliding options', () => {
       slideStop,
       panexSearch: false,
     });
-    expect(stopDetails(stop({ saving: false, doneBytes: 0, totalBytes: 0 }), 'sliding')).toBe(
-      'Pausing: finishing the level under way, which can’t be cut short; then the search is saved to disk for Continue.',
+    // the move under way as last told (slideMove), by its phase
+    const move = {
+      level: 179,
+      made: false,
+      runningMs: 90_000,
+      cut: true,
+      lostMs: 90_000,
+      leftMs: 60_000,
+      leftFrom: 'progress' as const,
+      done: 10,
+      total: 20,
+      part: 1,
+      parts: 1,
+    };
+    const finishing = stop({ saving: false, doneBytes: 0, totalBytes: 0 });
+    const last = (m: Partial<typeof move>, part: 'visited' | 'merging' | null = null) => ({
+      slideMove: { ...move, ...m },
+      slidePhase: part === null ? null : { part, done: 1, total: 2, ms: 1000 },
+    });
+    expect(stopDetails(finishing, 'sliding', false, last({}))).toBe(
+      'Pausing: move 179 is cut short (searched again at Continue); then the search is saved to disk for Continue.',
+    );
+    expect(stopDetails(finishing, 'sliding', false, last({}, 'visited'))).toBe(
+      'Pausing: move 179 is cut short (searched again at Continue); then the search is saved to disk for Continue.',
+    );
+    expect(stopDetails(finishing, 'sliding', false, last({ cut: false }, 'merging'))).toBe(
+      'Pausing: finishing move 179’s last merge, which can’t be cut short; then the search is saved to disk for Continue.',
+    );
+    expect(
+      stopDetails(finishing, 'sliding', false, last({ made: true, part: 0, cut: false })),
+    ).toBe('Pausing at the end of move 179; then the search is saved to disk for Continue.');
+    // no move told: none named, and no "can't be cut short" whatever the phase
+    expect(stopDetails(finishing, 'sliding')).toBe(
+      'Pausing: waiting for the search to stop; then the search is saved to disk for Continue.',
     );
     expect(
       stopDetails(stop({ saving: true, doneBytes: 1.25e9, totalBytes: 4.5e9 }), 'sliding'),
@@ -422,20 +454,35 @@ describe('the sliding options', () => {
     expect(
       stopDetails(stop({ saving: true, doneBytes: 2e8, totalBytes: 4.5e9 }), 'sliding', true),
     ).toBe('Saving the search to disk, 200 MB of 4.5 GB written; then it carries on.');
-    expect(stopDetails(stop({ saving: false, doneBytes: 0, totalBytes: 0 }), 'sliding', true)).toBe(
-      'Finishing the level under way, which can’t be cut short; then the search is saved to disk and carries on.',
+    expect(stopDetails(finishing, 'sliding', true, last({ made: true, part: 0, cut: false }))).toBe(
+      'At the end of move 179; then the search is saved to disk and carries on.',
     );
-    expect(stopDetails(stop(null), 'sliding')).toBe('Pausing: waiting for the search to stop.');
+    expect(stopDetails(finishing, 'sliding', true, last({}))).toBe(
+      'Move 179 is cut short (searched again as the search carries on); then the search is saved to disk and carries on.',
+    );
+    expect(stopDetails(finishing, 'sliding', true)).toBe(
+      'Waiting for the search to stop; then the search is saved to disk and carries on.',
+    );
+    expect(stopDetails(stop(null), 'sliding')).toBe(
+      'Pausing: waiting for the search to stop; then the search is saved to disk for Continue.',
+    );
+    expect(stopDetails(stop(null), 'stacking')).toBe('Pausing: waiting for the search to stop.');
     expect(stopDetails({ ...stop(null), panexSearch: true }, 'stacking')).toBe(
       'Pausing: the search is saving itself for Continue.',
     );
     // an abort writes nothing
+    expect(stopDetails({ ...finishing, stopKind: 'abort' }, 'sliding', false, last({}))).toBe(
+      'Aborting: move 179 is cut short; nothing is saved.',
+    );
     expect(
-      stopDetails(
-        { ...stop({ saving: false, doneBytes: 0, totalBytes: 0 }), stopKind: 'abort' },
-        'sliding',
-      ),
-    ).toBe('Aborting: finishing the level under way; nothing is saved.');
+      stopDetails({ ...finishing, stopKind: 'abort' }, 'sliding', false, last({ cut: false })),
+    ).toBe('Aborting: finishing move 179’s last merge; nothing is saved.');
+    expect(stopDetails({ ...finishing, stopKind: 'abort' }, 'sliding')).toBe(
+      'Aborting: waiting for the search to stop; nothing is saved.',
+    );
+    expect(stopDetails({ ...stop(null), stopKind: 'abort' }, 'stacking')).toBe(
+      'Aborting: waiting for the search to stop.',
+    );
   });
 
   it('say what the solves went through as the original’s finished Activity line', () => {

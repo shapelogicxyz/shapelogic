@@ -70,6 +70,8 @@ function view(o: Partial<Mutable<RunView>> = {}): RunView {
     autosave: { carriesOn: () => false, worksOn: () => false },
     stateOf: () => 'idle',
     isAborting: () => false,
+    pausePending: () => false,
+    progressAgeMs: 0,
     probChip: () => 'background:#123',
     ...o,
   };
@@ -293,6 +295,113 @@ describe('run-text', () => {
     );
     // not sliding: nothing of it
     expect(statusLine(view({ slideStorage: storage }))).not.toContain('newest');
+  });
+
+  it('says, while a pause waits for the end of the move, how long the move has left, counted on', () => {
+    const MIN = 60_000;
+    const move = {
+      level: 179,
+      made: false,
+      runningMs: 94 * MIN,
+      cut: true,
+      lostMs: 94 * MIN,
+      leftMs: 24 * MIN,
+      leftFrom: 'progress' as const,
+      done: 500,
+      total: 1000,
+      part: 1,
+      parts: 1,
+    };
+    const record = running({
+      stage: 'search',
+      searched: 5_000,
+      searchDepth: 178,
+      slidePhase: null,
+      slideHalf: null,
+      slideParts: null,
+      slideWindowEdge: null,
+      slideMove: move,
+      slideCanWait: true,
+      slidePauseAtEnd: true,
+    });
+    const waiting = { sliding: true, family: 'sliding' as const, record, pausePending: () => true };
+    const v = view(waiting);
+    expect(activity(v)).toBe(
+      'Pausing at the end of move 179: about 24 min left (1 h 34 min into the move)',
+    );
+    expect(statusLine(v)).toContain(
+      'Activity: Pausing at the end of move 179: about 24 min left (1 h 34 min into the move)',
+    );
+    // counted on between progress reports
+    expect(activity(view({ ...waiting, progressAgeMs: 2 * MIN }))).toBe(
+      'Pausing at the end of move 179: about 22 min left (1 h 36 min into the move)',
+    );
+    // the time left unknown
+    const unknown = running({
+      ...record.progress,
+      slideMove: { ...move, leftMs: null, leftFrom: null },
+    });
+    expect(activity(view({ ...waiting, record: unknown }))).toBe(
+      'Pausing at the end of move 179 (1 h 34 min into the move); how long it has left is not known yet.',
+    );
+    // no pause waiting (or not shown so: stopping, aborting): as before
+    expect(activity(view({ ...waiting, pausePending: () => false }))).toMatch(/^Search active/);
+    // the Details line is the search's, as ever
+    expect(details(v)).toBe('178 moves deep. Scanned 5,000 arrangements.');
+  });
+
+  it('says what a stop does to the move under way, by its phase, from the move last told', () => {
+    const move = {
+      level: 179,
+      made: false,
+      runningMs: 60_000,
+      cut: true,
+      lostMs: 60_000,
+      leftMs: null,
+      leftFrom: null,
+      done: 0,
+      total: 0,
+      part: 1,
+      parts: 1,
+    };
+    const stopping = {
+      stage: 'stopping' as const,
+      stopKind: 'pause' as const,
+      searched: 5_000,
+      searchDepth: 178,
+      slidePhase: null,
+      slideHalf: null,
+      slideParts: null,
+      slideWindowEdge: null,
+      slideStop: { saving: false, doneBytes: 0, totalBytes: 0 },
+      slideMove: null,
+    };
+    const v = (lastMove: Partial<SolveProgress> | null, o: Partial<SolveProgress> = {}): RunView =>
+      view({
+        sliding: true,
+        family: 'sliding',
+        record: { ...running({ ...stopping, ...o }), lastMove } as SolveRecord,
+      });
+    // the progress tells no move while it stops: the last one told
+    expect(details(v({ slideMove: move, slidePhase: null }))).toBe(
+      '178 moves deep. Scanned 5,000 arrangements. Pausing: move 179 is cut short (searched again at Continue); then the search is saved to disk for Continue.',
+    );
+    expect(details(v({ slideMove: { ...move, cut: false }, slidePhase: null }))).toContain(
+      'Pausing: finishing move 179’s last merge, which can’t be cut short; then',
+    );
+    expect(
+      details(v({ slideMove: { ...move, made: true, part: 0, cut: false }, slidePhase: null })),
+    ).toContain('Pausing at the end of move 179; then the search is saved to disk for Continue.');
+    // none told: the move is not named, and nothing says it can't be cut short
+    const none = details(v(null));
+    expect(none).toContain('Pausing: waiting for the search to stop; then');
+    expect(none).not.toContain('can’t be cut short');
+    // the progress's own move first
+    expect(details(v(null, { slideMove: move }))).toContain('move 179 is cut short');
+    // an abort keeps nothing
+    expect(details(v({ slideMove: move, slidePhase: null }, { stopKind: 'abort' }))).toContain(
+      'Aborting: move 179 is cut short; nothing is saved.',
+    );
   });
 
   it('draws the tag and the empty scene', () => {
