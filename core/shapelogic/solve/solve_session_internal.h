@@ -16,6 +16,11 @@ namespace sl::session_detail {
 /// 357913941 -> "357,913,941", for counts shown to the user.
 std::string withCommas(std::uint64_t n);
 
+/// A span of time for the log, rounded down: hours and minutes ("1 h 32
+/// min", "2 h"), minutes alone below an hour ("3 min"), seconds below a
+/// minute ("45 s"), and "less than a second" below one.
+std::string spanWords(std::uint64_t ms);
+
 /// Whether other solves' searches share the memory with this run's at the
 /// moment (decision 0028): its own lease is one of the holders.
 bool sharedNow(const SolveOptions& o);

@@ -61,6 +61,23 @@ std::string sharedMemoryWords(const SolveOptions& o) {
                                   : ", or give it more in " + o.settingsPlace + ".");
 }
 
+// 45000 -> "45 s", 5520000 -> "1 h 32 min": a span of time for the log.
+std::string spanWords(std::uint64_t ms) {
+  const std::uint64_t seconds = ms / 1000;
+  if (seconds < 1) {
+    return "less than a second";
+  }
+  if (seconds < 60) {
+    return std::to_string(seconds) + " s";
+  }
+  const std::uint64_t minutes = (seconds % 3600) / 60;
+  if (seconds < 3600) {
+    return std::to_string(minutes) + " min";
+  }
+  return withCommas(seconds / 3600) + " h" +
+         (minutes != 0 ? " " + std::to_string(minutes) + " min" : std::string());
+}
+
 }  // namespace session_detail
 
 using namespace session_detail;
@@ -189,13 +206,64 @@ Result<void> SolveSession::resume() { return launch(Mode::Resume); }
 // stopped, come back at once (TakeApartPool).
 void SolveSession::requestStop(const StopSource& source, StopKind kind) { source.request(kind); }
 
-void SolveSession::pause() {
+void SolveSession::pause(PauseReason why) {
+  // (before the request, so that the run it stops reads them)
+  if (why == PauseReason::Shutdown) {
+    pauseWhy_.store(why, std::memory_order_release);
+  }
+  std::int64_t none = 0;
+  pauseAskedNs_.compare_exchange_strong(none, nowNs(), std::memory_order_acq_rel);
   StopSource s;
   {
     const std::lock_guard<std::mutex> lock(runMutex_);
     s = runStop_;
   }
   requestStop(s, StopKind::Pause);
+}
+
+// The wish is kept here and nowhere else until the level ends: the search
+// has no flag of its own, and its save point's token, once asked for, is
+// never reset (decision 0004), so it is asked for only by the search's own
+// thread at the level's end (onSlideLevelEnd). The state is looked at and
+// the wish changed under the run lock, under which a run's start clears it
+// (resetRun): a call that came as a run ended leaves nothing for the next.
+Result<void> SolveSession::pauseAtLevelEnd(bool on) {
+  if (!sliding_ || stacking_) {
+    return fail(Errc::Unsupported, "only a sliding search can pause at the end of its level");
+  }
+  using LevelEnd = SlideRun::LevelEnd;
+  const std::lock_guard<std::mutex> lock(runMutex_);
+  if (!isActive(state_.load())) {
+    return fail(Errc::InvalidState, "the problem is not being solved");
+  }
+  if (!on) {
+    // taken back while the level has not ended; once it has, the run is
+    // pausing there and stays so
+    LevelEnd asked = LevelEnd::Asked;
+    slide_.levelEnd.compare_exchange_strong(asked, LevelEnd::None, std::memory_order_acq_rel);
+    return {};
+  }
+  if (slide_.levelEnd.load(std::memory_order_acquire) != LevelEnd::None) {
+    return {};
+  }
+  if (!canWaitLocked()) {
+    return fail(Errc::Unsupported,
+                "the search cannot wait for the end of its level now: it is not making a level "
+                "that it could stop and save itself after");
+  }
+  slide_.levelEnd.store(LevelEnd::Asked, std::memory_order_release);
+  return {};
+}
+
+bool SolveSession::canWaitAtLevelEnd() const {
+  const std::lock_guard<std::mutex> lock(runMutex_);
+  return canWaitLocked();
+}
+
+bool SolveSession::canWaitLocked() const {
+  return sliding_ && !stacking_ && isActive(state_.load()) &&
+         slide_.levelEnds.load(std::memory_order_acquire) && !runStop_.stopRequested() &&
+         slide_.levelEnd.load(std::memory_order_acquire) != SlideRun::LevelEnd::Taken;
 }
 
 void SolveSession::pauseAtSavePoint() {
@@ -446,7 +514,13 @@ void SolveSession::resetRun(const SolveOptions& o, Plan& plan) {
     assemblyStop_ = runStop_.child();
     runOptions_ = o;
     plan.assemblyToken = assemblyStop_.token();
+    // no pause wished for the end of a level: a run's own (pauseAtLevelEnd)
+    slide_.levelEnd.store(SlideRun::LevelEnd::None, std::memory_order_release);
   }
+  slide_.levelEnds.store(false, std::memory_order_release);
+  pausedAtLevelEnd_.store(false, std::memory_order_relaxed);
+  pauseWhy_.store(PauseReason::Asked, std::memory_order_release);
+  pauseAskedNs_.store(0, std::memory_order_release);
   {
     const std::lock_guard<std::mutex> lock(failureMutex_);
     failure_.reset();
@@ -817,10 +891,17 @@ void SolveSession::endRun(RunEnd end) {
     // pause, not a slide search out of disk): whoever asked saves and
     // carries the solve on (progress().atSavePoint). The assembly search
     // may be through all the same, with the start a slide search stopped
-    // at still to search.
-    atSavePoint_.store(
-        !finished && stop == StopKind::None && savePointRequested() && !slide_.diskHalted,
-        std::memory_order_relaxed);
+    // at still to search. Where the save point was the end of the level a
+    // pause was wished for (pauseAtLevelEnd, taken as the level ended), the
+    // pause is the user's: the run says that instead
+    // (progress().pausedAtLevelEnd), and nobody carries it on, whoever
+    // asked for a save point as well.
+    const bool atSavePoint =
+        !finished && stop == StopKind::None && savePointRequested() && !slide_.diskHalted;
+    const bool atLevelEnd =
+        slide_.levelEnd.load(std::memory_order_acquire) == SlideRun::LevelEnd::Taken;
+    atSavePoint_.store(atSavePoint && !atLevelEnd, std::memory_order_relaxed);
+    pausedAtLevelEnd_.store(atSavePoint && atLevelEnd, std::memory_order_relaxed);
     problem_.addTimeMs(ms);
     runTimeAdded_ = true;
     // what the GUI recorded when a solve stopped (recordSearchStats): the
@@ -1337,6 +1418,9 @@ FileLock::Outcome SolveSession::lockSearches(FileLock& lock) const {
 
 void SolveSession::leave(SolveState state) {
   searchLock_.release();
+  // a pause wished for the end of a level goes with the run (one that a
+  // call slips in after this is cleared as the next run begins: resetRun)
+  slide_.levelEnd.store(SlideRun::LevelEnd::None, std::memory_order_release);
   state_.advance(state);
 }
 
@@ -1365,8 +1449,14 @@ SolveProgress SolveSession::progress() const {
   PrepareProgress prep;
   {
     const std::lock_guard<std::mutex> lock(runMutex_);
-    stopping = isActive(st) && runStop_.stopRequested();
-    p.pausing = stopping && runStop_.kind() == StopKind::Pause;
+    // (a pause at the end of the level, once the level has ended, is a stop
+    // under way like any other: the search saves itself)
+    const SlideRun::LevelEnd levelEnd = slide_.levelEnd.load(std::memory_order_acquire);
+    stopping = isActive(st) &&
+               (runStop_.stopRequested() || levelEnd == SlideRun::LevelEnd::Taken);
+    p.pausing = stopping && runStop_.kind() != StopKind::Abort;
+    p.slidePauseAtEnd = isActive(st) && levelEnd != SlideRun::LevelEnd::None;
+    p.slideCanWait = canWaitLocked();
     rotations = runOptions_.checkRotations;
     slideRun = runOptions_.disassemble;
     p.panexSearch = stacking_ && runOnPanex_;
@@ -1452,6 +1542,7 @@ SolveProgress SolveSession::progress() const {
     case SolveState::Paused:
       p.stage = SolveStage::Paused;
       p.atSavePoint = atSavePoint_.load(std::memory_order_relaxed);
+      p.pausedAtLevelEnd = pausedAtLevelEnd_.load(std::memory_order_relaxed);
       break;
     case SolveState::Finished:
       p.stage = SolveStage::Done;

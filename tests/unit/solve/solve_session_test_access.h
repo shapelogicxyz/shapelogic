@@ -47,6 +47,14 @@ struct SolveSessionTestAccess {
     s.logHook_ = std::move(hook);
   }
 
+  // Told each slide search of a run as it is set up, right before it
+  // begins, on the run's thread: a case sets what the options do not reach
+  // and wraps the search's callbacks to land a request at a point of a move
+  // (between two runs only; empty for none).
+  static void onSearch(SolveSession& s, std::function<void(sliding::SlideSearch&)> hook) {
+    s.searchHook_ = std::move(hook);
+  }
+
   // An abort asked of the run under way as abort() asks it, from any
   // thread, without waiting for the run to end: abort() called once it has
   // ended does the rest.

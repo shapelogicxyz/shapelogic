@@ -550,7 +550,16 @@ bool SolveSession::onSlidingAssembly(Assembly assembly) {
   if (!o.justCount) {
     if (o.disassemble) {
       sliding::SlideSearch search = sliding::slideSearchFor(o.sliding, slide_.grid);
-      search.onDepth = [this](std::uint64_t depth) { onSlideDepth(depth); };
+      // (the level search alone tells its depth: with a work folder it has
+      // a save point at each level's end from here on, and so have the
+      // halves of its path, which keep onLevelEnd: canWaitAtLevelEnd)
+      search.onDepth = [this, ends = !search.workDir.empty()](std::uint64_t depth) {
+        onSlideDepth(depth);
+        if (ends) {
+          slide_.levelEnds.store(true, std::memory_order_release);
+        }
+      };
+      search.onLevelEnd = [this] { onSlideLevelEnd(); };
       // A save point does not cut the search short (stopSoft): the level
       // search stops at the end of the level it is on, saved, and its
       // start waits as after a pause; any other search runs to its end.
@@ -575,6 +584,9 @@ bool SolveSession::onSlidingAssembly(Assembly assembly) {
       slide_.phase.end();
       slide_.halves.end();
       slide_.parts.end();
+      if (searchHook_) {
+        searchHook_(search);
+      }
       slide_.searching.fetch_add(1, std::memory_order_relaxed);
       // The search reads the problem's definition and the shapes, which
       // nothing changes while the run is active; the lock is for what the
@@ -584,11 +596,16 @@ bool SolveSession::onSlidingAssembly(Assembly assembly) {
       try {
         path = sliding::findSlidePath(puzzle_, problem_, assembly, search);
       } catch (...) {
+        slide_.levelEnds.store(false, std::memory_order_release);
         slide_.searching.fetch_sub(1, std::memory_order_relaxed);
         throw;
       }
+      slide_.levelEnds.store(false, std::memory_order_release);
       slide_.searching.fetch_sub(1, std::memory_order_relaxed);
       trackCarried(assembly, false, search.outcome);
+      if (search.outcome == sliding::SlideOutcome::Stopped) {
+        logSlidePause(search);
+      }
       // the progress counts the next start's depth afresh; the problem keeps
       // the deepest a search went (the run's end read the counter after it
       // was cleared, so a sliding problem kept none)
@@ -812,6 +829,72 @@ void SolveSession::onSlideDepth(std::uint64_t depth) {
   problem_.setSlideLevelMs(std::move(ms));
   slide_.levelStart = now;
   slide_.levelTiming = true;
+}
+
+// A pause wished for the end of the level becomes the save point's request
+// as the level ends: decided by one exchange, so that a call that takes the
+// wish back either came first (the search goes on) or too late (the run
+// pauses here), never in between; then the token the search looks at next
+// is asked for, as pauseAtSavePoint asks it (without its look at the state:
+// the run is searching).
+void SolveSession::onSlideLevelEnd() {
+  SlideRun::LevelEnd asked = SlideRun::LevelEnd::Asked;
+  if (slide_.levelEnd.compare_exchange_strong(asked, SlideRun::LevelEnd::Taken,
+                                              std::memory_order_acq_rel)) {
+    assemblyStop_.request(StopKind::Pause);
+  }
+}
+
+void SolveSession::logSlidePause(const sliding::SlideSearch& search) {
+  // once the two ends of a search with a window met, the moves are those of
+  // the searches of its path's halves: no number of the whole search's, and
+  // no time (the session times the whole search's moves alone)
+  const bool halves = search.meeting.has_value();
+  // (an abort throws the search away, and a search that could not save
+  // itself is searched again from its start: neither is the pause these
+  // lines tell of)
+  if (!search.saved || runStopKind() == StopKind::Abort) {
+    return;
+  }
+  if (slide_.levelEnd.load(std::memory_order_acquire) == SlideRun::LevelEnd::Taken) {
+    addLog(LogLevel::Info,
+           (halves ? std::string("Paused at the end of a move of the path's halves")
+                   : "Paused at the end of move " + std::to_string(search.depth)) +
+               ", as asked: nothing to search again.");
+    return;
+  }
+  if (runStopKind() != StopKind::Pause || !search.levelCut) {
+    return;
+  }
+  const std::string why =
+      pauseWhy_.load(std::memory_order_acquire) == PauseReason::Shutdown ? " at shutdown" : "";
+  if (halves) {
+    addLog(LogLevel::Info, "Paused: a move of the path's halves cut short" + why +
+                               ", to be searched again at Continue.");
+    return;
+  }
+  // how long the move had run when the pause was asked for (the search has
+  // saved itself since, which is no work on the move)
+  std::string after;
+  {
+    const std::lock_guard<std::mutex> lock(resultsMutex_);
+    if (slide_.levelTiming) {
+      using std::chrono::duration_cast;
+      const std::int64_t began =
+          duration_cast<std::chrono::nanoseconds>(slide_.levelStart.time_since_epoch()).count();
+      std::int64_t asked = pauseAskedNs_.load(std::memory_order_acquire);
+      if (asked == 0) {
+        asked = duration_cast<std::chrono::nanoseconds>(
+                    std::chrono::steady_clock::now().time_since_epoch())
+                    .count();
+      }
+      after = " after " +
+              spanWords(static_cast<std::uint64_t>(std::max<std::int64_t>(asked - began, 0)) /
+                        1000000);
+    }
+  }
+  addLog(LogLevel::Info, "Paused: move " + std::to_string(search.depth + 1) + " cut short" + why +
+                             after + ", to be searched again at Continue.");
 }
 
 // Under resultsMutex_. Whether a missing solution is proven or the search

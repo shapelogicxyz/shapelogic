@@ -1104,6 +1104,18 @@ struct SlideSearch : SlideSettings {
   /// that the caller can time each move (the Performance Analysis). Empty
   /// for none.
   std::function<void(std::uint64_t)> onDepth;
+  /// The level search: told each time a level of this run is whole, where
+  /// the search can stop at a save point (with a work folder; never told
+  /// without one), on the search's thread, right before it looks at
+  /// `savePoint`: whoever holds that token's source may ask for it here,
+  /// and the search then stops at this level's end. So a stop at the end of
+  /// the level under way can be kept as a wish that is taken back until the
+  /// level ends, with no token reset (decision 0004): the solve session's
+  /// pause at the level end (SolveSession::pauseAtLevelEnd). The halves of a
+  /// path keep it: each is a search of its own, with level ends of its own.
+  /// Not told at a level's end where the search ends by itself (the goal
+  /// found, nothing left, the ends met, the disk full). Empty for none.
+  std::function<void()> onLevelEnd;
   /// The level search, with nested slides: told the arrangements a merge
   /// into the visited sets has taken so far, at each one, on the thread
   /// that merges, before that merge looks at `stop` (which it then does at
@@ -1160,6 +1172,16 @@ struct SlideSearch : SlideSettings {
   /// nothing written).
   bool resumed = false;
   bool saved = false;
+  /// Out, for the level search: a stop cut short the level it was making
+  /// (in its expansion, in the merge into the visited sets beside it, or
+  /// while the goal's first move was looked for): what was done of the
+  /// level is thrown away, and it is made again from its start when the
+  /// search is carried on. Off for a stop that cut nothing: between two
+  /// levels (a save point; a pause heard in a level's last merge, which
+  /// finishes the level first) and while a saved search was taken up. Of a
+  /// search whose two ends had met: whether the search of the half under
+  /// way was cut so.
+  bool levelCut = false;
   /// Out, for the level search: there is a saved search of this start that
   /// could not be carried on (a file that could not be read, or is not
   /// whole, or the state names a search this one is not). Nothing was

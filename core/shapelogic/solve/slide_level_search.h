@@ -307,6 +307,7 @@ class LevelSearch {
     search_.levelInterval = 1;
     search_.saved = false;
     search_.resumed = false;
+    search_.levelCut = false;
     search_.savedUnread = false;
     search_.convertedFiles = 0;
     search_.unconvertedFiles = 0;
@@ -3817,6 +3818,7 @@ class LevelSearch {
       }
       if (end == StepEnd::Stopped) {
         uncount(visitedBefore);
+        search_.levelCut = true;
         return SlideOutcome::Stopped;
       }
       if (end == StepEnd::Hit) {
@@ -3826,6 +3828,7 @@ class LevelSearch {
           case GoalEnd::Stopped:
             // as a stop while it was expanded: the level is expanded again
             uncount(visitedBefore);
+            search_.levelCut = true;
             return SlideOutcome::Stopped;
           case GoalEnd::Failed:
             break;
@@ -4231,9 +4234,17 @@ class LevelSearch {
       // A save point asked for: here, with a level just done and none
       // begun, the search stops and is saved (run) without redoing
       // anything when it is carried on. Only after a level of this run, so
-      // that a run always gets further than it began.
-      if (folder_.hasBase() && search_.savePoint.stopRequested()) {
-        return SlideOutcome::Stopped;
+      // that a run always gets further than it began. Whoever may ask for
+      // it is told first (onLevelEnd): a stop wished for the end of the
+      // level under way is asked for only now, having been free to be taken
+      // back until here.
+      if (folder_.hasBase()) {
+        if (search_.onLevelEnd) {
+          search_.onLevelEnd();
+        }
+        if (search_.savePoint.stopRequested()) {
+          return SlideOutcome::Stopped;
+        }
       }
       if (atMaxDepth()) {
         return SlideOutcome::Stopped;

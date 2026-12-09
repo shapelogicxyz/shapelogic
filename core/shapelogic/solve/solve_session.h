@@ -243,6 +243,13 @@ struct SlideRelaxedPaths {
   unsigned int carriedFrom = 0;
 };
 
+/// Why a pause was asked for (SolveSession::pause): what the log says of a
+/// slide search's move that the pause cut short.
+enum class PauseReason : std::uint8_t {
+  Asked,     ///< by the user, or by whoever drives the solve
+  Shutdown,  ///< the computer shuts down or the user logs out: "cut short at shutdown"
+};
+
 /// Why a run ended in the Error state.
 struct SolveFailure {
   /// The preparation (createMatrix) or the saved position failed: what it
@@ -262,12 +269,12 @@ struct SolveFailure {
 ///
 /// The owner calls start(), prepare(), resume(), abort(), wait() and
 /// setOptions() (one at a time, from one thread or under its own lock);
-/// pause(), pauseAtSavePoint(), state(), progress(), stats(), failure(),
-/// setLiveSort() and readProblem() may be called from any thread at any
-/// time. A run works on a thread of the session's own; the session makes
-/// the pools its searches take threads from (the assembly search's, and
-/// one the take-aparts spread their levels over), and the take-apart
-/// workers.
+/// pause(), pauseAtSavePoint(), pauseAtLevelEnd(), canWaitAtLevelEnd(),
+/// state(), progress(), stats(), failure(), setLiveSort() and readProblem()
+/// may be called from any thread at any time. A run works on a thread of
+/// the session's own; the session makes the pools its searches take
+/// threads from (the assembly search's, and one the take-aparts spread
+/// their levels over), and the take-apart workers.
 ///
 /// While a run is active the session writes the problem (counts,
 /// solutions, the pending assemblies, the saved position) and the shapes'
@@ -277,10 +284,11 @@ struct SolveFailure {
 /// problem (which moves no other). The puzzle and the problem must outlive
 /// the session and stay where they are.
 ///
-/// A pause keeps everything: assemblies queued or under way go back to the
-/// problem's pending list, the assembler's position is written into the
-/// problem (so that the puzzle can be saved), and the next run carries on
-/// in memory with the same assembler. A problem loaded with a position a
+/// A pause keeps everything but the level a slide search was making
+/// (pause()): assemblies queued or under way go back to the problem's
+/// pending list, the assembler's position is written into the problem (so
+/// that the puzzle can be saved), and the next run carries on in memory
+/// with the same assembler. A problem loaded with a position a
 /// run cannot carry on from ends in Error (CannotRestoreInterrupted) and
 /// keeps what it held (decision 0041); a solve begun anew starts from scratch.
 class SolveSession {
@@ -326,9 +334,51 @@ class SolveSession {
   Result<void> resume();
 
   /// Asks the run to pause where it can be continued: the assembly search,
-  /// the take-aparts under way and the queue stop; nothing is lost. Does
-  /// not wait. Any thread.
-  void pause();
+  /// the take-aparts under way and the queue stop, and nothing of them is
+  /// lost. A sliding run's level search is cut short in the level it is
+  /// making, unless only that level's last merge is left: the search is
+  /// saved at its last whole level, and the level is made again from its
+  /// start when the solve is carried on (the log says which move was cut,
+  /// and after how long: `why` is told with it). pauseAtLevelEnd() pauses
+  /// without that loss. Does not wait. Any thread.
+  void pause(PauseReason why = PauseReason::Asked);
+
+  /// Asks a sliding run to pause at the end of the level its search is
+  /// making (`on`), or takes that back (`on` false): the search goes on,
+  /// and as the level ends it stops there, saved, as at a save point, with
+  /// nothing to search again; the run then ends Paused and says so
+  /// (SolveProgress::pausedAtLevelEnd), never atSavePoint, so nobody who
+  /// asked for a save point carries it on. Until the level ends the wish
+  /// is only kept here (SolveProgress::slidePauseAtEnd) and taking it back
+  /// leaves the run as if it had never been asked; once the level has
+  /// ended the run is pausing (stage Stopping) and taking it back changes
+  /// nothing. It lasts for the run: where the search ends by itself first
+  /// (the goal found, a start with no solution) it waits for the end of the
+  /// first level of the next start's search, and it goes with the run when
+  /// that ends for another reason (finished, out of disk at that level's
+  /// end, failed). pause() and abort() meanwhile win, as ever: the pause
+  /// cuts the level short.
+  ///
+  /// Refused: Unsupported for a puzzle that is not a sliding one;
+  /// InvalidState with no run active; and, for `on`, Unsupported where the
+  /// run cannot wait (canWaitAtLevelEnd), a wish already kept being left as
+  /// it is. Does not wait. Any thread.
+  Result<void> pauseAtLevelEnd(bool on);
+
+  /// Whether pauseAtLevelEnd(true) would be taken now: a sliding run whose
+  /// slide search is making levels with a save point at each one's end,
+  /// which is the level search with a work folder (SlidingOptions::workDir),
+  /// from the moment it tells its depth (its saved search taken up, a
+  /// switch from a saved search done) until the search of its start ends,
+  /// the halves of a path once the two ends of a search with a window met
+  /// included (each is a search with level ends of its own), and the search
+  /// from the start alone like any other. Not while the run prepares,
+  /// finds its next start, takes a saved search up or switches one; not for
+  /// a search without a work folder or over text keys, which have no save
+  /// point and run to their end; not for a run that only counts the
+  /// starts; and not once the run is stopping (a pause or an abort asked
+  /// for, or the pause at the level end taken). Any thread.
+  [[nodiscard]] bool canWaitAtLevelEnd() const;
 
   /// Asks the assembly search alone to pause, at a point where the solve
   /// can be saved; the take-aparts under way and queued finish first, then
@@ -549,6 +599,21 @@ class SolveSession {
   /// deleted the saved search it was made from, or kept what it found in
   /// its place: for the progress and the run's note.
   void onSlideFreed(const sliding::SlideFreed& freed);
+  /// On the search's thread (SlideSearch::onLevelEnd), as a level of the
+  /// run's slide search is whole and right before the search looks at its
+  /// save point: a pause wished for the end of the level (pauseAtLevelEnd)
+  /// becomes the save point's request here, and only here, so that it can
+  /// be taken back until now and no token is ever reset (decision 0004).
+  void onSlideLevelEnd();
+  /// canWaitAtLevelEnd(), under runMutex_.
+  [[nodiscard]] bool canWaitLocked() const;
+  /// On the run's thread, of a slide search that stopped: the log's line of
+  /// the move a pause cut short and how long it had run (nothing else
+  /// keeps that time: only moves that end are timed), or of the pause at
+  /// the move's end that was asked for. Nothing of an abort, of a search
+  /// that is not saved, nor of a save point alone, after which the run is
+  /// carried on.
+  void logSlidePause(const sliding::SlideSearch& search);
   void slidingProgress(SolveProgress& p, SolveState st, bool stopping) const;
 
   // what is found
@@ -635,6 +700,12 @@ class SolveSession {
   /// logged, on the thread that logs it, outside logMutex_; set only while
   /// no run is active. Empty for none.
   std::function<void(LogLevel, const std::string&)> logHook_;
+  /// For the tests (SolveSessionTestAccess): told each slide search of a
+  /// run as it is set up, right before it begins, on the run's thread: they
+  /// set what the options do not reach and wrap its callbacks to land a
+  /// request at a point of a move (never its workDir, which the session
+  /// has read by then); set only while no run is active. Empty for none.
+  std::function<void(sliding::SlideSearch&)> searchHook_;
   mutable std::mutex failureMutex_;
   std::optional<SolveFailure> failure_;
 
@@ -762,6 +833,23 @@ class SolveSession {
     /// its start went back as pending: no more starts this run, and no note
     /// (written by the callback, read on the run's thread).
     bool savePointCut = false;
+    /// The pause at the end of the level under way (pauseAtLevelEnd), one
+    /// per run. None as a run begins (resetRun, under runMutex_, after the
+    /// state says the run is active) and as it ends (leave, right before
+    /// the state says so; no lock there, which leave's callers may hold
+    /// others across). pauseAtLevelEnd changes it under runMutex_ with the
+    /// state read under the same lock (None to Asked and back), so a call
+    /// that came with the last run is refused or cleared by the next run's
+    /// start, and none leaves a wish for a later run. Asked to Taken is the
+    /// search thread's alone (onSlideLevelEnd), as a level ends: from then
+    /// on the save point is asked for and the run is pausing, and nothing
+    /// takes that back.
+    enum class LevelEnd : std::uint8_t { None, Asked, Taken };
+    std::atomic<LevelEnd> levelEnd{LevelEnd::None};
+    /// A slide search of the run is making levels with a save point at each
+    /// one's end (canWaitAtLevelEnd): from the level search's first word of
+    /// its depth, with a work folder, until the search of its start ends.
+    std::atomic<bool> levelEnds{false};
   };
   SlideRun slide_;
   /// The slide search is `depth` moves deep (SlideSearch::onDepth): the
@@ -771,6 +859,17 @@ class SolveSession {
   /// The last run paused at a save point and for no other reason
   /// (SolveProgress::atSavePoint); written as the run ends.
   std::atomic<bool> atSavePoint_{false};
+  /// The last run paused at the end of the level, as pauseAtLevelEnd asked,
+  /// and for no other reason (SolveProgress::pausedAtLevelEnd; then
+  /// atSavePoint_ is off); written as the run ends.
+  std::atomic<bool> pausedAtLevelEnd_{false};
+  /// Why the run's pause was asked for (pause): Shutdown once any call of
+  /// the run said so; Asked as a run begins. And when its first pause was
+  /// asked for, in the steady clock's nanoseconds (0: none yet): a move cut
+  /// short is told with the time it had run until then, not until its
+  /// search had saved itself.
+  std::atomic<PauseReason> pauseWhy_{PauseReason::Asked};
+  std::atomic<std::int64_t> pauseAskedNs_{0};
   /// note(), under failureMutex_.
   std::string note_;
   /// folderFailure(), under failureMutex_.

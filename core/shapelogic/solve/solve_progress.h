@@ -158,8 +158,19 @@ struct SolveProgress {
   /// sliding::SlideFreed::window); 0 where it kept every level.
   unsigned int slideFreedWindow = 0;
   bool panexSearch = false;
+  /// A sliding run: whether a pause could wait for the end of the level
+  /// its slide search is making (SolveSession::canWaitAtLevelEnd), and
+  /// whether one is asked for (SolveSession::pauseAtLevelEnd): the search
+  /// goes on, and pauses at the level's end with nothing to search again.
+  /// slidePauseAtEnd stays on while the run then stops there (stage
+  /// Stopping, pausing); it is off once the pause is taken back, and with
+  /// no run active.
+  bool slideCanWait = false;
+  bool slidePauseAtEnd = false;
   /// Stage Stopping: the stop is a pause (the solve is kept, to be
-  /// continued), not an abort.
+  /// continued), not an abort. A sliding run pausing at the end of its
+  /// level as asked (slidePauseAtEnd) is in that stage from the level's end
+  /// on, while its search saves itself.
   bool pausing = false;
   /// Stage Stopping with a slide search under way (slideStopping): until
   /// stopSaving it finishes the step it has under way (the level being
@@ -175,6 +186,14 @@ struct SolveProgress {
   /// else meanwhile (a pause, a slide search out of disk), which the user
   /// is to see.
   bool atSavePoint = false;
+  /// Stage Paused: the sliding run paused at the end of the level its
+  /// search was making, as SolveSession::pauseAtLevelEnd asked, and for no
+  /// other reason: nothing is searched again when it is carried on.
+  /// atSavePoint is false then, so that nobody who asked for a save point
+  /// meanwhile carries on a solve the user paused. False when it paused
+  /// for anything else (a pause or an abort asked for as well, a slide
+  /// search out of disk).
+  bool pausedAtLevelEnd = false;
 
   /// Taking apart: is it wanted, how many done, how many found and not
   /// done, by how many workers.
