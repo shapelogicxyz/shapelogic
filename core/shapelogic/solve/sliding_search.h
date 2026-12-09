@@ -1110,6 +1110,14 @@ struct SlideSearch : SlideSettings {
   /// every arrangement, not now and then). For the tests, which stop a
   /// search in the middle of such a merge with it. Empty for none.
   std::function<void(std::uint64_t)> onVisitedMerge;
+  /// The level search: told as a thread of a level's expansion has
+  /// expanded a grab of the level's blocks (a few at a time), before it
+  /// looks at `stop` for its next grab, with the block after the grab's
+  /// last and how many the level has (the two equal at the grab that takes
+  /// the last block), on the threads that expand, several at once. For the
+  /// tests, which stop a search inside a move's expansion with it, and as
+  /// its last block is taken. Empty for none.
+  std::function<void(std::size_t, std::size_t)> onGrab;
   /// For the tests: told as the search of one half of a split search is set
   /// up (findSlidePath), with the half's settings, which it may change, and
   /// whether that search keeps a window of levels (a half searched on the

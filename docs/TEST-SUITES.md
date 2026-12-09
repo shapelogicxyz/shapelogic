@@ -108,7 +108,7 @@ not measured again). The gate's other tables below are still those of
 | Regression, sliding tier | `just regress --tier sliding` | 54 s | the sliding-game solver, all threads |
 | Sliding unit cases, quick | `build/dev/tests/sl_tests "[sliding]~[slow]~[.],[window]~[slow]~[.],[cells]~[slow]~[.],[offload]~[slow]~[.],[parts]~[slow]~[.],[relaxed]~[slow]~[.],[carry]~[slow]~[.]"` in 8 shards (`--order rand --rng-seed 1`) | 94 s ‡ | the sliding plans' rule-4 filter: 290 cases, the dev build |
 | Sliding unit cases, slow | the `[slow]` cases of `[window]`, `[carry]`, `[offload]`, `[parts]`, `[relaxed]`, `[cells]`, one process | 392 s (6.5 min) ‡ | 20 cases: the oracle's sweeps, the carried-on searches against it, the halves, the deletion, the ranks' identity |
-| Sliding pause cases | `build/dev/tests/sl_tests "[pause]"` (`build/asan/…`, `build/tsan/…` with `"[pause][parallel]"`) | 13 s (ASan 33 s, TSan 31 s) | 6 `[slow]` cases (`test_sliding_pause.cpp`, 2026-12-09): what a pause keeps and loses in each phase of the move under way |
+| Sliding pause cases | `build/dev/tests/sl_tests "[pause]"` (`build/asan/…`, `build/tsan/…` with `"[pause][parallel]"`) | 16 s (ASan 40 s, TSan 39 s) | 7 `[slow]` cases (`test_sliding_pause.cpp`, 2026-12-09): what a pause keeps and loses in each phase of the move under way, and (step 1.5, one case and a section more, 13, 33 and 31 s before) a pause as a move's last block is taken |
 | Regression text | `just regress-text --tier all` | 18 s | the CLI's text output against the recorded runs, byte for byte |
 | Check | `just check` | 255 s (4.3 min) * | the names guard, then clang-tidy over every C++ source (226 files on 2026-11-27) |
 | Web static checks | `just app-check` | 16 s | tsc, ESLint, Prettier |

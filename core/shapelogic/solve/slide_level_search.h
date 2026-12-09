@@ -2001,7 +2001,9 @@ class LevelSearch {
   // `backward` (the goal end's, with nested slides); `extra` runs on one
   // thread first (the merge of the level that left memory into the visited
   // sets). A stop halts it when `mayStop`; without, an abort alone does
-  // (the trace across thinned levels: a pause lets the path be given).
+  // (the trace across thinned levels: a pause lets the path be given). A
+  // pause heard once every block of the level's last pass is taken does
+  // not halt it (see lastPass).
   //
   // With `range` (a pass of a level made in parts) only what the moves
   // reach in that range of the keys is kept. The arrangements expanded
@@ -2036,6 +2038,18 @@ class LevelSearch {
     // visiting nothing, which is told (Visited).
     std::atomic<bool> extraRunning{withExtra};
     std::atomic<unsigned int> expanding{threads_};
+    // The stop is looked at before each grab of blocks: heard while a block
+    // is left to take, it halts the expansion. A pause heard once none is
+    // left, in the level's last pass (a level made at once, or the pass
+    // whose range reaches the top of the keys), does not: the blocks taken
+    // are expanded by the threads that took them, every thread flushes, and
+    // the level goes on to its merges as any expanded level does (the merge
+    // into the visited sets beside it, still under way, hears the pause and
+    // cuts it there: the visited wait). Halting then would throw the whole
+    // expansion away with nothing left of it to do. An earlier pass halts:
+    // the next would hear the pause, so the level is cut either way. An
+    // abort halts it wherever it is.
+    const bool lastPass = range == nullptr || !range->hasHi;
     pool_->run(threads_ + (withExtra ? 1 : 0), [&](unsigned int th) {
       if (th == 0 && withExtra) {
         switch (extra()) {
@@ -2075,6 +2089,11 @@ class LevelSearch {
       const std::size_t blocks = cur.blocks();
       while (!hit.load(std::memory_order_relaxed) && !halt.load(std::memory_order_relaxed) &&
              !failed.load(std::memory_order_relaxed)) {
+        if ((mayStop ? search_.stop.stopRequested() : aborted()) &&
+            (!lastPass || nextBlock.load() < blocks || aborted())) {
+          halt.store(true);
+          break;
+        }
         const std::size_t b0 = nextBlock.fetch_add(kBlocksPerGrab);
         if (b0 >= blocks) {
           break;
@@ -2113,8 +2132,8 @@ class LevelSearch {
         } else if (passTell != nullptr) {
           passTell->done.fetch_add(n, std::memory_order_relaxed);
         }
-        if (mayStop ? search_.stop.stopRequested() : aborted()) {
-          halt.store(true);
+        if (search_.onGrab) {
+          search_.onGrab(b1, blocks);
         }
       }
       if (!hit.load() && !halt.load() && !failed.load()) {
@@ -2205,7 +2224,8 @@ class LevelSearch {
   // are the level's, in order, joined at the end as the parts of one merge
   // are. A stop heard while a pass expands cuts the whole level short, the
   // passes done with it (a level cut short is made again from its first
-  // pass when the search is carried on). The arrangements expanded are
+  // pass when the search is carried on), but for a pause heard once every
+  // block of the last pass is taken (expand). The arrangements expanded are
   // counted once, in the first pass, which also checks every move for the
   // goal; `extra` runs beside the first.
   //

@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // What a pause of the slide search keeps and loses, by the phase of the
 // move under way (docs/PLAN_REVIEW/SLIDE-RESUME-PAUSE-PLAN.md, step 1.1):
-// the facts the Solver's Pause question is to state. Each case lands a
-// pause in one phase with the search's own callbacks (onDepth, onPart,
-// onVisitedMerge, the phase tell SlideSearch::phase), never by waiting a
-// while, and checks the depth the search is saved at, the files its folder
-// holds, the count it keeps, and that carried on it ends with the levels,
-// the count and the path of a search never paused.
+// the facts the Solver's Pause question is to state; and, from step 1.5, a
+// pause as a move's last block is taken, which keeps the move. Each case
+// lands a pause in one phase with the search's own callbacks (onDepth,
+// onPart, onVisitedMerge, onGrab, the phase tell SlideSearch::phase), never
+// by waiting a while, and checks the depth the search is saved at, the files
+// its folder holds, the count it keeps, and that carried on it ends with the
+// levels, the count and the path of a search never paused.
 #include "shapelogic/base/stop.h"
 #include "shapelogic/base/thread_pool.h"
 #include "shapelogic/model/disassembly.h"
@@ -365,6 +366,93 @@ bool spinUntil(F done) {
   return true;
 }
 
+// The grab of a move's expansion at whose end a pause is asked
+// (SlideSearch::onGrab).
+enum class Grab : std::uint8_t {
+  // The first to end: the other threads are held at the ends of theirs
+  // until the pause is asked, so none takes another grab first and the
+  // blocks after theirs are left to take.
+  First,
+  // The one that takes the last block: none is left to take.
+  Last,
+};
+
+// A run of the search of the cases, its levels made in `parts` passes,
+// paused once at the end of a grab of the move from `depth` moves deep, in
+// its pass `pass` (0 for a move made at once). The pause is asked only once
+// the merge into the visited sets beside the move's first pass is whole
+// (the phase tell's visitedDone come to its visitedTotal, which the merge
+// adds at the end of its last step, past its last look at the stop): a
+// merge still under way would hear the pause itself and cut the move, at
+// whichever grab it came (the visited wait).
+struct GrabPause {
+  SlideSearch search;
+  LevelSizes levels;
+  std::atomic<std::uint64_t> progress{0};
+  // the pause was asked, in a move of so many passes (1: made at once), and
+  // no wait in the callback ran out of time
+  bool asked = false;
+  unsigned int passes = 0;
+  bool waited = true;
+};
+
+void pauseAtGrab(const std::filesystem::path& dir, std::uint64_t depth, unsigned int parts,
+                 unsigned int pass, Grab grab, GrabPause& run) {
+  std::filesystem::remove_all(dir);
+  const StopSource stop;
+  SlidePhaseProgress phase;
+  run.search = pauseSearch(dir, parts);
+  run.search.stop = stop.token();
+  run.search.progress = &run.progress;
+  run.search.phase = &phase;
+  // told on the search's thread, read on the threads that expand
+  std::atomic<std::uint64_t> moveAt{0};
+  std::atomic<unsigned int> passAt{0};
+  std::atomic<unsigned int> of{1};
+  std::atomic<bool> claimed{false};
+  std::atomic<bool> asked{false};
+  std::atomic<unsigned int> passes{0};
+  std::atomic<bool> waited{true};
+  run.search.onDepth = [&](std::uint64_t d) {
+    passAt.store(0);
+    of.store(1);
+    moveAt.store(d);
+  };
+  run.search.onPart = [&](unsigned int p, unsigned int n) {
+    passAt.store(p);
+    of.store(n);
+  };
+  run.search.onGrab = [&](std::size_t end, std::size_t blocks) {
+    if (moveAt.load() != depth || passAt.load() != pass || asked.load()) {
+      return;
+    }
+    if (grab == Grab::Last ? end == blocks : !claimed.exchange(true)) {
+      // (the merge runs on a thread that expands only once it is done, and
+      // waits for nothing)
+      if (!spinUntil([&] { return phase.visitedDone.load() >= phase.visitedTotal.load(); })) {
+        waited.store(false);
+      }
+      passes.store(of.load());
+      stop.request(StopKind::Pause);
+      asked.store(true);
+    } else if (grab == Grab::First && !spinUntil([&] { return asked.load(); })) {
+      waited.store(false);
+    }
+  };
+  run.levels.watch(run.search);
+  CHECK_FALSE(
+      findSlidePath(pauseBoard().puz, pauseBoard().pr(), *pauseBoard().start, run.search)
+          .has_value());
+  run.asked = asked.load();
+  run.passes = passes.load();
+  run.waited = waited.load();
+  run.search.stop = StopToken();
+  run.search.phase = nullptr;
+  run.search.onDepth = nullptr;
+  run.search.onPart = nullptr;
+  run.search.onGrab = nullptr;
+}
+
 }  // namespace
 
 // The expansion. A pause heard while the move is expanded cuts it short:
@@ -372,12 +460,12 @@ bool spinUntil(F done) {
 // the count, nothing of it left in the folder, and the move is expanded
 // again from its start at Continue.
 //
-// Two landings: in a move made at once, at the first arrangement of the
+// Three landings: in a move made at once, at the first arrangement of the
 // merge into the visited sets that runs beside the expansion (the phase
-// the engine tells then is none, the move expanding); in a move made in
-// parts, as its first part begins (onPart), before any block of it is
-// expanded. (A move made at once without that merge has no callback inside
-// its expansion: step 1.5 adds one at the end of a grab.)
+// the engine tells then is none, the move expanding); in a move made at
+// once, at the end of the first grab of its blocks (onGrab), that merge
+// whole by then; in a move made in parts, as its first part begins
+// (onPart), before any block of it is expanded.
 TEST_CASE("sliding pause: a pause in the expansion cuts the move short",
           "[solve][sliding][pause][parallel][slow]") {
   Reference& ref = reference();
@@ -419,6 +507,19 @@ TEST_CASE("sliding pause: a pause in the expansion cuts the move short",
     CHECK((seen == SlidePhase::None || seen == SlidePhase::Visited));
     checkPaused(first, levels.lines, progress.load(), dir, depth, 1, VisitedLeft::Appended);
     checkCarriedOn(dir, levels.lines, progress.load());
+  }
+
+  SECTION("a move made at once, at its first grab, its merge into the visited sets whole") {
+    const std::uint64_t depth = mergingDepth();
+    INFO("paused at the first grab of the move from " << depth << " moves deep");
+    GrabPause run;
+    pauseAtGrab(dir, depth, 1, 0, Grab::First, run);
+    REQUIRE(run.asked);
+    CHECK(run.waited);
+    CHECK(run.passes == 1);
+    checkPaused(run.search, run.levels.lines, run.progress.load(), dir, depth, 1,
+                VisitedLeft::Whole);
+    checkCarriedOn(dir, run.levels.lines, run.progress.load());
   }
 
   SECTION("a move made in parts, as its first part begins") {
@@ -697,6 +798,70 @@ TEST_CASE("sliding pause: a pause as the last part begins cuts the move",
   REQUIRE(asked);
   checkPaused(first, levels.lines, progress.load(), dir, depth, 3, VisitedLeft::Whole);
   checkCarriedOn(dir, levels.lines, progress.load());
+}
+
+// The last block (step 1.5). A pause heard as the last block of a move's
+// expansion is taken (onGrab, at the grab that takes it) has nothing left to
+// cut: the blocks taken are expanded by the threads that took them, the
+// expansion is flushed and merged as ever, and the search stops before the
+// next move, saved one move further with nothing to search again, its levels
+// those of a search stopped between the two moves byte for byte. (It used to
+// halt the expansion there and throw the whole move away.) In a move made in
+// parts that holds for the last part; a pause as an earlier part's last
+// block is taken cuts the move, as the next part's expansion would. The
+// pause comes once the merge into the visited sets beside the move is whole
+// (pauseAtGrab): one still under way hears it and cuts the move itself (the
+// visited wait).
+TEST_CASE("sliding pause: a pause as a move's last block is taken keeps the move",
+          "[solve][sliding][pause][parallel][slow]") {
+  Reference& ref = reference();
+  const ScratchDir scratch("slidepauselastblock");
+  const std::filesystem::path dir = scratch.path() / "work";
+
+  SECTION("a move made at once") {
+    const std::uint64_t depth = mergingDepth();
+    INFO("paused as the last block of the move from " << depth << " moves deep was taken");
+    GrabPause run;
+    pauseAtGrab(dir, depth, 1, 0, Grab::Last, run);
+    REQUIRE(run.asked);
+    CHECK(run.waited);
+    CHECK(run.passes == 1);
+    checkPaused(run.search, run.levels.lines, run.progress.load(), dir, depth + 1, 1,
+                VisitedLeft::AsStopped);
+    checkCarriedOn(dir, run.levels.lines, run.progress.load());
+  }
+
+  SECTION("the last part of a move made in parts") {
+    const std::uint64_t depth = 10;
+    INFO("paused as the last block of the last part of the move from "
+         << depth << " moves deep was taken");
+    REQUIRE(ref.expands(depth) > 4000);
+    GrabPause run;
+    pauseAtGrab(dir, depth, 3, 2, Grab::Last, run);
+    REQUIRE(run.asked);
+    CHECK(run.waited);
+    REQUIRE(run.passes == 3);
+    checkPaused(run.search, run.levels.lines, run.progress.load(), dir, depth + 1, 3,
+                VisitedLeft::AsStopped);
+    checkCarriedOn(dir, run.levels.lines, run.progress.load());
+  }
+
+  SECTION("an earlier part of a move made in parts: the move is cut") {
+    const std::uint64_t depth = 10;
+    INFO("paused as the last block of the first part of the move from "
+         << depth << " moves deep was taken");
+    REQUIRE(ref.expands(depth) > 4000);
+    GrabPause run;
+    pauseAtGrab(dir, depth, 3, 0, Grab::Last, run);
+    REQUIRE(run.asked);
+    CHECK(run.waited);
+    REQUIRE(run.passes == 3);
+    // (the merge beside the first part whole: the sets of the search
+    // stopped after the move, though the move is cut)
+    checkPaused(run.search, run.levels.lines, run.progress.load(), dir, depth, 3,
+                VisitedLeft::Whole);
+    checkCarriedOn(dir, run.levels.lines, run.progress.load());
+  }
 }
 
 // Picking up after a Continue (SlideSearch::pickingUpSince): the saved
