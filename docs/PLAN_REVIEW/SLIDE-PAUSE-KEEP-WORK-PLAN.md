@@ -489,8 +489,9 @@ where the user's choice is needed.
    in that phase (which it already is), or have a pause there finish the
    merge only when it is short (under a minute by its done/total)? To
    settle in the discussion.
-4. The sidecar's signature: in the family (`BTSLPT01`, listed in
-   `tests/check-names.sh` as the other saved signatures are) or one with
+4. The sidecar's signature: in the family (the old two-letter prefix the
+   other saved signatures keep, with `SLPT01`, listed in
+   `tests/check-names.sh` as they are) or one with
    the project's prefix (`SLSLPT01`, which check-names need not list).
    Claude's choice in D.3; the family's name proposed, as the folder's
    other files have it.
