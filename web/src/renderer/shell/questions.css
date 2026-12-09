@@ -1,0 +1,13 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* questions.ts's rules: after styles.css (its tokens, the shared controls, the layout), so at equal specificity these win. Compact, as styles.css. */
+/* a dialog of several questions: the numbered tabs, one question shown at a time */
+.qs-count{margin:3px 0 0;font-size:calc(12px + var(--fs));color:var(--muted);white-space:nowrap}
+.qs-tabs{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 12px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+.qs-tab{display:inline-flex;align-items:center;gap:6px;padding:3px 10px 3px 4px;border:1px solid var(--line2);border-radius:999px;background:var(--panel2);color:var(--muted);font:inherit;font-size:calc(12px + var(--fs));cursor:pointer}
+.qs-tab:hover{color:var(--text)}
+.qs-tab.on{border-color:var(--accent);color:var(--text);font-weight:600}
+.qs-n{display:inline-grid;place-items:center;min-width:18px;height:18px;border-radius:999px;background:var(--line2);color:var(--text);font-size:calc(11px + var(--fs));font-weight:600}
+.qs-tab.on .qs-n{background:var(--accentFill);color:#fff}
+/* an answered question: a check in place of its number */
+.qs-tab.done .qs-n{font-size:0}
+.qs-tab.done .qs-n::after{content:"✓";font-size:calc(11px + var(--fs))}

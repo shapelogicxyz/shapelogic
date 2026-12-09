@@ -36,6 +36,7 @@ import {
   attr,
   BUILT,
   command,
+  continueDropped,
   counted,
   display,
   ENGINE,
@@ -559,10 +560,15 @@ test('notices in message boxes; what the original grayed out is not offered or i
     // the tasks that add layers are offered
     await expect(page.locator('#tmat [data-task="rotate6"]')).toHaveCount(1);
     await clickCell(page, [1, 4, 0]);
-    await expect(page.locator('#notice .cb')).toContainText(
+    // the solved problem's solutions went too: one dialog of both
+    // (dropped.e2e.ts drives it), the start and goal second
+    const both = page.locator('#changeNotices');
+    await both.locator('[data-x="0:continue"]').click();
+    await expect(both.locator('.qs-step[data-step="1"]')).toContainText(
       'S2 changed shape: its start and goal were removed from B1.',
     );
-    await page.click('#notice [data-x="ok"]');
+    await both.locator('[data-x="1:ok"]').click();
+    await expect(both).toHaveCount(0);
     await page.keyboard.press('Control+z');
     await settled(page);
     // a piece is not renamed as a tray (the engine refuses, the status says why)
@@ -925,6 +931,8 @@ test('Focus 2D editor: the tip on a grid of 20 or more; one focus for Shapes and
 
     // 20 across: the tip; 19 by 19: none; 20 up: the tip again
     await sizeTo(page, tray, 0, 20);
+    // the board of a solved problem resized: its solutions went
+    await continueDropped(page);
     await expect(tip).toBeVisible();
     await expect(tip).toHaveText("Tip: Use 'Focus 2D editor' to increase the grid view size");
     await sizeTo(page, tray, 0, 19);

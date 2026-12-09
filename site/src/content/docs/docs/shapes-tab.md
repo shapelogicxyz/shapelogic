@@ -408,3 +408,32 @@ The buttons depend on the grid:
 
 Every change is one step in the undo history (`Ctrl+Z`), and the status bar
 names the step.
+
+## When a change removes solutions
+
+Solutions are found for the shapes as they were. So when you change a shape
+that a problem uses (draw or erase voxels, resize it, transform it, change a
+disc's size, or delete the shape), ShapeLogic removes that problem's saved
+solutions, and a paused solve of it starts again from the beginning. While a
+solve is running, shapes can't be changed: pause it first.
+
+When a change removed anything, a notice tells you which problems lost what,
+for example *P1 “Box”: 12 solutions* or *P2: a paused solve (4 min 12 s)*:
+
+- **Undo** takes the change back, and the solutions and the paused solve come
+  back with it. `Ctrl+Z` in the notice does the same.
+- **Continue** keeps the change (`Enter` or `Esc`).
+
+A drawing stroke is one change, so it shows the notice once, when you let go
+of the mouse. After that the problem has nothing left to remove, so more
+strokes don't show it again.
+
+Tick **Don’t notify me again for this puzzle** to stop the notice while this
+puzzle is open in the window. It comes back when you open or make another
+puzzle there. The choice is not saved, and each window has its own.
+
+On a sliding puzzle, a change of a piece can also take its start and goal off
+the board. Then one dialog holds both notices: numbered tabs at the top name
+them, and you answer one after the other (the tabs, or `←` and `→`, move
+between them). **Undo** on the first takes the change back, with the start and
+goal, and closes the dialog.

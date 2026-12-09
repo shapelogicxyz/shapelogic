@@ -745,6 +745,11 @@ std::vector<Command> commands() {
     return refusal(StackingEdits(d).placeDisc(problemAt(d, 0), shapeAt(d, 0), 2, false));
   });
   c.back().prepare = solveHanoi;
+  // a disc's size drops the solutions too, as any shape edit (decision
+  // 0015, amended 2026-12-08)
+  add("setDiscSize", "a disc of a solved problem", On::Stacking,
+      [](Document& d) { return refusal(StackingEdits(d).setDiscSize(shapeAt(d, 0), 5)); });
+  c.back().prepare = solveHanoi;
   return c;
 }
 

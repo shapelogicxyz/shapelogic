@@ -761,6 +761,28 @@ const SCENARIOS: Readonly<Record<string, (c: Ctx) => Promise<void>>> = {
     await expect(page.locator('#setPg .switch[data-k="tips"]')).toHaveClass(/\bon\b/);
     await page.keyboard.press('Escape');
   },
+  'Dialogs and menus|← / →': async (c) => {
+    // a stamped piece of a solved sliding puzzle edited: its solutions and
+    // its start and goal removed, two questions of one dialog
+    const { page } = c;
+    await openFixture(page, 'test_sliding_solver.xmpuzzle');
+    c.state = 'sliding';
+    const doc = await engineCall<{ shapes: { id: string; label: string }[] }>(page, 'document.get');
+    const piece = doc.shapes.find((s) => s.label === 'S2')?.id ?? '';
+    await engineCall(page, 'shape.setCells', { shape: piece, tool: 'fixed', cells: [[1, 4, 0]] });
+    const dlg = page.locator('#changeNotices');
+    await expect(dlg.locator('.qs-tab')).toHaveCount(2);
+    await expect(dlg.locator('.qs-tab[data-step="0"]')).toHaveAttribute('aria-selected', 'true');
+    await page.keyboard.press('ArrowRight');
+    await expect(dlg.locator('.qs-tab[data-step="1"]')).toHaveAttribute('aria-selected', 'true');
+    await expect(dlg.locator('.qs-count')).toHaveText('2 of 2');
+    await page.keyboard.press('ArrowLeft');
+    await expect(dlg.locator('.qs-tab[data-step="0"]')).toHaveAttribute('aria-selected', 'true');
+    await expect(dlg.locator('.qs-count')).toHaveText('1 of 2');
+    await page.keyboard.press('Escape');
+    await expect(dlg).toHaveCount(0);
+    await settled(page);
+  },
 };
 
 test('every row of the keyboard map fires its action', async () => {

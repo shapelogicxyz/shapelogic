@@ -223,15 +223,13 @@ Result<void> StackingEdits::setDiscSize(Id shape, unsigned int size) {
   Document::StepGuard g(d_, "Disc size");
   d_.touchShape(*s);
   stacking::generateDisk(d_.puzzle_->getShape(*s), size);
-  // the solutions stay (cb_DiskList); a paused solve of a problem with
-  // the disc starts its next run anew
-  for (unsigned int p = 0; p < d_.puzzle_->getNumberOfProblems(); p++) {
-    if (d_.puzzle_->getProblem(p).usesShape(*s)) {
-      d_.endSession(p);
-    }
-  }
   d_.lastChange_.shapes = {shape};
-  g.commit(kChangeShapes);
+  // the problems with the disc lose their solutions and paused solves, as
+  // any other shape edit (the original kept them, cb_DiskList): the sizes
+  // decide which disc may stand on which, so a path found for the old
+  // sizes may break the new rules (decision 0015, amended 2026-12-08)
+  d_.shapeChanged(*s);
+  g.commit(kChangeShapes | d_.lastChange_.what);
   return {};
 }
 

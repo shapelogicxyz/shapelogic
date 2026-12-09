@@ -85,7 +85,7 @@
       "errors": ["unsupported", "not_found", "invalid_state"]
     },
     "stacking.setDiscSize": {
-      "summary": "A disc's size (the disc list's size field, 1 to 100): the disc is made anew, a square of 2 size + 1 cells one cell thick with its center empty, its color kept. Solutions stay, as the original kept them. One undo step.",
+      "summary": "A disc's size (the disc list's size field, 1 to 100): the disc is made anew, a square of 2 size + 1 cells one cell thick with its center empty, its color kept. The problems with the disc lose their solutions and paused solves, as with any shape edit (the original kept them). One undo step.",
       "params": {
         "type": "object",
         "properties": {

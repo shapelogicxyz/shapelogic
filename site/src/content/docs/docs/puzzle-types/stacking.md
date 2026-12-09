@@ -31,7 +31,9 @@ Hanoi with three discs, to follow along. The solver finds its 7 moves at once.
 
 The shapes list holds the discs. Each row has a **size** field (1 to 100) with
 **+** and **−**; **New** makes a disc of size 1. Click a disc to see it in the 3D
-view.
+view. Changing a disc's size removes the solutions of the problems that use it,
+as any change of a shape does
+([When a change removes solutions](/docs/shapes-tab/#when-a-change-removes-solutions)).
 
 The right card, **Rods**, edits the rod sets. **New**, **Delete**, **Copy**
 and **Label** manage them, and the arrows reorder them. For the selected rod set

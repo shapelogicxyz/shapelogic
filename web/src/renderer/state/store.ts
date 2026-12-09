@@ -112,7 +112,7 @@ export class Store {
   rescueWritten: { generation: number; revision: number; problems: string[] } | null = null;
   /** Problems the store met (calls that failed), for the status bar. */
   private readonly errorHandlers = new Set<(e: unknown) => void>();
-  /** What a change or an opened file did beyond what was asked (the original's message boxes). */
+  /** What an opened file changed (the original's message boxes). */
   private readonly noticeHandlers = new Set<(text: string) => void>();
   private readonly listeners = new Set<(c: StoreChange) => void>();
   private restarts = -1;
@@ -127,10 +127,8 @@ export class Store {
       this.onStatus(s);
     });
     engine.on('document.changed', (p) => {
+      // its notice is told with what the change removed (shell/dropped-notice.ts)
       this.emit({ kind: 'changed', change: p });
-      if (p.notice !== undefined) {
-        this.notice(p.notice);
-      }
       this.reloadSnapshot();
     });
     if (engine.status !== null) {
@@ -155,9 +153,10 @@ export class Store {
   }
 
   /**
-   * Listens to notices: what a change did beyond what was asked
-   * (`document.changed.notice`) or what opening a file changed
-   * (`Snapshot.notice`), to tell the user. Returns the unsubscribe.
+   * Listens to notices: what opening a file changed (`Snapshot.notice`), to
+   * tell the user. A change's (`document.changed.notice`) comes with its
+   * `changed` event, told beside what the change removed
+   * (shell/dropped-notice.ts). Returns the unsubscribe.
    */
   onNotice(handler: (text: string) => void): () => void {
     this.noticeHandlers.add(handler);

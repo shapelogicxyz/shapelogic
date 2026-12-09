@@ -547,6 +547,27 @@ std::string Document::rodSetLabel(unsigned int index) { return "R" + std::to_str
 
 // ---- the history --------------------------------------------------------------------
 
+namespace {
+
+// What a problem lost added to a list of what edits threw away: a problem
+// once (a command that edits several of its shapes, a color deleted or a
+// tray changed, or a group's commands, finds it emptied by the first)
+void addDropped(std::vector<DroppedResults>& list, const DroppedResults& lost) {
+  const auto at = std::ranges::find(list, lost.problem, &DroppedResults::problem);
+  if (at == list.end()) {
+    list.push_back(lost);
+    return;
+  }
+  at->solutions += lost.solutions;
+  if (lost.paused && !at->paused) {
+    at->paused = true;
+    at->ms = lost.ms;
+    at->depth = lost.depth;
+  }
+}
+
+}  // namespace
+
 Document::StepGuard::StepGuard(Document& doc, std::string label)
     : doc_(doc), grouped_(doc.grouping_), touches_(doc.touches_) {
   doc_.lastChange_ = ChangeSet{};
@@ -588,6 +609,23 @@ void Document::StepGuard::commit(std::uint32_t what) {
   // with what the command's helpers reported (shapeChanged, syncSliding):
   // undo and redo tell it again
   s.what |= what | doc_.lastChange_.what;
+  // in a group what the edits threw away is told once, by endGroup (a
+  // stroke's first batch empties the problems, the later ones find none)
+  if (grouped_ && !doc_.lastChange_.dropped.empty()) {
+    for (const DroppedResults& d : doc_.lastChange_.dropped) {
+      addDropped(doc_.groupDropped_, d);
+    }
+    doc_.lastChange_.dropped.clear();
+  }
+  // and so are its notices, beside what was thrown away: one told already
+  // (a later batch of the stroke) is not told twice
+  if (grouped_ && !doc_.lastChange_.notice.empty()) {
+    std::string& all = doc_.groupNotice_;
+    if (("\n" + all + "\n").find("\n" + doc_.lastChange_.notice + "\n") == std::string::npos) {
+      all += (all.empty() ? "" : "\n") + doc_.lastChange_.notice;
+    }
+    doc_.lastChange_.notice.clear();
+  }
   // the parts the command named, each once a step (the edit counts)
   const auto named = [&s](Id id) {
     if (std::find(s.ids.begin(), s.ids.end(), id) == s.ids.end()) {
@@ -937,6 +975,8 @@ Result<void> Document::beginGroup(std::string label) {
   open_ = std::make_unique<Step>();
   open_->label = std::move(label);
   grouping_ = true;
+  groupDropped_.clear();
+  groupNotice_.clear();
   return {};
 }
 
@@ -949,10 +989,15 @@ Result<void> Document::endGroup() {
     pushStep(std::move(*open_));
     // the step is on the undo stack only now: a revision of its own, so
     // that a client told of the group's edits reads canUndo and the step's
-    // label again (the edits changed what they changed, this changes none)
+    // label again (the edits changed what they changed, this changes none),
+    // and what its edits threw away, now that it can be undone whole
     lastChange_ = ChangeSet{};
+    lastChange_.dropped = std::move(groupDropped_);
+    lastChange_.notice = std::move(groupNotice_);
     changed(0);
   }
+  groupDropped_.clear();
+  groupNotice_.clear();
   open_.reset();
   return {};
 }
@@ -1041,13 +1086,44 @@ void Document::shapeChanged(unsigned int shape) {
     if (pr.getSolveState() != ProblemState::Unsolved || pr.getNumberOfSavedSolutions() > 0 ||
         !pr.getPending().empty() || !pr.otherTilts().empty()) {
       touchProblem(p);
+      const DroppedResults before = resultsOf(p);
       pr.removeAllSolutions();
+      noteDropped(before, p);
       lastChange_.what |= kChangeSolutions;
     }
     endSession(p);
   }
   // a sliding piece whose shape changed loses its starts and goals
   slidingShapeChanged(shape);
+}
+
+DroppedResults Document::resultsOf(unsigned int problem) const {
+  const Problem& pr = puzzle_->getProblem(problem);
+  DroppedResults r;
+  r.problem = ids_.problems[problem];
+  r.solutions = pr.getNumberOfSavedSolutions();
+  r.paused = pr.getSolveState() == ProblemState::Solving;
+  if (r.paused) {
+    r.ms = pr.getUsedMs();
+    r.depth = pr.getSearchDepth();
+  }
+  return r;
+}
+
+void Document::noteDropped(const DroppedResults& before, unsigned int problem) {
+  const DroppedResults after = resultsOf(problem);
+  DroppedResults lost;
+  lost.problem = before.problem;
+  lost.solutions = before.solutions > after.solutions ? before.solutions - after.solutions : 0;
+  lost.paused = before.paused && !after.paused;
+  if (lost.paused) {
+    lost.ms = before.ms;
+    lost.depth = before.depth;
+  }
+  if (lost.solutions == 0 && !lost.paused) {
+    return;
+  }
+  addDropped(lastChange_.dropped, lost);
 }
 
 void Document::problemChanged(unsigned int problem) {
@@ -1251,7 +1327,7 @@ Result<void> Document::solveLaunch(Id problem, const SolveOptions& options, Laun
       names.erase(names.begin());
     }
   }
-  lastChange_ = ChangeSet{kChangeSolutions | kChangeProblems, {}, {problem}, {}};
+  lastChange_ = ChangeSet{kChangeSolutions | kChangeProblems, {}, {problem}, {}, {}};
   changed(lastChange_.what);
   return {};
 }
@@ -1323,13 +1399,13 @@ Result<void> Document::solveAbort(Id problem, const std::string& stackingWorkDir
       panex::discardSaved(*puzzle_, pr, stackingWorkDir);
     }
     solveDirty_ = true;
-    lastChange_ = ChangeSet{kChangeSolutions | kChangeProblems, {}, {problem}, {}};
+    lastChange_ = ChangeSet{kChangeSolutions | kChangeProblems, {}, {problem}, {}, {}};
     changed(kChangeSolutions | kChangeProblems);
     return {};
   }
   it->second->abort();
   solveDirty_ = true;
-  lastChange_ = ChangeSet{kChangeSolutions | kChangeProblems, {}, {problem}, {}};
+  lastChange_ = ChangeSet{kChangeSolutions | kChangeProblems, {}, {problem}, {}, {}};
   changed(kChangeSolutions | kChangeProblems);
   return {};
 }
@@ -1758,7 +1834,7 @@ bool Document::poll() {
   }
   solveDirty_ = solveDirty_ || results;
   lastChange_ = ChangeSet{(results ? kChangeSolutions : 0U) | kChangeProblems, {},
-                          std::move(touched), {}};
+                          std::move(touched), {}, {}};
   revision_++;
   return true;
 }

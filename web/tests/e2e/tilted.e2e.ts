@@ -21,7 +21,17 @@ import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 
 import type { Snapshot } from '../../src/engine/api.generated.ts';
-import { BUILT, docOf, ENGINE, engineCall, launch, menu, openFixture, SHAPE_ROWS } from './app.ts';
+import {
+  BUILT,
+  continueDropped,
+  docOf,
+  ENGINE,
+  engineCall,
+  launch,
+  menu,
+  openFixture,
+  SHAPE_ROWS,
+} from './app.ts';
 import { settled } from './editor.ts';
 import { confirm, runButton, runEnded, solverSettled, toSolver } from './solver.ts';
 
@@ -403,6 +413,8 @@ test('the other tilts: tried after a solve, their tabs, an assembly at another t
 
     // the tray at 1 down 2 over: no assembly of its own, the one at 1:3 listed
     await engineCall(page, 'tray.set', { tray: { over: 2, down: 1 } });
+    // a new tray changes the pieces: the solved problem's results went
+    await continueDropped(page);
     await solverSettled(page);
     await runButton(page, 'start');
     await runEnded(page, 'finished');

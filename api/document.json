@@ -257,7 +257,8 @@
           "what": {"type": "array", "items": {"$ref": "types.json#/$defs/ChangeKind"}},
           "shapes": {"type": "array", "items": {"$ref": "types.json#/$defs/ShapeId"}},
           "problems": {"type": "array", "items": {"$ref": "types.json#/$defs/ProblemId"}},
-          "notice": {"type": "string", "description": "What the change did beyond what was asked, to tell the user: a sliding piece whose new shape lost its starts and goals. Only when there is something to tell."}
+          "notice": {"type": "string", "description": "What the change did beyond what was asked, to tell the user: a sliding piece whose new shape lost its starts and goals. For a group (edit.begin, edit.end) told with edit.end's change, beside its dropped, never with the changes of the commands inside it (several, a line each). Only when there is something to tell."},
+          "dropped": {"type": "array", "items": {"$ref": "types.json#/$defs/DroppedResults"}, "description": "The results an edit of shapes threw away (an edit of a shape's cells, size or turn, a disc's size, a shape or a color deleted, the tray changed): each problem that lost saved solutions or an unfinished solve, once. Told when the undo step is whole: with the change of a command outside a group, and for a group (edit.begin, edit.end) summed with edit.end's change, never with the changes of the commands inside it; never with an undo or a redo. Undo gives them back. Only when there is something to tell."}
         },
         "required": ["revision", "what", "shapes", "problems"],
         "additionalProperties": false

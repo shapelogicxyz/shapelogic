@@ -60,12 +60,28 @@ export async function undoRedo(
   }
 }
 
+/** What the keys' undo waits for and refuses on (installHistory's), for undoStep. */
+let installed: { group: () => GroupState; refuse: () => boolean } = {
+  group: () => 'none',
+  refuse: () => false,
+};
+
+/**
+ * Undoes one step as the undo key does (the notice of removed solutions'
+ * Undo, dropped-notice.ts): it waits for and refuses on what installHistory
+ * was given.
+ */
+export function undoStep(store: Store): Promise<void> {
+  return undoRedo(store, false, installed.group, installed.refuse);
+}
+
 /** The keys of undo and redo. */
 export function installHistory(
   store: Store,
   group: () => GroupState,
   refuse: () => boolean = () => false,
 ): void {
+  installed = { group, refuse };
   onKey('undo', () => {
     void undoRedo(store, false, group, refuse);
     return true;

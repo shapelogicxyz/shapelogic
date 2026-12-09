@@ -594,7 +594,7 @@ Result<unsigned int> TrayEdits::tiltsStart(Id problem, const SolveOptions& optio
   step.started = true;
   // news of its own: the step, the results of the tilts tried again that
   // went, and the tilts under way
-  d_.lastChange_ = ChangeSet{0, {}, {problem}, {}};
+  d_.lastChange_ = ChangeSet{0, {}, {problem}, {}, {}};
   d_.changed(kChangeSolutions | kChangeProblems);
   return tilts;
 }

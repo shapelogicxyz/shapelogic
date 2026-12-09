@@ -198,6 +198,34 @@ The mockup's "Use OpenGL display lists" setting is dropped (no OpenGL).
   its bottom-right quarter erases its cell (previewed in the danger color
   at 0.25); a click on no face adds the editor's layer's cell under the
   mouse on the cube grids. A refused target is shown in the muted color.
+- **Solutions removed** (not in the mockup or the original, which removed
+  them without a word): an edit of a shape (its cells, size, a transform
+  or a task, a disc's size, the shape or a color deleted, a new tray)
+  removes the saved solutions and the paused solve of every problem that
+  uses it, as they no longer fit. While a solve runs such an edit is
+  refused ("pause first", decision 0011). When an edit removed any, a
+  notice says so, from the engine's `document.changed` `dropped`: "A shape
+  this problem uses was changed, so what was found for it no longer fits
+  and was removed:", a line per problem ("P1 “Box”: 12 solutions",
+  "P2: a paused solve (4 min 12 s, 54 moves deep)"), and "Undo puts the
+  edit back, and with it the solutions and paused solves. Continue keeps
+  the edit." Title "Solutions removed" ("Paused solve removed" when only
+  paused solves went). **Undo** undoes the step as Ctrl+Z does (Ctrl+Z
+  in the notice presses it); **Continue** (the default, Enter; Esc too)
+  keeps the edit. A stroke or a drag is one step and one notice, after it
+  ends; the next one finds nothing left to remove and says nothing. The
+  checkbox **Don’t notify me again for this puzzle** stops the notice for
+  the puzzle open in the window: kept in the page's memory, not in the
+  settings, and on again once another document takes its place (New,
+  Open, a recent file, an import, the rescue copy); other windows keep
+  their own. An edit that also takes a sliding piece's start and goal off
+  (the engine's `document.changed` `notice`) is **one dialog of two
+  questions** (`questions.ts`), "2 notices about this edit": numbered tabs
+  name both from the start ("1 Solutions removed", "2 Starts and goals",
+  "1 of 2" beside the title), one shown at a time with its own buttons;
+  an answer moves to the next one not answered, the tabs and ← / → move
+  between them. Undo answers for both (the edit and the start and goal
+  come back) and closes it; Esc keeps the edit.
 
 ## 4. Puzzle workspace: problems
 
@@ -317,6 +345,7 @@ it all).
 | | ← / →, Shift+← / Shift+→ | one move back / forward, to the Start / the last move |
 | | Space, Esc | play / pause the moves, pause |
 | Dialogs | Esc, Enter, Space | close, commit, toggle |
+| | ← / → | the previous / next question of a dialog of several |
 
 ## 7. Gaps: needed but not in the mockup
 
@@ -770,8 +799,10 @@ disc lies flat, the rods stand up).
   - **Extra outside channel** (with Panex columns and three rods or
     more).
   A change is `stacking.setRules` (the problems on the set lose their
-  solutions, as the original). Everything here is frozen while anything
-  solves (the original grayed the fields).
+  solutions, as the original). A disc's size removes the solutions of
+  the problems with the disc, as any shape edit (the original kept
+  them), with section 3's Solutions removed notice. Everything here is
+  frozen while anything solves (the original grayed the fields).
 - **3D view:** the disc selected (lying flat), or the selected rod set
   drawn alone (`stacking.rodSetLayout`: gray pegs, a base, Panex
   columns' Vs) once a rod set is chosen or edited, as the original's

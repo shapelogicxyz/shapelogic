@@ -284,6 +284,19 @@ void announceChange(State& s) {
   if (!c.notice.empty()) {
     changed["notice"] = c.notice;
   }
+  Json dropped = Json::array();
+  for (const app::DroppedResults& d : c.dropped) {
+    if (s.document().problemIndex(d.problem)) {
+      dropped.push_back(Json{{"problem", formatId(IdKind::Problem, d.problem)},
+                             {"solutions", d.solutions},
+                             {"paused", d.paused},
+                             {"ms", d.ms},
+                             {"depth", d.depth}});
+    }
+  }
+  if (!dropped.empty()) {
+    changed["dropped"] = std::move(dropped);
+  }
   s.out.notify("document.changed", std::move(changed));
 }
 

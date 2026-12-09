@@ -400,7 +400,7 @@ Rules (decisions 0016, 0022, 0023, 0025):
 Files in `core/shapelogic/app/`:
 - `analysis.{h,cpp}`: `Analysis`, saved assemblies taken apart afterwards on a thread of its own.
 - `background_job.{h,cpp}`: `BackgroundJob`, what `Analysis`, `PlacementFit`, `TiltFit` and `AssemblyExplorerBuild` share (the thread, the stop, active, the done count, the failure); the document keeps the first three in one map by (problem, kind), the engine the last by its handle.
-- `document.{h,cpp}`: `Document` (`slideCarryPlan` for `sliding.resumeAdvice`): the puzzle, ids, revision, dirty flag, undo history, the queries, solving, analyses, files, playback and explorers; each kind's own commands are its friends `SlidingEdits`, `TrayEdits` and `StackingEdits` (below), which only their engine methods and tests include.
+- `document.{h,cpp}`: `Document` (`slideCarryPlan` for `sliding.resumeAdvice`): the puzzle, ids, revision, dirty flag, undo history, the queries, solving, analyses, files, playback and explorers; `ChangeSet::dropped`, what an edit of shapes threw away (`shapeChanged`, a shape deleted; a disc's size too, 0015 amended 2026-12-08), told once the step is whole (a group's at `endGroup`, none inside it, none on undo or redo); each kind's own commands are its friends `SlidingEdits`, `TrayEdits` and `StackingEdits` (below), which only their engine methods and tests include.
 - `document_commands.cpp`: the editing commands, from the original GUI's callbacks; what each tells of its change is audited against what the saved file shows changed (`tests/unit/app/test_change_audit.cpp`, which finds the commands in `document.h` and the three kinds' headers: a new one gets its row there), and a call that changes nothing leaves no step and no revision.
 - `document_play.cpp`: the Play tab's games held by the document (decision 0039, amended): `setPlayState`, `playStates`, `playUnsaved`; the live games beside the problems (`play_`) and the file's games they are compared with (`playFile_`: a hash and a count each), the live ones given to the writers (`liveGames`, `io::PlayGames`).
 - `document_internal.h`: the undo steps, a run's among them (internal to `document*.cpp`): a step holds what its command changed (`touchProblemSettings` where no solution changes: the problem without them) and the ids it named (`Step::ids`: the edit counts of the list of changes), and the steps are kept to the depth and to `DocumentSettings::undoBytes` (512 MiB; the newest always stays); the commands' shared forms (`editShapeField`, `editProblemField`, `moveInList`).
@@ -678,12 +678,14 @@ Files in `web/src/renderer/shell/`:
 - `dialog.{ts,css}`: modal dialogs (`askChoice`, `tell`, `VIEW_LOGS`, `onDialogsClosed`, `trapTab`); the confirmations and the bulk range dialog are of them. Buttons with a description are rows of the body (`choiceRowsHtml`: the button, its description beside it, More info… opening its details in place).
 - `dark-theme.ts`: `isDarkTheme` apart from the settings (`theme.ts` re-exports it), so `play/board.ts` draws on the challenge page without `prefs.ts`.
 - `dom.ts`: the DOM helpers (`setHtml`, `markSelected`).
+- `dropped-notice.{ts,css}`: what a change did beyond what was asked (`document.changed`'s `notice`, and the solutions or paused solves an edit of shapes removed, its `dropped`, told once a step): Undo through `history.ts`'s `undoStep`, Continue, and Don't notify me again for this puzzle, a flag in the page's memory until another document takes its place; both at once are one dialog of `questions.ts`.
+- `dropped-text.ts`: that notice's words (DOM-free).
 - `engine-failure.ts`: the dialog when the engine cannot start.
 - `escape.ts`: Esc's step-back order.
 - `files-order.ts`: the order File ▸ New lists the grids in.
 - `files.{ts,css}`: `Files`: New, Open, Save, Save As, the Unsaved changes question (its list, `changes-list.ts`) and the same list from the unsaved mark, the window's close, recent files, drops, paused solves, read-only files.
 - `help.{ts,css}`: the F1 dialog over the one table, About, the Notes dialog.
-- `history.ts`: undo and redo, named by `edit.history`.
+- `history.ts`: undo and redo, named by `edit.history`; `undoStep`, the undo key's undo for a dialog's Undo.
 - `html.ts`: `esc`, for modules the unit tests run without a DOM.
 - `icons.ts`: the line icons.
 - `imports.{ts,css}`: `Imports`: File ▸ Import and Export ▸ Puzzlecad, Edit ▸ Convert Brick Grid Type.
@@ -703,6 +705,7 @@ Files in `web/src/renderer/shell/`:
 - `piece-images.ts`: pictures fetched once per hash and decoded once (decision 0038); `stackPicture`; only what the document names is kept (`keepPicturesOf`).
 - `popover.ts`: the popover menu, drawn over the dialogs (a dialog's menu takes the arrow keys, Tab and Esc first).
 - `prefs.ts`: the settings as the client holds them: one record per setting (`PREFS`: default, kind, choices or range, the engine's name), from which the type, the defaults, `validPrefs` and the one engine map (`engineSettingsOf`) come; a disk held one way at a time (`diskLimitChange`, decision 0050).
+- `questions.{ts,css}`: `askQuestions`, several questions or notices one action raised as one dialog: numbered tabs naming each from the start, one shown at a time with its own buttons, an answer moving to the next (`closesRest` closing the rest), ← / → between them.
 - `release-notes.ts`: a release's notes as HTML for the update dialog.
 - `rescue.ts`: `Rescue`: the rescue copy written while `Store.unsaved` (the Play tab's games flushed first, written again when one was answered during the write: `#stage[data-rescued-play]`) and offered.
 - `settings.{ts,css}`: the settings dialog (the cache and offload folders' rows with what their searches take of their disks; `chooseOffloadFolder`, `useOffloadWhenFull` for the Solver's offer).

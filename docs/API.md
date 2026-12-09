@@ -528,7 +528,8 @@ The document changed: after a call that changed it, and when a solve run ended o
 | `what` | [ChangeKind](#changekind)[] | required |  |
 | `shapes` | [ShapeId](#shapeid)[] | required |  |
 | `problems` | [ProblemId](#problemid)[] | required |  |
-| `notice` | string |  | What the change did beyond what was asked, to tell the user: a sliding piece whose new shape lost its starts and goals. Only when there is something to tell. |
+| `notice` | string |  | What the change did beyond what was asked, to tell the user: a sliding piece whose new shape lost its starts and goals. For a group (edit.begin, edit.end) told with edit.end's change, beside its dropped, never with the changes of the commands inside it (several, a line each). Only when there is something to tell. |
+| `dropped` | [DroppedResults](#droppedresults)[] |  | The results an edit of shapes threw away (an edit of a shape's cells, size or turn, a disc's size, a shape or a color deleted, the tray changed): each problem that lost saved solutions or an unfinished solve, once. Told when the undo step is whole: with the change of a command outside a group, and for a group (edit.begin, edit.end) summed with edit.end's change, never with the changes of the commands inside it; never with an undo or a redo. Undo gives them back. Only when there is something to tell. |
 
 ## Shapes and cells
 
@@ -1958,7 +1959,7 @@ Errors: `unsupported`, `not_found`, `invalid_state`
 
 ### `stacking.setDiscSize`
 
-A disc's size (the disc list's size field, 1 to 100): the disc is made anew, a square of 2 size + 1 cells one cell thick with its center empty, its color kept. Solutions stay, as the original kept them. One undo step.
+A disc's size (the disc list's size field, 1 to 100): the disc is made anew, a square of 2 size + 1 cells one cell thick with its center empty, its color kept. The problems with the disc lose their solutions and paused solves, as with any shape edit (the original kept them). One undo step.
 
 Params:
 
@@ -3691,6 +3692,18 @@ The 3D view's bevelled cells, the same closed with the wire-frame faces flagged,
 ### ChangeKind
 
 `"shapes"` \| `"colors"` \| `"problems"` \| `"solutions"` \| `"notes"` \| `"rodSets"` \| `"tray"`
+
+### DroppedResults
+
+What an edit of shapes threw away of one problem's results (document.changed's dropped).
+
+| name | type | | description |
+|---|---|---|---|
+| `problem` | [ProblemId](#problemid) | required | A problem; also names its solve and its analysis. |
+| `solutions` | integer | required | Saved solutions removed. |
+| `paused` | boolean | required | A solve started and not finished (paused, or saved so in the file) was reset: the next Solve starts anew. |
+| `ms` | integer | required | That solve's time spent, in milliseconds (0 when not paused). |
+| `depth` | integer | required | That sliding or stacking search's depth in moves; 0 when unknown or not paused. |
 
 ### ChangeEntryKind
 

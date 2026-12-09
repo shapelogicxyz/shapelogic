@@ -146,6 +146,17 @@ struct AssemblyImport {
   unsigned int max = 1;
 };
 
+/// What an edit of a shape threw away of one problem's results
+/// (ChangeSet::dropped): saved solutions, and a solve it had started and
+/// not finished (paused, or saved so in its file), which starts anew.
+struct DroppedResults {
+  Id problem = 0;
+  std::uint64_t solutions = 0;  ///< saved solutions removed
+  bool paused = false;          ///< a solve started and not finished was reset
+  std::uint64_t ms = 0;         ///< that solve's time spent
+  std::uint64_t depth = 0;      ///< that sliding or stacking search's depth; 0 unknown
+};
+
 /// What the last successful command changed.
 struct ChangeSet {
   std::uint32_t what = 0;  ///< ChangeFlag bits
@@ -153,7 +164,15 @@ struct ChangeSet {
   std::vector<Id> problems;
   /// What the original GUI said of the change on its status line (a
   /// sliding piece whose new shape lost its start and goal); mostly empty.
+  /// For the commands of a group told by endGroup, as `dropped` is (the
+  /// notices of several, a line each), so the two come in one change.
   std::string notice;
+  /// The results edits of shapes threw away (Document::shapeChanged, a
+  /// shape deleted), told once the undo step is whole: by the command
+  /// itself, or for the commands of a group, summed, by endGroup (each
+  /// command inside tells none), so a stroke or a drag tells it once. Undo
+  /// and redo tell none. A problem appears once.
+  std::vector<DroppedResults> dropped;
 };
 
 /// What an export of a paused stacking solve takes along
@@ -984,6 +1003,12 @@ class Document {
   // the original's changeShape / changeProblem
   void shapeChanged(unsigned int shape);
   void problemChanged(unsigned int problem);
+  /// A problem's results as an edit of a shape could throw them away: its
+  /// saved solutions and an unfinished solve (DroppedResults' fields).
+  [[nodiscard]] DroppedResults resultsOf(unsigned int problem) const;
+  /// Adds to lastChange_.dropped what problem `problem` lost since
+  /// `before` (resultsOf, taken before the edit), when it lost anything.
+  void noteDropped(const DroppedResults& before, unsigned int problem);
 
   // sliding puzzles
   /// syncSlidingParts: saves the whole puzzle for undo and ends the
@@ -1075,6 +1100,10 @@ class Document {
   /// The step being recorded: a group, or the command under way.
   std::unique_ptr<Step> open_;
   bool grouping_ = false;
+  /// What the commands of the open group threw away (ChangeSet::dropped)
+  /// and their notices, told by endGroup.
+  std::vector<DroppedResults> groupDropped_;
+  std::string groupNotice_;
   /// Every touch of a part by a command (saved or already covered).
   std::uint64_t touches_ = 0;
   std::uint64_t stamps_ = 0;

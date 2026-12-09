@@ -323,6 +323,17 @@ export async function answerDialogs(
 }
 
 /**
+ * The notice that an edit of shapes removed solutions (shell/dropped-
+ * notice.ts): waited for, and answered Continue (the edit kept).
+ */
+export async function continueDropped(page: Page): Promise<void> {
+  const notice = page.locator('#droppedNotice');
+  await expect(notice).toBeVisible();
+  await notice.locator('[data-x="continue"]').click();
+  await expect(notice).toHaveCount(0);
+}
+
+/**
  * The question about unsaved changes, if the document has them: answered
  * Don't Save (a test's edits are thrown away when it opens another file).
  */

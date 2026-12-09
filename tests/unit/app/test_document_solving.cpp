@@ -15,6 +15,7 @@
 
 #include <array>
 #include <chrono>
+#include <cstdint>
 #include <filesystem>
 #include <initializer_list>
 #include <optional>
@@ -175,6 +176,36 @@ TEST_CASE("document solving: an edit of a paused problem's shape throws its solv
   CHECK(d.solveState(p) == SolveState::Idle);
   // and the next solve starts from scratch
   solveToEnd(d, p, takeApart());
+}
+
+TEST_CASE("document solving: a paused solve an edit threw away is told, and undo brings it back",
+          "[app][solving]") {
+  Document d = fresh("DemoPieceGenerator.xmpuzzle");
+  const Id p = d.problemIds().front();
+  REQUIRE(d.solvePrepare(p, takeApart()).has_value());
+  REQUIRE(d.solveWait(p).has_value());
+  (void)d.poll();
+  REQUIRE(d.puzzle().getProblem(0).getSolveState() == ProblemState::Solving);
+  const std::uint64_t ms = d.puzzle().getProblem(0).getUsedMs();
+  const std::uint64_t solutions = d.puzzle().getProblem(0).getNumberOfSavedSolutions();
+
+  const Id piece = d.shapeIds()[d.puzzle().getProblem(0).getShapeIdOfPart(0)];
+  REQUIRE(d.shapeTask(piece, ShapeTask::Flip12, false).has_value());
+  REQUIRE(d.lastChange().dropped.size() == 1);
+  const DroppedResults& r = d.lastChange().dropped[0];
+  CHECK(r.problem == p);
+  CHECK(r.paused);
+  CHECK(r.ms == ms);
+  CHECK(r.solutions == solutions);
+
+  // undo: the problem as it paused, and the solve carries on from there
+  REQUIRE(d.undo().has_value());
+  CHECK(d.puzzle().getProblem(0).getSolveState() == ProblemState::Solving);
+  CHECK(d.puzzle().getProblem(0).getUsedMs() == ms);
+  REQUIRE(d.solveResume(p, takeApart()).has_value());
+  REQUIRE(d.solveWait(p).has_value());
+  (void)d.poll();
+  CHECK(d.puzzle().getProblem(0).getSolveState() == ProblemState::Solved);
 }
 
 TEST_CASE("document solving: a paused solve survives a change of the lists", "[app][solving]") {

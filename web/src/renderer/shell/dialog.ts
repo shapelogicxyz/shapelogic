@@ -54,8 +54,8 @@ function tipOf(b: DialogButton): string {
   return b.tip ?? SHARED_TIPS[b.label] ?? '';
 }
 
-/** A dialog button's element. */
-function buttonHtml(b: DialogButton): string {
+/** A dialog button's element (questions.ts puts each step's in its own row). */
+export function buttonHtml(b: DialogButton): string {
   return `<button class="btn${b.kind === undefined ? '' : ` ${b.kind}`}" data-x="${esc(b.key)}" title="${esc(tipOf(b))}"${b.disabled === true ? ' disabled' : ''}>${esc(b.label)}</button>`;
 }
 

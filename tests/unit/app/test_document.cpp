@@ -593,6 +593,81 @@ TEST_CASE("document: an edited shape takes the solutions of its problems with it
   CHECK(e.puzzle().getProblem(0).getNumberOfSavedSolutions() > 0);
 }
 
+// What an edit of a shape threw away is told with the change
+// (ChangeSet::dropped), once the step is whole: the page's notice of it
+// (and its Undo) reads it there
+TEST_CASE("document: an edit of a shape tells which problems lost their solutions",
+          "[app][document]") {
+  Document d = openFixture("PelikanBurr.xmpuzzle");
+  const unsigned int piece = problem0(d).getShapeIdOfPart(0);
+  const Id s = d.shapeIds()[piece];
+  const Id p = d.problemIds()[0];
+  const std::uint64_t had = problem0(d).getNumberOfSavedSolutions();
+  REQUIRE(had > 0);
+  const Voxel& v = d.puzzle().getShape(piece);
+  std::vector<CellEdit> filled;
+  for (unsigned int i = 0; i < v.getXYZ() && filled.size() < 2; i++) {
+    if (v.isFilled(i)) {
+      unsigned int x = 0;
+      unsigned int y = 0;
+      unsigned int z = 0;
+      REQUIRE(v.indexToXYZ(i, &x, &y, &z));
+      filled.push_back({static_cast<int>(x), static_cast<int>(y), static_cast<int>(z)});
+    }
+  }
+  REQUIRE(filled.size() == 2);
+  const auto toldOnce = [&](const ChangeSet& c) {
+    REQUIRE(c.dropped.size() == 1);
+    CHECK(c.dropped[0].problem == p);
+    CHECK(c.dropped[0].solutions == had);
+    CHECK_FALSE(c.dropped[0].paused);
+  };
+
+  // one command: told with its change; undo and redo tell nothing
+  REQUIRE(d.editCells(s, CellTool::Variable, 0, 0, {filled[0]}).has_value());
+  toldOnce(d.lastChange());
+  REQUIRE(d.undo().has_value());
+  CHECK(d.lastChange().dropped.empty());
+  CHECK(problem0(d).getNumberOfSavedSolutions() == had);
+  REQUIRE(d.redo().has_value());
+  CHECK(d.lastChange().dropped.empty());
+  REQUIRE(d.undo().has_value());
+
+  // a group (a stroke): the commands inside tell nothing, the end tells it
+  // once, the problem once though both edits touched it
+  REQUIRE(d.beginGroup("Draw").has_value());
+  REQUIRE(d.editCells(s, CellTool::Variable, 0, 0, {filled[0]}).has_value());
+  CHECK(d.lastChange().dropped.empty());
+  REQUIRE(d.editCells(s, CellTool::Variable, 0, 0, {filled[1]}).has_value());
+  CHECK(d.lastChange().dropped.empty());
+  REQUIRE(d.endGroup().has_value());
+  toldOnce(d.lastChange());
+  // a later edit finds nothing left to drop
+  REQUIRE(d.editCells(s, CellTool::Erase, 0, 0, {filled[0]}).has_value());
+  CHECK(d.lastChange().dropped.empty());
+  REQUIRE(d.undo().has_value());
+  REQUIRE(d.undo().has_value());
+  CHECK(problem0(d).getNumberOfSavedSolutions() == had);
+
+  // a group that drops nothing tells nothing
+  REQUIRE(d.beginGroup("Nothing").has_value());
+  REQUIRE(d.endGroup().has_value());
+  CHECK(d.lastChange().dropped.empty());
+
+  // the shape deleted: its solutions go, told the same way
+  REQUIRE(d.deleteShape(s).has_value());
+  toldOnce(d.lastChange());
+  REQUIRE(d.undo().has_value());
+  CHECK(problem0(d).getNumberOfSavedSolutions() == had);
+
+  // a shape no problem uses: nothing dropped
+  const Id extra = d.createShape().value();
+  REQUIRE(d.editCells(extra, CellTool::Fixed, 0, 0, {{0, 0, 0}}).has_value());
+  CHECK(d.lastChange().dropped.empty());
+  REQUIRE(d.deleteShape(extra).has_value());
+  CHECK(d.lastChange().dropped.empty());
+}
+
 TEST_CASE("document: resize, one shape or all", "[app][document]") {
   Document d(GridKind::Bricks);
   const Id a = d.createShape(std::array<unsigned int, 3>{2, 2, 2}).value();

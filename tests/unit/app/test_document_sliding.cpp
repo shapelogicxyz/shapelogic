@@ -439,6 +439,14 @@ TEST_CASE("sliding document: the shape commands keep the marks in step", "[app][
     CHECK(marks(d, tray) == before);
     CHECK(d.lastChange().notice.empty());
     const test::DocState was = test::state(d);
+    // in a group (a stroke) the notice is told by its end, once, beside
+    // what the edits threw away (ChangeSet::dropped)
+    REQUIRE(d.beginGroup("Draw").has_value());
+    REQUIRE(d.editCells(b, CellTool::Fixed, 0, 0, {{0, 1, 0}}).has_value());
+    CHECK(d.lastChange().notice.empty());
+    REQUIRE(d.endGroup().has_value());
+    CHECK(d.lastChange().notice == "S2 changed shape: its start and goal were removed from B1.");
+    REQUIRE(d.undo().has_value());
     REQUIRE(d.editCells(b, CellTool::Fixed, 0, 0, {{0, 1, 0}}).has_value());
     CHECK(d.lastChange().notice ==
           "S2 changed shape: its start and goal were removed from B1.");

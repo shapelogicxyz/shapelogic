@@ -875,6 +875,31 @@ export type ChangeKind =
 /** ChangeKind's values, in the schema's order. */
 export const CHANGE_KIND_VALUES = ['shapes', 'colors', 'problems', 'solutions', 'notes', 'rodSets', 'tray'] as const satisfies readonly ChangeKind[];
 
+/** What an edit of shapes threw away of one problem's results (document.changed's dropped). */
+export interface DroppedResults {
+  problem: ProblemId;
+  /**
+   * Saved solutions removed.
+   * @minimum 0
+   */
+  solutions: number;
+  /**
+   * A solve started and not finished (paused, or saved so in the file) was reset: the next Solve
+   * starts anew.
+   */
+  paused: boolean;
+  /**
+   * That solve's time spent, in milliseconds (0 when not paused).
+   * @minimum 0
+   */
+  ms: number;
+  /**
+   * That sliding or stacking search's depth in moves; 0 when unknown or not paused.
+   * @minimum 0
+   */
+  depth: number;
+}
+
 /**
  * What an entry of document.changes is about: solutions the saved file does not have; what a solve
  * found beside them; a solve that runs, a paused search and what carries it on, or a saved search
@@ -5665,8 +5690,9 @@ export interface Methods {
   };
   /**
    * A disc's size (the disc list's size field, 1 to 100): the disc is made anew, a square of 2
-   * size + 1 cells one cell thick with its center empty, its color kept. Solutions stay, as the
-   * original kept them. One undo step.
+   * size + 1 cells one cell thick with its center empty, its color kept. The problems with the
+   * disc lose their solutions and paused solves, as with any shape edit (the original kept them).
+   * One undo step.
    * (stacking.json)
    */
   'stacking.setDiscSize': {
@@ -6195,9 +6221,20 @@ export interface Events {
       problems: ProblemId[];
       /**
        * What the change did beyond what was asked, to tell the user: a sliding piece whose new
-       * shape lost its starts and goals. Only when there is something to tell.
+       * shape lost its starts and goals. For a group (edit.begin, edit.end) told with edit.end's
+       * change, beside its dropped, never with the changes of the commands inside it (several, a
+       * line each). Only when there is something to tell.
        */
       notice?: string;
+      /**
+       * The results an edit of shapes threw away (an edit of a shape's cells, size or turn, a
+       * disc's size, a shape or a color deleted, the tray changed): each problem that lost saved
+       * solutions or an unfinished solve, once. Told when the undo step is whole: with the change
+       * of a command outside a group, and for a group (edit.begin, edit.end) summed with
+       * edit.end's change, never with the changes of the commands inside it; never with an undo or
+       * a redo. Undo gives them back. Only when there is something to tell.
+       */
+      dropped?: DroppedResults[];
     };
   };
   /**

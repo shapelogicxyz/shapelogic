@@ -173,3 +173,4 @@ keys work while the explorer has the keyboard focus.
 | Close the dialog or menu | `Esc` |
 | Save a rename or a number field | `Enter` (`Return` on a Mac) |
 | Toggle the focused switch | `Space` / `Enter` |
+| The previous / next question, in a dialog of several | `←` / `→` |

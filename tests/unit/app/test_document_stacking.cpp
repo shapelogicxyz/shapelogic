@@ -711,10 +711,10 @@ TEST_CASE("stacking document: a position becomes the start or the goal", "[app][
 
 // Which edits drop a problem's solutions: every edit of its start, goal or
 // board (a disc moved, placed or taken off, a board chosen, an emptied
-// stacking, a position saved) and new rules of its rod set; a disc's size
-// does not, as in the original (decision 0015, amended 2026-12-07: the
-// original kept them on a disc moved, placed or taken off and a board
-// chosen, a path for a start and goal the problem no longer had).
+// stacking, a position saved), new rules of its rod set and a disc's size
+// (decision 0015, amended 2026-12-07 and 2026-12-08: the original kept
+// them on a disc moved, placed or taken off, a board chosen and a disc's
+// size, a path for a start, goal or discs the problem no longer had).
 TEST_CASE("stacking document: an edit of the stacks or the board drops the solutions",
           "[app][stacking]") {
   const ScratchDir work("document_stacking");
@@ -737,9 +737,39 @@ TEST_CASE("stacking document: an edit of the stacks or the board drops the solut
   REQUIRE(saved(1) == 1);
   REQUIRE(state(0) == ProblemState::Solved);
 
-  REQUIRE(StackingEdits(d).setDiscSize(d.shapeIds()[2], 2).has_value());
-  CHECK(saved(0) == 1);
-  REQUIRE(d.undo().has_value());
+  // a disc's size: every problem with the disc loses its solution, as any
+  // edit of a shape does (shapeChanged), the change tells which (dropped)
+  // and undo gives them back byte for byte
+  {
+    const unsigned int disc = 2;
+    std::vector<Id> with;
+    for (unsigned int p = 0; p < 2; p++) {
+      if (d.puzzle().getProblem(p).usesShape(disc)) {
+        with.push_back(d.problemIds()[p]);
+      }
+    }
+    REQUIRE_FALSE(with.empty());
+    const test::DocState before = test::state(d);
+    REQUIRE(StackingEdits(d).setDiscSize(d.shapeIds()[disc], 2).has_value());
+    CHECK((d.lastChange().what & kChangeSolutions) != 0);
+    std::vector<Id> told;
+    for (const DroppedResults& r : d.lastChange().dropped) {
+      told.push_back(r.problem);
+      CHECK(r.solutions == 1);
+      CHECK_FALSE(r.paused);
+    }
+    CHECK(told == with);
+    for (unsigned int p = 0; p < 2; p++) {
+      const bool uses = d.puzzle().getProblem(p).usesShape(disc);
+      CHECK(saved(p) == (uses ? 0U : 1U));
+      CHECK(state(p) == (uses ? ProblemState::Unsolved : ProblemState::Solved));
+    }
+    REQUIRE(d.undo().has_value());
+    CHECK(d.lastChange().dropped.empty());
+    CHECK(test::state(d) == before);
+    CHECK(saved(0) == 1);
+    CHECK(saved(1) == 1);
+  }
 
   // each edit drops the edited problem's solution, leaves it unsolved and
   // says so (solutions changed); undo gives the solution back, byte for

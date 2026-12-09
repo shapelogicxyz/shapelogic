@@ -679,6 +679,43 @@ def undo_redo_and_groups(e):
     check(len(e.call("edit.history")["undo"]) == 1, "an empty group")
 
 
+@test
+def shape_edits_tell_dropped_results(e):
+    """An edit of a shape that throws a problem's solutions away says so
+    (document.changed's dropped), once a step: a group's with edit.end."""
+    p, box, d = domino_box(e, 2, 2, 2)
+    start = len(e.events)
+    e.call("solve.start", {"problem": p, "options": {"disassemble": True, "threads": 1}})
+    check(wait_state(e, p, ("finished", "error"), start) == "finished", "solved")
+    e.drain()
+    saved = e.call("problem.get", {"problem": p})["saved"]
+    check(saved > 0, f"solutions saved {saved}")
+    told = [{"problem": p, "solutions": saved, "paused": False, "ms": 0, "depth": 0}]
+    r = e.call("shape.setCells", {"shape": d, "tool": "variable", "cells": [[0, 0, 0]]})
+    ch = changed_event(e, r["revision"])
+    check(ch.get("dropped") == told and "solutions" in ch["what"], f"the edit's event {ch}")
+    r = e.call("edit.undo")
+    ch = changed_event(e, r["revision"])
+    check("dropped" not in ch, f"undo's event {ch}")
+    check(e.call("problem.get", {"problem": p})["saved"] == saved, "undo gave them back")
+    # a group: the commands inside tell nothing, edit.end tells it
+    e.call("edit.begin", {"label": "Draw"})
+    for c in ([0, 0, 0], [1, 0, 0]):
+        r = e.call("shape.setCells", {"shape": d, "tool": "variable", "cells": [c]})
+        ch = changed_event(e, r["revision"])
+        check("dropped" not in ch, f"an edit inside the group {ch}")
+    r = e.call("edit.end")
+    ch = changed_event(e, r["revision"])
+    check(ch.get("dropped") == told, f"edit.end's event {ch}")
+    # nothing left to drop: a later edit tells nothing
+    r = e.call("shape.setCells", {"shape": d, "tool": "fixed", "cells": [[0, 0, 0]]})
+    check("dropped" not in changed_event(e, r["revision"]), "nothing left")
+    # a shape no problem uses tells nothing either
+    spare = e.call("shape.create", {"size": [1, 1, 1]})["shape"]
+    r = e.call("shape.setCells", {"shape": spare, "tool": "fixed", "cells": [[0, 0, 0]]})
+    check("dropped" not in changed_event(e, r["revision"]), "a spare shape")
+
+
 # ---- shapes ------------------------------------------------------------------------------------
 
 @test

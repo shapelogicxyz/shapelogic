@@ -459,6 +459,11 @@ export const KEY_MAP: readonly KeyRow[] = [
   { group: 'Dialogs and menus', keys: 'Esc', does: 'Close the dialog or menu' },
   { group: 'Dialogs and menus', keys: 'Enter', does: 'Commit an inline rename or a number field' },
   { group: 'Dialogs and menus', keys: 'Space / Enter', does: 'Toggle the focused switch' },
+  {
+    group: 'Dialogs and menus',
+    keys: '← / →',
+    does: 'The previous / next question of a dialog of several',
+  },
 ];
 
 /** What a key press is made of (a KeyboardEvent has it). */

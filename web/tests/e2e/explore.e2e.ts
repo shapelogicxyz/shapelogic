@@ -27,6 +27,7 @@ import { SWEEP } from '../helpers/fixtures.ts';
 import {
   attr,
   BUILT,
+  continueDropped,
   counted,
   display,
   ENGINE,
@@ -707,6 +708,8 @@ test('the status window: its rows are shape.table’s on every grid; select and 
     );
     const history = await engineCall<{ undo: string[] }>(page, 'edit.history');
     expect(history.undo.at(-1) ?? history.undo[0]).toMatch(/Remove shapes/);
+    // the shapes removed were pieces of a solved problem: told once, for the group
+    await continueDropped(page);
     await page.keyboard.press('Escape');
     await expect(page.locator('#statusWin')).toHaveCount(0);
     await page.keyboard.press('Control+z');

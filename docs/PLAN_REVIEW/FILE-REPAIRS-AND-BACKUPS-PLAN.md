@@ -1,0 +1,427 @@
+# Plan: repairs on open, the version in the file, and save backups
+
+## Context
+
+Written on 2026-12-08 on main (at 2330008, with other sessions' changes to
+`core/shapelogic/app/document*.cpp`, `engine/events.cpp` and the API files
+uncommitted in the tree) for the user's requests. They follow a read of how
+a file that is old, new or from BurrTools opens and saves (the findings
+are summed up under "What happens today").
+
+The user's requests, item by item:
+
+1. Cleanup fixes made while a file opens (missing or duplicate uids, an
+   older layout) are saved at once, without asking.
+2. A problem's results at other tilts dropped on open (no tray) shows the
+   unsaved mark (the dot beside the file name, top right).
+3. A tray dropped on open (a shape does not fit it) shows the dot.
+4. A new View ▸ **Manage Save Files…**, beside Manage Cache and Autosave
+   Files: every time a puzzle file is written, a backup is kept in the
+   app's data folder. Every backup of a file is listed, with what changed
+   at that save, so the user can look at an earlier point or go back to it.
+   Backups are deleted 90 days after they were made.
+5. The file says the full version that wrote it (`version="2.4.0"`, not
+   `"2"`), so the app knows a file from a newer version and can say "this
+   file was made with x.y.z and will be changed". A file without one is
+   most likely from BurrTools.
+6. A BurrTools file overwritten by Save: covered by item 4 (its original is
+   kept as a backup).
+7. Restoring a saved game on the Play tab does not show the dot (the file's
+   data did not change, the game is only shown). Changing the game does.
+
+What the user decided when asked (2026-12-08):
+
+- **BurrTools files are not saved on open.** They are converted in memory
+  and show the dot at once. The first Save writes ShapeLogic's format over
+  the file, after a note that it is rewritten so (its original is in
+  Manage Save Files).
+- **A file from a newer ShapeLogic:** a notice when it opens, *and* a
+  question at its first save. It is never saved on open.
+- **Restore** in Manage Save Files opens the backup in the window as the
+  file, with the dot. Nothing is written until the user saves (and that
+  save makes a backup of its own).
+- **Rescue copies are not backups.** A backup is made each time the puzzle
+  file is written: Save, Save As, the cleanup save on open, and a Save
+  after Restore. The rescue copies stay in Manage Cache and Autosave Files.
+
+The choices in the code are Claude's (they are written below with their
+reasons), and the plan's stages are for single agents. Nothing is built by
+this plan.
+
+## What happens today
+
+Checked on 2026-12-08 against the dev engine (scripts in the session's
+scratch folder, now gone; the stages write their own tests).
+
+**Load.** `Document::open` → `io::loadPuzzle` → `parsePuzzle` →
+`readPuzzleElement` (`core/shapelogic/io/puzzle_file.cpp`) → the
+`Document` constructor (`core/shapelogic/app/document.cpp`). BurrTools
+files take the same path. It repairs as it reads:
+
+| Repair | Where | Kind (this plan) |
+|---|---|---|
+| A problem without a uid, with a duplicate or a malformed one, gets one (deterministic, FNV-1a; decision 0044). A problem paused before uids keeps 0 | `giveUids`, `puzzle_file_problem.cpp` | cleanup |
+| Sliding starts held as cell colors (BurrTools) become `<slideMarks>`, the colors go | `convertLegacyStarts` | conversion (BurrTools) |
+| Starts on the voxel (`start=`, older ShapeLogic) become the problem's marks | `adoptBoardMarks` | cleanup |
+| Pictures a shape names that the file does not have are dropped | `readPuzzleElement` | cleanup |
+| A tray on another grid than bricks is dropped | `readPuzzleElement` | **loss** |
+| A stacking puzzle without a board gets one | `readPuzzleElement` | cleanup |
+| `time` only: read as `timeMs`; an old paused slide's `slideLevelMs` padded; a `<pending>` without an assembly dropped; a `<play>` without counts read with -1; invalid `<otherTilts>` entries dropped | reader | cleanup |
+| The board and pieces refitted to the tray | `Document::adoptTray` (`document_tilted.cpp`) | cleanup |
+| The tray dropped when a shape does not fit it (the one open notice there is) | `adoptTray` | **loss** |
+| Sliding boards moved above the pieces | `boardsAbovePieces` (`document_sliding.cpp`) | cleanup |
+| A problem's other tilts cleared when there is no tray (after the base is taken, so the changes list names it) | the constructor | **loss** |
+
+Unknown data (a newer version's): attributes and children of `<puzzle>`,
+`<problem>`, `<solution>` and `<voxel>` are kept and written back (the
+`Keeper`, decision 0008); unknown attributes of `<gridType>`, `<tray>`, the
+`<shapes>`/`<colors>`/`<problems>` lists, `<result>` and parts, and unknown
+children inside those lists, are dropped without a word. A `version` other
+than 1 or 2, an unknown grid type or voxel type is refused (`parse_error`).
+The writer always writes `version="2"`.
+
+**Save.** A plain Save with nothing edited writes every repair (Save is
+never grayed out). A BurrTools file is overwritten in place, in
+ShapeLogic's format.
+
+**The dot.** `Document::dirty()` is `solveDirty_ || currentStamp() !=
+cleanStamp_`: from undo stamps, not from the content. Load repairs push no
+undo step, so every `.xmpuzzle` opens clean: no dot, no question on close.
+The changes list (decision 0057) compares with a base taken after the
+repairs, so it lists none of them, except the cleared other tilts, which it
+lists while the dot stays off: the list then cannot be opened (the dot is
+its button). Imports, `.slsolve` files, rescue copies and grid
+conversions open with the dot.
+
+**The Play tab (item 7).** `Document::playSaved` (`document_play.cpp`)
+compares the live game with the file's (`FileGame{textHash(text),
+moves}`). A v2.3 file's game read without counts (-1), restored and
+re-exported, likely hashes differently, so Restore shows the dot. Not yet
+shown by a test: stage D starts with one.
+
+## The design
+
+### The version in the file (item 5)
+
+The writer writes the release number of the build that saves:
+`<puzzle version="2.4.0">`. Older builds read `version` with `strtol`
+(`atoiOf`), which stops at the first dot, so v2.3 and earlier read it as
+2 and open the file as before. Nothing else in the file changes.
+
+- **The number written** is `versionString()` (`base/version.h`), which is
+  always `X.Y.Z` (`cmake/ProjectVersion.cmake`). A build without a tag
+  (`0.0.0`) writes `"2"`: an older build would refuse a 0. The core's
+  writer takes the number as an argument (a field of the writer's
+  options), never reads it itself (no global state in `core/`), so the
+  tests and the regression suite write a fixed one and stay byte for
+  byte.
+- **Reading.** `"1"` and `"2"` are a file without a version (below).
+  `X.Y.Z` is the version that wrote it. A number above this build's is a
+  newer file: it opens (no longer refused), with the notice and the
+  question of item 5. Only a `version` that is not a number is refused.
+- **Where the file came from** (`FileOrigin`, from the parse):
+  `current` (this version or an older one that wrote its version),
+  `newer` (a higher version), `olderShapeLogic` (no version, but marks only
+  ShapeLogic writes: a problem's `uid` (since v2.1), `timeMs`,
+  `slideMarks="problem"`, `<play>`, `<solverOptions>`, `<tray>`; stage A
+  fixes the list from the writer's history) and `burrTools` (no version,
+  none of those marks: BurrTools, or a ShapeLogic before v2.1, which wrote
+  what BurrTools writes).
+- **Consequence, written in the decision record:** the major number now
+  marks the format for older builds. A ShapeLogic 3.0.0 would write
+  `version="3.0.0"`, which every 2.x build refuses. Kept on purpose: it is
+  the one way a newer version can say a file is not for older ones (today
+  there is none). A 3.0 that does not break the format can keep writing a
+  major of 2 by a constant beside the writer.
+- The rescue copy and `.slsolve` write the same number (one writer).
+
+### The open report (items 1, 2, 3, 5)
+
+The parser and the `Document` constructor record what they repaired, in an
+`io::LoadReport` filled by `readPuzzleElement` and finished by the
+constructor (`Document::openReport()`): for each repair its kind (an enum,
+one value per row of the table above), a count where it has one, and its
+class:
+
+- **cleanup**: the data was missing or broken and is now what the file
+  should have held. Nothing the user made is lost.
+- **loss**: something the file holds is dropped (a tray, other tilts,
+  unknown data that is not kept).
+- **conversion**: a BurrTools layout written in ShapeLogic's.
+
+The parser also counts the unknown data it drops (the lists in "What
+happens today"), so a newer file says what a save would lose.
+
+The engine sends it with `document.open`'s reply and in the snapshot:
+`origin` (above), `fileVersion` (the string, or null), `repairs`
+(`{kind, cls, count, text}`, the text written by the engine like the
+changes list's), and `saveOnOpen` (a bool: the engine decides, the
+renderer follows).
+
+**What opening does then:**
+
+| Origin | Repairs | On open |
+|---|---|---|
+| current, olderShapeLogic | none | as today: clean, nothing written |
+| current, olderShapeLogic | cleanup only | `saveOnOpen`: the renderer saves at once through its usual save path (a backup is made), and flashes "Fixed and saved: …" |
+| any | a loss | the dot shows (not saved); the changes list names each loss: "Opened without its tray: a shape does not fit it. Save removes the tray from the file." |
+| burrTools | any | the dot shows; the list says "From BurrTools (or ShapeLogic before 2.1): Save rewrites the file in ShapeLogic's format"; the first Save says so once more (stage G) |
+| newer | any | the notice on open; the dot only for a loss; never saved on open; the first Save asks (stage G) |
+
+`saveOnOpen` is false for a rescue copy, an import, `openBytes` without a
+path, and any document that is not the file's own (`as`). When the save
+fails (a read-only file or folder, a locked file), the repairs stay in
+memory and the dot shows, with the error in the status line.
+
+**The dot for a loss.** A new flag beside `solveDirty_`, `openDirty_`, set
+by the constructor when the report has a loss or the origin is
+`burrTools`, cleared by `save`. Undo cannot clear it (nothing it did is on
+the undo stack). The base for the changes list is taken before the lossy
+repairs, as the other tilts' already is, and the list gets a new
+`ChangeKind::Opened` for the losses and the conversion, so the list and the
+dot always agree. A rescue copy keeps `openDirty_` through its record.
+
+### Save backups (items 4, 6)
+
+**Where.** In the app's data folder, beside the rescue copies and
+`cache-links.json`: `save-backups/`. The cache folder is not used: it can
+be moved and cleared, and holds searches, not files. One folder per file,
+named by a hash of the file's full path (`save-backups/<16 hex>/`), with:
+
+- `file.json`: the file's path and name.
+- for each backup, `<UTC time>-<n>.xmpuzzle`: the file's bytes as written
+  (gzip, as the engine wrote them), and beside it
+  `<UTC time>-<n>.json`: when, why (`save`, `saveAs`, `fixOnOpen`,
+  `before`: the file as it was before ShapeLogic first wrote over it), the
+  app's version, the size, a SHA-256 of the bytes, and **what changed**:
+  the changes list's entries (decision 0057) as the engine gave them just
+  before the save, and the open report's repairs for a fix on open.
+
+The change record is JSON, not a `.bin` as the user suggested: it is small,
+the main process and the dialog read it directly, and a person can read it.
+It is the changes list the app already works out, so a backup says what
+changed with the same words as the dot's list did.
+
+**When.** The renderer's save path (`web/src/renderer/shell/files.ts`,
+`Store.save`) does, for every write of a puzzle file:
+
+1. asks the engine for `document.changes` (the list against the last save);
+2. asks the main process to keep the file as it is now when it is not
+   already the newest backup of that path (its hash differs), as a
+   `before` backup: the first write over a BurrTools file, or over a file
+   changed outside the app, keeps the original;
+3. saves (`document.save`);
+4. asks the main process to back up the file just written, with the list
+   from step 1 and the reason.
+
+A backup that fails never stops the save: it is logged and the status line
+says so once. The main process copies only paths the window owns
+(`path-owners.ts`), never a path the renderer names alone. A write whose
+bytes equal the newest backup's makes no new backup.
+
+**The 90 days.** At each start, the main process deletes the backups made
+more than 90 days ago (by the time in their record, or the file's when the
+record is unreadable), and folders left empty. Anything else in
+`save-backups/` that is not a backup is left alone.
+
+**Manage Save Files.** View ▸ Manage Save Files…, under Manage Cache and
+Autosave Files, built like it (`web/src/renderer/shell/cache-files.ts` and
+`web/src/main/cache-files.ts`): on top the files, the newest saved first,
+each with its backups below it (newest first: when, why, the version, the
+size, the first line of what changed); below the list the selected
+backup's details: the full list of what changed, its file's path, and its
+actions:
+
+- **Restore**: opens the backup in this window as the file (the rescue
+  copies' `document.open` with `as` and `dirty`), with the dot; the
+  window's own document is asked about first, as Open asks. Saving it
+  writes it over the file, with a backup of what the file was.
+- **Open as Copy**: opens it in a new window, untitled.
+- **Delete** (asks), and **Delete All Backups of This File** (asks).
+- **Refresh** and the total size on the list's header.
+
+A backup whose file is gone still lists (its path in gray) and can be
+opened as a copy. The site's demo (no file system) has no backups: the
+menu item is not there.
+
+### Saved games on the Play tab (item 7)
+
+Restore gives the file's game back unchanged, so `playSaved` must answer
+true after it: the comparison of the live game with the file's is made on
+what the file holds, with counts the file does not know (-1) matched by
+any count, and the text compared as the file has it. A move played, undone
+or reset (anything that changes what the file would hold) shows the dot.
+Moving through the moves of a game shows the dot only when the file keeps
+the position (stage D checks what `<play>` writes).
+
+## Stages
+
+Each stage leaves its work ready to commit with its message (CLAUDE.md:
+no commits unless the user asks). Verification follows AGENTS.md
+"Finishing a piece of work", for what the stage changed only: never the
+whole e2e suite or `just gate` unless the user asks.
+
+### Stage 0: the worktree
+
+Make the worktree `/Users/colin/git/shapelogic/feature_file-repairs` with
+the branch `feature/file-repairs` from main. Before that, check `git
+status` on main: the other sessions' changes to `document*.cpp`,
+`events.cpp` and the API files must be committed (or this branch made after
+they are), since stages B and C change the same files. Build dev and
+release there.
+
+### Stage A: the version in the file (core)
+
+- `io::writePuzzle`, `savePuzzle` and the rescue and `.slsolve` writers take
+  the version to write (default `"2"` for callers that give none; the
+  `Document` gives `versionString()`, `"2"` for `0.0.0`).
+- The reader parses `version`: `1`, `2`, or `X.Y.Z`; refuses only a
+  non-number. `Puzzle` (or the load report) keeps the version read and the
+  `FileOrigin`; the ShapeLogic-only marks fixed from the writer's history
+  (git log of `puzzle_file*.cpp`), each with the version that began
+  writing it.
+- Tests (`tests/unit/io/test_puzzle_file.cpp`): every origin from a
+  fixture (a BurrTools file from `tests/data/`, a v1.8.1 one, one with
+  uids and no version, one at `2.4.0`, one at `9.0.0`); a v2.3-style read
+  of `version="2.4.0"` through `atoiOf` gives 2; the regression and
+  round-trip tests write a fixed version.
+- Decision 0058 (the version in the file, the major as the format mark,
+  the origins); `docs/ARCHITECTURE.md` io rules.
+
+### Stage B: the open report (core and engine)
+
+- `io::LoadReport` filled by `readPuzzleElement` (each repair of the
+  table, with counts, and the unknown data dropped, counted by the lists
+  that drop it) and by the `Document` constructor (`adoptTray`'s refit and
+  its giving up, `boardsAbovePieces`, the cleared other tilts);
+  `Document::openReport()`; `saveOnOpen()` by the rules above.
+- The engine: `origin`, `fileVersion`, `repairs` and `saveOnOpen` in
+  `document.open`'s reply and the snapshot (`engine/convert.cpp`, beside
+  `notice`); the texts there. `api/document.json`, `api/types.json`, a
+  contract call for each origin, `python3 api/gen_api_md.py`, `just
+  app-gen`.
+- Tests: each row of the table reports itself (unit tests on small XML);
+  a file with nothing to repair reports nothing; `saveOnOpen` for each
+  row of "What opening does then".
+
+### Stage C: the dot for a loss (core)
+
+- `openDirty_`, set and cleared as above, in `dirty()`; kept by a rescue
+  copy (its record) and by `markUnsaved`.
+- The base taken before every lossy repair (the tray's too, which
+  `adoptTray` drops before the base today), and `ChangeKind::Opened`
+  entries for each loss and for a BurrTools origin
+  (`unsaved_changes.cpp`); the list's texts.
+- Tests (`tests/unit/app/`): a tray that does not fit, other tilts without
+  a tray, a tray on hexagons, a BurrTools file: each `dirty()` at once and
+  listed; a save clears both; an undo does not clear it; a cleanup-only
+  file is clean. Decision 0057 amended.
+
+### Stage D: saved games (core, renderer if needed)
+
+- First a test that shows the bug: open a v2.3 file with a saved game
+  (counts unknown), restore it as the Play tab does, ask `playUnsaved`.
+- Fix `playSaved`'s comparison as in the design; a move played, undone,
+  Start Over, each `playUnsaved`; Restore alone not. Check what `<play>`
+  writes of the position, and say in the Done line whether moving through
+  the moves shows the dot.
+- The Play tab's e2e spec that covers Restore (find it under
+  `web/tests/e2e/`), run alone.
+
+### Stage E: the backup store (main process)
+
+- `web/src/main/save-backups.ts`, free of Electron (folders given), like
+  `cache-files.ts`: keep (with the `before` rule and the same-bytes rule),
+  list, read one, delete one, delete a file's, sweep (90 days).
+- `web/src/main/ipc/backups.ts` (the `sl:` channels, checked against
+  `path-owners.ts`), `web/src/engine/app-bridge.ts` types; the sweep at
+  start beside the cache sweep.
+- The renderer's save path (`files.ts`, `Store.save`): the four steps of
+  "When", for Save and Save As.
+- Unit tests in a temporary folder (`web/tests/unit/`): a save after a
+  change made outside keeps the `before`; equal bytes make none; the sweep
+  deletes at 90 days and keeps 89; a broken record is listed and swept by
+  the file's time; a failed backup does not fail the save.
+
+### Stage F: the cleanup save on open (renderer)
+
+- After `Store.openPath` (not a rescue copy, not an import), when the
+  snapshot says `saveOnOpen`: save through the save path (reason
+  `fixOnOpen`, the repairs as its change record), flash what was fixed;
+  on failure the dot and the error.
+- The dot after open for a loss or a BurrTools file comes from stage C.
+- An e2e spec (new, `open-repairs.e2e.ts`): an older file without uids
+  opens with no dot and is written at once (its uid on disk, one backup);
+  a file whose tray does not fit opens with the dot and is not written; a
+  BurrTools file opens with the dot and is not written.
+
+### Stage G: newer files and BurrTools files (renderer)
+
+- The notice when a newer file opens: "Made with ShapeLogic x.y.z, newer
+  than this version (a.b.c). What this version does not know may be
+  dropped when you save it." with the count of what would be dropped when
+  the report has one.
+- The question at the first save of a newer file: Save Anyway, Save As…,
+  Cancel. Asked once per document (Save As to another path does not ask).
+- The note at the first save of a BurrTools file: "This file is from
+  BurrTools (or an early ShapeLogic). Saving writes it in ShapeLogic's
+  format; BurrTools may not open it again. The original is kept in View ▸
+  Manage Save Files." Save, Save As…, Cancel.
+- Specs in `open-repairs.e2e.ts`.
+
+### Stage H: Manage Save Files (renderer)
+
+- The menu item (`web/src/main/menu.ts`, View, under Manage Cache and
+  Autosave Files), the command (`keys.ts` table if it gets a key: none
+  planned), the dialog `web/src/renderer/shell/save-files.ts` and its CSS,
+  as the design says; Restore through `document.open` with `as` and
+  `dirty`; Open as Copy in a new window.
+- An e2e spec (`save-files.e2e.ts`): two saves make two backups with their
+  changes; Restore opens the older one with the dot and Save makes a third;
+  Delete asks and deletes.
+- The user guide's page for the dialog (`site/`, beside the cache
+  manager's) and its screenshot (`just docs-screenshots` for that page);
+  `docs/webui-spec.md`.
+
+### Stage I: audit and finish
+
+- An audit by a fresh agent of stages A to H against this plan, and its
+  fixes as a commit of their own.
+- `docs/ARCHITECTURE.md` map lines for every new file, the rules changed
+  (io: the version; app: the open report and `openDirty_`; web main: the
+  backups); decisions 0058 and 0059 (save backups); `RELEASE_NOTES.md`
+  only at release.
+- `just test-all`, the contract tests, `just regress-text` (the CLI's
+  output: the version written must not show there), `just check` on the
+  changed files, `just app-check`, `just app-test`, and the e2e specs the
+  stages touched, each alone. Then this plan moves to
+  `docs/PLAN_FINISHED/`.
+
+## Status
+
+| Stage | What | State |
+|---|---|---|
+| 0 | worktree | not started |
+| A | version in the file | not started |
+| B | open report | not started |
+| C | dot for a loss | not started |
+| D | saved games | not started |
+| E | backup store | not started |
+| F | cleanup save on open | not started |
+| G | newer and BurrTools files | not started |
+| H | Manage Save Files | not started |
+| I | audit and finish | not started |
+
+D is independent of the rest and can be built first. F needs B, C and E
+(a file is written on open only once a backup is kept). G needs A and B.
+
+## Points left open
+
+None that need the user before building. Two are decided here and can be
+changed at review:
+
+- Backups have no size limit, only the 90 days; the dialog shows the
+  total. A file saved very often with many solutions could take a lot of
+  space within 90 days. A limit (for example the newest 50 per file) is a
+  small addition to stage E.
+- There is no setting to turn backups off.

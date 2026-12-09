@@ -62,8 +62,9 @@ class StackingEdits {
   /// their stacks fitted to the new count and lose their solutions.
   Result<void> setRodSetRules(Id rodSet, const stacking::RodSet& rules);
   /// A disc's size, 1 to 100 (the disc list's size; generateDisk: a new
-  /// square of (2 size + 1) cells, its color kept). Solutions stay, as in
-  /// the original (cb_DiskList).
+  /// square of (2 size + 1) cells, its color kept). The problems with the
+  /// disc lose their solutions and paused solves, as with any shape edit
+  /// (the original kept them, cb_DiskList).
   Result<void> setDiscSize(Id shape, unsigned int size);
   /// The board a problem stands on (Set Start/Goal Rods: cb_ShapeToResult's
   /// stacking branch); its stacks get the board's rods, and it loses its

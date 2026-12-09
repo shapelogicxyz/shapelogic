@@ -28,6 +28,7 @@ import { Store } from '../state/store.ts';
 import { View3D } from '../view3d/view.ts';
 import type { StoredState } from '../../engine/app-bridge.ts';
 import { dialogOpen, installDialogs, setLogViewer, tell } from './dialog.ts';
+import { installChangeNotices } from './dropped-notice.ts';
 import { Files } from './files.ts';
 import { Imports } from './imports.ts';
 import { openCacheFiles } from './cache-files.ts';
@@ -397,8 +398,11 @@ export function startApp(saved: StoredState = {}): {
   store.onError((e) => {
     reportError(e);
   });
-  // what a change or an opened file did beyond what was asked
+  // what an opened file changed
   store.onNotice(tell);
+  // what a change did beyond what was asked: the engine's words, and the
+  // solutions and paused solves an edit of shapes removed
+  installChangeNotices(store);
   onLayout(() => {
     updateStatus();
   });

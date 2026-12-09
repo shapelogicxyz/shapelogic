@@ -190,11 +190,15 @@ Result<void> Document::deleteShape(Id shape) {
     sliding::noteShapeRemoved(*puzzle_, *s);
   }
   // a problem that used the shape loses the solutions that place it
-  // (Problem::removeShape counts its list as changed): told as solutions
+  // (Problem::removeShape counts its list as changed): told as solutions,
+  // and what each lost as dropped
   std::vector<std::uint64_t> versions;
+  std::vector<DroppedResults> before;
   versions.reserve(puzzle_->getNumberOfProblems());
+  before.reserve(puzzle_->getNumberOfProblems());
   for (unsigned int i = 0; i < puzzle_->getNumberOfProblems(); i++) {
     versions.push_back(puzzle_->getProblem(i).solutionsVersion());
+    before.push_back(resultsOf(i));
   }
   puzzle_->removeShape(*s);
   ids_.shapes.erase(ids_.shapes.begin() + static_cast<std::ptrdiff_t>(*s));
@@ -205,6 +209,9 @@ Result<void> Document::deleteShape(Id shape) {
   }
   if (slidingPuzzle) {
     syncSliding();
+  }
+  for (unsigned int i = 0; i < puzzle_->getNumberOfProblems(); i++) {
+    noteDropped(before[i], i);
   }
   g.commit(kChangeShapes | kChangeProblems);
   return {};
