@@ -730,6 +730,11 @@ class Document {
   Result<void> solvePause(Id problem);
   /// Asks the run to pause at a save point (autosave).
   Result<void> solvePauseAtSavePoint(Id problem);
+  /// Asks a sliding run to pause at the end of the level its search is
+  /// making, or takes that back (solve.pauseAtLevelEnd;
+  /// SolveSession::pauseAtLevelEnd, whose refusals it passes on).
+  /// InvalidState when the problem has no run in memory.
+  Result<void> solvePauseAtLevelEnd(Id problem, bool on);
   /// Stops a solve under way (active or paused in memory) and throws it
   /// away: the results, the paused state and the saved position; waits
   /// for the run to end. Refused (InvalidState) when the problem has no

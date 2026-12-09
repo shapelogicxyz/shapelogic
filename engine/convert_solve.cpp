@@ -298,6 +298,33 @@ Json slidePhaseJson(const SolveProgress& g) {
               {"ms", g.slidePhaseMs}};
 }
 
+// The move a sliding run's slide search has under way: what a pause now
+// would lose of it and how long it has left (SolveProgress::slideMove).
+// Whether a pause could wait for its end, and is asked to, are the
+// progress's own slideCanWait and slidePauseAtEnd, told without a move too.
+Json slideMoveJson(const std::optional<SlideMove>& m) {
+  if (!m) {
+    return nullptr;
+  }
+  Json from = nullptr;
+  switch (m->leftFrom) {
+    case sliding::SlideLeftFrom::None: break;
+    case sliding::SlideLeftFrom::Progress: from = "progress"; break;
+    case sliding::SlideLeftFrom::Phase: from = "phase"; break;
+    case sliding::SlideLeftFrom::Growth: from = "growth"; break;
+  }
+  return Json{{"level", m->level},
+              {"runningMs", m->runningMs},
+              {"cut", m->cut},
+              {"lostMs", m->lostMs},
+              {"leftMs", m->leftMs && !from.is_null() ? Json(*m->leftMs) : Json(nullptr)},
+              {"leftFrom", m->leftMs ? std::move(from) : Json(nullptr)},
+              {"done", m->done},
+              {"total", m->total},
+              {"part", m->part},
+              {"parts", m->parts}};
+}
+
 }  // namespace
 
 Json prepareJson(const PrepareProgress& r) {
@@ -358,6 +385,10 @@ Json progressJson(const SolveProgress& g) {
                                           {"totalBytes", g.stopTotalBytes}}
                                    : Json(nullptr);
   j["atSavePoint"] = g.atSavePoint;
+  j["pausedAtLevelEnd"] = g.pausedAtLevelEnd;
+  j["slideCanWait"] = g.slideCanWait;
+  j["slidePauseAtEnd"] = g.slidePauseAtEnd;
+  j["slideMove"] = slideMoveJson(g.slideMove);
   j["slideForecast"] = slideForecastJson(g.slideLevelMs, g.slideLevelRunningMs);
   j["slidePickingUp"] = g.slidePickingUp;
   j["slidePickingUpMs"] = g.slidePickingUpMs;

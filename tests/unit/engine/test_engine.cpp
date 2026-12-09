@@ -22,6 +22,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <optional>
 #include <ostream>
 #include <set>
 #include <sstream>
@@ -567,6 +568,118 @@ TEST_CASE("engine: a stacking solve's events, polled while it runs, paused and c
   REQUIRE(page["rows"].size() == 1);
   CHECK(page["rows"][0]["moves"] == 343);
   CHECK(h.result("solve.status", {{"problem", p}})["savedSearch"].is_null());
+  CHECK_FALSE(h.engine.busy());
+}
+
+// solve.pauseAtLevelEnd asked and taken back between the polls while a
+// sliding run's search makes its levels, the owner's thread calling as the
+// search's threads read the wish
+// (docs/PLAN_REVIEW/SLIDE-RESUME-PAUSE-PLAN.md, step 2.2): taken back, the
+// run goes on as if it had never been asked; kept, it pauses at the end of
+// a level and says so. The tray of fifteen with a swap no sliding makes
+// searches on, level after level.
+TEST_CASE("engine: a pause at the level end asked and taken back between polls",
+          "[engine][pause][parallel]") {
+  const ScratchDir scratch("engine_level_end");
+  Harness h;
+  h.result("settings.set", {{"slideFolder", scratch.path().string()}});
+  const Json snap = h.result(
+      "document.open", {{"path", "tests/data/puzzles/sliding/slide_swapped_fifteen.xmpuzzle"}});
+  const std::string p = snap["problems"][0]["id"];
+  CHECK(h.errc("solve.pauseAtLevelEnd", {{"problem", p}, {"on", true}}) == "invalid_state");
+  h.result("solve.start", {{"problem", p}, {"options", {{"disassemble", true}, {"threads", 2}}}});
+
+  const auto status = [&] {
+    h.out.str("");
+    h.engine.poll();
+    return h.result("solve.status", {{"problem", p}});
+  };
+  // a run that paused at a level's end, carried on
+  unsigned int pausedThere = 0;
+  const auto carryOn = [&](const Json& st) {
+    CHECK(st["progress"]["pausedAtLevelEnd"] == true);
+    CHECK(st["progress"]["atSavePoint"] == false);
+    pausedThere++;
+    h.result("solve.continue", {{"problem", p}});
+  };
+  // taken, or refused because the run paused at a level's end in the moment
+  // before (no run is under way then)
+  const auto ask = [&](bool on) {
+    const Captured c = h.call("solve.pauseAtLevelEnd", {{"problem", p}, {"on", on}});
+    const Json& r = Harness::reply(c);
+    if (r.contains("error")) {
+      INFO(r.dump());
+      CHECK(r["error"]["data"]["errc"] == "invalid_state");
+      CHECK(h.result("solve.status", {{"problem", p}})["state"] == "paused");
+    }
+  };
+
+  // asked and taken back by turns, a poll between each two, while the run
+  // can wait (a level that ends while it is asked pauses the run there)
+  unsigned int asked = 0;
+  for (int i = 0; i < 600000 && asked < 100; i++) {
+    const Json st = status();
+    if (st["state"] == "paused") {
+      carryOn(st);
+      continue;
+    }
+    REQUIRE(st["state"] == "assembling");
+    if (st["progress"]["slideCanWait"] == true) {
+      ask(asked % 2 == 0);
+      asked++;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  REQUIRE(asked == 100);
+
+  // taken back last: once the run is seen searching with nothing asked, it
+  // goes two levels further and never pauses
+  std::optional<std::uint64_t> from;
+  std::uint64_t level = 0;
+  for (int i = 0; i < 600000; i++) {
+    const Json st = status();
+    if (st["state"] == "paused") {
+      // (only the level that ended before the taking back)
+      REQUIRE_FALSE(from);
+      carryOn(st);
+      continue;
+    }
+    REQUIRE(st["state"] == "assembling");
+    const Json& g = st["progress"];
+    if (g["stage"] == "search" && g["slidePauseAtEnd"] == false && g["slideMove"].is_object()) {
+      level = g["slideMove"]["level"].get<std::uint64_t>();
+      from = from.value_or(level);
+      if (level >= *from + 2) {
+        break;
+      }
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  REQUIRE(from);
+  REQUIRE(level >= *from + 2);
+
+  // asked and kept: the run pauses at the end of the level under way
+  h.result("solve.pauseAtLevelEnd", {{"problem", p}, {"on", true}});
+  Json st;
+  for (int i = 0; i < 600000; i++) {
+    st = status();
+    if (st["state"] != "assembling") {
+      break;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  REQUIRE(st["state"] == "paused");
+  CHECK(st["progress"]["pausedAtLevelEnd"] == true);
+  CHECK(st["progress"]["atSavePoint"] == false);
+  CHECK(st["progress"]["slideMove"].is_null());
+  CHECK(st["progress"]["slidePauseAtEnd"] == false);
+  // the level seen under way finished, or the one before it: between two
+  // moves the progress names the next, and the wish may land on the end of
+  // the move just made
+  CHECK(h.result("problem.get", {{"problem", p}})["searchDepth"].get<std::uint64_t>() + 1 >= level);
+  CHECK(h.errc("solve.pauseAtLevelEnd", {{"problem", p}, {"on", false}}) == "invalid_state");
+  INFO("paused at a level's end while asked by turns: " << pausedThere);
+  h.result("solve.abort", {{"problem", p}});
   CHECK_FALSE(h.engine.busy());
 }
 

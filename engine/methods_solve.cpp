@@ -3,6 +3,9 @@
 #include "convert.h"
 #include "engine.h"
 
+#include "shapelogic/model/sliding.h"
+#include "shapelogic/model/stacking.h"
+
 #include <optional>
 #include <utility>
 
@@ -75,6 +78,24 @@ Reply solveSavePoint(State& s, Params& p) {
                      "a stacking search saves itself: it has no save point (pause it instead)");
   }
   SLE_CHECK(s.document().solvePauseAtSavePoint(problem));
+  return Json::object();
+}
+
+// The pause at the end of the level a sliding run's search is making, or
+// that wish taken back: the search goes on and stops as the level ends,
+// saved, with nothing to search again (SolveSession::pauseAtLevelEnd).
+Reply solvePauseAtLevelEnd(State& s, Params& p) {
+  const app::Id problem = p.id("problem", IdKind::Problem);
+  const bool on = p.boolean("on");
+  SLE_CHECK(p.finish());
+  SLE_CHECK(s.document().problemIndex(problem));
+  // the puzzle's kind first: no run of another one could ever wait
+  const Puzzle& puzzle = s.document().puzzle();
+  if (!sliding::isSliding(puzzle) || stacking::isStacking(puzzle)) {
+    return coreError(Errc::Unsupported, "only a sliding search can pause at the end of its level");
+  }
+  SLE_CHECK(running(s, problem));
+  SLE_CHECK(s.document().solvePauseAtLevelEnd(problem, on));
   return Json::object();
 }
 
@@ -193,6 +214,7 @@ void addSolveMethods(MethodTable& t) {
   t["solve.continue"] = solveContinue;
   t["solve.pause"] = solvePause;
   t["solve.savePoint"] = solveSavePoint;
+  t["solve.pauseAtLevelEnd"] = solvePauseAtLevelEnd;
   t["solve.abort"] = solveAbort;
   t["solve.reset"] = solveReset;
   t["solve.status"] = solveStatus;

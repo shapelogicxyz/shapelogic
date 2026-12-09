@@ -234,6 +234,11 @@ void logCall(State& s, std::string_view method, const Json& params, const Reply&
   } else if (method == "solve.savePoint") {
     logLine(s, LogLevel::Info, "Save Point Requested",
             problemOf(s, params) + " (the crash recovery copy, or File > Save)");
+  } else if (method == "solve.pauseAtLevelEnd") {
+    const bool on = params.is_object() && params.contains("on") && params["on"].is_boolean() &&
+                    params["on"].get<bool>();
+    logLine(s, LogLevel::Info, on ? "Pause at End of Move Requested" : "Pause at End of Move Taken Back",
+            problemOf(s, params));
   } else if (method == "solve.abort") {
     logLine(s, LogLevel::Info, "Solve Aborted", problemOf(s, params));
   } else if (method == "solve.reset") {

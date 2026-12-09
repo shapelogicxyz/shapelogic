@@ -1601,6 +1601,20 @@ Result<void> Document::solvePauseAtSavePoint(Id problem) {
   return withSession(sessions_, problem, [](SolveSession& s) { s.pauseAtSavePoint(); });
 }
 
+Result<void> Document::solvePauseAtLevelEnd(Id problem, bool on) {
+  if (Result<unsigned int> p = problemIndex(problem); !p) {
+    return std::unexpected(p.error());
+  }
+  Result<void> answer;
+  if (Result<void> found = withSession(sessions_, problem, [&](SolveSession& s) {
+        answer = s.pauseAtLevelEnd(on);
+      });
+      !found) {
+    return found;
+  }
+  return answer;
+}
+
 Result<void> Document::solveAbort(Id problem, const std::string& stackingWorkDir) {
   const Result<unsigned int> p = problemIndex(problem);
   if (!p) {

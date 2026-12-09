@@ -903,6 +903,9 @@ TEST_CASE("change audit: every command tells what it changed", "[app][audit]") {
       {"solveResume", "a run: launched as solveStart is, which the case below audits"},
       {"solvePause", "asks a run to stop; the run's end tells (poll)"},
       {"solvePauseAtSavePoint", "asks a run to stop; the run's end tells (poll)"},
+      {"solvePauseAtLevelEnd",
+       "asks a sliding run to stop at its level's end, or takes that back; the run's end tells "
+       "(poll)"},
       {"solveAbort",
        "tells solutions and problems of its problem whatever it found: nothing worked out by "
        "hand (test_document_solving.cpp has its cases)"},
@@ -932,6 +935,7 @@ TEST_CASE("change audit: every command tells what it changed", "[app][audit]") {
       {"solveResume", "as solveStart: the solutions above the base's mark are the new ones"},
       {"solvePause", "changes nothing itself; the paused problem is compared as it stands"},
       {"solvePauseAtSavePoint", "changes nothing itself; as solvePause"},
+      {"solvePauseAtLevelEnd", "changes nothing itself; as solvePause"},
       {"solveAbort",
        "the problem as it leaves it is compared with the base's: results removed, or none "
        "(test_unsaved_changes.cpp)"},
