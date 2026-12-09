@@ -1048,7 +1048,7 @@ Precision is "about": the page rounds as `counterText` does
 - [x] Stage 1: the pause at the level end, the move's numbers and the last-block fix (core) (done 2026-12-09) — Opus 5.5 high (1.1), Fable 5.2 xhigh (1.2, 1.4), Fable 5.2 high (1.3), Opus 5.5 xhigh (1.5)
 - [x] Stage 2: engine and API — Opus 5.5, high (2.1, 2.2), medium (2.3) (done 2026-12-09)
 - [x] Audit A: stages 1 and 2 — Fable 5.2, a fresh agent, high (done 2026-12-09: go with fixes, fixed)
-- [ ] Stage 3: the Pause question in the app (web) — Opus 5.5, medium (3.1), high (3.2 to 3.5)
+- [x] Stage 3: the Pause question in the app (web) — Opus 5.5, medium (3.1), high (3.2 to 3.5) (done 2026-12-09)
 - [ ] Stage 4: Save never pauses a solve (core, engine, web) — Fable 5.2 xhigh (4.1, 4.2, 4.4), Opus 5.5 xhigh (4.3, 4.8), high (4.5 to 4.7)
 - [ ] Audit S: stage 4 — Fable 5.2, a fresh agent, xhigh
 - [ ] Stage 5: Close Now or at the End of the Move; quit; the long-search switch (web, main process) — Opus 5.5, high (5.1, 5.4), xhigh (5.2, 5.3, 5.5)
@@ -1561,6 +1561,53 @@ Abort while pending. Each spec run five times.
 the specs of `sliding.e2e.ts` that pause (found by grep, run alone).
 
 **Commit message.** `Solver: Pause asks whether to pause now or at the end of the move`
+
+Done (2026-12-09), in four commits (3.1 f08a1d4, 3.2 9156e1e, 3.3 and
+3.4 8889ab9, 3.5 after them):
+
+- **3.1** `move-end-text.ts` (DOM-free; 19 unit tests, close and quit
+  checked full or short over every mix of seven kinds of solve): the
+  ratios kept from step 1.3's check, 4x for `progress` and `phase`, 8x
+  for `growth` (`FLIP_RATIO`); "about", never a range (open point 8);
+  whole minutes from ten minutes up. The visited wait is `slidePhase`
+  `visited` with `slideMove.cut` true, the last merge `cut` false,
+  between two moves `made` or `part` 0. The short close form's words are
+  the draft's, for 5.1 to check.
+- **3.2** `move-end-question.ts` (`askMoveEnd`, `askPending`; Esc answers
+  the choice that does nothing) and `Workspace.pause` through `pauseStep`:
+  Pause Now holds the journal and pauses; Pause at End of Move holds it
+  and asks `solve.pauseAtLevelEnd`; while pending, Keep Searching takes
+  it back and releases the hold (`Autosave.release`). No answer acts once
+  the run stops; the question closes with its run; an `unsupported`
+  refusal is flashed and the hold released, `invalid_state` says the
+  solve has stopped; the end flashes `pausedFlash` of the run's last
+  depth, also after a reload. `SHAPELOGIC_PAUSE_ASK_SECONDS` →
+  `pauseAskAfter` (unpackaged builds). Left for stage 4: File ▸ Save
+  while a pause waits still pauses and carries the run on.
+- **3.3 and 3.4** while pending (`Workspace.pausePending`, false once
+  stopping): the note, the Pause tip, Activity and the status line
+  counted on each second, the Performance Analysis row; the stopping
+  text by the phase of the last `slideMove` told
+  (`SolveRecord.lastMove`), "can't be cut short" only in the last merge,
+  the carry-on wording written too. Abort, the run's other ends and a
+  reload needed no new code. Fixed: a run at the journal's save point
+  with a pause waiting was shown as saving, and the journal's flash said
+  "carries on" when nothing did.
+- **3.5** `web/tests/e2e/slide-pause.e2e.ts`, six tests on
+  `slide_swapped_fifteen` (two threads, 2 GB, the journal an hour away):
+  the question and Cancel; Pause at End of Move (every surface), paused
+  one move further, Continue searching nothing again; Pause Now cuts; the
+  pending question each way; Abort while pending; no question under the
+  minute or in a last merge; the default on each side of the ratio.
+  `#leftS[data-slide-move]` added for the tests. Not landable in e2e: the
+  visited wait (no fixture's visited merge outlasts its expansion; the
+  unit tests and the C++ `[pause]` case cover it), the exact threshold
+  and the brief stopping text (unit tests).
+
+Tests: `just app-check`; `just app-test` 1,247 tests, 88 s;
+`slide-pause.e2e.ts` 30 of 30 with `--repeat-each 5`, 211 s; the eight
+sliding specs that pause, alone, 20 s (run side by side, seven launches
+failed under load once and passed alone).
 
 ## Stage 4: Save never pauses a solve
 

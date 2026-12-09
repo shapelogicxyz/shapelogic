@@ -554,6 +554,10 @@ export class RunCard {
     leftCard.dataset.phase = r?.phase ?? 'none';
     // 1 while a pause waits for the end of the move (the e2e tests wait on it)
     leftCard.dataset.pauseWaits = waits ? '1' : '0';
+    // the move under way as this page last heard of it (the run's slideMove,
+    // JSON; null without one): what the Pause question reads, so that the
+    // e2e tests press Pause where a move is cut and read the question's side
+    leftCard.dataset.slideMove = JSON.stringify(r?.progress?.slideMove ?? null);
     leftCard.dataset.end = String(r?.endRevision ?? -1);
     leftCard.dataset.assemblies = c.assemblies === null ? '' : String(c.assemblies);
     leftCard.dataset.solutions = c.solutions === null ? '' : String(c.solutions);

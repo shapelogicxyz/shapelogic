@@ -116,6 +116,7 @@ not measured again). The gate's other tables below are still those of
 | Challenge rules parity, long | `cd web && CHALLENGE_PARITY_GAMES=200 npx vitest run tests/engine/challenge-parity.test.ts` | 354 s (5.9 min) † | on request: 200 games a board (10 in `just app-test`) of the challenge's TypeScript rules against the engine's; the time grows with the games |
 | End to end | `just app-e2e` | 150 s (2.5 min) | every Playwright spec, 166 tests, side by side |
 | End to end, timed | `just app-e2e-timed` | 6 s | the one perf test, alone |
+| The Pause question, end to end | `npx playwright test tests/e2e/slide-pause.e2e.ts` in `web/` (after `npm run build`) | 46 s (`--repeat-each 5`: 211 s) | 6 tests side by side on the fifteen with two tiles swapped, two threads each, each test 21 to 42 s (2026-12-09, SLIDE-RESUME-PAUSE-PLAN step 3.5): the question, Cancel, Pause at End of Move and Continue, the question while a pause waits, Abort while it waits, no question under the threshold or in a last merge, the default on each side of its ratio |
 | Packaged app build | `just app-dist --dir` | 11 s | builds the unpacked app (needed by the smoke test) |
 | Packaged app smoke | `just app-smoke` | 3 s | the packaged app starts and works |
 | Site | `just site-build` | 8 s | the site and guide build, link check, Help URLs, the tests that the demo and the challenge page are current and that the challenge's pages mark up their leaderboards and say what the plan says |
