@@ -11,6 +11,7 @@
 /// at its end.
 
 #include "shapelogic/base/assert.h"
+#include "shapelogic/base/cache_line.h"
 #include "shapelogic/base/fnv1a.h"
 #include "shapelogic/base/log_line.h"
 #include "shapelogic/base/save_cadence.h"
@@ -298,7 +299,7 @@ class LevelSearch {
     threads_ = std::max(
         1U, search_.threads != 0 ? std::min(search_.threads, pool_->cores()) : pool_->cores());
     for (unsigned int i = 0; i <= threads_; i++) {
-      movers_.push_back(std::make_unique<SlideMover<Key>>(s_));
+      movers_.push_back(CacheLineBox<SlideMover<Key>>::make(s_));
     }
     search_.memoryStates = std::max<std::uint64_t>(store_.budget() / (kLevelStateKeys * sizeof(Key)), 1);
     search_.depth = 0;
@@ -2028,11 +2029,11 @@ class LevelSearch {
     }
     const std::uint64_t cap =
         std::max<std::uint64_t>(kPiece * sizeof(Key), store_.budget() / 2 / (threads_ + 1));
-    std::vector<std::unique_ptr<RunBuilder<Key>>> back;
-    std::vector<std::unique_ptr<RunBuilder<Key>>> oneWay;
+    std::vector<std::unique_ptr<CacheLineBox<RunBuilder<Key>>>> back;
+    std::vector<std::unique_ptr<CacheLineBox<RunBuilder<Key>>>> oneWay;
     for (unsigned int i = 0; i <= threads_; i++) {
-      back.push_back(std::make_unique<RunBuilder<Key>>(store_, cap));
-      oneWay.push_back(std::make_unique<RunBuilder<Key>>(store_, cap));
+      back.push_back(CacheLineBox<RunBuilder<Key>>::make(store_, cap));
+      oneWay.push_back(CacheLineBox<RunBuilder<Key>>::make(store_, cap));
     }
     std::atomic<std::size_t> nextBlock{0};
     std::atomic<bool> hit{false};
@@ -2078,9 +2079,16 @@ class LevelSearch {
         }
         extraRunning.store(false);
       }
-      RunBuilder<Key>& b = *back[th];
-      RunBuilder<Key>& o = *oneWay[th];
-      SlideMover<Key>& mover = *movers_[th];
+      RunBuilder<Key>& b = back[th]->value;
+      RunBuilder<Key>& o = oneWay[th]->value;
+      SlideMover<Key>& mover = movers_[th]->value;
+      // (of a move told: this thread expands from here on, and the time it
+      // writes its runs in is told apart from the time it expands in)
+      if (SlideMoveTell* const told = move_; told != nullptr) {
+        told->joined();
+        b.onWrite = [told](bool on) { told->writing(on); };
+        o.onWrite = b.onWrite;
+      }
       typename Set::Reader reader(cur);
       std::vector<Key> keys;
       bool localFail = false;
@@ -2182,10 +2190,10 @@ class LevelSearch {
       return e;
     }
     for (unsigned int i = 0; i <= threads_; i++) {
-      for (SetPtr<Key>& r : back[i]->runs) {
+      for (SetPtr<Key>& r : back[i]->value.runs) {
         e.runs.push_back(std::move(r));
       }
-      for (SetPtr<Key>& r : oneWay[i]->runs) {
+      for (SetPtr<Key>& r : oneWay[i]->value.runs) {
         e.oneWay.push_back(std::move(r));
       }
     }
@@ -2488,14 +2496,14 @@ class LevelSearch {
     }
     const std::uint64_t cap =
         std::max<std::uint64_t>(kPiece * sizeof(Key), store_.budget() / 2 / (threads_ + 1));
-    std::vector<std::unique_ptr<RunBuilder<Key>>> drop;
+    std::vector<std::unique_ptr<CacheLineBox<RunBuilder<Key>>>> drop;
     for (unsigned int i = 0; i <= threads_; i++) {
-      drop.push_back(std::make_unique<RunBuilder<Key>>(store_, cap));
+      drop.push_back(CacheLineBox<RunBuilder<Key>>::make(store_, cap));
     }
     std::atomic<std::size_t> nextBlock{0};
     std::atomic<bool> failed{false};
     pool_->run(threads_, [&](unsigned int th) {
-      RunBuilder<Key>& out = *drop[th];
+      RunBuilder<Key>& out = drop[th]->value;
       std::vector<std::unique_ptr<typename Set::Reader>> readers;
       readers.reserve(in.size());
       for (const SetPtr<Key>& set : in) {
@@ -2575,7 +2583,7 @@ class LevelSearch {
     }
     Merge<Key> covered;
     for (unsigned int i = 0; i <= threads_; i++) {
-      for (SetPtr<Key>& r : drop[i]->runs) {
+      for (SetPtr<Key>& r : drop[i]->value.runs) {
         covered.inputs.push_back(std::move(r));
       }
     }
@@ -3714,9 +3722,10 @@ class LevelSearch {
     if (search_.depthProgress != nullptr) {
       search_.depthProgress->store(depthNow(), std::memory_order_relaxed);
     }
-    // the moves are told from here on (SlideMoveTell), with the depth
+    // the moves are told from here on (SlideMoveTell), with the depth; the
+    // same search carried on where it stood is told as it was
     if (search_.moveTell != nullptr) {
-      search_.moveTell->searching(true);
+      search_.moveTell->searching(true, depthNow(), searchKey_);
     }
     if (search_.onDepth) {
       search_.onDepth(depthNow());
@@ -4312,6 +4321,10 @@ class LevelSearch {
           return SlideOutcome::Stopped;
         }
       }
+      // (the search goes on: what is told from here is the next move)
+      if (search_.moveTell != nullptr) {
+        search_.moveTell->pastEnd();
+      }
       if (atMaxDepth()) {
         return SlideOutcome::Stopped;
       }
@@ -4381,7 +4394,7 @@ class LevelSearch {
       readFailed();
       return false;
     }
-    SlideMover<Key>& mover = *movers_[0];
+    SlideMover<Key>& mover = movers_[0]->value;
     std::vector<Key> cand;
     mover.moves(x, [&](Key raw, bool oneWay) {
       if (!oneWay || s_.loose || towardGoal) {
@@ -4433,7 +4446,7 @@ class LevelSearch {
     std::atomic<std::size_t> nextBlock{0};
     const std::size_t blocks = before->blocks();
     pool_->run(threads_, [&](unsigned int th) {
-      SlideMover<Key>& m = *movers_[th];
+      SlideMover<Key>& m = movers_[th]->value;
       typename Set::Reader r(*before);
       std::vector<Key> keys;
       for (;;) {
@@ -4608,7 +4621,7 @@ class LevelSearch {
     std::atomic<std::size_t> nextBlock{0};
     const std::size_t blocks = level.blocks();
     pool_->run(threads_, [&](unsigned int th) {
-      SlideMover<Key>& m = *movers_[th];
+      SlideMover<Key>& m = movers_[th]->value;
       typename Set::Reader r(level);
       std::vector<Key> keys;
       for (;;) {
@@ -4662,7 +4675,7 @@ class LevelSearch {
     const Key from = *best;
     // the goal it moves to: the first, in the order its moves are tried
     Key goalKey = 0;
-    const bool reaches = movers_[0]->moves(from, [&](Key raw, bool) {
+    const bool reaches = movers_[0]->value.moves(from, [&](Key raw, bool) {
       const Key canon = s_.canon(raw);
       if (!s_.isGoal(canon)) {
         return false;
@@ -4715,7 +4728,7 @@ class LevelSearch {
   SlideMoveTell* move_ = nullptr;
   // One mover per thread, and one more for the thread that merges the
   // visited sets while the others expand.
-  std::vector<std::unique_ptr<SlideMover<Key>>> movers_;
+  std::vector<std::unique_ptr<CacheLineBox<SlideMover<Key>>>> movers_;
   std::optional<Key> goal_;
   Side fwd_;
   Side bwd_;
@@ -5528,15 +5541,15 @@ Result<RecodedLevel> recodeLevel(const SlideSpace<From>& from, const SlideSpace<
   SetStore<To> store(runs, budget, 0, nullptr, options);
   const std::uint64_t cap =
       std::max<std::uint64_t>(kPiece * sizeof(To), budget / 2 / (threads + 1));
-  std::vector<std::unique_ptr<RunBuilder<To>>> builders;
+  std::vector<std::unique_ptr<CacheLineBox<RunBuilder<To>>>> builders;
   for (unsigned int i = 0; i <= threads; i++) {
-    builders.push_back(std::make_unique<RunBuilder<To>>(store, cap));
+    builders.push_back(CacheLineBox<RunBuilder<To>>::make(store, cap));
   }
   std::atomic<std::size_t> nextBlock{0};
   std::atomic<bool> failed{false};
   std::atomic<bool> unknown{false};
   pool.run(threads, [&](unsigned int th) {
-    RunBuilder<To>& b = *builders[th];
+    RunBuilder<To>& b = builders[th]->value;
     typename levels::KeySet<From>::Reader reader(source);
     std::vector<From> keys;
     std::array<int, CellModel::kMaxPieces> rows{};
@@ -5593,9 +5606,9 @@ Result<RecodedLevel> recodeLevel(const SlideSpace<From>& from, const SlideSpace<
                                                    : store.error);
   }
   Merge<To> m;
-  for (const std::unique_ptr<RunBuilder<To>>& b : builders) {
-    m.inputs.insert(m.inputs.end(), b->runs.begin(), b->runs.end());
-    b->runs.clear();
+  for (const std::unique_ptr<CacheLineBox<RunBuilder<To>>>& b : builders) {
+    m.inputs.insert(m.inputs.end(), b->value.runs.begin(), b->value.runs.end());
+    b->value.runs.clear();
   }
   m.kept = true;
   // (a pause ends it as an abort does: nothing made here is kept by a stop)

@@ -1571,37 +1571,74 @@ void SlidePartsProgress::begin(unsigned int ofSide, unsigned int which, unsigned
 
 void SlidePartsProgress::end() { parts.store(0, std::memory_order_release); }
 
-void SlideMoveTell::searching(bool on) {
+namespace {
+
+std::uint64_t msBetween(std::int64_t from, std::int64_t to) {
+  return static_cast<std::uint64_t>(std::max<std::int64_t>(to - from, 0));
+}
+
+}  // namespace
+
+void SlideMoveTell::searching(bool on, std::uint64_t depth, std::uint64_t search) {
   const std::lock_guard<std::mutex> lock(mutex_);
-  state_ = State{};
-  state_.searching = on;
+  State next;
+  next.searching = on;
+  if (on) {
+    // the same search carried on where it stood: its ends' last levels say
+    // what its next ones take
+    if (search == search_ && depth == state_.depth) {
+      next.split = state_.split;
+    }
+    next.depth = depth;
+    search_ = search;
+  } else {
+    next.split = state_.split;
+    next.depth = state_.depth;
+    next.began = state_.began;
+  }
+  state_ = next;
   lastTaken_ = false;
   hit_ = false;
-  began_ = 0;
   waitMs_ = 0;
+  passBegins(0);
+}
+
+void SlideMoveTell::forget() {
+  const std::lock_guard<std::mutex> lock(mutex_);
+  state_.split = {};
+}
+
+void SlideMoveTell::passBegins(std::int64_t now) {
+  state_.passSince = now;
+  state_.expandedAt = 0;
+  state_.mergeSince = 0;
+  state_.flushMs = 0;
+  lastTaken_ = false;
+  threads_ = 0;
+  writers_ = 0;
+  writeThreadMs_ = 0;
+  writeAt_ = now;
   done_.store(0, std::memory_order_relaxed);
 }
 
 void SlideMoveTell::begin(unsigned int ofSide, std::uint64_t level, bool visitedBeside) {
   const std::lock_guard<std::mutex> lock(mutex_);
-  began_ = slideClockMs();
+  state_.began = slideClockMs();
   state_.stage = SlideMoveStage::Expanding;
+  state_.made = false;
   state_.cut = true;
   state_.side = ofSide;
   state_.total = level;
   state_.pass = 1;
   state_.passes = 1;
-  state_.passSince = began_;
-  state_.expandedAt = 0;
-  state_.mergeSince = 0;
   state_.visitedWhole = !visitedBeside;
   state_.passesDone = 0;
   state_.doneExpandMs = 0;
+  state_.doneWriteMs = 0;
   state_.doneMergeMs = 0;
-  lastTaken_ = false;
   hit_ = false;
   waitMs_ = 0;
-  done_.store(0, std::memory_order_relaxed);
+  passBegins(state_.began);
 }
 
 void SlideMoveTell::pass(unsigned int which, unsigned int of) {
@@ -1612,11 +1649,38 @@ void SlideMoveTell::pass(unsigned int which, unsigned int of) {
   state_.cut = true;
   state_.pass = which;
   state_.passes = of;
-  state_.passSince = slideClockMs();
-  state_.expandedAt = 0;
-  state_.mergeSince = 0;
-  lastTaken_ = false;
-  done_.store(0, std::memory_order_relaxed);
+  passBegins(slideClockMs());
+}
+
+void SlideMoveTell::joined() {
+  const std::lock_guard<std::mutex> lock(mutex_);
+  threads_++;
+}
+
+void SlideMoveTell::accrue(std::int64_t now) {
+  const std::uint64_t span = msBetween(writeAt_, now);
+  if (state_.mergeSince != 0) {
+    // (the pass's merges have begun: no thread of it writes a run)
+  } else if (state_.expandedAt == 0) {
+    writeThreadMs_ += span * writers_;
+  } else if (writers_ > 0) {
+    state_.flushMs += span;
+  }
+  writeAt_ = std::max(writeAt_, now);
+}
+
+std::uint64_t SlideMoveTell::writeShare(std::uint64_t threadMs) const {
+  return threadMs / std::max(threads_, 1U);
+}
+
+void SlideMoveTell::writing(bool on) {
+  const std::lock_guard<std::mutex> lock(mutex_);
+  accrue(slideClockMs());
+  if (on) {
+    writers_++;
+  } else if (writers_ > 0) {
+    writers_--;
+  }
 }
 
 void SlideMoveTell::settle() {
@@ -1634,7 +1698,9 @@ void SlideMoveTell::tookLast() {
 void SlideMoveTell::expanded() {
   const std::lock_guard<std::mutex> lock(mutex_);
   if (state_.expandedAt == 0) {
-    state_.expandedAt = slideClockMs();
+    const std::int64_t now = slideClockMs();
+    accrue(now);
+    state_.expandedAt = now;
   }
   if (!state_.visitedWhole && state_.stage == SlideMoveStage::Expanding) {
     state_.stage = SlideMoveStage::Visited;
@@ -1655,7 +1721,9 @@ void SlideMoveTell::hitGoal() {
 
 void SlideMoveTell::merging() {
   const std::lock_guard<std::mutex> lock(mutex_);
-  state_.mergeSince = slideClockMs();
+  const std::int64_t now = slideClockMs();
+  accrue(now);
+  state_.mergeSince = now;
   if (state_.expandedAt == 0) {
     state_.expandedAt = state_.mergeSince;
   }
@@ -1670,13 +1738,19 @@ void SlideMoveTell::merging() {
 void SlideMoveTell::passDone() {
   const std::lock_guard<std::mutex> lock(mutex_);
   const std::int64_t now = slideClockMs();
-  const auto span = [](std::int64_t from, std::int64_t to) {
-    return static_cast<std::uint64_t>(std::max<std::int64_t>(to - from, 0));
-  };
+  // The pass's time to its merges: its expansion, of which the threads'
+  // writing is told apart; then, to the merges' start, what the threads
+  // still wrote, and the rest of it the wait for the merge into the visited
+  // sets, which is no part of the split.
+  const std::uint64_t expanding = msBetween(state_.passSince, state_.expandedAt);
+  const std::uint64_t written = std::min(writeShare(writeThreadMs_), expanding);
+  const std::uint64_t after = msBetween(state_.expandedAt, state_.mergeSince);
+  const std::uint64_t flushed = std::min(state_.flushMs, after);
   state_.passesDone++;
-  state_.doneExpandMs += span(state_.passSince, state_.expandedAt);
-  waitMs_ += span(state_.expandedAt, state_.mergeSince);
-  state_.doneMergeMs += span(state_.mergeSince, now);
+  state_.doneExpandMs += expanding - written;
+  state_.doneWriteMs += written + flushed;
+  waitMs_ += after - flushed;
+  state_.doneMergeMs += msBetween(state_.mergeSince, now);
 }
 
 void SlideMoveTell::goal() {
@@ -1687,19 +1761,28 @@ void SlideMoveTell::goal() {
 
 void SlideMoveTell::whole() {
   const std::lock_guard<std::mutex> lock(mutex_);
-  // the tail: everything of the move that was neither a pass's expansion,
-  // nor the wait for the merge into the visited sets, nor a pass's merges
-  // (what joins its parts, and what the level's end does with it)
-  const std::uint64_t all =
-      static_cast<std::uint64_t>(std::max<std::int64_t>(slideClockMs() - began_, 0));
-  const std::uint64_t apart = state_.doneExpandMs + waitMs_ + state_.doneMergeMs;
+  // the tail: everything of the move that was neither a pass's expansion or
+  // writing, nor the wait for the merge into the visited sets, nor a pass's
+  // merges (what joins its parts, and what the level's end does with it)
+  const std::uint64_t all = msBetween(state_.began, slideClockMs());
+  const std::uint64_t apart =
+      state_.doneExpandMs + state_.doneWriteMs + waitMs_ + state_.doneMergeMs;
   state_.split.at(state_.side == 0 ? 0 : 1) =
       SlideLevelSplit{.expandMs = state_.doneExpandMs,
                       .mergeMs = state_.doneMergeMs,
                       .passes = state_.passesDone,
-                      .tailMs = all - std::min(all, apart)};
+                      .tailMs = all - std::min(all, apart),
+                      .writeMs = state_.doneWriteMs,
+                      .level = state_.total};
   state_.stage = SlideMoveStage::None;
   state_.cut = false;
+  state_.made = true;
+  state_.depth++;
+}
+
+void SlideMoveTell::pastEnd() {
+  const std::lock_guard<std::mutex> lock(mutex_);
+  state_.made = false;
 }
 
 void SlideMoveTell::none() {
@@ -1712,6 +1795,17 @@ SlideMoveTell::State SlideMoveTell::snapshot() const {
   const std::lock_guard<std::mutex> lock(mutex_);
   State now = state_;
   now.done = std::min(done_.load(std::memory_order_relaxed), now.total);
+  // the pass's writing, with what is under way up to now
+  std::uint64_t threadMs = writeThreadMs_;
+  if (writers_ > 0 && state_.mergeSince == 0) {
+    const std::uint64_t span = msBetween(writeAt_, slideClockMs());
+    if (state_.expandedAt == 0) {
+      threadMs += span * writers_;
+    } else {
+      now.flushMs += span;
+    }
+  }
+  now.writeMs = writeShare(threadMs);
   return now;
 }
 

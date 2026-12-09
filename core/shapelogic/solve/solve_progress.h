@@ -40,16 +40,29 @@ enum class SolveStage : std::uint8_t {
   Other,
 };
 
-/// The move a sliding run's slide search has under way, or is about to
-/// make: what a pause now would lose of it, and how long it has left
-/// (SolveProgress::slideMove; the Solver's Pause question). Worked out by
-/// sliding::slideMoveEstimate from what the level search tells
+/// The move a sliding run's slide search has under way, has just made or
+/// is about to make: what a pause now would lose of it, and how long it has
+/// left (SolveProgress::slideMove; the Solver's Pause question). Worked out
+/// by sliding::slideMoveEstimate from what the level search tells
 /// (sliding::SlideMoveTell).
 struct SlideMove {
-  /// The move the search makes: the moves searched and one.
+  /// The move: the one under way; between two moves (part 0) the one just
+  /// made (`made`) until the search has gone past its end, then the one to
+  /// come. So a pause wished for the end of the level
+  /// (SolveSession::pauseAtLevelEnd) is taken at the end of this move,
+  /// whenever it is asked.
   std::uint64_t level = 0;
-  /// How long the move has run: since the move before ended
-  /// (SolveProgress::slideLevelRunningMs).
+  /// Between two moves: move `level` is made and whole, and the search is
+  /// at its end, not past it (it saves itself, writes sets to the disk,
+  /// waits for its offload folder; then it looks whether to stop there).
+  /// False while a move is under way, and once the search goes on to the
+  /// next.
+  bool made = false;
+  /// How long the move has run: since it began, 0 between two moves. The
+  /// move's own work: what the search does between two moves (its saves,
+  /// the sets written, the wait for the offload folder) is in no move's
+  /// (SolveProgress::slideLevelRunningMs counts from the end of the move
+  /// before, as the moves' times kept with the problem do).
   std::uint64_t runningMs = 0;
   /// Whether a pause now cuts the move short, to be searched again: not
   /// between two moves, and not once every block of the move's last pass is
@@ -60,7 +73,7 @@ struct SlideMove {
   std::uint64_t lostMs = 0;
   /// The time to the move's end, when the engine can tell, and what it was
   /// worked out from (None with none). The save after the move is not
-  /// counted.
+  /// counted. Never 0, and never told between two moves.
   std::optional<std::uint64_t> leftMs;
   sliding::SlideLeftFrom leftFrom = sliding::SlideLeftFrom::None;
   /// The arrangements of the level the pass under way has expanded, of the

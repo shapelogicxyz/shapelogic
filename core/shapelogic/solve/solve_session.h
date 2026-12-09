@@ -771,9 +771,11 @@ class SolveSession {
     /// short (SlideSearch::partsTell).
     sliding::SlidePartsProgress parts;
     /// The move the run's slide search has under way, and each end's last
-    /// whole level's split of its time, kept for this search in this run
-    /// alone (SlideSearch::moveTell): what SolveProgress::slideMove is
-    /// worked out from.
+    /// whole level's split of its time (SlideSearch::moveTell): what
+    /// SolveProgress::slideMove is worked out from. The splits outlive the
+    /// run: kept while the same search is carried on from the depth it
+    /// stood at (a run after a pause or a save point), forgotten when the
+    /// solve starts anew; never saved.
     sliding::SlideMoveTell move;
     /// The edge count of the run's slide search with a window of 4 levels
     /// or more (SlideSearch::windowEdgeTell). Cleared as a run begins.

@@ -1257,10 +1257,13 @@ struct SlideSpace {
 };
 
 // The moves out of an arrangement. Holds the scratch space for working them
-// out, so each thread has one of its own: on cache lines of its own too
-// (its members are written for every arrangement), as its arrays are.
+// out, so each thread has one of its own. Its arrays lie on cache lines of
+// their own; the mover itself (its members are written for every
+// arrangement) does where the threads of a search each have one, which are
+// made in a CacheLineBox. The class has no alignment of its own: a mover is
+// a local variable in many places (base/cache_line.h says why that matters).
 template <class Key>
-class alignas(kCacheLine) SlideMover {
+class SlideMover {
  public:
   explicit SlideMover(const SlideSpace<Key>& space)
       : s_(space),
@@ -1273,6 +1276,9 @@ class alignas(kCacheLine) SlideMover {
                                       (2 * space.trayD + 1))
                                 : 0,
                    0) {
+    // (a local variable in many places: see the class's comment)
+    static_assert(alignof(SlideMover) <= alignof(std::max_align_t),
+                  "a mover may be a local variable: no alignment beyond the platform's");
     for (unsigned int i = 0; i < s_.n; i++) {
       seen_[i].assign(s_.t[i].px.size(), 0);
     }

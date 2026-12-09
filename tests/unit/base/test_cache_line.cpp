@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Arrays on cache lines of their own (base/cache_line.h): what keeps one
-// search thread's scratch out of the lines another thread writes.
+// Arrays and single objects on cache lines of their own
+// (base/cache_line.h): what keeps one search thread's scratch out of the
+// lines another thread writes.
 #include "shapelogic/base/cache_line.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -9,8 +10,12 @@
 #include <cstdint>
 #include <memory>
 #include <set>
+#include <string>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
+using sl::CacheLineBox;
 using sl::CacheLineVector;
 using sl::kCacheLine;
 
@@ -79,4 +84,50 @@ TEST_CASE("cache line vectors: a vector like any other", "[base][cacheline]") {
     CHECK(reinterpret_cast<std::uintptr_t>(inner.data()) % kCacheLine == 0);
   }
   CHECK(reinterpret_cast<std::uintptr_t>(nested.data()) % kCacheLine == 0);
+}
+
+namespace {
+
+// What a search thread keeps beside its arrays: small, with no alignment of
+// its own, so it may be a local variable anywhere.
+struct Scratch {
+  Scratch(int first, std::string name) : first(first), name(std::move(name)) {}
+  int first;
+  std::string name;
+};
+
+}  // namespace
+
+TEST_CASE("cache line boxes: each object on lines of its own, made on the heap alone",
+          "[base][cacheline]") {
+  // the alignment is the box's, never the object's: an object aligned
+  // beyond the platform's own must not be a local variable (mingw-w64's
+  // GCC does not realign the stack for it)
+  static_assert(alignof(Scratch) <= alignof(std::max_align_t));
+  static_assert(alignof(CacheLineBox<Scratch>) == kCacheLine);
+  static_assert(sizeof(CacheLineBox<Scratch>) % kCacheLine == 0);
+  // no local, member or array element of the kind: only make() builds one
+  static_assert(!std::is_default_constructible_v<CacheLineBox<int>>);
+  static_assert(!std::is_constructible_v<CacheLineBox<int>, int>);
+  static_assert(!std::is_constructible_v<CacheLineBox<Scratch>, int, std::string>);
+  static_assert(!std::is_copy_constructible_v<CacheLineBox<Scratch>>);
+  static_assert(!std::is_move_constructible_v<CacheLineBox<Scratch>>);
+
+  // as a level search makes its threads' movers: one after the other
+  std::vector<std::unique_ptr<CacheLineBox<Scratch>>> boxes;
+  for (int i = 0; i < 64; i++) {
+    boxes.push_back(CacheLineBox<Scratch>::make(i, "thread " + std::to_string(i)));
+  }
+  std::set<std::uintptr_t> taken;
+  for (int i = 0; i < 64; i++) {
+    const CacheLineBox<Scratch>& box = *boxes[static_cast<std::size_t>(i)];
+    const auto first = reinterpret_cast<std::uintptr_t>(&box);
+    CHECK(first % kCacheLine == 0);
+    CHECK(reinterpret_cast<std::uintptr_t>(&box.value) == first);
+    for (std::uintptr_t a = first; a < first + sizeof(box); a += kCacheLine) {
+      CHECK(taken.insert(a / kCacheLine).second);
+    }
+    CHECK(box.value.first == i);
+    CHECK(box.value.name == "thread " + std::to_string(i));
+  }
 }

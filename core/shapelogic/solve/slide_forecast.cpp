@@ -123,29 +123,53 @@ std::uint64_t slideNextLevelMs(const std::vector<std::uint64_t>& levelMs) {
 
 SlideMoveEstimate slideMoveEstimate(const SlideMoveNow& now) {
   SlideMoveEstimate est;
-  est.cut = now.stage != SlideMoveStage::None && now.cut;
+  if (now.stage == SlideMoveStage::None) {
+    // between two moves: nothing to cut, and no move to tell the end of
+    return est;
+  }
+  est.cut = now.cut;
   est.lostMs = est.cut ? now.runningMs : 0;
 
   const unsigned int passes = std::max(now.passes, 1U);
   const double later = passes - std::clamp(now.pass, 1U, passes);
   const auto ms = [](std::uint64_t v) { return static_cast<double>(v); };
+  const SlideLevelSplit& split = now.same.passes != 0 ? now.same : now.other;
+  // (the pass's threads may still write what they hold: while it expands,
+  // and beside the wait for the merge into the visited sets)
+  const bool writing =
+      now.stage == SlideMoveStage::Expanding || now.stage == SlideMoveStage::Visited;
 
-  // One pass's expansion (every pass goes through the whole level), and
-  // what is left of this pass's.
+  // One pass's expansion (every pass goes through the whole level), the
+  // threads' writing apart.
   std::optional<double> expand;
-  double expandLeft = 0;
-  if (now.stage == SlideMoveStage::Expanding) {
+  if (now.stage != SlideMoveStage::Expanding || (now.total != 0 && now.done >= now.total)) {
+    expand = ms(now.expandMs);
+  } else {
     expand = wholeAtRate(now.done, now.total, now.expandMs, kMoveRateShare);
     if (!expand && now.passesDone > 0) {
       // (too early to tell: as long as the passes before it took)
       expand = std::max(ms(now.doneExpandMs) / now.passesDone, ms(now.expandMs));
     }
-    if (expand) {
-      expandLeft = *expand - ms(now.expandMs);
-    }
-  } else if (now.stage != SlideMoveStage::None) {
-    expand = ms(now.expandMs);
   }
+  // The pass's writing, whole: to its expansion as the passes done had it,
+  // or the last whole level; with neither, as this pass has it so far. Never
+  // less than is written already.
+  double write = ms(now.writeMs);
+  if (expand && writing) {
+    if (now.passesDone > 0 && now.doneExpandMs != 0) {
+      write = *expand * ms(now.doneWriteMs) / ms(now.doneExpandMs);
+    } else if (split.passes != 0 && split.expandMs != 0) {
+      write = *expand * ms(split.writeMs) / ms(split.expandMs);
+    } else if (now.expandMs != 0) {
+      write = *expand * ms(now.writeMs) / ms(now.expandMs);
+    }
+    write = std::max(write, ms(now.writeMs));
+  }
+  // What is left of this pass before its merges, and a later pass's whole.
+  const double expandLeft =
+      expand && writing ? std::max(*expand - ms(now.expandMs), 0.0) + (write - ms(now.writeMs))
+                        : 0.0;
+  const double passWhole = expand ? *expand + write : 0.0;
 
   // One pass's merges: as the passes done had them, or as the last whole
   // level's merges were against one expansion of it, a pass taking its
@@ -153,7 +177,6 @@ SlideMoveEstimate slideMoveEstimate(const SlideMoveNow& now) {
   // was against one expansion of it.
   std::optional<double> merge;
   double tail = 0;
-  const SlideLevelSplit& split = now.same.passes != 0 ? now.same : now.other;
   // (one expansion of this level against one of that)
   const std::optional<double> scale =
       expand && split.passes != 0 && split.expandMs != 0
@@ -186,20 +209,20 @@ SlideMoveEstimate slideMoveEstimate(const SlideMoveNow& now) {
         const std::optional<double> visited =
             wholeAtRate(now.visitedDone, now.visitedTotal, now.visitedMs, 0);
         if (!visited) {
-          atLeast = pass + later * *expand;
+          atLeast = pass + later * passWhole;
           break;
         }
         pass = std::max(pass, *visited - ms(now.visitedMs));
       }
-      atLeast = pass + later * *expand;
+      atLeast = pass + later * passWhole;
       if (merge) {
-        left = pass + *merge + later * (*expand + *merge) + tail;
+        left = pass + *merge + later * (passWhole + *merge) + tail;
         from = SlideLeftFrom::Progress;
       }
       break;
     }
     case SlideMoveStage::Visited: {
-      // (whole already: the expansion's last blocks are being flushed)
+      // (whole already: the expansion's last blocks are being written)
       const std::optional<double> visited =
           now.visitedDone >= now.visitedTotal
               ? ms(now.visitedMs)
@@ -207,10 +230,10 @@ SlideMoveEstimate slideMoveEstimate(const SlideMoveNow& now) {
       if (!visited || !expand) {
         break;
       }
-      const double wait = *visited - ms(now.visitedMs);
-      atLeast = wait + later * *expand;
+      const double wait = std::max(*visited - ms(now.visitedMs), expandLeft);
+      atLeast = wait + later * passWhole;
       if (merge) {
-        left = wait + *merge + later * (*expand + *merge) + tail;
+        left = wait + *merge + later * (passWhole + *merge) + tail;
         from = SlideLeftFrom::Phase;
       }
       break;
@@ -225,8 +248,8 @@ SlideMoveEstimate slideMoveEstimate(const SlideMoveNow& now) {
       // expansion, less the time these have run.
       const std::optional<double> atRate =
           wholeAtRate(now.phaseDone, now.phaseTotal, now.phaseMs, kMoveRateShare);
-      // (the passes to come expand as long as this one did)
-      const double expansions = later > 0 && expand ? later * *expand : 0.0;
+      // (the passes to come expand and write as long as this one did)
+      const double expansions = later * passWhole;
       atLeast = expansions;
       if (!merge) {
         if (atRate) {
@@ -250,9 +273,27 @@ SlideMoveEstimate slideMoveEstimate(const SlideMoveNow& now) {
       break;
     }
   }
-  if (!left && now.stage != SlideMoveStage::Goal && now.forecastMs > now.runningMs) {
-    left = std::max(ms(now.forecastMs - now.runningMs), atLeast);
-    from = SlideLeftFrom::Growth;
+  // A move under way is never told as having nothing left: where its parts
+  // come to no time (merges past the time they were given, their counts
+  // saying nothing), that basis does not know.
+  if (left && clampMs(*left) == 0) {
+    left.reset();
+    from = SlideLeftFrom::None;
+  }
+  if (!left && now.stage != SlideMoveStage::Goal) {
+    // What the moves before give the move: the last whole level's time by
+    // the sizes of the two levels (as many expansions as this one's
+    // passes), else the forecast's.
+    double whole = ms(now.forecastMs);
+    if (split.passes != 0 && split.level != 0 && now.total != 0) {
+      whole = ((ms(split.expandMs) + ms(split.writeMs)) / split.passes * passes +
+               ms(split.mergeMs) + ms(split.tailMs)) *
+              ms(now.total) / ms(split.level);
+    }
+    if (whole > ms(now.runningMs) && clampMs(whole - ms(now.runningMs)) != 0) {
+      left = std::max(whole - ms(now.runningMs), atLeast);
+      from = SlideLeftFrom::Growth;
+    }
   }
   if (left) {
     est.leftMs = clampMs(*left);

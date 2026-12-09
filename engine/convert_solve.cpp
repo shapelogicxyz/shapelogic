@@ -314,6 +314,7 @@ Json slideMoveJson(const std::optional<SlideMove>& m) {
     case sliding::SlideLeftFrom::Growth: from = "growth"; break;
   }
   return Json{{"level", m->level},
+              {"made", m->made},
               {"runningMs", m->runningMs},
               {"cut", m->cut},
               {"lostMs", m->lostMs},

@@ -84,8 +84,11 @@ enum class SlideLeftFrom : std::uint8_t {
   /// How far the part after the expansion has got: the merge into the
   /// visited sets, the pass's merges, or the pass for the goal.
   Phase,
-  /// How the moves' times grow (slideNextLevelMs), less the time the move
-  /// has run.
+  /// What the moves before it took, less the time the move has run: the
+  /// last whole level of the same end of the search (else the other's), by
+  /// the sizes of the two levels, where this session has timed one; else
+  /// what the forecast gives the move from how the moves' times grow
+  /// (slideNextLevelMs).
   Growth,
 };
 
@@ -97,17 +100,24 @@ inline constexpr std::uint64_t kMoveRateMs = 5000;
 inline constexpr std::uint64_t kMoveRateShare = 50;
 
 /// How the time of a whole level split: its expansions (every pass's
-/// together), its passes' merges (together), what followed its last pass to
-/// the level's end (the parts joined, the level written: the tail), and the
-/// passes it was made in; passes 0 for none known. The wait for the merge
-/// into the visited sets is in none of them (it is told by its own
-/// progress). Kept for each end's last level of a run, not saved
-/// (SlideMoveTell).
+/// together, the threads' writing not counted), the writing of what the
+/// expansions reached (the runs the threads write as their share of the
+/// memory fills and once the level is expanded: every pass's together), its
+/// passes' merges (together), what followed its last pass to the level's end
+/// (the parts joined, the level written: the tail), the passes it was made
+/// in (0 for none known), and the arrangements of the level expanded. The
+/// wait for the merge into the visited sets is in none of them (it is told
+/// by its own progress), nor is anything between two moves (the search saved,
+/// sets written, the wait for the offload folder). Kept for each end's last
+/// level of a search as long as the session carries that search on, across
+/// its runs; not saved (SlideMoveTell).
 struct SlideLevelSplit {
   std::uint64_t expandMs = 0;
   std::uint64_t mergeMs = 0;
   unsigned int passes = 0;
   std::uint64_t tailMs = 0;
+  std::uint64_t writeMs = 0;
+  std::uint64_t level = 0;
 };
 
 /// The move the level search has under way, as slideMoveEstimate takes it:
@@ -120,7 +130,9 @@ struct SlideMoveNow {
   /// not once every block of its last pass is taken and the merge into the
   /// visited sets beside it is whole, and not between two moves).
   bool cut = false;
-  /// How long the move has run: since the move before ended.
+  /// How long the move has run: since it began (the search's saves, the
+  /// sets written and the wait for the offload folder between two moves are
+  /// no part of it).
   std::uint64_t runningMs = 0;
   /// The pass under way, from 1, of how many the level is made in (1 of 1:
   /// made at once).
@@ -129,8 +141,12 @@ struct SlideMoveNow {
   /// The arrangements the pass under way has expanded, of the level's.
   std::uint64_t done = 0;
   std::uint64_t total = 0;
-  /// The pass's expansion: how long it has run (Expanding), or took.
+  /// The pass's expansion: how long it has run (Expanding), or took, the
+  /// threads' writing of their runs not counted; and that writing so far
+  /// (it goes on once the level is expanded, until the merges begin). Both
+  /// as time of the move: the threads' time over the threads.
   std::uint64_t expandMs = 0;
+  std::uint64_t writeMs = 0;
   /// The merge into the visited sets beside the move's first pass: the
   /// arrangements it has gone through of those it has to, and how long it
   /// has run (since the pass began). Total 0 with none, or once it is whole.
@@ -143,10 +159,11 @@ struct SlideMoveNow {
   std::uint64_t phaseDone = 0;
   std::uint64_t phaseTotal = 0;
   std::uint64_t phaseMs = 0;
-  /// The passes of this move done: how many, and how long their expansions
-  /// and their merges took together.
+  /// The passes of this move done: how many, and how long their expansions,
+  /// their writing and their merges took together.
   unsigned int passesDone = 0;
   std::uint64_t doneExpandMs = 0;
+  std::uint64_t doneWriteMs = 0;
   std::uint64_t doneMergeMs = 0;
   /// The split of the last whole level of the end the move expands, and of
   /// the other end's (the ends take turns).
@@ -165,31 +182,40 @@ struct SlideMoveEstimate {
   /// else 0.
   std::uint64_t lostMs = 0;
   /// The time to the move's end (the save after it not counted), when it
-  /// can be told, and what from.
+  /// can be told, and what from. Never 0: a move under way whose parts give
+  /// nothing more is not known.
   std::optional<std::uint64_t> leftMs;
   SlideLeftFrom leftFrom = SlideLeftFrom::None;
 };
 
-/// The estimate for the move under way. The time left is worked out from the
-/// first of these that gives every part of it:
-/// - Progress (while a pass expands): the pass's expansion left at its rate
-///   (or as long as an earlier pass of the level took); the merge into the
-///   visited sets beside it at its own rate, where that ends later; a later
-///   pass's expansion as long as this one's; each pass's merges as long as
-///   those of the passes done, or as the last whole level's merges were
-///   against its expansion (the same end's, else the other's); and what
+/// The estimate for the move under way; with none (between two moves)
+/// nothing is lost and nothing told. The time left is worked out from the
+/// first of these that gives every part of it, and more than nothing:
+/// - Progress (while a pass expands, and while its threads write what they
+///   hold once it is expanded): the pass's expansion left at its rate (or as
+///   long as an earlier pass of the level took), the threads' writing not
+///   counted in the rate; the writing left, the pass's whole writing being
+///   to its expansion as that of the passes done was, or the last whole
+///   level's (the same end's, else the other's; with neither, as this pass's
+///   so far); the merge into the visited sets beside it at its own rate,
+///   where that ends later; a later pass's expansion and writing as long as
+///   this one's; each pass's merges as long as those of the passes done, or
+///   as the last whole level's merges were against its expansion; and what
 ///   follows the last pass, as that level's tail was against its expansion.
 /// - Phase (the wait for the merge into the visited sets, a pass's merges,
 ///   the pass for the goal): the part's rest, then the passes after it as
-///   above. The wait and the goal's pass go at their own rate; the merges
-///   as long as those before them took (as above), less the time they have
-///   run, and no less than their own counts give (a merge in stages counts
-///   a stage only once it begins, so its rate alone tells too little).
-/// - Growth: what the forecast gives the move, less the time it has run,
+///   above. The wait and the goal's pass go at their own rate (the wait no
+///   shorter than the writing left beside it); the merges as long as those
+///   before them took (as above), less the time they have run, and no less
+///   than their own counts give (a merge in stages counts a stage only once
+///   it begins, so its rate alone tells too little).
+/// - Growth: what the moves before give the move, less the time it has run,
 ///   while that is above 0 (and never less than the parts Progress or Phase
-///   could tell).
-/// Otherwise it is not known: the first moves of a run, a move past its
-/// forecast before its counts say enough.
+///   could tell): the last whole level's time by the sizes of the two
+///   levels, else the forecast's.
+/// Otherwise it is not known: the first moves of a session, a move past
+/// what the moves before give it before its counts say enough, merges that
+/// have outrun the time they were given while their counts say nothing.
 [[nodiscard]] SlideMoveEstimate slideMoveEstimate(const SlideMoveNow& now);
 
 }  // namespace sl::sliding

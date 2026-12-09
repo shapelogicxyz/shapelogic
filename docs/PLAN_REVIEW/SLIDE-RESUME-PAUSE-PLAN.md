@@ -905,12 +905,15 @@ holds that solve, so this case comes mostly from older files and undo.)
   meanwhile wins, as today. Never resets a token: the session's flag is
   turned into the save point's request in `onSlideDepth`.
 - `SolveProgress.slideMove` (null unless a sliding run is on a level):
-  `level` (the move it makes, depth + 1), `runningMs`, `lostMs`, `leftMs`
-  (null when not known), `leftFrom` (`progress`, `phase`, `growth` or
-  null), `cut` (whether a pause now cuts it: false in the last merge),
-  `done` and `total` (the level's arrangements expanded in the pass under
-  way, out of the level's size), `part` and `parts`, `canWait`,
-  `pauseAtEnd`.
+  `level` (the move it makes, depth + 1; between two moves the move just
+  made while `made` is true, so a pause at the move's end asked or
+  waiting is always taken at the end of move `level`), `made`,
+  `runningMs` (the move's own work, since it began; 0 between two moves),
+  `lostMs`, `leftMs` (null when not known and between two moves; never
+  0), `leftFrom` (`progress`, `phase`, `growth` or null), `cut` (whether
+  a pause now cuts it: false in the last merge), `done` and `total` (the
+  level's arrangements expanded in the pass under way, out of the level's
+  size), `part` and `parts`, `canWait`, `pauseAtEnd`.
 - `SolveProgress.pausedAtLevelEnd`: the run paused at the level end asked
   for and for nothing else (then `atSavePoint` is false).
 - `SolveProgress.savePointMs` (stage 4): of an assembly run, the engine's
@@ -960,6 +963,16 @@ the level search's counts, unit-tested on made-up inputs:
   they can.
 - The save after the stop is not counted; the words say "then pauses and
   saves it".
+
+As built after Audit A (its findings 2 to 4, below): the pass's time is
+split between expanding and the threads' writing of what they reached
+(runs sorted and written, in the pass and after its last block), the
+writing estimated at the share of the expansion it had in the passes
+before or in the last whole level; each end's split of its last level
+outlives the run (one search, one depth; not saved); `growth` is that
+level's time scaled by the two levels' sizes where the engine has timed
+one, the forecast's time otherwise; nothing is told between two moves and
+0 never.
 
 Precision is "about": the page rounds as `counterText` does
 (`performance.ts`), and never shows seconds above ten minutes.
@@ -1034,7 +1047,7 @@ Precision is "about": the page rounds as `counterText` does
 - [x] Stage 0b: the worktree (`feature/slide-resume-pause`), from main — Opus 5.5, low (done 2026-12-09)
 - [x] Stage 1: the pause at the level end, the move's numbers and the last-block fix (core) (done 2026-12-09) — Opus 5.5 high (1.1), Fable 5.2 xhigh (1.2, 1.4), Fable 5.2 high (1.3), Opus 5.5 xhigh (1.5)
 - [x] Stage 2: engine and API — Opus 5.5, high (2.1, 2.2), medium (2.3) (done 2026-12-09)
-- [ ] Audit A: stages 1 and 2 — Fable 5.2, a fresh agent, high
+- [x] Audit A: stages 1 and 2 — Fable 5.2, a fresh agent, high (done 2026-12-09: go with fixes, fixed)
 - [ ] Stage 3: the Pause question in the app (web) — Opus 5.5, medium (3.1), high (3.2 to 3.5)
 - [ ] Stage 4: Save never pauses a solve (core, engine, web) — Fable 5.2 xhigh (4.1, 4.2, 4.4), Opus 5.5 xhigh (4.3, 4.8), high (4.5 to 4.7)
 - [ ] Audit S: stage 4 — Fable 5.2, a fresh agent, xhigh
@@ -1365,10 +1378,12 @@ where `slideMove` is null (a path's halves; stopping after the level end
 was taken). `slideMove` holds `level`, `runningMs`, `cut`, `lostMs`,
 `leftMs`, `leftFrom`, `done`, `total`, `part`, `parts`; `cut` and `part`
 are documented as the truth over `slidePhase`. Between two moves
-`slideMove.level` already names the next move, and a level-end pause
+`slideMove.level` already named the next move, and a level-end pause
 asked then may stop at the end of the move just made (found by the
-engine case): **the app's flash names the depth the run paused at, not
-the level shown when asked** (stage 3). The words of `solve.pause`,
+engine case); changed after Audit A (finding 4, below): `slideMove.made`,
+and `level` the move just made until the search is past its end, so
+"Pausing at the end of move `level`" is true when read. **The app's
+flash still names the depth the run paused at** (stage 3). The words of `solve.pause`,
 `solve.savePoint`, `stopKind`, `slideStop`, `atSavePoint` and
 `slidePhase` corrected. 2.3: `just app-gen`, `npm run record` (four
 sessions, none sliding, under the tool's neutral home), the demo's
@@ -1398,6 +1413,87 @@ plan's Behavior, not the writers' reports. It tries to:
    a fixture, or given where nothing is known;
 6. break a saved search's format or an earlier version's search.
 Go, no-go, or go with fixes; fixes by a new agent of the step's model.
+
+Verdict (2026-12-09): go with fixes. Nothing lost a level, nothing
+waited for ever, no race, no format change (a pause at the end of every
+move carried on to the end gives the solve never paused; the offload in
+flight, parts, the halves, many starts tried). Findings and what became
+of them:
+1. **Bug: a pause at the move's end asked while the search was already
+   stopping for the journal's save point was taken, then dropped** (the
+   run ended `atSavePoint`, the journal carried it on; the same between
+   two starts). Fixed by a new Fable 5.2 xhigh agent (commit 6dd7d5f): a
+   wish still kept when the run stops at a save point is taken there
+   (`takeLevelEndAtSavePoint`); `pausedAtLevelEnd` and its log line only
+   for a search saved as it stopped (`SlideSearch::savedAsStopped`).
+2. to 4. Fixed below.
+5. **No `slideMove` in a path's halves**, so no question there: accepted
+   (the halves are short beside the search); Pause pauses at once there.
+6. Nits: the API names (`slideCanWait`, `slidePauseAtEnd` top-level, as
+   stage 2 decided; stage 3 reads them so); a comment fixed with 1;
+   `PauseReason::Shutdown` waits for stage 5.
+
+Found on the way: step 2.2's engine case and the contract test assumed
+no state change between two calls under load (fixed, 36d7ec2), and
+`solve.status` read the progress before the state, so a run that paused
+between the two was told paused with running progress; the poll had the
+other order. The engine now tells both from one picture
+(`SolveProgress::state`, 936e6f3).
+
+Fixes to findings 2 to 4 (2026-12-09, a new agent; nothing saved changes):
+- **2, the estimate ran low** (`progress` 0.51 to 0.60 of the true time
+  left at the midpoint on 6 of 8 moves; `growth` 0.45 on the first move
+  after a Continue). The threads' writing of what they reached (runs
+  sorted and written, stalling the expansion mid-level or following its
+  last block) was in no part of the model, and each end's split was
+  dropped at every run. Now `RunBuilder::onWrite` tells the writing to
+  the tell (thread time over the threads while blocks are expanded, the
+  clock after the last), the estimate adds it at the share of the
+  expansion it had in the passes before or in the last whole level, the
+  splits outlive the run (one search, one depth; `forget` when Solve
+  starts anew), and `growth` is the same end's last whole level by the
+  two levels' sizes where the engine has timed one (so no autosave is in
+  it; the saved times, 0030, are as they were). Nothing is told between
+  two moves, and never 0.
+- **3, `lostMs` counted what a pause does not lose** (32.7 s told 9.8 s
+  into a move after an autosave). `slideMove.runningMs` and `lostMs` now
+  count from where the move began (`SlideMoveTell::begin`), as the log's
+  "cut short after" does; `slideForecast.runningMs` and the saved times
+  still count from the last level's end.
+- **4, between two moves `slideMove.level` named the next move** while a
+  pause was about to be taken at the end of the one just made. Now
+  `slideMove.made`, and `level` that move until the level search is past
+  the point where the pause is taken (`SlideMoveTell::pastEnd`).
+- The movers' alignment (commit 633b984): `SlideMover` and `RunBuilder`
+  carry no alignment of their own; the level search keeps each in a
+  `CacheLineBox`, which is made on the heap alone, so no object aligned
+  beyond the platform's own is ever a local variable (mingw-w64's GCC
+  does not realign the stack). slide_fuzz_03 with ten threads, the two
+  builds interleaved, ten rounds: 3.18 s before, 3.19 s after (medians);
+  through a session with a saved search, eight rounds: 3.22 and 3.21 s.
+
+The check again (`slide_swapped_fifteen`, the default options, release,
+10 threads, a pause at the move's end asked at 150 s and carried on; the
+estimate over the true time left):
+
+| Move | Seconds | At the midpoint | Ratio | |
+|---|---|---|---|---|
+| 55 | 10.8 | `progress` | 0.96 | |
+| 56 | 11.1 | `progress` | 0.95 | |
+| 57 | 20.1 | `progress` | 0.89 | |
+| 58 | 20.3 | `progress` | 0.99 | after 22.9 s between moves (an autosave) |
+| 59 | 38.7 | `progress` | 0.96 | |
+| 60 | 38.2 | `progress` | 0.79 | paused at its end |
+| 61 | 67.8 | `progress` | 0.91 | the first after Continue |
+| 62 | 68.3 | `progress` | 1.01 | after 17.6 s between moves |
+
+`growth` (a move's first 5 s): 0.90 to 0.98, the first move after
+Continue 0.98. `phase` (the last merges, from 70 to 75% of a move on,
+never at its midpoint here): 0.76 to 1.03 at three quarters, 0.40 to 1.08
+at nine tenths and 0.38 to 1.75 in the last seconds, 2.3 s off at most.
+No estimate of 0; 195 reports between two moves, none with a time left or
+a running time; `lostMs` 0.6 s as move 58 began, 22.9 s after move 57's end. The visited wait and
+the goal's pass stay unmeasured.
 
 ## Stage 3: the Pause question in the app (web)
 

@@ -214,20 +214,35 @@ struct SlidePartsProgress {
 /// (SlideSearch::moveTell; read on other threads while the search writes
 /// it): where the move stands, the level it expands and how far the pass
 /// under way has got through it, which pass of how many, whether a pause now
-/// would cut it short, when its parts began, and how each end's last whole
-/// level split its time between expanding, merging and what followed. From
+/// would cut it short, when it and its parts began, how long its threads
+/// have written what they reached, and how each end's last whole level split
+/// its time between expanding, writing, merging and what followed. From
 /// these slideMoveEstimate tells what a pause would lose and how long the
 /// move has left. Told by the search itself, of its own moves alone: the
 /// halves of a path tell nothing.
+///
+/// One of these outlives the runs of a search (the session's): each end's
+/// split is kept while the same search is carried on from the depth it
+/// stood at, so that the first move of a run is told as any other; a search
+/// that begins anywhere else, or another search, starts with none.
 class SlideMoveTell {
  public:
   /// What is told at one moment.
   struct State {
     /// The search is making levels: from its first word of its depth to
-    /// its end. Off, nothing else is told.
+    /// its end. Off, no move is told.
     bool searching = false;
     /// Where the move under way stands; None with none.
     SlideMoveStage stage = SlideMoveStage::None;
+    /// The moves the search has made (its two ends' levels together).
+    std::uint64_t depth = 0;
+    /// No move under way, and the last one made is whole (move `depth`)
+    /// while the search has not gone past its end: it saves itself, writes
+    /// sets, waits for its offload folder, and then looks whether to stop
+    /// there (the save point, where a pause wished for the level's end is
+    /// taken). False from there on (the next move is `depth` + 1), and
+    /// before the first move of a run.
+    bool made = false;
     /// A pause now would cut the move short, to be made again: from its
     /// start until every block of its last pass is taken and the merge into
     /// the visited sets beside it is whole, and through the pass for the
@@ -242,36 +257,55 @@ class SlideMoveTell {
     unsigned int pass = 0;
     unsigned int passes = 0;
     std::uint64_t done = 0;
-    /// The steady clock's milliseconds (slideClockMs) when the pass began,
-    /// when its last block was expanded (0 until then) and when its merges
-    /// began (0 until then).
+    /// The steady clock's milliseconds (slideClockMs) when the move began
+    /// (the one under way, or the last one begun since the search began to
+    /// make levels: 0 before its first), when the pass began, when its last
+    /// block was expanded (0 until then) and when its merges began (0 until
+    /// then).
+    std::int64_t began = 0;
     std::int64_t passSince = 0;
     std::int64_t expandedAt = 0;
     std::int64_t mergeSince = 0;
+    /// The pass's threads writing their runs: while it expanded, the time
+    /// they spent at it, over the threads (so the pass's time that was no
+    /// expanding; worked out as the state is read); and since its last
+    /// block was expanded, how long any of them has written.
+    std::uint64_t writeMs = 0;
+    std::uint64_t flushMs = 0;
     /// The merge into the visited sets beside the move is whole, or there
     /// is none.
     bool visitedWhole = true;
-    /// The passes of the move done, and how long their expansions and their
-    /// merges took together.
+    /// The passes of the move done, and how long their expansions (the
+    /// writing apart), their writing and their merges took together.
     unsigned int passesDone = 0;
     std::uint64_t doneExpandMs = 0;
+    std::uint64_t doneWriteMs = 0;
     std::uint64_t doneMergeMs = 0;
-    /// The split of each end's last whole level of this search in this run
-    /// (the start end's first; passes 0: none yet).
+    /// The split of each end's last whole level of this search (the start
+    /// end's first; passes 0: none yet).
     std::array<SlideLevelSplit, 2> split;
   };
 
-  /// The search begins to make levels (everything told before forgotten),
-  /// or has ended.
-  void searching(bool on);
+  /// The search `search` (its name among the saved searches) begins to
+  /// make levels, `depth` moves deep; or (off) has ended. Each end's split
+  /// is kept through the end, and from there on only by the same search at
+  /// the depth it was last told at; everything else told is forgotten.
+  void searching(bool on, std::uint64_t depth = 0, std::uint64_t search = 0);
+  /// The splits are forgotten: the solve starts anew.
+  void forget();
   /// A move begun: the level of `level` arrangements of end `ofSide`
   /// expanded, with a merge into the visited sets beside it or none.
   void begin(unsigned int ofSide, std::uint64_t level, bool visitedBeside);
   /// Pass `which` (from 1) of `of` begun.
   void pass(unsigned int which, unsigned int of);
+  /// A thread begins to expand in the pass (on that thread).
+  void joined();
   /// `n` arrangements more expanded in the pass (on the threads that
   /// expand).
   void count(std::uint64_t n) { done_.fetch_add(n, std::memory_order_relaxed); }
+  /// A thread of the pass begins to write a run of what it reached, or has
+  /// written it (on that thread).
+  void writing(bool on);
   /// The pass's last block was taken by a thread (on that thread).
   void tookLast();
   /// Every block of the pass is expanded (on the thread that expanded the
@@ -283,16 +317,19 @@ class SlideMoveTell {
   /// A move reaches the goal: the expansion ends, and the pass for the goal
   /// follows, which a pause cuts (on the thread that found it).
   void hitGoal();
-  /// The pass's expansion is flushed and its merges begin: a pause no
+  /// The pass's expansion is written and its merges begin: a pause no
   /// longer cuts the last pass.
   void merging();
   /// The pass's merges are done.
   void passDone();
   /// The pass for the goal begins.
   void goal();
-  /// The level is whole: its split is kept for its end, and no move is
-  /// under way.
+  /// The level is whole: the search is a move deeper, its split is kept for
+  /// its end, and no move is under way (State::made until pastEnd).
   void whole();
+  /// The search goes on past the end of the level made: what is told from
+  /// here is the next move.
+  void pastEnd();
   /// The move ended otherwise (stopped, failed): none is under way.
   void none();
   /// What is told now.
@@ -302,15 +339,30 @@ class SlideMoveTell {
   // A pause no longer cuts once the last pass's blocks are all taken and
   // the merge beside it is whole (under mutex_).
   void settle();
+  // The pass's writing counted up to `now`: while the pass expands the
+  // writing threads' time, after it the time any thread writes; and the
+  // threads' time as time of the pass, over its threads (under mutex_).
+  void accrue(std::int64_t now);
+  [[nodiscard]] std::uint64_t writeShare(std::uint64_t threadMs) const;
+  // A pass begins at `now`: none of its threads counted yet, nothing
+  // written (under mutex_).
+  void passBegins(std::int64_t now);
 
   mutable std::mutex mutex_;
   State state_;
-  /// Of the pass under way: its last block taken; of the move: a move to
-  /// the goal found, when it began, and its waits for the merge into the
+  /// The search told last (searching), for the splits kept.
+  std::uint64_t search_ = 0;
+  /// Of the pass under way: its last block taken, the threads that expand
+  /// in it, those writing a run now, the time the writing ones have spent
+  /// while it expanded (their sum) and when that was last counted; of the
+  /// move: a move to the goal found, and its waits for the merge into the
   /// visited sets so far.
   bool lastTaken_ = false;
+  unsigned int threads_ = 0;
+  unsigned int writers_ = 0;
+  std::uint64_t writeThreadMs_ = 0;
+  std::int64_t writeAt_ = 0;
   bool hit_ = false;
-  std::int64_t began_ = 0;
   std::uint64_t waitMs_ = 0;
   std::atomic<std::uint64_t> done_{0};
 };

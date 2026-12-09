@@ -686,10 +686,10 @@ TEST_CASE("engine: a pause at the level end asked and taken back between polls",
   CHECK(st["progress"]["atSavePoint"] == false);
   CHECK(st["progress"]["slideMove"].is_null());
   CHECK(st["progress"]["slidePauseAtEnd"] == false);
-  // the level seen under way finished, or the one before it: between two
-  // moves the progress names the next, and the wish may land on the end of
-  // the move just made
-  CHECK(h.result("problem.get", {{"problem", p}})["searchDepth"].get<std::uint64_t>() + 1 >= level);
+  // the move the progress named last finished: under way, to come or just
+  // made (the search not past its end), a pause wished for is taken at its
+  // end, or at a later move's where it ended before the wish
+  CHECK(h.result("problem.get", {{"problem", p}})["searchDepth"].get<std::uint64_t>() >= level);
   CHECK(h.errc("solve.pauseAtLevelEnd", {{"problem", p}, {"on", false}}) == "invalid_state");
   INFO("paused at a level's end while asked by turns: " << pausedThere);
   h.result("solve.abort", {{"problem", p}});

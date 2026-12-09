@@ -7,7 +7,6 @@
 /// (every level, run and merged set, in memory or in a file), the merges
 /// and RunBuilder; the state file, which slide_saved.cpp reads and writes.
 
-#include "shapelogic/base/cache_line.h"
 #include "shapelogic/base/error.h"
 #include "shapelogic/base/memory_share.h"
 #include "shapelogic/base/thread_pool.h"
@@ -885,10 +884,10 @@ inline constexpr std::uint64_t kDefaultMeetFrom = 1000000;
 inline constexpr std::uint64_t kNestedMeetFrom = 1;
 
 // A thread's builder of runs. Written for every arrangement the thread
-// emits, so it has cache lines of its own (base/cache_line.h): the threads'
-// builders are made one after the other, and would lie side by side.
+// emits, so the threads' builders, made one after the other, are each made
+// in a CacheLineBox (base/cache_line.h): cache lines of its own.
 template <class Key>
-class alignas(kCacheLine) RunBuilder {
+class RunBuilder {
  public:
   using Set = levels::KeySet<Key>;
 
@@ -908,6 +907,11 @@ class alignas(kCacheLine) RunBuilder {
   bool finishAll() { return settle() && flush(); }
 
   std::vector<SetPtr<Key>> runs;
+
+  // Told as the builder begins to write a run (true) and once it is written
+  // (false), on the thread that emits: the time a thread spends there is no
+  // time it expands in (SlideMoveTell::writing).
+  std::function<void(bool)> onWrite;
 
  private:
   // Sorts the raw keys into a piece; merges the pieces into a run when they
@@ -930,6 +934,18 @@ class alignas(kCacheLine) RunBuilder {
     if (pieces_.empty()) {
       return true;
     }
+    if (onWrite) {
+      onWrite(true);
+    }
+    const bool ok = write();
+    if (onWrite) {
+      onWrite(false);
+    }
+    return ok;
+  }
+
+  // The pieces merged into a run and written.
+  bool write() {
     std::uint64_t keys = 0;
     for (const std::vector<Key>& p : pieces_) {
       keys += p.size();

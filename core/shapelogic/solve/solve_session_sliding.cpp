@@ -241,6 +241,9 @@ void SolveSession::resetSlideRun(Mode mode) {
   // must not say that every arrangement was searched. Only a start that
   // waits to be searched again (a search out of disk) is taken off.
   if (mode != Mode::Resume) {
+    // (the solve starts anew: what its searches' levels took says nothing
+    // of the ones to come)
+    slide_.move.forget();
     slide_.startsCut = 0;
     slide_.startsMet = 0;
     slide_.metMoves = 0;
@@ -466,7 +469,8 @@ namespace {
 // The move under way as the estimate takes it (sliding::slideMoveEstimate):
 // what the level search tells of it (`move`), the part of it that visits
 // nothing and the moves' times as the progress has them already (`p`), at
-// `clock` (sliding::slideClockMs).
+// `clock` (sliding::slideClockMs). The move's time is its own, from where it
+// began: what the search does between two moves is no work of a move.
 sliding::SlideMoveNow slideMoveNow(const sliding::SlideMoveTell::State& move,
                                    const sliding::SlidePhaseProgress& phase,
                                    const SolveProgress& p, std::int64_t clock) {
@@ -476,17 +480,26 @@ sliding::SlideMoveNow slideMoveNow(const sliding::SlideMoveTell::State& move,
   };
   sliding::SlideMoveNow now;
   now.stage = move.stage;
-  now.cut = move.cut;
-  now.runningMs = p.slideLevelRunningMs;
-  now.forecastMs = sliding::slideNextLevelMs(p.slideLevelMs);
   if (move.stage == SlideMoveStage::None) {
     return now;
   }
+  now.cut = move.cut;
+  // (a move begins after the one before it ended: never longer than the
+  // time since then, which the progress read a moment earlier on a clock
+  // of its own)
+  now.runningMs = std::min(span(move.began, clock), p.slideLevelRunningMs);
+  now.forecastMs = sliding::slideNextLevelMs(p.slideLevelMs);
   now.pass = move.pass;
   now.passes = move.passes;
   now.done = move.done;
   now.total = move.total;
-  now.expandMs = span(move.passSince, move.expandedAt != 0 ? move.expandedAt : clock);
+  // the pass's expansion, the threads' writing of their runs apart: what
+  // they wrote while it expanded, and since
+  const std::uint64_t expanding =
+      span(move.passSince, move.expandedAt != 0 ? move.expandedAt : clock);
+  const std::uint64_t written = std::min(move.writeMs, expanding);
+  now.expandMs = expanding - written;
+  now.writeMs = written + move.flushMs;
   if (!move.visitedWhole) {
     // the merge beside the move's first pass, which began with it
     now.visitedTotal = phase.visitedTotal.load(std::memory_order_relaxed);
@@ -508,6 +521,7 @@ sliding::SlideMoveNow slideMoveNow(const sliding::SlideMoveTell::State& move,
   }
   now.passesDone = move.passesDone;
   now.doneExpandMs = move.doneExpandMs;
+  now.doneWriteMs = move.doneWriteMs;
   now.doneMergeMs = move.doneMergeMs;
   const std::size_t side = move.side == 0 ? 0 : 1;
   now.same = move.split.at(side);
@@ -543,14 +557,18 @@ void SolveSession::slidingProgress(SolveProgress& p, SolveState st, bool stoppin
     }
   }
   // The move under way, while the search makes levels and times them: what
-  // a pause now would lose of it, and how long it has left.
+  // a pause now would lose of it, and how long it has left. Between two
+  // moves: the one just made until the search is past its end (where a
+  // pause wished for the level's end is taken), then the one to come.
   if (const sliding::SlideMoveTell::State move = slide_.move.snapshot();
       isActive(st) && timing && move.searching) {
-    const sliding::SlideMoveEstimate est = sliding::slideMoveEstimate(
-        slideMoveNow(move, slide_.phase, p, sliding::slideClockMs()));
+    const sliding::SlideMoveNow now =
+        slideMoveNow(move, slide_.phase, p, sliding::slideClockMs());
+    const sliding::SlideMoveEstimate est = sliding::slideMoveEstimate(now);
     SlideMove m;
-    m.level = p.slideLevelMs.size() + 1;
-    m.runningMs = p.slideLevelRunningMs;
+    m.made = move.stage == sliding::SlideMoveStage::None && move.made;
+    m.level = m.made ? move.depth : move.depth + 1;
+    m.runningMs = now.runningMs;
     m.cut = est.cut;
     m.lostMs = est.lostMs;
     m.leftMs = est.leftMs;
@@ -990,24 +1008,16 @@ void SolveSession::logSlidePause(const sliding::SlideSearch& search) {
     return;
   }
   // how long the move had run when the pause was asked for (the search has
-  // saved itself since, which is no work on the move)
+  // saved itself since, which is no work on the move): the move's own time,
+  // from where it began, as the progress told it (SlideMove::lostMs)
   std::string after;
-  {
-    const std::lock_guard<std::mutex> lock(resultsMutex_);
-    if (slide_.levelTiming) {
-      using std::chrono::duration_cast;
-      const std::int64_t began =
-          duration_cast<std::chrono::nanoseconds>(slide_.levelStart.time_since_epoch()).count();
-      std::int64_t asked = pauseAskedNs_.load(std::memory_order_acquire);
-      if (asked == 0) {
-        asked = duration_cast<std::chrono::nanoseconds>(
-                    std::chrono::steady_clock::now().time_since_epoch())
-                    .count();
-      }
-      after = " after " +
-              spanWords(static_cast<std::uint64_t>(std::max<std::int64_t>(asked - began, 0)) /
-                        1000000);
+  if (const std::int64_t began = slide_.move.snapshot().began; began != 0) {
+    std::int64_t asked = pauseAskedNs_.load(std::memory_order_acquire) / 1000000;
+    if (asked == 0) {
+      asked = sliding::slideClockMs();
     }
+    after =
+        " after " + spanWords(static_cast<std::uint64_t>(std::max<std::int64_t>(asked - began, 0)));
   }
   addLog(LogLevel::Info, "Paused: move " + std::to_string(search.depth + 1) + " cut short" + why +
                              after + ", to be searched again at Continue.");

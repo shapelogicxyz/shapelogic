@@ -2686,23 +2686,41 @@ export interface SolveProgress {
   /**
    * A sliding run whose slide search is making levels and timing them: the move under way (the
    * API's level), what solve.pause now would lose of it, and how long it has left (the Solver's
-   * Pause question). Null with no run active, on other grids, while the run prepares or finds its
-   * next start, while it takes a saved search up (slidePickingUp), and in the halves of a path
-   * (slideHalf), whose moves are not timed. Whether a pause could wait for the move's end, and is
-   * asked to, are slideCanWait and slidePauseAtEnd, told with or without a move. cut and part, not
-   * slidePhase, say where the move stands: slidePhase tells a later part's expansion as merging.
+   * Pause question); between two moves (part 0: the search saves itself, writes sets to the disk,
+   * waits for its offload folder) the move just made, then the one to come, with nothing to lose
+   * and no time left told. Null with no run active, on other grids, while the run prepares or
+   * finds its next start, while it takes a saved search up (slidePickingUp), in the halves of a
+   * path (slideHalf), whose moves are not timed, and once the search has stopped making levels
+   * (stage stopping while it saves itself: searchDepth is the move it stopped at the end of).
+   * Whether a pause could wait for the move's end, and is asked to, are slideCanWait and
+   * slidePauseAtEnd, told with or without a move; a pause at the level end (solve.pauseAtLevelEnd)
+   * asked or waiting now is taken at the end of move 'level', whatever the move's state. cut and
+   * part, not slidePhase, say where the move stands: slidePhase tells a later part's expansion as
+   * merging.
    */
   slideMove: {
     /**
-     * The move the search makes: the moves it has searched and one (slideForecast's depth and
-     * one). Between two moves (part 0) it is the next move, not begun yet: a pause at the level
-     * end asked then may stop at the end of the move just made, before this one begins.
+     * The move: the one under way (the moves the search has made and one). Between two moves (part
+     * 0) it is the move just made (made true) until the search has gone past that move's end,
+     * where a pause at the level end is taken; from there on, and before the first move of a run,
+     * the move to come (made false), not begun yet. So 'the pause waits for the end of move level'
+     * is true whenever it is read.
      * @minimum 1
      */
     level: number;
     /**
-     * How long the move has run: since the move before it ended, or since the run took its saved
-     * search up (slideForecast.runningMs).
+     * Between two moves: move 'level' is made and whole, and the search is at its end, not past
+     * it: it saves itself, writes sets to the disk or waits for its offload folder (slidePhase
+     * says which), and then stops there if a pause at the level end or a save point is asked.
+     * False while a move is under way, once the search has gone on (the next move to come), and
+     * before the first move of a run.
+     */
+    made: boolean;
+    /**
+     * How long the move has run: since it began, its own work alone. 0 between two moves: what the
+     * search does there (its saves, the sets written to the disk, the wait for the offload folder)
+     * is no part of any move's time here. slideForecast.runningMs is another count: since the move
+     * before ended, as the moves' times in slideForecast.levelMs are counted, so it includes that.
      * @minimum 0
      */
     runningMs: number;
@@ -2716,22 +2734,29 @@ export interface SolveProgress {
      */
     cut: boolean;
     /**
-     * The work solve.pause now throws away: runningMs when it cuts, else 0.
+     * The work solve.pause now throws away: runningMs when it cuts, else 0. The move's own work:
+     * no save, write or offload wait before the move is counted as lost.
      * @minimum 0
      */
     lostMs: number;
     /**
      * The engine's estimate of the time to the move's end, the save after it not counted: an
-     * estimate, not a bound. Null when it cannot tell: the first moves of a run, a move past its
-     * forecast before its counts say enough.
-     * @minimum 0
+     * estimate, not a bound. Never 0. Null when it cannot tell: between two moves, the first moves
+     * the engine times of a search (after the document is opened, or the solve started anew; a run
+     * after a pause or a save point keeps what the runs before learned), a move past what the
+     * moves before give it before its counts say enough, and merges that have outrun the time they
+     * were given.
+     * @minimum 1
      */
     leftMs: number | null;
     /**
      * What leftMs was worked out from: progress (how far the part under way has expanded the
-     * level), phase (how far the wait for the merge into the visited sets, a part's merges or the
-     * goal's pass have got), growth (the forecast's time for the move, from how the moves' times
-     * grow, less runningMs: the roughest). Null with leftMs null.
+     * level, with the writing of what it reached and the merges after it as the moves before had
+     * them), phase (how far the wait for the merge into the visited sets, a part's merges or the
+     * goal's pass have got), growth (what the moves before give the move, less runningMs: the time
+     * of the last move of the same end of the search by the sizes of the two moves' levels, where
+     * the engine has timed one; else the forecast's time for the move, from how the moves' times
+     * grow. The roughest; told in a move's first seconds). Null with leftMs null.
      */
     leftFrom: 'progress' | 'phase' | 'growth' | null;
     /**

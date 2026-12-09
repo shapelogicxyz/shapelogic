@@ -26,6 +26,14 @@
 // runs it; and the session's progress has the move (SolveProgress::
 // slideMove): its level, how far the pass under way is, which part of how
 // many, what a pause would lose.
+//
+// And audit A's cases (the plan's "Audit A: stages 1 and 2"): a pause at the
+// end of every move, carried on each time, and the pause asked and taken
+// back beside save points, both to the solve's end; what the progress
+// names between two moves (the move a pause at its end stops at); the
+// move's time as its own work, not what the search does between two moves;
+// and each end's split of its last level kept for the same search across
+// the session's runs.
 #include "shapelogic/base/error.h"
 #include "shapelogic/base/log_line.h"
 #include "shapelogic/base/solve_state.h"
@@ -2414,9 +2422,19 @@ namespace {
 // under way is one of the level's.
 void checkMoveShape(const SlideMove& m) {
   CHECK(m.leftMs.has_value() == (m.leftFrom != SlideLeftFrom::None));
+  // (never "nothing left" of a move under way)
+  CHECK((!m.leftMs.has_value() || *m.leftMs > 0));
   CHECK(m.lostMs == (m.cut ? m.runningMs : 0));
   CHECK(m.done <= m.total);
   CHECK(m.part <= m.parts);
+  // between two moves nothing runs, and no time to a move's end is told
+  if (m.part == 0) {
+    CHECK(m.runningMs == 0);
+    CHECK_FALSE(m.cut);
+    CHECK_FALSE(m.leftMs.has_value());
+  } else {
+    CHECK_FALSE(m.made);
+  }
 }
 
 // The run paused by a pause asked while its move was told as one a pause
@@ -2489,23 +2507,25 @@ TEST_CASE("sliding pause: the progress tells the move under way and what a pause
     REQUIRE(asked.load());
     CHECK(settled.load());
 
-    // between two moves: the move to come, nothing of it done, nothing a
-    // pause would cut
+    // between two moves: before the search's first, the move to come; as a
+    // move ends (the search not past its end yet), that move, made. Nothing
+    // under way: no time run, nothing a pause would cut, no time left told
     REQUIRE(between.size() == depth + 2);
     for (const auto& [d, p] : between) {
       INFO("as the search was " << d << " moves deep");
       REQUIRE(p.slideMove.has_value());
       const SlideMove& m = *p.slideMove;
       checkMoveShape(m);
-      CHECK(m.level == d + 1);
-      CHECK(m.runningMs == p.slideLevelRunningMs);
+      CHECK(m.made == (d != 0));
+      CHECK(m.level == (d != 0 ? d : 1));
+      CHECK(m.runningMs == 0);
       CHECK_FALSE(m.cut);
       CHECK(m.lostMs == 0);
       CHECK(m.done == 0);
       CHECK(m.total == 0);
       CHECK(m.part == 0);
       CHECK(m.parts == 0);
-      CHECK((m.leftFrom == SlideLeftFrom::None || m.leftFrom == SlideLeftFrom::Growth));
+      CHECK(m.leftFrom == SlideLeftFrom::None);
       CHECK(m.canWait == p.slideCanWait);
       CHECK_FALSE(m.pauseAtEnd);
     }
@@ -2519,7 +2539,10 @@ TEST_CASE("sliding pause: the progress tells the move under way and what a pause
       const SlideMove& m = *first.slideMove;
       checkMoveShape(m);
       CHECK(m.level == depth + 1);
-      CHECK(m.runningMs == first.slideLevelRunningMs);
+      CHECK_FALSE(m.made);
+      // (the move's own time: counted from where it began, not from the
+      // end of the move before as the times kept with the problem are)
+      CHECK(m.runningMs <= first.slideLevelRunningMs);
       CHECK(m.cut);
       CHECK(m.lostMs == m.runningMs);
       CHECK(m.total == ref.expands(depth));
@@ -2674,4 +2697,570 @@ TEST_CASE("sliding pause: the progress tells the move under way and what a pause
     checkPausedNow(run, depth, false);
     carryOn(run, dir);
   }
+}
+
+// ---------------------------------------------------------------------------
+// Audit A's cases (the plan's "Audit A: stages 1 and 2").
+
+namespace {
+
+// What a solve came to.
+struct SolveEnd {
+  unsigned int moves = 0;
+  std::vector<int> places;
+  std::uint64_t searched = 0;
+};
+
+SolveEnd solveEnd(const Puzzle& puz) {
+  const Problem& pr = puz.getProblem(0);
+  REQUIRE(pr.getNumberOfSavedSolutions() == 1);
+  const Separation* path = pr.getSavedSolution(0).getDisassembly();
+  REQUIRE(path != nullptr);
+  return SolveEnd{path->getMoves(), placesAlong(*path), pr.getSearched()};
+}
+
+// The solve of the cases' board never paused.
+SolveEnd neverPaused(const SolveOptions& o) {
+  Puzzle puz = pauseBoard().puz;
+  SolveSession s(puz, puz.getProblem(0), o);
+  SolveSessionTestAccess::onSearch(s, [](SlideSearch& search) { search.memoryLevelBytes = 1; });
+  REQUIRE(s.start().has_value());
+  s.wait();
+  REQUIRE(s.state() == SolveState::Finished);
+  return solveEnd(puz);
+}
+
+}  // namespace
+
+// A pause for the end of the move in every run, each run carried on, to the
+// solve's end: every run gets exactly one move further and says it paused
+// at the move's end, and the solve ends with the path and the count of a
+// solve never paused. Made at once, in parts, and with the old levels moved
+// to an offload folder after every level.
+TEST_CASE("sliding pause: paused at the end of every move and carried on, the solve loses nothing",
+          "[solve][sliding][session][pause][parallel][slow]") {
+  const ScratchDir scratch("slidepauseeverymove");
+  const std::filesystem::path dir = scratch.path() / "work";
+  const std::filesystem::path off = scratch.path() / "off";
+  unsigned int parts = 1;
+  bool offload = false;
+  bool slowCopies = false;
+  SECTION("made at once") {}
+  SECTION("made in two parts") { parts = 2; }
+  SECTION("with an offload folder, the old levels moved after every level") { offload = true; }
+  SECTION("with an offload folder, its copies under way as the search stops") {
+    offload = true;
+    slowCopies = true;
+  }
+  SolveOptions o = pauseSolve(dir, parts, 2);
+  const SolveOptions plain = pauseSolve(scratch.path() / "ref", parts, 2);
+  if (offload) {
+    // (the search never makes the folder itself: a share that is gone)
+    std::filesystem::create_directories(off);
+    o.sliding.offload.dir = off.string();
+    o.sliding.offload.sameDiskOk = true;
+    o.sliding.offload.pace = slowCopies ? OffloadPace::Free : OffloadPace::EachLevel;
+    // (a slow link: a copy is under way at most of the stops)
+    o.sliding.offload.bytesPerSecond = slowCopies ? 200000 : 0;
+  }
+  const SolveEnd ref = neverPaused(plain);
+
+  Puzzle puz = pauseBoard().puz;
+  SolveSession s(puz, puz.getProblem(0), o);
+  std::atomic<bool> askedThisRun{false};
+  std::atomic<bool> took{false};
+  SolveSessionTestAccess::onSearch(s, [&](SlideSearch& search) {
+    search.memoryLevelBytes = 1;
+    search.onDepth = [&, told = search.onDepth](std::uint64_t depth) {
+      told(depth);
+      if (!askedThisRun.exchange(true)) {
+        took.store(s.pauseAtLevelEnd(true).has_value());
+      }
+    };
+  });
+  std::uint64_t depth = 0;
+  unsigned int runs = 0;
+  // the most files the offload folder held as a run ended paused
+  std::size_t offloaded = 0;
+  for (;;) {
+    askedThisRun.store(false);
+    took.store(false);
+    REQUIRE((runs == 0 ? s.start() : s.resume()).has_value());
+    s.wait();
+    runs++;
+    REQUIRE(runs < 40);
+    INFO("run " << runs << ", from " << depth << " moves deep");
+    REQUIRE(took.load());
+    if (s.state() == SolveState::Finished) {
+      break;
+    }
+    REQUIRE(s.state() == SolveState::Paused);
+    const SolveProgress p = s.progress();
+    CHECK(p.pausedAtLevelEnd);
+    CHECK_FALSE(p.atSavePoint);
+    const std::uint64_t now = puz.getProblem(0).getSearchDepth();
+    CHECK(now == depth + 1);
+    depth = now;
+    if (offload && std::filesystem::exists(off)) {
+      std::size_t files = 0;
+      for (const auto& e : std::filesystem::recursive_directory_iterator(off)) {
+        files += e.is_regular_file() ? 1 : 0;
+      }
+      offloaded = std::max(offloaded, files);
+    }
+  }
+  if (offload && !slowCopies) {
+    // (levels were moved there: the stops met the offload folder in use;
+    // over the slow link a copy may never be done before its run stops)
+    CHECK(offloaded > 0);
+  }
+  const SolveEnd end = solveEnd(puz);
+  CHECK(end.moves == ref.moves);
+  CHECK(end.places == ref.places);
+  CHECK(end.searched == ref.searched);
+  CHECK(runs >= 10);
+}
+
+// For the sanitizers: while the solve runs, one thread asks for the pause at
+// the move's end and takes it back over and over, reading the progress
+// between, and another asks for save points as the crash recovery copy
+// does; every run that ends paused is carried on. Every run that paused for
+// either gets at least a move further, no run says both, no progress says
+// work lost where a pause cuts nothing, and the solve ends with the path
+// and the count of a solve never paused.
+TEST_CASE("sliding pause: the pause at the move's end asked and taken back beside save points, to the end",
+          "[solve][sliding][session][pause][parallel][slow]") {
+  const ScratchDir scratch("slidepausestorm");
+  const std::filesystem::path dir = scratch.path() / "work";
+  const SolveEnd ref = neverPaused(pauseSolve(scratch.path() / "ref", 1, 2));
+
+  Puzzle puz = pauseBoard().puz;
+  SolveSession s(puz, puz.getProblem(0), pauseSolve(dir, 1, 2));
+  SolveSessionTestAccess::onSearch(s, [](SlideSearch& search) { search.memoryLevelBytes = 1; });
+  std::atomic<bool> over{false};
+  std::atomic<unsigned int> bothTold{0};
+  std::atomic<unsigned int> lostWhileNotCut{0};
+  std::atomic<unsigned int> nothingLeft{0};
+  std::atomic<unsigned int> toldBetween{0};
+  std::thread user([&] {
+    unsigned int n = 0;
+    while (!over.load()) {
+      (void)s.pauseAtLevelEnd(n % 3 != 2);
+      const SolveProgress p = s.progress();
+      if (p.pausedAtLevelEnd && p.atSavePoint) {
+        bothTold.fetch_add(1);
+      }
+      if (p.slideMove && !p.slideMove->cut && p.slideMove->lostMs != 0) {
+        lostWhileNotCut.fetch_add(1);
+      }
+      // (a move under way never has 0 ms left; between two moves no time
+      // runs and none is told)
+      if (p.slideMove && p.slideMove->leftMs && *p.slideMove->leftMs == 0) {
+        nothingLeft.fetch_add(1);
+      }
+      if (p.slideMove && p.slideMove->part == 0 &&
+          (p.slideMove->runningMs != 0 || p.slideMove->leftMs.has_value())) {
+        toldBetween.fetch_add(1);
+      }
+      n++;
+      std::this_thread::sleep_for(std::chrono::microseconds(200 + (n * 37) % 900));
+    }
+  });
+  std::thread journal([&] {
+    unsigned int n = 0;
+    while (!over.load()) {
+      s.pauseAtSavePoint();
+      n++;
+      std::this_thread::sleep_for(std::chrono::milliseconds(3 + (n * 7) % 40));
+    }
+  });
+  std::uint64_t depth = 0;
+  unsigned int runs = 0;
+  unsigned int atEnd = 0;
+  unsigned int atSave = 0;
+  bool further = true;
+  for (;;) {
+    const Result<void> began = runs == 0 ? s.start() : s.resume();
+    if (!began) {
+      break;
+    }
+    s.wait();
+    runs++;
+    if (s.state() != SolveState::Paused || runs > 400) {
+      break;
+    }
+    const SolveProgress p = s.progress();
+    atEnd += p.pausedAtLevelEnd ? 1 : 0;
+    atSave += p.atSavePoint ? 1 : 0;
+    const std::uint64_t now = puz.getProblem(0).getSearchDepth();
+    // (a run that stopped at a level's end is a level further)
+    further = further && now > depth;
+    depth = now;
+  }
+  over.store(true);
+  user.join();
+  journal.join();
+  INFO(runs << " runs, " << atEnd << " paused at a move's end, " << atSave << " at a save point");
+  REQUIRE(s.state() == SolveState::Finished);
+  CHECK(further);
+  CHECK(bothTold.load() == 0);
+  CHECK(lostWhileNotCut.load() == 0);
+  CHECK(nothingLeft.load() == 0);
+  CHECK(toldBetween.load() == 0);
+  CHECK(atEnd + atSave == runs - 1);
+  const SolveEnd end = solveEnd(puz);
+  CHECK(end.moves == ref.moves);
+  CHECK(end.places == ref.places);
+  CHECK(end.searched == ref.searched);
+}
+
+// The boundary between two moves (audit A, finding 4). As a move is whole
+// the search is not past its end yet: it saves itself, writes sets, waits
+// for its offload folder, and only then looks whether to stop there. A
+// pause wished for the move's end is taken at that end, so the progress
+// names that move (made) until the search goes on, never the next one, which
+// would not be made: "Pausing at the end of move <slideMove.level>" is
+// true whenever it is read. (It named the next move from the moment the
+// level was whole.)
+TEST_CASE("sliding pause: between two moves the progress names the move a pause at its end stops at",
+          "[solve][sliding][session][pause][parallel]") {
+  const ScratchDir scratch("slidepauseboundary");
+  const std::filesystem::path dir = scratch.path() / "work";
+
+  SECTION("asked in a move: its end is where the run pauses, and what is named there") {
+    SessionRun run(dir, 1);
+    std::atomic<bool> asked{false};
+    Asked taken;
+    SolveProgress askedIn;
+    SolveProgress atEnd;
+    run.onGrab = [&](std::size_t, std::size_t) {
+      if (run.at.load() == 8 && !asked.exchange(true)) {
+        // (the ninth move expands: the progress names it)
+        run.ask(taken, true);
+        askedIn = run.session.progress();
+      }
+    };
+    run.onDepth = [&](std::uint64_t depth) {
+      if (depth == 9) {
+        // the ninth move is whole, the session not told its end yet: the
+        // pause is pending, and will be taken in a moment
+        atEnd = run.session.progress();
+      }
+    };
+    REQUIRE(run.session.start().has_value());
+    run.session.wait();
+    REQUIRE(run.session.state() == SolveState::Paused);
+    CHECK(run.session.progress().pausedAtLevelEnd);
+    CHECK(run.puz.getProblem(0).getSearchDepth() == 9);
+    checkAsked(taken);
+    REQUIRE(askedIn.slideMove.has_value());
+    CHECK(askedIn.slideMove->level == 9);
+    CHECK_FALSE(askedIn.slideMove->made);
+    CHECK(askedIn.slideMove->part == 1);
+    // at the move's end: the pause waits for the end of move 9, which is
+    // made; not of move 10, which this run does not make
+    CHECK(atEnd.slidePauseAtEnd);
+    REQUIRE(atEnd.slideMove.has_value());
+    {
+      const SlideMove& m = *atEnd.slideMove;
+      checkMoveShape(m);
+      CHECK(m.level == 9);
+      CHECK(m.made);
+      CHECK(m.part == 0);
+      CHECK(m.runningMs == 0);
+      CHECK(m.lostMs == 0);
+      CHECK_FALSE(m.leftMs.has_value());
+    }
+    // (once the search has stopped, no move is told: the depth says where)
+    CHECK_FALSE(run.session.progress().slideMove.has_value());
+    CHECK(run.session.progress().searchDepth == 9);
+  }
+
+  SECTION("asked once the search is past a move's end: the next move's end") {
+    SessionRun run(dir, 1);
+    std::atomic<bool> asked{false};
+    std::atomic<bool> seen{false};
+    Asked taken;
+    SolveProgress atAsk;
+    SolveProgress inNext;
+    SolveProgress atEnd;
+    // (right after the session was told the end of move 9, which it let
+    // pass: nothing was wished for)
+    run.afterLevelEnd = [&] {
+      if (run.at.load() == 9 && !asked.exchange(true)) {
+        atAsk = run.session.progress();
+        run.ask(taken, true);
+      }
+    };
+    run.onGrab = [&](std::size_t, std::size_t) {
+      if (run.at.load() == 9 && asked.load() && !seen.exchange(true)) {
+        inNext = run.session.progress();
+      }
+    };
+    run.onDepth = [&](std::uint64_t depth) {
+      if (depth == 10) {
+        atEnd = run.session.progress();
+      }
+    };
+    REQUIRE(run.session.start().has_value());
+    run.session.wait();
+    REQUIRE(run.session.state() == SolveState::Paused);
+    CHECK(run.session.progress().pausedAtLevelEnd);
+    CHECK(run.puz.getProblem(0).getSearchDepth() == 10);
+    checkAsked(taken);
+    // as the end of move 9 was told: that move, made
+    REQUIRE(atAsk.slideMove.has_value());
+    CHECK(atAsk.slideMove->level == 9);
+    CHECK(atAsk.slideMove->made);
+    // the pause waits in move 10, and is taken at its end
+    REQUIRE(seen.load());
+    CHECK(inNext.slidePauseAtEnd);
+    REQUIRE(inNext.slideMove.has_value());
+    CHECK(inNext.slideMove->level == 10);
+    CHECK_FALSE(inNext.slideMove->made);
+    CHECK(atEnd.slidePauseAtEnd);
+    REQUIRE(atEnd.slideMove.has_value());
+    CHECK(atEnd.slideMove->level == 10);
+    CHECK(atEnd.slideMove->made);
+  }
+}
+
+// What a pause loses is the move's own work (audit A, finding 3). The time
+// the search spends between two moves (it saves itself, writes sets to the
+// disk, waits for its offload folder: seconds to hours) is no work of the
+// next move: the move's time, and what a pause now would throw away, count
+// from where the move began. (They counted from the end of the move before:
+// a save alone put a move over the minute below which Pause does not ask.)
+// The times kept with the problem count as they did.
+TEST_CASE("sliding pause: the time between two moves is not the next move's work",
+          "[solve][sliding][session][pause][parallel]") {
+  const ScratchDir scratch("slidepauseownwork");
+  const std::filesystem::path dir = scratch.path() / "work";
+  constexpr std::uint64_t kHeldMs = 400;
+  SessionRun run(dir, 1);
+  std::atomic<bool> held{false};
+  std::atomic<bool> seen{false};
+  SolveProgress between;
+  SolveProgress inMove;
+  // the search held between moves 8 and 9, as a save or an offload wait
+  // holds it (a wait in the search's own callback)
+  run.afterLevelEnd = [&] {
+    if (run.at.load() == 8 && !held.exchange(true)) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(kHeldMs));
+      between = run.session.progress();
+    }
+  };
+  run.onGrab = [&](std::size_t, std::size_t) {
+    if (run.at.load() == 8 && held.load() && !seen.exchange(true)) {
+      inMove = run.session.progress();
+      run.session.pause();
+    }
+  };
+  REQUIRE(run.session.start().has_value());
+  run.session.wait();
+  REQUIRE(held.load());
+  REQUIRE(seen.load());
+  // between the moves: nothing runs, nothing to lose, though the clock of
+  // the times kept with the problem has run through the wait
+  REQUIRE(between.slideMove.has_value());
+  checkMoveShape(*between.slideMove);
+  CHECK(between.slideMove->part == 0);
+  CHECK(between.slideMove->runningMs == 0);
+  CHECK(between.slideMove->lostMs == 0);
+  CHECK(between.slideLevelRunningMs >= kHeldMs);
+  // in the ninth move: its time is its own, short of the other clock by the
+  // wait at least
+  REQUIRE(inMove.slideMove.has_value());
+  const SlideMove& m = *inMove.slideMove;
+  checkMoveShape(m);
+  CHECK(m.level == 9);
+  CHECK(m.cut);
+  CHECK(m.lostMs == m.runningMs);
+  CHECK(inMove.slideLevelRunningMs >= kHeldMs);
+  CHECK(m.runningMs + kHeldMs <= inMove.slideLevelRunningMs);
+  // and the log's line of the move cut short tells the same time, not the
+  // wait before it
+  REQUIRE(run.session.state() == SolveState::Paused);
+  const std::vector<std::string> lines = pauseLines(run.takeLog());
+  REQUIRE(lines.size() == 1);
+  CHECK(lines.front().starts_with("Paused: move 9 cut short after "));
+}
+
+// Each end's split of its last level (how its time went to expanding,
+// writing, merging) is what the next move's estimate is worked out from
+// (audit A, finding 2b). It was thrown away with every run, so the first
+// move of each run had none; until the crash recovery copy no longer stops
+// sliding solves, that is every move of a deep search. Kept in the session
+// for the same search carried on from the depth it stood at; forgotten when
+// the solve starts anew.
+TEST_CASE("sliding pause: each end's split of its last level outlives the run",
+          "[solve][sliding][session][pause][parallel]") {
+  const ScratchDir scratch("slidepausesplit");
+  const std::filesystem::path dir = scratch.path() / "work";
+  SessionRun run(dir, 1);
+  // what the level search told of the move (the session's own tell) as
+  // each run's first move began, and as its search first told its depth
+  std::atomic<SlideMoveTell*> tell{nullptr};
+  std::vector<SlideMoveTell::State> atDepth;
+  std::vector<SlideMoveTell::State> atFirstGrab;
+  std::atomic<bool> grabbed{false};
+  std::atomic<bool> first{true};
+  run.setUp = [&](SlideSearch& search) {
+    tell.store(search.moveTell);
+    grabbed.store(false);
+    first.store(true);
+  };
+  run.onDepth = [&](std::uint64_t depth) {
+    if (first.exchange(false)) {
+      atDepth.push_back(tell.load()->snapshot());
+    }
+    if (depth == 9) {
+      (void)run.session.pauseAtLevelEnd(true);
+    }
+  };
+  run.onGrab = [&](std::size_t, std::size_t) {
+    if (!grabbed.exchange(true)) {
+      atFirstGrab.push_back(tell.load()->snapshot());
+    }
+  };
+  // the first run: nothing known as it begins; paused at the end of move 9
+  // (asked as that move was whole, the search not past its end)
+  REQUIRE(run.session.start().has_value());
+  run.session.wait();
+  REQUIRE(run.session.state() == SolveState::Paused);
+  REQUIRE(run.session.progress().pausedAtLevelEnd);
+  const std::uint64_t paused = run.puz.getProblem(0).getSearchDepth();
+  REQUIRE(paused == 9);
+  REQUIRE(atDepth.size() == 1);
+  CHECK(atDepth[0].depth == 0);
+  CHECK(atDepth[0].split.at(0).passes + atDepth[0].split.at(1).passes == 0);
+
+  // carried on: the same search, from the depth it stood at. Its first move
+  // is told with both ends' splits, each of a level of that end
+  run.onDepth = [&](std::uint64_t) {
+    if (first.exchange(false)) {
+      atDepth.push_back(tell.load()->snapshot());
+    }
+  };
+  REQUIRE(run.session.resume().has_value());
+  run.session.wait();
+  REQUIRE(run.session.state() == SolveState::Finished);
+  REQUIRE(atDepth.size() == 2);
+  REQUIRE(atFirstGrab.size() == 2);
+  CHECK(atDepth[1].searching);
+  CHECK(atDepth[1].depth == paused);
+  CHECK_FALSE(atDepth[1].made);
+  for (const SlideMoveTell::State* told : {&atDepth[1], &atFirstGrab[1]}) {
+    for (const SlideLevelSplit& split : told->split) {
+      CHECK(split.passes == 1);
+      CHECK(split.level > 0);
+    }
+  }
+  CHECK(atFirstGrab[1].stage == SlideMoveStage::Expanding);
+  CHECK(atFirstGrab[1].depth == paused);
+  CHECK(atFirstGrab[1].began != 0);
+
+  // Solve anew: the search begins at its first move, and what the levels of
+  // the solve before took is forgotten
+  REQUIRE(run.session.start().has_value());
+  run.session.wait();
+  REQUIRE(run.session.state() == SolveState::Finished);
+  REQUIRE(atDepth.size() == 3);
+  CHECK(atDepth[2].depth == 0);
+  CHECK(atDepth[2].split.at(0).passes + atDepth[2].split.at(1).passes == 0);
+}
+
+// The tell by itself: what is kept through a search's end and for which
+// search, the move named between two moves, and the writing told apart.
+TEST_CASE("sliding pause: the move tell across the runs of a search", "[solve][sliding][pause]") {
+  SlideMoveTell tell;
+  // a search named 77, five moves deep, makes a level of its start end
+  tell.searching(true, 5, 77);
+  SlideMoveTell::State st = tell.snapshot();
+  CHECK(st.searching);
+  CHECK(st.depth == 5);
+  CHECK_FALSE(st.made);
+  CHECK(st.began == 0);
+  tell.begin(0, 1000, false);
+  tell.joined();
+  tell.joined();
+  tell.count(1000);
+  tell.writing(true);
+  tell.tookLast();
+  tell.expanded();
+  tell.writing(false);
+  st = tell.snapshot();
+  CHECK(st.stage == SlideMoveStage::Expanding);
+  CHECK(st.depth == 5);
+  CHECK(st.began != 0);
+  CHECK(st.expandedAt != 0);
+  CHECK(st.done == 1000);
+  CHECK_FALSE(st.cut);
+  tell.merging();
+  tell.passDone();
+  CHECK(tell.snapshot().stage == SlideMoveStage::Merging);
+  // whole: a move deeper, that move made until the search is past its end
+  tell.whole();
+  st = tell.snapshot();
+  CHECK(st.stage == SlideMoveStage::None);
+  CHECK(st.depth == 6);
+  CHECK(st.made);
+  CHECK(st.split.at(0).passes == 1);
+  CHECK(st.split.at(0).level == 1000);
+  CHECK(st.split.at(1).passes == 0);
+  tell.pastEnd();
+  st = tell.snapshot();
+  CHECK(st.depth == 6);
+  CHECK_FALSE(st.made);
+  // a move cut short: none under way, not made, the depth as it was
+  tell.begin(1, 2000, true);
+  CHECK(tell.snapshot().cut);
+  tell.none();
+  st = tell.snapshot();
+  CHECK(st.stage == SlideMoveStage::None);
+  CHECK(st.depth == 6);
+  CHECK_FALSE(st.made);
+  CHECK_FALSE(st.cut);
+
+  // the search ends: no move is told, the split and the depth are kept, and
+  // when the last move began (for the log's line of a move cut short)
+  const std::int64_t began = st.began;
+  tell.searching(false);
+  st = tell.snapshot();
+  CHECK_FALSE(st.searching);
+  CHECK(st.began == began);
+  CHECK(st.split.at(0).passes == 1);
+  // carried on by the same search from that depth: the split is there
+  tell.searching(true, 6, 77);
+  st = tell.snapshot();
+  CHECK(st.split.at(0).passes == 1);
+  CHECK(st.split.at(0).level == 1000);
+  CHECK(st.began == 0);
+  CHECK(st.passesDone == 0);
+  // (and through the session's own word before each search)
+  tell.searching(false);
+  tell.searching(false);
+  tell.searching(true, 6, 77);
+  CHECK(tell.snapshot().split.at(0).passes == 1);
+  // the same search from another depth (left as it was last saved while it
+  // ran), and another search at the same depth: none
+  tell.searching(false);
+  tell.searching(true, 4, 77);
+  CHECK(tell.snapshot().split.at(0).passes == 0);
+  tell.begin(0, 500, false);
+  tell.merging();
+  tell.passDone();
+  tell.whole();
+  tell.searching(false);
+  tell.searching(true, 5, 78);
+  CHECK(tell.snapshot().split.at(0).passes == 0);
+  // forgotten when the solve starts anew
+  tell.begin(0, 500, false);
+  tell.merging();
+  tell.passDone();
+  tell.whole();
+  tell.searching(false);
+  tell.forget();
+  tell.searching(true, 6, 78);
+  CHECK(tell.snapshot().split.at(0).passes == 0);
 }

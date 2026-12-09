@@ -120,9 +120,9 @@ TEST_CASE("slide forecast: moves searched before the times were kept play no par
 
 namespace {
 
-// A move made at once, 25% expanded after a minute, three minutes in all
-// since the move before ended; the same end's last level took 100 s to
-// expand and 50 s to merge.
+// A move made at once, 25% expanded after a minute, three minutes told as
+// the move's time; the same end's last level took 100 s to expand and 50 s
+// to merge.
 SlideMoveNow expandingAtOnce() {
   SlideMoveNow now;
   now.stage = SlideMoveStage::Expanding;
@@ -384,11 +384,12 @@ TEST_CASE("slide move estimate: what follows a level's last pass", "[solve][slid
   est = slideMoveEstimate(now);
   REQUIRE(est.leftMs.has_value());
   CHECK(*est.leftMs == 9000);
-  // neither: none is told
+  // neither: the merges are past their time and nothing says what follows
+  // them: not known, never "nothing left"
   now.other = SlideLevelSplit{};
   est = slideMoveEstimate(now);
-  REQUIRE(est.leftMs.has_value());
-  CHECK(*est.leftMs == 0);
+  CHECK_FALSE(est.leftMs.has_value());
+  CHECK(est.leftFrom == SlideLeftFrom::None);
 }
 
 TEST_CASE("slide move estimate: the ends take turns", "[solve][sliding][pause]") {
@@ -487,12 +488,13 @@ TEST_CASE("slide move estimate: from how far the part after the expansion has go
   REQUIRE(est.leftMs.has_value());
   CHECK(*est.leftMs == 27000);
   CHECK(est.leftFrom == SlideLeftFrom::Phase);
-  // a merge past what it was given: nothing left to tell, not a time below 0
+  // a merge past what it was given, its counts too few to tell: not known
+  // (not a time below 0, and not "nothing left" of a move under way)
   now.phaseMs = 4000;
   now.expandMs = 6000;
   est = slideMoveEstimate(now);
-  REQUIRE(est.leftMs.has_value());
-  CHECK(*est.leftMs == 0);
+  CHECK_FALSE(est.leftMs.has_value());
+  CHECK(est.leftFrom == SlideLeftFrom::None);
   // the first pass's merges of a move made in two, a quarter through after
   // 20 s: 60 s more by their counts; the second pass expands as long as the
   // first did and merges half the level, as the last level's merges were
@@ -560,12 +562,13 @@ TEST_CASE("slide move estimate: from the moves' growth, and a move past its fore
   CHECK(*est.leftMs == 70000);
   CHECK(est.leftFrom == SlideLeftFrom::Growth);
   CHECK(est.lostMs == 30000);
-  // between two moves (the search saves itself): the forecast alone
+  // between two moves (the search saves itself, waits for its offload
+  // folder): no move is under way, and no time to a move's end is told
   now.stage = SlideMoveStage::None;
   est = slideMoveEstimate(now);
-  REQUIRE(est.leftMs.has_value());
-  CHECK(*est.leftMs == 70000);
-  CHECK(est.leftFrom == SlideLeftFrom::Growth);
+  CHECK_FALSE(est.leftMs.has_value());
+  CHECK(est.leftFrom == SlideLeftFrom::None);
+  CHECK_FALSE(est.cut);
   CHECK(est.lostMs == 0);
   // a move already past its forecast before its counts say enough: not known
   now.stage = SlideMoveStage::Expanding;
@@ -590,6 +593,254 @@ TEST_CASE("slide move estimate: from the moves' growth, and a move past its fore
   est = slideMoveEstimate(now);
   REQUIRE(est.leftMs.has_value());
   CHECK(*est.leftMs == kForecastMaxMs);
+}
+
+// The threads' writing of their runs (as their share of the memory fills,
+// and once the level is expanded) is time of the pass that expands nothing:
+// it is told apart, so that the rate is the expansion's own, and what is
+// left of the writing is told from what the level before wrote.
+TEST_CASE("slide move estimate: the writing of what a pass reached", "[solve][sliding][pause]") {
+  // 25% expanded in 60 s of expanding: 240 s, 180 s left. The end's last
+  // level wrote for 20 s against 100 s of expanding: 48 s here, none of it
+  // written yet. The merges, half the expansion's time: 120 s
+  SlideMoveNow now = expandingAtOnce();
+  now.same.writeMs = 20000;
+  SlideMoveEstimate est = slideMoveEstimate(now);
+  REQUIRE(est.leftMs.has_value());
+  CHECK(*est.leftMs == 180000 + 48000 + 120000);
+  CHECK(est.leftFrom == SlideLeftFrom::Progress);
+  // 30 s of it written already (the threads stood still meanwhile: the
+  // expansion's rate is as before)
+  now.writeMs = 30000;
+  est = slideMoveEstimate(now);
+  REQUIRE(est.leftMs.has_value());
+  CHECK(*est.leftMs == 180000 + 18000 + 120000);
+  // more written than the last level gives it: none left, never less
+  now.writeMs = 60000;
+  est = slideMoveEstimate(now);
+  REQUIRE(est.leftMs.has_value());
+  CHECK(*est.leftMs == 180000 + 120000);
+
+  // every block expanded, in 240 s; the threads write what they hold, 30 s
+  // of the 48 s so far: the time left goes on falling until the merges begin
+  now.done = 1000;
+  now.expandMs = 240000;
+  now.writeMs = 30000;
+  est = slideMoveEstimate(now);
+  REQUIRE(est.leftMs.has_value());
+  CHECK(*est.leftMs == 18000 + 120000);
+  CHECK(est.leftFrom == SlideLeftFrom::Progress);
+  now.writeMs = 47000;
+  est = slideMoveEstimate(now);
+  REQUIRE(est.leftMs.has_value());
+  CHECK(*est.leftMs == 1000 + 120000);
+  // (a level expanded in under 5 s is known as well: it is whole)
+  now.expandMs = 2400;
+  now.writeMs = 0;
+  est = slideMoveEstimate(now);
+  REQUIRE(est.leftMs.has_value());
+  CHECK(*est.leftMs == 480 + 1200);
+
+  // the second pass of two, half through after 50 s; the first expanded for
+  // 100 s, wrote for 10 s and merged for 20 s: what the move itself
+  // measured goes before the last level
+  now = expandingAtOnce();
+  now.same.writeMs = 90000;
+  now.pass = 2;
+  now.passes = 2;
+  now.done = 500;
+  now.expandMs = 50000;
+  now.writeMs = 2000;
+  now.passesDone = 1;
+  now.doneExpandMs = 100000;
+  now.doneWriteMs = 10000;
+  now.doneMergeMs = 20000;
+  est = slideMoveEstimate(now);
+  REQUIRE(est.leftMs.has_value());
+  CHECK(*est.leftMs == 50000 + 8000 + 20000);
+
+  // a pass to come writes as long as this one: the first pass's merges of a
+  // move made in two, a quarter through after 20 s (60 s more by their
+  // counts); the pass expanded for 100 s and wrote for 10 s, and the second
+  // merges 25 s
+  now = expandingAtOnce();
+  now.stage = SlideMoveStage::Merging;
+  now.passes = 2;
+  now.expandMs = 100000;
+  now.writeMs = 10000;
+  now.phaseDone = 250;
+  now.phaseTotal = 1000;
+  now.phaseMs = 20000;
+  est = slideMoveEstimate(now);
+  REQUIRE(est.leftMs.has_value());
+  CHECK(*est.leftMs == 60000 + (100000 + 10000) + 25000);
+  CHECK(est.leftFrom == SlideLeftFrom::Phase);
+
+  // beside the wait for the merge into the visited sets: the move expanded
+  // in 60 s, 2 s of 12 s written; the merge beside it 150 s from its end,
+  // then 30 s of merges
+  now = expandingAtOnce();
+  now.same.writeMs = 20000;
+  now.stage = SlideMoveStage::Visited;
+  now.done = 1000;
+  now.expandMs = 60000;
+  now.writeMs = 2000;
+  now.visitedDone = 400;
+  now.visitedTotal = 1000;
+  now.visitedMs = 100000;
+  est = slideMoveEstimate(now);
+  REQUIRE(est.leftMs.has_value());
+  CHECK(*est.leftMs == 150000 + 30000);
+  CHECK(est.leftFrom == SlideLeftFrom::Phase);
+  // that merge whole: the writing is what the move waits for
+  now.visitedDone = 0;
+  now.visitedTotal = 0;
+  est = slideMoveEstimate(now);
+  REQUIRE(est.leftMs.has_value());
+  CHECK(*est.leftMs == 10000 + 30000);
+
+  // no level whole yet in the session: the writing as this pass has had it
+  // so far (6 s in a quarter of the level: 24 s), which with the expansion
+  // left is the least any other basis may tell
+  now = expandingAtOnce();
+  now.same = SlideLevelSplit{};
+  now.writeMs = 6000;
+  now.runningMs = 66000;
+  CHECK_FALSE(slideMoveEstimate(now).leftMs.has_value());
+  now.forecastMs = 200000;
+  est = slideMoveEstimate(now);
+  REQUIRE(est.leftMs.has_value());
+  CHECK(*est.leftMs == 180000 + 18000);
+  CHECK(est.leftFrom == SlideLeftFrom::Growth);
+  now.forecastMs = 1000000;
+  est = slideMoveEstimate(now);
+  REQUIRE(est.leftMs.has_value());
+  CHECK(*est.leftMs == 934000);
+}
+
+// In a move's first seconds, before its own counts say enough: what the
+// last whole level of the same end took, by the sizes of the two levels.
+TEST_CASE("slide move estimate: from the last level's time and the levels' sizes",
+          "[solve][sliding][pause]") {
+  // 3 s into a move of 1,000 arrangements; the end's last level, of 500,
+  // took 100 s to expand, 20 s to write, 50 s to merge and 10 s more: 180 s,
+  // so 360 s for this one. The forecast (from how the moves' times grow,
+  // which takes in what the search does between two moves) is not asked
+  SlideMoveNow now;
+  now.stage = SlideMoveStage::Expanding;
+  now.cut = true;
+  now.runningMs = 3000;
+  now.done = 10;
+  now.total = 1000;
+  now.expandMs = 3000;
+  now.same = SlideLevelSplit{.expandMs = 100000, .mergeMs = 50000, .passes = 1, .tailMs = 10000,
+                             .writeMs = 20000, .level = 500};
+  now.forecastMs = 100000;
+  SlideMoveEstimate est = slideMoveEstimate(now);
+  REQUIRE(est.leftMs.has_value());
+  CHECK(*est.leftMs == 357000);
+  CHECK(est.leftFrom == SlideLeftFrom::Growth);
+  CHECK(est.lostMs == 3000);
+  // made in two passes: the level is expanded and written twice
+  now.passes = 2;
+  est = slideMoveEstimate(now);
+  REQUIRE(est.leftMs.has_value());
+  CHECK(*est.leftMs == 2 * (240000 + 60000) - 3000);
+  now.passes = 1;
+  // no level of this end whole yet: the other end's
+  now.other = SlideLevelSplit{.expandMs = 100000, .mergeMs = 50000, .passes = 1, .tailMs = 10000,
+                              .writeMs = 20000, .level = 250};
+  now.same = SlideLevelSplit{};
+  est = slideMoveEstimate(now);
+  REQUIRE(est.leftMs.has_value());
+  CHECK(*est.leftMs == 717000);
+  CHECK(est.leftFrom == SlideLeftFrom::Growth);
+  // a move past what that gives it before its counts say enough: not known,
+  // whatever the forecast says
+  now.runningMs = 720000;
+  now.forecastMs = 900000;
+  est = slideMoveEstimate(now);
+  CHECK_FALSE(est.leftMs.has_value());
+  CHECK(est.lostMs == 720000);
+  // once its counts tell, they do: 2% after 5 s of expanding, 250 s; 50 s of
+  // writing; 125 s of merges and a tail of 25 s
+  now.runningMs = 5000;
+  now.done = 20;
+  now.expandMs = 5000;
+  est = slideMoveEstimate(now);
+  REQUIRE(est.leftMs.has_value());
+  CHECK(*est.leftMs == 245000 + 50000 + 125000 + 25000);
+  CHECK(est.leftFrom == SlideLeftFrom::Progress);
+}
+
+// A move still under way is never told as having nothing left (Audit A of
+// the plan, finding 2e: "0 ms left, from the phase" for the last seconds of
+// a move whose merges had outrun the last level's).
+TEST_CASE("slide move estimate: a move under way never has nothing left",
+          "[solve][sliding][pause]") {
+  // the last merge of a move made at once: the same end's last level took
+  // 100 s to expand and 50 s to merge, this one expanded in 100 s, and its
+  // merges have run 80 s, their counts not told
+  SlideMoveNow now;
+  now.stage = SlideMoveStage::Merging;
+  now.cut = false;
+  now.runningMs = 200000;
+  now.done = 1000;
+  now.total = 1000;
+  now.expandMs = 100000;
+  now.same = SlideLevelSplit{.expandMs = 100000, .mergeMs = 50000, .passes = 1};
+  now.phaseMs = 80000;
+  SlideMoveEstimate est = slideMoveEstimate(now);
+  CHECK_FALSE(est.leftMs.has_value());
+  CHECK(est.leftFrom == SlideLeftFrom::None);
+  // nor by the levels' sizes, which the move is past too
+  now.same.level = 1000;
+  CHECK_FALSE(slideMoveEstimate(now).leftMs.has_value());
+  // a larger level than the last: that still gives it time
+  now.same.level = 500;
+  est = slideMoveEstimate(now);
+  REQUIRE(est.leftMs.has_value());
+  CHECK(*est.leftMs == 100000);
+  CHECK(est.leftFrom == SlideLeftFrom::Growth);
+  // the merges' counts whole between two of their stages: nothing they say
+  now.same.level = 0;
+  now.phaseDone = 1000;
+  now.phaseTotal = 1000;
+  CHECK_FALSE(slideMoveEstimate(now).leftMs.has_value());
+  // a forecast above the move's time is what is left to go by
+  now.forecastMs = 230000;
+  est = slideMoveEstimate(now);
+  REQUIRE(est.leftMs.has_value());
+  CHECK(*est.leftMs == 30000);
+  CHECK(est.leftFrom == SlideLeftFrom::Growth);
+  // under a millisecond is nothing
+  now.forecastMs = 200000;
+  CHECK_FALSE(slideMoveEstimate(now).leftMs.has_value());
+
+  // the expansion and its writing done, no merges and no tail known of the
+  // last level (it merged in no time): not "0 ms from the progress"
+  now = SlideMoveNow{};
+  now.stage = SlideMoveStage::Expanding;
+  now.cut = false;
+  now.runningMs = 100000;
+  now.done = 1000;
+  now.total = 1000;
+  now.expandMs = 100000;
+  now.same = SlideLevelSplit{.expandMs = 100000, .mergeMs = 0, .passes = 1};
+  CHECK_FALSE(slideMoveEstimate(now).leftMs.has_value());
+
+  // the pass for the goal through its counts, the arrangement not found yet
+  now = SlideMoveNow{};
+  now.stage = SlideMoveStage::Goal;
+  now.cut = true;
+  now.runningMs = 100000;
+  now.phaseDone = 1000;
+  now.phaseTotal = 1000;
+  now.phaseMs = 10000;
+  now.forecastMs = 900000;
+  est = slideMoveEstimate(now);
+  CHECK_FALSE(est.leftMs.has_value());
+  CHECK(est.lostMs == 100000);
 }
 
 TEST_CASE("slide forecast: the time the forecast gives the next move", "[solve][sliding][pause]") {

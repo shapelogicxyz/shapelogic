@@ -12,7 +12,9 @@
 /// many threads did too (by 10 to 25 % on a sliding search with ten).
 
 #include <cstddef>
+#include <memory>
 #include <new>
+#include <utility>
 #include <vector>
 
 namespace sl {
@@ -65,5 +67,41 @@ template <class T, class U>
 /// CacheLineAllocator): a scratch array one thread writes all the time.
 template <class T>
 using CacheLineVector = std::vector<T, CacheLineAllocator<T>>;
+
+/// One object in cache lines of its own, on the heap: what a thread writes
+/// all the time besides its arrays (a search thread's mover, its builder of
+/// runs), made one after the other for the threads, which would lie side by
+/// side. `CacheLineBox<T>::make(args...)` is the only way to one: an object
+/// aligned beyond what the platform aligns by itself must never be a local
+/// variable (not every compiler the program builds with realigns the stack
+/// for it: mingw-w64's GCC above 16 bytes), so T carries no alignment of its
+/// own and may be a local anywhere, and the box cannot be one.
+template <class T>
+class alignas(kCacheLine) CacheLineBox {
+  // (make alone can name it)
+  struct HeapOnly {
+    explicit HeapOnly() = default;
+  };
+
+ public:
+  /// A T made of `args`, in a box on the heap.
+  template <class... Args>
+  [[nodiscard]] static std::unique_ptr<CacheLineBox> make(Args&&... args) {
+    return std::make_unique<CacheLineBox>(HeapOnly{}, std::forward<Args>(args)...);
+  }
+
+  /// What make calls.
+  template <class... Args>
+  explicit CacheLineBox(HeapOnly /*made*/, Args&&... args) : value(std::forward<Args>(args)...) {}
+
+  /// Never copied or moved: a copy would be a box outside the heap.
+  CacheLineBox(const CacheLineBox&) = delete;
+  /// Never assigned, as it is never copied.
+  CacheLineBox& operator=(const CacheLineBox&) = delete;
+  ~CacheLineBox() = default;
+
+  /// The object.
+  T value;
+};
 
 }  // namespace sl

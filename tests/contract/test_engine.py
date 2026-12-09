@@ -2149,13 +2149,27 @@ def check_slide_move(progress):
     m = progress["slideMove"]
     check(m["level"] >= 1, f"the move {m}")
     forecast = progress["slideForecast"]
-    check(m["level"] == (forecast["depth"] + 1 if forecast is not None else 1),
-          f"the move after the moves timed {m} {forecast}")
+    depth = forecast["depth"] if forecast is not None else 0
+    if m["made"]:
+        # the move just made, the search not past its end (its time is told
+        # a moment after the move is told as made)
+        check(m["part"] == 0 and m["level"] in (depth, depth + 1),
+              f"the move made last {m} {forecast}")
+    else:
+        check(m["level"] == depth + 1, f"the move after the moves timed {m} {forecast}")
     check(m["lostMs"] == (m["runningMs"] if m["cut"] else 0), f"what a pause loses {m}")
     check((m["leftMs"] is None) == (m["leftFrom"] is None), f"the time left and its basis {m}")
+    check(m["leftMs"] is None or m["leftMs"] > 0, f"never nothing left of a move under way {m}")
     check(m["done"] <= m["total"] and m["part"] <= m["parts"], f"the counts {m}")
     check((m["parts"] == 0) == (m["part"] == 0) and (m["parts"] != 0 or m["total"] == 0),
           f"between two moves, or in one {m}")
+    if m["part"] == 0:
+        check(m["runningMs"] == 0 and not m["cut"] and m["leftMs"] is None,
+              f"between two moves nothing runs, nothing is lost, no time left is told {m}")
+    else:
+        # the move's own time: no more than the time since the move before ended
+        check(forecast is None or m["runningMs"] <= forecast["runningMs"],
+              f"the move's own time {m} {forecast}")
 
 
 @test
@@ -2259,13 +2273,15 @@ def sliding_pause_at_level_end(e):
                   f"paused at the level's end {g}")
             check(g["slideMove"] is None and not g["slideCanWait"] and not g["slidePauseAtEnd"],
                   f"no run: no move, nothing asked {g}")
-            # the level under way finished: the search a level further (the
-            # one before, when the progress came between two moves, which
-            # names the next). Levels may end between the progress and the
-            # call on a busy machine, so the level seen after the call bounds
-            # it from above, where there is one
+            # the move the progress named finished: the pause is taken at
+            # its end, whether it was under way, to come or just made as the
+            # progress was read. Levels may end between the progress and the
+            # call on a busy machine, so the move seen after the call bounds
+            # it from above, where there is one (one more where the wish
+            # landed in the moment between a move's end let pass and the
+            # progress naming the next)
             depth = e.call("problem.get", {"problem": p})["searchDepth"]
-            check(depth >= level - 1 and (last is None or depth <= last + 1),
+            check(depth >= level and (last is None or depth <= last + 1),
                   f"saved after move {level} (then {last}): {depth}")
             for on in (True, False):
                 e.fails("solve.pauseAtLevelEnd", {"problem": p, "on": on}, "invalid_state")
