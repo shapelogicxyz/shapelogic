@@ -1283,6 +1283,15 @@ struct SlideSearch : SlideSettings {
   /// nothing written).
   bool resumed = false;
   bool saved = false;
+  /// Out, for the level search: it is saved as it stood when it stopped
+  /// (the save made as it stopped was written), so that a search carried
+  /// on from it makes nothing again but a level the stop cut short
+  /// (levelCut). Off, though `saved`, where that save could not be written
+  /// and the search is left as it was last saved while it ran, a level or
+  /// more behind; where a stop found it still taking a saved search up; and
+  /// of a search whose two ends had met, where the half under way is not
+  /// saved so (the meeting is kept, and the half searched again).
+  bool savedAsStopped = false;
   /// Out, for the level search: a stop cut short the level it was making
   /// (in its expansion, in the merge into the visited sets beside it, or
   /// while the goal's first move was looked for): what was done of the

@@ -14,7 +14,9 @@
 // session: asked in each of those phases it leaves the search one move
 // further, saved as a search stopped between the two moves, with nothing
 // to search again; taken back before the level's end it changes nothing;
-// beside a save point, a pause, an abort and a disk stop; and the log's
+// beside a save point, a pause, an abort and a disk stop; asked as the
+// search already stops at the move's end for a save point, and of a search
+// that could not be saved as it stopped there (audit A); and the log's
 // lines of a move cut short and of a pause at a move's end (step 1.4).
 //
 // And the move's numbers (step 1.3): what the level search tells of the move
@@ -44,6 +46,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "../scratch_dir.h"
+#include "file_size_limit.h"
 #include "sliding_test_helpers.h"
 #include "solve_session_test_access.h"
 #include <algorithm>
@@ -1928,6 +1931,189 @@ TEST_CASE("sliding pause: a pause for the end of the move beside a save point as
   }
 
   carryOn(run, dir);
+}
+
+// The pause for the move's end asked for while the search already stops at
+// a move's end for a save point (the journal's was asked for before the move
+// ended; the session was told the move's end with no pause wished for, and
+// the search stops there and saves itself, which deep in a long search takes
+// a while: the run is told as searching meanwhile, and says a pause can
+// wait). The call is taken and the wish kept, and the stop under way is the
+// user's pause from then on: the run says pausedAtLevelEnd and not
+// atSavePoint, so the journal does not carry it on, and the log has the
+// pause's line. Taken back before the search has come back, the stop is the
+// save point's again. (Audit A, finding 1: the call was taken, the run said
+// atSavePoint, and the pause was dropped. Landed right after the session is
+// told the move's end, before the search looks at its save point.)
+TEST_CASE("sliding pause: a pause for the end of the move asked as the search stops there for a save point",
+          "[solve][sliding][session][pause][parallel][slow]") {
+  const ScratchDir scratch("slidepauselate");
+  const std::filesystem::path dir = scratch.path() / "work";
+  const std::uint64_t depth = mergingDepth();
+  INFO("the save point asked for as the move from " << depth << " moves deep ends");
+  SessionRun run(dir, 1);
+  Asked asked;
+  Asked back;
+  std::atomic<bool> journal{false};
+  std::atomic<bool> claimed{false};
+  run.onDepth = [&](std::uint64_t at) {
+    if (at == depth + 1 && !journal.exchange(true)) {
+      run.session.pauseAtSavePoint();
+    }
+  };
+
+  SECTION("the run says it paused at the move's end") {
+    run.afterLevelEnd = [&] {
+      if (journal.load() && !claimed.exchange(true)) {
+        run.ask(asked, true);
+      }
+    };
+    REQUIRE(run.session.start().has_value());
+    run.session.wait();
+    checkAsked(asked);
+    checkPausedAtEnd(run, dir, depth + 1, 1);
+  }
+
+  SECTION("taken back before the search has come back, it stopped for the save point") {
+    run.afterLevelEnd = [&] {
+      if (journal.load() && !claimed.exchange(true)) {
+        run.ask(asked, true);
+        run.ask(back, false);
+      }
+    };
+    REQUIRE(run.session.start().has_value());
+    run.session.wait();
+    checkAsked(asked);
+    checkTakenBack(back);
+    REQUIRE(run.session.state() == SolveState::Paused);
+    const SolveProgress p = run.session.progress();
+    CHECK(p.atSavePoint);
+    CHECK_FALSE(p.pausedAtLevelEnd);
+    CHECK(run.puz.getProblem(0).getSearchDepth() == depth + 1);
+    CHECK(run.levels == reference().between(depth + 1, 1).levels);
+    checkSaved(dir, depth + 1, 1, VisitedLeft::AsStopped);
+    CHECK(pauseLines(run.takeLog()).empty());
+  }
+
+  carryOn(run, dir);
+}
+
+// The search that cannot save itself as it stops at the move's end. With its
+// disk full from its first write on (SlideSearch::failWriteAt) and its
+// levels in memory, so that the save as it stops is its first write, nothing
+// of it is kept, and its start is searched again from the first move. With a
+// save after every level and the disk full only as the move ends (no file
+// may grow past a few bytes, FileSizeLimit: the state the stop writes
+// cannot be written), it is left as it was last saved while it ran, at the
+// move before, and the move is made again. Either way a run that stopped
+// there for the pause wished for is paused, and the user's: never
+// atSavePoint, whoever asked for a save point as well. But it does not say
+// pausedAtLevelEnd, which promises that nothing is searched again, and the
+// log has no line of the pause: only the search's own, of how it is saved or
+// that it could not be. The save point's own stop is as it was: the run says
+// atSavePoint, and whoever asked carries it on.
+TEST_CASE("sliding pause: a search that could not be saved at the end of the move does not say nothing is searched again",
+          "[solve][sliding][session][pause][parallel][slow]") {
+  Reference& ref = reference();
+  const ScratchDir scratch("slidepauseunsaved");
+  const std::filesystem::path dir = scratch.path() / "work";
+  const std::uint64_t depth = 8;
+  bool wished = false;
+  bool journal = false;
+  bool lastSave = false;
+  SECTION("the pause wished for alone") { wished = true; }
+  SECTION("the pause wished for beside a save point") {
+    wished = true;
+    journal = true;
+  }
+  SECTION("a save point alone") { journal = true; }
+#ifndef _WIN32
+  SECTION("the pause wished for, the search left as it was last saved while it ran") {
+    wished = true;
+    lastSave = true;
+  }
+#endif
+  SessionRun run(pauseBoard().puz, pauseSolve(dir, 1, 2));
+  // (left as it was last saved: every set a file as it is made, so that a
+  // save writes its state alone)
+  run.everySetAFile = lastSave;
+  run.setUp = [&](SlideSearch& s) {
+    if (lastSave) {
+      s.autosaveFloorSeconds = 0;
+      s.autosaveEveryLevel = true;
+    } else {
+      s.failWriteAt = 1;
+    }
+  };
+  Asked asked;
+  std::atomic<bool> claimed{false};
+  run.onDepth = [&](std::uint64_t at) {
+    if (at == depth && !claimed.exchange(true)) {
+      if (journal) {
+        run.session.pauseAtSavePoint();
+      }
+      if (wished) {
+        run.ask(asked, true);
+      }
+    }
+  };
+#ifndef _WIN32
+  // the disk full as that move's level is whole, right before its end is
+  // told and the search stops there
+  std::optional<FileSizeLimit> full;
+  run.onLevel = [&] {
+    if (lastSave && run.at.load() == depth && !full) {
+      full.emplace(16);
+    }
+  };
+#endif
+  REQUIRE(run.session.start().has_value());
+  run.session.wait();
+#ifndef _WIN32
+  REQUIRE(full.has_value() == lastSave);
+  full.reset();
+#endif
+  if (wished) {
+    checkAsked(asked);
+  }
+  REQUIRE(run.session.state() == SolveState::Paused);
+  const SolveProgress p = run.session.progress();
+  CHECK_FALSE(p.pausedAtLevelEnd);
+  CHECK(p.atSavePoint == !wished);
+  const Problem& pr = run.puz.getProblem(0);
+  REQUIRE(pr.getPending().size() == 1);
+  CHECK_FALSE(pr.getPending()[0].counted);
+  const std::vector<std::string> log = run.takeLog();
+  CHECK(pauseLines(log).empty());
+  if (lastSave) {
+    CHECK(std::any_of(log.begin(), log.end(), [](const std::string& line) {
+      return line.starts_with("The search stopped and is saved") &&
+             line.find("as it was last saved while it ran") != std::string::npos;
+    }));
+    // the search as the save after the move before left it
+    const SavedView saved = savedView(dir);
+    CHECK(saved.depth == ref.between(depth - 1, 1).saved.depth);
+  } else {
+    CHECK(std::any_of(log.begin(), log.end(), [](const std::string& line) {
+      return line.starts_with("The search stopped, and could not be saved");
+    }));
+    CHECK(std::filesystem::is_empty(dir));
+  }
+
+  // carried on with room on the disk, what was not saved is searched again
+  // (the start from its first move, or the move the last save did not
+  // have), to the path of a solve never paused
+  run.clearCallbacks();
+  REQUIRE(run.session.resume().has_value());
+  run.session.wait();
+  REQUIRE(run.session.state() == SolveState::Finished);
+  REQUIRE(pr.getNumberOfSavedSolutions() == 1);
+  const Separation* path = pr.getSavedSolution(0).getDisassembly();
+  REQUIRE(path != nullptr);
+  CHECK(path->getMoves() == ref.path().getMoves());
+  CHECK(placesAlong(*path) == placesAlong(ref.path()));
+  CHECK(pauseLines(run.takeLog()).empty());
+  CHECK(std::filesystem::is_empty(dir));
 }
 
 // A pause (solve.pause) asked for while the pause for the move's end waits

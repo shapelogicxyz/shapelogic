@@ -202,7 +202,10 @@ struct SolveProgress {
   /// goes on, and pauses at the level's end with nothing to search again.
   /// slidePauseAtEnd stays on while the run then stops there (stage
   /// Stopping, pausing); it is off once the pause is taken back, and with
-  /// no run active.
+  /// no run active. A search that already stops at a level's end for a
+  /// save point and saves itself is told as searching and able to wait
+  /// until it has come back: a pause asked for then is kept, and is that
+  /// stop's as the search comes back.
   bool slideCanWait = false;
   bool slidePauseAtEnd = false;
   /// A sliding run whose slide search is making levels (not while it takes
@@ -225,16 +228,23 @@ struct SolveProgress {
   /// Stage Paused: the run paused at the save point it was asked for
   /// (SolveSession::pauseAtSavePoint) and for no other reason, so whoever
   /// asked saves and carries it on. False when it paused for anything
-  /// else meanwhile (a pause, a slide search out of disk), which the user
-  /// is to see.
+  /// else meanwhile (a pause, a slide search out of disk, a pause wished
+  /// for the end of a level: pausedAtLevelEnd), which the user is to see.
   bool atSavePoint = false;
   /// Stage Paused: the sliding run paused at the end of the level its
   /// search was making, as SolveSession::pauseAtLevelEnd asked, and for no
   /// other reason: nothing is searched again when it is carried on.
   /// atSavePoint is false then, so that nobody who asked for a save point
-  /// meanwhile carries on a solve the user paused. False when it paused
-  /// for anything else (a pause or an abort asked for as well, a slide
-  /// search out of disk).
+  /// meanwhile carries on a solve the user paused. So it is of a run that
+  /// a save point stopped while the pause was still wished for: asked for
+  /// as the search already stopped at a level's end for the save point, or
+  /// waiting for the next start's search, which the save point did not let
+  /// begin (the run paused between two starts). False when it paused for
+  /// anything else (a pause or an abort asked for as well, a slide search
+  /// out of disk), and where the search could not save itself as it
+  /// stopped at the level's end (it is searched again from the first move,
+  /// or from the last save made while it ran; atSavePoint is false too,
+  /// the pause being the user's).
   bool pausedAtLevelEnd = false;
 
   /// Taking apart: is it wanted, how many done, how many found and not

@@ -306,6 +306,7 @@ class LevelSearch {
     search_.oneWayRepeats = 0;
     search_.levelInterval = 1;
     search_.saved = false;
+    search_.savedAsStopped = false;
     search_.resumed = false;
     search_.levelCut = false;
     search_.savedUnread = false;
@@ -403,6 +404,7 @@ class LevelSearch {
     bool asLastSaved = false;
     if (save && saveState(stopped ? search_.stopProgress : nullptr)) {
       search_.saved = true;
+      search_.savedAsStopped = true;
       folder_.keep = true;
       offloadUnlink();
       // the files stay: the sets must not delete them as they go

@@ -741,6 +741,7 @@ SlideSearch halfSearch(const SlideSearch& whole, HalfMode mode, const std::strin
   half.diskBytes = 0;
   half.resumed = false;
   half.saved = false;
+  half.savedAsStopped = false;
   half.levelCut = false;
   half.savedUnread = false;
   half.diskHeldToFree = false;
@@ -907,6 +908,7 @@ bool searchHalf(const SlideBoard& whole, const SlideState& initial, const GoalCh
     search.outcome = half.outcome;
     search.error = half.error;
     search.saved = half.saved;
+    search.savedAsStopped = half.savedAsStopped;
     search.levelCut = half.levelCut;
     search.savedUnread = half.savedUnread;
     search.diskHeldToFree = half.diskHeldToFree;
@@ -2317,6 +2319,7 @@ std::optional<Separation> findSlidePath(const Puzzle& puzzle, const Problem& pro
   search.carriedFrom = {};
   search.carriedVisited = 0;
   search.meeting.reset();
+  search.savedAsStopped = false;
   search.levelCut = false;
   search.windowEdgeRepeats = 0;
   search.convertedFrom.clear();

@@ -884,24 +884,36 @@ void SolveSession::endRun(RunEnd end) {
   // not do) keep the solve open: Paused with the search through, and the
   // next run that takes apart finishes it.
   bool finished = false;
+  bool savePoint = false;
+  bool unsaved = false;
   {
     const std::lock_guard<std::mutex> lock(resultsMutex_);
     finished = stop == StopKind::None && end == RunEnd::Finished && problem_.getPending().empty();
     // Paused at the save point asked for and for nothing else (not a
-    // pause, not a slide search out of disk): whoever asked saves and
-    // carries the solve on (progress().atSavePoint). The assembly search
-    // may be through all the same, with the start a slide search stopped
-    // at still to search. Where the save point was the end of the level a
-    // pause was wished for (pauseAtLevelEnd, taken as the level ended), the
-    // pause is the user's: the run says that instead
-    // (progress().pausedAtLevelEnd), and nobody carries it on, whoever
-    // asked for a save point as well.
-    const bool atSavePoint =
-        !finished && stop == StopKind::None && savePointRequested() && !slide_.diskHalted;
-    const bool atLevelEnd =
-        slide_.levelEnd.load(std::memory_order_acquire) == SlideRun::LevelEnd::Taken;
-    atSavePoint_.store(atSavePoint && !atLevelEnd, std::memory_order_relaxed);
-    pausedAtLevelEnd_.store(atSavePoint && atLevelEnd, std::memory_order_relaxed);
+    // pause, not a slide search out of disk). The assembly search may be
+    // through all the same, with the start a slide search stopped at still
+    // to search.
+    savePoint = !finished && stop == StopKind::None && savePointRequested() && !slide_.diskHalted;
+    unsaved = slide_.stopUnsaved;
+  }
+  // Whoever asked for the save point saves and carries the solve on
+  // (progress().atSavePoint). Not where a pause was wished for the end of a
+  // level (pauseAtLevelEnd), taken as a level ended or still kept as the
+  // run stops here (asked for while its search already stopped at a level's
+  // end for the save point; or waiting for the next start's search, which
+  // the save point did not let begin): the run stopped with nothing cut, as
+  // wished, and the pause is the user's. The run says that instead
+  // (progress().pausedAtLevelEnd), and nobody carries it on, whoever asked
+  // for a save point as well. A search that could not save itself as it
+  // stopped is searched again, from its first move or from an earlier
+  // save: the run is the user's pause all the same, and says neither. (Not
+  // under the results lock: the wish is settled under the run lock, and
+  // this keeps the two apart.)
+  const bool wished = savePoint && takeLevelEndAtSavePoint();
+  atSavePoint_.store(savePoint && !wished, std::memory_order_relaxed);
+  pausedAtLevelEnd_.store(wished && !unsaved, std::memory_order_relaxed);
+  {
+    const std::lock_guard<std::mutex> lock(resultsMutex_);
     problem_.addTimeMs(ms);
     runTimeAdded_ = true;
     // what the GUI recorded when a solve stopped (recordSearchStats): the

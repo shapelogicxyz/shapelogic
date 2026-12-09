@@ -2490,3 +2490,97 @@ TEST_CASE("sliding session: a pause for the end of the move waits past a start w
   CHECK(slideTotals(pr, true) == straight);
   CHECK(std::filesystem::is_empty(dir));
 }
+
+// The same solve with a save point asked for as well (the journal's), right
+// before the pause is asked for as a start's search begins: the run pauses
+// after that search wherever the save point stops it, and the pause is the
+// user's either way. Where the search has a level end, the pause is taken
+// there. Where the search ends by itself within its first move, the pause
+// waits on, and the assembly search stops at the save point before it finds
+// the next start: the run pauses between two starts, nothing cut and nothing
+// to search again, which is the pause that was asked for, and says
+// pausedAtLevelEnd, never atSavePoint (the journal would carry the run on,
+// and the pause, which goes with its run, would be lost: audit A, finding
+// 1). No search stopped then, so the log has no line of it.
+TEST_CASE("sliding session: a pause for the end of the move kept as a save point stops the run between two starts",
+          "[solve][sliding][session][pause][parallel]") {
+  const ScratchDir scratch("slide_session_pause_between");
+  const std::filesystem::path dir = scratch.path() / "work";
+  SolveOptions o = findSolutions(1);
+  o.sliding.workDir = dir.string();
+  const SlideTotals straight = straightSolve(manyStarts(), o, true);
+  REQUIRE(straight.assemblies > 100);
+
+  Puzzle p = manyStarts();
+  const Problem& pr = p.getProblem(0);
+  SolveSession s(p, p.getProblem(0), o);
+  // the searches set up so far; the one the save point and the pause were
+  // asked in and the one whose level end took the pause (0: none)
+  std::atomic<unsigned int> searches{0};
+  std::atomic<unsigned int> askedIn{0};
+  std::atomic<unsigned int> takenIn{0};
+  SolveSessionTestAccess::onSearch(s, [&](sliding::SlideSearch& search) {
+    const unsigned int n = searches.fetch_add(1) + 1;
+    search.onDepth = [&, n, first = true, told = search.onDepth](std::uint64_t depth) mutable {
+      told(depth);
+      // every fifth search, as it begins
+      if (first && n % 5 == 2 && askedIn.load() == 0) {
+        s.pauseAtSavePoint();
+        if (s.pauseAtLevelEnd(true).has_value()) {
+          askedIn.store(n);
+        }
+      }
+      first = false;
+    };
+    search.onLevelEnd = [&, n, told = search.onLevelEnd] {
+      told();
+      if (askedIn.load() != 0 && takenIn.load() == 0 && s.progress().pausing) {
+        takenIn.store(n);
+      }
+    };
+  });
+  unsigned int pauses = 0;
+  // pauses taken at a level's end, and those of a run stopped between two
+  // starts
+  unsigned int atLevelEnd = 0;
+  unsigned int between = 0;
+  REQUIRE(s.start().has_value());
+  for (;;) {
+    s.wait();
+    if (s.state() != SolveState::Paused) {
+      break;
+    }
+    REQUIRE(++pauses < 1000);
+    INFO("pause " << pauses << ", asked in search " << askedIn.load() << ", taken in search "
+                  << takenIn.load());
+    REQUIRE(askedIn.load() != 0);
+    CHECK(s.progress().pausedAtLevelEnd);
+    CHECK_FALSE(s.progress().atSavePoint);
+    CHECK(s.note().empty());
+    const std::vector<std::string> lines = pauseLines(s);
+    if (takenIn.load() != 0) {
+      atLevelEnd++;
+      CHECK(takenIn.load() >= askedIn.load());
+      REQUIRE(pr.getPending().size() == 1);
+      CHECK_FALSE(pr.getPending()[0].counted);
+      REQUIRE(lines.size() == 1);
+      CHECK(lines.front().starts_with("Paused at the end of move "));
+      CHECK(lines.front().ends_with(", as asked: nothing to search again."));
+    } else {
+      // the start was searched to its end and counted: none waits
+      between++;
+      CHECK(pr.getPending().empty());
+      CHECK(lines.empty());
+    }
+    askedIn.store(0);
+    takenIn.store(0);
+    REQUIRE(s.resume().has_value());
+  }
+  REQUIRE(s.state() == SolveState::Finished);
+  INFO(pauses << " pauses: " << atLevelEnd << " at a level's end, " << between
+              << " between two starts");
+  CHECK(atLevelEnd > 0);
+  CHECK(between > 0);
+  CHECK(slideTotals(pr, true) == straight);
+  CHECK(std::filesystem::is_empty(dir));
+}

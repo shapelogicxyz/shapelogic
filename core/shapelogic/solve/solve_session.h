@@ -359,6 +359,20 @@ class SolveSession {
   /// end, failed). pause() and abort() meanwhile win, as ever: the pause
   /// cuts the level short.
   ///
+  /// A run that stops at a save point somebody else asked for
+  /// (pauseAtSavePoint) while the wish is kept has stopped as wished, with
+  /// nothing cut: the wish is taken there, and the run is the user's pause,
+  /// not the save point's. That is a wish asked for while the search
+  /// already stops at a level's end for the save point and saves itself
+  /// (the run is told as searching and able to wait until the search has
+  /// come back, and the wish can be taken back until then), and a wish
+  /// that waits for the next start's search as the assembly search stops at
+  /// the save point before it finds that start. Where the search could not
+  /// save itself as it stopped at the level's end (SlideSearch::
+  /// savedAsStopped off), it is searched again from the first move, or
+  /// from the last save made while it ran: the run is paused, the user's
+  /// (never atSavePoint), and does not say pausedAtLevelEnd.
+  ///
   /// Refused: Unsupported for a puzzle that is not a sliding one;
   /// InvalidState with no run active; and, for `on`, Unsupported where the
   /// run cannot wait (canWaitAtLevelEnd), a wish already kept being left as
@@ -605,13 +619,24 @@ class SolveSession {
   /// becomes the save point's request here, and only here, so that it can
   /// be taken back until now and no token is ever reset (decision 0004).
   void onSlideLevelEnd();
+  /// On the run's thread, where the run stops at a save point (a slide
+  /// search of it has come back stopped there, or the run ends there): a
+  /// pause still wished for the end of a level is taken here, the run
+  /// having stopped with nothing cut as it was wished to, whoever asked
+  /// for the save point. Under runMutex_: a call of pauseAtLevelEnd that
+  /// found the run able to wait has kept its wish before this looks, and
+  /// none can be kept after it (no search of the run makes levels then).
+  /// Whether the pause at the level's end is the run's, taken now or
+  /// before.
+  [[nodiscard]] bool takeLevelEndAtSavePoint();
   /// canWaitAtLevelEnd(), under runMutex_.
   [[nodiscard]] bool canWaitLocked() const;
   /// On the run's thread, of a slide search that stopped: the log's line of
   /// the move a pause cut short and how long it had run (nothing else
   /// keeps that time: only moves that end are timed), or of the pause at
-  /// the move's end that was asked for. Nothing of an abort, of a search
-  /// that is not saved, nor of a save point alone, after which the run is
+  /// the move's end that was asked for (of a search saved as it stopped:
+  /// SlideSearch::savedAsStopped). Nothing of an abort, of a search that
+  /// is not saved, nor of a save point alone, after which the run is
   /// carried on.
   void logSlidePause(const sliding::SlideSearch& search);
   /// Of progress(): what the slide search tells of itself. `timing`: a
@@ -841,17 +866,26 @@ class SolveSession {
     /// its start went back as pending: no more starts this run, and no note
     /// (written by the callback, read on the run's thread).
     bool savePointCut = false;
+    /// A start's search that stopped is not saved as it stopped
+    /// (SlideSearch::savedAsStopped off: not saved at all, its start
+    /// searched again from the first move, or left as an earlier save has
+    /// it), so a run that stopped at a level's end as wished did not pause
+    /// with nothing to search again (written by the callback, read on the
+    /// run's thread).
+    bool stopUnsaved = false;
     /// The pause at the end of the level under way (pauseAtLevelEnd), one
-    /// per run. None as a run begins (resetRun, under runMutex_, after the
+    /// per run. None as a run begins (resetRun, under runMutex_, before the
     /// state says the run is active) and as it ends (leave, right before
     /// the state says so; no lock there, which leave's callers may hold
     /// others across). pauseAtLevelEnd changes it under runMutex_ with the
     /// state read under the same lock (None to Asked and back), so a call
     /// that came with the last run is refused or cleared by the next run's
     /// start, and none leaves a wish for a later run. Asked to Taken is the
-    /// search thread's alone (onSlideLevelEnd), as a level ends: from then
-    /// on the save point is asked for and the run is pausing, and nothing
-    /// takes that back.
+    /// search thread's as a level ends (onSlideLevelEnd), where it asks for
+    /// the save point, and the run's own thread's where the run stops at a
+    /// save point somebody else asked for with the wish still kept
+    /// (takeLevelEndAtSavePoint): from then on the run is pausing, and
+    /// nothing takes that back.
     enum class LevelEnd : std::uint8_t { None, Asked, Taken };
     std::atomic<LevelEnd> levelEnd{LevelEnd::None};
     /// A slide search of the run is making levels with a save point at each
@@ -865,11 +899,14 @@ class SolveSession {
   /// that begins or is carried on.
   void onSlideDepth(std::uint64_t depth);
   /// The last run paused at a save point and for no other reason
-  /// (SolveProgress::atSavePoint); written as the run ends.
+  /// (SolveProgress::atSavePoint: not with a pause wished for the end of a
+  /// level, taken or kept, which makes the run the user's); written as the
+  /// run ends.
   std::atomic<bool> atSavePoint_{false};
   /// The last run paused at the end of the level, as pauseAtLevelEnd asked,
-  /// and for no other reason (SolveProgress::pausedAtLevelEnd; then
-  /// atSavePoint_ is off); written as the run ends.
+  /// and for no other reason, its search saved there
+  /// (SolveProgress::pausedAtLevelEnd; then atSavePoint_ is off); written
+  /// as the run ends.
   std::atomic<bool> pausedAtLevelEnd_{false};
   /// Why the run's pause was asked for (pause): Shutdown once any call of
   /// the run said so; Asked as a run begins. And when its first pause was

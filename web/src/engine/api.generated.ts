@@ -2640,8 +2640,9 @@ export interface SolveProgress {
   /**
    * Stage paused: the run paused at the save point asked for (solve.savePoint) and for no other
    * reason, so the one who asked saves and carries it on (solve.continue). False when it paused
-   * for anything else meanwhile (solve.pause, the end of a level as solve.pauseAtLevelEnd asked:
-   * pausedAtLevelEnd, a slide search that ran out of disk), which is the user's to see, and in
+   * for anything else meanwhile (solve.pause; a pause at the end of a level asked for,
+   * solve.pauseAtLevelEnd, taken there or still kept as the save point stopped the run:
+   * pausedAtLevelEnd; a slide search that ran out of disk), which is the user's to see, and in
    * every other stage.
    */
   atSavePoint: boolean;
@@ -2649,8 +2650,14 @@ export interface SolveProgress {
    * Stage paused: the sliding run paused at the end of the level its search was making, as
    * solve.pauseAtLevelEnd asked, and for no other reason: solve.continue searches nothing again.
    * atSavePoint is false then, so that whoever asked for a save point meanwhile (the autosave)
-   * does not carry on a solve the user paused. False when it paused for anything else (solve.pause
-   * or solve.abort asked as well, even where the pause cut nothing; a slide search out of disk),
+   * does not carry on a solve the user paused. True as well of a run that a save point
+   * (solve.savePoint) stopped while the pause was still asked for (slidePauseAtEnd): asked as the
+   * search already stopped at a level's end for the save point, or waiting for the next start's
+   * search, which the save point did not let begin (the run paused between two starts); nothing is
+   * cut there either. False when it paused for anything else (solve.pause or solve.abort asked as
+   * well, even where the pause cut nothing; a slide search out of disk), where the search could
+   * not save itself as it stopped at the level's end (it is searched again from the first move, or
+   * from the last save made while it ran; atSavePoint is false too, the pause being the user's),
    * and in every other stage.
    */
   pausedAtLevelEnd: boolean;
@@ -2659,16 +2666,21 @@ export interface SolveProgress {
    * slide search makes levels with a save point at each one's end (a slideFolder set; not the
    * search over text keys, nor a run that only counts its starts), from the moment the search
    * tells its depth until the search of its start ends, the halves of a path (slideHalf) included,
-   * where slideMove is null. False while the run prepares, finds its next start, takes a saved
-   * search up or switches one, once it is stopping (a pause or an abort asked, or its pause at the
-   * level end taken), with no run active, and on other grids.
+   * where slideMove is null, and a search that stops at a level's end for a save point
+   * (solve.savePoint) until it has saved itself (a pause asked then is that stop's). False while
+   * the run prepares, finds its next start, takes a saved search up or switches one, once it is
+   * stopping (a pause or an abort asked, or its pause at the level end taken), with no run active,
+   * and on other grids.
    */
   slideCanWait: boolean;
   /**
    * A sliding run: a pause at the end of the level under way is asked for (solve.pauseAtLevelEnd):
    * the search goes on, and pauses as the level ends, saved, with nothing to search again. It
    * stays true while the run then stops there (stage stopping, stopKind pause); false once taken
-   * back, with no run active, and on other grids.
+   * back, with no run active, and on other grids. Asked while the search already stops at a
+   * level's end for a save point (solve.savePoint) and saves itself, the pause is that stop's: the
+   * stage stays as it is told (searching) until the search is saved, then 'paused' follows with
+   * pausedAtLevelEnd.
    */
   slidePauseAtEnd: boolean;
   /**
@@ -5901,14 +5913,22 @@ export interface Methods {
    * stopping) and on: false changes nothing. It lasts for the run: where the search of a start
    * ends by itself first (the goal found, a start with no solution) it waits for the end of the
    * next start's first level, and it goes with the run when that ends for another reason
-   * (finished, out of disk at that level's end, failed). solve.pause and solve.abort meanwhile
-   * win, as ever (the pause cuts the level short). The wait can be as long as a level:
-   * progress.slideMove.leftMs estimates it. Refused (unsupported) on other grids, and for on: true
-   * where the run cannot wait now (progress.slideCanWait false: no slideFolder, the search over
-   * text keys, a run that only counts its starts, a run that prepares, finds its next start or
-   * takes a saved search up, a run already stopping), a wish already kept being left as it is;
-   * (invalid_state) when no run is under way. on: false is taken whenever a run is under way. Does
-   * not wait.
+   * (finished, out of disk at that level's end, failed). A run that a save point (solve.savePoint)
+   * stops while the wish is kept has paused as wished, with nothing cut, and is the user's, not
+   * the autosave's: 'paused' follows with pausedAtLevelEnd, never atSavePoint. That is a wish
+   * asked while the search already stops at a level's end for the save point and saves itself
+   * (progress tells the run as searching, slideCanWait true, until the search is saved; on: false
+   * before then gives the stop back to the save point), and a wish that waits for the next start's
+   * search when the save point stops the run between two starts. Where the search could not save
+   * itself as it stopped at the level's end (the log says so; it is searched again from the first
+   * move, or from the last save made while it ran), 'paused' follows with neither pausedAtLevelEnd
+   * nor atSavePoint. solve.pause and solve.abort meanwhile win, as ever (the pause cuts the level
+   * short). The wait can be as long as a level: progress.slideMove.leftMs estimates it. Refused
+   * (unsupported) on other grids, and for on: true where the run cannot wait now
+   * (progress.slideCanWait false: no slideFolder, the search over text keys, a run that only
+   * counts its starts, a run that prepares, finds its next start or takes a saved search up, a run
+   * already stopping), a wish already kept being left as it is; (invalid_state) when no run is
+   * under way. on: false is taken whenever a run is under way. Does not wait.
    * (solve.json)
    */
   'solve.pauseAtLevelEnd': {
