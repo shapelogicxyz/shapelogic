@@ -65,6 +65,15 @@ import { Autosave } from './autosave.ts';
 import { ABORT_KEPT_FLASH, abortKeeps, abortText, carriedFlash, freedFlash } from './carry-text.ts';
 import type { AbortKeeps } from './carry-text.ts';
 import { LivePreview } from './live-preview.ts';
+import { askMoveEnd, askPending, closeMoveEndQuestion } from './move-end-question.ts';
+import {
+  askAfterParam,
+  moveEndSolve,
+  pausedFlash,
+  pauseStep,
+  pauseWaits,
+} from './move-end-text.ts';
+import type { MoveEndChoice, MoveEndSolve, PauseWish } from './move-end-text.ts';
 import {
   LONG_SEARCH_TITLE,
   LongSearchClock,
@@ -216,6 +225,15 @@ export class SolverWorkspace {
   private readonly longDue = new Map<string, number>();
   /** The problem whose long search's notice is being made or is open, or null. */
   private longFor: string | null = null;
+  /**
+   * The work Pause asks before throwing away (move-end-text.ts: a minute,
+   * or the page's `pauseAskAfter` parameter, for the e2e tests).
+   */
+  private readonly askAfterMs = askAfterParam(window.location.search);
+  /** The pause at the end of the move this page last asked for or took back, by problem (`pauseWaiting`). */
+  private readonly pauseWishes = new Map<string, PauseWish>();
+  /** The problem the Pause question is open for, or null: closed when its run ends. */
+  private moveEndFor: string | null = null;
   /** The notice open was closed as its run stopped. */
   private longClosed = false;
   /** A due notice waits for the dialogs to close (onDialogsClosed asked once). */
@@ -430,6 +448,13 @@ export class SolverWorkspace {
       }
       if (c.kind === 'ended' && c.problem === this.current && this.sel < 0) {
         this.pageChanged();
+      }
+      if (c.kind === 'ended' && c.problem !== null) {
+        this.endedAtMoveEnd(c.problem);
+      }
+      if (this.moveEndFor !== null && solves.peek(this.moveEndFor)?.phase !== 'active') {
+        // the run the Pause question asks about is over: nothing to answer
+        closeMoveEndQuestion();
       }
       if (c.kind === 'ended' && c.problem !== null && this.family !== 'brick') {
         void this.questions.askFolder(c.problem);
@@ -1902,13 +1927,94 @@ export class SolverWorkspace {
     return this.longClosed;
   }
 
-  /** Pauses the run (refused with no run under way: the button is off then). */
+  /**
+   * Pause (refused with no run under way: the button is off then). A
+   * sliding move that would lose more than a minute and can wait for its
+   * end asks first (move-end-text.ts): Pause Now, Pause at End of Move or
+   * Cancel; with a pause waiting for the end of the move, Keep Waiting,
+   * Pause Now or Keep Searching. Otherwise the run pauses at once.
+   */
   async pause(): Promise<void> {
     const problem = this.current;
     const r = this.record;
     if (problem === null || r?.phase !== 'active' || this.calling) {
       return;
     }
+    const s = this.moveEndSolveOf(problem);
+    const step = pauseStep(s, this.pauseWaiting(problem), this.askAfterMs);
+    if (step === 'now' || s === null) {
+      await this.pauseNow(problem, false);
+      return;
+    }
+    const gen = this.store.generation;
+    this.moveEndFor = problem;
+    let choice: MoveEndChoice | null;
+    try {
+      choice =
+        step === 'pending'
+          ? await askPending('pause', s)
+          : await askMoveEnd('pause', [s], this.askAfterMs);
+    } finally {
+      this.moveEndFor = null;
+    }
+    // the run ended meanwhile (the question closed so), is stopping already
+    // (its pause at the end of the move taken: nothing is cut, and a
+    // solve.pause now would only lose the word pausedAtLevelEnd), or
+    // another call came first
+    const now = this.solves.peek(problem);
+    if (
+      gen !== this.store.generation ||
+      now?.phase !== 'active' ||
+      now.progress?.stage === 'stopping' ||
+      this.callingNow()
+    ) {
+      return;
+    }
+    switch (choice) {
+      case null:
+        // no question after all (cannot happen: askWhen said full)
+        await this.pauseNow(problem, false);
+        break;
+      case 'now':
+        await this.pauseNow(problem, true);
+        break;
+      case 'atEnd':
+        await this.pauseAtMoveEnd(problem, true, s);
+        break;
+      case 'takeBack':
+        await this.pauseAtMoveEnd(problem, false, s);
+        break;
+      case 'cancel':
+      case 'keepWaiting':
+        break;
+    }
+  }
+
+  /**
+   * Whether a pause waits for the end of the move under way of a problem's
+   * run (solve.pauseAtLevelEnd): this page's last answer until a newer
+   * progress tells the engine's word (slidePauseAtEnd); false with no run.
+   */
+  pauseWaiting(problem: string): boolean {
+    const r = this.solves.peek(problem);
+    return r?.phase === 'active' && pauseWaits(r.progress, this.pauseWishes.get(problem));
+  }
+
+  /** A problem's run as the Pause question reads it, from its last progress (null before the first). */
+  private moveEndSolveOf(problem: string): MoveEndSolve | null {
+    const p = this.solves.peek(problem)?.progress ?? null;
+    if (p === null) {
+      return null;
+    }
+    const name = this.store.snapshot?.problems.find((x) => x.id === problem)?.name ?? '';
+    return moveEndSolve(name, this.family, p);
+  }
+
+  /**
+   * solve.pause: the run pauses now (a sliding move under way cut short).
+   * `asked`: after a question, during which the run may have ended.
+   */
+  private async pauseNow(problem: string, asked: boolean): Promise<void> {
     this.calling = true;
     // a crash recovery save waiting for its save point must not carry it on
     this.autosave.hold(problem);
@@ -1916,10 +2022,88 @@ export class SolverWorkspace {
     try {
       await this.edits.track(this.store.engine.call('solve.pause', { problem }));
     } catch (e) {
-      reportError(e, 'Pause');
+      if (asked && e instanceof EngineError && e.errc === 'invalid_state') {
+        // ended while the question was open: nothing to pause (decision 0011: never retried)
+        flash('The solve has already stopped', 4000);
+      } else {
+        reportError(e, 'Pause');
+      }
     } finally {
       this.calling = false;
       this.render();
+    }
+  }
+
+  /**
+   * solve.pauseAtLevelEnd: the run pauses at the end of the move under way
+   * (`on`), saved, with nothing to search again, or that wait is taken back.
+   * The journal is held while it waits: a save point it asked for meanwhile
+   * ends the run paused (pausedAtLevelEnd, never atSavePoint), not carried
+   * on; taken back, the hold is released, and a save point the journal
+   * asked for meanwhile still stops the search, for the journal to carry it
+   * on (a token is never reset). `asked` is the run as the question showed it.
+   */
+  private async pauseAtMoveEnd(problem: string, on: boolean, asked: MoveEndSolve): Promise<void> {
+    this.calling = true;
+    if (on) {
+      this.autosave.hold(problem);
+    }
+    this.runCard.render();
+    try {
+      await this.edits.track(this.store.engine.call('solve.pauseAtLevelEnd', { problem, on }));
+      const p = this.solves.peek(problem)?.progress ?? null;
+      this.pauseWishes.set(problem, { on, seen: p });
+      if (!on) {
+        this.autosave.release(problem);
+      }
+      const was = asked.move?.level;
+      const now = p?.slideMove?.level;
+      if (on && was !== undefined && now !== undefined && now > was) {
+        // the move asked about ended while the question was open: the
+        // search goes on to the end of the one under way
+        flash(
+          `Move ${was.toLocaleString('en-US')} ended while the question was open: the search pauses at the end of move ${now.toLocaleString('en-US')}`,
+          6000,
+        );
+      }
+    } catch (e) {
+      if (on) {
+        this.autosave.release(problem);
+      }
+      this.pauseAtMoveEndRefused(e);
+    } finally {
+      this.calling = false;
+      this.render();
+    }
+  }
+
+  /** solve.pauseAtLevelEnd refused: why, in a flash; nothing is retried (decision 0011). */
+  private pauseAtMoveEndRefused(e: unknown): void {
+    if (e instanceof EngineError && e.errc === 'unsupported') {
+      // stopping already, or between two starts, preparing, picking its search up
+      flash(
+        'The search cannot wait for the end of the move now (it is stopping, or not on a move): press Pause again to pause it at once',
+        6000,
+      );
+    } else if (e instanceof EngineError && e.errc === 'invalid_state') {
+      flash('The solve has already stopped', 4000);
+    } else {
+      reportError(e, 'Pause');
+    }
+  }
+
+  /**
+   * A run's end: paused at the end of its move as asked (pausedAtLevelEnd),
+   * it is flashed with the move it paused at the end of (its last
+   * searchDepth, which may be later than the move the question named). The
+   * journal leaves such a run paused (atSavePoint is false), so the hold
+   * needs nothing more; the wish this page kept goes with the run.
+   */
+  private endedAtMoveEnd(problem: string): void {
+    this.pauseWishes.delete(problem);
+    const r = this.solves.peek(problem);
+    if (r?.state === 'paused' && r.progress?.pausedAtLevelEnd === true) {
+      flash(pausedFlash(r.progress.searchDepth), 6000);
     }
   }
 

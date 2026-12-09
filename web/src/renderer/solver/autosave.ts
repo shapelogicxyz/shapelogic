@@ -40,11 +40,16 @@
 // solving does (File ▸ Save and Save As): the same pause, the puzzle saved
 // to its file by the store (which waits for the snapshot that shows the
 // document clean), the solves carried on. A solve the user pauses while a
-// save is under way is the user's: it stays paused (`hold`). A stacking
-// puzzle is not written from here (its search saves itself by the same
-// rule, in its own files), and a save while its search runs pauses it
-// (solve.pause: the search saves itself; a stacking solve has no save
-// point), saves, and carries it on.
+// save is under way is the user's: it stays paused (`hold`), and so does
+// one the user asked to pause at the end of its move (solve.pauseAtLevelEnd:
+// its run ends with pausedAtLevelEnd, never atSavePoint, even where the
+// journal's save point stopped it); the wait taken back (Keep Searching)
+// releases the hold (`release`), and a save point the journal asked for
+// meanwhile then stops the search for the journal, which carries it on.
+// A stacking puzzle is not written from here (its search saves itself by
+// the same rule, in its own files), and a save while its search runs
+// pauses it (solve.pause: the search saves itself; a stacking solve has no
+// save point), saves, and carries it on.
 //
 // A sliding puzzle's search stops at a save point too, at the end of the
 // level it is on, saved in its folder: nothing is searched twice, and each
@@ -330,6 +335,15 @@ export class Autosave {
     if (this.saving) {
       this.held.add(problem);
     }
+  }
+
+  /**
+   * The user took back the pause held (Keep Searching, while a pause waited
+   * for the end of the move): a save under way that stops the run at its
+   * own save point carries it on again, as if the pause had never been asked.
+   */
+  release(problem: string): void {
+    this.held.delete(problem);
   }
 
   /**

@@ -134,6 +134,12 @@ export interface Switches {
   callLog?: string;
   /** The Solver's autosave interval in seconds (SHAPELOGIC_AUTOSAVE_SECONDS); development only. */
   autosave?: string;
+  /**
+   * The work in seconds a sliding move must lose before Pause asks whether
+   * to pause now or at the end of the move (SHAPELOGIC_PAUSE_ASK_SECONDS;
+   * a minute without it); development only.
+   */
+  pauseAskAfter?: string;
   /** The dev server the renderer is loaded from (electron-vite's ELECTRON_RENDERER_URL); development only. */
   rendererUrl?: string;
   /**
@@ -174,6 +180,7 @@ export function switches(
   const engine = take('SHAPELOGIC_ENGINE');
   const callLog = take('SHAPELOGIC_CALL_LOG');
   const autosave = take('SHAPELOGIC_AUTOSAVE_SECONDS');
+  const pauseAskAfter = take('SHAPELOGIC_PAUSE_ASK_SECONDS');
   const rendererUrl = take('ELECTRON_RENDERER_URL');
   const background = take('SHAPELOGIC_BACKGROUND');
   if (engine !== undefined) {
@@ -184,6 +191,9 @@ export function switches(
   }
   if (autosave !== undefined) {
     s.autosave = autosave;
+  }
+  if (pauseAskAfter !== undefined) {
+    s.pauseAskAfter = pauseAskAfter;
   }
   if (rendererUrl !== undefined) {
     s.rendererUrl = rendererUrl;

@@ -9,8 +9,11 @@
 
 import { describe, expect, it } from 'vitest';
 
+import type { SolveProgress } from '../../../src/engine/api.generated.ts';
 import type { MoveEndSolve, SlideMove } from '../../../src/renderer/solver/move-end-text.ts';
 import {
+  ASK_AFTER_MS,
+  askAfterParam,
   askWhen,
   closingDoes,
   defaultChoice,
@@ -20,6 +23,8 @@ import {
   moveEndSolve,
   movePhase,
   pausedFlash,
+  pauseStep,
+  pauseWaits,
   pendingQuestion,
   pendingTip,
   shortQuestion,
@@ -339,6 +344,55 @@ describe('the close and quit question', () => {
     const several = shortQuestion('close', [assembly(), shortMove()]);
     expect(several.title).toBe('Solves Are Running');
     expect(several.paragraphs).toHaveLength(3);
+  });
+});
+
+describe('what Pause does', () => {
+  it('pauses at once, asks, or asks the question of a pause waiting', () => {
+    expect(pauseStep(sliding(), false)).toBe('ask');
+    expect(pauseStep(sliding(), true)).toBe('pending');
+    // nothing worth asking: at once, as before
+    expect(pauseStep(shortMove(), false)).toBe('now');
+    expect(pauseStep(sliding({}, { canWait: false }), false)).toBe('now');
+    expect(pauseStep(sliding({ cut: false, lostMs: 0 }), false)).toBe('now');
+    expect(pauseStep(sliding(null), false)).toBe('now');
+    expect(pauseStep(assembly(), false)).toBe('now');
+    // no progress yet
+    expect(pauseStep(null, false)).toBe('now');
+    // a pause waiting is asked about whatever the move would lose now
+    expect(pauseStep(shortMove(), true)).toBe('pending');
+    expect(pauseStep(sliding(null), true)).toBe('pending');
+    // the page parameter
+    expect(pauseStep(shortMove(), false, 0)).toBe('ask');
+  });
+
+  it('reads whether a pause waits from this page’s answer until a newer progress', () => {
+    const told = (on: boolean): SolveProgress => ({ slidePauseAtEnd: on }) as SolveProgress;
+    const before = told(false);
+    expect(pauseWaits(null)).toBe(false);
+    expect(pauseWaits(before)).toBe(false);
+    expect(pauseWaits(told(true))).toBe(true);
+    // asked: true until the next progress, which then says
+    expect(pauseWaits(before, { on: true, seen: before })).toBe(true);
+    expect(pauseWaits(told(true), { on: true, seen: before })).toBe(true);
+    expect(pauseWaits(told(false), { on: true, seen: before })).toBe(false);
+    // taken back: false until the next progress
+    const waiting = told(true);
+    expect(pauseWaits(waiting, { on: false, seen: waiting })).toBe(false);
+    expect(pauseWaits(told(false), { on: false, seen: waiting })).toBe(false);
+    // answered before any progress came
+    expect(pauseWaits(null, { on: true, seen: null })).toBe(true);
+  });
+
+  it('reads the page parameter pauseAskAfter in seconds', () => {
+    expect(askAfterParam('')).toBe(ASK_AFTER_MS);
+    expect(ASK_AFTER_MS).toBe(60_000);
+    expect(askAfterParam('?pauseAskAfter=0')).toBe(0);
+    expect(askAfterParam('?autosave=3&pauseAskAfter=5')).toBe(5000);
+    expect(askAfterParam('?pauseAskAfter=1.5')).toBe(1500);
+    for (const bad of ['?pauseAskAfter=', '?pauseAskAfter=-1', '?pauseAskAfter=x', '?autosave=3']) {
+      expect(askAfterParam(bad), bad).toBe(ASK_AFTER_MS);
+    }
   });
 });
 

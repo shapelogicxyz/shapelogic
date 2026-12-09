@@ -51,8 +51,11 @@
 // renderer makes is written to that file with how it ended
 // (a JSON line: method, errc), so the tests can check that the UI never
 // asked for what the engine refused; SHAPELOGIC_AUTOSAVE_SECONDS shortens the
-// Solver's autosave (its floor of a minute, solver/cadence.ts), passed in the page's address. A
-// packaged app takes SHAPELOGIC_USER_DATA only (security.ts's switches).
+// Solver's autosave (its floor of a minute, solver/cadence.ts), and
+// SHAPELOGIC_PAUSE_ASK_SECONDS the work a sliding move must lose before
+// Pause asks (a minute, solver/move-end-text.ts), each passed in the page's
+// address. A packaged app takes SHAPELOGIC_USER_DATA only (security.ts's
+// switches).
 
 import {
   app,
@@ -436,8 +439,14 @@ const pendingOpen: string[] = [];
  */
 let started = false;
 
-/** The page's parameters: the autosave's interval when SHAPELOGIC_AUTOSAVE_SECONDS sets one. */
-const query: Record<string, string> = env.autosave !== undefined ? { autosave: env.autosave } : {};
+/**
+ * The page's parameters: the autosave's interval when SHAPELOGIC_AUTOSAVE_SECONDS
+ * sets one, and the work Pause asks after when SHAPELOGIC_PAUSE_ASK_SECONDS does.
+ */
+const query: Record<string, string> = {
+  ...(env.autosave !== undefined ? { autosave: env.autosave } : {}),
+  ...(env.pauseAskAfter !== undefined ? { pauseAskAfter: env.pauseAskAfter } : {}),
+};
 
 function send(w: WindowState, command: AppCommand): void {
   if (!w.win.isDestroyed() && !w.win.webContents.isDestroyed()) {

@@ -87,6 +87,58 @@ export function movePhase(m: SlideMove, phase: MoveEndSolve['phase']): MovePhase
 export const ASK_AFTER_MS = 60_000;
 
 /**
+ * The work Pause skips the question for, from the page's address: its
+ * `pauseAskAfter` parameter in seconds (SHAPELOGIC_PAUSE_ASK_SECONDS, which
+ * the main process passes in, for the e2e tests; 0 asks whatever would be
+ * lost), else ASK_AFTER_MS.
+ */
+export function askAfterParam(search: string): number {
+  const v = new URLSearchParams(search).get('pauseAskAfter');
+  const s = v === null || v.trim() === '' ? Number.NaN : Number(v);
+  return Number.isFinite(s) && s >= 0 ? s * 1000 : ASK_AFTER_MS;
+}
+
+/**
+ * The pause at the end of the move this page last asked for or took back
+ * (solve.pauseAtLevelEnd's `on`), with the progress the run had told when
+ * the reply came: until a newer progress comes, which tells the engine's
+ * own word (slidePauseAtEnd), the answer is the truth.
+ */
+export interface PauseWish {
+  on: boolean;
+  seen: SolveProgress | null;
+}
+
+/** Whether a pause waits for the end of the move: this page's last wish until a newer progress, then the progress's word. */
+export function pauseWaits(progress: SolveProgress | null, wish?: PauseWish): boolean {
+  if (wish?.seen === progress) {
+    return wish.on;
+  }
+  return progress?.slidePauseAtEnd === true;
+}
+
+/**
+ * What the Pause button does: pause at once (`now`: no question, as before
+ * this plan), ask the Pause question (`ask`: askWhen says `full`), or, with
+ * a pause waiting for the end of the move, ask the question for that
+ * (`pending`). `s` is the run's record from its last progress (null before
+ * the first).
+ */
+export function pauseStep(
+  s: MoveEndSolve | null,
+  waiting: boolean,
+  askAfterMs = ASK_AFTER_MS,
+): 'now' | 'ask' | 'pending' {
+  if (s === null) {
+    return 'now';
+  }
+  if (waiting) {
+    return 'pending';
+  }
+  return askWhen('pause', [s], askAfterMs) === 'full' ? 'ask' : 'now';
+}
+
+/**
  * The default flips to Now when the time left is at least so many times
  * the work it saves (decided 1): 4 from the move's progress or a phase's,
  * 8 from the moves' growth, the roughest. Kept from step 1.3's check, the

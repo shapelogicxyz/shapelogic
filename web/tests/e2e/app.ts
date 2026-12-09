@@ -79,6 +79,8 @@ const NO_SCROLLBARS = '::-webkit-scrollbar{display:none}';
  * Launches the app and waits for its engine to run; `callLog` is
  * SHAPELOGIC_CALL_LOG's file, `autosave` the Solver's autosave interval in seconds
  * (SHAPELOGIC_AUTOSAVE_SECONDS; without it solver/cadence.ts's, a minute at least),
+ * `pauseAskAfter` the work in seconds a sliding move must lose before Pause
+ * asks (SHAPELOGIC_PAUSE_ASK_SECONDS; without it a minute, 0 asks always),
  * `userData` the app's data directory (a new one, removed on close, unless
  * given: a restart keeps its settings in the one given), `args` the app's
  * command line after its
@@ -92,6 +94,7 @@ export async function launch(
   opts: {
     callLog?: string;
     autosave?: number;
+    pauseAskAfter?: number;
     userData?: string;
     args?: string[];
     scale?: number;
@@ -111,6 +114,9 @@ export async function launch(
   }
   if (opts.autosave !== undefined) {
     env.SHAPELOGIC_AUTOSAVE_SECONDS = String(opts.autosave);
+  }
+  if (opts.pauseAskAfter !== undefined) {
+    env.SHAPELOGIC_PAUSE_ASK_SECONDS = String(opts.pauseAskAfter);
   }
   const userData = opts.userData ?? mkdtempSync(join(tmpdir(), 'sl-e2e-data-'));
   env.SHAPELOGIC_USER_DATA = userData;
