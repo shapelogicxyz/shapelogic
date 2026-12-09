@@ -1032,7 +1032,7 @@ Precision is "about": the page rounds as `counterText` does
 
 - [x] Stage 0: this plan (2026-12-07; revised 2026-12-08 with the user's answers)
 - [x] Stage 0b: the worktree (`feature/slide-resume-pause`), from main — Opus 5.5, low (done 2026-12-09)
-- [ ] Stage 1: the pause at the level end, the move's numbers and the last-block fix (core) — Opus 5.5 high (1.1), Fable 5.2 xhigh (1.2, 1.4), Fable 5.2 high (1.3), Opus 5.5 xhigh (1.5)
+- [x] Stage 1: the pause at the level end, the move's numbers and the last-block fix (core) (done 2026-12-09) — Opus 5.5 high (1.1), Fable 5.2 xhigh (1.2, 1.4), Fable 5.2 high (1.3), Opus 5.5 xhigh (1.5)
 - [ ] Stage 2: engine and API — Opus 5.5, high (2.1, 2.2), medium (2.3)
 - [ ] Audit A: stages 1 and 2 — Fable 5.2, a fresh agent, high
 - [ ] Stage 3: the Pause question in the app (web) — Opus 5.5, medium (3.1), high (3.2 to 3.5)
@@ -1246,6 +1246,77 @@ the boundary it changes nothing; a pause on the last block no longer
 drops the expansion; the estimate's check is recorded.
 
 **Commit messages.** `Sliding search: a pause on a move's last block no longer drops the expanded move` (1.5, first: a bug fix that stands alone), then `Sliding search: a pause at the end of the level under way, and what a pause now would lose and how long the level has left` (1.1 to 1.4).
+
+Done (2026-12-09), in five commits on the branch (1.1 db48f6b, 1.5
+837772b, 1.2 and 1.4 41fe8b1, 1.3 after them), each step by its agent:
+
+- **1.1** pinned today's pause in `tests/unit/solve/test_sliding_pause.cpp`
+  on `settledHeartBoard(1)` with no grid (nested, both ends; the moves
+  from depth 8 to 12 expand 4,199 to 19,013 arrangements; every set a
+  file). Every phase is as "What the code does today" says: the expansion
+  and the visited wait lose the move, the last merge keeps it, an earlier
+  part's merge loses it, a pause while picking up leaves the saved search
+  byte for byte. Two differences in the phase tell, both given to 1.3: the
+  visited wait was never told with the session's pool, and a later part's
+  expansion is told as Merging. The board's depth-13 level has no fixed
+  bytes with two threads (`runMerge` cuts its merge by the runs' blocks),
+  so bytes are compared up to depth 11.
+- **1.5** `expand` looks at the stop before each grab: a pause heard once
+  no block of the last pass is left to take lets the threads finish and
+  flush, and the move goes on to its merges (the visited merge beside it,
+  if still running, cuts it there). The rule is "no block left", not
+  `b1 >= blocks` (the last grab's thread is not always the last to
+  finish); the check went before the grab (after it, a small level's last
+  pass paused as it began was kept). Test hook `SlideSearch::onGrab`;
+  shown to fail without the fix.
+- **1.2 and 1.4** `SolveSession::pauseAtLevelEnd(on)` and
+  `canWaitAtLevelEnd()`; the wish (per run) becomes the save point's
+  request in a new `SlideSearch::onLevelEnd`, told right before the level
+  search polls `savePoint`, not in `onSlideDepth` as written (the halves
+  of a path replace `onDepth` but keep `onLevelEnd`, and the wish can be
+  taken back until the poll). The run ends Paused with `pausedAtLevelEnd`,
+  never `atSavePoint`; a `solve.pause` or abort meanwhile wins (after a
+  `solve.pause`, `pausedAtLevelEnd` is false even when nothing was cut);
+  found, met, nothing left and the disk stop at that level end end as
+  themselves. Decided: the halves of a window search and the search from
+  the start alone can wait; refused `unsupported` without a work folder,
+  over text keys, before the search tells its depth (preparing, picking
+  up, a switch), in a count-only run and once stopping; `invalid_state`
+  with no run; `on: false` always succeeds while a run is active; the
+  wish outlives a start whose search ends by itself. Progress:
+  `slideCanWait`, `slidePauseAtEnd`, `pausedAtLevelEnd`. Log lines as
+  written, with `PauseReason::Shutdown` for stage 5 and `levelCut` telling
+  a cut; only for a saved search.
+- **1.3** `SlideMoveTell` (`SlideSearch::moveTell`): stage, level size,
+  arrangements of the pass, pass of how many, whether a pause now cuts,
+  each end's last level's split (expansion, merges, tail; not saved).
+  `slideMoveEstimate` in `slide_forecast.{h,cpp}` (pure, unit-tested)
+  gives `cut`, `lostMs`, `leftMs`, `leftFrom`; `SolveProgress::slideMove`
+  carries them with `level`, `runningMs`, `done`, `total`, `part`,
+  `parts`, `canWait`, `pauseAtEnd` (absent while picking up and in a
+  path's halves). The visited wait is now told (counted by blocks, not
+  threads). The phase still tells a later part's expansion as Merging:
+  stage 2 and the app read `slideMove.cut` and `part`, never
+  `slidePhase`. Departures from "The estimate": `onPart` not connected
+  (the tell is called at the same point); the visited wait at its own
+  merge's rate; the merges timed from earlier passes or the last level's
+  split, their done/total only a floor (alone it told 37% too little).
+  **The check** (`slide_swapped_fifteen`, nested, 256 MB memory, release,
+  10 threads, moves 53 to 62, 21 to 122 s): `progress` mean -5% (at once)
+  and -13% (later parts), worst -34%; `phase` where a pause cuts -7%
+  (-17 to +5%); the last merges -11% to -33%; `growth` +7%, -40 to +53%
+  (the two ends' moves come in pairs). None off by more than half at 50%.
+  The visited wait never occurred in the check and the goal's pass could
+  not: unmeasured. **For 3.1:** keep 4x (`progress`, `phase`) and 8x
+  (`growth`); **open point 8:** "about", no range.
+
+Tests (the last run of each): `[pause]` 30 cases, dev 40 s, ASan 104 s,
+TSan `[pause][parallel]` 99 s, no race; the forecast cases; the quick
+sliding filter, 343 cases, 100 s; the sliding `[slow]` cases the steps
+touch; `just test` 31 of 31, 161 s; `just regress --tier sliding` 25 of
+25, 58 to 63 s (the table's 54 s not investigated); `just check` clean on
+the changed sources. Not run: `just test-all`, the whole sanitizer
+suites; the speed of two builds, run after the stage (below, if run).
 
 ## Stage 2: engine and API
 

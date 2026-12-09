@@ -720,6 +720,8 @@ SlideSearch halfSearch(const SlideSearch& whole, HalfMode mode, const std::strin
   // the whole's halves are told, not a half's; nor is a half carried on
   half.halves = nullptr;
   half.carry = nullptr;
+  // (nor its moves: the whole's are timed and told, a half's are not)
+  half.moveTell = nullptr;
   // (nor its edge: a half keeps every level)
   half.windowEdgeTell = nullptr;
   if (whole.onLevel) {
@@ -1566,6 +1568,150 @@ void SlidePartsProgress::begin(unsigned int ofSide, unsigned int which, unsigned
 }
 
 void SlidePartsProgress::end() { parts.store(0, std::memory_order_release); }
+
+void SlideMoveTell::searching(bool on) {
+  const std::lock_guard<std::mutex> lock(mutex_);
+  state_ = State{};
+  state_.searching = on;
+  lastTaken_ = false;
+  hit_ = false;
+  began_ = 0;
+  waitMs_ = 0;
+  done_.store(0, std::memory_order_relaxed);
+}
+
+void SlideMoveTell::begin(unsigned int ofSide, std::uint64_t level, bool visitedBeside) {
+  const std::lock_guard<std::mutex> lock(mutex_);
+  began_ = slideClockMs();
+  state_.stage = SlideMoveStage::Expanding;
+  state_.cut = true;
+  state_.side = ofSide;
+  state_.total = level;
+  state_.pass = 1;
+  state_.passes = 1;
+  state_.passSince = began_;
+  state_.expandedAt = 0;
+  state_.mergeSince = 0;
+  state_.visitedWhole = !visitedBeside;
+  state_.passesDone = 0;
+  state_.doneExpandMs = 0;
+  state_.doneMergeMs = 0;
+  lastTaken_ = false;
+  hit_ = false;
+  waitMs_ = 0;
+  done_.store(0, std::memory_order_relaxed);
+}
+
+void SlideMoveTell::pass(unsigned int which, unsigned int of) {
+  const std::lock_guard<std::mutex> lock(mutex_);
+  state_.stage = SlideMoveStage::Expanding;
+  // (an earlier pass's merges never keep the move: the next pass hears a
+  // pause before its first block)
+  state_.cut = true;
+  state_.pass = which;
+  state_.passes = of;
+  state_.passSince = slideClockMs();
+  state_.expandedAt = 0;
+  state_.mergeSince = 0;
+  lastTaken_ = false;
+  done_.store(0, std::memory_order_relaxed);
+}
+
+void SlideMoveTell::settle() {
+  if (state_.pass == state_.passes && lastTaken_ && state_.visitedWhole && !hit_) {
+    state_.cut = false;
+  }
+}
+
+void SlideMoveTell::tookLast() {
+  const std::lock_guard<std::mutex> lock(mutex_);
+  lastTaken_ = true;
+  settle();
+}
+
+void SlideMoveTell::expanded() {
+  const std::lock_guard<std::mutex> lock(mutex_);
+  if (state_.expandedAt == 0) {
+    state_.expandedAt = slideClockMs();
+  }
+  if (!state_.visitedWhole && state_.stage == SlideMoveStage::Expanding) {
+    state_.stage = SlideMoveStage::Visited;
+  }
+}
+
+void SlideMoveTell::visitedMerged() {
+  const std::lock_guard<std::mutex> lock(mutex_);
+  state_.visitedWhole = true;
+  settle();
+}
+
+void SlideMoveTell::hitGoal() {
+  const std::lock_guard<std::mutex> lock(mutex_);
+  hit_ = true;
+  state_.cut = true;
+}
+
+void SlideMoveTell::merging() {
+  const std::lock_guard<std::mutex> lock(mutex_);
+  state_.mergeSince = slideClockMs();
+  if (state_.expandedAt == 0) {
+    state_.expandedAt = state_.mergeSince;
+  }
+  state_.stage = SlideMoveStage::Merging;
+  // (the expansion came back whole, the merge beside it with it: where a
+  // level has no block for a thread to take, this is where it settles)
+  state_.visitedWhole = true;
+  lastTaken_ = true;
+  settle();
+}
+
+void SlideMoveTell::passDone() {
+  const std::lock_guard<std::mutex> lock(mutex_);
+  const std::int64_t now = slideClockMs();
+  const auto span = [](std::int64_t from, std::int64_t to) {
+    return static_cast<std::uint64_t>(std::max<std::int64_t>(to - from, 0));
+  };
+  state_.passesDone++;
+  state_.doneExpandMs += span(state_.passSince, state_.expandedAt);
+  waitMs_ += span(state_.expandedAt, state_.mergeSince);
+  state_.doneMergeMs += span(state_.mergeSince, now);
+}
+
+void SlideMoveTell::goal() {
+  const std::lock_guard<std::mutex> lock(mutex_);
+  state_.stage = SlideMoveStage::Goal;
+  state_.cut = true;
+}
+
+void SlideMoveTell::whole() {
+  const std::lock_guard<std::mutex> lock(mutex_);
+  // the tail: everything of the move that was neither a pass's expansion,
+  // nor the wait for the merge into the visited sets, nor a pass's merges
+  // (what joins its parts, and what the level's end does with it)
+  const std::uint64_t all =
+      static_cast<std::uint64_t>(std::max<std::int64_t>(slideClockMs() - began_, 0));
+  const std::uint64_t apart = state_.doneExpandMs + waitMs_ + state_.doneMergeMs;
+  state_.split.at(state_.side == 0 ? 0 : 1) =
+      SlideLevelSplit{.expandMs = state_.doneExpandMs,
+                      .mergeMs = state_.doneMergeMs,
+                      .passes = state_.passesDone,
+                      .tailMs = all - std::min(all, apart)};
+  state_.stage = SlideMoveStage::None;
+  state_.cut = false;
+}
+
+void SlideMoveTell::none() {
+  const std::lock_guard<std::mutex> lock(mutex_);
+  state_.stage = SlideMoveStage::None;
+  state_.cut = false;
+}
+
+SlideMoveTell::State SlideMoveTell::snapshot() const {
+  const std::lock_guard<std::mutex> lock(mutex_);
+  State now = state_;
+  now.done = std::min(done_.load(std::memory_order_relaxed), now.total);
+  return now;
+}
 
 void SlideWindowEdgeProgress::tell(unsigned int levels, std::uint64_t count) {
   repeats.store(count, std::memory_order_relaxed);

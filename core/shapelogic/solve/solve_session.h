@@ -614,7 +614,10 @@ class SolveSession {
   /// that is not saved, nor of a save point alone, after which the run is
   /// carried on.
   void logSlidePause(const sliding::SlideSearch& search);
-  void slidingProgress(SolveProgress& p, SolveState st, bool stopping) const;
+  /// Of progress(): what the slide search tells of itself. `timing`: a
+  /// move of it is being timed (SlideRun::levelTiming), so that
+  /// p.slideLevelRunningMs is the move under way's.
+  void slidingProgress(SolveProgress& p, SolveState st, bool stopping, bool timing) const;
 
   // what is found
   bool onAssembly(Assembly assembly);
@@ -742,6 +745,11 @@ class SolveSession {
     /// The level the run's slide search makes in parts because the disk is
     /// short (SlideSearch::partsTell).
     sliding::SlidePartsProgress parts;
+    /// The move the run's slide search has under way, and each end's last
+    /// whole level's split of its time, kept for this search in this run
+    /// alone (SlideSearch::moveTell): what SolveProgress::slideMove is
+    /// worked out from.
+    sliding::SlideMoveTell move;
     /// The edge count of the run's slide search with a window of 4 levels
     /// or more (SlideSearch::windowEdgeTell). Cleared as a run begins.
     sliding::SlideWindowEdgeProgress edge;

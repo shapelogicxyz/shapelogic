@@ -16,6 +16,14 @@
 // to search again; taken back before the level's end it changes nothing;
 // beside a save point, a pause, an abort and a disk stop; and the log's
 // lines of a move cut short and of a pause at a move's end (step 1.4).
+//
+// And the move's numbers (step 1.3): what the level search tells of the move
+// under way (SlideMoveTell) says in each of those phases whether a pause
+// now would cut it, as the pause then does (SlideSearch::levelCut); the
+// visited wait is told with as many threads as the pool has, as a solve
+// runs it; and the session's progress has the move (SolveProgress::
+// slideMove): its level, how far the pass under way is, which part of how
+// many, what a pause would lose.
 #include "shapelogic/base/error.h"
 #include "shapelogic/base/log_line.h"
 #include "shapelogic/base/solve_state.h"
@@ -25,6 +33,8 @@
 #include "shapelogic/model/problem.h"
 #include "shapelogic/model/puzzle.h"
 #include "shapelogic/model/solution.h"
+#include "shapelogic/solve/slide_forecast.h"
+#include "shapelogic/solve/slide_phase.h"
 #include "shapelogic/solve/slide_store.h"
 #include "shapelogic/solve/sliding_search.h"
 #include "shapelogic/solve/solve_progress.h"
@@ -439,6 +449,10 @@ struct GrabPause {
   bool asked = false;
   unsigned int passes = 0;
   bool waited = true;
+  // what the search told of the move (SlideSearch::moveTell), and what it
+  // told right before the pause was asked
+  SlideMoveTell move;
+  SlideMoveTell::State told;
 };
 
 void pauseAtGrab(const std::filesystem::path& dir, std::uint64_t depth, unsigned int parts,
@@ -450,6 +464,7 @@ void pauseAtGrab(const std::filesystem::path& dir, std::uint64_t depth, unsigned
   run.search.stop = stop.token();
   run.search.progress = &run.progress;
   run.search.phase = &phase;
+  run.search.moveTell = &run.move;
   // told on the search's thread, read on the threads that expand
   std::atomic<std::uint64_t> moveAt{0};
   std::atomic<unsigned int> passAt{0};
@@ -477,7 +492,14 @@ void pauseAtGrab(const std::filesystem::path& dir, std::uint64_t depth, unsigned
       if (!spinUntil([&] { return phase.visitedDone.load() >= phase.visitedTotal.load(); })) {
         waited.store(false);
       }
+      // (and told whole, which it is a moment after its last arrangement:
+      // until then the move is told as one a pause would cut, though that
+      // merge no longer looks at the stop)
+      if (!spinUntil([&] { return run.move.snapshot().visitedWhole; })) {
+        waited.store(false);
+      }
       passes.store(of.load());
+      run.told = run.move.snapshot();
       stop.request(StopKind::Pause);
       asked.store(true);
     } else if (grab == Grab::First && !spinUntil([&] { return asked.load(); })) {
@@ -493,9 +515,32 @@ void pauseAtGrab(const std::filesystem::path& dir, std::uint64_t depth, unsigned
   run.waited = waited.load();
   run.search.stop = StopToken();
   run.search.phase = nullptr;
+  run.search.moveTell = nullptr;
   run.search.onDepth = nullptr;
   run.search.onPart = nullptr;
   run.search.onGrab = nullptr;
+}
+
+// What the search told of the move right before a pause was asked, against
+// what the pause then did: a move told as one a pause would cut was cut
+// short (SlideSearch::levelCut), one told as kept was finished; and the
+// pass it was in, the level it expands.
+void checkTold(const SlideMoveTell::State& told, const SlideSearch& paused, std::uint64_t depth,
+               unsigned int pass, unsigned int passes) {
+  CHECK(told.searching);
+  CHECK(told.cut == paused.levelCut);
+  CHECK(told.pass == pass);
+  CHECK(told.passes == passes);
+  CHECK(told.total == reference().expands(depth));
+  CHECK(told.done <= told.total);
+  // the passes before this one are whole, their times kept
+  CHECK(told.passesDone == pass - 1);
+  // and the levels made before it left their split of their time: an end's
+  // last one, in as many passes as it was made
+  CHECK(told.split.at(0).passes + told.split.at(1).passes > 0);
+  for (const SlideLevelSplit& split : told.split) {
+    CHECK(split.passes <= std::max(passes, 1U));
+  }
 }
 
 }  // namespace
@@ -562,6 +607,13 @@ TEST_CASE("sliding pause: a pause in the expansion cuts the move short",
     REQUIRE(run.asked);
     CHECK(run.waited);
     CHECK(run.passes == 1);
+    // told as expanding, some of the level expanded and blocks left to
+    // take: a pause cuts it
+    CHECK(run.told.cut);
+    CHECK(run.told.stage == SlideMoveStage::Expanding);
+    CHECK(run.told.done > 0);
+    CHECK(run.told.done < run.told.total);
+    checkTold(run.told, run.search, depth, 1, 1);
     checkPaused(run.search, run.levels.lines, run.progress.load(), dir, depth, 1,
                 VisitedLeft::Whole);
     checkCarriedOn(dir, run.levels.lines, run.progress.load());
@@ -608,49 +660,69 @@ TEST_CASE("sliding pause: a pause in the visited wait loses the whole expansion"
   const std::filesystem::path dir = scratch.path() / "work";
   const std::uint64_t depth = mergingDepth();
   INFO("paused in the visited wait of the move from " << depth << " moves deep");
-  // A pool with a thread for the merge besides the two that expand, so
-  // that the expansion ends while the merge is held. (Only so is Visited
-  // told at all: with as many threads as its pool has, as the solve session
-  // runs it, the search counts an expanding thread that never ran, and the
-  // wait is told as the expansion, no phase.)
-  ThreadPool pool(3);
-  const StopSource stop;
-  std::atomic<std::uint64_t> progress{0};
-  SlidePhaseProgress phase;
-  SlideSearch first = pauseSearch(dir, 1);
-  first.pool = &pool;
-  first.stop = stop.token();
-  first.progress = &progress;
-  first.phase = &phase;
-  std::uint64_t at = 0;
-  bool searching = false;
-  bool waited = false;
-  bool asked = false;
-  std::uint64_t expanded = 0;
-  std::uint64_t before = 0;
-  first.onDepth = [&](std::uint64_t d) {
-    at = d;
-    searching = true;
-    before = progress.load();
-  };
-  first.onVisitedMerge = [&](std::uint64_t) {
-    if (searching && at == depth && !asked) {
-      asked = true;
-      waited = spinUntil([&] { return phase.phase.load() == SlidePhase::Visited; });
-      // every arrangement of the level was expanded and counted
-      expanded = progress.load() - before;
-      stop.request(StopKind::Pause);
-    }
-  };
-  LevelSizes levels;
-  levels.watch(first);
-  CHECK_FALSE(
-      findSlidePath(pauseBoard().puz, pauseBoard().pr(), *pauseBoard().start, first).has_value());
-  REQUIRE(asked);
-  REQUIRE(waited);
-  CHECK(expanded == reference().expands(depth));
-  checkPaused(first, levels.lines, progress.load(), dir, depth, 1, VisitedLeft::Appended);
-  checkCarriedOn(dir, levels.lines, progress.load());
+  // Two threads expand. With a pool of three there is a thread for the
+  // merge besides, so the expansion ends while the merge is held. With a
+  // pool of two, as many threads as the search has, as a solve session runs
+  // it, the pool lends one thread fewer than the search asks for: the merge
+  // holds one, the other expands the level alone, and the wait is told all
+  // the same (step 1.3: the search used to count an expanding thread that
+  // never ran, and told the wait as the expansion, no phase).
+  for (const unsigned int cores : {3U, 2U}) {
+    INFO("a pool of " << cores << " threads");
+    std::filesystem::remove_all(dir);
+    ThreadPool pool(cores);
+    const StopSource stop;
+    std::atomic<std::uint64_t> progress{0};
+    SlidePhaseProgress phase;
+    SlideMoveTell move;
+    SlideSearch first = pauseSearch(dir, 1);
+    first.pool = &pool;
+    first.stop = stop.token();
+    first.progress = &progress;
+    first.phase = &phase;
+    first.moveTell = &move;
+    std::uint64_t at = 0;
+    bool searching = false;
+    bool waited = false;
+    bool asked = false;
+    std::uint64_t expanded = 0;
+    std::uint64_t before = 0;
+    SlideMoveTell::State told;
+    first.onDepth = [&](std::uint64_t d) {
+      at = d;
+      searching = true;
+      before = progress.load();
+    };
+    first.onVisitedMerge = [&](std::uint64_t) {
+      if (searching && at == depth && !asked) {
+        asked = true;
+        waited = spinUntil([&] { return phase.phase.load() == SlidePhase::Visited; });
+        // every arrangement of the level was expanded and counted
+        expanded = progress.load() - before;
+        told = move.snapshot();
+        stop.request(StopKind::Pause);
+      }
+    };
+    LevelSizes levels;
+    levels.watch(first);
+    CHECK_FALSE(findSlidePath(pauseBoard().puz, pauseBoard().pr(), *pauseBoard().start, first)
+                    .has_value());
+    REQUIRE(asked);
+    REQUIRE(waited);
+    CHECK(expanded == reference().expands(depth));
+    // the move told as waiting for that merge, its level expanded whole, and
+    // as one a pause cuts
+    CHECK(told.stage == SlideMoveStage::Visited);
+    CHECK(told.cut);
+    CHECK_FALSE(told.visitedWhole);
+    CHECK(told.done == told.total);
+    CHECK(told.expandedAt != 0);
+    checkTold(told, first, depth, 1, 1);
+    // (nothing told once the search has ended)
+    CHECK_FALSE(move.snapshot().searching);
+    checkPaused(first, levels.lines, progress.load(), dir, depth, 1, VisitedLeft::Appended);
+    checkCarriedOn(dir, levels.lines, progress.load());
+  }
 }
 
 namespace {
@@ -669,6 +741,10 @@ struct MergePause {
   LevelSizes levels;
   std::atomic<std::uint64_t> progress{0};
   std::optional<std::uint64_t> depth;
+  // what the search told of the move (SlideSearch::moveTell), and what it
+  // told right before the pause was asked
+  SlideMoveTell move;
+  SlideMoveTell::State told;
 };
 
 void pauseInMerge(const std::filesystem::path& dir, int part, std::uint64_t from, MergePause& run) {
@@ -680,6 +756,7 @@ void pauseInMerge(const std::filesystem::path& dir, int part, std::uint64_t from
   run.search.stop = stop.token();
   run.search.progress = &run.progress;
   run.search.phase = &phase;
+  run.search.moveTell = &run.move;
   // the depth, the part under way and how many the move has, and every part
   // begun (so the watcher can tell that none began since it looked)
   std::atomic<std::uint64_t> at{0};
@@ -731,6 +808,7 @@ void pauseInMerge(const std::filesystem::path& dir, int part, std::uint64_t from
       if (expanding()) {
         seen = move;
       } else if (seen == move && merging()) {
+        run.told = run.move.snapshot();
         stop.request(StopKind::Pause);
         // still the same move and part, its merge not done: the pause came inside it
         landed.store(at.load() == d && begun.load() == parts && merging());
@@ -748,6 +826,7 @@ void pauseInMerge(const std::filesystem::path& dir, int part, std::uint64_t from
   watcher.join();
   run.search.stop = StopToken();
   run.search.phase = nullptr;
+  run.search.moveTell = nullptr;
   run.search.onDepth = nullptr;
   run.search.onPart = nullptr;
   if (!found && landed.load()) {
@@ -775,6 +854,9 @@ TEST_CASE("sliding pause: a pause in the last merge of a move made at once keeps
     }
     landed = true;
     INFO("paused in the last merge of the move from " << *run.depth << " moves deep");
+    // told as a move a pause no longer cuts
+    CHECK_FALSE(run.told.cut);
+    checkTold(run.told, run.search, *run.depth, 1, 1);
     checkPaused(run.search, run.levels.lines, run.progress.load(), dir, *run.depth + 1, 1,
                 VisitedLeft::AsStopped);
     checkCarriedOn(dir, run.levels.lines, run.progress.load());
@@ -803,6 +885,10 @@ TEST_CASE("sliding pause: a pause in a part's merge cuts the move unless the par
       landed = true;
       INFO("paused in part " << part << "'s merge of the move from " << *run.depth
                              << " moves deep");
+      // told as cut in an earlier part's merge, as kept in the last part's:
+      // what the phase the engine tells (Merging in both) cannot say
+      CHECK(run.told.cut == (part != 2));
+      checkTold(run.told, run.search, *run.depth, static_cast<unsigned int>(part) + 1, 3);
       checkPaused(run.search, run.levels.lines, run.progress.load(), dir,
                   part == 2 ? *run.depth + 1 : *run.depth, 3,
                   part == 2 ? VisitedLeft::AsStopped : VisitedLeft::Whole);
@@ -824,15 +910,19 @@ TEST_CASE("sliding pause: a pause as the last part begins cuts the move",
   REQUIRE(ref.expands(depth) > 4000);
   const StopSource stop;
   std::atomic<std::uint64_t> progress{0};
+  SlideMoveTell move;
+  SlideMoveTell::State told;
   SlideSearch first = pauseSearch(dir, 3);
   first.stop = stop.token();
   first.progress = &progress;
+  first.moveTell = &move;
   std::uint64_t at = 0;
   bool asked = false;
   first.onDepth = [&](std::uint64_t d) { at = d; };
   first.onPart = [&](unsigned int part, unsigned int of) {
     if (at == depth && part + 1 == of) {
       asked = true;
+      told = move.snapshot();
       stop.request(StopKind::Pause);
     }
   };
@@ -841,6 +931,12 @@ TEST_CASE("sliding pause: a pause as the last part begins cuts the move",
   CHECK_FALSE(
       findSlidePath(pauseBoard().puz, pauseBoard().pr(), *pauseBoard().start, first).has_value());
   REQUIRE(asked);
+  // the last part told as begun and expanding, two parts done: a pause cuts
+  CHECK(told.cut);
+  CHECK(told.stage == SlideMoveStage::Expanding);
+  CHECK(told.passesDone == 2);
+  CHECK(told.done == 0);
+  checkTold(told, first, depth, 3, 3);
   checkPaused(first, levels.lines, progress.load(), dir, depth, 3, VisitedLeft::Whole);
   checkCarriedOn(dir, levels.lines, progress.load());
 }
@@ -871,6 +967,10 @@ TEST_CASE("sliding pause: a pause as a move's last block is taken keeps the move
     REQUIRE(run.asked);
     CHECK(run.waited);
     CHECK(run.passes == 1);
+    // told as a move a pause no longer cuts: no block left to take, the
+    // merge beside it whole
+    CHECK_FALSE(run.told.cut);
+    checkTold(run.told, run.search, depth, 1, 1);
     checkPaused(run.search, run.levels.lines, run.progress.load(), dir, depth + 1, 1,
                 VisitedLeft::AsStopped);
     checkCarriedOn(dir, run.levels.lines, run.progress.load());
@@ -886,6 +986,8 @@ TEST_CASE("sliding pause: a pause as a move's last block is taken keeps the move
     REQUIRE(run.asked);
     CHECK(run.waited);
     REQUIRE(run.passes == 3);
+    CHECK_FALSE(run.told.cut);
+    checkTold(run.told, run.search, depth, 3, 3);
     checkPaused(run.search, run.levels.lines, run.progress.load(), dir, depth + 1, 3,
                 VisitedLeft::AsStopped);
     checkCarriedOn(dir, run.levels.lines, run.progress.load());
@@ -901,6 +1003,9 @@ TEST_CASE("sliding pause: a pause as a move's last block is taken keeps the move
     REQUIRE(run.asked);
     CHECK(run.waited);
     REQUIRE(run.passes == 3);
+    // (an earlier pass: told as cut though its last block is taken)
+    CHECK(run.told.cut);
+    checkTold(run.told, run.search, depth, 1, 3);
     // (the merge beside the first part whole: the sets of the search
     // stopped after the move, though the move is cut)
     checkPaused(run.search, run.levels.lines, run.progress.load(), dir, depth, 3,
@@ -2057,6 +2162,9 @@ TEST_CASE("sliding pause: a pause in a half of a path cuts the half's move, and 
   std::atomic<bool> decided{false};
   std::atomic<bool> asked{false};
   std::atomic<bool> waited{true};
+  // the progress told a move under way in the half (it tells none: a
+  // half's moves are not timed)
+  std::atomic<bool> moveTold{false};
   const auto nextMove = [&] {
     decided.store(false);
     begun.store(false);
@@ -2072,6 +2180,7 @@ TEST_CASE("sliding pause: a pause in a half of a path cuts the half's move, and 
     }
     if (!begun.exchange(true)) {
       if (blocks > 2 * sliding::detail::kBlocksPerGrab) {
+        moveTold.store(run.session.progress().slideMove.has_value());
         run.session.pause();
         asked.store(true);
       }
@@ -2084,6 +2193,7 @@ TEST_CASE("sliding pause: a pause in a half of a path cuts the half's move, and 
   run.session.wait();
   REQUIRE(asked.load());
   CHECK(waited.load());
+  CHECK_FALSE(moveTold.load());
   REQUIRE(run.session.state() == SolveState::Paused);
   const SolveProgress p = run.session.progress();
   CHECK_FALSE(p.pausedAtLevelEnd);
@@ -2106,4 +2216,276 @@ TEST_CASE("sliding pause: a pause in a half of a path cuts the half's move, and 
   CHECK(path->getMoves() == ref.path().getMoves());
   CHECK(pauseLines(run.takeLog()).empty());
   CHECK(std::filesystem::is_empty(dir));
+}
+
+// ---------------------------------------------------------------------------
+// The move's numbers in the session's progress (step 1.3).
+
+namespace {
+
+// What every told move holds: a time left has its basis and a basis its
+// time, what a pause loses is the move's time or nothing, and the pass
+// under way is one of the level's.
+void checkMoveShape(const SlideMove& m) {
+  CHECK(m.leftMs.has_value() == (m.leftFrom != SlideLeftFrom::None));
+  CHECK(m.lostMs == (m.cut ? m.runningMs : 0));
+  CHECK(m.done <= m.total);
+  CHECK(m.part <= m.parts);
+}
+
+// The run paused by a pause asked while its move was told as one a pause
+// would cut, or as one it would keep: saved at the move before, the log
+// saying the move was cut short, or one move further with no such line.
+void checkPausedNow(SessionRun& run, std::uint64_t depth, bool cut) {
+  REQUIRE(run.session.state() == SolveState::Paused);
+  const SolveProgress p = run.session.progress();
+  CHECK_FALSE(p.pausedAtLevelEnd);
+  // (no move is told once the run has ended)
+  CHECK_FALSE(p.slideMove.has_value());
+  CHECK(run.puz.getProblem(0).getSearchDepth() == (cut ? depth : depth + 1));
+  const std::vector<std::string> lines = pauseLines(run.takeLog());
+  if (cut) {
+    REQUIRE(lines.size() == 1);
+    CHECK(lines.front().starts_with("Paused: move " + std::to_string(depth + 1) + " cut short"));
+  } else {
+    CHECK(lines.empty());
+  }
+}
+
+}  // namespace
+
+// The progress of a sliding run tells the move its search has under way
+// (SolveProgress::slideMove): the move's number, the level it expands and
+// how far the pass under way is through it, and whether a pause now would
+// cut it, with the time that would lose. Asked from the search's callbacks
+// at the points of a move, and each time a pause asked right there does
+// what the progress said it would.
+TEST_CASE("sliding pause: the progress tells the move under way and what a pause would lose",
+          "[solve][sliding][session][pause][parallel][slow]") {
+  Reference& ref = reference();
+  const ScratchDir scratch("slidepausemove");
+  const std::filesystem::path dir = scratch.path() / "work";
+
+  SECTION("between two moves, in the expansion, and once its last block is taken") {
+    const std::uint64_t depth = mergingDepth();
+    INFO("the move from " << depth << " moves deep");
+    SessionRun run(dir, 1);
+    // (written on the search's threads, read once the run has ended)
+    std::vector<std::pair<std::uint64_t, SolveProgress>> between;
+    SolveProgress first;
+    SolveProgress last;
+    std::atomic<bool> claimed{false};
+    std::atomic<bool> asked{false};
+    std::atomic<bool> settled{true};
+    run.onDepth = [&](std::uint64_t d) { between.emplace_back(d, run.session.progress()); };
+    run.onGrab = [&](std::size_t end, std::size_t blocks) {
+      if (run.at.load() != depth) {
+        return;
+      }
+      if (!claimed.exchange(true)) {
+        first = run.session.progress();
+      }
+      if (end == blocks && !asked.exchange(true)) {
+        // no block left to take; once the merge into the visited sets
+        // beside the move is whole, a pause no longer cuts it
+        if (!spinUntil([&] {
+              const SolveProgress p = run.session.progress();
+              return p.slideMove.has_value() && !p.slideMove->cut;
+            })) {
+          settled.store(false);
+        }
+        last = run.session.progress();
+        run.session.pause();
+      }
+    };
+    REQUIRE(run.session.start().has_value());
+    run.session.wait();
+    REQUIRE(asked.load());
+    CHECK(settled.load());
+
+    // between two moves: the move to come, nothing of it done, nothing a
+    // pause would cut
+    REQUIRE(between.size() == depth + 2);
+    for (const auto& [d, p] : between) {
+      INFO("as the search was " << d << " moves deep");
+      REQUIRE(p.slideMove.has_value());
+      const SlideMove& m = *p.slideMove;
+      checkMoveShape(m);
+      CHECK(m.level == d + 1);
+      CHECK(m.runningMs == p.slideLevelRunningMs);
+      CHECK_FALSE(m.cut);
+      CHECK(m.lostMs == 0);
+      CHECK(m.done == 0);
+      CHECK(m.total == 0);
+      CHECK(m.part == 0);
+      CHECK(m.parts == 0);
+      CHECK((m.leftFrom == SlideLeftFrom::None || m.leftFrom == SlideLeftFrom::Growth));
+      CHECK(m.canWait == p.slideCanWait);
+      CHECK_FALSE(m.pauseAtEnd);
+    }
+    // (a pause can wait for a move's end from the first move on)
+    CHECK(between.front().second.slideMove->canWait);
+
+    // in the expansion, blocks left to take: a pause cuts the move, and
+    // loses the time it has run
+    REQUIRE(first.slideMove.has_value());
+    {
+      const SlideMove& m = *first.slideMove;
+      checkMoveShape(m);
+      CHECK(m.level == depth + 1);
+      CHECK(m.runningMs == first.slideLevelRunningMs);
+      CHECK(m.cut);
+      CHECK(m.lostMs == m.runningMs);
+      CHECK(m.total == ref.expands(depth));
+      CHECK(m.done > 0);
+      CHECK(m.done < m.total);
+      CHECK(m.part == 1);
+      CHECK(m.parts == 1);
+      CHECK(m.canWait);
+    }
+
+    // its last block taken, the merge beside it whole: only its last merge
+    // is left, and a pause loses nothing
+    REQUIRE(last.slideMove.has_value());
+    {
+      const SlideMove& m = *last.slideMove;
+      checkMoveShape(m);
+      CHECK(m.level == depth + 1);
+      CHECK_FALSE(m.cut);
+      CHECK(m.lostMs == 0);
+      CHECK(m.total == ref.expands(depth));
+      CHECK(m.part == 1);
+      CHECK(m.parts == 1);
+    }
+    // and the pause asked there kept the move
+    checkPausedNow(run, depth, false);
+    carryOn(run, dir);
+    CHECK_FALSE(run.session.progress().slideMove.has_value());
+  }
+
+  // The session's own pool has as many threads as its search: the wait is
+  // told all the same (it was told as the expansion, no phase, the search
+  // counting an expanding thread the pool never lent).
+  SECTION("in the visited wait, with the session's own pool") {
+    const std::uint64_t depth = mergingDepth();
+    INFO("the move from " << depth << " moves deep");
+    SessionRun run(dir, 1);
+    SolveProgress seen;
+    std::atomic<bool> held{false};
+    std::atomic<bool> waited{false};
+    run.onVisitedMerge = [&](std::uint64_t) {
+      if (run.searching.load() && run.at.load() == depth && !held.exchange(true)) {
+        waited.store(spinUntil(
+            [&] { return run.session.progress().slidePhase == SlidePhase::Visited; }));
+        seen = run.session.progress();
+        run.session.pause();
+      }
+    };
+    REQUIRE(run.session.start().has_value());
+    run.session.wait();
+    REQUIRE(held.load());
+    REQUIRE(waited.load());
+    CHECK(seen.slidePhase == SlidePhase::Visited);
+    REQUIRE(seen.slideMove.has_value());
+    const SlideMove& m = *seen.slideMove;
+    checkMoveShape(m);
+    CHECK(m.level == depth + 1);
+    // the whole level expanded, and a pause throws it away
+    CHECK(m.cut);
+    CHECK(m.lostMs == m.runningMs);
+    CHECK(m.total == ref.expands(depth));
+    CHECK(m.done == m.total);
+    checkPausedNow(run, depth, true);
+    carryOn(run, dir);
+  }
+
+  SECTION("a move made in parts") {
+    const std::uint64_t depth = 10;
+    INFO("the move from " << depth << " moves deep");
+    REQUIRE(ref.expands(depth) > 4000);
+    SessionRun run(dir, 3);
+    std::array<SolveProgress, 3> began;
+    SolveProgress later;
+    SolveProgress last;
+    std::atomic<unsigned int> passNow{0};
+    std::atomic<unsigned int> passes{0};
+    std::atomic<bool> claimed{false};
+    std::atomic<bool> asked{false};
+    std::atomic<bool> settled{true};
+    run.onPart = [&](unsigned int part, unsigned int of) {
+      passNow.store(part);
+      if (run.at.load() == depth && of == 3) {
+        passes.store(of);
+        began.at(part) = run.session.progress();
+      }
+    };
+    run.onGrab = [&](std::size_t end, std::size_t blocks) {
+      if (run.at.load() != depth || passes.load() != 3) {
+        return;
+      }
+      // the second part's expansion, at the end of its first grab
+      if (passNow.load() == 1 && !claimed.exchange(true)) {
+        later = run.session.progress();
+      }
+      // the last part's last block taken
+      if (passNow.load() == 2 && end == blocks && !asked.exchange(true)) {
+        if (!spinUntil([&] {
+              const SolveProgress p = run.session.progress();
+              return p.slideMove.has_value() && !p.slideMove->cut;
+            })) {
+          settled.store(false);
+        }
+        last = run.session.progress();
+        run.session.pause();
+      }
+    };
+    REQUIRE(run.session.start().has_value());
+    run.session.wait();
+    REQUIRE(passes.load() == 3);
+    REQUIRE(asked.load());
+    CHECK(settled.load());
+    // as each part began: which part of how many, nothing of the level
+    // expanded in it yet, and a pause cuts the move, the last part's too
+    for (unsigned int part = 0; part < 3; part++) {
+      INFO("as part " << part << " began");
+      REQUIRE(began.at(part).slideMove.has_value());
+      const SlideMove& m = *began.at(part).slideMove;
+      checkMoveShape(m);
+      CHECK(m.level == depth + 1);
+      CHECK(m.part == part + 1);
+      CHECK(m.parts == 3);
+      CHECK(m.done == 0);
+      CHECK(m.total == ref.expands(depth));
+      CHECK(m.cut);
+      CHECK(m.lostMs == m.runningMs);
+    }
+    // a later part's expansion: the phase the engine tells is Merging (its
+    // work is told with the merge it ends in), and the move says what it is:
+    // the level expanded again, a pause cutting the move
+    REQUIRE(later.slideMove.has_value());
+    CHECK(later.slidePhase == SlidePhase::Merging);
+    {
+      const SlideMove& m = *later.slideMove;
+      checkMoveShape(m);
+      CHECK(m.part == 2);
+      CHECK(m.parts == 3);
+      CHECK(m.done > 0);
+      CHECK(m.done <= m.total);
+      CHECK(m.total == ref.expands(depth));
+      CHECK(m.cut);
+      CHECK(m.lostMs == m.runningMs);
+    }
+    // the last part's last block taken: a pause keeps the move
+    REQUIRE(last.slideMove.has_value());
+    {
+      const SlideMove& m = *last.slideMove;
+      checkMoveShape(m);
+      CHECK(m.part == 3);
+      CHECK(m.parts == 3);
+      CHECK_FALSE(m.cut);
+      CHECK(m.lostMs == 0);
+    }
+    checkPausedNow(run, depth, false);
+    carryOn(run, dir);
+  }
 }

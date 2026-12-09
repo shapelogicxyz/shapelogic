@@ -5,6 +5,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
+#include <optional>
 
 namespace sl::sliding {
 
@@ -20,16 +22,10 @@ std::uint64_t clampMs(double ms) {
   return static_cast<std::uint64_t>(std::llround(ms));
 }
 
-}  // namespace
-
-SlideForecast slideForecast(const std::vector<std::uint64_t>& levelMs, std::uint64_t runningMs) {
-  SlideForecast f;
-  f.levelMs = levelMs;
-  f.depth = levelMs.size();
-  f.runningMs = runningMs;
-
-  // the growth from the newest ratios of moves long enough to time: the
-  // times rise and fall with the levels' sizes, so the newest say most
+// The growth from the newest ratios of moves long enough to time: the
+// times rise and fall with the levels' sizes, so the newest say most. 0
+// when no two measurable moves follow one another.
+double growthOf(const std::vector<std::uint64_t>& levelMs) {
   double logSum = 0;
   unsigned int ratios = 0;
   for (std::size_t k = levelMs.size(); k >= 2 && ratios < kForecastWindow; k--) {
@@ -42,16 +38,52 @@ SlideForecast slideForecast(const std::vector<std::uint64_t>& levelMs, std::uint
     logSum += std::log(static_cast<double>(now) / static_cast<double>(before));
     ratios++;
   }
-  if (ratios == 0) {
-    return f;
-  }
-  f.growth = std::exp(logSum / ratios);
+  return ratios == 0 ? 0 : std::exp(logSum / ratios);
+}
 
-  // from the newest timed move (there is one: the growth has two)
+// The newest timed move, from 1 (there is one where the growth is above 0:
+// it has two).
+std::size_t newestTimed(const std::vector<std::uint64_t>& levelMs) {
   std::size_t base = levelMs.size();
   while (levelMs[base - 1] == kUntimedMs) {
     base--;
   }
+  return base;
+}
+
+// A part of a move `done` of `total` through after `ms`: how long the whole
+// part takes at that rate; none while it has run under kMoveRateMs or, with
+// `share`, less than one in `share` of it is done.
+std::optional<double> wholeAtRate(std::uint64_t done, std::uint64_t total, std::uint64_t ms,
+                                  std::uint64_t share) {
+  if (total == 0 || done == 0 || ms < kMoveRateMs) {
+    return std::nullopt;
+  }
+  if (done >= total) {
+    return static_cast<double>(ms);
+  }
+  if (share != 0 && done < total / share) {
+    return std::nullopt;
+  }
+  return static_cast<double>(ms) * static_cast<double>(total) / static_cast<double>(done);
+}
+
+}  // namespace
+
+SlideForecast slideForecast(const std::vector<std::uint64_t>& levelMs, std::uint64_t runningMs) {
+  SlideForecast f;
+  f.levelMs = levelMs;
+  f.depth = levelMs.size();
+  f.runningMs = runningMs;
+
+  f.growth = growthOf(levelMs);
+  if (!(f.growth > 0)) {
+    f.growth = 0;
+    return f;
+  }
+
+  // from the newest timed move
+  const std::size_t base = newestTimed(levelMs);
   double level = std::max<double>(static_cast<double>(levelMs[base - 1]), 1.0);
   double total = 0;
   // the rows move with the search: the first multiple of five past its
@@ -74,6 +106,159 @@ SlideForecast slideForecast(const std::vector<std::uint64_t>& levelMs, std::uint
     }
   }
   return f;
+}
+
+std::uint64_t slideNextLevelMs(const std::vector<std::uint64_t>& levelMs) {
+  const double growth = growthOf(levelMs);
+  if (!(growth > 0)) {
+    return 0;
+  }
+  const std::size_t base = newestTimed(levelMs);
+  double level = std::max<double>(static_cast<double>(levelMs[base - 1]), 1.0);
+  for (std::size_t d = base; d <= levelMs.size(); d++) {
+    level *= growth;
+  }
+  return clampMs(level);
+}
+
+SlideMoveEstimate slideMoveEstimate(const SlideMoveNow& now) {
+  SlideMoveEstimate est;
+  est.cut = now.stage != SlideMoveStage::None && now.cut;
+  est.lostMs = est.cut ? now.runningMs : 0;
+
+  const unsigned int passes = std::max(now.passes, 1U);
+  const double later = passes - std::clamp(now.pass, 1U, passes);
+  const auto ms = [](std::uint64_t v) { return static_cast<double>(v); };
+
+  // One pass's expansion (every pass goes through the whole level), and
+  // what is left of this pass's.
+  std::optional<double> expand;
+  double expandLeft = 0;
+  if (now.stage == SlideMoveStage::Expanding) {
+    expand = wholeAtRate(now.done, now.total, now.expandMs, kMoveRateShare);
+    if (!expand && now.passesDone > 0) {
+      // (too early to tell: as long as the passes before it took)
+      expand = std::max(ms(now.doneExpandMs) / now.passesDone, ms(now.expandMs));
+    }
+    if (expand) {
+      expandLeft = *expand - ms(now.expandMs);
+    }
+  } else if (now.stage != SlideMoveStage::None) {
+    expand = ms(now.expandMs);
+  }
+
+  // One pass's merges: as the passes done had them, or as the last whole
+  // level's merges were against one expansion of it, a pass taking its
+  // share of them. What follows the last pass (the tail): as that level's
+  // was against one expansion of it.
+  std::optional<double> merge;
+  double tail = 0;
+  const SlideLevelSplit& split = now.same.passes != 0 ? now.same : now.other;
+  // (one expansion of this level against one of that)
+  const std::optional<double> scale =
+      expand && split.passes != 0 && split.expandMs != 0
+          ? std::optional<double>(*expand * split.passes / ms(split.expandMs))
+          : std::nullopt;
+  if (now.passesDone > 0) {
+    merge = ms(now.doneMergeMs) / now.passesDone;
+  } else if (scale) {
+    merge = ms(split.mergeMs) * *scale / passes;
+  }
+  if (scale) {
+    tail = ms(split.tailMs) * *scale;
+  }
+
+  // The time left, where every part of it is known; and the parts known
+  // without the merges (`atLeast`), which no other basis may go below.
+  std::optional<double> left;
+  double atLeast = 0;
+  SlideLeftFrom from = SlideLeftFrom::None;
+  switch (now.stage) {
+    case SlideMoveStage::None:
+      break;
+    case SlideMoveStage::Expanding: {
+      if (!expand) {
+        break;
+      }
+      double pass = expandLeft;
+      if (now.visitedDone < now.visitedTotal) {
+        // the wait for the merge beside it, where that ends later
+        const std::optional<double> visited =
+            wholeAtRate(now.visitedDone, now.visitedTotal, now.visitedMs, 0);
+        if (!visited) {
+          atLeast = pass + later * *expand;
+          break;
+        }
+        pass = std::max(pass, *visited - ms(now.visitedMs));
+      }
+      atLeast = pass + later * *expand;
+      if (merge) {
+        left = pass + *merge + later * (*expand + *merge) + tail;
+        from = SlideLeftFrom::Progress;
+      }
+      break;
+    }
+    case SlideMoveStage::Visited: {
+      // (whole already: the expansion's last blocks are being flushed)
+      const std::optional<double> visited =
+          now.visitedDone >= now.visitedTotal
+              ? ms(now.visitedMs)
+              : wholeAtRate(now.visitedDone, now.visitedTotal, now.visitedMs, 0);
+      if (!visited || !expand) {
+        break;
+      }
+      const double wait = *visited - ms(now.visitedMs);
+      atLeast = wait + later * *expand;
+      if (merge) {
+        left = wait + *merge + later * (*expand + *merge) + tail;
+        from = SlideLeftFrom::Phase;
+      }
+      break;
+    }
+    case SlideMoveStage::Merging: {
+      // The merges' counts say too little by themselves: a merge of many
+      // runs is made in stages, each going through the keys again, and its
+      // total holds a stage only once that stage has begun, so its rate
+      // tells less than is left (measured: under half of it). What they
+      // give is a floor; the time comes from how long the merges of the
+      // passes before took, or the last whole level's against its
+      // expansion, less the time these have run.
+      const std::optional<double> atRate =
+          wholeAtRate(now.phaseDone, now.phaseTotal, now.phaseMs, kMoveRateShare);
+      // (the passes to come expand as long as this one did)
+      const double expansions = later > 0 && expand ? later * *expand : 0.0;
+      atLeast = expansions;
+      if (!merge) {
+        if (atRate) {
+          atLeast += *atRate - ms(now.phaseMs);
+        }
+        break;
+      }
+      const double rest = std::max(*merge - ms(now.phaseMs),
+                                   atRate ? *atRate - ms(now.phaseMs) : 0.0);
+      left = rest + expansions + later * *merge + tail;
+      from = SlideLeftFrom::Phase;
+      break;
+    }
+    case SlideMoveStage::Goal: {
+      // (the search ends with this pass: nothing follows it)
+      if (const std::optional<double> whole =
+              wholeAtRate(now.phaseDone, now.phaseTotal, now.phaseMs, kMoveRateShare)) {
+        left = *whole - ms(now.phaseMs);
+        from = SlideLeftFrom::Phase;
+      }
+      break;
+    }
+  }
+  if (!left && now.stage != SlideMoveStage::Goal && now.forecastMs > now.runningMs) {
+    left = std::max(ms(now.forecastMs - now.runningMs), atLeast);
+    from = SlideLeftFrom::Growth;
+  }
+  if (left) {
+    est.leftMs = clampMs(*left);
+    est.leftFrom = from;
+  }
+  return est;
 }
 
 }  // namespace sl::sliding

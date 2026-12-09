@@ -460,9 +460,67 @@ void SolveSession::noteSlideRun(const SolveOptions& o) {
   }
 }
 
+namespace {
+
+// The move under way as the estimate takes it (sliding::slideMoveEstimate):
+// what the level search tells of it (`move`), the part of it that visits
+// nothing and the moves' times as the progress has them already (`p`), at
+// `clock` (sliding::slideClockMs).
+sliding::SlideMoveNow slideMoveNow(const sliding::SlideMoveTell::State& move,
+                                   const sliding::SlidePhaseProgress& phase,
+                                   const SolveProgress& p, std::int64_t clock) {
+  using sliding::SlideMoveStage;
+  const auto span = [](std::int64_t from, std::int64_t to) {
+    return static_cast<std::uint64_t>(std::max<std::int64_t>(to - from, 0));
+  };
+  sliding::SlideMoveNow now;
+  now.stage = move.stage;
+  now.cut = move.cut;
+  now.runningMs = p.slideLevelRunningMs;
+  now.forecastMs = sliding::slideNextLevelMs(p.slideLevelMs);
+  if (move.stage == SlideMoveStage::None) {
+    return now;
+  }
+  now.pass = move.pass;
+  now.passes = move.passes;
+  now.done = move.done;
+  now.total = move.total;
+  now.expandMs = span(move.passSince, move.expandedAt != 0 ? move.expandedAt : clock);
+  if (!move.visitedWhole) {
+    // the merge beside the move's first pass, which began with it
+    now.visitedTotal = phase.visitedTotal.load(std::memory_order_relaxed);
+    now.visitedDone =
+        std::min(phase.visitedDone.load(std::memory_order_relaxed), now.visitedTotal);
+    now.visitedMs = span(move.passSince, clock);
+  }
+  if (move.stage == SlideMoveStage::Merging && p.slidePhase == sliding::SlidePhase::Merging) {
+    // (a later pass's expansion is told as work of its merge, the level it
+    // goes through first: SlidePhaseProgress; the merges are what is past it)
+    const std::uint64_t expanded = move.pass > 1 ? move.total : 0;
+    now.phaseTotal = p.slidePhaseTotal - std::min(p.slidePhaseTotal, expanded);
+    now.phaseDone = p.slidePhaseDone - std::min(p.slidePhaseDone, expanded);
+    now.phaseMs = span(move.mergeSince, clock);
+  } else if (move.stage == SlideMoveStage::Goal && p.slidePhase == sliding::SlidePhase::Goal) {
+    now.phaseTotal = p.slidePhaseTotal;
+    now.phaseDone = p.slidePhaseDone;
+    now.phaseMs = p.slidePhaseMs;
+  }
+  now.passesDone = move.passesDone;
+  now.doneExpandMs = move.doneExpandMs;
+  now.doneMergeMs = move.doneMergeMs;
+  const std::size_t side = move.side == 0 ? 0 : 1;
+  now.same = move.split.at(side);
+  now.other = move.split.at(1 - side);
+  return now;
+}
+
+}  // namespace
+
 // Of progress(): the slide search taking up its saved search, the part of
-// a move that visits no arrangement, and what a stopping search saves.
-void SolveSession::slidingProgress(SolveProgress& p, SolveState st, bool stopping) const {
+// a move that visits no arrangement, the move under way, and what a
+// stopping search saves.
+void SolveSession::slidingProgress(SolveProgress& p, SolveState st, bool stopping,
+                                   bool timing) const {
   if (const std::int64_t since = slide_.pickingUpSince.load(std::memory_order_relaxed);
       isActive(st) && since != 0) {
     p.slidePickingUp = true;
@@ -482,6 +540,29 @@ void SolveSession::slidingProgress(SolveProgress& p, SolveState st, bool stoppin
       p.slidePhaseMs =
           static_cast<std::uint64_t>(std::max<std::int64_t>(sliding::slideClockMs() - since, 0));
     }
+  }
+  // The move under way, while the search makes levels and times them: what
+  // a pause now would lose of it, and how long it has left.
+  if (const sliding::SlideMoveTell::State move = slide_.move.snapshot();
+      isActive(st) && timing && move.searching) {
+    const sliding::SlideMoveEstimate est = sliding::slideMoveEstimate(
+        slideMoveNow(move, slide_.phase, p, sliding::slideClockMs()));
+    SlideMove m;
+    m.level = p.slideLevelMs.size() + 1;
+    m.runningMs = p.slideLevelRunningMs;
+    m.cut = est.cut;
+    m.lostMs = est.lostMs;
+    m.leftMs = est.leftMs;
+    m.leftFrom = est.leftFrom;
+    if (move.stage != sliding::SlideMoveStage::None) {
+      m.done = move.done;
+      m.total = move.total;
+      m.part = move.pass;
+      m.parts = move.passes;
+    }
+    m.canWait = p.slideCanWait;
+    m.pauseAtEnd = p.slidePauseAtEnd;
+    p.slideMove = m;
   }
   // carried on as the relaxed puzzle's: its cuts, while it runs and once it
   // paused; and while the switch writes the saved search's levels again,
@@ -572,6 +653,7 @@ bool SolveSession::onSlidingAssembly(Assembly assembly) {
       search.halves = &slide_.halves;
       search.carry = &slide_.carry;
       search.partsTell = &slide_.parts;
+      search.moveTell = &slide_.move;
       search.windowEdgeTell = &slide_.edge;
       search.sample = &sample_;
       search.pool = slide_.pool.get();
@@ -584,6 +666,7 @@ bool SolveSession::onSlidingAssembly(Assembly assembly) {
       slide_.phase.end();
       slide_.halves.end();
       slide_.parts.end();
+      slide_.move.searching(false);
       if (searchHook_) {
         searchHook_(search);
       }

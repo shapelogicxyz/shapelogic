@@ -1480,6 +1480,7 @@ SolveProgress SolveSession::progress() const {
   // a sliding run's starts still to search: under way, or left by a pause
   std::size_t slideOpen = 0;
   std::uint64_t deepest = 0;
+  bool slideTiming = false;
   {
     const std::lock_guard<std::mutex> lock(resultsMutex_);
     p.assemblies = problem_.numAssembliesKnown() ? problem_.getNumAssemblies() : 0;
@@ -1498,7 +1499,8 @@ SolveProgress SolveSession::progress() const {
     // the deepest the solve's slide searches went, as the problem keeps it
     deepest = sliding_ && !stacking_ ? problem_.getSearchDepth() : 0;
     p.slideLevelMs = problem_.getSlideLevelMs();
-    if (slide_.levelTiming) {
+    slideTiming = slide_.levelTiming;
+    if (slideTiming) {
       p.slideLevelRunningMs = static_cast<std::uint64_t>(
           std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() -
                                                                 slide_.levelStart)
@@ -1508,7 +1510,7 @@ SolveProgress SolveSession::progress() const {
   slideOpen += slide_.searching.load(std::memory_order_relaxed);
   p.searched = slideProgress_.load(std::memory_order_relaxed);
   p.searchDepth = std::max(deepest, searchDepth_.load(std::memory_order_relaxed));
-  slidingProgress(p, st, stopping);
+  slidingProgress(p, st, stopping, slideTiming);
   p.searchTraced = searchTraced_.load(std::memory_order_relaxed);
   p.disasmCompleted = completed_.load(std::memory_order_relaxed);
   p.disasmPending = pending_.load(std::memory_order_relaxed);

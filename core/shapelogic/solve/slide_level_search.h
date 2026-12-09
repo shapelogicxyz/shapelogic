@@ -365,6 +365,9 @@ class LevelSearch {
     if (search_.phase != nullptr) {
       search_.phase->end();
     }
+    if (search_.moveTell != nullptr) {
+      search_.moveTell->searching(false);
+    }
     // the copies done are the levels' files from here on, the rest dropped
     offloadFinish(end == SlideOutcome::Stopped && search_.stop.kind() == StopKind::Abort);
     search_.outcome = end;
@@ -2036,9 +2039,12 @@ class LevelSearch {
     const bool withExtra = static_cast<bool>(extra);
     // With the merge into the visited sets beside it: once the other
     // threads have expanded everything, the move waits for that merge,
-    // visiting nothing, which is told (Visited).
+    // visiting nothing, which is told (Visited). Told by the thread that
+    // expands the last block, by the blocks done: the pool may lend fewer
+    // threads than asked for (with as many threads as the pool has, as a
+    // solve runs it, one fewer), so the threads cannot be counted down.
     std::atomic<bool> extraRunning{withExtra};
-    std::atomic<unsigned int> expanding{threads_};
+    std::atomic<std::size_t> blocksDone{0};
     // The stop is looked at before each grab of blocks: heard while a block
     // is left to take, it halts the expansion. A pause heard once none is
     // left, in the level's last pass (a level made at once, or the pass
@@ -2055,6 +2061,9 @@ class LevelSearch {
       if (th == 0 && withExtra) {
         switch (extra()) {
           case VisitedEnd::Whole:
+            if (move_ != nullptr) {
+              move_->visitedMerged();
+            }
             break;
           case VisitedEnd::Stopped:
             // as a stop the expanding threads hear: the level is cut short
@@ -2100,6 +2109,10 @@ class LevelSearch {
           break;
         }
         const std::size_t b1 = std::min(b0 + kBlocksPerGrab, blocks);
+        if (b1 == blocks && move_ != nullptr) {
+          // no block is left to take: a pause no longer halts the last pass
+          move_->tookLast();
+        }
         std::uint64_t n = 0;
         for (std::size_t blk = b0; blk < b1; blk++) {
           if (!reader.block(blk, keys)) {
@@ -2116,6 +2129,9 @@ class LevelSearch {
                 failed.store(true);
               } else {
                 hit.store(true);
+                if (move_ != nullptr) {
+                  move_->hitGoal();
+                }
               }
               break;
             }
@@ -2133,6 +2149,20 @@ class LevelSearch {
         } else if (passTell != nullptr) {
           passTell->done.fetch_add(n, std::memory_order_relaxed);
         }
+        if (move_ != nullptr) {
+          move_->count(n);
+        }
+        // the grab whole, and with it every block of the level expanded:
+        // what is left of the expansion is the merge beside it, if any
+        if (!hit.load(std::memory_order_relaxed) && !failed.load(std::memory_order_relaxed) &&
+            blocksDone.fetch_add(b1 - b0) + (b1 - b0) == blocks) {
+          if (move_ != nullptr) {
+            move_->expanded();
+          }
+          if (extraRunning.load() && search_.phase != nullptr && !halt.load()) {
+            search_.phase->begin(SlidePhase::Visited, 0);
+          }
+        }
         if (search_.onGrab) {
           search_.onGrab(b1, blocks);
         }
@@ -2141,10 +2171,6 @@ class LevelSearch {
         if (!b.finishAll() || !o.finishAll()) {
           failed.store(true);
         }
-      }
-      if (withExtra && th != 0 && expanding.fetch_sub(1) == 1 && extraRunning.load() &&
-          search_.phase != nullptr && !hit.load() && !halt.load() && !failed.load()) {
-        search_.phase->begin(SlidePhase::Visited, 0);
       }
     });
     e.hit = hit.load();
@@ -2278,6 +2304,9 @@ class LevelSearch {
         range.hasHi = true;
         range.hi = cuts[pass];
       }
+      if (move_ != nullptr) {
+        move_->pass(pass + 1, passes);
+      }
       if (passes > 1 && search_.onPart) {
         search_.onPart(pass, passes);
       }
@@ -2309,6 +2338,9 @@ class LevelSearch {
         } else {
           tell->total.fetch_add(keysOf(runs) + oneWayKeys, std::memory_order_relaxed);
         }
+      }
+      if (move_ != nullptr) {
+        move_->merging();
       }
       if (!e.oneWay.empty()) {
         // The arrangements reached only by moves that cannot be made
@@ -2399,6 +2431,9 @@ class LevelSearch {
       }
       if (passes > 1) {
         passSizes += (pass == 0 ? "" : ", ") + std::to_string(m.produced);
+      }
+      if (move_ != nullptr) {
+        move_->passDone();
       }
     }
     met = first;
@@ -3677,6 +3712,10 @@ class LevelSearch {
     if (search_.depthProgress != nullptr) {
       search_.depthProgress->store(depthNow(), std::memory_order_relaxed);
     }
+    // the moves are told from here on (SlideMoveTell), with the depth
+    if (search_.moveTell != nullptr) {
+      search_.moveTell->searching(true);
+    }
     if (search_.onDepth) {
       search_.onDepth(depthNow());
     }
@@ -3796,12 +3835,29 @@ class LevelSearch {
       (void)store_.takePeakDisk();
       const std::uint64_t diskBefore = store_.used().second;
       unsigned int madeIn = 1;
+      // the move under way, told as it is made (step and expand tell its
+      // passes through move_; the trace's steps are no moves, and tell none)
+      if (search_.moveTell != nullptr) {
+        search_.moveTell->begin(&side == &bwd_ ? 1 : 0, side.cur->size(),
+                                static_cast<bool>(extra));
+      }
+      move_ = search_.moveTell;
       const StepEnd end =
           step(side, bidirectional_ ? other.cur : nullptr, !bidirectional_, true, extra, parts,
                next, met, oneWayReached, oneWayNew, edgeRepeats, &madeIn,
                first ? &look : nullptr, first ? &found : nullptr);
+      move_ = nullptr;
       if (search_.partsTell != nullptr) {
         search_.partsTell->end();
+      }
+      // (a move that did not come whole is under way no longer; one that
+      // reached the goal goes on with the pass for it)
+      if (search_.moveTell != nullptr && end != StepEnd::Next) {
+        if (end == StepEnd::Hit) {
+          search_.moveTell->goal();
+        } else {
+          search_.moveTell->none();
+        }
       }
       // (the levels looked in are held here no longer: those that go now,
       // the wall's and the one that leaves the window, free their room)
@@ -3822,7 +3878,11 @@ class LevelSearch {
         return SlideOutcome::Stopped;
       }
       if (end == StepEnd::Hit) {
-        switch (goalFound(chain)) {
+        const GoalEnd goal = goalFound(chain);
+        if (search_.moveTell != nullptr) {
+          search_.moveTell->none();
+        }
+        switch (goal) {
           case GoalEnd::Found:
             return SlideOutcome::Found;
           case GoalEnd::Stopped:
@@ -3882,6 +3942,10 @@ class LevelSearch {
         }
         search_.wallRepeats.push_back(found);
         tellLog(LogLevel::Info, wallText(found));
+      }
+      // the level is whole: its split of its time is its end's from here on
+      if (search_.moveTell != nullptr) {
+        search_.moveTell->whole();
       }
       if (search_.depthProgress != nullptr) {
         search_.depthProgress->store(depthNow(), std::memory_order_relaxed);
@@ -4644,6 +4708,9 @@ class LevelSearch {
   std::unique_ptr<ThreadPool> ownPool_;
   ThreadPool* pool_ = nullptr;
   unsigned int threads_ = 1;
+  // The tell of the move under way while the main loop's step makes it
+  // (SlideSearch::moveTell); null in any other step.
+  SlideMoveTell* move_ = nullptr;
   // One mover per thread, and one more for the thread that merges the
   // visited sets while the others expand.
   std::vector<std::unique_ptr<SlideMover<Key>>> movers_;

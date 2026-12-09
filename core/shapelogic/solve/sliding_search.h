@@ -33,6 +33,7 @@
 #include "shapelogic/base/memory_share.h"
 #include "shapelogic/base/search_memory.h"
 #include "shapelogic/base/stop.h"
+#include "shapelogic/solve/slide_forecast.h"
 #include "shapelogic/solve/slide_phase.h"
 #include "shapelogic/model/disassembly.h"
 
@@ -41,6 +42,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -206,6 +208,111 @@ struct SlidePartsProgress {
              std::uint64_t need);
   /// No level made in parts for the disk.
   void end();
+};
+
+/// The move the level search has under way, for the solve's progress
+/// (SlideSearch::moveTell; read on other threads while the search writes
+/// it): where the move stands, the level it expands and how far the pass
+/// under way has got through it, which pass of how many, whether a pause now
+/// would cut it short, when its parts began, and how each end's last whole
+/// level split its time between expanding, merging and what followed. From
+/// these slideMoveEstimate tells what a pause would lose and how long the
+/// move has left. Told by the search itself, of its own moves alone: the
+/// halves of a path tell nothing.
+class SlideMoveTell {
+ public:
+  /// What is told at one moment.
+  struct State {
+    /// The search is making levels: from its first word of its depth to
+    /// its end. Off, nothing else is told.
+    bool searching = false;
+    /// Where the move under way stands; None with none.
+    SlideMoveStage stage = SlideMoveStage::None;
+    /// A pause now would cut the move short, to be made again: from its
+    /// start until every block of its last pass is taken and the merge into
+    /// the visited sets beside it is whole, and through the pass for the
+    /// goal. What SlideSearch::levelCut says of a pause heard now.
+    bool cut = false;
+    /// The end whose level the move expands (0 the start's), and that
+    /// level's arrangements.
+    unsigned int side = 0;
+    std::uint64_t total = 0;
+    /// The pass under way, from 1, of how many (1 of 1: made at once), and
+    /// the arrangements it has expanded.
+    unsigned int pass = 0;
+    unsigned int passes = 0;
+    std::uint64_t done = 0;
+    /// The steady clock's milliseconds (slideClockMs) when the pass began,
+    /// when its last block was expanded (0 until then) and when its merges
+    /// began (0 until then).
+    std::int64_t passSince = 0;
+    std::int64_t expandedAt = 0;
+    std::int64_t mergeSince = 0;
+    /// The merge into the visited sets beside the move is whole, or there
+    /// is none.
+    bool visitedWhole = true;
+    /// The passes of the move done, and how long their expansions and their
+    /// merges took together.
+    unsigned int passesDone = 0;
+    std::uint64_t doneExpandMs = 0;
+    std::uint64_t doneMergeMs = 0;
+    /// The split of each end's last whole level of this search in this run
+    /// (the start end's first; passes 0: none yet).
+    std::array<SlideLevelSplit, 2> split;
+  };
+
+  /// The search begins to make levels (everything told before forgotten),
+  /// or has ended.
+  void searching(bool on);
+  /// A move begun: the level of `level` arrangements of end `ofSide`
+  /// expanded, with a merge into the visited sets beside it or none.
+  void begin(unsigned int ofSide, std::uint64_t level, bool visitedBeside);
+  /// Pass `which` (from 1) of `of` begun.
+  void pass(unsigned int which, unsigned int of);
+  /// `n` arrangements more expanded in the pass (on the threads that
+  /// expand).
+  void count(std::uint64_t n) { done_.fetch_add(n, std::memory_order_relaxed); }
+  /// The pass's last block was taken by a thread (on that thread).
+  void tookLast();
+  /// Every block of the pass is expanded (on the thread that expanded the
+  /// last).
+  void expanded();
+  /// The merge into the visited sets beside the move is whole (on its
+  /// thread).
+  void visitedMerged();
+  /// A move reaches the goal: the expansion ends, and the pass for the goal
+  /// follows, which a pause cuts (on the thread that found it).
+  void hitGoal();
+  /// The pass's expansion is flushed and its merges begin: a pause no
+  /// longer cuts the last pass.
+  void merging();
+  /// The pass's merges are done.
+  void passDone();
+  /// The pass for the goal begins.
+  void goal();
+  /// The level is whole: its split is kept for its end, and no move is
+  /// under way.
+  void whole();
+  /// The move ended otherwise (stopped, failed): none is under way.
+  void none();
+  /// What is told now.
+  [[nodiscard]] State snapshot() const;
+
+ private:
+  // A pause no longer cuts once the last pass's blocks are all taken and
+  // the merge beside it is whole (under mutex_).
+  void settle();
+
+  mutable std::mutex mutex_;
+  State state_;
+  /// Of the pass under way: its last block taken; of the move: a move to
+  /// the goal found, when it began, and its waits for the merge into the
+  /// visited sets so far.
+  bool lastTaken_ = false;
+  bool hit_ = false;
+  std::int64_t began_ = 0;
+  std::uint64_t waitMs_ = 0;
+  std::atomic<std::uint64_t> done_{0};
 };
 
 /// The edge count of a search with a window of kSlideEdgeWindow levels or
@@ -993,6 +1100,10 @@ struct SlideSearch : SlideSettings {
   /// because the disk is short (parts 0), while it makes it; a half of its
   /// path tells its own.
   SlidePartsProgress* partsTell = nullptr;
+  /// When set, the level search tells here the move it has under way: how
+  /// far it is, whether a pause would cut it, and each end's last level's
+  /// split of its time (SlideMoveTell). A half of its path tells nothing.
+  SlideMoveTell* moveTell = nullptr;
   /// When set, a search with a window of kSlideEdgeWindow levels or more
   /// tells here its edge count (windowEdgeRepeats) as it is taken up and
   /// after every level; any other search, and a half of its path, tells
