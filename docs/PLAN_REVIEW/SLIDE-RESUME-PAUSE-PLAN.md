@@ -1203,6 +1203,16 @@ before 1.2.
   default ratios; a basis off by more than half at 50% is reworked or
   dropped to the next.
 
+**1.3, added after 1.1 (2026-12-09).** Step 1.1 found two differences
+in the phase tell (not in what a pause keeps), both 1.3's to fix or work
+around: (a) with the session's pool (`search.threads` 0, so `threads_`
+equals the pool's cores), `expand` counts one expanding thread more than
+`pool_->run(threads_ + 1)` runs (`slide_level_search.h:2038-2039`,
+`:2125`), so `SlidePhase::Visited` is never told and the visited wait
+reads as expanding: fix the count; (b) a later part's expansion is told
+as Merging (`:2265`), so the phase alone cannot say only the last merge
+is left: `cut` comes from `onPart` and the phase together.
+
 **1.4 Log lines (Fable 5.2, xhigh, the agent of 1.2).** "Paused: move 179 cut short after
 1 h 32 min, to be searched again at Continue." and "Paused at the end of
 move 179, as asked: nothing to search again." through the session's log,
