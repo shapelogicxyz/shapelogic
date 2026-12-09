@@ -1213,6 +1213,17 @@ struct SlideSearch : SlideSettings {
   /// (SaveCadence's wait off), so the saves, and what they write, do not
   /// hang on how fast the machine and its disk are.
   bool autosaveEveryLevel = false;
+  /// A save asked for the end of the level under way, beside the autosave
+  /// and whenever that would next come (SolveSession::saveSoon: a puzzle
+  /// file was saved while the search ran, and names the search as of its
+  /// last whole level): the level search, where it saves itself as it runs
+  /// (`autosave`, with a work folder), takes the request at the next
+  /// level's end and saves its state there, so that the folder holds the
+  /// search at least as far as the file says. Never a stop: the search goes
+  /// on, and no token is touched (decision 0004). Polled where the save
+  /// point is; any save of the state at a level's end answers it. Null for
+  /// none. The halves of a path share it (each saves in its own folder).
+  std::atomic<bool>* saveSoon = nullptr;
   /// Search from the goal as well once a level has this many arrangements,
   /// when the goal is one arrangement: the ends meet in the middle, and the
   /// path is as short. 0 for the default, a million; smaller puzzles find

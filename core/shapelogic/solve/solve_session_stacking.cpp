@@ -59,6 +59,8 @@ Result<void> SolveSession::launchStacking(Mode mode) {
     state_.advance(SolveState::Idle);
   }
   dropAssembler();
+  // a file saved while the search runs holds the problem as it is here
+  keepSaveStart(nullptr);
 
   Plan plan;
   plan.options = options_;
@@ -97,8 +99,13 @@ void SolveSession::runStacking(const Plan& plan) {
     lease = o.memoryShare->join();
   }
   {
+    // what an earlier solve left goes, moved into the run's save copy: the
+    // problem as before the run (saveCopy)
     const std::lock_guard<std::mutex> lock(resultsMutex_);
-    problem_.removeAllSolutions();
+    Problem was = problem_.takeSolveOut();
+    if (saveStart_ && !saveStart_->whole) {
+      saveStart_->whole = std::make_shared<const Problem>(std::move(was));
+    }
     problem_.markSolving();
   }
   state_.advance(SolveState::Assembling);
@@ -238,7 +245,7 @@ void SolveSession::endStackingRun(bool stopped) {
   if (runStopKind() == StopKind::Abort) {
     {
       const std::lock_guard<std::mutex> lock(resultsMutex_);
-      problem_.removeAllSolutions();
+      dropRunResults();
     }
     leave(SolveState::Idle);
     return;

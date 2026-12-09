@@ -1954,6 +1954,14 @@ class LevelSearch {
     }
   }
 
+  // A save asked for the next level's end (SlideSearch::saveSoon) is taken:
+  // whether one was asked for. The state saved at a level's end from here
+  // on is the answer, whichever of the saves there writes it.
+  bool takeSaveSoon() const {
+    return search_.saveSoon != nullptr &&
+           search_.saveSoon->exchange(false, std::memory_order_acq_rel);
+  }
+
   // A level cut short is searched again when the search is carried on: its
   // arrangements are not counted, here or in the progress.
   void uncount(std::uint64_t before) {
@@ -3221,6 +3229,7 @@ class LevelSearch {
           return false;
         }
         saves.saved(saveBegan);
+        (void)takeSaveSoon();
       }
       if (!isShort()) {
         break;
@@ -4017,6 +4026,7 @@ class LevelSearch {
           return saveFailed();
         }
         saves.saved(saveBegan);
+        (void)takeSaveSoon();
       }
       // (no state names the wall now: its files go)
       wallGone.clear();
@@ -4072,8 +4082,11 @@ class LevelSearch {
           // The levels thinned out are files the last save names, which
           // stay until the next (pin): saved again now, so that the room
           // they take is there for the level to come.
-          if (!pinned_.empty() && !saveState(nullptr, true)) {
-            return saveFailed();
+          if (!pinned_.empty()) {
+            if (!saveState(nullptr, true)) {
+              return saveFailed();
+            }
+            (void)takeSaveSoon();
           }
           used = store_.used();
         }
@@ -4329,13 +4342,18 @@ class LevelSearch {
         return SlideOutcome::Stopped;
       }
 
-      // An autosave, so a crash loses no more than this.
-      if (search_.autosave && folder_.hasBase() && (search_.autosaveEveryLevel || saves.due())) {
-        const auto saveBegan = SaveCadence::Clock::now();
-        if (!saveState(nullptr, true)) {
-          return saveFailed();
+      // An autosave, so a crash loses no more than this; or the save a
+      // puzzle file saved meanwhile asked for (SlideSearch::saveSoon),
+      // which does not wait for the autosave's time.
+      if (search_.autosave && folder_.hasBase()) {
+        const bool asked = takeSaveSoon();
+        if (search_.autosaveEveryLevel || asked || saves.due()) {
+          const auto saveBegan = SaveCadence::Clock::now();
+          if (!saveState(nullptr, true)) {
+            return saveFailed();
+          }
+          saves.saved(saveBegan);
         }
-        saves.saved(saveBegan);
       }
     }
   }

@@ -234,6 +234,11 @@ void SolveSession::resetSlideRun(Mode mode) {
   {
     const std::lock_guard<std::mutex> lock(resultsMutex_);
     slideProgress_.store(sliding_ ? problem_.getSearched() : 0, std::memory_order_relaxed);
+    // (and nothing of the last run's waiting starts for a save copy)
+    slide_.idle = false;
+    slide_.current.reset();
+    slide_.moved.reset();
+    slide_.searched = slideProgress_.load(std::memory_order_relaxed);
   }
   // The starts not searched completely are the solve's, not the run's: a
   // solve carried on after a pause (the crash recovery copy's save point
@@ -665,6 +670,8 @@ bool SolveSession::onSlidingAssembly(Assembly assembly) {
       // start waits as after a pause; any other search runs to its end.
       search.stop = runToken();
       search.savePoint = assemblyToken();
+      // (and a save asked for the level's end stops nothing: saveSoon)
+      search.saveSoon = &slide_.saveSoon;
       search.progress = &slideProgress_;
       search.depthProgress = &searchDepth_;
       search.pickingUpSince = &slide_.pickingUpSince;
@@ -750,8 +757,15 @@ bool SolveSession::onSlidingAssembly(Assembly assembly) {
                    ". The search was asked for the meeting alone, so it made no path.");
       }
 
+      // What the search came to is written in one hold of the lock, the
+      // start counted with it or gone back to wait: a save copy taken beside
+      // the run has the start under search until here, and what became of
+      // it from here, never both and never neither (saveCopy).
       const std::lock_guard<std::mutex> lock(resultsMutex_);
       slide_.levelTiming = false;
+      slide_.current.reset();
+      slide_.moved.reset();
+      slide_.searched = slideProgress_.load(std::memory_order_relaxed);
       // a window whose oldest level is its edge: the most repeats found there
       if (search.window >= sliding::kSlideEdgeWindow &&
           search.windowEdgeRepeats > slide_.edgeRepeats) {
@@ -889,7 +903,7 @@ bool SolveSession::onSlidingAssembly(Assembly assembly) {
           if (longer >= 0) {
             solNum = problem_.getSavedSolution(static_cast<unsigned int>(longer))
                          .getSolutionNumber();
-            problem_.removeSolution(static_cast<unsigned int>(longer));
+            dropSolution(static_cast<unsigned int>(longer));
           }
           // the relaxed puzzle's path replayed: the note says how far from
           // the shortest it may be
@@ -909,16 +923,24 @@ bool SolveSession::onSlidingAssembly(Assembly assembly) {
           }
         }
       }
-    } else {
-      const std::lock_guard<std::mutex> lock(resultsMutex_);
-      problem_.addSolution(std::move(assembly));
+      countSlideStart();
+      return true;
     }
+    const std::lock_guard<std::mutex> lock(resultsMutex_);
+    problem_.addSolution(std::move(assembly));
+    countSlideStart();
+    return true;
   }
   const std::lock_guard<std::mutex> lock(resultsMutex_);
+  countSlideStart();
+  return true;
+}
+
+// Under resultsMutex_.
+void SolveSession::countSlideStart() {
   problem_.incNumAssemblies();
   trimSavedSolutions(true);
   applyLiveSort();
-  return true;
 }
 
 SlideRelaxedPaths SolveSession::slideRelaxedPaths() const {
@@ -944,6 +966,10 @@ void SolveSession::onSlideDepth(std::uint64_t depth) {
   problem_.setSlideLevelMs(std::move(ms));
   slide_.levelStart = now;
   slide_.levelTiming = true;
+  // what a save copy says of the search: this far, with what it has visited
+  // (the level to come adds to the count as it is made)
+  slide_.moved = depth;
+  slide_.searched = slideProgress_.load(std::memory_order_relaxed);
 }
 
 // A pause wished for the end of the level becomes the save point's request

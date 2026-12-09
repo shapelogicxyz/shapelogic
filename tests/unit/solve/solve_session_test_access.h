@@ -9,6 +9,7 @@
 #include "shapelogic/solve/solve_session.h"
 
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <mutex>
@@ -53,6 +54,13 @@ struct SolveSessionTestAccess {
   // (between two runs only; empty for none).
   static void onSearch(SolveSession& s, std::function<void(sliding::SlideSearch&)> hook) {
     s.searchHook_ = std::move(hook);
+  }
+
+  // About the bytes of saved solutions a save copy takes in one hold of the
+  // lock (SolveSession::saveCopy): small, so that a copy of a few solutions
+  // is taken in many parts with the run writing between them.
+  static void saveChunk(SolveSession& s, std::size_t bytes) {
+    s.saveChunkBytes_.store(bytes, std::memory_order_relaxed);
   }
 
   // An abort asked of the run under way as abort() asks it, from any

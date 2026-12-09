@@ -21,6 +21,7 @@
 #include "shapelogic/model/stacking.h"
 #include "shapelogic/solve/assembler_1.h"
 #include "shapelogic/solve/panex_search.h"
+#include "shapelogic/solve/solve_session_internal.h"
 
 #include <algorithm>
 #include <chrono>
@@ -422,12 +423,12 @@ Result<void> SolveSession::launch(Mode mode) {
   if (mode == Mode::Resume && st == SolveState::Finished) {
     return fail(Errc::InvalidState, "the problem is solved: start() solves it again");
   }
+  // What the launch drops of earlier solving is kept whole, moved aside, for
+  // a file saved while the run has nothing of its own to give (saveCopy).
+  std::unique_ptr<Problem> before;
   if (mode != Mode::Resume) {
     // Solve and Prepare start afresh
-    {
-      const std::lock_guard<std::mutex> lock(resultsMutex_);
-      problem_.removeAllSolutions();
-    }
+    dropEarlierSolve(before);
     dropAssembler();
     // so the saved searches of the problem's starts go too: one left here
     // would be carried on by the search of its start, as it was begun
@@ -456,17 +457,13 @@ Result<void> SolveSession::launch(Mode mode) {
       assembler_->applySolutionFilterFlags(o.matrix.keepMirrors, o.matrix.keepRotations,
                                            o.matrix.completeRotations);
     } else {
-      {
-        const std::lock_guard<std::mutex> lock(resultsMutex_);
-        problem_.removeAllSolutions();
-      }
+      dropEarlierSolve(before);
       dropAssembler();
     }
   } else {
     dropAssembler();
     if (o.matrix.strictColors) {
-      const std::lock_guard<std::mutex> lock(resultsMutex_);
-      problem_.removeAllSolutions();
+      dropEarlierSolve(before);
     }
   }
   if (!reuse && !canStartSolving(problem_)) {
@@ -476,6 +473,11 @@ Result<void> SolveSession::launch(Mode mode) {
   }
   // an assembler is only kept across a pause
   SL_ASSERT(!reuse || st == SolveState::Paused);
+
+  // Nothing can refuse the run any more. What a file saved while it runs
+  // holds of the problem, until the run has something newer: the problem as
+  // it is found here, before the run writes anything (saveCopy).
+  keepSaveStart(std::move(before));
 
   // What a sliding run sets up first (the solve thread did it as it began):
   // the problem's maximum of holes, once nothing can refuse the run any
@@ -518,6 +520,8 @@ void SolveSession::resetRun(const SolveOptions& o, Plan& plan) {
     slide_.levelEnd.store(SlideRun::LevelEnd::None, std::memory_order_release);
   }
   slide_.levelEnds.store(false, std::memory_order_release);
+  // (a save asked of the last run's search is not this one's)
+  slide_.saveSoon.store(false, std::memory_order_release);
   pausedAtLevelEnd_.store(false, std::memory_order_relaxed);
   pauseWhy_.store(PauseReason::Asked, std::memory_order_release);
   pauseAskedNs_.store(0, std::memory_order_release);
@@ -560,6 +564,23 @@ void SolveSession::resetRun(const SolveOptions& o, Plan& plan) {
 // ---- the run -----------------------------------------------------------------------
 
 void SolveSession::run(const Plan& plan) {
+  // The save copy of the run's start goes as the run's thread ends, the
+  // state having said that the run is over (a save then writes the problem
+  // itself): what it kept of an earlier solve is freed, outside the lock.
+  struct LetGo {
+    SolveSession& s;
+    ~LetGo() {
+      std::unique_ptr<SaveStart> old;
+      std::vector<PendingAssembly> waited;
+      const std::lock_guard<std::mutex> lock(s.resultsMutex_);
+      old = std::move(s.saveStart_);
+      s.saveSerial_++;
+      waited.swap(s.waiting_);
+      s.waitingAt_ = 0;
+      s.slide_.idle = false;
+      s.slide_.current.reset();
+    }
+  } letGo{*this};
   // a picture of the last run is not one of this run's
   sample_.discard();
   if (stacking_) {
@@ -668,7 +689,7 @@ bool SolveSession::prepareSearch(const Plan& plan) {
     // the new search is not kept: the next run prepares again
     if (runStopKind() == StopKind::Abort) {
       const std::lock_guard<std::mutex> lock(resultsMutex_);
-      problem_.removeAllSolutions();
+      dropRunResults();
       leave(SolveState::Idle);
     } else {
       // a solve carried on keeps the time this run spent preparing
@@ -786,35 +807,14 @@ void SolveSession::assembleAndTakeApart(const Plan& plan) {
 
   beginPhase(Phase::Assemble);
 
-  // What a paused run had not finished with comes first: assemblies it had
-  // counted go straight to be taken apart, the others as if just found.
-  std::vector<PendingAssembly> pend;
-  {
-    const std::lock_guard<std::mutex> lock(resultsMutex_);
-    pend = problem_.takePending();
-  }
-  for (PendingAssembly& p : pend) {
-    // (a start whose search stopped at a save point is the run's last: the
-    // first one is searched even when the save point was asked for before
-    // it began, so that the run gets somewhere)
-    if (runStopRequested() || slide_.diskHalted || slide_.savePointCut) {
-      const std::lock_guard<std::mutex> lock(resultsMutex_);
-      problem_.addPending(std::move(p));
-    } else if (!p.counted) {
-      (void)onAssembly(std::move(p.assembly));
-    } else if (!o.disassemble || sliding_) {
-      // counted for a take-apart this run does not do: kept for one that does
-      const std::lock_guard<std::mutex> lock(resultsMutex_);
-      problem_.addPending(std::move(p));
-    } else {
-      enqueue(TakeApartTask{std::move(p.assembly), p.assemblyNumber, p.solutionNumber, 0});
-    }
-  }
+  // What a paused run had not finished with comes first.
+  searchWaiting(o);
 
   RunEnd end = RunEnd::Stopped;
   // a carried-on start that ran out of disk again pauses the run before
   // any new start is found
   if (!slide_.diskHalted) {
+    endWaiting();
     end = assembler_->assemble([this](Assembly a) { return onAssembly(std::move(a)); }, search,
                                plan.assemblyToken);
   }
@@ -848,6 +848,78 @@ void SolveSession::assembleAndTakeApart(const Plan& plan) {
   endRun(end);
 }
 
+// Assemblies the run had counted go straight to be taken apart, the others
+// as if just found. The list is the session's while the run goes through
+// it (waiting_), so that a save copy taken meanwhile has every start: those
+// the run has not come to, the one under search (SlideRun::current, which
+// leaves the list and is set in one hold) and those gone back to the
+// problem's.
+void SolveSession::searchWaiting(const SolveOptions& o) {
+  // A sliding run that searches is idle while it goes through them: the
+  // assembler stands where the run found it. Its position, which the
+  // problem holds no longer (the run took it over), is kept for a save.
+  const bool searches = sliding_ && o.disassemble && !o.justCount;
+  bool any = false;
+  {
+    const std::lock_guard<std::mutex> lock(resultsMutex_);
+    any = !problem_.getPending().empty();
+  }
+  SavedPosition at;
+  if (searches && any) {
+    at = assembler_->savePosition();
+  }
+  {
+    const std::lock_guard<std::mutex> lock(resultsMutex_);
+    waiting_ = problem_.takePending();
+    waitingAt_ = 0;
+    if (searches && any) {
+      slide_.idleAt = std::move(at);
+      slide_.current.reset();
+      slide_.moved.reset();
+      slide_.idle = true;
+    }
+  }
+  for (;;) {
+    std::optional<PendingAssembly> p;
+    {
+      const std::lock_guard<std::mutex> lock(resultsMutex_);
+      if (waitingAt_ >= waiting_.size()) {
+        break;
+      }
+      p = std::move(waiting_[waitingAt_++]);
+      // (a start whose search stopped at a save point is the run's last: the
+      // first one is searched even when the save point was asked for before
+      // it began, so that the run gets somewhere)
+      if (runStopRequested() || slide_.diskHalted || slide_.savePointCut) {
+        problem_.addPending(std::move(*p));
+        continue;
+      }
+      if (p->counted && (!o.disassemble || sliding_)) {
+        // counted for a take-apart this run does not do: kept for one that does
+        problem_.addPending(std::move(*p));
+        continue;
+      }
+      if (!p->counted && slide_.idle) {
+        slide_.current = p->assembly;
+      }
+    }
+    if (!p->counted) {
+      (void)onAssembly(std::move(p->assembly), true);
+    } else {
+      enqueue(TakeApartTask{std::move(p->assembly), p->assemblyNumber, p->solutionNumber, 0});
+    }
+  }
+  const std::lock_guard<std::mutex> lock(resultsMutex_);
+  waiting_.clear();
+  waitingAt_ = 0;
+}
+
+void SolveSession::endWaiting() {
+  const std::lock_guard<std::mutex> lock(resultsMutex_);
+  slide_.idle = false;
+  slide_.current.reset();
+}
+
 void SolveSession::endRun(RunEnd end) {
   const std::uint64_t ms = runMs();
   StopKind stop = runStopKind();
@@ -872,7 +944,7 @@ void SolveSession::endRun(RunEnd end) {
   if (stop == StopKind::Abort) {
     {
       const std::lock_guard<std::mutex> lock(resultsMutex_);
-      problem_.removeAllSolutions();
+      dropRunResults();
     }
     dropAssembler();
     leave(SolveState::Idle);
@@ -974,7 +1046,7 @@ void SolveSession::failRun(const std::exception_ptr& error) {
   if (assembler_) {
     {
       const std::lock_guard<std::mutex> lock(resultsMutex_);
-      problem_.removeAllSolutions();
+      dropRunResults();
     }
     dropAssembler();
   }
@@ -1002,16 +1074,22 @@ bool SolveSession::savePointRequested() const {
 
 // ---- what is found -----------------------------------------------------------------
 
-bool SolveSession::onAssembly(Assembly assembly) {
+bool SolveSession::onAssembly(Assembly assembly, bool waited) {
   // A piece with starts for only some of its copies may also sit on
   // neutral cells: a layout that leaves one of its starts empty is no start.
   if (sliding_ && !sliding::startFillsStamps(puzzle_, problem_, assembly)) {
+    if (waited) {
+      // (passed over: a save copy has it no longer)
+      const std::lock_guard<std::mutex> lock(resultsMutex_);
+      slide_.current.reset();
+    }
     return true;
   }
   // Found after a pause was asked for: the search will not report it
   // again, so it is kept for the next run.
   if (runStopRequested()) {
     const std::lock_guard<std::mutex> lock(resultsMutex_);
+    slide_.current.reset();
     problem_.addPending(PendingAssembly{std::move(assembly), false, 0, 0});
     return true;
   }
@@ -1130,7 +1208,7 @@ void SolveSession::takenApart(TakeApartTask& task, TakeApartResult& r) {
         problem_.addSolution(std::move(task.assembly), task.assemblyNumber);
         const unsigned int limit = runOptions_.solutionLimit;
         if (limit != 0 && problem_.getNumberOfSavedSolutions() > limit) {
-          problem_.removeSolution(problem_.getNumberOfSavedSolutions() - 1);
+          dropSolution(problem_.getNumberOfSavedSolutions() - 1);
         }
       }
     }
@@ -1241,7 +1319,7 @@ void SolveSession::addSolution(TakeApartTask& task, Separation separation) {
   // the sorted lists keep the best solutionLimit
   if (o.order != SolutionOrder::Unsorted && o.solutionLimit != 0 &&
       problem_.getNumberOfSavedSolutions() > o.solutionLimit) {
-    problem_.removeSolution(problem_.getNumberOfSavedSolutions() - 1);
+    dropSolution(problem_.getNumberOfSavedSolutions() - 1);
   }
 }
 
@@ -1265,7 +1343,7 @@ void SolveSession::trimSavedSolutions(bool bySolutions) {
   if (idx == limit - 1) {
     dropMultiplicator_ *= 2;
   }
-  problem_.removeSolution(static_cast<unsigned int>(idx + 1));
+  dropSolution(static_cast<unsigned int>(idx + 1));
 }
 
 // Under resultsMutex_.
