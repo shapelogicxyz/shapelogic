@@ -7,6 +7,7 @@
 /// (every level, run and merged set, in memory or in a file), the merges
 /// and RunBuilder; the state file, which slide_saved.cpp reads and writes.
 
+#include "shapelogic/base/cache_line.h"
 #include "shapelogic/base/error.h"
 #include "shapelogic/base/memory_share.h"
 #include "shapelogic/base/thread_pool.h"
@@ -883,8 +884,11 @@ inline constexpr std::uint64_t kDefaultMeetFrom = 1000000;
 // for the search from both ends (findSlidePath).
 inline constexpr std::uint64_t kNestedMeetFrom = 1;
 
+// A thread's builder of runs. Written for every arrangement the thread
+// emits, so it has cache lines of its own (base/cache_line.h): the threads'
+// builders are made one after the other, and would lie side by side.
 template <class Key>
-class RunBuilder {
+class alignas(kCacheLine) RunBuilder {
  public:
   using Set = levels::KeySet<Key>;
 

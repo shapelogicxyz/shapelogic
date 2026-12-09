@@ -1316,7 +1316,19 @@ sliding filter, 343 cases, 100 s; the sliding `[slow]` cases the steps
 touch; `just test` 31 of 31, 161 s; `just regress --tier sliding` 25 of
 25, 58 to 63 s (the table's 54 s not investigated); `just check` clean on
 the changed sources. Not run: `just test-all`, the whole sanitizer
-suites; the speed of two builds, run after the stage (below, if run).
+suites.
+
+The speed of two builds, after the stage: sliding solves with ten
+threads ran about 10% slower than main (slide_fuzz_11 46.0 against
+50.3 s). Not the stage's code: the threads' `SlideMover` scratch arrays
+were plain vectors that the allocator packed side by side (up to eight
+threads' words in one 128-byte line), a lottery main draws too, and the
+stage's binary drew the bad placement in most runs. Fixed in a commit of
+its own (`base/cache_line.h`, `CacheLineVector` for the mover's arrays,
+the mover and `RunBuilder` aligned): slide_fuzz_03 3.51 (main) / 3.83 /
+3.33 s, slide_fuzz_11 46.8 / 53.9 / 43.9 s, no change at 1 or 4
+threads; `regress --tier sliding` 25 of 25 in 48 s, `--threads 1` 34 of
+34.
 
 ## Stage 2: engine and API
 

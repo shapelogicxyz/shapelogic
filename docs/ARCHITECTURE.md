@@ -68,6 +68,7 @@ programs: nothing in the core calls it).
 Files in `core/shapelogic/base/`:
 - `assert.{h,cpp}`: `SL_ASSERT`, `SL_ASSERT_MSG`, `InternalError`; on in every build.
 - `base64.{h,cpp}`: base64 for the engine's JSON and a puzzle file's images (decision 0038).
+- `cache_line.h`: `kCacheLine`, `CacheLineAllocator`, `CacheLineVector`: arrays in cache lines no other thread's data shares, for what a search thread writes all the time.
 - `clone_ptr.h`: `ClonePtr<T>`, an owning pointer that copies its object (`clone()` when T has one), so classes with polymorphic or recursive members keep `= default` copies.
 - `compress.{h,cpp}`: zstd blocks for the slide search's level files (decision 0040); the only code that sees the library.
 - `error.{h,cpp}`: `Errc`, `Error`, `Result<T>` (`std::expected`), `fail()`.
