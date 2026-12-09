@@ -127,12 +127,14 @@ The writer writes the release number of the build that saves:
   fixes the list from the writer's history) and `burrTools` (no version,
   none of those marks: BurrTools, or a ShapeLogic before v2.1, which wrote
   what BurrTools writes).
-- **Consequence, written in the decision record:** the major number now
-  marks the format for older builds. A ShapeLogic 3.0.0 would write
-  `version="3.0.0"`, which every 2.x build refuses. Kept on purpose: it is
-  the one way a newer version can say a file is not for older ones (today
-  there is none). A 3.0 that does not break the format can keep writing a
-  major of 2 by a constant beside the writer.
+- **Consequence, written in the decision record:** the builds released
+  before this plan (v2.3 and earlier) accept only a `version` that reads
+  as 1 or 2, so they open every file a 2.x writes but refuse one a 3.x
+  writes (`version="3.0.0"` reads as 3: "can only load files of version 1
+  and 2"). The builds made from this plan on refuse no number: they open a
+  3.x file with the newer-file notice and question. So a 3.0 cuts off only
+  those old builds; if it should not, it can keep writing a major of 2 by
+  a constant beside the writer.
 - The rescue copy and `.slsolve` write the same number (one writer).
 
 ### The open report (items 1, 2, 3, 5)
@@ -254,14 +256,44 @@ or reset (anything that changes what the file would hold) shows the dot.
 Moving through the moves of a game shows the dot only when the file keeps
 the position (stage D checks what `<play>` writes).
 
+## Who builds each stage
+
+Every stage names the agent that builds it: Opus 5.5 or Fable 5.2, with
+its reasoning effort. Each stage's section repeats it on its **Agent:**
+line. Fixes after the audit go to a new agent of the model and reasoning
+of the stage that wrote the code at issue. Where Fable is not available
+its stages run on Opus 5.5 at xhigh, and the Status says so.
+
+| Stage | What | Agent | Why |
+|---|---|---|---|
+| 0 | The worktree and its builds | Opus 5.5, low | Git commands and builds; nothing to decide. |
+| A | The version in the file (core) | Opus 5.5, high | The reader and writers; a wrong origin shows in the fixture tests. |
+| B | The open report (core and engine) | Opus 5.5, xhigh | Every repair counted where it happens, the engine fields and the API; a repair left out is silent. |
+| C | The dot for a loss (core) | Fable 5.2, high | A loss that does not mark the file loses the user's data at the next save with no sign: the base taken before every lossy repair. |
+| D | Saved games (core, renderer if needed) | Opus 5.5, high | A bug shown first by a test, then fixed; the Play tab's spec checks it. |
+| E | The backup store (main process) | Opus 5.5, xhigh | Files kept, listed and swept on the user's disk; a sweep that deletes the wrong file cannot be undone. |
+| F | The cleanup save on open (renderer) | Opus 5.5, xhigh | The user's file written as it opens: only with a backup kept, never for a loss. |
+| G | Newer files and BurrTools files (renderer) | Opus 5.5, medium | A notice and two questions; words and e2e specs. |
+| H | Manage Save Files (renderer) | Opus 5.5, high | A dialog, its menu item, Restore through `document.open`; the guide page and screenshot. |
+| I (audit) | The audit of stages A to H | Fable 5.2, xhigh, a fresh agent | Tries to lose data: a repair not reported, a loss with no dot, a backup missing or swept early, a file written on open that should not be. |
+| I (finish) | ARCHITECTURE.md, decisions, the checks, the plan moved | Opus 5.5, medium | Writing from what the stages recorded, and the finishing checks. |
+
 ## Stages
 
-Each stage leaves its work ready to commit with its message (CLAUDE.md:
-no commits unless the user asks). Verification follows AGENTS.md
+**Commit after every finished stage.** The stage's agent never commits:
+it leaves its changes unstaged and reports the commit message. Once the
+stage's checks pass, the coordinator stages every change in the worktree
+and commits it on `feature/file-repairs` with that message. One commit per
+stage; the audit's fixes are a commit of their own. Nothing is pushed or
+merged into main until the user says.
+
+Verification follows AGENTS.md
 "Finishing a piece of work", for what the stage changed only: never the
 whole e2e suite or `just gate` unless the user asks.
 
 ### Stage 0: the worktree
+
+**Agent:** Opus 5.5, low.
 
 Make the worktree `/Users/colin/git/shapelogic/feature_file-repairs` with
 the branch `feature/file-repairs` from main. Before that, check `git
@@ -271,6 +303,8 @@ they are), since stages B and C change the same files. Build dev and
 release there.
 
 ### Stage A: the version in the file (core)
+
+**Agent:** Opus 5.5, high.
 
 - `io::writePuzzle`, `savePuzzle` and the rescue and `.slsolve` writers take
   the version to write (default `"2"` for callers that give none; the
@@ -285,10 +319,12 @@ release there.
   uids and no version, one at `2.4.0`, one at `9.0.0`); a v2.3-style read
   of `version="2.4.0"` through `atoiOf` gives 2; the regression and
   round-trip tests write a fixed version.
-- Decision 0058 (the version in the file, the major as the format mark,
+- Decision 0059 (the version in the file, the major as the format mark,
   the origins); `docs/ARCHITECTURE.md` io rules.
 
 ### Stage B: the open report (core and engine)
+
+**Agent:** Opus 5.5, xhigh.
 
 - `io::LoadReport` filled by `readPuzzleElement` (each repair of the
   table, with counts, and the unknown data dropped, counted by the lists
@@ -306,6 +342,8 @@ release there.
 
 ### Stage C: the dot for a loss (core)
 
+**Agent:** Fable 5.2, high (Opus 5.5, xhigh where Fable is not available).
+
 - `openDirty_`, set and cleared as above, in `dirty()`; kept by a rescue
   copy (its record) and by `markUnsaved`.
 - The base taken before every lossy repair (the tray's too, which
@@ -319,6 +357,8 @@ release there.
 
 ### Stage D: saved games (core, renderer if needed)
 
+**Agent:** Opus 5.5, high.
+
 - First a test that shows the bug: open a v2.3 file with a saved game
   (counts unknown), restore it as the Play tab does, ask `playUnsaved`.
 - Fix `playSaved`'s comparison as in the design; a move played, undone,
@@ -329,6 +369,8 @@ release there.
   `web/tests/e2e/`), run alone.
 
 ### Stage E: the backup store (main process)
+
+**Agent:** Opus 5.5, xhigh.
 
 - `web/src/main/save-backups.ts`, free of Electron (folders given), like
   `cache-files.ts`: keep (with the `before` rule and the same-bytes rule),
@@ -345,6 +387,8 @@ release there.
 
 ### Stage F: the cleanup save on open (renderer)
 
+**Agent:** Opus 5.5, xhigh.
+
 - After `Store.openPath` (not a rescue copy, not an import), when the
   snapshot says `saveOnOpen`: save through the save path (reason
   `fixOnOpen`, the repairs as its change record), flash what was fixed;
@@ -356,6 +400,8 @@ release there.
   BurrTools file opens with the dot and is not written.
 
 ### Stage G: newer files and BurrTools files (renderer)
+
+**Agent:** Opus 5.5, medium.
 
 - The notice when a newer file opens: "Made with ShapeLogic x.y.z, newer
   than this version (a.b.c). What this version does not know may be
@@ -371,6 +417,8 @@ release there.
 
 ### Stage H: Manage Save Files (renderer)
 
+**Agent:** Opus 5.5, high.
+
 - The menu item (`web/src/main/menu.ts`, View, under Manage Cache and
   Autosave Files), the command (`keys.ts` table if it gets a key: none
   planned), the dialog `web/src/renderer/shell/save-files.ts` and its CSS,
@@ -385,11 +433,14 @@ release there.
 
 ### Stage I: audit and finish
 
+**Agents:** the audit, Fable 5.2, xhigh, a fresh agent (Opus 5.5, xhigh
+where Fable is not available); the rest, Opus 5.5, medium.
+
 - An audit by a fresh agent of stages A to H against this plan, and its
   fixes as a commit of their own.
 - `docs/ARCHITECTURE.md` map lines for every new file, the rules changed
   (io: the version; app: the open report and `openDirty_`; web main: the
-  backups); decisions 0058 and 0059 (save backups); `RELEASE_NOTES.md`
+  backups); decisions 0059 and 0060 (save backups); `RELEASE_NOTES.md`
   only at release.
 - `just test-all`, the contract tests, `just regress-text` (the CLI's
   output: the version written must not show there), `just check` on the
@@ -399,18 +450,18 @@ release there.
 
 ## Status
 
-| Stage | What | State |
-|---|---|---|
-| 0 | worktree | not started |
-| A | version in the file | not started |
-| B | open report | not started |
-| C | dot for a loss | not started |
-| D | saved games | not started |
-| E | backup store | not started |
-| F | cleanup save on open | not started |
-| G | newer and BurrTools files | not started |
-| H | Manage Save Files | not started |
-| I | audit and finish | not started |
+| Stage | What | Agent | State |
+|---|---|---|---|
+| 0 | worktree | Opus 5.5, low | not started |
+| A | version in the file | Opus 5.5, high | not started |
+| B | open report | Opus 5.5, xhigh | not started |
+| C | dot for a loss | Fable 5.2, high | not started |
+| D | saved games | Opus 5.5, high | not started |
+| E | backup store | Opus 5.5, xhigh | not started |
+| F | cleanup save on open | Opus 5.5, xhigh | not started |
+| G | newer and BurrTools files | Opus 5.5, medium | not started |
+| H | Manage Save Files | Opus 5.5, high | not started |
+| I | audit and finish | Fable 5.2, xhigh (audit); Opus 5.5, medium (finish) | not started |
 
 D is independent of the rest and can be built first. F needs B, C and E
 (a file is written on open only once a backup is kept). G needs A and B.

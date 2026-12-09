@@ -68,32 +68,32 @@ save point for assembly solves, the largest stage of the plan.
 
 ## Who runs each step
 
-Every step names the agent that builds it. "Same agent" means the step is
-done by the agent of the step above it in the same stage, in one run. The
-reasons say what the care is.
+Every step names the agent that builds it: Opus 5.5 or Fable 5.2, with its
+reasoning effort. "The agent of X" means the step is done by the agent of
+step X, in the same run. The reasons say what the care is.
 
 | Step | What | Agent | Why |
 |---|---|---|---|
-| 0b.1 | The worktree and branch from main | Sonnet 5.5, medium | Git commands from the plan; nothing to decide. |
-| 0b.2 | The builds there | same agent | `just build`, `just build release`, `just app-install`. |
+| 0b.1 | The worktree and branch from main | Opus 5.5, low | Git commands from the plan; nothing to decide. |
+| 0b.2 | The builds there | Opus 5.5, low (the agent of 0b.1) | `just build`, `just build release`, `just app-install`. |
 | 1.1 | Today's pause pinned by tests, phase by phase | Opus 5.5, high | The question promises what a pause keeps; these cases prove it before anything changes, and must land the stop in a phase without timing. |
 | 1.2 | The pending pause at the level end in the session | Fable 5.2, xhigh | Threads and tokens: a flag armed into the save point at the boundary, never a token reset (decision 0004); races with the boundary, with `solve.pause`, with the journal's save point, and the run's end telling which stop it was. |
 | 1.3 | The move under way: its counts, what a pause loses, the time left | Fable 5.2, high | The estimate's model: per-pass fractions, levels in parts, the ends taking turns, the merge after the expansion; wrong numbers here are what the user decides by. |
-| 1.4 | Log lines of a cut move and of a pause at its end | same agent as 1.2 | Two lines where 1.2's code already is. |
+| 1.4 | Log lines of a cut move and of a pause at its end | Fable 5.2, xhigh (the agent of 1.2) | Two lines where 1.2's code already is. |
 | 1.5 | The last-block fix: a pause on a move's last block no longer drops the fully expanded move | Opus 5.5, xhigh | A small change in the expansion's stop handling (`slide_level_search.h:2116-2123`); threads, a stop landed on the last grab, TSan. |
 | 2.1 | Engine and API: `solve.pauseAtLevelEnd`, `SolveProgress.slideMove`, `pausedAtLevelEnd`; the words of `solve.pause` corrected | Opus 5.5, high | Plumbing by api/README.md; the care is the wording of what each field promises. |
-| 2.2 | Contract and in-process engine tests | same agent | The coverage check needs a call that succeeds; a `[parallel]` case for TSan. |
-| 2.3 | `gen_api_md`, `app-gen`, the fake engine's recordings | Sonnet 5.5, medium | Mechanical regeneration, checked by the staleness tests. |
+| 2.2 | Contract and in-process engine tests | Opus 5.5, high (the agent of 2.1) | The coverage check needs a call that succeeds; a `[parallel]` case for TSan. |
+| 2.3 | `gen_api_md`, `app-gen`, the fake engine's recordings | Opus 5.5, medium | Mechanical regeneration, checked by the staleness tests. |
 | Audit A | Stages 1 and 2 | Fable 5.2, a fresh agent, high | Told nothing of the writers' reports: tries to lose a move through the pending pause, hang it, have the journal carry it on, and make the estimate lie. |
 | 3.1 | `move-end-text.ts`: the question's words, buttons and default, for Pause and (stage 5) Close and Quit (DOM-free) | Opus 5.5, medium | Words and a small decision table (skip, default flip), unit-tested; written for the three verbs from the start. |
 | 3.2 | Pause asks: `move-end-question.ts` (the dialog runner Close shares), the skip rule, the calls, the journal | Opus 5.5, high | `Workspace.pause`, `autosave.hold`, the save point the journal may be waiting on already; a slip here loses the move without a word. |
 | 3.3 | While a pause waits: the run card, Activity, the status line, Performance Analysis; Pause pressed again; the stopping text by phase | Opus 5.5, high | Several surfaces kept in step from one progress field; today's wrong stopping text replaced. |
-| 3.4 | Abort, a reload of the page, the run ending otherwise while a pause waits | same agent as 3.3 | The edge cases of the same state. |
+| 3.4 | Abort, a reload of the page, the run ending otherwise while a pause waits | Opus 5.5, high (the agent of 3.3) | The edge cases of the same state. |
 | 3.5 | e2e spec `slide-pause.e2e.ts` | Opus 5.5, high | A real engine, a fixture whose moves take seconds, the threshold set by a page parameter; flake-free. |
 | 4.1 | The save copy of a running problem, per family (core) | Fable 5.2, xhigh | Position, pending starts, solutions and counts of one moment, taken under the results lock while the run writes them; a copy that Continue cannot carry on, or carries on twice, loses or duplicates solutions. |
 | 4.2 | A sliding start searched with the assembler idle, so a fresh Solve's first start has a position to save | Fable 5.2, xhigh | Restructures the sliding run's flow (a start put in pending, the assembler stopped, the start searched from pending); `deliverOnce`, counts and the sliding regression tier. |
 | 4.3 | `Document::save` and `saveBytes` while runs are active: the writer's per-problem copy, the 0057 base, the play states, the dirty flag | Opus 5.5, xhigh | The refusal goes for sessions only (jobs still refused); the base must hash what was written; the file is behind at once, so the document stays unsaved. |
-| 4.4 | A search's own save at the next level end, without stopping | same agent as 4.1 | A flag beside the autosave so `state.bin` catches up soon after a Save. |
+| 4.4 | A search's own save at the next level end, without stopping | Fable 5.2, xhigh (the agent of 4.1) | A flag beside the autosave so `state.bin` catches up soon after a Save. |
 | 4.5 | Engine and API: `document.save`'s answer says how each solving problem was written; the refusals' words | Opus 5.5, high | Plumbing; the words of "Refused while a solve runs" go. |
 | 4.6 | The app: Save and Save As save at once; the journal stops pausing sliding solves; the words the user sees per case; close and Open after a Save during a run | Opus 5.5, high | `files.ts`, `autosave.ts` (`byUser`, `join`, the `pause =` line go), `unsaved_changes.cpp`'s running line, `confirmDiscard`. |
 | 4.7 | Tests: save mid-run, reopen, Continue, compare with a straight solve; e2e specs | Opus 5.5, high | Multisets of assemblies, never counts alone; TSan; the specs that encode today's flow rewritten. |
@@ -101,16 +101,16 @@ reasons say what the care is.
 | Audit S | Stage 4 | Fable 5.2, a fresh agent, xhigh | Tries to save a file whose Continue loses or repeats a solution, races the copy with the run, and finds a case the words misdescribe. |
 | 5.1 | Close and quit always ask with a solve running: the full question (Close Now, Close at End of Move, Cancel) or the short form (Close, Cancel), on stage 3's shared code | Opus 5.5, high | `Files.close` before the unsaved-changes question; what closing really does to each kind of solve checked first and said truly; the default and words from `move-end-text.ts`. |
 | 5.2 | A close waiting for the end of the move: the window's banner, a second close, Close Now, Don't Close, the save chosen up front done after the pause | Opus 5.5, xhigh | Timers in two processes (the native ask, `closeTaken`), a window that must always be closable, the unsaved-changes answer kept across the wait. |
-| 5.3 | Quit with several windows; an OS shutdown or logout | same agent as 5.2 | `closeNextForQuit` asks each window and goes on while some wait; the OS case closes at once with no question. |
+| 5.3 | Quit with several windows; an OS shutdown or logout | Opus 5.5, xhigh (the agent of 5.2) | `closeNextForQuit` asks each window and goes on while some wait; the OS case closes at once with no question. |
 | 5.4 | The long-search switch waits for the move's end, as its words promise | Opus 5.5, high | `switchLongSearch` pauses (cuts) while its flash and tips say the move is finished first. |
-| 5.5 | e2e specs of 5.1 to 5.4 | same agent as 5.2 | Specs beside the code they check. |
+| 5.5 | e2e specs of 5.1 to 5.4 | Opus 5.5, xhigh (the agent of 5.2) | Specs beside the code they check. |
 | 6.1 | The CLI: Ctrl-C stops at the level end, a second Ctrl-C at once, a third quits | Opus 5.5, high | A signal handler that only stores atomics; the printing on the main thread; the sliding search has none today. |
-| 6.2 | CLI tests (`tests/cli/test_cli.py`) | same agent | SIGINT sent to a child; the saved search carried on. |
+| 6.2 | CLI tests (`tests/cli/test_cli.py`) | Opus 5.5, high (the agent of 6.1) | SIGINT sent to a child; the saved search carried on. |
 | 7.1 | Engine: `sliding.resumeAdvice` tells the saved search the options do not name (`found`) | Opus 5.5, high | Replaces the patch's probing loop with the engine's own knowledge (the paused run's options; the problem's folders); the care is a solve a file left solving. |
 | 7.2 | `resume-text.ts` rewritten for the Switch-era names (DOM-free) | Opus 5.5, medium | Words and the boxes to match, from the patch, reworded as open point 1 settles; unit-tested. |
 | 7.3 | Continue asks "Past Results Found" | Opus 5.5, high | `askContinue` beside `offerSwitch` and `askRelaxed`, one question at most, the boxes set to match. |
-| 7.4 | Solve warns of past results of a problem that is not paused | same agent as 7.3 | The same module; the Abort rule. |
-| 7.5 | Unit tests and e2e specs of stage 7 | same agent as 7.3 | The patch's three specs reworked. |
+| 7.4 | Solve warns of past results of a problem that is not paused | Opus 5.5, high (the agent of 7.3) | The same module; the Abort rule. |
+| 7.5 | Unit tests and e2e specs of stage 7 | Opus 5.5, high (the agent of 7.3) | The patch's three specs reworked. |
 | 8.1 | Decision records, ARCHITECTURE.md, webui-spec, the guide | Opus 5.5, medium | Writing in the repo's style from what the stages recorded. |
 | Audit B | Stages 3, 5, 6, 7 and 8 | Opus 5.5, a fresh agent, `/code-review high` | A code review and the flows run in the e2e specs, given the diff and not the writers' conclusions. |
 
@@ -1017,9 +1017,9 @@ Precision is "about": the page rounds as `counterText` does
 ## Status
 
 - [x] Stage 0: this plan (2026-12-07; revised 2026-12-08 with the user's answers)
-- [ ] Stage 0b: the worktree (`feature/slide-resume-pause`), from main — Sonnet 5.5, medium
+- [ ] Stage 0b: the worktree (`feature/slide-resume-pause`), from main — Opus 5.5, low
 - [ ] Stage 1: the pause at the level end, the move's numbers and the last-block fix (core) — Opus 5.5 high (1.1), Fable 5.2 xhigh (1.2, 1.4), Fable 5.2 high (1.3), Opus 5.5 xhigh (1.5)
-- [ ] Stage 2: engine and API — Opus 5.5, high (2.1, 2.2); Sonnet 5.5, medium (2.3)
+- [ ] Stage 2: engine and API — Opus 5.5, high (2.1, 2.2), medium (2.3)
 - [ ] Audit A: stages 1 and 2 — Fable 5.2, a fresh agent, high
 - [ ] Stage 3: the Pause question in the app (web) — Opus 5.5, medium (3.1), high (3.2 to 3.5)
 - [ ] Stage 4: Save never pauses a solve (core, engine, web) — Fable 5.2 xhigh (4.1, 4.2, 4.4), Opus 5.5 xhigh (4.3, 4.8), high (4.5 to 4.7)
@@ -1033,7 +1033,7 @@ Precision is "about": the page rounds as `counterText` does
 ## Running the plan: the coordinator
 
 The plan is run by a coordinator session that does no step's work itself:
-it starts one agent per step (or per group of steps marked "same agent")
+it starts one agent per step (or per group of steps marked "the agent of X")
 with the model and reasoning of "Who runs each step", checks what comes
 back, commits each finished stage (rule 6), and reports to the user, as
 docs/PLAN_FINISHED/SLIDE-RELAXED-SWITCH-PLAN.md's "Running the plan: the
@@ -1115,7 +1115,7 @@ worktree's first commit.
 
 ## Stage 0b: the worktree
 
-**0b.1 (Sonnet 5.5, medium).**
+**0b.1 (Opus 5.5, low).**
 - Check that no branch `feature/slide-resume-pause` and no folder
   `/Users/colin/git/shapelogic/feature_slide-resume-pause` exist; if one
   does, stop and say so.
@@ -1124,7 +1124,7 @@ worktree's first commit.
   revised plan into the worktree's `docs/PLAN_REVIEW/`; the coordinator
   commits it there as stage 0's revision.
 
-**0b.2 (same agent).** In the worktree: `just build` (dev), `just build
+**0b.2 (Opus 5.5, low, the agent of 0b.1).** In the worktree: `just build` (dev), `just build
 release`, `just app-install`.
 
 **Tests.** None beyond the builds.
@@ -1184,7 +1184,7 @@ before 1.2.
   default ratios; a basis off by more than half at 50% is reworked or
   dropped to the next.
 
-**1.4 Log lines (same agent as 1.2).** "Paused: move 179 cut short after
+**1.4 Log lines (Fable 5.2, xhigh, the agent of 1.2).** "Paused: move 179 cut short after
 1 h 32 min, to be searched again at Continue." and "Paused at the end of
 move 179, as asked: nothing to search again." through the session's log,
 as the other sliding lines go; at an OS shutdown (stage 5) "cut short at
@@ -1227,13 +1227,13 @@ summaries of `solve.pause` (no longer "nothing is lost": a sliding
 search's level under way is cut short unless only its last merge is left)
 and `solve.savePoint` (beside `solve.pauseAtLevelEnd`) corrected.
 
-**2.2 (same agent).** `tests/contract/test_engine.py`: the method on a
+**2.2 (Opus 5.5, high, the agent of 2.1).** `tests/contract/test_engine.py`: the method on a
 sliding run (on, off, refused with no run, refused on another grid); the
 run's end with `pausedAtLevelEnd`; `slideMove` present while a level runs.
 `tests/unit/engine/`: a `[engine][pause][parallel]` case asking and taking
 back between polls.
 
-**2.3 (Sonnet 5.5, medium).** `python3 api/gen_api_md.py`, `just app-gen`,
+**2.3 (Opus 5.5, medium).** `python3 api/gen_api_md.py`, `just app-gen`,
 `npm run record` in `web/` (the recordings gain the new fields); the
 `api-docs` and web staleness tests.
 
@@ -1303,7 +1303,7 @@ the status line, counted on between progress reports as `liveCells` does),
 `run-card.ts`. `stopDetails` by phase as "The stopping text" says, "move"
 throughout.
 
-**3.4 (same agent as 3.3).** Abort while pending (as today; the pending
+**3.4 (Opus 5.5, high, the agent of 3.3).** Abort while pending (as today; the pending
 state cleared with the run); a reload of the page while pending (the new
 page reads `slideMove.pauseAtEnd` and shows it; its journal's `takeOver`
 leaves a run that ends with `pausedAtLevelEnd` paused); the run ending
@@ -1373,7 +1373,7 @@ file", or "not saved: the file holds it as before Solve") and its tests
 (`test_unsaved_changes.cpp:1602`, `:1672`, `:2065-2099`) updated;
 `test_document_solving.cpp:142` rewritten.
 
-**4.4 The search catches up (same agent as 4.1).** A flag beside the
+**4.4 The search catches up (Fable 5.2, xhigh, the agent of 4.1).** A flag beside the
 autosave (`slide_level_search.h:4222`): "save at the next level end",
 set by a Save, so `state.bin` stands at the next finished move without the
 search stopping. Polled like the save point, never a stop.
@@ -1516,7 +1516,7 @@ after a Close answer; with Close at End of Move its answer is kept for
 - A page reload while a close waits ends the close (the pending pauses
   stay the engine's and show as Pause's do); said in the Done paragraph.
 
-**5.3 Quit and the OS (same agent as 5.2).**
+**5.3 Quit and the OS (Opus 5.5, xhigh, the agent of 5.2).**
 - `closeNextForQuit` asks each window in turn; a window that answers Quit
   at End of Move waits on its own and the quit goes on to the next
   window; the app quits when the last window has closed (`before-quit`
@@ -1539,7 +1539,7 @@ and Keep Waiting; where it cannot wait, today's pause, with tips and
 flash saying the move is searched again. `long-search.ts`'s tips and
 descriptions made true.
 
-**5.5 (same agent as 5.2).** e2e in `slide-pause.e2e.ts` and
+**5.5 (Opus 5.5, xhigh, the agent of 5.2).** e2e in `slide-pause.e2e.ts` and
 `files.e2e.ts`, with `pauseAskAfter` 0: the close question during a
 sliding search (Cancel keeps it running; Close Now closes, and the
 reopened puzzle's solve is paused one move short; Close at End of Move
@@ -1570,7 +1570,7 @@ puts back the default handler and raises it. The end says how the search
 stopped and where it is saved (the `slideSaved` lines as for the depth
 limit). `--json` adds `"interrupted": "levelEnd" | "now"`.
 
-**6.2 (same agent).** `tests/cli/test_cli.py`: a sliding solve in a
+**6.2 (Opus 5.5, high, the agent of 6.1).** `tests/cli/test_cli.py`: a sliding solve in a
 scratch `SHAPELOGIC_SLIDE_DIR`, SIGINT once (the run ends one level
 further, saved; a second run carries it on), twice (saved at its last
 whole level), on Windows skipped with a reason.
@@ -1619,12 +1619,12 @@ options and storage; Start Over (if kept) answers `'startOver'`.
 `workspace.ts` `run()`: `'startOver'` becomes Solve with the options shown
 (Choose Search Type where the box is off).
 
-**7.4 (same agent as 7.3).** `askDropSaved` before `solve.start` on a
+**7.4 (Opus 5.5, high, the agent of 7.3).** `askDropSaved` before `solve.start` on a
 sliding problem that is not paused, with the patch's `aborted` set
 (`abortSolve` adds the problem when the solve is gone, a new run removes
 it).
 
-**7.5 (same agent as 7.3).** e2e in `sliding.e2e.ts`, from the patch's
+**7.5 (Opus 5.5, high, the agent of 7.3).** e2e in `sliding.e2e.ts`, from the patch's
 three: a search paused, a naming box changed, Continue offers to carry it
 on as it was, which sets the box and carries it on; the Relaxed box
 ticked off on a relaxed search; optimized paths ticked on a full search,

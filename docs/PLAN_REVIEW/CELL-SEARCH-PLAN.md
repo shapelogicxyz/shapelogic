@@ -199,8 +199,19 @@ of such a puzzle ends.
    `compare2.py`: two builds of the CLI on hundreds of random puzzles,
    everything they print compared) are run where a stage says so. They
    caught nothing in decision 0048's work, which is what they are for.
+9. **Commit after every finished stage.** The stage's agent never
+   commits: it leaves its changes unstaged and reports the commit
+   message. Once the stage's checks pass, the coordinator stages every
+   change in the worktree and commits it on `feature/cell-search` with
+   that message. One commit per stage; fixes after a review are a commit
+   of their own. Nothing is pushed or merged into main until the user
+   says.
 
 ## Who builds each stage
+
+Every stage is built by Opus 5.5 or Fable 5.2, as below; each stage's
+section repeats it on its **Agent:** line. Where Fable is not available
+its stages run on Opus 5.5 at xhigh, and the Status says so.
 
 | Stage | Work | Complexity | Model |
 |---|---|---|---|
@@ -228,6 +239,8 @@ be solved from the CLI; after D and G from the app.
 
 ## Stage 0: the worktree
 
+**Agent:** Opus 5.5, high.
+
 1. From main, make the branch and its worktree:
    `git -C /Users/colin/git/shapelogic/shapelogic worktree add /Users/colin/git/shapelogic/feature_cell-search -b feature/cell-search main`.
 2. Build there: `just build` (dev) and `just build release`.
@@ -239,6 +252,8 @@ be solved from the CLI; after D and G from the app.
    `docs/PLAN_FINISHED/`.
 
 ## Stage A: the reach bitmaps
+
+**Agent:** Fable 5.2, high (Opus 5.5, xhigh where Fable is not available).
 
 Core only: `core/shapelogic/solve/reach_map.{h,cpp}`, no assembler
 changed.
@@ -279,6 +294,8 @@ changed.
 7. **Gates.** `just test-all`, `just test-asan`, `just check`.
 
 ## Stage B: assembler 2 on one thread
+
+**Agent:** Fable 5.2, high (Opus 5.5, xhigh where Fable is not available).
 
 1. **The shared symmetry code.** Take the choice of the symmetry-breaker
    shape and the mirror structure out of `DlxMatrix::prepare` and
@@ -338,6 +355,8 @@ changed.
 
 ## Stage C: reduce
 
+**Agent:** Opus 5.5, high.
+
 1. **`Assembler2::reduce`.** For each placement: clear its cells from
    the full result, compute the reach of the other parts, and remove its
    anchor when a filled voxel is dead, more variable voxels are dead than
@@ -366,6 +385,8 @@ changed.
 6. **Gates.** As stage B, and the benchmark.
 
 ## Stage D: pause, save and carry on
+
+**Agent:** Fable 5.2, high (Opus 5.5, xhigh where Fable is not available).
 
 1. **The position.** `savePosition`: a flag and the decisions of the
    stack, each a part, a transformation and a move, or "empty", and per
@@ -400,6 +421,8 @@ changed.
 
 ## Stage E: several threads
 
+**Agent:** Fable 5.2, high (Opus 5.5, xhigh where Fable is not available).
+
 1. **Tasks.** The first levels of the tree, until there are enough
    branches (`splitTaskTarget`), each a prefix of decisions; a worker's
    state is a free set and a few counters, copied in microseconds (the
@@ -416,6 +439,8 @@ changed.
    all threads: the time to its first assembly, reported.
 
 ## Stage F: several pieces of a shape, and ranges
+
+**Agent:** Fable 5.2, high (Opus 5.5, xhigh where Fable is not available).
 
 1. **Counts.** Each part has a number of pieces between its minimum and
    maximum; a branch at a cell names a part that still has pieces, and
@@ -436,6 +461,8 @@ changed.
 5. **Gates.** As stage B; `tests/bench/bench.py --set identical`.
 
 ## Stage G: chosen by itself
+
+**Agent:** Opus 5.5, high.
 
 1. **Benchmarks first.** A set `holes` in `tests/bench/bench.py`,
    written by the script: rectangles with cut corners in trays of 20 to
@@ -463,6 +490,8 @@ changed.
    app-test`, the e2e specs that solve (not the whole suite unasked).
 
 ## Stage H: stronger bounds
+
+**Agent:** Fable 5.2, high (Opus 5.5, xhigh where Fable is not available).
 
 Research, with the prototype and stage B to measure on. The question:
 can a search with many holes to spare be made to end, or at least to

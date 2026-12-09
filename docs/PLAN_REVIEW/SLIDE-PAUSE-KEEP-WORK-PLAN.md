@@ -32,13 +32,14 @@ is needed less often; it builds after that plan (below, "How it fits").
 
 ## Who runs each step
 
-Every step names the agent that builds it. "Same agent" means the step is
-done by the agent of the step above it, in one run.
+Every step names the agent that builds it: Opus 5.5 or Fable 5.2, with its
+reasoning effort. "The agent of X" means the step is done by the agent of
+step X, in the same run.
 
 | Step | What | Agent | Why |
 |---|---|---|---|
-| 0b.1 | The worktree and branch from main | Sonnet 5.5, medium | Git commands; nothing to decide. |
-| 0b.2 | The builds there | same agent | `just build`, `just build release`, `just app-install`. |
+| 0b.1 | The worktree and branch from main | Opus 5.5, low | Git commands; nothing to decide. |
+| 0b.2 | The builds there | Opus 5.5, low (the agent of 0b.1) | `just build`, `just build release`, `just app-install`. |
 | M.1 | Measure the visited merge's wait and the level's merges deep in a search | Opus 5.5, medium | Runs one at a time and a write-up; decides how long group A's pause waits. |
 | A.2 | A pause in the visited wait lets the visited merge finish, and the move completes | Opus 5.5, xhigh | Reverses cleanup item 18.4's choice for one phase only; pickup must stay stoppable. |
 | A.3 | The cut move's time carried into the moves' times | Opus 5.5, medium | One saved field on the problem and the file; the forecast reads it. |
@@ -47,12 +48,12 @@ done by the agent of the step above it, in one run.
 (The former A.1, the last-block fix, is SLIDE-RESUME-PAUSE-PLAN's step 1.5.)
 | P.1 | Picking up after Continue runs beside the first expansion | Fable 5.2, high | The level waiting for the visited sets handed back as `pending`; several missing levels from older saves; the visited sets must be the same. |
 | C.1 | A checkpoint after each part of a move made in parts: the state | Opus 5.5, high | The cut keys of every key width, the finished parts' files, the counts; the sidecar format. |
-| C.2 | Resume at the next part | same agent | The pass loop started at part k; `partsFor` must not recount. |
+| C.2 | Resume at the next part | Opus 5.5, high (the agent of C.1) | The pass loop started at part k; `partsFor` must not recount. |
 | D.1 | A test hook that stops after N grabs, and the level-equivalence harness | Opus 5.5, high | The proof for group D: level files compared with an uninterrupted run at many stop points. |
 | D.2 | The watermark and the flush on a halt | Fable 5.2, xhigh | The finished prefix of blocks, every thread's buffered runs written on a halt; a lost block gives wrong levels with no error. |
 | D.3 | The partial level's sidecar file (`partial.bin`) and its signature | Fable 5.2, high | A new saved format beside `state.bin`, one-way compatible; the leftover sweep must keep it. |
 | D.4 | Resume from the checkpoint | Fable 5.2, xhigh | The remaining blocks expanded, the saved runs added to the merges, the counts and the goal check right. |
-| D.5 | When the checkpoint is dropped | same agent as D.4 | Every switch and conversion at resume (relaxed, window, Free Disk, ranked keys, `convertOlder`), a changed level file, an older build. |
+| D.5 | When the checkpoint is dropped | Fable 5.2, xhigh (the agent of D.4) | Every switch and conversion at resume (relaxed, window, Free Disk, ranked keys, `convertOlder`), a changed level file, an older build. |
 | D.6 | Disk: the budget counts the runs kept; the save falls back on a full disk | Opus 5.5, xhigh | The stop's save relies today on the move's files being gone; the disk checks run only between levels. |
 | D.7 | Close Now and the OS shutdown: the flush within the engine's grace | Opus 5.5, high | The host kills the engine 10 s after asking it to stop; Close at End of Move needs nothing. |
 | D.8 | Engine and app: what a pause keeps, told | Opus 5.5, high | `slideMove.lostMs` falls to what is truly lost; the words of the Pause and close questions follow. |
@@ -222,8 +223,11 @@ nothing overall).
    (docs/TEST-SUITES.md). Group D's speed: the regression suite's sliding
    solve times and `tests/bench/bench.py --session --old-bin` of the build
    before it, one solve at a time: no slower.
-6. Stages commit as they go, committed by the coordinator with the
-   message the stage's agent reports; agents never commit.
+6. Stages commit as they go: each finished stage (and an audit's fixes,
+   as a commit of their own) is committed by the coordinator on the
+   plan's branch, with the message the stage's agent reports; agents
+   never commit. Nothing is pushed or merged into main until the user
+   says.
 7. A stage that turns out much bigger than written stops and says so.
 
 ## Status
@@ -232,7 +236,7 @@ Draft, not scheduled (2026-12-08): the user will discuss it in a separate
 chat; nothing chosen yet (open point 1).
 
 - [x] Stage 0: this plan (draft, 2026-12-08)
-- [ ] Stage 0b: the worktree — Sonnet 5.5, medium
+- [ ] Stage 0b: the worktree — Opus 5.5, low
 - [ ] Stage M: the visited merge measured — Opus 5.5, medium
 - [ ] Group A: cheap wins (A.2, A.3; A.1 moved to SLIDE-RESUME-PAUSE-PLAN step 1.5) — Opus 5.5, xhigh (A.2), medium (A.3)
 - [ ] Audit A — Opus 5.5, a fresh agent, high
@@ -260,12 +264,12 @@ chat; nothing chosen yet (open point 1).
 
 ## Stage 0b: the worktree
 
-**0b.1 (Sonnet 5.5, medium).** Check that the branch and folder do not
+**0b.1 (Opus 5.5, low).** Check that the branch and folder do not
 exist; `git -C /Users/colin/git/shapelogic/shapelogic worktree add
 /Users/colin/git/shapelogic/feature_slide-pause-keep-work -b
 feature/slide-pause-keep-work main`.
 
-**0b.2 (same agent).** `just build`, `just build release`, `just
+**0b.2 (Opus 5.5, low, the agent of 0b.1).** `just build`, `just build release`, `just
 app-install` there.
 
 ## Stage M: the visited merge measured
@@ -350,7 +354,7 @@ bits), the parts' file names, pass 0's count, the one-way counters
 size). No checkpoint for an end's first level after a carry (the wall's
 counts, `guardPartial_`).
 
-**C.2 Resume (same agent).** The pass loop starts at part k with the
+**C.2 Resume (Opus 5.5, high, the agent of C.1).** The pass loop starts at part k with the
 saved cuts; `partsFor` does not recount; the finished parts join the new
 ones (`joinParts`). Tests: `test_sliding_saved.cpp:14506` ("a search
 whose levels are made in parts is stopped in a pass and carried on")
@@ -397,7 +401,7 @@ fits (`cur` the same file, the same options and storage): expand blocks
 pass's runs (`e.runs`, `e.oneWay`) before its merges, the counts added.
 With parts, as C.2 from the saved pass.
 
-**D.5 When it is dropped (same agent as D.4).** The sidecar and its runs
+**D.5 When it is dropped (Fable 5.2, xhigh, the agent of D.4).** The sidecar and its runs
 are deleted, and the move expanded again, at any switch or conversion at
 resume (relaxed carry, window or newest moves only, Free Disk's cut,
 ranked rewrite, `convertOlder`), a `cur` that is not the same, a sidecar
