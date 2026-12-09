@@ -1641,7 +1641,7 @@ a search runs, then Continue with other options offers it as it was.
 
 **8.1 (Opus 5.5, medium).**
 - Decision records at the next free numbers (0058 is named by
-  docs/PLAN_REVIEW/MERGE-PUZZLE-FILES-PLAN.md):
+  docs/PLAN_FINISHED/MERGE-PUZZLE-FILES-PLAN.md):
   - **Pause at the end of the move**: the pending pause, the question,
     its skip rule (1 minute) and default (the ratios chosen), the
     estimate and its bases, the visited wait asked the same, the

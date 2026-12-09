@@ -27,7 +27,9 @@
 // not the file's (the page reloaded, a rescue copy reopened) come back
 // without the question; after the engine's death the games the page held
 // are sent again once the rescue copy is reopened, where the copy is of
-// the document the page last saw. After every change of the document the start is read again: a
+// the document the page last saw. A merge, its undo and its redo set games
+// in the engine: those it changed are read again (reload) and replace the
+// page's, given back as they are shown. After every change of the document the start is read again: a
 // game of the same start is checked move by move and goes on, any other
 // starts anew. Ctrl+Z and Shift+Ctrl+Z are the game's here, never the
 // document's. A position saved as the Start or the Goal is a change of the
@@ -181,6 +183,57 @@ export class PlayWorkspace implements PlaySource {
   /** Sends the games still waiting; resolves once the engine answered (Store.playSource). */
   flush(): Promise<void> {
     return this.sender.flush();
+  }
+
+  /**
+   * Reads the engine's games again (document.playStates) after a step that
+   * set some of them: a merge, its undo or redo (Store.playSource; the merge
+   * plan's stage 8). A problem whose game the engine changed takes the
+   * engine's as one not played yet (`held`: given back as it is shown, or
+   * with the file's games once the question about them is answered), its
+   * game in the page dropped; any other keeps the game played here. The
+   * engine says whether they are saved, so a game merged reads as unsaved.
+   */
+  reload(): Promise<void> {
+    const generation = this.store.generation;
+    if (this.kind === null || !this.store.running) {
+      return Promise.resolve();
+    }
+    return this.store.engine.call('document.playStates').then(
+      (r) => {
+        if (generation !== this.store.generation || this.kind === null) {
+          return;
+        }
+        const engine = new Map(r.play.map((s) => [s.problem, playGameOf(s)]));
+        const problems = this.store.snapshot?.problems.map((p) => p.id) ?? [];
+        const taken = this.sender.reread(engine, problems);
+        for (const problem of taken) {
+          this.games.delete(problem);
+          this.texts.delete(problem);
+          const game = engine.get(problem);
+          if (game === undefined) {
+            this.held.delete(problem);
+          } else {
+            this.held.set(problem, game);
+          }
+        }
+        if (this.current !== null && taken.includes(this.current)) {
+          this.pause();
+          this.game = null;
+          this.kind.clear();
+          if (tab === 'play') {
+            this.ask();
+            this.load();
+            this.render();
+          } else {
+            this.stale = true;
+          }
+        }
+      },
+      () => {
+        // none read (the engine went): the document is another's by then
+      },
+    );
   }
 
   /** The problem played, as the snapshot has it. */

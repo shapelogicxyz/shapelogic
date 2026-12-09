@@ -5,7 +5,8 @@ workspace: `workspace.ts` now keeps what both share, and the sliding
 puzzle's part of it is `sliding.ts`; the amendment of 2026-12-07 adds a
 push of a row, `playPush` and `sliding.playPush`; a second one of that day
 has the engine hold the game as it is played, `document.setPlayState` and
-`play/game-sender.ts`); `core/shapelogic/solve/sliding_play.h` (`playStart`,
+`play/game-sender.ts`; the amendment of 2026-12-08 puts the games a merge
+sets in its undo step, decision 0058); `core/shapelogic/solve/sliding_play.h` (`playStart`,
 `playReach`, `playReplay`, `PlayRules`; defined at the end of
 `sliding_search.cpp`), `core/shapelogic/model/sliding.h` (`layoutPieces`,
 `layoutCells`, `startLayout`, `layoutRefusal`, `layoutMarks`, `setLayout`),
@@ -259,3 +260,21 @@ unsaved change. While a solve runs the game is sent as ever (allowed then:
 the games are the document's, never the problem a run holds), but the
 copy is written only at the journal's save points, and never while a
 stacking solve runs.
+
+## Amendment (2026-12-08): the games a merge sets are in its step
+
+Decision 0058 merges another puzzle file into the open one as one undo
+step, games included. The games stay out of every other step, but a
+merge's holds the games it set (`SnapshotKind::Game`, `touchGame` in
+`core/shapelogic/app/merge_apply.cpp`): an undo that took the merge back
+and left B's games would leave games of problems the puzzle no longer
+has, or of B's version of one, and a redo would need them again. Undo and
+redo of the merge give back the games as they were, and tell their
+problems as changed. The page reads the engine's games again after the
+merge and after its undo or redo (`PlaySource.reload` in
+`web/src/renderer/play/workspace.ts`, `GameSender.reread`: those problems
+take the engine's game, the others keep what the page played; the games
+waiting are sent before the step), so its next send does not overwrite
+them. The engine still never reads a game: the merge compares the two
+files' texts as bytes, and one problem keeps one game (`keepA` or
+`takeB`).

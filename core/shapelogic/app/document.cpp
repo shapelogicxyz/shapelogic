@@ -243,20 +243,35 @@ Result<void> Document::save(const std::filesystem::path& path) {
   if (Result<void> r = checkNotSolving(); !r) {
     return r;
   }
+  // What is written is the next base. Each shape and problem that changed
+  // since the last one keeps that one's digest in its history (`was`),
+  // written with it; the histories go back as they were if the write fails.
+  // (No run is active: the problems are the document's to write.)
+  ChangeBase written = changeBaseOf(*puzzle_, changeIds());
+  const SavedHistories before = savedHistories();
+  const SavedHistories after = historiesFor(written);
+  putHistories(after);
   const io::PlayGames games = liveGames();
   if (Result<void> r = io::savePuzzle(*puzzle_, path, &games); !r) {
+    putHistories(before);
     return r;
   }
-  // the live games are the file's now (no run is active: the problems
-  // are the document's to write)
+  for (unsigned int i = 0; i < ids_.shapes.size(); i++) {
+    savedHistory_[ids_.shapes[i]] = after.shapes[i];
+  }
+  for (unsigned int i = 0; i < ids_.problems.size(); i++) {
+    savedHistory_[ids_.problems[i]] = after.problems[i];
+  }
+  // the live games are the file's now
   for (unsigned int i = 0; i < ids_.problems.size(); i++) {
     puzzle_->getProblem(i).setPlayState(games[i] != nullptr ? *games[i] : PlayGame{});
   }
   filePlayFromLive();
   cleanStamp_ = currentStamp();
   solveDirty_ = false;
-  // what was written is the saved state now
-  takeBase(ChangeOrigin::Opened);
+  // what was written is the saved state now (neither a history nor a game
+  // is in a digest: the base taken before the write is the file's)
+  takeBase(ChangeOrigin::Opened, std::move(written));
   revision_++;
   lastChange_ = ChangeSet{};
   return {};
@@ -269,6 +284,7 @@ void Document::markUnsaved() {
   base_.reset();
   origin_ = ChangeOrigin::RescuedUnknown;
   edits_.clear();
+  merged_.clear();
   changesKept_.reset();
 }
 
@@ -289,8 +305,46 @@ std::string Document::changeBaseText() const {
   if (!base_ || !playFile_) {
     return {};
   }
-  return app::changeBaseText(*base_, ChangeCarried{origin_, *playFile_, edits_}, *puzzle_,
-                             changeIds(), problemReader());
+  return app::changeBaseText(*base_, ChangeCarried{origin_, *playFile_, edits_, merged_},
+                             *puzzle_, changeIds(), problemReader());
+}
+
+void Document::addMerged(const Step& step) {
+  if (!step.merge) {
+    return;
+  }
+  for (const auto& [problem, ids] : step.merge->solutions) {
+    if (ids.empty()) {
+      continue;
+    }
+    MergedIds m{step.merge->otherName, ids};
+    std::ranges::sort(m.ids);
+    merged_[problem].push_back(std::move(m));
+  }
+}
+
+void Document::takeMerged(const Step& step) {
+  if (!step.merge) {
+    return;
+  }
+  for (const auto& [problem, ids] : step.merge->solutions) {
+    const auto it = merged_.find(problem);
+    if (ids.empty() || it == merged_.end()) {
+      continue;
+    }
+    MergedIds m{step.merge->otherName, ids};
+    std::ranges::sort(m.ids);
+    // (the step undone is the latest merge still done: its entry is the
+    // last one equal to it; a new base since has none)
+    std::vector<MergedIds>& files = it->second;
+    const auto last = std::ranges::find(files.rbegin(), files.rend(), m);
+    if (last != files.rend()) {
+      files.erase(std::next(last).base());
+    }
+    if (files.empty()) {
+      merged_.erase(it);
+    }
+  }
 }
 
 bool Document::adoptChangeBase(std::string_view text) {
@@ -306,16 +360,133 @@ bool Document::adoptChangeBase(std::string_view text) {
                                                          : taken->second.origin;
   playFile_ = std::move(taken->second.file);
   edits_ = std::move(taken->second.edits);
+  merged_ = std::move(taken->second.merged);
   return true;
 }
 
 void Document::takeBase(ChangeOrigin origin) {
   // (no run is active: at construction there is none, and a save is
   // refused while one is)
-  base_ = changeBaseOf(*puzzle_, changeIds());
+  takeBase(origin, changeBaseOf(*puzzle_, changeIds()));
+}
+
+void Document::takeBase(ChangeOrigin origin, ChangeBase base) {
+  base_ = std::move(base);
   origin_ = origin;
   edits_.clear();
+  merged_.clear();
   changesKept_.reset();
+}
+
+// ---- the histories of the saved states (`was`) --------------------------------------
+
+Document::SavedHistories Document::savedHistories() const {
+  SavedHistories h;
+  for (unsigned int i = 0; i < ids_.shapes.size(); i++) {
+    h.shapes.push_back(puzzle_->getShape(i).getHistory());
+  }
+  for (unsigned int i = 0; i < ids_.problems.size(); i++) {
+    h.problems.push_back(puzzle_->getProblem(i).getHistory());
+  }
+  return h;
+}
+
+namespace {
+
+// A history with `digest`, the state saved before, put first: once only,
+// and at most io::kMaxHistory of them.
+std::vector<std::uint64_t> withSaved(std::vector<std::uint64_t> history, std::uint64_t digest) {
+  std::erase(history, digest);
+  history.insert(history.begin(), digest);
+  if (history.size() > io::kMaxHistory) {
+    history.resize(io::kMaxHistory);
+  }
+  return history;
+}
+
+}  // namespace
+
+std::vector<std::uint64_t> unitedHistory(std::vector<std::uint64_t> first,
+                                         const std::vector<std::uint64_t>& second) {
+  for (const std::uint64_t digest : second) {
+    if (first.size() >= io::kMaxHistory) {
+      break;
+    }
+    if (std::ranges::find(first, digest) == first.end()) {
+      first.push_back(digest);
+    }
+  }
+  if (first.size() > io::kMaxHistory) {
+    first.resize(io::kMaxHistory);
+  }
+  return first;
+}
+
+Document::SavedHistories Document::historiesFor(const ChangeBase& written) const {
+  // A part's history as last saved: savedHistory_ has it once the document
+  // saved it, with what a merge since gave the part beside it (the other
+  // puzzle's line of saved states: unitedHistory, which leaves the last
+  // save's as it is where no merge added any); else the part's own, as the
+  // file gave it.
+  const auto last = [this](Id id, const std::vector<std::uint64_t>& own) {
+    const auto it = savedHistory_.find(id);
+    return it != savedHistory_.end() ? unitedHistory(it->second, own) : own;
+  };
+  SavedHistories h;
+  for (unsigned int i = 0; i < ids_.shapes.size(); i++) {
+    const Id id = ids_.shapes[i];
+    std::vector<std::uint64_t> history = last(id, puzzle_->getShape(i).getHistory());
+    if (base_) {
+      if (const auto was = base_->shapes.find(id); was != base_->shapes.end()) {
+        const std::uint64_t before = historyDigest(was->second);
+        if (before != historyDigest(written.shapes.at(id))) {
+          history = withSaved(std::move(history), before);
+        }
+      }
+    }
+    h.shapes.push_back(std::move(history));
+  }
+  for (unsigned int i = 0; i < ids_.problems.size(); i++) {
+    const Id id = ids_.problems[i];
+    std::vector<std::uint64_t> history = last(id, puzzle_->getProblem(i).getHistory());
+    if (base_) {
+      if (const auto was = base_->problems.find(id); was != base_->problems.end()) {
+        const std::uint64_t before = historyDigest(was->second);
+        if (before != historyDigest(written.problems.at(id))) {
+          history = withSaved(std::move(history), before);
+        }
+      }
+    }
+    h.problems.push_back(std::move(history));
+  }
+  return h;
+}
+
+void Document::keepSavedHistories() {
+  // (with what a merge's step put beside it, which the step's undo takes
+  // back: a part from before that save holds an older line of the same
+  // states, which adds nothing)
+  for (unsigned int i = 0; i < ids_.shapes.size(); i++) {
+    if (const auto it = savedHistory_.find(ids_.shapes[i]); it != savedHistory_.end()) {
+      Voxel& v = puzzle_->getShape(i);
+      v.setHistory(unitedHistory(it->second, v.getHistory()));
+    }
+  }
+  for (unsigned int i = 0; i < ids_.problems.size(); i++) {
+    if (const auto it = savedHistory_.find(ids_.problems[i]); it != savedHistory_.end()) {
+      Problem& p = puzzle_->getProblem(i);
+      p.setHistory(unitedHistory(it->second, p.getHistory()));
+    }
+  }
+}
+
+void Document::putHistories(const SavedHistories& histories) {
+  for (unsigned int i = 0; i < ids_.shapes.size(); i++) {
+    puzzle_->getShape(i).setHistory(histories.shapes[i]);
+  }
+  for (unsigned int i = 0; i < ids_.problems.size(); i++) {
+    puzzle_->getProblem(i).setHistory(histories.problems[i]);
+  }
 }
 
 UnsavedChanges Document::unsavedChanges(const ChangeQuery& asked) const {
@@ -403,6 +574,32 @@ UnsavedChanges Document::unsavedChanges(const ChangeQuery& asked) const {
       }
     }
     context.searches = &searches;
+    // The solutions merges brought that a problem has and the saved file
+    // does not: told as merged, not found. (Ids are never given twice in a
+    // problem, so an id a merge gave is that solution's while the problem
+    // has it.)
+    std::map<Id, std::vector<MergedSolutions>> merged;
+    for (const auto& [problem, files] : merged_) {
+      const Result<unsigned int> p = problemIndex(problem);
+      if (!p) {
+        continue;
+      }
+      const auto was = base_->problems.find(problem);
+      const ResultsBase* results = was == base_->problems.end() ? nullptr : &was->second.results;
+      readProblem(*p, [&](const Problem& pr) {
+        for (const MergedIds& m : files) {
+          std::uint64_t n = 0;
+          for (unsigned int i = 0; i < pr.getNumberOfSavedSolutions(); i++) {
+            const Id id = pr.getSavedSolution(i).getId();
+            n += std::ranges::binary_search(m.ids, id) && isNewSolution(results, id) ? 1 : 0;
+          }
+          if (n != 0) {
+            merged[problem].push_back(MergedSolutions{m.from, n});
+          }
+        }
+      });
+    }
+    context.merged = &merged;
     // only a file carries a paused search on: a new puzzle, an import, a
     // conversion and a paused solve file opened have none yet
     context.fileHeld = origin_ == ChangeOrigin::Opened || origin_ == ChangeOrigin::Rescued;
@@ -453,6 +650,9 @@ std::size_t Document::Snapshot::bytes() const {
   }
   if (problem) {
     n += problem->solutionBytes();
+  }
+  if (game) {
+    n += game->text.size();
   }
   if (whole) {
     for (unsigned int i = 0; i < whole->getNumberOfShapes(); i++) {
@@ -749,6 +949,7 @@ void Document::touchNotes() {
   s.kind = SnapshotKind::Notes;
   s.comment = puzzle_->getComment();
   s.commentPopup = puzzle_->getCommentPopup();
+  s.kept = puzzle_->preserved();
   open_->parts.push_back(std::move(s));
 }
 
@@ -775,6 +976,24 @@ void Document::touchAppendedProblem() {
   Snapshot s;
   s.kind = SnapshotKind::AppendedProblem;
   s.index = index;
+  open_->parts.push_back(std::move(s));
+}
+
+void Document::touchGame(Id problem) {
+  touches_++;
+  SL_ASSERT_MSG(open_ != nullptr, "an edit outside a command");
+  // (a whole copy does not hold the games: they are kept beside the puzzle)
+  for (const Snapshot& s : open_->parts) {
+    if (s.kind == SnapshotKind::Game && s.gameOf == problem) {
+      return;
+    }
+  }
+  Snapshot s;
+  s.kind = SnapshotKind::Game;
+  s.gameOf = problem;
+  if (const auto it = play_.find(problem); it != play_.end()) {
+    s.game = it->second;
+  }
   open_->parts.push_back(std::move(s));
 }
 
@@ -822,6 +1041,7 @@ void Document::swapIn(Snapshot& s) {
       puzzle_->setCommentPopup(s.commentPopup);
       s.comment = std::move(comment);
       s.commentPopup = popup;
+      std::swap(puzzle_->preserved(), s.kept);
       return;
     }
     case SnapshotKind::Whole:
@@ -867,6 +1087,21 @@ void Document::swapIn(Snapshot& s) {
         ids_.problems.push_back(s.ids.problems.front());
       }
       return;
+    case SnapshotKind::Game: {
+      std::optional<PlayGame> now;
+      const auto it = play_.find(s.gameOf);
+      if (it != play_.end()) {
+        now = std::move(it->second);
+        play_.erase(it);
+      }
+      if (s.game) {
+        play_[s.gameOf] = std::move(*s.game);
+      }
+      s.game = std::move(now);
+      // (an answer of unsavedChanges() kept from before is of other games)
+      playSends_++;
+      return;
+    }
   }
 }
 
@@ -877,6 +1112,7 @@ void Document::pushStep(Step step) {
   for (const Id id : step.ids) {
     edits_[id]++;
   }
+  addMerged(step);
   undo_.push_back(std::move(step));
   redo_.clear();
   dropOldestSteps();
@@ -906,9 +1142,11 @@ Result<void> Document::undo() {
   for (auto it = step.parts.rbegin(); it != step.parts.rend(); ++it) {
     swapIn(*it);
   }
+  keepSavedHistories();
   for (const Id id : step.ids) {
     edits_[id]--;
   }
+  takeMerged(step);
   const std::uint32_t what = step.what;
   redo_.push_back(std::move(step));
   lastChange_ = ChangeSet{};
@@ -932,9 +1170,11 @@ Result<void> Document::redo() {
   for (Snapshot& s : step.parts) {
     swapIn(s);
   }
+  keepSavedHistories();
   for (const Id id : step.ids) {
     edits_[id]++;
   }
+  addMerged(step);
   const std::uint32_t what = step.what;
   // the step holds the state before it again, which may be the larger one
   step.count();

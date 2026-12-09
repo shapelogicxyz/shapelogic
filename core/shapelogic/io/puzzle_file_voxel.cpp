@@ -9,9 +9,14 @@
 #include "shapelogic/base/int_cast.h"
 #include "shapelogic/model/sliding.h"
 
+#include <algorithm>
 #include <array>
+#include <cstdint>
 #include <cstdio>
+#include <set>
 #include <sstream>
+#include <string>
+#include <vector>
 
 namespace sl::io::detail {
 
@@ -278,11 +283,17 @@ std::unique_ptr<Voxel> readVoxel(const XmlElement& e, GridType gt) {
   v->setImages(readShapeImages(e, "image"));
   v->setBorder(readTrayBorder(e));
 
+  // what names it, and its earlier saved states (decision 0044, amended);
+  // a shape without a uid gets one once all are read (giveShapeUids)
+  v->setUid(readUid(e.attribute("uid")));
+  v->setHistory(readHistory(e.attribute("was")));
+
   std::vector<std::pair<std::string, std::string>> extra;
   for (const XmlAttribute& a : e.attributes) {
     static constexpr std::string_view kKnown[] = {
         "x",     "y",        "z",     "type",     "hx",       "hy",       "hz",
-        "name",  "start",    "goal",  "weight",   "color",    "diskSize",
+        "name",  "uid",      "was",   "start",    "goal",     "weight",   "color",
+        "diskSize",
         "border", "borderCorners", "borderMaterial", "borderColor", "borderThickness",
         "borderTitlePlace", "borderTitle"};
     if (std::find(std::begin(kKnown), std::end(kKnown), a.name) == std::end(kKnown) &&
@@ -295,7 +306,7 @@ std::unique_ptr<Voxel> readVoxel(const XmlElement& e, GridType gt) {
   return v;
 }
 
-void writeVoxel(XmlWriter& xml, const Voxel& v, bool whole) {
+void writeVoxel(XmlWriter& xml, const Voxel& v, bool whole, bool identity) {
   xml.newTag("voxel");
 
   xml.newAttrib("x", v.getX());
@@ -303,8 +314,9 @@ void writeVoxel(XmlWriter& xml, const Voxel& v, bool whole) {
   xml.newAttrib("z", v.getZ());
 
   // (`whole` false leaves out the hotspot here and the cells below, and
-  // nothing else: whatever else a shape's element comes to hold is in the
-  // text the document's comparison with its saved state hashes)
+  // `identity` false the uid and the history: whatever else a shape's
+  // element comes to hold is in the text the document's comparison with its
+  // saved state hashes)
   if (whole) {
     if (v.getHx() != 0) {
       xml.newAttrib("hx", v.getHx());
@@ -323,6 +335,17 @@ void writeVoxel(XmlWriter& xml, const Voxel& v, bool whole) {
 
   if (!v.getName().empty()) {
     xml.newAttrib("name", v.getName());
+  }
+
+  // what names it and its earlier saved states (decision 0044, amended);
+  // the original passes over both
+  if (identity) {
+    if (v.getUid() != 0) {
+      xml.newAttrib("uid", uidText(v.getUid()));
+    }
+    if (!v.getHistory().empty()) {
+      xml.newAttrib("was", historyText(v.getHistory()));
+    }
   }
 
   if (v.getDiskSize() != 0) {
@@ -423,6 +446,94 @@ void writeVoxel(XmlWriter& xml, const Voxel& v, bool whole) {
   xml.addContent(cells);
 
   xml.endTag("voxel");
+}
+
+// ---- what names a shape or a problem, and their earlier saved states -------------
+
+std::string uidText(std::uint64_t uid) {
+  std::array<char, 17> text{};
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg)
+  std::snprintf(text.data(), text.size(), "%016llx", static_cast<unsigned long long>(uid));
+  return text.data();
+}
+
+std::uint64_t readUid(const std::string& text) {
+  if (text.size() != 16 || !std::ranges::all_of(text, [](char ch) {
+        return (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f');
+      })) {
+    return 0;
+  }
+  return std::stoull(text, nullptr, 16);
+}
+
+std::string historyText(const std::vector<std::uint64_t>& history) {
+  std::string text;
+  for (const std::uint64_t digest : history) {
+    text += (text.empty() ? "" : " ") + uidText(digest);
+  }
+  return text;
+}
+
+std::vector<std::uint64_t> readHistory(const std::string& text) {
+  std::vector<std::uint64_t> history;
+  std::istringstream words(text);
+  std::string word;
+  while (history.size() < kMaxHistory && words >> word) {
+    // (a digest may be 0: it is one if written so)
+    if (word.size() == 16 && (readUid(word) != 0 || word == uidText(0))) {
+      history.push_back(readUid(word));
+    }
+  }
+  return history;
+}
+
+std::uint64_t placeUid(const Voxel& v, unsigned int place, std::uint64_t fileUid) {
+  // FNV-1a over the place, the uid it had in the file (none: 0; a uid
+  // given while reading is random) and its element without uid and
+  // history
+  XmlWriter xml;
+  writeVoxel(xml, v, true, false);
+  std::uint64_t h = 14695981039346656037ULL;
+  const auto mix = [&h](std::uint64_t value) {
+    for (int b = 0; b < 8; b++) {
+      h ^= (value >> (8 * b)) & 0xFF;
+      h *= 1099511628211ULL;
+    }
+  };
+  mix(place);
+  mix(fileUid);
+  for (const char ch : xml.str()) {
+    mix(static_cast<unsigned char>(ch));
+  }
+  return h;
+}
+
+void giveShapeUids(Puzzle& puzzle, const std::vector<std::uint64_t>& fromFile) {
+  const std::set<std::uint64_t> given(fromFile.begin(), fromFile.end());
+  std::set<std::uint64_t> seen;
+  for (unsigned int i = 0; i < puzzle.getNumberOfShapes(); i++) {
+    Voxel& v = puzzle.getShape(i);
+    const std::uint64_t uid = v.getUid();
+    const bool inFile = uid != 0 && given.contains(uid);
+    if (inFile && seen.insert(uid).second) {
+      continue;
+    }
+    std::uint64_t h = placeUid(v, i, inFile ? uid : 0);
+    // (one that is taken: mixed with itself until it is free)
+    while (h == 0 || seen.contains(h) || given.contains(h)) {
+      const std::uint64_t value = h;
+      for (int b = 0; b < 8; b++) {
+        h ^= (value >> (8 * b)) & 0xFF;
+        h *= 1099511628211ULL;
+      }
+    }
+    v.setUid(h);
+    if (inFile) {
+      // a copy of another shape: its states saved were the other's
+      v.setHistory({});
+    }
+    seen.insert(h);
+  }
 }
 
 }  // namespace sl::io::detail

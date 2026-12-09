@@ -128,6 +128,53 @@ Matching runs in this order, because each step needs the one before it:
 pictures, colors, shapes, rod sets, problems, then each matched problem's
 solutions and game.
 
+**Amendment (2026-12-08, after the plan was done): the user sees only
+what they can see.** Uids, `was` histories, defaults stored or not,
+Solver settings the dialog does not show, and data this version cannot
+read are never an item, a difference, a warning or words of the summary;
+the Other item is gone. A part the same in all the user sees is paired
+with its equal before a pair the uids made. The merge's step gives each
+part both have one uid (A's, or B's where A's is missing or only place
+made and B's is its own; a paused problem the one its saved search goes
+by), every part a uid of its own, and unites the histories (A's line, then
+B's digests it lacks), none of it listed as a change. The unrecognized
+data is kept or left out by file (two checkboxes, More info). Decision
+0058's amendment of 2026-12-08 has the rules; the sections below are as
+built before it.
+
+**Audit A (2026-12-08): what its fixes changed in these rules.** The rule
+they follow: a merge by the defaults never loses anything either file has,
+and never changes how a part of either file looks. The sections below are
+amended in place; in short:
+
+- **A uid of its own.** A shape's uid names the shape unless it is only the
+  hash of its place and element (`io::placeMadeShapeUid`), a problem's
+  unless it is only the hash of its place and build
+  (`io::problemUidIsPlaceMade`, new): what a file without uids is given.
+  Two shapes, or two problems, that each carry a uid of their own, and not
+  the same one, are two parts: neither the role step nor the name-and-place
+  step pairs them (equal content still does). So what each copy added at
+  the end of its list is kept beside the other's (F1).
+- **Colors** left at the same place are one color only where a shape bears
+  the recolor out; else they are two colors and B's is added (F3).
+- **Rod sets** have no uid and are never matched by place: by their text,
+  by role, by their rules under another name (F1).
+- **Problems.** A uid that is place-made in both puzzles counts only with
+  the same definition; a uid of its own unless the two problems have no
+  shape in common (F4).
+- **Solutions.** The item is `equal` only when a merge would change
+  nothing: a fuller take-apart there (F2) or results that rank otherwise
+  (F7) make it `different`, and the list and the summary say so.
+- **Color rules.** The rules of a color B adds come with the color, on the
+  problems both have (F6).
+- **Keep both** is checked against the list's pairing, not against the
+  copy the merge adds (F5).
+
+Not changed, and still as the steps below say: two parts paired by role or
+by name and place of which at most one carries a uid of its own (a file
+from before uids against one saved since, or two such files) are one part
+that differs, A's kept by default.
+
 ### Pictures
 
 By bytes: `PuzzleImage::hash` (already worked out at load). Equal hash, same
@@ -138,10 +185,18 @@ renumbered to it.
 ### Colors
 
 1. Equal RGB: matched (the first unmatched of A for each of B, in order).
-2. Left over at the same place in both lists: matched as **different**
-   ("C2: #C80000 here, #0000C8 in Bob.xmpuzzle"), since a recolor keeps the
-   place.
-3. Else only in one.
+2. Left over at the same place in both lists, where a shape bears out
+   that the two are one color: matched as **different** ("C2: #C80000
+   here, #0000C8 in Bob.xmpuzzle"), since a recolor keeps the place, and
+   the shapes painted with it. A shape bears it out when it is matched by
+   uid and has a cell of A's color where B's has one of B's color, or when
+   a shape of each puzzle has the same cells, painted alike with the two
+   colors. (Shapes are matched by uid before this step.) By default A's
+   color stays, and B's shapes of it arrive in A's color: the RGB is the
+   one difference left, and `takeB` takes it.
+3. Else only in one: two colors left at one place that no shape bears out
+   are two colors (each copy added one of its own, and both landed at the
+   end of the list), and B's is added by default.
 
 The result is a map from B's color numbers to A's (an added color takes the
 next number; a merge that would pass `Puzzle::kMaxColors` is refused for the
@@ -161,6 +216,9 @@ and the hotspot. Matching:
    “Heart” here, “Heart 2” there"; "picture changed"). A hotspot that
    differs alone is not a difference to the user (a solve moved it) but the
    solutions are rebased (below).
+   Before it, since stage L: **the same uid**, where the uid names the
+   shape in either puzzle (it is not only the hash of the shape's place
+   and element, `io::placeMadeShapeUid`).
 2. **By role**: for each pair of problems matched by uid (below, step 1),
    their result shapes, their goal shapes and their parts at the same place
    in the parts list, when both are still unmatched, are the same shape
@@ -170,6 +228,11 @@ and the hotspot. Matching:
 3. **Same place and same name**, both unmatched: `different` (edited).
 4. Else `onlyA` or `onlyB`.
 
+Steps 2 and 3 never pair two shapes that each carry a uid of their own,
+and not the same one (audit A): an edit keeps a shape's uid, so those are
+two shapes, each made in its puzzle. Two people who each add a shape add it
+at the same place, the end of the list, and seldom name it.
+
 Content, not place and not name, comes first because a copy that deleted
 or moved a shape renumbers every shape after it, and two people rename
 freely; the role step catches a shape edited in one copy, which content
@@ -178,8 +241,13 @@ make all of this exact (open point 5).
 
 ### Rod sets (stacking) and the tray (Tilted Square)
 
-Rod sets: equal text as `writeRodSets` writes each: matched; at the same
-place but not equal: `different`; else only in one. The tray: equal or the
+Rod sets: equal text as `writeRodSets` writes each: matched; then the rod
+sets of two problems matched by uid (by role: the same rod set, its rules
+changed): `different`; then the same rules under another name: `different`
+("renamed"); else only in one, B's added by default. Never by place (audit
+A): a rod set has no uid, and the rod sets two copies each added stand at
+the same place. A rod set's name is no part of the definition of the
+problems on it. The tray: equal or the
 merge is refused ("The two puzzles have different trays: a Tilted Square
 puzzle has one"), since a Tilted Square puzzle has one board (shape 0) that
 the tray makes.
@@ -198,11 +266,21 @@ the same text over a shape that differs is not the same problem.
 Matching:
 
 1. **Same uid** (not 0): matched. This is the normal case for two copies.
+   Guarded as the shapes' uids are (audit A): a uid that in both puzzles
+   is only what a file without uids is given (the hash of the problem's
+   place and build, which names shapes by their places:
+   `io::problemUidIsPlaceMade`) is the same in any two such files with the
+   same build, so it counts only where the two definitions are the same
+   over the shapes matched by uid and by content; a uid of its own in
+   either puzzle counts unless the two problems have no shape in common in
+   any role (result, goal, pieces).
 2. Left over, **equal definition**: matched, one to one in list order,
    worded "matched by content (the uids differ)". This covers files of
    older versions whose problems were given uids from their places and one
    copy's problem moved, and a problem paused before uids (uid 0).
-3. Left over, **same name and same place**: matched as `different`.
+3. Left over, **same name and same place**: matched as `different`;
+   unless the two each carry a uid of their own and not the same one, or
+   have one uid that did not count at step 1 (audit A).
 4. Else only in one.
 
 A matched problem is `equal` when its definition, name and Solver settings
@@ -245,13 +323,85 @@ file's own shapes, so it does not depend on places, hotspots or ids:
   with another path is another solution.
 - Brick solutions with the same key but one with a full take-apart and the
   other with none or its summary: the same solution; the merge keeps the
-  fuller one.
+  fuller one. Where B's copy is the fuller one the solutions item is
+  `different` (audit A: "; 1 has more of its take-apart there",
+  `MergeSolutionCounts::fullerB`), `union` and `takeB` bring it, `keepA`
+  leaves it, and the summary counts it ("Adds the take-apart of 1
+  solution.").
 
 The cell form is used rather than the placements because placements depend
 on the hotspot, which a solve moves (above), and because a symmetric piece
 can sit in the same cells under two transformations. Keys are 128-bit
 hashes of the canonical form, kept per problem as a sorted vector (10,000
 solutions: 160 KB).
+
+**As built (stage 2)**, where it says more than the above:
+
+- A piece's form is its cells and its **look** (the smallest transformation
+  that looks the same, `Voxel::normalizeTransformation`): a piece with cells
+  of two colors turned onto the same cells is another solution, as the
+  solver places it both ways.
+- The mirror twins are asked as the assemblers ask them:
+  `mirrorPairs(puzzle, problem, ranges)`, `ranges` true when a part's fewest
+  and most pieces differ (assembler 1 then drops mirror images even where a
+  piece has no twin), and only where the result mirrors onto itself. A
+  Tilted Square problem with `flipPieces` stored off is solved with limits
+  on the orientations, without the rotation check: no symmetry there.
+  `deepSymmetry` (the solver's `complete`) is not followed: it drops more,
+  so the key never joins what such a solve kept apart.
+- **What a saved list bears out** (`savedSolutionKeys`): a solve keeps one
+  solution of each kind it tells apart, so a list that holds a solution and
+  its mirror image was made with mirror images kept, and one that holds
+  rotated copies with rotations kept, whatever the stored settings say (a
+  file of the original and one the command line solved store none; the
+  fixture `SolidSixPieceBurrs.xmpuzzle` is such a file: 314 solutions saved
+  with mirror images kept, 179 without). The solutions of two problems are
+  compared under what the two lists bear out **together** (`commonSymmetry`
+  of the two `SavedSolutionKeys`, `MergeSolutionKeys::symmetry`; audit B,
+  B3): what both problems' settings say, less every symmetry under which
+  any two solutions of the two lists would become one, both in one list or
+  one in each. So a merge never thins a list, and never joins two solutions
+  that either solve kept apart: a default merge never loses a solution.
+  - Until audit B each list was read alone, and the two compared under
+    what both bore out. Mirror twins split between the files then became
+    one: of the burrs' solutions 1 and 2, one in each file, the list said
+    "the same 1 solution", and A with 0 and 1 merged with B's 2 kept 2 of
+    the 3. Now they read "here 1, there 1; 0 in common" and the merge has
+    both; the same of two rotated copies.
+  - Merged again there is nothing to do: the merged list holds every
+    solution of both, so it and B's bear out what A's and B's did, B's are
+    all in it under that symmetry, and none is the fuller copy of another
+    of A's (no key is shared by two solutions that differ). The other way
+    round gives the same list. The property test compares the keys as they
+    are now: the merged list's are those of both, no more and no fewer.
+  - The price would be a solution kept twice, where two solves that both
+    drop such copies kept another copy each. Solves of this program do not,
+    whatever their settings: the matrix (its symmetry breaker and pivot)
+    is the problem's alone, every solve puts the hotspots at the same
+    place first (`SolveSession`), and of the copies of a solution the one
+    kept is the smallest by `Assembly::compare` under that pivot; mirror
+    images kept only takes the mirrors out of that comparison, rotations
+    kept takes it away, and the complete check adds to it. So with copies
+    dropped a solve keeps the very copy the solve that keeps them holds
+    (`checkAgainstSolver` on every grid, and the complete check on
+    `DemoPieceGenerator.xmpuzzle`; on every fixture a solve finishes on in
+    a few seconds: 48 problems, 13 with mirror images and 9 with rotated
+    copies dropped). Nor did the original keep another copy: a solve here
+    of each fixture problem with saved solutions (44) keeps the file's own
+    copies, the burrs' 179 among them, and `just regress-text` pins the
+    copy (the assemblies it prints). A file of a program that keeps
+    another copy would bring each such solution a second time ("0 in
+    common"), never lose one.
+- The states of a take-apart and of a path are places of the pieces'
+  hotspots too (not steps from the assembly), so the path key takes each
+  state's place through the piece's cells there, and the rebasing
+  (`SolutionRebaser`) moves the states' places with the placements. A
+  stacking disc is placed by its center wherever its shape's hotspot is
+  (`stacking::ensureHotspot`), so stacking solutions need no rebasing.
+- A solution "no longer fits" (`SolutionKeyer::fits`, `staleB`) when it has
+  not one placement for each piece, a part has fewer pieces placed than its
+  fewest, a piece lies off the result's cells or on another piece's, or (but
+  on a sliding board) a cell the result must have filled stays empty.
 
 ### The game
 
@@ -464,6 +614,102 @@ The results (state, counts, time, `searched`, `searchDepth`, `slideGrid`,
 - Tilted Square (stage 4): equal trays or refused; shape 0 is the board in
   both and is matched to itself.
 
+**As built (stage 4)**, where it says more than the above (`app/merge.cpp`,
+`app/merge_apply.cpp`; no file added, nothing changed in the solver or the
+file format):
+
+- **Boards and pieces.** A board (a sliding start/goal shape, a tilted
+  tray's board) is matched only with a board, at every step of the
+  matching (`MergeItemData::board`). A board of B added keeps `sg:<n>:`
+  before the user's part of its name: the user's part is what collides
+  and is renamed ("Tray (Bob)"), the number is its place among the boards.
+- **The order.** A merge that on the sliding grid adds a shape or a
+  problem, replaces a shape's cells, a board or a problem's definition
+  ends as every sliding edit does, `Document::syncSliding` (boards above
+  the pieces, numbered, the parts following the starts and goals). What
+  the merge knows by place follows the shapes' ids to their new places
+  (`slidingOrder`), and every problem must be after it what it was before
+  (its board, its parts with their counts, its starts and goals by shape
+  id, the number of its solutions, its state: `slidingText`): if not, the
+  merge is put back ("not applied"). The general verification then runs on
+  the puzzle in its final order. Shapes moved, so `lastChange()` names no
+  part (the lists themselves changed).
+- **The 255th place.** The list works out where every shape would stand
+  with everything added (`slidingRoom`; only when the two puzzles together
+  could pass 255 shapes). A board that would move a piece with a start or
+  a goal past the 255th place has no choice and says why ("cannot be
+  added: a board goes above the pieces, and Shape S254, which has a start
+  or a goal here, would move past the 255th place in the list, where a
+  shape can have none"); a problem with a start or a goal of a piece that
+  would stand past it has none either ("has a start or a goal of Shape
+  “Bar”, which would stand past the 255th place in the list here: only the
+  first 255 shapes can have one"), and neither has one that needs such a
+  board. The rule is on the safe side: it counts every board and piece
+  that could be added, and a start or a goal a replaced problem would lose
+  still counts. The merge checks the resolved choices again before
+  anything changes (`slidingPlaces`, InvalidArgument).
+- **A piece or a board of other cells, taken in place.** A piece: the
+  starts and goals of A's problems that are not the piece as B draws it go
+  (`sliding::dropChangedStamps`, as after an edit of the piece); the list
+  names the problems (`MergeItemData::unmarks`), the dry run says "its
+  starts and goals of <Shape> go", and the merge refuses to drop one the
+  list did not name. A board: A's problems on it keep the starts and goals
+  that fit at the same cells of the board as replaced and lose the others
+  (`sliding::beginBoardEdit`, `applyBoardEdit`, as a board edited;
+  `MergeItemData::refits`); the notes name what went.
+- **A rod set replaced** (`takeB`): its name and rules in place. Where the
+  rules differ (`contentDiffers`), A's problems on it get their stacks
+  for the new rod count (`stacking::syncMaps`), keep their solutions and
+  lose their counts (`definitionChanged`), as the dry run says; the
+  verification compares the rod set with B's.
+- **The name of a saved search** (`searchNameOf`): a sliding search's is
+  made of the problem's uid, its board with the starts and goals as place
+  numbers, and its parts in order; a stacking search's of the uid, the rod
+  set's rules, the discs and the stacks. So a board added, which moves
+  every piece one place down, gives every paused sliding problem of A
+  another name, and Continue would start over. Where A has such a
+  problem, a board only B has is **left out unless chosen** (default
+  `skip`, with the words below), and so is a problem that needs it; a
+  board that can be added beside A's (`keepBoth`) carries the same warning.
+  When it is chosen all the same, and wherever a paused problem's name is
+  not the one its search was saved under once the merge is done,
+  `MergeOutcome::notes` says so ("…: its paused search is saved under the
+  name the problem had before the merge (its pieces moved in the list):
+  Continue starts over; undo the merge to carry the search on"; "…: the
+  search paused in Bob.xmpuzzle is saved under another name than the
+  problem has here: Continue starts over"). Undo gives the name back.
+- **The hole limit.** A sliding solve sets its problem's hole limit from
+  the board and the pieces (`sliding::syncMaxHoles`), so a copy solved or
+  paused once has one and a copy never solved has none. On the sliding
+  grid `app::problemDefinitionText` leaves it out: the two are the same
+  problem, and their solutions are united. (Stage 3's sliding test made
+  both copies from a solved one and did not meet it.)
+- **Tilted Square.** Stage 1 already refuses other trays and stage 3 adds
+  pieces and problems; the board is matched with the board at every step
+  now, and the tests cover both.
+
+The words of the Paused solves items on the sliding and stacking grids
+(an assembly grid keeps "Its position is in the file: it is carried on
+here when its results are kept."). *Where* is: "The saved search of the
+solve paused there is in the cache folder of the computer that ran it,
+under a name made of the problem’s uid and its definition (its board with
+the starts and goals, its pieces and their places in the list), not in the
+file." (stacking: "(its rod set’s rules, its discs and its stacks)").
+
+| Case | Words |
+|---|---|
+| Paused there, not solved here, the same name here | "With its solutions taken, the problem is paused here as it is there." Then *where* + " The problem goes by the same name here, so Continue carries the search on where this computer holds it, and starts over where it does not (it says so first). To carry it on here from another computer, export it there (File ▸ Export ▸ Paused Solver State) and import it here." |
+| The same, another name here | *where* + " The problem goes by another name here (the two problems have different uids \| its pieces stand at other places in the list \| its discs stand at other places in the list), so Continue starts over here (it says so first); the search itself is carried on from Bob.xmpuzzle." |
+| Paused there, solved here | "This puzzle’s solve of the problem is finished: its results are kept, and the position paused there is not taken." |
+| Paused here, solved there | "Bob.xmpuzzle’s solve of the problem is finished: with the solutions united the problem is solved here, and the position paused here is dropped from the file (its saved search stays in the cache folder: nothing is deleted)." |
+| Paused here only | no warning |
+| Paused in both, other positions (`keepA`, `takeB`) | "Two paused searches cannot be merged: one position is kept, with its counts and its solutions, and the other is dropped from the merged file. No saved search is moved or deleted." Then *where* + the same-name or other-name words |
+| Paused in both, the same position | detail "the same position: paused 98 moves deep", no warning |
+| The problems differ, paused there | "The problems differ, so a position stays with its own problem: Bob.xmpuzzle’s is paused here where its problem is taken in place of this one." Then *where* + " Continue carries the search on where this computer holds it under the name the problem has here, and starts over where it does not (it says so first)." |
+| Paused there, and the problem can be added beside this puzzle’s | also "Added beside this puzzle’s (keep both), the problem is a copy with a uid of its own, which no saved search is named for: it is added with its solutions, as not solved." |
+| A paused problem only there (on its Problems item) | "Its solve is paused there: added, it is paused here too. " + *where* + " Continue carries the search on where this computer holds it under the name the problem has here, and starts over where it does not (it says so first)."; or, its uid naming another problem here: "Its solve is paused there, and its uid names another problem here: it is added under a uid of its own, which no saved search is named for, with its solutions, as not solved." |
+| A board only there, a sliding problem paused here (on its Shapes item) | "Added, it goes above the pieces, and every piece moves one place down the list. A paused sliding search is saved under a name made of its pieces’ places: Problem “Board 1” would no longer find its saved search, and Continue would start over. Left out unless chosen." |
+
 ### Places, order and names
 
 - A's lists stay as they are. Shapes, colors, pictures, rod sets and
@@ -497,6 +743,79 @@ New model helpers do it: `Problem::remapShapes(std::span<const unsigned
 int>)`, `Problem::remapColors(...)`, `Problem::remapRodSet(...)`,
 `SlideMarks::remap(...)`, `Voxel` cell colors through a map, each with its
 unit test.
+
+**As built (stage 3)**, where it says more than the above
+(`app/merge_apply.cpp`, `Document::applyMerge`, `MergeOutcome`):
+
+- **Refusals.** The list is of one state of each puzzle
+  (`MergePlan::revisionA` and the new `revisionB`); a choice said outright
+  that the needs overrule is refused, not overruled (InvalidArgument naming
+  the item and the one that needs it), so a caller that sends every choice
+  sends the resolved ones (`MergePreview::resolved`). A list that is not of
+  these two documents (its maps and places do not fit them) is
+  InvalidArgument. The 63 colors are the list's to refuse (it offers no
+  choice for a color that does not fit); the merge checks the count again.
+- **Order and names.** The parts come in the list's order (colors, shapes
+  with their pictures, rod sets, problems with their settings, solutions,
+  results and games, notes). A part of B added keeps B's uid (a shape's, a
+  problem's), unless it is added beside A's (`keepBoth`: a new uid, no
+  saved states) or A holds the uid already. A shape taken in place keeps
+  A's uid and history, and A's hotspot when its cells are the same; a
+  problem taken in place (its definition differs) keeps A's id and gets
+  B's uid, its solution ids counting on from A's (`countOnFrom`).
+- **A shape replaced under A's problems** leaves their solutions and takes
+  their counts (`Problem::definitionChanged`), as the preview says. (An
+  edit of the shape by hand removes the solutions; the merge keeps them as
+  the plan says, stale as a file of another program's may hold them.)
+- **Colors.** A color added gives every problem of A the rule "on itself",
+  as Add color does; a problem taken from B gets that rule for each color
+  only A has. Since audit A a problem both have gets B's rules of the
+  color added in place of that one (`bringRules`), and the color's item
+  says so ("; with its color rules in 1 problem both have"). Under names (`io::PlaceNames`) the color rules are written in
+  the names' order, so two puzzles with the same colors at other places
+  give the same definition text (they did not before: found here).
+- **Results** as the table says; where it says nothing: a paused solve
+  beside a problem edited since (Unknown) is the results source, and the
+  solutions are united. With both paused the solutions item has no choice:
+  the Paused solves item decides (`keepA`, or `takeB`: B's position, counts
+  and solutions, A's that B lacks removed), and only when the two
+  definitions are the same. Two paused problems whose results are the same
+  to the last number (two copies of one file) are `equal`. A solution both
+  have is kept in the copy with more of its take-apart (B's replaces A's in
+  its place, under a new id). Since audit A the solutions item is `equal`
+  only when a merge would change nothing: the same keys, no fuller copy
+  in B, and results that rank the same (Solved over paused over edited
+  since over never solved; `resultsRank`), so a solve paused there beside
+  a problem edited since here with the same saved solutions is `different`
+  ("; paused there, not here") and its position comes by default.
+- **Counts.** After solutions were added, the solutions counted are raised
+  to the saved ones with a take-apart and the assemblies to the saved list
+  (not on the sliding and stacking grids, whose solves count one assembly a
+  start); `MergeOutcome::notes` says so.
+- **Hotspots.** B's solutions are moved to A's hotspots
+  (`SolutionRebaser`). A piece of A whose hotspot is not where a solve puts
+  it and that no solution of A is placed by gets it there first (as the
+  next solve would do without moving the saved solutions): the shape is
+  part of the step.
+- **Games.** A game the merge sets is part of the merge's undo step (a new
+  snapshot kind, the one exception to decision 0039's "beside the
+  document"), and its problem is told as changed; `MergeOutcome::games`
+  lists the problems. The step also records the other file's name and the
+  solution ids brought by problem (`Step::merge`), for stage 8's words.
+- **Verification.** Before the step is kept: each shape taken has B's
+  cells and colors (by RGB), each problem taken or united into has B's
+  definition over the parts as they stand in A (a problem united into,
+  over the parts the list paired: a shape or a rod set kept beside A's is
+  a copy the problem does not name; audit A), each solution taken has in
+  A the key it has in B, each united list holds every key of both. The
+  check reads the two puzzles, not the list's maps alone, so a list whose
+  maps are wrong fails it (the tests send such lists: no hook in the core).
+- **Left to stage 4** (built since: "As built (stage 4)" under "Grids"):
+  stage 3 refused, before anything changed (Unsupported, `laterStage`), on
+  the sliding grid a shape or a problem added, a shape's cells, a board or
+  a problem's definition replaced, and a rod set replaced. A rod set and a
+  stacking problem added go through the general code; a paused sliding or
+  stacking problem added beside A's is made Unknown.
 
 ## Where the work goes
 
@@ -708,7 +1027,9 @@ existing checks at Continue.
    solution keys per problem. Proven by a property test.
 9. **Never fewer solutions than the union**: for every matched problem
    with equal definitions, the merged problem's keys ⊇ keys(A) ∪ keys(B)
-   with `union`.
+   with `union`; the keys of the solutions as they are too (audit B, B3:
+   the two lists are read together, so no two solutions that differ share
+   a key).
 10. **Round trip**: every merge in the tests is saved, opened again, and
     planned against itself: everything `equal`.
 11. **Refusals change nothing**: grids, trays, colors past 63, marks past
@@ -785,19 +1106,19 @@ stage that wrote the code at issue, never to the auditor or the writer.
 ## Status
 
 - [x] Stage 0: this plan
-- [ ] Stage 0b: the worktree (`feature/merge-files`), from main — Opus 5.5, low
-- [ ] Stage L: identity recorded in files (optional; open point 5) — Opus 5.5, high
-- [ ] Stage 1: matching and the plan (core) — Fable 5.2, high
-- [ ] Stage 2: the solution key (core) — Fable 5.2, xhigh
-- [ ] Stage 3: applying the merge, one undo step (core) — Fable 5.2, high
-- [ ] Stage 4: sliding, stacking and Tilted Square (core) — Fable 5.2, high
-- [ ] Audit A: stages L to 4 — Fable 5.2, a fresh agent, xhigh
-- [ ] Stage 5: command line and fixtures — Opus 5.5, medium
-- [ ] Stage 6: engine and API — Opus 5.5, high
-- [ ] Stage 7: File ▸ Merge 2 Puzzle Files… (web) — Opus 5.5, high
-- [ ] Stage 8: Play games and the unsaved-changes list (web) — Opus 5.5, high
-- [ ] Stage 9: decision record, docs, guide — Opus 5.5, medium
-- [ ] Audit B: stages 5 to 9 — Opus 5.5, a fresh agent, `/code-review high`
+- [x] Stage 0b: the worktree (`feature/merge-files`), from main — Opus 5.5, low (from main at 2330008; Resume work kept as tmp/resume-dialog-uncommitted.patch, its worktree removed)
+- [x] Stage L: identity recorded in files (optional; open point 5) — Opus 5.5, high (built 2026-12-08: shape uids and `was` on shapes and problems, decision 0044 amended; the [merge] cases in test_puzzle_file.cpp and, for the document's saves, test_unsaved_changes.cpp)
+- [x] Stage 1: matching and the plan (core) — Fable 5.2, high (built 2026-12-08: `app/merge.{h,cpp}`, `app/merge_keys.{h,cpp}`, `io::problemDefinitionText`; a shape's uid counts as identity unless both uids are only the hash of place and element, `io::placeMadeShapeUid`; a problem's definition is the same when its text is and its shapes' cells are, a rename aside; the solution key is the stand-in of raw placements; tests in test_merge_plan.cpp)
+- [x] Stage 2: the solution key (core) — Fable 5.2, xhigh (built 2026-12-08: `SolutionKeyer`, `solutionSymmetry`, `savedSolutionKeys`, `commonSymmetry` and `SolutionRebaser` in `app/merge_keys.{h,cpp}`; see "As built" under "Solutions: the key"; `staleB` filled; 10,000 solutions of the six-piece burrs keyed in 53 ms and the list of two such copies made in 110 ms, release; tests in test_merge_keys.cpp)
+- [x] Stage 3: applying the merge, one undo step (core) — Fable 5.2, high (built 2026-12-08: `Document::applyMerge` in `app/merge_apply.cpp`, `MergeOutcome`, the model's remaps and `adoptSolution`; see "As built (stage 3)" under "Remapping B into A"; the change audit has two rows of it; found and fixed on the way: color rules under names are written in the names' order, and two paused problems with the same results are `equal`; tests in test_merge_apply.cpp)
+- [x] Stage 4: sliding, stacking and Tilted Square (core) — Fable 5.2, high (built 2026-12-08: in `app/merge.cpp` and `app/merge_apply.cpp`, no file added; the refusals of stage 3 (`laterStage`) are gone; see "As built (stage 4)" under "Grids", with the words of each Paused solves case; found and fixed on the way: a sliding problem's hole limit, which a solve sets, made a solved copy and a never solved one `different`, so on the sliding grid it is no part of the definition a merge compares; tests in test_merge_apply.cpp, `[merge][sliding]`, `[merge][stacking]`, `[merge][tilted]`)
+- [x] Audit A: stages L to 4 — Fable 5.2, a fresh agent, xhigh (2026-12-08: go with fixes; fixed. Seven findings, each a case in test_merge_audit_a.cpp; see "Verdict" under "Audit A: stages L to 4" and the note at the top of "Identity")
+- [x] Stage 5: command line and fixtures — Opus 5.5, medium (built 2026-12-08: `--merge`, `--out`, `--prefer`, `--solutions` in `cli/options.{h,cpp}`, `mergeMode` in `cli/main.cpp`, the report in `cli/merge_report.{h,cpp}`; `--prefer` leaves the solutions items to `--solutions` (default union, so no option drops a solution unasked), and `--solutions a` leaves out the solutions only B has, `b` and `union` add them; the merge sends every choice there is to make as the preview resolved it; the fixtures in `tests/data/merge/` with their README, written by `[.merge-fixtures]` in `test_merge_fixtures.cpp`; `test_merge` in `tests/cli/test_cli.py`)
+- [x] Stage 6: engine and API — Opus 5.5, high (built 2026-12-08: `api/merge.json`, `engine/methods_merge.cpp`, `State::merge` dropped by `replaceDocument`, the three `Names` tables; `merge.plan` and `merge.apply` take no `play`: the engine holds the Play tab's games (decision 0057), so the page flushes them before the two calls; `merge.apply` takes the choices `merge.preview` takes and resolves them as it does, then hands `applyMerge` every item with choices, so a page cannot send a choice the needs overrule; its reply adds the ids of what came (shapes, problems, solutions by problem, games) and the notes; items name their parts by the API's ids (`a` A's, `b` the side document's, none for pictures); the CLI's `--json` writes the API's fields, checked against the schema in `test_cli.py`)
+- [x] Stage 7: File ▸ Merge 2 Puzzle Files… (web) — Opus 5.5, high (built 2026-12-08: `web/src/renderer/shell/merge.{ts,css}` (`Merger`, the dialog), `merge-tree.ts` (DOM-free, `merge-tree.test.ts`), the command `mergePuzzle` in `app-bridge.ts`, `main/menu.ts` and `shell/app.ts`; an item's checkbox is on when it takes something of the other file (off: `keepA` or `skip`), turned on again with the choice picked last, else the default, else the first of union, add, join, takeB, keepBoth; the tree follows only the needs the other file alone has (`add`/`skip`), the engine resolves the rest, and Merge sends `merge.apply` the choices a `merge.preview` of the tree's resolved; the Games section is shown and merged (the engine merges them since stage 6), and `MergeHost.merged` is where stage 8 reloads the Play tab; the dialog's keys are a group of the one table, with no chord of their own (the actions of the rows above), driven by `keymap.e2e.ts`; the title's tip says the other file is read as last saved, always; `web/tests/e2e/merge.e2e.ts`: the cube pair and the sliding pair)
+- [x] Stage 8: Play games and the unsaved-changes list (web) — Opus 5.5, high (built 2026-12-08: `PlaySource.reload` (`play/workspace.ts`), the engine's games read again where a merge, its undo or its redo changed them (`GameSender.reread`: those problems take the engine's game, the others keep what the page played), called by `MergeHost.merged` when `outcome.games` is not empty and by `Store.undoRedo` (moved from `shell/history.ts`) around a step whose label is a merge's ("Merge “", `isMergeStep`; the games waiting sent before it); the games merged join the Play tab's question while it is unanswered; an `Engine:` part: the list of changes since the save words solutions a merge still done brought "N solutions merged from Bob.xmpuzzle" (a problem added whole: "added, with N solutions merged from Bob.xmpuzzle"), under a line per file, `ChangeKind::Merge` ("Merged from “Bob.xmpuzzle”: 41 solutions in 2 problems"), from `Document::mergedIds` (the merges' steps); so that a rescue copy lists the same (the change audit's rescue check), its base carries them by place, `kChangeBaseVersion` 3 (`Document::mergedCarried_`); Don't Save's tooltip leaves the merge's line out; tests in test_merge_apply.cpp, the contract suite, game-sender.test.ts, store.test.ts, changes-text.test.ts and merge.e2e.ts)
+- [x] Stage 9: decision record, docs, guide — Opus 5.5, medium (built 2026-12-08: `docs/decisions/0058-merging-puzzle-files.md`, written from the stages as built (stage L, the matching after audit A, the key and what a saved list bears out, the defaults, the games in the merge's step, paused searches, the API without `play`, the list of changes and `kChangeBaseVersion` 3, what was left); decision 0039 amended (a merge's games are in its step), 0044 and 0057 linked to it; `docs/ARCHITECTURE.md`'s `app` rules (a merge is one undo step, verified, the other document only read); `docs/webui-spec.md` §1 (the menu item and the dialog), §6 (the dialog's keys) and §7; the guide's new page `merging-files.md` (in the sidebar after Exports) with a screenshot of the dialog (`merge-dialog.png`, the new case "the merge dialog" in `web/tests/docs/guide-pages.docs.ts`, taken alone), `command-line.md` (`--merge`, the mode, the options, the report, the exit codes), `getting-started.md` (a section and a link) and `keyboard-shortcuts.md` (the dialog's keys); `just site-build` passes but for the demo's hash, stale since stage 6's `api/` change: `just site-demo` at the release)
+- [x] Audit B: stages 5 to 9 — Opus 5.5, a fresh agent, `/code-review high` (2026-12-08: go with fixes; fixed. Ten findings, B1 to B10: the core's are cases in test_merge_audit_b.cpp, the web's in merge-audit-b.test.ts, the flows in merge-audit-b.e2e.ts; B3 changed stage 2's rule, the two lists of solutions read together; see "Verdict" under "Audit B: stages 5 to 9" and "As built (stage 2)" under "Solutions: the key")
 
 ## Order, and what can be built apart
 
@@ -837,6 +1158,9 @@ L (optional, any time; best first) ─┐
 **Work.**
 - First, the Resume work (branch `feature/resume-dialog`, in
   `feature_slide-relaxed-switch`) committed and on main (open point 9).
+  Done 2026-12-07: moot. The Resume work is kept only as
+  `tmp/resume-dialog-uncommitted.patch` and its worktree is removed; the
+  branch was made from main at 2330008.
 - From main, make the branch and its worktree:
   `git -C /Users/colin/git/shapelogic/shapelogic worktree add /Users/colin/git/shapelogic/feature_merge-files -b feature/merge-files main`.
 - Build there: `just build` (dev), `just build release`, `just app-install`.
@@ -1024,6 +1348,34 @@ reports.
 
 **Verdict.** Go, go with fixes, or no-go.
 
+**Verdict (2026-12-08): go with fixes; fixed.** The findings, each a case
+of `tests/unit/app/test_merge_audit_a.cpp` that failed until its fix, and
+the rule each changed (the note at the top of "Identity" has the rules):
+
+- **F1** Shapes, problems, sliding boards and rod sets that each copy
+  added were paired by place and name, and B's left out by default. Two
+  parts with uids of their own that differ are two parts; rod sets are
+  never matched by place.
+- **F2** A take-apart found only there never came: the item was `equal`.
+  It is `different` now, and the fuller copy comes by default.
+- **F3** A color each copy added read as one color changed, and B's shape
+  arrived in A's color. A recolor needs a shape that bears it out.
+- **F4** The first problems of two unrelated files from before uids have
+  the same uid (place and build) and were one problem. Such a uid counts
+  only with the same definition.
+- **F5** `keepBoth` of a renamed shape under a problem whose solutions are
+  united failed the merge's own check. The check reads the list's pairing.
+- **F6** A color rule of a color only B has was dropped unsaid. The rules
+  come with the color.
+- **F7** The Paused solves item promised a carry-on no choice gave
+  (edited since here, paused there, the same solutions). The solutions
+  item is `different` and B's results come by default.
+
+The properties ran with 1,000 seeds once, both sides adding colors now;
+the audit's random probes (1,000 seeds of edits on both sides, merged by
+the defaults and by random choices) no longer find a refusal, a part of
+either puzzle lost, or a second default merge with something to do.
+
 ## Stage 5: command line and fixtures
 
 **Work.** `cli/options.{h,cpp}` (`--merge`, `--out`, `--prefer`,
@@ -1165,7 +1517,40 @@ files.
 
 **Verdict.** Go, go with fixes, or no-go.
 
+**Verdict (2026-12-08): go with fixes; fixed.** Ten findings. The core's
+are cases of `tests/unit/app/test_merge_audit_b.cpp` that failed until
+their fixes, the web's of `web/tests/unit/renderer/merge-audit-b.test.ts`,
+the engine's a contract test, and the flows in the app are
+`web/tests/e2e/merge-audit-b.e2e.ts`:
+
+- **B1** Solutions a merge brought read "found" once the merge's undo step
+  was dropped (past the undo depth or budget). They are kept per document
+  (`Document::merged_`), as the edit counts are.
+- **B2** A rescue copy's base of version 2 (main writes it) was refused.
+  It is read as version 3 without merges.
+- **B3** Mirror twins split between the two files were taken for one
+  solution, and a default merge kept one of the two (stage 2's rule: each
+  list read alone). The two lists are read together: see "As built
+  (stage 2)" under "Solutions: the key".
+- **B4** A late send of the page's old game could overwrite the game a
+  merge's step set (an engine slower than 2 s). `GameSender.reread` takes
+  those problems out of the round under way.
+- **B5** Select all on the All filter replaced this puzzle's versions. It
+  turns on only add, union and join; replacing stays with an item's menu,
+  or Select all under Different.
+- **B6** `merge.open` did not check a name taken from a path. It does.
+- **B7** `--out` could be refused with the wrong message where an input's
+  folder cannot be read. Each path has its own error code.
+- **B8** A doc comment stood above the wrong function in `cli/main.cpp`.
+- **B9** `--solutions b` is worded "B's in place of A's where B has some".
+- **B10** A list refused at Merge (the puzzle changed since) left the
+  dialog on a list that could never be applied. The list is made again
+  and shown, saying so.
+
 ## Open points
+
+The user accepted every recommendation below on 2026-12-07 (so stage L
+is built).
 
 1. **Into the open document, or a new file?** Recommendation: into the
    open document as one undo step (the user sees and checks the result,

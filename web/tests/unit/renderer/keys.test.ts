@@ -206,8 +206,24 @@ describe('the keyboard map', () => {
         'Solver (focus on the solutions list, solution slider or move seekbar)',
         'Play (a sliding or stacking puzzle played by hand)',
         'Explorers (Solver; focus in the explorer below the 3D view)',
+        'Merge 2 Puzzle Files (File menu; focus in the list of what differs)',
         'Dialogs and menus',
       ],
     );
+  });
+
+  it('gives the merge list the actions of the rows above, with no press of its own', () => {
+    const rows = KEY_MAP.filter((r) => r.group === 'Merge 2 Puzzle Files');
+    expect(rows.length).toBe(5);
+    expect(rows.every((r) => r.chords === undefined)).toBe(true);
+    // what shell/merge.ts does with each
+    expect(actionOf(press('ArrowUp'))).toBe('prev');
+    expect(actionOf(press('ArrowDown'))).toBe('next');
+    expect(actionOf(press('Home'))).toBe('home');
+    expect(actionOf(press('End'))).toBe('end');
+    expect(actionOf(press('ArrowLeft'))).toBe('move.back');
+    expect(actionOf(press('ArrowRight'))).toBe('move.forward');
+    expect(actionOf(press(' ', {}, 'Space'))).toBe('play');
+    expect(actionOf(press('Enter'))).toBe('activate');
   });
 });

@@ -50,7 +50,9 @@ class Puzzle {
 
   // ---- shapes ---------------------------------------------------------------
 
-  /// Adds a shape (of this puzzle's grid); returns its index.
+  /// Adds a shape (of this puzzle's grid); returns its index. A shape
+  /// without a uid gets one (Voxel::getUid); one with a uid keeps it, so a
+  /// copy of a shape must renew it to be a shape of its own.
   unsigned int addShape(std::unique_ptr<Voxel> p);
   /// Adds an empty shape of the given size; returns its index.
   unsigned int addShape(unsigned int sx, unsigned int sy, unsigned int sz);

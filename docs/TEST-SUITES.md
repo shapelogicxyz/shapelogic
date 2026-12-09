@@ -84,8 +84,13 @@ its stage 4 one quick case (282, 86 s measured) and one slow one of about
 90 s measured) and one slow one of about 39 s (20 slow cases, 392 s
 measured); its stage 6a five quick cases (290, 90 s measured; the slow
 cases 380 and 398 s, under a load of 4 to 9); its stage 6b no new C++
-case (290, 89 s measured; `just app-test` 49 s, 1043 tests). The gate's
-other tables below are still those of 2026-11-27.
+case (290, 89 s measured; `just app-test` 49 s, 1043 tests). On 2026-12-08
+`feature/merge-files` (docs/PLAN_FINISHED/MERGE-PUZZLE-FILES-PLAN.md, stage
+2) added 18 quick `[merge]` cases, 3 s together (`just test` 156 s
+measured), and three slow ones of about 8, 6 and 1.4 s in the dev build
+(27, 19 and 4 s under the sanitizers; `just test-all` and `just test-asan`
+not measured again). The gate's other tables below are still those of
+2026-11-27.
 
 ## The suites
 

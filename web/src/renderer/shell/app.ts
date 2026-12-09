@@ -31,6 +31,7 @@ import { dialogOpen, installDialogs, setLogViewer, tell } from './dialog.ts';
 import { installChangeNotices } from './dropped-notice.ts';
 import { Files } from './files.ts';
 import { Imports } from './imports.ts';
+import { Merger } from './merge.ts';
 import { openCacheFiles } from './cache-files.ts';
 import { noticeCacheAtStart } from './cache-notice.ts';
 import { openLogFiles } from './log-files.ts';
@@ -262,6 +263,19 @@ export function startApp(saved: StoredState = {}): {
       return files.name;
     },
   });
+  // File ▸ Merge 2 Puzzle Files… (docs/PLAN_FINISHED/MERGE-PUZZLE-FILES-PLAN.md)
+  const merger = new Merger(store, app, {
+    get name() {
+      return files.name;
+    },
+    merged: (outcome) => {
+      // the games the merge set are the engine's: the Play tab takes them,
+      // so its next send keeps them (undo and redo: history.ts)
+      if (outcome.games.length > 0) {
+        void play.reload();
+      }
+    },
+  });
   // the picture caches keep what the document names; after the views, which let go first
   keepPicturesOf(store);
   solver.exportStl = (problem, row) => {
@@ -310,6 +324,9 @@ export function startApp(saved: StoredState = {}): {
       exportGlb: fileExport.glb,
       toShapes: () => {
         openToShapes(store, edits, solver.current);
+      },
+      mergePuzzle: () => {
+        void merger.run();
       },
       convertGrid: () => {
         void imports.convertGrid();

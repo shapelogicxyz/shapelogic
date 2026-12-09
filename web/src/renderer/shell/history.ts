@@ -8,7 +8,8 @@
 // a drag just released is waited for (its group closes first).
 // The mockup had no undo; the original's Edit menu
 // named the steps the same way (so do the Edit menu's items, stage 6:
-// menus.ts runs these handlers).
+// menus.ts runs these handlers). The step itself is the store's
+// (Store.undoRedo: a merge's step holds the Play tab's games it set).
 
 import type { Store } from '../state/store.ts';
 import { onKey } from './keyboard.ts';
@@ -50,10 +51,7 @@ export async function undoRedo(
     return;
   }
   try {
-    const h = await store.engine.call('edit.history');
-    const label = redo ? h.redo[0] : h.undo.at(-1);
-    const r = await store.engine.call(redo ? 'edit.redo' : 'edit.undo');
-    await store.whenRevision(r.revision);
+    const label = await store.undoRedo(redo);
     flash(`${redo ? 'Redone' : 'Undone'}: ${label ?? 'a step'}`);
   } catch (e) {
     reportError(e, redo ? 'Redo' : 'Undo');

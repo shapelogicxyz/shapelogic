@@ -4,7 +4,11 @@
 `renewUid`, `newProblemUid`, `copyDefinition`), `core/shapelogic/model/puzzle.cpp`
 (`Puzzle::addProblem`), `core/shapelogic/io/puzzle_file.cpp` (`readProblem`,
 `giveUids`, `writeProblem`), `core/shapelogic/solve/sliding_search.cpp`
-(`problemKeyOf`), `core/shapelogic/solve/panex_search.cpp` (`fingerprintOf`)
+(`problemKeyOf`), `core/shapelogic/solve/panex_search.cpp` (`fingerprintOf`);
+amended 2026-12-08 (below): shapes have uids too, and shapes and problems
+keep the digests of their last saved states (`Voxel::getUid`, `getHistory`,
+`io/puzzle_file_voxel.cpp` `giveShapeUids`, `Document::save`,
+`app::historyDigest`), for the merge of two files (decision 0058)
 
 ## Context
 The user's "1 to 8 Heart" puzzle has three problems; the first two, "Board 1
@@ -84,3 +88,61 @@ before; decision 0035's lock keeps two solves out of one folder.
   ends, with the problem's name of the moment.
 - **Save As does not give new uids**: a paused solve in the new file would
   lose its saved search unless its folders, often many GB, were copied.
+
+## Amendment: shape uids and saved states (decided 2026-12-08)
+
+docs/PLAN_FINISHED/MERGE-PUZZLE-FILES-PLAN.md (stage L, open point 5): two
+people solve problems of copies of one file, which are later merged. With
+the problem uid the only identity a file carried, a merge had to match
+shapes by content, role, place and name, and could tell only that a part
+differs, never which copy changed it. Every file saved before the files
+record more can never tell, so they record it from now on.
+
+**A shape has a uid** as a problem has: 64 bits, the `uid` attribute of its
+`<voxel>` (16 hex digits), kept through edits, moves, undo and saves and by a
+copy of the file. `Puzzle::addShape` gives a shape without one a random one
+(a new shape, a grid conversion's, an import's, a board the sliding grid
+makes); Duplicate gives the copy a new one (`Document::duplicateShape`). A
+shape read without one gets one made from its place and its element without
+uid and history (`giveShapeUids`, FNV-1a, after the sliding grid's
+conversions on load, which may add boards): the same file opened again
+names its shapes the same. So does a shape whose uid an earlier shape of the
+file has: a version before this one keeps `uid` as an attribute it does not
+know and copies it with Duplicate; that copy's history, the other shape's,
+is dropped. The uid is not in what the list of unsaved changes hashes
+(`io::shapeAttributesText`): a shape removed and made again the same is
+still no change (decision 0057), whatever its new uid.
+
+**A shape and a problem keep the digests of their last saved states**:
+`was="<hex> <hex> …"`, newest first, at most eight (`io::kMaxHistory`; a
+reader takes the first eight and passes over a word that is no digest).
+`Document::save` takes the base of what it writes (decision 0057's
+`ChangeBase`, by places, as every process takes it); each shape and problem
+the base taken at the last save or at open has, whose digest
+(`app::historyDigest`) differs now, gets that earlier digest put first
+(once only: an older equal entry goes). A shape's digest is its attributes
+and cells (neither hotspot nor uid), a problem's its definition, layout and
+stored Solver settings (not its results or game: a solve is no change of
+what the problem is). The histories as last saved are kept by id
+(`Document::savedHistory_`), so an undo or a redo that puts back a part from
+before a save gives it the history the save wrote; a save that fails puts
+the histories back as they were. A later merge reads them (decision 0058
+reads the shape uids today; the histories wait for a three-way merge): B's current
+digest in A's history means only A changed the part since, and the other
+way round; in neither, both did.
+
+**The digests are saved, so they must not change**: the `Hasher` of
+`app/unsaved_changes.cpp` and the texts it hashes are fixed from now on. A
+digest made another way (a new attribute the writer writes of every shape,
+say) is no earlier state of any part, which a merge reads as a change made
+on both sides: the merge then asks, nothing is lost.
+
+Consequences: the original passes over both attributes. Saves compare with
+fixtures `withoutUids`, which strips the shapes' uids as the problems'.
+Neither history is in a digest the document compares, and the change audit
+(`tests/unit/app/test_change_audit.cpp`, `sameSaved`) leaves `was` aside as
+it leaves the hotspot: only a save writes it. A problem's definition names
+its shapes by their places, so a shape moved in its list changes the digest
+of each problem that uses a shape after it; a shape's names its pictures by
+their ids in the file. The command line's saves (`--save`) write what the puzzle holds
+and add no history (as do the Python module's): only the document records it.

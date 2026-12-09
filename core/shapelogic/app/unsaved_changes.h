@@ -59,6 +59,9 @@ using Id = std::uint64_t;
 
 /// What an entry of the list is about.
 enum class ChangeKind : std::uint8_t {
+  /// A file merged in (Document::applyMerge): heads the lines of the
+  /// solutions it brought that the saved file does not have.
+  Merge,
   Solutions,         ///< solutions the saved file does not have
   Solve,             ///< what a solve found beside them: its state and counts
   /// A solve that runs; a paused search and what carries it on; a saved
@@ -363,6 +366,10 @@ struct ChangeBase {
   std::uint64_t tray = 0;   ///< io::trayText; 0 without a tray
   std::string trayWords;    ///< "10 by 8, tilt 1/2": what the list says of it
   std::uint64_t rest = 0;   ///< io::restText
+  /// The problems' definitions hashed with their uids, as a base of a
+  /// rescue copy written before version 4 has them, and compared so; a
+  /// base made since leaves the uid out (io::kProblemUid).
+  bool uidInDefinitions = false;
 
   bool operator==(const ChangeBase&) const = default;
 };
@@ -407,10 +414,13 @@ struct ProblemNow {
 /// and else only where `was` has it and names as many solutions by other
 /// ids. Reads the problem alone and what no solve writes of the puzzle, so
 /// it may be called while the problem's solve does not write it
-/// (Document::readProblem).
+/// (Document::readProblem). The definition is hashed without the uid,
+/// which the user never sees, unless `withUid` (an older base's way:
+/// ChangeBase::uidInDefinitions).
 [[nodiscard]] ProblemNow problemNow(const Puzzle& puzzle, const Problem& problem,
                                     unsigned int index, const ChangeIds& names,
-                                    const ResultsBase* was, bool forBase = false);
+                                    const ResultsBase* was, bool forBase = false,
+                                    bool withUid = false);
 
 /// The document as it is now: the base it would have, and each problem's
 /// new solutions.
@@ -446,6 +456,18 @@ using ProblemReader =
 
 /// The base of a puzzle no solve is writing.
 [[nodiscard]] ChangeBase changeBaseOf(const Puzzle& puzzle, const ChangeIds& ids);
+
+/// What a saved state of a shape or a problem is remembered by in the file
+/// (`was`: Voxel::getHistory, Problem::getHistory, kept by Document::save):
+/// of a shape, its attributes and cells (ShapeBase: neither its hotspot nor
+/// its uid); of a problem, its definition, layout and stored Solver
+/// settings (ProblemBase: not its results or game), taken from a base by
+/// places (changeBaseOf), as every process takes it. Saved in files, so
+/// the hashes and the texts they hash must not change: a digest made
+/// another way is no earlier state of any part, which a merge then reads as
+/// a change made on both sides.
+[[nodiscard]] std::uint64_t historyDigest(const ShapeBase& shape);
+[[nodiscard]] std::uint64_t historyDigest(const ProblemBase& problem);
 
 /// A problem's live game, for the comparison: its text's hash, its count of
 /// moves and the move shown (-1 each when not known).
@@ -539,6 +561,29 @@ struct SearchesMade {
   bool redo = false;
 };
 
+/// The solutions a merge brought to a problem (Document::applyMerge's
+/// step, or a rescue copy's base): the file merged in (its name) and their
+/// ids in the problem, sorted.
+struct MergedIds {
+  std::string from;
+  std::vector<Id> ids;
+  bool operator==(const MergedIds&) const = default;
+};
+
+/// The solutions a merge brought (Document::applyMerge) that a problem
+/// still has and the base does not (isNewSolution): the file merged in
+/// (its name) and how many.
+struct MergedSolutions {
+  std::string from;
+  std::uint64_t count = 0;
+  bool operator==(const MergedSolutions&) const = default;
+};
+
+/// Whether a solution is one the base's results `was` do not have: above
+/// its mark, or one it names as found since (a rescue copy's base). All are
+/// of a problem the base does not have (null).
+[[nodiscard]] bool isNewSolution(const ResultsBase* was, std::uint64_t id);
+
 /// What the comparison takes beside the two states.
 struct ChangeContext {
   /// The live games and the file's, by problem id (Document's play_ and
@@ -558,6 +603,10 @@ struct ChangeContext {
   SearchNamedReader onDiskNamed;
   /// What the document's own solves saved, by problem id; null: nothing.
   const std::map<Id, SearchesMade>* searches = nullptr;
+  /// The solutions merges brought, by problem id, the oldest merge first:
+  /// told "merged from <file>" instead of "found", under one line per file
+  /// (ChangeKind::Merge). Null: none.
+  const std::map<Id, std::vector<MergedSolutions>>* merged = nullptr;
   /// Whether a file holds the base (not a new puzzle, an import, a
   /// conversion or a paused solve file opened): only a saved file can carry
   /// a paused search on.
@@ -577,8 +626,15 @@ struct ChangeContext {
 // ---- the base a rescue copy carries -------------------------------------------------
 
 /// The version of the text changeBaseText writes. A digest made another
-/// way is another version: a text of a version not this one is refused.
-inline constexpr unsigned int kChangeBaseVersion = 2;
+/// way is another version: a text of a version not this one is refused,
+/// but for kOldestChangeBaseVersion.
+inline constexpr unsigned int kChangeBaseVersion = 4;
+/// The oldest version still read: version 3 is version 4 with the
+/// problems' definitions hashed with their uids
+/// (ChangeBase::uidInDefinitions), and version 2 is version 3 without the
+/// solutions merges brought (ChangeCarried::merged), read as one with no
+/// merge, so a rescue copy written before merges keeps its list.
+inline constexpr unsigned int kOldestChangeBaseVersion = 2;
 /// The longest text changeBaseText answers; a longer one is none.
 inline constexpr std::size_t kMaxChangeBaseBytes = std::size_t{1} << 20;
 /// The most runs of new solutions a problem's are written as; with more,
@@ -592,6 +648,10 @@ struct ChangeCarried {
   ChangeOrigin origin = ChangeOrigin::Opened;
   std::map<Id, FileGame> file;
   std::map<Id, std::int32_t> edits;
+  /// The solutions merges brought, by problem, the oldest merge first: the
+  /// copy's list tells them "merged from" as the document's did (version
+  /// 3). Those the copy no longer has are left out.
+  std::map<Id, std::vector<MergedIds>> merged;
 };
 
 /// The base and what goes with it as text, for a rescue copy of the puzzle
@@ -611,8 +671,9 @@ struct ChangeCarried {
 /// (`copy`, `ids`), keyed by its ids: a part the copy no longer has gets an
 /// id of `newId`, which the document never gave. A problem's new solutions
 /// are known again by their places (ResultsBase::added). None when the text
-/// is not one of this version, is cut short, or does not fit the copy (its
-/// parts, cells, solutions or places): the changes are then not known.
+/// is not one of this version (or kOldestChangeBaseVersion), is cut short,
+/// or does not fit the copy (its parts, cells, solutions or places): the
+/// changes are then not known.
 /// No solve may write the copy's problems.
 [[nodiscard]] std::optional<std::pair<ChangeBase, ChangeCarried>> changeBaseFromText(
     std::string_view text, const Puzzle& copy, const ChangeIds& ids,

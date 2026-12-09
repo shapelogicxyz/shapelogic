@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <random>
 
 namespace sl {
 
@@ -37,6 +38,16 @@ Voxel::Voxel(unsigned int x, unsigned int y, unsigned int z, GridType gt, VoxelT
 Voxel::Voxel(const Voxel&) = default;
 
 Voxel::~Voxel() = default;
+
+void Voxel::renewUid() {
+  // 64 random bits; never 0, which is no uid
+  std::random_device rd;
+  std::uint64_t uid = 0;
+  while (uid == 0) {
+    uid = (static_cast<std::uint64_t>(rd()) << 32) ^ rd();
+  }
+  uid_ = uid;
+}
 
 unsigned int Voxel::getBiggestDimension() const {
   if (sx_ > sy_) {
@@ -309,6 +320,24 @@ unsigned int Voxel::countState(int state) const {
     }
   }
   return n;
+}
+
+bool Voxel::remapColors(std::span<const unsigned int> map) {
+  // (an empty cell has no color: set())
+  for (unsigned int i = 0; i < voxels_; i++) {
+    const unsigned int color = getColor(i);
+    if (color != 0 && (color - 1 >= map.size() || map[color - 1] >= 63)) {
+      return false;
+    }
+  }
+  const BatchEdit batch(*this);
+  for (unsigned int i = 0; i < voxels_; i++) {
+    const unsigned int color = getColor(i);
+    if (color != 0 && map[color - 1] + 1 != color) {
+      setColor(i, map[color - 1] + 1);
+    }
+  }
+  return true;
 }
 
 void Voxel::translate(int dx, int dy, int dz, VoxelType filler) {

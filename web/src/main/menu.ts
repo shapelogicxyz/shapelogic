@@ -159,6 +159,7 @@ export function menuTemplate(s: MenuState, h: MenuHost): MenuItemConstructorOpti
       SEP,
       item('save', 'Save', { cmd: 'save' }, doc, 'save'),
       item('saveAs', 'Save As…', { cmd: 'saveAs' }, doc, 'saveAs'),
+      item('mergePuzzle', 'Merge 2 Puzzle Files…', { cmd: 'mergePuzzle' }, doc && !s.solving),
       SEP,
       {
         id: 'import',

@@ -224,3 +224,40 @@ TEST_CASE("sliding: a piece that changes shape loses its start and goal", "[slid
   CHECK(stampAt(&f.puz.getShape(0), &f.puz.getProblem(0).editSlideMarks(), 0, 0, 0, false) == static_cast<unsigned int>(-1));
   CHECK(stampAt(&f.puz.getShape(0), &f.puz.getProblem(0).editSlideMarks(), 2, 2, 0, true) == static_cast<unsigned int>(-1));
 }
+
+// A problem taken into another puzzle (a merge of two files) names that
+// puzzle's shapes.
+TEST_CASE("slide marks: remap names the pieces by another list's places", "[sliding][merge]") {
+  SlideMarks m;
+  m.set(0, false, 2);  // shape 1 starts on cell 0
+  m.set(3, false, 3);  // shape 2 on cell 3
+  m.set(4, true, 2);   // shape 1 ends on cell 4
+  const SlideMarks before = m;
+
+  // shape 0 is not marked: it needs no place
+  const std::vector<unsigned int> map = {0xFFFFFFFF, 6, 1};
+  REQUIRE(m.remap(map));
+  CHECK(m.get(0, false) == 7);
+  CHECK(m.get(3, false) == 2);
+  CHECK(m.get(4, true) == 7);
+  CHECK(m.get(1, false) == 0);
+  CHECK(m.get(0, true) == 0);
+
+  // a marked shape without a place, a map too short, a place no mark can
+  // name: refused, nothing changed
+  for (const std::vector<unsigned int>& bad :
+       {std::vector<unsigned int>{0, 0xFFFFFFFF, 1}, std::vector<unsigned int>{0, 1},
+        std::vector<unsigned int>{0, 1, SlideMarks::kMaxMark}}) {
+    SlideMarks copy = before;
+    CHECK_FALSE(copy.remap(bad));
+    CHECK(copy == before);
+  }
+  // the last place a mark can name
+  SlideMarks last = before;
+  REQUIRE(last.remap(std::vector<unsigned int>{0, SlideMarks::kMaxMark - 1, 1}));
+  CHECK(last.get(0, false) == SlideMarks::kMaxMark);
+  // no marks: any map does
+  SlideMarks none;
+  CHECK(none.remap(std::vector<unsigned int>{}));
+  CHECK(none.empty());
+}

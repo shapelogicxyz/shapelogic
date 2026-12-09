@@ -19,6 +19,8 @@
 #include <span>
 #include <sstream>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace sl::io::detail {
 
@@ -158,6 +160,65 @@ void readSlideMarks(const XmlElement& e, Problem& prob) {
 
 }  // namespace
 
+namespace {
+
+// One number mixed into an FNV-1a hash, byte by byte.
+void mixUid(std::uint64_t& h, std::uint64_t v) {
+  for (int b = 0; b < 8; b++) {
+    h ^= (v >> (8 * b)) & 0xFF;
+    h *= 1099511628211ULL;
+  }
+}
+
+// A problem's definition as giveUids hashes it: its element without its
+// uid and without what a solve left.
+std::string definitionForUid(const Puzzle& puzzle, const Problem& prob) {
+  Problem def = prob.copyDefinition();
+  ProblemFileAccess::uid(def) = 0;
+  XmlWriter xml;
+  writeProblem(xml, puzzle, def, def.getPlayState());
+  return xml.str();
+}
+
+// FNV-1a over the place, the definition and the uid it had.
+std::uint64_t placeUidOf(unsigned int place, std::uint64_t uid, const std::string& text) {
+  std::uint64_t h = 14695981039346656037ULL;
+  mixUid(h, place);
+  mixUid(h, uid);
+  for (const char ch : text) {
+    mixUid(h, static_cast<unsigned char>(ch));
+  }
+  return h;
+}
+
+}  // namespace
+
+bool uidIsPlaceMade(const Puzzle& puzzle, unsigned int place) {
+  const Problem& prob = puzzle.getProblem(place);
+  const std::uint64_t uid = prob.getUid();
+  if (uid == 0) {
+    return false;
+  }
+  const auto made = [&](const Problem& of) {
+    std::uint64_t h = placeUidOf(place, 0, definitionForUid(puzzle, of));
+    while (h == 0) {
+      mixUid(h, h);
+    }
+    return h;
+  };
+  if (uid == made(prob)) {
+    return true;
+  }
+  // (the app stores the Solver settings once the user sets one: a file
+  // without uids had none of them yet)
+  if (prob.getSolverOptions().empty()) {
+    return false;
+  }
+  Problem bare = prob.copyDefinition();
+  bare.setSolverOptions({});
+  return uid == made(bare);
+}
+
 void giveUids(Puzzle& puzzle) {
   using A = ProblemFileAccess;
   std::set<std::uint64_t> seen;
@@ -168,30 +229,14 @@ void giveUids(Puzzle& puzzle) {
     if (uid != 0 && seen.insert(uid).second) {
       continue;
     }
-    Problem def = prob.copyDefinition();
-    A::uid(def) = 0;
-    XmlWriter xml;
-    writeProblem(xml, puzzle, def, def.getPlayState());
-    const std::string text = xml.str();
+    const std::string text = definitionForUid(puzzle, prob);
     if (uid == 0 && prob.getSolveState() == ProblemState::Solving &&
         legacy.insert(text).second) {
       continue;
     }
-    // FNV-1a over the place, the definition and the uid it had
-    std::uint64_t h = 14695981039346656037ULL;
-    const auto mix = [&h](std::uint64_t v) {
-      for (int b = 0; b < 8; b++) {
-        h ^= (v >> (8 * b)) & 0xFF;
-        h *= 1099511628211ULL;
-      }
-    };
-    mix(i);
-    mix(uid);
-    for (const char ch : text) {
-      mix(static_cast<unsigned char>(ch));
-    }
+    std::uint64_t h = placeUidOf(i, uid, text);
     while (h == 0 || seen.contains(h)) {
-      mix(h);
+      mixUid(h, h);
     }
     A::uid(prob) = h;
     seen.insert(h);
@@ -204,19 +249,15 @@ Problem readProblem(const XmlElement& e, const Puzzle& puzzle) {
   prob.setName(e.attribute("name"));
 
   Keeper keep(prob.preserved());
-  keep.attributes(e, {"name", "uid", "state", "assemblies", "solutions", "time", "timeMs",
+  keep.attributes(e, {"name", "uid", "was", "state", "assemblies", "solutions", "time", "timeMs",
                       "searched", "searchDepth", "triedApart", "slideGrid", "slideLevelMs",
                       "maxHoles"});
 
   // 16 hex digits; anything else is no uid, which giveUids settles
-  std::string str = e.attribute("uid");
-  if (str.size() == 16 && std::ranges::all_of(str, [](char ch) {
-        return (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f');
-      })) {
-    A::uid(prob) = std::stoull(str, nullptr, 16);
-  }
+  A::uid(prob) = readUid(e.attribute("uid"));
+  prob.setHistory(readHistory(e.attribute("was")));
 
-  str = e.attribute("maxHoles");
+  std::string str = e.attribute("maxHoles");
   if (!str.empty()) {
     A::maxHoles(prob) = asUnsigned(atoiOf(str));
   }
@@ -632,15 +673,14 @@ void writeProblem(XmlWriter& xml, const Puzzle& puzzle, const Problem& prob,
 
   xml.newTag("problem");
 
-  if (definition) {
-    if (!prob.getName().empty()) {
-      xml.newAttrib("name", prob.getName());
-    }
-    if (prob.getUid() != 0) {
-      char uid[17];
-      std::snprintf(uid, sizeof(uid), "%016llx", static_cast<unsigned long long>(prob.getUid()));
-      xml.newAttrib("uid", uid);
-    }
+  if (definition && !prob.getName().empty()) {
+    xml.newAttrib("name", prob.getName());
+  }
+  if ((parts & kProblemUid) != 0 && prob.getUid() != 0) {
+    xml.newAttrib("uid", uidText(prob.getUid()));
+  }
+  if ((parts & kProblemHistory) != 0 && !prob.getHistory().empty()) {
+    xml.newAttrib("was", historyText(prob.getHistory()));
   }
 
   if (counts) {
@@ -753,11 +793,36 @@ void writeProblem(XmlWriter& xml, const Puzzle& puzzle, const Problem& prob,
   if (definition) {
     writeKept(xml, kept, kSlotBitmap);
     xml.newTag("bitmap");
-    for (const std::uint32_t c : prob.getColorConstraints()) {
-      xml.newTag("pair");
-      xml.newAttrib("piece", placeName(colorNames, c >> 16));
-      xml.newAttrib("result", placeName(colorNames, c & 0xFFFF));
-      xml.endTag("pair");
+    if (colorNames == nullptr) {
+      for (const std::uint32_t c : prob.getColorConstraints()) {
+        xml.newTag("pair");
+        xml.newAttrib("piece", placeName(colorNames, c >> 16));
+        xml.newAttrib("result", placeName(colorNames, c & 0xFFFF));
+        xml.endTag("pair");
+      }
+    } else {
+      // Under names the rules are a set of names, written in the names'
+      // order: the same rules give one text wherever the colors stand in
+      // their list. (The document's ids rise with the places, so its texts
+      // are in the places' order as before.) A place the names do not reach
+      // goes after those they name.
+      using Name = std::pair<bool, std::uint64_t>;
+      const auto name = [colorNames](std::uint32_t place) {
+        return place < colorNames->size() ? Name{false, (*colorNames)[place]}
+                                          : Name{true, place};
+      };
+      std::vector<std::pair<std::pair<Name, Name>, std::uint32_t>> rules;
+      rules.reserve(prob.getColorConstraints().size());
+      for (const std::uint32_t c : prob.getColorConstraints()) {
+        rules.push_back({{name(c >> 16), name(c & 0xFFFF)}, c});
+      }
+      std::sort(rules.begin(), rules.end());
+      for (const auto& [named, c] : rules) {
+        xml.newTag("pair");
+        xml.newAttrib("piece", placeName(colorNames, c >> 16));
+        xml.newAttrib("result", placeName(colorNames, c & 0xFFFF));
+        xml.endTag("pair");
+      }
     }
     xml.endTag("bitmap");
 

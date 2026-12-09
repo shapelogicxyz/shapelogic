@@ -12,9 +12,12 @@
 // search, the same command carries it on).
 // Ported from src/burrTxt.cpp and src/burrTxt2.cpp of the original.
 #include "dot_level.h"
+#include "merge_report.h"
 #include "options.h"
 #include "text_print.h"
 
+#include "shapelogic/app/document.h"
+#include "shapelogic/app/merge.h"
 #include "shapelogic/app/solve_setup.h"
 #include "shapelogic/base/file_lock.h"
 #include "shapelogic/base/solve_state.h"
@@ -2135,6 +2138,147 @@ int saveMode(const Options& o, sl::Puzzle& puzzle) {
   return exitCode;
 }
 
+// --merge: the list of what differs between the file (A) and B, the dry
+// run of a merge of B into A with the choices the options make, and with
+// --out the merge itself, written there. A and B are only read.
+int mergeMode(const Options& o) {
+  namespace fs = std::filesystem;
+  // never onto either input: the same file by its path, or by what it is
+  if (o.mergeOut != nullptr) {
+    // (a path that cannot be made canonical, an input in a folder that
+    // cannot be read, is compared by neither: reading it says why)
+    std::error_code outError;
+    const fs::path out = fs::weakly_canonical(o.mergeOut, outError);
+    for (const char* input : {o.file, o.mergeFrom}) {
+      std::error_code inError;
+      std::error_code sameError;
+      const fs::path in = fs::weakly_canonical(input, inError);
+      if ((!outError && !inError && out == in) || fs::equivalent(o.mergeOut, input, sameError)) {
+        std::fprintf(stderr,
+                     "shapelogic_cli: --out names \"%s\", which is merged: the inputs are only "
+                     "read, so write the merged puzzle to another file\n",
+                     input);
+        return kExitUsage;
+      }
+    }
+  }
+  const auto open = [](const char* path) -> std::optional<sl::app::Document> {
+    sl::Result<sl::app::Document> d = sl::app::Document::open(path);
+    if (!d) {
+      std::fprintf(stderr, "shapelogic_cli: could not read \"%s\": %s\n", path,
+                   d.error().message.c_str());
+      return std::nullopt;
+    }
+    return std::move(*d);
+  };
+  std::optional<sl::app::Document> a = open(o.file);
+  if (!a) {
+    return kExitUsage;
+  }
+  std::optional<sl::app::Document> b = open(o.mergeFrom);
+  if (!b) {
+    return kExitUsage;
+  }
+  const std::string nameA = fs::path(o.file).filename().string();
+  const std::string nameB = fs::path(o.mergeFrom).filename().string();
+  sl::Result<sl::app::MergePlan> plan = sl::app::mergePlan(*a, *b, nameB);
+  if (!plan) {
+    std::fprintf(stderr, "shapelogic_cli: %s\n", plan.error().message.c_str());
+    return kExitError;
+  }
+  if (plan->refusal) {
+    if (o.json) {
+      std::fputs(sl::cli::mergeReportJson(*plan, nullptr, nullptr).c_str(), stdout);
+    }
+    std::fprintf(stderr, "shapelogic_cli: %s\n", plan->refusal->c_str());
+    return kExitError;
+  }
+
+  // the choices: the defaults, B's version of what differs with --prefer
+  // b, and --solutions for the solutions of the problems both have
+  using sl::app::MergeChoice;
+  sl::app::MergeChoices choices;
+  choices.keepUnrecognizedA = o.keepUnrecognizedA;
+  choices.keepUnrecognizedB = o.keepUnrecognizedB;
+  const auto allows = [](const sl::app::MergeItem& item, MergeChoice c) {
+    return std::ranges::find(item.choices, c) != item.choices.end();
+  };
+  for (const sl::app::MergeItem& item : plan->items) {
+    if (item.section == sl::app::MergeSection::Solutions) {
+      if (o.mergeSolutions != nullptr) {
+        // of a problem whose solutions only B has: added (union, b) or
+        // left out (a)
+        const std::string_view s = o.mergeSolutions;
+        const MergeChoice c = s == "a" ? MergeChoice::KeepA
+                              : s == "b" ? MergeChoice::TakeB
+                                         : MergeChoice::Union;
+        const MergeChoice onlyB = s == "a" ? MergeChoice::Skip : MergeChoice::Add;
+        if (allows(item, c)) {
+          choices.byItem[item.key] = c;
+        } else if (allows(item, onlyB)) {
+          choices.byItem[item.key] = onlyB;
+        }
+      }
+    } else if (o.preferB && item.status == sl::app::MergeStatus::Different &&
+               allows(item, MergeChoice::TakeB)) {
+      choices.byItem[item.key] = MergeChoice::TakeB;
+    }
+  }
+  sl::Result<sl::app::MergePreview> preview = sl::app::mergePreview(*plan, choices);
+  if (!preview) {
+    std::fprintf(stderr, "shapelogic_cli: %s\n", preview.error().message.c_str());
+    return kExitError;
+  }
+  if (o.mergeOut == nullptr) {
+    std::fputs((o.json ? sl::cli::mergeReportJson(*plan, &*preview, nullptr)
+                       : sl::cli::mergeReportText(*plan, *preview, nameA, choices, o.showUnrecognized))
+                   .c_str(),
+               stdout);
+    return kExitOk;
+  }
+
+  // every choice there is to make, as the dry run resolved it (what a
+  // taken item needs comes with it): the merge refuses one the needs
+  // overrule
+  sl::app::MergeChoices resolved;
+  // a new file: the parts' uids made one even where nothing else changes
+  resolved.reconcileAlone = true;
+  resolved.keepUnrecognizedA = choices.keepUnrecognizedA;
+  resolved.keepUnrecognizedB = choices.keepUnrecognizedB;
+  for (const sl::app::MergeItem& item : plan->items) {
+    if (!item.choices.empty()) {
+      resolved.byItem[item.key] = preview->resolved.at(item.key);
+    }
+  }
+  sl::Result<sl::app::MergeOutcome> done = a->applyMerge(*b, *plan, resolved);
+  if (!done) {
+    std::fprintf(stderr, "shapelogic_cli: the merge was refused: %s\n",
+                 done.error().message.c_str());
+    return kExitError;
+  }
+  if (const sl::Result<void> saved = a->save(o.mergeOut); !saved) {
+    std::fprintf(stderr, "shapelogic_cli: could not write \"%s\": %s\n", o.mergeOut,
+                 saved.error().message.c_str());
+    return kExitError;
+  }
+  if (o.json) {
+    std::fputs(sl::cli::mergeReportJson(*plan, &*preview, &*done).c_str(), stdout);
+    return kExitOk;
+  }
+  std::string text = sl::cli::mergeReportText(*plan, *preview, nameA, choices, o.showUnrecognized);
+  for (const std::string& note : done->notes) {
+    text += note + "\n";
+  }
+  if (done->notMerged != 0) {
+    text += std::to_string(done->notMerged) + " solution" + (done->notMerged == 1 ? "" : "s") +
+            " of " + nameB + " could not be placed on this puzzle's pieces and " +
+            (done->notMerged == 1 ? "was" : "were") + " left out.\n";
+  }
+  text += "Written to " + fs::path(o.mergeOut).filename().string() + ".\n";
+  std::fputs(text.c_str(), stdout);
+  return kExitOk;
+}
+
 // Everything main does: the arguments, the puzzle file, the mode they ask for.
 int run(int argc, char** argv) {
   Options o;
@@ -2147,6 +2291,9 @@ int run(int argc, char** argv) {
   }
   // a slide search reads many level files at once
   (void)sl::raiseOpenFileLimit(4096);
+  if (o.mergeFrom != nullptr) {
+    return mergeMode(o);
+  }
 
   sl::Result<sl::Puzzle> loaded = sl::io::loadPuzzle(o.file);
   if (!loaded) {

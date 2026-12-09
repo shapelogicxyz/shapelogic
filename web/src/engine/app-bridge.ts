@@ -29,6 +29,8 @@ export type AppCommand =
   | { cmd: 'openPath'; path: string }
   | { cmd: 'save' }
   | { cmd: 'saveAs' }
+  /** File ▸ Merge 2 Puzzle Files…: another puzzle file merged into this one (shell/merge.ts). */
+  | { cmd: 'mergePuzzle' }
   | { cmd: 'importPaused' }
   | { cmd: 'exportPaused' }
   /** File ▸ Import ▸ PuzzleSolver3D, Puzzlecad; File ▸ Export ▸ Puzzlecad (deferred part 6). */
@@ -917,6 +919,7 @@ const COMMANDS = {
   openPath: true,
   save: true,
   saveAs: true,
+  mergePuzzle: true,
   importPaused: true,
   exportPaused: true,
   importPs3d: true,

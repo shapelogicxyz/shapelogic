@@ -14,6 +14,7 @@
 #include "rpc.h"
 
 #include "shapelogic/app/document.h"
+#include "shapelogic/app/merge.h"
 #include "shapelogic/app/sliding_edits.h"
 #include "shapelogic/app/tilt_fit.h"
 #include "shapelogic/base/solve_state.h"
@@ -203,6 +204,7 @@ constexpr bool named(mesh::StlParameterType t) {
 constexpr bool named(app::ChangeKind k) {
   using K = app::ChangeKind;
   switch (k) {
+    case K::Merge:
     case K::Solutions:
     case K::Solve:
     case K::Search:
@@ -270,6 +272,53 @@ constexpr bool named(app::TiltState s) {
   return false;
 }
 
+constexpr bool named(app::MergeSection s) {
+  switch (s) {
+    case app::MergeSection::Shapes:
+    case app::MergeSection::Colors:
+    case app::MergeSection::Pictures:
+    case app::MergeSection::Problems:
+    case app::MergeSection::Solutions:
+    case app::MergeSection::Games:
+    case app::MergeSection::Notes:
+    case app::MergeSection::Settings:
+    case app::MergeSection::PausedSolves:
+    case app::MergeSection::RodSets:
+    case app::MergeSection::Other: return true;
+  }
+  return false;
+}
+constexpr bool named(app::MergeStatus s) {
+  switch (s) {
+    case app::MergeStatus::OnlyA:
+    case app::MergeStatus::OnlyB:
+    case app::MergeStatus::Equal:
+    case app::MergeStatus::Different: return true;
+  }
+  return false;
+}
+constexpr bool named(app::MergeChoice c) {
+  switch (c) {
+    case app::MergeChoice::KeepA:
+    case app::MergeChoice::TakeB:
+    case app::MergeChoice::KeepBoth:
+    case app::MergeChoice::Union:
+    case app::MergeChoice::Join:
+    case app::MergeChoice::Add:
+    case app::MergeChoice::Skip: return true;
+  }
+  return false;
+}
+
+// The engine's name of each value is the core's (app::toString), which the
+// command line's --merge --json writes: the two speak the API's names.
+template <class E>
+void namedAsTheCore(const Names<E>& table) {
+  for (const auto& [name, value] : table) {
+    CHECK(app::toString(value) == name);
+  }
+}
+
 // Every value of E (an enum of one byte) has a name in its table, and the
 // table names nothing else.
 template <class E>
@@ -325,6 +374,9 @@ TEST_CASE("api tables: every Names table is the schema's enum", "[engine][api]")
        namesOf(analyseWhichNames())},
       {"export.json#/$defs/StlParameter/properties/type", namesOf(stlParameterTypeNames())},
       {"types.json#/$defs/Axes/items", namesOf(axisNames())},
+      {"merge.json#/$defs/MergeSection", namesOf(mergeSectionNames())},
+      {"merge.json#/$defs/MergeStatus", namesOf(mergeStatusNames())},
+      {"merge.json#/$defs/MergeChoice", namesOf(mergeChoiceNames())},
   };
   for (const EnumRow& row : rows) {
     INFO(row.where);
@@ -400,6 +452,12 @@ TEST_CASE("api tables: every value the engine writes by name has one", "[engine]
   everyValueNamed(changeSeverityNames());
   everyValueNamed(changeOriginNames());
   everyValueNamed(tiltStateNames());
+  everyValueNamed(mergeSectionNames());
+  everyValueNamed(mergeStatusNames());
+  everyValueNamed(mergeChoiceNames());
+  namedAsTheCore(mergeSectionNames());
+  namedAsTheCore(mergeStatusNames());
+  namedAsTheCore(mergeChoiceNames());
   // the grids' names are GridTraits' rows, one a kind (grid_traits.h)
   CHECK(gridNames().size() == static_cast<std::size_t>(kNumGridKinds));
 }

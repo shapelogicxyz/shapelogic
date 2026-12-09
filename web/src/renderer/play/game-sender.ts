@@ -117,6 +117,40 @@ export class GameSender {
     }
   }
 
+  /**
+   * The engine's games read again (document.playStates) after a step that
+   * set some of them (a merge, its undo or redo: the merge plan's stage 8):
+   * the problems of `problems` whose game is not the one the page knows the
+   * engine holds or will hold, now known as the engine's, any game of theirs
+   * waiting dropped (the engine's game stands), and taken out of the round
+   * under way: a flush that gave up before the step leaves the rest of its
+   * round to go after it, which must not send the page's old game over the
+   * one the step set (the engine takes it: its revision is still in range).
+   * The others keep what waits.
+   */
+  reread(games: ReadonlyMap<string, PlayGame>, problems: readonly string[]): string[] {
+    const changed: string[] = [];
+    for (const problem of problems) {
+      const game = games.get(problem) ?? null;
+      const held = this.sending.has(problem)
+        ? (this.sending.get(problem) ?? null)
+        : (this.known.get(problem) ?? null);
+      if (sameGame(held, game)) {
+        continue;
+      }
+      changed.push(problem);
+      this.known.set(problem, game);
+      this.waiting.delete(problem);
+      // (one in flight now was sent before the step, which the engine sets
+      // after it; its answer must not make it the known game)
+      this.sending.delete(problem);
+    }
+    if (this.waiting.size === 0) {
+      this.cancel();
+    }
+    return changed;
+  }
+
   /** Games are waiting or being sent. */
   get busy(): boolean {
     return this.waiting.size > 0 || this.inFlight !== null;
@@ -194,6 +228,10 @@ export class GameSender {
         if (epoch !== this.epoch) {
           return;
         }
+        if (!sending.has(problem)) {
+          // read again from the engine since the round began (reread): the engine's stands
+          continue;
+        }
         if (this.waiting.has(problem)) {
           // a newer game of this problem came while the round ran: it goes instead
           sending.delete(problem);
@@ -206,7 +244,7 @@ export class GameSender {
         }
         try {
           await this.link.send(problem, revision, game);
-          if (epoch === this.epoch) {
+          if (epoch === this.epoch && sending.has(problem)) {
             this.known.set(problem, game);
           }
         } catch (e) {

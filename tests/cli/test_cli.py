@@ -84,7 +84,8 @@ def check(name: str, cond: bool, detail: str = "") -> None:
 
 def test_help_and_mistakes() -> None:
     r = run("-h")
-    check("help", r.returncode == 0 and r.stdout.startswith("shapelogic_cli [options] file"), r.stdout[:80])
+    check("help", r.returncode == 0 and r.stdout.startswith("shapelogic_cli [options] file") and
+          "--merge B.xmpuzzle [--out C.xmpuzzle]" in r.stdout, r.stdout[:80])
     check("help brick", "brick puzzles:" in run("-h", "brick").stdout)
     r = run("--help", "slider")
     check("help sliding", "sliding puzzles:" in r.stdout and "--nested-slides" in r.stdout and
@@ -1564,6 +1565,225 @@ def test_tilted() -> None:
         r = run("--save", out, "--restart", "-d", "-q", tp)
         check("--save -d of a tilted puzzle is refused",
               r.returncode == 2 and "nothing to take apart" in r.stdout, r.stdout + r.stderr)
+
+
+MERGE = ROOT / "tests" / "data" / "merge"
+
+
+def puzzle_xml(path: Path) -> str:
+    """A puzzle file's XML (gzip or plain)."""
+    import gzip
+    data = path.read_bytes()
+    return gzip.decompress(data).decode() if data[:2] == b"\x1f\x8b" else data.decode()
+
+
+def saved_solutions(path: Path) -> dict[str, int]:
+    """Each problem's saved solutions, by name."""
+    import re
+    problems = re.findall(r'<problem name="([^"]*)"(.*?)</problem>', puzzle_xml(path), re.S)
+    return {name: body.count("<solution") - body.count("<solutions") for name, body in problems}
+
+
+def merge_api_errors(value: object, name: str) -> list[str]:
+    """What in value does not fit merge.json's $defs/<name>, the engine's
+    API (api/merge.json): --merge --json writes the API's JSON."""
+    sys.path.insert(0, str(ROOT / "api"))
+    from apischema import Api  # noqa: PLC0415
+    api = Api()
+    schema, file = api.resolve(f"merge.json#/$defs/{name}", "merge.json")
+    return api.errors(value, schema, file)
+
+
+def test_merge() -> None:
+    """--merge (docs/PLAN_FINISHED/MERGE-PUZZLE-FILES-PLAN.md, stage 5) on the
+    pairs of tests/data/merge: the dry run's report, the merge written and
+    read again, --prefer, --solutions, --json, the refusals, and the merge
+    made twice."""
+    cube_a, cube_b = MERGE / "cube_a.xmpuzzle", MERGE / "cube_b.xmpuzzle"
+    out = own_folder() / "merged.xmpuzzle"
+
+    # the dry run: the report, and nothing written
+    r = run("--merge", cube_b, cube_a)
+    check("merge dry run", r.returncode == 0 and not out.exists(), r.stdout + r.stderr)
+    for line in ("Merge \u201ccube_b.xmpuzzle\u201d into \u201ccube_a.xmpuzzle\u201d",
+                 "  different  Shape \u201cCage\u201d: renamed: \u201cCage\u201d here, \u201cBox\u201d there "
+                 "-> keepA [or takeB, keepBoth]",
+                 "    onlyB      [solutions] Problem \u201cPelikan 2\u201d: here none, there 1; solved there, "
+                 "not here -> add [or skip]",
+                 "  onlyB      Problem \u201cPelikan grouped\u201d: 7 pieces, no solutions -> add [or skip]",
+                 "Adds 1 problem, 1 solution; leaves 1 difference as it is."):
+        check(f"merge report: {line}", line in r.stdout.splitlines(), r.stdout)
+    r = run("--merge", MERGE / "slide_b.xmpuzzle", MERGE / "slide_a.xmpuzzle")
+    check("merge report sliding",
+          r.returncode == 0 and "    onlyB      [games] Problem \u201cBoard 2\u201d: there 3 moves -> add [or skip]"
+          in r.stdout.splitlines() and r.stdout.endswith("\nAdds 1 solution, 1 game.\n"), r.stdout + r.stderr)
+    r = run("--merge", MERGE / "stack_b.xmpuzzle", MERGE / "stack_a.xmpuzzle")
+    check("merge report stacking",
+          r.returncode == 0 and "  onlyB      Rod set \u201cTwo rods\u201d: 3 rods -> add [or skip]"
+          in r.stdout.splitlines() and r.stdout.endswith("\nAdds 1 rod set, 1 problem.\n"), r.stdout + r.stderr)
+
+    # the merge, written and read again; the inputs untouched
+    before = (cube_a.read_bytes(), cube_b.read_bytes())
+    r = run("--merge", cube_b, "--out", out, cube_a)
+    check("merge written", r.returncode == 0 and r.stdout.endswith("\nWritten to merged.xmpuzzle.\n"),
+          r.stdout + r.stderr)
+    check("merge reads only", (cube_a.read_bytes(), cube_b.read_bytes()) == before)
+    check("merged solutions", saved_solutions(out) == {"Pelikan 1": 1, "Pelikan 2": 1, "Pelikan grouped": 0},
+          str(saved_solutions(out)))
+    check("merged keeps this puzzle's shape", 'name="Cage"' in puzzle_xml(out) and 'name="Box"' not in
+          puzzle_xml(out))
+    # made again: nothing more to take, and with --out nothing changes
+    r = run("--merge", cube_b, out)
+    check("merge again", r.returncode == 0 and r.stdout.endswith(
+        "\nChanges nothing; leaves 1 difference as it is.\n"), r.stdout + r.stderr)
+    r = run("--merge", cube_b, "--json", "--out", own_folder() / "again.xmpuzzle", out)
+    j = json.loads(r.stdout) if r.returncode == 0 else {}
+    check("merge --json outcome is the API's", not merge_api_errors({**j.get("outcome", {}), "revision": 0},
+                                                                   "MergeOutcome"), r.stdout)
+    check("merge again changes nothing", j.get("outcome", {}).get("changed") is False and
+          j["outcome"].get("solutions") == [] and j["outcome"].get("problems") == [], r.stdout + r.stderr)
+    for k in ("slide", "stack"):
+        merged = own_folder() / f"{k}.xmpuzzle"
+        r = run("--merge", MERGE / f"{k}_b.xmpuzzle", "--out", merged, MERGE / f"{k}_a.xmpuzzle")
+        check(f"merge {k} written", r.returncode == 0, r.stdout + r.stderr)
+        r = run("--merge", MERGE / f"{k}_b.xmpuzzle", merged)
+        check(f"merge {k} again", r.returncode == 0 and r.stdout.endswith(
+            "\nNothing to merge: " + k + "_b.xmpuzzle holds nothing this puzzle lacks.\n"), r.stdout + r.stderr)
+    xml = puzzle_xml(own_folder() / "slide.xmpuzzle")
+    check("merged games", xml.count("<play ") == 2 and '<play moves="3" at="3">' in xml, xml[-400:])
+    check("merged sliding solutions", saved_solutions(own_folder() / "slide.xmpuzzle") ==
+          {"Board 1": 1, "Board 2": 1}, str(saved_solutions(own_folder() / "slide.xmpuzzle")))
+
+    # --prefer b: B's version of what differs; --solutions a: none of B's
+    taken = own_folder() / "taken.xmpuzzle"
+    r = run("--merge", cube_b, "--prefer", "b", "--out", taken, cube_a)
+    check("merge --prefer b", r.returncode == 0 and "\nAdds 1 problem, 1 solution; replaces 1 shape.\n" in r.stdout
+          and 'name="Box"' in puzzle_xml(taken) and 'name="Cage"' not in puzzle_xml(taken), r.stdout + r.stderr)
+    kept = own_folder() / "kept.xmpuzzle"
+    r = run("--merge", cube_b, "--solutions", "a", "--out", kept, cube_a)
+    check("merge --solutions a", r.returncode == 0 and saved_solutions(kept) ==
+          {"Pelikan 1": 1, "Pelikan 2": 0, "Pelikan grouped": 0}, r.stdout + r.stderr + str(saved_solutions(kept)))
+
+    # --json: the plan and the preview, in merge.h's names
+    r = run("--merge", cube_b, "--json", cube_a)
+    j = json.loads(r.stdout) if r.returncode == 0 else {}
+    plan, preview = j.get("plan", {}), j.get("preview", {})
+    items = plan.get("items", [])
+    check("merge --json", plan.get("otherName") == "cube_b.xmpuzzle" and "refusal" not in plan and
+          [i.get("key") for i in items] == list(range(len(items))) and
+          preview.get("summary") == "Adds 1 problem, 1 solution; leaves 1 difference as it is." and
+          preview.get("added", {}).get("problems") == 1 and preview.get("differencesLeft") == 1 and
+          "outcome" not in j, r.stdout + r.stderr)
+    check("merge --json is the API's", not merge_api_errors(plan, "MergePlan") and
+          not merge_api_errors(preview, "MergePreview"),
+          str(merge_api_errors(plan, "MergePlan") + merge_api_errors(preview, "MergePreview")))
+    cage = [i for i in items if i.get("subject") == "Shape \u201cCage\u201d"]
+    check("merge --json item", len(cage) == 1 and cage[0].get("section") == "shapes" and
+          cage[0].get("status") == "different" and cage[0].get("choices") == ["keepA", "takeB", "keepBoth"] and
+          cage[0].get("choice") == "keepA" and {"a", "b", "needs", "warnings", "detail"} <= cage[0].keys() and
+          cage[0]["a"] == "s2" and cage[0]["b"] == "s2", str(cage))  # ids as the engine's API writes them
+    solutions = [i for i in items if i.get("section") == "solutions" and i.get("status") == "onlyB"]
+    check("merge --json solutions", len(solutions) == 1 and solutions[0].get("solutions", {}).get("onlyB") == 1 and
+          isinstance(solutions[0].get("parent"), int), str(solutions))
+
+    # refusals: other grids (1), --out onto an input or bad options (2)
+    r = run("--merge", MERGE / "slide_b.xmpuzzle", cube_a)
+    check("merge other grids", r.returncode == 1 and "only puzzles on the same grid can be merged" in r.stderr,
+          r.stdout + r.stderr)
+    r = run("--merge", MERGE / "slide_b.xmpuzzle", "--json", cube_a)
+    j = json.loads(r.stdout) if r.stdout else {}
+    check("merge other grids --json", r.returncode == 1 and j.get("plan", {}).get("items") == [] and
+          "same grid" in j.get("plan", {}).get("refusal", ""), r.stdout + r.stderr)
+    for target in (cube_a, cube_b, MERGE / ".." / "merge" / "cube_a.xmpuzzle"):
+        r = run("--merge", cube_b, "--out", target, cube_a)
+        check(f"merge --out onto {target}", r.returncode == 2 and "only read" in r.stderr, r.stderr)
+    check("merge onto an input wrote nothing", (cube_a.read_bytes(), cube_b.read_bytes()) == before)
+    # an input in a folder that cannot be read: "could not read", not taken
+    # for --out onto it (the paths that cannot be made canonical compare by
+    # neither); skipped where permissions do not hold (Windows, root)
+    locked = own_folder() / "locked"
+    locked.mkdir()
+    shutil.copyfile(cube_a, locked / "cube_a.xmpuzzle")
+    os.chmod(locked, 0)
+    try:
+        if not os.access(locked, os.R_OK):
+            for target in (locked / "merged.xmpuzzle", own_folder() / "merged-locked.xmpuzzle"):
+                r = run("--merge", cube_b, "--out", target, locked / "cube_a.xmpuzzle")
+                check(f"merge from a locked folder, --out {target.name}",
+                      r.returncode == 2 and "could not read" in r.stderr and "which is merged" not in r.stderr,
+                      r.stderr)
+    finally:
+        os.chmod(locked, 0o755)
+    for args, text in ((["--out", out], "--out goes with --merge"),
+                       (["--prefer", "b"], "--prefer goes with --merge"),
+                       (["--merge", cube_b, "--prefer", "c"], "--prefer takes a or b"),
+                       (["--merge", cube_b, "--solutions", "all"], "--solutions takes union, a or b"),
+                       (["--merge", cube_b, "-d"], "--merge takes only --out, --prefer, --solutions, --keep-unrecognized, --show-unrecognized and --json"),
+                       (["--merge", cube_b, "--save", out], "--merge takes only"),
+                       (["--merge", own_folder() / "missing.xmpuzzle"], "could not read")):
+        r = run(*args, cube_a)
+        check(f"merge mistake {args[-1]}", r.returncode == 2 and text in r.stderr, r.stderr)
+
+
+def test_merge_hidden_data() -> None:
+    """--merge says nothing of what the user does not see (decision 0058's
+    amendment of 2026-12-08): a copy without uids or with other ones is the
+    same puzzle, and the file written has one uid for each part; what a
+    file holds that this version does not read is told in one line a file,
+    kept or left out by --keep-unrecognized, shown by --show-unrecognized."""
+    import re
+    cube_a = MERGE / "cube_a.xmpuzzle"
+    # B: A without its uids and its lines of saved states (a version before
+    # them), as plain XML
+    bare = own_folder() / "bare.xmpuzzle"
+    bare.write_text(re.sub(r' (uid|was)="[0-9a-f,]*"', "", puzzle_xml(cube_a)))
+    r = run("--merge", bare, cube_a)
+    check("merge without uids", r.returncode == 0 and r.stdout.endswith(
+        "\nNothing to merge: bare.xmpuzzle holds nothing this puzzle lacks.\n"), r.stdout + r.stderr)
+    check("merge says nothing of uids", "uid" not in r.stdout.lower() and " id" not in r.stdout,
+          r.stdout)
+    out = own_folder() / "reconciled.xmpuzzle"
+    r = run("--merge", cube_a, "--out", out, bare)
+    xml = puzzle_xml(out)
+    uids = re.findall(r'<(?:voxel|problem) [^>]*?uid="([0-9a-f]{16})"', xml)
+    check("merge --out gives every part a uid", r.returncode == 0 and
+          len(uids) == xml.count("<voxel ") + xml.count("<problem ") and len(set(uids)) == len(uids) and
+          set(uids) == set(re.findall(r'uid="([0-9a-f]{16})"', puzzle_xml(cube_a))), r.stdout + r.stderr + xml[:600])
+
+    # the unrecognized data: a line a file, kept or not
+    ua, ub = MERGE / "unknown_a.xmpuzzle", MERGE / "unknown_b.xmpuzzle"
+    r = run("--merge", ub, ua)
+    lines = r.stdout.splitlines()
+    check("merge unrecognized lines", r.returncode == 0 and
+          "  unknown_a.xmpuzzle holds 4 pieces of unrecognized data: kept" in lines and
+          "  unknown_b.xmpuzzle holds 6 pieces of unrecognized data: left out" in lines and
+          '    <printer model="Mk4"/>' not in lines, r.stdout + r.stderr)
+    r = run("--merge", ub, "--keep-unrecognized", "both", "--show-unrecognized", ua)
+    lines = r.stdout.splitlines()
+    check("merge --show-unrecognized", r.returncode == 0 and
+          "  unknown_b.xmpuzzle holds 6 pieces of unrecognized data: kept" in lines and
+          '    <puzzle madeWith="Tool 3">' in lines and '      <printer model="Mk4"/>' in lines and
+          lines[-1] == "Adds 1 problem, 1 solution; keeps the unrecognized data of unknown_b.xmpuzzle; "
+          "leaves 1 difference as it is.", r.stdout + r.stderr)
+    for keep, has, lacks in (("both", ['madeWith="Tool 3"', '<printer model="Mk4"/>'], []),
+                             ("a", ['madeWith="Tool 3"'], ["<printer"]),
+                             ("b", ['<printer model="Mk4"/>'], ["madeWith"]),
+                             ("none", [], ["madeWith", "<printer", "<laterTool", "<hint"])):
+        merged = own_folder() / f"kept-{keep}.xmpuzzle"
+        r = run("--merge", ub, "--keep-unrecognized", keep, "--out", merged, ua)
+        xml = puzzle_xml(merged) if merged.exists() else ""
+        check(f"merge --keep-unrecognized {keep}", r.returncode == 0 and
+              all(xml.count(h) == 1 for h in has) and not any(x in xml for x in lacks), r.stdout + r.stderr)
+    r = run("--merge", ub, "--json", ua)
+    plan = json.loads(r.stdout).get("plan", {}) if r.returncode == 0 else {}
+    check("merge --json unrecognized", plan.get("unrecognized", {}).get("b", {}).get("pieces") == 6 and
+          not merge_api_errors(plan, "MergePlan"), r.stdout[:400] + str(merge_api_errors(plan, "MergePlan")))
+    for args, text in ((["--merge", ub, "--keep-unrecognized", "all"],
+                        "--keep-unrecognized takes a, b, both or none"),
+                       (["--show-unrecognized"], "--show-unrecognized goes with --merge"),
+                       (["--keep-unrecognized", "a"], "--keep-unrecognized goes with --merge")):
+        r = run(*args, ua)
+        check(f"merge mistake {args}", r.returncode == 2 and text in r.stderr, r.stderr)
 
 
 def main() -> int:

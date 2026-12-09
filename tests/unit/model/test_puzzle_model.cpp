@@ -10,6 +10,7 @@
 #include "shapelogic/base/assert.h"
 #include "shapelogic/io/puzzle_file.h"
 #include "shapelogic/model/puzzle.h"
+#include "shapelogic/model/stacking_types.h"
 #include "shapelogic/model/tilt_result.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -17,6 +18,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -1200,4 +1202,178 @@ TEST_CASE("problem: the saved list's version and the newest id", "[model][proble
   const std::uint64_t v2 = pr.solutionsVersion();
   pr.removeAllSolutions();
   CHECK(pr.solutionsVersion() > v2);
+}
+
+// ---- a problem taken into another puzzle (a merge of two files) ----
+
+TEST_CASE("problem: remapShapes names the shapes by another list's places",
+          "[model][problem][merge]") {
+  ProblemFixture f = makeProblemFixture(4);
+  Problem& pr = f.problem();
+  pr.setResultId(f.puzzle, 0);
+  pr.setShapeMinimum(f.puzzle, 1, 1);
+  pr.setShapeMaximum(f.puzzle, 1, 2);
+  pr.setShapeMaximum(f.puzzle, 3, 1);
+  pr.editStart().rods = {{{1, 0}, {3, 0}}, {{1, 1}}};
+  pr.editGoal().rods = {{}, {{3, 0}}};
+  pr.editSlideMarks().set(2, false, 2);  // shape 1
+  pr.editSlideMarks().set(5, true, 4);   // shape 3
+  const Problem before = pr;
+
+  // shape 2 is not named: it needs no place
+  const std::vector<unsigned int> map = {7, 4, kNoShape, 2};
+  REQUIRE(pr.remapShapes(map));
+  CHECK(pr.getResultId() == 7);
+  REQUIRE(pr.getNumberOfParts() == 2);
+  CHECK(pr.getShapeIdOfPart(0) == 4);
+  CHECK(pr.getPartMinimum(0) == 1);
+  CHECK(pr.getPartMaximum(0) == 2);
+  CHECK(pr.getShapeIdOfPart(1) == 2);
+  CHECK(pr.startStacks().rods ==
+        std::vector<std::vector<stacking::DiskRef>>{{{4, 0}, {2, 0}}, {{4, 1}}});
+  CHECK(pr.goalStacks().rods == std::vector<std::vector<stacking::DiskRef>>{{}, {{2, 0}}});
+  CHECK(pr.slideMarks().get(2, false) == 5);
+  CHECK(pr.slideMarks().get(5, true) == 3);
+  CHECK(pr.slideMarks().get(0, false) == 0);
+
+  // a named shape without a place, a map too short, two shapes at one
+  // place, a mark past the last a board can hold: refused, nothing changed
+  const auto refused = [&before](const std::vector<unsigned int>& bad) {
+    Problem copy = before;
+    const bool done = copy.remapShapes(bad);
+    return !done && copy.getResultId() == before.getResultId() &&
+           copy.getParts().front().shapeId == before.getParts().front().shapeId &&
+           copy.startStacks() == before.startStacks() && copy.slideMarks() == before.slideMarks();
+  };
+  CHECK(refused({7, kNoShape, 0, 2}));
+  CHECK(refused({kNoShape, 4, 0, 2}));
+  CHECK(refused({7, 4, 0}));
+  CHECK(refused({7, 4, 0, 4}));
+  CHECK(refused({7, 4, 0, 300}));
+  // a goal shape is named like the result
+  Problem goal = before;
+  goal.setGoalId(f.puzzle, 2);
+  CHECK_FALSE(goal.remapShapes(map));
+  REQUIRE(goal.remapShapes(std::vector<unsigned int>{0, 1, 9, 3}));
+  CHECK(goal.getGoalId() == 9);
+}
+
+TEST_CASE("problem: remapColors and remapRodSet", "[model][problem][merge][color]") {
+  ProblemFixture f = makeProblemFixture(1);
+  for (int i = 0; i < 3; i++) {
+    (void)f.puzzle.addColor(static_cast<unsigned char>(i), 0, 0);
+  }
+  Problem& pr = f.problem();
+  pr.allowPlacement(f.puzzle, 1, 1);
+  pr.allowPlacement(f.puzzle, 1, 3);
+  pr.allowPlacement(f.puzzle, 3, 2);
+  const Problem before = pr;
+
+  REQUIRE(pr.remapColors(std::vector<unsigned int>{5, 0, 1}));
+  // (a rule holds its two colors by place: color number less one)
+  CHECK(pr.getColorConstraints() ==
+        std::set<std::uint32_t>{5U << 16 | 5U, 5U << 16 | 1U, 1U << 16 | 0U});
+  // a color of a rule without a place: refused, nothing changed
+  Problem copy = before;
+  CHECK_FALSE(copy.remapColors(std::vector<unsigned int>{5, kNoShape, 1}));
+  CHECK(copy.getColorConstraints() == before.getColorConstraints());
+  // a rule of a color past the map allows nothing its puzzle has: dropped
+  copy = before;
+  REQUIRE(copy.remapColors(std::vector<unsigned int>{4, 0}));
+  CHECK(copy.getColorConstraints() == std::set<std::uint32_t>{4U << 16 | 4U});
+
+  // the rod set: none stays none
+  REQUIRE(pr.remapRodSet(std::vector<unsigned int>{}));
+  CHECK(pr.getRodSetId() == stacking::kNoRodSet);
+  pr.setRodSetId(1);
+  CHECK_FALSE(pr.remapRodSet(std::vector<unsigned int>{3}));
+  CHECK_FALSE(pr.remapRodSet(std::vector<unsigned int>{3, kNoShape}));
+  CHECK(pr.getRodSetId() == 1);
+  REQUIRE(pr.remapRodSet(std::vector<unsigned int>{3, 0}));
+  CHECK(pr.getRodSetId() == 0);
+}
+
+TEST_CASE("problem: adoptSolution takes a solution found elsewhere under a new id",
+          "[model][problem][solution][merge]") {
+  Puzzle p = pelikan();
+  Problem& pr = p.getProblem(0);
+  const Solution theirs = pelikan().getProblem(0).getSavedSolution(0);
+  REQUIRE(pr.lastSolutionId() == 1);
+  const std::uint64_t version = pr.solutionsVersion();
+
+  // at the end: the numbers and the take-apart kept, the id this problem's
+  const std::uint64_t id = pr.adoptSolution(theirs);
+  CHECK(id == 2);
+  CHECK(pr.lastSolutionId() == 2);
+  CHECK(pr.solutionsVersion() > version);
+  REQUIRE(pr.getNumberOfSavedSolutions() == 2);
+  const Solution& last = pr.getSavedSolution(1);
+  CHECK(last.getId() == 2);
+  CHECK(last.getAssemblyNumber() == theirs.getAssemblyNumber());
+  CHECK(last.getSolutionNumber() == theirs.getSolutionNumber());
+  CHECK(last.getAssembly() == theirs.getAssembly());
+  CHECK(last.getDisassembly() != nullptr);
+  CHECK(pr.getSavedSolution(0).getId() == 1);
+  // the state and the counts are the caller's
+  CHECK(pr.getSolveState() == ProblemState::Solved);
+  CHECK(pr.getNumAssemblies() == 12);
+
+  // at a place: the others move up
+  CHECK(pr.adoptSolution(theirs, 0) == 3);
+  REQUIRE(pr.getNumberOfSavedSolutions() == 3);
+  CHECK(pr.getSavedSolution(0).getId() == 3);
+  CHECK(pr.getSavedSolution(1).getId() == 1);
+  CHECK(pr.getSavedSolution(2).getId() == 2);
+
+  // an unsolved problem takes one too
+  Puzzle q = pelikan();
+  Problem& bare = q.getProblem(0);
+  bare.removeAllSolutions();
+  REQUIRE(bare.getSolveState() == ProblemState::Unsolved);
+  CHECK(bare.adoptSolution(theirs) == 2);  // ids are never reused
+  CHECK(bare.getNumberOfSavedSolutions() == 1);
+  CHECK(bare.getSolveState() == ProblemState::Unsolved);
+}
+
+TEST_CASE("problem: the results of the same problem in another copy of the file",
+          "[model][problem][merge]") {
+  const Problem& solved = pelikan().getProblem(0);
+  Puzzle p = pelikan();
+  Problem& pr = p.getProblem(0);
+  CHECK(pr.sameResultsAs(solved));
+
+  // the counts raised to what a list holds, never lowered
+  CHECK_FALSE(pr.raiseCounts(12, 1));
+  CHECK_FALSE(pr.raiseCounts(3, 0));
+  CHECK(pr.getNumAssemblies() == 12);
+  CHECK(pr.getNumSolutions() == 1);
+  CHECK(pr.raiseCounts(5, 4));
+  CHECK(pr.getNumAssemblies() == 12);
+  CHECK(pr.getNumSolutions() == 4);
+  CHECK(pr.raiseCounts(20, 4));
+  CHECK(pr.getNumAssemblies() == 20);
+  CHECK_FALSE(pr.sameResultsAs(solved));
+
+  // what the problem names changed under it: the counts go, the solutions stay
+  pr.addPending(PendingAssembly{solved.getSavedSolution(0).getAssembly(), true, 3, 0});
+  pr.definitionChanged();
+  CHECK(pr.getSolveState() == ProblemState::Unknown);
+  CHECK(pr.getPending().empty());
+  CHECK(pr.getNumberOfSavedSolutions() == 1);
+  // (an Unknown problem has no counts to raise)
+  CHECK_FALSE(pr.raiseCounts(50, 50));
+  CHECK(pr.getNumAssemblies() == 0);
+
+  // the other copy's results in place of these
+  pr.takeResultsFrom(solved);
+  CHECK(pr.sameResultsAs(solved));
+  CHECK(pr.getSolveState() == ProblemState::Solved);
+  CHECK(pr.getNumAssemblies() == 12);
+  CHECK(pr.getNumSolutions() == 1);
+  CHECK(pr.getNumberOfSavedSolutions() == 1);
+  // and of a problem never solved: none, the list untouched
+  ProblemFixture f = makeProblemFixture(1);
+  pr.takeResultsFrom(f.problem());
+  CHECK(pr.getSolveState() == ProblemState::Unsolved);
+  CHECK(pr.getNumberOfSavedSolutions() == 1);
 }

@@ -30,6 +30,7 @@ The JSON Schema of every `shapelogic_engine` method and event (decisions 0003 an
 | `playback.json` | `playback.*` |
 | `explore.json` | `explore.*`, and the events of an assembly explorer being prepared |
 | `export.json` | `export.*`: the STL export's parameters, meshes, files and a solution's pieces |
+| `merge.json` | `merge.*`: another puzzle file merged into the open one: the other file read, the list of what differs, the dry run, the merge, the other file's shapes drawn |
 | `apischema.py` | loads the files, checks them, validates messages |
 | `gen_api_md.py` | writes `docs/API.md` |
 

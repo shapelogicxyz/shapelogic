@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <memory>
 #include <span>
@@ -177,6 +178,14 @@ class Voxel {
     SL_ASSERT(color < 64);
     set(i, static_cast<VoxelType>((get(i) & 0x3u) | color << 2));
   }
+
+  /// Numbers the cells' colors as another list of colors has them (a shape
+  /// taken into another puzzle): color c (1 is the first) becomes map[c - 1]
+  /// + 1; neutral cells stay neutral (an empty cell has no color). False,
+  /// with nothing changed, when a cell's color has no
+  /// entry (it is past the map, or its entry is 0xFFFFFFFF or past the
+  /// 63rd color).
+  [[nodiscard]] bool remapColors(std::span<const unsigned int> map);
 
   /// The number of cells in a state, whatever their color.
   [[nodiscard]] unsigned int countState(int state) const;
@@ -446,6 +455,26 @@ class Voxel {
   [[nodiscard]] const std::string& getName() const { return name_; }
   void setName(const std::string& n) { name_ = n; }
 
+  /// What names this shape for good, as a problem's uid names it (decision
+  /// 0044, amended): kept through edits, moves, undo and saves, and by a
+  /// copy of the file, so that two copies of one file can tell their shapes
+  /// apart and match them. 0 only for a space no puzzle holds yet
+  /// (Puzzle::addShape gives a shape without one a uid).
+  [[nodiscard]] std::uint64_t getUid() const { return uid_; }
+  /// Gives the shape a new uid (64 random bits, never 0): a new shape, or
+  /// a copy that is a shape of its own (Duplicate).
+  void renewUid();
+  /// Sets the uid: the file reader's, which keeps the one a file holds or
+  /// makes one from the shape's place and content (io).
+  void setUid(std::uint64_t uid) { uid_ = uid; }
+
+  /// The digests of the shape's content at its earlier saves, newest first
+  /// (at most io::kMaxHistory): each a state the shape was saved in before
+  /// it changed (Document::save). What a later merge of two copies tells a
+  /// change made in one copy from a change made in both by.
+  [[nodiscard]] const std::vector<std::uint64_t>& getHistory() const { return history_; }
+  void setHistory(std::vector<std::uint64_t> history) { history_ = std::move(history); }
+
   /// The weight the disassembler uses to decide which group of pieces moves.
   [[nodiscard]] int getWeight() const { return weight_; }
   void setWeight(int w) { weight_ = w; }
@@ -607,6 +636,8 @@ class Voxel {
   static constexpr int kCacheNotDef = -30001;
 
   std::string name_;
+  std::uint64_t uid_ = 0;
+  std::vector<std::uint64_t> history_;
   int weight_ = 1;
   unsigned int diskSize_ = 0;
   int shapeColor_ = -1;

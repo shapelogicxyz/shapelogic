@@ -1705,3 +1705,119 @@ TEST_CASE("engine: every change inside an edit group has its revision and its ev
   CHECK(h.result("edit.history")["undo"].back() == "Draw");
   CHECK(h.result("shape.get", {{"shape", s}})["shape"]["fixed"] == 3);
 }
+
+TEST_CASE("engine: merge.* in process, the unrecognized data of each file", "[engine][merge]") {
+  Harness h;
+  h.result("document.open", {{"path", "tests/data/merge/unknown_a.xmpuzzle"}});
+  h.result("merge.open", {{"path", "tests/data/merge/unknown_b.xmpuzzle"}});
+  const Json plan = h.result("merge.plan");
+  CHECK(plan["unrecognized"]["a"]["pieces"] == 4);
+  CHECK(plan["unrecognized"]["b"]["pieces"] == 6);
+  CHECK(plan["unrecognized"]["b"]["text"].get<std::string>().find("<printer model=\"Mk4\"/>") !=
+        std::string::npos);
+  // no item is about it
+  for (const Json& item : plan["items"]) {
+    CHECK(item["section"] != "other");
+  }
+  // the defaults: A's kept, B's left out; said by the summary when not
+  CHECK(h.result("merge.preview", {{"choices", Json::array()}})["summary"] ==
+        "Adds 1 problem, 1 solution; leaves 1 difference as it is.");
+  CHECK(h.result("merge.preview",
+                 {{"choices", Json::array()}, {"keepUnrecognized", {{"a", false}, {"b", true}}}})
+            ["summary"] ==
+        "Adds 1 problem, 1 solution; keeps the unrecognized data of unknown_b.xmpuzzle; leaves out "
+        "the unrecognized data of this puzzle; leaves 1 difference as it is.");
+  CHECK(h.errc("merge.preview", {{"choices", Json::array()}, {"keepUnrecognized", true}}) ==
+        "invalid_params");
+  CHECK(h.errc("merge.preview",
+               {{"choices", Json::array()}, {"keepUnrecognized", {{"c", true}}}}) ==
+        "invalid_params");
+  // merged with B's kept: B's printer in the file saved, once
+  const Json done = h.result(
+      "merge.apply", {{"choices", Json::array()}, {"keepUnrecognized", {{"b", true}}}});
+  CHECK(done["changed"] == true);
+  const Json again = h.result("merge.plan");
+  CHECK(again["unrecognized"]["a"]["pieces"] == 8);
+}
+
+TEST_CASE("engine: merge.* in process, the side document dropped with the document",
+          "[engine][merge]") {
+  Harness h;
+  const Json a = h.result("document.open", {{"path", "tests/data/merge/cube_a.xmpuzzle"}});
+  CHECK(h.errc("merge.plan") == "invalid_state");
+  const Json opened = h.result("merge.open", {{"path", "tests/data/merge/cube_b.xmpuzzle"}});
+  CHECK(opened == Json{{"name", "cube_b.xmpuzzle"},
+                       {"grid", "bricks"},
+                       {"shapes", 8},
+                       {"problems", 3},
+                       {"solutions", 1}});
+  CHECK(h.errc("merge.preview", {{"choices", Json::array()}}) == "invalid_state");
+
+  const Json plan = h.result("merge.plan");
+  CHECK(plan["revision"] == a["revision"]);
+  CHECK(plan["otherName"] == "cube_b.xmpuzzle");
+  CHECK_FALSE(plan.contains("refusal"));
+  const Json* cage = nullptr;
+  for (const Json& item : plan["items"]) {
+    if (item["subject"] == "Shape “Cage”") {
+      cage = &item;
+    }
+  }
+  REQUIRE(cage != nullptr);
+  CHECK((*cage)["status"] == "different");
+  CHECK((*cage)["choices"] == Json::array({"keepA", "takeB", "keepBoth"}));
+  CHECK((*cage)["a"] == a["shapes"][1]["id"]);
+
+  // B's shape is drawn from the side document, as a frame
+  const Captured mesh = h.call("merge.shapeMesh", {{"shape", (*cage)["b"]}});
+  REQUIRE(mesh.frames.size() == 1);
+  CHECK(Harness::reply(mesh)["result"]["triangles"].get<int>() > 0);
+  CHECK(h.errc("merge.shapeMesh", {{"shape", "s999"}}) == "not_found");
+
+  // the dry run, and the choices it resolves sent back to the merge
+  const Json preview = h.result("merge.preview", {{"choices", Json::array()}});
+  CHECK(preview["summary"] == "Adds 1 problem, 1 solution; leaves 1 difference as it is.");
+  CHECK(h.errc("merge.preview", {{"choices", {{{"item", 0}, {"choice", "keepA"}}}}}) ==
+        "invalid_argument");
+  CHECK(h.errc("merge.preview", {{"choices", {{{"item", 1}, {"choice", "keepA"}},
+                                              {{"item", 1}, {"choice", "takeB"}}}}}) ==
+        "invalid_params");
+  const Captured applied = h.call("merge.apply", {{"choices", preview["choices"]}});
+  const Json& done = Harness::reply(applied)["result"];
+  CHECK(done["changed"] == true);
+  CHECK(done["added"]["problems"] == 1);
+  CHECK(done["problems"].size() == 1);
+  REQUIRE(done["solutions"].size() == 1);
+  CHECK(done["solutions"][0]["solutions"].size() == 1);
+  // the reply, then its document.changed
+  REQUIRE(applied.messages.size() == 2);
+  CHECK(applied.messages[1]["method"] == "document.changed");
+  CHECK(applied.messages[1]["params"]["revision"] == done["revision"]);
+  CHECK(h.result("edit.history")["undo"] == Json::array({"Merge “cube_b.xmpuzzle”"}));
+  CHECK(h.result("problem.list")["problems"].size() == 3);
+  // the list is of the revision before: refused now, and undone as one step
+  CHECK(h.errc("merge.apply", {{"choices", Json::array()}}) == "invalid_state");
+  h.result("edit.undo");
+  CHECK(h.result("problem.list")["problems"].size() == 2);
+  CHECK(h.result("merge.close") == Json::object());
+  CHECK(h.errc("merge.plan") == "invalid_state");
+
+  // every call that replaces the document drops the side document
+  const std::string bytes = h.result("document.saveBytes")["data"];
+  const std::vector<std::pair<std::string, Json>> replacing = {
+      {"document.new", {{"grid", "bricks"}}},
+      {"document.open", {{"path", "tests/data/merge/cube_a.xmpuzzle"}}},
+      {"document.openBytes", {{"data", bytes}}},
+      {"document.convertGrid", {{"grid", "rhombic"}}},
+  };
+  for (const auto& [method, params] : replacing) {
+    INFO(method);
+    h.result("document.open", {{"path", "tests/data/merge/cube_a.xmpuzzle"}});
+    h.result("merge.open", {{"path", "tests/data/merge/cube_b.xmpuzzle"}});
+    h.result("merge.plan");
+    h.result(method, params);
+    CHECK_FALSE(h.engine.state().merge.has_value());
+    CHECK(h.errc("merge.plan") == "invalid_state");
+    CHECK(h.errc("merge.apply", {{"choices", Json::array()}}) == "invalid_state");
+  }
+}

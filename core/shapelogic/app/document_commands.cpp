@@ -152,7 +152,11 @@ Result<Id> Document::duplicateShape(Id shape) {
   } else {
     touchAppendedShape();
   }
-  const unsigned int copy = puzzle_->addShape(puzzle_->getShape(*s).clone());
+  // a shape of its own: its uid and its saved states are not the original's
+  std::unique_ptr<Voxel> duplicate = puzzle_->getShape(*s).clone();
+  duplicate->renewUid();
+  duplicate->setHistory({});
+  const unsigned int copy = puzzle_->addShape(std::move(duplicate));
   const Id id = newId();
   ids_.shapes.push_back(id);
   lastChange_.shapes = {id};

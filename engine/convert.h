@@ -8,6 +8,7 @@
 
 #include "engine.h"
 
+#include "shapelogic/app/merge.h"
 #include "shapelogic/app/queries.h"
 #include "shapelogic/app/unsaved_changes.h"
 #include "shapelogic/base/solve_state.h"
@@ -73,6 +74,12 @@ using Names = std::vector<std::pair<std::string_view, E>>;
 [[nodiscard]] const Names<app::ChangeKind>& changeEntryKindNames();
 [[nodiscard]] const Names<app::ChangeSeverity>& changeSeverityNames();
 [[nodiscard]] const Names<app::ChangeOrigin>& changeOriginNames();
+/// The list of a merge (merge.json MergeSection, MergeStatus, MergeChoice):
+/// the core's own names (app::toString, which the command line's --merge
+/// --json writes), held to them by tests/unit/engine/test_api_tables.cpp.
+[[nodiscard]] const Names<app::MergeSection>& mergeSectionNames();
+[[nodiscard]] const Names<app::MergeStatus>& mergeStatusNames();
+[[nodiscard]] const Names<app::MergeChoice>& mergeChoiceNames();
 /// The axes of a mirror or a span (types.json's Axes): 0, 1 and 2.
 [[nodiscard]] const Names<unsigned int>& axisNames();
 /// SolverSettings' check boxes (types.json): stored "1" or "0", sent as

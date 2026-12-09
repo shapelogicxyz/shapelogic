@@ -27,6 +27,7 @@ import {
   engineCall,
   FIXTURES,
   launch,
+  menu,
   openFixture,
   settle,
   settled,
@@ -146,6 +147,24 @@ async function drawerClosed(page: Page): Promise<void> {
     await page.keyboard.press('Escape');
     await expect(page.locator('#sdrawer')).toHaveAttribute('data-mode', '');
   }
+}
+
+/** The row the merge list's keys are on. */
+const cursorRow = (page: Page) => page.locator('#mergeFiles .mg-row.cur');
+
+/** The merge fixtures' cube pair (tests/data/merge), its first file open, the merge's list shown with the focus. */
+async function openMerge(c: Ctx): Promise<void> {
+  const { page } = c;
+  if (c.state !== 'merge') {
+    for (const f of ['cube_a.xmpuzzle', 'cube_b.xmpuzzle']) {
+      copyFileSync(join(FIXTURES, '../merge', f), join(c.dir, f));
+    }
+    await openFixture(page, join(c.dir, 'cube_a.xmpuzzle'));
+    c.state = 'merge';
+  }
+  await answerDialogs(page, { open: join(c.dir, 'cube_b.xmpuzzle') });
+  await menu(page, 'mergePuzzle');
+  await expect(page.locator('#mergeFiles .mg-tree')).toBeFocused();
 }
 
 /** The scenarios, by row id. */
@@ -719,6 +738,61 @@ const SCENARIOS: Readonly<Record<string, (c: Ctx) => Promise<void>>> = {
     await page.locator('#sdrawer .dl').focus();
     await page.keyboard.press('Escape');
     await expect(page.locator('#sdrawer')).toHaveAttribute('data-mode', '');
+  },
+
+  'Merge 2 Puzzle Files|↑ / ↓ · Home / End': async (c) => {
+    await openMerge(c);
+    const { page } = c;
+    const rows = page.locator('#mergeFiles .mg-row');
+    const last = (await rows.last().getAttribute('data-row')) ?? '';
+    await expect(cursorRow(page)).toHaveAttribute('data-row', 's:shapes');
+    await page.keyboard.press('ArrowDown');
+    await expect(cursorRow(page)).toHaveAttribute(
+      'data-row',
+      (await rows.nth(1).getAttribute('data-row')) ?? '',
+    );
+    await page.keyboard.press('ArrowUp');
+    await expect(cursorRow(page)).toHaveAttribute('data-row', 's:shapes');
+    await page.keyboard.press('End');
+    await expect(cursorRow(page)).toHaveAttribute('data-row', last);
+    await page.keyboard.press('Home');
+    await expect(cursorRow(page)).toHaveAttribute('data-row', 's:shapes');
+  },
+  'Merge 2 Puzzle Files|← / →': async (c) => {
+    const { page } = c;
+    await expect(cursorRow(page)).toHaveAttribute('aria-expanded', 'true');
+    await page.keyboard.press('ArrowLeft');
+    await expect(cursorRow(page)).toHaveAttribute('aria-expanded', 'false');
+    await page.keyboard.press('ArrowRight');
+    await expect(cursorRow(page)).toHaveAttribute('aria-expanded', 'true');
+    // on a row under it, ← goes up to it
+    await page.keyboard.press('ArrowRight');
+    await expect(cursorRow(page)).not.toHaveAttribute('data-row', 's:shapes');
+    await page.keyboard.press('ArrowLeft');
+    await expect(cursorRow(page)).toHaveAttribute('data-row', 's:shapes');
+  },
+  'Merge 2 Puzzle Files|Space': async (c) => {
+    const { page } = c;
+    const grouped = page.locator('#mergeFiles .mg-row', { hasText: 'Problem “Pelikan grouped”' });
+    await grouped.locator('.mg-t').click();
+    await expect(grouped.locator('input')).toBeChecked();
+    await page.keyboard.press(' ');
+    await expect(grouped.locator('input')).not.toBeChecked();
+    await page.keyboard.press(' ');
+    await expect(grouped.locator('input')).toBeChecked();
+  },
+  'Merge 2 Puzzle Files|Enter': async (c) => {
+    const { page } = c;
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#mergeFiles')).toHaveCount(0);
+    await expect.poll(async () => (await snapshot(page)).problems.length).toBe(3);
+  },
+  'Merge 2 Puzzle Files|Esc': async (c) => {
+    await openMerge(c);
+    const { page } = c;
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#mergeFiles')).toHaveCount(0);
+    await expect(stage(page)).toHaveAttribute('data-dirty', '1');
   },
 
   'Dialogs and menus|Esc': async (c) => {

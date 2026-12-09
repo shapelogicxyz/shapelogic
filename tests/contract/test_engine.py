@@ -4004,6 +4004,232 @@ def solve_and_take_apart_are_undo_steps(e):
     check(e.call("problem.get", {"problem": p})["saved"] == 0, "no solutions")
 
 
+# ---- merging puzzle files (docs/PLAN_FINISHED/MERGE-PUZZLE-FILES-PLAN.md) -------------------------
+
+MERGE = ROOT / "tests" / "data" / "merge"
+
+
+def merge_item(plan, subject, section=None):
+    """The one item of a merge list with this subject (and section)."""
+    found = [i for i in plan["items"] if i["subject"] == subject and section in (None, i["section"])]
+    check(len(found) == 1, f"one item {subject} {section}: {found}")
+    return found[0]
+
+
+@test
+def merge_files(e):
+    """Stage 6 of the merge plan: the other file read into a side document,
+    the list, the dry run, the merge as one undo step, the refusals, and the
+    side document dropped with the document."""
+    e.fails("merge.plan", {}, "invalid_state")  # no other file yet
+    e.fails("merge.shapeMesh", {"shape": "s1"}, "invalid_state")
+    snap = e.call("document.open", {"path": str(MERGE / "cube_a.xmpuzzle")})
+    e.fails("merge.open", {"path": str(MERGE / "missing.xmpuzzle")}, "io_error")
+    e.fails("merge.open", {}, "invalid_argument")
+    e.fails("merge.open", {"path": str(MERGE / "cube_b.xmpuzzle"), "name": "Bob.xmpuzzle"}, "invalid_argument")
+    e.fails("merge.open", {"data": "@@@", "name": "Bob.xmpuzzle"}, "invalid_argument")
+    e.fails("merge.open", {"data": base64.b64encode(b"not a puzzle").decode(), "name": "x"}, "parse_error")
+    opened = e.call("merge.open", {"path": str(MERGE / "cube_b.xmpuzzle")})
+    check(opened == {"name": "cube_b.xmpuzzle", "grid": "bricks", "shapes": 8, "problems": 3, "solutions": 1},
+          f"opened {opened}")
+    e.fails("merge.preview", {"choices": []}, "invalid_state")  # no list yet
+    e.fails("merge.apply", {"choices": []}, "invalid_state")
+
+    plan = e.call("merge.plan")
+    check(plan["revision"] == snap["revision"] and plan["otherName"] == "cube_b.xmpuzzle"
+          and "refusal" not in plan and [i["key"] for i in plan["items"]] == list(range(len(plan["items"]))),
+          f"the list {plan['revision']} {plan['otherName']}")
+    cage = merge_item(plan, "Shape “Cage”")
+    check(cage["status"] == "different" and cage["choices"] == ["keepA", "takeB", "keepBoth"]
+          and cage["choice"] == "keepA" and cage["a"] == snap["shapes"][1]["id"]
+          and cage["detail"] == "renamed: “Cage” here, “Box” there", f"Cage {cage}")
+    solutions = merge_item(plan, "Problem “Pelikan 2”", "solutions")
+    check(solutions["status"] == "onlyB" and solutions["solutions"]["onlyB"] == 1
+          and plan["items"][solutions["parent"]]["section"] == "problems", f"solutions {solutions}")
+    added = merge_item(plan, "Problem “Pelikan grouped”")
+    check(added["status"] == "onlyB" and "a" not in added and added["b"].startswith("p"), f"added {added}")
+
+    # B's shape drawn: renamed only, so drawn as A's is
+    there = e.call("merge.shapeMesh", {"shape": cage["b"]})
+    here = e.call("shape.mesh", {"shape": cage["a"]})
+    check(there["triangles"] > 0 and e.frame(there["frame"]).data == e.frame(here["frame"]).data,
+          "B's shape drawn as A's")
+    e.call("merge.shapeMesh", {"shape": cage["b"], "style": "flat", "transformation": 1})
+    e.fails("merge.shapeMesh", {"shape": "s999"}, "not_found")
+
+    # the dry run: the defaults, a choice, refusals
+    preview = e.call("merge.preview", {"choices": []})
+    check(preview["summary"] == "Adds 1 problem, 1 solution; leaves 1 difference as it is."
+          and preview["added"]["problems"] == 1 and preview["added"]["solutions"] == 1
+          and preview["differencesLeft"] == 1 and preview["replaces"] == [], f"preview {preview}")
+    check(preview["choices"] == [{"item": cage["key"], "choice": "keepA"},
+                                 {"item": solutions["key"], "choice": "add"},
+                                 {"item": added["key"], "choice": "add"}], f"the resolved choices {preview['choices']}")
+    taken = e.call("merge.preview", {"choices": [{"item": cage["key"], "choice": "takeB"}]})
+    check(taken["replaced"]["shapes"] == 1 and "replaces 1 shape" in taken["summary"], f"takeB {taken}")
+    e.fails("merge.preview", {"choices": [{"item": 9999, "choice": "add"}]}, "invalid_argument")
+    e.fails("merge.preview", {"choices": [{"item": cage["key"], "choice": "union"}]}, "invalid_argument")
+    e.fails("merge.preview", {"choices": [{"item": 0, "choice": "keepA"}]}, "invalid_argument")  # nothing to choose
+    e.fails("merge.preview", {"choices": [{"item": cage["key"], "choice": "keepA"},
+                                          {"item": cage["key"], "choice": "takeB"}]}, "invalid_params")
+    e.fails("merge.preview", {"choices": [{"item": cage["key"], "choice": "maybe"}]}, "invalid_params")
+    e.fails("merge.preview", {"choices": {}}, "invalid_params")
+
+    # a list of an earlier revision is refused, and nothing changes
+    e.call("document.setNotes", {"text": "edited"})
+    e.call("edit.undo")
+    stale = e.fails("merge.apply", {"choices": []}, "invalid_state")
+    check("changed since the list was made" in str(stale), f"stale {stale}")
+    check(e.call("edit.history")["undo"] == [], "nothing merged")
+
+    # the merge, with the preview's choices sent back as they are
+    plan = e.call("merge.plan")
+    preview = e.call("merge.preview", {"choices": []})
+    start = len(e.events)
+    done = e.call("merge.apply", {"choices": preview["choices"]})
+    check(done["changed"] and done["revision"] > plan["revision"] and done["summary"] == preview["summary"]
+          and done["added"] == preview["added"] and done["notMerged"] == 0 and done["games"] == [],
+          f"merged {done}")
+    after = e.call("document.get")
+    by_name = {p["name"]: p for p in after["problems"]}
+    check(done["problems"] == [by_name["Pelikan grouped"]["id"]] and done["shapes"] == []
+          and len(done["solutions"]) == 1 and done["solutions"][0]["problem"] == by_name["Pelikan 2"]["id"]
+          and len(done["solutions"][0]["solutions"]) == 1, f"what came {done}")
+    check(by_name["Pelikan 2"]["saved"] == 1 and after["shapes"][1]["name"] == "Cage", "B's solution, A's shape")
+    rows = e.call("solution.page", {"problem": by_name["Pelikan 2"]["id"]})["rows"]
+    check([r["id"] for r in rows] == done["solutions"][0]["solutions"], f"the ids {rows}")
+    ev = e.wait_event("document.changed", lambda q: q["revision"] == done["revision"], start=start, timeout=10)
+    check("problems" in ev["what"] and "solutions" in ev["what"], f"its event {ev}")
+    check(e.call("edit.history")["undo"] == ["Merge “cube_b.xmpuzzle”"], "one undo step")
+    # the list of what changed since the save: the solution merged, not found,
+    # under the file's line
+    listed = e.call("document.changes")["entries"]
+    check(listed[0]["kind"] == "merge" and listed[0]["severity"] == "lost"
+          and listed[0]["subject"] == "Merged from “cube_b.xmpuzzle”" and listed[0]["text"] == "1 solution",
+          f"the merge's line {listed}")
+    check(any(x["kind"] == "solutions" and x.get("problem") == by_name["Pelikan 2"]["id"]
+              and x["text"] == "1 solution merged from cube_b.xmpuzzle" for x in listed), f"merged {listed}")
+    check(not any("found" in x["text"] for x in listed), f"none found {listed}")
+
+    # undone: as it was; redone: merged
+    e.call("edit.undo")
+    back = e.call("document.get")
+    check(len(back["problems"]) == 2 and back["problems"][1]["saved"] == 0, f"undone {back['problems']}")
+    check(not any(x["kind"] == "merge" for x in e.call("document.changes")["entries"]), "no merge listed")
+    e.call("edit.redo")
+    check(len(e.call("document.get")["problems"]) == 3, "redone")
+    check(e.call("document.changes")["entries"][0]["kind"] == "merge", "the merge listed again")
+
+    # made again: nothing left to take, no step, no revision
+    plan = e.call("merge.plan")
+    again = e.call("merge.apply", {"choices": []})
+    check(not again["changed"] and again["revision"] == plan["revision"] and again["added"]["problems"] == 0,
+          f"again {again}")
+    check(e.call("edit.history")["undo"] == ["Merge “cube_b.xmpuzzle”"], "no second step")
+
+    # what each file holds that this version does not read: kept or left
+    # out by file, no item about it
+    check(plan["unrecognized"] == {"a": {"pieces": 0, "text": ""}, "b": {"pieces": 0, "text": ""}},
+          f"none {plan['unrecognized']}")
+    e.call("merge.preview", {"choices": [], "keepUnrecognized": {"a": False, "b": True}})
+    e.fails("merge.preview", {"choices": [], "keepUnrecognized": {"a": 1}}, "invalid_params")
+    e.call("document.open", {"path": str(MERGE / "unknown_a.xmpuzzle")})
+    e.call("merge.open", {"path": str(MERGE / "unknown_b.xmpuzzle")})
+    unknown = e.call("merge.plan")
+    check(unknown["unrecognized"]["a"]["pieces"] == 4 and unknown["unrecognized"]["b"]["pieces"] == 6,
+          f"pieces {unknown['unrecognized']}")
+    check(all(item["section"] != "other" for item in unknown["items"]), "no item about it")
+    kept = e.call("merge.apply", {"choices": [], "keepUnrecognized": {"b": True}})
+    check(kept["changed"], f"kept {kept}")
+    check(e.call("merge.plan")["unrecognized"]["a"]["pieces"] == 8, "B's came in")
+
+    # closed: no list, no shapes
+    check(e.call("merge.close") == {}, "closed")
+    e.fails("merge.plan", {}, "invalid_state")
+    e.fails("merge.shapeMesh", {"shape": cage["b"]}, "invalid_state")
+    e.call("merge.close")  # nothing open: nothing to do
+
+    # from bytes, under the name given
+    data = base64.b64encode((MERGE / "cube_b.xmpuzzle").read_bytes()).decode()
+    check(e.call("merge.open", {"data": data, "name": "Bob.xmpuzzle"})["name"] == "Bob.xmpuzzle", "named")
+    check(e.call("merge.plan")["otherName"] == "Bob.xmpuzzle", "the list's words name it")
+    # a new document drops the side one and its list
+    e.call("document.new", {"grid": "bricks"})
+    gone = e.fails("merge.plan", {}, "invalid_state")
+    check("open a file to merge first" in str(gone), f"dropped {gone}")
+    e.fails("merge.preview", {"choices": []}, "invalid_state")
+    e.fails("merge.apply", {"choices": []}, "invalid_state")
+
+    # another grid: a list with a refusal and no items
+    e.call("document.open", {"path": str(MERGE / "cube_a.xmpuzzle")})
+    check(e.call("merge.open", {"path": str(MERGE / "slide_b.xmpuzzle")})["grid"] == "sliding", "B's grid")
+    refused = e.call("merge.plan")
+    check(refused["items"] == [] and "only puzzles on the same grid can be merged" in refused["refusal"],
+          f"refused {refused}")
+    e.fails("merge.preview", {"choices": []}, "invalid_state")
+    e.fails("merge.apply", {"choices": []}, "invalid_state")
+    check(e.call("edit.history")["undo"] == [], "nothing merged")
+
+
+@test
+def merge_games(e):
+    """A game B played on a problem both have comes with the merge: the
+    reply names the problem, the engine holds the game, and undo takes it
+    back."""
+    e.call("document.open", {"path": str(MERGE / "slide_a.xmpuzzle")})
+    e.call("merge.open", {"path": str(MERGE / "slide_b.xmpuzzle")})
+    plan = e.call("merge.plan")
+    game = merge_item(plan, "Problem “Board 2”", "games")
+    check(game["status"] == "onlyB" and game["choice"] == "add", f"the game {game}")
+    before = e.call("document.playStates")["play"]
+    done = e.call("merge.apply", {"choices": []})
+    check(done["games"] == [game["a"]] and done["added"]["games"] == 1, f"merged {done}")
+    games = {g["problem"]: g for g in e.call("document.playStates")["play"]}
+    check(game["a"] in games and games[game["a"]]["moves"] == 3 and len(games) == len(before) + 1,
+          f"the engine holds it {games}")
+    e.call("edit.undo")
+    check(e.call("document.playStates")["play"] == before, "undone: the games as they were")
+
+
+@test
+def merge_refused_while_solving(e):
+    """Decision 0011: a solve writes its problem, so no list is made and no
+    merge applied while one runs; the dry run and B's shapes go on."""
+    p, box, d = domino_box(e, 2, 4, 6)
+    e.call("merge.open", {"path": str(MERGE / "cube_a.xmpuzzle")})
+    plan = e.call("merge.plan")
+    start = len(e.events)
+    e.call("solve.start", {"problem": p, "options": {"disassemble": True, "keepAtMost": 5, "threads": 1}})
+    state = wait_state(e, p, ("assembling", "finished"), start)
+    check(state == "assembling", f"the run is long enough to be seen assembling ({state})")
+    e.fails("merge.plan", {}, "invalid_state")
+    # (the list was made before the run: stale or solving, it is refused)
+    e.fails("merge.apply", {"choices": []}, "invalid_state")
+    e.call("merge.preview", {"choices": []})
+    shape = next(i["b"] for i in plan["items"] if i["section"] == "shapes" and "b" in i)
+    e.call("merge.shapeMesh", {"shape": shape})
+    stop = len(e.events)
+    e.call("solve.abort", {"problem": p})
+    wait_state(e, p, ("idle",), stop, timeout=30)
+
+
+@test
+def merge_audit_b_open_checks_the_name_a_path_gives(e):
+    """Audit B of the merge plan (stage 6's merge.open): the other file's
+    name goes into the list's words, the undo step's label ("Merge
+    “<name>”") and the list of changes since the save, so merge.open
+    checks it (checkFileName: no control characters, not too long) when
+    it comes with `data`. The name a `path` gives must be checked the
+    same: a file name may hold a newline on macOS and Linux."""
+    e.call("document.open", {"path": str(MERGE / "cube_a.xmpuzzle")})
+    with tempfile.TemporaryDirectory() as tmp:
+        odd = pathlib.Path(tmp) / "Bob\nEve.xmpuzzle"
+        shutil.copyfile(MERGE / "cube_b.xmpuzzle", odd)
+        e.fails("merge.open", {"data": base64.b64encode(odd.read_bytes()).decode(),
+                               "name": odd.name}, "invalid_argument")
+        e.fails("merge.open", {"path": str(odd)}, "invalid_argument")
+
+
 def raw_reply(proc, rid):
     """Reads a raw engine's stdout up to the reply to request `rid`; the
     events on the way (none of these calls answers with a frame)."""

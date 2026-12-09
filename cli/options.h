@@ -75,6 +75,22 @@ struct Options {
   /// --limit n (0: all); empty when not given, which is kDefaultSolutionLimit
   std::optional<unsigned int> solutionLimit;
 
+  // --merge's mode (docs/PLAN_FINISHED/MERGE-PUZZLE-FILES-PLAN.md)
+  const char* mergeFrom = nullptr;  ///< --merge B: the other puzzle, merged into the file
+  const char* mergeOut = nullptr;   ///< --out C: where the merged puzzle goes (none: the dry run)
+  /// --prefer b: every part both have but differently taken from B; a or
+  /// not given: A's kept (the default choices)
+  bool preferB = false;
+  /// --solutions union|a|b: what becomes of the solutions of a problem both
+  /// have (app::MergeChoice Union, KeepA, TakeB); not given: union
+  const char* mergeSolutions = nullptr;
+  /// --keep-unrecognized a|b|both|none: whose unrecognized data the merged
+  /// puzzle keeps (app::MergeChoices::keepUnrecognizedA, B); default a
+  bool keepUnrecognizedA = true;
+  bool keepUnrecognizedB = false;
+  /// --show-unrecognized: the report shows each file's unrecognized data
+  bool showUnrecognized = false;
+
   // A/B switches
   bool noSimd = false;
   bool levelThreads = true;

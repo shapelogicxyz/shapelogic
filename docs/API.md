@@ -50,6 +50,7 @@ follows it.
 - [Playback](#playback)
 - [Explorers](#explorers)
 - [Exports](#exports)
+- [Merging puzzle files](#merging-puzzle-files)
 - [Types](#types)
 
 ## Engine and settings
@@ -395,7 +396,7 @@ Result: [Snapshot](#snapshot)
 
 ### `document.changes`
 
-How the document differs from its saved state (the file as opened or last saved, or what it began as: `origin`), worked out when asked by comparing the two, never from a log of the edits: an edit undone lists nothing. Each entry is one part and kind ("Problem “Board 1”": "1 solution found (212 moves)"), the lost ones first (what Don't Save throws away: solutions found, a solve's results, a search no saved file carries on, a game played by hand), then the removed ones (what Save takes out of the file), the edits and the minor ones; at most `limit` (default 100), `more` telling how many were left out and `moreLost` how many of those are lost. A paused sliding or stacking search is told with what it has saved in the settings' folders (slideFolder, panexFolder), which are read, never written. A query: no revision, no document.changed. Allowed while solving: a run's solutions are counted as they come, without a revision, and its problem told as running. `revision` is the document's when the answer was worked out: an answer is of that revision and of the games sent before it (document.setPlayState).
+How the document differs from its saved state (the file as opened or last saved, or what it began as: `origin`), worked out when asked by comparing the two, never from a log of the edits: an edit undone lists nothing. Each entry is one part and kind ("Problem “Board 1”": "1 solution found (212 moves)"; the solutions a merge still done brought "merged from Bob.xmpuzzle", under one line for that file, "Merged from “Bob.xmpuzzle”": "41 solutions in 2 problems"), the lost ones first (what Don't Save throws away: solutions found, a solve's results, a search no saved file carries on, a game played by hand), then the removed ones (what Save takes out of the file), the edits and the minor ones; at most `limit` (default 100), `more` telling how many were left out and `moreLost` how many of those are lost. A paused sliding or stacking search is told with what it has saved in the settings' folders (slideFolder, panexFolder), which are read, never written. A query: no revision, no document.changed. Allowed while solving: a run's solutions are counted as they come, without a revision, and its problem told as running. `revision` is the document's when the answer was worked out: an answer is of that revision and of the games sent before it (document.setPlayState).
 
 Params:
 
@@ -3503,6 +3504,236 @@ One parameter of a grid's STL mesher (stlExporter_c's getParameterName, getParam
 | `default` | number | required |  |
 | `tooltip` | string | required |  |
 
+## Merging puzzle files
+
+Another puzzle file (B) merged into the open one (A): B is read into a side document that no window shows and that is never saved, the list of what differs is made (merge.plan), the choices tried (merge.preview, the dry run) and the merge made (merge.apply), one undo step, which edit.history names Merge “<name>”. The engine words every subject, detail, warning and summary; the page works nothing out (docs/PLAN_FINISHED/MERGE-PUZZLE-FILES-PLAN.md). A new document (document.new, open, openBytes, import, convertGrid, solve.importPaused) drops the side document and its list. The Play tab's games are compared and merged as the engine holds them (document.setPlayState): a page sends what it still holds back (its flush) before merge.plan and merge.apply.
+
+### `merge.open`
+
+Reads B, the other file, into the side document, in place of an earlier one (and its list): from its `path` (as document.open reads it; its last part, the name its words give it, held to `name`'s rules), or from its file's bytes in base64 (`data`) with the `name` its words give it. B is only read; it may be on another grid (merge.plan then answers with a refusal). Allowed while solving.
+
+Params:
+
+| name | type | | description |
+|---|---|---|---|
+| `path` | string |  |  |
+| `data` | string |  | B's file's bytes, base64, with `name`; instead of `path`. |
+| `name` | string |  | Only with `data`: B's file name as the words name it ("Bob.xmpuzzle"); at most 255 bytes, no control characters. |
+
+Result:
+
+| name | type | | description |
+|---|---|---|---|
+| `name` | string | required | B's file name, as the list's words give it: `path`'s last part, or `name`. |
+| `grid` | [Grid](#grid) | required | The grid of a puzzle, fixed for its life. hexagonal (hexagonal prisms in rows) and cairo (prisms on the Cairo pentagonal tiling) are this program's own (file type numbers 7 and 8): assembled and taken apart, with movement checks derived from their cells (decision 0025). |
+| `shapes` | integer | required |  |
+| `problems` | integer | required |  |
+| `solutions` | integer | required | The saved solutions of all of B's problems. |
+
+Errors: `io_error`, `parse_error`, `invalid_argument`
+
+### `merge.plan`
+
+Makes the list of what differs between the open puzzle and B (merge.open), in place of an earlier one: one item for each part both have and for each part only one has, with its status, the choices it allows, the default one and what it needs. The list is of this revision of the document only: merge.apply refuses it once the document changed. Two puzzles on different grids, or with different trays, give a list with a `refusal` and no items. Refused while solving (a solve writes its problem): pause first; the list made before stays.
+
+Params:
+
+(none)
+
+Result: MergePlan
+
+Errors: `invalid_state`
+
+### `merge.preview`
+
+What merge.apply would do with these choices, changing nothing (the dry run): the choices with what a chosen item needs pulled in, the names B's parts get where this puzzle uses theirs, what of this puzzle would be replaced, and the summary line (which says whether the unrecognized data of either file is kept or left out, as `keepUnrecognized` has it). Allowed while solving.
+
+Params:
+
+| name | type | | description |
+|---|---|---|---|
+| `choices` | MergeChoiceList | required | The choices made, each item at most once; an item left out keeps its default (MergeItem.choice). Only items with choices, and only those choices: else invalid_argument. |
+| `keepUnrecognized` | MergeKeepUnrecognized |  |  |
+
+Result: MergePreview
+
+Errors: `invalid_state`, `invalid_argument`
+
+### `merge.apply`
+
+Merges B into the open puzzle as merge.preview of the same choices shows it: what a chosen item needs comes with it, as the preview pulled it in, so the choices (and `keepUnrecognized`) sent to merge.preview are the ones to send here. One undo step, verified before it is kept (a mismatch puts everything back and is internal); then document.changed. A merge that changes nothing (B holds nothing this puzzle lacks, or every choice keeps this puzzle's) makes no step and keeps the revision. Refused while solving, and for a list made before the document last changed (make it again).
+
+Params:
+
+| name | type | | description |
+|---|---|---|---|
+| `choices` | MergeChoiceList | required | The choices made, each item at most once; an item left out keeps its default (MergeItem.choice). Only items with choices, and only those choices: else invalid_argument. |
+| `keepUnrecognized` | MergeKeepUnrecognized |  |  |
+
+Result: MergeOutcome
+
+Errors: `invalid_state`, `invalid_argument`, `internal`
+
+### `merge.close`
+
+Drops the side document and its list (none open: nothing to do).
+
+Params:
+
+(none)
+
+Result: [Empty](#empty)
+
+### `merge.shapeMesh`
+
+A shape of B as shape.mesh draws one of the open puzzle's: for the list's detail, beside A's (an item's `b`).
+
+Params:
+
+| name | type | | description |
+|---|---|---|---|
+| `shape` | [ShapeId](#shapeid) | required | B's shape, by the side document's id (an item's `b`). |
+| `style` | [MeshStyle](#meshstyle) |  | Default drawing. |
+| `transformation` | integer |  | As shape.mesh's. |
+
+Result: [MeshFrame](#meshframe)
+
+Errors: `invalid_state`, `not_found`, `invalid_argument`
+
+#### MergeUnrecognized
+
+The data a file holds that this version of ShapeLogic does not read or use (written by another program that uses the .xmpuzzle format, such as BurrTools, or by a newer ShapeLogic), which it keeps and saves back unchanged.
+
+| name | type | | description |
+|---|---|---|---|
+| `pieces` | integer | required | Each unknown attribute and each unknown element is one; 0: the file has none. |
+| `text` | string | required | The pieces as XML in the elements they stand in (of those only the start and end tags, with a shape's or a problem's name and a comment with its label; each level indented two spaces): what a page shows as text. Empty with no pieces. |
+
+#### MergeKeepUnrecognized
+
+Whose unrecognized data (MergePlan.unrecognized) the merged puzzle keeps: `a` the open puzzle's (default true; false removes it, in the merge's step), `b` B's (default false; true brings it in where it stood: into the puzzle, the shapes and problems both have, and with the parts and solutions of B added, none twice).
+
+| name | type | | description |
+|---|---|---|---|
+| `a` | boolean |  |  |
+| `b` | boolean |  |  |
+
+#### MergeSolutionCounts
+
+The saved solutions of a matched problem with the same definition in both puzzles, by what the solver tells apart: only here, only there, in both; staleB those of B that no longer fit their pieces (found before the pieces were changed; a merge takes them as they are); fullerB those in both whose copy in B holds more of its take-apart (a merge keeps the fuller copy).
+
+| name | type | | description |
+|---|---|---|---|
+| `onlyA` | integer | required |  |
+| `onlyB` | integer | required |  |
+| `common` | integer | required |  |
+| `staleB` | integer | required |  |
+| `fullerB` | integer | required |  |
+
+#### MergeItem
+
+One line of the list: a part both puzzles have, or one only one has.
+
+| name | type | | description |
+|---|---|---|---|
+| `key` | integer | required | Names the item in its list (its place in `items`). |
+| `section` | MergeSection | required | What an item is about. solutions (a matched problem's saved solutions and what its solve left), games (its game played by hand), settings (its stored Solver settings) and pausedSolves (its solve paused in either puzzle) belong to a problem's item (`parent`); other is no longer given (what a file holds that this version does not read is the list's `unrecognized`, which no item is about). |
+| `status` | MergeStatus | required | How the two puzzles stand on an item: only the open one (A) has it, only B, both alike, both but differently. |
+| `a` | [ShapeId](#shapeid) or [ColorId](#colorid) or [RodSetId](#rodsetid) or [ProblemId](#problemid) |  | The part in the open puzzle: a shape's, a color's, a rod set's or a problem's id (a problem's also on its solutions, game, settings and paused solve items); absent where it has none, and for pictures and the notes. |
+| `b` | [ShapeId](#shapeid) or [ColorId](#colorid) or [RodSetId](#rodsetid) or [ProblemId](#problemid) |  | The part in B, by the side document's ids (merge.shapeMesh draws a shape of it), as `a`. |
+| `parent` | integer |  | The problem item a solutions, game, settings or paused solve item belongs to. |
+| `subject` | string | required | "Shape “Heart”", "Problem “Board 2”", "Color C3". |
+| `detail` | string | required | "3 cells differ", "here 3, there 5; 2 in common"; may be empty. |
+| `choices` | MergeChoice[] | required | The choices the item allows; empty when there is nothing to choose (an item only A has, an equal one, one that cannot be taken: its detail says why). |
+| `choice` | MergeChoice | required | The default choice; keepA where there is none to make. |
+| `needs` | integer[] | required | The items (keys) this one cannot be taken from B without: the shapes a problem names, the colors a shape's cells and a problem's rules use, the pictures a shape shows, a problem's rod set; only those this puzzle does not have the same. |
+| `solutions` | MergeSolutionCounts |  | A solutions item of two problems with the same definition. |
+| `warnings` | string[] | required |  |
+
+#### MergePlan
+
+The list of what differs. Items come in the order Colors, Pictures, Shapes, Rod sets, Problems (each followed by its settings, solutions, game and paused solve), Notes, so that an item comes after those it needs; within a section this puzzle's parts in its order, then those only B has in B's.
+
+| name | type | | description |
+|---|---|---|---|
+| `revision` | [Revision](#revision) | required | The document's revision the list is of. |
+| `otherName` | string | required | B's file name, as the words name it. |
+| `refusal` | string |  | Why nothing can be merged (the grids or the trays differ); `items` is then empty. |
+| `items` | MergeItem[] | required |  |
+| `unrecognized` | object | required | What each file holds that this version does not read (`a` the open puzzle's, `b` B's): no item is about it; merge.preview and merge.apply keep the open puzzle's and leave out B's unless `keepUnrecognized` says otherwise. |
+
+`unrecognized`:
+
+| name | type | | description |
+|---|---|---|---|
+| `unrecognized.a` | MergeUnrecognized | required |  |
+| `unrecognized.b` | MergeUnrecognized | required |  |
+
+#### MergeCounts
+
+What a merge adds, or replaces, by kind; takeAparts: the solutions both have that come in B's copy, which holds more of its take-apart (counted under added only).
+
+| name | type | | description |
+|---|---|---|---|
+| `shapes` | integer | required |  |
+| `colors` | integer | required |  |
+| `pictures` | integer | required |  |
+| `rodSets` | integer | required |  |
+| `problems` | integer | required |  |
+| `solutions` | integer | required |  |
+| `takeAparts` | integer | required |  |
+| `games` | integer | required |  |
+| `notes` | integer | required |  |
+| `settings` | integer | required |  |
+
+#### MergePreview
+
+What a merge with the choices would do.
+
+| name | type | | description |
+|---|---|---|---|
+| `summary` | string | required | "Adds 3 shapes, 2 problems, 41 solutions; replaces 1 shape; leaves 2 differences as they are." |
+| `choices` | MergeChoiceList | required | Every item with choices and its choice once the needs are resolved: the choices sent, the defaults of those not sent, and what a chosen item pulled in. |
+| `pulledIn` | integer[] | required | The items taken though not chosen, because a chosen one needs them. |
+| `names` | object[] | required | The name each part of B added under a name this puzzle uses gets. |
+| `renames` | string[] | required | "Problem “Board 1” of Bob.xmpuzzle is added as “Board 1 (Bob)”". |
+| `replaces` | string[] | required | What of this puzzle a takeB replaces, and what follows from it. |
+| `differencesLeft` | integer | required | The different items left as this puzzle has them. |
+| `added` | MergeCounts | required |  |
+| `replaced` | MergeCounts | required |  |
+
+`names`:
+
+| name | type | | description |
+|---|---|---|---|
+| `names.item` | integer | required |  |
+| `names.name` | string | required |  |
+
+#### MergeOutcome
+
+What merge.apply did.
+
+| name | type | | description |
+|---|---|---|---|
+| `revision` | [Revision](#revision) | required | The document's revision; every change increments it. |
+| `changed` | boolean | required | False when the merge changed nothing: no undo step, the revision as it was. |
+| `summary` | string | required | The preview's summary of the choices as resolved. |
+| `added` | MergeCounts | required | As it was done (the preview's, but for the solutions in `notMerged`). |
+| `replaced` | MergeCounts | required |  |
+| `shapes` | [ShapeId](#shapeid)[] | required | The shapes added, in the order added. |
+| `problems` | [ProblemId](#problemid)[] | required | The problems added, in the order added. |
+| `solutions` | object[] | required | The solutions the merge brought, by problem (a problem added whole has all of its solutions here), in the list's order. |
+| `games` | [ProblemId](#problemid)[] | required | The problems whose game played by hand the merge set (a problem added with its game among them): a page that holds the games reads them again (document.playStates). Undo of the merge gives back the games it replaced. |
+| `notMerged` | integer | required | Solutions of B left out because they could not be told to fill the same cells over this puzzle's shapes. |
+| `notes` | string[] | required | What the merge did that the list did not say: "Problem “Board 1”: the solve counted 5 solutions; the merge keeps 7". |
+
+`solutions`:
+
+| name | type | | description |
+|---|---|---|---|
+| `solutions.problem` | [ProblemId](#problemid) | required | A problem; also names its solve and its analysis. |
+| `solutions.solutions` | [SolutionId](#solutionid)[] | required |  |
+
 ## Types
 
 ### ShapeId
@@ -3707,9 +3938,9 @@ What an edit of shapes threw away of one problem's results (document.changed's d
 
 ### ChangeEntryKind
 
-What an entry of document.changes is about: solutions the saved file does not have; what a solve found beside them; a solve that runs, a paused search and what carries it on, or a saved search that nothing in the document finds any more (one the saved file's paused solve alone finds, which Save would leave behind; one of a solve since undone); a game played by hand the file does not have, or the file's game set aside; solutions taken apart or their take-aparts removed; the file's solutions removed; a problem added, removed, or its definition (name, pieces, result, groups, color rules), its starts, goals or stacks, its stored Solver settings changed; a shape added, removed, or changed (cells, name, weight, color), its pictures, a board's border; a color added, removed or changed; the notes; the tray; the rod sets; a list in another order; whatever else the file holds.
+What an entry of document.changes is about: a file merged in (merge.apply), heading the lines of the solutions it brought that the saved file does not have; solutions the saved file does not have; what a solve found beside them; a solve that runs, a paused search and what carries it on, or a saved search that nothing in the document finds any more (one the saved file's paused solve alone finds, which Save would leave behind; one of a solve since undone); a game played by hand the file does not have, or the file's game set aside; solutions taken apart or their take-aparts removed; the file's solutions removed; a problem added, removed, or its definition (name, pieces, result, groups, color rules), its starts, goals or stacks, its stored Solver settings changed; a shape added, removed, or changed (cells, name, weight, color), its pictures, a board's border; a color added, removed or changed; the notes; the tray; the rod sets; a list in another order; whatever else the file holds.
 
-`"solutions"` \| `"solve"` \| `"search"` \| `"game"` \| `"gameRemoved"` \| `"disassemblies"` \| `"solutionsRemoved"` \| `"problemAdded"` \| `"problemRemoved"` \| `"problem"` \| `"layout"` \| `"solverSettings"` \| `"shapeAdded"` \| `"shapeRemoved"` \| `"shape"` \| `"images"` \| `"border"` \| `"colorAdded"` \| `"colorRemoved"` \| `"color"` \| `"notes"` \| `"tray"` \| `"rodSets"` \| `"order"` \| `"other"`
+`"merge"` \| `"solutions"` \| `"solve"` \| `"search"` \| `"game"` \| `"gameRemoved"` \| `"disassemblies"` \| `"solutionsRemoved"` \| `"problemAdded"` \| `"problemRemoved"` \| `"problem"` \| `"layout"` \| `"solverSettings"` \| `"shapeAdded"` \| `"shapeRemoved"` \| `"shape"` \| `"images"` \| `"border"` \| `"colorAdded"` \| `"colorRemoved"` \| `"color"` \| `"notes"` \| `"tray"` \| `"rodSets"` \| `"order"` \| `"other"`
 
 ### ChangeSeverity
 
@@ -3729,7 +3960,7 @@ One line of document.changes: the front end shows `subject`: `text` and works no
 
 | name | type | | description |
 |---|---|---|---|
-| `kind` | [ChangeEntryKind](#changeentrykind) | required | What an entry of document.changes is about: solutions the saved file does not have; what a solve found beside them; a solve that runs, a paused search and what carries it on, or a saved search that nothing in the document finds any more (one the saved file's paused solve alone finds, which Save would leave behind; one of a solve since undone); a game played by hand the file does not have, or the file's game set aside; solutions taken apart or their take-aparts removed; the file's solutions removed; a problem added, removed, or its definition (name, pieces, result, groups, color rules), its starts, goals or stacks, its stored Solver settings changed; a shape added, removed, or changed (cells, name, weight, color), its pictures, a board's border; a color added, removed or changed; the notes; the tray; the rod sets; a list in another order; whatever else the file holds. |
+| `kind` | [ChangeEntryKind](#changeentrykind) | required | What an entry of document.changes is about: a file merged in (merge.apply), heading the lines of the solutions it brought that the saved file does not have; solutions the saved file does not have; what a solve found beside them; a solve that runs, a paused search and what carries it on, or a saved search that nothing in the document finds any more (one the saved file's paused solve alone finds, which Save would leave behind; one of a solve since undone); a game played by hand the file does not have, or the file's game set aside; solutions taken apart or their take-aparts removed; the file's solutions removed; a problem added, removed, or its definition (name, pieces, result, groups, color rules), its starts, goals or stacks, its stored Solver settings changed; a shape added, removed, or changed (cells, name, weight, color), its pictures, a board's border; a color added, removed or changed; the notes; the tray; the rod sets; a list in another order; whatever else the file holds. |
 | `severity` | [ChangeSeverity](#changeseverity) | required | What becomes of an entry of document.changes: lost, Don't Save throws away what took computing or playing (of a search entry: the saved search is left with nothing to carry it on, by Don't Save, by Save or by either: its text says which); removed, Save takes it out of the file; edit, an edit; minor, only an order or a number. |
 | `subject` | string | required | What it is about, as the lists name it ("Problem “Board 1”", "Shape S3", "Notes"); of several entries made one, "12 shapes". At most 80 bytes. |
 | `text` | string | required | What changed ("1 solution found (212 moves)", "cells and name changed"). At most 160 bytes. |

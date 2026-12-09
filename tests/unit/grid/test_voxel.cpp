@@ -671,3 +671,45 @@ TEST_CASE("voxel: clearMarks drops every start and goal mark", "[voxel]") {
   }
   CHECK(*v == *bare);
 }
+
+// A shape taken into another puzzle (a merge of two files) has that
+// puzzle's colors.
+TEST_CASE("voxel: remapColors numbers the cells' colors by another list", "[voxel][merge]") {
+  GridType gt(GridKind::Bricks);
+  std::unique_ptr<Voxel> v = makeVoxel(gt, 4, 1, 1);
+  v->setState(0, Voxel::kFilled);
+  v->setColor(0, 1);
+  v->setState(1, Voxel::kVariable);
+  v->setColor(1, 3);
+  v->setState(2, Voxel::kFilled);  // neutral
+  // (cell 3 is empty: it has no color)
+  const std::unique_ptr<Voxel> before = v->clone();
+
+  // color 2 is on no cell: it needs no place
+  const std::vector<unsigned int> map = {4, 0xFFFFFFFF, 0};
+  REQUIRE(v->remapColors(map));
+  CHECK(v->getColor(0) == 5);
+  CHECK(v->getColor(1) == 1);
+  CHECK(v->getColor(2) == 0);
+  CHECK(v->getColor(3) == 0);
+  CHECK(v->getState(0) == Voxel::kFilled);
+  CHECK(v->getState(1) == Voxel::kVariable);
+
+  // a cell's color without a place, a map too short, a place past the 63rd
+  // color: refused, nothing changed
+  for (const std::vector<unsigned int>& bad :
+       {std::vector<unsigned int>{0xFFFFFFFF, 1, 2}, std::vector<unsigned int>{0, 1},
+        std::vector<unsigned int>{0, 1, 63}}) {
+    std::unique_ptr<Voxel> copy = before->clone();
+    CHECK_FALSE(copy->remapColors(bad));
+    CHECK(*copy == *before);
+  }
+  // the 63rd color is the last
+  std::unique_ptr<Voxel> last = before->clone();
+  REQUIRE(last->remapColors(std::vector<unsigned int>{62, 1, 2}));
+  CHECK(last->getColor(0) == 63);
+  // the same numbers: the same shape
+  std::unique_ptr<Voxel> same = before->clone();
+  REQUIRE(same->remapColors(std::vector<unsigned int>{0, 1, 2}));
+  CHECK(*same == *before);
+}

@@ -7,6 +7,8 @@
 #include "shapelogic/grid/voxel.h"
 #include "shapelogic/model/problem.h"
 
+#include <cstdint>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -30,8 +32,11 @@ struct Document::Snapshot {
   Rgb color;                      // Color
   std::string comment;             // Notes
   bool commentPopup = false;
+  PreservedXml kept;               // Notes: the puzzle's XML this version does not read
   std::unique_ptr<Puzzle> whole;  // Whole, with the ids
   Ids ids;
+  Id gameOf = 0;                 // Game: the problem, and its live game (none: it has none)
+  std::optional<PlayGame> game;
 
   /// About the bytes the part holds, for the steps' budget: the cells of a
   /// shape, the solutions of a problem (the rest is small beside them).
@@ -56,6 +61,18 @@ struct Document::Step {
   /// (Document::edits_). None for a run's step, and for a command that
   /// names none (a list changed).
   std::vector<Id> ids;
+
+  /// A merge's step (Document::applyMerge): the file merged in, and the
+  /// solutions it brought, by problem id (their ids in that problem). Kept
+  /// with the step so that the list of what changed since the save can
+  /// tell solutions merged from solutions found (the merge plan's stage
+  /// 8): Document::merged_ takes them from it at its push and redo, and
+  /// gives them back at its undo. No undo or redo changes it.
+  struct Merge {
+    std::string otherName;
+    std::map<Id, std::vector<Id>> solutions;
+  };
+  std::optional<Merge> merge;
 
   /// About the bytes its parts hold (Snapshot::bytes), counted as the step
   /// goes onto the undo stack (count(): a pass over every solution it
@@ -181,5 +198,14 @@ void moveInList(unsigned int from, unsigned int to, Exchange exchange) {
 /// control characters other than tab, newline and carriage return, and
 /// with `oneLine` line breaks (a name is an attribute).
 Result<void> checkText(std::string_view text, bool oneLine, std::string_view what);
+
+/// Two histories of a part's saved states (`was`) as one: `first` as it is,
+/// then each of `second` it lacks, in order, at most io::kMaxHistory. The
+/// union of a merge (a part both puzzles had: both lines of saved states
+/// are its own now), and the history a save adds to (the last save's, with
+/// what a merge since put beside it). Merged again with the same `second`
+/// it stays as it is.
+[[nodiscard]] std::vector<std::uint64_t> unitedHistory(std::vector<std::uint64_t> first,
+                                                       const std::vector<std::uint64_t>& second);
 
 }  // namespace sl::app

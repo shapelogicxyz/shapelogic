@@ -54,6 +54,67 @@ original GUI decides (section 7).
   the list for a new puzzle, an import, a conversion, a paused solve file
   and a rescue copy. Don't Save's tooltip names a game and the solutions
   found. The engine not running: the text alone.
+- **File ▸ Merge 2 Puzzle Files…** (decision 0058; after Save As, on with a
+  puzzle open and no solve running): the other file chosen in the open
+  dialog and read by the engine (`merge.open`), never written; two puzzles
+  that cannot be merged (other grids, other trays) are told so in a box.
+  Else the dialog `#mergeFiles`, wide, "Merge “Bob.xmpuzzle” into
+  “<this puzzle>”" (the title's tip: the other file as last saved on its
+  disk, what a window holds unsaved of it not in the list):
+  - a bar: **Show:** All, Different, Only in Bob.xmpuzzle, Only here, Same;
+    **Select all** (take every item shown that has a choice from the
+    other file; under All only what replaces nothing of this puzzle: add,
+    unite, join, so a shape, a game or Solver settings that differ keep
+    this puzzle's unless an item's menu or Select all under Different
+    takes the other's; a section's checkbox turned on likewise) and
+    **Select none** (keep this puzzle's part of every item
+    shown, leave out what only the other file has);
+  - the list, a tree by section (Shapes, Problems, Rod sets, Colors,
+    Pictures, Notes; a problem's Solutions, Game, Solver settings and
+    Paused solve under it), what is the same in both folded ("7 the same in
+    both"). Each row: a checkbox (on: it takes something of the other file;
+    a section's is tri-state over the items shown), the engine's subject and
+    detail ("renamed: “Cage” here, “Box” there"), "added as “Heart (Bob)”"
+    where the name is taken, "needed: taken with what needs it" where the
+    preview pulled it in, ⓘ where it has a warning, and a menu of choices
+    where there is more than one way to take it (Keep this puzzle’s, Take
+    Bob.xmpuzzle’s, Keep both, Unite, Join both). An item only here, or the
+    same, has none. The defaults: add what only the other file has, unite
+    the solutions, keep this puzzle's version of everything else;
+  - the detail of the row the cursor is on: the words, the solutions'
+    counts (only here, only there, in both, fuller there, no longer fit),
+    the name given, what needs it, the warnings (a paused solve's), a
+    problem's pieces and solutions here, and a shape's two pictures (This
+    puzzle, Bob.xmpuzzle). The list shows only what the user sees: a uid,
+    a line of saved states, a default stored or not, data this version
+    cannot read make no item, no difference and no warning (decision
+    0058's amendment of 2026-12-08);
+  - below the list, for each file that holds data this version cannot
+    read (`MergePlan.unrecognized`), a checkbox "Keep unrecognized data
+    from <file>" (this puzzle's checked, the other file's not; sent as
+    `keepUnrecognized`) and **More info…**: a dialog `#mergeUnrecognized`
+    over the merge dialog, "Unrecognized data in <file>", saying "<file>
+    holds data that this version of ShapeLogic can’t read or use. It was
+    probably written by another program that uses the .xmpuzzle format,
+    such as BurrTools, or by a newer version of ShapeLogic. Kept, it is
+    saved back unchanged, so that program can still use it; ShapeLogic
+    itself ignores it. Left out, it is not in the merged puzzle.", then
+    "The unrecognized parts, with the tags they sit in:" over a read-only
+    code view that scrolls (the engine's text, shown as text); Close or
+    Esc goes back to the merge;
+  - the summary line of `merge.preview` ("Adds 1 problem, 1 solution;
+    leaves 1 difference as it is."), asked again after each change, with
+    what would be replaced and renamed under it;
+  - Cancel ("nothing is merged") and **Merge** (the default), which sends
+    the choices the preview resolved; "Merging…", then the dialog closes
+    and the status bar says "Merged “Bob.xmpuzzle”. <summary> Save As to
+    keep the combined file under a new name; Undo takes the merge back.",
+    with the merge's notes in a box when it has some. One undo step, games
+    included; refused while solving ("pause first"). A list the puzzle
+    changed under since it was made is refused by the engine: the dialog
+    makes the list again and shows it, a line above the bar saying "The
+    merge was not made: … This is the list made again from the puzzle as
+    it is now: check the choices and merge again."
 - **Workspace rail:** Entities (`Ctrl+1`), Puzzle (`Ctrl+2`), Solver (`Ctrl+3`);
   centerd in the top bar (the default) or a rail down the left side (Main
   tab bar location). While a sliding or a stacking puzzle is open a
@@ -344,13 +405,19 @@ it all).
 | | Ctrl+Z / Shift+Ctrl+Z | undo / redo a move of the game |
 | | ← / →, Shift+← / Shift+→ | one move back / forward, to the Start / the last move |
 | | Space, Esc | play / pause the moves, pause |
+| Merge 2 Puzzle Files (focus in the list) | ↑ / ↓, Home / End | previous / next row, the first / last row |
+| | ← / → | close the row or go to the one it is under / open the row |
+| | Space | take the row's item from the other file, or not (a section: every item it shows) |
+| | Enter, Esc | merge as chosen, cancel (nothing is merged) |
+| Merge 2 Puzzle Files, More info | Esc | close it, back to the merge |
 | Dialogs | Esc, Enter, Space | close, commit, toggle |
 | | ← / → | the previous / next question of a dialog of several |
 
 ## 7. Gaps: needed but not in the mockup
 
 1. **Menus and app flows:** New (choose the grid type once, it cannot change
-   later), Open, Save, Save As, recent files; Import PuzzleSolver3D and
+   later), Open, Save, Save As, recent files, Merge 2 Puzzle Files
+   (section 1); Import PuzzleSolver3D and
    Puzzlecad; Export (STL, image, vector image, GLB solution animation,
    Puzzlecad, paused solver state); Convert grid type; Convert assemblies to
    pieces; puzzle notes/comment; Status window (per-shape table: cells,

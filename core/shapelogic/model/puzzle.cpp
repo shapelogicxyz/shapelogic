@@ -18,6 +18,9 @@ Puzzle::Puzzle(GridType gt) : gt_(gt) {
 unsigned int Puzzle::addShape(std::unique_ptr<Voxel> p) {
   SL_ASSERT(p != nullptr);
   SL_ASSERT(p->getGridType() == gt_);
+  if (p->getUid() == 0) {
+    p->renewUid();
+  }
   shapes_.emplace_back(std::move(p));
   return static_cast<unsigned int>(shapes_.size() - 1);
 }

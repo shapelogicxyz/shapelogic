@@ -56,6 +56,10 @@
 
 namespace sl::app {
 
+struct MergePlan;
+struct MergeChoices;
+struct MergeOutcome;
+
 /// The largest space a command makes, in cells: a guard against sizes typed
 /// by mistake, far above any real puzzle (grid.geometry draws no larger).
 inline constexpr std::uint64_t kMaxShapeCells = std::uint64_t{1} << 24;
@@ -396,7 +400,9 @@ class Document {
   // beside the problems, never in an undo step and never in a ChangeSet,
   // and writes it into every file it writes (save, saveBytes, so the
   // rescue copy). A game is no edit: no step, no revision, dirty() as it
-  // was; playUnsaved() says whether the games differ from the file's.
+  // was; playUnsaved() says whether the games differ from the file's. The
+  // one exception is a merge (applyMerge): the games it sets are part of
+  // its step, so that undoing the merge gives back the games it replaced.
 
   /// A problem's live game (document.playStates): `saved` when it is the
   /// game the file has (by text and count of moves; the move shown aside).
@@ -587,6 +593,51 @@ class Document {
   Result<void> deleteDisassemblies(Id problem, std::optional<Id> solution);
   /// Turns assemblies into new shapes (solution.toShapes); returns their ids.
   Result<std::vector<Id>> assembliesToShapes(Id problem, const AssemblyImport& options);
+
+  // ---- merging another puzzle in (merge.h) ---------------------------------------
+
+  /// Merges another puzzle into this one (decision record to come; the plan
+  /// is docs/PLAN_FINISHED/MERGE-PUZZLE-FILES-PLAN.md): `plan` is mergePlan()
+  /// of this document and `other`, `choices` what to do with its items (an
+  /// item left out keeps its default). `other` is only read. One undo step,
+  /// "Merge “Bob.xmpuzzle”", or none when nothing changes (no revision
+  /// then). The choices are resolved as mergePreview resolves them (what a
+  /// taken item needs comes with it); B's parts are appended in B's order,
+  /// each number of B that names a part mapped to A's, the solutions moved
+  /// to A's hotspots where they differ; A's parts stay where they are, and
+  /// one is replaced only by a TakeB. Before the step is kept, every part
+  /// taken is keyed again in this document and compared with B's (shape
+  /// content, problem definition, each solution's key): on any mismatch
+  /// everything is put back and the merge refused (Internal).
+  ///
+  /// InvalidState while either document is solving, inside a group of
+  /// edits, for a plan with a refusal, and for a plan made at another
+  /// revision of either document ("make it again"). InvalidArgument for a
+  /// choice the plan's item does not allow, for one that contradicts what a
+  /// taken item needs (naming both), for a plan that is not of these two
+  /// documents, for colors past Puzzle::kMaxColors, and on the sliding grid
+  /// for choices that would leave a piece with a start or a goal past the
+  /// 255th place in the list (the plan offers none). A refusal changes
+  /// nothing.
+  ///
+  /// On the sliding grid a merge that adds or changes shapes or problems
+  /// ends as every sliding edit does (syncSliding): the boards stand above
+  /// the pieces, so a board added moves A's pieces down the list, their
+  /// ids, starts and goals following. A piece replaced by one of other
+  /// cells loses the starts and goals that are not the piece as B has it; a
+  /// board replaced keeps those that still fit. A rod set replaced by one
+  /// of other rules takes the counts of A's problems on it, as a shape
+  /// replaced does. No saved search is moved or deleted: where a paused
+  /// sliding or stacking problem no longer goes by the name its search was
+  /// saved under, MergeOutcome::notes says so.
+  ///
+  /// lastChange() names the shapes and the problems changed or added (a
+  /// problem whose game the merge set among them), or, where shapes moved
+  /// in the list, names none (the lists themselves changed); MergeOutcome
+  /// says what was added and replaced, and which solutions and games came
+  /// in.
+  Result<MergeOutcome> applyMerge(const Document& other, const MergePlan& plan,
+                                  const MergeChoices& choices);
 
   // ---- sliding, tilted and stacking puzzles -------------------------------------
   //
@@ -884,7 +935,8 @@ class Document {
     std::vector<Id> rodSets;
   };
   /// What a snapshot saved: a shape, a problem, a color's value, the
-  /// notes, or everything.
+  /// notes, or everything; a shape or a problem added at the end; a
+  /// problem's game played by hand (a merge's alone).
   enum class SnapshotKind : std::uint8_t {
     Shape,
     Problem,
@@ -892,7 +944,8 @@ class Document {
     Notes,
     Whole,
     AppendedShape,
-    AppendedProblem
+    AppendedProblem,
+    Game
   };
   enum class LaunchMode : std::uint8_t { Start, Prepare, Resume };
   /// What a step stands for beside a command: a run of a solve, a
@@ -903,6 +956,8 @@ class Document {
   struct Step;
   class StepGuard;
   struct RunStepGuard;
+  /// What applyMerge does, step by step (merge_apply.cpp).
+  class MergeApplier;
 
   explicit Document(std::unique_ptr<Puzzle> puzzle, DocumentSettings settings);
   void assignIds();
@@ -922,10 +977,34 @@ class Document {
   /// Takes the base anew: the document as it is now is its saved state
   /// (at construction and after a save), the edit counts back to none.
   void takeBase(ChangeOrigin origin);
+  /// The same with the base already taken (save: of what it writes).
+  void takeBase(ChangeOrigin origin, ChangeBase base);
+  /// The histories (`was`) of the shapes and the problems, by place.
+  struct SavedHistories {
+    std::vector<std::vector<std::uint64_t>> shapes;
+    std::vector<std::vector<std::uint64_t>> problems;
+  };
+  /// The parts' histories as they hold them now.
+  [[nodiscard]] SavedHistories savedHistories() const;
+  /// The histories a save that writes `written` gives the parts: each
+  /// part's as last saved, with the base's digest of it put first where
+  /// the part changed since (app::historyDigest).
+  [[nodiscard]] SavedHistories historiesFor(const ChangeBase& written) const;
+  /// Gives the parts those histories (no edit: no step, no revision).
+  void putHistories(const SavedHistories& histories);
+  /// Gives each part the history the last save wrote of it (savedHistory_),
+  /// after an undo or a redo put back a copy of it from before that save:
+  /// so the part holds what the file holds, and a rescue copy writes it.
+  void keepSavedHistories();
   /// The ids of the parts, by place, for the digests.
   [[nodiscard]] ChangeIds changeIds() const;
   /// The problems as the digests read them: through readProblem.
   [[nodiscard]] ProblemReader problemReader() const;
+  /// Adds the solutions a merge's step brought to merged_ (its push and
+  /// its redo); nothing for another step.
+  void addMerged(const Step& step);
+  /// Takes them out again (its undo).
+  void takeMerged(const Step& step);
   Id newId() { return nextId_++; }
 
   // the guards of decision 0011
@@ -969,6 +1048,8 @@ class Document {
   /// of the same step (in a group of edits) adds them.
   void touchProblemSettings(unsigned int index);
   void touchColor(unsigned int index);
+  /// The notes, with the puzzle's own XML this version does not read (a
+  /// merge keeps or leaves it out).
   void touchNotes();
   void touchWhole();
   /// Before a shape is added at the end: undo takes it out again.
@@ -976,6 +1057,10 @@ class Document {
   /// Before a problem is added at the end: undo takes it out again. Saves
   /// nothing, so it may be called while a run writes another problem.
   void touchAppendedProblem();
+  /// Before a merge sets the live game of problem `problem` (its id): the
+  /// step keeps the game it had, or that it had none. The only way a game
+  /// comes into a step (decision 0039's games are otherwise no edits).
+  void touchGame(Id problem);
   void swapIn(Snapshot& s);
   /// Opens the undo step of a run or a take-apart of problem `problem`
   /// (decision 0011, amended 2026-11-24), "Solve P1" or "Take apart P1":
@@ -1134,6 +1219,13 @@ class Document {
   /// (unsavedChanges); none when that state is not known (markUnsaved).
   /// Taken at construction and by save, never while anything runs.
   std::optional<ChangeBase> base_;
+  /// Each shape's and problem's history (`was`) as the last save wrote it,
+  /// by id: what the next save adds to, and what an undo or a redo gives
+  /// back to a part it puts back from before that save
+  /// (keepSavedHistories). A part the document has not saved yet has none
+  /// here (its own is the file's). Entries of parts removed stay, so the
+  /// undo that brings one back finds it.
+  std::map<Id, std::vector<std::uint64_t>> savedHistory_;
   /// What the saved state is.
   ChangeOrigin origin_ = ChangeOrigin::Opened;
   /// The edits of each shape, problem and color that can be undone back to
@@ -1142,6 +1234,12 @@ class Document {
   /// clears them. Negative past the saved state. A decoration of the list
   /// ("3 edits"), never what decides an entry.
   std::map<Id, std::int32_t> edits_;
+  /// The solutions the merges still done brought, by problem, the oldest
+  /// merge first: kept as edits_ is (a merge's step adds its own, its undo
+  /// takes them off, its redo adds them again; a new base clears them), so
+  /// a step dropped past the undo depth leaves them told "merged from",
+  /// not "found". A rescue copy's base carries them (adoptChangeBase).
+  std::map<Id, std::vector<MergedIds>> merged_;
   /// The names the searches of each sliding or stacking problem had
   /// (searchNameOf) when a solve of it started here, the latest last
   /// (kMaxSearchNames at most): where the list looks for a search that no

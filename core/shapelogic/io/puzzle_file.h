@@ -15,6 +15,7 @@
 #include "shapelogic/model/puzzle.h"
 #include "shapelogic/model/xml_element.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <span>
@@ -37,6 +38,11 @@ namespace sl::io {
 /// A puzzle from a file, gzip-compressed or plain. A missing or unreadable
 /// file is an IoError; everything else wrong with it a ParseError.
 [[nodiscard]] Result<Puzzle> loadPuzzle(const std::filesystem::path& path);
+
+/// The most digests of earlier saved states a shape or a problem keeps
+/// (`was`: Voxel::getHistory, Problem::getHistory); the reader takes the
+/// first this many.
+inline constexpr std::size_t kMaxHistory = 8;
 
 /// Each problem's game to write in place of the problem's own
 /// (Problem::getPlayState), by the problem's place; null for none. The
@@ -64,8 +70,8 @@ using PlayGames = std::vector<const PlayGame*>;
 /// The parts of a problem's element (problemText): each attribute and child
 /// of the element is in exactly one.
 enum ProblemPart : unsigned int {
-  /// Its name, uid and hole limit, its pieces with their groups, its result
-  /// and goal, its color rules, and the XML kept for it.
+  /// Its name and hole limit, its pieces with their groups, its result and
+  /// goal, its color rules, and the XML kept for it.
   kProblemDefinition = 1,
   /// <stacking> and <slideMarks>: a stacking problem's rod set and stacks, a
   /// sliding problem's starts and goals.
@@ -85,14 +91,25 @@ enum ProblemPart : unsigned int {
   /// <otherTilts>: a tilted problem tried at the tray's other tilts
   /// (decision 0056).
   kProblemOtherTilts = 128,
-  kProblemAll = 255,
+  /// `was`: the digests of its definition at its earlier saves
+  /// (Problem::getHistory). In no digest the document hashes: they are
+  /// made of the other parts, and change only as a save writes them.
+  kProblemHistory = 256,
+  /// `uid`: what names it for good (decision 0044). In no digest the list
+  /// of changes since the save hashes (decision 0058's amendment of
+  /// 2026-12-08): a merge gives a problem the other copy's uid, which the
+  /// user never sees.
+  kProblemUid = 512,
+  kProblemAll = 1023,
 };
 
 /// Names for what a problem's element names by its place in the puzzle: its
 /// pieces, result, goal, stacks and marks name shapes, its color rules
 /// colors, its board a rod set. With them (the document's ids, by place) a
 /// problem's text stays the same when a shape, a color or a rod set moves in
-/// its list, and changes when the problem names another one.
+/// its list, and changes when the problem names another one. The color
+/// rules, a set, are then written in the order of their colors' names, so
+/// two puzzles with the same colors at other places give the same text.
 struct PlaceNames {
   std::span<const std::uint64_t> shapes;
   std::span<const std::uint64_t> colors;
@@ -105,7 +122,40 @@ struct PlaceNames {
                                       unsigned int parts, const PlaceNames* names = nullptr,
                                       const PlayGame& play = {});
 
-/// A shape's element without its hotspot (a solve moves it) and its cells.
+/// What a problem is, as text: its definition and its layout (kProblemDefinition
+/// and kProblemLayout) without its name and its uid, so neither what names
+/// it nor what a solve left, its stored Solver settings or its game, nor
+/// the XML of it this version does not read (decision 0008). Under
+/// `names` two problems of two puzzles have the same text when they are the
+/// same problem over the parts given the same names: what a merge of two
+/// files compares (app/merge_keys.h).
+[[nodiscard]] std::string problemDefinitionText(const Puzzle& puzzle, const Problem& problem,
+                                                const PlaceNames* names = nullptr);
+
+/// The uid a shape at `place` gets when its file gives it none (decision
+/// 0044, amended): made of the place and the shape's element alone. A
+/// shape whose uid is this one is named by no more than where it stands and
+/// what it holds, so two such uids being equal in two files says only that:
+/// a merge leaves those to its rules of content (app/merge.h).
+[[nodiscard]] std::uint64_t placeMadeShapeUid(const Voxel& shape, unsigned int place);
+
+/// Whether the uid of the problem at `place` is the one a problem gets
+/// there when its file gives it none (decision 0044): made of the place and
+/// the problem's definition as the file writes it (as it is now, with or
+/// without the Solver settings the app has stored since), which names the
+/// shapes by their places, not by their cells. The problems of any two
+/// files without uids that stand at the same place and have the same build
+/// ("the result is shape 1, two of shape 2") get the same uid, whatever
+/// their shapes are: such a uid names its problem by no more than where it
+/// stands and how it is built, and a merge asks the definition over the
+/// shapes themselves (app/merge.h). False for a problem without a uid.
+[[nodiscard]] bool problemUidIsPlaceMade(const Puzzle& puzzle, unsigned int place);
+
+/// A shape's element without its hotspot (a solve moves it), its cells,
+/// its uid and its history (`was`): what the shape is, not what names it,
+/// nor what a save writes of its earlier states. A shape removed and made
+/// again the same reads as the one the base had (app/unsaved_changes.h),
+/// whatever its new uid.
 [[nodiscard]] std::string shapeAttributesText(const Voxel& shape);
 
 /// The puzzle's <tray>; empty without one.
@@ -121,5 +171,26 @@ struct PlaceNames {
 /// problems, tray and notes: the puzzle's attributes, its grid, and the XML
 /// kept for it.
 [[nodiscard]] std::string restText(const Puzzle& puzzle);
+
+/// What a puzzle holds that this version does not read and keeps to write
+/// back (decisions 0006 and 0008): the puzzle's, a shape's, a problem's or
+/// a solution's unknown attributes and elements.
+struct Unrecognized {
+  /// Each unknown attribute and each unknown element (with what it holds)
+  /// is one.
+  std::uint32_t pieces = 0;
+  /// The pieces as XML in the elements they stand in, each level indented
+  /// two spaces below the one it is in: of those elements only their start
+  /// and end tags, with the name a shape or a problem has and a comment
+  /// with its label; the unknown elements whole. Empty with no pieces.
+  std::string text;
+};
+
+/// The unrecognized data of `puzzle` (a merge shows it and lets the user
+/// keep or drop it: app/merge.h). `shapeLabels` and `problemLabels`, by
+/// place, are the labels the comments give (none past their ends).
+[[nodiscard]] Unrecognized unrecognizedData(const Puzzle& puzzle,
+                                            const std::vector<std::string>& shapeLabels,
+                                            const std::vector<std::string>& problemLabels);
 
 }  // namespace sl::io

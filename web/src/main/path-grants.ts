@@ -24,6 +24,7 @@ const PATH_PARAMS: Readonly<Record<string, readonly string[]>> = {
   'document.import': ['path'],
   'document.save': ['path'],
   'document.saveRescue': ['path'],
+  'merge.open': ['path'],
   'solve.importPaused': ['path'],
   'solve.exportPaused': ['path'],
 };

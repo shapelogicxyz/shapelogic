@@ -7,7 +7,9 @@
 // flush() resolves after the engine's answer; refusals (another document,
 // a problem removed) dropped, a game too long told once and not sent
 // again; a new document drops what waits; a game the engine holds already
-// is not sent, but one the page goes back to while another is in flight is.
+// is not sent, but one the page goes back to while another is in flight is;
+// the games a merge set (or its undo or redo) read again are the engine's,
+// the others keep what the page played since.
 
 import { describe, expect, it } from 'vitest';
 
@@ -328,6 +330,56 @@ describe('the Play tab sending its games', () => {
     sent[3]?.resolve();
     await sender.flush();
     expect(sender.busy).toBe(false);
+  });
+
+  it('takes the games a merge set, its undo or redo, and keeps the games played since of the others', async () => {
+    const { clock, sender, sent } = setup();
+    // the engine holds p1's 2 moves (the file's) and p2's 5 (the page sent them)
+    sender.reset(new Map([['p1', game(2)]]));
+    sender.change('p2', game(5));
+    clock.advance(AFTER_MS);
+    sent[0]?.resolve();
+    await sender.flush();
+    // played since on p2 and p3, waiting to be sent
+    sender.change('p2', game(6));
+    sender.change('p3', game(1));
+    // a merge set p1's game and gave p4 one; p2's and p3's it left as they were
+    const engine = new Map([
+      ['p1', game(9)],
+      ['p2', game(5)],
+      ['p4', game(3)],
+    ]);
+    expect(sender.reread(engine, ['p1', 'p2', 'p3', 'p4'])).toEqual(['p1', 'p4']);
+    // the merged games are the engine's: the page showing them sends nothing
+    sender.change('p1', game(9));
+    sender.change('p4', game(3));
+    clock.advance(AFTER_MS);
+    // the games played since go as they would have (the engine's of those
+    // did not change), one call at a time
+    expect(sent.slice(1).map((x) => [x.problem, x.game])).toEqual([['p2', game(6)]]);
+    sent[1]?.resolve();
+    await settle();
+    expect(sent.slice(2).map((x) => [x.problem, x.game])).toEqual([['p3', game(1)]]);
+    sent[2]?.resolve();
+    await sender.flush();
+    // the merge undone: p1's game back to the file's, p4's gone; a game
+    // waiting for p1 then is dropped (the engine's game stands)
+    sender.change('p1', game(10));
+    const undone = new Map([
+      ['p1', game(2)],
+      ['p2', game(6)],
+      ['p3', game(1)],
+    ]);
+    expect(sender.reread(undone, ['p1', 'p2', 'p3', 'p4'])).toEqual(['p1', 'p4']);
+    expect(sender.busy).toBe(false);
+    clock.advance(AFTER_MS);
+    expect(sent).toHaveLength(3);
+    // nothing changed: nothing taken
+    expect(sender.reread(undone, ['p1', 'p2', 'p3', 'p4'])).toEqual([]);
+    // what the page plays from there is sent against the engine's game
+    sender.change('p4', game(1));
+    clock.advance(AFTER_MS);
+    expect(sent.slice(3).map((x) => [x.problem, x.game])).toEqual([['p4', game(1)]]);
   });
 
   it('sends none without a document', async () => {

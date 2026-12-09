@@ -244,7 +244,8 @@ const Names<unsigned int>& changeKindNames() {
 
 const Names<app::ChangeKind>& changeEntryKindNames() {
   using K = app::ChangeKind;
-  static const Names<K> n = {{"solutions", K::Solutions},
+  static const Names<K> n = {{"merge", K::Merge},
+                             {"solutions", K::Solutions},
                              {"solve", K::Solve},
                              {"search", K::Search},
                              {"game", K::Game},
@@ -288,6 +289,37 @@ const Names<app::ChangeOrigin>& changeOriginNames() {
                              {"importedPaused", O::ImportedPaused},
                              {"rescued", O::Rescued},
                              {"rescuedUnknown", O::RescuedUnknown}};
+  return n;
+}
+
+const Names<app::MergeSection>& mergeSectionNames() {
+  using S = app::MergeSection;
+  static const Names<S> n = {{"shapes", S::Shapes},
+                             {"colors", S::Colors},
+                             {"pictures", S::Pictures},
+                             {"problems", S::Problems},
+                             {"solutions", S::Solutions},
+                             {"games", S::Games},
+                             {"notes", S::Notes},
+                             {"settings", S::Settings},
+                             {"pausedSolves", S::PausedSolves},
+                             {"rodSets", S::RodSets},
+                             {"other", S::Other}};
+  return n;
+}
+
+const Names<app::MergeStatus>& mergeStatusNames() {
+  using S = app::MergeStatus;
+  static const Names<S> n = {
+      {"onlyA", S::OnlyA}, {"onlyB", S::OnlyB}, {"equal", S::Equal}, {"different", S::Different}};
+  return n;
+}
+
+const Names<app::MergeChoice>& mergeChoiceNames() {
+  using C = app::MergeChoice;
+  static const Names<C> n = {{"keepA", C::KeepA}, {"takeB", C::TakeB}, {"keepBoth", C::KeepBoth},
+                             {"union", C::Union}, {"join", C::Join},   {"add", C::Add},
+                             {"skip", C::Skip}};
   return n;
 }
 

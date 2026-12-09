@@ -33,6 +33,7 @@
 
 #include "shapelogic/app/analysis.h"
 #include "shapelogic/app/document.h"
+#include "shapelogic/app/merge.h"
 #include "shapelogic/app/shape_tools.h"
 #include "shapelogic/app/sliding_edits.h"
 #include "shapelogic/app/stacking_edits.h"
@@ -79,6 +80,8 @@ namespace {
 // a solve left in it.
 struct ProblemText {
   std::string definition;
+  // the same without its history (`was`), which a save writes
+  std::string definitionButHistory;
   std::string results;
   // its <play>: the game the document holds for it (the live one, which a
   // save writes), a part of its own; and the same without the move shown
@@ -93,7 +96,8 @@ struct Held {
   std::vector<Id> problemIds;
   std::vector<Id> rodSetIds;
   std::map<Id, std::string> shapes;
-  // the shapes without their hotspots (hx, hy, hz), which a solve moves
+  // the shapes without their hotspots (hx, hy, hz), which a solve moves,
+  // and their histories (was), which a save writes
   std::map<Id, std::string> shapesButHotspot;
   std::map<Id, ProblemText> problems;
   std::string images;  // the pictures the shapes show
@@ -150,7 +154,8 @@ Held hold(const Document& d) {
       REQUIRE(e.children.size() == h.shapeIds.size());
       for (std::size_t i = 0; i < e.children.size(); i++) {
         h.shapes[h.shapeIds[i]] = textOf(e.children[i]);
-        h.shapesButHotspot[h.shapeIds[i]] = textOf(without(e.children[i], {"hx", "hy", "hz"}));
+        h.shapesButHotspot[h.shapeIds[i]] =
+            textOf(without(e.children[i], {"hx", "hy", "hz", "was"}));
       }
     } else if (e.name == "problems") {
       REQUIRE(e.children.size() == h.problemIds.size());
@@ -172,6 +177,7 @@ Held hold(const Document& d) {
           (isResultChild(c.name) ? results : definition).children.push_back(c);
         }
         p.definition = textOf(definition);
+        p.definitionButHistory = textOf(without(definition, {"was"}));
         p.results = textOf(results);
         p.version = d.puzzle().getProblem(static_cast<unsigned int>(i)).solutionsVersion();
       }
@@ -210,13 +216,16 @@ bool same(const Held& a, const Held& b) {
 }
 
 // Whether two documents hold the same as the list of what changed since
-// the save means it (Document::unsavedChanges): byte for byte but for two
+// the save means it (Document::unsavedChanges): byte for byte but for three
 // things the list leaves aside on purpose.
 // - The hotspot of a shape. A solve moves it (prepareShapesForSolving) and
 //   nothing shows it: listed, every solve would read as an edit of every
 //   shape. A run's undo step puts it back with the run's results.
 // - The move a game shows (<play at>). Looking back through a game is no
 //   change of it (the plan's open point 9); its text and its count are.
+// - The history of a shape or a problem (`was`): the digests of its earlier
+//   saved states, which only a save writes (Document::save), of the state
+//   the base was taken of; no command changes it.
 bool sameSaved(const Held& a, const Held& b) {
   if (a.shapeIds != b.shapeIds || a.colorIds != b.colorIds || a.problemIds != b.problemIds ||
       a.rodSetIds != b.rodSetIds || a.shapesButHotspot != b.shapesButHotspot ||
@@ -227,7 +236,8 @@ bool sameSaved(const Held& a, const Held& b) {
   }
   return std::ranges::all_of(a.problems, [&b](const auto& p) {
     const auto other = b.problems.find(p.first);
-    return other != b.problems.end() && other->second.definition == p.second.definition &&
+    return other != b.problems.end() &&
+           other->second.definitionButHistory == p.second.definitionButHistory &&
            other->second.results == p.second.results && other->second.game == p.second.game;
   });
 }
@@ -750,6 +760,53 @@ std::vector<Command> commands() {
   add("setDiscSize", "a disc of a solved problem", On::Stacking,
       [](Document& d) { return refusal(StackingEdits(d).setDiscSize(shapeAt(d, 0), 5)); });
   c.back().prepare = solveHanoi;
+
+  // ---- a merge (app/merge.h): the other puzzle is the fixture again, edited
+  const auto merge = [](Document& d, const Document& other, bool takeAll) {
+    const Result<MergePlan> plan = mergePlan(d, other, "Other.xmpuzzle");
+    REQUIRE(plan.has_value());
+    MergeChoices choices;
+    if (takeAll) {
+      // every part that differs: the other puzzle's
+      for (const MergeItem& item : plan->items) {
+        if (std::ranges::find(item.choices, MergeChoice::TakeB) != item.choices.end()) {
+          choices.byItem[item.key] = MergeChoice::TakeB;
+        }
+      }
+    }
+    const Result<MergeOutcome> done = d.applyMerge(other, *plan, choices);
+    if (done) {
+      CHECK(done->changed);
+    }
+    return refusal(done);
+  };
+  add("applyMerge", "a copy with one shape edited and a problem added", On::Cube,
+      [merge](Document& d) {
+        Document other = fixture(On::Cube);
+        const Id shape = spare(other);
+        REQUIRE(other.editCells(shape, CellTool::Fixed, 0, 0, {{0, 1, 0}}).has_value());
+        const Id problem = other.createProblem().value();
+        REQUIRE(other.setPieceCount(problem, shape, 1, 2).has_value());
+        // (the shape as edited is added beside this puzzle's, for the
+        // problem that needs it)
+        return merge(d, other, false);
+      });
+  add("applyMerge", "a copy's edits of every kind, each taken in place", On::Cube,
+      [merge](Document& d) {
+        Document other = fixture(On::Cube);
+        REQUIRE(other.editCells(spare(other), CellTool::Fixed, 0, 0, {{0, 1, 0}}).has_value());
+        REQUIRE(other.editColor(colorAt(other, 0), Rgb{9, 9, 9}).has_value());
+        const Id color = other.addColor(Rgb{1, 2, 3}).value();
+        REQUIRE(other.editCells(spare(other), CellTool::Fixed, color, 0, {{1, 1, 0}}).has_value());
+        REQUIRE(other.renameProblem(problemAt(other, 1), "audit").has_value());
+        REQUIRE(other.setNotes("audit").has_value());
+        REQUIRE(other.setPlayState(problemAt(other, 0), PlayGame{"a game", 3, 3}).has_value());
+        return merge(d, other, true);
+      });
+  // the solved problem's solution is the other puzzle's alone
+  c.back().prepare = [](Document& d) {
+    REQUIRE(d.deleteSolutions(problemAt(d, 0), SolutionsToDelete::All).has_value());
+  };
   return c;
 }
 

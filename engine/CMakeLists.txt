@@ -11,6 +11,7 @@ add_library(sl_engine STATIC
   methods_engine.cpp
   methods_explore.cpp
   methods_export.cpp
+  methods_merge.cpp
   methods_playback.cpp
   methods_problem.cpp
   methods_shape.cpp

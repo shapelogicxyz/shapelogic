@@ -179,6 +179,11 @@ a game not answered in time counts as unsaved.
   solutions 3 ms.
 - The rescue record grows by the base (at most 1 MiB). A record of v2.3
   has none and its copy reopens "not known in detail".
+- Solutions a merge brought (decision 0058) are told "merged from
+  Bob.xmpuzzle", not "found", under a line for the file
+  (`ChangeKind::Merge`, kept per document as the edit counts are); the
+  base carries them, so `kChangeBaseVersion` is 3 since, and a base of
+  version 2 is read as one of version 3 with no merge.
 - A game played while a solve runs reaches the rescue copy at the
   journal's next save point, and never while a stacking solve runs (the
   engine refuses the document's bytes then, decision 0010). After an
