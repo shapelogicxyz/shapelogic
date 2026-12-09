@@ -153,6 +153,20 @@ The user's answers to the first version's open points:
 8. **Keeping a move's work through a pause** went to its own plan,
    docs/PLAN_REVIEW/SLIDE-PAUSE-KEEP-WORK-PLAN.md.
 9. **Resume's wording** is still open: open point 1 lays out the choices.
+   Answered on 2026-12-09, see 16.
+
+The user's third answers (2026-12-09), open point 1 (Resume's wording):
+
+16. **The title** is **Saved Search Found** (a(ii)), for Continue's
+    question and Solve's warning alike. **The main button** is
+    **Continue as <Type>** (b(i)). **Start Over is offered** in the
+    dialog, as danger and never the default (c(i)). **What it tells** is
+    short: the type, the depth and the options that differ, with the
+    disk and folder under a **Details** fold (d(ii)). Not asked, so the
+    proposed choices stand: the boxes are set silently with a flash
+    (e(i)), and Solve's warning defaults to Cancel (f). Where Behavior's
+    draft ("Resume, rewritten for the Switch era") says "Past Results
+    Found" or lists every detail in the text, these answers win.
 
 The user's second answers (2026-12-08):
 
@@ -1017,7 +1031,7 @@ Precision is "about": the page rounds as `counterText` does
 ## Status
 
 - [x] Stage 0: this plan (2026-12-07; revised 2026-12-08 with the user's answers)
-- [ ] Stage 0b: the worktree (`feature/slide-resume-pause`), from main — Opus 5.5, low
+- [x] Stage 0b: the worktree (`feature/slide-resume-pause`), from main — Opus 5.5, low (done 2026-12-09)
 - [ ] Stage 1: the pause at the level end, the move's numbers and the last-block fix (core) — Opus 5.5 high (1.1), Fable 5.2 xhigh (1.2, 1.4), Fable 5.2 high (1.3), Opus 5.5 xhigh (1.5)
 - [ ] Stage 2: engine and API — Opus 5.5, high (2.1, 2.2), medium (2.3)
 - [ ] Audit A: stages 1 and 2 — Fable 5.2, a fresh agent, high
@@ -1026,7 +1040,7 @@ Precision is "about": the page rounds as `counterText` does
 - [ ] Audit S: stage 4 — Fable 5.2, a fresh agent, xhigh
 - [ ] Stage 5: Close Now or at the End of the Move; quit; the long-search switch (web, main process) — Opus 5.5, high (5.1, 5.4), xhigh (5.2, 5.3, 5.5)
 - [ ] Stage 6: the CLI — Opus 5.5, high
-- [ ] Stage 7: Resume, rewritten against main (engine, web) — Opus 5.5, high (7.1, 7.3 to 7.5), medium (7.2); after open point 1
+- [ ] Stage 7: Resume, rewritten against main (engine, web) — Opus 5.5, high (7.1, 7.3 to 7.5), medium (7.2); open point 1 answered (Decided 16)
 - [ ] Stage 8: decision records, docs, guide — Opus 5.5, medium
 - [ ] Audit B: stages 3, 5, 6, 7 and 8 — Opus 5.5, a fresh agent, `/code-review high`
 
@@ -1111,7 +1125,12 @@ you are unsure of; the commit message.
 
 Done (2026-12-07): this file, committed on main in 2330008. Revised
 (2026-12-08) with the user's answers; stage 0b carries it into the
-worktree's first commit.
+worktree's first commit. Revised again (2026-12-09) with the user's answer to open point 1
+(Decided 16).
+
+Done (2026-12-09), stage 0b: the worktree and branch made from main at
+455077f; `just build` (69 s), `just build release` (110 s) and `just
+app-install` (27 s) passed with no warnings.
 
 ## Stage 0b: the worktree
 
@@ -1699,7 +1718,7 @@ moves to `docs/PLAN_FINISHED/`.
 Marked **(the user)** where the user's decision is needed; the rest are
 Claude's to settle in the stage, recorded in its Done paragraph.
 
-1. **(the user)** Resume's wording, for a discussion. The choices, each
+1. (Answered 2026-12-09: Decided 16.) Resume's wording, for a discussion. The choices, each
    with its trade-off:
    - **a. The title.**
      (i) "Past Results Found" (the patch's): plain, says something was
