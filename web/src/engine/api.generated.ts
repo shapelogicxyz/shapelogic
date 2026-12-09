@@ -2625,8 +2625,9 @@ export interface SolveProgress {
    */
   panexSearch: boolean;
   /**
-   * Stage stopping: what the stop was asked for, a pause (solve.pause: the solve is kept, to be
-   * continued) or an abort (solve.abort); null in every other stage.
+   * Stage stopping: what the stop was asked for, a pause (solve.pause, or solve.pauseAtLevelEnd
+   * once the level has ended: the solve is kept, to be continued) or an abort (solve.abort); null
+   * in every other stage.
    */
   stopKind: 'pause' | 'abort' | null;
   slideStop: {
@@ -2639,10 +2640,111 @@ export interface SolveProgress {
   /**
    * Stage paused: the run paused at the save point asked for (solve.savePoint) and for no other
    * reason, so the one who asked saves and carries it on (solve.continue). False when it paused
-   * for anything else meanwhile (solve.pause, a slide search that ran out of disk), which is the
-   * user's to see, and in every other stage.
+   * for anything else meanwhile (solve.pause, the end of a level as solve.pauseAtLevelEnd asked:
+   * pausedAtLevelEnd, a slide search that ran out of disk), which is the user's to see, and in
+   * every other stage.
    */
   atSavePoint: boolean;
+  /**
+   * Stage paused: the sliding run paused at the end of the level its search was making, as
+   * solve.pauseAtLevelEnd asked, and for no other reason: solve.continue searches nothing again.
+   * atSavePoint is false then, so that whoever asked for a save point meanwhile (the autosave)
+   * does not carry on a solve the user paused. False when it paused for anything else (solve.pause
+   * or solve.abort asked as well, even where the pause cut nothing; a slide search out of disk),
+   * and in every other stage.
+   */
+  pausedAtLevelEnd: boolean;
+  /**
+   * A sliding run: whether solve.pauseAtLevelEnd {on: true} would be taken now. True while its
+   * slide search makes levels with a save point at each one's end (a slideFolder set; not the
+   * search over text keys, nor a run that only counts its starts), from the moment the search
+   * tells its depth until the search of its start ends, the halves of a path (slideHalf) included,
+   * where slideMove is null. False while the run prepares, finds its next start, takes a saved
+   * search up or switches one, once it is stopping (a pause or an abort asked, or its pause at the
+   * level end taken), with no run active, and on other grids.
+   */
+  slideCanWait: boolean;
+  /**
+   * A sliding run: a pause at the end of the level under way is asked for (solve.pauseAtLevelEnd):
+   * the search goes on, and pauses as the level ends, saved, with nothing to search again. It
+   * stays true while the run then stops there (stage stopping, stopKind pause); false once taken
+   * back, with no run active, and on other grids.
+   */
+  slidePauseAtEnd: boolean;
+  /**
+   * A sliding run whose slide search is making levels and timing them: the move under way (the
+   * API's level), what solve.pause now would lose of it, and how long it has left (the Solver's
+   * Pause question). Null with no run active, on other grids, while the run prepares or finds its
+   * next start, while it takes a saved search up (slidePickingUp), and in the halves of a path
+   * (slideHalf), whose moves are not timed. Whether a pause could wait for the move's end, and is
+   * asked to, are slideCanWait and slidePauseAtEnd, told with or without a move. cut and part, not
+   * slidePhase, say where the move stands: slidePhase tells a later part's expansion as merging.
+   */
+  slideMove: {
+    /**
+     * The move the search makes: the moves it has searched and one (slideForecast's depth and
+     * one). Between two moves (part 0) it is the next move, not begun yet: a pause at the level
+     * end asked then may stop at the end of the move just made, before this one begins.
+     * @minimum 1
+     */
+    level: number;
+    /**
+     * How long the move has run: since the move before it ended, or since the run took its saved
+     * search up (slideForecast.runningMs).
+     * @minimum 0
+     */
+    runningMs: number;
+    /**
+     * Whether solve.pause now cuts the move short, to be searched again from its start at
+     * solve.continue: true while a part of it expands, while it waits for the merge into the
+     * visited sets, in an earlier part's merges, and in the goal's pass of a search from the start
+     * alone; false once every block of its last part is taken and the merge into the visited sets
+     * beside it is whole (only its last merge is left, which a pause lets finish), and between two
+     * moves. It may say true for a moment after a pause would no longer cut, never the reverse.
+     */
+    cut: boolean;
+    /**
+     * The work solve.pause now throws away: runningMs when it cuts, else 0.
+     * @minimum 0
+     */
+    lostMs: number;
+    /**
+     * The engine's estimate of the time to the move's end, the save after it not counted: an
+     * estimate, not a bound. Null when it cannot tell: the first moves of a run, a move past its
+     * forecast before its counts say enough.
+     * @minimum 0
+     */
+    leftMs: number | null;
+    /**
+     * What leftMs was worked out from: progress (how far the part under way has expanded the
+     * level), phase (how far the wait for the merge into the visited sets, a part's merges or the
+     * goal's pass have got), growth (the forecast's time for the move, from how the moves' times
+     * grow, less runningMs: the roughest). Null with leftMs null.
+     */
+    leftFrom: 'progress' | 'phase' | 'growth' | null;
+    /**
+     * The arrangements of the level being expanded that the part under way has expanded (each part
+     * goes through the whole level).
+     * @minimum 0
+     */
+    done: number;
+    /**
+     * The arrangements of that level. done and total are 0 between two moves.
+     * @minimum 0
+     */
+    total: number;
+    /**
+     * The part under way, from 1.
+     * @minimum 0
+     */
+    part: number;
+    /**
+     * The parts the move is made in: 1 made at once, more where the disk is short (slideParts).
+     * part and parts are 0 between two moves.
+     * @minimum 0
+     */
+    parts: number;
+  } | null;
   /**
    * A sliding solve: the forecast from the times of the moves the slide search under way (or
    * paused) has searched, and how long the move it is on has run. Null before a move is timed, and
@@ -2669,19 +2771,21 @@ export interface SolveProgress {
    * many minutes at a move's end). part: visited (the move's arrangements all expanded, it waits
    * for the older moves to go into the arrangements already seen, a merge on one thread, with
    * nested slides), merging (what the move reached merged into the next move's level, less the
-   * levels before it, and written), writing (levels in memory written to the disk to leave room
-   * for the next), saving (the search saved, so that a crash loses no more than this: autosave)
-   * goal (a move of the level reaches the goal, in a search from the start alone: the level is
-   * gone through again for its first arrangement that does, from which the path is read, so that
-   * every run gives the same path) or offloading (between two moves the disk of the engine's
-   * slideFolder is short of room, and the search waits for its old levels to be moved to
-   * slideOffloadFolder, which gives that room back; decision 0050; with slideOffloadWhenFull, an
-   * Efficiency mode search's window levels, decision 0054). done of total: arrangements for
-   * visited, merging and goal, bytes for writing, saving and offloading (total: what was to be
-   * moved as the part began; done: what has been moved since); total is known as the part begins
-   * and may shrink as a merge's stages come out smaller than they went in (goal ends before its
-   * total where the arrangement is found early). ms: how long the part has run. Null while the
-   * search expands a move, and on other grids.
+   * levels before it, and written; in a move made in parts, a later part is told as merging from
+   * its start, its expansion included: slideMove.part and slideMove.cut say where the move
+   * stands), writing (levels in memory written to the disk to leave room for the next), saving
+   * (the search saved, so that a crash loses no more than this: autosave) goal (a move of the
+   * level reaches the goal, in a search from the start alone: the level is gone through again for
+   * its first arrangement that does, from which the path is read, so that every run gives the same
+   * path) or offloading (between two moves the disk of the engine's slideFolder is short of room,
+   * and the search waits for its old levels to be moved to slideOffloadFolder, which gives that
+   * room back; decision 0050; with slideOffloadWhenFull, an Efficiency mode search's window
+   * levels, decision 0054). done of total: arrangements for visited, merging and goal, bytes for
+   * writing, saving and offloading (total: what was to be moved as the part began; done: what has
+   * been moved since); total is known as the part begins and may shrink as a merge's stages come
+   * out smaller than they went in (goal ends before its total where the arrangement is found
+   * early). ms: how long the part has run. Null while the search expands a move, and on other
+   * grids.
    */
   slidePhase: {
     part: 'visited' | 'merging' | 'writing' | 'saving' | 'goal' | 'offloading';
@@ -5749,8 +5853,16 @@ export interface Methods {
     errors: 'not_found' | 'invalid_argument' | 'invalid_state' | 'unsupported' | 'io_error';
   };
   /**
-   * Asks the run to pause where it can be continued; nothing is lost. Does not wait: solve.state
-   * 'paused' follows. Refused when no run is under way.
+   * Asks the run to pause where it can be continued. The assembly search and the take-aparts under
+   * way stop and lose nothing. A sliding search loses the level it is making: the level is cut
+   * short, the search saved at its last whole level in its folder (with no slideFolder it saves
+   * nothing, and its start is searched again from the first move), and the level searched again
+   * from its start at solve.continue, unless only that level's last merge is left (every block of
+   * its last part taken and the merge into the visited sets beside it whole), which the pause lets
+   * finish: progress.slideMove tells which (cut) and the work a pause now throws away (lostMs).
+   * solve.pauseAtLevelEnd waits for the level's end instead and loses nothing. Wins over a pause
+   * at the level end or a save point asked before it. Does not wait: solve.state 'paused' follows.
+   * Refused when no run is under way.
    * (solve.json)
    */
   'solve.pause': {
@@ -5763,15 +5875,48 @@ export interface Methods {
    * way finish, then 'paused'. A sliding solve's search stops at the end of the level it is on,
    * saved in its folder (the engine's slideFolder): no level is cut short, and each run that stops
    * here is at least a level further, so saving a long search again and again cannot hold it in
-   * place (solve.pause cuts the level under way short, to be searched again). That can take as
-   * long as a level does. The autosave: when the run's last progress has atSavePoint, save, then
-   * solve.continue. Refused (unsupported) on a stacking solve, which the original never autosaved:
-   * its search saves itself as it runs (StackingOptions.autosave: a minute in, then each save at
-   * least 50 times the last one's time after it) and when it stops.
+   * place (solve.pause cuts the level under way short, to be searched again, unless only its last
+   * merge is left). That can take as long as a level does. The autosave: when the run's last
+   * progress has atSavePoint, save, then solve.continue. The user's own wait for the level's end
+   * is solve.pauseAtLevelEnd beside it, which stops the search at the same point but can be taken
+   * back and ends with pausedAtLevelEnd, never atSavePoint: a run paused there with a save point
+   * asked as well is not the autosave's to carry on. Refused (unsupported) on a stacking solve,
+   * which the original never autosaved: its search saves itself as it runs
+   * (StackingOptions.autosave: a minute in, then each save at least 50 times the last one's time
+   * after it) and when it stops.
    * (solve.json)
    */
   'solve.savePoint': {
     params: SolveProblemParam;
+    result: Empty;
+    errors: 'not_found' | 'invalid_state' | 'unsupported';
+  };
+  /**
+   * A sliding run's pause at the end of the level its search is making (on: true), or that wish
+   * taken back (on: false): the search goes on, and as the level ends it stops there, saved in its
+   * folder as at a save point (solve.savePoint), with nothing to search again; 'paused' follows,
+   * with progress.pausedAtLevelEnd (never atSavePoint, so the autosave does not carry it on).
+   * Until the level ends the wish is only kept (progress.slidePauseAtEnd) and on: false leaves the
+   * run as if it had never been asked; once the level has ended the run is pausing (stage
+   * stopping) and on: false changes nothing. It lasts for the run: where the search of a start
+   * ends by itself first (the goal found, a start with no solution) it waits for the end of the
+   * next start's first level, and it goes with the run when that ends for another reason
+   * (finished, out of disk at that level's end, failed). solve.pause and solve.abort meanwhile
+   * win, as ever (the pause cuts the level short). The wait can be as long as a level:
+   * progress.slideMove.leftMs estimates it. Refused (unsupported) on other grids, and for on: true
+   * where the run cannot wait now (progress.slideCanWait false: no slideFolder, the search over
+   * text keys, a run that only counts its starts, a run that prepares, finds its next start or
+   * takes a saved search up, a run already stopping), a wish already kept being left as it is;
+   * (invalid_state) when no run is under way. on: false is taken whenever a run is under way. Does
+   * not wait.
+   * (solve.json)
+   */
+  'solve.pauseAtLevelEnd': {
+    params: {
+      problem: ProblemId;
+      /** true: pause at the end of the level under way; false: take that back. */
+      on: boolean;
+    };
     result: Empty;
     errors: 'not_found' | 'invalid_state' | 'unsupported';
   };
@@ -6928,6 +7073,7 @@ export const METHOD_NAMES = [
   'solve.exportPaused',
   'solve.importPaused',
   'solve.pause',
+  'solve.pauseAtLevelEnd',
   'solve.prepare',
   'solve.preview',
   'solve.reset',

@@ -1033,7 +1033,7 @@ Precision is "about": the page rounds as `counterText` does
 - [x] Stage 0: this plan (2026-12-07; revised 2026-12-08 with the user's answers)
 - [x] Stage 0b: the worktree (`feature/slide-resume-pause`), from main — Opus 5.5, low (done 2026-12-09)
 - [x] Stage 1: the pause at the level end, the move's numbers and the last-block fix (core) (done 2026-12-09) — Opus 5.5 high (1.1), Fable 5.2 xhigh (1.2, 1.4), Fable 5.2 high (1.3), Opus 5.5 xhigh (1.5)
-- [ ] Stage 2: engine and API — Opus 5.5, high (2.1, 2.2), medium (2.3)
+- [x] Stage 2: engine and API — Opus 5.5, high (2.1, 2.2), medium (2.3) (done 2026-12-09)
 - [ ] Audit A: stages 1 and 2 — Fable 5.2, a fresh agent, high
 - [ ] Stage 3: the Pause question in the app (web) — Opus 5.5, medium (3.1), high (3.2 to 3.5)
 - [ ] Stage 4: Save never pauses a solve (core, engine, web) — Fable 5.2 xhigh (4.1, 4.2, 4.4), Opus 5.5 xhigh (4.3, 4.8), high (4.5 to 4.7)
@@ -1353,6 +1353,33 @@ back between polls.
 case with ASan and TSan, `just app-check`, `just app-test`.
 
 **Commit message.** `Engine: solve.pauseAtLevelEnd and SolveProgress.slideMove`
+
+Done (2026-12-09), in two commits (2.1 and 2.2 a72b5f7, 2.3 after it):
+`solve.pauseAtLevelEnd` (the engine's handler over a
+`Document::solvePauseAtLevelEnd` pass-through the plan did not name, the
+engine reaching sessions only through Document; app log lines) and
+`SolveProgress.slideMove`, `slideCanWait`, `slidePauseAtEnd`,
+`pausedAtLevelEnd`. Decided: `canWait` and `pauseAtEnd` are not inside
+`slideMove` but the top-level `slideCanWait` and `slidePauseAtEnd`, told
+where `slideMove` is null (a path's halves; stopping after the level end
+was taken). `slideMove` holds `level`, `runningMs`, `cut`, `lostMs`,
+`leftMs`, `leftFrom`, `done`, `total`, `part`, `parts`; `cut` and `part`
+are documented as the truth over `slidePhase`. Between two moves
+`slideMove.level` already names the next move, and a level-end pause
+asked then may stop at the end of the move just made (found by the
+engine case): **the app's flash names the depth the run paused at, not
+the level shown when asked** (stage 3). The words of `solve.pause`,
+`solve.savePoint`, `stopKind`, `slideStop`, `atSavePoint` and
+`slidePhase` corrected. 2.3: `just app-gen`, `npm run record` (four
+sessions, none sliding, under the tool's neutral home), the demo's
+`idleProgress` given the fields.
+
+Tests: contract `sliding_pause_at_level_end` and api-docs, 24.7 s; the
+engine case `[engine][pause][parallel]` (100 asks and take-backs between
+polls), dev, ASan and TSan, no race; `just test` 168 s (the change-audit
+shard needed the new Document method listed, fixed and re-run);
+`just check` clean; `just app-check` 21 s; `just app-test` 1,214 tests
+with the engine tests, 90 s.
 
 ## Audit A: stages 1 and 2
 
