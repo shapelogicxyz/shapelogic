@@ -5,12 +5,14 @@
 // list of changes is of what was written, the document stays unsaved while
 // a run is active, and the list says what the file holds of the solve. For
 // each family, the file saved mid-run, opened in a second document and
-// carried on, ends as the straight solve; a file saved beside a sliding run
-// holds the elements a paused solve's file holds (the plan's rule 7: one an
-// earlier version reads); and saves again and again beside runs of each
-// family. Every case saves beside runs ([parallel]). New
-// (docs/PLAN_REVIEW/SLIDE-RESUME-PAUSE-PLAN.md, step 4.3): the original
-// saved a puzzle only while no solve ran.
+// carried on, ends as the straight solve, its solutions compared as a
+// multiset (a sliding run and an assembly run saved at several moments too,
+// each file holding what the file of the solve paused there holds; step
+// 4.7); a file saved beside a sliding run holds the elements a paused
+// solve's file holds (the plan's rule 7: one an earlier version reads); and
+// saves again and again beside runs of each family. Every case saves
+// beside runs ([parallel]). New (docs/PLAN_REVIEW/SLIDE-RESUME-PAUSE-PLAN.md,
+// step 4.3): the original saved a puzzle only while no solve ran.
 #include "../scratch_dir.h"
 #include "../solve/solve_session_test_access.h"
 #include "../solve/solve_test_helpers.h"
@@ -34,6 +36,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -312,6 +315,35 @@ Digest liveOf(const Document& d, unsigned int problem) {
 
 constexpr const char* kAfter = "; what it finds after that is not in the file.";
 
+// What a file holds of a solve that Continue takes up: its state and depth,
+// the assembler's position, what waits (the starts of a sliding solve, the
+// take-aparts of an assembly solve), the counts and the solutions (their
+// assemblies and take-aparts, a multiset); not the times.
+struct Held {
+  ProblemState state = ProblemState::Unsolved;
+  std::uint64_t searchDepth = 0;
+  std::string position;
+  std::vector<PendingAssembly> pending;
+  std::uint64_t assemblies = 0;
+  std::uint64_t solutions = 0;
+  std::multiset<std::string> saved;
+  bool operator==(const Held&) const = default;
+};
+
+Held heldIn(const std::string& bytes) {
+  const Document e = reopened(bytes);
+  const Problem& pr = e.puzzle().getProblem(0);
+  Held h{pr.getSolveState(),    pr.getSearchDepth(),   pr.getAssemblerState(), pr.getPending(),
+         pr.getNumAssemblies(), pr.getNumSolutions(), {}};
+  for (unsigned int i = 0; i < pr.getNumberOfSavedSolutions(); i++) {
+    const Solution& s = pr.getSavedSolution(i);
+    const Disassembly* t = s.getDisassemblyInfo();
+    h.saved.insert(test::fingerprint(s.getAssembly()) + " " +
+                   (t != nullptr ? t->movesText() : std::string("-")));
+  }
+  return h;
+}
+
 }  // namespace
 
 // ---- sliding --------------------------------------------------------------------
@@ -462,6 +494,102 @@ TEST_CASE("document save: beside a sliding run, the elements of a paused solve's
   }
 }
 
+// A sliding run saved at several moves (held at each, so that the save lands
+// there): each file holds what the file of the solve paused at that move
+// holds, and carried on with that paused solve's folder (the search saved at
+// the same move) it ends as the straight solve, as do the solve paused there
+// and the run saved beside.
+TEST_CASE("document save: a sliding run saved at several moves, each file as the solve paused there",
+          "[app][save][sliding][parallel][slow]") {
+  const ScratchDir scratch("docsave_moves");
+  const Answer expected = straight(kKlotski, solveIn(scratch.path() / "straight"));
+  REQUIRE(expected.solutions > 0);
+  const SolveOptions o = solveIn(scratch.path() / "work");
+  constexpr std::array<std::uint64_t, 3> moves = {10, 30, 50};
+  constexpr std::uint64_t kPauseAt = 60;
+
+  Document d = fresh(kKlotski);
+  const Id p = d.problemIds().front();
+  SolveSession& s = DocumentTestAccess::session(d, p, o);
+  std::array<Hold, moves.size()> holds;
+  std::array<std::atomic<bool>, moves.size()> armed = {true, true, true};
+  std::atomic<bool> pauseArmed{true};
+  const DepthWatch watch(s, [&](std::uint64_t depth) {
+    for (std::size_t i = 0; i < moves.size(); i++) {
+      if (depth == moves.at(i) && armed.at(i).exchange(false)) {
+        holds.at(i).arrive();
+      }
+    }
+    if (depth == kPauseAt && pauseArmed.exchange(false)) {
+      s.pause();
+    }
+  });
+  REQUIRE(d.solveStart(p, o).has_value());
+  std::vector<std::string> files;
+  for (std::size_t i = 0; i < moves.size(); i++) {
+    REQUIRE(holds.at(i).awaitArrival(d, p));
+    const Result<WrittenBytes> w = d.writeBytes();
+    REQUIRE(w.has_value());
+    REQUIRE(w->solving.size() == 1);
+    CHECK(w->solving[0].copy.kind == Kind::Move);
+    CHECK(w->solving[0].copy.move == moves.at(i));
+    files.push_back(w->bytes);
+    holds.at(i).release();
+  }
+  REQUIRE(d.solveWait(p).has_value());
+  REQUIRE(d.solveState(p) == SolveState::Paused);
+  (void)d.poll();
+
+  for (std::size_t i = 0; i < moves.size(); i++) {
+    const std::uint64_t move = moves.at(i);
+    INFO("move " << move);
+    // the solve paused at that move, in a folder of its own
+    const std::filesystem::path pausedWork = scratch.path() / ("paused" + std::to_string(move));
+    const SolveOptions po = solveIn(pausedWork);
+    Document f = fresh(kKlotski);
+    const Id q = f.problemIds().front();
+    SolveSession& fs = DocumentTestAccess::session(f, q, po);
+    std::atomic<bool> fArmed{true};
+    const DepthWatch pauseThere(fs, [&](std::uint64_t depth) {
+      if (depth == move && fArmed.exchange(false)) {
+        fs.pause();
+      }
+    });
+    REQUIRE(f.solveStart(q, po).has_value());
+    REQUIRE(f.solveWait(q).has_value());
+    REQUIRE(f.solveState(q) == SolveState::Paused);
+    (void)f.poll();
+    const Result<std::string> paused = f.saveBytes();
+    REQUIRE(paused.has_value());
+    const Held asPaused = heldIn(*paused);
+    CHECK(asPaused.state == ProblemState::Solving);
+    CHECK(asPaused.searchDepth == move);
+    CHECK(asPaused.pending.size() == 1);
+    CHECK(heldIn(files.at(i)) == asPaused);
+
+    // the file saved beside the run, carried on with a copy of that folder
+    const std::filesystem::path copied = scratch.path() / ("copied" + std::to_string(move));
+    std::filesystem::copy(pausedWork, copied, std::filesystem::copy_options::recursive);
+    const SolveOptions co = solveIn(copied);
+    Document e = reopened(files.at(i));
+    SolveSession& again = DocumentTestAccess::session(e, e.problemIds().front(), co);
+    std::atomic<std::uint64_t> first{0};
+    std::atomic<bool> told{false};
+    const DepthWatch carried(again, [&](std::uint64_t depth) {
+      if (!told.exchange(true)) {
+        first = depth;
+      }
+    });
+    CHECK(carriedOn(e, co) == expected);
+    CHECK(first.load() >= move);
+    // and the solve paused there, carried on
+    solveToEnd(f, q, po);
+    CHECK(answerOf(f, 0) == expected);
+  }
+  solveToEnd(d, p, o);
+  CHECK(answerOf(d, 0) == expected);
+}
+
 // ---- assembly ---------------------------------------------------------------------
 
 // An assembly solve (both solvers): before its first save point a save
@@ -576,6 +704,81 @@ TEST_CASE("document save: beside an assembly run, as before Solve and as at a sa
       CHECK(answerOf(d, 0) == expected);
     }
     CHECK(carried);
+  }
+}
+
+// An assembly run (both solvers) paused at a save point at several
+// moments: each time the file of the solve paused there, and the file saved
+// beside the run carried on from there (as at that save point), hold the
+// same problem; each file, carried on in a document of its own, ends as the
+// straight solve, its solutions compared as a multiset, and so does the
+// run. (One thread: a save point waits for the take-aparts handed over, and
+// on two threads the run is through in three.)
+TEST_CASE("document save: an assembly run saved at several save points, each file carried on",
+          "[app][save][parallel]") {
+  const ScratchDir scratch("docsave_points");
+  for (const SolverType solver : {SolverType::Classic, SolverType::Crowell}) {
+    INFO("solver " << static_cast<int>(solver));
+    SolveOptions o = solveIn(scratch.path() / "work", 1);
+    o.solver = solver;
+    const Answer expected = straight(kPieces, o);
+    REQUIRE(expected.solutions > 100);
+    // (a run that ends before its third save point is tried again)
+    std::vector<std::string> files;
+    for (int attempt = 0; attempt < 40 && files.size() < 3; attempt++) {
+      files.clear();
+      Document d = fresh(kPieces);
+      const Id p = d.problemIds().front();
+      REQUIRE(d.solveStart(p, o).has_value());
+      std::uint64_t last = 0;
+      while (files.size() < 3) {
+        // a solution more than at the last save point, then the next
+        for (;;) {
+          const SolveProgress now = d.solveProgress(p).value();
+          if (!isActive(now.state) || now.solutions > last) {
+            break;
+          }
+          std::this_thread::yield();
+        }
+        while (isActive(d.solveState(p))) {
+          REQUIRE(d.solvePauseAtSavePoint(p).has_value());
+          std::this_thread::yield();
+        }
+        REQUIRE(d.solveWait(p).has_value());
+        (void)d.poll();
+        if (d.solveState(p) != SolveState::Paused) {
+          break;
+        }
+        REQUIRE(d.solveProgress(p).value().atSavePoint);
+        last = d.solveProgress(p).value().solutions;
+        const Result<WrittenBytes> atPoint = d.writeBytes();
+        REQUIRE(atPoint.has_value());
+        REQUIRE(atPoint->solving.size() == 1);
+        CHECK(atPoint->solving[0].copy.kind == Kind::Now);
+        REQUIRE(d.solveResume(p, o).has_value());
+        const Result<WrittenBytes> beside = d.writeBytes();
+        REQUIRE(beside.has_value());
+        if (!beside->solving.empty()) {
+          CHECK(beside->solving[0].copy.kind == Kind::SavePoint);
+          CHECK(problemElement(xmlOf(beside->bytes)) == problemElement(xmlOf(atPoint->bytes)));
+        }
+        files.push_back(atPoint->bytes);
+      }
+      REQUIRE(d.solveWait(p).has_value());
+      solveToEnd(d, p, o);
+      CHECK(answerOf(d, 0) == expected);
+    }
+    REQUIRE(files.size() == 3);
+    std::uint64_t before = 0;
+    for (const std::string& bytes : files) {
+      const Held held = heldIn(bytes);
+      CHECK(held.state == ProblemState::Solving);
+      CHECK_FALSE(held.position.empty());
+      CHECK(held.solutions >= before);
+      before = held.solutions;
+      Document e = reopened(bytes);
+      CHECK(carriedOn(e, o) == expected);
+    }
   }
 }
 

@@ -8,8 +8,8 @@
 // edits (its file and its unsaved changes); a copy left by a session that
 // died offered at the start; the window's close asking about unsaved
 // changes (Cancel keeps the window, Save saves, Don't Save closes); the
-// settings and layouts kept across a restart; a save while solving
-// offered at a save point; the paused solver state exported and imported;
+// settings and layouts kept across a restart; a save while solving, which
+// asks nothing and pauses no run; the paused solver state exported and imported;
 // the notes, Convert Assemblies to Pieces, About, the help links, Open
 // Recent, a file dropped without a path. The file dialogs are answered
 // in the main process (answerDialogs), as a user would answer them. The
@@ -65,6 +65,7 @@ import {
   menuItem,
   newDocument,
   openFixture,
+  openInEngine,
   readCallLog,
   rescued,
   settled,
@@ -823,7 +824,7 @@ test('Sidebar width: Static widths as chosen; Variable grows past a 1600 pixel w
   }
 });
 
-test('a save while solving at a save point; the paused solver state exported and imported', async () => {
+test('a save while solving asks nothing and the solve goes on; the paused solver state exported and imported', async () => {
   test.setTimeout(180_000);
   const dir = tmp();
   const log = join(dir, 'calls.log');
@@ -844,37 +845,40 @@ test('a save while solving at a save point; the paused solver state exported and
     const { problem } = await dominoBox(page, 2, 4, 6);
     await toSolver(page);
     await expect(page.locator('#leftS')).toHaveAttribute('data-problem', problem);
+    // its assemblies taken apart: a run of minutes
+    await page.click('#slvMode [data-m="dis"]');
+    await expect(page.locator('#slvMode .mcard[data-m="dis"]')).toHaveClass(/on/);
+    await solverSettled(page);
     await runButton(page, 'start');
     await expect(page.locator('#leftS')).toHaveAttribute('data-state', 'assembling', {
       timeout: 30_000,
     });
-    // Save (no file yet: Save As), refused while solving: offered at a save point
+    // how long a save point would take is known once five take-aparts are
+    // done (every box of dominoes comes apart: five solutions shown): the
+    // save stops the run at a brief one, and carries it on
+    await expect
+      .poll(async () => Number(await page.getAttribute('#leftS', 'data-solutions')), {
+        timeout: 30_000,
+      })
+      .toBeGreaterThanOrEqual(5);
+    // Save (no file yet: Save As) while the solve runs: no question, the file written
     const file = join(dir, 'dominoes.xmpuzzle');
     await answerDialogs(page, { save: file });
     await page.keyboard.press('Control+s');
-    const ask = page.locator('#savePoint');
-    await expect(ask).toBeVisible();
-    await ask.locator('[data-x="save"]').click();
     await expect.poll(() => existsSync(file), { timeout: 60_000 }).toBe(true);
-    // its file now (the solve carried on makes it changed again)
-    await expect(page.locator('#fname')).toHaveText(/^dominoes\.xmpuzzle/);
+    await expect(page.locator('#savePoint')).toHaveCount(0);
+    // its file now, behind the solve, which goes on: still unsaved
     await expect(page.locator('#stage')).toHaveAttribute('data-path', file);
-    // the solve carries on
+    await expect(page.locator('#fname')).toHaveText('dominoes.xmpuzzle●');
     await expect(page.locator('#leftS')).toHaveAttribute('data-state', 'assembling', {
       timeout: 30_000,
     });
-    // the copy saved holds the paused position
-    const out = spawnSync(ENGINE ?? '', [], {
-      input:
-        JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'document.open', params: { path: file } }) +
-        '\n',
-      encoding: 'utf8',
-    });
-    const saved = (JSON.parse(out.stdout.split('\n')[0] ?? '{}') as { result: Snapshot }).result;
+    // the copy saved holds the solve with its position, to be continued
+    const saved = openInEngine(file);
     expect(saved.problems.find((p) => p.state === 'solving')).toBeDefined();
 
     // Export ▸ Paused Solver State: refused while it runs, offered once paused
-    // (the menus follow the solve now and then: the save's pause may still show)
+    // (the menus follow the solve now and then: the save point's pause may still show)
     await expect.poll(async () => (await menuItem(page, 'exportPaused'))?.enabled).toBe(false);
     await runButton(page, 'pause');
     await runEnded(page, 'paused');
@@ -915,15 +919,15 @@ test('a save while solving at a save point; the paused solver state exported and
     const refused = readCallLog(log).filter(
       (c) =>
         counted(c) &&
-        c.method !== 'document.save' &&
         c.method !== 'shape.taskPreview' &&
         !(c.method === 'playback.open' && c.errc === 'not_found'),
     );
     expect(refused).toEqual([]);
-    // the one refusal: Save while solving, asked of the engine only after the check
-    expect(readCallLog(log).filter((c) => c.method === 'document.save' && c.errc !== null)).toEqual(
-      [],
-    );
+    // the save stopped the run only at the brief save point it asked for:
+    // the one pause is the user's
+    const methods = readCallLog(log).map((c) => c.method);
+    expect(methods.filter((m) => m === 'solve.savePoint')).toHaveLength(1);
+    expect(methods.filter((m) => m === 'solve.pause')).toHaveLength(1);
   } finally {
     await a.close();
     rmSync(dir, { recursive: true, force: true });

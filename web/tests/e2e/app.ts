@@ -12,9 +12,10 @@
 // the engine holds, not what the UI shows), and `launch({ callLog })` has
 // the main process log every call of the renderer with how it ended
 // (SHAPELOGIC_CALL_LOG). `killEngine`, `killForOffer` and `rescued` kill
-// the engine (and wait for the rescue copy's offer) and wait for the copy.
+// the engine (and wait for the rescue copy's offer) and wait for the copy;
+// `openInEngine` opens a saved file in an engine of its own.
 
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -636,6 +637,38 @@ export function engines(mainPid: number): number[] {
       .map(Number);
   } catch {
     return [];
+  }
+}
+
+/**
+ * What a file holds as a second engine opens it (document.open's snapshot),
+ * that engine's search folders in a temp folder of its own (no saved search
+ * of the user's is read).
+ */
+export function openInEngine(file: string): Snapshot {
+  const folders = mkdtempSync(join(tmpdir(), 'sl-e2e-open-'));
+  try {
+    const out = spawnSync(ENGINE ?? '', [], {
+      input:
+        JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'document.open', params: { path: file } }) +
+        '\n',
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        SHAPELOGIC_SLIDE_DIR: join(folders, 'sliding'),
+        SHAPELOGIC_PANEX_DIR: join(folders, 'panex'),
+      },
+    });
+    const reply = JSON.parse(out.stdout.split('\n')[0] ?? '{}') as {
+      result?: Snapshot;
+      error?: { message: string };
+    };
+    if (reply.result === undefined) {
+      throw new Error(`document.open ${file}: ${reply.error?.message ?? out.stderr}`);
+    }
+    return reply.result;
+  } finally {
+    rmSync(folders, { recursive: true, force: true });
   }
 }
 
