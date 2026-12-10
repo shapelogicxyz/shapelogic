@@ -12,7 +12,8 @@
 // map's keys do not act (keyboard.ts: `setModal`). A button with a
 // description is listed as a row of the body (the button, its description
 // beside it, and More info… opening its details in place), for a choice
-// whose ways need saying to a user who does not know them.
+// whose ways need saying to a user who does not know them; a question may
+// keep what it leaves out behind a Details fold below its text.
 
 import './dialog.css';
 import { byId, esc } from './dom.ts';
@@ -72,16 +73,31 @@ export function choiceRowsHtml(id: string, buttons: readonly DialogButton[]): st
       b.details === undefined
         ? ''
         : ` <button type="button" class="dlg-more" data-more="${esc(more)}" aria-expanded="false" aria-controls="${esc(more)}">More info…</button>`;
-    const details =
-      b.details === undefined
-        ? ''
-        : `<div class="dlg-details" id="${esc(more)}" hidden>${b.details
-            .split('\n\n')
-            .map((p) => `<p>${esc(p).replace(/\n/g, '<br>')}</p>`)
-            .join('')}</div>`;
+    const details = b.details === undefined ? '' : detailsHtml(more, b.details);
     return `<div class="dlg-row${b.disabled === true ? ' off' : ''}">${buttonHtml(b)}<div class="dlg-desc"><p>${esc(b.description ?? '')}${link}</p>${details}</div></div>`;
   });
   return `<div class="dlg-rows">${rows.join('')}</div>`;
+}
+
+/** Details' words, hidden until their link opens them: a paragraph each, its newlines kept. */
+function detailsHtml(id: string, text: string): string {
+  return `<div class="dlg-details" id="${esc(id)}" hidden>${text
+    .split('\n\n')
+    .map((p) => `<p>${esc(p).replace(/\n/g, '<br>')}</p>`)
+    .join('')}</div>`;
+}
+
+/** The label of a question's Details fold, closed and open. */
+const FOLD_LABEL = { shut: 'Details', open: 'Hide Details' } as const;
+
+/**
+ * A question's Details fold, below its text: the Details link and the
+ * words it opens in place (`data-more` names them: the dialog's id, then
+ * "-details"), for what a short question leaves out (a folder, the disk).
+ */
+export function detailsFoldHtml(id: string, text: string): string {
+  const box = `${id}-details`;
+  return `<p class="dlg-fold"><button type="button" class="dlg-more" data-more="${esc(box)}" data-shut="${FOLD_LABEL.shut}" data-open="${FOLD_LABEL.open}" aria-expanded="false" aria-controls="${esc(box)}">${FOLD_LABEL.shut}</button></p>${detailsHtml(box, text)}`;
 }
 
 export interface DialogOptions {
@@ -291,7 +307,7 @@ export function openDialog(options: DialogOptions): Promise<string | null> {
   });
 }
 
-/** A row's More info… pressed: its details opened below the description, or closed again. */
+/** A row's More info… (or a question's Details) pressed: its details opened in place, or closed again. */
 function toggleDetails(el: HTMLElement, more: HTMLElement): void {
   const box = el.querySelector<HTMLElement>(`#${CSS.escape(more.dataset.more ?? '')}`);
   if (box === null) {
@@ -299,7 +315,10 @@ function toggleDetails(el: HTMLElement, more: HTMLElement): void {
   }
   const open = box.hidden;
   box.hidden = !open;
-  more.textContent = open ? 'Less info' : 'More info…';
+  // a row's link, or a question's Details fold (its labels on it)
+  more.textContent = open
+    ? (more.dataset.open ?? 'Less info')
+    : (more.dataset.shut ?? 'More info…');
   more.setAttribute('aria-expanded', String(open));
 }
 
@@ -323,24 +342,38 @@ function textHtml(text: string, buttons: readonly DialogButton[]): string {
   );
 }
 
+/** What else a question may have (askChoice). */
+export interface ChoiceExtras {
+  /** Esc and a click beside it do nothing (DialogOptions.modalOnly). */
+  modalOnly?: boolean;
+  /** The wider card whose text scrolls, for a long question. */
+  wide?: boolean;
+  /** Words behind a Details fold below the text (detailsFoldHtml); none when left out or empty. */
+  details?: string;
+}
+
 /**
  * A question with buttons; resolves with the key of the one pressed, or
  * null. With VIEW_LOGS among them, its hint is said below the text. Buttons
  * with a description are listed as rows below the text (choiceRowsHtml).
+ * `extras`: modalOnly alone, or the ChoiceExtras.
  */
 export function askChoice(
   id: string,
   title: string,
   text: string,
   buttons: readonly DialogButton[],
-  modalOnly = false,
+  extras: boolean | ChoiceExtras = false,
 ): Promise<string | null> {
+  const x: ChoiceExtras = typeof extras === 'boolean' ? { modalOnly: extras } : extras;
+  const fold = x.details === undefined || x.details === '' ? '' : detailsFoldHtml(id, x.details);
   return openDialog({
     id,
     title,
-    body: textHtml(text, buttons),
+    body: textHtml(text, buttons) + fold,
     buttons,
-    modalOnly,
+    modalOnly: x.modalOnly === true,
+    wide: x.wide === true,
   });
 }
 
