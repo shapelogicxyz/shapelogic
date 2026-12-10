@@ -19,7 +19,9 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -1321,6 +1323,128 @@ def test_sliding_offload_window() -> None:
           "When the search's disk has no room for the next level, the window's older levels go to " in r.stderr and
           "Waited " in r.stderr and files_in(off) == [] and files_in(slides) == [],
           f"{r.returncode} {r.stderr[-400:]!r}")
+
+
+# Ctrl-C in a sliding search: the fifteen with two tiles swapped, on two
+# threads, its moves of a few seconds from move 40 on in the dev build
+# (under a second in the release build), stopped at move 39 or after; a
+# depth limit ends a run that missed its Ctrl-C.
+FIFTEEN = PUZZLES / "sliding" / "slide_swapped_fifteen.xmpuzzle"
+FIFTEEN_ARGS = ("-t", "2", "--slide-trace")
+CTRL_C_AT = "goal level 19:"  # move 39 made
+
+
+def sigint_run(args: tuple[str | Path, ...], presses: int) -> subprocess.CompletedProcess:
+    """Runs the CLI, pressing Ctrl-C (SIGINT) once stderr has a line that begins
+    with CTRL_C_AT, and with `presses` 2 again once the CLI says it stops at the
+    end of the move; ended after 300 s whatever it does."""
+    p = subprocess.Popen([str(CLI), *map(str, args)], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                         text=True, env=cli_env())
+    killer = threading.Timer(300, p.kill)
+    killer.start()
+    lines: list[str] = []
+    sent = 0
+    try:
+        assert p.stderr is not None and p.stdout is not None
+        for line in p.stderr:
+            lines.append(line)
+            if sent == 0 and line.startswith(CTRL_C_AT):
+                p.send_signal(signal.SIGINT)
+                sent = 1
+            elif sent == 1 and presses >= 2 and line.startswith("Stopping at the end of move "):
+                p.send_signal(signal.SIGINT)
+                sent = 2
+        out = p.stdout.read()
+        p.wait()
+    finally:
+        killer.cancel()
+    return subprocess.CompletedProcess(p.args, p.returncode, out, "".join(lines))
+
+
+def levels_made(stderr: str) -> int:
+    """How many levels a run with --slide-trace made (its level lines)."""
+    return len(re.findall(r"^(?:start|goal) level \d+: ", stderr, re.M))
+
+
+def told_move(stderr: str) -> int:
+    """The move the first Ctrl-C's line says the search stops at the end of; -1 for none."""
+    m = re.search(r"^Stopping at the end of move (\d+) \((?:about [^)]+ left|less than a second left|"
+                  r"how long it has left is not known yet)\)\. Press Ctrl-C again to stop now: ", stderr, re.M)
+    return int(m.group(1)) if m else -1
+
+
+def test_sliding_ctrl_c_once() -> None:
+    """One Ctrl-C: the search goes on to the end of the move under way, and
+    stops there, saved with nothing to search again; the same command carries
+    it on from the next move."""
+    if sys.platform == "win32":
+        print("skipped test_sliding_ctrl_c_once: the test sends SIGINT, which Windows cannot send to "
+              "one process", flush=True)
+        return
+    r = sigint_run(("--json", *FIFTEEN_ARGS, "--slide-max-depth", "46", FIFTEEN), 1)
+    j = json.loads(r.stdout) if r.returncode == 0 else {}
+    m = re.fullmatch(r"Ctrl-C stopped the search at the end of move (\d+)\.", j.get("reason", ""))
+    told = told_move(r.stderr)
+    depth = int(m.group(1)) if m else -1
+    # (made: the start end 20 moves, the goal end as far as it went)
+    goal = re.findall(r"^goal level (\d+): ", r.stderr, re.M)
+    check("Ctrl-C once", j.get("interrupted") == "levelEnd" and j.get("saved") is True and
+          j.get("cut") == 1 and j.get("solutions") == 0 and 39 <= told <= 41 and
+          depth in (told, told + 1) and goal and 20 + int(goal[-1]) == depth and
+          "INFO: The search stopped and is saved in " in r.stderr and "Stopping now" not in r.stderr,
+          f"{r.returncode} {r.stdout!r} {told} {r.stderr[-600:]!r}")
+    if depth < 0:
+        return  # (no saved depth to carry on to)
+    # the next move made first: nothing searched again
+    r = run("--json", *FIFTEEN_ARGS, "--slide-max-depth", str(depth + 1), FIFTEEN)
+    j = json.loads(r.stdout) if r.returncode == 0 else {}
+    check("Ctrl-C once carried on", j.get("reason") == f"The search reached its depth limit of {depth + 1} moves." and
+          "INFO: Carried on the saved search in " in r.stderr and levels_made(r.stderr) == 1 and
+          "interrupted" not in j, f"{r.returncode} {r.stdout!r} {r.stderr[-600:]!r}")
+
+
+def test_sliding_ctrl_c_twice() -> None:
+    """Two Ctrl-Cs: the second stops the search at once, the move under way cut
+    short and saved at the move before it, the last whole one; the same command
+    searches the cut move again."""
+    if sys.platform == "win32":
+        print("skipped test_sliding_ctrl_c_twice: the test sends SIGINT, which Windows cannot send to "
+              "one process", flush=True)
+        return
+    r = sigint_run(("-q", "-d", *FIFTEEN_ARGS, "--slide-max-depth", "46", FIFTEEN), 2)
+    move = told_move(r.stderr)
+    check("Ctrl-C twice", r.returncode == 0 and 39 <= move <= 41 and
+          f"\nStopping now: move {move} is cut short, to be searched again when the search is carried on. "
+          "A third Ctrl-C quits at once, leaving the search as it was last saved.\n" in r.stderr and
+          "1 assemblies and 0 solutions found with " in r.stdout and
+          f"\n1 start layout(s) not searched completely: Ctrl-C stopped the search in move {move}, so "
+          f"solutions may be missing\nthe search is saved at move {move - 1}, its last whole move, and move "
+          f"{move} is searched again: run the same command again to carry it on, or add --restart to start "
+          "over\n" in r.stdout and "INFO: The search stopped and is saved in " in r.stderr,
+          f"{r.returncode} {r.stdout!r} {r.stderr[-600:]!r}")
+    if move < 0:
+        return  # (no cut move to search again)
+    r = run("--json", *FIFTEEN_ARGS, "--slide-max-depth", str(move), FIFTEEN)
+    j = json.loads(r.stdout) if r.returncode == 0 else {}
+    check("Ctrl-C twice carried on", j.get("reason") == f"The search reached its depth limit of {move} moves." and
+          "INFO: Carried on the saved search in " in r.stderr and levels_made(r.stderr) == 1,
+          f"{r.returncode} {r.stdout!r} {r.stderr[-600:]!r}")
+
+
+def test_sliding_ctrl_c_twice_json() -> None:
+    """Two Ctrl-Cs with --json: "interrupted" is "now", and the reason names the
+    move cut short."""
+    if sys.platform == "win32":
+        print("skipped test_sliding_ctrl_c_twice_json: the test sends SIGINT, which Windows cannot "
+              "send to one process", flush=True)
+        return
+    r = sigint_run(("--json", *FIFTEEN_ARGS, "--slide-max-depth", "46", FIFTEEN), 2)
+    j = json.loads(r.stdout) if r.returncode == 0 else {}
+    move = told_move(r.stderr)
+    check("Ctrl-C twice --json", j.get("interrupted") == "now" and j.get("saved") is True and
+          j.get("cut") == 1 and 39 <= move <= 41 and
+          j.get("reason") == f"Ctrl-C stopped the search in move {move}.",
+          f"{r.returncode} {r.stdout!r} {r.stderr[-600:]!r}")
 
 
 def test_an_empty_folder_variable_is_unset() -> None:

@@ -1052,7 +1052,7 @@ Precision is "about": the page rounds as `counterText` does
 - [x] Stage 4: Save never pauses a solve (core, engine, web) — Fable 5.2 xhigh (4.1, 4.2, 4.4), Opus 5.5 xhigh (4.3, 4.5 with 4.8, 4.6 with 4.8), high (4.7) (done 2026-12-09)
 - [ ] Audit S: stage 4 — Fable 5.2, a fresh agent, xhigh
 - [ ] Stage 5: Close Now or at the End of the Move; quit; the long-search switch (web, main process) — Opus 5.5, high (5.1, 5.4), xhigh (5.2, 5.3, 5.5)
-- [ ] Stage 6: the CLI — Opus 5.5, high
+- [x] Stage 6: the CLI — Opus 5.5, high (done 2026-12-09)
 - [ ] Stage 7: Resume, rewritten against main (engine, web) — Opus 5.5, high (7.1, 7.3 to 7.5), medium (7.2); open point 1 answered (Decided 16)
 - [ ] Stage 8: decision records, docs, guide — Opus 5.5, medium
 - [ ] Audit B: stages 3, 5, 6, 7 and 8 — Opus 5.5, a fresh agent, `/code-review high`
@@ -2157,6 +2157,46 @@ expected), `just check` on `cli/main.cpp`.
 
 **Commit message.** `CLI: Ctrl-C stops a sliding search at the end of its move, a second Ctrl-C at once`
 
+Done (2026-12-09): `cli/main.cpp` counts Ctrl-C in a sliding `-d` solve
+with a handler that only stores lock-free atomics (`SlideInterrupts`; on
+Windows it reinstalls itself, since `signal()` resets there). A thread
+(`SlideInterruptWatch`, every 20 ms; the solve's thread is inside
+`findSlidePath`, which the CLI drives directly, not through
+`SolveSession`) acts on the count. The first Ctrl-C requests the start's
+own save-point token and prints "Stopping at the end of move N (about …
+left). Press Ctrl-C again to stop now: the … of work on move N would be
+searched again.", with the time left and the work lost from stage 1.3's
+`slideMoveEstimate`. Each start's `SlideStartStops` holds its stop and
+save point, its `SlideMoveTell` and phase, and the moves' times by
+`onSlideDepth`'s rule; `moveNow` copies the session's `slideMoveNow`
+(about 50 lines kept in step by a comment: for Audit B, whether to move
+it into core). The second Ctrl-C requests the stop, saved at the last
+whole move. The third restores the default handler and raises it; after
+a first that could not wait (no depth told yet, text keys, no work
+folder) the second does. A Ctrl-C between starts stops the next start
+from being searched. The end says how the search stopped and where it is
+saved ("the search is saved at move N, with nothing to search again" /
+"…, its last whole move, and move N+1 is searched again"), and `--json`
+adds `"interrupted": "levelEnd" | "now"`; the exit code is 0. The
+sliding help says so. Tests in `tests/cli/test_cli.py`, on the fifteen
+with two tiles swapped (`-t 2`, SIGINT sent at the trace line of move
+39), skipped on Windows with a reason: once (`levelEnd`, saved one move
+further with the last level made, then carried on with exactly one level
+made), twice in text (the two lines and the end's lines word for word,
+the cut move made again on carrying on) and twice with `--json` (`now`).
+All three fail on a CLI without the change (killed, rc -2). Runs: `ctest
+--preset dev -R "^cli"` passed, 31 s (row added to TEST-SUITES.md); the
+new tests five times, 5 of 5, 20 to 27 s; `regress.py --cli
+build/dev/cli/shapelogic_cli text` 86 of 86, 4 s; `just check
+cli/main.cpp cli/options.cpp` clean, 9 s; by hand, three Ctrl-Cs end the
+process by SIGINT. Not run: the text check with `--tier all` on the
+Debug build (stopped after 3 minutes; the default tier passed), a release
+build of the change (the shared `build/release` was in use by step 5.1)
+and Windows. Not done: `--save` of a sliding puzzle (a `SolveSession`)
+still ends at Ctrl-C, being outside this stage's text; the guide's
+`command-line.md:813` still says Ctrl-C ends a sliding run at once
+(added to stage 8's list).
+
 ## Stage 7: Resume, rewritten against main
 
 Waits for open point 1; the words below are its proposed choices.
@@ -2253,6 +2293,8 @@ a search runs, then Continue with other options offers it as it was.
   "finishes the move under way (as Pause does)", made true), the Run
   table's Pause row (`:576`), Past Results Found; `getting-started.md`'s
   Unsaved changes (a running solve's line); `docs/API.md` is generated.
+- The guide, `command-line.md:813`: Ctrl-C in a sliding `-d` run stops
+  at the end of the move, a second at once, a third quits (stage 6).
 
 **Tests.** `just site-build` (the link check), `npm run test -- spelling`.
 
