@@ -48,6 +48,23 @@ The choices in the code are Claude's (they are written below with their
 reasons), and the plan's stages are for single agents. Nothing is built by
 this plan.
 
+**Since it was written (2026-12-10).** The branch is made from main at
+0035939, after SLIDE-RESUME-PAUSE was merged (decisions 0059 to 0061 are
+taken by it). "What happens today" was checked before that merge; each
+stage reads the code as it is now. What the merge changed that this plan
+meets:
+
+- The writers have a second form, `writePuzzle`/`savePuzzle` with a
+  `PuzzleWrite` (a running problem written from its solve's save copy).
+  Stage A's version is given to both forms, by one field, not by each.
+- File ▸ Save and Save As never pause a solve: the save path is now
+  `Autosave.saveFile` (`web/src/renderer/solver/autosave.ts`) → `Store.save`,
+  which returns `{path, solving}`. A save beside a running solve leaves the
+  dot on (the run goes on), and is still a write of the puzzle file: stage
+  E backs it up like any other.
+- Saved Search Found (decision 0061) is asked at Continue, not at open, so
+  it does not meet stages F and G's questions on open.
+
 ## What happens today
 
 Checked on 2026-12-08 against the dev engine (scripts in the session's
@@ -205,7 +222,7 @@ It is the changes list the app already works out, so a backup says what
 changed with the same words as the dot's list did.
 
 **When.** The renderer's save path (`web/src/renderer/shell/files.ts`,
-`Store.save`) does, for every write of a puzzle file:
+`Autosave.saveFile`, `Store.save`) does, for every write of a puzzle file:
 
 1. asks the engine for `document.changes` (the list against the last save);
 2. asks the main process to keep the file as it is now when it is not
@@ -302,6 +319,9 @@ status` on main: the other sessions' changes to `document*.cpp`,
 they are), since stages B and C change the same files. Build dev and
 release there.
 
+**Done 2026-12-10:** made from main at 0035939 (main clean, SLIDE-RESUME-PAUSE
+merged); the decision numbers moved to the next free ones.
+
 ### Stage A: the version in the file (core)
 
 **Agent:** Opus 5.5, high.
@@ -319,8 +339,8 @@ release there.
   uids and no version, one at `2.4.0`, one at `9.0.0`); a v2.3-style read
   of `version="2.4.0"` through `atoiOf` gives 2; the regression and
   round-trip tests write a fixed version.
-- Decision 0059 (the version in the file, the major as the format mark,
-  the origins); `docs/ARCHITECTURE.md` io rules.
+- Decision 0062, or the next free number when it is written (the version
+  in the file, the major as the format mark, the origins); `docs/ARCHITECTURE.md` io rules.
 
 ### Stage B: the open report (core and engine)
 
@@ -378,8 +398,9 @@ release there.
 - `web/src/main/ipc/backups.ts` (the `sl:` channels, checked against
   `path-owners.ts`), `web/src/engine/app-bridge.ts` types; the sweep at
   start beside the cache sweep.
-- The renderer's save path (`files.ts`, `Store.save`): the four steps of
-  "When", for Save and Save As.
+- The renderer's save path (`files.ts`, `Autosave.saveFile`,
+  `Store.save`): the four steps of "When", for Save and Save As, a save
+  beside a running solve included.
 - Unit tests in a temporary folder (`web/tests/unit/`): a save after a
   change made outside keeps the `before`; equal bytes make none; the sweep
   deletes at 90 days and keeps 89; a broken record is listed and swept by
@@ -440,7 +461,7 @@ where Fable is not available); the rest, Opus 5.5, medium.
   fixes as a commit of their own.
 - `docs/ARCHITECTURE.md` map lines for every new file, the rules changed
   (io: the version; app: the open report and `openDirty_`; web main: the
-  backups); decisions 0059 and 0060 (save backups); `RELEASE_NOTES.md`
+  backups); stage A's decision and the next free number after it (save backups); `RELEASE_NOTES.md`
   only at release.
 - `just test-all`, the contract tests, `just regress-text` (the CLI's
   output: the version written must not show there), `just check` on the
@@ -452,7 +473,7 @@ where Fable is not available); the rest, Opus 5.5, medium.
 
 | Stage | What | Agent | State |
 |---|---|---|---|
-| 0 | worktree | Opus 5.5, low | not started |
+| 0 | worktree | Opus 5.5, low | done 2026-12-10 |
 | A | version in the file | Opus 5.5, high | not started |
 | B | open report | Opus 5.5, xhigh | not started |
 | C | dot for a loss | Fable 5.2, high | not started |
