@@ -274,6 +274,45 @@ SlideTotals slidOn(const Puzzle& in, const Problem& copy, unsigned int threads,
   return slideTotals(pr, withStarts);
 }
 
+// Find Solutions of a board of blocks with nested slides (test::GridBoard,
+// one start): its search kept in `dir`, or in memory alone with none.
+SolveOptions boardSolve(const std::filesystem::path& dir = {}) {
+  SolveOptions o;
+  o.disassemble = true;
+  o.threads = 2;
+  o.solutionLimit = 0;
+  o.sliding.nested = true;
+  o.sliding.workDir = dir.string();
+  return o;
+}
+
+// What a finished sliding solve of one start found, to the letter: the
+// counts and endings, each solution's levels and moves text, and the
+// solutions as a file holds them (the start and every state of the path).
+struct SlideAnswer {
+  SlideTotals totals;
+  std::multiset<std::string> moves;
+  std::string paths;
+  bool operator==(const SlideAnswer&) const = default;
+};
+
+SlideAnswer slideAnswer(const Puzzle& in, const Problem& pr) {
+  SlideAnswer a;
+  a.totals = slideTotals(pr, true);
+  for (unsigned int i = 0; i < pr.getNumberOfSavedSolutions(); i++) {
+    const Disassembly* d = pr.getSavedSolution(i).getDisassemblyInfo();
+    REQUIRE(d != nullptr);
+    a.moves.insert(std::to_string(d->sumMoves()) + " moves, levels " + d->movesText());
+  }
+  const std::string text = textOf(in, pr);
+  const std::size_t from = text.find("<solutions>");
+  const std::size_t to = text.find("</solutions>");
+  REQUIRE(from != std::string::npos);
+  REQUIRE(to != std::string::npos);
+  a.paths = text.substr(from, to - from);
+  return a;
+}
+
 // A session's slide searches watched (SolveSessionTestAccess::onSearch):
 // each search of a run is counted and given the case's callbacks beside the
 // session's own, on the search's thread, so that a copy is taken or a pause
@@ -823,16 +862,17 @@ TEST_CASE("save copy: a sliding run that searches its waiting starts gives the s
   }
 }
 
-// With a work folder, through a solve: a fresh Solve searches its first
-// starts with the assembler busy, and a copy is the problem as before
-// Solve. After a pause the start it cut is searched with the assembler idle:
-// the solve as it stands, at the move its saved search stands at, then at
-// each move it ends; a file saved so and opened once the run is paused
-// takes the saved search up at the move the file names. The starts found
-// after it are searched with the assembler busy again: a copy is the solve
-// as the last pause left it. Each of the files, carried on, ends as the
-// straight solve.
-TEST_CASE("save copy: a sliding run's copies while the assembler is busy and idle",
+// With a work folder, through a solve: every start is searched with the
+// assembler stopped, so a copy is the solve as it stands in a fresh Solve's
+// searches too (step 4.2: it was the problem as before Solve there, the
+// start being searched inside the assembler's callback). After a pause the
+// start it cut is searched first: the solve as it stands, at the move its
+// saved search stands at, then at each move it ends; a file saved so and
+// opened once the run is paused takes the saved search up at the move the
+// file names. A copy in the search of a start the assembler finds after it
+// is the solve as it stands again. Each of the files, carried on, ends as
+// the straight solve.
+TEST_CASE("save copy: a sliding run's copies through a solve with a work folder",
           "[solve][save][sliding][parallel]") {
   const ScratchDir scratch("savecopy_busy");
   // The straight solve, and the first of its searches after the fifth that
@@ -861,30 +901,36 @@ TEST_CASE("save copy: a sliding run's copies while the assembler is busy and idl
   Puzzle p = manyStarts();
   const Puzzle ref = p;
   Problem& pr = p.getProblem(0);
-  const std::string before = textOf(ref, pr);
   SolveSession s(p, pr, o);
   Watch watch(s);
 
   // The first run: a copy in that search as its first move ends, then a
   // pause there (its second move is cut: saved one move deep).
-  std::optional<SaveCopy> busyFresh;
+  std::optional<SaveCopy> fresh;
   watch.onDepth = [&](unsigned int k, std::uint64_t depth) {
-    if (!busyFresh && k == cut && depth == 1) {
-      busyFresh = s.saveCopy();
+    if (!fresh && k == cut && depth == 1) {
+      fresh = s.saveCopy();
       s.pause();
     }
   };
   REQUIRE(s.start().has_value());
   s.wait();
   REQUIRE(s.state() == SolveState::Paused);
-  REQUIRE(busyFresh.has_value());
-  CHECK(busyFresh->kind == Kind::Left);
-  REQUIRE(busyFresh->problem != nullptr);
-  CHECK(textOf(ref, *busyFresh->problem) == before);
   const std::size_t waiting = pr.getPending().size();
-  REQUIRE(waiting >= 1);
+  REQUIRE(waiting == 1);
   const std::uint64_t counted = pr.getNumAssemblies();
   REQUIRE(counted == cut);
+  // the solve as it stood: the starts before it counted, its own start the
+  // one that waits, the assembler's position; what the pause left
+  REQUIRE(fresh.has_value());
+  CHECK(fresh->kind == Kind::Move);
+  REQUIRE(fresh->problem != nullptr);
+  CHECK(fresh->move == 1);
+  CHECK(fresh->problem->getSolveState() == ProblemState::Solving);
+  CHECK_FALSE(fresh->problem->getAssemblerState().empty());
+  CHECK(fresh->problem->getPending().size() == 1);
+  CHECK(fresh->problem->getNumAssemblies() == counted);
+  CHECK(timeless(ref, *fresh->problem) == timeless(ref, pr));
 
   // The second: the start that waits is searched with the assembler idle.
   // A copy as its search has taken its saved search up, one as its second
@@ -944,12 +990,15 @@ TEST_CASE("save copy: a sliding run's copies while the assembler is busy and idl
 
   // The third run, to the end (its start's saved search is gone meanwhile:
   // from the first move): a copy in a search of a start the assembler finds
-  // is the solve as the pause before the run left it.
+  // is the solve as it stands then, that start the one that waits and
+  // those the run searched before it counted.
   watch.searches.store(0);
-  std::optional<SaveCopy> busy;
+  std::optional<SaveCopy> later;
+  unsigned int laterIn = 0;
   watch.onDepth = [&](unsigned int k, std::uint64_t /*depth*/) {
-    if (k >= waiting + 3 && !busy) {
-      busy = s.saveCopy();
+    if (k >= waiting + 3 && !later) {
+      later = s.saveCopy();
+      laterIn = k;
     }
   };
   REQUIRE(s.resume().has_value());
@@ -957,14 +1006,394 @@ TEST_CASE("save copy: a sliding run's copies while the assembler is busy and idl
   watch.onDepth = nullptr;
   REQUIRE(s.state() == SolveState::Finished);
   CHECK(slideTotals(pr, true) == expected);
-  REQUIRE(busy.has_value());
-  CHECK(busy->kind == Kind::SavePoint);
-  REQUIRE(busy->problem != nullptr);
-  CHECK(textOf(ref, *busy->problem) == paused);
+  REQUIRE(later.has_value());
+  CHECK(later->kind == Kind::Move);
+  REQUIRE(later->problem != nullptr);
+  CHECK(later->problem->getSolveState() == ProblemState::Solving);
+  CHECK(later->problem->getPending().size() == 1);
+  CHECK(later->problem->getNumAssemblies() == counted + laterIn);
+  CHECK(textOf(ref, *later->problem) != paused);
 
-  CHECK(slidOn(ref, *busyFresh->problem, 1, true) == expected);
+  CHECK(slidOn(ref, *fresh->problem, 1, true) == expected);
   CHECK(slidOn(ref, *taken->problem, 1, true) == expected);
-  CHECK(slidOn(ref, *busy->problem, 1, true) == expected);
+  CHECK(slidOn(ref, *later->problem, 1, true) == expected);
+}
+
+// The first start of a fresh Solve (step 4.2), the usual long search of one
+// start: it is searched with the assembler stopped right after it, so a
+// copy taken in its search is the solve as it stands, with the assembler's
+// position and the start as the one that waits: what a pause at that
+// moment leaves. (The start was searched inside the assembler's callback,
+// and the copy was the problem as before Solve.) Written into a file and
+// opened once the run is paused, it is carried on from the move it names to
+// the straight solve's answer. A pause at the end of the move and a save
+// point in that search end the run as they did: paused, the start back with
+// the waiting ones, the assembler's position kept; Continue takes the saved
+// search up there, to the same answer.
+TEST_CASE("save copy: the first start of a fresh Solve is saved as it stands",
+          "[solve][save][sliding][parallel]") {
+  const ScratchDir scratch("savecopy_first");
+  const test::GridBoard board = test::settledHeartBoard(1);
+  SlideAnswer expected;
+  {
+    Puzzle p = board.puz;
+    SolveSession s(p, p.getProblem(0), boardSolve());
+    REQUIRE(s.start().has_value());
+    s.wait();
+    REQUIRE(s.state() == SolveState::Finished);
+    expected = slideAnswer(board.puz, p.getProblem(0));
+    REQUIRE(expected.totals.assemblies == 1);
+    REQUIRE(expected.totals.solutions == 1);
+  }
+  // a solve of `copy` from a file, in `dir` or in memory, to its end; the
+  // depth its first search tells first
+  const auto carried = [&](const Problem& copy, const std::filesystem::path& dir,
+                           std::optional<std::uint64_t>* first) {
+    Puzzle q = opened(board.puz, copy);
+    Problem& qr = q.getProblem(0);
+    REQUIRE(qr.getSolveState() == ProblemState::Solving);
+    SolveSession again(q, qr, boardSolve(dir));
+    Watch second(again);
+    second.onDepth = [first](unsigned int k, std::uint64_t depth) {
+      if (first != nullptr && k == 0 && !first->has_value()) {
+        *first = depth;
+      }
+    };
+    solveToEnd(again);
+    return slideAnswer(board.puz, qr);
+  };
+  // the paused solve itself carried on to its end (Continue); the depth its
+  // first search tells first
+  const auto continued = [](SolveSession& s, Watch& watch) {
+    std::optional<std::uint64_t> first;
+    watch.searches.store(0);
+    watch.onDepth = [&first](unsigned int k, std::uint64_t depth) {
+      if (k == 0 && !first) {
+        first = depth;
+      }
+    };
+    solveToEnd(s);
+    watch.onDepth = nullptr;
+    return first;
+  };
+  constexpr std::uint64_t kAt = 5;
+
+  SECTION("a copy, then a pause") {
+    const std::filesystem::path dir = scratch.path() / "pause";
+    Puzzle p = board.puz;
+    const Puzzle ref = p;
+    Problem& pr = p.getProblem(0);
+    SolveSession s(p, pr, boardSolve(dir));
+    Watch watch(s);
+    // a copy as the search tells its first depth, and one as move 5 ends,
+    // with a pause there (move 6 is cut: saved five moves deep)
+    std::optional<SaveCopy> first;
+    std::uint64_t firstAt = 0;
+    std::optional<SaveCopy> copy;
+    watch.onDepth = [&](unsigned int k, std::uint64_t depth) {
+      if (k != 0) {
+        return;
+      }
+      if (!first) {
+        first = s.saveCopy();
+        firstAt = depth;
+      }
+      if (!copy && depth == kAt) {
+        copy = s.saveCopy();
+        s.pause();
+      }
+    };
+    REQUIRE(s.start().has_value());
+    s.wait();
+    watch.onDepth = nullptr;
+    REQUIRE(s.state() == SolveState::Paused);
+    REQUIRE(pr.getPending().size() == 1);
+
+    REQUIRE(first.has_value());
+    CHECK(first->kind == Kind::Move);
+    REQUIRE(first->problem != nullptr);
+    CHECK(first->move == firstAt);
+    CHECK(first->problem->getPending().size() == 1);
+
+    REQUIRE(copy.has_value());
+    REQUIRE(copy->kind == Kind::Move);
+    REQUIRE(copy->problem != nullptr);
+    const Problem& made = *copy->problem;
+    CHECK(copy->move == kAt);
+    CHECK(copy->why == SaveCopy::NoSavePoint::None);
+    CHECK(copy->assemblies == 0);
+    CHECK(copy->solutions == 0);
+    CHECK(copy->saved == 0);
+    // the position, and the start under search the one that waits
+    CHECK(made.getSolveState() == ProblemState::Solving);
+    CHECK_FALSE(made.getAssemblerState().empty());
+    REQUIRE(made.getPending().size() == 1);
+    CHECK_FALSE(made.getPending()[0].counted);
+    CHECK(test::fingerprint(made.getPending()[0].assembly) ==
+          test::fingerprint(pr.getPending()[0].assembly));
+    CHECK(made.getNumAssemblies() == 0);
+    CHECK(made.getSearchDepth() == kAt);
+    CHECK(made.getSlideLevelMs().size() == kAt);
+    // what the pause right after it left, but for the time
+    CHECK(timeless(ref, made) == timeless(ref, pr));
+    CHECK(made.getAssemblerState() == pr.getAssemblerState());
+    CHECK(savedDepth(dir) == kAt);
+
+    // the file opened while the solve is paused, in its folder: the saved
+    // search is taken up at the move the file names
+    std::optional<std::uint64_t> took;
+    CHECK(carried(made, dir, &took) == expected);
+    CHECK(took == kAt);
+  }
+
+  SECTION("a pause at the end of the move") {
+    const std::filesystem::path dir = scratch.path() / "levelend";
+    Puzzle p = board.puz;
+    const Puzzle ref = p;
+    Problem& pr = p.getProblem(0);
+    SolveSession s(p, pr, boardSolve(dir));
+    Watch watch(s);
+    // a copy as move 4 ends, and the wish: the search takes it right there
+    // and stops, saved four moves deep
+    bool asked = false;
+    std::optional<SaveCopy> copy;
+    watch.onDepth = [&](unsigned int k, std::uint64_t depth) {
+      if (k == 0 && !copy && depth == kAt - 1) {
+        copy = s.saveCopy();
+        asked = s.pauseAtLevelEnd(true).has_value();
+      }
+    };
+    REQUIRE(s.start().has_value());
+    s.wait();
+    watch.onDepth = nullptr;
+    REQUIRE(asked);
+    REQUIRE(s.state() == SolveState::Paused);
+    CHECK(s.progress().pausedAtLevelEnd);
+    CHECK_FALSE(s.progress().atSavePoint);
+    // the start back with the waiting ones, not counted; the position kept
+    REQUIRE(pr.getPending().size() == 1);
+    CHECK_FALSE(pr.getPending()[0].counted);
+    CHECK(pr.getNumAssemblies() == 0);
+    CHECK_FALSE(pr.getAssemblerState().empty());
+    CHECK(savedDepth(dir) == kAt - 1);
+    REQUIRE(copy.has_value());
+    REQUIRE(copy->kind == Kind::Move);
+    REQUIRE(copy->problem != nullptr);
+    CHECK(copy->move == kAt - 1);
+    CHECK(timeless(ref, *copy->problem) == timeless(ref, pr));
+    // (paused for the user: the problem is its own copy)
+    CHECK(s.saveCopy().kind == Kind::None);
+
+    // Continue takes the saved search up where the pause left it
+    CHECK(continued(s, watch) == kAt - 1);
+    CHECK(slideAnswer(ref, pr) == expected);
+  }
+
+  SECTION("a save point") {
+    const std::filesystem::path dir = scratch.path() / "savepoint";
+    Puzzle p = board.puz;
+    const Puzzle ref = p;
+    Problem& pr = p.getProblem(0);
+    SolveSession s(p, pr, boardSolve(dir));
+    Watch watch(s);
+    // asked for as move 4 ends: the search stops there, saved
+    watch.onDepth = [&](unsigned int k, std::uint64_t depth) {
+      if (k == 0 && depth == kAt - 1) {
+        s.pauseAtSavePoint();
+      }
+    };
+    REQUIRE(s.start().has_value());
+    s.wait();
+    watch.onDepth = nullptr;
+    REQUIRE(s.state() == SolveState::Paused);
+    CHECK(s.progress().atSavePoint);
+    REQUIRE(pr.getPending().size() == 1);
+    CHECK_FALSE(pr.getPending()[0].counted);
+    CHECK(pr.getNumAssemblies() == 0);
+    CHECK_FALSE(pr.getAssemblerState().empty());
+    CHECK(savedDepth(dir) == kAt - 1);
+    // the solve as it stands now, the problem itself
+    const SaveCopy now = s.saveCopy();
+    CHECK(now.kind == Kind::Now);
+    CHECK(now.problem == nullptr);
+
+    CHECK(continued(s, watch) == kAt - 1);
+    CHECK(slideAnswer(ref, pr) == expected);
+  }
+}
+
+// Many starts, from a fresh Solve (step 4.2): the assembly search stops at
+// each start it finds, the run searches the start, and the search goes on
+// past it. A copy taken while a start is searched has that start as the one
+// that waits, the starts before it counted and the assembler past it. One
+// taken between two starts, the assembly search stopped at a start the run
+// has not taken in yet, is the solve at the position before that start,
+// without it: carried on, the search finds it again. So no start is lost or
+// searched twice: each of the files ends as the straight solve, start for
+// start. The assembly search runs as the plain one, whose stopped position
+// stays small however many starts it has handed over.
+TEST_CASE("save copy: a fresh Solve of many starts saves each start once",
+          "[solve][save][sliding][parallel]") {
+  for (const unsigned int threads : {1U, 4U}) {
+    INFO(threads << " threads");
+    // (several assembly threads: which of two starts with as many moves to
+    // one picture is kept depends on the order they come in)
+    const bool one = threads == 1;
+    const SolveOptions o = slideSolve(threads);
+    const SlideTotals expected = straightSlide(manyStarts(), o, one);
+    REQUIRE(expected.assemblies > 400);
+
+    Puzzle p = manyStarts();
+    const Puzzle ref = p;
+    Problem& pr = p.getProblem(0);
+    const std::string before = textOf(ref, pr);
+    SolveSession s(p, pr, o);
+    SolveSessionTestAccess::saveChunk(s, 1);
+    Watch watch(s);
+    struct Taken {
+      unsigned int at;
+      SaveCopy copy;
+    };
+    // as the assembly search has stopped at its n-th start (from 0), and in
+    // the k-th search (both on the run's thread)
+    std::vector<Taken> between;
+    std::vector<Taken> during;
+    unsigned int found = 0;
+    SolveSessionTestAccess::onFound(s, [&] {
+      const unsigned int n = found++;
+      if (n == 0 || n == 1 || n == 200) {
+        between.push_back(Taken{n, s.saveCopy()});
+      }
+    });
+    watch.onDepth = [&](unsigned int k, std::uint64_t /*depth*/) {
+      if ((k == 0 || k == 200) && (during.empty() || during.back().at != k)) {
+        during.push_back(Taken{k, s.saveCopy()});
+      }
+    };
+    REQUIRE(s.start().has_value());
+    s.wait();
+    watch.onDepth = nullptr;
+    REQUIRE(s.state() == SolveState::Finished);
+    CHECK(slideTotals(pr, one) == expected);
+    // the assembly search stopped once for each start
+    CHECK(found == expected.assemblies);
+    REQUIRE(between.size() == 3);
+    REQUIRE(during.size() == 2);
+
+    for (const Taken& t : between) {
+      INFO("between two starts, the assembly search stopped at start " << t.at);
+      REQUIRE(t.copy.problem != nullptr);
+      const Problem& made = *t.copy.problem;
+      if (t.at == 0) {
+        // no start taken in yet: the problem as before Solve
+        CHECK(t.copy.kind == Kind::Left);
+        CHECK(textOf(ref, made) == before);
+        continue;
+      }
+      {
+        REQUIRE(t.copy.kind == Kind::Move);
+        CHECK_FALSE(t.copy.move.has_value());
+        CHECK(made.getSolveState() == ProblemState::Solving);
+        CHECK_FALSE(made.getAssemblerState().empty());
+        // the start just found is not the copy's yet; those before it are
+        // counted
+        CHECK(made.getPending().empty());
+        CHECK(made.getNumAssemblies() == t.at);
+        CHECK(made.getNumberOfSavedSolutions() == made.getNumSolutions());
+      }
+      CHECK(slidOn(ref, made, threads, one) == expected);
+    }
+    // The assembly search stops at every start as the plain search, whose
+    // position is its stack of rows: it does not grow with the starts found
+    // (a split or vector search stopped there is left as the branches it
+    // had not tried, more with every stop).
+    CHECK(between[2].copy.problem->getAssemblerState().size() <
+          2 * between[1].copy.problem->getAssemblerState().size());
+    for (const Taken& t : during) {
+      INFO("in search " << t.at);
+      REQUIRE(t.copy.kind == Kind::Move);
+      REQUIRE(t.copy.problem != nullptr);
+      const Problem& made = *t.copy.problem;
+      CHECK(made.getSolveState() == ProblemState::Solving);
+      CHECK_FALSE(made.getAssemblerState().empty());
+      CHECK(made.getPending().size() == 1);
+      CHECK(made.getNumAssemblies() == t.at);
+      CHECK(made.getNumberOfSavedSolutions() == made.getNumSolutions());
+      CHECK(slidOn(ref, made, threads, one) == expected);
+    }
+  }
+}
+
+// Copies taken again and again from another thread through a fresh Solve of
+// many starts on several threads: the problem as before Solve until the
+// first start is taken in, then the solve as it stands, through every
+// search and every stop and carrying on of the assembly search between
+// them; never the solve without its position. Those carried on end as the
+// straight solve.
+TEST_CASE("save copy: copies taken beside a fresh sliding Solve",
+          "[solve][save][sliding][parallel]") {
+  const SolveOptions o = slideSolve(4);
+  const SlideTotals expected = straightSlide(manyStarts(), o, false);
+
+  Puzzle p = manyStarts();
+  const Puzzle ref = p;
+  Problem& pr = p.getProblem(0);
+  const std::string before = textOf(ref, pr);
+  SolveSession s(p, pr, o);
+  SolveSessionTestAccess::saveChunk(s, 1);
+
+  std::atomic<bool> over{false};
+  std::mutex keptMutex;
+  std::vector<std::shared_ptr<const Problem>> kept;
+  std::shared_ptr<const Problem> last;
+  std::atomic<unsigned int> moves{0};
+  std::atomic<unsigned int> bad{0};
+  std::thread copier([&] {
+    while (!over.load()) {
+      const SaveCopy c = s.saveCopy();
+      if (c.kind == Kind::None || c.kind == Kind::Now) {
+        std::this_thread::yield();
+        continue;
+      }
+      if (c.problem == nullptr || c.kind == Kind::SavePoint || c.kind == Kind::BeforeRun) {
+        bad++;
+        continue;
+      }
+      const Problem& copy = *c.problem;
+      if (c.kind == Kind::Left) {
+        // before the first start, and once the solve has finished
+        if (textOf(ref, copy) != before) {
+          bad++;
+        }
+        continue;
+      }
+      if (copy.getSolveState() != ProblemState::Solving || copy.getAssemblerState().empty() ||
+          copy.getPending().size() > 1 ||
+          copy.getNumberOfSavedSolutions() != copy.getNumSolutions()) {
+        bad++;
+      }
+      const unsigned int n = moves.fetch_add(1);
+      const std::lock_guard<std::mutex> lock(keptMutex);
+      if (n % 16 == 0 && kept.size() < 2) {
+        kept.push_back(c.problem);
+      }
+      last = c.problem;
+    }
+  });
+  REQUIRE(s.start().has_value());
+  s.wait();
+  over.store(true);
+  copier.join();
+  REQUIRE(s.state() == SolveState::Finished);
+  CHECK(bad.load() == 0);
+  CHECK(moves.load() > 0);
+  CHECK(slideTotals(pr, false) == expected);
+  if (last) {
+    kept.push_back(last);
+  }
+  for (const std::shared_ptr<const Problem>& copy : kept) {
+    CHECK(slidOn(ref, *copy, 4, false) == expected);
+  }
 }
 
 // Copies taken again and again from another thread while a sliding run

@@ -56,6 +56,14 @@ struct SolveSessionTestAccess {
     s.searchHook_ = std::move(hook);
   }
 
+  // Told as the assembly search of a sliding run that searches has stopped
+  // at a start it found, before the run takes that start in, on the run's
+  // thread: a save copy taken here is the solve at the position before the
+  // start (between two runs only; empty for none).
+  static void onFound(SolveSession& s, std::function<void()> hook) {
+    s.foundHook_ = std::move(hook);
+  }
+
   // About the bytes of saved solutions a save copy takes in one hold of the
   // lock (SolveSession::saveCopy): small, so that a copy of a few solutions
   // is taken in many parts with the run writing between them.

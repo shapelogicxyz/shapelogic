@@ -106,14 +106,17 @@ void SolveSession::dropRunResults() {
   saveStart_.reset();
   saveSerial_++;
   slide_.idle = false;
+  slide_.found.clear();
   slide_.current.reset();
 }
 
-// Under resultsMutex_, in the idle phase of a sliding run (SlideRun::idle),
-// the problem being solved: what pause() would leave now, with the run's
-// time so far. The start under search and those the run has not come to
-// are the problem's assemblies to take up again, in the order a pause puts
-// them back.
+// Under resultsMutex_, of a sliding run that searches its starts
+// (SlideRun::idle), the problem being solved: what pause() would leave now,
+// with the run's time so far. The start under search and those the run has
+// not come to are the problem's assemblies to take up again, in the order a
+// pause puts them back. A start the assembly search has handed over since
+// the position was taken (SlideRun::found) is left out: the search carried
+// on from that position finds it again.
 Problem SolveSession::slideCopyNow() const {
   Problem now = problem_.copyWithoutSolutions();
   now.setAssemblerState(slide_.idleAt.text, slide_.idleAt.version);

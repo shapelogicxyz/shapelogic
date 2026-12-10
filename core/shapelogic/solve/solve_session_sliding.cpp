@@ -236,6 +236,7 @@ void SolveSession::resetSlideRun(Mode mode) {
     slideProgress_.store(sliding_ ? problem_.getSearched() : 0, std::memory_order_relaxed);
     // (and nothing of the last run's waiting starts for a save copy)
     slide_.idle = false;
+    slide_.found.clear();
     slide_.current.reset();
     slide_.moved.reset();
     slide_.searched = slideProgress_.load(std::memory_order_relaxed);
@@ -647,9 +648,11 @@ void SolveSession::slidingProgress(SolveProgress& p, SolveState st, bool stoppin
   }
 }
 
-// The sliding branch of the assembly callback: Find Solutions keeps a start
+// What a sliding run does with a start layout: Find Solutions keeps a start
 // only when it slides to the goal, and of the starts that end in the same
-// picture the one with the fewest moves.
+// picture the one with the fewest moves. Such a run searches it on its own
+// thread with the assembly search stopped (searchStarts, searchWaiting); a
+// run that only counts or keeps the starts does so in the assembly callback.
 bool SolveSession::onSlidingAssembly(Assembly assembly) {
   const SolveOptions& o = runOptions_;
   if (!o.justCount) {

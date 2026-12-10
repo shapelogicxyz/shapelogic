@@ -111,6 +111,29 @@ TakeApartThreads chooseWorkers(const SolveOptions& o, unsigned int budget) {
   return t;
 }
 
+// Whether the matrix `a` has just built for `problem` holds one assembly at
+// the most: every part has exactly as many placements as pieces, so there
+// is nothing to choose. Asked before the search begins (the counts are the
+// matrix's as it stands).
+bool holdsOneAssemblyAtMost(const Assembler& a, const Problem& problem) {
+  if (!a.piecePlacementSupported()) {
+    return false;
+  }
+  unsigned int piece = 0;
+  for (unsigned int part = 0; part < problem.getNumberOfParts(); part++) {
+    const unsigned int pieces = problem.getPartMaximum(part);
+    if (problem.getPartMinimum(part) != pieces) {
+      return false;
+    }
+    for (unsigned int i = 0; i < pieces; i++, piece++) {
+      if (a.piecePlacementCount(piece) != pieces) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
 }  // namespace
 
 std::vector<std::uint64_t> trayPlaneTurns(const Puzzle& puzzle, const Problem& problem) {
@@ -572,12 +595,14 @@ void SolveSession::run(const Plan& plan) {
     ~LetGo() {
       std::unique_ptr<SaveStart> old;
       std::vector<PendingAssembly> waited;
+      std::vector<Assembly> found;
       const std::lock_guard<std::mutex> lock(s.resultsMutex_);
       old = std::move(s.saveStart_);
       s.saveSerial_++;
       waited.swap(s.waiting_);
       s.waitingAt_ = 0;
       s.slide_.idle = false;
+      found.swap(s.slide_.found);
       s.slide_.current.reset();
     }
   } letGo{*this};
@@ -684,6 +709,8 @@ bool SolveSession::prepareSearch(const Plan& plan) {
     (void)a->reduce(runToken());
     endPhase(reduceMs_);
   }
+  // (the matrix as built, before a position is restored on it)
+  oneAssemblyAtMost_ = built && sliding_ && holdsOneAssemblyAtMost(*a, problem_);
 
   if (!built || runStopRequested()) {
     // the new search is not kept: the next run prepares again
@@ -778,13 +805,16 @@ void SolveSession::assembleAndTakeApart(const Plan& plan) {
 
   // The threads: with a count, the assembly search gets its share of it
   // while it runs beside the take-apart; without, every core, as the
-  // original without a thread limit.
+  // original without a thread limit. A sliding run that searches its
+  // starts has one: its assembly search stops at every start
+  // (searchStarts), and the slide searches have the threads.
   const unsigned int budget = o.threads > 0 ? std::min(o.threads, kMaxThreads) : hardwareThreads();
   unsigned int requested = 0;
   if (o.threads > 0) {
     requested = o.disassemble ? splitThreads(budget).assembly : budget;
   }
-  const unsigned int assemblyThreads = requested > 0 ? requested : budget;
+  const bool searchesStarts = sliding_ && o.disassemble && !o.justCount;
+  const unsigned int assemblyThreads = searchesStarts ? 1 : requested > 0 ? requested : budget;
   assemblerThreads_.store(assemblyThreads, std::memory_order_relaxed);
   ThreadPool assemblyPool(assemblyThreads);
   SearchOptions search = o.search;
@@ -799,8 +829,9 @@ void SolveSession::assembleAndTakeApart(const Plan& plan) {
     const TakeApartThreads workers = chooseWorkers(o, budget);
     takeAparts = startWorkers(plan, workers.workers, workers.beside, budget, assemblyThreads);
   }
-  // a sliding run searches each start in the assembly's callback; a full
-  // search spreads its levels over the solve's threads (solveThreadBudget)
+  // a sliding run searches each start between two calls of the assembly
+  // search (searchStarts); a full search spreads its levels over the solve's
+  // threads (solveThreadBudget)
   if (o.disassemble && sliding_) {
     slide_.pool = std::make_unique<ThreadPool>(budget);
   }
@@ -813,8 +844,11 @@ void SolveSession::assembleAndTakeApart(const Plan& plan) {
   RunEnd end = RunEnd::Stopped;
   // a carried-on start that ran out of disk again pauses the run before
   // any new start is found
-  if (!slide_.diskHalted) {
-    endWaiting();
+  if (slide_.diskHalted) {
+    // (the assembly search stays where it stands)
+  } else if (searchesStarts) {
+    end = searchStarts(o, search, plan.assemblyToken);
+  } else {
     end = assembler_->assemble([this](Assembly a) { return onAssembly(std::move(a)); }, search,
                                plan.assemblyToken);
   }
@@ -848,6 +882,86 @@ void SolveSession::assembleAndTakeApart(const Plan& plan) {
   endRun(end);
 }
 
+// A sliding run that searches (Find Solutions) searches each start with the
+// assembly search stopped, where the solve thread searched it inside the
+// assembler's callback: the callback keeps the start aside and stops that
+// call of the search (onSlideStart), the start is searched here
+// (searchWaiting), and the next call carries on past it. So the assembler's
+// position is in hand all through a start's search, the first of a fresh
+// Solve's included, and a file saved meanwhile holds the solve as it stands
+// (saveCopy). A stop asked for meanwhile (a pause, an abort, a save point)
+// makes the next call come back at once with nothing found; one that
+// answers Finished is not called again.
+RunEnd SolveSession::searchStarts(const SolveOptions& o, const SearchOptions& search,
+                                  const StopToken& token) {
+  // The assembly search is the plain one, on one thread: it stops at every
+  // start, and a stopped plain search is its stack of rows, which costs
+  // next to nothing to save and to carry on from. A split or vector search
+  // stopped is left as the branches it had not tried, more of them with
+  // every stop: a position that grows with the starts found, written and
+  // gone through again at each one. (Its threads were of little use
+  // besides: the starts are handed over one at a time, each searched before
+  // the next is taken.) A search an earlier run left stopped as a split or
+  // vector one carries on that way all the same (Assembler::assemble). It
+  // also hands the starts over in one order whatever the thread count.
+  SearchOptions plain = search;
+  plain.threads = 1;
+  plain.vectorSearch = false;
+  // The plain search stops right after the start it hands over, before it
+  // knows that it is through, where the vector search of a board with one
+  // start had come to its end at the hand-over: a pause left the position
+  // of a search that is through, and a solve whose start was searched to
+  // the end with a save point asked for meanwhile (the search had no folder
+  // to save itself in, or ended by itself at the level's end a pause was
+  // wished for) finished, instead of pausing with nothing to carry on. So
+  // the search of a matrix that holds one assembly at the most goes on to
+  // its end right after the hand-over, before the start is searched,
+  // whatever save point is asked for (the run's token: a pause or an abort
+  // alone stops it): it has a few steps to go and nothing to find. The
+  // search for a start, and any other search between two starts, is stopped
+  // by a save point as ever.
+  const AssemblyCallback aside = [this](Assembly a) { return onSlideStart(std::move(a)); };
+  for (;;) {
+    RunEnd end = assembler_->assemble(aside, plain, token);
+    bool found = false;
+    {
+      const std::lock_guard<std::mutex> lock(resultsMutex_);
+      found = !slide_.found.empty();
+    }
+    // through, or stopped before its next start
+    if (!found) {
+      return end;
+    }
+    if (oneAssemblyAtMost_ && end != RunEnd::Finished) {
+      end = assembler_->assemble(aside, plain, runToken());
+    }
+    if (foundHook_) {
+      foundHook_();
+    }
+    searchWaiting(o);
+    // (out of disk: no start after this one, as for one that had waited)
+    if (slide_.diskHalted || end == RunEnd::Finished) {
+      return end;
+    }
+  }
+}
+
+// On a thread of the assembly search, never two at once. The start is in no
+// list of the problem's until searchWaiting takes it with the position
+// after it: a save copy taken in between is the solve at the position
+// before it, from which the search finds it again.
+bool SolveSession::onSlideStart(Assembly assembly) {
+  // A piece with starts for only some of its copies may also sit on
+  // neutral cells: a layout that leaves one of its starts empty is no
+  // start, and the search goes on.
+  if (!sliding::startFillsStamps(puzzle_, problem_, assembly)) {
+    return true;
+  }
+  const std::lock_guard<std::mutex> lock(resultsMutex_);
+  slide_.found.push_back(std::move(assembly));
+  return false;
+}
+
 // Assemblies the run had counted go straight to be taken apart, the others
 // as if just found. The list is the session's while the run goes through
 // it (waiting_), so that a save copy taken meanwhile has every start: those
@@ -855,14 +969,17 @@ void SolveSession::assembleAndTakeApart(const Plan& plan) {
 // leaves the list and is set in one hold) and those gone back to the
 // problem's.
 void SolveSession::searchWaiting(const SolveOptions& o) {
-  // A sliding run that searches is idle while it goes through them: the
-  // assembler stands where the run found it. Its position, which the
-  // problem holds no longer (the run took it over), is kept for a save.
+  // A sliding run that searches does so with the assembly search stopped:
+  // the assembler stands where the run found it, or right after the start
+  // it just handed over. Its position, which the problem holds no longer
+  // (the run took it over), is kept for a save, and becomes the save copy's
+  // in the hold of the lock that takes the starts found since the last one
+  // (SlideRun::idleAt).
   const bool searches = sliding_ && o.disassemble && !o.justCount;
   bool any = false;
   {
     const std::lock_guard<std::mutex> lock(resultsMutex_);
-    any = !problem_.getPending().empty();
+    any = !problem_.getPending().empty() || !slide_.found.empty();
   }
   SavedPosition at;
   if (searches && any) {
@@ -871,6 +988,10 @@ void SolveSession::searchWaiting(const SolveOptions& o) {
   {
     const std::lock_guard<std::mutex> lock(resultsMutex_);
     waiting_ = problem_.takePending();
+    for (Assembly& start : slide_.found) {
+      waiting_.push_back(PendingAssembly{std::move(start), false, 0, 0});
+    }
+    slide_.found.clear();
     waitingAt_ = 0;
     if (searches && any) {
       slide_.idleAt = std::move(at);
@@ -912,12 +1033,6 @@ void SolveSession::searchWaiting(const SolveOptions& o) {
   const std::lock_guard<std::mutex> lock(resultsMutex_);
   waiting_.clear();
   waitingAt_ = 0;
-}
-
-void SolveSession::endWaiting() {
-  const std::lock_guard<std::mutex> lock(resultsMutex_);
-  slide_.idle = false;
-  slide_.current.reset();
 }
 
 void SolveSession::endRun(RunEnd end) {
@@ -1570,6 +1685,7 @@ SolveProgress SolveSession::progress() const {
   unsigned int pieces = 0;
   // a sliding run's starts still to search: under way, or left by a pause
   std::size_t slideOpen = 0;
+  bool slideHeld = false;
   std::uint64_t deepest = 0;
   bool slideTiming = false;
   {
@@ -1586,7 +1702,12 @@ SolveProgress SolveSession::progress() const {
     }
     parts = problem_.getNumberOfParts();
     pieces = problem_.getNumberOfPieces();
-    slideOpen = problem_.getPending().size();
+    // (with those the run has in hand: found by the assembly search and not
+    // taken in yet, waiting for the run to come to them, and the one under
+    // search, from the hold that takes it to the one that counts it)
+    slideOpen = problem_.getPending().size() + slide_.found.size() +
+                (waiting_.size() - std::min(waitingAt_, waiting_.size()));
+    slideHeld = slide_.current.has_value();
     // the deepest the solve's slide searches went, as the problem keeps it
     deepest = sliding_ && !stacking_ ? problem_.getSearchDepth() : 0;
     p.slideLevelMs = problem_.getSlideLevelMs();
@@ -1598,7 +1719,7 @@ SolveProgress SolveSession::progress() const {
               .count());
     }
   }
-  slideOpen += slide_.searching.load(std::memory_order_relaxed);
+  slideOpen += slideHeld ? 1 : slide_.searching.load(std::memory_order_relaxed);
   p.searched = slideProgress_.load(std::memory_order_relaxed);
   p.searchDepth = std::max(deepest, searchDepth_.load(std::memory_order_relaxed));
   slidingProgress(p, st, stopping, slideTiming);
@@ -1684,9 +1805,9 @@ SolveProgress SolveSession::progress() const {
     if (searching) {
       p.secondsLeft = asmLeft;
     }
-    // A sliding run searches each start inside the assembly search, which
-    // is nearly through once it has found the last start: a start still
-    // searched, or left for Continue by a pause, is not done.
+    // A sliding run searches each start as the assembly search finds it,
+    // and that search is nearly through once it has found the last start:
+    // a start still searched, or left for Continue by a pause, is not done.
     if (sliding_ && slideRun && slideOpen > 0) {
       const double done = static_cast<double>(p.assemblies);
       p.overall = static_cast<float>(static_cast<double>(af) * done /
