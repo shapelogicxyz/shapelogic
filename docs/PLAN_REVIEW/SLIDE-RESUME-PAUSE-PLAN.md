@@ -1050,12 +1050,12 @@ Precision is "about": the page rounds as `counterText` does
 - [x] Audit A: stages 1 and 2 — Fable 5.2, a fresh agent, high (done 2026-12-09: go with fixes, fixed)
 - [x] Stage 3: the Pause question in the app (web) — Opus 5.5, medium (3.1), high (3.2 to 3.5) (done 2026-12-09)
 - [x] Stage 4: Save never pauses a solve (core, engine, web) — Fable 5.2 xhigh (4.1, 4.2, 4.4), Opus 5.5 xhigh (4.3, 4.5 with 4.8, 4.6 with 4.8), high (4.7) (done 2026-12-09)
-- [ ] Audit S: stage 4 — Fable 5.2, a fresh agent, xhigh
+- [x] Audit S: stage 4 — Fable 5.2, a fresh agent, xhigh (done 2026-12-09: go with fixes, fixed in 554ff9f; finding 5 in step 5.1)
 - [x] Stage 5: Close Now or at the End of the Move; quit; the long-search switch (web, main process) — Opus 5.5, high (5.1, 5.4), xhigh (5.2, 5.3, 5.5) (done 2026-12-10)
 - [x] Stage 6: the CLI — Opus 5.5, high (done 2026-12-09)
 - [x] Stage 7: Resume, rewritten against main (engine, web) — Opus 5.5, high (7.1, 7.3 to 7.5), medium (7.2); open point 1 answered (Decided 16) (done 2026-12-10)
 - [x] Stage 8: decision records, docs, guide — Opus 5.5, medium (done 2026-12-10)
-- [ ] Audit B: stages 3, 5, 6, 7 and 8 — Opus 5.5, a fresh agent, `/code-review high`
+- [x] Audit B: stages 3, 5, 6, 7 and 8 — Opus 5.5, a fresh agent, `/code-review high` (done 2026-12-10: go with fixes, fixed)
 
 ## Running the plan: the coordinator
 
