@@ -23,7 +23,11 @@
 // (CHANGES-SINCE-SAVE-PLAN.md, stage 8): what Don't Save loses first and
 // its tooltip naming it, a run undone said so, an edit undone asking
 // nothing, and an engine that does not answer leaving the question as it
-// was, its list said not to be had.
+// was, its list said not to be had. Closing with a stacking solve running
+// (SLIDE-RESUME-PAUSE-PLAN step 5.5): the short form first, Cancel its
+// default, then Close and the unsaved-changes question, the file opened
+// again carrying the search on; with no solve running, the unsaved-changes
+// question alone.
 
 import { spawn, spawnSync } from 'node:child_process';
 import {
@@ -64,6 +68,7 @@ import {
   menu,
   menuItem,
   newDocument,
+  nextWindow,
   openFixture,
   openInEngine,
   readCallLog,
@@ -71,7 +76,15 @@ import {
   settled,
   windowCount,
 } from './app.ts';
-import { dominoBox, runButton, runEnded, solverSettled, toSolver } from './solver.ts';
+import {
+  dominoBox,
+  panexSwap,
+  runButton,
+  runEnded,
+  shownProblem,
+  solverSettled,
+  toSolver,
+} from './solver.ts';
 
 test.skip(ENGINE === null || !BUILT, 'needs the release engine and `npm run build`');
 
@@ -113,11 +126,11 @@ async function changes(page: Page): Promise<unknown[]> {
   return page.evaluate(() => (window as unknown as { changes: unknown[] }).changes);
 }
 
-/** Waits until nothing is under way and the page shows the engine's revision. */
-/** Closes the window as its close button does. */
+/** Closes this page's window as its close button does. */
 async function closeTheWindow(page: Page): Promise<void> {
-  await appOf(page).evaluate(({ BrowserWindow }) => {
-    BrowserWindow.getAllWindows()[0]?.close();
+  const win = await appOf(page).browserWindow(page);
+  await win.evaluate((w: Electron.BrowserWindow) => {
+    w.close();
   });
 }
 
@@ -478,10 +491,12 @@ test('the window’s close asks about unsaved changes: Cancel keeps it, Save sav
     });
     const boxes = (): Promise<number> =>
       app.evaluate(() => (globalThis as unknown as { boxes: number }).boxes);
-    // Cancel keeps the window and the changes
+    // Cancel keeps the window and the changes; no solve runs, so the
+    // unsaved-changes question is the only one
     await closeWindow();
     const ask = page.locator('#closeAsk');
     await expect(ask).toBeVisible();
+    await expect(page.locator('#moveEndClose')).toHaveCount(0);
     await expect(ask).toContainText('Bermuda.xmpuzzle');
     await expect(ask.locator('.chg li')).toHaveText(['Notes: changed']);
     await ask.locator('[data-x="cancel"]').click();
@@ -549,6 +564,85 @@ test('the window’s close asks about unsaved changes: Cancel keeps it, Save sav
       .toBe(0);
   } finally {
     await c.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('closing the window during a stacking solve asks the short form, Cancel its default; Close, then Save; the file opened again carries the search on', async () => {
+  test.setTimeout(240_000);
+  const dir = tmp();
+  const file = join(dir, 'swap7.xmpuzzle');
+  writeFileSync(file, panexSwap(7));
+  const log = join(dir, 'calls.log');
+  const a = await launch({ callLog: log, autosave: 3600 });
+  try {
+    const { app, page } = a;
+    // one thread: the search runs for a minute or more
+    await engineCall(page, 'settings.set', { threads: 1 });
+    await answerDialogs(page, { open: file });
+    await menu(page, 'open');
+    await expect(page.locator('#fname')).toHaveText('swap7.xmpuzzle');
+    await settled(page);
+    await toSolver(page);
+    await runButton(page, 'start');
+    const active = 'Search active with the Panex Solver';
+    await expect(page.locator('#slvActivity')).toHaveText(active, { timeout: 20_000 });
+    await expect(page.locator('#slvDetails')).toContainText(/^Scanned .+ states\. Search depth: /, {
+      timeout: 20_000,
+    });
+    // a second window, where the file is opened again once the first has closed
+    const b = await nextWindow(app, () => menu(page, 'newWindow'));
+
+    // the short form, Cancel its default (Esc): nothing else asked, the search goes on
+    await closeTheWindow(page);
+    const q = page.locator('#moveEndClose');
+    await expect(q.locator('h3')).toHaveText('A Solve Is Running');
+    await expect(q).toContainText(
+      'Closing pauses it; its search is kept in the cache folder, and Continue carries it on from there when the file is opened again, while the folder is there.',
+    );
+    await expect(q.locator('[data-x]')).toHaveText(['Close', 'Cancel']);
+    await expect(q.locator('[data-x="cancel"]')).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(q).toHaveCount(0);
+    await expect(page.locator('#closeAsk')).toHaveCount(0);
+    await expect(page.locator('#slvActivity')).toHaveText(active);
+    expect(await windowCount(app)).toBe(2);
+
+    // Close, then Save: the window closes, the file holding the solve paused
+    await closeTheWindow(page);
+    await q.locator('[data-x="now"]').click();
+    await page.locator('#closeAsk [data-x="save"]').click();
+    await expect.poll(() => windowCount(app), { timeout: 30_000 }).toBe(1);
+    // a stacking run that stops short is saved as solved with no solution
+    // (its search is in the Panex folder, not the file), as deep as it went
+    const held = openInEngine(file).problems[0];
+    expect(held?.solutions ?? 0).toBe(0);
+    expect(held?.searchDepth ?? 0).toBeGreaterThan(0);
+
+    // opened again in the second window: Continue carries the saved search
+    // on from its folder, as deep as the file says or deeper
+    await answerDialogs(b, { open: file });
+    await b.keyboard.press('Control+o');
+    await expect(b.locator('#stage')).toHaveAttribute('data-path', file);
+    await toSolver(b);
+    await expect(b.locator('#slvActivity')).toHaveText('Search paused and saved');
+    await runButton(b, 'continue');
+    await expect(b.locator('#slvActivity')).toHaveText(active, { timeout: 20_000 });
+    const problem = await shownProblem(b);
+    await expect
+      .poll(
+        async () =>
+          (
+            await engineCall<{ progress: { searchDepth: number } }>(b, 'solve.status', {
+              problem,
+            })
+          ).progress.searchDepth,
+        { timeout: 20_000 },
+      )
+      .toBeGreaterThanOrEqual(Math.max(1, held?.searchDepth ?? 0));
+    expect(readCallLog(log).filter(counted)).toEqual([]);
+  } finally {
+    await a.close();
     rmSync(dir, { recursive: true, force: true });
   }
 });

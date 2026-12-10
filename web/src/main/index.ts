@@ -1178,9 +1178,6 @@ app.on('before-quit', (e) => {
   }
 });
 
-/** The system shuts down or the session ends: the windows were closed once (`shutdownNow`). */
-let shuttingDown = false;
-
 /**
  * An OS shutdown or logout: no question, every window closes at once as
  * Close Now does (each engine pauses its solves as it ends, a sliding move
@@ -1188,10 +1185,9 @@ let shuttingDown = false;
  * ended (engine-stops.ts' cap).
  */
 function shutdownNow(why: string): void {
-  if (shuttingDown) {
+  if (closes.shuttingDown) {
     return;
   }
-  shuttingDown = true;
   appLog.info('app', 'System Shutdown', `${why}: every window closes now, with no question`);
   closes.shutdown();
 }

@@ -13,6 +13,7 @@ import {
   halfText,
   liveCells,
   PENDING_ROW,
+  SWITCH_ROW,
   performanceHtml,
   PHASE_NOTE,
   phaseTag,
@@ -256,7 +257,7 @@ describe('the Performance Analysis', () => {
   it('says on the move under way’s row that it pauses at its end while a pause waits', () => {
     expect(PENDING_ROW).toBe('pauses at its end');
     const f = forecast({ runningMs: 60_000 });
-    const html = performanceHtml(f, false, 0, null, null, null, null, null, true);
+    const html = performanceHtml(f, false, 0, null, null, null, null, null, 'pause');
     expect(html).toContain('<tr class="slv-perf-now pending" data-depth="37">');
     expect(html).toMatch(
       /<tr class="slv-perf-pending" title="[^"]+"><td><\/td><td colspan="2">Pauses at its end<\/td><\/tr>/,
@@ -266,7 +267,7 @@ describe('the Performance Analysis', () => {
     expect(html.indexOf('slv-perf-pending')).toBeLessThan(html.indexOf('<tr data-depth="40">'));
     // with the part of the move that visits nothing: both lines, the wait first
     const merging = { part: 'merging' as const, done: 43, total: 100, ms: 2_000 };
-    const phased = performanceHtml(f, false, 0, null, merging, null, null, null, true);
+    const phased = performanceHtml(f, false, 0, null, merging, null, null, null, 'pause');
     expect(phased).toContain('<tr class="slv-perf-now phased pending" data-depth="37">');
     expect(phased).toContain('<tr class="slv-perf-pending more"');
     expect(phased.indexOf('slv-perf-pending')).toBeLessThan(phased.indexOf('slv-perf-phase'));
@@ -274,7 +275,7 @@ describe('the Performance Analysis', () => {
     expect(performanceHtml(f, false)).not.toContain('pending');
     expect(performanceHtml(f, false)).not.toContain(PENDING_ROW);
     // while the saved search is taken up no move runs: nothing of it either
-    expect(performanceHtml(f, false, 0, 5_000, null, null, null, null, true)).not.toContain(
+    expect(performanceHtml(f, false, 0, 5_000, null, null, null, null, 'pause')).not.toContain(
       'pending',
     );
     // before there are estimates: said in the text
@@ -287,14 +288,44 @@ describe('the Performance Analysis', () => {
       null,
       null,
       null,
-      true,
+      'pause',
     );
     expect(early).toContain('Move 4 has run 5 s. Move 4 pauses at its end.');
     // the halves of the path: the half's search
     const half = { half: 'first' as const, moves: 18, depth: 7, ms: 75_000 };
-    const halves = performanceHtml(f, false, 0, null, null, half, null, null, true);
+    const halves = performanceHtml(f, false, 0, null, null, half, null, null, 'pause');
     expect(halves).toContain('<tr class="slv-perf-now half pending" data-depth="36">');
     expect(halves).toContain('The half’s search pauses at its end');
+  });
+
+  it('says the search switches at the move’s end while the long search’s switch waits for it', () => {
+    expect(SWITCH_ROW).toBe('switches at its end');
+    const f = forecast({ runningMs: 60_000 });
+    const html = performanceHtml(f, false, 0, null, null, null, null, null, 'switch');
+    expect(html).toContain('<tr class="slv-perf-now pending" data-depth="37">');
+    expect(html).toMatch(
+      /<tr class="slv-perf-pending" title="The long search’s switch waits for the end of this move[^"]+"><td><\/td><td colspan="2">The search switches at its end<\/td><\/tr>/,
+    );
+    expect(html).not.toContain(PENDING_ROW);
+    expect(html).not.toContain('A pause waits');
+    // before there are estimates, and the halves of the path
+    const early = performanceHtml(
+      forecast({ depth: 3, levelMs: [0, 1, 4], growth: null, estimates: [], runningMs: 5_000 }),
+      false,
+      0,
+      null,
+      null,
+      null,
+      null,
+      null,
+      'switch',
+    );
+    expect(early).toContain('Move 4 has run 5 s. The search switches at the end of move 4.');
+    expect(early).not.toContain(PENDING_ROW);
+    const half = { half: 'first' as const, moves: 18, depth: 7, ms: 75_000 };
+    expect(performanceHtml(f, false, 0, null, null, half, null, null, 'switch')).toContain(
+      'The half’s search switches at its end',
+    );
   });
 
   it('leaves out the fifth move that is the move under way', () => {

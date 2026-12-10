@@ -76,6 +76,8 @@ export class WindowCloses<K> {
   private quitting = false;
   /** The window a quit asked last, while its question is open (no other is asked meanwhile). */
   private asking: K | null = null;
+  /** The system shuts down or the session ends: `shutdown` has closed every window once. */
+  private down = false;
 
   constructor(app: WindowClosesApp<K>) {
     this.app = app;
@@ -224,10 +226,24 @@ export class WindowCloses<K> {
   }
 
   /**
+   * Whether the system shuts down or the session ends (`shutdown` was
+   * called): Windows tells each window, and macOS may tell both the
+   * shutdown and the quit; only the first does anything.
+   */
+  get shuttingDown(): boolean {
+    return this.down;
+  }
+
+  /**
    * An OS shutdown or logout: no question; every window closes at once, as
    * Close Now does (those waiting for their moves too), then the app quits.
+   * Once only: a second call does nothing.
    */
   shutdown(): void {
+    if (this.down) {
+      return;
+    }
+    this.down = true;
     this.quitting = true;
     this.asking = null;
     const all = [...this.entries.values()];

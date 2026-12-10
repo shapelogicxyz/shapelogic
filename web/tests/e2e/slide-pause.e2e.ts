@@ -17,11 +17,17 @@
 // depth; the moves are seconds long, so a test presses Pause early in a
 // move's expansion and has the rest of it to answer in.
 //
-// Closing the window at the end of the move (step 5.2): the banner over the
-// stage counts on, the kept Save writes the file once the move has ended
-// and the window closes, the file holding the solve one move further; a
-// second close asks Keep Waiting, Close Now or Don't Close, and Don't Close
-// keeps the window, the search going on past the move's end.
+// Closing the window during the search (steps 5.2 and 5.5): Cancel goes
+// on; Close Now with Save closes at once, the file holding the solve one
+// move short; at the End of the Move the banner over the stage counts on,
+// the kept Save writes the file once the move has ended and the window
+// closes, the file holding the solve one move further; a second close asks
+// Keep Waiting, Close Now or Don't Close, and Don't Close keeps the window,
+// the search going on past the move's end. A move losing a minute or less
+// asks the short form (Cancel its default), and the file saved after Close
+// carries the search on in another window. A quit with three windows: the
+// first waits for its move, the second closes now, a Cancel in the third
+// ends the quit, and the first closes itself when its move ends.
 //
 // The long search's switch (step 5.4): Use Less Disk, chosen from the
 // notice (the page's longSearchAfter brings it at a second of Time used)
@@ -29,7 +35,10 @@
 // Activity line, the tag and the Pause button say so, Pause meanwhile asks
 // Pause Now or Keep Waiting, and at the move's end the search is carried
 // on keeping only the newest moves from the move after it, with nothing
-// searched again and no solve.pause asked.
+// searched again and no solve.pause asked. Meanwhile the Performance
+// Analysis says the search switches at the move's end; Pause Now pauses at
+// once and drops the switch; a close that waits for the same move holds
+// the switch, and Don't Close lets it carry the search on.
 //
 // The visited wait (a move expanded and waiting for its merge into the
 // arrangements already seen) cannot be landed here: no fixture's merge
@@ -40,7 +49,7 @@ import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { expect, test } from '@playwright/test';
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 
 import type { SolveProgress } from '../../src/engine/api.generated.ts';
 import {
@@ -53,6 +62,7 @@ import {
   engineCall,
   launch,
   menu,
+  nextWindow,
   openFixture,
   openInEngine,
   readCallLog,
@@ -60,7 +70,7 @@ import {
   windowCount,
 } from './app.ts';
 import type { App } from './app.ts';
-import { runButton, runEnded, shownProblem, solverSettled, toSolver } from './solver.ts';
+import { dominoBox, runButton, runEnded, shownProblem, solverSettled, toSolver } from './solver.ts';
 
 test.skip(ENGINE === null || !BUILT, 'needs the release engine and `npm run build`');
 
@@ -107,11 +117,21 @@ async function solveFifteen(
     await menu(page, 'saveAs');
     await expect(page.locator('#fname')).toHaveText(saveAs);
   }
+  await startFifteen(page, more.nestedSlides === true);
+  return { a, page, dir, log, problem: await shownProblem(page) };
+}
+
+/**
+ * The fifteen open in a window started: two threads and 2 GB of search
+ * memory for its engine, Assemble and Disassemble, nested slides where
+ * asked; the run under way.
+ */
+async function startFifteen(page: Page, nestedSlides = false): Promise<void> {
   await toSolver(page);
   await engineCall(page, 'settings.set', { threads: 2, searchMemoryGB: 2 });
   await page.click('#slvMode [data-m="dis"]');
   await expect(page.locator('#slvMode .mcard[data-m="dis"]')).toHaveClass(/on/);
-  if (more.nestedSlides === true) {
+  if (nestedSlides) {
     const nested = page.locator('#slvOpts [data-o="nestedSlides"]');
     if (!(await nested.isVisible())) {
       await page.click('#slvOptHead');
@@ -122,7 +142,6 @@ async function solveFifteen(
   await solverSettled(page);
   await runButton(page, 'start');
   await expect(page.locator('#leftS')).toHaveAttribute('data-state', 'assembling');
-  return { a, page, dir, log, problem: await shownProblem(page) };
 }
 
 /** The app closed, its folder removed, after no call of the page was refused. */
@@ -483,10 +502,11 @@ const CLOSE_QUESTION = '#moveEndClose';
 const CLOSE_PENDING = '#moveEndCloseWait';
 const BANNER = '#closeWait';
 
-/** Closes the window as its close button does (the main process's close, held for the page). */
+/** Closes this page's window as its close button does (the main process's close, held for the page). */
 async function closeWindow(page: Page): Promise<void> {
-  await appOf(page).evaluate(({ BrowserWindow }) => {
-    BrowserWindow.getAllWindows()[0]?.close();
+  const win = await appOf(page).browserWindow(page);
+  await win.evaluate((w: Electron.BrowserWindow) => {
+    w.close();
   });
 }
 
@@ -507,6 +527,20 @@ async function countNativeAsks(page: Page): Promise<() => Promise<number>> {
 }
 
 /**
+ * The full close question, asked about move `level` as the window is
+ * closed (`quit`: as a quit asks it, which the caller begins).
+ */
+async function closeQuestion(page: Page, level: number, quit = false): Promise<Locator> {
+  const v = quit ? 'Quit' : 'Close';
+  const q = page.locator(CLOSE_QUESTION);
+  await expect(q).toBeVisible();
+  await expect(q.locator('h3')).toHaveText(`${v} Now or at the End of the Move?`);
+  await expect(q.locator('[data-x]')).toHaveText(['Cancel', `${v} Now`, `${v} at End of Move`]);
+  await expect(q).toContainText(`is solving, on move ${String(level)}, which has run for`);
+  return q;
+}
+
+/**
  * The window closed on move `level`: the close question, answered Close at
  * End of Move, then the unsaved changes question (a solve makes the puzzle
  * unsaved) answered `unsaved` and kept for the move's end, and the banner
@@ -514,10 +548,7 @@ async function countNativeAsks(page: Page): Promise<() => Promise<number>> {
  */
 async function closeAtEnd(page: Page, level: number, unsaved: 'save' | 'drop'): Promise<void> {
   await closeWindow(page);
-  const q = page.locator(CLOSE_QUESTION);
-  await expect(q).toBeVisible();
-  await expect(q.locator('[data-x]')).toHaveText(['Cancel', 'Close Now', 'Close at End of Move']);
-  await expect(q).toContainText(`is solving, on move ${String(level)}, which has run for`);
+  const q = await closeQuestion(page, level);
   await q.locator('[data-x="atEnd"]').click();
   await expect(q).toHaveCount(0);
   await page.locator(`#closeAsk [data-x="${unsaved}"]`).click();
@@ -527,6 +558,106 @@ async function closeAtEnd(page: Page, level: number, unsaved: 'save' | 'drop'): 
   await expect(banner.locator('[data-x]')).toHaveText(['Close Now', 'Don’t Close']);
   await expect(page.locator('#leftS')).toHaveAttribute('data-pause-waits', '1');
 }
+
+test('closing the window during a sliding search asks first: Cancel goes on; Close Now, then Save, closes at once, the file holding the solve one move short', async () => {
+  test.setTimeout(400_000);
+  const r = await solveFifteen(0, 'fifteen.xmpuzzle');
+  const page = r.page;
+  const file = join(r.dir, 'fifteen.xmpuzzle');
+  const stops = (): string[] =>
+    readCallLog(r.log)
+      .map((c) => c.method)
+      .filter((m) => ['solve.pause', 'solve.pauseAtLevelEnd', 'document.save'].includes(m));
+  try {
+    // Cancel: no other question, nothing asked of the engine, the search
+    // past the move, the window open
+    const first = await moveWhere(page, 'a long move expanding', cutting(LONG_MOVE, 0.5));
+    await closeWindow(page);
+    const q = await closeQuestion(page, first.level);
+    await expect(q).toContainText(
+      `Close at End of Move waits until move ${String(first.level)} is done, then pauses the solve, saves it and closes the window by itself.`,
+    );
+    await q.locator('[data-x="cancel"]').click();
+    await expect(q).toHaveCount(0);
+    await expect(page.locator('#closeAsk')).toHaveCount(0);
+    await moveWhere(page, 'the move after the canceled close', (m) => m.level > first.level);
+    await expect(page.locator('#leftS')).toHaveAttribute('data-state', 'assembling');
+    expect(await windowCount(appOf(page))).toBe(1);
+    // (the Save As before the solve)
+    expect(stops()).toEqual(['document.save']);
+
+    // Close Now, then Save: the run paused at once, its move cut, then the
+    // file written and the window closed
+    const cut = await moveWhere(page, 'a later long move expanding', cutting(first.level + 1, 0.5));
+    await closeWindow(page);
+    await (await closeQuestion(page, cut.level)).locator('[data-x="now"]').click();
+    await page.locator('#closeAsk [data-x="save"]').click();
+    await expect.poll(() => windowCount(appOf(page)), { timeout: 60_000 }).toBe(0);
+    expect(stops()).toEqual(['document.save', 'solve.pause', 'document.save']);
+    // the file opened again: the solve paused one move short of the move cut
+    const held = openInEngine(file).problems.find((p) => p.state === 'solving');
+    expect(held?.searchDepth).toBe(cut.level - 1);
+  } finally {
+    await finish(r);
+  }
+});
+
+test('a sliding move losing a minute or less: closing asks the short form, Cancel its default; Close, then Save; the file opened again in another window carries the search on', async () => {
+  test.setTimeout(400_000);
+  // the app's own threshold (a minute): no move of the test comes near it
+  const r = await solveFifteen(undefined, 'fifteen.xmpuzzle');
+  const page = r.page;
+  const file = join(r.dir, 'fifteen.xmpuzzle');
+  try {
+    // a second window, where the file is opened again once the first has closed
+    const b = await nextWindow(r.a.app, () => menu(page, 'newWindow'));
+    await moveWhere(page, 'a long move expanding', cutting(LONG_MOVE, 0.5));
+    await closeWindow(page);
+    const q = page.locator(CLOSE_QUESTION);
+    await expect(q.locator('h3')).toHaveText('A Solve Is Running');
+    await expect(q.locator('[data-x]')).toHaveText(['Close', 'Cancel']);
+    await expect(q.locator('[data-x="cancel"]')).toBeFocused();
+    await expect(q).toContainText(/is solving, on move \d+\. Closing pauses it /);
+    await expect(q).toContainText(
+      'Save the puzzle (asked next) so that the file carries the search on.',
+    );
+    // Cancel (Esc): the window and the search go on, nothing asked of the engine
+    await page.keyboard.press('Escape');
+    await expect(q).toHaveCount(0);
+    await expect(page.locator('#closeAsk')).toHaveCount(0);
+    await expect(page.locator('#leftS')).toHaveAttribute('data-state', 'assembling');
+    expect(await windowCount(appOf(page))).toBe(2);
+
+    // Close, then Save: paused, saved, the window closed
+    await closeWindow(page);
+    await q.locator('[data-x="now"]').click();
+    await page.locator('#closeAsk [data-x="save"]').click();
+    await expect.poll(() => windowCount(appOf(b)), { timeout: 60_000 }).toBe(1);
+    const methods = readCallLog(r.log).map((c) => c.method);
+    expect(methods).not.toContain('solve.pauseAtLevelEnd');
+    expect(methods.lastIndexOf('document.save')).toBeGreaterThan(methods.indexOf('solve.pause'));
+    const held = openInEngine(file).problems.find((p) => p.state === 'solving');
+    const depth = held?.searchDepth ?? 0;
+    expect(depth).toBeGreaterThanOrEqual(LONG_MOVE - 1);
+
+    // the file opened in the second window: Continue takes the saved search
+    // up, its first move the one after the move the file holds
+    await answerDialogs(b, { open: file });
+    await b.keyboard.press('Control+o');
+    await expect(b.locator('#stage')).toHaveAttribute('data-path', file);
+    await toSolver(b);
+    await expect(b.locator('#slvActivity')).toHaveText('Search paused');
+    await engineCall(b, 'settings.set', { threads: 2, searchMemoryGB: 2 });
+    await runButton(b, 'continue');
+    await expect(b.locator('#leftS')).toHaveAttribute('data-state', 'assembling', {
+      timeout: 30_000,
+    });
+    const next = await moveWhere(b, 'the first move after Continue', () => true);
+    expect(next.level).toBe(depth + 1);
+  } finally {
+    await finish(r);
+  }
+});
 
 test('Close at End of Move: the banner waits; the move ends, the kept Save writes the file, and the window closes, the solve one move further', async () => {
   test.setTimeout(400_000);
@@ -611,6 +742,81 @@ test('Close at End of Move, then a second close asks Keep Waiting, Close Now or 
   }
 });
 
+test('a quit with three windows: the first waits for the end of its move, the second closes now, a Cancel in the third ends the quit; the first closes itself when its move ends', async () => {
+  test.setTimeout(400_000);
+  const r = await solveFifteen(0, 'first.xmpuzzle');
+  const { a, page } = r;
+  const app = { exited: false };
+  a.app.process().once('exit', () => {
+    app.exited = true;
+  });
+  try {
+    // the second window solving a box of dominoes on one thread (an
+    // assembly solve: two searches of one sliding puzzle would share its
+    // search folder, which decision 0035 refuses), the third with unsaved
+    // notes; a quit asks them in the order they opened (no window of the
+    // tests' has the focus)
+    const b = await nextWindow(a.app, () => menu(page, 'newWindow'));
+    await engineCall(b, 'settings.set', { threads: 1 });
+    const { problem } = await dominoBox(b, 2, 4, 6);
+    await toSolver(b);
+    await expect(b.locator('#leftS')).toHaveAttribute('data-problem', problem);
+    // its assemblies taken apart too: minutes on one thread
+    await b.click('#slvMode [data-m="dis"]');
+    await expect(b.locator('#slvMode .mcard[data-m="dis"]')).toHaveClass(/on/);
+    await solverSettled(b);
+    await runButton(b, 'start');
+    await expect(b.locator('#leftS')).toHaveAttribute('data-state', 'assembling', {
+      timeout: 30_000,
+    });
+    const c = await nextWindow(a.app, () => menu(page, 'newWindow'));
+    await engineCall(c, 'document.setNotes', { text: 'kept open' });
+    await expect(c.locator('#stage')).toHaveAttribute('data-dirty', '1');
+
+    // the quit, early in a long move of the first window's search: the
+    // first asked first, answered Quit at End of Move and Don't Save, and
+    // it waits on its own
+    const wait = await moveWhere(page, 'a long move expanding', cutting(LONG_MOVE + 3, 0.2));
+    await a.app.evaluate(({ app: electron }) => {
+      electron.quit();
+    });
+    const q = await closeQuestion(page, wait.level, true);
+    await q.locator('[data-x="atEnd"]').click();
+    await page.locator('#closeAsk [data-x="drop"]').click();
+    await expect(page.locator(BANNER)).toContainText(
+      `Quitting when move ${String(wait.level)} ends`,
+    );
+    // the second asked next: the short form, Quit, then Don't Save, and it closes
+    const qb = b.locator(CLOSE_QUESTION);
+    await expect(qb.locator('h3')).toHaveText('A Solve Is Running');
+    await expect(qb).toContainText('Quitting pauses it where it stands.');
+    await expect(qb.locator('[data-x]')).toHaveText(['Quit', 'Cancel']);
+    await qb.locator('[data-x="now"]').click();
+    await b.locator('#closeAsk [data-x="drop"]').click();
+    await expect.poll(() => windowCount(a.app)).toBe(2);
+    // the third: Cancel ends the quit there
+    const qc = c.locator('#closeAsk');
+    await expect(qc).toBeVisible();
+    await expect(c.locator(CLOSE_QUESTION)).toHaveCount(0);
+    await qc.locator('[data-x="cancel"]').click();
+    await expect(qc).toHaveCount(0);
+    // the first goes on waiting; its move ends and it closes itself, and
+    // the app goes on with the third, asking nothing more
+    await expect(page.locator(BANNER)).toBeVisible();
+    await expect.poll(() => windowCount(a.app), { timeout: 200_000 }).toBe(1);
+    await c.waitForTimeout(1000);
+    expect(app.exited).toBe(false);
+    expect(await windowCount(a.app)).toBe(1);
+    await expect(c.locator('#closeAsk')).toHaveCount(0);
+    await expect(c.locator('#stage')).toHaveAttribute('data-dirty', '1');
+    const methods = readCallLog(r.log).map((x) => x.method);
+    expect(methods).toContain('solve.pauseAtLevelEnd');
+    expect(methods).not.toContain('solve.pause');
+  } finally {
+    await finish(r);
+  }
+});
+
 test('the long search’s Use Less Disk waits for the end of the move, then carries the search on keeping only the newest moves, nothing searched again', async () => {
   test.setTimeout(400_000);
   // nested slides: the search from both ends that a switch to the newest moves takes
@@ -676,6 +882,93 @@ test('the long search’s Use Less Disk waits for the end of the move, then carr
       methods.indexOf('solve.pauseAtLevelEnd'),
     );
     expect((await searched(r)).depth).toBeGreaterThanOrEqual(wait.level);
+  } finally {
+    await finish(r);
+  }
+});
+
+test('while the long search’s switch waits, the Performance Analysis says the search switches at the move’s end; Pause Now pauses at once and drops the switch', async () => {
+  test.setTimeout(400_000);
+  const r = await solveFifteen(0, undefined, { longSearchAfter: 1, nestedSlides: true });
+  const page = r.page;
+  try {
+    const notice = page.locator('#longSearch');
+    await expect(notice.locator('h3')).toHaveText('This Search Is Taking a Long Time', {
+      timeout: 60_000,
+    });
+    const wait = await moveWhere(page, 'a long move expanding', cutting(LONG_MOVE, 0.3));
+    await notice.locator('[data-x="lessDisk"]').click();
+    await expect(notice).toHaveCount(0);
+    await expect(page.locator('#leftS')).toHaveAttribute('data-pause-waits', '1');
+    // the Performance Analysis: the search switches at the end of the move
+    // under way (not a pause)
+    await expect(page.locator('#slvPerf tr.slv-perf-now.pending')).toHaveAttribute(
+      'data-depth',
+      String(wait.level),
+    );
+    await expect(page.locator('#slvPerf tr.slv-perf-pending')).toHaveText(
+      'The search switches at its end',
+    );
+
+    // Pause, then Pause Now: paused at once, the move cut, and the switch
+    // dropped: the run stays paused, never carried on with its options
+    await runButton(page, 'pause');
+    const q = page.locator(PENDING);
+    await expect(q.locator('h3')).toHaveText(
+      `Switch Waiting for the End of Move ${String(wait.level)}`,
+    );
+    await q.locator('[data-x="now"]').click();
+    await expect(q).toHaveCount(0);
+    await pausedAt(r, wait.level - 1);
+    await page.waitForTimeout(1500);
+    await expect(page.locator('#leftS')).toHaveAttribute('data-state', 'paused');
+    const methods = readCallLog(r.log).map((c) => c.method);
+    expect(methods).toContain('solve.pause');
+    expect(methods).not.toContain('solve.continue');
+  } finally {
+    await finish(r);
+  }
+});
+
+test('a close while the long search’s switch waits holds the switch: Don’t Close, and the switch carries the search on from the next move', async () => {
+  test.setTimeout(400_000);
+  const r = await solveFifteen(0, undefined, { longSearchAfter: 1, nestedSlides: true });
+  const page = r.page;
+  try {
+    const notice = page.locator('#longSearch');
+    await expect(notice.locator('h3')).toHaveText('This Search Is Taking a Long Time', {
+      timeout: 60_000,
+    });
+    // a long move, early: time for the switch, the close's questions and
+    // Don't Close before it ends
+    const wait = await moveWhere(page, 'a long move expanding', cutting(LONG_MOVE + 2, 0.2));
+    const level = String(wait.level);
+    await notice.locator('[data-x="lessDisk"]').click();
+    await expect(notice).toHaveCount(0);
+    await expect(page.locator('#leftS')).toHaveAttribute('data-pause-waits', '1');
+
+    // the close waits for the same move, the switch held; Don't Close: the
+    // banner gone, the switch's wait kept
+    await closeAtEnd(page, wait.level, 'drop');
+    await page.locator(`${BANNER} [data-x="takeBack"]`).click();
+    await expect(page.locator(BANNER)).toHaveCount(0);
+    await expect(page.locator('#leftS')).toHaveAttribute('data-pause-waits', '1');
+    await expect(page.locator('#slvActivity')).toContainText(
+      `Switching to keeping only the newest moves at the end of move ${level}`,
+    );
+
+    // the move ends: carried on keeping only the newest moves, from the
+    // move after it, never cut by a solve.pause; the window open
+    const next = await moveWhere(page, 'the move after the switch', (m) => m.level > wait.level);
+    expect(next.level).toBe(wait.level + 1);
+    await expect(page.locator('#leftS')).toHaveAttribute('data-state', 'assembling');
+    await expect(page.locator('#stText')).toContainText('newest moves only');
+    expect(await windowCount(appOf(page))).toBe(1);
+    const methods = readCallLog(r.log).map((c) => c.method);
+    expect(methods).not.toContain('solve.pause');
+    expect(methods.lastIndexOf('solve.continue')).toBeGreaterThan(
+      methods.lastIndexOf('solve.pauseAtLevelEnd'),
+    );
   } finally {
     await finish(r);
   }

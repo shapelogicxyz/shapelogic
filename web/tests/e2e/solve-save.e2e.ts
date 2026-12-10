@@ -19,7 +19,8 @@
 // assembly solve running asks first (stage 5's short form, Cancel its
 // default), and a Save answered then pauses the run before it writes, so
 // the file holds the solve where it stopped (Audit S, finding 5: with no
-// brief save point it used to hold the problem unsolved). The apps run with
+// brief save point it used to hold the problem unsolved), and Continue
+// carries it on when the file is opened again. The apps run with
 // the journal an hour away unless a test is about it, so that its save
 // points do not mix with the saves'.
 
@@ -457,6 +458,25 @@ test('closing the window during an assembly solve asks first; Cancel keeps it ru
     expect(stops(r.log)).toEqual(['solve.pause', 'document.save']);
     const held = openInEngine(file).problems.find((p) => p.state === 'solving');
     expect(held?.solutions).toBeGreaterThanOrEqual(5);
+
+    // the file opened again (in an app of its own): Continue, not Solve,
+    // carries the solve on from where it stopped, its solutions kept
+    const b = await launch();
+    try {
+      await answerDialogs(b.page, { open: file });
+      await menu(b.page, 'open');
+      await expect(b.page.locator('#stage')).toHaveAttribute('data-path', file);
+      await engineCall(b.page, 'settings.set', { threads: 1 });
+      await toSolver(b.page);
+      await expect(b.page.locator('#leftS [data-r="start"]')).toHaveCount(0);
+      await runButton(b.page, 'continue');
+      await expect(b.page.locator('#leftS')).toHaveAttribute('data-state', 'assembling', {
+        timeout: 30_000,
+      });
+      await solutionsAtLeast(b.page, held?.solutions ?? 5);
+    } finally {
+      await b.close();
+    }
   } finally {
     await finish(r);
   }
