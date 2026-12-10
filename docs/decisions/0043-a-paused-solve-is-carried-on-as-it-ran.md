@@ -1,6 +1,8 @@
 # 0043: A paused solve is carried on as it ran, and a sliding search is never begun again unasked
 
-**Status:** accepted; `core/shapelogic/app/document.cpp`
+**Status:** accepted; amended 2026-11-27 (below) and 2026-12-10 by
+decision 0061 (a solve a file left solving is refused too);
+`core/shapelogic/app/document.cpp`
 (`Document::pausedOptions`, the refusal in `solveLaunch`),
 `core/shapelogic/solve/solve_session.cpp` (`SolveSession::resumeRefusal`),
 `engine/methods_solve.cpp` (`launch`), `core/shapelogic/solve/sliding_search.h`
@@ -91,6 +93,16 @@ options that go into a name in that form alone, and the refusal compares
 every member (`namesDiffer`). An option added to a name is in the refusal
 without another line. The names themselves are pinned by
 `tests/unit/solve/test_search_names.cpp`.
+
+## Amended on 2026-12-10 (decision 0061)
+The refusal covered only a solve paused in memory. A solve a file left
+solving (opened from the file, with no session) and continued with options
+that name another search than its saved one searched from the first move
+beside the saved search, and threw that away once through. Such a Continue
+is refused now where the engine finds the saved search under the options
+that name it (`sliding::foundSaved`), with the same words, and the search
+is kept. The Solver asks Saved Search Found first, which offers to carry
+the search on as it was made and sets the boxes to match (decision 0061).
 
 ## What was not done
 - The page no longer keeps runs' options for the engine's sake (a first

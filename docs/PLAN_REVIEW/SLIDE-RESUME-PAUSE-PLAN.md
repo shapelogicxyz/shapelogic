@@ -1054,7 +1054,7 @@ Precision is "about": the page rounds as `counterText` does
 - [x] Stage 5: Close Now or at the End of the Move; quit; the long-search switch (web, main process) — Opus 5.5, high (5.1, 5.4), xhigh (5.2, 5.3, 5.5) (done 2026-12-10)
 - [x] Stage 6: the CLI — Opus 5.5, high (done 2026-12-09)
 - [x] Stage 7: Resume, rewritten against main (engine, web) — Opus 5.5, high (7.1, 7.3 to 7.5), medium (7.2); open point 1 answered (Decided 16) (done 2026-12-10)
-- [ ] Stage 8: decision records, docs, guide — Opus 5.5, medium
+- [x] Stage 8: decision records, docs, guide — Opus 5.5, medium (done 2026-12-10)
 - [ ] Audit B: stages 3, 5, 6, 7 and 8 — Opus 5.5, a fresh agent, `/code-review high`
 
 ## Running the plan: the coordinator
@@ -2460,6 +2460,32 @@ offers).
 **Tests.** `just site-build` (the link check), `npm run test -- spelling`.
 
 **Commit message.** `Docs: Pause at the end of the move, Save that never pauses, and Past Results Found (decisions 00NN to 00NN)`
+
+Done (2026-12-10), drafted in d11db75 after stages 1 to 4 and 6,
+finished after 5 and 7: decisions 0059 (Pause at the end of the move,
+with close and quit and the long-search switch), 0060 (Save never pauses
+a solve) and 0061 (Saved Search Found; the decided title replaces "Past
+Results Found"); 0043 has an amendment section and the 0061 note in its
+Status, and 0034, 0010 and 0024 have amendment notes. 0059 records that
+the engine's "cut short at shutdown" log line was not done (the main
+process logs System Shutdown), and 0061 takes step 7.1's refused
+Continue (0043 extended). `docs/webui-spec.md` §1 (the close and quit
+question and the waiting window; Save during a solve), §5, §8.3 (Pause;
+the switch's wait; Saved Search Found and Solve's warning) and §9.3. The
+guide: `solver-tab.md` (new sections Pause, Saving during a solve and
+Closing with a solve running; the switch's wait, Saved Search Found and
+Solve's warning, the crash recovery copy, the Run table, the running
+line, the stopping text), `getting-started.md` (a running solve's line,
+the close question, quit across windows), `command-line.md` (Ctrl-C) and
+`code-base/commands.md` (`SHAPELOGIC_LONG_SEARCH_SECONDS`).
+`docs/ARCHITECTURE.md`: every added file has its map line; decision
+numbers added in place (prose at 500 lines). Runs: `just site-build`'s
+build and link check passed, its demo test failed (the demo predates the
+branch's `web/src`: `just site-demo`, which needs Emscripten, at the
+release); the spelling test; the architecture map, ctest and vitest.
+Decision numbers 0059 and 0060 were also claimed by the unbuilt
+FILE-REPAIRS-AND-BACKUPS-PLAN, and 0059 by SLIDE-PROVE-FEWEST-PLAN: they
+take the next free numbers when built.
 
 ## Audit B: stages 3, 5, 6, 7 and 8
 

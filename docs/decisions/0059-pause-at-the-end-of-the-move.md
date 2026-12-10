@@ -1,8 +1,8 @@
 # 0059: Pause at the end of the move
 
 **Status:** accepted (2026-12-09); built by the stages of
-`docs/PLAN_REVIEW/SLIDE-RESUME-PAUSE-PLAN.md` (1 to 3 and 6, Audit A's
-fixes; the close and quit question, stage 5, below). Builds on decision
+`docs/PLAN_REVIEW/SLIDE-RESUME-PAUSE-PLAN.md` (1 to 3, 5 and 6, Audit A's
+fixes). Builds on decision
 0034 (the slide search's save point, which the pause at the end of the
 move is), 0030 (the moves' times and the forecast, which the estimate of
 the time left goes on from), 0004 (no token is reset) and 0024 (the crash
@@ -28,7 +28,16 @@ the questions, `waitingLine`, `pausedFlash`, `slideStopLine`),
 `askPending`), `web/src/renderer/solver/workspace.ts` (`pause`,
 `pausePending`), `run-text.ts`, `run-card.ts`, `performance.ts`
 (`PENDING_ROW`), `problem-note.ts`, `cli/main.cpp` (`SlideInterrupts`,
-`SlideInterruptWatch`, `SlideStartStops`).
+`SlideInterruptWatch`, `SlideStartStops`); the close and quit:
+`web/src/renderer/shell/files.ts` (`close`, `confirmDiscard`),
+`web/src/renderer/solver/close-wait.ts` (`CloseWait`),
+`web/src/renderer/shell/close-banner.{ts,css}` (`CloseBanner`),
+`web/src/renderer/solver/move-end-question.ts` (`askClose`,
+`askClosePending`), `web/src/main/window-closes.ts` (`WindowCloses`,
+`delayShutdown`), `web/src/main/ipc/window.ts` (`sl:close-waits`),
+`web/src/main/index.ts`; the switch:
+`web/src/renderer/solver/long-search.ts` (`switchFlash`,
+`switchUnderClose`, `switchTakes`), `workspace.ts` (`switchLongSearch`).
 
 ## Context
 A user pressed Pause on a sliding solve when a level had run for an hour
@@ -205,14 +214,110 @@ handler only stores lock-free atomics; a watching thread acts on the count,
 since the CLI drives `findSlidePath` itself, not through a `SolveSession`.
 
 ## Close and quit
+**Closing with a solve running always asks first** (the user: "if a solve
+is running we should say that before closing"), whatever the solve and
+however little would be lost: the 1-minute skip rule is Pause's alone.
+Closing the window, quitting, and closing the puzzle for another (New,
+Open, Open Recent, a dropped file, Import: `Files.close` and
+`confirmDiscard`) ask through the same code as Pause, before the
+unsaved-changes question, with a verb each (`close`, `quit`, and
+`replace`, whose words say "the puzzle", never "the window").
+- **The full question**, where a sliding move would lose more than a
+  minute and can wait: **Close Now or at the End of the Move?** (Quit …,
+  Close the Puzzle …), with the Pause question's lines for the move, the
+  time left and its basis, the visited wait and the default flip (a
+  default judged on the move that would lose the most). **Close at End of
+  Move** waits until the move is done, then pauses the solve, saves it and
+  closes the window by itself; **Close Now** throws the move's work away.
+  Buttons **Cancel**, **Close Now** (danger), **Close at End of Move**
+  (**Quit Now**, **Quit at End of Move** when quitting). With several
+  solves, one line each; the others are paused at once.
+- **The short form** for every other running solve (an assembly or
+  stacking solve, a sliding move of a minute or less, in its last merge, or
+  between moves): **A Solve Is Running** (**Solves Are Running**), a line
+  each saying what closing does to it, checked against what it really does
+  (`~SolveSession` pauses and joins the run, for the engine's end and for
+  `replaceDocument` alike): an assembly solve "pauses it where it stands",
+  and its position is kept only by a save, so the line asks for one; a
+  stacking search saves itself in the cache folder; a sliding search keeps
+  its finished moves there and the move under way, if any, is searched
+  again. Buttons **Close** (**Quit**) and **Cancel**, the default (Escape).
+  The draft's "losing no work" for an assembly solve went: without a save
+  what it found since the last one is lost.
 
-*To be written when stage 5 is built: the close and quit question (Close
-Now, Close at End of Move, Cancel; the short form, Close and Cancel, for
-every other running solve, with no skip rule), New, Open and the rest of
-`confirmDiscard` asking it (step 5.1, commit 2a9d2fd), the waiting window
-and its banner, a second close, quit across windows, the OS shutdown or
-logout (no question; `PauseReason::Shutdown`), the engine's 10 s, and the
-long-search switch waiting for the move's end.*
+**A Save after the question pauses first.** The unsaved-changes question
+follows a Close answer at once, and its answer is kept. A Save there asks
+the Save As path first where there is none, then pauses every run
+(`Workspace.pauseAll`) and saves, so the file holds each solve where it
+stopped (decision 0060). Don't Save closes; Cancel cancels the close.
+
+**Close at End of Move.** Each sliding run worth waiting for that can wait
+is asked to pause at the end of its move (`solve.pauseAtLevelEnd`), every
+other run is paused at once, and a banner over the stage gives a line per
+solve ("Closing when move 179 ends: about 24 min left (1 h 34 min into the
+move)", counted on each second; once the move is done, "Closing: move 179
+is done, and the search is being saved.") with **Close Now** and **Don't
+Close**. When every run waited for has ended (paused at its move's end, or
+otherwise: finished, a disk stop, a failure, an Abort), the kept answer is
+carried out: Save writes the file then, one move further (a failed save
+keeps the window open, says why and ends the close); Don't Save closes.
+- Closing again (the close button, Cmd-W) asks **Close Waiting for the End
+  of Move 179**: **Keep Waiting** (the default), **Close Now**, **Don't
+  Close**.
+- **Don't Close** takes each wait back, but a pause the user had asked for
+  before the close, and carries on the runs the close paused at once (a
+  choice the plan left open). **Close Now** pauses each run still waited
+  for at once, cutting its move, and closes.
+- The Pause button's Keep Searching, taking a wait back, takes the close
+  back with it ("The close is taken back: the search goes on past the
+  move's end").
+- New, Open or Import asked while a close waits are refused with a flash;
+  closing the window while the puzzle's close waits closes the window then,
+  in its place.
+- The main process keeps a waiting close taken (`sl:close-waits`,
+  `main/window-closes.ts`), so the native question after `CLOSE_TAKEN_MS`
+  does not come; a page that dies or hangs still gets it, so a window can
+  always be closed. A reload of the page ends the close; the engine keeps
+  its pending pauses, and the new page shows them as Pause's.
+
+**Quit across windows.** A quit asks the windows in turn, the focused
+first. A window answered Quit at End of Move waits on its own and the quit
+goes on to the next; the app quits once the last window has closed, and
+quitting again asks the first waiting window again. Cancel in a window ends
+the quit there: the windows closed stay closed, those waiting close
+themselves when their moves end, the rest stay open.
+
+**An OS shutdown or logout** cannot wait for a move: `powerMonitor`'s
+`shutdown` (held by `delayShutdown`) and Windows' `session-end` close every
+window at once, as Close Now does, with no question, once however often
+they are told. The main process logs "System Shutdown: every window closes
+now, with no question". Not done: the engine's own log line of a move "cut
+short at shutdown" (`PauseReason::Shutdown` exists, but no API call sets
+it); the main process's line was judged enough.
+
+**The engine's 10 s** (the engine host's wait for the engine to end, and
+the quit's 15 s cap) is unchanged and matters only for Close Now, a short
+form's Close and the OS case. After Close at End of Move the solves are
+paused and saved before the window closes, so the engine ends at once.
+
+**The long-search switch waits for the end of the move.** Continue as
+Relaxed and Use Less Disk, chosen from the notice "This Search Is Taking a
+Long Time", ask `solve.pauseAtLevelEnd` where the run can wait, and carry
+the paused search on with the switch's options once the run ends with
+`pausedAtLevelEnd`: nothing is searched again, as the notice always said.
+The flash names the move and the time left ("Finishing move 179 (about 24
+min left), then going on keeping only the newest moves"); while it waits,
+Activity, the status line, the problems list, the Pause button's tip and
+the Performance Analysis ("The search switches at its end") say so. Pause
+meanwhile asks **Switch Waiting for the End of Move 179**: **Pause Now**,
+which drops the switch, or **Keep Waiting**. Where the run cannot wait
+(or the engine says it cannot now) the switch pauses at once as before,
+and its flash and the notice's tips say the move under way is searched
+again. A close that waits meanwhile holds the switch: the run stays paused
+for the close's Save and is switched only if the close is taken back (Don't
+Close), also when the close cut it; a close's Save drops every switch. The
+notice is not shown while a pause or a close waits. A reload during the
+switch's wait leaves a plain pause.
 
 ## Consequences
 - Saved searches are untouched: a pause at the end of a move saves the

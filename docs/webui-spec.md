@@ -54,6 +54,45 @@ original GUI decides (section 7).
   the list for a new puzzle, an import, a conversion, a paused solve file
   and a rescue copy. Don't Save's tooltip names a game and the solutions
   found. The engine not running: the text alone.
+- **The close and quit question** (decision 0059): closing the window,
+  quitting, and closing the puzzle for another (New, Open, Open Recent, a
+  drop, Import) ask first whenever a solve runs, before the Unsaved changes
+  question, whose answer is then kept. Where a sliding move would lose more
+  than a minute and can wait, the full question **Close Now or at the End
+  of the Move?** (`#moveEndClose`; "Quit …", "Close the Puzzle …"), worded
+  and defaulted as Pause's (section 8.3), one line a solve: **Cancel**,
+  **Close Now** (danger), **Close at End of Move** (Quit Now, Quit at End of
+  Move). Otherwise the short form **A Solve Is Running** (**Solves Are
+  Running**), a line a solve saying what closing does to it (an assembly
+  solve "pauses it where it stands" and is kept only by a save, which the
+  text asks for; a stacking search is kept in the cache folder; a sliding
+  search keeps its finished moves there, the move under way searched
+  again): **Close** (Quit) and **Cancel**, the default (Escape). A Save
+  answered next pauses every run first, then saves, so the file holds each
+  solve where it stopped.
+  - **While a close waits** for the end of the move (Close at End of Move:
+    each such run asked `solve.pauseAtLevelEnd`, the others paused at
+    once): a banner over the stage (`#closeWait`), a line a solve ("Closing
+    when move 179 ends: about 24 min left (1 h 34 min into the move)",
+    counted on each second; "Closing: move 179 is done, and the search is
+    being saved."), **Close Now** (danger) and **Don't Close** (Don't
+    Quit). When every waited run has ended the kept answer is carried out
+    (Save writes the file one move further; a failed save keeps the window
+    and ends the close; Don't Save closes). Closing again asks **Close
+    Waiting for the End of Move 179** (`#moveEndCloseWait`): **Don't
+    Close**, **Close Now**, **Keep Waiting** (the default). Don't Close
+    takes each wait back (not a pause the user asked before) and carries on
+    the runs the close paused; the Pause button's Keep Searching takes the
+    close back too ("The close is taken back: the search goes on past the
+    move’s end"). New, Open or Import meanwhile flash "Closing at the end of
+    the move: press Close Now or Don’t Close first". The main process holds
+    the close (`sl:close-waits`) so its native question does not come; a
+    reload ends the close (the engine keeps the pauses).
+  - **A quit** asks the windows in turn, the focused first, goes past one
+    that waits, and quits once the last has closed; Cancel ends the quit
+    there (closed windows stay closed, waiting ones close themselves).
+  - **An OS shutdown or logout** closes every window at once with no
+    question.
 - **File ▸ Save and Save As during a solve** (decision 0060): save at once
   and pause no run; refused only while an analysis or fit runs ("wait for
   it to finish"). Each running problem is written from its save copy
@@ -729,7 +768,27 @@ where the problem's counts are.
   preview (on hold: merging the level, 43%)". A Continue the
   engine refuses because its search options name another search than the
   paused one's (decision 0043) is told in a message box, with what
-  differs. A paused
+  differs; before that, where `sliding.resumeAdvice`'s `found` names the
+  paused search under other boxes, Continue asks **Saved Search Found**
+  (decision 0061; `#resumeSaved`, wide): "This problem’s paused search was
+  found: Relaxed, 186 moves deep. The Solver tab’s options are set for
+  another search (Allow Vertical Moves off), so Continue can’t carry it on
+  as they are.", what each button does, and under a **Details** fold its
+  storage, disk and folders; **Cancel**, **Start Over** (danger, never the
+  default: Solve with the options shown, through Choose Search Type where
+  the box is off), **Continue as <Type>** (Full Search, Optimized Paths or
+  Relaxed; the default: sets the boxes, flashes "Solver tab’s options set
+  to match the saved search: …", carries the search on in its storage).
+  Carried on unasked, with the flash, when the boxes already match; one
+  question at most per Continue (none after Cache Disk Full answered with
+  Continue, and no Carry On the Slower Search? after it). **Solve's
+  warning**: Solve on a sliding problem that is not paused while
+  `solve.searchFolders` lists saved searches of it asks **Saved Search
+  Found** (`#dropSaved`): this copy holds no paused solve to carry the
+  search on, so Solve would throw it away; open the copy saved with the
+  solve paused instead; the disk and folders under Details; **Cancel**
+  (the default) and **Start Over** (danger). Not asked after an Abort of
+  that problem in this window since its last run. A paused
   sliding solve's empty card says "Search paused" and to press Continue. Keep mirror, Keep rotated, the thorough rotation check,
   Strict colors and the sort are not shown (a sliding solve keeps every
   start and matches colors strictly; a path found goes last). They are
@@ -784,6 +843,21 @@ where the problem's counts are.
   finishing move 179’s last merge, which can’t be cut short; then …". The
   page parameter `pauseAskAfter` (seconds, default 60) sets the minute, for
   the tests.
+- **The long search's switch** (Continue as Relaxed, Use Less Disk, from
+  the notice This Search Is Taking a Long Time) waits for the end of the
+  move where the run can wait (`solve.pauseAtLevelEnd`, then
+  `solve.continue` with the switch's options after `pausedAtLevelEnd`): the
+  flash "Finishing move 179 (about 24 min left), then going on keeping only
+  the newest moves"; Activity, the status line, the problems list, the
+  Pause tip ("The search switches at the end of move 179; press to pause at
+  once instead") and the Performance Analysis' row ("The search switches at
+  its end") say so. Pause meanwhile asks **Switch Waiting for the End of
+  Move 179**: **Pause Now** (drops the switch) or **Keep Waiting**. Where
+  it cannot wait the switch pauses at once and its flash and tips say the
+  move under way is searched again. A close waiting meanwhile holds the
+  switch (switched only on Don't Close); a close's Save drops it; the
+  notice is not shown while a pause or a close waits. The page parameter
+  `longSearchAfter` (seconds) brings the notice sooner, for the tests.
 - **Player:** the moves follow their routes (a move round a corner turns
   it); the **walls** are drawn around the tray's floor
   (`buildSlidingWalls`: black lines, 0.08 outside the floor's edge, at
