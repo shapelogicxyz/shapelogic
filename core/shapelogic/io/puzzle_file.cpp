@@ -102,21 +102,77 @@ void readImages(const XmlElement& e, std::vector<PuzzleImage>& images) {
   }
 }
 
-Puzzle readPuzzleElement(const XmlElement& root) {
+/// The most bytes of a file's `version` a LoadReport keeps.
+constexpr std::size_t kMaxVersionText = 32;
+
+/// What the <puzzle>'s `version` says (decision 0062): "1" and "2" are the
+/// format's mark alone, X.Y.Z (or X.Y, or another single number) the
+/// release that wrote the file. What reads as 1 or 2 the original's way
+/// (atoi: "2 " or "2abc") is the mark too, so every file that opened before
+/// still does; anything else that is not a number is refused.
+void readVersion(const XmlElement& root, LoadReport& report) {
+  const std::string text = root.attribute("version");
+  if (text.empty()) {
+    error(root, "puzzle node must have a 'version' attribute");
+  }
+  report.version = text.substr(0, kMaxVersionText);
+  if (text == "1" || text == "2") {
+    return;
+  }
+  if (std::optional<Release> release = parseRelease(text)) {
+    report.release = release;
+    return;
+  }
+  const int mark = atoiOf(text);
+  if (mark != 1 && mark != 2) {
+    error(root, "the file's version is not a number: \"" + report.version + "\"");
+  }
+}
+
+/// The ShapeLogicMark bits of the file: the puzzle's attributes and
+/// children, its shapes' attributes, its problems' attributes and children.
+std::uint32_t fileMarks(const XmlElement& root) {
+  std::uint32_t marks = root.findAttribute("slideMarks") != nullptr ? kMarkSlideMarks : 0U;
+  for (const XmlElement& c : root.children) {
+    if (c.name == "tray") {
+      marks |= kMarkTray;
+    } else if (c.name == "images") {
+      marks |= kMarkImages;
+    } else if (c.name == "shapes") {
+      for (const XmlElement& v : c.children) {
+        if (v.name == "voxel") {
+          marks |= voxelMarks(v);
+        }
+      }
+    } else if (c.name == "problems") {
+      for (const XmlElement& p : c.children) {
+        if (p.name == "problem") {
+          marks |= problemMarks(p);
+        }
+      }
+    }
+  }
+  return marks;
+}
+
+FileOrigin originOf(const LoadReport& report) {
+  if (report.release) {
+    return report.reader && *report.release > *report.reader ? FileOrigin::Newer
+                                                             : FileOrigin::Current;
+  }
+  return report.marks != 0 ? FileOrigin::OlderShapeLogic : FileOrigin::BurrTools;
+}
+
+Puzzle readPuzzleElement(const XmlElement& root, LoadReport& report) {
   using A = PuzzleFileAccess;
 
   if (root.name != "puzzle") {
     error(root, "expected: START_TAGpuzzle");
   }
 
-  const std::string versionStr = root.attribute("version");
-  if (versionStr.empty()) {
-    error(root, "puzzle node must have a 'version' attribute");
-  }
-  const int version = atoiOf(versionStr);
-  if (version != 1 && version != 2) {
-    error(root, "can only load files of version 1 and 2");
-  }
+  readVersion(root, report);
+  report.marks = fileMarks(root);
+  report.origin = originOf(report);
 
   Puzzle puzzle;
   bool haveGrid = false;
@@ -256,9 +312,19 @@ std::unexpected<Error> unreadable(const std::exception& e) {
 
 }  // namespace
 
-Result<Puzzle> readPuzzle(const XmlElement& root) {
+Result<Puzzle> readPuzzle(const XmlElement& root, LoadReport* report) {
   try {
-    return readPuzzleElement(root);
+    // filled apart and given back only whole: a refused file leaves the
+    // caller's report as it was
+    LoadReport read;
+    if (report != nullptr) {
+      read.reader = report->reader;
+    }
+    Puzzle puzzle = readPuzzleElement(root, read);
+    if (report != nullptr) {
+      *report = std::move(read);
+    }
+    return puzzle;
   } catch (const ReadError& e) {
     return fail(Errc::ParseError, e.what());
   } catch (const std::exception& e) {
@@ -266,25 +332,25 @@ Result<Puzzle> readPuzzle(const XmlElement& root) {
   }
 }
 
-Result<Puzzle> parsePuzzle(std::string_view xml) {
+Result<Puzzle> parsePuzzle(std::string_view xml, LoadReport* report) {
   try {
     Result<XmlElement> root = parseXmlDocument(xml);
     if (!root) {
       return std::unexpected(root.error());
     }
-    return readPuzzle(*root);
+    return readPuzzle(*root, report);
   } catch (const std::exception& e) {
     return unreadable(e);
   }
 }
 
-Result<Puzzle> loadPuzzle(const std::filesystem::path& path) {
+Result<Puzzle> loadPuzzle(const std::filesystem::path& path, LoadReport* report) {
   try {
     Result<std::string> data = readMaybeGzipFile(path);
     if (!data) {
       return std::unexpected(data.error());
     }
-    Result<Puzzle> puzzle = parsePuzzle(*data);
+    Result<Puzzle> puzzle = parsePuzzle(*data, report);
     if (!puzzle) {
       return fail(puzzle.error().code, path.string() + ": " + puzzle.error().message);
     }
@@ -294,10 +360,51 @@ Result<Puzzle> loadPuzzle(const std::filesystem::path& path) {
   }
 }
 
+std::optional<Release> parseRelease(std::string_view text) {
+  Release out;
+  std::array<std::uint32_t*, 3> parts{&out.x, &out.y, &out.z};
+  std::size_t at = 0;
+  for (std::size_t i = 0; i < parts.size(); i++) {
+    std::size_t end = at;
+    while (end < text.size() && text[end] >= '0' && text[end] <= '9') {
+      end++;
+    }
+    // 9 digits at most: a part always fits, and no file's number is longer
+    if (end == at || end - at > 9) {
+      return std::nullopt;
+    }
+    std::uint32_t v = 0;
+    for (std::size_t k = at; k < end; k++) {
+      v = v * 10U + static_cast<std::uint32_t>(text[k] - '0');
+    }
+    *parts[i] = v;
+    if (end == text.size()) {
+      return out;
+    }
+    if (text[end] != '.') {
+      return std::nullopt;
+    }
+    at = end + 1;
+  }
+  return std::nullopt;
+}
+
+std::string_view fileVersionFor(std::string_view release) {
+  const std::optional<Release> r = parseRelease(release);
+  const bool whole = std::count(release.begin(), release.end(), '.') == 2;
+  return r && whole && *r != Release{} ? release : kFormatVersion;
+}
+
+LoadReport::LoadReport(std::string_view reader) {
+  if (const std::optional<Release> r = parseRelease(reader); r && *r != Release{}) {
+    this->reader = r;
+  }
+}
+
 namespace detail {
 
-void writePuzzleAttributes(XmlWriter& xml, const Puzzle& puzzle) {
-  xml.newAttrib("version", "2");
+void writePuzzleAttributes(XmlWriter& xml, const Puzzle& puzzle, std::string_view version) {
+  xml.newAttrib("version", version);
   if (puzzle.getGridType().getType() == GridKind::Sliding) {
     // the starts and goals are the problems' (see readPuzzleElement)
     xml.newAttrib("slideMarks", "problem");
@@ -339,7 +446,7 @@ std::string writePuzzle(const Puzzle& puzzle, const PuzzleWrite& write) {
   XmlWriter xml;
 
   xml.newTag("puzzle");
-  writePuzzleAttributes(xml, puzzle);
+  writePuzzleAttributes(xml, puzzle, write.version);
 
   writeKept(xml, kept, kSlotGridType);
   writeGridType(xml, puzzle);
@@ -484,7 +591,9 @@ std::string notesText(const Puzzle& puzzle) {
 std::string restText(const Puzzle& puzzle) {
   XmlWriter xml;
   xml.newTag("puzzle");
-  writePuzzleAttributes(xml, puzzle);
+  // (the format's mark, whatever version a save writes: which release
+  // writes the file is no change of what it holds)
+  writePuzzleAttributes(xml, puzzle, kFormatVersion);
   writeGridType(xml, puzzle);
   // (the kept children, whatever their place among the known ones)
   for (const PreservedXml::Child& c : puzzle.preserved().children) {

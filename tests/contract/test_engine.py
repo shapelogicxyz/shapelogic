@@ -38,6 +38,15 @@ def without_uids(xml):
     """A saved file without its problems' uids (decision 0044): the
     original's files, and the fixtures, have none."""
     return re.sub(rb' uid="[0-9a-f]{16}"', b"", xml)
+
+
+def as_engine_writes(e, xml):
+    """A fixture's XML with the version the engine writes (decision 0062):
+    its release, or "2" for a build without one (0.0.0), where the fixture
+    has the format's mark "2"."""
+    release = e.call("engine.hello", {"protocol": 1})["version"]
+    version = b"2" if release == "0.0.0" else release.encode()
+    return xml.replace(b'<puzzle version="2"', b'<puzzle version="' + version + b'"', 1)
 TESTS = []
 
 
@@ -2932,7 +2941,7 @@ def stacking_rod_sets_discs_and_stacks(e):
     check(detail["rodSet"] == board and detail["result"] is None, f"the problem's board {detail}")
     hanoi = FIXTURES / "test_stacking_hanoi.xmpuzzle"
     check(without_uids(base64.b64decode(e.call("document.saveBytes")["data"]))
-          == read_puzzle_bytes(hanoi), "Hanoi built through the commands is the fixture")
+          == as_engine_writes(e, read_puzzle_bytes(hanoi)), "Hanoi built through the commands is the fixture")
     check(detail["stacks"]["start"] == [[{"shape": d, "instance": 0} for d in discs], [], []],
           f"the start {detail['stacks']['start']}")
 
@@ -3453,7 +3462,7 @@ def imports_exports_conversions(e):
     """Other programs' files imported (deferred part 6): each the puzzle the original's import
     saved, a new untitled document with unsaved changes."""
     for name, fmt in (("pieces.puz", "puzzleSolver3D"), ("plate.scad", "puzzlecad")):
-        recorded = read_puzzle_bytes(IMPORTED / (name.replace(".", "_") + ".xmpuzzle"))
+        recorded = as_engine_writes(e, read_puzzle_bytes(IMPORTED / (name.replace(".", "_") + ".xmpuzzle")))
         snap = e.call("document.import", {"format": fmt, "path": str(IMPORTS / name)})
         check(snap["grid"] == "bricks" and snap["path"] is None and snap["dirty"], f"{name} imported {snap}")
         check(not snap["canUndo"], "nothing to undo")
@@ -3519,7 +3528,8 @@ def imports_exports_conversions(e):
             check(snap["path"] == str(copy), "the path kept, as the original kept its file name")
             check([x["name"] for x in snap["shapes"]] == [x["name"] for x in before["shapes"]], "the names")
             check(without_uids(base64.b64decode(e.call("document.saveBytes")["data"]))
-                  == read_puzzle_bytes(IMPORTED / f"CubeInCage.{name}.xmpuzzle"), f"{grid} as the original's")
+                  == as_engine_writes(e, read_puzzle_bytes(IMPORTED / f"CubeInCage.{name}.xmpuzzle")),
+                  f"{grid} as the original's")
         e.call("document.save")
         check(e.call("document.open", {"path": str(copy)})["grid"] == "tetraOcta", "saved over its file")
     e.fails("document.convertGrid", {"grid": "prisms"}, "unsupported")

@@ -9,7 +9,9 @@
 #include "shapelogic/io/paused_solve.h"
 #include "shapelogic/io/puzzle_file.h"
 #include "shapelogic/io/xml_document.h"
+#include "shapelogic/app/document.h"
 #include "shapelogic/base/assert.h"
+#include "shapelogic/base/version.h"
 #include "shapelogic/model/sliding.h"
 #include "shapelogic/model/xml_element.h"
 #include "shapelogic/solve/disasm_to_moves.h"
@@ -447,7 +449,9 @@ TEST_CASE("puzzle file: what the original refuses is refused", "[io][file]") {
   auto voxel = [&](const std::string& v) { return head + v + tail; };
 
   CHECK_THAT(parseError("<puzzle/>"), ContainsSubstring("'version'"));
-  CHECK_THAT(parseError("<puzzle version=\"3\"/>"), ContainsSubstring("version 1 and 2"));
+  // any number opens since decision 0062 (the file version tests below);
+  // what is not one is refused
+  CHECK_THAT(parseError("<puzzle version=\"x\"/>"), ContainsSubstring("not a number"));
   CHECK_THAT(parseError("<problem version=\"2\"/>"), ContainsSubstring("puzzle"));
   // 7 and 8 are this program's hexagonal and cairo grids (decision 0023)
   CHECK_THAT(parseError("<puzzle version=\"2\"><gridType type=\"9\"/></puzzle>"),
@@ -1738,4 +1742,281 @@ TEST_CASE("puzzle file: the uid made of a shape's place and element is the one a
     CHECK(p.getShape(0).getUid() == uid);
     CHECK(uid != io::placeMadeShapeUid(p.getShape(0), 0));
   }
+}
+
+// ---- the version in the file (decision 0062) -----------------------------------
+
+namespace {
+
+/// What reading `xml` found, read by a build of release `reader`.
+io::LoadReport reportOf(const std::string& xml, std::string_view reader = "2.4.0") {
+  io::LoadReport report(reader);
+  const Result<Puzzle> p = io::parsePuzzle(xml, &report);
+  if (!p) {
+    FAIL("parse failed: " << p.error().message);
+  }
+  return report;
+}
+
+io::LoadReport reportOfFile(const std::filesystem::path& path,
+                            std::string_view reader = "2.4.0") {
+  io::LoadReport report(reader);
+  const Result<Puzzle> p = io::loadPuzzle(path, &report);
+  if (!p) {
+    FAIL("load failed: " << p.error().message);
+  }
+  return report;
+}
+
+/// A small puzzle with `version` and `inside` among its elements.
+std::string versioned(const std::string& version, const std::string& inside = "") {
+  return "<puzzle version=\"" + version +
+         "\"><gridType type=\"0\"/><colors/><shapes>"
+         "<voxel x=\"1\" y=\"1\" z=\"1\" type=\"0\">#</voxel></shapes>" +
+         inside + "<problems/></puzzle>";
+}
+
+/// The puzzle's `version` as v2.3 and BurrTools read it: atoi (strtol cast
+/// to int), refused unless 1 or 2.
+bool v23Opens(const std::string& version) {
+  const int v = static_cast<int>(std::strtol(version.c_str(), nullptr, 10));
+  return v == 1 || v == 2;
+}
+
+}  // namespace
+
+TEST_CASE("file version: releases are read and compared", "[io][file][version]") {
+  CHECK(io::parseRelease("2.4.0") == io::Release{2, 4, 0});
+  CHECK(io::parseRelease("10.0.12") == io::Release{10, 0, 12});
+  CHECK(io::parseRelease("2.4") == io::Release{2, 4, 0});
+  CHECK(io::parseRelease("3") == io::Release{3, 0, 0});
+  for (const char* bad : {"", "x", "2.", ".4", "2.4.0.1", "2.4.0-dev", " 2.4.0", "2..4",
+                          "1234567890.0.0", "-1"}) {
+    INFO(bad);
+    CHECK_FALSE(io::parseRelease(bad).has_value());
+  }
+  CHECK(io::Release{2, 10, 0} > io::Release{2, 9, 9});
+  CHECK(io::Release{3, 0, 0} > io::Release{2, 99, 99});
+
+  // what a build writes: its release, or the format's mark without one
+  CHECK(io::fileVersionFor("2.4.0") == "2.4.0");
+  CHECK(io::fileVersionFor("0.0.0") == io::kFormatVersion);
+  CHECK(io::fileVersionFor("") == io::kFormatVersion);
+  CHECK(io::fileVersionFor("2.4") == io::kFormatVersion);
+  CHECK(io::kFormatVersion == "2");
+}
+
+TEST_CASE("file version: the writers write the version given, \"2\" by default",
+          "[io][file][version]") {
+  const Puzzle p = parse(versioned("2"));
+  // the forms given no version: the format's mark, as before (the tests'
+  // comparisons of written bytes stay byte for byte)
+  CHECK_THAT(io::writePuzzle(p), ContainsSubstring("<puzzle version=\"2\">"));
+  CHECK_THAT(io::writePuzzle(p, io::PuzzleWrite{}), ContainsSubstring("<puzzle version=\"2\">"));
+  io::PuzzleWrite write;
+  write.version = "2.4.0";
+  const std::string xml = io::writePuzzle(p, write);
+  CHECK_THAT(xml, ContainsSubstring("<puzzle version=\"2.4.0\">"));
+  // read back: the release, and nothing else changed
+  const io::LoadReport back = reportOf(xml);
+  CHECK(back.version == "2.4.0");
+  CHECK(back.release == io::Release{2, 4, 0});
+  CHECK(back.origin == io::FileOrigin::Current);
+  CHECK(io::writePuzzle(parse(xml)) == io::writePuzzle(p));
+  // the text the changes list hashes does not say which release writes
+  CHECK_THAT(io::restText(p), ContainsSubstring("version=\"2\""));
+
+  ScratchDir dir("sl-file-version");
+  REQUIRE(io::savePuzzle(p, dir.path() / "a.xmpuzzle", write).has_value());
+  CHECK(reportOfFile(dir.path() / "a.xmpuzzle").version == "2.4.0");
+
+  // a paused solve's puzzle: its section's gzip after the magic, the
+  // name's length and name, and the size (little-endian)
+  const auto puzzleOf = [](const std::string& solve) {
+    REQUIRE(solve.size() > 26);
+    REQUIRE(solve.substr(12, 6) == "puzzle");
+    std::uint64_t size = 0;
+    for (std::size_t i = 8; i-- > 0;) {
+      size = size << 8U | static_cast<unsigned char>(solve[18 + i]);
+    }
+    Result<std::string> xml = io::gunzipIfCompressed(solve.substr(26, size));
+    REQUIRE(xml.has_value());
+    return *xml;
+  };
+  CHECK_THAT(puzzleOf(io::writePausedSolve(p, 0, "2.4.0")),
+             ContainsSubstring("<puzzle version=\"2.4.0\">"));
+  CHECK_THAT(puzzleOf(io::writePausedSolve(p, 0)), ContainsSubstring("<puzzle version=\"2\">"));
+}
+
+TEST_CASE("file version: any number opens, what is not one is refused", "[io][file][version]") {
+  // the format's mark alone: no release named
+  for (const char* mark : {"1", "2", "2 ", "2abc", "2.4.0.1", "2.4.0-beta", " 2.4.0"}) {
+    INFO(mark);
+    const io::LoadReport r = reportOf(versioned(mark));
+    CHECK_FALSE(r.release.has_value());
+    CHECK(r.version == mark);
+  }
+  // a release, a newer one too (refused before decision 0062)
+  CHECK(reportOf(versioned("2.4.0")).release == io::Release{2, 4, 0});
+  CHECK(reportOf(versioned("9.0.0")).release == io::Release{9, 0, 0});
+  CHECK(reportOf(versioned("3")).release == io::Release{3, 0, 0});
+  CHECK(reportOf(versioned("0")).release == io::Release{0, 0, 0});
+  // not a number
+  CHECK_THAT(parseError(versioned("x")), ContainsSubstring("not a number: \"x\""));
+  CHECK_THAT(parseError(versioned("3abc")), ContainsSubstring("not a number"));
+  CHECK_THAT(parseError(versioned("-2")), ContainsSubstring("not a number"));
+  CHECK_THAT(parseError("<puzzle/>"), ContainsSubstring("'version'"));
+  // the report keeps no more of a long version than 32 bytes
+  const std::string longMark = "2" + std::string(100, 'x');
+  CHECK(reportOf(versioned(longMark)).version == longMark.substr(0, 32));
+
+  // a refused file leaves the caller's report as it was
+  io::LoadReport kept("2.4.0");
+  kept.version = "before";
+  CHECK_FALSE(io::parsePuzzle(versioned("x"), &kept).has_value());
+  CHECK(kept.version == "before");
+}
+
+TEST_CASE("file version: v2.3 and earlier read a 2.x file's version as 2, a 3.x one's as 3",
+          "[io][file][version]") {
+  // what makes the release in the file safe for the builds already out
+  // (decision 0062, Consequences)
+  CHECK(v23Opens("2"));
+  CHECK(v23Opens("2.4.0"));
+  CHECK(v23Opens("2.10.3"));
+  CHECK_FALSE(v23Opens("3.0.0"));
+  CHECK_FALSE(v23Opens("9.0.0"));
+}
+
+TEST_CASE("file version: where a file came from", "[io][file][version]") {
+  // BurrTools: what the original saved holds none of ShapeLogic's marks
+  for (const char* dir : {"tests/data/saved_by_original", "tests/data/analysed_by_original",
+                          "tests/data/slide_solved_by_original"}) {
+    for (const auto& e : std::filesystem::directory_iterator(dir)) {
+      if (e.path().extension() != ".xml" && e.path().extension() != ".xmpuzzle") {
+        continue;
+      }
+      INFO(e.path().string());
+      const io::LoadReport r = reportOfFile(e.path());
+      CHECK(r.marks == 0);
+      CHECK_FALSE(r.release.has_value());
+      CHECK(r.origin == io::FileOrigin::BurrTools);
+    }
+  }
+  CHECK(reportOfFile("tests/data/puzzles/PelikanBurr.xmpuzzle").origin ==
+        io::FileOrigin::BurrTools);
+
+  // ShapeLogic 1.8.1: version 2, its sliding marks and counts
+  const io::LoadReport v181 =
+      reportOfFile("tests/data/slide_paused_by_v1.8.1/cup_and_blocks.xmpuzzle");
+  CHECK_FALSE(v181.release.has_value());
+  CHECK(v181.marks == (io::kMarkSlideMarks | io::kMarkSlideCounts));
+  CHECK(v181.origin == io::FileOrigin::OlderShapeLogic);
+
+  // a ShapeLogic of 2.1 to 2.3: uids, no release
+  const std::string uids = "<puzzle version=\"2\"><gridType type=\"0\"/><colors/><shapes>"
+                           "<voxel x=\"1\" y=\"1\" z=\"1\" type=\"0\">#</voxel></shapes>"
+                           "<problems><problem uid=\"0123456789abcdef\" state=\"0\">"
+                           "<shapes><shape id=\"0\" count=\"1\"/></shapes><result id=\"0\"/>"
+                           "<bitmap/></problem></problems></puzzle>";
+  const io::LoadReport old = reportOf(uids);
+  CHECK(old.marks == io::kMarkUid);
+  CHECK(old.origin == io::FileOrigin::OlderShapeLogic);
+
+  // a release no newer than the reader's; a newer one
+  CHECK(reportOf(versioned("2.4.0"), "2.4.0").origin == io::FileOrigin::Current);
+  CHECK(reportOf(versioned("2.3.0"), "2.4.0").origin == io::FileOrigin::Current);
+  CHECK(reportOf(versioned("2.4.1"), "2.4.0").origin == io::FileOrigin::Newer);
+  CHECK(reportOf(versioned("9.0.0"), "2.4.0").origin == io::FileOrigin::Newer);
+  CHECK(reportOf(versioned("3"), "2.4.0").origin == io::FileOrigin::Newer);
+  // a release names the origin whatever marks the file holds
+  CHECK(reportOf(versioned("2.4.0", "<tray size=\"3\"/>"), "2.4.0").origin ==
+        io::FileOrigin::Current);
+  // a reader without a release (0.0.0, or none given) tells no file newer
+  CHECK(reportOf(versioned("9.0.0"), "0.0.0").origin == io::FileOrigin::Current);
+  CHECK(reportOf(versioned("9.0.0"), "").origin == io::FileOrigin::Current);
+  io::LoadReport plain;
+  REQUIRE(io::parsePuzzle(versioned("9.0.0"), &plain).has_value());
+  CHECK(plain.origin == io::FileOrigin::Current);
+  CHECK(reportOf(versioned("2"), "2.4.0").origin == io::FileOrigin::BurrTools);
+}
+
+TEST_CASE("file version: each of ShapeLogic's marks is found", "[io][file][version]") {
+  const auto marksOf = [](const std::string& xml) { return reportOf(xml).marks; };
+  const std::string voxelHead = "<puzzle version=\"2\"><gridType type=\"0\"/><colors/><shapes>";
+  const auto voxel = [&](const std::string& attrs) {
+    return voxelHead + "<voxel x=\"1\" y=\"1\" z=\"1\" " + attrs +
+           " type=\"0\">#</voxel></shapes><problems/></puzzle>";
+  };
+  const auto problem = [](const std::string& attrs, const std::string& inside) {
+    return withProblem(attrs.empty() ? attrs : " " + attrs, inside);
+  };
+  CHECK(marksOf(voxel("")) == 0);
+  CHECK(marksOf(voxel("start=\"1\"")) == io::kMarkShapeStarts);
+  CHECK(marksOf(voxel("uid=\"0123456789abcdef\"")) == io::kMarkUid);
+  CHECK(marksOf(voxel("was=\"0123456789abcdef\"")) == io::kMarkHistory);
+  CHECK(marksOf(voxel("border=\"1\"")) == io::kMarkTray);
+  CHECK(marksOf(voxel("borderTitle=\"t\"")) == io::kMarkTray);
+  CHECK(marksOf(voxel("image=\"1\" imageFit=\"fit\"")) == io::kMarkImages);
+  CHECK(marksOf(voxel("image2Src=\"0 0 1 1\"")) == io::kMarkImages);
+  // the original's own attributes are not marks
+  CHECK(marksOf(voxel("goal=\"1\" diskSize=\"2\" color=\"#FF0000\" weight=\"2\"")) == 0);
+
+  CHECK(marksOf(problem("", "")) == 0);
+  CHECK(marksOf(problem("uid=\"0123456789abcdef\"", "")) == io::kMarkUid);
+  CHECK(marksOf(problem("was=\"0123456789abcdef\"", "")) == io::kMarkHistory);
+  CHECK(marksOf(problem("state=\"1\" slideGrid=\"3\"", "")) == io::kMarkSlideCounts);
+  CHECK(marksOf(problem("state=\"1\" slideLevelMs=\"1\"", "")) == io::kMarkSlideCounts);
+  CHECK(marksOf(problem("", "<play>x</play>")) == io::kMarkPlay);
+  CHECK(marksOf(problem("", "<otherTilts/>")) == io::kMarkOtherTilts);
+  CHECK(marksOf(problem("", "<slideMarks/>")) == io::kMarkSlideMarks);
+  // the original's: timeMs, the Solver settings, a paused solve's pending
+  CHECK(marksOf(problem("state=\"2\" assemblies=\"0\" solutions=\"0\" time=\"1\" "
+                        "timeMs=\"1000\" searched=\"5\"",
+                        "<solverOptions a=\"1\"/>")) == 0);
+
+  CHECK(marksOf(versioned("2", "<tray size=\"3\"/>")) == io::kMarkTray);
+  CHECK(marksOf(versioned("2", "<images/>")) == io::kMarkImages);
+  CHECK(marksOf("<puzzle version=\"2\" slideMarks=\"problem\"><gridType type=\"5\"/>"
+                "<colors/><shapes/><problems/></puzzle>") == io::kMarkSlideMarks);
+
+  // the table names each mark once, oldest first
+  std::uint32_t all = 0;
+  io::Release last;
+  for (const io::ShapeLogicMarkInfo& m : io::kShapeLogicMarks) {
+    CHECK((all & m.mark) == 0);
+    CHECK(m.since >= last);
+    all |= m.mark;
+    last = m.since;
+  }
+  CHECK(all == (io::kMarkOtherTilts << 1U) - 1U);
+}
+
+TEST_CASE("file version: the document writes its release and keeps what the read found",
+          "[io][file][version][app]") {
+  const std::string_view release = io::fileVersionFor(versionString());
+  app::Document d = app::Document::openBytes(versioned("9.0.0")).value();
+  CHECK(d.loadReport().version == "9.0.0");
+  CHECK(d.loadReport().release == io::Release{9, 0, 0});
+  // (this build is older than 9.0.0, unless it has no release at all)
+  CHECK(d.loadReport().origin == (io::fileVersionFor(versionString()) == io::kFormatVersion
+                                      ? io::FileOrigin::Current
+                                      : io::FileOrigin::Newer));
+  CHECK(d.fileVersion() == release);
+  CHECK_THAT(d.saveBytes().value(),
+             ContainsSubstring("<puzzle version=\"" + std::string(release) + "\">"));
+
+  // a document told to write the format's mark (the tests' comparisons)
+  app::DocumentSettings settings;
+  settings.fileVersion = std::string(io::kFormatVersion);
+  app::Document e = app::Document::openBytes(versioned("2"), settings).value();
+  CHECK(e.loadReport().origin == io::FileOrigin::BurrTools);
+  CHECK_THAT(e.saveBytes().value(), ContainsSubstring("<puzzle version=\"2\">"));
+  ScratchDir dir("sl-file-version-doc");
+  REQUIRE(e.save(dir.path() / "e.xmpuzzle").has_value());
+  CHECK(reportOfFile(dir.path() / "e.xmpuzzle").version == "2");
+  // a new document read nothing: it is this build's
+  const app::Document n(GridKind::Bricks);
+  CHECK(n.loadReport().version.empty());
+  CHECK(n.loadReport().origin == io::FileOrigin::Current);
 }

@@ -10,6 +10,7 @@
 #include "shapelogic/app/solve_setup.h"
 #include "shapelogic/base/assert.h"
 #include "shapelogic/base/int_cast.h"
+#include "shapelogic/base/version.h"
 #include "shapelogic/grid/voxel.h"
 #include "shapelogic/io/gzip_file.h"
 #include "shapelogic/io/imports.h"
@@ -41,12 +42,12 @@ namespace sl::app {
 // ---- construction and files ---------------------------------------------------------
 
 Document::Document(GridKind grid, DocumentSettings settings)
-    : Document(std::make_unique<Puzzle>(GridType(grid)), settings) {
+    : Document(std::make_unique<Puzzle>(GridType(grid)), std::move(settings)) {
   origin_ = ChangeOrigin::New;
 }
 
 Document::Document(std::unique_ptr<Puzzle> puzzle, DocumentSettings settings)
-    : puzzle_(std::move(puzzle)), settings_(settings) {
+    : puzzle_(std::move(puzzle)), settings_(std::move(settings)) {
   // a tilted puzzle's board and shapes follow its tray
   if (puzzle_->tray()) {
     adoptTray();
@@ -79,11 +80,13 @@ Document::~Document() {
 }
 
 Result<Document> Document::open(const std::filesystem::path& path, DocumentSettings settings) {
-  Result<Puzzle> p = io::loadPuzzle(path);
+  io::LoadReport report(versionString());
+  Result<Puzzle> p = io::loadPuzzle(path, &report);
   if (!p) {
     return std::unexpected(p.error());
   }
-  Document d(std::make_unique<Puzzle>(std::move(*p)), settings);
+  Document d(std::make_unique<Puzzle>(std::move(*p)), std::move(settings));
+  d.loadReport_ = std::move(report);
   return d;
 }
 
@@ -93,12 +96,19 @@ Result<Document> Document::openBytes(std::string_view bytes, DocumentSettings se
   if (!xml) {
     return std::unexpected(xml.error());
   }
-  Result<Puzzle> p = io::parsePuzzle(*xml);
+  io::LoadReport report(versionString());
+  Result<Puzzle> p = io::parsePuzzle(*xml, &report);
   if (!p) {
     return std::unexpected(p.error());
   }
-  Document d(std::make_unique<Puzzle>(std::move(*p)), settings);
+  Document d(std::make_unique<Puzzle>(std::move(*p)), std::move(settings));
+  d.loadReport_ = std::move(report);
   return d;
+}
+
+std::string_view Document::fileVersion() const {
+  return settings_.fileVersion.empty() ? io::fileVersionFor(versionString())
+                                       : std::string_view(settings_.fileVersion);
 }
 
 Result<std::pair<Document, Id>> Document::importPaused(const std::filesystem::path& path,
@@ -114,7 +124,7 @@ Result<std::pair<Document, Id>> Document::importPaused(const std::filesystem::pa
   if (!ps) {
     return std::unexpected(ps.error());
   }
-  Document d(std::make_unique<Puzzle>(std::move(ps->puzzle)), settings);
+  Document d(std::make_unique<Puzzle>(std::move(ps->puzzle)), std::move(settings));
   // a new, untitled puzzle: it is not saved anywhere yet
   d.solveDirty_ = true;
   d.origin_ = ChangeOrigin::ImportedPaused;
@@ -129,7 +139,7 @@ Result<Document> Document::importBytes(ImportFormat format, std::string_view byt
   if (!p) {
     return std::unexpected(p.error());
   }
-  Document d(std::make_unique<Puzzle>(std::move(*p)), settings);
+  Document d(std::make_unique<Puzzle>(std::move(*p)), std::move(settings));
   // no file name: the source is another format, which Save must not write
   // over (cb_Load_Ps3d's setFileName("") and changed = true)
   d.solveDirty_ = true;
@@ -143,7 +153,7 @@ Result<Document> Document::importFile(ImportFormat format, const std::filesystem
   if (!bytes) {
     return std::unexpected(bytes.error());
   }
-  return importBytes(format, *bytes, settings);
+  return importBytes(format, *bytes, std::move(settings));
 }
 
 Result<Document> Document::convertGrid(GridKind target) const {
@@ -215,12 +225,12 @@ Result<void> Document::exportPaused(Id problem, const std::filesystem::path& pat
     }
     const io::SavedSearchFiles search{
         panex::searchFolder(*puzzle_, pr, options.stackingWorkDir), options.withLevels};
-    return io::savePausedSolve(*puzzle_, *p, path, &search);
+    return io::savePausedSolve(*puzzle_, *p, path, &search, 0, fileVersion());
   }
   if (pr.getSolveState() != ProblemState::Solving) {
     return fail(Errc::InvalidState, "pause a solve first: the problem has no paused solve");
   }
-  return io::savePausedSolve(*puzzle_, *p, path);
+  return io::savePausedSolve(*puzzle_, *p, path, nullptr, 0, fileVersion());
 }
 
 void Document::assignIds() {
@@ -271,7 +281,8 @@ Result<SaveReport> Document::save(const std::filesystem::path& path) {
       shapes.push_back(&h);
     }
   }
-  const io::PuzzleWrite write{&games, &problems, copies.running ? &shapes : nullptr};
+  const io::PuzzleWrite write{&games, &problems, copies.running ? &shapes : nullptr,
+                              fileVersion()};
   if (Result<void> r = io::savePuzzle(*puzzle_, path, write); !r) {
     putHistories(before, &copies);
     return std::unexpected(r.error());
@@ -868,8 +879,9 @@ Result<WrittenBytes> Document::writeBytes(bool withBase) const {
   }
   const io::PlayGames games = liveGames();
   WrittenBytes out;
-  out.bytes = io::writePuzzle(
-      *puzzle_, io::PuzzleWrite{&games, &problems, shapeHistoriesHeld_ ? &shapes : nullptr});
+  out.bytes = io::writePuzzle(*puzzle_, io::PuzzleWrite{&games, &problems,
+                                                       shapeHistoriesHeld_ ? &shapes : nullptr,
+                                                       fileVersion()});
   // the base keyed by these bytes' places and counted by their solutions
   // (the file's games are known whenever the base is)
   if (withBase && base_ && playFile_) {

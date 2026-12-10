@@ -248,7 +248,7 @@ Result<Document> Document::newTilted(tilted::Tray tray, DocumentSettings setting
   fillTrayBoard(puzzle->getShape(board), lay);
   const unsigned int problem = puzzle->addProblem();
   puzzle->getProblem(problem).setResultId(*puzzle, board);
-  Document d(std::move(puzzle), settings);
+  Document d(std::move(puzzle), std::move(settings));
   // (the base is the new puzzle: the list is what was added)
   d.origin_ = ChangeOrigin::New;
   return d;

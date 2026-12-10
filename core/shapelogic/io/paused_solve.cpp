@@ -20,6 +20,7 @@
 #include <iterator>
 #include <optional>
 #include <ostream>
+#include <string_view>
 #include <vector>
 
 namespace sl::io {
@@ -118,9 +119,12 @@ Header readSectionHeader(std::istream& in, std::string& name, std::uint64_t& siz
 
 }  // namespace
 
-std::string writePausedSolve(const Puzzle& puzzle, unsigned int problem) {
+std::string writePausedSolve(const Puzzle& puzzle, unsigned int problem,
+                             std::string_view version) {
   std::string out(kMagic);
-  section(out, "puzzle", gzipCompress(writePuzzle(puzzle)));
+  PuzzleWrite write;
+  write.version = version;
+  section(out, "puzzle", gzipCompress(writePuzzle(puzzle, write)));
   section(out, "problem", std::to_string(problem));
   return out;
 }
@@ -138,10 +142,10 @@ std::uint64_t savedLevelBytes(const std::filesystem::path& folder) {
 
 Result<void> savePausedSolve(const Puzzle& puzzle, unsigned int problem,
                              const std::filesystem::path& path, const SavedSearchFiles* search,
-                             unsigned int threads) {
+                             unsigned int threads, std::string_view version) {
   // beside the file, renamed over it once whole (as a puzzle is saved)
   if (search == nullptr) {
-    return writeFileWhole(path, writePausedSolve(puzzle, problem));
+    return writeFileWhole(path, writePausedSolve(puzzle, problem, version));
   }
   // the saved search: its state, and the levels if wanted (in name order;
   // the original took the folder's order)
@@ -159,7 +163,7 @@ Result<void> savePausedSolve(const Puzzle& puzzle, unsigned int problem,
   if (search->withLevels) {
     files.insert(files.end(), levels.begin(), levels.end());
   }
-  const std::string head = writePausedSolve(puzzle, problem);
+  const std::string head = writePausedSolve(puzzle, problem, version);
   return writeFileStreamed(path, [&](std::ostream& out) {
     out.write(head.data(), static_cast<std::streamsize>(head.size()));
     for (const std::filesystem::path& file : files) {

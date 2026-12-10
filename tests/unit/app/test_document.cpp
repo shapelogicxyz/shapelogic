@@ -91,7 +91,7 @@ TEST_CASE("document: new, open, save, and the ids of what it holds", "[app][docu
   CHECK_FALSE(fresh.dirty());
   CHECK(fresh.revision() == 0);
 
-  Document d = openFixture("PelikanBurr.xmpuzzle");
+  Document d = openFixture("PelikanBurr.xmpuzzle", test::formatSettings());
   CHECK(d.shapeIds().size() == d.puzzle().getNumberOfShapes());
   CHECK(d.problemIds().size() == d.puzzle().getNumberOfProblems());
   CHECK_FALSE(d.dirty());

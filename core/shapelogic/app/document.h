@@ -97,6 +97,11 @@ struct DocumentSettings {
   /// always stays. A step holds what it changed, and a step that changed a
   /// problem's solutions holds them all.
   std::uint64_t undoBytes = kUndoByteBudget;
+  /// The `version` the document's files get (io::PuzzleWrite::version,
+  /// decision 0062): empty for this build's (io::fileVersionFor of
+  /// versionString()). Tests that compare written bytes give
+  /// io::kFormatVersion.
+  std::string fileVersion{};
 };
 
 /// How a save wrote a problem whose solve was running, or stood paused at a
@@ -255,6 +260,13 @@ class Document {
   static Result<Document> open(const std::filesystem::path& path, DocumentSettings settings = {});
   /// The same from the file's bytes (document.openBytes).
   static Result<Document> openBytes(std::string_view bytes, DocumentSettings settings = {});
+  /// What the read of the file found (decision 0062): the version it says,
+  /// where it came from against this build's release. Of open and
+  /// openBytes; any other document's is the default (no version read,
+  /// FileOrigin::Current: no file was read).
+  [[nodiscard]] const io::LoadReport& loadReport() const { return loadReport_; }
+  /// The `version` this document's files get (DocumentSettings::fileVersion).
+  [[nodiscard]] std::string_view fileVersion() const;
 
   Document(Document&&) noexcept;
   /// Not assignable: the solves of the document assigned over would
@@ -1374,6 +1386,8 @@ class Document {
   bool shapeHistoriesHeld_ = false;
   /// What the saved state is.
   ChangeOrigin origin_ = ChangeOrigin::Opened;
+  /// What reading the file found (loadReport()).
+  io::LoadReport loadReport_;
   /// The edits of each shape, problem and color that can be undone back to
   /// the saved state, by id: a command's step adds one for each id it
   /// named, its undo takes it off, its redo adds it again; a new base

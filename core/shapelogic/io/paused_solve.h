@@ -16,6 +16,7 @@
 /// writePackedSection, readSectionHeader, isPlainFileName and the loops.
 
 #include "shapelogic/base/error.h"
+#include "shapelogic/io/puzzle_file.h"
 #include "shapelogic/model/puzzle.h"
 
 #include <cstdint>
@@ -43,15 +44,19 @@ struct SavedSearchFiles {
   bool withLevels = true;
 };
 
-/// The bytes of a .slsolve file (without a saved search's files).
-[[nodiscard]] std::string writePausedSolve(const Puzzle& puzzle, unsigned int problem);
+/// The bytes of a .slsolve file (without a saved search's files); its
+/// puzzle's `version` is `version` (PuzzleWrite::version).
+[[nodiscard]] std::string writePausedSolve(const Puzzle& puzzle, unsigned int problem,
+                                           std::string_view version = kFormatVersion);
 /// Writes a .slsolve file, replacing it; with `search`, a stacking solve's
 /// saved search goes into it too (state.bin, then the levels in name
-/// order), packed on up to `threads` threads (0: every hardware thread).
+/// order), packed on up to `threads` threads (0: every hardware thread);
+/// `version` as for writePausedSolve.
 [[nodiscard]] Result<void> savePausedSolve(const Puzzle& puzzle, unsigned int problem,
                                            const std::filesystem::path& path,
                                            const SavedSearchFiles* search = nullptr,
-                                           unsigned int threads = 0);
+                                           unsigned int threads = 0,
+                                           std::string_view version = kFormatVersion);
 
 /// Where an import puts a stacking problem's saved search: the folder the
 /// search will look for it in, worked out from the puzzle read and the

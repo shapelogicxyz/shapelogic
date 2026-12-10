@@ -246,8 +246,9 @@ TEST_CASE("gzip in memory: as the files are written", "[io]") {
   CHECK(io::readMaybeGzipFile(tmp, text.size() - 1).error().code == Errc::ParseError);
   CHECK(io::readMaybeGzipFile(tmp, text.size()).value() == text);
   std::filesystem::remove(tmp);
-  // a puzzle's file bytes open as a document either way
-  Document d = openFixture("PelikanBurr.xmpuzzle");
+  // a puzzle's file bytes open as a document either way (written with the
+  // format's mark, as io::writePuzzle writes it)
+  Document d = openFixture("PelikanBurr.xmpuzzle", test::formatSettings());
   const std::string xml = d.saveBytes().value();
   CHECK(io::writePuzzle(Document::openBytes(io::gzipCompress(xml)).value().puzzle()) == xml);
   // and compressed fast, as the rescue copy is (cleanup item 4.5): other

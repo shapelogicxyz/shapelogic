@@ -306,6 +306,25 @@ std::unique_ptr<Voxel> readVoxel(const XmlElement& e, GridType gt) {
   return v;
 }
 
+std::uint32_t voxelMarks(const XmlElement& e) {
+  std::uint32_t marks = 0;
+  for (const XmlAttribute& a : e.attributes) {
+    if (a.name == "start") {
+      marks |= kMarkShapeStarts;
+    } else if (a.name == "uid") {
+      marks |= kMarkUid;
+    } else if (a.name == "was") {
+      marks |= kMarkHistory;
+    } else if (a.name.starts_with("border")) {
+      // (borderImage too: the border came with the tray's border, 2.1)
+      marks |= kMarkTray;
+    } else if (isImageAttribute(a.name)) {
+      marks |= kMarkImages;
+    }
+  }
+  return marks;
+}
+
 void writeVoxel(XmlWriter& xml, const Voxel& v, bool whole, bool identity,
                 const std::vector<std::uint64_t>* history) {
   xml.newTag("voxel");

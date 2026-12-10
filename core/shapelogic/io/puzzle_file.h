@@ -15,9 +15,12 @@
 #include "shapelogic/model/puzzle.h"
 #include "shapelogic/model/xml_element.h"
 
+#include <array>
+#include <compare>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -25,19 +28,141 @@
 
 namespace sl::io {
 
+// ---- the version in the file (decision 0062) ------------------------------------
+
+/// A release number, X.Y.Z (cmake/ProjectVersion.cmake); compared part by
+/// part. (Not `major` and `minor`: glibc's <sys/sysmacros.h> has macros of
+/// those names.)
+struct Release {
+  std::uint32_t x = 0;
+  std::uint32_t y = 0;
+  std::uint32_t z = 0;
+  auto operator<=>(const Release&) const = default;
+};
+
+/// `text` as a release: "X.Y.Z", "X.Y" or "X" (the parts left out are 0),
+/// each part digits only, at most 9 of them. None for anything else.
+[[nodiscard]] std::optional<Release> parseRelease(std::string_view text);
+
+/// The `version` a writer writes when its caller gives none: the format's
+/// mark, as BurrTools and ShapeLogic before 2.4 wrote it. A build reads the
+/// major of what is written as the format (v2.3 and earlier take only 1
+/// and 2), so a writer that should stay readable by those builds writes a
+/// major of 2.
+inline constexpr std::string_view kFormatVersion = "2";
+
+/// The `version` a build of release `release` (versionString()) writes:
+/// the release itself, or kFormatVersion for a build without one ("0.0.0",
+/// which an older reader would refuse, or what is not X.Y.Z). The view is
+/// of `release` or of kFormatVersion.
+[[nodiscard]] std::string_view fileVersionFor(std::string_view release);
+
+/// Where a file came from, as its `version` and what it holds tell
+/// (LoadReport::origin).
+enum class FileOrigin : std::uint8_t {
+  /// A release no newer than the reader's wrote it (its `version` is X.Y.Z).
+  Current,
+  /// A newer release wrote it: what this one does not know may be in it.
+  Newer,
+  /// No release named (`version` 1 or 2), but marks only ShapeLogic writes
+  /// (ShapeLogicMark): a ShapeLogic before 2.4.
+  OlderShapeLogic,
+  /// No release named and none of those marks: BurrTools, or a ShapeLogic
+  /// before 2.1 (from 2.1 every problem has a uid) whose file uses none of
+  /// what the marks are, so wrote what BurrTools writes.
+  BurrTools,
+};
+
+/// What only ShapeLogic writes (never BurrTools: v1.0's writer was the
+/// original's), each with the release that began writing it. Fixed from the
+/// writer's history; a file that names no release and holds one of these is
+/// an older ShapeLogic's (FileOrigin::OlderShapeLogic).
+enum ShapeLogicMark : std::uint32_t {
+  /// A shape's `start` attribute, its sliding starts (1.6 to 1.7.1).
+  kMarkShapeStarts = 1U << 0U,
+  /// The puzzle's `slideMarks` attribute and a problem's <slideMarks>
+  /// (1.7.2, decision 0027).
+  kMarkSlideMarks = 1U << 1U,
+  /// A problem's `slideGrid` or `slideLevelMs`: a sliding solve's counts
+  /// (1.8.1).
+  kMarkSlideCounts = 1U << 2U,
+  /// <images>, or a shape's `image…` attributes (2.0, decision 0038).
+  kMarkImages = 1U << 3U,
+  /// <tray>, or a shape's `border…` attributes (2.1, decisions 0045, 0046).
+  kMarkTray = 1U << 4U,
+  /// A problem's `uid` (2.1, decision 0044), or a shape's (after 2.3,
+  /// decision 0044 amended).
+  kMarkUid = 1U << 5U,
+  /// A problem's <play> (2.3, decision 0039).
+  kMarkPlay = 1U << 6U,
+  /// A shape's or a problem's `was` (after 2.3, decision 0044 amended).
+  kMarkHistory = 1U << 7U,
+  /// A problem's <otherTilts> (after 2.3, decision 0056).
+  kMarkOtherTilts = 1U << 8U,
+};
+
+/// One ShapeLogicMark and the release that began writing it.
+struct ShapeLogicMarkInfo {
+  ShapeLogicMark mark;
+  /// What it is, for words: "uids".
+  std::string_view what;
+  /// The first release that writes it (2.4.0: builds after 2.3 only).
+  Release since;
+};
+
+/// Every ShapeLogicMark, oldest first.
+inline constexpr std::array<ShapeLogicMarkInfo, 9> kShapeLogicMarks{{
+    {kMarkShapeStarts, "a shape's sliding starts", {1, 6, 0}},
+    {kMarkSlideMarks, "a problem's sliding marks", {1, 7, 2}},
+    {kMarkSlideCounts, "a sliding solve's counts", {1, 8, 1}},
+    {kMarkImages, "pictures", {2, 0, 0}},
+    {kMarkTray, "a tilted tray or its border", {2, 1, 0}},
+    {kMarkUid, "uids", {2, 1, 0}},
+    {kMarkPlay, "a game played by hand", {2, 3, 0}},
+    {kMarkHistory, "saved states (was)", {2, 4, 0}},
+    {kMarkOtherTilts, "other tilts", {2, 4, 0}},
+}};
+
+/// What a read found of who wrote the file (stage B of the file repairs
+/// plan adds what the reader repaired). Given to the readers below, which
+/// fill it.
+struct LoadReport {
+  LoadReport() = default;
+  /// A report for a build of release `reader` (versionString()), against
+  /// which a newer file is told; "0.0.0", or what is not a release, tells
+  /// none.
+  explicit LoadReport(std::string_view reader);
+
+  /// The reader's release, given (none: no file is Newer).
+  std::optional<Release> reader;
+  /// The file's `version` as written, cut to its first 32 bytes.
+  std::string version;
+  /// The release that wrote the file, when it names one (X.Y.Z); none for
+  /// "1" and "2", the format's mark alone.
+  std::optional<Release> release;
+  /// The ShapeLogicMark bits the file holds, read whatever its version.
+  std::uint32_t marks = 0;
+  /// Where the file came from, set by every read. Current before one: what
+  /// no file was read for (a new puzzle, an import) is this build's.
+  FileOrigin origin = FileOrigin::Current;
+};
+
 /// A puzzle from its <puzzle> element. Errors are ParseError, with the line
 /// of the offending element. A file is untrusted: no reader here throws,
 /// whatever the file holds (a number that breaks an invariant of the model
 /// or asks for more memory than there is ends as a ParseError, "the file
-/// could not be read: ...").
-[[nodiscard]] Result<Puzzle> readPuzzle(const XmlElement& root);
+/// could not be read: ..."). The `version` is "1", "2" or a release; a file
+/// whose version is not a number is refused, any number read (a newer
+/// release's too). With `report`, what the read found goes into it.
+[[nodiscard]] Result<Puzzle> readPuzzle(const XmlElement& root, LoadReport* report = nullptr);
 
 /// A puzzle from XML text.
-[[nodiscard]] Result<Puzzle> parsePuzzle(std::string_view xml);
+[[nodiscard]] Result<Puzzle> parsePuzzle(std::string_view xml, LoadReport* report = nullptr);
 
 /// A puzzle from a file, gzip-compressed or plain. A missing or unreadable
 /// file is an IoError; everything else wrong with it a ParseError.
-[[nodiscard]] Result<Puzzle> loadPuzzle(const std::filesystem::path& path);
+[[nodiscard]] Result<Puzzle> loadPuzzle(const std::filesystem::path& path,
+                                        LoadReport* report = nullptr);
 
 /// The most digests of earlier saved states a shape or a problem keeps
 /// (`was`: Voxel::getHistory, Problem::getHistory); the reader takes the
@@ -72,12 +197,18 @@ struct PuzzleWrite {
   /// Each shape's history (`was`) in the place of its own; a null entry for
   /// its own.
   const std::vector<const std::vector<std::uint64_t>*>* shapeHistories = nullptr;
+  /// The <puzzle>'s `version` (decision 0062): the release that writes
+  /// (fileVersionFor), or the format's mark. The tests write the mark, so
+  /// that what they compare stays byte for byte.
+  std::string_view version = kFormatVersion;
 };
 
 /// The puzzle as XML text, in the original's layout; with `games`, one
-/// for each problem, those are the problems' <play>.
+/// for each problem, those are the problems' <play>. Its `version` is
+/// kFormatVersion.
 [[nodiscard]] std::string writePuzzle(const Puzzle& puzzle, const PlayGames* games = nullptr);
-/// The same with what `write` gives in the place of the puzzle's own.
+/// The same with what `write` gives in the place of the puzzle's own, and
+/// its version.
 [[nodiscard]] std::string writePuzzle(const Puzzle& puzzle, const PuzzleWrite& write);
 
 /// Saves the puzzle gzip-compressed, as the original does; `games` as for

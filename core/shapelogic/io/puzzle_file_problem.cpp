@@ -243,6 +243,29 @@ void giveUids(Puzzle& puzzle) {
   }
 }
 
+std::uint32_t problemMarks(const XmlElement& e) {
+  std::uint32_t marks = 0;
+  for (const XmlAttribute& a : e.attributes) {
+    if (a.name == "uid") {
+      marks |= kMarkUid;
+    } else if (a.name == "was") {
+      marks |= kMarkHistory;
+    } else if (a.name == "slideGrid" || a.name == "slideLevelMs") {
+      marks |= kMarkSlideCounts;
+    }
+  }
+  for (const XmlElement& c : e.children) {
+    if (c.name == "slideMarks") {
+      marks |= kMarkSlideMarks;
+    } else if (c.name == "play") {
+      marks |= kMarkPlay;
+    } else if (c.name == "otherTilts") {
+      marks |= kMarkOtherTilts;
+    }
+  }
+  return marks;
+}
+
 Problem readProblem(const XmlElement& e, const Puzzle& puzzle) {
   using A = ProblemFileAccess;
   Problem prob;

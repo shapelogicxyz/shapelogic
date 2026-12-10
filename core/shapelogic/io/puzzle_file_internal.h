@@ -263,6 +263,12 @@ std::vector<std::uint64_t> readHistory(const std::string& text);
 
 Problem readProblem(const XmlElement& e, const Puzzle& puzzle);
 
+/// The ShapeLogicMark bits a <voxel> holds (its attributes only).
+std::uint32_t voxelMarks(const XmlElement& e);
+/// The ShapeLogicMark bits a <problem> holds (its attributes and its
+/// children, not what is inside them).
+std::uint32_t problemMarks(const XmlElement& e);
+
 /// <tray>: the tray of a Tilted Square puzzle. Nothing when a setting is
 /// missing or out of range (an edited file can hold anything); the element
 /// is then kept as the file has it. A square tray has `size`, a rectangle
@@ -316,9 +322,9 @@ void writeProblem(XmlWriter& xml, const Puzzle& puzzle, const Problem& prob,
                   const PlaceNames* names = nullptr,
                   const std::vector<std::uint64_t>* history = nullptr);
 
-/// The puzzle's own attributes (its version, where a sliding puzzle's
-/// marks are, and the kept ones) and its <gridType>.
-void writePuzzleAttributes(XmlWriter& xml, const Puzzle& puzzle);
+/// The puzzle's own attributes (its `version`, `version` given, where a
+/// sliding puzzle's marks are, and the kept ones) and its <gridType>.
+void writePuzzleAttributes(XmlWriter& xml, const Puzzle& puzzle, std::string_view version);
 void writeGridType(XmlWriter& xml, const Puzzle& puzzle);
 
 /// The puzzle's <comment>.

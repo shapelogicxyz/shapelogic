@@ -342,6 +342,32 @@ merged); the decision numbers moved to the next free ones.
 - Decision 0062, or the next free number when it is written (the version
   in the file, the major as the format mark, the origins); `docs/ARCHITECTURE.md` io rules.
 
+**Done 2026-12-10:** decision 0062. The one field is
+`io::PuzzleWrite::version` (default `io::kFormatVersion`, "2"; the
+`PlayGames` forms write "2"), and `writePausedSolve`/`savePausedSolve` take
+a `version` argument. The `Document` writes `fileVersion()`:
+`DocumentSettings::fileVersion`, empty for `io::fileVersionFor(versionString())`
+("2" for 0.0.0); tests that compare written bytes give "2"
+(`test::formatSettings()`). The CLI's `--save` writes the release too
+(`fileWrite`); the Python module writes "2". `restText` (hashed by the
+changes list) always writes "2". The origin and the version read live in an
+`io::LoadReport` (version text, `release`, `marks`, `origin`, and the
+reader's release given to its constructor), filled by
+`readPuzzle`/`parsePuzzle`/`loadPuzzle` through an optional pointer; the
+`Document` keeps it (`loadReport()`, from `open` and `openBytes`; default
+origin `Current` for any other document). Stage B adds its repairs to that
+struct and moves it into the constructor. Bare numbers other than 1 and 2
+are releases (`"3"` is 3.0.0); what `atoi` reads as 1 or 2 (`"2abc"`,
+`"2.4.0-beta"`) is the mark. The marks, from the writer's history (v1.0's
+writer was the original's, so `timeMs`, `<solverOptions>`, `<pending>`,
+`searched`, `panex` are BurrTools' and not marks): a shape's `start` 1.6;
+`slideMarks` (puzzle attribute, problem element) 1.7.2; `slideGrid`,
+`slideLevelMs` 1.8.1; `<images>`, `image…` 2.0; `<tray>`, `border…` 2.1;
+a problem's `uid` 2.1 (a shape's after 2.3); `<play>` 2.3; `was`,
+`<otherTilts>` after 2.3. Contract tests compare the engine's saves with
+the fixture's version replaced by the engine's (`as_engine_writes`), and
+`imports.e2e.ts` maps the release back to "2" (`asRecorded`).
+
 ### Stage B: the open report (core and engine)
 
 **Agent:** Opus 5.5, xhigh.
@@ -474,7 +500,7 @@ where Fable is not available); the rest, Opus 5.5, medium.
 | Stage | What | Agent | State |
 |---|---|---|---|
 | 0 | worktree | Opus 5.5, low | done 2026-12-10 |
-| A | version in the file | Opus 5.5, high | not started |
+| A | version in the file | Opus 5.5, high | done 2026-12-10 |
 | B | open report | Opus 5.5, xhigh | not started |
 | C | dot for a loss | Fable 5.2, high | not started |
 | D | saved games | Opus 5.5, high | not started |

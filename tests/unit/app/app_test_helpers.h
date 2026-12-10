@@ -16,13 +16,23 @@
 #include <memory>
 #include <string>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 namespace sl::test {
 
+/// Settings for a document whose written bytes a test compares with a
+/// recording or with io::writePuzzle: the format's mark as the version its
+/// files get (decision 0062), as those have, not this build's release.
+inline app::DocumentSettings formatSettings() {
+  app::DocumentSettings s;
+  s.fileVersion = std::string(io::kFormatVersion);
+  return s;
+}
+
 /// A document on a fixture puzzle.
-inline app::Document openFixture(const std::string& name) {
-  Result<app::Document> d = app::Document::open("tests/data/puzzles/" + name);
+inline app::Document openFixture(const std::string& name, app::DocumentSettings settings = {}) {
+  Result<app::Document> d = app::Document::open("tests/data/puzzles/" + name, std::move(settings));
   REQUIRE(d.has_value());
   return std::move(*d);
 }
