@@ -1051,7 +1051,7 @@ Precision is "about": the page rounds as `counterText` does
 - [x] Stage 3: the Pause question in the app (web) — Opus 5.5, medium (3.1), high (3.2 to 3.5) (done 2026-12-09)
 - [x] Stage 4: Save never pauses a solve (core, engine, web) — Fable 5.2 xhigh (4.1, 4.2, 4.4), Opus 5.5 xhigh (4.3, 4.5 with 4.8, 4.6 with 4.8), high (4.7) (done 2026-12-09)
 - [ ] Audit S: stage 4 — Fable 5.2, a fresh agent, xhigh
-- [ ] Stage 5: Close Now or at the End of the Move; quit; the long-search switch (web, main process) — Opus 5.5, high (5.1, 5.4), xhigh (5.2, 5.3, 5.5)
+- [x] Stage 5: Close Now or at the End of the Move; quit; the long-search switch (web, main process) — Opus 5.5, high (5.1, 5.4), xhigh (5.2, 5.3, 5.5) (done 2026-12-10)
 - [x] Stage 6: the CLI — Opus 5.5, high (done 2026-12-09)
 - [ ] Stage 7: Resume, rewritten against main (engine, web) — Opus 5.5, high (7.1, 7.3 to 7.5), medium (7.2); open point 1 answered (Decided 16)
 - [ ] Stage 8: decision records, docs, guide — Opus 5.5, medium
@@ -2135,6 +2135,73 @@ of its handler (not by shutting down).
 tests), the specs above, five runs each.
 
 **Commit message.** `Solver: closing or quitting with a solve running always asks (Close Now or at the End of the Move, as Pause does, or a short form); the long-search switch waits for the end of the move`
+
+Done (2026-12-10), in five commits (5.1 2a9d2fd, 5.2 and 5.3 dd4f4a1,
+5.4 fefc369, 5.5 20fd3c6):
+
+- **5.1** `Files.close` and `confirmDiscard` (New, Open, Open Recent, a
+  dropped file, Import) ask through `askClose` (`#moveEndClose`)
+  whenever a solve runs, before the unsaved-changes question, whose
+  answer is kept; a third verb, `replace`, words the puzzle's close for
+  another (never "window"). A Save answered after the question asks the
+  Save As path first, then pauses every run (`Workspace.pauseAll`) and
+  saves, so the file holds each solve where it stopped (Audit S finding
+  5). What closing does, checked: `~SolveSession` pauses and joins the
+  run for the engine's end and `replaceDocument` alike; an assembly
+  position is kept only by a save (the rescue copy is discarded); a
+  sliding search cuts the move under way and keeps its folder at the
+  last whole move; a stacking search saves itself. So the short form's
+  words differ from Behavior: an assembly solve's line no longer says
+  "losing no work" but asks for the Save, and with Don't Save a sliding
+  search's last save is subject to the engine's 10 s.
+- **5.2, 5.3** Close (Quit) at End of Move: `solve.pauseAtLevelEnd` for
+  each sliding run worth waiting for that can wait, the others paused at
+  once; the banner `#closeWait` (one counted line per solve, Close Now,
+  Don't Close); after the wait the kept answer (Save writes one move
+  further; a failed save keeps the window and ends the close). A second
+  close asks `#moveEndCloseWait` (Keep Waiting, the default; Close Now;
+  Don't Close). Don't Close takes each wait back (not a pause the user
+  asked before) and carries on the runs the close paused at once (a
+  choice the plan left open). The Pause button's Keep Searching takes
+  the close back with it. The main process's closes and the quit are in
+  `main/window-closes.ts` (Electron-free, unit-tested): a waiting close
+  stays taken (`sl:close-waits`), a reload of the page ends it (the
+  engine keeps its pauses and the new page shows them), a crashed or
+  hung page gets the native ask. A quit asks the windows in turn, the
+  focused first, goes past one that waits and quits after the last;
+  Cancel ends it there. An OS shutdown or logout (`powerMonitor`
+  'shutdown' through `delayShutdown`; Windows' 'session-end') closes
+  every window at once. Not done: the engine's "cut short at shutdown"
+  log line (`PauseReason::Shutdown` has no API path; the main process
+  logs a System Shutdown line instead, judged enough).
+- **5.4** The long-search switch asks `solve.pauseAtLevelEnd` where the
+  run can wait and continues with the switch's options after
+  `pausedAtLevelEnd`; else it pauses at once, its flash and tips saying
+  the move is searched again. Pause meanwhile asks Pause Now (dropping
+  the switch) or Keep Waiting. A close waiting meanwhile holds the
+  switch (switched only on Don't Close); a close's Save drops every
+  switch. `SHAPELOGIC_LONG_SEARCH_SECONDS` (development builds) brings
+  the notice sooner for tests. No take-back of a chosen switch but Pause
+  Now; a reload during its wait leaves a plain pause.
+- **5.5** e2e: in `slide-pause.e2e.ts` Cancel, Close Now with Save (the
+  file one move short), the short form of a short move (the file
+  carried on in a second window), Close at End of Move with the kept
+  Save, Don't Close and a second close, a quit across three windows (one
+  waiting, one closing now, Cancel in the third), the switch waiting,
+  Pause Now dropping it and a close during its wait; in `files.e2e.ts`
+  a stacking solve's short form, saved and carried on, and a window with
+  no solve closing with only the unsaved-changes question; in
+  `solve-save.e2e.ts` an assembly solve closed with Save and carried on
+  by Continue. Main-process unit tests for the held close, the quit's
+  order, Cancel, a reload, a second quit and the shutdown handler.
+  Performance Analysis says the search switches (not pauses) at the
+  move's end while a switch waits.
+
+Runs: `just app-check`; `just app-test` 1323; `slide-pause.e2e.ts` 14
+(5.6 min alone), `files.e2e.ts` 20, `solve-save.e2e.ts` 7,
+`stacking.e2e.ts` 6, `windows.e2e.ts` 6, `sliding.e2e.ts` 19; each new
+test five runs. Not covered end to end: the OS shutdown (unit tests of
+its handler), macOS's order of terminate and shutdown.
 
 ## Stage 6: the CLI
 
