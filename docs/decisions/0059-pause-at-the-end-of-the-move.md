@@ -37,7 +37,8 @@ the questions, `waitingLine`, `pausedFlash`, `slideStopLine`),
 `delayShutdown`), `web/src/main/ipc/window.ts` (`sl:close-waits`),
 `web/src/main/index.ts`; the switch:
 `web/src/renderer/solver/long-search.ts` (`switchFlash`,
-`switchUnderClose`, `switchTakes`), `workspace.ts` (`switchLongSearch`).
+`switchUnderClose`, `switchTakes`, `switchShown`, `changeChoiceButtons`),
+`workspace.ts` (`switchLongSearch`, `changeSwitch`).
 
 ## Context
 A user pressed Pause on a sliding solve when a level had run for an hour
@@ -348,7 +349,11 @@ Close, or its Save failed), also when the close cut it; a close's Save
 holds every switch the same way, so one that fails carries the switches
 on (before Audit B's finding 1, it dropped them). The
 notice is not shown while a pause or a close waits. A reload during the
-switch's wait leaves a plain pause.
+switch's wait leaves a plain pause. Added 2026-12-10: while the switch
+waits, the run card's **Switch** row has **Change Choice**, the notice's
+choices again: the other switch changes it in place (the engine's wait
+kept), Start Over drops it first, and **Keep Searching as Before** drops it
+and takes the wait back (`on: false`), the search running on.
 
 ## Consequences
 - Saved searches are untouched: a pause at the end of a move saves the

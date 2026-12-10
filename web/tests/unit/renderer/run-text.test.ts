@@ -385,13 +385,13 @@ describe('run-text', () => {
     // a switch of the long search's notice waiting for the end of the move
     const switching = { ...waiting, switchPending: () => 'lessDisk' as const };
     expect(activity(view(switching))).toBe(
-      'Switching to keeping only the newest moves at the end of move 179: about 24 min left (1 h 34 min into the move)',
+      'Switching to Use Less Disk (keeping only the newest moves) at the end of move 179: about 24 min left (1 h 34 min into the move)',
     );
     expect(statusLine(view(switching))).toContain(
-      'Activity: Switching to keeping only the newest moves at the end of move 179',
+      'Activity: Switching to Use Less Disk (keeping only the newest moves) at the end of move 179',
     );
     expect(activity(view({ ...switching, switchPending: () => 'relaxed' as const }))).toMatch(
-      /^Switching to the relaxed puzzle, keeping only the newest moves, at the end of move 179: about 24 min left/,
+      /^Switching to Continue as Relaxed \(the relaxed puzzle, keeping only the newest moves\) at the end of move 179: about 24 min left/,
     );
   });
 

@@ -16,9 +16,12 @@
 // pauses at once where it cannot (the move under way searched again);
 // these are its words (docs/PLAN_FINISHED/SLIDE-RESUME-PAUSE-PLAN.md step
 // 5.4): the flash, the Activity line while it waits, the question Pause
-// asks meanwhile (Pause Now, which drops the switch, or Keep Waiting). What
-// a choice does (the calls; Abort, then Solve) is the workspace's.
-// DOM-free, for the unit tests.
+// asks meanwhile (Pause Now, which drops the switch, or Keep Waiting), and
+// the run card's Switch row with its Change Choice button, which opens the
+// notice's choices again (the switch under way marked as chosen, Keep
+// Searching as Before in Skip for Now's place). What a choice does (the
+// calls; Abort, then Solve) is the workspace's. DOM-free, for the unit
+// tests.
 
 import type { SlidingOptions, SolveOptions } from '../../engine/api.generated.ts';
 import type { CloseWaitEnd } from './close-wait.ts';
@@ -128,9 +131,15 @@ export function pieceWithoutGoal(placed: readonly { piece: string; goal: boolean
 /** What a button of the notice answers. */
 export type LongChoice = 'relaxed' | 'lessDisk' | 'startOver' | 'skip';
 
+/**
+ * What a button of Change Choice answers: a choice of the notice, or Keep
+ * Searching as Before (the switch taken back) in Skip for Now's place.
+ */
+export type ChangeChoice = Exclude<LongChoice, 'skip'> | 'keep';
+
 /** A button of the notice (shell/dialog.ts's DialogButton, kept apart from the DOM). */
-export interface LongButton {
-  key: LongChoice;
+export interface LongButton<K extends string = LongChoice> {
+  key: K;
   label: string;
   default?: boolean;
   tip: string;
@@ -198,7 +207,7 @@ export function longSearchButtons(run: LongSearchRun): LongButton[] {
   if (s.type === 'optimized' && s.every && s.bothEnds && run.boardRelaxed) {
     buttons.push({
       key: 'relaxed',
-      label: 'Continue as Relaxed',
+      label: SWITCH_LABEL.relaxed,
       tip: `${first} as the relaxed puzzle, keeping only the newest moves`,
       description: `${does} as a simplified search with fewer arrangements to try at each move, keeping only its newest moves: faster, and in far less disk. The solution may be a few moves longer than the shortest (the message at the end says how many at most), and if the puzzle has none the search may never finish.`,
       details: `The relaxed puzzle lets a small piece that is alone in a cell of the grid be anywhere in that cell, so many arrangements count as one.${meanwhile} The newest levels of the search are written again for it first, which can take a while on a big search. What the search saved before is deleted by itself once the new search has made its first move at each end; until then Abort goes back to it. The Relaxed puzzle box is ticked, as the problem’s search is the relaxed puzzle’s from then on.`,
@@ -207,7 +216,7 @@ export function longSearchButtons(run: LongSearchRun): LongButton[] {
   if (s.every && s.bothEnds) {
     buttons.push({
       key: 'lessDisk',
-      label: 'Use Less Disk',
+      label: SWITCH_LABEL.lessDisk,
       tip: `${first} keeping only the newest moves`,
       description: `${does} keeping only its newest moves, in far less disk, so it can go on much longer. The solution is just as short, but if the puzzle has none the search may never finish.`,
       details: `This is what Free Disk and Continue does when the disk fills, done now.${meanwhile} From the move it has reached the search keeps only its newest few levels at each end instead of every level it made. What it no longer needs is deleted by itself once the new search has made its first move at each end; until then Abort goes back to it. It saves disk rather than time, and the search can no longer prove that a puzzle has no solution.`,
@@ -234,6 +243,71 @@ export function longSearchButtons(run: LongSearchRun): LongButton[] {
     description: 'Closes this message. The search keeps running as it is.',
   });
   return buttons;
+}
+
+/** The id of the Change Choice box (the e2e tests find it by it; closed by itself as its switch ends). */
+export const CHANGE_CHOICE_DIALOG = 'longSearchChange';
+
+/**
+ * The buttons of Change Choice, the notice's again while its switch `chosen`
+ * waits for the end of the move: the same rows and words (the run can wait,
+ * or the switch would not be waiting), the chosen one marked "(chosen)" and
+ * the default (so Enter, like Esc, changes nothing), and Keep Searching as
+ * Before last, in Skip for Now's place: the switch taken back, the search
+ * going on as it was with nothing paused.
+ */
+export function changeChoiceButtons(
+  run: LongSearchRun,
+  chosen: LongSwitch,
+): LongButton<ChangeChoice>[] {
+  const rows: LongButton<ChangeChoice>[] = [];
+  for (const b of longSearchButtons({ ...run, canWait: true })) {
+    if (b.key === 'skip') {
+      continue;
+    }
+    // (only Skip for Now is the notice's default)
+    rows.push(
+      b.key === chosen
+        ? {
+            ...b,
+            key: b.key,
+            label: `${b.label} (chosen)`,
+            default: true,
+            tip: 'Keep this choice: the search switches at the end of the move under way',
+          }
+        : { ...b, key: b.key },
+    );
+  }
+  rows.push({
+    key: 'keep',
+    label: 'Keep Searching as Before',
+    tip: 'Take the switch back: the search goes on as it was, nothing paused',
+    description: `Takes the switch to ${SWITCH_LABEL[chosen]} back. The search keeps running as it is, on past the end of the move, with nothing paused.`,
+  });
+  return rows;
+}
+
+/**
+ * The words of Change Choice above its rows: what is chosen and when it
+ * happens ("The search switches to Use Less Disk (keeping only the newest
+ * moves) at the end of move 52 (about 40 min left). Choose again:"), the
+ * time left counted down `elapsedMs` after the progress was read.
+ */
+export function changeChoiceText(k: LongSwitch, s: MoveEndSolve, elapsedMs = 0): string {
+  const m = s.move;
+  const level = m?.level ?? s.depth + 1;
+  let left = '';
+  if (m !== null) {
+    if (m.made || m.part === 0) {
+      left = ' (the move is done)';
+    } else if (m.leftMs === null) {
+      left = ' (how long it has left is not known yet)';
+    } else {
+      const ms = m.leftMs - elapsedMs;
+      left = ms < 1000 ? ' (it is taking longer than estimated)' : ` (about ${timeText(ms)} left)`;
+    }
+  }
+  return `The search switches to ${switchNamed(k)} at the end of move ${n(level)}${left}. Choose again:`;
 }
 
 /**
@@ -263,6 +337,23 @@ export function startOverOptions(o: SolveOptions): SolveOptions {
 
 /** A switch of the notice: Continue as Relaxed or Use Less Disk. */
 export type LongSwitch = 'relaxed' | 'lessDisk';
+
+/** A switch's button, as the notice labels it. */
+export const SWITCH_LABEL: Readonly<Record<LongSwitch, string>> = {
+  relaxed: 'Continue as Relaxed',
+  lessDisk: 'Use Less Disk',
+};
+
+/**
+ * A switch named as its button is, with what it does: "Use Less Disk
+ * (keeping only the newest moves)", "Continue as Relaxed (the relaxed
+ * puzzle, keeping only the newest moves)".
+ */
+export function switchNamed(k: LongSwitch): string {
+  return k === 'relaxed'
+    ? `${SWITCH_LABEL.relaxed} (the relaxed puzzle, keeping only the newest moves)`
+    : `${SWITCH_LABEL.lessDisk} (keeping only the newest moves)`;
+}
 
 /** "1,234". */
 const n = (x: number): string => x.toLocaleString('en-US');
@@ -320,11 +411,94 @@ export function switchFlash(k: LongSwitch, s: MoveEndSolve | null, waits: boolea
  */
 export function switchWaitLine(k: LongSwitch, s: MoveEndSolve, elapsedMs = 0): string {
   const level = s.move?.level ?? s.depth + 1;
-  const to =
-    k === 'relaxed'
-      ? 'the relaxed puzzle, keeping only the newest moves,'
-      : 'keeping only the newest moves';
-  return waitingTail(`Switching to ${to} at the end of move ${n(level)}`, s, elapsedMs);
+  return waitingTail(`Switching to ${switchNamed(k)} at the end of move ${n(level)}`, s, elapsedMs);
+}
+
+/**
+ * What decides whether a switch under way is shown as waiting for the end
+ * of the move (the workspace's SwitchUnderWay).
+ */
+export interface SwitchShown {
+  choice: LongSwitch;
+  /** It waits for the end of the move (solve.pauseAtLevelEnd), not paused at once. */
+  waits: boolean;
+  /** A close that waited for the end of the move asked meanwhile, and how it ended (null: not yet). */
+  close: { readonly ending: CloseWaitEnd | null } | null;
+}
+
+/**
+ * The switch shown as waiting for the end of the move (the tag, Activity,
+ * the Pause button, the run card's Switch row and its Change Choice): one
+ * that waits, while the run's pause waits and is shown so (`pausePending`:
+ * not once the run is stopping or being aborted), and not while a close
+ * holds it (the close's banner and Pause's own words show then) unless
+ * that close was taken back; else null.
+ */
+export function switchShown(sw: SwitchShown | undefined, pausePending: boolean): LongSwitch | null {
+  if (sw === undefined || !sw.waits || !pausePending) {
+    return null;
+  }
+  return sw.close === null || sw.close.ending === 'takeBack' ? sw.choice : null;
+}
+
+/**
+ * What a Change Choice answer does to the switch `chosen`: nothing (the
+ * same switch, or Esc), the other switch made in place (`switch`), Start
+ * Over, or the switch taken back (`keep`).
+ */
+export function changeStep(
+  chosen: LongSwitch,
+  c: ChangeChoice | null,
+): 'none' | 'switch' | 'startOver' | 'keep' {
+  if (c === null || c === chosen) {
+    return 'none';
+  }
+  return c === 'relaxed' || c === 'lessDisk' ? 'switch' : c;
+}
+
+/**
+ * The switch under way changed to `k` in place (the same object: the
+ * workspace knows a switch by its identity), with the options `k` continues
+ * the search with; false, nothing changed, where `k` has none.
+ */
+export function changeSwitchTo(
+  sw: { choice: LongSwitch; options: SolveOptions; readonly run: LongSearchRun },
+  k: LongSwitch,
+): boolean {
+  const options = longSwitchOptions(sw.run, k);
+  if (options === null) {
+    return false;
+  }
+  sw.choice = k;
+  sw.options = options;
+  return true;
+}
+
+/** The run card's row while a switch waits for the end of the move: its key. */
+export const SWITCH_ROW = 'Switch';
+
+/**
+ * The row's words beside its Change Choice button, short beside Activity's
+ * line: "Use Less Disk, when move 52 ends".
+ */
+export function switchRowText(k: LongSwitch, level: number): string {
+  return `${SWITCH_LABEL[k]}, when move ${n(level)} ends`;
+}
+
+/** The row's button, which opens the notice's choices again (`changeChoiceButtons`). */
+export const CHANGE_CHOICE = {
+  label: 'Change Choice',
+  tip: 'Choose again how the search goes on: the other ways of searching, or on as before',
+} as const;
+
+/** The flash when Change Choice picks the other switch: the new choice and when. */
+export function switchChangedFlash(k: LongSwitch, level: number): string {
+  return `The search now switches to ${switchNamed(k)} at the end of move ${n(level)}`;
+}
+
+/** The flash when Change Choice's Keep Searching as Before takes the switch back. */
+export function switchTakenBackFlash(k: LongSwitch): string {
+  return `The switch to ${SWITCH_LABEL[k]} is taken back: the search goes on as before`;
 }
 
 /** The run card's tag while a switch waits for the end of the move. */

@@ -85,6 +85,11 @@ import {
 } from './move-end-text.ts';
 import type { CutMove, MoveEndChoice, MoveEndSolve, PauseWish } from './move-end-text.ts';
 import {
+  CHANGE_CHOICE_DIALOG,
+  changeChoiceButtons,
+  changeChoiceText,
+  changeStep,
+  changeSwitchTo,
   LONG_SEARCH_TITLE,
   LongSearchClock,
   longSearchButtons,
@@ -94,13 +99,16 @@ import {
   pieceWithoutGoal,
   startOverOptions,
   stillPast,
+  switchChangedFlash,
   switchDroppedFlash,
   switchFlash,
   switchPendingQuestion,
+  switchShown,
+  switchTakenBackFlash,
   switchTakes,
   switchUnderClose,
 } from './long-search.ts';
-import type { LongChoice, LongSearchRun, LongSwitch } from './long-search.ts';
+import type { ChangeChoice, LongChoice, LongSearchRun, LongSwitch } from './long-search.ts';
 import { SolutionPager } from './pager.ts';
 import type { SortKey } from './pager.ts';
 import { Player } from './player.ts';
@@ -152,12 +160,16 @@ interface AnalysisRun {
 /**
  * A switch of the long search's notice under way (`switchLongSearch`): the
  * run waits for the end of its move, or pauses at once where it cannot,
- * then is continued with the switch's options.
+ * then is continued with the switch's options. Change Choice changes its
+ * choice and options in place (`changeSwitch`): the code knows a switch by
+ * its identity.
  */
 interface SwitchUnderWay {
   choice: LongSwitch;
   /** The options the paused search is continued with (longSwitchOptions). */
   options: SolveOptions;
+  /** The search as the notice saw it: Change Choice offers its choices again. */
+  run: LongSearchRun;
   /** Waits for the end of the move (solve.pauseAtLevelEnd); else paused at once (solve.pause). */
   waits: boolean;
   /**
@@ -305,6 +317,11 @@ export class SolverWorkspace {
   private readonly pauseWishes = new Map<string, PauseWish>();
   /** The problem the Pause question is open for, or null: closed when its run ends. */
   private moveEndFor: string | null = null;
+  /**
+   * The problem Change Choice is open for, or null: closed once its switch
+   * no longer waits (the move ended, the run stopped, a close took it).
+   */
+  private changeFor: string | null = null;
   /** The notice open was closed as its run stopped. */
   private longClosed = false;
   /** A due notice waits for the dialogs to close (onDialogsClosed asked once). */
@@ -494,6 +511,7 @@ export class SolverWorkspace {
         this.longClosed = true;
         closeDialog('longSearch');
       }
+      this.closeChangeIfGone();
       if (c.kind === 'cleared') {
         this.preview.clear();
         this.longClock.clear();
@@ -955,6 +973,7 @@ export class SolverWorkspace {
     const sw: SwitchUnderWay = {
       choice: k,
       options,
+      run,
       waits: this.solves.peek(problem)?.progress?.slideCanWait === true,
       close: null,
       cutByClose: false,
@@ -1082,11 +1101,7 @@ export class SolverWorkspace {
    * waiting words show then), nor once the run is stopping.
    */
   switchPending(problem: string): LongSwitch | null {
-    const sw = this.switches.get(problem);
-    if (sw === undefined || !sw.waits || !this.pausePending(problem)) {
-      return null;
-    }
-    return sw.close === null || sw.close.ending === 'takeBack' ? sw.choice : null;
+    return switchShown(this.switches.get(problem), this.pausePending(problem));
   }
 
   /**
@@ -1097,6 +1112,84 @@ export class SolverWorkspace {
   switchCarriesOn(problem: string): boolean {
     const sw = this.switches.get(problem);
     return sw !== undefined && (sw.close === null || sw.close.ending === 'takeBack');
+  }
+
+  /**
+   * Change Choice, the run card's button while a switch of the long
+   * search's notice waits for the end of the move of the problem shown: the
+   * notice's choices again (changeChoiceButtons), the one chosen the
+   * default. The other switch changes the switch in place, the engine's
+   * wait kept (nothing is called); the same one, or Esc, changes nothing;
+   * Start Over drops the switch first (so that it cannot carry the old run
+   * on), then does what it does from the notice; Keep Searching as Before
+   * drops it and takes the engine's wait back (solve.pauseAtLevelEnd off,
+   * as a close's Cancel does): the search runs on as it was. No pause the
+   * user asked for can wait beside a switch (the notice is not shown while
+   * one waits, and Pause meanwhile asks only Pause Now or Keep Waiting), so
+   * the wait taken back is the switch's own. The box closes by itself once
+   * the switch no longer waits (`closeChangeIfGone`), and an answer that
+   * comes after that does nothing.
+   */
+  async changeSwitch(): Promise<void> {
+    const problem = this.current;
+    if (problem === null || this.calling) {
+      return;
+    }
+    const sw = this.switches.get(problem);
+    const k = this.switchPending(problem);
+    const s = this.moveEndSolveOf(problem);
+    if (sw === undefined || k === null || s === null) {
+      return;
+    }
+    const gen = this.store.generation;
+    this.changeFor = problem;
+    let c: ChangeChoice | null;
+    try {
+      c = (await askChoice(
+        CHANGE_CHOICE_DIALOG,
+        LONG_SEARCH_TITLE,
+        changeChoiceText(k, s, this.progressAgeMs),
+        changeChoiceButtons(sw.run, k),
+      )) as ChangeChoice | null;
+    } finally {
+      this.changeFor = null;
+    }
+    if (
+      gen !== this.store.generation ||
+      this.switches.get(problem) !== sw ||
+      this.switchPending(problem) === null ||
+      this.callingNow()
+    ) {
+      return;
+    }
+    const level = this.moveEndSolveOf(problem)?.move?.level ?? s.move?.level ?? s.depth + 1;
+    switch (changeStep(k, c)) {
+      case 'none':
+        break;
+      case 'switch':
+        if ((c === 'relaxed' || c === 'lessDisk') && changeSwitchTo(sw, c)) {
+          flash(switchChangedFlash(c, level), 6000);
+          this.render();
+        }
+        break;
+      case 'startOver':
+        this.dropSwitch(problem, sw);
+        await this.switchLongSearch(problem, 'startOver', sw.run);
+        break;
+      case 'keep':
+        this.dropSwitch(problem, sw);
+        if (await this.pauseAtMoveEnd(problem, false, s)) {
+          flash(switchTakenBackFlash(sw.choice), 6000);
+        }
+        break;
+    }
+  }
+
+  /** Closes Change Choice once its switch no longer waits (as if canceled: its late answer does nothing). */
+  private closeChangeIfGone(): void {
+    if (this.changeFor !== null && this.switchPending(this.changeFor) === null) {
+      closeDialog(CHANGE_CHOICE_DIALOG);
+    }
   }
 
   /**
@@ -2362,6 +2455,7 @@ export class SolverWorkspace {
       sw.cutByClose ||= runs.includes(p);
     }
     this.switches.clear();
+    this.closeChangeIfGone();
     // the user's pause waiting is theirs, a switch's is not
     const { mine, cut } = pausedAtOnce(
       this.closeRuns().filter((r) => runs.includes(r.problem)),
@@ -2434,6 +2528,7 @@ export class SolverWorkspace {
     for (const sw of this.switches.values()) {
       sw.close = wait;
     }
+    this.closeChangeIfGone();
     for (const [p, c] of this.closeSwitches) {
       if (c.wait.over) {
         this.closeSwitches.delete(p);
@@ -2673,9 +2768,13 @@ export class SolverWorkspace {
    * (`on`), saved, with nothing to search again, or that wait is taken back
    * (a true cancel: no save stops a sliding search, SLIDE-RESUME-PAUSE-PLAN
    * stage 4, so nothing else is waiting for the move's end). `asked` is the
-   * run as the question showed it.
+   * run as the question showed it. True when the engine took it.
    */
-  private async pauseAtMoveEnd(problem: string, on: boolean, asked: MoveEndSolve): Promise<void> {
+  private async pauseAtMoveEnd(
+    problem: string,
+    on: boolean,
+    asked: MoveEndSolve,
+  ): Promise<boolean> {
     this.calling = true;
     this.runCard.render();
     try {
@@ -2692,8 +2791,10 @@ export class SolverWorkspace {
           6000,
         );
       }
+      return true;
     } catch (e) {
       this.pauseAtMoveEndRefused(e);
+      return false;
     } finally {
       this.calling = false;
       this.render();

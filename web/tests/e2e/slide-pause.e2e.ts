@@ -44,7 +44,14 @@
 // searched again and no solve.pause asked. Meanwhile the Performance
 // Analysis says the search switches at the move's end; Pause Now pauses at
 // once and drops the switch; a close that waits for the same move holds
-// the switch, and Don't Close lets it carry the search on.
+// the switch, and Don't Close lets it carry the search on. The run card's
+// Switch row and its Change Choice, shown only while the switch waits: on
+// the "1 to 8 Heart" of the website's challenge (the one board here with
+// the relaxed puzzle whose moves take seconds) Continue as Relaxed changed
+// to Use Less Disk, which then carries the search on, the box asked again
+// closing by itself as the move ends; Keep Searching as Before takes the
+// switch back, the search running on past the move; and Start Over, from a
+// full search, begins a new search.
 //
 // The visited wait (a move expanded and waiting for its merge into the
 // arrangements already seen) cannot be landed here: no fixture's merge
@@ -86,6 +93,20 @@ const FIFTEEN = 'sliding/slide_swapped_fifteen.xmpuzzle';
 /** The first move that takes seconds with two threads (about 5 s alone; longer beside other tests). */
 const LONG_MOVE = 49;
 
+/**
+ * "1 to 8 Heart" (the website's challenge puzzle): a board on a 6-cell grid
+ * with the relaxed puzzle, nested slides stored with its problems; with
+ * optimized paths its moves take seconds from about move 90 with two
+ * threads, a full search's from about move 58.
+ */
+const HEART = '../../../site/public/challenge/puzzles/heart8-v1.xmpuzzle';
+
+/** The first move of the heart's that takes seconds with two threads, optimized paths (3 s alone). */
+const HEART_LONG_MOVE = 90;
+
+/** The same of a full search of the heart (3 s alone). */
+const HEART_FULL_LONG_MOVE = 58;
+
 type Move = NonNullable<SolveProgress['slideMove']>;
 
 interface Run {
@@ -108,7 +129,14 @@ interface Run {
 async function solveFifteen(
   pauseAskAfter?: number,
   saveAs?: string,
-  more: { longSearchAfter?: number; nestedSlides?: boolean } = {},
+  more: {
+    longSearchAfter?: number;
+    nestedSlides?: boolean;
+    /** Another puzzle than the fifteen. */
+    fixture?: string;
+    /** The answer to Choose Search Type, on a board that fits a grid. */
+    searchType?: 'full' | 'optimized';
+  } = {},
 ): Promise<Run> {
   const { dir, log } = tmpLog();
   const a = await launch({
@@ -118,23 +146,28 @@ async function solveFifteen(
     ...(more.longSearchAfter === undefined ? {} : { longSearchAfter: more.longSearchAfter }),
   });
   const page = a.page;
-  await openFixture(page, FIFTEEN);
+  await openFixture(page, more.fixture ?? FIFTEEN);
   if (saveAs !== undefined) {
     mkdirSync(dirname(join(dir, saveAs)), { recursive: true });
     await answerDialogs(page, { save: join(dir, saveAs) });
     await menu(page, 'saveAs');
     await expect(page.locator('#fname')).toHaveText(basename(saveAs));
   }
-  await startFifteen(page, more.nestedSlides === true);
+  await startFifteen(page, more.nestedSlides === true, more.searchType);
   return { a, page, dir, log, problem: await shownProblem(page) };
 }
 
 /**
- * The fifteen open in a window started: two threads and 2 GB of search
- * memory for its engine, Assemble and Disassemble, nested slides where
- * asked; the run under way.
+ * The fifteen (or the puzzle) open in a window started: two threads and 2
+ * GB of search memory for its engine, Assemble and Disassemble, nested
+ * slides where asked (left on where the problem has them), Choose Search
+ * Type answered where it asks; the run under way.
  */
-async function startFifteen(page: Page, nestedSlides = false): Promise<void> {
+async function startFifteen(
+  page: Page,
+  nestedSlides = false,
+  searchType?: 'full' | 'optimized',
+): Promise<void> {
   await toSolver(page);
   await engineCall(page, 'settings.set', { threads: 2, searchMemoryGB: 2 });
   await page.click('#slvMode [data-m="dis"]');
@@ -144,11 +177,16 @@ async function startFifteen(page: Page, nestedSlides = false): Promise<void> {
     if (!(await nested.isVisible())) {
       await page.click('#slvOptHead');
     }
-    await nested.click();
+    if ((await nested.getAttribute('aria-checked')) !== 'true') {
+      await nested.click();
+    }
     await expect(nested).toHaveAttribute('aria-checked', 'true');
   }
   await solverSettled(page);
   await runButton(page, 'start');
+  if (searchType !== undefined) {
+    await page.click(`#searchType [data-x="${searchType}"]`);
+  }
   await expect(page.locator('#leftS')).toHaveAttribute('data-state', 'assembling');
 }
 
@@ -993,7 +1031,7 @@ test('the long search’s Use Less Disk waits for the end of the move, then carr
     await expect(page.locator('#stText')).toContainText(
       new RegExp(`^Finishing move ${level} \\(.*\\), then going on keeping only the newest moves$`),
     );
-    const switching = `Switching to keeping only the newest moves at the end of move ${level}`;
+    const switching = `Switching to Use Less Disk (keeping only the newest moves) at the end of move ${level}`;
     await expect(page.locator('#slvActivity')).toContainText(switching);
     await expect(page.locator(`#slvProbs .row[data-id="${r.problem}"] .st`)).toHaveText(
       'solving, switching at move end',
@@ -1101,7 +1139,7 @@ test('a close while the long search’s switch waits holds the switch: Don’t C
     await expect(page.locator(BANNER)).toHaveCount(0);
     await expect(page.locator('#leftS')).toHaveAttribute('data-pause-waits', '1');
     await expect(page.locator('#slvActivity')).toContainText(
-      `Switching to keeping only the newest moves at the end of move ${level}`,
+      `Switching to Use Less Disk (keeping only the newest moves) at the end of move ${level}`,
     );
 
     // the move ends: carried on keeping only the newest moves, from the
@@ -1116,6 +1154,207 @@ test('a close while the long search’s switch waits holds the switch: Don’t C
     expect(methods.lastIndexOf('solve.continue')).toBeGreaterThan(
       methods.lastIndexOf('solve.pauseAtLevelEnd'),
     );
+  } finally {
+    await finish(r);
+  }
+});
+
+const CHANGE = '#longSearchChange';
+
+/**
+ * The long search's notice answered with a switch early in a long move's
+ * expansion (from move `from`): the switch waits for its end, the Switch
+ * row shown with Change Choice. The move waited for.
+ */
+async function switchWaiting(
+  page: Page,
+  k: 'relaxed' | 'lessDisk',
+  from: number,
+  share = 0.3,
+): Promise<Move> {
+  const notice = page.locator('#longSearch');
+  await expect(notice.locator('h3')).toHaveText('This Search Is Taking a Long Time', {
+    timeout: 120_000,
+  });
+  const wait = await moveWhere(page, 'a long move expanding', cutting(from, share));
+  await notice.locator(`[data-x="${k}"]`).click();
+  await expect(notice).toHaveCount(0);
+  await expect(page.locator('#leftS')).toHaveAttribute('data-pause-waits', '1');
+  return wait;
+}
+
+/** The Switch row as it is shown while the switch waits for the end of move `level`. */
+async function switchRow(page: Page, label: string, level: number): Promise<void> {
+  const row = page.locator('#slvSwitch');
+  await expect(row).toBeVisible();
+  await expect(page.locator('#slvSwitchText')).toHaveText(
+    `${label}, when move ${String(level)} ends`,
+  );
+  await expect(row.locator('button#slvChangeChoice')).toHaveText('Change Choice');
+  // directly below Activity
+  await expect(
+    page.locator('#slvStat > :nth-child(3)'),
+    'the row’s key after Activity’s',
+  ).toHaveText('Switch');
+}
+
+test('Change Choice while the long search’s switch waits: Continue as Relaxed changed to Use Less Disk, which carries the search on; the box asked again closes by itself as the move ends', async () => {
+  test.setTimeout(400_000);
+  const r = await solveFifteen(0, undefined, {
+    longSearchAfter: 1,
+    fixture: HEART,
+    searchType: 'optimized',
+  });
+  const page = r.page;
+  try {
+    await expect(page.locator('#slvSwitch')).toHaveCount(0);
+    const wait = await switchWaiting(page, 'relaxed', HEART_LONG_MOVE, 0.2);
+    const level = String(wait.level);
+    await switchRow(page, 'Continue as Relaxed', wait.level);
+    await expect(page.locator('#slvActivity')).toContainText(
+      `Switching to Continue as Relaxed (the relaxed puzzle, keeping only the newest moves) at the end of move ${level}`,
+    );
+
+    // Change Choice: the notice's rows again, Continue as Relaxed chosen and
+    // the default, Keep Searching as Before in Skip for Now's place
+    await page.click('#slvChangeChoice');
+    const box = page.locator(CHANGE);
+    await expect(box.locator('h3')).toHaveText('This Search Is Taking a Long Time');
+    await expect(box).toContainText(
+      `The search switches to Continue as Relaxed (the relaxed puzzle, keeping only the newest moves) at the end of move ${level}`,
+    );
+    await expect(box.locator('[data-x]')).toHaveText([
+      'Continue as Relaxed (chosen)',
+      'Use Less Disk',
+      'Keep Searching as Before',
+    ]);
+    await expect(box.locator('[data-x="relaxed"]')).toBeFocused();
+    // Escape changes nothing
+    await page.keyboard.press('Escape');
+    await expect(box).toHaveCount(0);
+    await switchRow(page, 'Continue as Relaxed', wait.level);
+
+    // Use Less Disk: changed in place, the engine's wait kept, nothing paused
+    await page.click('#slvChangeChoice');
+    await box.locator('[data-x="lessDisk"]').click();
+    await expect(box).toHaveCount(0);
+    await expect(page.locator('#stText')).toHaveText(
+      `The search now switches to Use Less Disk (keeping only the newest moves) at the end of move ${level}`,
+    );
+    await switchRow(page, 'Use Less Disk', wait.level);
+    await expect(page.locator('#slvActivity')).toContainText(
+      `Switching to Use Less Disk (keeping only the newest moves) at the end of move ${level}`,
+    );
+    await expect(page.locator('#leftS')).toHaveAttribute('data-pause-waits', '1');
+
+    // asked again and left open: it closes by itself as the move ends
+    await page.click('#slvChangeChoice');
+    await expect(box.locator('[data-x="lessDisk"]')).toHaveText('Use Less Disk (chosen)');
+    const next = await moveWhere(page, 'the move after the switch', (m) => m.level > wait.level);
+    await expect(box).toHaveCount(0);
+    expect(next.level).toBe(wait.level + 1);
+
+    // carried on keeping only the newest moves, not as the relaxed puzzle:
+    // the Relaxed puzzle box left as it was, nothing searched again, no
+    // solve.pause asked
+    await expect(page.locator('#leftS')).toHaveAttribute('data-state', 'assembling');
+    await expect(page.locator('#leftS')).toHaveAttribute('data-pause-waits', '0');
+    await expect(page.locator('#slvSwitch')).toHaveCount(0);
+    await expect(page.locator('#stText')).toContainText('newest moves only');
+    const st = await engineCall<{ progress: SolveProgress }>(page, 'solve.status', {
+      problem: r.problem,
+    });
+    expect(st.progress.slideCarriedFrom ?? null).toBeNull();
+    const stored = await engineCall<{ solverSettings: { relaxed?: boolean } }>(
+      page,
+      'problem.get',
+      { problem: r.problem },
+    );
+    expect(stored.solverSettings.relaxed ?? false).toBe(false);
+    const methods = readCallLog(r.log).map((c) => c.method);
+    expect(methods.filter((m) => m === 'solve.pauseAtLevelEnd')).toHaveLength(1);
+    expect(methods).not.toContain('solve.pause');
+    expect(methods.lastIndexOf('solve.continue')).toBeGreaterThan(
+      methods.indexOf('solve.pauseAtLevelEnd'),
+    );
+  } finally {
+    await finish(r);
+  }
+});
+
+test('Change Choice, then Keep Searching as Before: the switch taken back, the search running on past the move with no pause waiting', async () => {
+  test.setTimeout(400_000);
+  const r = await solveFifteen(0, undefined, { longSearchAfter: 1, nestedSlides: true });
+  const page = r.page;
+  try {
+    const wait = await switchWaiting(page, 'lessDisk', LONG_MOVE);
+    await switchRow(page, 'Use Less Disk', wait.level);
+    await page.click('#slvChangeChoice');
+    const box = page.locator(CHANGE);
+    await expect(box.locator('[data-x]')).toHaveText([
+      'Use Less Disk (chosen)',
+      'Keep Searching as Before',
+    ]);
+    await box.locator('[data-x="keep"]').click();
+    await expect(box).toHaveCount(0);
+    await expect(page.locator('#stText')).toHaveText(
+      'The switch to Use Less Disk is taken back: the search goes on as before',
+    );
+    // no pause waiting: Activity the plain search's line, the row gone
+    await expect(page.locator('#leftS')).toHaveAttribute('data-pause-waits', '0');
+    await expect(page.locator('#slvSwitch')).toHaveCount(0);
+    await expect(page.locator('#slvActivity')).toHaveText(/^Search active with /);
+    await expect(page.locator(`#slvProbs .row[data-id="${r.problem}"] .st`)).not.toHaveText(
+      /switching|pausing/,
+    );
+
+    // the move ends and the search goes on past it, never paused or carried on
+    await moveWhere(page, 'the move after the one waited for', (m) => m.level > wait.level);
+    await expect(page.locator('#leftS')).toHaveAttribute('data-state', 'assembling');
+    await expect(page.locator('#leftS')).toHaveAttribute('data-phase', 'active');
+    const methods = readCallLog(r.log).map((c) => c.method);
+    expect(methods.filter((m) => m === 'solve.pauseAtLevelEnd')).toHaveLength(2);
+    expect(methods).not.toContain('solve.pause');
+    expect(methods).not.toContain('solve.continue');
+    expect((await searched(r)).stage).not.toBe('stopping');
+  } finally {
+    await finish(r);
+  }
+});
+
+test('Change Choice, then Start Over with Optimized Paths: the switch dropped, the full search aborted and a new search begun', async () => {
+  test.setTimeout(400_000);
+  const r = await solveFifteen(0, undefined, {
+    longSearchAfter: 1,
+    fixture: HEART,
+    searchType: 'full',
+  });
+  const page = r.page;
+  try {
+    const wait = await switchWaiting(page, 'lessDisk', HEART_FULL_LONG_MOVE);
+    await switchRow(page, 'Use Less Disk', wait.level);
+    await page.click('#slvChangeChoice');
+    const box = page.locator(CHANGE);
+    await expect(box.locator('[data-x]')).toHaveText([
+      'Use Less Disk (chosen)',
+      'Start Over with Optimized Paths',
+      'Keep Searching as Before',
+    ]);
+    await box.locator('[data-x="startOver"]').click();
+    await expect(box).toHaveCount(0);
+
+    // aborted, then solved again from the first move: never switched
+    const startedAfterAbort = (): boolean => {
+      const m = readCallLog(r.log).map((c) => c.method);
+      return m.includes('solve.abort') && m.lastIndexOf('solve.start') > m.indexOf('solve.abort');
+    };
+    await expect.poll(startedAfterAbort, { timeout: 60_000 }).toBe(true);
+    const methods = readCallLog(r.log).map((c) => c.method);
+    expect(methods).not.toContain('solve.continue');
+    expect(methods).not.toContain('solve.pause');
+    await expect(page.locator('#leftS')).toHaveAttribute('data-state', 'assembling');
+    await expect(page.locator('#leftS')).toHaveAttribute('data-pause-waits', '0');
+    await expect(page.locator('#slvSwitch')).toHaveCount(0);
   } finally {
     await finish(r);
   }

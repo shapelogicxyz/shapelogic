@@ -860,11 +860,27 @@ where the problem's counts are.
   Pause tip ("The search switches at the end of move 179; press to pause at
   once instead") and the Performance Analysis' row ("The search switches at
   its end") say so. Pause meanwhile asks **Switch Waiting for the End of
-  Move 179**: **Pause Now** (drops the switch) or **Keep Waiting**. Where
-  it cannot wait the switch pauses at once and its flash and tips say the
-  move under way is searched again. A close waiting meanwhile holds the
-  switch (switched only on Don't Close); a close's Save drops it; the
-  notice is not shown while a pause or a close waits. The page parameter
+  Move 179**: **Pause Now** (drops the switch) or **Keep Waiting**. While
+  the switch waits (not while a close holds it, nor once the run is
+  stopping) the run card has a row below Activity, **Switch**: "Use Less
+  Disk, when move 179 ends" and a **Change Choice** button, which asks the
+  notice's choices again under its title (`#longSearchChange`): "The
+  search switches to Use Less Disk (keeping only the newest moves) at the
+  end of move 179 (about 24 min left). Choose again:", the switch under way
+  marked "(chosen)" and the default. The other switch changes it in place
+  (the engine's wait kept, nothing paused; the flash "The search now
+  switches to …"); Start Over with Optimized Paths drops the switch first,
+  then does what it does from the notice; **Keep Searching as Before** (in
+  Skip for Now's place) drops it and takes the wait back
+  (`solve.pauseAtLevelEnd` off), the search running on; the chosen switch
+  or Esc change nothing. The box closes by itself when the move ends, the
+  run stops or a close takes the switch. Activity names the choice as its
+  button: "Switching to Use Less Disk (keeping only the newest moves) at
+  the end of move 179: …". Where it cannot wait the switch pauses at once
+  and its flash and tips say the move under way is searched again. A close
+  waiting meanwhile holds the switch (switched only on Don't Close); a
+  close's Save holds it too (switched only if the save fails); the notice
+  is not shown while a pause or a close waits. The page parameter
   `longSearchAfter` (seconds) brings the notice sooner, for the tests.
 - **Player:** the moves follow their routes (a move round a corner turns
   it); the **walls** are drawn around the tray's floor

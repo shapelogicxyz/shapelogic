@@ -449,7 +449,25 @@ searched again and no further question. A flash says which move and about
 how long it has left, and while it waits the problems list, Activity and
 the Performance Analysis say the search switches at the end of the move.
 Pressing **Pause** meanwhile offers **Pause Now**, which pauses at once and
-drops the switch, or **Keep Waiting**. Where the search can't wait for the
+drops the switch, or **Keep Waiting**.
+
+While the switch waits, a **Switch** row below **Activity** names it and the
+move it waits for, with a **Change Choice** button. It opens the notice's
+choices again, the one under way marked *(chosen)*:
+
+- the other switch (**Continue as Relaxed** or **Use Less Disk**, where the
+  notice offered both) changes the switch; it still happens at the end of
+  the same move, and the search is not paused;
+- **Start Over with Optimized Paths** drops the switch and starts over, as
+  from the notice;
+- **Keep Searching as Before** takes the switch back: the search runs on
+  past the end of the move as it was, with nothing paused;
+- the chosen switch again, or **Esc**, changes nothing.
+
+If the move ends while the box is open, it closes by itself and the switch
+happens as chosen.
+
+Where the search can't wait for the
 end of a move, the switch pauses it at once and says that the move under way
 is searched again. If you close the window while a switch waits, the switch
 waits with the close (see [Closing with a solve

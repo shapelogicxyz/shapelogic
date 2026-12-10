@@ -7,12 +7,19 @@
 // default, and the options each choice sends; the words of a switch that
 // waits for the end of the move (SLIDE-RESUME-PAUSE-PLAN step 5.4): its
 // flash, the Activity line, the tag and tip, the question Pause asks
-// meanwhile, the flash when Pause Now drops it.
+// meanwhile, the flash when Pause Now drops it; the run card's Switch row
+// and when it shows, and Change Choice: its words, its rows and default,
+// and what each answer does to the switch.
 
 import { describe, expect, it } from 'vitest';
 
 import type { SolveOptions } from '../../../src/engine/api.generated.ts';
 import {
+  CHANGE_CHOICE,
+  changeChoiceButtons,
+  changeChoiceText,
+  changeStep,
+  changeSwitchTo,
   LONG_SEARCH_HOURS,
   LongSearchClock,
   longSearchButtons,
@@ -22,16 +29,26 @@ import {
   pieceWithoutGoal,
   startOverOptions,
   stillPast,
+  SWITCH_ROW,
   SWITCH_TAG,
+  switchChangedFlash,
   switchDroppedFlash,
   switchFlash,
   switchPendingQuestion,
+  switchRowText,
+  switchShown,
+  switchTakenBackFlash,
   switchTakes,
   switchTip,
   switchUnderClose,
   switchWaitLine,
 } from '../../../src/renderer/solver/long-search.ts';
-import type { LongSearchRun } from '../../../src/renderer/solver/long-search.ts';
+import type {
+  LongSearchRun,
+  LongSwitch,
+  SwitchShown,
+} from '../../../src/renderer/solver/long-search.ts';
+import type { CloseWaitEnd } from '../../../src/renderer/solver/close-wait.ts';
 import type { MoveEndSolve, SlideMove } from '../../../src/renderer/solver/move-end-text.ts';
 
 const H = 3_600_000;
@@ -306,17 +323,18 @@ describe('a switch waiting for the end of the move', () => {
   });
 
   it('says so in Activity, counted on between progress reports', () => {
+    // the choice named as its button is
     expect(switchWaitLine('lessDisk', solve())).toBe(
-      'Switching to keeping only the newest moves at the end of move 179: about 24 min left (1 h 32 min into the move)',
+      'Switching to Use Less Disk (keeping only the newest moves) at the end of move 179: about 24 min left (1 h 32 min into the move)',
     );
     expect(switchWaitLine('lessDisk', solve(), 2 * MIN)).toBe(
-      'Switching to keeping only the newest moves at the end of move 179: about 22 min left (1 h 34 min into the move)',
+      'Switching to Use Less Disk (keeping only the newest moves) at the end of move 179: about 22 min left (1 h 34 min into the move)',
     );
     expect(switchWaitLine('relaxed', solve({ leftMs: null, leftFrom: null }))).toBe(
-      'Switching to the relaxed puzzle, keeping only the newest moves, at the end of move 179 (1 h 32 min into the move); how long it has left is not known yet.',
+      'Switching to Continue as Relaxed (the relaxed puzzle, keeping only the newest moves) at the end of move 179 (1 h 32 min into the move); how long it has left is not known yet.',
     );
     expect(switchWaitLine('lessDisk', solve(null))).toBe(
-      'Switching to keeping only the newest moves at the end of move 179.',
+      'Switching to Use Less Disk (keeping only the newest moves) at the end of move 179.',
     );
     expect(SWITCH_TAG).toBe('solving, switching at move end');
     expect(switchTip(1179)).toBe(
@@ -390,5 +408,150 @@ describe('a switch at its run’s end', () => {
         switchTakes({ state, pausedAtLevelEnd: false }, { waits: false, cutByClose: false }),
       ).toBe(false);
     }
+  });
+});
+
+describe('the run card’s Switch row', () => {
+  const sw = (o: Partial<SwitchShown> = {}): SwitchShown => ({
+    choice: 'lessDisk',
+    waits: true,
+    close: null,
+    ...o,
+  });
+  const closing = (ending: CloseWaitEnd | null): SwitchShown['close'] => ({ ending });
+
+  it('shows while the switch waits for the end of the move, and not otherwise', () => {
+    expect(switchShown(sw(), true)).toBe('lessDisk');
+    expect(switchShown(sw({ choice: 'relaxed' }), true)).toBe('relaxed');
+    // no switch; one that paused at once (it could not wait)
+    expect(switchShown(undefined, true)).toBeNull();
+    expect(switchShown(sw({ waits: false }), true)).toBeNull();
+    // the run stopping (its move ended, a pause or an abort asked) or being aborted
+    expect(switchShown(sw(), false)).toBeNull();
+    // a close holds it: waiting, or over and not done; back once it is taken back
+    expect(switchShown(sw({ close: closing(null) }), true)).toBeNull();
+    expect(switchShown(sw({ close: closing('ended') }), true)).toBeNull();
+    expect(switchShown(sw({ close: closing('now') }), true)).toBeNull();
+    expect(switchShown(sw({ close: closing('takeBack') }), true)).toBe('lessDisk');
+  });
+
+  it('names the choice and the move, short beside Activity, with Change Choice', () => {
+    expect(SWITCH_ROW).toBe('Switch');
+    expect(switchRowText('lessDisk', 52)).toBe('Use Less Disk, when move 52 ends');
+    expect(switchRowText('relaxed', 1052)).toBe('Continue as Relaxed, when move 1,052 ends');
+    expect(CHANGE_CHOICE.label).toBe('Change Choice');
+    // never Activity's line word for word
+    expect(switchWaitLine('lessDisk', solve())).not.toContain(switchRowText('lessDisk', 179));
+  });
+});
+
+describe('Change Choice', () => {
+  // optimized paths keeping every level from both ends, on a board that
+  // fits a grid with the relaxed puzzle: both switches
+  const optimized = run({ optimizedPaths: true });
+  // a full search on such a board: Use Less Disk and Start Over
+  const full = run({});
+
+  it('says what is chosen and when it happens', () => {
+    expect(changeChoiceText('relaxed', solve({ leftMs: 40 * MIN }))).toBe(
+      'The search switches to Continue as Relaxed (the relaxed puzzle, keeping only the newest moves) at the end of move 179 (about 40 min left). Choose again:',
+    );
+    expect(changeChoiceText('lessDisk', solve({ leftMs: 40 * MIN }), 2 * MIN)).toBe(
+      'The search switches to Use Less Disk (keeping only the newest moves) at the end of move 179 (about 38 min left). Choose again:',
+    );
+    expect(changeChoiceText('lessDisk', solve({ leftMs: null, leftFrom: null }))).toBe(
+      'The search switches to Use Less Disk (keeping only the newest moves) at the end of move 179 (how long it has left is not known yet). Choose again:',
+    );
+    expect(changeChoiceText('lessDisk', solve({ leftMs: 500 }))).toBe(
+      'The search switches to Use Less Disk (keeping only the newest moves) at the end of move 179 (it is taking longer than estimated). Choose again:',
+    );
+    expect(changeChoiceText('lessDisk', solve({ made: true, part: 0, cut: false }))).toBe(
+      'The search switches to Use Less Disk (keeping only the newest moves) at the end of move 179 (the move is done). Choose again:',
+    );
+    expect(changeChoiceText('lessDisk', solve(null))).toBe(
+      'The search switches to Use Less Disk (keeping only the newest moves) at the end of move 179. Choose again:',
+    );
+  });
+
+  it('offers the notice’s rows again, the chosen one marked and the default, Keep Searching as Before last', () => {
+    const notice = longSearchButtons({ ...optimized, canWait: true });
+    const rows = changeChoiceButtons(optimized, 'relaxed');
+    expect(rows.map((b) => [b.key, b.label])).toEqual([
+      ['relaxed', 'Continue as Relaxed (chosen)'],
+      ['lessDisk', 'Use Less Disk'],
+      ['keep', 'Keep Searching as Before'],
+    ]);
+    expect(rows.filter((b) => b.default === true).map((b) => b.key)).toEqual(['relaxed']);
+    // the same descriptions and details as the notice's
+    for (const b of rows.slice(0, 2)) {
+      const same = notice.find((x) => x.key === b.key);
+      expect(b.description).toBe(same?.description);
+      expect(b.details).toBe(same?.details);
+    }
+    expect(rows[2]?.description).toBe(
+      'Takes the switch to Continue as Relaxed back. The search keeps running as it is, on past the end of the move, with nothing paused.',
+    );
+    // the other way round
+    const less = changeChoiceButtons(optimized, 'lessDisk');
+    expect(less.map((b) => b.label)).toEqual([
+      'Continue as Relaxed',
+      'Use Less Disk (chosen)',
+      'Keep Searching as Before',
+    ]);
+    expect(less.find((b) => b.default === true)?.key).toBe('lessDisk');
+    // a full search: Start Over where the notice offers it, no Relaxed
+    expect(changeChoiceButtons(full, 'lessDisk').map((b) => b.key)).toEqual([
+      'lessDisk',
+      'startOver',
+      'keep',
+    ]);
+    // the rows say the switch waits for the move's end, as it does, even
+    // where the notice was shown when the run could not wait
+    expect(changeChoiceButtons({ ...optimized, canWait: false }, 'lessDisk')[1]?.tip).toBe(
+      'Keep this choice: the search switches at the end of the move under way',
+    );
+    expect(changeChoiceButtons({ ...optimized, canWait: false }, 'lessDisk')[0]?.tip).toBe(
+      'Finish the move under way, then go on as the relaxed puzzle, keeping only the newest moves',
+    );
+  });
+
+  it('does nothing for the switch chosen or Esc, and says what the others do', () => {
+    expect(changeStep('relaxed', null)).toBe('none');
+    expect(changeStep('relaxed', 'relaxed')).toBe('none');
+    expect(changeStep('lessDisk', 'lessDisk')).toBe('none');
+    expect(changeStep('relaxed', 'lessDisk')).toBe('switch');
+    expect(changeStep('lessDisk', 'relaxed')).toBe('switch');
+    expect(changeStep('lessDisk', 'startOver')).toBe('startOver');
+    expect(changeStep('relaxed', 'keep')).toBe('keep');
+  });
+
+  it('changes the switch in place, with the other switch’s options', () => {
+    const sw: { choice: LongSwitch; options: SolveOptions; run: LongSearchRun } = {
+      choice: 'relaxed',
+      options: longSwitchOptions(optimized, 'relaxed') ?? optimized.options,
+      run: optimized,
+    };
+    const same = sw;
+    expect(changeSwitchTo(sw, 'lessDisk')).toBe(true);
+    expect(sw).toBe(same);
+    expect(sw.choice).toBe('lessDisk');
+    expect(sw.options).toEqual(longSwitchOptions(optimized, 'lessDisk'));
+    expect(sw.options.sliding?.relaxed).not.toBe(true);
+    expect(changeSwitchTo(sw, 'relaxed')).toBe(true);
+    expect(sw.choice).toBe('relaxed');
+    expect(sw.options).toEqual(longSwitchOptions(optimized, 'relaxed'));
+    expect(sw.options.sliding?.relaxed).toBe(true);
+  });
+
+  it('flashes the new choice, or the switch taken back', () => {
+    expect(switchChangedFlash('lessDisk', 52)).toBe(
+      'The search now switches to Use Less Disk (keeping only the newest moves) at the end of move 52',
+    );
+    expect(switchChangedFlash('relaxed', 1052)).toBe(
+      'The search now switches to Continue as Relaxed (the relaxed puzzle, keeping only the newest moves) at the end of move 1,052',
+    );
+    expect(switchTakenBackFlash('lessDisk')).toBe(
+      'The switch to Use Less Disk is taken back: the search goes on as before',
+    );
   });
 });
