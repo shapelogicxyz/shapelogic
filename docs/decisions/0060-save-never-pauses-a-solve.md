@@ -1,7 +1,7 @@
 # 0060: Save never pauses a solve
 
 **Status:** accepted (2026-12-09); built by stage 4 of
-`docs/PLAN_REVIEW/SLIDE-RESUME-PAUSE-PLAN.md` (4.1 to 4.8, Audit S's
+`docs/PLAN_FINISHED/SLIDE-RESUME-PAUSE-PLAN.md` (4.1 to 4.8, Audit S's
 fixes) and step 5.1 (a close's Save). Amends decision 0034's last
 paragraph (a save the user asks for paused the sliding search), 0010's
 "Results" (a puzzle saved while a solve runs had none of it) and 0024's

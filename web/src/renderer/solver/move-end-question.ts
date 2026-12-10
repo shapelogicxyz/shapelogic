@@ -2,7 +2,7 @@
 //
 // The question Pause, a window's close, the app's quit and closing the
 // puzzle for another (New, Open, Import; stage 5 of
-// docs/PLAN_REVIEW/SLIDE-RESUME-PAUSE-PLAN.md) ask while a solve runs, shown with the app's dialogs
+// docs/PLAN_FINISHED/SLIDE-RESUME-PAUSE-PLAN.md) ask while a solve runs, shown with the app's dialogs
 // (shell/dialog.ts): the full question (Now, at the End of the Move,
 // Cancel) or the short form where move-end-text.ts says to ask one, and
 // the question asked again while a pause or a close waits for the end of

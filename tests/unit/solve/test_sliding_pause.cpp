@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // What a pause of the slide search keeps and loses, by the phase of the
-// move under way (docs/PLAN_REVIEW/SLIDE-RESUME-PAUSE-PLAN.md, step 1.1):
+// move under way (docs/PLAN_FINISHED/SLIDE-RESUME-PAUSE-PLAN.md, step 1.1):
 // the facts the Solver's Pause question is to state; and, from step 1.5, a
 // pause as a move's last block is taken, which keeps the move. Each case
 // lands a pause in one phase with the search's own callbacks (onDepth,

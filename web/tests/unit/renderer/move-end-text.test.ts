@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // The words of the question Pause, close and quit ask while a solve runs
-// (solver/move-end-text.ts; docs/PLAN_REVIEW/SLIDE-RESUME-PAUSE-PLAN.md,
+// (solver/move-end-text.ts; docs/PLAN_FINISHED/SLIDE-RESUME-PAUSE-PLAN.md,
 // "The Pause question" and "The close and quit question"): when it is
 // asked, its default, its words per verb, basis and phase, the short form,
 // the question while a pause waits, the waiting line, the flash, the

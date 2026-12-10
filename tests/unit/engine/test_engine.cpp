@@ -574,7 +574,7 @@ TEST_CASE("engine: a stacking solve's events, polled while it runs, paused and c
 // solve.pauseAtLevelEnd asked and taken back between the polls while a
 // sliding run's search makes its levels, the owner's thread calling as the
 // search's threads read the wish
-// (docs/PLAN_REVIEW/SLIDE-RESUME-PAUSE-PLAN.md, step 2.2): taken back, the
+// (docs/PLAN_FINISHED/SLIDE-RESUME-PAUSE-PLAN.md, step 2.2): taken back, the
 // run goes on as if it had never been asked; kept, it pauses at the end of
 // a level and says so. The tray of fifteen with a swap no sliding makes
 // searches on, level after level.
@@ -1246,7 +1246,7 @@ std::ptrdiff_t indexOf(const std::vector<Json>& ms, F&& f) {
 }
 
 // document.save between the polls of an assembly solve
-// (docs/PLAN_REVIEW/SLIDE-RESUME-PAUSE-PLAN.md, steps 4.5 and 4.8): taken,
+// (docs/PLAN_FINISHED/SLIDE-RESUME-PAUSE-PLAN.md, steps 4.5 and 4.8): taken,
 // the run going on, with how the running problem was written; every
 // progress tells how long a save point would take, null or not below 0;
 // with no run, nothing to tell.

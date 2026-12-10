@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // File ▸ Save and Save As while a solve runs
-// (docs/PLAN_REVIEW/SLIDE-RESUME-PAUSE-PLAN.md, "Save during a solve"):
+// (docs/PLAN_FINISHED/SLIDE-RESUME-PAUSE-PLAN.md, "Save during a solve"):
 // a save never pauses a run. A sliding search goes on through the save
 // and past it, the flash names the move the file holds it as of (the
 // status bar's tooltip too, until the search is paused), and the file,

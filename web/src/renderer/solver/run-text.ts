@@ -13,7 +13,7 @@
 // the time into the move counted on between progress reports
 // (`progressAgeMs`, as the Performance Analysis counts its cells on); a
 // stop says what it does to the move under way by its phase
-// (move-end-text.ts' stopping lines, docs/PLAN_REVIEW/SLIDE-RESUME-PAUSE-PLAN.md);
+// (move-end-text.ts' stopping lines, docs/PLAN_FINISHED/SLIDE-RESUME-PAUSE-PLAN.md);
 // an assembly run going to the save point a save asked for says so, never
 // "paused" (save-text.ts' savePointLine).
 

@@ -1,7 +1,7 @@
 # 0061: Saved Search Found
 
 **Status:** accepted (2026-12-10); built by stage 7 of
-`docs/PLAN_REVIEW/SLIDE-RESUME-PAUSE-PLAN.md` (7.1 to 7.5), with the
+`docs/PLAN_FINISHED/SLIDE-RESUME-PAUSE-PLAN.md` (7.1 to 7.5), with the
 words the user chose (the plan's Decided 16). Extends decision 0043 (a
 paused solve is carried on as it ran: its refusal now also covers a solve
 a file left solving); builds on 0055 (the search type apart from its

@@ -3,13 +3,13 @@
 **Not scheduled (2026-12-08).** The user will discuss new plans in a
 separate chat; this plan is a draft to clean up then, and nothing of it is
 built now. The one exception, the fix for a pause on a move's last block
-(this plan's former A.1), moved to docs/PLAN_REVIEW/SLIDE-RESUME-PAUSE-PLAN.md,
+(this plan's former A.1), moved to docs/PLAN_FINISHED/SLIDE-RESUME-PAUSE-PLAN.md,
 step 1.5.
 
 ## Context
 
 Written on 2026-12-08, on main at 2330008, for the user's request after
-reading docs/PLAN_REVIEW/SLIDE-RESUME-PAUSE-PLAN.md's open point on it:
+reading docs/PLAN_FINISHED/SLIDE-RESUME-PAUSE-PLAN.md's open point on it:
 "this is a bigger conversation. Create a plan for it in PLAN_REVIEW with
 all the changes suggested and we will clean it up more later". **This is a
 draft**: every option found is here as its own stage group, with what it
@@ -17,7 +17,7 @@ costs, what it risks and what it saves; the estimates are rough (from
 reading the code, nothing measured or built), and the user and Claude will
 choose and trim before anything is built.
 
-What happens today (docs/PLAN_REVIEW/SLIDE-RESUME-PAUSE-PLAN.md, "Pause
+What happens today (docs/PLAN_FINISHED/SLIDE-RESUME-PAUSE-PLAN.md, "Pause
 cuts the move under way", has the references): a pause during a sliding
 move's expansion, or in its wait for the visited merge, throws that move's
 work away and the move is expanded again at Continue; a pause during the

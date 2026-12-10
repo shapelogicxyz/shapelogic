@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // The words of "Saved Search Found" (decision 0055's Switch era; the
-// user's wording, docs/PLAN_REVIEW/SLIDE-RESUME-PAUSE-PLAN.md, Decided 16):
+// user's wording, docs/PLAN_FINISHED/SLIDE-RESUME-PAUSE-PLAN.md, Decided 16):
 // at Continue on a paused sliding solve whose saved search the Solver
 // tab's options do not name (sliding.resumeAdvice's found:
 // run-questions.ts askContinue), what was found (its type, how deep, the

@@ -2074,7 +2074,7 @@ TEST_CASE("sliding session: a problem another solve works on is refused",
 
 // ---------------------------------------------------------------------------
 // The pause at the end of the move under way (SolveSession::pauseAtLevelEnd;
-// docs/PLAN_REVIEW/SLIDE-RESUME-PAUSE-PLAN.md, step 1.2). What it keeps in
+// docs/PLAN_FINISHED/SLIDE-RESUME-PAUSE-PLAN.md, step 1.2). What it keeps in
 // each phase of a move is in test_sliding_pause.cpp; here, where it is
 // refused, and the searches that are not one search of one start from both
 // ends: the halves of a path, the search from the start alone, a solve of

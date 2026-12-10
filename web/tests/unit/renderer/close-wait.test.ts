@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // A close that waits for the end of the move (solver/close-wait.ts;
-// docs/PLAN_REVIEW/SLIDE-RESUME-PAUSE-PLAN.md step 5.2): which runs it
+// docs/PLAN_FINISHED/SLIDE-RESUME-PAUSE-PLAN.md step 5.2): which runs it
 // waits for and which it pauses at once, a run that cannot wait after all,
 // how the wait ends (every run ended, Close Now, Don't Close), what Don't
 // Close takes back and carries on, and a wait the Pause button's Keep

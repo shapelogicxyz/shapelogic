@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // The Pause question of a sliding solve
-// (docs/PLAN_REVIEW/SLIDE-RESUME-PAUSE-PLAN.md, "The Pause question", "While
+// (docs/PLAN_FINISHED/SLIDE-RESUME-PAUSE-PLAN.md, "The Pause question", "While
 // a pause waits"): Pause on a move that would lose work asks Pause Now or
 // at the End of the Move; Cancel goes on; at the End of the Move waits (the
 // tag, Activity, the status line, the Pause button's tip, the Performance

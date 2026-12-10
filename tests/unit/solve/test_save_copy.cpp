@@ -4,7 +4,7 @@
 // of solve; that a copy is a file state a later Continue carries on to the
 // straight solve's results; and the save a sliding search makes at the end
 // of its level when asked (SolveSession::saveSoon). New cases
-// (docs/PLAN_REVIEW/SLIDE-RESUME-PAUSE-PLAN.md, steps 4.1 and 4.4): the
+// (docs/PLAN_FINISHED/SLIDE-RESUME-PAUSE-PLAN.md, steps 4.1 and 4.4): the
 // original saved a puzzle only while no solve ran.
 #include "../model/model_test_helpers.h"
 #include "../scratch_dir.h"

@@ -14,7 +14,7 @@
 // move under way where the search can (solve.pauseAtLevelEnd, then
 // Continue with the switch's options: nothing is searched again), and
 // pauses at once where it cannot (the move under way searched again);
-// these are its words (docs/PLAN_REVIEW/SLIDE-RESUME-PAUSE-PLAN.md step
+// these are its words (docs/PLAN_FINISHED/SLIDE-RESUME-PAUSE-PLAN.md step
 // 5.4): the flash, the Activity line while it waits, the question Pause
 // asks meanwhile (Pause Now, which drops the switch, or Keep Waiting). What
 // a choice does (the calls; Abort, then Solve) is the workspace's.

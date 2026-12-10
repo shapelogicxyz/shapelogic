@@ -1,7 +1,7 @@
 # 0059: Pause at the end of the move
 
 **Status:** accepted (2026-12-09); built by the stages of
-`docs/PLAN_REVIEW/SLIDE-RESUME-PAUSE-PLAN.md` (1 to 3, 5 and 6, Audit A's
+`docs/PLAN_FINISHED/SLIDE-RESUME-PAUSE-PLAN.md` (1 to 3, 5 and 6, Audit A's
 and Audit B's fixes). Builds on decision
 0034 (the slide search's save point, which the pause at the end of the
 move is), 0030 (the moves' times and the forecast, which the estimate of

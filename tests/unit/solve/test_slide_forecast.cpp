@@ -3,7 +3,7 @@
 // growth of the moves' times and the estimates every five moves, eleven
 // rows from the first multiple of five past the search's depth. And the
 // estimate for the move under way (the Solver's Pause question,
-// docs/PLAN_REVIEW/SLIDE-RESUME-PAUSE-PLAN.md step 1.3): what a pause now
+// docs/PLAN_FINISHED/SLIDE-RESUME-PAUSE-PLAN.md step 1.3): what a pause now
 // would lose and how long the move has left, from made-up counts for each
 // basis.
 #include "shapelogic/solve/slide_forecast.h"

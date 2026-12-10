@@ -10,7 +10,7 @@
 // up (`canceled`). A page that does not take it within CLOSE_TAKEN_MS
 // (hung, or crashed) is asked about natively, so a window can always be
 // closed. A page whose close waits for the end of a sliding move (Close at
-// End of Move, docs/PLAN_REVIEW/SLIDE-RESUME-PAUSE-PLAN.md step 5.2) says so
+// End of Move, docs/PLAN_FINISHED/SLIDE-RESUME-PAUSE-PLAN.md step 5.2) says so
 // (`waits`): its close stays taken, no native question comes, and the page
 // closes the window itself once the move has ended, or gives the close up
 // (Don't Close). A reload of its page ends that close (`navigated`; the

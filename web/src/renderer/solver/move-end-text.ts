@@ -2,7 +2,7 @@
 //
 // The words of the question Pause, closing a window, quitting and closing
 // the puzzle for another (New, Open, Import) ask while a solve runs
-// (docs/PLAN_REVIEW/SLIDE-RESUME-PAUSE-PLAN.md, "The Pause question" and
+// (docs/PLAN_FINISHED/SLIDE-RESUME-PAUSE-PLAN.md, "The Pause question" and
 // "The close and quit question"): whether to ask at all (`askWhen`: Pause
 // skips a move losing a minute or less, the closes always ask), the default (`defaultChoice`: at the end of the move, unless
 // waiting would take far longer than the work it saves), the full

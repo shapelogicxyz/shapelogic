@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // The words of File ▸ Save and Save As made while solves run
-// (docs/PLAN_REVIEW/SLIDE-RESUME-PAUSE-PLAN.md, "Save during a solve"): a
+// (docs/PLAN_FINISHED/SLIDE-RESUME-PAUSE-PLAN.md, "Save during a solve"): a
 // save never pauses a run, and each running problem is written from its
 // save copy (document.save's `solving`, one SavedSolve each), so the flash
 // after it and the status bar's tooltip say what the file holds of each

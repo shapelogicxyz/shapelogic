@@ -1319,7 +1319,7 @@ def pause_continue_and_the_guards(e):
 
 @test
 def assembly_saved_beside_its_run(e):
-    """document.save beside an assembly run (docs/PLAN_REVIEW/SLIDE-RESUME-PAUSE-PLAN.md,
+    """document.save beside an assembly run (docs/PLAN_FINISHED/SLIDE-RESUME-PAUSE-PLAN.md,
     steps 4.5 and 4.8), which it never pauses: the problem as before Solve
     (left) until a save point, the solve as it stands at one (now), then as at
     that save point (savePoint) while the next run goes on; each run's
@@ -2294,7 +2294,7 @@ def check_slide_move(progress):
 
 @test
 def sliding_pause_at_level_end(e):
-    """solve.pauseAtLevelEnd (docs/PLAN_REVIEW/SLIDE-RESUME-PAUSE-PLAN.md,
+    """solve.pauseAtLevelEnd (docs/PLAN_FINISHED/SLIDE-RESUME-PAUSE-PLAN.md,
     stage 2): asked and taken back while a level runs; the run then pauses at
     a level's end, saved, and says so (pausedAtLevelEnd, never atSavePoint);
     solve.pause meanwhile wins; refused with no run, on another grid and
@@ -2460,7 +2460,7 @@ def sliding_pause_at_level_end(e):
 
 @test
 def sliding_saved_while_searching(e):
-    """document.save beside a sliding search (docs/PLAN_REVIEW/SLIDE-RESUME-PAUSE-PLAN.md,
+    """document.save beside a sliding search (docs/PLAN_FINISHED/SLIDE-RESUME-PAUSE-PLAN.md,
     step 4.5): the search goes on, never paused by it, and the file holds the
     solve as of its last finished move (kind move); a rescue copy is written
     beside it too. The file opened in a second engine on the same folder,

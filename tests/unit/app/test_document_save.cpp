@@ -11,7 +11,7 @@
 // 4.7); a file saved beside a sliding run holds the elements a paused
 // solve's file holds (the plan's rule 7: one an earlier version reads); and
 // saves again and again beside runs of each family. Every case saves
-// beside runs ([parallel]). New (docs/PLAN_REVIEW/SLIDE-RESUME-PAUSE-PLAN.md,
+// beside runs ([parallel]). New (docs/PLAN_FINISHED/SLIDE-RESUME-PAUSE-PLAN.md,
 // step 4.3): the original saved a puzzle only while no solve ran.
 #include "../scratch_dir.h"
 #include "../solve/solve_session_test_access.h"

@@ -1056,6 +1056,7 @@ Precision is "about": the page rounds as `counterText` does
 - [x] Stage 7: Resume, rewritten against main (engine, web) — Opus 5.5, high (7.1, 7.3 to 7.5), medium (7.2); open point 1 answered (Decided 16) (done 2026-12-10)
 - [x] Stage 8: decision records, docs, guide — Opus 5.5, medium (done 2026-12-10)
 - [x] Audit B: stages 3, 5, 6, 7 and 8 — Opus 5.5, a fresh agent, `/code-review high` (done 2026-12-10: go with fixes, fixed)
+- [x] The final `just gate` (2026-12-10): every group passed but `test-all release`, whose two timing-bound save tests were made robust in a1a95c9 (Opus 5.5 xhigh; Fable 5.2 was unavailable); the plan moved to `docs/PLAN_FINISHED/`
 
 ## Running the plan: the coordinator
 
@@ -1071,7 +1072,7 @@ for the user's answer to open point 1.
 
 ```
 You are running <step(s)> of the plan
-docs/PLAN_REVIEW/SLIDE-RESUME-PAUSE-PLAN.md, in the git worktree
+docs/PLAN_FINISHED/SLIDE-RESUME-PAUSE-PLAN.md, in the git worktree
 /Users/colin/git/shapelogic/feature_slide-resume-pause (branch
 feature/slide-resume-pause). Use absolute paths into the worktree for every
 command and file.
