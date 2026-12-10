@@ -8,6 +8,7 @@
 /// backwards) and the chain of arrangements turned back into a path.
 
 #include "shapelogic/base/assert.h"
+#include "shapelogic/base/cache_line.h"
 #include "shapelogic/base/int_cast.h"
 #include "shapelogic/grid/voxel.h"
 #include "shapelogic/solve/slide_board.h"
@@ -972,8 +973,10 @@ struct SlideSpace {
   }
 
   // The arrangements key stands for: each loose piece at every stop of its
-  // class. Key itself when no piece is loose.
-  void concretes(Key key, std::vector<Key>& out) const {
+  // class. Key itself when no piece is loose. (Any vector of keys: a
+  // mover's is a CacheLineVector.)
+  template <class Keys>
+  void concretes(Key key, Keys& out) const {
     out.assign(1, key);
     for (unsigned int i = 0; i < n; i++) {
       const int p = posOf(key, i);
@@ -1254,7 +1257,11 @@ struct SlideSpace {
 };
 
 // The moves out of an arrangement. Holds the scratch space for working them
-// out, so each thread has one of its own.
+// out, so each thread has one of its own. Its arrays lie on cache lines of
+// their own; the mover itself (its members are written for every
+// arrangement) does where the threads of a search each have one, which are
+// made in a CacheLineBox. The class has no alignment of its own: a mover is
+// a local variable in many places (base/cache_line.h says why that matters).
 template <class Key>
 class SlideMover {
  public:
@@ -1269,6 +1276,9 @@ class SlideMover {
                                       (2 * space.trayD + 1))
                                 : 0,
                    0) {
+    // (a local variable in many places: see the class's comment)
+    static_assert(alignof(SlideMover) <= alignof(std::max_align_t),
+                  "a mover may be a local variable: no alignment beyond the platform's");
     for (unsigned int i = 0; i < s_.n; i++) {
       seen_[i].assign(s_.t[i].px.size(), 0);
     }
@@ -2278,7 +2288,7 @@ class SlideMover {
   // A fill begins: nothing is seen yet (seen_[i][p] == epoch_).
   void nextEpoch() {
     if (++epoch_ == 0) {
-      for (std::vector<unsigned int>& v : seen_) {
+      for (CacheLineVector<unsigned int>& v : seen_) {
         std::fill(v.begin(), v.end(), 0);
       }
       epoch_ = 1;
@@ -2542,9 +2552,17 @@ class SlideMover {
   }
 
   const SlideSpace<Key>& s_;
-  std::vector<std::uint64_t> occupied_;
-  std::vector<std::uint64_t> others_;
-  std::vector<int> pos_;
+  // Every array below is this thread's scratch, written for each
+  // arrangement, piece and step of a fill: a CacheLineVector, so that it
+  // lies in no cache line another thread's mover writes. As plain vectors
+  // the movers' arrays stood side by side in the allocator's small sizes
+  // (occupied_ and others_ are one word each on a board of up to 64 cells:
+  // eight threads' words in one line), wherever it happened to put them, and
+  // a search with ten threads ran up to a quarter slower for it, in some
+  // runs and builds and not in others. A new array here is one as well.
+  CacheLineVector<std::uint64_t> occupied_;
+  CacheLineVector<std::uint64_t> others_;
+  CacheLineVector<int> pos_;
   // The move being told, for emitted and (packed keys) undoable: a piece
   // alone to a position, or a group, whose arrangement is next_ (packed
   // keys only: pos_ with the group's pieces at the shift being told, where
@@ -2552,28 +2570,28 @@ class SlideMover {
   unsigned int movedPiece_ = 0;
   int movedRow_ = 0;
   bool groupMove_ = false;
-  std::vector<int> next_;
+  CacheLineVector<int> next_;
   std::array<int, 64> moved_{};
   // What a lifted piece leaves for put (SlideSpace::lift).
   typename SlideSpace<Key>::Lifted lifted_;
   std::array<int, 64> backPos_{};
   // Positions this flood fill has reached: seen_[i][p] == epoch_.
-  std::vector<std::vector<unsigned int>> seen_;
+  CacheLineVector<CacheLineVector<unsigned int>> seen_;
   unsigned int epoch_ = 0;
-  std::vector<int> fill_;
+  CacheLineVector<int> fill_;
   // The same for the shifts of a nested group, (dx, dy, dz) from -tray to
   // +tray.
-  std::vector<unsigned int> shiftSeen_;
+  CacheLineVector<unsigned int> shiftSeen_;
   unsigned int shiftEpoch_ = 0;
   // relaxedGroup: the shifts told, as shiftSeen_ has those reached.
-  std::vector<unsigned int> shiftTold_;
+  CacheLineVector<unsigned int> shiftTold_;
   unsigned int toldEpoch_ = 0;
   // relaxedGroup's first flood, against the cells every stop of the loose
   // pieces covers (unplaced_): whether it came to a shift where the group
   // fits and its pieces may stop but the model tells no arrangement.
   bool unplaced_ = false;
   bool untold_ = false;
-  std::vector<SlideShift> shiftQueue_;
+  CacheLineVector<SlideShift> shiftQueue_;
   // The group move being reported.
   unsigned int lastOuter_ = 0;
   std::uint64_t lastGroup_ = 0;
@@ -2582,34 +2600,34 @@ class SlideMover {
   // expandLoose: the loose pieces of the arrangement; for each, the cells
   // it covers at some of its stops but not at all (soft_), those of all of
   // them together, and every cell a loose piece may cover.
-  std::vector<unsigned int> looseList_;
-  std::vector<std::uint64_t> soft_;
-  std::vector<std::uint64_t> softAll_;
-  std::vector<std::uint64_t> softOthers_;
-  std::vector<std::uint64_t> looseAll_;
+  CacheLineVector<unsigned int> looseList_;
+  CacheLineVector<std::uint64_t> soft_;
+  CacheLineVector<std::uint64_t> softAll_;
+  CacheLineVector<std::uint64_t> softOthers_;
+  CacheLineVector<std::uint64_t> looseAll_;
   // The loose pieces a mover could touch (setDependent): how many stops
   // each has, and how far apart its stops are in the numbering of the
   // places; the cells blocked with them at one place.
-  std::vector<unsigned int> dep_;
-  std::vector<std::size_t> depSize_;
-  std::vector<std::size_t> depStride_;
-  std::vector<unsigned char> depFree_;
+  CacheLineVector<unsigned int> dep_;
+  CacheLineVector<std::size_t> depSize_;
+  CacheLineVector<std::size_t> depStride_;
+  CacheLineVector<unsigned char> depFree_;
   std::size_t places_ = 1;
-  std::vector<std::uint64_t> blocked_;
+  CacheLineVector<std::uint64_t> blocked_;
   // The stops the mover reaches: at which places (a byte a stop and
   // place), at how many, and in the order first reached. The same for a
   // class reached whole, and a row to work in.
-  std::vector<unsigned char> reachedAt_;
-  std::vector<unsigned int> reachCount_;
-  std::vector<int> reachOrder_;
-  std::vector<unsigned char> classDone_;
-  std::vector<unsigned char> classRows_;
-  std::vector<unsigned char> rowLeft_;
+  CacheLineVector<unsigned char> reachedAt_;
+  CacheLineVector<unsigned int> reachCount_;
+  CacheLineVector<int> reachOrder_;
+  CacheLineVector<unsigned char> classDone_;
+  CacheLineVector<unsigned char> classRows_;
+  CacheLineVector<unsigned char> rowLeft_;
   // How many stops of each class a mover reaches (emitSolo).
-  std::vector<unsigned int> classCount_;
-  std::vector<GroupStop> groupStops_;
-  std::vector<GroupStop> groupAll_;
-  std::vector<Key> concretes_;
+  CacheLineVector<unsigned int> classCount_;
+  CacheLineVector<GroupStop> groupStops_;
+  CacheLineVector<GroupStop> groupAll_;
+  CacheLineVector<Key> concretes_;
 };
 
 // The model of a search's board over its tables, or why it has none.

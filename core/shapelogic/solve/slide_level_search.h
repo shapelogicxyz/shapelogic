@@ -11,6 +11,7 @@
 /// at its end.
 
 #include "shapelogic/base/assert.h"
+#include "shapelogic/base/cache_line.h"
 #include "shapelogic/base/fnv1a.h"
 #include "shapelogic/base/log_line.h"
 #include "shapelogic/base/save_cadence.h"
@@ -298,7 +299,7 @@ class LevelSearch {
     threads_ = std::max(
         1U, search_.threads != 0 ? std::min(search_.threads, pool_->cores()) : pool_->cores());
     for (unsigned int i = 0; i <= threads_; i++) {
-      movers_.push_back(std::make_unique<SlideMover<Key>>(s_));
+      movers_.push_back(CacheLineBox<SlideMover<Key>>::make(s_));
     }
     search_.memoryStates = std::max<std::uint64_t>(store_.budget() / (kLevelStateKeys * sizeof(Key)), 1);
     search_.depth = 0;
@@ -306,7 +307,9 @@ class LevelSearch {
     search_.oneWayRepeats = 0;
     search_.levelInterval = 1;
     search_.saved = false;
+    search_.savedAsStopped = false;
     search_.resumed = false;
+    search_.levelCut = false;
     search_.savedUnread = false;
     search_.convertedFiles = 0;
     search_.unconvertedFiles = 0;
@@ -364,6 +367,9 @@ class LevelSearch {
     if (search_.phase != nullptr) {
       search_.phase->end();
     }
+    if (search_.moveTell != nullptr) {
+      search_.moveTell->searching(false);
+    }
     // the copies done are the levels' files from here on, the rest dropped
     offloadFinish(end == SlideOutcome::Stopped && search_.stop.kind() == StopKind::Abort);
     search_.outcome = end;
@@ -399,6 +405,7 @@ class LevelSearch {
     bool asLastSaved = false;
     if (save && saveState(stopped ? search_.stopProgress : nullptr)) {
       search_.saved = true;
+      search_.savedAsStopped = true;
       folder_.keep = true;
       offloadUnlink();
       // the files stay: the sets must not delete them as they go
@@ -1947,6 +1954,14 @@ class LevelSearch {
     }
   }
 
+  // A save asked for the next level's end (SlideSearch::saveSoon) is taken:
+  // whether one was asked for. The state saved at a level's end from here
+  // on is the answer, whichever of the saves there writes it.
+  bool takeSaveSoon() const {
+    return search_.saveSoon != nullptr &&
+           search_.saveSoon->exchange(false, std::memory_order_acq_rel);
+  }
+
   // A level cut short is searched again when the search is carried on: its
   // arrangements are not counted, here or in the progress.
   void uncount(std::uint64_t before) {
@@ -2001,7 +2016,9 @@ class LevelSearch {
   // `backward` (the goal end's, with nested slides); `extra` runs on one
   // thread first (the merge of the level that left memory into the visited
   // sets). A stop halts it when `mayStop`; without, an abort alone does
-  // (the trace across thinned levels: a pause lets the path be given).
+  // (the trace across thinned levels: a pause lets the path be given). A
+  // pause heard once every block of the level's last pass is taken does
+  // not halt it (see lastPass).
   //
   // With `range` (a pass of a level made in parts) only what the moves
   // reach in that range of the keys is kept. The arrangements expanded
@@ -2020,11 +2037,11 @@ class LevelSearch {
     }
     const std::uint64_t cap =
         std::max<std::uint64_t>(kPiece * sizeof(Key), store_.budget() / 2 / (threads_ + 1));
-    std::vector<std::unique_ptr<RunBuilder<Key>>> back;
-    std::vector<std::unique_ptr<RunBuilder<Key>>> oneWay;
+    std::vector<std::unique_ptr<CacheLineBox<RunBuilder<Key>>>> back;
+    std::vector<std::unique_ptr<CacheLineBox<RunBuilder<Key>>>> oneWay;
     for (unsigned int i = 0; i <= threads_; i++) {
-      back.push_back(std::make_unique<RunBuilder<Key>>(store_, cap));
-      oneWay.push_back(std::make_unique<RunBuilder<Key>>(store_, cap));
+      back.push_back(CacheLineBox<RunBuilder<Key>>::make(store_, cap));
+      oneWay.push_back(CacheLineBox<RunBuilder<Key>>::make(store_, cap));
     }
     std::atomic<std::size_t> nextBlock{0};
     std::atomic<bool> hit{false};
@@ -2033,13 +2050,31 @@ class LevelSearch {
     const bool withExtra = static_cast<bool>(extra);
     // With the merge into the visited sets beside it: once the other
     // threads have expanded everything, the move waits for that merge,
-    // visiting nothing, which is told (Visited).
+    // visiting nothing, which is told (Visited). Told by the thread that
+    // expands the last block, by the blocks done: the pool may lend fewer
+    // threads than asked for (with as many threads as the pool has, as a
+    // solve runs it, one fewer), so the threads cannot be counted down.
     std::atomic<bool> extraRunning{withExtra};
-    std::atomic<unsigned int> expanding{threads_};
+    std::atomic<std::size_t> blocksDone{0};
+    // The stop is looked at before each grab of blocks: heard while a block
+    // is left to take, it halts the expansion. A pause heard once none is
+    // left, in the level's last pass (a level made at once, or the pass
+    // whose range reaches the top of the keys), does not: the blocks taken
+    // are expanded by the threads that took them, every thread flushes, and
+    // the level goes on to its merges as any expanded level does (the merge
+    // into the visited sets beside it, still under way, hears the pause and
+    // cuts it there: the visited wait). Halting then would throw the whole
+    // expansion away with nothing left of it to do. An earlier pass halts:
+    // the next would hear the pause, so the level is cut either way. An
+    // abort halts it wherever it is.
+    const bool lastPass = range == nullptr || !range->hasHi;
     pool_->run(threads_ + (withExtra ? 1 : 0), [&](unsigned int th) {
       if (th == 0 && withExtra) {
         switch (extra()) {
           case VisitedEnd::Whole:
+            if (move_ != nullptr) {
+              move_->visitedMerged();
+            }
             break;
           case VisitedEnd::Stopped:
             // as a stop the expanding threads hear: the level is cut short
@@ -2052,9 +2087,16 @@ class LevelSearch {
         }
         extraRunning.store(false);
       }
-      RunBuilder<Key>& b = *back[th];
-      RunBuilder<Key>& o = *oneWay[th];
-      SlideMover<Key>& mover = *movers_[th];
+      RunBuilder<Key>& b = back[th]->value;
+      RunBuilder<Key>& o = oneWay[th]->value;
+      SlideMover<Key>& mover = movers_[th]->value;
+      // (of a move told: this thread expands from here on, and the time it
+      // writes its runs in is told apart from the time it expands in)
+      if (SlideMoveTell* const told = move_; told != nullptr) {
+        told->joined();
+        b.onWrite = [told](bool on) { told->writing(on); };
+        o.onWrite = b.onWrite;
+      }
       typename Set::Reader reader(cur);
       std::vector<Key> keys;
       bool localFail = false;
@@ -2075,11 +2117,20 @@ class LevelSearch {
       const std::size_t blocks = cur.blocks();
       while (!hit.load(std::memory_order_relaxed) && !halt.load(std::memory_order_relaxed) &&
              !failed.load(std::memory_order_relaxed)) {
+        if ((mayStop ? search_.stop.stopRequested() : aborted()) &&
+            (!lastPass || nextBlock.load() < blocks || aborted())) {
+          halt.store(true);
+          break;
+        }
         const std::size_t b0 = nextBlock.fetch_add(kBlocksPerGrab);
         if (b0 >= blocks) {
           break;
         }
         const std::size_t b1 = std::min(b0 + kBlocksPerGrab, blocks);
+        if (b1 == blocks && move_ != nullptr) {
+          // no block is left to take: a pause no longer halts the last pass
+          move_->tookLast();
+        }
         std::uint64_t n = 0;
         for (std::size_t blk = b0; blk < b1; blk++) {
           if (!reader.block(blk, keys)) {
@@ -2096,6 +2147,9 @@ class LevelSearch {
                 failed.store(true);
               } else {
                 hit.store(true);
+                if (move_ != nullptr) {
+                  move_->hitGoal();
+                }
               }
               break;
             }
@@ -2113,18 +2167,28 @@ class LevelSearch {
         } else if (passTell != nullptr) {
           passTell->done.fetch_add(n, std::memory_order_relaxed);
         }
-        if (mayStop ? search_.stop.stopRequested() : aborted()) {
-          halt.store(true);
+        if (move_ != nullptr) {
+          move_->count(n);
+        }
+        // the grab whole, and with it every block of the level expanded:
+        // what is left of the expansion is the merge beside it, if any
+        if (!hit.load(std::memory_order_relaxed) && !failed.load(std::memory_order_relaxed) &&
+            blocksDone.fetch_add(b1 - b0) + (b1 - b0) == blocks) {
+          if (move_ != nullptr) {
+            move_->expanded();
+          }
+          if (extraRunning.load() && search_.phase != nullptr && !halt.load()) {
+            search_.phase->begin(SlidePhase::Visited, 0);
+          }
+        }
+        if (search_.onGrab) {
+          search_.onGrab(b1, blocks);
         }
       }
       if (!hit.load() && !halt.load() && !failed.load()) {
         if (!b.finishAll() || !o.finishAll()) {
           failed.store(true);
         }
-      }
-      if (withExtra && th != 0 && expanding.fetch_sub(1) == 1 && extraRunning.load() &&
-          search_.phase != nullptr && !hit.load() && !halt.load() && !failed.load()) {
-        search_.phase->begin(SlidePhase::Visited, 0);
       }
     });
     e.hit = hit.load();
@@ -2134,10 +2198,10 @@ class LevelSearch {
       return e;
     }
     for (unsigned int i = 0; i <= threads_; i++) {
-      for (SetPtr<Key>& r : back[i]->runs) {
+      for (SetPtr<Key>& r : back[i]->value.runs) {
         e.runs.push_back(std::move(r));
       }
-      for (SetPtr<Key>& r : oneWay[i]->runs) {
+      for (SetPtr<Key>& r : oneWay[i]->value.runs) {
         e.oneWay.push_back(std::move(r));
       }
     }
@@ -2205,7 +2269,8 @@ class LevelSearch {
   // are the level's, in order, joined at the end as the parts of one merge
   // are. A stop heard while a pass expands cuts the whole level short, the
   // passes done with it (a level cut short is made again from its first
-  // pass when the search is carried on). The arrangements expanded are
+  // pass when the search is carried on), but for a pause heard once every
+  // block of the last pass is taken (expand). The arrangements expanded are
   // counted once, in the first pass, which also checks every move for the
   // goal; `extra` runs beside the first.
   //
@@ -2257,6 +2322,9 @@ class LevelSearch {
         range.hasHi = true;
         range.hi = cuts[pass];
       }
+      if (move_ != nullptr) {
+        move_->pass(pass + 1, passes);
+      }
       if (passes > 1 && search_.onPart) {
         search_.onPart(pass, passes);
       }
@@ -2288,6 +2356,9 @@ class LevelSearch {
         } else {
           tell->total.fetch_add(keysOf(runs) + oneWayKeys, std::memory_order_relaxed);
         }
+      }
+      if (move_ != nullptr) {
+        move_->merging();
       }
       if (!e.oneWay.empty()) {
         // The arrangements reached only by moves that cannot be made
@@ -2379,6 +2450,9 @@ class LevelSearch {
       if (passes > 1) {
         passSizes += (pass == 0 ? "" : ", ") + std::to_string(m.produced);
       }
+      if (move_ != nullptr) {
+        move_->passDone();
+      }
     }
     met = first;
     // how evenly the cuts fell: a pass's share of the level is its share of
@@ -2430,14 +2504,14 @@ class LevelSearch {
     }
     const std::uint64_t cap =
         std::max<std::uint64_t>(kPiece * sizeof(Key), store_.budget() / 2 / (threads_ + 1));
-    std::vector<std::unique_ptr<RunBuilder<Key>>> drop;
+    std::vector<std::unique_ptr<CacheLineBox<RunBuilder<Key>>>> drop;
     for (unsigned int i = 0; i <= threads_; i++) {
-      drop.push_back(std::make_unique<RunBuilder<Key>>(store_, cap));
+      drop.push_back(CacheLineBox<RunBuilder<Key>>::make(store_, cap));
     }
     std::atomic<std::size_t> nextBlock{0};
     std::atomic<bool> failed{false};
     pool_->run(threads_, [&](unsigned int th) {
-      RunBuilder<Key>& out = *drop[th];
+      RunBuilder<Key>& out = drop[th]->value;
       std::vector<std::unique_ptr<typename Set::Reader>> readers;
       readers.reserve(in.size());
       for (const SetPtr<Key>& set : in) {
@@ -2517,7 +2591,7 @@ class LevelSearch {
     }
     Merge<Key> covered;
     for (unsigned int i = 0; i <= threads_; i++) {
-      for (SetPtr<Key>& r : drop[i]->runs) {
+      for (SetPtr<Key>& r : drop[i]->value.runs) {
         covered.inputs.push_back(std::move(r));
       }
     }
@@ -3155,6 +3229,7 @@ class LevelSearch {
           return false;
         }
         saves.saved(saveBegan);
+        (void)takeSaveSoon();
       }
       if (!isShort()) {
         break;
@@ -3656,6 +3731,11 @@ class LevelSearch {
     if (search_.depthProgress != nullptr) {
       search_.depthProgress->store(depthNow(), std::memory_order_relaxed);
     }
+    // the moves are told from here on (SlideMoveTell), with the depth; the
+    // same search carried on where it stood is told as it was
+    if (search_.moveTell != nullptr) {
+      search_.moveTell->searching(true, depthNow(), searchKey_);
+    }
     if (search_.onDepth) {
       search_.onDepth(depthNow());
     }
@@ -3775,12 +3855,29 @@ class LevelSearch {
       (void)store_.takePeakDisk();
       const std::uint64_t diskBefore = store_.used().second;
       unsigned int madeIn = 1;
+      // the move under way, told as it is made (step and expand tell its
+      // passes through move_; the trace's steps are no moves, and tell none)
+      if (search_.moveTell != nullptr) {
+        search_.moveTell->begin(&side == &bwd_ ? 1 : 0, side.cur->size(),
+                                static_cast<bool>(extra));
+      }
+      move_ = search_.moveTell;
       const StepEnd end =
           step(side, bidirectional_ ? other.cur : nullptr, !bidirectional_, true, extra, parts,
                next, met, oneWayReached, oneWayNew, edgeRepeats, &madeIn,
                first ? &look : nullptr, first ? &found : nullptr);
+      move_ = nullptr;
       if (search_.partsTell != nullptr) {
         search_.partsTell->end();
+      }
+      // (a move that did not come whole is under way no longer; one that
+      // reached the goal goes on with the pass for it)
+      if (search_.moveTell != nullptr && end != StepEnd::Next) {
+        if (end == StepEnd::Hit) {
+          search_.moveTell->goal();
+        } else {
+          search_.moveTell->none();
+        }
       }
       // (the levels looked in are held here no longer: those that go now,
       // the wall's and the one that leaves the window, free their room)
@@ -3797,15 +3894,21 @@ class LevelSearch {
       }
       if (end == StepEnd::Stopped) {
         uncount(visitedBefore);
+        search_.levelCut = true;
         return SlideOutcome::Stopped;
       }
       if (end == StepEnd::Hit) {
-        switch (goalFound(chain)) {
+        const GoalEnd goal = goalFound(chain);
+        if (search_.moveTell != nullptr) {
+          search_.moveTell->none();
+        }
+        switch (goal) {
           case GoalEnd::Found:
             return SlideOutcome::Found;
           case GoalEnd::Stopped:
             // as a stop while it was expanded: the level is expanded again
             uncount(visitedBefore);
+            search_.levelCut = true;
             return SlideOutcome::Stopped;
           case GoalEnd::Failed:
             break;
@@ -3859,6 +3962,10 @@ class LevelSearch {
         }
         search_.wallRepeats.push_back(found);
         tellLog(LogLevel::Info, wallText(found));
+      }
+      // the level is whole: its split of its time is its end's from here on
+      if (search_.moveTell != nullptr) {
+        search_.moveTell->whole();
       }
       if (search_.depthProgress != nullptr) {
         search_.depthProgress->store(depthNow(), std::memory_order_relaxed);
@@ -3919,6 +4026,7 @@ class LevelSearch {
           return saveFailed();
         }
         saves.saved(saveBegan);
+        (void)takeSaveSoon();
       }
       // (no state names the wall now: its files go)
       wallGone.clear();
@@ -3974,8 +4082,11 @@ class LevelSearch {
           // The levels thinned out are files the last save names, which
           // stay until the next (pin): saved again now, so that the room
           // they take is there for the level to come.
-          if (!pinned_.empty() && !saveState(nullptr, true)) {
-            return saveFailed();
+          if (!pinned_.empty()) {
+            if (!saveState(nullptr, true)) {
+              return saveFailed();
+            }
+            (void)takeSaveSoon();
           }
           used = store_.used();
         }
@@ -4211,21 +4322,38 @@ class LevelSearch {
       // A save point asked for: here, with a level just done and none
       // begun, the search stops and is saved (run) without redoing
       // anything when it is carried on. Only after a level of this run, so
-      // that a run always gets further than it began.
-      if (folder_.hasBase() && search_.savePoint.stopRequested()) {
-        return SlideOutcome::Stopped;
+      // that a run always gets further than it began. Whoever may ask for
+      // it is told first (onLevelEnd): a stop wished for the end of the
+      // level under way is asked for only now, having been free to be taken
+      // back until here.
+      if (folder_.hasBase()) {
+        if (search_.onLevelEnd) {
+          search_.onLevelEnd();
+        }
+        if (search_.savePoint.stopRequested()) {
+          return SlideOutcome::Stopped;
+        }
+      }
+      // (the search goes on: what is told from here is the next move)
+      if (search_.moveTell != nullptr) {
+        search_.moveTell->pastEnd();
       }
       if (atMaxDepth()) {
         return SlideOutcome::Stopped;
       }
 
-      // An autosave, so a crash loses no more than this.
-      if (search_.autosave && folder_.hasBase() && (search_.autosaveEveryLevel || saves.due())) {
-        const auto saveBegan = SaveCadence::Clock::now();
-        if (!saveState(nullptr, true)) {
-          return saveFailed();
+      // An autosave, so a crash loses no more than this; or the save a
+      // puzzle file saved meanwhile asked for (SlideSearch::saveSoon),
+      // which does not wait for the autosave's time.
+      if (search_.autosave && folder_.hasBase()) {
+        const bool asked = takeSaveSoon();
+        if (search_.autosaveEveryLevel || asked || saves.due()) {
+          const auto saveBegan = SaveCadence::Clock::now();
+          if (!saveState(nullptr, true)) {
+            return saveFailed();
+          }
+          saves.saved(saveBegan);
         }
-        saves.saved(saveBegan);
       }
     }
   }
@@ -4284,7 +4412,7 @@ class LevelSearch {
       readFailed();
       return false;
     }
-    SlideMover<Key>& mover = *movers_[0];
+    SlideMover<Key>& mover = movers_[0]->value;
     std::vector<Key> cand;
     mover.moves(x, [&](Key raw, bool oneWay) {
       if (!oneWay || s_.loose || towardGoal) {
@@ -4336,7 +4464,7 @@ class LevelSearch {
     std::atomic<std::size_t> nextBlock{0};
     const std::size_t blocks = before->blocks();
     pool_->run(threads_, [&](unsigned int th) {
-      SlideMover<Key>& m = *movers_[th];
+      SlideMover<Key>& m = movers_[th]->value;
       typename Set::Reader r(*before);
       std::vector<Key> keys;
       for (;;) {
@@ -4511,7 +4639,7 @@ class LevelSearch {
     std::atomic<std::size_t> nextBlock{0};
     const std::size_t blocks = level.blocks();
     pool_->run(threads_, [&](unsigned int th) {
-      SlideMover<Key>& m = *movers_[th];
+      SlideMover<Key>& m = movers_[th]->value;
       typename Set::Reader r(level);
       std::vector<Key> keys;
       for (;;) {
@@ -4565,7 +4693,7 @@ class LevelSearch {
     const Key from = *best;
     // the goal it moves to: the first, in the order its moves are tried
     Key goalKey = 0;
-    const bool reaches = movers_[0]->moves(from, [&](Key raw, bool) {
+    const bool reaches = movers_[0]->value.moves(from, [&](Key raw, bool) {
       const Key canon = s_.canon(raw);
       if (!s_.isGoal(canon)) {
         return false;
@@ -4613,9 +4741,12 @@ class LevelSearch {
   std::unique_ptr<ThreadPool> ownPool_;
   ThreadPool* pool_ = nullptr;
   unsigned int threads_ = 1;
+  // The tell of the move under way while the main loop's step makes it
+  // (SlideSearch::moveTell); null in any other step.
+  SlideMoveTell* move_ = nullptr;
   // One mover per thread, and one more for the thread that merges the
   // visited sets while the others expand.
-  std::vector<std::unique_ptr<SlideMover<Key>>> movers_;
+  std::vector<std::unique_ptr<CacheLineBox<SlideMover<Key>>>> movers_;
   std::optional<Key> goal_;
   Side fwd_;
   Side bwd_;
@@ -5428,15 +5559,15 @@ Result<RecodedLevel> recodeLevel(const SlideSpace<From>& from, const SlideSpace<
   SetStore<To> store(runs, budget, 0, nullptr, options);
   const std::uint64_t cap =
       std::max<std::uint64_t>(kPiece * sizeof(To), budget / 2 / (threads + 1));
-  std::vector<std::unique_ptr<RunBuilder<To>>> builders;
+  std::vector<std::unique_ptr<CacheLineBox<RunBuilder<To>>>> builders;
   for (unsigned int i = 0; i <= threads; i++) {
-    builders.push_back(std::make_unique<RunBuilder<To>>(store, cap));
+    builders.push_back(CacheLineBox<RunBuilder<To>>::make(store, cap));
   }
   std::atomic<std::size_t> nextBlock{0};
   std::atomic<bool> failed{false};
   std::atomic<bool> unknown{false};
   pool.run(threads, [&](unsigned int th) {
-    RunBuilder<To>& b = *builders[th];
+    RunBuilder<To>& b = builders[th]->value;
     typename levels::KeySet<From>::Reader reader(source);
     std::vector<From> keys;
     std::array<int, CellModel::kMaxPieces> rows{};
@@ -5493,9 +5624,9 @@ Result<RecodedLevel> recodeLevel(const SlideSpace<From>& from, const SlideSpace<
                                                    : store.error);
   }
   Merge<To> m;
-  for (const std::unique_ptr<RunBuilder<To>>& b : builders) {
-    m.inputs.insert(m.inputs.end(), b->runs.begin(), b->runs.end());
-    b->runs.clear();
+  for (const std::unique_ptr<CacheLineBox<RunBuilder<To>>>& b : builders) {
+    m.inputs.insert(m.inputs.end(), b->value.runs.begin(), b->value.runs.end());
+    b->value.runs.clear();
   }
   m.kept = true;
   // (a pause ends it as an abort does: nothing made here is kept by a stop)
@@ -6496,10 +6627,13 @@ Tabled tableSearch(const SlideBoard& b, const TableForm& form, bool savedOnly,
 
 // What tableSearch would do with the same arguments, nothing searched:
 // Searched where it would search (with `savedOnly`, carry a saved search
-// on).
+// on). With `savedOnly` and `folder` given, the folder of the saved search
+// found is told where it is the search's own or the one that keeps every
+// level it would be made from (left as it is where a linked one is found:
+// those are only looked for with windowFromSaved).
 template <class Key>
 Tabled tableProbe(const SlideBoard& b, const TableForm& form, bool savedOnly,
-                  const SlideSearch& search) {
+                  const SlideSearch& search, std::string* folder = nullptr) {
   NamedSpace<Key> named;
   if (const std::optional<Tabled> no = nameSpace(b, form, named)) {
     return *no;
@@ -6511,6 +6645,9 @@ Tabled tableProbe(const SlideBoard& b, const TableForm& form, bool savedOnly,
   if (savedOnly && !relaxedAtGoal(named.space)) {
     const FromSaved saved = savedForWindow(b, named, search, fullKey);
     if (saved == FromSaved::Full) {
+      if (folder != nullptr) {
+        *folder = SearchFolder(search.workDir, fullKey).place().string();
+      }
       return Tabled::Searched;
     }
     if constexpr (std::is_same_v<Key, std::uint64_t>) {
@@ -6537,9 +6674,14 @@ Tabled tableProbe(const SlideBoard& b, const TableForm& form, bool savedOnly,
   }
   // (where the relaxed puzzle's start is its goal its search is over at once,
   // whatever is saved: relaxedAtGoal)
-  if (savedOnly && !relaxedAtGoal(named.space) &&
-      !SearchFolder(search.workDir, named.name).exists()) {
-    return Tabled::NoFit;
+  if (savedOnly && !relaxedAtGoal(named.space)) {
+    const SearchFolder own(search.workDir, named.name);
+    if (!own.exists()) {
+      return Tabled::NoFit;
+    }
+    if (folder != nullptr) {
+      *folder = own.place().string();
+    }
   }
   return Tabled::Searched;
 }
@@ -6775,7 +6917,7 @@ using Key128 = BigKey<2>;
 extern template Tabled tableSearch<std::uint64_t>(const SlideBoard&, const TableForm&, bool,
                                             SlideSearch&, std::vector<SlideState>&);
 extern template Tabled tableProbe<std::uint64_t>(const SlideBoard&, const TableForm&, bool,
-                                           const SlideSearch&);
+                                           const SlideSearch&, std::string*);
 extern template Tabled tableCarry<std::uint64_t>(const SlideBoard&, const TableForm&, bool,
                                            const SlideSearch&, SlideCarryPlan&);
 extern template std::optional<Tabled> nameSpace<std::uint64_t>(const SlideBoard&, const TableForm&,
@@ -6783,7 +6925,7 @@ extern template std::optional<Tabled> nameSpace<std::uint64_t>(const SlideBoard&
 extern template Tabled tableSearch<Key128>(const SlideBoard&, const TableForm&, bool,
                                             SlideSearch&, std::vector<SlideState>&);
 extern template Tabled tableProbe<Key128>(const SlideBoard&, const TableForm&, bool,
-                                           const SlideSearch&);
+                                           const SlideSearch&, std::string*);
 extern template Tabled tableCarry<Key128>(const SlideBoard&, const TableForm&, bool,
                                            const SlideSearch&, SlideCarryPlan&);
 extern template std::optional<Tabled> nameSpace<Key128>(const SlideBoard&, const TableForm&,
@@ -6791,7 +6933,7 @@ extern template std::optional<Tabled> nameSpace<Key128>(const SlideBoard&, const
 extern template Tabled tableSearch<BigKey<3>>(const SlideBoard&, const TableForm&, bool,
                                             SlideSearch&, std::vector<SlideState>&);
 extern template Tabled tableProbe<BigKey<3>>(const SlideBoard&, const TableForm&, bool,
-                                           const SlideSearch&);
+                                           const SlideSearch&, std::string*);
 extern template Tabled tableCarry<BigKey<3>>(const SlideBoard&, const TableForm&, bool,
                                            const SlideSearch&, SlideCarryPlan&);
 extern template std::optional<Tabled> nameSpace<BigKey<3>>(const SlideBoard&, const TableForm&,
@@ -6799,7 +6941,7 @@ extern template std::optional<Tabled> nameSpace<BigKey<3>>(const SlideBoard&, co
 extern template Tabled tableSearch<BigKey<4>>(const SlideBoard&, const TableForm&, bool,
                                             SlideSearch&, std::vector<SlideState>&);
 extern template Tabled tableProbe<BigKey<4>>(const SlideBoard&, const TableForm&, bool,
-                                           const SlideSearch&);
+                                           const SlideSearch&, std::string*);
 extern template Tabled tableCarry<BigKey<4>>(const SlideBoard&, const TableForm&, bool,
                                            const SlideSearch&, SlideCarryPlan&);
 extern template std::optional<Tabled> nameSpace<BigKey<4>>(const SlideBoard&, const TableForm&,
@@ -6807,7 +6949,7 @@ extern template std::optional<Tabled> nameSpace<BigKey<4>>(const SlideBoard&, co
 extern template Tabled tableSearch<BigKey<8>>(const SlideBoard&, const TableForm&, bool,
                                             SlideSearch&, std::vector<SlideState>&);
 extern template Tabled tableProbe<BigKey<8>>(const SlideBoard&, const TableForm&, bool,
-                                           const SlideSearch&);
+                                           const SlideSearch&, std::string*);
 extern template Tabled tableCarry<BigKey<8>>(const SlideBoard&, const TableForm&, bool,
                                            const SlideSearch&, SlideCarryPlan&);
 extern template std::optional<Tabled> nameSpace<BigKey<8>>(const SlideBoard&, const TableForm&,

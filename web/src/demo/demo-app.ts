@@ -112,6 +112,7 @@ export function demoApp(version: string): DemoApp {
     closeWindow: nothing,
     closeTaken: nothing,
     closeCanceled: nothing,
+    closeWaits: nothing,
     // the demo's engine runs in the page: nothing to start again or diagnose
     ready: nothing,
     retryEngine: nothing,

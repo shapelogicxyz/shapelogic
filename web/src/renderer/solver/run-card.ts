@@ -64,6 +64,8 @@ import {
   stackingSolverLabel,
 } from './settings.ts';
 import type { BoxName, SearchOptions } from './settings.ts';
+import { CHANGE_CHOICE, SWITCH_ROW, switchRowText, switchTip } from './long-search.ts';
+import { pendingTip } from './move-end-text.ts';
 import { problemNote } from './problem-note.ts';
 import { tiltsIdleText, tiltsRunText } from '../state/other-tilts.ts';
 import { activity, counts, details, savingFor, shortCount } from './run-text.ts';
@@ -101,6 +103,12 @@ export class RunCard {
   private readonly reading = new Map<string, number>();
   /** Problems a document.changed named with solutions or problems since their read: read again. */
   private readonly changed = new Set<string>();
+  /**
+   * The Switch row's Change Choice button, made once and moved into each
+   * drawing of the counters' grid (drawn again at each progress), so that a
+   * press or the focus is not lost to a drawing.
+   */
+  private changeButton: HTMLButtonElement | null = null;
 
   constructor(ws: SolverWorkspace) {
     this.ws = ws;
@@ -166,7 +174,11 @@ export class RunCard {
                 ? 'save'
                 : g?.stage === 'stopping'
                   ? (g.stopKind ?? 'pause')
-                  : null,
+                  : ws.switchPending(q.id) !== null
+                    ? 'switch'
+                    : ws.pausePending(q.id)
+                      ? 'wait'
+                      : null,
           );
           return `<div class="row" role="option" aria-selected="false" data-id="${q.id}" title="Solve this problem"><span class="chip" style="${problemChipStyle(n)}">${esc(q.label)}</span><span class="lbl">${esc(q.name) || 'Problem'}</span>${note.kind === 'none' ? '' : `<span class="st ${note.kind}">${esc(note.text)}</span>`}</div>`;
         })
@@ -459,6 +471,11 @@ export class RunCard {
       r.phase === 'active' &&
       isActive(s) &&
       r.progress?.stage !== 'stopping';
+    // a pause waiting for the end of the move: Pause asks what to do with it
+    const waits = ws.current !== null && ws.pausePending(ws.current);
+    const switching = ws.current === null ? null : ws.switchPending(ws.current);
+    const switches = switching !== null;
+    const waitMove = r?.progress?.slideMove?.level ?? (r?.progress?.searchDepth ?? 0) + 1;
     const aborting = ws.abortMode;
     const btn = (k: string, label: string, on: boolean, tip: string, pri = false): string =>
       `<button data-r="${k}" class="${pri ? 'pri' : ''}" ${on ? '' : 'disabled'} title="${tip}">${label}</button>`;
@@ -495,7 +512,16 @@ export class RunCard {
     setHtml(
       byId('slvRun'),
       first +
-        btn('pause', 'Pause', canPause, 'Pause the search where it can be continued') +
+        btn(
+          'pause',
+          'Pause',
+          canPause,
+          switches
+            ? esc(switchTip(waitMove))
+            : waits
+              ? esc(pendingTip(waitMove))
+              : 'Pause the search where it can be continued',
+        ) +
         (aborting
           ? btn(
               'abort',
@@ -526,24 +552,82 @@ export class RunCard {
       r?.failure !== null && r?.failure !== undefined && s === 'error' ? r.failure : null;
     // a sliding or stacking problem has one solution at most: its moves
     const moves = ws.sliding || ws.stacking ? ws.moves() : undefined;
+    // while a switch of the long search's notice waits for the end of the
+    // move: what it switches to and when, and Change Choice
+    const switchLine =
+      switching === null
+        ? ''
+        : `<span class="k">${SWITCH_ROW}</span><span class="v slv-switch" id="slvSwitch" style="grid-column:span 3"><span class="t" id="slvSwitchText">${esc(switchRowText(switching, waitMove))}</span><span class="slot" id="slvSwitchSlot"></span></span>`;
     const movesLine =
       moves === undefined
         ? ''
         : `<span class="k">Moves</span><span class="v" id="slvMoves" style="grid-column:span 3">${moves === null ? '—' : shortCount(moves)}</span>`;
+    const changeFocused =
+      this.changeButton !== null && document.activeElement === this.changeButton;
     setHtml(
       byId('slvStat'),
-      `<span class="k">Activity</span><span class="v" id="slvActivity" style="grid-column:span 3">${esc(activity(ws))}</span>${movesLine}<span class="k">Details</span><span class="v" id="slvDetails" style="grid-column:span 3">${esc(details(ws)) || '—'}</span><span class="k">Assemblies</span><span class="v" id="slvAsm">${c.assemblies === null ? '—' : String(c.assemblies)}</span><span class="k">Solutions</span><span class="v" id="slvSols">${ws.options.disassemble || (c.solutions ?? 0) > 0 ? (c.solutions === null ? '—' : String(c.solutions)) : '—'}</span><span class="k">Time used</span><span class="v">${c.timeMs === null ? '—' : formatSpan(c.timeMs)}</span><span class="k">Time left</span><span class="v">${leftText}</span>` +
+      `<span class="k">Activity</span><span class="v" id="slvActivity" style="grid-column:span 3">${esc(activity(ws))}</span>${switchLine}${movesLine}<span class="k">Details</span><span class="v" id="slvDetails" style="grid-column:span 3">${esc(details(ws)) || '—'}</span><span class="k">Assemblies</span><span class="v" id="slvAsm">${c.assemblies === null ? '—' : String(c.assemblies)}</span><span class="k">Solutions</span><span class="v" id="slvSols">${ws.options.disassemble || (c.solutions ?? 0) > 0 ? (c.solutions === null ? '—' : String(c.solutions)) : '—'}</span><span class="k">Time used</span><span class="v">${c.timeMs === null ? '—' : formatSpan(c.timeMs)}</span><span class="k">Time left</span><span class="v">${leftText}</span>` +
         (fail === null
           ? ''
           : `<span class="slv-fail" id="slvFail" style="grid-column:1 / -1">${ic('warn', 14)}<span>The solve failed: ${esc(fail.message)}</span></span>`),
     );
+    this.placeChangeButton(changeFocused, !ws.calling);
     this.renderTilts();
     const leftCard = byId('leftS');
     leftCard.dataset.state = s;
     leftCard.dataset.phase = r?.phase ?? 'none';
+    // 1 while a pause waits for the end of the move (the e2e tests wait on it)
+    leftCard.dataset.pauseWaits = waits ? '1' : '0';
+    // the move under way as this page last heard of it (the run's slideMove,
+    // JSON; null without one): what the Pause question reads, so that the
+    // e2e tests press Pause where a move is cut and read the question's side
+    leftCard.dataset.slideMove = JSON.stringify(r?.progress?.slideMove ?? null);
     leftCard.dataset.end = String(r?.endRevision ?? -1);
     leftCard.dataset.assemblies = c.assemblies === null ? '' : String(c.assemblies);
     leftCard.dataset.solutions = c.solutions === null ? '' : String(c.solutions);
+  }
+
+  /**
+   * Change Choice into the Switch row where it is drawn (the same button
+   * each time; `focused`: it had the focus before the drawing, given back),
+   * grayed while a call is under way.
+   */
+  private placeChangeButton(focused: boolean, on: boolean): void {
+    const slot = document.getElementById('slvSwitchSlot');
+    if (slot === null) {
+      return;
+    }
+    let b = this.changeButton;
+    if (b === null) {
+      b = document.createElement('button');
+      b.className = 'btn sm';
+      b.id = 'slvChangeChoice';
+      b.dataset.r = 'changeSwitch';
+      b.title = CHANGE_CHOICE.tip;
+      b.textContent = CHANGE_CHOICE.label;
+      b.addEventListener('click', () => {
+        void this.ws.changeSwitch();
+      });
+      this.changeButton = b;
+    }
+    b.disabled = !on;
+    if (b.parentElement !== slot) {
+      slot.appendChild(b);
+      if (focused) {
+        b.focus();
+      }
+    }
+  }
+
+  /**
+   * The Activity line alone: each second while a pause waits for the end of
+   * the move, so that its times count on between progress reports.
+   */
+  renderActivity(): void {
+    const el = document.getElementById('slvActivity');
+    if (el !== null) {
+      el.textContent = activity(this.ws);
+    }
   }
 
   /**

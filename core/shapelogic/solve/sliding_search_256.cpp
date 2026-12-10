@@ -9,7 +9,8 @@ namespace sl::sliding::detail {
 
 template Tabled tableSearch<BigKey<4>>(const SlideBoard&, const TableForm&, bool, SlideSearch&,
                                  std::vector<SlideState>&);
-template Tabled tableProbe<BigKey<4>>(const SlideBoard&, const TableForm&, bool, const SlideSearch&);
+template Tabled tableProbe<BigKey<4>>(const SlideBoard&, const TableForm&, bool, const SlideSearch&,
+                                std::string*);
 template Tabled tableCarry<BigKey<4>>(const SlideBoard&, const TableForm&, bool, const SlideSearch&,
                                  SlideCarryPlan&);
 template std::optional<Tabled> nameSpace<BigKey<4>>(const SlideBoard&, const TableForm&,

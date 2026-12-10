@@ -39,6 +39,7 @@ import {
   enginePoses,
   expectPosesAt,
   pageIds,
+  panexSwap,
   runButton,
   runEnded,
   shownProblem,
@@ -50,34 +51,6 @@ test.skip(ENGINE === null || !BUILT, 'needs the release engine and `npm run buil
 
 const HANOI = resolve(FIXTURES, 'test_stacking_hanoi.xmpuzzle');
 const SWAP3 = resolve(FIXTURES, 'stacking/stack_panex_swap_3.xmpuzzle');
-
-/** A Panex swap of two towers of n discs (the corpus's stack_panex_swap_<n>, as the contract suite makes it). */
-function panexSwap(n: number): string {
-  const disc = (size: number): string => {
-    const d = 2 * size + 1;
-    const half = Math.floor((d * d) / 2);
-    return `  <voxel x="${String(d)}" y="${String(d)}" z="1" hx="${String(size)}" hy="${String(size)}" diskSize="${String(size)}" type="0">${'#'.repeat(half)}_${'#'.repeat(half)}</voxel>\n`;
-  };
-  const tower = Array.from({ length: n }, (_, i) => disc(n - i)).join('');
-  const parts = Array.from(
-    { length: 2 * n },
-    (_, i) => `    <shape id="${String(i)}" count="1"/>\n`,
-  ).join('');
-  const left = Array.from({ length: n }, (_, i) => `${String(i)}:0`).join(',');
-  const right = Array.from({ length: n }, (_, i) => `${String(n + i)}:0`).join(',');
-  return (
-    '<?xml version="1.0"?>\n<puzzle version="2">\n <gridType type="6"/>\n <colors/>\n' +
-    ` <shapes>\n${tower}${tower} </shapes>\n <rodSets>\n` +
-    `  <rodSet rods="3" grow="0" height="${String(n)}" sizeMatters="0" distanceMatters="0" moveOver="0" panex="1"/>\n </rodSets>\n <problems>\n  <problem state="0">\n` +
-    `   <shapes>\n${parts}   </shapes>\n   <result id="4294967295"/>\n` +
-    '   <stacking rodSet="0">\n    <start>\n' +
-    `     <rod pieces="${left}"/>\n     <rod/>\n     <rod pieces="${right}"/>\n` +
-    '    </start>\n    <goal>\n' +
-    `     <rod pieces="${right}"/>\n     <rod/>\n     <rod pieces="${left}"/>\n` +
-    '    </goal>\n   </stacking>\n   <bitmap/>\n  </problem>\n </problems>\n' +
-    ' <comment/>\n</puzzle>\n'
-  );
-}
 
 /** A puzzle file's XML (the corpus keeps some gzipped). */
 function fileText(path: string): string {

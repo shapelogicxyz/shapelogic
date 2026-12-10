@@ -298,6 +298,34 @@ Json slidePhaseJson(const SolveProgress& g) {
               {"ms", g.slidePhaseMs}};
 }
 
+// The move a sliding run's slide search has under way: what a pause now
+// would lose of it and how long it has left (SolveProgress::slideMove).
+// Whether a pause could wait for its end, and is asked to, are the
+// progress's own slideCanWait and slidePauseAtEnd, told without a move too.
+Json slideMoveJson(const std::optional<SlideMove>& m) {
+  if (!m) {
+    return nullptr;
+  }
+  Json from = nullptr;
+  switch (m->leftFrom) {
+    case sliding::SlideLeftFrom::None: break;
+    case sliding::SlideLeftFrom::Progress: from = "progress"; break;
+    case sliding::SlideLeftFrom::Phase: from = "phase"; break;
+    case sliding::SlideLeftFrom::Growth: from = "growth"; break;
+  }
+  return Json{{"level", m->level},
+              {"made", m->made},
+              {"runningMs", m->runningMs},
+              {"cut", m->cut},
+              {"lostMs", m->lostMs},
+              {"leftMs", m->leftMs && !from.is_null() ? Json(*m->leftMs) : Json(nullptr)},
+              {"leftFrom", m->leftMs ? std::move(from) : Json(nullptr)},
+              {"done", m->done},
+              {"total", m->total},
+              {"part", m->part},
+              {"parts", m->parts}};
+}
+
 }  // namespace
 
 Json prepareJson(const PrepareProgress& r) {
@@ -341,6 +369,7 @@ Json progressJson(const SolveProgress& g) {
   j["disasmCompleted"] = g.disasmCompleted;
   j["disasmPending"] = g.disasmPending;
   j["disasmWorkers"] = g.disasmWorkers;
+  j["savePointMs"] = g.savePointMs ? Json(*g.savePointMs) : Json(nullptr);
   j["overall"] = g.overall;
   j["overallKnown"] = g.overallKnown;
   j["levelFraction"] = g.levelFraction;
@@ -358,6 +387,10 @@ Json progressJson(const SolveProgress& g) {
                                           {"totalBytes", g.stopTotalBytes}}
                                    : Json(nullptr);
   j["atSavePoint"] = g.atSavePoint;
+  j["pausedAtLevelEnd"] = g.pausedAtLevelEnd;
+  j["slideCanWait"] = g.slideCanWait;
+  j["slidePauseAtEnd"] = g.slidePauseAtEnd;
+  j["slideMove"] = slideMoveJson(g.slideMove);
   j["slideForecast"] = slideForecastJson(g.slideLevelMs, g.slideLevelRunningMs);
   j["slidePickingUp"] = g.slidePickingUp;
   j["slidePickingUpMs"] = g.slidePickingUpMs;
@@ -426,6 +459,38 @@ Json statsJson(const SolveStats& t) {
   j["avgDisasmSeconds"] = t.avgDisasmSeconds;
   j["running"] = std::move(running);
   return j;
+}
+
+Json savedSolveJson(const app::SavedSolve& s) {
+  using Kind = SaveCopy::Kind;
+  using Why = SaveCopy::NoSavePoint;
+  const SaveCopy& c = s.copy;
+  std::string_view kind = "left";
+  switch (c.kind) {
+    case Kind::Move: kind = "move"; break;
+    case Kind::Now: kind = "now"; break;
+    case Kind::SavePoint: kind = "savePoint"; break;
+    case Kind::BeforeRun: kind = "beforeRun"; break;
+    // (a save writes no copy of a problem with no run: Document::save)
+    case Kind::None:
+    case Kind::Left: break;
+  }
+  Json why = nullptr;
+  switch (c.why) {
+    case Why::None: break;
+    case Why::Long: why = "long"; break;
+    case Why::Unknown: why = "unknown"; break;
+    case Why::Overran: why = "overran"; break;
+    case Why::Preparing: why = "preparing"; break;
+  }
+  return Json{{"problem", formatId(IdKind::Problem, s.problem)},
+              {"kind", kind},
+              {"move", c.kind == Kind::Move && c.move ? Json(*c.move) : Json(nullptr)},
+              {"ageMs", c.ageMs},
+              {"assemblies", c.assemblies},
+              {"solutions", c.solutions},
+              {"saved", c.saved},
+              {"why", std::move(why)}};
 }
 
 Json failureJson(const SolveFailure& f) {

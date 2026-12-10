@@ -12,9 +12,11 @@
 // piece placed one by one; problems on one board, each with starts and
 // goals of its own, taken along when the board is edited; optimized paths
 // asked about before a solve, and the full search offered when they find
-// no solution.
+// no solution; a paused search that the Solver tab's options do not name
+// offered at Continue as it was made (Saved Search Found: Continue as
+// <Type>, which sets the boxes to match, or Start Over), and the saved
+// searches that Solve would throw away told first.
 
-import { spawnSync } from 'node:child_process';
 import {
   cpSync,
   existsSync,
@@ -32,7 +34,6 @@ import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 
 import {
-  answerDialogs,
   attr,
   BUILT,
   command,
@@ -46,6 +47,7 @@ import {
   menu,
   newDocument,
   openFixture,
+  openInEngine,
   readCallLog,
   selectShape,
   settle,
@@ -1110,12 +1112,12 @@ test('the Boards list: above Shapes with + New Board, four and a half rows befor
   }
 });
 
-test('the crash recovery journal stops a sliding search at a save point, saves, and carries it on; Pause stays paused', async () => {
+test('the crash recovery journal writes a sliding search as it runs, never pausing it; its copy reopens paused; Pause stays paused', async () => {
   test.setTimeout(120_000);
   const { dir, log } = tmpLog();
-  // a journal every second; the search stops at the end of the level it is
-  // on (a save point), so no level is cut short and searched again: a pause
-  // would hold a search whose levels take longer than that in place for good
+  // a journal every second: each writes the search's save copy (the solve as
+  // of its last finished move) while the search goes on, with no save point
+  // and no pause (SLIDE-RESUME-PAUSE-PLAN stage 4)
   const a = await launch({ callLog: log, autosave: 1 });
   const page = a.page;
   try {
@@ -1133,29 +1135,35 @@ test('the crash recovery journal stops a sliding search at a save point, saves, 
         timeout: 20_000,
       },
     );
-    // the copy written while the search runs, the search carried on after it
+    const deep = async (): Promise<number> =>
+      Number(/(\d+) moves deep/.exec((await page.locator('#slvDetails').textContent()) ?? '')?.[1]);
     await expect(page.locator('#leftS')).toHaveAttribute('data-autosaved', '1', {
       timeout: 30_000,
     });
-    const calls = readCallLog(log).map((c) => c.method);
-    expect(calls).toContain('solve.savePoint');
-    expect(calls).toContain('solve.continue');
-    expect(calls).not.toContain('solve.pause');
-    // carried on from where it stopped: as deep as it was, or deeper
-    const deep = async (): Promise<number> =>
-      Number(/(\d+) moves deep/.exec((await page.locator('#slvDetails').textContent()) ?? '')?.[1]);
     const before = await deep();
     expect(before).toBeGreaterThan(0);
-    await expect(page.locator('#leftS')).toHaveAttribute('data-state', 'assembling');
-    await expect(page.locator('#slvActivity')).toHaveText(/^Search active/);
-    await expect(page.locator('#slvDetails')).toContainText(
-      /moves deep\. Scanned .+ arrangements\./,
-    );
     // save after save, the search gets deeper: none of them holds it back
     await expect(page.locator('#leftS')).toHaveAttribute('data-autosaved', /^([3-9]|\d\d+)$/, {
       timeout: 60_000,
     });
     await expect.poll(deep, { timeout: 30_000 }).toBeGreaterThan(before);
+    await expect(page.locator('#leftS')).toHaveAttribute('data-state', 'assembling');
+    await expect(page.locator('#slvActivity')).toHaveText(/^Search active/);
+    // nothing stopped it for a save: no save point, no pause, nothing carried on
+    const stops = (): string[] =>
+      readCallLog(log)
+        .map((c) => c.method)
+        .filter((m) =>
+          ['solve.savePoint', 'solve.pause', 'solve.pauseAtLevelEnd', 'solve.continue'].includes(m),
+        );
+    expect(stops()).toEqual([]);
+    // the copy reopens as the solve paused at a move it had finished (not
+    // deeper than the search is now), its start still to search
+    const copy = openInEngine(join(a.userData, '__rescue.xmpuzzle'));
+    const held = copy.problems.find((p) => p.state === 'solving');
+    expect(held).toBeDefined();
+    expect(held?.searchDepth).toBeGreaterThan(0);
+    expect(held?.searchDepth).toBeLessThanOrEqual(await deep());
 
     // the user's Pause: paused, the start not searched through
     await runButton(page, 'pause');
@@ -1171,137 +1179,8 @@ test('the crash recovery journal stops a sliding search at a save point, saves, 
     expect(
       await engineCall<{ state: string }>(page, 'solve.status', { problem: sp }),
     ).toMatchObject({ state: 'paused' });
-  } finally {
-    await a.close();
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test('a save while a sliding search runs pauses it, saves and carries it on, the journal waiting or not', async () => {
-  test.setTimeout(180_000);
-  const { dir, log } = tmpLog();
-  // a journal every second: before long it waits for the end of a level
-  // that takes longer than that, and a save the user asks for meanwhile
-  // must not wait with it
-  const a = await launch({ callLog: log, autosave: 1 });
-  const page = a.page;
-  try {
-    await openFixture(page, 'sliding/slide_swapped_fifteen.xmpuzzle');
-    await toSolver(page);
-    await page.click('#slvMode [data-m="dis"]');
-    await expect(page.locator('#slvMode .mcard[data-m="dis"]')).toHaveClass(/on/);
-    await solverSettled(page);
-    await runButton(page, 'start');
-    await expect(page.locator('#leftS')).toHaveAttribute('data-autosaved', '1', {
-      timeout: 30_000,
-    });
-    // what the journal and the saves asked of the solve, in order
-    const asked = (): string[] =>
-      readCallLog(log)
-        .map((c) => c.method)
-        .filter((m) => m === 'solve.savePoint' || m === 'solve.pause' || m === 'solve.continue');
-    const file = join(dir, 'fifteen.xmpuzzle');
-    let joined = false;
-    for (let n = 0; n < 6 && !joined; n++) {
-      // the journal has asked for a save point and waits for the level's end
-      await expect.poll(() => asked().at(-1), { timeout: 60_000 }).toBe('solve.savePoint');
-      const before = asked().length;
-      const saves = Number(await page.locator('#leftS').getAttribute('data-autosaved'));
-      await answerDialogs(page, { save: file });
-      await page.keyboard.press('Control+Shift+s');
-      const ask = page.locator('#savePoint');
-      await expect(ask).toBeVisible();
-      await ask.locator('[data-x="save"]').click();
-      await expect(page.locator('#fname')).toHaveText(/^fifteen\.xmpuzzle/, { timeout: 30_000 });
-      await expect
-        .poll(async () => Number(await page.locator('#leftS').getAttribute('data-autosaved')))
-        .toBeGreaterThan(saves);
-      // saved by a pause, not at the level's end, and carried on
-      await expect.poll(() => asked().slice(before)).toContain('solve.continue');
-      const since = asked().slice(before);
-      expect(since).toContain('solve.pause');
-      // the save took the waiting journal's place: its pause follows the
-      // journal's save point with nothing carried on in between
-      joined = since[0] === 'solve.pause';
-      await expect(page.locator('#leftS')).toHaveAttribute('data-state', 'assembling', {
-        timeout: 30_000,
-      });
-    }
-    expect(joined).toBe(true);
-    await expect(page.locator('#slvActivity')).toHaveText(/^Search active/);
-    // the file holds the solve paused, its start still to search
-    const out = spawnSync(ENGINE ?? '', [], {
-      input:
-        JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'document.open', params: { path: file } }) +
-        '\n',
-      encoding: 'utf8',
-    });
-    const saved = (
-      JSON.parse(out.stdout.split('\n')[0] ?? '{}') as {
-        result: { problems: { state: string }[] };
-      }
-    ).result;
-    expect(saved.problems.some((p) => p.state === 'solving')).toBe(true);
-    await runButton(page, 'pause');
-    await runEnded(page, 'paused');
-  } finally {
-    await a.close();
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test('a save asked for as the journal’s save ends pauses the search it has just carried on', async () => {
-  test.setTimeout(120_000);
-  const { dir, log } = tmpLog();
-  const a = await launch({ callLog: log, autosave: 1 });
-  const page = a.page;
-  try {
-    await openFixture(page, 'sliding/slide_swapped_fifteen.xmpuzzle');
-    await toSolver(page);
-    await page.click('#slvMode [data-m="dis"]');
-    await expect(page.locator('#slvMode .mcard[data-m="dis"]')).toHaveClass(/on/);
-    await solverSettled(page);
-    await runButton(page, 'start');
-    await expect(page.locator('#leftS')).toHaveAttribute('data-autosaved', '1', {
-      timeout: 30_000,
-    });
-    const file = join(dir, 'fifteen.xmpuzzle');
-    await answerDialogs(page, { save: file });
-    await page.keyboard.press('Control+Shift+s');
-    await expect(page.locator('#savePoint')).toBeVisible();
-    // The question's Save pressed by the page itself the moment the journal
-    // counts its save: the journal is then carrying the search on, and the
-    // save that follows it finds a run the page has not been told of yet
-    // (it used to pause nothing, and the engine refused the save).
-    const from = readCallLog(log).length;
-    await page.evaluate(() => {
-      const left = document.querySelector('#leftS');
-      if (left === null) {
-        throw new Error('no #leftS');
-      }
-      const seen = new MutationObserver(() => {
-        seen.disconnect();
-        document.querySelector<HTMLElement>('#savePoint [data-x="save"]')?.click();
-      });
-      seen.observe(left, { attributes: true, attributeFilter: ['data-autosaved'] });
-    });
-    await expect(page.locator('#fname')).toHaveText(/^fifteen\.xmpuzzle/, { timeout: 60_000 });
-    expect(existsSync(file)).toBe(true);
-    // after the journal's solve.continue: the save's own pause, the save, the search carried on
-    const since = (): string[] =>
-      readCallLog(log)
-        .slice(from)
-        .map((c) => c.method)
-        .filter((m) => m === 'solve.pause' || m === 'solve.continue' || m === 'document.save');
-    await expect
-      .poll(() => since().join(' '))
-      .toMatch(/^solve\.continue solve\.pause document\.save solve\.continue/);
-    await expect(page.locator('#leftS')).toHaveAttribute('data-state', 'assembling', {
-      timeout: 30_000,
-    });
+    expect(stops()).toEqual(['solve.pause']);
     expect(readCallLog(log).filter(counted)).toEqual([]);
-    await runButton(page, 'pause');
-    await runEnded(page, 'paused');
   } finally {
     await a.close();
     rmSync(dir, { recursive: true, force: true });
@@ -1510,8 +1389,12 @@ test('a search paused in v1.8.1: Continue asks first, Abort then Solve searches 
     await solverSettled(page);
     // unsolved again: no solution count (the folder stays until Solve replaces it)
     expect(await found(p)).toMatchObject({ solutions: null });
+    expect(existsSync(saved)).toBe(true);
+    // (Solve after an Abort here asks nothing of the search it left: Saved
+    // Search Found is not asked, the search type is)
     await runButton(page, 'start');
     await page.click('#searchType [data-x="optimized"]');
+    await expect(page.locator('#dropSaved')).toHaveCount(0);
     await runEnded(page, 'finished');
     await expect(page.locator(`#slvProbs .row[data-id="${p}"] .st`)).toHaveText(
       '3 moves (optimized)',
@@ -1823,6 +1706,208 @@ test('a paused search whose saved search is deleted: Continue becomes Solve', as
   }
 });
 
+/** The note's message box at a run's end, answered (a disk stop may ask Cache Disk Full: Pause). */
+async function answerNote(page: Page): Promise<string> {
+  const box = page.locator('#notice, #diskFull');
+  await expect(box).toHaveCount(1);
+  const text = (await box.locator('.cb').textContent()) ?? '';
+  await box.locator('[data-x="ok"], [data-x="stop"]').click();
+  await expect(box).toHaveCount(0);
+  return text;
+}
+
+/**
+ * The heart that has the relaxed puzzle (slide_relaxed_heart), its search
+ * with Allow Nested Slides solved as the search type chosen at Solve and
+ * paused out of disk at its first move (a disk budget of a byte, set back
+ * to the automatic share after): the problem, and the saved search's
+ * folder.
+ */
+async function pausedHeart(
+  page: Page,
+  type: 'full' | 'optimized' | 'relaxed',
+): Promise<{ p: string; folder: string }> {
+  const { slideFolder } = await engineCall<{ slideFolder: string }>(page, 'settings.get');
+  await openFixture(page, 'sliding/slide_relaxed_heart.xmpuzzle');
+  await toSolver(page);
+  await page.click('#slvMode [data-m="dis"]');
+  await expect(page.locator('#slvMode .mcard[data-m="dis"]')).toHaveClass(/on/);
+  await page.click('#slvOptHead');
+  const nested = page.locator('#slvOpts [data-o="nestedSlides"]');
+  await nested.click();
+  await expect(nested).toHaveAttribute('aria-checked', 'true');
+  await solverSettled(page);
+  const p = await shownProblem(page);
+  await engineCall(page, 'settings.set', { slideDiskGB: 1e-9, searchMemoryGB: 1e-9 });
+  await runButton(page, 'start');
+  await page.click(`#searchType [data-x="${type}"]`);
+  await runEnded(page, 'paused');
+  await answerNote(page);
+  await engineCall(page, 'settings.set', { slideDiskGB: 0 });
+  const saved = readdirSync(slideFolder).filter((n) => n.startsWith('slide-'));
+  expect(saved).toHaveLength(1);
+  return { p, folder: join(slideFolder, saved[0] ?? '') };
+}
+
+test('a Relaxed search paused, its Relaxed puzzle box ticked off, then Allow Nested Slides: Continue offers Saved Search Found, Continue as Relaxed sets the boxes and carries it on', async () => {
+  test.setTimeout(120_000);
+  const { dir, log } = tmpLog();
+  const a = await launch({ callLog: log });
+  const page = a.page;
+  try {
+    const { p, folder } = await pausedHeart(page, 'relaxed');
+    const box = (o: string) => page.locator(`#slvOpts [data-o="${o}"]`);
+    // Relaxed chosen at Solve: the problem's box
+    await expect(box('relaxed')).toHaveAttribute('aria-checked', 'true');
+    await box('relaxed').click();
+    await expect(box('relaxed')).toHaveAttribute('aria-checked', 'false');
+    await solverSettled(page);
+    const calls = (): string[] => readCallLog(log).map((c) => c.method);
+    const ask = page.locator('#resumeSaved');
+    await runButton(page, 'continue');
+    await expect(ask.locator('h3')).toHaveText('Saved Search Found');
+    await expect(ask).toContainText('This problem’s paused search was found: Relaxed, ');
+    await expect(ask).toContainText(
+      'The Solver tab’s options are set for another search (Relaxed puzzle off), so Continue can’t carry it on as they are.',
+    );
+    await expect(ask).toContainText(
+      'Continue as Relaxed carries it on from where it is and sets the options to match it.',
+    );
+    await expect(ask).toContainText('Start Over throws it away');
+    await expect(ask).not.toContainText('set them as they were');
+    expect(
+      await ask
+        .locator('[data-x]')
+        .evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.x)),
+    ).toEqual(['cancel', 'startOver', 'continue']);
+    await expect(ask.locator('[data-x="continue"]')).toHaveText('Continue as Relaxed');
+    await expect(ask.locator('[data-x="continue"]')).toBeFocused();
+    await expect(ask.locator('[data-x="startOver"]')).toHaveClass(/danger/);
+    // its storage, disk and folder behind Details
+    const details = ask.locator('.dlg-details');
+    await expect(details).toBeHidden();
+    await ask.locator('.dlg-more').click();
+    await expect(details).toBeVisible();
+    await expect(details).toContainText(folder);
+    await expect(details).toContainText(/^It (keeps|is being)/);
+    // canceled: still paused, nothing carried on, the box as it was
+    await ask.locator('[data-x="cancel"]').click();
+    await expect(ask).toHaveCount(0);
+    await solverSettled(page);
+    await expect(page.locator('#leftS')).toHaveAttribute('data-state', 'paused');
+    await expect(box('relaxed')).toHaveAttribute('aria-checked', 'false');
+    expect(calls()).not.toContain('solve.continue');
+    expect(existsSync(folder)).toBe(true);
+
+    // Allow Nested Slides off as well: both told, both set back
+    await box('nestedSlides').click();
+    await expect(box('nestedSlides')).toHaveAttribute('aria-checked', 'false');
+    await solverSettled(page);
+    await runButton(page, 'continue');
+    await expect(ask).toContainText(
+      'set for another search (Allow Nested Slides off, Relaxed puzzle off)',
+    );
+    // Continue as Relaxed: the boxes set to match (flashed), the saved
+    // search carried on to the end (the engine refuses a Continue with
+    // other options)
+    await ask.locator('[data-x="continue"]').click();
+    await expect(ask).toHaveCount(0);
+    await expect(page.locator('#stText')).toContainText(
+      'Solver tab’s options set to match the saved search: Allow Nested Slides on, Relaxed puzzle on',
+    );
+    await runEnded(page, 'finished');
+    await expect(box('nestedSlides')).toHaveAttribute('aria-checked', 'true');
+    await expect(box('relaxed')).toHaveAttribute('aria-checked', 'true');
+    const stored = await engineCall<{
+      solutions: number | null;
+      solverSettings: { nestedSlides?: boolean; relaxed?: boolean };
+    }>(page, 'problem.get', { problem: p });
+    expect(stored.solverSettings).toMatchObject({ nestedSlides: true, relaxed: true });
+    expect(stored.solutions).toBe(1);
+    expect(calls().filter((m) => m === 'solve.continue')).toHaveLength(1);
+    expect(calls().filter((m) => m === 'solve.start')).toHaveLength(1);
+    expect(readCallLog(log).filter(counted)).toEqual([]);
+  } finally {
+    await a.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a full search paused, optimized paths ticked: Continue as Full Search offered, Start Over solves anew; Solve warns of the saved search of a copy not paused, Cancel keeps it', async () => {
+  test.setTimeout(120_000);
+  const { dir, log } = tmpLog();
+  const a = await launch({ callLog: log });
+  const page = a.page;
+  try {
+    const { p, folder } = await pausedHeart(page, 'full');
+    const paths = page.locator('#slvOpts [data-o="optimizedPaths"]');
+    await paths.click();
+    await expect(paths).toHaveAttribute('aria-checked', 'true');
+    await solverSettled(page);
+    const ask = page.locator('#resumeSaved');
+    await runButton(page, 'continue');
+    await expect(ask).toContainText('This problem’s paused search was found: Full Search');
+    await expect(ask).toContainText(
+      'set for another search (Automatically use optimized paths on)',
+    );
+    await expect(ask.locator('[data-x="continue"]')).toHaveText('Continue as Full Search');
+    // Start Over: the saved search thrown away, solved anew with the boxes
+    // as they are (optimized paths: no question)
+    await ask.locator('[data-x="startOver"]').click();
+    await expect(ask).toHaveCount(0);
+    await expect(page.locator('#searchType')).toHaveCount(0);
+    await runEnded(page, 'finished');
+    await expect(paths).toHaveAttribute('aria-checked', 'true');
+    await expect(page.locator(`#slvProbs .row[data-id="${p}"] .st`)).toHaveText(
+      '3 moves (optimized)',
+    );
+    expect(existsSync(folder)).toBe(false);
+    expect(readCallLog(log).map((c) => c.method)).not.toContain('solve.continue');
+
+    // paused again, then the puzzle opened afresh (a copy saved before the
+    // pause): its problem is not paused, and Solve would throw the saved
+    // search away
+    await engineCall(page, 'settings.set', { slideDiskGB: 1e-9, searchMemoryGB: 1e-9 });
+    await runButton(page, 'start');
+    await runEnded(page, 'paused');
+    await answerNote(page);
+    await engineCall(page, 'settings.set', { slideDiskGB: 0 });
+    const { slideFolder } = await engineCall<{ slideFolder: string }>(page, 'settings.get');
+    const saved = (): string[] => readdirSync(slideFolder).filter((n) => n.startsWith('slide-'));
+    expect(saved()).toHaveLength(1);
+    await openFixture(page, 'sliding/slide_relaxed_heart.xmpuzzle');
+    await toSolver(page);
+    await page.click('#slvMode [data-m="dis"]');
+    await solverSettled(page);
+    const warn = page.locator('#dropSaved');
+    await runButton(page, 'start');
+    await expect(warn.locator('h3')).toHaveText('Saved Search Found');
+    await expect(warn).toContainText(
+      'A saved search of this problem was found in the cache folder, but this copy of the puzzle holds no paused solve to carry it on: Solve would throw it away.',
+    );
+    await expect(warn.locator('[data-x="cancel"]')).toBeFocused();
+    await warn.locator('.dlg-more').click();
+    await expect(warn.locator('.dlg-details')).toContainText(join(slideFolder, saved()[0] ?? ''));
+    await expect(warn.locator('.dlg-details')).toContainText(/^It takes .* of disk\./);
+    // canceled: nothing solved, the saved search kept
+    await warn.locator('[data-x="cancel"]').click();
+    await expect(warn).toHaveCount(0);
+    await solverSettled(page);
+    await expect(page.locator('#searchType')).toHaveCount(0);
+    expect(saved()).toHaveLength(1);
+    // Start Over: then the search type, and a new search
+    await runButton(page, 'start');
+    await warn.locator('[data-x="startOver"]').click();
+    await page.click('#searchType [data-x="optimized"]');
+    await runEnded(page, 'finished');
+    expect(saved()).toEqual([]);
+    expect(readCallLog(log).filter(counted)).toEqual([]);
+  } finally {
+    await a.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('Performance Analysis: the moves’ times and the estimates while a sliding solve runs and is paused', async () => {
   test.setTimeout(120_000);
   const { dir, log } = tmpLog();
@@ -1937,7 +2022,7 @@ async function reloadToSolver(page: Page): Promise<void> {
   await expect(page.locator('#stage')).toHaveAttribute('data-tab', 'solver');
 }
 
-test('a reload of the page while a sliding search runs: the new page takes the run up, the journal carries it on as it ran, and Continue with other search options is refused', async () => {
+test('a reload of the page while a sliding search runs: the new page takes the run up, the journal carries it on as it ran, and Continue with other search options offers it as it was', async () => {
   test.setTimeout(240_000);
   const { dir, log } = tmpLog();
   const a = await launch({ callLog: log, autosave: 1 });
@@ -1961,15 +2046,16 @@ test('a reload of the page while a sliding search runs: the new page takes the r
     });
     const sp = await shownProblem(page);
     const { slideFolder } = await engineCall<{ slideFolder: string }>(page, 'settings.get');
-    // the searches saved in the cache folder: one, while the run is carried
-    // on as the search it is
+    // the searches saved in the cache folder: one, while the run goes on as
+    // the search it is (made at the end of the move after the journal's
+    // copy, which never stops the search)
     const searches = (): string[] =>
       existsSync(slideFolder)
         ? readdirSync(slideFolder).filter(
             (n) => n.startsWith('slide-') && statSync(join(slideFolder, n)).isDirectory(),
           )
         : [];
-    expect(searches()).toHaveLength(1);
+    await expect.poll(() => searches().length, { timeout: 30_000 }).toBe(1);
     const depth = async (): Promise<number> =>
       (
         await engineCall<{ progress: { slideForecast: { depth: number } | null } }>(
@@ -2002,8 +2088,8 @@ test('a reload of the page while a sliding search runs: the new page takes the r
     expect(readCallLog(log).filter(counted)).toEqual([]);
 
     // paused, and its search options changed: Continue would be another
-    // search, from the first move. Refused, said in a message that stays,
-    // and the saved search is as it was
+    // search, from the first move. Saved Search Found says so and offers to
+    // carry the saved search on as it was; canceled, it is as it was
     await runButton(page, 'pause');
     await runEnded(page, 'paused');
     if (!(await limit.isVisible())) {
@@ -2011,24 +2097,26 @@ test('a reload of the page while a sliding search runs: the new page takes the r
     }
     const nested = page.locator('#slvOpts [data-o="nestedSlides"]');
     const was = (await nested.getAttribute('aria-checked')) ?? '';
+    const now = was === 'true' ? 'off' : 'on';
     await nested.click();
     await expect(nested).toHaveAttribute('aria-checked', was === 'true' ? 'false' : 'true');
     await solverSettled(page);
     await runButton(page, 'continue');
-    const notice = page.locator('#notice');
-    await expect(notice).toContainText(
-      'The paused search was made with other search options (nested slides): set them as they were to carry it on; to search with these instead, Abort, then Solve.',
-    );
-    await page.click('#notice [data-x="ok"]');
-    await expect(notice).toHaveCount(0);
+    const ask = page.locator('#resumeSaved');
+    await expect(ask).toContainText('This problem’s paused search was found: Full Search');
+    await expect(ask).toContainText(`set for another search (Allow Nested Slides ${now})`);
+    await expect(ask).not.toContainText('set them as they were');
+    await ask.locator('[data-x="cancel"]').click();
+    await expect(ask).toHaveCount(0);
     await solverSettled(page);
     await expect(page.locator('#leftS')).toHaveAttribute('data-state', 'paused');
+    await expect(nested).toHaveAttribute('aria-checked', was === 'true' ? 'false' : 'true');
     expect(searches()).toHaveLength(1);
-    // set back: carried on, the same search
-    await nested.click();
-    await expect(nested).toHaveAttribute('aria-checked', was);
-    await solverSettled(page);
+    // Continue as Full Search: the box set back, carried on, the same search
     await runButton(page, 'continue');
+    await ask.locator('[data-x="continue"]').click();
+    await expect(ask).toHaveCount(0);
+    await expect(nested).toHaveAttribute('aria-checked', was);
     await expect(page.locator('#leftS')).toHaveAttribute('data-state', 'assembling', {
       timeout: 15_000,
     });
@@ -2040,89 +2128,12 @@ test('a reload of the page while a sliding search runs: the new page takes the r
     await runButton(page, 'pause');
     await runEnded(page, 'paused');
     // (a Pause that meets the run paused for one of the journal's saves, a
-    // second apart here, is refused and the save leaves the solve paused;
-    // the Continue refused above is the test's own)
+    // second apart here, is refused and the save leaves the solve paused)
     expect(
       readCallLog(log).filter(
-        (c) =>
-          counted(c) &&
-          !(c.method === 'solve.pause' && c.errc === 'invalid_state') &&
-          !(c.method === 'solve.continue' && c.errc === 'invalid_argument'),
+        (c) => counted(c) && !(c.method === 'solve.pause' && c.errc === 'invalid_state'),
       ),
     ).toEqual([]);
-  } finally {
-    await a.close();
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test('a save point the page before a reload asked for: the new page saves at once, and carries on a solve it finds paused there', async () => {
-  test.setTimeout(240_000);
-  const { dir, log } = tmpLog();
-  // the journal's own saves are a minute apart: none of them falls in the test
-  const a = await launch({ callLog: log });
-  const page = a.page;
-  try {
-    await openFixture(page, 'sliding/slide_swapped_fifteen.xmpuzzle');
-    await toSolver(page);
-    await page.click('#slvMode [data-m="dis"]');
-    await expect(page.locator('#slvMode .mcard[data-m="dis"]')).toHaveClass(/on/);
-    await solverSettled(page);
-    await runButton(page, 'start');
-    await expect(page.locator('#leftS')).toHaveAttribute('data-state', 'assembling');
-    await expect(page.locator('#slvDetails')).toContainText(/moves deep/, { timeout: 20_000 });
-    const sp = await shownProblem(page);
-    const continues = (): number =>
-      readCallLog(log).filter((c) => c.method === 'solve.continue').length;
-    expect(continues()).toBe(0);
-
-    // a page that comes to a run under way saves at once, not a minute in:
-    // a save point the page before asked for is asked for again, and the
-    // pause is this page's to carry on
-    // (the rescue copy itself may be left for the next save: nothing is
-    // written before the page has looked for a copy the last session left)
-    await reloadToSolver(page);
-    await expect
-      .poll(() => readCallLog(log).filter((c) => c.method === 'solve.savePoint').length, {
-        timeout: 15_000,
-      })
-      .toBe(1);
-    await expect.poll(continues, { timeout: 60_000 }).toBe(1);
-    await expect(page.locator('#leftS')).toHaveAttribute('data-state', 'assembling', {
-      timeout: 15_000,
-    });
-
-    // a save point nobody waits at (the page before went between the pause
-    // and the continue): the run pauses there, and this page, which did not
-    // ask, leaves it
-    const status = (): Promise<{ state: string; progress: { atSavePoint: boolean } }> =>
-      engineCall(page, 'solve.status', { problem: sp });
-    await engineCall(page, 'solve.savePoint', { problem: sp });
-    await expect
-      .poll(async () => (await status()).progress.atSavePoint, { timeout: 60_000 })
-      .toBe(true);
-    await expect(page.locator('#leftS')).toHaveAttribute('data-state', 'paused');
-    await page.waitForTimeout(1500);
-    expect(await status()).toMatchObject({ state: 'paused', progress: { atSavePoint: true } });
-    expect(continues()).toBe(1);
-    // the page that follows carries it on
-    await reloadToSolver(page);
-    await expect(page.locator('#leftS')).toHaveAttribute('data-state', 'assembling', {
-      timeout: 30_000,
-    });
-    expect(continues()).toBe(2);
-    await expect(page.locator('#leftS [data-r="pause"]')).toBeEnabled();
-
-    // the user's Pause is no save point: the page that follows leaves it paused
-    await runButton(page, 'pause');
-    await runEnded(page, 'paused');
-    await reloadToSolver(page);
-    await solverSettled(page);
-    await expect(page.locator('#leftS')).toHaveAttribute('data-state', 'paused');
-    await page.waitForTimeout(1500);
-    expect(await status()).toMatchObject({ state: 'paused', progress: { atSavePoint: false } });
-    expect(continues()).toBe(2);
-    expect(readCallLog(log).filter(counted)).toEqual([]);
   } finally {
     await a.close();
     rmSync(dir, { recursive: true, force: true });
@@ -2165,7 +2176,8 @@ test('a reload while the run of a problem that is not the one shown goes on: the
             (n) => n.startsWith('slide-') && statSync(join(slideFolder, n)).isDirectory(),
           )
         : [];
-    expect(searches()).toHaveLength(1);
+    // (made at the end of the move after the journal's copy)
+    await expect.poll(() => searches().length, { timeout: 30_000 }).toBe(1);
 
     await reloadToSolver(page);
     await expect(page.locator('#leftS')).toHaveAttribute('data-problem', first);

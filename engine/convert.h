@@ -234,6 +234,9 @@ void defaultStackingSolver(const State& s, app::Id problem, const Json& given,
 [[nodiscard]] Json slideForecastJson(const std::vector<std::uint64_t>& levelMs,
                                      std::uint64_t runningMs);
 [[nodiscard]] Json statsJson(const SolveStats& t);
+/// How a save wrote a problem whose solve was running, or paused at a save
+/// point (SavedSolve, types.json): document.save's `solving`.
+[[nodiscard]] Json savedSolveJson(const app::SavedSolve& s);
 [[nodiscard]] Json failureJson(const SolveFailure& f);
 [[nodiscard]] Json takeApartJson(const DisassemblyProgress& d);
 /// A saved solution's row (solution.page) and the placements of an assembly.

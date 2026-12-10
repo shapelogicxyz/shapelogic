@@ -33,6 +33,7 @@
 #include "shapelogic/base/memory_share.h"
 #include "shapelogic/base/search_memory.h"
 #include "shapelogic/base/stop.h"
+#include "shapelogic/solve/slide_forecast.h"
 #include "shapelogic/solve/slide_phase.h"
 #include "shapelogic/model/disassembly.h"
 
@@ -41,6 +42,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -206,6 +208,163 @@ struct SlidePartsProgress {
              std::uint64_t need);
   /// No level made in parts for the disk.
   void end();
+};
+
+/// The move the level search has under way, for the solve's progress
+/// (SlideSearch::moveTell; read on other threads while the search writes
+/// it): where the move stands, the level it expands and how far the pass
+/// under way has got through it, which pass of how many, whether a pause now
+/// would cut it short, when it and its parts began, how long its threads
+/// have written what they reached, and how each end's last whole level split
+/// its time between expanding, writing, merging and what followed. From
+/// these slideMoveEstimate tells what a pause would lose and how long the
+/// move has left. Told by the search itself, of its own moves alone: the
+/// halves of a path tell nothing.
+///
+/// One of these outlives the runs of a search (the session's): each end's
+/// split is kept while the same search is carried on from the depth it
+/// stood at, so that the first move of a run is told as any other; a search
+/// that begins anywhere else, or another search, starts with none.
+class SlideMoveTell {
+ public:
+  /// What is told at one moment.
+  struct State {
+    /// The search is making levels: from its first word of its depth to
+    /// its end. Off, no move is told.
+    bool searching = false;
+    /// Where the move under way stands; None with none.
+    SlideMoveStage stage = SlideMoveStage::None;
+    /// The moves the search has made (its two ends' levels together).
+    std::uint64_t depth = 0;
+    /// No move under way, and the last one made is whole (move `depth`)
+    /// while the search has not gone past its end: it saves itself, writes
+    /// sets, waits for its offload folder, and then looks whether to stop
+    /// there (the save point, where a pause wished for the level's end is
+    /// taken). False from there on (the next move is `depth` + 1), and
+    /// before the first move of a run.
+    bool made = false;
+    /// A pause now would cut the move short, to be made again: from its
+    /// start until every block of its last pass is taken and the merge into
+    /// the visited sets beside it is whole, and through the pass for the
+    /// goal. What SlideSearch::levelCut says of a pause heard now.
+    bool cut = false;
+    /// The end whose level the move expands (0 the start's), and that
+    /// level's arrangements.
+    unsigned int side = 0;
+    std::uint64_t total = 0;
+    /// The pass under way, from 1, of how many (1 of 1: made at once), and
+    /// the arrangements it has expanded.
+    unsigned int pass = 0;
+    unsigned int passes = 0;
+    std::uint64_t done = 0;
+    /// The steady clock's milliseconds (slideClockMs) when the move began
+    /// (the one under way, or the last one begun since the search began to
+    /// make levels: 0 before its first), when the pass began, when its last
+    /// block was expanded (0 until then) and when its merges began (0 until
+    /// then).
+    std::int64_t began = 0;
+    std::int64_t passSince = 0;
+    std::int64_t expandedAt = 0;
+    std::int64_t mergeSince = 0;
+    /// The pass's threads writing their runs: while it expanded, the time
+    /// they spent at it, over the threads (so the pass's time that was no
+    /// expanding; worked out as the state is read); and since its last
+    /// block was expanded, how long any of them has written.
+    std::uint64_t writeMs = 0;
+    std::uint64_t flushMs = 0;
+    /// The merge into the visited sets beside the move is whole, or there
+    /// is none.
+    bool visitedWhole = true;
+    /// The passes of the move done, and how long their expansions (the
+    /// writing apart), their writing and their merges took together.
+    unsigned int passesDone = 0;
+    std::uint64_t doneExpandMs = 0;
+    std::uint64_t doneWriteMs = 0;
+    std::uint64_t doneMergeMs = 0;
+    /// The split of each end's last whole level of this search (the start
+    /// end's first; passes 0: none yet).
+    std::array<SlideLevelSplit, 2> split;
+  };
+
+  /// The search `search` (its name among the saved searches) begins to
+  /// make levels, `depth` moves deep; or (off) has ended. Each end's split
+  /// is kept through the end, and from there on only by the same search at
+  /// the depth it was last told at; everything else told is forgotten.
+  void searching(bool on, std::uint64_t depth = 0, std::uint64_t search = 0);
+  /// The splits are forgotten: the solve starts anew.
+  void forget();
+  /// A move begun: the level of `level` arrangements of end `ofSide`
+  /// expanded, with a merge into the visited sets beside it or none.
+  void begin(unsigned int ofSide, std::uint64_t level, bool visitedBeside);
+  /// Pass `which` (from 1) of `of` begun.
+  void pass(unsigned int which, unsigned int of);
+  /// A thread begins to expand in the pass (on that thread).
+  void joined();
+  /// `n` arrangements more expanded in the pass (on the threads that
+  /// expand).
+  void count(std::uint64_t n) { done_.fetch_add(n, std::memory_order_relaxed); }
+  /// A thread of the pass begins to write a run of what it reached, or has
+  /// written it (on that thread).
+  void writing(bool on);
+  /// The pass's last block was taken by a thread (on that thread).
+  void tookLast();
+  /// Every block of the pass is expanded (on the thread that expanded the
+  /// last).
+  void expanded();
+  /// The merge into the visited sets beside the move is whole (on its
+  /// thread).
+  void visitedMerged();
+  /// A move reaches the goal: the expansion ends, and the pass for the goal
+  /// follows, which a pause cuts (on the thread that found it).
+  void hitGoal();
+  /// The pass's expansion is written and its merges begin: a pause no
+  /// longer cuts the last pass.
+  void merging();
+  /// The pass's merges are done.
+  void passDone();
+  /// The pass for the goal begins.
+  void goal();
+  /// The level is whole: the search is a move deeper, its split is kept for
+  /// its end, and no move is under way (State::made until pastEnd).
+  void whole();
+  /// The search goes on past the end of the level made: what is told from
+  /// here is the next move.
+  void pastEnd();
+  /// The move ended otherwise (stopped, failed): none is under way.
+  void none();
+  /// What is told now.
+  [[nodiscard]] State snapshot() const;
+
+ private:
+  // A pause no longer cuts once the last pass's blocks are all taken and
+  // the merge beside it is whole (under mutex_).
+  void settle();
+  // The pass's writing counted up to `now`: while the pass expands the
+  // writing threads' time, after it the time any thread writes; and the
+  // threads' time as time of the pass, over its threads (under mutex_).
+  void accrue(std::int64_t now);
+  [[nodiscard]] std::uint64_t writeShare(std::uint64_t threadMs) const;
+  // A pass begins at `now`: none of its threads counted yet, nothing
+  // written (under mutex_).
+  void passBegins(std::int64_t now);
+
+  mutable std::mutex mutex_;
+  State state_;
+  /// The search told last (searching), for the splits kept.
+  std::uint64_t search_ = 0;
+  /// Of the pass under way: its last block taken, the threads that expand
+  /// in it, those writing a run now, the time the writing ones have spent
+  /// while it expanded (their sum) and when that was last counted; of the
+  /// move: a move to the goal found, and its waits for the merge into the
+  /// visited sets so far.
+  bool lastTaken_ = false;
+  unsigned int threads_ = 0;
+  unsigned int writers_ = 0;
+  std::uint64_t writeThreadMs_ = 0;
+  std::int64_t writeAt_ = 0;
+  bool hit_ = false;
+  std::uint64_t waitMs_ = 0;
+  std::atomic<std::uint64_t> done_{0};
 };
 
 /// The edge count of a search with a window of kSlideEdgeWindow levels or
@@ -993,6 +1152,10 @@ struct SlideSearch : SlideSettings {
   /// because the disk is short (parts 0), while it makes it; a half of its
   /// path tells its own.
   SlidePartsProgress* partsTell = nullptr;
+  /// When set, the level search tells here the move it has under way: how
+  /// far it is, whether a pause would cut it, and each end's last level's
+  /// split of its time (SlideMoveTell). A half of its path tells nothing.
+  SlideMoveTell* moveTell = nullptr;
   /// When set, a search with a window of kSlideEdgeWindow levels or more
   /// tells here its edge count (windowEdgeRepeats) as it is taken up and
   /// after every level; any other search, and a half of its path, tells
@@ -1050,6 +1213,17 @@ struct SlideSearch : SlideSettings {
   /// (SaveCadence's wait off), so the saves, and what they write, do not
   /// hang on how fast the machine and its disk are.
   bool autosaveEveryLevel = false;
+  /// A save asked for the end of the level under way, beside the autosave
+  /// and whenever that would next come (SolveSession::saveSoon: a puzzle
+  /// file was saved while the search ran, and names the search as of its
+  /// last whole level): the level search, where it saves itself as it runs
+  /// (`autosave`, with a work folder), takes the request at the next
+  /// level's end and saves its state there, so that the folder holds the
+  /// search at least as far as the file says. Never a stop: the search goes
+  /// on, and no token is touched (decision 0004). Polled where the save
+  /// point is; any save of the state at a level's end answers it. Null for
+  /// none. The halves of a path share it (each saves in its own folder).
+  std::atomic<bool>* saveSoon = nullptr;
   /// Search from the goal as well once a level has this many arrangements,
   /// when the goal is one arrangement: the ends meet in the middle, and the
   /// path is as short. 0 for the default, a million; smaller puzzles find
@@ -1104,12 +1278,32 @@ struct SlideSearch : SlideSettings {
   /// that the caller can time each move (the Performance Analysis). Empty
   /// for none.
   std::function<void(std::uint64_t)> onDepth;
+  /// The level search: told each time a level of this run is whole, where
+  /// the search can stop at a save point (with a work folder; never told
+  /// without one), on the search's thread, right before it looks at
+  /// `savePoint`: whoever holds that token's source may ask for it here,
+  /// and the search then stops at this level's end. So a stop at the end of
+  /// the level under way can be kept as a wish that is taken back until the
+  /// level ends, with no token reset (decision 0004): the solve session's
+  /// pause at the level end (SolveSession::pauseAtLevelEnd). The halves of a
+  /// path keep it: each is a search of its own, with level ends of its own.
+  /// Not told at a level's end where the search ends by itself (the goal
+  /// found, nothing left, the ends met, the disk full). Empty for none.
+  std::function<void()> onLevelEnd;
   /// The level search, with nested slides: told the arrangements a merge
   /// into the visited sets has taken so far, at each one, on the thread
   /// that merges, before that merge looks at `stop` (which it then does at
   /// every arrangement, not now and then). For the tests, which stop a
   /// search in the middle of such a merge with it. Empty for none.
   std::function<void(std::uint64_t)> onVisitedMerge;
+  /// The level search: told as a thread of a level's expansion has
+  /// expanded a grab of the level's blocks (a few at a time), before it
+  /// looks at `stop` for its next grab, with the block after the grab's
+  /// last and how many the level has (the two equal at the grab that takes
+  /// the last block), on the threads that expand, several at once. For the
+  /// tests, which stop a search inside a move's expansion with it, and as
+  /// its last block is taken. Empty for none.
+  std::function<void(std::size_t, std::size_t)> onGrab;
   /// For the tests: told as the search of one half of a split search is set
   /// up (findSlidePath), with the half's settings, which it may change, and
   /// whether that search keeps a window of levels (a half searched on the
@@ -1152,6 +1346,25 @@ struct SlideSearch : SlideSettings {
   /// nothing written).
   bool resumed = false;
   bool saved = false;
+  /// Out, for the level search: it is saved as it stood when it stopped
+  /// (the save made as it stopped was written), so that a search carried
+  /// on from it makes nothing again but a level the stop cut short
+  /// (levelCut). Off, though `saved`, where that save could not be written
+  /// and the search is left as it was last saved while it ran, a level or
+  /// more behind; where a stop found it still taking a saved search up; and
+  /// of a search whose two ends had met, where the half under way is not
+  /// saved so (the meeting is kept, and the half searched again).
+  bool savedAsStopped = false;
+  /// Out, for the level search: a stop cut short the level it was making
+  /// (in its expansion, in the merge into the visited sets beside it, or
+  /// while the goal's first move was looked for): what was done of the
+  /// level is thrown away, and it is made again from its start when the
+  /// search is carried on. Off for a stop that cut nothing: between two
+  /// levels (a save point; a pause heard in a level's last merge, which
+  /// finishes the level first) and while a saved search was taken up. Of a
+  /// search whose two ends had met: whether the search of the half under
+  /// way was cut so.
+  bool levelCut = false;
   /// Out, for the level search: there is a saved search of this start that
   /// could not be carried on (a file that could not be read, or is not
   /// whole, or the state names a search this one is not). Nothing was
@@ -1650,6 +1863,64 @@ enum class SlideSavedAs : std::uint8_t {
 /// Nothing is searched or changed.
 [[nodiscard]] bool pendingSavedNamed(const Puzzle& puzzle, const Problem& problem,
                                      const SlidingOptions& options);
+
+/// The search type (decision 0055): what a sliding search searches, the
+/// one thing chosen that can change the answer.
+enum class SlideSearchType : std::uint8_t {
+  /// Every stop: no grid.
+  Full,
+  /// The stops of the grid (optimized paths), of the board's own puzzle.
+  Optimized,
+  /// The relaxed puzzle on the stops of the grid.
+  Relaxed,
+};
+
+/// A paused solve's saved search that the options Continue is given do not
+/// name (foundSaved; sliding.resumeAdvice's found).
+struct SlideFound {
+  /// The options given, with the members the Solver's boxes set that name
+  /// a search (nested, partialNested, verticalMoves, anyOrientation,
+  /// mirroredOrientations, optimizedPaths, relaxedPuzzle) as the saved
+  /// search was made with them: what Continue carries it on with. Their
+  /// storage is the options given's (efficiency read as newestOnly).
+  SlidingOptions options;
+  /// What the saved search searches.
+  SlideSearchType type = SlideSearchType::Full;
+  /// pendingSavedAs of `options`: never None.
+  SlideSavedAs storage = SlideSavedAs::None;
+  /// The labels (slideNameValues) of those members that differ between
+  /// `options` and the options given, in that order.
+  std::vector<std::string_view> differ;
+  /// The folders of the saved search found, every start's (those that
+  /// `options` name as `storage`): not the problem's other saved searches,
+  /// such as the one a relaxed switch keeps until the search made from it
+  /// no longer needs it. savedSummaryOf tells what they hold.
+  std::vector<std::string> folders;
+};
+
+/// Where the options given name no saved search of a paused solve's starts
+/// (pendingSavedAs None) while the problem has saved searches, the one
+/// found under the members the Solver's boxes set (SlideFound::options):
+/// first those of `run`, the last run of a solve paused in memory, when
+/// given; then, nearest first, the sets of them the boxes can make, one
+/// member changed first, then two and so on, the earlier box first (nested
+/// slides, partially nested, vertical moves, any orientation, mirrored,
+/// optimized paths, the relaxed puzzle), as the Solver once tried them one
+/// call each. A set counts only where what is saved under it is of the
+/// type it names (pendingSavedAs also finds the relaxed puzzle's window
+/// under the board's own type, and the board's own search under Relaxed):
+/// the set that names that type is found as well. Nothing when the options
+/// name a saved search, when nothing is saved, and when no set names what
+/// is (a search named by an A/B switch of the command line). Nothing is
+/// searched or changed.
+[[nodiscard]] std::optional<SlideFound> foundSaved(const Puzzle& puzzle, const Problem& problem,
+                                                   const SlidingOptions& options,
+                                                   const SlidingOptions* run = nullptr);
+
+/// The words of Continue's refusal of options that name another search
+/// than the paused one (decision 0043), with the labels of the options
+/// that differ (namesDiffer's).
+[[nodiscard]] std::string otherSearchRefusal(const std::vector<std::string_view>& differ);
 
 /// What a search with a window of levels asked to begin from a saved search
 /// that keeps every level (SlideSettings::windowFromSaved, Efficiency mode's
@@ -2289,6 +2560,12 @@ struct SlideSaved {
 /// it another). Nothing for the name 0.
 [[nodiscard]] SlideSaved savedSummaryNamed(std::uint64_t name, const std::string& workDir,
                                            bool bytes = true);
+
+/// savedSummary of the saved searches in `folders` alone (each a search's
+/// own folder, as SlideFound::folders lists them), with the folders in
+/// offload folders that their states name.
+[[nodiscard]] SlideSaved savedSummaryOf(const std::vector<std::string>& folders,
+                                        bool bytes = true);
 
 /// Whether Continue would search all over again what Solve would: a paused
 /// solve (the problem left solving) whose starts all wait for their search

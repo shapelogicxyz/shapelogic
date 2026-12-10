@@ -6,10 +6,11 @@
 // as burrTxt --json, which the comparison harness (tests/oracle) reads.
 // --save is burrTxt2's mode: a solve as the GUI runs it (a SolveSession),
 // written to a file. Sliding puzzles are solved as burrTxt solved them (the
-// start layouts found by the assembler, each searched to the goal), and so
-// are stacking puzzles (the start stacking searched to the goal by the
+// start layouts found by the assembler, each searched to the goal; Ctrl-C
+// stops a search at the end of its move, a second at once, both saved), and
+// so are stacking puzzles (the start stacking searched to the goal by the
 // Panex search or the Stacking Solver's own; Ctrl-C stops and saves a Panex
-// search, the same command carries it on).
+// search). The same command carries a saved search on.
 // Ported from src/burrTxt.cpp and src/burrTxt2.cpp of the original.
 #include "dot_level.h"
 #include "merge_report.h"
@@ -35,12 +36,15 @@
 #include "shapelogic/solve/assembler.h"
 #include "shapelogic/solve/disassembler.h"
 #include "shapelogic/solve/panex_search.h"
+#include "shapelogic/solve/slide_forecast.h"
+#include "shapelogic/solve/slide_phase.h"
 #include "shapelogic/solve/sliding_search.h"
 #include "shapelogic/solve/solve_session.h"
 #include "shapelogic/solve/solver_type.h"
 #include "shapelogic/solve/stack_search.h"
 #include "shapelogic/solve/take_apart_pool.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -57,6 +61,8 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <utility>
+#include <vector>
 
 namespace {
 
@@ -217,6 +223,452 @@ class InterruptStops {
  private:
   void (*was_)(int) = nullptr;
 };
+
+// Ctrl-C during a sliding solve's searches: the first stops the search at
+// the end of the move under way, saved with nothing to search again (its
+// save point, decision 0034); the second stops it at once, saved at its
+// last whole move; the next ends the program as Ctrl-C does by default.
+// The handler only counts (lock-free atomics); a thread that watches the
+// count (SlideInterruptWatch) does the rest. Usually the third quits; after
+// a first that stopped at once, the second (gSlideQuitAt).
+std::atomic<int> gSlideInterrupts{0};
+std::atomic<int> gSlideQuitAt{3};
+static_assert(std::atomic<int>::is_always_lock_free);
+
+extern "C" void onSlideInterrupt(int signal) {
+#if defined(_WIN32)
+  // (Windows puts the default handler back before it calls this one)
+  (void)std::signal(signal, onSlideInterrupt);
+#endif
+  if (gSlideInterrupts.fetch_add(1) + 1 >= gSlideQuitAt.load()) {
+    (void)std::signal(signal, SIG_DFL);
+    (void)std::raise(signal);
+  }
+}
+
+// While it lives (and is on), Ctrl-C is counted as above.
+class SlideInterrupts {
+ public:
+  explicit SlideInterrupts(bool on) : on_(on) {
+    if (on_) {
+      gSlideInterrupts.store(0);
+      gSlideQuitAt.store(3);
+      was_ = std::signal(SIGINT, onSlideInterrupt);
+    }
+  }
+  ~SlideInterrupts() {
+    if (on_) {
+      (void)std::signal(SIGINT, was_);
+    }
+  }
+  SlideInterrupts(const SlideInterrupts&) = delete;
+  SlideInterrupts& operator=(const SlideInterrupts&) = delete;
+
+  // The Ctrl-Cs so far.
+  [[nodiscard]] static int count() { return gSlideInterrupts.load(); }
+
+ private:
+  bool on_;
+  void (*was_)(int) = nullptr;
+};
+
+// What Ctrl-C did to a sliding solve's search.
+enum class SlideInterrupt : std::uint8_t {
+  None,
+  // stopped at the end of the move under way (the first Ctrl-C)
+  LevelEnd,
+  // stopped at once (the second, or a first where the search could not wait)
+  Now,
+};
+
+// --json's "interrupted".
+const char* interruptName(SlideInterrupt i) {
+  return i == SlideInterrupt::LevelEnd ? "levelEnd" : "now";
+}
+
+// A time as the Ctrl-C lines say it (as the solve session's log does):
+// "less than a second", "40 s", "24 min", "1 h 32 min".
+std::string spanText(std::uint64_t ms) {
+  const std::uint64_t seconds = ms / 1000;
+  if (seconds < 1) {
+    return "less than a second";
+  }
+  if (seconds < 60) {
+    return std::to_string(seconds) + " s";
+  }
+  const std::uint64_t minutes = (seconds % 3600) / 60;
+  if (seconds < 3600) {
+    return std::to_string(minutes) + " min";
+  }
+  return std::to_string(seconds / 3600) + " h" +
+         (minutes != 0 ? " " + std::to_string(minutes) + " min" : std::string());
+}
+
+// The move under way, as the Ctrl-C lines tell it: not told in the halves
+// of a path, nor before the search's first move.
+struct MoveTold {
+  bool told = false;
+  std::uint64_t level = 0;
+  // a stop now cuts it short, losing lostMs of work
+  bool cut = false;
+  std::uint64_t lostMs = 0;
+  std::optional<std::uint64_t> leftMs;
+};
+
+// The first Ctrl-C's line, the search going on to the end of the move.
+std::string levelEndLine(const MoveTold& m) {
+  if (!m.told) {
+    return "Stopping at the end of the move under way. Press Ctrl-C again to stop now: that move "
+           "would be searched again.";
+  }
+  const std::string move = "move " + std::to_string(m.level);
+  const std::string left = !m.leftMs         ? std::string("how long it has left is not known yet")
+                           : *m.leftMs < 1000 ? std::string("less than a second left")
+                                              : "about " + spanText(*m.leftMs) + " left";
+  const std::string lost =
+      !m.cut              ? "nothing of " + move + " would be lost"
+      : m.lostMs < 1000   ? move + " would be searched again"
+                          : "the " + spanText(m.lostMs) + " of work on " + move +
+                              " would be searched again";
+  return "Stopping at the end of " + move + " (" + left + "). Press Ctrl-C again to stop now: " +
+         lost + ".";
+}
+
+// The second Ctrl-C's line, the search stopping at once.
+std::string stopNowLine(const MoveTold& m) {
+  const std::string what =
+      !m.told  ? std::string("Stopping now.")
+      : m.cut  ? "Stopping now: move " + std::to_string(m.level) +
+                    " is cut short, to be searched again when the search is carried on."
+               : "Stopping now: nothing of move " + std::to_string(m.level) + " is lost.";
+  return what + " A third Ctrl-C quits at once, leaving the search as it was last saved.";
+}
+
+// The first Ctrl-C's line where the search cannot wait for the end of a
+// move (before its first, over text keys, with no work folder).
+constexpr const char* kCannotWaitLine =
+    "Stopping now: the search cannot wait for the end of a move here. Press Ctrl-C again to quit "
+    "at once, leaving the search as it was last saved.";
+
+// One start's slide search as Ctrl-C stops it: its stop and its save point
+// (a source each, one search each: decision 0009), what it tells of the
+// move under way, and each move's time, from which the line of the first
+// Ctrl-C says what a stop now would lose and how long the move has left
+// (slideMoveEstimate, as the solve session works it out).
+class SlideStartStops {
+ public:
+  // The search stops and tells through this; `levelMs` are the moves' times
+  // the problem keeps (the forecast's), which the search's depth trims.
+  void wire(sl::sliding::SlideSearch& search, std::vector<std::uint64_t> levelMs) {
+    levelMs_ = std::move(levelMs);
+    search.stop = stop_.token();
+    search.savePoint = savePoint_.token();
+    search.moveTell = &move_;
+    search.phase = &phase_;
+    // (the level search alone tells its depth: with a work folder it has a
+    // save point at each level's end from here on, and so have the halves
+    // of its path)
+    search.onDepth = [this, ends = !search.workDir.empty()](std::uint64_t depth) {
+      onDepth(depth);
+      if (ends) {
+        levelEnds_.store(true, std::memory_order_release);
+      }
+    };
+  }
+
+  // Whether the search would stop at the end of the move under way.
+  [[nodiscard]] bool canWait() const { return levelEnds_.load(std::memory_order_acquire); }
+
+  void stopAtLevelEnd() {
+    did_.store(SlideInterrupt::LevelEnd);
+    savePoint_.request(sl::StopKind::Pause);
+  }
+  void stopNow() {
+    did_.store(SlideInterrupt::Now);
+    stop_.request(sl::StopKind::Pause);
+  }
+  [[nodiscard]] SlideInterrupt did() const { return did_.load(); }
+
+  // The move under way now.
+  [[nodiscard]] MoveTold told() const {
+    const sl::sliding::SlideMoveTell::State move = move_.snapshot();
+    MoveTold t;
+    if (!move.searching) {
+      return t;
+    }
+    const sl::sliding::SlideMoveEstimate est =
+        sl::sliding::slideMoveEstimate(moveNow(move, sl::sliding::slideClockMs()));
+    t.told = true;
+    t.level = move.stage == sl::sliding::SlideMoveStage::None && move.made ? move.depth
+                                                                            : move.depth + 1;
+    t.cut = est.cut;
+    t.lostMs = est.lostMs;
+    t.leftMs = est.leftMs;
+    return t;
+  }
+
+ private:
+  // SolveSession::onSlideDepth's rule: a move one deeper than the times
+  // known is timed; any other depth begins or carries on a search, and the
+  // times are cut to it or padded with untimed moves.
+  void onDepth(std::uint64_t depth) {
+    const std::int64_t now = sl::sliding::slideClockMs();
+    const std::lock_guard<std::mutex> lock(timesMutex_);
+    if (timing_ && depth == levelMs_.size() + 1) {
+      levelMs_.push_back(static_cast<std::uint64_t>(std::max<std::int64_t>(now - levelStart_, 0)));
+    } else {
+      levelMs_.resize(static_cast<std::size_t>(depth), sl::kUntimedMs);
+    }
+    levelStart_ = now;
+    timing_ = true;
+  }
+
+  // The move under way as the estimate takes it: SolveSession's
+  // slideMoveNow (solve_session_sliding.cpp) over this search's own tells.
+  [[nodiscard]] sl::sliding::SlideMoveNow moveNow(const sl::sliding::SlideMoveTell::State& move,
+                                                  std::int64_t clock) const {
+    using sl::sliding::SlideMoveStage;
+    using sl::sliding::SlidePhase;
+    const auto span = [](std::int64_t from, std::int64_t to) {
+      return static_cast<std::uint64_t>(std::max<std::int64_t>(to - from, 0));
+    };
+    sl::sliding::SlideMoveNow now;
+    now.stage = move.stage;
+    if (move.stage == SlideMoveStage::None) {
+      return now;
+    }
+    now.cut = move.cut;
+    {
+      const std::lock_guard<std::mutex> lock(timesMutex_);
+      // (a move begins after the one before it ended: never longer than
+      // the time since then)
+      now.runningMs = timing_ ? std::min(span(move.began, clock), span(levelStart_, clock))
+                              : span(move.began, clock);
+      now.forecastMs = sl::sliding::slideNextLevelMs(levelMs_);
+    }
+    now.pass = move.pass;
+    now.passes = move.passes;
+    now.done = move.done;
+    now.total = move.total;
+    // the pass's expansion, the threads' writing of their runs apart
+    const std::uint64_t expanding =
+        span(move.passSince, move.expandedAt != 0 ? move.expandedAt : clock);
+    const std::uint64_t written = std::min(move.writeMs, expanding);
+    now.expandMs = expanding - written;
+    now.writeMs = written + move.flushMs;
+    if (!move.visitedWhole) {
+      now.visitedTotal = phase_.visitedTotal.load(std::memory_order_relaxed);
+      now.visitedDone =
+          std::min(phase_.visitedDone.load(std::memory_order_relaxed), now.visitedTotal);
+      now.visitedMs = span(move.passSince, clock);
+    }
+    const SlidePhase part = phase_.phase.load(std::memory_order_acquire);
+    const std::uint64_t total = phase_.total.load(std::memory_order_relaxed);
+    const std::uint64_t done = std::min(phase_.done.load(std::memory_order_relaxed), total);
+    if (move.stage == SlideMoveStage::Merging && part == SlidePhase::Merging) {
+      // (a later pass's expansion is told as work of its merge, the level
+      // it goes through first; the merges are what is past it)
+      const std::uint64_t expanded = move.pass > 1 ? move.total : 0;
+      now.phaseTotal = total - std::min(total, expanded);
+      now.phaseDone = done - std::min(done, expanded);
+      now.phaseMs = span(move.mergeSince, clock);
+    } else if (move.stage == SlideMoveStage::Goal && part == SlidePhase::Goal) {
+      now.phaseTotal = total;
+      now.phaseDone = done;
+      if (const std::int64_t since = phase_.since.load(std::memory_order_relaxed); since != 0) {
+        now.phaseMs = span(since, clock);
+      }
+    }
+    now.passesDone = move.passesDone;
+    now.doneExpandMs = move.doneExpandMs;
+    now.doneWriteMs = move.doneWriteMs;
+    now.doneMergeMs = move.doneMergeMs;
+    const std::size_t side = move.side == 0 ? 0 : 1;
+    now.same = move.split.at(side);
+    now.other = move.split.at(1 - side);
+    return now;
+  }
+
+  sl::StopSource stop_;
+  sl::StopSource savePoint_;
+  sl::sliding::SlideMoveTell move_;
+  sl::sliding::SlidePhaseProgress phase_;
+  std::atomic<bool> levelEnds_{false};
+  std::atomic<SlideInterrupt> did_{SlideInterrupt::None};
+  mutable std::mutex timesMutex_;
+  std::vector<std::uint64_t> levelMs_;
+  std::int64_t levelStart_ = 0;
+  bool timing_ = false;
+};
+
+// The first Ctrl-C's line with no start's search under way (preparing, or
+// the assembly search finding the next start or ending after the last).
+constexpr const char* kBetweenLine =
+    "Stopping: the search for start layouts ends here, and no more of them are searched; those "
+    "searched so far are kept as they ended. Press Ctrl-C again to quit at once.";
+
+// The run's end after such a Ctrl-C.
+constexpr const char* kBetweenEnd =
+    "Ctrl-C stopped the solve between start layouts' searches: the start layouts not yet "
+    "searched, and any the assembly search had not yet found, were not searched, so solutions "
+    "may be missing";
+
+// Ends the program as Ctrl-C does by default.
+void quitByInterrupt() {
+  (void)std::signal(SIGINT, SIG_DFL);
+  (void)std::raise(SIGINT);
+}
+
+// The solve's thread is in a start's search when Ctrl-C comes: this thread
+// watches the count (SlideInterrupts) and stops the search under way as
+// the count asks, printing what it does on stderr. With no search under way
+// Ctrl-C stops the assembly search (`assembly`, the run's assembly token),
+// so no more starts are found or searched, and the next Ctrl-C quits.
+class SlideInterruptWatch {
+ public:
+  SlideInterruptWatch(bool on, const sl::StopSource& assembly) : on_(on), assembly_(&assembly) {
+    if (!on) {
+      return;
+    }
+    thread_ = std::jthread([this](const std::stop_token& stop) {
+      std::unique_lock lock(mutex_);
+      for (;;) {
+        // wakes every 20 ms, or at once on a stop (it answers false for both)
+        (void)cv_.wait_for(lock, stop, std::chrono::milliseconds(20), [] { return false; });
+        if (stop.stop_requested()) {
+          return;
+        }
+        act(SlideInterrupts::count());
+      }
+    });
+  }
+  ~SlideInterruptWatch() {
+    if (thread_.joinable()) {
+      thread_.request_stop();
+      thread_.join();
+    }
+  }
+  SlideInterruptWatch(const SlideInterruptWatch&) = delete;
+  SlideInterruptWatch& operator=(const SlideInterruptWatch&) = delete;
+
+  // The start whose search runs from now on: false where a Ctrl-C came
+  // before it (the start is not searched). The count is looked at under the
+  // same lock, so a Ctrl-C is acted on either as before the search or as in
+  // it, never missed between the two.
+  [[nodiscard]] bool searching(SlideStartStops& start) {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    if (on_) {
+      act(SlideInterrupts::count());
+    }
+    if (acted_ > 0) {
+      return false;
+    }
+    current_ = &start;
+    return true;
+  }
+
+  // The start's search has ended. One that a Ctrl-C was taken by but that
+  // ended by itself (found, met, nothing left) leaves the assembly search
+  // to be stopped here, and the next Ctrl-C quits.
+  void searched() {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    current_ = nullptr;
+    if (acted_ > 0) {
+      assembly_->request(sl::StopKind::Pause);
+      gSlideQuitAt.store(std::min(gSlideQuitAt.load(), acted_ + 1));
+    }
+  }
+
+  // Ctrl-C was pressed: no start is searched from here on.
+  [[nodiscard]] static bool interrupted() { return SlideInterrupts::count() > 0; }
+
+ private:
+  // Under mutex_: the Ctrl-Cs not yet acted on.
+  void act(int count) {
+    if (count <= acted_) {
+      return;
+    }
+    if (current_ == nullptr) {
+      // (no search under way: the assembly search ends, no start after it
+      // is searched, and the next Ctrl-C quits; two counted before this
+      // thread woke quit now)
+      assembly_->request(sl::StopKind::Pause);
+      if (acted_ == 0) {
+        std::fprintf(stderr, "%s\n", kBetweenLine);
+        gSlideQuitAt.store(2);
+      }
+      acted_ = count;
+      if (count >= gSlideQuitAt.load()) {
+        quitByInterrupt();
+      }
+      return;
+    }
+    if (count >= 2 && current_->did() != SlideInterrupt::Now) {
+      const MoveTold told = current_->told();
+      current_->stopNow();
+      std::fprintf(stderr, "%s\n", stopNowLine(told).c_str());
+    } else if (acted_ == 0 && current_->canWait()) {
+      const MoveTold told = current_->told();
+      current_->stopAtLevelEnd();
+      std::fprintf(stderr, "%s\n", levelEndLine(told).c_str());
+    } else if (acted_ == 0) {
+      gSlideQuitAt.store(2);
+      current_->stopNow();
+      std::fprintf(stderr, "%s\n", kCannotWaitLine);
+    }
+    acted_ = count;
+  }
+
+  bool on_;
+  const sl::StopSource* assembly_;
+  std::mutex mutex_;
+  std::condition_variable_any cv_;
+  SlideStartStops* current_ = nullptr;
+  int acted_ = 0;
+  std::jthread thread_;
+};
+
+// How a start's search that Ctrl-C stopped ended, for the run's end: why it
+// stopped (a sentence, as the depth limit's reason) and what is saved of it
+// (the line after).
+struct InterruptEnd {
+  std::string reason;
+  std::string saved;
+};
+
+InterruptEnd interruptEnd(const sl::sliding::SlideSearch& search) {
+  const std::string again =
+      ": run the same command again to carry it on, or add --restart to start over";
+  if (search.meeting) {
+    // (once the two ends of a search with a window met, its moves are those
+    // of the halves of its path: the meeting is kept, the half searched again)
+    return {"Ctrl-C stopped the search while it made the halves of its path.",
+            search.saved ? "the search is saved with the meeting of its two ends, and the half of "
+                           "its path under way is searched again" +
+                               again
+                         : std::string("nothing of the search is saved: the same command starts it "
+                                       "over")};
+  }
+  const std::string at = std::to_string(search.depth);
+  const std::string next = std::to_string(search.depth + 1);
+  const std::string reason = search.levelCut
+                                 ? "Ctrl-C stopped the search in move " + next + "."
+                                 : "Ctrl-C stopped the search at the end of move " + at + ".";
+  if (!search.saved) {
+    return {reason, "nothing of the search is saved: the same command starts it over"};
+  }
+  if (!search.savedAsStopped) {
+    return {"Ctrl-C stopped the search.",
+            "the search stands as it was last saved, not as it stopped (it was still being taken "
+            "up, or the save as it stopped could not be written)" +
+                again};
+  }
+  if (search.levelCut) {
+    return {reason, "the search is saved at move " + at + ", its last whole move, and move " +
+                        next + " is searched again" + again};
+  }
+  return {reason, "the search is saved at move " + at + ", with nothing to search again" + again};
+}
 
 // Where Panex searches are saved: --panex-dir, else $SHAPELOGIC_PANEX_DIR,
 // else the user's cache folder's "panex" (the original's library read the
@@ -588,6 +1040,8 @@ struct JsonTotals {
   // the switches that make it; empty where it cannot be made.
   std::string slideFreeDisk;
   std::string slideFreeDiskRelaxed;
+  // Sliding: Ctrl-C stopped the solve ("levelEnd" or "now"); empty when not.
+  std::string slideInterrupted;
   // Sliding with --slide-meeting-only: the starts whose search ended where its
   // two ends met, with no path made, and the depths of the one with the
   // fewest moves. "solutions":0 is then no proof either.
@@ -1052,6 +1506,14 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
   const bool stacking = sl::stacking::isStacking(puzzle);
   // a sliding search spreads its levels over threads of its own
   std::unique_ptr<sl::ThreadPool> slidePool;
+  // Ctrl-C stops a start's search at the end of its move, a second at once
+  // (--slide-carry-check searches nothing)
+  const bool slideStops = sliding && o.disassemble && !o.slideCarryCheck;
+  // (with no start's search under way, Ctrl-C stops the assembly search
+  // through this: one run's token for every problem, as Ctrl-C ends them all)
+  const sl::StopSource assemblyStop;
+  const SlideInterrupts ctrlC(slideStops);
+  SlideInterruptWatch ctrlCWatch(slideStops, assemblyStop);
 
   const ProblemRange range = problemRange(o, puzzle);
   for (unsigned int pr = range.first; pr < range.last; pr++) {
@@ -1102,7 +1564,7 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
       if (!o.quiet && !o.json) {
         std::printf("start reduce\n\n");
       }
-      const sl::ReduceStats removed = assembler->reduce(sl::StopToken{});
+      const sl::ReduceStats removed = assembler->reduce(assemblyStop.token());
       if (!o.json) {
         std::fprintf(stderr, "removed %u rows and %u columns\n", removed.rows, removed.columns);
       }
@@ -1199,6 +1661,11 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
     bool slideSaved = false;
     // a start's search stopped at --slide-max-depth
     bool slideDepthStop = false;
+    // Ctrl-C stopped a start's search (and what is saved of it: the line
+    // after the reason), or came between two (no start searched after it)
+    SlideInterrupt slideInterrupted = SlideInterrupt::None;
+    std::string slideInterruptSaved;
+    bool slideInterruptBetween = false;
     // the saved search could not be read back, and stays as it is
     bool slideUnread = false;
     // --slide-meeting-only: the starts whose search ended where its two ends met,
@@ -1313,6 +1780,15 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
             sl::sliding::SlideSearch search = slideSearch(o, slidePool.get(), slideGrid);
             search.partsTell = &slideParts;
             traceSlide(o, search);
+            // Ctrl-C before this start's search: it is not begun, nor any
+            // after it
+            if (slideStops && SlideInterruptWatch::interrupted()) {
+              slideInterrupted = SlideInterrupt::Now;
+              slideInterruptBetween = true;
+              return false;
+            }
+            SlideStartStops stops;
+            stops.wire(search, problem.getSlideLevelMs());
             if (o.slideCarryCheck) {
               // what --slide-window-from-saved would make of the start's
               // saved search: told, nothing searched or written
@@ -1325,8 +1801,17 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
               }
               return true;
             }
+            // (a Ctrl-C since the look above: as before the search)
+            if (slideStops && !ctrlCWatch.searching(stops)) {
+              slideInterrupted = SlideInterrupt::Now;
+              slideInterruptBetween = true;
+              return false;
+            }
             const std::optional<sl::Separation> path =
                 sl::sliding::findSlidePath(puzzle, problem, assembly, search);
+            if (slideStops) {
+              ctrlCWatch.searched();
+            }
             // the saved search cut for the switch first (--slide-free-disk)
             if (!search.cutFrom.empty()) {
               if (o.json) {
@@ -1410,7 +1895,18 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
                 search.outcome == sl::sliding::SlideOutcome::Stopped) {
               slideStartsCut++;
             }
-            // (nothing else stops a search here: the CLI asks for no pause)
+            // Ctrl-C stopped it: saved (as it can be), and no other start is
+            // searched
+            if (search.outcome == sl::sliding::SlideOutcome::Stopped &&
+                stops.did() != SlideInterrupt::None) {
+              slideInterrupted = stops.did();
+              slideSaved = search.saved;
+              const InterruptEnd said = interruptEnd(search);
+              slideCutReason = said.reason;
+              slideInterruptSaved = said.saved;
+              return false;
+            }
+            // (nothing else stops a search here)
             if (search.outcome == sl::sliding::SlideOutcome::Stopped) {
               // stopped at its depth limit, as at a save point: saved, and
               // no other start is searched
@@ -1551,7 +2047,15 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
           }
           return !tooDeep.load(std::memory_order_relaxed);
         },
-        search, sl::StopToken{});
+        search, assemblyStop.token());
+    // Ctrl-C with no start's search under way stopped the assembly search
+    // (or came as a start's search ended by itself): no start after it is
+    // searched
+    if (end == sl::RunEnd::Stopped && assemblyStop.stopRequested() &&
+        slideInterrupted == SlideInterrupt::None) {
+      slideInterrupted = SlideInterrupt::Now;
+      slideInterruptBetween = true;
+    }
     if (takeAparts) {
       // the search is over: every thread takes apart what is left
       takeAparts->finish();
@@ -1570,7 +2074,8 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
                    slideFromSavedRefused.c_str());
       return kExitError;
     }
-    if (end != sl::RunEnd::Finished && !slideSaved && !slideDepthStop) {
+    if (end != sl::RunEnd::Finished && !slideSaved && !slideDepthStop &&
+        slideInterrupted == SlideInterrupt::None) {
       std::fprintf(stderr, "shapelogic_cli: the search stopped before its end\n");
       return kExitError;
     }
@@ -1608,6 +2113,9 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
       }
       json.slideFromSaved += slideFromSaved;
       json.slideRelaxed += slideRelaxed;
+      if (slideInterrupted != SlideInterrupt::None) {
+        json.slideInterrupted = interruptName(slideInterrupted);
+      }
     } else {
       std::printf("%lu assemblies and %lu solutions found with %llu iterations in %.3f seconds",
                   assemblies, solutions,
@@ -1628,6 +2136,10 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
           if (slideUnread) {
             std::printf("nothing was searched: run the same command again to try the saved "
                         "search again, or add --restart to throw it away and start over\n");
+          } else if (slideInterruptBetween) {
+            std::printf("%s\n", kBetweenEnd);
+          } else if (slideInterrupted != SlideInterrupt::None) {
+            std::printf("%s\n", slideInterruptSaved.c_str());
           } else if (slideSaved && slideDepthStop) {
             std::printf("the search stopped there and is saved: run the same command with a "
                         "larger --slide-max-depth, or without it, to carry it on, or add "
@@ -1693,6 +2205,8 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
                         "is made\n",
                         slideMet, slideMetStart + slideMetGoal, slideMet > 1 ? " or more" : "");
           }
+        } else if (slideInterruptBetween) {
+          std::printf("%s\n", kBetweenEnd);
         } else if (solutions == 0 && assemblies > 0 && slideGrid > 1) {
           std::printf("no solution with optimized paths (a %d-cell grid); a full search may "
                       "find one\n",
@@ -1704,6 +2218,10 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
                                           : "");
         }
       }
+    }
+    // Ctrl-C stopped the solve: no other problem is solved
+    if (slideInterrupted != SlideInterrupt::None) {
+      break;
     }
   }
 
@@ -1745,6 +2263,11 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
       if (!json.slideFreeDiskRelaxed.empty()) {
         std::printf(",\"freeDiskRelaxed\":%s", json.slideFreeDiskRelaxed.c_str());
       }
+    }
+    // only when Ctrl-C stopped a sliding solve: at the end of the move under
+    // way, or at once
+    if (!json.slideInterrupted.empty()) {
+      std::printf(",\"interrupted\":\"%s\"", json.slideInterrupted.c_str());
     }
     // only when a search with --slide-meeting-only met: the fewest moves, by
     // end; "relaxed" only when they are the relaxed puzzle's (--slide-relaxed),
@@ -2256,7 +2779,7 @@ int mergeMode(const Options& o) {
                  done.error().message.c_str());
     return kExitError;
   }
-  if (const sl::Result<void> saved = a->save(o.mergeOut); !saved) {
+  if (const auto saved = a->save(o.mergeOut); !saved) {
     std::fprintf(stderr, "shapelogic_cli: could not write \"%s\": %s\n", o.mergeOut,
                  saved.error().message.c_str());
     return kExitError;

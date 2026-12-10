@@ -43,7 +43,7 @@ instead, or change the desktop's window-moving key in its settings.
 | New puzzle / open a puzzle | `Ctrl+N` / `Ctrl+O` | `⌘N` / `⌘O` |
 | New window (its own puzzle and engine) | `Shift+Ctrl+N` | `Shift+⌘N` |
 | Save / save as | `Ctrl+S` / `Shift+Ctrl+S` | `⌘S` / `Shift+⌘S` |
-| Close the window (asks about unsaved changes) | `Ctrl+W` | `⌘W` |
+| Close the window (asks about a running solve and unsaved changes) | `Ctrl+W` | `⌘W` |
 | Move keyboard focus between controls | `Tab` / `Shift+Tab` | `Tab` / `Shift+Tab` |
 | Press the focused button, switch or chip | `Enter` / `Space` | `Return` / `Space` |
 

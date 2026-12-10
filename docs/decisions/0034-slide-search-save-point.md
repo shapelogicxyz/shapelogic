@@ -1,6 +1,8 @@
 # 0034: The slide search's save point
 
-**Status:** accepted; `core/shapelogic/solve/sliding_search.{h,cpp}`
+**Status:** accepted; amended 2026-12-09 by decision 0060 (a save never
+pauses a solve: the journal and File ▸ Save no longer stop a sliding
+search); `core/shapelogic/solve/sliding_search.{h,cpp}`
 (`SlideSearch::savePoint`, `LevelSearch::loop`),
 `core/shapelogic/solve/solve_session.{h,cpp}` (`pauseAtSavePoint`,
 `savePointRequested`, `slideSavePointCut_`, `atSavePoint_`),
@@ -71,6 +73,10 @@ waits, however long the level takes; the search is shown searching
 meanwhile, not saving. What the save cost counts from the run's end: the
 wait cost the search nothing. A run that finished or failed while the
 journal waited is not the journal's: its note is told as any run's.
+(Amended 2026-12-09 by decision 0060: the journal no longer asks a sliding
+solve for a save point. It writes the solve from its save copy, as of the
+last move the search finished, while the search goes on; assembly solves
+keep the journal's save points.)
 
 **A save the user asks for** (File ▸ Save) does not wait for a level's end,
 which may be an hour away: it pauses the search, which is carried on redoing
@@ -79,6 +85,11 @@ journal waits, it takes the journal's place (the search is paused, the
 puzzle saved to its file instead of the rescue copy); asked for in the
 moment the journal writes, it follows it. It was refused before ("A save is
 under way already"), which was a moment then and would be a level now.
+(Amended 2026-12-09 by decision 0060: a save the user asks for never stops
+a sliding search. The file holds the solve as of the last move the search
+finished, the search goes on, and it saves itself into its folder at the
+end of the move under way. The save point stays, for the pause at the end
+of the move, decision 0059.)
 
 ## Consequences
 - Saved searches are untouched: `state.bin` and the level files are written

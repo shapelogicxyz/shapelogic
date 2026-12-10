@@ -34,6 +34,8 @@ export interface WindowIpc {
   closeTaken(sender: WebContents): void;
   closeWindow(sender: WebContents): void;
   cancelQuit(sender: WebContents): void;
+  /** The window's close waits for the end of a sliding move (window-closes.ts). */
+  closeWaits(sender: WebContents): void;
   /** Whether windows are kept hidden (security.ts's SHAPELOGIC_BACKGROUND). */
   background: boolean;
 }
@@ -65,6 +67,9 @@ export function installWindowIpc(r: Registrar, h: WindowIpc): void {
   });
   r.on('sl:close-canceled', (e) => {
     h.cancelQuit(e.sender);
+  });
+  r.on('sl:close-waits', (e) => {
+    h.closeWaits(e.sender);
   });
 
   // the Play tab's goal picture in its own window (goal-window.ts)

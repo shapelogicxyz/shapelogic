@@ -661,7 +661,8 @@ void writeRodSet(XmlWriter& xml, const stacking::RodSet& r) {
 }
 
 void writeProblem(XmlWriter& xml, const Puzzle& puzzle, const Problem& prob,
-                  const PlayGame& play, unsigned int parts, const PlaceNames* names) {
+                  const PlayGame& play, unsigned int parts, const PlaceNames* names,
+                  const std::vector<std::uint64_t>* history) {
   const PreservedXml& kept = prob.preserved();
   // Each attribute and child is of one part (ProblemPart), and written when
   // `parts` has it: what the document's comparison with its saved state
@@ -679,8 +680,9 @@ void writeProblem(XmlWriter& xml, const Puzzle& puzzle, const Problem& prob,
   if ((parts & kProblemUid) != 0 && prob.getUid() != 0) {
     xml.newAttrib("uid", uidText(prob.getUid()));
   }
-  if ((parts & kProblemHistory) != 0 && !prob.getHistory().empty()) {
-    xml.newAttrib("was", historyText(prob.getHistory()));
+  const std::vector<std::uint64_t>& was = history != nullptr ? *history : prob.getHistory();
+  if ((parts & kProblemHistory) != 0 && !was.empty()) {
+    xml.newAttrib("was", historyText(was));
   }
 
   if (counts) {

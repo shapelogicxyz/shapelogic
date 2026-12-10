@@ -456,6 +456,11 @@ using ProblemReader =
 
 /// The base of a puzzle no solve is writing.
 [[nodiscard]] ChangeBase changeBaseOf(const Puzzle& puzzle, const ChangeIds& ids);
+/// The base of a puzzle with its problems as `read` gives them: what a save
+/// writes, a problem whose solve runs as its save copy has it
+/// (Document::save).
+[[nodiscard]] ChangeBase changeBaseOf(const Puzzle& puzzle, const ChangeIds& ids,
+                                      const ProblemReader& read);
 
 /// What a saved state of a shape or a problem is remembered by in the file
 /// (`was`: Voxel::getHistory, Problem::getHistory, kept by Document::save):
@@ -477,6 +482,46 @@ struct LiveGame {
   std::int64_t at = -1;
 };
 
+/// What the saved file holds of a solve that runs (RunNow::file): what a
+/// save made while it ran wrote of it (Document::save, from its session's
+/// SaveCopy), or else what the file's problem says. A stacking solve's
+/// search is the cache folder's whatever the file holds, so its line goes
+/// by the name the file's problem gives its searches instead.
+enum class RunInFile : std::uint8_t {
+  /// As the file's problem says: a paused solve, which the run carries on
+  /// (as of its depth, for a sliding solve); a problem not paused, which
+  /// the run began afresh; or none, the file lacking the problem.
+  AsFile,
+  /// The problem as before this Solve: a save while the run had nothing of
+  /// its own to give (SaveCopy::Kind::Left), or a Solve begun since the save.
+  BeforeSolve,
+  /// A sliding solve as of a finished move (RunNow::fileMove), saved while
+  /// it ran (SaveCopy::Kind::Move).
+  Move,
+  /// As it stood at the save, which found it paused at a save point
+  /// (SaveCopy::Kind::Now).
+  AtSave,
+  /// As at a pause or save point before the save, saved while it ran
+  /// (SaveCopy::Kind::SavePoint, or a Move copy whose search had not yet
+  /// told where it stands).
+  Earlier,
+};
+
+/// Of a running sliding solve, the search the saved file holds it in
+/// (RunNow::fileSearch).
+enum class FileSearch : std::uint8_t {
+  /// The one running (or none known to differ).
+  Same,
+  /// The one the run was carried on from as another search (the switch to
+  /// newest moves only, or to the relaxed puzzle's), still kept: the
+  /// file's Continue takes it up only while it is.
+  CarriedFrom,
+  /// That one, since deleted by the search made from it, which no longer
+  /// needs it (SolveProgress::slideFreedFolder): the file's Continue
+  /// begins it again.
+  Gone,
+};
+
 /// A problem's solve as its session has it, for the comparison.
 struct RunNow {
   /// A run is active: the problem is being solved.
@@ -489,6 +534,13 @@ struct RunNow {
   /// Of a running sliding or stacking search: how many moves deep it is,
   /// both ends together (SolveProgress::searchDepth); 0 before its first.
   std::uint64_t depth = 0;
+  /// Of a running solve: what the saved file holds of it, and with
+  /// RunInFile::Move the move (both ends together).
+  RunInFile file = RunInFile::AsFile;
+  std::uint64_t fileMove = 0;
+  /// Of a running sliding solve the file holds as of a move (RunInFile::Move,
+  /// or AsFile paused): whether in the search running.
+  FileSearch fileSearch = FileSearch::Same;
 };
 
 /// What a problem's search has saved in the cache folders (searchOnDisk).

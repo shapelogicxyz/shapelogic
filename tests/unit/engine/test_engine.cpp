@@ -22,6 +22,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <optional>
 #include <ostream>
 #include <set>
 #include <sstream>
@@ -570,6 +571,131 @@ TEST_CASE("engine: a stacking solve's events, polled while it runs, paused and c
   CHECK_FALSE(h.engine.busy());
 }
 
+// solve.pauseAtLevelEnd asked and taken back between the polls while a
+// sliding run's search makes its levels, the owner's thread calling as the
+// search's threads read the wish
+// (docs/PLAN_FINISHED/SLIDE-RESUME-PAUSE-PLAN.md, step 2.2): taken back, the
+// run goes on as if it had never been asked; kept, it pauses at the end of
+// a level and says so. The tray of fifteen with a swap no sliding makes
+// searches on, level after level.
+TEST_CASE("engine: a pause at the level end asked and taken back between polls",
+          "[engine][pause][parallel]") {
+  const ScratchDir scratch("engine_level_end");
+  Harness h;
+  h.result("settings.set", {{"slideFolder", scratch.path().string()}});
+  const Json snap = h.result(
+      "document.open", {{"path", "tests/data/puzzles/sliding/slide_swapped_fifteen.xmpuzzle"}});
+  const std::string p = snap["problems"][0]["id"];
+  CHECK(h.errc("solve.pauseAtLevelEnd", {{"problem", p}, {"on", true}}) == "invalid_state");
+  h.result("solve.start", {{"problem", p}, {"options", {{"disassemble", true}, {"threads", 2}}}});
+
+  // (solve.status tells the state its progress was taken in: a run that
+  // pauses as it is asked is told running and stopping, or paused with
+  // pausedAtLevelEnd said, never paused with its running progress)
+  const auto status = [&] {
+    h.out.str("");
+    h.engine.poll();
+    return h.result("solve.status", {{"problem", p}});
+  };
+  // a run under way, in whichever active state: a busy machine sees it
+  // prepare after the start, and may see any state the table allows
+  // (base/solve_state.h) before it reaches a level it can wait in
+  const auto running = [](const Json& st) {
+    return st["state"] == "preparing" || st["state"] == "assembling" ||
+           st["state"] == "draining";
+  };
+  // a run that paused at a level's end, carried on
+  unsigned int pausedThere = 0;
+  const auto carryOn = [&](const Json& st) {
+    CHECK(st["progress"]["pausedAtLevelEnd"] == true);
+    CHECK(st["progress"]["atSavePoint"] == false);
+    pausedThere++;
+    h.result("solve.continue", {{"problem", p}});
+  };
+  // taken, or refused because the run paused at a level's end in the moment
+  // before (no run is under way then)
+  const auto ask = [&](bool on) {
+    const Captured c = h.call("solve.pauseAtLevelEnd", {{"problem", p}, {"on", on}});
+    const Json& r = Harness::reply(c);
+    if (r.contains("error")) {
+      INFO(r.dump());
+      CHECK(r["error"]["data"]["errc"] == "invalid_state");
+      CHECK(h.result("solve.status", {{"problem", p}})["state"] == "paused");
+    }
+  };
+
+  // asked and taken back by turns, a poll between each two, while the run
+  // can wait (a level that ends while it is asked pauses the run there);
+  // until the run first tells it can wait, it is only waited for
+  unsigned int asked = 0;
+  for (int i = 0; i < 600000 && asked < 100; i++) {
+    const Json st = status();
+    if (st["state"] == "paused") {
+      carryOn(st);
+      continue;
+    }
+    INFO(st.dump());
+    REQUIRE(running(st));
+    if (st["progress"]["slideCanWait"] == true) {
+      ask(asked % 2 == 0);
+      asked++;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  REQUIRE(asked == 100);
+
+  // taken back last: once the run is seen searching with nothing asked, it
+  // goes two levels further and never pauses
+  std::optional<std::uint64_t> from;
+  std::uint64_t level = 0;
+  for (int i = 0; i < 600000; i++) {
+    const Json st = status();
+    if (st["state"] == "paused") {
+      // (only the level that ended before the taking back)
+      REQUIRE_FALSE(from);
+      carryOn(st);
+      continue;
+    }
+    INFO(st.dump());
+    REQUIRE(running(st));
+    const Json& g = st["progress"];
+    if (g["stage"] == "search" && g["slidePauseAtEnd"] == false && g["slideMove"].is_object()) {
+      level = g["slideMove"]["level"].get<std::uint64_t>();
+      from = from.value_or(level);
+      if (level >= *from + 2) {
+        break;
+      }
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  REQUIRE(from);
+  REQUIRE(level >= *from + 2);
+
+  // asked and kept: the run pauses at the end of the level under way
+  h.result("solve.pauseAtLevelEnd", {{"problem", p}, {"on", true}});
+  Json st;
+  for (int i = 0; i < 600000; i++) {
+    st = status();
+    if (!running(st)) {
+      break;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  REQUIRE(st["state"] == "paused");
+  CHECK(st["progress"]["pausedAtLevelEnd"] == true);
+  CHECK(st["progress"]["atSavePoint"] == false);
+  CHECK(st["progress"]["slideMove"].is_null());
+  CHECK(st["progress"]["slidePauseAtEnd"] == false);
+  // the move the progress named last finished: under way, to come or just
+  // made (the search not past its end), a pause wished for is taken at its
+  // end, or at a later move's where it ended before the wish
+  CHECK(h.result("problem.get", {{"problem", p}})["searchDepth"].get<std::uint64_t>() >= level);
+  CHECK(h.errc("solve.pauseAtLevelEnd", {{"problem", p}, {"on", false}}) == "invalid_state");
+  INFO("paused at a level's end while asked by turns: " << pausedThere);
+  h.result("solve.abort", {{"problem", p}});
+  CHECK_FALSE(h.engine.busy());
+}
+
 // Decision 0028: Search memory is what the searches running at once share,
 // and a stacking solve whose Panex folder cannot be written pauses before
 // its search; solve.status says why, and Continue with a folder that can
@@ -693,6 +819,135 @@ TEST_CASE("engine: a Continue without options works in the folders the settings 
   CHECK(line.find("options {}; ") != std::string::npos);
   CHECK(line.find("threads 3,") != std::string::npos);
   CHECK(line.find(good.string()) != std::string::npos);
+}
+
+// sliding.resumeAdvice's found: the paused search the options do not name,
+// of a solve paused in memory (its last run's options) and of one a file
+// left solving (the boxes nearest the options given). Continue of the
+// latter with those options searched from the first move beside the saved
+// search and threw it away once through; it is refused now, as the former
+// is (decision 0043), and carried on with the options found.
+TEST_CASE("engine: resumeAdvice finds the paused search the options do not name",
+          "[engine][resume]") {
+  const ScratchDir scratch("engine_resume_found");
+  const std::filesystem::path work = scratch.path() / "sliding";
+  Harness h;
+  h.result("settings.set", {{"slideFolder", work.string()}});
+  const Json snap = h.result(
+      "document.open", {{"path", "tests/data/puzzles/sliding/slide_swapped_fifteen.xmpuzzle"}});
+  const std::string p = snap["problems"][0]["id"];
+  const app::Id id = *parseId(IdKind::Problem, p);
+  const Json plain = {{"disassemble", true}, {"threads", 2}};
+  const Json nested = {{"disassemble", true}, {"threads", 2}, {"sliding", {{"nestedSlides", true}}}};
+  const auto advice = [&](const std::string& q, const Json& options) {
+    return h.result("sliding.resumeAdvice", {{"problem", q}, {"options", options}});
+  };
+  CHECK(advice(p, nested)["found"].is_null());
+
+  // a few moves made, then paused: its levels saved
+  h.result("solve.start", {{"problem", p}, {"options", plain}});
+  for (int i = 0; i < 600000; i++) {
+    h.engine.poll();
+    const Json st = h.result("solve.status", {{"problem", p}});
+    REQUIRE((st["state"] != "finished" && st["state"] != "paused"));
+    if (st["progress"]["searchDepth"].get<std::uint64_t>() >= 3) {
+      break;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  h.result("solve.pause", {{"problem", p}});
+  REQUIRE(h.engine.state().document().solveWait(id).has_value());
+  h.engine.poll();
+  REQUIRE(h.result("solve.status", {{"problem", p}})["state"] == "paused");
+  std::vector<std::string> folders;
+  for (const auto& e : std::filesystem::directory_iterator(work)) {
+    if (e.is_directory()) {
+      folders.push_back(e.path().string());
+    }
+  }
+  REQUIRE(folders.size() == 1);
+
+  // what it is, from the paused run (and the options it was made with
+  // name it: nothing found)
+  const auto checkFound = [&](const Json& found) {
+    INFO(found.dump());
+    REQUIRE(found.is_object());
+    CHECK(found["options"] == Json{{"nestedSlides", false},
+                                   {"partialNested", false},
+                                   {"verticalMoves", false},
+                                   {"anyOrientation", false},
+                                   {"mirroredOrientations", false},
+                                   {"optimizedPaths", false},
+                                   {"relaxed", false}});
+    CHECK(found["type"] == "full");
+    CHECK(found["storage"] == "full");
+    CHECK(found["differ"] == Json::array({"nested slides"}));
+    CHECK(found["folders"] == Json(folders));
+    CHECK(found["depth"].get<std::uint64_t>() >= 2);
+    CHECK(found["bytes"].get<std::uint64_t>() > 0);
+  };
+  CHECK(advice(p, plain)["found"].is_null());
+  Json a = advice(p, nested);
+  CHECK(a["savedAs"] == "none");
+  checkFound(a["found"]);
+  CHECK(h.errc("solve.continue", {{"problem", p}, {"options", nested}}) == "invalid_argument");
+  {
+    // Another saved search of the problem beside it (one no box names, as
+    // an A/B switch's): the search found is told alone, its own folder and
+    // disk, not the problem's two (Audit B's finding 5)
+    INFO("another saved search beside it");
+    const std::uint64_t own = a["found"]["bytes"].get<std::uint64_t>();
+    const std::filesystem::path other = work / "slide-0123456789abcdef";
+    std::filesystem::copy(folders[0], other);
+    // (a copy: the same problem's state, under a name of its own)
+    REQUIRE(std::ranges::distance(std::filesystem::directory_iterator(work),
+                                  std::filesystem::directory_iterator()) == 2);
+    const Json beside = advice(p, nested)["found"];
+    checkFound(beside);
+    CHECK(beside["bytes"].get<std::uint64_t>() == own);
+    std::filesystem::remove_all(other);
+  }
+
+  // saved and opened again: left solving by the file, no run in memory;
+  // found among the problem's folders
+  const std::filesystem::path file = scratch.path() / "left_solving.xmpuzzle";
+  h.result("document.save", {{"path", file.string()}});
+  const std::string q = h.result("document.open", {{"path", file.string()}})["problems"][0]["id"];
+  REQUIRE(h.result("problem.get", {{"problem", q}})["state"] == "solving");
+  CHECK(advice(q, plain)["found"].is_null());
+  a = advice(q, nested);
+  CHECK(a["savedAs"] == "none");
+  checkFound(a["found"]);
+  // more boxes changed: the nearest set that names it still found
+  Json more = nested;
+  more["sliding"]["verticalMoves"] = true;
+  more["sliding"]["optimizedPaths"] = true;
+  const Json far = advice(q, more)["found"];
+  REQUIRE(far.is_object());
+  CHECK(far["differ"] == Json::array({"nested slides", "vertical moves"}));
+
+  // Continue with options that name another search: refused, the saved
+  // search kept, the problem still left solving
+  const Captured c = h.call("solve.continue", {{"problem", q}, {"options", nested}});
+  const Json& refused = Harness::reply(c);
+  INFO(refused.dump());
+  REQUIRE(refused.contains("error"));
+  CHECK(refused["error"]["data"]["errc"] == "invalid_argument");
+  CHECK(refused["error"]["message"].get<std::string>().find(
+            "made with other search options (nested slides)") != std::string::npos);
+  CHECK(h.result("problem.get", {{"problem", q}})["state"] == "solving");
+  CHECK(std::filesystem::exists(folders[0]));
+
+  // with the options found it is carried on
+  Json carried = plain;
+  carried["sliding"] = a["found"]["options"];
+  h.result("solve.continue", {{"problem", q}, {"options", carried}});
+  h.result("solve.pause", {{"problem", q}});
+  REQUIRE(h.engine.state().document().solveWait(*parseId(IdKind::Problem, q)).has_value());
+  h.engine.poll();
+  CHECK(std::filesystem::exists(folders[0]));
+  h.result("solve.abort", {{"problem", q}});
+  CHECK_FALSE(h.engine.busy());
 }
 
 TEST_CASE("engine: a run that ends before the next poll still tells its end", "[engine]") {
@@ -988,6 +1243,56 @@ template <class F>
 std::ptrdiff_t indexOf(const std::vector<Json>& ms, F&& f) {
   const auto it = std::find_if(ms.begin(), ms.end(), std::forward<F>(f));
   return it == ms.end() ? -1 : it - ms.begin();
+}
+
+// document.save between the polls of an assembly solve
+// (docs/PLAN_FINISHED/SLIDE-RESUME-PAUSE-PLAN.md, steps 4.5 and 4.8): taken,
+// the run going on, with how the running problem was written; every
+// progress tells how long a save point would take, null or not below 0;
+// with no run, nothing to tell.
+TEST_CASE("engine: document.save while a solve runs, and the save point's estimate",
+          "[engine][save][parallel]") {
+  const ScratchDir scratch("engine_save_running");
+  Harness h;
+  h.result("document.new", {{"grid", "bricks"}});
+  const std::string p = dominoBox(h, 2, 4, 4);
+  h.result("solve.start", {{"problem", p}, {"options", {{"disassemble", true}, {"threads", 2}}}});
+  const Json saved = h.result("document.save", {{"path", (scratch.path() / "a.xmpuzzle").string()}});
+  REQUIRE(saved["solving"].size() == 1);
+  const Json& s = saved["solving"][0];
+  CHECK(s["problem"] == p);
+  // a fresh Solve before its first save point: the problem as before Solve
+  CHECK(s["kind"] == "left");
+  CHECK(s["move"].is_null());
+  CHECK(s["why"] != "overran");
+  CHECK_FALSE(h.result("document.saveBytes")["data"].get<std::string>().empty());
+
+  bool finished = false;
+  unsigned int progress = 0;
+  for (int i = 0; i < 20000 && !finished; i++) {
+    h.out.str("");
+    h.engine.poll();
+    for (const Json& m : parse(h.out.str()).messages) {
+      finished = finished || (m["method"] == "solve.state" && m["params"]["state"] == "finished");
+      if (m["method"] == "solve.progress") {
+        const Json& g = m["params"]["progress"];
+        REQUIRE(g.contains("savePointMs"));
+        CHECK((g["savePointMs"].is_null() || g["savePointMs"].get<std::int64_t>() >= 0));
+        progress++;
+      }
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  while (h.engine.busy()) {
+    h.engine.poll();
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  REQUIRE(finished);
+  CHECK(progress > 0);
+  CHECK(h.result("solve.status", {{"problem", p}})["progress"]["savePointMs"].is_null());
+  // no run: written as it is, nothing to tell
+  CHECK(h.result("document.save", {{"path", (scratch.path() / "b.xmpuzzle").string()}})["solving"]
+            .empty());
 }
 
 TEST_CASE("engine: a run that ends inside a poll is told before the revision of its end",

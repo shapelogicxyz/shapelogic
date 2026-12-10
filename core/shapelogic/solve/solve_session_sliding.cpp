@@ -205,13 +205,14 @@ std::string SolveSession::resumeRefusal(const SolveOptions& options) const {
   } else if (std::ranges::find(names, "the relaxed puzzle") != names.end()) {
     std::erase(names, std::string_view("ranked keys"));
   }
-  std::string differ;
-  for (const std::string_view name : names) {
-    differ.append(differ.empty() ? "" : ", ").append(name);
+  return sliding::otherSearchRefusal(names);
+}
+
+std::optional<sliding::SlidingOptions> SolveSession::pausedSlideOptions() const {
+  if (!sliding_ || stacking_ || state_.load() != SolveState::Paused) {
+    return std::nullopt;
   }
-  return "the paused search was made with other search options (" + differ +
-         "): set them as they were to carry it on; to search with these instead, Abort, then "
-         "Solve";
+  return runOptions_.sliding;
 }
 
 void SolveSession::prepareSlideRun(const SolveOptions& o) {
@@ -234,6 +235,12 @@ void SolveSession::resetSlideRun(Mode mode) {
   {
     const std::lock_guard<std::mutex> lock(resultsMutex_);
     slideProgress_.store(sliding_ ? problem_.getSearched() : 0, std::memory_order_relaxed);
+    // (and nothing of the last run's waiting starts for a save copy)
+    slide_.idle = false;
+    slide_.found.clear();
+    slide_.current.reset();
+    slide_.moved.reset();
+    slide_.searched = slideProgress_.load(std::memory_order_relaxed);
   }
   // The starts not searched completely are the solve's, not the run's: a
   // solve carried on after a pause (the crash recovery copy's save point
@@ -241,6 +248,9 @@ void SolveSession::resetSlideRun(Mode mode) {
   // must not say that every arrangement was searched. Only a start that
   // waits to be searched again (a search out of disk) is taken off.
   if (mode != Mode::Resume) {
+    // (the solve starts anew: what its searches' levels took says nothing
+    // of the ones to come)
+    slide_.move.forget();
     slide_.startsCut = 0;
     slide_.startsMet = 0;
     slide_.metMoves = 0;
@@ -275,6 +285,7 @@ void SolveSession::resetSlideRun(Mode mode) {
   slide_.resume = mode == Mode::Resume;
   slide_.diskHalted = false;
   slide_.savePointCut = false;
+  slide_.stopUnsaved = false;
   slide_.carry.clear();
   slide_.edge.clear();
   slide_.edgeRepeats = 0;
@@ -460,9 +471,78 @@ void SolveSession::noteSlideRun(const SolveOptions& o) {
   }
 }
 
+namespace {
+
+// The move under way as the estimate takes it (sliding::slideMoveEstimate):
+// what the level search tells of it (`move`), the part of it that visits
+// nothing and the moves' times as the progress has them already (`p`), at
+// `clock` (sliding::slideClockMs). The move's time is its own, from where it
+// began: what the search does between two moves is no work of a move.
+sliding::SlideMoveNow slideMoveNow(const sliding::SlideMoveTell::State& move,
+                                   const sliding::SlidePhaseProgress& phase,
+                                   const SolveProgress& p, std::int64_t clock) {
+  using sliding::SlideMoveStage;
+  const auto span = [](std::int64_t from, std::int64_t to) {
+    return static_cast<std::uint64_t>(std::max<std::int64_t>(to - from, 0));
+  };
+  sliding::SlideMoveNow now;
+  now.stage = move.stage;
+  if (move.stage == SlideMoveStage::None) {
+    return now;
+  }
+  now.cut = move.cut;
+  // (a move begins after the one before it ended: never longer than the
+  // time since then, which the progress read a moment earlier on a clock
+  // of its own)
+  now.runningMs = std::min(span(move.began, clock), p.slideLevelRunningMs);
+  now.forecastMs = sliding::slideNextLevelMs(p.slideLevelMs);
+  now.pass = move.pass;
+  now.passes = move.passes;
+  now.done = move.done;
+  now.total = move.total;
+  // the pass's expansion, the threads' writing of their runs apart: what
+  // they wrote while it expanded, and since
+  const std::uint64_t expanding =
+      span(move.passSince, move.expandedAt != 0 ? move.expandedAt : clock);
+  const std::uint64_t written = std::min(move.writeMs, expanding);
+  now.expandMs = expanding - written;
+  now.writeMs = written + move.flushMs;
+  if (!move.visitedWhole) {
+    // the merge beside the move's first pass, which began with it
+    now.visitedTotal = phase.visitedTotal.load(std::memory_order_relaxed);
+    now.visitedDone =
+        std::min(phase.visitedDone.load(std::memory_order_relaxed), now.visitedTotal);
+    now.visitedMs = span(move.passSince, clock);
+  }
+  if (move.stage == SlideMoveStage::Merging && p.slidePhase == sliding::SlidePhase::Merging) {
+    // (a later pass's expansion is told as work of its merge, the level it
+    // goes through first: SlidePhaseProgress; the merges are what is past it)
+    const std::uint64_t expanded = move.pass > 1 ? move.total : 0;
+    now.phaseTotal = p.slidePhaseTotal - std::min(p.slidePhaseTotal, expanded);
+    now.phaseDone = p.slidePhaseDone - std::min(p.slidePhaseDone, expanded);
+    now.phaseMs = span(move.mergeSince, clock);
+  } else if (move.stage == SlideMoveStage::Goal && p.slidePhase == sliding::SlidePhase::Goal) {
+    now.phaseTotal = p.slidePhaseTotal;
+    now.phaseDone = p.slidePhaseDone;
+    now.phaseMs = p.slidePhaseMs;
+  }
+  now.passesDone = move.passesDone;
+  now.doneExpandMs = move.doneExpandMs;
+  now.doneWriteMs = move.doneWriteMs;
+  now.doneMergeMs = move.doneMergeMs;
+  const std::size_t side = move.side == 0 ? 0 : 1;
+  now.same = move.split.at(side);
+  now.other = move.split.at(1 - side);
+  return now;
+}
+
+}  // namespace
+
 // Of progress(): the slide search taking up its saved search, the part of
-// a move that visits no arrangement, and what a stopping search saves.
-void SolveSession::slidingProgress(SolveProgress& p, SolveState st, bool stopping) const {
+// a move that visits no arrangement, the move under way, and what a
+// stopping search saves.
+void SolveSession::slidingProgress(SolveProgress& p, SolveState st, bool stopping,
+                                   bool timing) const {
   if (const std::int64_t since = slide_.pickingUpSince.load(std::memory_order_relaxed);
       isActive(st) && since != 0) {
     p.slidePickingUp = true;
@@ -482,6 +562,33 @@ void SolveSession::slidingProgress(SolveProgress& p, SolveState st, bool stoppin
       p.slidePhaseMs =
           static_cast<std::uint64_t>(std::max<std::int64_t>(sliding::slideClockMs() - since, 0));
     }
+  }
+  // The move under way, while the search makes levels and times them: what
+  // a pause now would lose of it, and how long it has left. Between two
+  // moves: the one just made until the search is past its end (where a
+  // pause wished for the level's end is taken), then the one to come.
+  if (const sliding::SlideMoveTell::State move = slide_.move.snapshot();
+      isActive(st) && timing && move.searching) {
+    const sliding::SlideMoveNow now =
+        slideMoveNow(move, slide_.phase, p, sliding::slideClockMs());
+    const sliding::SlideMoveEstimate est = sliding::slideMoveEstimate(now);
+    SlideMove m;
+    m.made = move.stage == sliding::SlideMoveStage::None && move.made;
+    m.level = m.made ? move.depth : move.depth + 1;
+    m.runningMs = now.runningMs;
+    m.cut = est.cut;
+    m.lostMs = est.lostMs;
+    m.leftMs = est.leftMs;
+    m.leftFrom = est.leftFrom;
+    if (move.stage != sliding::SlideMoveStage::None) {
+      m.done = move.done;
+      m.total = move.total;
+      m.part = move.pass;
+      m.parts = move.passes;
+    }
+    m.canWait = p.slideCanWait;
+    m.pauseAtEnd = p.slidePauseAtEnd;
+    p.slideMove = m;
   }
   // carried on as the relaxed puzzle's: its cuts, while it runs and once it
   // paused; and while the switch writes the saved search's levels again,
@@ -542,20 +649,33 @@ void SolveSession::slidingProgress(SolveProgress& p, SolveState st, bool stoppin
   }
 }
 
-// The sliding branch of the assembly callback: Find Solutions keeps a start
+// What a sliding run does with a start layout: Find Solutions keeps a start
 // only when it slides to the goal, and of the starts that end in the same
-// picture the one with the fewest moves.
+// picture the one with the fewest moves. Such a run searches it on its own
+// thread with the assembly search stopped (searchStarts, searchWaiting); a
+// run that only counts or keeps the starts does so in the assembly callback.
 bool SolveSession::onSlidingAssembly(Assembly assembly) {
   const SolveOptions& o = runOptions_;
   if (!o.justCount) {
     if (o.disassemble) {
       sliding::SlideSearch search = sliding::slideSearchFor(o.sliding, slide_.grid);
-      search.onDepth = [this](std::uint64_t depth) { onSlideDepth(depth); };
+      // (the level search alone tells its depth: with a work folder it has
+      // a save point at each level's end from here on, and so have the
+      // halves of its path, which keep onLevelEnd: canWaitAtLevelEnd)
+      search.onDepth = [this, ends = !search.workDir.empty()](std::uint64_t depth) {
+        onSlideDepth(depth);
+        if (ends) {
+          slide_.levelEnds.store(true, std::memory_order_release);
+        }
+      };
+      search.onLevelEnd = [this] { onSlideLevelEnd(); };
       // A save point does not cut the search short (stopSoft): the level
       // search stops at the end of the level it is on, saved, and its
       // start waits as after a pause; any other search runs to its end.
       search.stop = runToken();
       search.savePoint = assemblyToken();
+      // (and a save asked for the level's end stops nothing: saveSoon)
+      search.saveSoon = &slide_.saveSoon;
       search.progress = &slideProgress_;
       search.depthProgress = &searchDepth_;
       search.pickingUpSince = &slide_.pickingUpSince;
@@ -563,6 +683,7 @@ bool SolveSession::onSlidingAssembly(Assembly assembly) {
       search.halves = &slide_.halves;
       search.carry = &slide_.carry;
       search.partsTell = &slide_.parts;
+      search.moveTell = &slide_.move;
       search.windowEdgeTell = &slide_.edge;
       search.sample = &sample_;
       search.pool = slide_.pool.get();
@@ -575,6 +696,10 @@ bool SolveSession::onSlidingAssembly(Assembly assembly) {
       slide_.phase.end();
       slide_.halves.end();
       slide_.parts.end();
+      slide_.move.searching(false);
+      if (searchHook_) {
+        searchHook_(search);
+      }
       slide_.searching.fetch_add(1, std::memory_order_relaxed);
       // The search reads the problem's definition and the shapes, which
       // nothing changes while the run is active; the lock is for what the
@@ -584,11 +709,25 @@ bool SolveSession::onSlidingAssembly(Assembly assembly) {
       try {
         path = sliding::findSlidePath(puzzle_, problem_, assembly, search);
       } catch (...) {
+        slide_.levelEnds.store(false, std::memory_order_release);
         slide_.searching.fetch_sub(1, std::memory_order_relaxed);
         throw;
       }
+      slide_.levelEnds.store(false, std::memory_order_release);
       slide_.searching.fetch_sub(1, std::memory_order_relaxed);
       trackCarried(assembly, false, search.outcome);
+      if (search.outcome == sliding::SlideOutcome::Stopped) {
+        // Stopped at a save point somebody else asked for, with a pause
+        // wished for the end of a level kept meanwhile: one asked for after
+        // the level's end was told (onSlideLevelEnd found none to take),
+        // while the search stopped there and saved itself. The run pauses
+        // at that level's end, which is what was wished for: the pause is
+        // taken here, before the log's line and the run's end look for it.
+        if (savePointRequested()) {
+          (void)takeLevelEndAtSavePoint();
+        }
+        logSlidePause(search);
+      }
       // the progress counts the next start's depth afresh; the problem keeps
       // the deepest a search went (the run's end read the counter after it
       // was cleared, so a sliding problem kept none)
@@ -622,8 +761,15 @@ bool SolveSession::onSlidingAssembly(Assembly assembly) {
                    ". The search was asked for the meeting alone, so it made no path.");
       }
 
+      // What the search came to is written in one hold of the lock, the
+      // start counted with it or gone back to wait: a save copy taken beside
+      // the run has the start under search until here, and what became of
+      // it from here, never both and never neither (saveCopy).
       const std::lock_guard<std::mutex> lock(resultsMutex_);
       slide_.levelTiming = false;
+      slide_.current.reset();
+      slide_.moved.reset();
+      slide_.searched = slideProgress_.load(std::memory_order_relaxed);
       // a window whose oldest level is its edge: the most repeats found there
       if (search.window >= sliding::kSlideEdgeWindow &&
           search.windowEdgeRepeats > slide_.edgeRepeats) {
@@ -663,6 +809,10 @@ bool SolveSession::onSlidingAssembly(Assembly assembly) {
         // stopped by a save point (no pause or abort was asked for): the
         // assembly search stops with it, and no other start is searched
         slide_.savePointCut = slide_.savePointCut || !runStopRequested();
+        // (one that could not save itself as it stopped is searched again,
+        // from its first move or from an earlier save: the run's end does
+        // not say that nothing is)
+        slide_.stopUnsaved = slide_.stopUnsaved || !search.savedAsStopped;
         problem_.addPending(PendingAssembly{std::move(assembly), false, 0, 0});
         return true;
       }
@@ -757,7 +907,7 @@ bool SolveSession::onSlidingAssembly(Assembly assembly) {
           if (longer >= 0) {
             solNum = problem_.getSavedSolution(static_cast<unsigned int>(longer))
                          .getSolutionNumber();
-            problem_.removeSolution(static_cast<unsigned int>(longer));
+            dropSolution(static_cast<unsigned int>(longer));
           }
           // the relaxed puzzle's path replayed: the note says how far from
           // the shortest it may be
@@ -777,16 +927,24 @@ bool SolveSession::onSlidingAssembly(Assembly assembly) {
           }
         }
       }
-    } else {
-      const std::lock_guard<std::mutex> lock(resultsMutex_);
-      problem_.addSolution(std::move(assembly));
+      countSlideStart();
+      return true;
     }
+    const std::lock_guard<std::mutex> lock(resultsMutex_);
+    problem_.addSolution(std::move(assembly));
+    countSlideStart();
+    return true;
   }
   const std::lock_guard<std::mutex> lock(resultsMutex_);
+  countSlideStart();
+  return true;
+}
+
+// Under resultsMutex_.
+void SolveSession::countSlideStart() {
   problem_.incNumAssemblies();
   trimSavedSolutions(true);
   applyLiveSort();
-  return true;
 }
 
 SlideRelaxedPaths SolveSession::slideRelaxedPaths() const {
@@ -812,6 +970,87 @@ void SolveSession::onSlideDepth(std::uint64_t depth) {
   problem_.setSlideLevelMs(std::move(ms));
   slide_.levelStart = now;
   slide_.levelTiming = true;
+  // what a save copy says of the search: this far, with what it has visited
+  // (the level to come adds to the count as it is made)
+  slide_.moved = depth;
+  slide_.searched = slideProgress_.load(std::memory_order_relaxed);
+}
+
+// A pause wished for the end of the level becomes the save point's request
+// as the level ends: decided by one exchange, so that a call that takes the
+// wish back either came first (the search goes on) or too late (the run
+// pauses here), never in between; then the token the search looks at next
+// is asked for, as pauseAtSavePoint asks it (without its look at the state:
+// the run is searching).
+void SolveSession::onSlideLevelEnd() {
+  SlideRun::LevelEnd asked = SlideRun::LevelEnd::Asked;
+  if (slide_.levelEnd.compare_exchange_strong(asked, SlideRun::LevelEnd::Taken,
+                                              std::memory_order_acq_rel)) {
+    assemblyStop_.request(StopKind::Pause);
+  }
+}
+
+// Decided by one exchange under the run lock, which pauseAtLevelEnd holds
+// from its look at the run to the wish it keeps: a wish kept is taken, and
+// one taken back before this stays so. (Lock-free where the search's thread
+// takes it, onSlideLevelEnd, the search going on meanwhile; here the search
+// that made levels has come back, so a call that still found the run able
+// to wait is under way at the most, and the lock waits for it.)
+bool SolveSession::takeLevelEndAtSavePoint() {
+  const std::lock_guard<std::mutex> lock(runMutex_);
+  SlideRun::LevelEnd asked = SlideRun::LevelEnd::Asked;
+  return slide_.levelEnd.compare_exchange_strong(asked, SlideRun::LevelEnd::Taken,
+                                                 std::memory_order_acq_rel) ||
+         asked == SlideRun::LevelEnd::Taken;
+}
+
+void SolveSession::logSlidePause(const sliding::SlideSearch& search) {
+  // once the two ends of a search with a window met, the moves are those of
+  // the searches of its path's halves: no number of the whole search's, and
+  // no time (the session times the whole search's moves alone)
+  const bool halves = search.meeting.has_value();
+  // (an abort throws the search away, and a search that could not save
+  // itself is searched again from its start: neither is the pause these
+  // lines tell of)
+  if (!search.saved || runStopKind() == StopKind::Abort) {
+    return;
+  }
+  if (slide_.levelEnd.load(std::memory_order_acquire) == SlideRun::LevelEnd::Taken) {
+    // (not of a search left as it was last saved while it ran, the save as
+    // it stopped not written: the levels since are searched again, and the
+    // search's own line says where it stands)
+    if (search.savedAsStopped) {
+      addLog(LogLevel::Info,
+             (halves ? std::string("Paused at the end of a move of the path's halves")
+                     : "Paused at the end of move " + std::to_string(search.depth)) +
+                 ", as asked: nothing to search again.");
+    }
+    return;
+  }
+  if (runStopKind() != StopKind::Pause || !search.levelCut) {
+    return;
+  }
+  const std::string why =
+      pauseWhy_.load(std::memory_order_acquire) == PauseReason::Shutdown ? " at shutdown" : "";
+  if (halves) {
+    addLog(LogLevel::Info, "Paused: a move of the path's halves cut short" + why +
+                               ", to be searched again at Continue.");
+    return;
+  }
+  // how long the move had run when the pause was asked for (the search has
+  // saved itself since, which is no work on the move): the move's own time,
+  // from where it began, as the progress told it (SlideMove::lostMs)
+  std::string after;
+  if (const std::int64_t began = slide_.move.snapshot().began; began != 0) {
+    std::int64_t asked = pauseAskedNs_.load(std::memory_order_acquire) / 1000000;
+    if (asked == 0) {
+      asked = sliding::slideClockMs();
+    }
+    after =
+        " after " + spanWords(static_cast<std::uint64_t>(std::max<std::int64_t>(asked - began, 0)));
+  }
+  addLog(LogLevel::Info, "Paused: move " + std::to_string(search.depth + 1) + " cut short" + why +
+                             after + ", to be searched again at Continue.");
 }
 
 // Under resultsMutex_. Whether a missing solution is proven or the search

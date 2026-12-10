@@ -3,7 +3,9 @@
 
 /// @file
 /// The parts of a move of the slide search that visit no arrangement
-/// (SlidePhaseProgress in sliding_search.h, SolveProgress::slidePhase).
+/// (SlidePhaseProgress in sliding_search.h, SolveProgress::slidePhase), and
+/// where the move under way stands (SlideMoveTell in sliding_search.h,
+/// slideMoveEstimate in slide_forecast.h).
 
 #include <cstdint>
 
@@ -35,6 +37,29 @@ enum class SlidePhase : std::uint8_t {
   /// the search waits for its old levels to be moved to the offload folder
   /// (SlideOffload, decision 0050), which gives that room back.
   Offload,
+};
+
+/// Where the move the level search has under way stands, for what a pause
+/// now would lose and how long the move has left (SlideMoveTell,
+/// slideMoveEstimate). A level made in parts goes through Expanding and
+/// Merging once a pass. Unlike SlidePhase, which tells a later pass's
+/// expansion as work of the merge it ends in, this says what the search
+/// does.
+enum class SlideMoveStage : std::uint8_t {
+  /// No move under way: before the search's first, or between two (the
+  /// search saves itself, writes sets to the disk, waits for its offload
+  /// folder); a stop here cuts nothing.
+  None,
+  /// A pass expands the level.
+  Expanding,
+  /// The pass's expansion is done; the merge into the visited sets that ran
+  /// beside it is waited for (SlidePhase::Visited).
+  Visited,
+  /// The pass's merges: what it reached made into the next level.
+  Merging,
+  /// The level is gone through again for the first move to the goal
+  /// (SlidePhase::Goal).
+  Goal,
 };
 
 }  // namespace sl::sliding

@@ -227,10 +227,16 @@ export function startApp(saved: StoredState = {}): {
         solver.selectProblem(problem);
       },
       runsUnderWay,
-      saveAtSavePoint: (path) => solver.autosave.saveAtSavePoint(path, true),
+      saveFile: (path) => solver.autosave.saveFile(path),
+      goesOn: (problem) => solver.autosave.goesOn(problem),
       get savedSearch() {
         return solver.savedSearch;
       },
+      runningSolves: () => solver.runningSolves(),
+      askAfterMs: solver.askAfterMs,
+      pauseAll: () => solver.pauseAll(),
+      closeWait: (asked) => solver.closeWait(asked),
+      closeGivenUp: (wait) => solver.closeGivenUp(wait),
       showEntities: () => {
         setTab('entities');
       },
@@ -302,8 +308,8 @@ export function startApp(saved: StoredState = {}): {
       openPath: (c) => {
         void files.openPath(c.path);
       },
-      close: () => {
-        void files.close();
+      close: (c) => {
+        void files.close(c.quit === true);
       },
       importPaused: () => {
         void files.importPaused();

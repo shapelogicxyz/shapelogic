@@ -422,10 +422,23 @@ TEST_CASE("api tables: every Names table is the schema's enum", "[engine][api]")
       // what Continue in Efficiency mode would make of it, from one switch
       // (methods_sliding.cpp's slideCarryOnName)
       "sliding.json#/methods/sliding.resumeAdvice/result/properties/carryOn",
+      // the paused search the options do not name: its type and its storage,
+      // from one switch each (methods_sliding.cpp's slideSearchTypeName and
+      // slideSavedAsName)
+      "sliding.json#/methods/sliding.resumeAdvice/result/properties/found/oneOf/0/properties/type",
+      "sliding.json#/methods/sliding.resumeAdvice/result/properties/found/oneOf/0/properties/storage",
       // progressJson's slideRewrite: an end, from a number (convert_solve.cpp)
       "types.json#/$defs/SolveProgress/properties/slideRewrite/oneOf/0/properties/end",
       // progressJson's slideParts: an end, from a number (convert_solve.cpp)
       "types.json#/$defs/SolveProgress/properties/slideParts/oneOf/0/properties/end",
+      // progressJson's slideMove: what its time left comes from, from one switch
+      // (convert_solve.cpp's slideMoveJson)
+      "types.json#/$defs/SolveProgress/properties/slideMove/oneOf/0/properties/leftFrom",
+      // document.save's SavedSolve: what the file holds of a running solve and
+      // why no save point, from one switch each (convert_solve.cpp's
+      // savedSolveJson)
+      "types.json#/$defs/SavedSolve/properties/kind",
+      "types.json#/$defs/SavedSolve/properties/why",
       // fitJson, progressJson's stopKind, slidePhaseJson and slideHalf, failureJson,
       // solutionRow (convert.cpp)
       "types.json#/$defs/FitStats/properties/verdict",

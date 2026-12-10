@@ -325,7 +325,16 @@ void writeComment(XmlWriter& xml, const Puzzle& puzzle) {
 }  // namespace detail
 
 std::string writePuzzle(const Puzzle& puzzle, const PlayGames* games) {
+  return writePuzzle(puzzle, PuzzleWrite{games, nullptr, nullptr});
+}
+
+std::string writePuzzle(const Puzzle& puzzle, const PuzzleWrite& write) {
+  const PlayGames* games = write.games;
   SL_ASSERT(games == nullptr || games->size() == puzzle.getNumberOfProblems());
+  SL_ASSERT(write.problems == nullptr ||
+            write.problems->size() == puzzle.getNumberOfProblems());
+  SL_ASSERT(write.shapeHistories == nullptr ||
+            write.shapeHistories->size() == puzzle.getNumberOfShapes());
   const PreservedXml& kept = puzzle.preserved();
   XmlWriter xml;
 
@@ -375,7 +384,8 @@ std::string writePuzzle(const Puzzle& puzzle, const PlayGames* games) {
   writeKept(xml, kept, kSlotShapes);
   xml.newTag("shapes");
   for (unsigned int i = 0; i < puzzle.getNumberOfShapes(); i++) {
-    writeVoxel(xml, puzzle.getShape(i));
+    writeVoxel(xml, puzzle.getShape(i), true, true,
+               write.shapeHistories != nullptr ? (*write.shapeHistories)[i] : nullptr);
   }
   xml.endTag("shapes");
 
@@ -385,13 +395,13 @@ std::string writePuzzle(const Puzzle& puzzle, const PlayGames* games) {
   writeKept(xml, kept, kSlotProblems);
   xml.newTag("problems");
   for (unsigned int i = 0; i < puzzle.getNumberOfProblems(); i++) {
-    const Problem& prob = puzzle.getProblem(i);
-    if (games == nullptr) {
-      writeProblem(xml, puzzle, prob, prob.getPlayState());
-    } else {
-      const PlayGame* game = (*games)[i];
-      writeProblem(xml, puzzle, prob, game != nullptr ? *game : PlayGame{});
-    }
+    // (the puzzle's own problem is not looked at where another is given:
+    // a run may be writing it)
+    const ProblemWrite in = write.problems != nullptr ? (*write.problems)[i] : ProblemWrite{};
+    const Problem& prob = in.problem != nullptr ? *in.problem : puzzle.getProblem(i);
+    const PlayGame* game = games != nullptr ? (*games)[i] : &prob.getPlayState();
+    writeProblem(xml, puzzle, prob, game != nullptr ? *game : PlayGame{}, kProblemAll, nullptr,
+                 in.history);
   }
   xml.endTag("problems");
 
@@ -406,6 +416,11 @@ std::string writePuzzle(const Puzzle& puzzle, const PlayGames* games) {
 Result<void> savePuzzle(const Puzzle& puzzle, const std::filesystem::path& path,
                         const PlayGames* games) {
   return writeGzipFile(path, writePuzzle(puzzle, games));
+}
+
+Result<void> savePuzzle(const Puzzle& puzzle, const std::filesystem::path& path,
+                        const PuzzleWrite& write) {
+  return writeGzipFile(path, writePuzzle(puzzle, write));
 }
 
 // ---- the parts of the file, as text ---------------------------------------------

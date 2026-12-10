@@ -1,0 +1,8 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* close-banner.ts's rules: after styles.css (its tokens, the shared controls, the layout), so at equal specificity these win. Compact, as styles.css. */
+/* the banner over the stage while a close waits for the end of the move: under the top bar, centered, over the cards and the floating panels, under the dialogs' scrims; an amber edge says it waits */
+.cw{position:absolute;top:calc(var(--toph) + 10px);left:50%;transform:translateX(-50%);z-index:70;display:flex;align-items:center;gap:14px;width:max-content;max-width:calc(100% - 48px);padding:9px 12px 9px 16px;background:var(--panel);color:var(--text);border:1px solid var(--line2);border-left:4px solid var(--warn);border-radius:10px;box-shadow:0 10px 30px rgba(15,20,30,.22)}
+.cw-lines{min-width:0}
+.cw-lines p{margin:0;font-size:calc(13px + var(--fs));line-height:1.4;overflow-wrap:anywhere}
+.cw-lines p+p{margin-top:3px}
+.cw-buttons{display:flex;gap:8px;flex:none}

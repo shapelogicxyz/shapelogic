@@ -869,6 +869,79 @@ TEST_CASE("problem: a copy without the solutions, and a swap that leaves them",
   CHECK(io::writePuzzle(puzzle) == whole);
 }
 
+// What a solve session keeps for a file saved while a solve runs
+// (SolveSession::saveCopy): the solve a Solve drops, moved out whole, and a
+// list of solutions put together again from copies.
+TEST_CASE("problem: the solve taken out whole, and a list of solutions put back",
+          "[model][problem][solution][save]") {
+  Puzzle puzzle = loadFixture("SolidSixPieceBurrs.xmpuzzle");
+  Problem& pr = puzzle.getProblem(0);
+  const Puzzle saved = puzzle;
+  const std::string whole = io::writePuzzle(puzzle);
+  const unsigned int n = pr.getNumberOfSavedSolutions();
+  REQUIRE(n > 100);
+  const std::uint64_t lastId = pr.lastSolutionId();
+  const std::uint64_t version = pr.solutionsVersion();
+  const Assembly* firstAssembly = &pr.getSavedSolution(0).getAssembly();
+
+  // taken out: the problem is as removeAllSolutions leaves it, and what
+  // comes back is the problem as it was, its solutions moved, not copied
+  Problem was = pr.takeSolveOut();
+  CHECK(pr.getSolveState() == ProblemState::Unsolved);
+  CHECK(pr.getNumberOfSavedSolutions() == 0);
+  CHECK(pr.getPending().empty());
+  CHECK(pr.getAssemblerState().empty());
+  CHECK(pr.solutionsVersion() > version);
+  // (no id is given twice after it)
+  CHECK(pr.lastSolutionId() == lastId);
+  {
+    Puzzle dropped = saved;
+    dropped.getProblem(0).removeAllSolutions();
+    CHECK(io::writePuzzle(puzzle) == io::writePuzzle(dropped));
+  }
+  REQUIRE(was.getNumberOfSavedSolutions() == n);
+  CHECK(&was.getSavedSolution(0).getAssembly() == firstAssembly);
+  CHECK(was.lastSolutionId() == lastId);
+  {
+    Puzzle back = saved;
+    back.getProblem(0) = was;
+    CHECK(io::writePuzzle(back) == whole);
+  }
+
+  // one solution taken: gone from the list, given back as it was
+  const std::uint64_t thirdId = was.getSavedSolution(2).getId();
+  const std::uint64_t thirdNumber = was.getSavedSolution(2).getAssemblyNumber();
+  const std::uint64_t before = was.solutionsVersion();
+  const Solution third = was.takeSolution(2);
+  CHECK(third.getId() == thirdId);
+  CHECK(third.getAssemblyNumber() == thirdNumber);
+  CHECK(was.getNumberOfSavedSolutions() == n - 1);
+  CHECK(was.getSavedSolution(2).getId() != thirdId);
+  CHECK(was.solutionsVersion() > before);
+
+  // a list put together from copies, in another order: each solution with
+  // the id it has, no id given
+  std::vector<Solution> list;
+  list.push_back(third);
+  for (unsigned int i = 0; i < was.getNumberOfSavedSolutions(); i++) {
+    list.push_back(was.getSavedSolution(i));
+  }
+  Problem bare = was.copyWithoutSolutions();
+  const std::uint64_t bareVersion = bare.solutionsVersion();
+  bare.setSavedSolutions(std::move(list));
+  REQUIRE(bare.getNumberOfSavedSolutions() == n);
+  CHECK(bare.getSavedSolution(0).getId() == thirdId);
+  CHECK(bare.getSavedSolution(1).getId() == was.getSavedSolution(0).getId());
+  CHECK(bare.lastSolutionId() == lastId);
+  CHECK(bare.solutionsVersion() > bareVersion);
+  // (and a sort afterwards sorts it all: nothing is taken as sorted)
+  bare.keepSolutionsSorted(0);
+  for (unsigned int i = 0; i + 1 < n; i++) {
+    REQUIRE(bare.getSavedSolution(i).getAssemblyNumber() <=
+            bare.getSavedSolution(i + 1).getAssemblyNumber());
+  }
+}
+
 TEST_CASE("problem: groups", "[model][problem]") {
   ProblemFixture f = makeProblemFixture(1);
   Problem& pr = f.problem();

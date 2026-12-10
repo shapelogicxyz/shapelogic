@@ -12,15 +12,19 @@
 // refused.
 //
 // Closing a window (its button, File ▸ Close, quitting) is the renderer's
-// question: the close is held and the renderer told (`close`); it asks
-// about unsaved changes and answers `closeWindow`. A renderer that does
-// not take the command within a few seconds (hung, or crashed) gets the
-// question natively, so a window can always be closed. A page that crashed
-// is reloaded (it attaches to the engine's document again), and one that
-// hangs is asked about natively (renderer-watch.ts). A quit asks the
-// windows one after the other (the focused first): each closes once its
-// question is answered, a Cancel stops the quit, and the app quits once the
-// last has closed. One app runs at a time for a data directory: a second
+// question (window-closes.ts): the close is held and the renderer told
+// (`close`); it asks about running solves and unsaved changes and answers
+// `closeWindow`, or waits for the end of a sliding move first
+// (`closeWaits`). A renderer that does not take the command within a few
+// seconds (hung, or crashed) gets the question natively, so a window can
+// always be closed. A page that crashed is reloaded (it attaches to the
+// engine's document again), and one that hangs is asked about natively
+// (renderer-watch.ts). A quit asks the windows one after the other (the
+// focused first): each closes once its question is answered (one that
+// waits for its move closes itself, the quit going on meanwhile), a Cancel
+// stops the quit, and the app quits once the last has closed. An OS
+// shutdown or logout closes every window at once, with no question. One
+// app runs at a time for a data directory: a second
 // start hands its files to the first, and one without files (Shift-click
 // on the taskbar, the launcher again) opens a new window in it.
 //
@@ -51,8 +55,15 @@
 // renderer makes is written to that file with how it ended
 // (a JSON line: method, errc), so the tests can check that the UI never
 // asked for what the engine refused; SHAPELOGIC_AUTOSAVE_SECONDS shortens the
-// Solver's autosave (its floor of a minute, solver/cadence.ts), passed in the page's address. A
-// packaged app takes SHAPELOGIC_USER_DATA only (security.ts's switches).
+// Solver's autosave (its floor of a minute, solver/cadence.ts), and
+// SHAPELOGIC_PAUSE_ASK_SECONDS the work a sliding move must lose before
+// Pause asks (a minute, solver/move-end-text.ts), and
+// SHAPELOGIC_BRIEF_SAVE_POINT_SECONDS how long a save point File ▸ Save
+// asks of an assembly run may take (3 minutes, solver/save-text.ts), and
+// SHAPELOGIC_LONG_SEARCH_SECONDS the Time used at which the notice of a
+// long sliding search comes (5 hours, solver/long-search.ts), each passed
+// in the page's address. A packaged app takes SHAPELOGIC_USER_DATA only (security.ts's
+// switches).
 
 import {
   app,
@@ -62,6 +73,7 @@ import {
   dialog,
   Menu,
   net,
+  powerMonitor,
   protocol,
   screen,
   session,
@@ -141,7 +153,7 @@ import { engineHashLine, healthReport } from './health.ts';
 import type { HealthFs, HealthLine } from './health.ts';
 import { PathGrants, settingsRefusal } from './path-grants.ts';
 import { PathOwners } from './path-owners.ts';
-import { CLOSE_TAKEN_MS, RELOADS_MAX, RendererWatch } from './renderer-watch.ts';
+import { RELOADS_MAX, RendererWatch } from './renderer-watch.ts';
 import { RescueSlots } from './rescue.ts';
 import {
   allowedRequest,
@@ -158,6 +170,7 @@ import { failureText, stderrLine } from '../engine/start-diagnosis.ts';
 import { STARTUP_LINE_WAIT_MS, startupText } from './startup-line.ts';
 import type { StartupTimes } from './startup-line.ts';
 import { StateStore } from './state-store.ts';
+import { delayShutdown, WindowCloses } from './window-closes.ts';
 import type { PrefKey } from '../renderer/shell/prefs.ts';
 
 const APP_NAME = 'ShapeLogic';
@@ -207,10 +220,6 @@ const paths = new PathGrants<WebContents>();
 interface WindowState {
   win: BrowserWindow;
   menu: MenuState;
-  /** The renderer answered a close: the next close goes through. */
-  allowClose: boolean;
-  /** A close was sent and not yet taken. */
-  closeTimer: ReturnType<typeof setTimeout> | null;
   /** Its start's moments, until its Startup line is written (then null). */
   startup: StartupTimes | null;
   startupTimer: ReturnType<typeof setTimeout> | null;
@@ -276,10 +285,19 @@ let cache: CacheFolderManager<WebContents>;
 let offload: OffloadFolderManager;
 let rescue: RescueSlots<number>;
 /**
- * A quit is under way: the windows are asked to close one after the other
- * (closeNextForQuit); a Cancel ends it.
+ * The windows' closes and the quit (window-closes.ts): a quit asks the
+ * windows to close one after the other, the focused first; a Cancel ends it.
  */
-let quitting = false;
+const closes = new WindowCloses<number>({
+  order: () => {
+    const first = current();
+    const rest = [...windows.entries()].filter(([, w]) => w !== first).map(([k]) => k);
+    return first === undefined ? rest : [first.win.webContents.id, ...rest];
+  },
+  quit: () => {
+    app.quit();
+  },
+});
 /** Which window owns each puzzle file the windows hold (by web contents id). */
 const owners = new PathOwners<number>((id, readOnly) => {
   const c = windows.get(id)?.win.webContents;
@@ -436,8 +454,18 @@ const pendingOpen: string[] = [];
  */
 let started = false;
 
-/** The page's parameters: the autosave's interval when SHAPELOGIC_AUTOSAVE_SECONDS sets one. */
-const query: Record<string, string> = env.autosave !== undefined ? { autosave: env.autosave } : {};
+/**
+ * The page's parameters: the autosave's interval when SHAPELOGIC_AUTOSAVE_SECONDS
+ * sets one, the work Pause asks after when SHAPELOGIC_PAUSE_ASK_SECONDS does,
+ * Save's brief save point when SHAPELOGIC_BRIEF_SAVE_POINT_SECONDS does, and
+ * the long search's notice when SHAPELOGIC_LONG_SEARCH_SECONDS does.
+ */
+const query: Record<string, string> = {
+  ...(env.autosave !== undefined ? { autosave: env.autosave } : {}),
+  ...(env.pauseAskAfter !== undefined ? { pauseAskAfter: env.pauseAskAfter } : {}),
+  ...(env.briefSavePoint !== undefined ? { briefSavePoint: env.briefSavePoint } : {}),
+  ...(env.longSearchAfter !== undefined ? { longSearchAfter: env.longSearchAfter } : {}),
+};
 
 function send(w: WindowState, command: AppCommand): void {
   if (!w.win.isDestroyed() && !w.win.webContents.isDestroyed()) {
@@ -519,10 +547,10 @@ function updateMenu(): void {
   }
 }
 
-/** The window could not be asked through its page: ask natively. */
-async function askNatively(w: WindowState): Promise<void> {
+/** The window could not be asked through its page: whether to close it anyway, asked natively. */
+async function askNatively(w: WindowState): Promise<boolean> {
   if (w.win.isDestroyed()) {
-    return;
+    return false;
   }
   const { response } = await dialog.showMessageBox(w.win, {
     type: 'warning',
@@ -533,23 +561,7 @@ async function askNatively(w: WindowState): Promise<void> {
     detail:
       'Close it anyway? Changes not saved are lost; the rescue copy of the last ones is offered when the app starts again.',
   });
-  if (response === 1 && !w.win.isDestroyed()) {
-    w.allowClose = true;
-    w.win.close();
-  } else {
-    quitting = false;
-  }
-}
-
-/** A quit's next step: the next window asked to close (the focused first), else the quit. */
-function closeNextForQuit(): void {
-  const next = current();
-  if (next === undefined) {
-    // quitting stays set: before-quit lets this one through
-    app.quit();
-    return;
-  }
-  next.win.close();
+  return response === 1;
 }
 
 /** Where a new window goes: cascaded from the focused one, on its screen; null for the first. */
@@ -800,12 +812,28 @@ function createWindow(first?: AppCommand): void {
   const w: WindowState = {
     win,
     menu: NO_STATE,
-    allowClose: false,
-    closeTimer: null,
     startup: { shown: null, loaded: null, spawned: null, hello: null, document: null },
     startupTimer: null,
   };
   windows.set(id, w);
+  closes.add(id, {
+    // a quit's close says so: the window's question says Quit
+    ask: (quit) => {
+      send(w, quit ? { cmd: 'close', quit: true } : { cmd: 'close' });
+    },
+    crashed: () => contents.isCrashed(),
+    askNatively: () => askNatively(w),
+    close: () => {
+      if (!win.isDestroyed()) {
+        win.close();
+      }
+    },
+    destroyed: () => win.isDestroyed(),
+  });
+  // Windows: the session ends (a shutdown, a restart, a logoff): no question
+  win.on('session-end', () => {
+    shutdownNow('the session ends');
+  });
   // its rescue copy's slot, kept while it lives (a reload, an engine restarted)
   rescue.of(id);
   // the log names a window's lines by its number
@@ -864,7 +892,7 @@ function createWindow(first?: AppCommand): void {
   // a window opened while a quit waited for the engines: the app goes on
   // (the quit is over: this window's close ends nothing but itself)
   if (engineStops.cancelQuit()) {
-    quitting = false;
+    closes.endQuit();
   }
   logEngineProblems(host, appLog, source);
   host.onStatus((status) => {
@@ -918,6 +946,9 @@ function createWindow(first?: AppCommand): void {
     if (details.isMainFrame && !details.isSameDocument) {
       servers.get(id)?.dispose();
       servers.set(id, serve());
+      // a reload ends a close waiting for the end of a move (the engine
+      // keeps the pauses it asked; the new page shows them)
+      closes.navigated(id);
     }
   });
   // the page never leaves itself: a file dropped outside its drop zone, a link
@@ -939,13 +970,10 @@ function createWindow(first?: AppCommand): void {
       }
     },
     close: () => {
-      if (!win.isDestroyed()) {
-        w.allowClose = true;
-        win.close();
-      }
+      closes.allow(id);
     },
     // a close waiting for the page's answer: its timer asks natively
-    closing: () => win.isDestroyed() || w.allowClose || w.closeTimer !== null,
+    closing: () => win.isDestroyed() || closes.pending(id),
     askGone: async (details) => {
       const { response } = await dialog.showMessageBox(win, {
         type: 'error',
@@ -985,28 +1013,11 @@ function createWindow(first?: AppCommand): void {
   });
 
   win.on('close', (e) => {
-    if (w.allowClose) {
-      return;
+    if (!closes.closing(id)) {
+      e.preventDefault();
     }
-    e.preventDefault();
-    if (w.closeTimer !== null) {
-      // asked already and not taken yet: the timer asks natively
-      return;
-    }
-    if (contents.isCrashed()) {
-      void askNatively(w);
-      return;
-    }
-    send(w, { cmd: 'close' });
-    w.closeTimer = setTimeout(() => {
-      w.closeTimer = null;
-      void askNatively(w);
-    }, CLOSE_TAKEN_MS);
   });
   win.on('closed', () => {
-    if (w.closeTimer !== null) {
-      clearTimeout(w.closeTimer);
-    }
     if (w.startupTimer !== null) {
       clearTimeout(w.startupTimer);
     }
@@ -1023,9 +1034,7 @@ function createWindow(first?: AppCommand): void {
     updateMenu();
     // a quit goes on with the next window however this one closed (its own
     // close, while the quit waited on another's answer, does not end it)
-    if (quitting) {
-      closeNextForQuit();
-    }
+    closes.closed(id);
   });
   const keepBounds = (): void => {
     if (!win.isMinimized() && !win.isMaximized() && !win.isFullScreen()) {
@@ -1153,25 +1162,35 @@ app.on('open-file', (e, path) => {
   openFiles([path]);
 });
 
-// a quit asks the windows one at a time (closeNextForQuit), so a Cancel in
+// a quit asks the windows one at a time (window-closes.ts), so a Cancel in
 // one leaves the others open; with none left it goes through
 app.on('before-quit', (e) => {
-  if (![...windows.values()].some((w) => !w.win.isDestroyed())) {
-    // The engines of the windows that closed are still pausing and saving
-    // their solves: the quit waits for them (capped), then is asked for
-    // again. Quitting at once left them behind, their output unread and
-    // nobody to end one that hung (cleanup item 15.1).
-    if (engineStops.holdQuit()) {
-      e.preventDefault();
-    }
+  if (closes.quit()) {
+    e.preventDefault();
     return;
   }
-  e.preventDefault();
-  if (!quitting) {
-    quitting = true;
-    closeNextForQuit();
+  // The engines of the windows that closed are still pausing and saving
+  // their solves: the quit waits for them (capped), then is asked for
+  // again. Quitting at once left them behind, their output unread and
+  // nobody to end one that hung (cleanup item 15.1).
+  if (engineStops.holdQuit()) {
+    e.preventDefault();
   }
 });
+
+/**
+ * An OS shutdown or logout: no question, every window closes at once as
+ * Close Now does (each engine pauses its solves as it ends, a sliding move
+ * under way cut and logged so), then the app quits once the engines have
+ * ended (engine-stops.ts' cap).
+ */
+function shutdownNow(why: string): void {
+  if (closes.shuttingDown) {
+    return;
+  }
+  appLog.info('app', 'System Shutdown', `${why}: every window closes now, with no question`);
+  closes.shutdown();
+}
 
 app.on('will-quit', () => {
   // a quit during the start-up (the WebGL2 check) has no store yet
@@ -1440,24 +1459,17 @@ void app.whenReady().then(async () => {
         .filter((x) => !x.isDestroyed() && x.webContents.id !== sender.id)
         .map((x) => x.webContents),
     closeTaken: (sender) => {
-      const w = windows.get(sender.id);
-      if (w?.closeTimer != null) {
-        clearTimeout(w.closeTimer);
-        w.closeTimer = null;
-      }
+      closes.taken(sender.id);
     },
     closeWindow: (sender) => {
-      const w = windows.get(sender.id);
-      if (w !== undefined && !w.win.isDestroyed()) {
-        w.allowClose = true;
-        w.win.close();
-      }
+      closes.allow(sender.id);
     },
     cancelQuit: (sender) => {
-      if (windows.has(sender.id)) {
-        // a window's Cancel: the quit stops, the windows not asked yet stay open
-        quitting = false;
-      }
+      // a window's Cancel: the quit stops, the windows not asked yet stay open
+      closes.canceled(sender.id);
+    },
+    closeWaits: (sender) => {
+      closes.waits(sender.id);
     },
     updateChecked: (text) => {
       if (text !== lastUpdateCheck) {
@@ -1496,6 +1508,14 @@ void app.whenReady().then(async () => {
   });
   store.onRecent(updateMenu);
   updateMenu();
+  // macOS and Linux: the system shuts down or restarts (a logout too, on
+  // macOS): no question (Windows tells each window: session-end)
+  powerMonitor.on('shutdown', (...told: unknown[]) => {
+    // the system waits for the app to end (Electron's delay, which its
+    // event's preventDefault asks for): the windows close, then app.quit
+    delayShutdown(told[0]);
+    shutdownNow('the system shuts down');
+  });
   started = true;
   createWindow();
   app.on('activate', () => {

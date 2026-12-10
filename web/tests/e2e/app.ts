@@ -12,9 +12,10 @@
 // the engine holds, not what the UI shows), and `launch({ callLog })` has
 // the main process log every call of the renderer with how it ended
 // (SHAPELOGIC_CALL_LOG). `killEngine`, `killForOffer` and `rescued` kill
-// the engine (and wait for the rescue copy's offer) and wait for the copy.
+// the engine (and wait for the rescue copy's offer) and wait for the copy;
+// `openInEngine` opens a saved file in an engine of its own.
 
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -79,6 +80,13 @@ const NO_SCROLLBARS = '::-webkit-scrollbar{display:none}';
  * Launches the app and waits for its engine to run; `callLog` is
  * SHAPELOGIC_CALL_LOG's file, `autosave` the Solver's autosave interval in seconds
  * (SHAPELOGIC_AUTOSAVE_SECONDS; without it solver/cadence.ts's, a minute at least),
+ * `pauseAskAfter` the work in seconds a sliding move must lose before Pause
+ * asks (SHAPELOGIC_PAUSE_ASK_SECONDS; without it a minute, 0 asks always),
+ * `briefSavePoint` how long in seconds a save point File ▸ Save asks of an
+ * assembly run may take, and is waited for (SHAPELOGIC_BRIEF_SAVE_POINT_SECONDS;
+ * without it 3 minutes), `longSearchAfter` the Time used in seconds at which
+ * the notice of a long sliding search comes (SHAPELOGIC_LONG_SEARCH_SECONDS;
+ * without it 5 hours),
  * `userData` the app's data directory (a new one, removed on close, unless
  * given: a restart keeps its settings in the one given), `args` the app's
  * command line after its
@@ -92,6 +100,9 @@ export async function launch(
   opts: {
     callLog?: string;
     autosave?: number;
+    pauseAskAfter?: number;
+    briefSavePoint?: number;
+    longSearchAfter?: number;
     userData?: string;
     args?: string[];
     scale?: number;
@@ -111,6 +122,15 @@ export async function launch(
   }
   if (opts.autosave !== undefined) {
     env.SHAPELOGIC_AUTOSAVE_SECONDS = String(opts.autosave);
+  }
+  if (opts.pauseAskAfter !== undefined) {
+    env.SHAPELOGIC_PAUSE_ASK_SECONDS = String(opts.pauseAskAfter);
+  }
+  if (opts.briefSavePoint !== undefined) {
+    env.SHAPELOGIC_BRIEF_SAVE_POINT_SECONDS = String(opts.briefSavePoint);
+  }
+  if (opts.longSearchAfter !== undefined) {
+    env.SHAPELOGIC_LONG_SEARCH_SECONDS = String(opts.longSearchAfter);
   }
   const userData = opts.userData ?? mkdtempSync(join(tmpdir(), 'sl-e2e-data-'));
   env.SHAPELOGIC_USER_DATA = userData;
@@ -623,6 +643,38 @@ export function engines(mainPid: number): number[] {
       .map(Number);
   } catch {
     return [];
+  }
+}
+
+/**
+ * What a file holds as a second engine opens it (document.open's snapshot),
+ * that engine's search folders in a temp folder of its own (no saved search
+ * of the user's is read).
+ */
+export function openInEngine(file: string): Snapshot {
+  const folders = mkdtempSync(join(tmpdir(), 'sl-e2e-open-'));
+  try {
+    const out = spawnSync(ENGINE ?? '', [], {
+      input:
+        JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'document.open', params: { path: file } }) +
+        '\n',
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        SHAPELOGIC_SLIDE_DIR: join(folders, 'sliding'),
+        SHAPELOGIC_PANEX_DIR: join(folders, 'panex'),
+      },
+    });
+    const reply = JSON.parse(out.stdout.split('\n')[0] ?? '{}') as {
+      result?: Snapshot;
+      error?: { message: string };
+    };
+    if (reply.result === undefined) {
+      throw new Error(`document.open ${file}: ${reply.error?.message ?? out.stderr}`);
+    }
+    return reply.result;
+  } finally {
+    rmSync(folders, { recursive: true, force: true });
   }
 }
 

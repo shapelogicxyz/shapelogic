@@ -883,6 +883,9 @@ inline constexpr std::uint64_t kDefaultMeetFrom = 1000000;
 // for the search from both ends (findSlidePath).
 inline constexpr std::uint64_t kNestedMeetFrom = 1;
 
+// A thread's builder of runs. Written for every arrangement the thread
+// emits, so the threads' builders, made one after the other, are each made
+// in a CacheLineBox (base/cache_line.h): cache lines of its own.
 template <class Key>
 class RunBuilder {
  public:
@@ -905,6 +908,11 @@ class RunBuilder {
 
   std::vector<SetPtr<Key>> runs;
 
+  // Told as the builder begins to write a run (true) and once it is written
+  // (false), on the thread that emits: the time a thread spends there is no
+  // time it expands in (SlideMoveTell::writing).
+  std::function<void(bool)> onWrite;
+
  private:
   // Sorts the raw keys into a piece; merges the pieces into a run when they
   // fill the thread's share.
@@ -926,6 +934,18 @@ class RunBuilder {
     if (pieces_.empty()) {
       return true;
     }
+    if (onWrite) {
+      onWrite(true);
+    }
+    const bool ok = write();
+    if (onWrite) {
+      onWrite(false);
+    }
+    return ok;
+  }
+
+  // The pieces merged into a run and written.
+  bool write() {
     std::uint64_t keys = 0;
     for (const std::vector<Key>& p : pieces_) {
       keys += p.size();

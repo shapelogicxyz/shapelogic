@@ -177,9 +177,15 @@ Reply documentSave(State& s, Params& p) {
     return coreError(Errc::InvalidArgument, "the document has no file yet: give a path");
   }
   const std::filesystem::path path = given ? std::filesystem::path(*given) : *s.path;
-  SLE_CHECK(s.document().save(path));
+  SLE_TRY(const app::SaveReport report, s.document().save(path));
   s.path = path;
-  return Json{{"revision", s.revision()}, {"path", path.string()}};
+  // how each problem whose solve runs (or stood at a save point) was
+  // written, for the words of whoever saved
+  Json solving = Json::array();
+  for (const app::SavedSolve& saved : report.solving) {
+    solving.push_back(savedSolveJson(saved));
+  }
+  return Json{{"revision", s.revision()}, {"path", path.string()}, {"solving", std::move(solving)}};
 }
 
 Reply documentSaveBytes(State& s, Params& p) {
@@ -198,17 +204,17 @@ Reply documentSaveRescue(State& s, Params& p) {
   if (revision < s.documentSince() || revision > s.revision()) {
     return coreError(Errc::InvalidState, "the document is not the one of that revision");
   }
-  SLE_TRY(const std::string bytes, s.document().saveBytes());
-  // the base the copy carries, of the document as these bytes hold it
-  // (empty when the changes are not known)
-  std::string base = s.document().changeBaseText();
+  // the bytes and the base the copy carries, of the document as these bytes
+  // hold it (a problem whose solve runs as its save copy has it; the base
+  // empty when the changes are not known)
+  SLE_TRY(app::WrittenBytes written, s.document().writeBytes(true));
   // compressed (cleanup item 4.5: plain XML over about 48 MiB came back
   // from saveBytes in base64 longer than the 64 MiB line the engine reads),
   // at the fast level: the copy is written after every change, on the
   // thread that answers the edits, and level 9 took about as long again as
   // writing the XML
-  SLE_CHECK(io::writeFileWhole(path, io::gzipCompress(bytes, io::kGzipFast)));
-  return Json{{"revision", s.revision()}, {"base", std::move(base)}};
+  SLE_CHECK(io::writeFileWhole(path, io::gzipCompress(written.bytes, io::kGzipFast)));
+  return Json{{"revision", s.revision()}, {"base", std::move(written.base)}};
 }
 
 Reply documentGet(State& s, Params& p) {

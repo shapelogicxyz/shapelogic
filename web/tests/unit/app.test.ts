@@ -5,8 +5,10 @@
 // files), the rescue copy (its record, a record that does not match the
 // copy, a removal), the menus' template (the platforms' layouts, what is
 // grayed, the keys shown and not registered, every item's command one the
-// renderer takes), the bridge's checks, the stored settings read back, and
-// the convert dialog's fields.
+// renderer takes), the bridge's checks, the stored settings read back, the
+// convert dialog's fields, and the windows' closes and the quit (a close
+// held while it waits for the end of a move, the quit's order, an OS
+// shutdown).
 
 import {
   chmodSync,
@@ -49,6 +51,8 @@ import {
 } from '../../src/main/export-file.ts';
 import { commandItems, menuTemplate, NO_STATE, recentLabel } from '../../src/main/menu.ts';
 import { PathOwners } from '../../src/main/path-owners.ts';
+import { delayShutdown, WindowCloses } from '../../src/main/window-closes.ts';
+import type { ClosableWindow } from '../../src/main/window-closes.ts';
 import { isTempOf, replaceFile, replaceFileSync, tempName } from '../../src/main/replace-file.ts';
 import { MAX_RESCUE_BASE, RescueSlots, RescueStore, rescueSlot } from '../../src/main/rescue.ts';
 import { RECENT_MAX, StateStore } from '../../src/main/state-store.ts';
@@ -427,6 +431,336 @@ describe('the files the windows hold', () => {
   });
 });
 
+describe('the windows’ closes and the quit (window-closes.ts)', () => {
+  const TAKEN_MS = 4000;
+
+  /** A window as Electron's would behave: its close asks `closing`, and goes when let through. */
+  class FakeWindow implements ClosableWindow {
+    /** Each close command its page was sent: true when a quit asked. */
+    readonly asked: boolean[] = [];
+    nativeAsks = 0;
+    /** The native question's answer: close it anyway. */
+    native = true;
+    dead = false;
+    gone = false;
+    private readonly id: string;
+    private readonly all: Fake;
+
+    constructor(id: string, all: Fake) {
+      this.id = id;
+      this.all = all;
+    }
+
+    ask(quit: boolean): void {
+      this.asked.push(quit);
+    }
+
+    crashed(): boolean {
+      return this.dead;
+    }
+
+    askNatively(): Promise<boolean> {
+      this.nativeAsks++;
+      return Promise.resolve(this.native);
+    }
+
+    close(): void {
+      if (this.gone || !this.all.closes.closing(this.id)) {
+        return;
+      }
+      this.gone = true;
+      this.all.log.push(`closed ${this.id}`);
+      this.all.closes.closed(this.id);
+    }
+
+    destroyed(): boolean {
+      return this.gone;
+    }
+  }
+
+  interface Fake {
+    closes: WindowCloses<string>;
+    wins: Map<string, FakeWindow>;
+    /** The windows in a quit's order, the focused first. */
+    order: string[];
+    log: string[];
+  }
+
+  const make = (
+    ...ids: string[]
+  ): Fake & { win: (id: string) => FakeWindow; open: (id: string) => FakeWindow } => {
+    vi.useFakeTimers();
+    const f: Fake = {
+      closes: undefined as unknown as WindowCloses<string>,
+      wins: new Map(),
+      order: [...ids],
+      log: [],
+    };
+    f.closes = new WindowCloses<string>({
+      order: () => f.order.filter((id) => f.wins.get(id)?.gone === false),
+      quit: () => f.log.push('app.quit'),
+      takenMs: TAKEN_MS,
+    });
+    // a window opened (after those given: last in a quit's order)
+    const open = (id: string): FakeWindow => {
+      const w = new FakeWindow(id, f);
+      f.wins.set(id, w);
+      if (!f.order.includes(id)) {
+        f.order.push(id);
+      }
+      f.closes.add(id, w);
+      return w;
+    };
+    for (const id of ids) {
+      open(id);
+    }
+    const win = (id: string): FakeWindow => {
+      const w = f.wins.get(id);
+      if (w === undefined) {
+        throw new Error(`no window ${id}`);
+      }
+      return w;
+    };
+    return { ...f, closes: f.closes, win, open };
+  };
+
+  it('holds a close until the page takes it, and asks natively when it does not', async () => {
+    const { closes, win, log } = make('a');
+    win('a').close();
+    expect(win('a').asked).toEqual([false]);
+    expect(closes.pending('a')).toBe(true);
+    // closed again before the page took it: not told twice
+    win('a').close();
+    expect(win('a').asked).toEqual([false]);
+    closes.taken('a');
+    expect(closes.pending('a')).toBe(false);
+    await vi.advanceTimersByTimeAsync(TAKEN_MS * 2);
+    expect(win('a').nativeAsks).toBe(0);
+    // the page gave it up; the next close is not taken: the native question
+    closes.canceled('a');
+    win('a').native = false;
+    win('a').close();
+    await vi.advanceTimersByTimeAsync(TAKEN_MS);
+    expect(win('a').nativeAsks).toBe(1);
+    expect(win('a').gone).toBe(false);
+    // the page answered: the window closes
+    win('a').close();
+    closes.taken('a');
+    closes.allow('a');
+    expect(log).toEqual(['closed a']);
+    expect(closes.pending('a')).toBe(true);
+  });
+
+  it('asks natively at once about a page that crashed', async () => {
+    const { win, log } = make('a');
+    win('a').dead = true;
+    win('a').close();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(win('a').asked).toEqual([]);
+    expect(win('a').nativeAsks).toBe(1);
+    expect(log).toEqual(['closed a']);
+  });
+
+  it('keeps a close taken while the page waits for the end of a move, and asks the page again at a second close', async () => {
+    const { closes, win, log } = make('a');
+    win('a').close();
+    closes.taken('a');
+    closes.waits('a');
+    await vi.advanceTimersByTimeAsync(TAKEN_MS * 10);
+    expect(win('a').nativeAsks).toBe(0);
+    expect(closes.pending('a')).toBe(false);
+    // a second close: the page asks the pending question
+    win('a').close();
+    expect(win('a').asked).toEqual([false, false]);
+    closes.taken('a');
+    await vi.advanceTimersByTimeAsync(TAKEN_MS * 2);
+    expect(win('a').nativeAsks).toBe(0);
+    // a page that died meanwhile: the native question, as ever
+    win('a').close();
+    await vi.advanceTimersByTimeAsync(TAKEN_MS);
+    expect(win('a').nativeAsks).toBe(1);
+    expect(log).toEqual(['closed a']);
+  });
+
+  it('closes a waiting window when its page closes it, and keeps it at Don’t Close', () => {
+    const { closes, win, log } = make('a', 'b');
+    win('a').close();
+    closes.waits('a');
+    closes.canceled('a');
+    expect(log).toEqual([]);
+    win('b').close();
+    closes.waits('b');
+    closes.allow('b');
+    expect(log).toEqual(['closed b']);
+  });
+
+  it('asks the windows of a quit in turn, the focused first, going on past one that waits', () => {
+    const { closes, win, log, order } = make('a', 'b', 'c');
+    order.splice(0, 3, 'b', 'a', 'c');
+    expect(closes.quit()).toBe(true);
+    expect([win('a').asked, win('b').asked, win('c').asked]).toEqual([[], [true], []]);
+    // asked again while b's question is open: nothing more
+    expect(closes.quit()).toBe(true);
+    expect(win('b').asked).toEqual([true]);
+    closes.taken('b');
+    closes.allow('b');
+    expect(win('a').asked).toEqual([true]);
+    // a waits for its move: the quit goes on to c
+    closes.taken('a');
+    closes.waits('a');
+    expect(win('c').asked).toEqual([true]);
+    closes.taken('c');
+    closes.allow('c');
+    // only a is left, waiting: no quit yet
+    expect(log).toEqual(['closed b', 'closed c']);
+    // its move ended: its page closes it, and the app quits
+    closes.allow('a');
+    expect(log).toEqual(['closed b', 'closed c', 'closed a', 'app.quit']);
+    // the quit asked again with no window left goes through
+    expect(closes.quit()).toBe(false);
+  });
+
+  it('asks a waiting window again when the app is quit again', () => {
+    const { closes, win } = make('a', 'b');
+    closes.quit();
+    closes.taken('a');
+    closes.waits('a');
+    closes.taken('b');
+    closes.waits('b');
+    expect([win('a').asked, win('b').asked]).toEqual([[true], [true]]);
+    // the second quit: the first waiting window's page asks the pending question
+    expect(closes.quit()).toBe(true);
+    expect([win('a').asked, win('b').asked]).toEqual([[true, true], [true]]);
+    // Don't Quit there ends the quit; b still waits on its own
+    closes.taken('a');
+    closes.canceled('a');
+    closes.allow('b');
+    expect(win('a').gone).toBe(false);
+  });
+
+  it('ends the quit at a Cancel: the closed stay closed, the waiting close themselves, the rest stay', () => {
+    const { closes, win, log } = make('a', 'b', 'c');
+    closes.quit();
+    closes.taken('a');
+    closes.waits('a');
+    expect(win('b').asked).toEqual([true]);
+    closes.taken('b');
+    closes.canceled('b');
+    expect(win('c').asked).toEqual([]);
+    // a's move ends: it closes, and the app does not quit
+    closes.allow('a');
+    expect(log).toEqual(['closed a']);
+    expect([win('b').gone, win('c').gone]).toEqual([false, false]);
+    // a new quit asks the windows left from the first
+    closes.quit();
+    expect(win('b').asked).toEqual([true, true]);
+  });
+
+  it('ends the quit at a reload of a waiting window’s page, and at a native No', async () => {
+    const { closes, win, log } = make('a', 'b');
+    closes.quit();
+    closes.taken('a');
+    closes.waits('a');
+    closes.taken('b');
+    closes.waits('b');
+    closes.navigated('a');
+    // a's close is over: b's end closes b, and the app goes on
+    closes.allow('b');
+    expect(log).toEqual(['closed b']);
+    // a quit whose window does not answer and is kept natively: over too
+    win('a').native = false;
+    closes.quit();
+    await vi.advanceTimersByTimeAsync(TAKEN_MS);
+    expect(win('a').nativeAsks).toBe(1);
+    expect(win('a').gone).toBe(false);
+    closes.navigated('a');
+    expect(closes.quit()).toBe(true);
+    expect(win('a').asked).toEqual([true, true, true]);
+  });
+
+  it('closes every window at once at an OS shutdown, asking nothing, then quits', async () => {
+    const { closes, win, log } = make('a', 'b', 'c');
+    // a waits for its move; b was told to close and has not taken it
+    win('a').close();
+    closes.taken('a');
+    closes.waits('a');
+    win('b').close();
+    closes.shutdown();
+    expect(log).toEqual(['closed a', 'closed b', 'closed c', 'app.quit']);
+    expect(win('c').asked).toEqual([]);
+    await vi.advanceTimersByTimeAsync(TAKEN_MS * 2);
+    expect(win('b').nativeAsks).toBe(0);
+    expect(closes.quit()).toBe(false);
+  });
+
+  it('quits at once at an OS shutdown with no window open', () => {
+    const { closes, log } = make();
+    closes.shutdown();
+    expect(log).toEqual(['app.quit']);
+  });
+
+  it('shuts down once: told again (each window on Windows, the quit after it on macOS), it does nothing more', async () => {
+    const { closes, win, log } = make('a', 'b');
+    expect(closes.shuttingDown).toBe(false);
+    closes.shutdown();
+    expect(closes.shuttingDown).toBe(true);
+    expect(log).toEqual(['closed a', 'closed b', 'app.quit']);
+    closes.shutdown();
+    // the quit asked again with no window left goes through
+    expect(closes.quit()).toBe(false);
+    await vi.advanceTimersByTimeAsync(TAKEN_MS * 2);
+    expect(log).toEqual(['closed a', 'closed b', 'app.quit']);
+    expect([win('a').asked, win('b').asked]).toEqual([[], []]);
+  });
+
+  it('asks nothing of a window whose page is asking when the system shuts down, and takes no answer after', async () => {
+    const { closes, win, log } = make('a', 'b');
+    // a quit under way: a asked, its question open; b not asked yet
+    closes.quit();
+    closes.taken('a');
+    expect([win('a').asked, win('b').asked]).toEqual([[true], []]);
+    closes.shutdown();
+    expect(log).toEqual(['closed a', 'closed b', 'app.quit']);
+    // the page's late answers change nothing
+    closes.canceled('a');
+    closes.allow('a');
+    closes.waits('b');
+    await vi.advanceTimersByTimeAsync(TAKEN_MS * 2);
+    expect(log).toEqual(['closed a', 'closed b', 'app.quit']);
+    expect(win('b').asked).toEqual([]);
+  });
+
+  it('asks a window opened during a quit in its turn; one opened while the quit waits for the engines ends it', () => {
+    const { closes, win, log, open } = make('a');
+    closes.quit();
+    closes.taken('a');
+    // a window opened while a is asked: asked once a has closed
+    const c = open('c');
+    expect(c.asked).toEqual([]);
+    closes.allow('a');
+    expect(c.asked).toEqual([true]);
+    expect(win('a').gone).toBe(true);
+    // a window opened while the quit waits for the engines (main/index.ts:
+    // engineStops.cancelQuit): the quit is over, its close ends nothing else
+    closes.endQuit();
+    closes.taken('c');
+    closes.allow('c');
+    expect(log).toEqual(['closed a', 'closed c']);
+  });
+
+  it('asks the system to wait for the app to end, when the event lets it', () => {
+    const prevent = vi.fn();
+    delayShutdown({ preventDefault: prevent });
+    expect(prevent).toHaveBeenCalledOnce();
+    // Electron versions whose event has none
+    expect(() => {
+      delayShutdown(undefined);
+      delayShutdown({});
+      delayShutdown({ preventDefault: 1 });
+    }).not.toThrow();
+  });
+});
+
 describe('the menus', () => {
   const state: MenuState = {
     ...NO_STATE,
@@ -699,6 +1033,10 @@ describe('the bridge’s checks', () => {
   it('takes the commands and states it knows, nothing else', () => {
     expect(isAppCommand({ cmd: 'save' })).toBe(true);
     expect(isAppCommand({ cmd: 'openPath', path: '' })).toBe(false);
+    // a quit's close says so (the window's question says Quit)
+    expect(isAppCommand({ cmd: 'close' })).toBe(true);
+    expect(isAppCommand({ cmd: 'close', quit: true })).toBe(true);
+    expect(isAppCommand({ cmd: 'close', quit: 'yes' })).toBe(false);
     expect(isAppCommand({ cmd: 'style', style: 'stl' })).toBe(true);
     expect(isAppCommand({ cmd: 'style', style: 'anaglyph' })).toBe(false);
     expect(isMenuState({ ...NO_STATE, style: 'stl' })).toBe(true);

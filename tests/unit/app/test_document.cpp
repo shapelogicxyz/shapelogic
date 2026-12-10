@@ -335,7 +335,8 @@ TEST_CASE("document: a grid conversion carries the live games, which no file has
 
 // Setting a game is allowed while a solve runs (decision 0039: Play is allowed
 // then): the games are the document's map, never the problem the run
-// holds, and the writers wait for the run's end as they did.
+// holds; a save beside the run writes the live game, and the problem's own
+// copy of it waits for the run's end.
 TEST_CASE("document: games set while a sliding solve runs leave the run alone",
           "[app][document][play][parallel]") {
   const ScratchDir scratch("play_while_solving");
@@ -352,14 +353,13 @@ TEST_CASE("document: games set while a sliding solve runs leave the run alone",
     REQUIRE(d.setPlayState(p, PlayGame{"game " + std::to_string(n), n, n / 2}).value());
     CHECK(d.playUnsaved());
     CHECK(d.playStates().size() == 1);
-    // the writers are refused while the run is active, as before; the run
-    // may end between a look at its state and the write, so the write is
-    // tried once and a success only allowed once the run has ended
-    const Result<std::string> written = d.saveBytes();
-    if (written.has_value()) {
-      CHECK_FALSE(isActive(d.solveState(p)));
-    } else {
-      CHECK(written.error().code == Errc::InvalidState);
+    // a save goes on beside the run (the problem as its save copy has it),
+    // with the game just set (the first few times: each asks the search to
+    // save its level soon, a synced write, which slows it)
+    if (n <= 3) {
+      const Result<std::string> written = d.saveBytes();
+      REQUIRE(written.has_value());
+      CHECK(written->find(">game " + std::to_string(n) + "</play>") != std::string::npos);
     }
   } while (isActive(d.solveState(p)) || n < 100);
   REQUIRE(d.solveWait(p).has_value());

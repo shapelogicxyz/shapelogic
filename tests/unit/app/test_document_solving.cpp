@@ -139,7 +139,6 @@ TEST_CASE("document solving: while a run is active the puzzle is frozen but for 
     refusedWhileSolving(d,
                         [p](Document& x) { return x.deleteSolutions(p, SolutionsToDelete::All); });
     refusedWhileSolving(d, [](Document& x) { return x.undo(); });
-    refusedWhileSolving(d, [](Document& x) { return x.saveBytes(); });
     refusedWhileSolving(d, [p](Document& x) { return x.solveStart(p, {}); });
     // the original replaced the puzzle under its solver thread
     refusedWhileSolving(d, [](Document& x) { return x.convertGrid(GridKind::Rhombic); });
@@ -154,6 +153,11 @@ TEST_CASE("document solving: while a run is active the puzzle is frozen but for 
     CHECK(d.exportPuzzlecad(std::nullopt, "x").has_value());
     CHECK(isActive(d.solveState(p)));
   });
+  // and a save, which reads the problem as its run's save copy has it (so
+  // not under the lock above): the run goes on (test_document_save.cpp)
+  const Result<std::string> saved = d.saveBytes();
+  REQUIRE(saved.has_value());
+  CHECK(Document::openBytes(*saved).has_value());
 
   REQUIRE(d.solveAbort(p).has_value());
   CHECK_FALSE(d.solving());

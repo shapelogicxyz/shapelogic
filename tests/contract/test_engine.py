@@ -23,7 +23,7 @@ import tempfile
 import time
 import traceback
 
-from engine_client import ROOT, Api, ContractError, Engine
+from engine_client import ROOT, Api, ContractError, Engine, RpcFailure
 
 FIXTURES = ROOT / "tests" / "data" / "puzzles"
 
@@ -1252,21 +1252,20 @@ def pause_continue_and_the_guards(e):
     e.fails("problem.move", {"problem": other, "toIndex": 0}, "invalid_state")
     e.fails("problem.rename", {"problem": p, "name": "x"}, "invalid_state")
     e.fails("edit.undo", {}, "invalid_state")
-    e.fails("document.save", {"path": "/tmp/never.xmpuzzle"}, "invalid_state")
-    e.fails("document.saveBytes", {}, "invalid_state")
     e.fails("solve.start", {"problem": p}, "invalid_state")
     e.fails("solution.analyse", {"problem": p, "which": "all"}, "invalid_state")
     e.fails("solve.exportPaused", {"problem": p, "path": "/tmp/never.slsolve"}, "invalid_state")
     e.fails("document.convertGrid", {"grid": "rhombic"}, "invalid_state")
-    # and what goes on
+    # and what goes on: a save, the running problem as its save copy has it
+    # (Document::save beside a run, SLIDE-RESUME-PAUSE-PLAN step 4.3)
+    check(e.call("document.saveBytes")["data"], "the file's bytes beside the run")
     check("burr_plate" in e.call("document.exportPuzzlecad", {"problem": p})["text"], "the Puzzlecad export")
     e.call("document.setNotes", {"text": "while solving"})
-    # the Play tab's game is sent while a run is active; the copy waits
+    # the Play tab's game is sent while a run is active
     rev = e.call("document.get")["revision"]
     played = {"text": "g", "moves": 1, "at": 1}
     check(e.call("document.setPlayState", {"problem": p, "revision": rev, "game": played}) == {"unsaved": True},
           "a game sent while solving")
-    e.fails("document.saveRescue", {"path": "/tmp/never.xmpuzzle", "revision": rev}, "invalid_state")
     e.call("color.edit", {"color": c1, "rgb": "#00ff00"})
     e.call("problem.rename", {"problem": other, "name": "not solving"})
     # a problem added at the end, new or a copy of the one being solved
@@ -1316,6 +1315,88 @@ def pause_continue_and_the_guards(e):
           f"two document.changed after an abort {revisions}")
     e.fails("solve.pause", {"problem": p}, "invalid_state")
     e.fails("solve.abort", {"problem": p}, "invalid_state")
+
+
+@test
+def assembly_saved_beside_its_run(e):
+    """document.save beside an assembly run (docs/PLAN_FINISHED/SLIDE-RESUME-PAUSE-PLAN.md,
+    steps 4.5 and 4.8), which it never pauses: the problem as before Solve
+    (left) until a save point, the solve as it stands at one (now), then as at
+    that save point (savePoint) while the next run goes on; each run's
+    progress tells how long a save point would take (savePointMs), and a save
+    made with one asked and not yet reached says why (overran). The files
+    opened in a second engine hold what the answers said."""
+    p, _, _ = domino_box(e, 2, 4, 6)
+    one = {"disassemble": True, "keepAtMost": 5, "threads": 1}
+    status = lambda: e.call("solve.status", {"problem": p})
+    with tempfile.TemporaryDirectory() as tmp:
+        files = pathlib.Path(tmp)
+        start = len(e.events)
+        e.call("solve.start", {"problem": p, "options": one})
+        check(wait_state(e, p, ("assembling", "finished"), start) == "assembling", "assembling")
+        r = e.call("document.save", {"path": str(files / "left.xmpuzzle")})
+        check(len(r["solving"]) == 1, f"one problem solving {r}")
+        s = r["solving"][0]
+        check(s["problem"] == p and s["kind"] == "left" and s["move"] is None and s["saved"] == 0
+              and s["why"] in ("unknown", "preparing", "long", None), f"as before Solve {s}")
+        check(status()["state"] in ("assembling", "draining"), "the run goes on")
+        check(e.call("document.get")["dirty"], "unsaved while the run goes on")
+
+        # the estimate, told once five take-aparts are through: never below 0
+        g = e.wait_event("solve.progress", lambda x: x["problem"] == p and
+                         x["progress"]["savePointMs"] is not None, start=start, timeout=600)["progress"]
+        check(g["savePointMs"] >= 0 and g["stage"] in ("assemble", "disassemble"), f"the estimate {g}")
+        told = [x["params"]["progress"] for x in e.events[start:]
+                if x["method"] == "solve.progress" and x["params"]["problem"] == p]
+        check(all(t["savePointMs"] is None or t["stage"] in ("assemble", "disassemble") for t in told),
+              "an estimate only while it assembles or takes apart")
+
+        # at a save point: the solve as it stands, the document clean
+        e.call("solve.savePoint", {"problem": p})
+        check(wait_state(e, p, ("paused", "finished"), start) == "paused", "paused at the save point")
+        g = status()["progress"]
+        check(g["atSavePoint"] and g["savePointMs"] is None, f"at the save point {g}")
+        r = e.call("document.save", {"path": str(files / "now.xmpuzzle")})
+        s = r["solving"][0]
+        check(s["kind"] == "now" and s["why"] is None and s["ageMs"] == 0 and
+              s["solutions"] == g["solutions"] and s["solutions"] > 0, f"as it stands {s} {g}")
+        check(not e.call("document.get")["dirty"], "clean: the file holds the solve as it stands")
+        solutions = s["solutions"]
+
+        # carried on: as at that save point, the run going on
+        start = len(e.events)
+        e.call("solve.continue", {"problem": p})
+        check(wait_state(e, p, ("assembling", "draining", "finished"), start) != "finished", "carried on")
+        r = e.call("document.save", {"path": str(files / "at-save-point.xmpuzzle")})
+        s = r["solving"][0]
+        check(s["kind"] == "savePoint" and s["solutions"] == solutions and s["move"] is None and
+              s["why"] in ("unknown", "long", None), f"as at the save point {s}")
+        check(e.call("document.get")["dirty"], "unsaved again")
+
+        # a save point asked for and a save before it is reached: why (or,
+        # reached already, the solve as it stands)
+        e.call("solve.savePoint", {"problem": p})
+        s = e.call("document.save", {"path": str(files / "asked.xmpuzzle")})["solving"][0]
+        check((s["kind"] == "savePoint" and s["why"] == "overran") or (s["kind"] == "now" and s["why"] is None),
+              f"saved with a save point asked {s}")
+        check(wait_state(e, p, ("paused", "finished"), start) == "paused", "then paused there")
+        e.call("solve.abort", {"problem": p})
+
+        # the files in a second engine: what each answer said
+        e2 = Engine(e.proc.args[0], e.api)
+        try:
+            # (an unsolved problem's count is not known: null)
+            for name, state, kept in (("left", "unsolved", None), ("now", "solving", solutions),
+                                      ("at-save-point", "solving", solutions)):
+                q = e2.call("document.open", {"path": str(files / f"{name}.xmpuzzle")})["problems"][0]["id"]
+                d = e2.call("problem.get", {"problem": q})
+                check(d["state"] == state and d["savedPosition"] == (state == "solving") and
+                      d["solutions"] == kept, f"{name}: {d['state']}, {d['solutions']} solutions")
+            e2.close()
+        except Exception:
+            if e2.proc.poll() is None:
+                e2.proc.kill()
+            raise
 
 
 @test
@@ -1551,7 +1632,7 @@ def sliding_grid_advice(e):
     # no paused solve, so no saved search to carry on from the start alone
     nested = {"disassemble": True, "sliding": {"nestedSlides": True, "optimizedPaths": True}}
     nothing = {"fromStartAlone": False, "savedAs": "none", "fullSaved": False, "carryOn": "none",
-               "carry": None, "carryWhy": None}
+               "carry": None, "carryWhy": None, "found": None}
     check(e.call("sliding.resumeAdvice", {"problem": p}) == nothing, "nothing paused")
     check(e.call("sliding.resumeAdvice", {"problem": p, "options": nested}) == nothing,
           "nothing paused, with nested slides on the grid")
@@ -1627,13 +1708,52 @@ def sliding_resume_advice(e):
             advice = e.call("sliding.resumeAdvice", {"problem": p, "options": nested})
             check(advice ==
                   {"fromStartAlone": True, "savedAs": "full", "fullSaved": True, "carryOn": "none",
-                   "carry": None, "carryWhy": alone_why},
+                   "carry": None, "carryWhy": alone_why, "found": None},
                   f"saved from the start alone {advice}")
-            # not the search a solve without the grid looks for
-            check(e.call("sliding.resumeAdvice", {"problem": p, "options": {"disassemble": True}}) ==
+            # not the search a solve without the grid looks for: the saved one is
+            # found under the boxes that name it (found), nearest first
+            plain = {"disassemble": True}
+            found = {"options": {"nestedSlides": True, "partialNested": False,
+                                 "verticalMoves": False, "anyOrientation": False,
+                                 "mirroredOrientations": False, "optimizedPaths": True,
+                                 "relaxed": False},
+                     "type": "optimized", "storage": "full", "folders": [os.path.join(tmp, name)],
+                     "differ": ["nested slides", "optimized paths"]}
+            advice = e.call("sliding.resumeAdvice", {"problem": p, "options": plain})
+            check({k: v for k, v in advice.items() if k != "found"} ==
                   {"fromStartAlone": False, "savedAs": "none", "fullSaved": False, "carryOn": "none",
                    "carry": None, "carryWhy": None},
-                  "another search without optimized paths")
+                  f"another search without optimized paths {advice}")
+            got = advice["found"]
+            check(got is not None and {k: got[k] for k in found} == found and
+                  got["depth"] >= 1 and got["bytes"] > 0, f"the search found {got}")
+            # another saved search of the problem beside it (a copy, which no
+            # box names): the one found is told alone, its own folder and disk
+            if got is not None:
+                other = pathlib.Path(tmp) / "slide-0123456789abcdef"
+                shutil.copytree(paused / name, other)
+                beside = e.call("sliding.resumeAdvice", {"problem": p, "options": plain})["found"]
+                check(beside == got, f"the search found alone, another beside it {beside} {got}")
+                shutil.rmtree(other)
+            # one box nearer: only the grid differs
+            near = e.call("sliding.resumeAdvice",
+                          {"problem": p, "options": {"disassemble": True,
+                                                     "sliding": {"nestedSlides": True}}})["found"]
+            check(near is not None and near["differ"] == ["optimized paths"] and
+                  near["options"] == found["options"], f"found nearer {near}")
+            # A solve a file left solving has no run paused in memory, so no
+            # refusal of its own: Continue with these options searched from the
+            # first move beside the saved search, and threw it away once
+            # through. It is refused now, as a solve paused in memory is, and
+            # the saved search is kept.
+            if not again:
+                why = e.fails("solve.continue", {"problem": p, "options": plain},
+                              "invalid_argument")
+                check("(nested slides, optimized paths)" in str(why) and
+                      "Abort, then Solve" in str(why), f"the refusal {why}")
+                check(os.listdir(tmp) == [name], "the saved search kept after the refusal")
+                check(e.call("problem.get", {"problem": p})["state"] == "solving",
+                      "still paused")
             # Efficiency mode: saved with it off; carried on in it, the search from
             # the start alone is refused (it needs one from both ends that keeps
             # every level), nothing searched, the saved search kept: nothing it
@@ -1646,7 +1766,7 @@ def sliding_resume_advice(e):
             for options in (efficient, from_saved):
                 check(e.call("sliding.resumeAdvice", {"problem": p, "options": options}) ==
                       {"fromStartAlone": False, "savedAs": "full", "fullSaved": True,
-                       "carryOn": "none", "carry": None, "carryWhy": alone_why},
+                       "carryOn": "none", "carry": None, "carryWhy": alone_why, "found": None},
                       f"saved with it off {options}")
             if not again:
                 start = len(e.events)
@@ -1667,7 +1787,7 @@ def sliding_resume_advice(e):
             check(not os.listdir(tmp), "no saved search left")
             check(e.call("sliding.resumeAdvice", {"problem": p, "options": nested}) ==
                   {"fromStartAlone": False, "savedAs": "none", "fullSaved": False, "carryOn": "none",
-                   "carry": None, "carryWhy": None},
+                   "carry": None, "carryWhy": None, "found": None},
                   "nothing paused any more")
             if again:
                 # solved again in Efficiency mode: the same moves, its halves told
@@ -2140,6 +2260,276 @@ def sliding_continue_as_it_ran(e):
             e.call("solve.continue", {"problem": p})
             check(wait_state(e, p, ["paused", "finished", "error"], start) == "finished",
                   "the defaults' run ends")
+        finally:
+            e.call("settings.set", {"slideFolder": was})
+
+
+def check_slide_move(progress):
+    """A progress's move under way (SolveProgress.slideMove) holds together."""
+    m = progress["slideMove"]
+    check(m["level"] >= 1, f"the move {m}")
+    forecast = progress["slideForecast"]
+    depth = forecast["depth"] if forecast is not None else 0
+    if m["made"]:
+        # the move just made, the search not past its end (its time is told
+        # a moment after the move is told as made)
+        check(m["part"] == 0 and m["level"] in (depth, depth + 1),
+              f"the move made last {m} {forecast}")
+    else:
+        check(m["level"] == depth + 1, f"the move after the moves timed {m} {forecast}")
+    check(m["lostMs"] == (m["runningMs"] if m["cut"] else 0), f"what a pause loses {m}")
+    check((m["leftMs"] is None) == (m["leftFrom"] is None), f"the time left and its basis {m}")
+    check(m["leftMs"] is None or m["leftMs"] > 0, f"never nothing left of a move under way {m}")
+    check(m["done"] <= m["total"] and m["part"] <= m["parts"], f"the counts {m}")
+    check((m["parts"] == 0) == (m["part"] == 0) and (m["parts"] != 0 or m["total"] == 0),
+          f"between two moves, or in one {m}")
+    if m["part"] == 0:
+        check(m["runningMs"] == 0 and not m["cut"] and m["leftMs"] is None,
+              f"between two moves nothing runs, nothing is lost, no time left is told {m}")
+    else:
+        # the move's own time: no more than the time since the move before ended
+        check(forecast is None or m["runningMs"] <= forecast["runningMs"],
+              f"the move's own time {m} {forecast}")
+
+
+@test
+def sliding_pause_at_level_end(e):
+    """solve.pauseAtLevelEnd (docs/PLAN_FINISHED/SLIDE-RESUME-PAUSE-PLAN.md,
+    stage 2): asked and taken back while a level runs; the run then pauses at
+    a level's end, saved, and says so (pausedAtLevelEnd, never atSavePoint);
+    solve.pause meanwhile wins; refused with no run, on another grid and
+    where the run cannot wait. The tray of fifteen with a swap no sliding
+    makes searches on: its levels are long enough to ask in."""
+    was = e.call("settings.get")["slideFolder"]
+    snap = e.call("document.open", {"path": str(FIXTURES / "sliding" / "slide_swapped_fifteen.xmpuzzle")})
+    p = snap["problems"][0]["id"]
+    find = {"disassemble": True}
+    for on in (True, False):
+        e.fails("solve.pauseAtLevelEnd", {"problem": p, "on": on}, "invalid_state")
+    e.fails("solve.pauseAtLevelEnd", {"problem": "p999", "on": True}, "not_found")
+    status = lambda: e.call("solve.status", {"problem": p})
+    progress = lambda: status()["progress"]
+
+    def ask(on):
+        """solve.pauseAtLevelEnd while the run goes, which may have paused
+        at a level's end just before (then no run is under way)."""
+        try:
+            e.call("solve.pauseAtLevelEnd", {"problem": p, "on": on})
+        except RpcFailure as f:
+            check(f.errc == "invalid_state" and status()["state"] == "paused", f"refused: {f}")
+    with tempfile.TemporaryDirectory() as tmp:
+        try:
+            e.call("settings.set", {"slideFolder": tmp})
+            start = len(e.events)
+            e.call("solve.start", {"problem": p, "options": find})
+            # the move under way, told while a level expands
+            told = e.wait_event("solve.progress", lambda x: x["problem"] == p and
+                                x["progress"]["slideMove"] is not None and
+                                x["progress"]["slideMove"]["total"] > 0 and
+                                x["progress"]["slideCanWait"], start=start, timeout=600)["progress"]
+            check(told["stage"] == "search" and told["slidePauseAtEnd"] is False, f"searching {told}")
+            check(told["slideMove"]["part"] >= 1, f"a part under way {told['slideMove']}")
+            check_slide_move(told)
+
+            # asked, then taken back before the level ends: the run goes on as
+            # if it had never been asked (a level that ends between the two
+            # pauses the run there, as it must: carried on, and asked again)
+            for attempt in range(20):
+                e.call("solve.pauseAtLevelEnd", {"problem": p, "on": True})
+                # asked again: taken, nothing changes
+                ask(True)
+                ask(False)
+                g = progress()
+                if g["stage"] == "search" and not g["slidePauseAtEnd"]:
+                    break
+                check(g["stage"] in ("stopping", "paused") and g["slideCanWait"] is False,
+                      f"the level ended between the two: pausing there {g}")
+                if g["stage"] == "stopping":
+                    check(g["stopKind"] == "pause" and g["slidePauseAtEnd"], f"a pause {g}")
+                check(wait_state(e, p, ["paused", "finished", "error"], start) == "paused", "paused")
+                check(progress()["pausedAtLevelEnd"], "at the level's end")
+                start = len(e.events)
+                e.call("solve.continue", {"problem": p})
+                e.wait_event("solve.progress", lambda x: x["problem"] == p and x["progress"]["slideCanWait"],
+                             start=start, timeout=600)
+            else:
+                raise ContractError("every level ended between the call and its taking back")
+            check(g["slideCanWait"] and g["stage"] == "search", f"taken back {g}")
+            # two more levels, and no pause
+            level = g["slideMove"]["level"] if g["slideMove"] is not None else 1
+            went = start
+            start = len(e.events)
+            method, params = e.wait_first(
+                [("solve.progress", lambda x: x["problem"] == p and x["progress"]["slideMove"] is not None
+                  and x["progress"]["slideMove"]["level"] >= level + 2),
+                 ("solve.state", lambda x: x["problem"] == p and x["state"] in ("paused", "finished", "error"))],
+                start=start, timeout=600)
+            check(method == "solve.progress", f"the run went on {method} {params}")
+            # every move it told held together
+            moves = [x["params"]["progress"] for x in e.events[went:]
+                     if x["method"] == "solve.progress" and x["params"]["problem"] == p
+                     and x["params"]["progress"]["slideMove"] is not None]
+            for g in moves:
+                check_slide_move(g)
+
+            # asked, and kept: the run pauses at the end of the level under way
+            g = progress()
+            check(g["slideMove"] is not None and g["slideCanWait"], f"a level under way {g}")
+            level = g["slideMove"]["level"]
+            start = len(e.events)
+            e.call("solve.pauseAtLevelEnd", {"problem": p, "on": True})
+            # asked; or, on a busy machine, the level already ended and the
+            # run paused there before this status
+            g = progress()
+            check(g["slidePauseAtEnd"] or g["pausedAtLevelEnd"], f"asked {g}")
+            # the level under way now, if the run still goes: it pauses at
+            # this one's end at the latest (one more where a level ended as
+            # the progress was read, before it named the next)
+            last = g["slideMove"]["level"] if g["slideMove"] is not None else None
+            check(wait_state(e, p, ["paused", "finished", "error"], start) == "paused", "paused at the level's end")
+            st = status()
+            g = st["progress"]
+            check(g["stage"] == "paused" and g["pausedAtLevelEnd"] is True and g["atSavePoint"] is False,
+                  f"paused at the level's end {g}")
+            check(g["slideMove"] is None and not g["slideCanWait"] and not g["slidePauseAtEnd"],
+                  f"no run: no move, nothing asked {g}")
+            # the move the progress named finished: the pause is taken at
+            # its end, whether it was under way, to come or just made as the
+            # progress was read. Levels may end between the progress and the
+            # call on a busy machine, so the move seen after the call bounds
+            # it from above, where there is one (one more where the wish
+            # landed in the moment between a move's end let pass and the
+            # progress naming the next)
+            depth = e.call("problem.get", {"problem": p})["searchDepth"]
+            check(depth >= level and (last is None or depth <= last + 1),
+                  f"saved after move {level} (then {last}): {depth}")
+            for on in (True, False):
+                e.fails("solve.pauseAtLevelEnd", {"problem": p, "on": on}, "invalid_state")
+
+            # carried on, asked, then paused: solve.pause wins, and the run's end
+            # does not say it paused at the level's end (a level that ends
+            # between the two calls pauses the run there first, as it must:
+            # carried on, and asked again)
+            for attempt in range(20):
+                start = len(e.events)
+                e.call("solve.continue", {"problem": p})
+                e.wait_event("solve.progress", lambda x: x["problem"] == p and x["progress"]["slideCanWait"],
+                             start=start, timeout=600)
+                e.call("solve.pauseAtLevelEnd", {"problem": p, "on": True})
+                try:
+                    e.call("solve.pause", {"problem": p})
+                except RpcFailure as f:
+                    check(f.errc == "invalid_state" and status()["state"] == "paused", f"refused: {f}")
+                check(wait_state(e, p, ["paused", "finished", "error"], start) == "paused", "paused")
+                g = progress()
+                if not g["pausedAtLevelEnd"]:
+                    break
+            else:
+                raise ContractError("every level ended between the wish and solve.pause")
+            check(g["pausedAtLevelEnd"] is False and g["atSavePoint"] is False, f"paused by solve.pause {g}")
+            e.call("solve.abort", {"problem": p})
+
+            # a run with no folder to save in cannot wait: refused, and taking
+            # back (nothing) is taken
+            e.call("settings.set", {"slideFolder": ""})
+            start = len(e.events)
+            e.call("solve.start", {"problem": p, "options": find})
+            g = e.wait_event("solve.progress", lambda x: x["problem"] == p and x["progress"]["searched"] > 0,
+                             start=start, timeout=600)["progress"]
+            check(g["slideCanWait"] is False, f"no folder: it cannot wait {g}")
+            e.fails("solve.pauseAtLevelEnd", {"problem": p, "on": True}, "unsupported")
+            e.call("solve.pauseAtLevelEnd", {"problem": p, "on": False})
+            check(progress()["slidePauseAtEnd"] is False, "nothing asked")
+            e.call("solve.abort", {"problem": p})
+        finally:
+            e.call("settings.set", {"slideFolder": was})
+
+    # another grid: refused, with a run or not
+    q, _, _ = domino_box(e, 2, 4, 5)
+    e.fails("solve.pauseAtLevelEnd", {"problem": q, "on": True}, "unsupported")
+    start = len(e.events)
+    e.call("solve.start", {"problem": q, "options": {"disassemble": True, "threads": 1}})
+    if wait_state(e, q, ("assembling", "finished"), start) == "assembling":
+        e.fails("solve.pauseAtLevelEnd", {"problem": q, "on": True}, "unsupported")
+        e.fails("solve.pauseAtLevelEnd", {"problem": q, "on": False}, "unsupported")
+        g = e.call("solve.status", {"problem": q})["progress"]
+        check(g["slideMove"] is None and not g["slideCanWait"] and not g["slidePauseAtEnd"],
+              f"an assembly run tells no move {g}")
+        e.call("solve.abort", {"problem": q})
+
+
+@test
+def sliding_saved_while_searching(e):
+    """document.save beside a sliding search (docs/PLAN_FINISHED/SLIDE-RESUME-PAUSE-PLAN.md,
+    step 4.5): the search goes on, never paused by it, and the file holds the
+    solve as of its last finished move (kind move); a rescue copy is written
+    beside it too. The file opened in a second engine on the same folder,
+    once the first engine's run is paused (decision 0035: one solve of a
+    problem in a folder at a time): paused at the move written, and its
+    Continue takes the saved search up from the folder, deeper than the
+    file, not from the first move. The tray of fifteen with a swap no
+    sliding makes searches on, a move at a time."""
+    was = e.call("settings.get")["slideFolder"]
+    with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as out:
+        folders = lambda: sorted(n for n in os.listdir(tmp)
+                                 if n.startswith("slide-") and os.path.isdir(os.path.join(tmp, n)))
+        saved = pathlib.Path(out) / "searching.xmpuzzle"
+        try:
+            e.call("settings.set", {"slideFolder": tmp})
+            snap = e.call("document.open",
+                          {"path": str(FIXTURES / "sliding" / "slide_swapped_fifteen.xmpuzzle")})
+            p = snap["problems"][0]["id"]
+            find = {"disassemble": True}
+            start = len(e.events)
+            e.call("solve.start", {"problem": p, "options": find})
+            e.wait_event("solve.progress", lambda x: x["problem"] == p and x["progress"]["searchDepth"] >= 3,
+                         start=start, timeout=600)
+            r = e.call("document.save", {"path": str(saved)})
+            check(len(r["solving"]) == 1, f"one problem solving {r}")
+            s = r["solving"][0]
+            # (the search tells its depth a moment before the session counts the move)
+            check(s["problem"] == p and s["kind"] == "move" and s["why"] is None and
+                  s["move"] is not None and s["move"] >= 2 and s["ageMs"] > 0, f"as of its last move {s}")
+            written = s["move"]
+            st = e.call("solve.status", {"problem": p})
+            check(st["state"] == "assembling" and st["progress"]["stage"] == "search", f"the search goes on {st}")
+            check(e.call("document.get")["dirty"], "unsaved: the search goes on past the file")
+            rev = e.call("document.get")["revision"]
+            e.call("document.saveRescue", {"path": str(pathlib.Path(out) / "rescue.xmpuzzle"), "revision": rev})
+            # two moves more, never paused
+            method, params = e.wait_first(
+                [("solve.progress", lambda x: x["problem"] == p and x["progress"]["searchDepth"] >= written + 2),
+                 ("solve.state", lambda x: x["problem"] == p and x["state"] in ("paused", "finished", "error"))],
+                start=start, timeout=600)
+            check(method == "solve.progress", f"the search went on after the save {method} {params}")
+            e.call("solve.pause", {"problem": p})
+            check(wait_state(e, p, ("paused", "finished", "error"), start) == "paused", "paused")
+            searches = folders()
+            check(len(searches) == 1, f"its search saved {searches}")
+            deeper = e.call("problem.get", {"problem": p})["searchDepth"]
+            check(deeper > written, f"paused deeper than the file: {deeper} after {written}")
+
+            e2 = Engine(e.proc.args[0], e.api)
+            try:
+                e2.call("settings.set", {"slideFolder": tmp})
+                q = e2.call("document.open", {"path": str(saved)})["problems"][0]["id"]
+                d = e2.call("problem.get", {"problem": q})
+                check(d["state"] == "solving" and d["savedPosition"] and d["searchDepth"] == written,
+                      f"paused at the move written: {d['state']}, depth {d['searchDepth']}")
+                start2 = len(e2.events)
+                e2.call("solve.continue", {"problem": q, "options": find})
+                g = e2.wait_event("solve.progress", lambda x: x["problem"] == q and
+                                  x["progress"]["slideMove"] is not None, start=start2, timeout=600)["progress"]
+                check(g["slideMove"]["level"] > deeper, f"the folder's search taken up {g['slideMove']}")
+                check(folders() == searches, f"the same search carried on {folders()}")
+                e2.call("solve.pause", {"problem": q})
+                check(wait_state(e2, q, ("paused", "finished", "error"), start2) == "paused", "paused again")
+                e2.close()
+            except Exception:
+                if e2.proc.poll() is None:
+                    e2.proc.kill()
+                raise
+            e.call("solve.abort", {"problem": p})
         finally:
             e.call("settings.set", {"slideFolder": was})
 

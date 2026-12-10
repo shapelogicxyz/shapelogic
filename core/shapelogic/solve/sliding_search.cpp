@@ -720,6 +720,8 @@ SlideSearch halfSearch(const SlideSearch& whole, HalfMode mode, const std::strin
   // the whole's halves are told, not a half's; nor is a half carried on
   half.halves = nullptr;
   half.carry = nullptr;
+  // (nor its moves: the whole's are timed and told, a half's are not)
+  half.moveTell = nullptr;
   // (nor its edge: a half keeps every level)
   half.windowEdgeTell = nullptr;
   if (whole.onLevel) {
@@ -739,6 +741,8 @@ SlideSearch halfSearch(const SlideSearch& whole, HalfMode mode, const std::strin
   half.diskBytes = 0;
   half.resumed = false;
   half.saved = false;
+  half.savedAsStopped = false;
+  half.levelCut = false;
   half.savedUnread = false;
   half.diskHeldToFree = false;
   half.diskStop.reset();
@@ -904,6 +908,8 @@ bool searchHalf(const SlideBoard& whole, const SlideState& initial, const GoalCh
     search.outcome = half.outcome;
     search.error = half.error;
     search.saved = half.saved;
+    search.savedAsStopped = half.savedAsStopped;
+    search.levelCut = half.levelCut;
     search.savedUnread = half.savedUnread;
     search.diskHeldToFree = half.diskHeldToFree;
     search.diskStop = half.diskStop;
@@ -1565,6 +1571,244 @@ void SlidePartsProgress::begin(unsigned int ofSide, unsigned int which, unsigned
 
 void SlidePartsProgress::end() { parts.store(0, std::memory_order_release); }
 
+namespace {
+
+std::uint64_t msBetween(std::int64_t from, std::int64_t to) {
+  return static_cast<std::uint64_t>(std::max<std::int64_t>(to - from, 0));
+}
+
+}  // namespace
+
+void SlideMoveTell::searching(bool on, std::uint64_t depth, std::uint64_t search) {
+  const std::lock_guard<std::mutex> lock(mutex_);
+  State next;
+  next.searching = on;
+  if (on) {
+    // the same search carried on where it stood: its ends' last levels say
+    // what its next ones take
+    if (search == search_ && depth == state_.depth) {
+      next.split = state_.split;
+    }
+    next.depth = depth;
+    search_ = search;
+  } else {
+    next.split = state_.split;
+    next.depth = state_.depth;
+    next.began = state_.began;
+  }
+  state_ = next;
+  lastTaken_ = false;
+  hit_ = false;
+  waitMs_ = 0;
+  passBegins(0);
+}
+
+void SlideMoveTell::forget() {
+  const std::lock_guard<std::mutex> lock(mutex_);
+  state_.split = {};
+}
+
+void SlideMoveTell::passBegins(std::int64_t now) {
+  state_.passSince = now;
+  state_.expandedAt = 0;
+  state_.mergeSince = 0;
+  state_.flushMs = 0;
+  lastTaken_ = false;
+  threads_ = 0;
+  writers_ = 0;
+  writeThreadMs_ = 0;
+  writeAt_ = now;
+  done_.store(0, std::memory_order_relaxed);
+}
+
+void SlideMoveTell::begin(unsigned int ofSide, std::uint64_t level, bool visitedBeside) {
+  const std::lock_guard<std::mutex> lock(mutex_);
+  state_.began = slideClockMs();
+  state_.stage = SlideMoveStage::Expanding;
+  state_.made = false;
+  state_.cut = true;
+  state_.side = ofSide;
+  state_.total = level;
+  state_.pass = 1;
+  state_.passes = 1;
+  state_.visitedWhole = !visitedBeside;
+  state_.passesDone = 0;
+  state_.doneExpandMs = 0;
+  state_.doneWriteMs = 0;
+  state_.doneMergeMs = 0;
+  hit_ = false;
+  waitMs_ = 0;
+  passBegins(state_.began);
+}
+
+void SlideMoveTell::pass(unsigned int which, unsigned int of) {
+  const std::lock_guard<std::mutex> lock(mutex_);
+  state_.stage = SlideMoveStage::Expanding;
+  // (an earlier pass's merges never keep the move: the next pass hears a
+  // pause before its first block)
+  state_.cut = true;
+  state_.pass = which;
+  state_.passes = of;
+  passBegins(slideClockMs());
+}
+
+void SlideMoveTell::joined() {
+  const std::lock_guard<std::mutex> lock(mutex_);
+  threads_++;
+}
+
+void SlideMoveTell::accrue(std::int64_t now) {
+  const std::uint64_t span = msBetween(writeAt_, now);
+  if (state_.mergeSince != 0) {
+    // (the pass's merges have begun: no thread of it writes a run)
+  } else if (state_.expandedAt == 0) {
+    writeThreadMs_ += span * writers_;
+  } else if (writers_ > 0) {
+    state_.flushMs += span;
+  }
+  writeAt_ = std::max(writeAt_, now);
+}
+
+std::uint64_t SlideMoveTell::writeShare(std::uint64_t threadMs) const {
+  return threadMs / std::max(threads_, 1U);
+}
+
+void SlideMoveTell::writing(bool on) {
+  const std::lock_guard<std::mutex> lock(mutex_);
+  accrue(slideClockMs());
+  if (on) {
+    writers_++;
+  } else if (writers_ > 0) {
+    writers_--;
+  }
+}
+
+void SlideMoveTell::settle() {
+  if (state_.pass == state_.passes && lastTaken_ && state_.visitedWhole && !hit_) {
+    state_.cut = false;
+  }
+}
+
+void SlideMoveTell::tookLast() {
+  const std::lock_guard<std::mutex> lock(mutex_);
+  lastTaken_ = true;
+  settle();
+}
+
+void SlideMoveTell::expanded() {
+  const std::lock_guard<std::mutex> lock(mutex_);
+  if (state_.expandedAt == 0) {
+    const std::int64_t now = slideClockMs();
+    accrue(now);
+    state_.expandedAt = now;
+  }
+  if (!state_.visitedWhole && state_.stage == SlideMoveStage::Expanding) {
+    state_.stage = SlideMoveStage::Visited;
+  }
+}
+
+void SlideMoveTell::visitedMerged() {
+  const std::lock_guard<std::mutex> lock(mutex_);
+  state_.visitedWhole = true;
+  settle();
+}
+
+void SlideMoveTell::hitGoal() {
+  const std::lock_guard<std::mutex> lock(mutex_);
+  hit_ = true;
+  state_.cut = true;
+}
+
+void SlideMoveTell::merging() {
+  const std::lock_guard<std::mutex> lock(mutex_);
+  const std::int64_t now = slideClockMs();
+  accrue(now);
+  state_.mergeSince = now;
+  if (state_.expandedAt == 0) {
+    state_.expandedAt = state_.mergeSince;
+  }
+  state_.stage = SlideMoveStage::Merging;
+  // (the expansion came back whole, the merge beside it with it: where a
+  // level has no block for a thread to take, this is where it settles)
+  state_.visitedWhole = true;
+  lastTaken_ = true;
+  settle();
+}
+
+void SlideMoveTell::passDone() {
+  const std::lock_guard<std::mutex> lock(mutex_);
+  const std::int64_t now = slideClockMs();
+  // The pass's time to its merges: its expansion, of which the threads'
+  // writing is told apart; then, to the merges' start, what the threads
+  // still wrote, and the rest of it the wait for the merge into the visited
+  // sets, which is no part of the split.
+  const std::uint64_t expanding = msBetween(state_.passSince, state_.expandedAt);
+  const std::uint64_t written = std::min(writeShare(writeThreadMs_), expanding);
+  const std::uint64_t after = msBetween(state_.expandedAt, state_.mergeSince);
+  const std::uint64_t flushed = std::min(state_.flushMs, after);
+  state_.passesDone++;
+  state_.doneExpandMs += expanding - written;
+  state_.doneWriteMs += written + flushed;
+  waitMs_ += after - flushed;
+  state_.doneMergeMs += msBetween(state_.mergeSince, now);
+}
+
+void SlideMoveTell::goal() {
+  const std::lock_guard<std::mutex> lock(mutex_);
+  state_.stage = SlideMoveStage::Goal;
+  state_.cut = true;
+}
+
+void SlideMoveTell::whole() {
+  const std::lock_guard<std::mutex> lock(mutex_);
+  // the tail: everything of the move that was neither a pass's expansion or
+  // writing, nor the wait for the merge into the visited sets, nor a pass's
+  // merges (what joins its parts, and what the level's end does with it)
+  const std::uint64_t all = msBetween(state_.began, slideClockMs());
+  const std::uint64_t apart =
+      state_.doneExpandMs + state_.doneWriteMs + waitMs_ + state_.doneMergeMs;
+  state_.split.at(state_.side == 0 ? 0 : 1) =
+      SlideLevelSplit{.expandMs = state_.doneExpandMs,
+                      .mergeMs = state_.doneMergeMs,
+                      .passes = state_.passesDone,
+                      .tailMs = all - std::min(all, apart),
+                      .writeMs = state_.doneWriteMs,
+                      .level = state_.total};
+  state_.stage = SlideMoveStage::None;
+  state_.cut = false;
+  state_.made = true;
+  state_.depth++;
+}
+
+void SlideMoveTell::pastEnd() {
+  const std::lock_guard<std::mutex> lock(mutex_);
+  state_.made = false;
+}
+
+void SlideMoveTell::none() {
+  const std::lock_guard<std::mutex> lock(mutex_);
+  state_.stage = SlideMoveStage::None;
+  state_.cut = false;
+}
+
+SlideMoveTell::State SlideMoveTell::snapshot() const {
+  const std::lock_guard<std::mutex> lock(mutex_);
+  State now = state_;
+  now.done = std::min(done_.load(std::memory_order_relaxed), now.total);
+  // the pass's writing, with what is under way up to now
+  std::uint64_t threadMs = writeThreadMs_;
+  if (writers_ > 0 && state_.mergeSince == 0) {
+    const std::uint64_t span = msBetween(writeAt_, slideClockMs());
+    if (state_.expandedAt == 0) {
+      threadMs += span * writers_;
+    } else {
+      now.flushMs += span;
+    }
+  }
+  now.writeMs = writeShare(threadMs);
+  return now;
+}
+
 void SlideWindowEdgeProgress::tell(unsigned int levels, std::uint64_t count) {
   repeats.store(count, std::memory_order_relaxed);
   window.store(levels, std::memory_order_release);
@@ -1622,11 +1866,11 @@ std::vector<std::string> foldersOfKey(std::uint64_t key, const std::string& work
   return out;
 }
 
-// savedSummary of the saved searches that carry the problem key `key`.
-SlideSaved summaryOfKey(std::uint64_t key, const std::string& workDir, bool bytes) {
+// savedSummaryOf: what `folders` hold, each a saved search's own folder.
+SlideSaved summaryOfFolders(const std::vector<std::string>& folders, bool bytes) {
   SlideSaved out;
   std::vector<std::string> away;
-  for (const std::string& folder : foldersOfKey(key, workDir)) {
+  for (const std::string& folder : folders) {
     SavedSearch st;
     if (!readState(folder, st, true)) {
       // (gone since foldersOfKey looked, or no state this version reads whole)
@@ -1652,6 +1896,11 @@ SlideSaved summaryOfKey(std::uint64_t key, const std::string& workDir, bool byte
     out.bytes = folderFileBytes(paths);
   }
   return out;
+}
+
+// savedSummary of the saved searches that carry the problem key `key`.
+SlideSaved summaryOfKey(std::uint64_t key, const std::string& workDir, bool bytes) {
+  return summaryOfFolders(foldersOfKey(key, workDir), bytes);
 }
 
 }  // namespace
@@ -1691,6 +1940,10 @@ SlideSaved savedSummary(const Puzzle& puzzle, const Problem& problem,
 SlideSaved savedSummaryNamed(std::uint64_t name, const std::string& workDir, bool bytes) {
   // (0 is the name of a problem without a result: it has no saved search)
   return name == 0 ? SlideSaved{} : summaryOfKey(name, workDir, bytes);
+}
+
+SlideSaved savedSummaryOf(const std::vector<std::string>& folders, bool bytes) {
+  return summaryOfFolders(folders, bytes);
 }
 
 bool pausedWithNothingSaved(const Puzzle& puzzle, const Problem& problem,
@@ -2169,6 +2422,8 @@ std::optional<Separation> findSlidePath(const Puzzle& puzzle, const Problem& pro
   search.carriedFrom = {};
   search.carriedVisited = 0;
   search.meeting.reset();
+  search.savedAsStopped = false;
+  search.levelCut = false;
   search.windowEdgeRepeats = 0;
   search.convertedFrom.clear();
   search.convertedWindow = 0;
@@ -2329,9 +2584,10 @@ namespace {
 
 // Whether findSlidePath with these options would carry a saved search of
 // this start on (one of the attempts that only carry a saved search on
-// finds one; with windowFromSaved, also one it would be made from).
+// finds one; with windowFromSaved, also one it would be made from). With
+// `folder`, the folder of the saved search found is told (tableProbe's).
 bool savedSearchOf(const Puzzle& puzzle, const Problem& problem, const Assembly& start,
-                   const SlideSearch& search) {
+                   const SlideSearch& search, std::string* folder = nullptr) {
   const SlideNaming naming = slideNaming(search, search.grid);
   if (search.legacy || !search.resume || !problem.resultValid()) {
     return false;
@@ -2351,15 +2607,17 @@ bool savedSearchOf(const Puzzle& puzzle, const Problem& problem, const Assembly&
     return a.savedOnly &&
            eachKey(search, a.loose, triesRanked(search, a.savedOnly), triesRelaxed(search),
                    [&]<class Key>(std::type_identity<Key>, bool pack, bool ranked, bool relaxed) {
-                     return tableProbe<Key>(board, a.form(pack, ranked, relaxed), true, search);
+                     return tableProbe<Key>(board, a.form(pack, ranked, relaxed), true, search,
+                                            folder);
                    }) == Tabled::Searched;
   });
 }
 
-}  // namespace
-
-SlideSavedAs pendingSavedAs(const Puzzle& puzzle, const Problem& problem,
-                            const SlidingOptions& options) {
+// pendingSavedAs; with `folders`, those of the saved searches it found as
+// what it answers, of every start waiting for its search, each once, in
+// the order of the starts (set only where the answer is not None).
+SlideSavedAs pendingSaved(const Puzzle& puzzle, const Problem& problem,
+                          const SlidingOptions& options, std::vector<std::string>* folders) {
   if (problem.getPending().empty() || savedFolders(puzzle, problem, options.workDir).empty()) {
     return SlideSavedAs::None;
   }
@@ -2378,9 +2636,27 @@ SlideSavedAs pendingSavedAs(const Puzzle& puzzle, const Problem& problem,
     // the search's own saved search only: not one it would be made from
     search.windowFromSaved = false;
     search.resume = true;
-    return std::ranges::any_of(problem.getPending(), [&](const PendingAssembly& p) {
-      return savedSearchOf(puzzle, problem, p.assembly, search);
-    });
+    if (folders == nullptr) {
+      return std::ranges::any_of(problem.getPending(), [&](const PendingAssembly& p) {
+        return savedSearchOf(puzzle, problem, p.assembly, search);
+      });
+    }
+    // (every start's, not the first found alone)
+    bool any = false;
+    std::vector<std::string> found;
+    for (const PendingAssembly& p : problem.getPending()) {
+      std::string folder;
+      if (savedSearchOf(puzzle, problem, p.assembly, search, &folder)) {
+        any = true;
+        if (!folder.empty() && std::ranges::find(found, folder) == found.end()) {
+          found.push_back(std::move(folder));
+        }
+      }
+    }
+    if (any) {
+      *folders = std::move(found);
+    }
+    return any;
   };
   // newest moves only as these options keep it, else as Efficiency mode did
   const SlidingOptions mode = windowOptionsOf(options, grid);
@@ -2403,6 +2679,13 @@ SlideSavedAs pendingSavedAs(const Puzzle& puzzle, const Problem& problem,
                                                                   : SlideSavedAs::Cut;
 }
 
+}  // namespace
+
+SlideSavedAs pendingSavedAs(const Puzzle& puzzle, const Problem& problem,
+                            const SlidingOptions& options) {
+  return pendingSaved(puzzle, problem, options, nullptr);
+}
+
 bool pendingSavedNamed(const Puzzle& puzzle, const Problem& problem,
                        const SlidingOptions& options) {
   if (problem.getPending().empty() || savedFolders(puzzle, problem, options.workDir).empty()) {
@@ -2415,6 +2698,218 @@ bool pendingSavedNamed(const Puzzle& puzzle, const Problem& problem,
   return std::ranges::any_of(problem.getPending(), [&](const PendingAssembly& p) {
     return savedSearchOf(puzzle, problem, p.assembly, search);
   });
+}
+
+namespace {
+
+// The members of SlidingOptions that the Solver's boxes set and that name
+// a search (foundSaved), in the Solver tab's order.
+struct SlideBoxes {
+  bool nested = false;
+  bool partialNested = false;
+  bool verticalMoves = false;
+  bool anyOrientation = false;
+  bool mirroredOrientations = false;
+  bool optimizedPaths = false;
+  bool relaxed = false;
+};
+
+// The boxes as these options set them, each only where it plays a part
+// (partially nested slides bring nested slides, mirrored orientations need
+// any orientation, the relaxed puzzle nested slides and optimized paths);
+// Efficiency mode is the relaxed puzzle.
+SlideBoxes boxesOf(const SlidingOptions& o) {
+  SlideBoxes b;
+  b.nested = o.nested || o.partialNested;
+  b.partialNested = o.partialNested;
+  b.verticalMoves = o.verticalMoves;
+  b.anyOrientation = o.anyOrientation;
+  b.mirroredOrientations = o.anyOrientation && o.mirroredOrientations;
+  b.optimizedPaths = o.optimizedPaths || o.grid > 1;
+  b.relaxed = (o.relaxedPuzzle || o.efficiency) && b.nested && b.optimizedPaths;
+  return b;
+}
+
+std::array<bool, 7> boxValues(const SlideBoxes& b) {
+  return {b.nested,         b.partialNested,  b.verticalMoves, b.anyOrientation,
+          b.mirroredOrientations, b.optimizedPaths, b.relaxed};
+}
+
+// `options` with the boxes `b`, the rest as they are: Efficiency mode read
+// as the storage it gave (newest moves only), its type being a box here.
+SlidingOptions withBoxes(const SlidingOptions& options, const SlideBoxes& b) {
+  SlidingOptions o = options;
+  o.newestOnly = options.newestOnly || options.efficiency;
+  o.efficiency = false;
+  o.nested = b.nested;
+  o.partialNested = b.partialNested;
+  o.verticalMoves = b.verticalMoves;
+  o.anyOrientation = b.anyOrientation;
+  o.mirroredOrientations = b.mirroredOrientations;
+  o.optimizedPaths = b.optimizedPaths;
+  if (!b.optimizedPaths) {
+    o.grid = 0;
+  }
+  o.relaxedPuzzle = b.relaxed;
+  return o;
+}
+
+// What of these options names a search as the boxes set it (SlideNaming's
+// members of the boxes, as the search reads them on this board: the grid
+// optimized paths find, none where it fits none), the rest at their
+// defaults: two option sets name the same search but for their storage
+// and the A/B switches when namesDiffer of these is empty.
+SlideNaming boxNaming(const Puzzle& puzzle, const Problem& problem, const SlidingOptions& o) {
+  SlidingOptions plain = fullOptionsOf(o, false);
+  plain.relaxedPuzzle = o.relaxedPuzzle || o.efficiency;
+  const SlideNaming n = slideNaming(plain, searchGrid(puzzle, problem, plain));
+  SlideNaming out;
+  out.nested = n.nested;
+  out.partialNested = n.partialNested;
+  out.verticalMoves = n.verticalMoves;
+  out.anyOrientation = n.anyOrientation;
+  out.mirroredOrientations = n.mirroredOrientations;
+  out.grid = n.grid;
+  out.relaxed = n.relaxed;
+  return out;
+}
+
+SlideSearchType typeOf(bool relaxed, int grid) {
+  return relaxed ? SlideSearchType::Relaxed
+                 : (grid > 1 ? SlideSearchType::Optimized : SlideSearchType::Full);
+}
+
+// The type of what pendingSavedAs found as `as` under `o`: its window as
+// windowOptionsOf keeps it (Efficiency mode's is the relaxed puzzle's), the
+// board's own window (Window), or a search that keeps every level of these
+// options' puzzle, else, where they ask for the relaxed puzzle, of the
+// board's own (Full, Cut).
+SlideSearchType savedType(const Puzzle& puzzle, const Problem& problem, const SlidingOptions& o,
+                          SlideSavedAs as) {
+  const int grid = searchGrid(puzzle, problem, o);
+  switch (as) {
+    case SlideSavedAs::Efficiency:
+      return typeOf(slideSettingsFor(windowOptionsOf(o, grid), grid).relaxed, grid);
+    case SlideSavedAs::Window:
+      return typeOf(false, grid);
+    case SlideSavedAs::Full:
+    case SlideSavedAs::Cut:
+    case SlideSavedAs::None:
+      break;
+  }
+  const bool relaxed = boxNaming(puzzle, problem, o).relaxed;
+  return typeOf(relaxed && pendingSavedNamed(puzzle, problem, fullOptionsOf(o, false)), grid);
+}
+
+// The sets of boxes nearest `shown`, never `shown` itself: fewest boxes
+// changed first, then by the first box changed, in the Solver tab's order
+// (the order the Solver's probes once had, with the relaxed puzzle after
+// optimized paths). Partially nested only with nested, mirrored only with
+// any orientation, the relaxed puzzle only with both nested and optimized
+// paths, as the boxes allow.
+std::vector<SlideBoxes> nearestBoxes(const SlideBoxes& shown) {
+  struct Near {
+    SlideBoxes boxes;
+    int changed = 0;
+    int first = 0;
+  };
+  std::vector<Near> all;
+  const std::array<bool, 7> now = boxValues(shown);
+  for (const int nest : {0, 1, 2}) {
+    for (const bool vertical : {false, true}) {
+      for (const int turns : {0, 1, 2}) {
+        for (const int type : {0, 1, 2}) {
+          if (type == 2 && nest == 0) {
+            continue;
+          }
+          SlideBoxes b;
+          b.nested = nest > 0;
+          b.partialNested = nest == 2;
+          b.verticalMoves = vertical;
+          b.anyOrientation = turns > 0;
+          b.mirroredOrientations = turns == 2;
+          b.optimizedPaths = type > 0;
+          b.relaxed = type == 2;
+          const std::array<bool, 7> v = boxValues(b);
+          Near n{b, 0, -1};
+          for (std::size_t i = 0; i < v.size(); i++) {
+            if (v.at(i) != now.at(i)) {
+              n.changed++;
+              n.first = n.first < 0 ? static_cast<int>(i) : n.first;
+            }
+          }
+          if (n.changed > 0) {
+            all.push_back(n);
+          }
+        }
+      }
+    }
+  }
+  std::ranges::stable_sort(all, [](const Near& a, const Near& b) {
+    return a.changed != b.changed ? a.changed < b.changed : a.first < b.first;
+  });
+  std::vector<SlideBoxes> out;
+  out.reserve(all.size());
+  for (const Near& n : all) {
+    out.push_back(n.boxes);
+  }
+  return out;
+}
+
+}  // namespace
+
+std::optional<SlideFound> foundSaved(const Puzzle& puzzle, const Problem& problem,
+                                     const SlidingOptions& options, const SlidingOptions* run) {
+  if (problem.getPending().empty() || savedFolders(puzzle, problem, options.workDir).empty() ||
+      pendingSavedAs(puzzle, problem, options) != SlideSavedAs::None) {
+    return std::nullopt;
+  }
+  const SlideNaming shown = boxNaming(puzzle, problem, options);
+  // each search's naming once (optimized paths on a board that fits no
+  // grid name what they name off), never the options' own
+  std::vector<SlideNaming> tried{shown};
+  const auto found = [&](const SlideBoxes& b) -> std::optional<SlideFound> {
+    SlidingOptions o = withBoxes(options, b);
+    const SlideNaming naming = boxNaming(puzzle, problem, o);
+    if (std::ranges::any_of(tried, [&](const SlideNaming& t) {
+          return namesDiffer(t, naming).empty();
+        })) {
+      return std::nullopt;
+    }
+    tried.push_back(naming);
+    const SlideSavedAs as = pendingSavedAs(puzzle, problem, o);
+    const SlideSearchType type = typeOf(naming.relaxed, naming.grid);
+    if (as == SlideSavedAs::None || savedType(puzzle, problem, o, as) != type) {
+      return std::nullopt;
+    }
+    return SlideFound{std::move(o), type, as, namesDiffer(naming, shown), {}};
+  };
+  // the found search's own folders, not the problem's other saved searches
+  const auto withFolders = [&](SlideFound f) {
+    (void)pendingSaved(puzzle, problem, f.options, &f.folders);
+    return f;
+  };
+  if (run != nullptr) {
+    if (std::optional<SlideFound> f = found(boxesOf(*run))) {
+      return withFolders(std::move(*f));
+    }
+  }
+  for (const SlideBoxes& b : nearestBoxes(boxesOf(options))) {
+    if (std::optional<SlideFound> f = found(b)) {
+      return withFolders(std::move(*f));
+    }
+  }
+  return std::nullopt;
+}
+
+std::string otherSearchRefusal(const std::vector<std::string_view>& differ) {
+  std::string names;
+  for (const std::string_view name : differ) {
+    names.append(names.empty() ? "" : ", ").append(name);
+  }
+  return "the paused search was made with other search options (" + names +
+         "): set them as they were to carry it on; to search with these instead, Abort, then "
+         "Solve";
 }
 
 SlideCarryPlan slideCarryPlan(const Puzzle& puzzle, const Problem& problem, const Assembly& start,

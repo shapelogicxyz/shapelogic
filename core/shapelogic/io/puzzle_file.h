@@ -50,14 +50,43 @@ inline constexpr std::size_t kMaxHistory = 8;
 /// beside a run (app::Document::setPlayState).
 using PlayGames = std::vector<const PlayGame*>;
 
+/// What to write at a problem's place in the place of the puzzle's own:
+/// `problem`, when given (a problem whose solve runs, as its session's save
+/// copy has it, so that the writer never reads a problem a run writes), and
+/// `history` as its `was`, when given. Null fields write the puzzle's
+/// problem, or its own history.
+struct ProblemWrite {
+  const Problem* problem = nullptr;
+  const std::vector<std::uint64_t>* history = nullptr;
+};
+
+/// What a writer writes in the place of what the puzzle holds
+/// (app::Document's writers beside its solves, which write their problems
+/// and read the shapes): each a vector by place, or null for the puzzle's
+/// own.
+struct PuzzleWrite {
+  /// Each problem's game (PlayGames).
+  const PlayGames* games = nullptr;
+  /// Each problem, or its history (ProblemWrite).
+  const std::vector<ProblemWrite>* problems = nullptr;
+  /// Each shape's history (`was`) in the place of its own; a null entry for
+  /// its own.
+  const std::vector<const std::vector<std::uint64_t>*>* shapeHistories = nullptr;
+};
+
 /// The puzzle as XML text, in the original's layout; with `games`, one
 /// for each problem, those are the problems' <play>.
 [[nodiscard]] std::string writePuzzle(const Puzzle& puzzle, const PlayGames* games = nullptr);
+/// The same with what `write` gives in the place of the puzzle's own.
+[[nodiscard]] std::string writePuzzle(const Puzzle& puzzle, const PuzzleWrite& write);
 
 /// Saves the puzzle gzip-compressed, as the original does; `games` as for
 /// writePuzzle.
 [[nodiscard]] Result<void> savePuzzle(const Puzzle& puzzle, const std::filesystem::path& path,
                                       const PlayGames* games = nullptr);
+/// The same with what `write` gives in the place of the puzzle's own.
+[[nodiscard]] Result<void> savePuzzle(const Puzzle& puzzle, const std::filesystem::path& path,
+                                      const PuzzleWrite& write);
 
 // ---- the parts of the file, as text ---------------------------------------------
 //

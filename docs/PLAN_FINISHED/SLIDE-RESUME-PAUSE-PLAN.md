@@ -153,6 +153,20 @@ The user's answers to the first version's open points:
 8. **Keeping a move's work through a pause** went to its own plan,
    docs/PLAN_REVIEW/SLIDE-PAUSE-KEEP-WORK-PLAN.md.
 9. **Resume's wording** is still open: open point 1 lays out the choices.
+   Answered on 2026-12-09, see 16.
+
+The user's third answers (2026-12-09), open point 1 (Resume's wording):
+
+16. **The title** is **Saved Search Found** (a(ii)), for Continue's
+    question and Solve's warning alike. **The main button** is
+    **Continue as <Type>** (b(i)). **Start Over is offered** in the
+    dialog, as danger and never the default (c(i)). **What it tells** is
+    short: the type, the depth and the options that differ, with the
+    disk and folder under a **Details** fold (d(ii)). Not asked, so the
+    proposed choices stand: the boxes are set silently with a flash
+    (e(i)), and Solve's warning defaults to Cancel (f). Where Behavior's
+    draft ("Resume, rewritten for the Switch era") says "Past Results
+    Found" or lists every detail in the text, these answers win.
 
 The user's second answers (2026-12-08):
 
@@ -891,12 +905,15 @@ holds that solve, so this case comes mostly from older files and undo.)
   meanwhile wins, as today. Never resets a token: the session's flag is
   turned into the save point's request in `onSlideDepth`.
 - `SolveProgress.slideMove` (null unless a sliding run is on a level):
-  `level` (the move it makes, depth + 1), `runningMs`, `lostMs`, `leftMs`
-  (null when not known), `leftFrom` (`progress`, `phase`, `growth` or
-  null), `cut` (whether a pause now cuts it: false in the last merge),
-  `done` and `total` (the level's arrangements expanded in the pass under
-  way, out of the level's size), `part` and `parts`, `canWait`,
-  `pauseAtEnd`.
+  `level` (the move it makes, depth + 1; between two moves the move just
+  made while `made` is true, so a pause at the move's end asked or
+  waiting is always taken at the end of move `level`), `made`,
+  `runningMs` (the move's own work, since it began; 0 between two moves),
+  `lostMs`, `leftMs` (null when not known and between two moves; never
+  0), `leftFrom` (`progress`, `phase`, `growth` or null), `cut` (whether
+  a pause now cuts it: false in the last merge), `done` and `total` (the
+  level's arrangements expanded in the pass under way, out of the level's
+  size), `part` and `parts`, `canWait`, `pauseAtEnd`.
 - `SolveProgress.pausedAtLevelEnd`: the run paused at the level end asked
   for and for nothing else (then `atSavePoint` is false).
 - `SolveProgress.savePointMs` (stage 4): of an assembly run, the engine's
@@ -946,6 +963,16 @@ the level search's counts, unit-tested on made-up inputs:
   they can.
 - The save after the stop is not counted; the words say "then pauses and
   saves it".
+
+As built after Audit A (its findings 2 to 4, below): the pass's time is
+split between expanding and the threads' writing of what they reached
+(runs sorted and written, in the pass and after its last block), the
+writing estimated at the share of the expansion it had in the passes
+before or in the last whole level; each end's split of its last level
+outlives the run (one search, one depth; not saved); `growth` is that
+level's time scaled by the two levels' sizes where the engine has timed
+one, the forecast's time otherwise; nothing is told between two moves and
+0 never.
 
 Precision is "about": the page rounds as `counterText` does
 (`performance.ts`), and never shows seconds above ten minutes.
@@ -1017,18 +1044,19 @@ Precision is "about": the page rounds as `counterText` does
 ## Status
 
 - [x] Stage 0: this plan (2026-12-07; revised 2026-12-08 with the user's answers)
-- [ ] Stage 0b: the worktree (`feature/slide-resume-pause`), from main — Opus 5.5, low
-- [ ] Stage 1: the pause at the level end, the move's numbers and the last-block fix (core) — Opus 5.5 high (1.1), Fable 5.2 xhigh (1.2, 1.4), Fable 5.2 high (1.3), Opus 5.5 xhigh (1.5)
-- [ ] Stage 2: engine and API — Opus 5.5, high (2.1, 2.2), medium (2.3)
-- [ ] Audit A: stages 1 and 2 — Fable 5.2, a fresh agent, high
-- [ ] Stage 3: the Pause question in the app (web) — Opus 5.5, medium (3.1), high (3.2 to 3.5)
-- [ ] Stage 4: Save never pauses a solve (core, engine, web) — Fable 5.2 xhigh (4.1, 4.2, 4.4), Opus 5.5 xhigh (4.3, 4.8), high (4.5 to 4.7)
-- [ ] Audit S: stage 4 — Fable 5.2, a fresh agent, xhigh
-- [ ] Stage 5: Close Now or at the End of the Move; quit; the long-search switch (web, main process) — Opus 5.5, high (5.1, 5.4), xhigh (5.2, 5.3, 5.5)
-- [ ] Stage 6: the CLI — Opus 5.5, high
-- [ ] Stage 7: Resume, rewritten against main (engine, web) — Opus 5.5, high (7.1, 7.3 to 7.5), medium (7.2); after open point 1
-- [ ] Stage 8: decision records, docs, guide — Opus 5.5, medium
-- [ ] Audit B: stages 3, 5, 6, 7 and 8 — Opus 5.5, a fresh agent, `/code-review high`
+- [x] Stage 0b: the worktree (`feature/slide-resume-pause`), from main — Opus 5.5, low (done 2026-12-09)
+- [x] Stage 1: the pause at the level end, the move's numbers and the last-block fix (core) (done 2026-12-09) — Opus 5.5 high (1.1), Fable 5.2 xhigh (1.2, 1.4), Fable 5.2 high (1.3), Opus 5.5 xhigh (1.5)
+- [x] Stage 2: engine and API — Opus 5.5, high (2.1, 2.2), medium (2.3) (done 2026-12-09)
+- [x] Audit A: stages 1 and 2 — Fable 5.2, a fresh agent, high (done 2026-12-09: go with fixes, fixed)
+- [x] Stage 3: the Pause question in the app (web) — Opus 5.5, medium (3.1), high (3.2 to 3.5) (done 2026-12-09)
+- [x] Stage 4: Save never pauses a solve (core, engine, web) — Fable 5.2 xhigh (4.1, 4.2, 4.4), Opus 5.5 xhigh (4.3, 4.5 with 4.8, 4.6 with 4.8), high (4.7) (done 2026-12-09)
+- [x] Audit S: stage 4 — Fable 5.2, a fresh agent, xhigh (done 2026-12-09: go with fixes, fixed in 554ff9f; finding 5 in step 5.1)
+- [x] Stage 5: Close Now or at the End of the Move; quit; the long-search switch (web, main process) — Opus 5.5, high (5.1, 5.4), xhigh (5.2, 5.3, 5.5) (done 2026-12-10)
+- [x] Stage 6: the CLI — Opus 5.5, high (done 2026-12-09)
+- [x] Stage 7: Resume, rewritten against main (engine, web) — Opus 5.5, high (7.1, 7.3 to 7.5), medium (7.2); open point 1 answered (Decided 16) (done 2026-12-10)
+- [x] Stage 8: decision records, docs, guide — Opus 5.5, medium (done 2026-12-10)
+- [x] Audit B: stages 3, 5, 6, 7 and 8 — Opus 5.5, a fresh agent, `/code-review high` (done 2026-12-10: go with fixes, fixed)
+- [x] The final `just gate` (2026-12-10): every group passed but `test-all release`, whose two timing-bound save tests were made robust in a1a95c9 (Opus 5.5 xhigh; Fable 5.2 was unavailable); the plan moved to `docs/PLAN_FINISHED/`
 
 ## Running the plan: the coordinator
 
@@ -1044,7 +1072,7 @@ for the user's answer to open point 1.
 
 ```
 You are running <step(s)> of the plan
-docs/PLAN_REVIEW/SLIDE-RESUME-PAUSE-PLAN.md, in the git worktree
+docs/PLAN_FINISHED/SLIDE-RESUME-PAUSE-PLAN.md, in the git worktree
 /Users/colin/git/shapelogic/feature_slide-resume-pause (branch
 feature/slide-resume-pause). Use absolute paths into the worktree for every
 command and file.
@@ -1111,7 +1139,12 @@ you are unsure of; the commit message.
 
 Done (2026-12-07): this file, committed on main in 2330008. Revised
 (2026-12-08) with the user's answers; stage 0b carries it into the
-worktree's first commit.
+worktree's first commit. Revised again (2026-12-09) with the user's answer to open point 1
+(Decided 16).
+
+Done (2026-12-09), stage 0b: the worktree and branch made from main at
+455077f; `just build` (69 s), `just build release` (110 s) and `just
+app-install` (27 s) passed with no warnings.
 
 ## Stage 0b: the worktree
 
@@ -1184,6 +1217,16 @@ before 1.2.
   default ratios; a basis off by more than half at 50% is reworked or
   dropped to the next.
 
+**1.3, added after 1.1 (2026-12-09).** Step 1.1 found two differences
+in the phase tell (not in what a pause keeps), both 1.3's to fix or work
+around: (a) with the session's pool (`search.threads` 0, so `threads_`
+equals the pool's cores), `expand` counts one expanding thread more than
+`pool_->run(threads_ + 1)` runs (`slide_level_search.h:2038-2039`,
+`:2125`), so `SlidePhase::Visited` is never told and the visited wait
+reads as expanding: fix the count; (b) a later part's expansion is told
+as Merging (`:2265`), so the phase alone cannot say only the last merge
+is left: `cut` comes from `onPart` and the phase together.
+
 **1.4 Log lines (Fable 5.2, xhigh, the agent of 1.2).** "Paused: move 179 cut short after
 1 h 32 min, to be searched again at Continue." and "Paused at the end of
 move 179, as asked: nothing to search again." through the session's log,
@@ -1218,6 +1261,89 @@ drops the expansion; the estimate's check is recorded.
 
 **Commit messages.** `Sliding search: a pause on a move's last block no longer drops the expanded move` (1.5, first: a bug fix that stands alone), then `Sliding search: a pause at the end of the level under way, and what a pause now would lose and how long the level has left` (1.1 to 1.4).
 
+Done (2026-12-09), in five commits on the branch (1.1 db48f6b, 1.5
+837772b, 1.2 and 1.4 41fe8b1, 1.3 after them), each step by its agent:
+
+- **1.1** pinned today's pause in `tests/unit/solve/test_sliding_pause.cpp`
+  on `settledHeartBoard(1)` with no grid (nested, both ends; the moves
+  from depth 8 to 12 expand 4,199 to 19,013 arrangements; every set a
+  file). Every phase is as "What the code does today" says: the expansion
+  and the visited wait lose the move, the last merge keeps it, an earlier
+  part's merge loses it, a pause while picking up leaves the saved search
+  byte for byte. Two differences in the phase tell, both given to 1.3: the
+  visited wait was never told with the session's pool, and a later part's
+  expansion is told as Merging. The board's depth-13 level has no fixed
+  bytes with two threads (`runMerge` cuts its merge by the runs' blocks),
+  so bytes are compared up to depth 11.
+- **1.5** `expand` looks at the stop before each grab: a pause heard once
+  no block of the last pass is left to take lets the threads finish and
+  flush, and the move goes on to its merges (the visited merge beside it,
+  if still running, cuts it there). The rule is "no block left", not
+  `b1 >= blocks` (the last grab's thread is not always the last to
+  finish); the check went before the grab (after it, a small level's last
+  pass paused as it began was kept). Test hook `SlideSearch::onGrab`;
+  shown to fail without the fix.
+- **1.2 and 1.4** `SolveSession::pauseAtLevelEnd(on)` and
+  `canWaitAtLevelEnd()`; the wish (per run) becomes the save point's
+  request in a new `SlideSearch::onLevelEnd`, told right before the level
+  search polls `savePoint`, not in `onSlideDepth` as written (the halves
+  of a path replace `onDepth` but keep `onLevelEnd`, and the wish can be
+  taken back until the poll). The run ends Paused with `pausedAtLevelEnd`,
+  never `atSavePoint`; a `solve.pause` or abort meanwhile wins (after a
+  `solve.pause`, `pausedAtLevelEnd` is false even when nothing was cut);
+  found, met, nothing left and the disk stop at that level end end as
+  themselves. Decided: the halves of a window search and the search from
+  the start alone can wait; refused `unsupported` without a work folder,
+  over text keys, before the search tells its depth (preparing, picking
+  up, a switch), in a count-only run and once stopping; `invalid_state`
+  with no run; `on: false` always succeeds while a run is active; the
+  wish outlives a start whose search ends by itself. Progress:
+  `slideCanWait`, `slidePauseAtEnd`, `pausedAtLevelEnd`. Log lines as
+  written, with `PauseReason::Shutdown` for stage 5 and `levelCut` telling
+  a cut; only for a saved search.
+- **1.3** `SlideMoveTell` (`SlideSearch::moveTell`): stage, level size,
+  arrangements of the pass, pass of how many, whether a pause now cuts,
+  each end's last level's split (expansion, merges, tail; not saved).
+  `slideMoveEstimate` in `slide_forecast.{h,cpp}` (pure, unit-tested)
+  gives `cut`, `lostMs`, `leftMs`, `leftFrom`; `SolveProgress::slideMove`
+  carries them with `level`, `runningMs`, `done`, `total`, `part`,
+  `parts`, `canWait`, `pauseAtEnd` (absent while picking up and in a
+  path's halves). The visited wait is now told (counted by blocks, not
+  threads). The phase still tells a later part's expansion as Merging:
+  stage 2 and the app read `slideMove.cut` and `part`, never
+  `slidePhase`. Departures from "The estimate": `onPart` not connected
+  (the tell is called at the same point); the visited wait at its own
+  merge's rate; the merges timed from earlier passes or the last level's
+  split, their done/total only a floor (alone it told 37% too little).
+  **The check** (`slide_swapped_fifteen`, nested, 256 MB memory, release,
+  10 threads, moves 53 to 62, 21 to 122 s): `progress` mean -5% (at once)
+  and -13% (later parts), worst -34%; `phase` where a pause cuts -7%
+  (-17 to +5%); the last merges -11% to -33%; `growth` +7%, -40 to +53%
+  (the two ends' moves come in pairs). None off by more than half at 50%.
+  The visited wait never occurred in the check and the goal's pass could
+  not: unmeasured. **For 3.1:** keep 4x (`progress`, `phase`) and 8x
+  (`growth`); **open point 8:** "about", no range.
+
+Tests (the last run of each): `[pause]` 30 cases, dev 40 s, ASan 104 s,
+TSan `[pause][parallel]` 99 s, no race; the forecast cases; the quick
+sliding filter, 343 cases, 100 s; the sliding `[slow]` cases the steps
+touch; `just test` 31 of 31, 161 s; `just regress --tier sliding` 25 of
+25, 58 to 63 s (the table's 54 s not investigated); `just check` clean on
+the changed sources. Not run: `just test-all`, the whole sanitizer
+suites.
+
+The speed of two builds, after the stage: sliding solves with ten
+threads ran about 10% slower than main (slide_fuzz_11 46.0 against
+50.3 s). Not the stage's code: the threads' `SlideMover` scratch arrays
+were plain vectors that the allocator packed side by side (up to eight
+threads' words in one 128-byte line), a lottery main draws too, and the
+stage's binary drew the bad placement in most runs. Fixed in a commit of
+its own (`base/cache_line.h`, `CacheLineVector` for the mover's arrays,
+the mover and `RunBuilder` aligned): slide_fuzz_03 3.51 (main) / 3.83 /
+3.33 s, slide_fuzz_11 46.8 / 53.9 / 43.9 s, no change at 1 or 4
+threads; `regress --tier sliding` 25 of 25 in 48 s, `--threads 1` 34 of
+34.
+
 ## Stage 2: engine and API
 
 **2.1 (Opus 5.5, high).** `solve.pauseAtLevelEnd` in `api/solve.json` and
@@ -1242,6 +1368,35 @@ case with ASan and TSan, `just app-check`, `just app-test`.
 
 **Commit message.** `Engine: solve.pauseAtLevelEnd and SolveProgress.slideMove`
 
+Done (2026-12-09), in two commits (2.1 and 2.2 a72b5f7, 2.3 after it):
+`solve.pauseAtLevelEnd` (the engine's handler over a
+`Document::solvePauseAtLevelEnd` pass-through the plan did not name, the
+engine reaching sessions only through Document; app log lines) and
+`SolveProgress.slideMove`, `slideCanWait`, `slidePauseAtEnd`,
+`pausedAtLevelEnd`. Decided: `canWait` and `pauseAtEnd` are not inside
+`slideMove` but the top-level `slideCanWait` and `slidePauseAtEnd`, told
+where `slideMove` is null (a path's halves; stopping after the level end
+was taken). `slideMove` holds `level`, `runningMs`, `cut`, `lostMs`,
+`leftMs`, `leftFrom`, `done`, `total`, `part`, `parts`; `cut` and `part`
+are documented as the truth over `slidePhase`. Between two moves
+`slideMove.level` already named the next move, and a level-end pause
+asked then may stop at the end of the move just made (found by the
+engine case); changed after Audit A (finding 4, below): `slideMove.made`,
+and `level` the move just made until the search is past its end, so
+"Pausing at the end of move `level`" is true when read. **The app's
+flash still names the depth the run paused at** (stage 3). The words of `solve.pause`,
+`solve.savePoint`, `stopKind`, `slideStop`, `atSavePoint` and
+`slidePhase` corrected. 2.3: `just app-gen`, `npm run record` (four
+sessions, none sliding, under the tool's neutral home), the demo's
+`idleProgress` given the fields.
+
+Tests: contract `sliding_pause_at_level_end` and api-docs, 24.7 s; the
+engine case `[engine][pause][parallel]` (100 asks and take-backs between
+polls), dev, ASan and TSan, no race; `just test` 168 s (the change-audit
+shard needed the new Document method listed, fixed and re-run);
+`just check` clean; `just app-check` 21 s; `just app-test` 1,214 tests
+with the engine tests, 90 s.
+
 ## Audit A: stages 1 and 2
 
 A fresh Fable 5.2 agent, high, given the diff of stages 1 and 2 and this
@@ -1259,6 +1414,87 @@ plan's Behavior, not the writers' reports. It tries to:
    a fixture, or given where nothing is known;
 6. break a saved search's format or an earlier version's search.
 Go, no-go, or go with fixes; fixes by a new agent of the step's model.
+
+Verdict (2026-12-09): go with fixes. Nothing lost a level, nothing
+waited for ever, no race, no format change (a pause at the end of every
+move carried on to the end gives the solve never paused; the offload in
+flight, parts, the halves, many starts tried). Findings and what became
+of them:
+1. **Bug: a pause at the move's end asked while the search was already
+   stopping for the journal's save point was taken, then dropped** (the
+   run ended `atSavePoint`, the journal carried it on; the same between
+   two starts). Fixed by a new Fable 5.2 xhigh agent (commit 6dd7d5f): a
+   wish still kept when the run stops at a save point is taken there
+   (`takeLevelEndAtSavePoint`); `pausedAtLevelEnd` and its log line only
+   for a search saved as it stopped (`SlideSearch::savedAsStopped`).
+2. to 4. Fixed below.
+5. **No `slideMove` in a path's halves**, so no question there: accepted
+   (the halves are short beside the search); Pause pauses at once there.
+6. Nits: the API names (`slideCanWait`, `slidePauseAtEnd` top-level, as
+   stage 2 decided; stage 3 reads them so); a comment fixed with 1;
+   `PauseReason::Shutdown` waits for stage 5.
+
+Found on the way: step 2.2's engine case and the contract test assumed
+no state change between two calls under load (fixed, 36d7ec2), and
+`solve.status` read the progress before the state, so a run that paused
+between the two was told paused with running progress; the poll had the
+other order. The engine now tells both from one picture
+(`SolveProgress::state`, 936e6f3).
+
+Fixes to findings 2 to 4 (2026-12-09, a new agent; nothing saved changes):
+- **2, the estimate ran low** (`progress` 0.51 to 0.60 of the true time
+  left at the midpoint on 6 of 8 moves; `growth` 0.45 on the first move
+  after a Continue). The threads' writing of what they reached (runs
+  sorted and written, stalling the expansion mid-level or following its
+  last block) was in no part of the model, and each end's split was
+  dropped at every run. Now `RunBuilder::onWrite` tells the writing to
+  the tell (thread time over the threads while blocks are expanded, the
+  clock after the last), the estimate adds it at the share of the
+  expansion it had in the passes before or in the last whole level, the
+  splits outlive the run (one search, one depth; `forget` when Solve
+  starts anew), and `growth` is the same end's last whole level by the
+  two levels' sizes where the engine has timed one (so no autosave is in
+  it; the saved times, 0030, are as they were). Nothing is told between
+  two moves, and never 0.
+- **3, `lostMs` counted what a pause does not lose** (32.7 s told 9.8 s
+  into a move after an autosave). `slideMove.runningMs` and `lostMs` now
+  count from where the move began (`SlideMoveTell::begin`), as the log's
+  "cut short after" does; `slideForecast.runningMs` and the saved times
+  still count from the last level's end.
+- **4, between two moves `slideMove.level` named the next move** while a
+  pause was about to be taken at the end of the one just made. Now
+  `slideMove.made`, and `level` that move until the level search is past
+  the point where the pause is taken (`SlideMoveTell::pastEnd`).
+- The movers' alignment (commit 633b984): `SlideMover` and `RunBuilder`
+  carry no alignment of their own; the level search keeps each in a
+  `CacheLineBox`, which is made on the heap alone, so no object aligned
+  beyond the platform's own is ever a local variable (mingw-w64's GCC
+  does not realign the stack). slide_fuzz_03 with ten threads, the two
+  builds interleaved, ten rounds: 3.18 s before, 3.19 s after (medians);
+  through a session with a saved search, eight rounds: 3.22 and 3.21 s.
+
+The check again (`slide_swapped_fifteen`, the default options, release,
+10 threads, a pause at the move's end asked at 150 s and carried on; the
+estimate over the true time left):
+
+| Move | Seconds | At the midpoint | Ratio | |
+|---|---|---|---|---|
+| 55 | 10.8 | `progress` | 0.96 | |
+| 56 | 11.1 | `progress` | 0.95 | |
+| 57 | 20.1 | `progress` | 0.89 | |
+| 58 | 20.3 | `progress` | 0.99 | after 22.9 s between moves (an autosave) |
+| 59 | 38.7 | `progress` | 0.96 | |
+| 60 | 38.2 | `progress` | 0.79 | paused at its end |
+| 61 | 67.8 | `progress` | 0.91 | the first after Continue |
+| 62 | 68.3 | `progress` | 1.01 | after 17.6 s between moves |
+
+`growth` (a move's first 5 s): 0.90 to 0.98, the first move after
+Continue 0.98. `phase` (the last merges, from 70 to 75% of a move on,
+never at its midpoint here): 0.76 to 1.03 at three quarters, 0.40 to 1.08
+at nine tenths and 0.38 to 1.75 in the last seconds, 2.3 s off at most.
+No estimate of 0; 195 reports between two moves, none with a time left or
+a running time; `lostMs` 0.6 s as move 58 began, 22.9 s after move 57's end. The visited wait and
+the goal's pass stay unmeasured.
 
 ## Stage 3: the Pause question in the app (web)
 
@@ -1326,6 +1562,53 @@ Abort while pending. Each spec run five times.
 the specs of `sliding.e2e.ts` that pause (found by grep, run alone).
 
 **Commit message.** `Solver: Pause asks whether to pause now or at the end of the move`
+
+Done (2026-12-09), in four commits (3.1 f08a1d4, 3.2 9156e1e, 3.3 and
+3.4 8889ab9, 3.5 after them):
+
+- **3.1** `move-end-text.ts` (DOM-free; 19 unit tests, close and quit
+  checked full or short over every mix of seven kinds of solve): the
+  ratios kept from step 1.3's check, 4x for `progress` and `phase`, 8x
+  for `growth` (`FLIP_RATIO`); "about", never a range (open point 8);
+  whole minutes from ten minutes up. The visited wait is `slidePhase`
+  `visited` with `slideMove.cut` true, the last merge `cut` false,
+  between two moves `made` or `part` 0. The short close form's words are
+  the draft's, for 5.1 to check.
+- **3.2** `move-end-question.ts` (`askMoveEnd`, `askPending`; Esc answers
+  the choice that does nothing) and `Workspace.pause` through `pauseStep`:
+  Pause Now holds the journal and pauses; Pause at End of Move holds it
+  and asks `solve.pauseAtLevelEnd`; while pending, Keep Searching takes
+  it back and releases the hold (`Autosave.release`). No answer acts once
+  the run stops; the question closes with its run; an `unsupported`
+  refusal is flashed and the hold released, `invalid_state` says the
+  solve has stopped; the end flashes `pausedFlash` of the run's last
+  depth, also after a reload. `SHAPELOGIC_PAUSE_ASK_SECONDS` →
+  `pauseAskAfter` (unpackaged builds). Left for stage 4: File ▸ Save
+  while a pause waits still pauses and carries the run on.
+- **3.3 and 3.4** while pending (`Workspace.pausePending`, false once
+  stopping): the note, the Pause tip, Activity and the status line
+  counted on each second, the Performance Analysis row; the stopping
+  text by the phase of the last `slideMove` told
+  (`SolveRecord.lastMove`), "can't be cut short" only in the last merge,
+  the carry-on wording written too. Abort, the run's other ends and a
+  reload needed no new code. Fixed: a run at the journal's save point
+  with a pause waiting was shown as saving, and the journal's flash said
+  "carries on" when nothing did.
+- **3.5** `web/tests/e2e/slide-pause.e2e.ts`, six tests on
+  `slide_swapped_fifteen` (two threads, 2 GB, the journal an hour away):
+  the question and Cancel; Pause at End of Move (every surface), paused
+  one move further, Continue searching nothing again; Pause Now cuts; the
+  pending question each way; Abort while pending; no question under the
+  minute or in a last merge; the default on each side of the ratio.
+  `#leftS[data-slide-move]` added for the tests. Not landable in e2e: the
+  visited wait (no fixture's visited merge outlasts its expansion; the
+  unit tests and the C++ `[pause]` case cover it), the exact threshold
+  and the brief stopping text (unit tests).
+
+Tests: `just app-check`; `just app-test` 1,247 tests, 88 s;
+`slide-pause.e2e.ts` 30 of 30 with `--repeat-each 5`, 211 s; the eight
+sliding specs that pause, alone, 20 s (run side by side, seven launches
+failed under load once and passed alone).
 
 ## Stage 4: Save never pauses a solve
 
@@ -1447,6 +1730,80 @@ specs above, five runs each.
 
 **Commit messages.** `Solve sessions: a copy of a running problem for a save` (4.1, 4.2, 4.4), `Document: save while solves run` (4.3), `Engine: document.save while solving, and how long a save point would take` (4.5, 4.8's engine part), `Solver: Save and Save As never pause a solve; an assembly solve saved at a brief save point` (4.6, 4.7, 4.8's app part).
 
+Done (2026-12-09), in six commits (4.1 and 4.4 5aa084b, 4.2 983c6d9,
+4.3 471cc09, 4.5 and 4.8's engine part 2a8def4, 4.6 and 4.8's app part
+46e5e5a, 4.7 0c52bfd; 4.7 was committed apart from 4.6, so 46e5e5a
+leaves the old Save flow's five e2e tests failing until 0c52bfd):
+
+- **4.1, 4.4** `SolveSession::saveCopy()` (`SaveCopy`: kind None, Now,
+  Move, SavePoint, BeforeRun or Left; the problem, null for None and
+  Now; the move, age, counts, `why`), from a record made at each launch
+  and, for a sliding run searching its waiting starts, the solve as it
+  stands; solutions copied about 4 MiB per hold of the results lock. A
+  fresh Solve's Left keeps the earlier results until the run's thread
+  ends (accepted: the memory of both during the run). `saveSoon()` sets
+  a flag the autosave takes by one exchange, never a stop.
+- **4.2** A sliding run stops the assembly search at each start and
+  searches it on the run's thread, so its copy is Move from the first
+  start of a fresh Solve. That assembly search is the plain one on one
+  thread (a stopped split search grew with the starts: 12.7 s against
+  0.76 s on 16,559 starts), which fixes the order of starts across
+  thread counts: multi-start with a limit gives the one-thread answer
+  at any thread count (a visible change). Speed 0.99 and 1.00 on
+  slide_fuzz_03 and 11 at 10 threads; files saved at one thread
+  identical to the earlier build's on 37 fixtures.
+- **4.3** `Document::save`, `saveBytes` and the new `writeBytes` (which
+  `document.saveRescue` uses) write beside live runs, refused only by a
+  background job. Each running problem is written from its copy through
+  `io::PuzzleWrite`, never read live; the 0057 base is of what was
+  written; `was` histories and games of running problems go in once the
+  runs end (`catchUpSaved`); the document stays dirty while a run the
+  file is behind is active, and the list's running line says what the
+  file holds (`RunInFile`).
+- **4.5, 4.8 (engine)** `document.save` answers `solving` (`SavedSolve`
+  per problem; `why` long, unknown, overran or preparing on an assembly
+  run's savePoint or left copy). `SolveProgress.savePointMs` from the
+  take-apart pool: null before five have finished, while preparing,
+  after a stop, and on sliding and stacking runs. A save point drains the
+  waiting take-aparts as well as those under way (this plan's "the
+  queued ones are written as pending" was wrong), so the estimate places
+  the waiting ones on the workers. `kBriefSavePointMs` (180 s) is in
+  core and `why` comes from the same estimate. Rescue writes still ask
+  `saveSoon` (requests coalesce, one save per level end).
+- **4.6, 4.8 (app)** Save and Save As go through `Autosave.saveFile`:
+  an assembly run through the brief save point (3 minutes before and as
+  the cap; the page parameter `briefSavePoint`, from
+  `SHAPELOGIC_BRIEF_SAVE_POINT_SECONDS` in unpackaged builds, lowers
+  both), the overrun fallback, Abort and Pause win, one stop serving the
+  journal and Save. The journal writes sliding and stacking solves from
+  their copy without pausing, assembly solves at save points. The flash
+  (6 s) and the status bar's tooltip from `save-text.ts`; `savedForGood`
+  is stage 5's hook for the close question. Stage 3's hold and release
+  are gone.
+- **4.7** The C++ gaps (a sliding run saved at three moves, each file
+  the paused solve's file at that move; an assembly run saved at three
+  save points, both solvers, multisets); the old flow's e2e tests
+  rewritten or moved to assembly runs; `solve-save.e2e.ts` (5 tests) and
+  `brief-save-point.test.ts` (6, the overrun among them, checked to fail
+  with the overrun line removed).
+
+Runs, by the steps: `[save]` 27 cases 27 s (ASan and TSan on each
+step's cases, no reports); `[pause]` 43, 56 s; the quick sliding cases;
+`just test` 31/31 (twice in 4.1, 4.2 and 4.3); the contract suite; `just
+regress` sliding 25/25, `--threads 1` 34/34, all tiers 31/31 (also one
+thread and classic), crowell 30/30, stacking 40/40, panex 11/11;
+`regress-text` 134/134; `just check` clean on every changed file; `just
+app-check`; `just app-test` 1268; `solve-save.e2e.ts` x5,
+`sliding.e2e.ts` 19, `files.e2e.ts` 19, `slide-pause`, `solver`,
+`stacking`, `play`, `windows`, `keymap`. Not covered: the overrun end
+to end (no fixture outlasts the estimate it was judged by; unit-covered);
+Windows and Emscripten not built. Open, for Audit S and stage 5: a Save
+just after Continue may see `why` unknown and skip the brief save point;
+the stacking line can say the search is kept in the cache folder before
+the Panex autosave's first save; the unsaved-changes question is still
+asked on close with a run going and nothing saved since (stage 5); the
+lowered test bound reads "longer than 0 seconds".
+
 ## Audit S: stage 4
 
 A fresh Fable 5.2 agent, xhigh, given the diff of stage 4 and "Save during
@@ -1468,6 +1825,225 @@ a solve", not the writers' reports. It tries to:
    the mean).
 Go, no-go, or go with fixes; fixes by a new agent of the step's model.
 
+Verdict (2026-12-09): go with fixes. No save lost a solution, repeated
+one or left a run paused; no race showed; no path of the app pauses a run
+for a save. One bug keeps the brief save point from the solves that need
+it most (1); one leaves a false unsaved mark (2); three are words that
+stay after they stopped being true (3, 4, 7); two are risks to weigh (5,
+6). Stage 4 must not ship without stage 5 (5). Findings, none fixed yet:
+1. **Bug: the save point estimate is "not known" while nothing is being
+   taken apart.** `drainEstimateMs` (`take_apart_pool.cpp:436-439`)
+   answers none while fewer than five take-aparts have finished, before
+   it looks at what is under way or waiting, and the pool with its counts
+   is made anew at every launch (`solve_session.cpp:1535-1544`), so each
+   carry-on (a Save's, the journal's) starts the count again. Behavior
+   says "0 with none under way". Evidence: a 12x12 board less two
+   opposite corners, 71 dominoes, Assemble and Disassemble, the release
+   engine, two threads: 2, 6 and 14 s into the run `savePointMs` is null
+   (0 assemblies) and `document.save` writes kind `left`, why `unknown`;
+   a `solve.savePoint` asked then is reached in 55 ms; carried on, 2 s
+   later the estimate is null again and a save writes `savePoint`,
+   `unknown`. So Save never asks a run that has taken apart fewer than
+   five assemblies since it was last carried on (a long search with few
+   assemblies): the file holds nothing of the solve in its first minute,
+   then the journal's last save point, "(how long a save point would take
+   is not known yet)". Medium. Step 4.8's engine code (commit 2a8def4):
+   with nothing under way and nothing waiting the answer is 0 whatever
+   has finished, with a unit case; the mean could also be kept over the
+   session's runs.
+2. **Bug: a save made between a run's end and the engine's next poll
+   leaves the document unsaved with nothing to list.** `Document::save`
+   clears `solveDirty_` (`document.cpp:305`) and writes the ended run's
+   results; `poll` then sets `solveDirty_ = solveDirty_ || results` for
+   that run (`:2286`); the engine handles a request before its poll
+   (`engine.cpp:487-497`: up to 50 ms after the run's end). Evidence: at
+   Document level, klotski and DemoPieceGenerator: `dirty()` false after
+   the save, true after `poll()`, `unsavedChanges()` empty, the file
+   holding the finished solve; through the release engine, klotski solved
+   with a save every 2 ms: 29 of 30 tries end with `document.get` dirty
+   and `document.changes` saying `sameAsSaved: true, entries: []`
+   (DemoPieceGenerator: 2 of 30); the next save clears it. In the app:
+   the unsaved mark, a list that says "The changes were undone: the
+   puzzle is as it was saved.", and a needless question at close. The
+   logic is older than stage 4, but until stage 4 the app paused first.
+   Low. Step 4.3's code (commit 471cc09).
+3. **Words: "Saved as of move N" stays on the running line after the
+   search was carried on as another search** (the relaxed switch).
+   `fileRuns_` changes only at a save, at a Solve or Prepare and with a
+   new base (`document.cpp:326`, `:1751`, `:420`, `:511`), and
+   `runInFileText` (`unsaved_changes.cpp:1063-1105`) compares the
+   search's name only for stacking. Evidence (`slide_carried_cells`,
+   nested slides and optimized paths, one thread): saved beside the full
+   search at move 2, paused at 3, Continue in Efficiency mode from the
+   saved search; at the switched run's level end 7 the full search's
+   folder is gone (the switch deletes it once its ends have met) and the
+   list says "solve running, 7 moves deep. Saved as of move 2; what it
+   finds after that is not in the file."; the file holds the full search
+   at move 2, and with no folder left its Continue begins at move 0.
+   While the full search's folder is there the file's Continue takes it
+   up (from move 3), so the words hold until the deletion. A Continue
+   with other settings that would make another search is refused ("the
+   paused search was made with other search options (nested slides)"),
+   so the switch is the only way there. Low: the next Save puts it right.
+   Step 4.3's code.
+4. **Words: the status bar's tooltip stays as written after the run is
+   gone.** `sayBehind` (`shell/files.ts`) is cleared only by the next
+   save or another document. Evidence (the built app, the fifteen): after
+   an Abort the tooltip still says "Saved. The solve goes on: the file
+   holds it as of move 28, its last finished move, with 0 solutions so
+   far. Opening the file later carries the saved search on from wherever
+   it has got to.", while the list says "results of the solve removed
+   (Save removes them from the file)" and the search's folder is deleted.
+   The same code keeps it after a run finishes (`slide_fuzz_03` saved at
+   move 10 through the engine, the run finished: the folder gone, the
+   file's Continue begins again and ends with the same answer). Behavior
+   says "until the next save", so the code does what the plan says; the
+   words are untrue once the run has ended. Low. Step 4.6's code (commit
+   46e5e5a): clear the tooltip when a run it names ends.
+5. **Risk, until stage 5: Save in the close question, or before New or
+   Open, counts a save behind a running solve as enough**
+   (`savedForGood`, as step 4.6 says). Evidence (the built app, a 2x4x6
+   box of dominoes, `briefSavePoint` 0, the journal an hour away): the
+   window's close answered Save: the window closed, the page had shown
+   3,117 solutions, the file holds the problem unsolved. With the bound
+   at 3 minutes the same happens to an assembly run with no brief save
+   point (finding 1's runs, a run in its first take-aparts, a long
+   take-apart); until stage 4 this Save paused the run first. Stage 5's
+   close question covers `Files.close`; step 5.1's text does not name
+   `confirmDiscard` (New, Open, Open Recent, a dropped file, Import),
+   after whose Save the engine's `replaceDocument` throws the running
+   solve away, though Behavior says "Closing or opening another puzzle
+   then asks the close question". Medium: stage 4 must not ship without
+   stage 5, and step 5.1 should name `confirmDiscard`. Step 4.6's code,
+   step 5.1's text.
+6. **Risk: a take-apart that has outrun the mean counts as nothing
+   left** (`take_apart_pool.cpp:448`, `max(mean - running, 0)`; the unit
+   case's "one past the mean is due now" pins it). The run most likely
+   to overrun is so judged brief: Save asks, says nothing for the whole
+   bound, writes "(it took longer than 3 minutes to reach)", and the
+   assembly search stands still until that take-apart ends; each further
+   Save meanwhile waits its whole bound again (the scripted page, a bound
+   of 50 ms: `solve.savePoint@0 document.save@50 document.save@105`).
+   Nothing is lost, and the journal's save points wait for the same
+   take-apart with no bound, as they did before stage 4. Low, for the
+   user to weigh: a take-apart far past the mean (several times it, or
+   longer than the bound) could make the estimate long. Step 4.8's engine
+   code.
+7. **Words: a sliding puzzle's Assemble Only run is never asked for a
+   save point** (`Autosave.assembly()` goes by the puzzle type), by Save
+   or by the journal, which asked until stage 4; the engine writes it as
+   `left` with no reason, and the flash says "Save again once its search
+   has begun to include it", though no search begins. Evidence: the
+   scripted page (grid `sliding`, an assembly run: no `solve.savePoint`,
+   the journal's copy written as it runs); the dev engine, each sliding
+   fixture solved Assemble Only and saved at once: kind `left`, why null
+   wherever the save caught the run. Each of those runs is over within
+   0.3 s, so low. Step 4.6's code (`autosave.ts`, `save-text.ts`'s
+   `againText`).
+
+Tried and found sound:
+- Try 1 (a file whose Continue loses, repeats or begins again). Sliding,
+  459 starts: a copy taken at searches 0, 3, 40, 200 and 440, the run
+  going on 0, 1 or 7 searches further before it is paused (the folder
+  ahead of the file), carried on from the copy: the straight solve's
+  counts, endings and starts with no limit and with limit 40, and with
+  limit 5 (thinning) what the solve paused at that moment gives.
+  Assembly, classic and Crowell, 1 and 3 threads, Unsorted with limits 7
+  and 30: the file saved beside the run, 15 or more solutions after a
+  save point and with solutions of before it thinned away meanwhile, is
+  the file written at that save point to the letter, and the final
+  counts are the straight solve's. The fifteen through the engine: saved
+  at move 38, the engine killed 0.3 s later (`state.bin` written by then,
+  step 4.4), the file in a second engine: solving at move 38, its saved
+  search found, Continue's first move 42. Stacking (Panex swap 5): saved
+  beside the run (`beforeRun`), then the engine killed, the run paused,
+  or the run finished: the file's Continue gives the straight solve's
+  answer each time. The stage's `[save]` cases (27) pass.
+- Try 2 (races). `build/tsan`, `[save][parallel]`: 23 cases, no warning.
+  The TSan engine with a save, a rescue copy, the list and the status
+  every few milliseconds beside cycles of pause, save point, pause at the
+  move's end, abort and continue, 45 s a family: 946, 3,279 and 2,232
+  saves, every kind seen, no warning, no refusal, each file opened.
+- Try 3 (a file naming a search that cannot be carried on). The switch
+  and the run's end are findings 3 and 4; Free Disk and Continue gives
+  what the switch without it gives; a run aborted and solved afresh says
+  "Not saved: the file holds it as before Solve."
+- Try 4 (words against the file). The list through a save, a pause,
+  Continue, an abort, Solve afresh and a second save says what the file
+  holds at each step, but for findings 2 to 4.
+- Try 5 (a path that pauses). The app's only `solve.pause` calls are
+  Pause and the long-search switch, its only `solve.savePoint` the
+  assembly save point. In the built app, five saves during the fifteen's
+  search (Save and Save As, by shortcut and by menu) and the close
+  question's Save: `document.save` alone in the call log, the search
+  going on. The journal writes sliding and stacking runs as they run.
+- Try 6 (the brief save point). The scripted page: after an overrun, an
+  Abort, a Pause (plain, or meeting the save point) and the run
+  finishing each leave the run as it ended; a run that reaches its save
+  point in the bound's last millisecond is written once and carried on;
+  another document meanwhile is not written and nothing is carried on; a
+  Save that joins the journal's unbounded wait writes at its own bound,
+  and the run is carried on when it gets there. Closing the window ends
+  its engine, so no run stays paused behind it. The stage's e2e spec
+  passes (5 tests).
+
+Beside the stage: with a limit that thins, a sliding solve paused and
+carried on counts 341 to 344 solutions where the straight solve counts
+343 (the 459 starts, limit 5): a start's ending is compared with the kept
+solutions only (`solve_session_sliding.cpp:882-927`), older code, and a
+save copy does as the pause does. A solve that finished from the file in
+a second document deleted the first document's paused relaxed search of
+the same problem with its own. `build/tsan` and `build/release` held an
+older `test_document_save.cpp` object until this audit built them, so the
+final step 4.7 cases may not have run under TSan before; they pass.
+
+Fixes (2026-12-09): 1 fixed: `drainEstimateMs` answers 0 with nothing
+under way or waiting, however few have finished, and the session keeps
+the finished take-aparts' count and time across the runs of a solve
+(`earlierTakeAparts_`, added as each run's pool is made, forgotten by
+Solve and Prepare), so a carried-on run knows its estimate from its first
+take-apart (the scripted pool's 0 cases; "a Continue keeps the solve's
+take-aparts' mean, Solve forgets it", which fails without the carry). 6
+fixed as decided: a take-apart past the mean is expected to need as long
+again as it has run (its rest `max(mean - running, running)`, which from
+half the mean on is the time it has run); the pinned case and
+`savePointMs`'s words changed. 2 fixed: a save that writes a problem with
+no run active, its run's end not polled yet, marks it (`savedEnded_`), and
+that poll does not make the document unsaved again; a run launched since
+takes the mark away ("between a run's end and its poll, the file holds it
+whole": klotski and DemoPieceGenerator, and an assembly run at a save
+point; clean and an empty list after the poll). 3 fixed: a save records
+the options that name a sliding run's search (`FileRun::naming`, the
+launch's `runNamings_`); while a run goes on as another search the running
+line says "Saved as of move N of the search it was carried on from, which
+the file takes up only while that is kept.", and once that run has deleted
+it (`slideFreedFolder`) "Not saved: the file holds the search it was
+carried on from, which is deleted, so Continue begins it again."; where
+no save recorded the search (the file's own paused solve, opened and
+carried on as the relaxed puzzle's), the run's `slideCarriedFrom` tells
+it (the auditor's A8 as a case: saved beside the run, saved paused, and
+that file opened in a second document; and the words' unit checks). 4 fixed: the tooltip keeps what the last Save wrote
+and drops a solve's line once its run has ended other than at a save point
+it is carried on from (`Autosave.goesOn`, looked at on each document
+change), the rest said again or nothing (unit cases of `goesOn`;
+`solve-save.e2e.ts` checks the title empty after the Pause, and kept
+through a brief save point). 7 fixed: `Autosave.assemblyRun` goes by the
+run (a brick puzzle's runs; a sliding puzzle's that do not search, by the
+options the page launched them with, else by a told estimate), so a
+sliding puzzle's Assemble Only run gets the brief save point and the
+journal's save points, and the words give its reason and "Save again in a
+minute or so" (unit cases in `brief-save-point.test.ts` and
+`save-text.test.ts`); the engine tells such a run's `savePointMs` (0) and
+its copy's `why` too. 5 is stage 5's. Beside the stage: the counts of a
+thinning solve paused and carried on vary on main as well (a scratch case
+on a build of 455077f, the 459 starts with limit 5, paused at 66 points in
+three rounds: 330 to 352 against the straight 343; with no limit, 102
+every time), so it predates this branch: the ending compared with the kept
+solutions only. The second document's finished solve deleting the first
+document's paused search is decision 0035's sharing (a problem's saved
+searches belong to the problem, not the document, and a paused solve holds
+no lock; `sliding::discardSaved` at a finish, on main), not a bug.
+
 ## Stage 5: Close Now or at the End of the Move; quit; the long-search switch
 
 Decided (14, amended by 15): the Pause question's twin for close and
@@ -1477,7 +2053,9 @@ replaces the first round's question without a wait.
 Stage 3's `move-end-text.ts` and `move-end-question.ts` are the code.
 
 **5.1 The question (Opus 5.5, high).** `Files.close`
-(`shell/files.ts:474-530`): before the unsaved-changes question, read
+(`shell/files.ts:474-530`), and `confirmDiscard` (New, Open, Open Recent,
+a dropped file, Import: after its Save the engine's `replaceDocument`
+throws the running solve away; Audit S finding 5): before the unsaved-changes question, read
 each running solve's last progress (`slideMove` for sliding) and ask
 through `move-end-question.ts` with the `close` verb (`quit` when the
 main process says the close is a quit's), always when any solve runs
@@ -1559,6 +2137,73 @@ tests), the specs above, five runs each.
 
 **Commit message.** `Solver: closing or quitting with a solve running always asks (Close Now or at the End of the Move, as Pause does, or a short form); the long-search switch waits for the end of the move`
 
+Done (2026-12-10), in five commits (5.1 2a9d2fd, 5.2 and 5.3 dd4f4a1,
+5.4 fefc369, 5.5 20fd3c6):
+
+- **5.1** `Files.close` and `confirmDiscard` (New, Open, Open Recent, a
+  dropped file, Import) ask through `askClose` (`#moveEndClose`)
+  whenever a solve runs, before the unsaved-changes question, whose
+  answer is kept; a third verb, `replace`, words the puzzle's close for
+  another (never "window"). A Save answered after the question asks the
+  Save As path first, then pauses every run (`Workspace.pauseAll`) and
+  saves, so the file holds each solve where it stopped (Audit S finding
+  5). What closing does, checked: `~SolveSession` pauses and joins the
+  run for the engine's end and `replaceDocument` alike; an assembly
+  position is kept only by a save (the rescue copy is discarded); a
+  sliding search cuts the move under way and keeps its folder at the
+  last whole move; a stacking search saves itself. So the short form's
+  words differ from Behavior: an assembly solve's line no longer says
+  "losing no work" but asks for the Save, and with Don't Save a sliding
+  search's last save is subject to the engine's 10 s.
+- **5.2, 5.3** Close (Quit) at End of Move: `solve.pauseAtLevelEnd` for
+  each sliding run worth waiting for that can wait, the others paused at
+  once; the banner `#closeWait` (one counted line per solve, Close Now,
+  Don't Close); after the wait the kept answer (Save writes one move
+  further; a failed save keeps the window and ends the close). A second
+  close asks `#moveEndCloseWait` (Keep Waiting, the default; Close Now;
+  Don't Close). Don't Close takes each wait back (not a pause the user
+  asked before) and carries on the runs the close paused at once (a
+  choice the plan left open). The Pause button's Keep Searching takes
+  the close back with it. The main process's closes and the quit are in
+  `main/window-closes.ts` (Electron-free, unit-tested): a waiting close
+  stays taken (`sl:close-waits`), a reload of the page ends it (the
+  engine keeps its pauses and the new page shows them), a crashed or
+  hung page gets the native ask. A quit asks the windows in turn, the
+  focused first, goes past one that waits and quits after the last;
+  Cancel ends it there. An OS shutdown or logout (`powerMonitor`
+  'shutdown' through `delayShutdown`; Windows' 'session-end') closes
+  every window at once. Not done: the engine's "cut short at shutdown"
+  log line (`PauseReason::Shutdown` has no API path; the main process
+  logs a System Shutdown line instead, judged enough).
+- **5.4** The long-search switch asks `solve.pauseAtLevelEnd` where the
+  run can wait and continues with the switch's options after
+  `pausedAtLevelEnd`; else it pauses at once, its flash and tips saying
+  the move is searched again. Pause meanwhile asks Pause Now (dropping
+  the switch) or Keep Waiting. A close waiting meanwhile holds the
+  switch (switched only on Don't Close); a close's Save drops every
+  switch. `SHAPELOGIC_LONG_SEARCH_SECONDS` (development builds) brings
+  the notice sooner for tests. No take-back of a chosen switch but Pause
+  Now; a reload during its wait leaves a plain pause.
+- **5.5** e2e: in `slide-pause.e2e.ts` Cancel, Close Now with Save (the
+  file one move short), the short form of a short move (the file
+  carried on in a second window), Close at End of Move with the kept
+  Save, Don't Close and a second close, a quit across three windows (one
+  waiting, one closing now, Cancel in the third), the switch waiting,
+  Pause Now dropping it and a close during its wait; in `files.e2e.ts`
+  a stacking solve's short form, saved and carried on, and a window with
+  no solve closing with only the unsaved-changes question; in
+  `solve-save.e2e.ts` an assembly solve closed with Save and carried on
+  by Continue. Main-process unit tests for the held close, the quit's
+  order, Cancel, a reload, a second quit and the shutdown handler.
+  Performance Analysis says the search switches (not pauses) at the
+  move's end while a switch waits.
+
+Runs: `just app-check`; `just app-test` 1323; `slide-pause.e2e.ts` 14
+(5.6 min alone), `files.e2e.ts` 20, `solve-save.e2e.ts` 7,
+`stacking.e2e.ts` 6, `windows.e2e.ts` 6, `sliding.e2e.ts` 19; each new
+test five runs. Not covered end to end: the OS shutdown (unit tests of
+its handler), macOS's order of terminate and shutdown.
+
 ## Stage 6: the CLI
 
 **6.1 (Opus 5.5, high).** `cli/main.cpp`: an interrupt handler for a
@@ -1579,6 +2224,46 @@ whole level), on Windows skipped with a reason.
 expected), `just check` on `cli/main.cpp`.
 
 **Commit message.** `CLI: Ctrl-C stops a sliding search at the end of its move, a second Ctrl-C at once`
+
+Done (2026-12-09): `cli/main.cpp` counts Ctrl-C in a sliding `-d` solve
+with a handler that only stores lock-free atomics (`SlideInterrupts`; on
+Windows it reinstalls itself, since `signal()` resets there). A thread
+(`SlideInterruptWatch`, every 20 ms; the solve's thread is inside
+`findSlidePath`, which the CLI drives directly, not through
+`SolveSession`) acts on the count. The first Ctrl-C requests the start's
+own save-point token and prints "Stopping at the end of move N (about …
+left). Press Ctrl-C again to stop now: the … of work on move N would be
+searched again.", with the time left and the work lost from stage 1.3's
+`slideMoveEstimate`. Each start's `SlideStartStops` holds its stop and
+save point, its `SlideMoveTell` and phase, and the moves' times by
+`onSlideDepth`'s rule; `moveNow` copies the session's `slideMoveNow`
+(about 50 lines kept in step by a comment: for Audit B, whether to move
+it into core). The second Ctrl-C requests the stop, saved at the last
+whole move. The third restores the default handler and raises it; after
+a first that could not wait (no depth told yet, text keys, no work
+folder) the second does. A Ctrl-C between starts stops the next start
+from being searched. The end says how the search stopped and where it is
+saved ("the search is saved at move N, with nothing to search again" /
+"…, its last whole move, and move N+1 is searched again"), and `--json`
+adds `"interrupted": "levelEnd" | "now"`; the exit code is 0. The
+sliding help says so. Tests in `tests/cli/test_cli.py`, on the fifteen
+with two tiles swapped (`-t 2`, SIGINT sent at the trace line of move
+39), skipped on Windows with a reason: once (`levelEnd`, saved one move
+further with the last level made, then carried on with exactly one level
+made), twice in text (the two lines and the end's lines word for word,
+the cut move made again on carrying on) and twice with `--json` (`now`).
+All three fail on a CLI without the change (killed, rc -2). Runs: `ctest
+--preset dev -R "^cli"` passed, 31 s (row added to TEST-SUITES.md); the
+new tests five times, 5 of 5, 20 to 27 s; `regress.py --cli
+build/dev/cli/shapelogic_cli text` 86 of 86, 4 s; `just check
+cli/main.cpp cli/options.cpp` clean, 9 s; by hand, three Ctrl-Cs end the
+process by SIGINT. Not run: the text check with `--tier all` on the
+Debug build (stopped after 3 minutes; the default tier passed), a release
+build of the change (the shared `build/release` was in use by step 5.1)
+and Windows. Not done: `--save` of a sliding puzzle (a `SolveSession`)
+still ends at Ctrl-C, being outside this stage's text; the guide's
+`command-line.md:813` still says Ctrl-C ends a sliding run at once
+(added to stage 8's list).
 
 ## Stage 7: Resume, rewritten against main
 
@@ -1637,6 +2322,100 @@ a search runs, then Continue with other options offers it as it was.
 
 **Commit messages.** `Engine: sliding.resumeAdvice tells the paused search the options do not name` (7.1), then `Solver: Past Results Found at Continue and at Solve` (7.2 to 7.5).
 
+Done (2026-12-10), in three commits: 5b2c1c0 (7.1), 1041a62 (7.2), then
+`Solver: Saved Search Found at Continue and at Solve` (7.3 to 7.5; the
+title is the decided one, Decided 16, not "Past Results Found").
+**7.1** (5b2c1c0, 15 files, +706 −25): `sliding.resumeAdvice` gains
+`found` where the options name none of a paused sliding solve's saved
+search (`savedAs` none): the search found under the boxes that name one
+(nested, partially nested, vertical moves, the orientations, optimized
+paths, the relaxed puzzle). For a solve paused in memory its last run's
+options are tried first; then, and for one a file left solving, the
+nearest sets of those boxes, one changed first, in the old probes' order,
+each looked up in process (`sliding::foundSaved`), a set counting only
+where what is saved under it is the type it names. It tells the options,
+`type`, `storage`, depth, bytes and folders (the saved summary of decision
+0057) and `differ`, the refusal's labels. The first check found that main's
+Continue of a solve a file left solving, with options naming another
+search, was not refused: it searched from the first move beside the saved
+search and threw it away once through (the v1.8.1 fixture: "no
+solution", the folder gone). Such a Continue is refused now where
+`foundSaved` finds the search, with the in-memory refusal's words
+(decision 0043, extended; open point 6), and the search is kept. Tests:
+the contract case (found set and null, the refused Continue), an
+in-process engine case (paused in memory, saved and reopened, refused,
+carried on with the options found), a `[slow]` core case for the types
+and storages found, the API tables' enums; `api.generated.ts` regenerated
+(the recordings unchanged). **7.2** (1041a62, 5 files, +543 −15):
+`web/src/renderer/solver/resume-text.ts` (DOM-free: `TYPE_NAME`,
+`resumeOptions`, `tabChange`, `resumeQuestion`, `resumeButtons`,
+`matchedFlash`, `dropSavedText`, `dropSavedButtons`, `folderBytes`) and
+its unit test, and `askChoice`'s extras in `shell/dialog.ts` (modal only,
+wide, a Details fold). **7.3**: `run-questions.ts` `askContinue` answers
+`ContinueAnswer` (options, `'startOver'` or null). On `savedAs` none with
+`found` it asks Saved Search Found (`askResume`, dialog id `resumeSaved`,
+wide, the storage, disk and folders under Details): Continue as <Type>
+(the default, as Behavior has it) sets the boxes `tabChange` names through
+the host's new `setOptions` (the workspace's `setOption`, as `storeRelaxed`
+does), flashes `matchedFlash` and carries on with `resumeOptions`. A found
+search kept with a window goes on `fromWindow`, never on to Continue as the
+Relaxed Puzzle?. Start Over (danger) answers `'startOver'`, Cancel null.
+It is not asked, but carried on so, when the boxes are already as they
+must be (a page that guessed the run's options) and after Cache Disk Full
+answered with a plain Continue (one question at most). A question asked
+here also keeps Carry On the Slower Search? from following it. What
+`found` does not name is left to the engine's refusal, shown as before.
+`workspace.ts` `run()`: `'startOver'` becomes Solve with the options shown
+(Choose Search Type where the box is off). **7.4**: before `solve.start`
+on a sliding problem that is not paused (not `abortMode`) and not in the
+new `aborted` set, `savedFolders` (`solve.searchFolders`), then, with
+folders, `askDropSaved` (dialog id `dropSaved`; the disk from the cache
+listing through `folderBytes`, the folders under Details; Cancel the
+default, Start Over solves). `abortSolve` adds the problem when the solve
+is gone afterwards, a launched run removes it, a new document clears it.
+The extra lookup before Solve's call widened an old race: the nested
+fixture's e2e test, which Solves a problem that is already finished
+again, read the old run's counts once (`runEnded` matched the finished
+state before the new run began). The lookups between Solve and its call
+(`solve.searchFolders` and Choose Search Type's `sliding.gridAdvice`) now
+count as edits under way through the host's new `track`
+(`Edits.track`), so `#stage[data-busy]` holds from the click to the
+call. That closes the older `gridAdvice` gap too. **7.5**: in
+`sliding.e2e.ts`, two new tests on the heart that has the relaxed puzzle,
+paused out of disk (helpers `answerNote` and `pausedHeart`): a Relaxed
+search with its Relaxed puzzle box ticked off (the words, the buttons'
+order, the default, the danger, the Details fold with the folder, Cancel
+leaving it paused), then Allow Nested Slides off too (both told),
+Continue as Relaxed setting both boxes (the flash, the stored settings)
+and carrying the search on to its one solution; and a full search with
+optimized paths ticked (Continue as Full Search offered), Start Over
+solving anew with no type question and the folder gone, then paused
+again, the fixture opened afresh (the copy saved before the pause), Solve
+warning with Cancel focused and the folder under Details, Cancel keeping
+it, Start Over then Choose Search Type solving and deleting it. The reload
+test's Continue with other options now offers the search as it was
+(Cancel, then Continue as Full Search setting the box back) instead of
+the refusal; and the v1.8.1 test's Abort, then Solve, now asserts that
+the folder is still there and Solve asks only the search type (the
+`aborted` set). Unit tests in `web/tests/unit/dom/run-questions.test.ts`
+(11 new): the question's buttons, default and extras; Continue as <Type>
+setting the boxes and carrying on; Start Over; unasked when the boxes
+match; a window found; none after Cache Disk Full or before Carry On the
+Slower Search?; nothing found; Solve's warning with none, Cancel and
+Start Over. Runs: `just app-check` passed (21 s); `just app-test` passed
+(92 s, 1334 tests); `npm run build`; `sliding.e2e.ts` whole, alone (first
+run 20 of 21, the nested fixture's race above; after the fix 21 passed,
+59 s); the three new and changed tests and the nested fixture's,
+`--repeat-each 5 -g`, alone: 20 passed (48 s); the other specs that Solve
+sliding puzzles (`cache`, `keymap`, `play`, `solve-save`, `solver`,
+`slide-pause`, `tray-border`), side by side: 53 passed (2.6 min); the
+v1.8.1 test with its new assertion, `--repeat-each 5`, alone: 5 passed
+(8 s). Not run: the C++ suites (no C++ change in 7.3 to 7.5; 7.1's runs
+are its own); the whole e2e suite (not asked). Not tested end to end:
+Saved Search Found after Cache Disk Full, which is covered only by the
+unit test (getting both on one heart depends on the disk budget's
+offers).
+
 ## Stage 8: decision records, docs, guide
 
 **8.1 (Opus 5.5, medium).**
@@ -1676,10 +2455,38 @@ a search runs, then Continue with other options offers it as it was.
   "finishes the move under way (as Pause does)", made true), the Run
   table's Pause row (`:576`), Past Results Found; `getting-started.md`'s
   Unsaved changes (a running solve's line); `docs/API.md` is generated.
+- The guide, `command-line.md:813`: Ctrl-C in a sliding `-d` run stops
+  at the end of the move, a second at once, a third quits (stage 6).
 
 **Tests.** `just site-build` (the link check), `npm run test -- spelling`.
 
 **Commit message.** `Docs: Pause at the end of the move, Save that never pauses, and Past Results Found (decisions 00NN to 00NN)`
+
+Done (2026-12-10), drafted in d11db75 after stages 1 to 4 and 6,
+finished after 5 and 7: decisions 0059 (Pause at the end of the move,
+with close and quit and the long-search switch), 0060 (Save never pauses
+a solve) and 0061 (Saved Search Found; the decided title replaces "Past
+Results Found"); 0043 has an amendment section and the 0061 note in its
+Status, and 0034, 0010 and 0024 have amendment notes. 0059 records that
+the engine's "cut short at shutdown" log line was not done (the main
+process logs System Shutdown), and 0061 takes step 7.1's refused
+Continue (0043 extended). `docs/webui-spec.md` §1 (the close and quit
+question and the waiting window; Save during a solve), §5, §8.3 (Pause;
+the switch's wait; Saved Search Found and Solve's warning) and §9.3. The
+guide: `solver-tab.md` (new sections Pause, Saving during a solve and
+Closing with a solve running; the switch's wait, Saved Search Found and
+Solve's warning, the crash recovery copy, the Run table, the running
+line, the stopping text), `getting-started.md` (a running solve's line,
+the close question, quit across windows), `command-line.md` (Ctrl-C) and
+`code-base/commands.md` (`SHAPELOGIC_LONG_SEARCH_SECONDS`).
+`docs/ARCHITECTURE.md`: every added file has its map line; decision
+numbers added in place (prose at 500 lines). Runs: `just site-build`'s
+build and link check passed, its demo test failed (the demo predates the
+branch's `web/src`: `just site-demo`, which needs Emscripten, at the
+release); the spelling test; the architecture map, ctest and vitest.
+Decision numbers 0059 and 0060 were also claimed by the unbuilt
+FILE-REPAIRS-AND-BACKUPS-PLAN, and 0059 by SLIDE-PROVE-FEWEST-PLAN: they
+take the next free numbers when built.
 
 ## Audit B: stages 3, 5, 6, 7 and 8
 
@@ -1694,12 +2501,295 @@ never pauses, and that the words match the engine's fields. Go, no-go, or
 go with fixes; fixes by a new agent of the step's model. Then the plan
 moves to `docs/PLAN_FINISHED/`.
 
+Verdict (2026-12-10): go with fixes. No path pauses a sliding move of
+more than a minute without first saying what is lost; Save never paused a
+sliding or stacking run; the words read the engine's fields as the API
+describes them; every spec of the flows passes, and four flows they did
+not cover pass too. One bug leaves the solves paused after a close that
+failed (1); one carries on a run against the user's earlier pause (2); one
+is the CLI's Ctrl-C outside a search (3); two are words that go stale or
+say more than the engine tells (4, 5). None fixed yet:
+1. **Bug: a close's Save that fails leaves every solve paused, and drops
+   a waiting long-search switch, without a word.** `saveBeforeClosing`
+   (`shell/files.ts:491-503`) calls `pauseAll` first, then `saveTo`; when
+   the write fails (or `savedForGood` is false: the Play tab's games still
+   unsaved), `closeAfter` (`:512-518`) and `confirmDiscard` end the close
+   and keep the window, but nothing carries on the runs `pauseAll` paused.
+   `pauseAll` has also cleared every switch (`workspace.ts:2339`), and a
+   switch whose run paused after a close's wait ended is dropped by
+   `switchUnderClose` ('drop', `workspace.ts:961`), so a Continue as Relaxed
+   that waited is lost too. Inputs: a solve running, the window closed,
+   Close (or Close Now), then Save, and a write that fails (a read-only or
+   full disk): the window stays, a sliding move already cut (as the
+   question said, since the window was to close), every run paused. The
+   guide says only "If the save fails, the window stays open and says
+   why." Low (needs a failed write). Steps 5.1 (`saveBeforeClosing`,
+   2a9d2fd) and 5.4 (the switch, fefc369): carry the runs `pauseAll`
+   paused on again when the close is given up (as `carryOnAfterClose`
+   does), or at least say they are paused.
+2. **Bug: Don't Close carries on a run the user had paused, or had asked
+   to pause at the end of its move, before the close.** `CloseWait.begin`
+   (`solver/close-wait.ts:117-124`) puts every run that is not waited for
+   into `pausedHere`, also one already stopping by the user's Pause (its
+   `slideCanWait` is false then) and one whose own pause at the move's end
+   waits but whose move loses a minute or less (not worth waiting for);
+   `wishedBefore` is kept only for the runs waited for. `takeBack`
+   (`:183-192`) then calls `carryOn`, and `carryOnAfterCloseNow` continues
+   each once it has ended paused. Inputs: two sliding runs in one window;
+   Pause Now on B (or Pause at End of Move on a short move of B); the
+   window closed, Close at End of Move for A; Don't Close: B is continued,
+   against the user's Pause. Low (two runs in one window and a Pause just
+   before a close). Step 5.2 (dd4f4a1): leave out of `pausedHere` the runs
+   already stopping or with a pause of the user's waiting, as
+   `wishedBefore` does for the runs waited for.
+3. **Bug: in the CLI, Ctrl-C while no start's search runs does not stop
+   the program.** For the whole of a sliding `-d` solve the handler only
+   counts. With no search under way (`SlideInterruptWatch::act`,
+   `cli/main.cpp:550-556`: preparing, the assembler finding the next start
+   or exhausting its space after the last) the first Ctrl-C prints
+   "Stopping: no more start layouts are searched." and the assembler goes
+   on until its next assembly, whose callback then stops it; the second
+   Ctrl-C does nothing, and only the third ends the process. Before stage
+   6 one Ctrl-C ended it. Also, a Ctrl-C counted between the check at
+   `:1732` and `ctrlCWatch.searching(&stops)` at `:1751`, with the
+   watcher waking in that window, is taken as "between searches" and the
+   start's whole search runs (microseconds a start: theoretical). Low.
+   Step 6.1 (2df08fe): with no search under way, stop the assembly (or
+   quit on the second Ctrl-C), and look at the count again once
+   `searching` is set. (The exit code 0 after a Ctrl-C is as 0059
+   decided, not a finding.)
+4. **Words: the questions' numbers are those of the moment they open,
+   and the next dialogs come before anything is asked of the engine.**
+   The close question, then the unsaved-changes question (and a Save As
+   path for a puzzle with no file) are answered before `solve.pause`
+   (Close Now, the short form's Close, through `pauseAll` or the engine's
+   end) or `solve.pauseAtLevelEnd` (Close at End of Move, `waitForMoveEnds`
+   after `askSave` in `files.ts` `close` and `confirmDiscard`). The move
+   goes on meanwhile: the short form's "the 40 s of work on that move is
+   searched again" can be minutes by the time Close and Save are
+   answered, and the move a Close at End of Move named can end while the
+   unsaved-changes question is open, so the close waits for the next
+   move, about twice as long (the banner names it, so this is not
+   silent). The Pause question and the pending questions keep the numbers
+   they opened with too. Property (a) holds when the question opens. Low.
+   Steps 3.2 and 5.1/5.2 (as the plan ordered them): ask
+   `pauseAtLevelEnd` as soon as Close at End of Move is answered, and keep
+   the save answer for after; or say again in a flash what was cut.
+5. **Words: Saved Search Found's depth and disk are of all the problem's
+   saved searches, not the one found.** `slideFoundJson`
+   (`engine/methods_sliding.cpp`) takes `savedSummary` of the problem
+   (the deepest search's depth, every folder's bytes and folders), as the
+   API says, while the question says "This problem's paused search was
+   found: Relaxed, 186 moves deep" (`resume-text.ts` `foundText`) and its
+   Details list every folder. A problem with two saved searches (a relaxed
+   switch keeps the old one until the new search has made its first move
+   at each end, decision 0055) is told the other one's depth. Low. Step
+   7.1 (5b2c1c0): the summary of the found search's own folders. A nit
+   with it: `closingDoes` on move 1 reads "is searched again at Continue in
+   the cache folder" (`move-end-text.ts`, no moves before it to keep).
+
+Tried and found sound:
+- The code review (`/code-review high` over the fourteen commits, then
+  each finding checked in the code): its six findings are 1 (two of
+  them), 2, 3 (two) and the CLI's exit code; nothing else held up. The
+  dialogs and the engine's events: the Pause question closes with its run,
+  no answer acts on a run that has stopped or on another document, and a
+  run that ends during the close question or its wait settles the wait
+  (`solves.whenEnded`, released by `clear` for a new document). The main
+  process's closes (`window-closes.ts`): a waiting window never gets the
+  native ask, a page that died still does, a quit goes past a waiting
+  window and quits after the last, Cancel ends it there, a reload ends
+  the close.
+- (a) Every `solve.pause` the app sends: Pause (no question only at a
+  minute or less, in a last merge, between moves, with no move told, or
+  where the run cannot wait: text keys or no work folder, which the plan
+  allows), the pending questions' Pause Now, the close questions (the full
+  question says the amount, the short form's sliding line says it too,
+  with "this search cannot wait for the move's end" where so), a close's
+  Save after them, and the long-search switch where it cannot wait (its
+  tips say the move is searched again, its flash how much).
+- (b) The app's only `solve.savePoint` is the assembly save point
+  (`autosave.ts`); a Save while a pause waits writes the file, the pause
+  stays and the run ends paused at the move's end (flow T2 below, the call
+  log holding no `solve.pause` or `solve.savePoint`); Audit S's try 5
+  stands.
+- (c) `askWhen`, `worthWaiting`, `defaultChoice` and `movePhase` read
+  `cut`, `made`, `part`, `canWait`, `lostMs` and `leftFrom` as
+  api/types.json describes them; the CLI's lines read `slideMoveEstimate`
+  as the session does.
+- Flows driven beyond the specs (a throwaway spec, deleted): T1, a reload
+  while a pause waits: the new page shows it (the tag, Activity), Keep
+  Searching from it, then a pause waited for across a second reload ends
+  paused at that move's end with the flash; T2 above; T3, a pause of the
+  user's waiting, then Close at End of Move and the banner's Don't Close:
+  the user's pause stays and ends the run paused at the move's end, no
+  `solve.continue`; T4, the banner's Close Now with the kept Save: the
+  window closes, the file one move short. 4 passed, 2.5 min.
+- Runs, one at a time after the sanitizer runs had ended:
+  `slide-pause.e2e.ts` alone 14 passed, 5.6 min (as TEST-SUITES.md);
+  `sliding.e2e.ts` and `solve-save.e2e.ts` 27 of 28, 1.7 min; the close
+  and quit tests of `files.e2e.ts` and `windows.e2e.ts` 6 passed, 24 s;
+  `ctest --preset dev -R "^cli"` passed, 25 s. The one failure is the
+  reload test of `sliding.e2e.ts` (line 2076, the search's pictures
+  awaited for 20 s after the reload), which failed once more in three
+  runs alone: the assertion is older than this branch, which changes
+  neither the preview nor its event, and the engine sends a picture only
+  when the search has one, so a reload into a long move likely waits past
+  the 20 s. A flake to look into, not traced to these stages.
+
+Fixes (2026-12-10), findings 3 and 5 (Opus 5.5):
+- **3** (`cli/main.cpp`). The assembly search runs on a token of the run
+  (`assemblyStop`, also given to `reduce`). With no start's search under
+  way, the first Ctrl-C stops it, prints "Stopping: the search for start
+  layouts ends here, and no more of them are searched; those searched so
+  far are kept as they ended. Press Ctrl-C again to quit at once.", and
+  the second quits (the handler's `gSlideQuitAt` 2; two counted before
+  the watcher woke quit at once). The run ends at once, exit 0, saying
+  "Ctrl-C stopped the solve between start layouts' searches: …" (also
+  after a start cut for memory before it), `--json` `"interrupted":
+  "now"`. A start's search that a Ctrl-C was taken by but that ended by
+  itself (found, met) stops the assembly search too as it ends
+  (`SlideInterruptWatch::searched`), and the next Ctrl-C quits. The race:
+  `searching(stops)` acts on the count under the watcher's lock before it
+  sets the start, and answers false where a Ctrl-C came (the start is not
+  searched), so a Ctrl-C is taken either before the search or in it,
+  never lost between. `createMatrix` still runs without the token (a
+  sliding matrix is quick; a stopped one would need its own end): a
+  Ctrl-C there takes effect as it returns. The help, the guide
+  (`command-line.md`) and decision 0059 say so. Test
+  `test_sliding_ctrl_c_before_a_start` (a board of 11 by 11 with 26
+  two-by-two pieces, made by the test, whose assembly search finds no
+  start for hours; SIGINT at "using assembler", and with `--json
+  --progress` at the first progress line): the run ends at once with the
+  two lines; on the CLI before the fix it ran on until killed (60 s). The
+  second Ctrl-C's quit is not tested (the first ends the run within
+  milliseconds, and two signals sent together may merge into one).
+- **5** (core `sliding_search`, `engine/methods_sliding.cpp`).
+  `SlideFound::folders`: the found search's own folders, every start's
+  (`pendingSaved`, the body of `pendingSavedAs` with the folders of the
+  lookup that answered, from `savedSearchOf` and `tableProbe`'s new
+  `folder`), and `savedSummaryOf` over them; `found`'s `depth`, `bytes`
+  and `folders` are that search's alone, not the problem's
+  (`api/sliding.json`, `docs/API.md`, decision 0061). `resume-text.ts`
+  needed no change ("Relaxed, 186 moves deep", "It takes … of disk. Its
+  folder:" now read the found search's numbers). Tests: the Efficiency
+  mode session case, after the relaxed switch with the board's own search
+  kept beside it, finds the relaxed window alone (its folder, disk and 5
+  moves) from two option sets; the `[slow]` foundSaved case checks its
+  one folder; the engine case and the contract case put a copy of the
+  saved search beside it (a second saved search of the problem no box
+  names) and get the same `found`; both fail with the old
+  `slideFoundJson` (two folders, twice the bytes). The case of a found
+  search shallower than another could not be set up (the window a switch
+  makes is the deeper and hides the old one), so the depth is checked
+  only through the same summary.
+- The nit with 5 (`move-end-text.ts`, left to the app's agent):
+  `closingDoes` on move 1 reads "Closing pauses it on move 1; the 40 s of
+  work on that move is searched again at Continue in the cache folder."
+  Suggested: "… is searched again at Continue." on move 1, and "… at
+  Continue; the 3 moves before it are kept in the cache folder." after it
+  (` in the cache folder` moved into the `keptBefore` part).
+- Runs (dev): the changed cases 3 of 3 (ASan 3 of 3, 20 s);
+  `ctest --preset dev -R "^(cli|contract|api-docs)"` passed, 52 s; the
+  CLI text check 86 of 86, 4 s; the new CLI test 5 of 5, 1.1 s each (and
+  on the ASan CLI with the twice test, 59 s); `just test` passed, 183 s;
+  clang-tidy (`just check`'s step) on the 11 changed C++ files clean,
+  3 min. `just check-names` fails on the banner's button row class in
+  `close-banner.{ts,css}` (since renamed `cw-buttons`)
+  (dd4f4a1, stage 5), not these fixes.
+
+Fixes (2026-12-10), findings 1, 2 and 4, the Ctrl+W words, the reload
+test, the banner's class and the nit with 5 (Opus 5.5):
+- **1** (`shell/files.ts`, `solver/workspace.ts`, `solver/close-wait.ts`,
+  `solver/long-search.ts`, `shell/status.ts`). A close's Save that fails,
+  or that is written but not for good, gives the close up
+  (`Files.giveUp`): the Solver's `closeGivenUp` carries on what `pauseAll`
+  paused (kept in `savePauses`, by generation) and what the close's wait
+  paused (`CloseWait.giveUp`), with `solve.continue`: at once, or, for a
+  run waited for, once it has paused at its move's end
+  (`pausedAtLevelEnd`). A run the user had paused, or asked to pause,
+  before the close stays as it was. `pauseAll` no longer drops the
+  long-search switches: it holds them (`cutByClose` where it pauses their
+  run), and a close given up carries them on (`carrySwitch`);
+  `switchUnderClose` answers `hold` for `ended` and `now` (no more
+  `drop`). The error is said with what followed (`errorText` and
+  `tellError`, split out of `reportError`; `closeGivenUpText`, `cutMove`),
+  for 10 s: "Save: could not open … for writing: Permission denied (errno
+  13). The window stays open, and the solve goes on; move 52 was cut short
+  and is searched again." Tests: move-end-text cases for the words;
+  close-wait cases for the give-up (after the wait ended, after Close Now,
+  before the other runs were paused); two e2e tests in
+  `slide-pause.e2e.ts`, the run's file saved into a folder made read-only
+  (0555) before the close. After Close Now, the flash names the move cut,
+  the run is carried on (`solve.continue` after the failed
+  `document.save`) and searches past that move. After Close at End of
+  Move, the move ends, the save fails, and the search goes on from the
+  next move, with no `solve.pause`.
+- **2** (`close-wait.ts`). `pausedAtOnce`: a run already stopping
+  (`CloseWaitRun.ending`: a pause, an abort or a save point under way, or
+  its end told) or with the user's pause at the move's end waiting is not
+  put in `pausedHere`, at the wait's start (`pauseOthers`) and at Close
+  Now; `wishedBefore` is kept as before for the runs waited for. Don't
+  Close and a give-up carry on only `pausedHere` and the waits the close
+  asked. One change on purpose: with several runs waited for, one that has
+  already paused at its move's end when Don't Close is pressed is now
+  carried on from its next move (before, it stayed paused). Unit tests in
+  `close-wait.test.ts`: the finding's two inputs (a Pause Now under way,
+  and the user's pause at the end of a short move), and `pausedAtOnce`
+  alone.
+- **4** (`files.ts` `askSolves`; `close-wait.ts` `ask`, `pauseOthers`).
+  Close at End of Move sends `solve.pauseAtLevelEnd` as soon as it is
+  answered, before the unsaved-changes question; the at-once pauses of the
+  runs that cannot wait come only after the save answer (and Save As's
+  path). A Cancel there, or of Save As, takes the waits back (`on: false`)
+  and ends the close, with nothing paused. Close Now and the short form's
+  Close keep their order. Decision 0059's close section (and 0060's line
+  on the close's Save), `docs/webui-spec.md`, the guide (`solver-tab.md`),
+  the comments and `ARCHITECTURE.md` say so. Unit tests: the order, a
+  Cancel before the move ended and after it. An e2e test:
+  `solve.pauseAtLevelEnd` is in the log, and `data-pause-waits` is 1,
+  while `#closeAsk` is open; after Cancel, `data-pause-waits` is 0,
+  `slidePauseAtEnd` is false, the search goes past the move, and no
+  `solve.pause` is sent.
+- **Ctrl+W** (`keys.ts`, `keyboard-shortcuts.md`): "Close the window
+  (asks about a running solve and unsaved changes)". No test compares the
+  guide's table with the key table (`keys.test.ts` checks the keys of
+  webui-spec section 6, not the words).
+- **The reload test** (`sliding.e2e.ts`, the 20 s wait for the preview
+  layer). The cause was in the app, not the test. After a reload the
+  engine still sends the search's pictures (its watch outlives the page),
+  and the first can come before the page has read the problem's parts
+  (the tab's `showPreview` runs while `detail` is still null).
+  `LivePreview.drawShot` then kept its key with no pieces, so nothing was
+  drawn until the next revision, and the layer stayed the player's. Now a
+  picture that comes before its problem's parts is not kept
+  (`live-preview.ts`), and the workspace shows the last picture again once
+  they are read (`loaded`). The test is unchanged.
+- **The banner's class**, its button row's, ended in the old two-letter
+  prefix: it is now `cw-buttons` (`close-banner.ts`, `close-banner.css`,
+  with its variable renamed `buttons`), and `just check-names` passes. The check reads this plan too, so the line of the
+  paragraph above that named the old class now says it was renamed.
+- **The nit with 5** (`move-end-text.ts` `closingDoes`): " in the cache
+  folder" moved into the kept part. On move 1 it reads "… is searched
+  again at Continue."; on later moves "… at Continue; the 11 moves before
+  it are kept in the cache folder." Two unit cases.
+- Runs (build/release not rebuilt after fe13fa9, whose engine change
+  these tests do not reach): the changed unit files 82 of 82; `just
+  app-check` passed, 21 s (the first run, 46 s, failed only on Prettier
+  for two files, then formatted); `just app-test` passed, 1345 tests,
+  91 s; `npm run build` 1.4 s; `just check-names` passed. Alone, with
+  `E2E_WORKERS=1`: `slide-pause.e2e.ts` 17 passed, 6.8 min;
+  `files.e2e.ts` 20 passed, 52 s; `solve-save.e2e.ts` 7 passed, 29 s;
+  `sliding.e2e.ts` 21 passed, 61 s. Five runs each: the three new
+  slide-pause tests 15 of 15, 5.6 min; the reload test of `sliding.e2e.ts`
+  5 of 5, 25 s (before the fix it failed one run in three).
+
 ## Open points
 
 Marked **(the user)** where the user's decision is needed; the rest are
 Claude's to settle in the stage, recorded in its Done paragraph.
 
-1. **(the user)** Resume's wording, for a discussion. The choices, each
+1. (Answered 2026-12-09: Decided 16.) Resume's wording, for a discussion. The choices, each
    with its trade-off:
    - **a. The title.**
      (i) "Past Results Found" (the patch's): plain, says something was

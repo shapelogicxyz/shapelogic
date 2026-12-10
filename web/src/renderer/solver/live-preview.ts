@@ -123,7 +123,11 @@ export class LivePreview {
     const host = this.host;
     const store = host.store;
     const snap = store.snapshot;
-    if (snap === null) {
+    // the problem's parts not read yet (a page reloaded while the run goes
+    // on gets pictures before them): nothing drawn, nothing kept, so that
+    // the picture is drawn once they are (the workspace shows it again);
+    // kept, the pieces stayed none until the next revision
+    if (snap === null || host.detail()?.id !== shot.problem) {
       return;
     }
     const style: MeshStyle = host.view.display.style;

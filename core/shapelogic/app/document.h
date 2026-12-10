@@ -38,6 +38,7 @@
 #include "shapelogic/model/puzzle.h"
 #include "shapelogic/model/sliding.h"
 #include "shapelogic/model/stacking_types.h"
+#include "shapelogic/solve/sliding_search.h"
 #include "shapelogic/solve/solve_progress.h"
 #include "shapelogic/solve/solve_session.h"
 
@@ -96,6 +97,37 @@ struct DocumentSettings {
   /// always stays. A step holds what it changed, and a step that changed a
   /// problem's solutions holds them all.
   std::uint64_t undoBytes = kUndoByteBudget;
+};
+
+/// How a save wrote a problem whose solve was running, or stood paused at a
+/// save point (Document::save, writeBytes): the save copy it was written
+/// from (SolveSession::saveCopy: its kind, the move or its age, what it
+/// counts, why no save point), its problem left out. For the words of
+/// whoever saved (document.save's `solving`).
+struct SavedSolve {
+  Id problem = 0;
+  /// Never SaveCopy::Kind::None; `copy.problem` is null.
+  SaveCopy copy;
+};
+
+/// What a save did beside writing the file (Document::save).
+struct SaveReport {
+  /// Each problem written from its save copy, in list order: those whose
+  /// solve was running, and those paused at a save point
+  /// (SaveCopy::Kind::Now).
+  std::vector<SavedSolve> solving;
+};
+
+/// The file's bytes as a save would write them now (Document::writeBytes).
+struct WrittenBytes {
+  /// Plain XML.
+  std::string bytes;
+  /// As SaveReport::solving.
+  std::vector<SavedSolve> solving;
+  /// The base a rescue copy of these bytes carries (Document::changeBaseText
+  /// of the document as they hold it, the problems that run as their copies
+  /// have them); empty when not asked for or not known.
+  std::string base;
 };
 
 /// The labels of the undo and redo steps, for edit.history.
@@ -278,11 +310,26 @@ class Document {
                                                     std::string_view sourceName,
                                                     const io::PuzzlecadOptions& options = {}) const;
 
-  /// Saves (gzip, as the original); the document is clean afterwards.
-  /// Refused while a solve runs (save at a save point instead).
-  Result<void> save(const std::filesystem::path& path);
-  /// The file's bytes (plain XML), without marking the document clean.
+  /// Saves (gzip, as the original); the document is clean afterwards, but
+  /// while a solve runs. Allowed while solves run, none of them paused or
+  /// stopped: each problem whose solve runs is written as its session's
+  /// save copy has it (SolveSession::saveCopy: the solve as of its last
+  /// finished move or save point, or the problem as before Solve), never
+  /// read from the problem the run writes; the base of the list of changes
+  /// is of what was written, and the document stays unsaved while a run is
+  /// active (the file is behind it at once). A sliding search written so is
+  /// asked to save itself at the end of its move (SolveSession::saveSoon).
+  /// Answers how each such problem was written. Refused while an analysis,
+  /// a fit of the tray's placements or a try of the other tilts runs.
+  Result<SaveReport> save(const std::filesystem::path& path);
+  /// The file's bytes (plain XML), without marking the document clean: as
+  /// save would write them, and refused as it is.
   Result<std::string> saveBytes() const;
+  /// The same with how each problem whose solve runs was written and, with
+  /// `withBase`, the base a rescue copy of these bytes carries, of the same
+  /// copies (document.saveRescue: changeBaseText() read beside a run would
+  /// not be of the bytes).
+  [[nodiscard]] Result<WrittenBytes> writeBytes(bool withBase = false) const;
   /// Marks the document as holding changes no file has (a rescue copy
   /// reopened after the engine died): dirty until it is saved. The file's
   /// games are not known then, so every live game counts as unsaved, and
@@ -294,7 +341,9 @@ class Document {
   /// the copy saveBytes() writes now, with the file's games, the edit
   /// counts and what the saved state is: so the document reopened from the
   /// copy lists what this one lists (adoptChangeBase). Empty when the saved
-  /// state is not known (markUnsaved) or past kMaxChangeBaseBytes.
+  /// state is not known (markUnsaved) or past kMaxChangeBaseBytes. Of the
+  /// problems themselves: with a solve running, writeBytes(true) gives the
+  /// base of the bytes it writes.
   [[nodiscard]] std::string changeBaseText() const;
   /// Marks the document reopened from a rescue copy (markUnsaved) and takes
   /// on the base the copy carried (changeBaseText of the document that
@@ -317,7 +366,8 @@ class Document {
   /// Incremented by every change.
   [[nodiscard]] std::uint64_t revision() const { return revision_; }
   /// Changed since it was opened or saved (undoing back to there is clean;
-  /// solving makes it dirty until saved).
+  /// solving makes it dirty until saved, and a save while a solve runs
+  /// leaves it so).
   [[nodiscard]] bool dirty() const;
   /// What the last successful command changed.
   [[nodiscard]] const ChangeSet& lastChange() const { return lastChange_; }
@@ -719,7 +769,11 @@ class Document {
   /// Carries a solve on (solve.continue), with these options. Refused
   /// (InvalidArgument) when they name another search than the one a
   /// sliding solve paused in memory has saved
-  /// (SolveSession::resumeRefusal): it would search from the first move.
+  /// (SolveSession::resumeRefusal), and, for a solve with none paused in
+  /// memory (one a file left solving), when they name no saved search of
+  /// it while another is found under other options (sliding::foundSaved,
+  /// slideFound): it would search from the first move, and throw the saved
+  /// search away once through.
   Result<void> solveResume(Id problem, const SolveOptions& options);
   /// The options of the last run of a problem's solve paused in memory:
   /// what solve.continue without options carries it on with. None when
@@ -730,6 +784,11 @@ class Document {
   Result<void> solvePause(Id problem);
   /// Asks the run to pause at a save point (autosave).
   Result<void> solvePauseAtSavePoint(Id problem);
+  /// Asks a sliding run to pause at the end of the level its search is
+  /// making, or takes that back (solve.pauseAtLevelEnd;
+  /// SolveSession::pauseAtLevelEnd, whose refusals it passes on).
+  /// InvalidState when the problem has no run in memory.
+  Result<void> solvePauseAtLevelEnd(Id problem, bool on);
   /// Stops a solve under way (active or paused in memory) and throws it
   /// away: the results, the paused state and the saved position; waits
   /// for the run to end. Refused (InvalidState) when the problem has no
@@ -832,6 +891,14 @@ class Document {
   [[nodiscard]] Result<bool> slideFullSaved(Id problem,
                                             const sliding::SlidingOptions& options) const;
 
+  /// The saved search of a sliding problem's paused solve that these
+  /// options do not name (sliding::foundSaved, sliding.resumeAdvice's
+  /// found): of a solve paused in memory its last run's options tried
+  /// first, then the nearest the Solver's boxes make. None while the
+  /// problem's run is active, and on the other grids.
+  [[nodiscard]] Result<std::optional<sliding::SlideFound>> slideFound(
+      Id problem, const sliding::SlidingOptions& options) const;
+
   /// What Continue with a switch to newest moves only (these options' own,
   /// else Efficiency mode's: sliding::windowOptionsOf; and windowFromSaved)
   /// would make of a sliding problem's paused search that keeps every level
@@ -927,6 +994,8 @@ class Document {
   friend class SlidingEdits;
   friend class TrayEdits;
   friend class StackingEdits;
+  // the tests' seam (tests/unit/app/document_test_access.h)
+  friend struct DocumentTestAccess;
 
   struct Ids {
     std::vector<Id> shapes;
@@ -979,19 +1048,58 @@ class Document {
   void takeBase(ChangeOrigin origin);
   /// The same with the base already taken (save: of what it writes).
   void takeBase(ChangeOrigin origin, ChangeBase base);
+  /// The problems a save writes from their sessions' save copies, by place
+  /// (null: the problem itself, no run writing it), with how each was
+  /// written. Taken one problem at a time on the owner's thread, which
+  /// starts no run until the file is written.
+  struct SaveCopies {
+    std::vector<std::shared_ptr<const Problem>> problems;
+    std::vector<SavedSolve> solving;
+    /// A run was active: the shapes are read by runs (which copy them,
+    /// histories and all), so nothing of them is written meanwhile.
+    bool running = false;
+    /// Whether problem `index` is written from a copy.
+    [[nodiscard]] bool copied(unsigned int index) const { return problems[index] != nullptr; }
+  };
+  [[nodiscard]] SaveCopies takeSaveCopies() const;
+  /// The problems as a save of `copies` writes them, for the digests: a
+  /// copied one as its copy, the others through readProblem.
+  [[nodiscard]] ProblemReader writtenReader(const SaveCopies& copies) const;
+  /// After a file was written from `copies`: each sliding search written as
+  /// it stands is asked to save itself at the end of its move
+  /// (SolveSession::saveSoon), so that its folder is soon as far as the file.
+  void askSaveSoon(const SaveCopies& copies) const;
+  /// What a save during a run wrote that the parts themselves get once
+  /// nothing reads or writes them any more: a problem whose run is over its
+  /// game and history (savedWhileRunning_), and the shapes, once no run or
+  /// job is active, theirs (shapeHistoriesHeld_), from savedHistory_.
+  /// Called from poll() and save().
+  void catchUpSaved();
+  /// After a save, of each sliding problem whose run the file holds as of a
+  /// move or which is paused: the search the file holds it in
+  /// (FileRun::naming).
+  void keepFileSearches();
+  /// Refuses what may not run beside a background job (an analysis, a fit of
+  /// the tray's placements, a try of the other tilts): a save.
+  [[nodiscard]] Result<void> checkNoJobs() const;
   /// The histories (`was`) of the shapes and the problems, by place.
   struct SavedHistories {
     std::vector<std::vector<std::uint64_t>> shapes;
     std::vector<std::vector<std::uint64_t>> problems;
   };
-  /// The parts' histories as they hold them now.
-  [[nodiscard]] SavedHistories savedHistories() const;
+  /// The parts' histories as they hold them now; with `copies`, none of the
+  /// problems written from a save copy.
+  [[nodiscard]] SavedHistories savedHistories(const SaveCopies* copies = nullptr) const;
   /// The histories a save that writes `written` gives the parts: each
   /// part's as last saved, with the base's digest of it put first where
-  /// the part changed since (app::historyDigest).
-  [[nodiscard]] SavedHistories historiesFor(const ChangeBase& written) const;
-  /// Gives the parts those histories (no edit: no step, no revision).
-  void putHistories(const SavedHistories& histories);
+  /// the part changed since (app::historyDigest). The problems' own are
+  /// read through `read` (writtenReader).
+  [[nodiscard]] SavedHistories historiesFor(const ChangeBase& written,
+                                            const ProblemReader& read) const;
+  /// Gives the parts those histories (no edit: no step, no revision); with
+  /// `copies`, not the problems written from a save copy (a run writes
+  /// them), nor the shapes while a run reads them (SaveCopies::running).
+  void putHistories(const SavedHistories& histories, const SaveCopies* copies = nullptr);
   /// Gives each part the history the last save wrote of it (savedHistory_),
   /// after an undo or a redo put back a copy of it from before that save:
   /// so the part holds what the file holds, and a rescue copy writes it.
@@ -1217,7 +1325,8 @@ class Document {
 
   /// The digest of the saved state the document is compared with
   /// (unsavedChanges); none when that state is not known (markUnsaved).
-  /// Taken at construction and by save, never while anything runs.
+  /// Taken at construction and by save, of what it writes (a problem whose
+  /// solve runs as its save copy has it).
   std::optional<ChangeBase> base_;
   /// Each shape's and problem's history (`was`) as the last save wrote it,
   /// by id: what the next save adds to, and what an undo or a redo gives
@@ -1226,6 +1335,43 @@ class Document {
   /// here (its own is the file's). Entries of parts removed stay, so the
   /// undo that brings one back finds it.
   std::map<Id, std::vector<std::uint64_t>> savedHistory_;
+  /// What the saved file holds of a problem's solve while it runs, where
+  /// the file's problem does not say it (RunNow::file): what a save made
+  /// while it ran wrote (from the session's SaveCopy), or BeforeSolve where
+  /// a Solve began since the save. Kept until the next save or base, by
+  /// problem id; none: as the file's problem says.
+  struct FileRun {
+    RunInFile file = RunInFile::AsFile;
+    std::uint64_t move = 0;
+    /// Of a sliding solve the save wrote as of a move, or paused: the
+    /// options that name the search the file holds it in (the run's under
+    /// way, or the last one's: runNamings_). A run carried on since as
+    /// another search (the switch) leaves the file with one it takes up
+    /// only until the search made from it deletes it (RunNow::fileSearch).
+    /// None where not known.
+    std::optional<sliding::SlideNaming> naming;
+  };
+  std::map<Id, FileRun> fileRuns_;
+  /// The options that name the searches of each sliding problem's last run
+  /// started here (sliding::slideNaming), by problem id: what a save
+  /// records of the search it wrote the solve in (FileRun::naming), and
+  /// what the list compares it with while a run goes on.
+  std::map<Id, sliding::SlideNaming> runNamings_;
+  /// Whether the search a save recorded (`run`) is the one the problem's
+  /// run under way goes by, and else whether that run (its `progress`) has
+  /// deleted it (RunNow::fileSearch). Where no save recorded one (the
+  /// file's own solve), whether the run took it up as the relaxed
+  /// puzzle's (SolveProgress::slideCarriedFrom), and whether it deleted it.
+  [[nodiscard]] FileSearch fileSearchOf(Id problem, const FileRun& run,
+                                        const SolveProgress& progress) const;
+  /// The games a save during a run wrote for its problem, by problem id,
+  /// which the problem itself is given once the run is over (catchUpSaved),
+  /// with the history the save wrote: the document never writes a problem a
+  /// run writes.
+  std::map<Id, PlayGame> savedWhileRunning_;
+  /// A save while runs read the shapes wrote histories of shapes that the
+  /// shapes are given once no run or job is active (catchUpSaved).
+  bool shapeHistoriesHeld_ = false;
   /// What the saved state is.
   ChangeOrigin origin_ = ChangeOrigin::Opened;
   /// The edits of each shape, problem and color that can be undone back to
@@ -1262,6 +1408,13 @@ class Document {
   std::map<Id, std::unique_ptr<SolveSession>> sessions_;
   /// The problems whose run started since poll() last looked.
   std::set<Id> runsStarted_;
+  /// Of those, the ones whose run had ended when a save wrote the problem
+  /// itself (no run active: its copy None or Now): the file holds what the
+  /// run left, so poll() does not count the run's end as a change to save
+  /// (Audit S, finding 2: a save between a run's end and the poll left the
+  /// document unsaved with nothing to list). Taken out by poll() and by a
+  /// run of the problem launched since.
+  std::set<Id> savedEnded_;
   /// The background jobs, one of each kind per problem: an analysis until
   /// poll() puts its results in, a fit of the tray's placements (on a
   /// puzzle of its own) until poll() sees it ended, a try of the tray's

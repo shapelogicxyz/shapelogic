@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // Solves under way, through the client: pause, save point, continue and
-// abort on a box of dominoes; a new document during a run; the order of
+// abort on a box of dominoes, and document.save beside the run (never
+// pausing it: the file holds the solve as its save copy has it, before the
+// first save point, at one, and as at it once carried on); a new document
+// during a run; the order of
 // decision 0012 (a reply before its events, a run's last solve.state before
 // the document.changed of its end, an abort's two document.changed).
 
@@ -77,7 +80,7 @@ describe.skipIf(ENGINE === null)('solving', () => {
     expect(s.problems).toEqual([]);
   });
 
-  it('pauses, saves at a save point, carries on and aborts a box of dominoes', async () => {
+  it('pauses, saves beside the run and at a save point, carries on and aborts a box of dominoes', async () => {
     const c = s.client;
     // 2x4x5 on one thread runs for seconds in the release build: the pauses land
     const { p, d } = await dominoBox(s, 2, 4, 5);
@@ -96,9 +99,16 @@ describe.skipIf(ENGINE === null)('solving', () => {
     await fails(c.call('shape.create'), 'invalid_state');
     await fails(c.call('problem.rename', { problem: p, name: 'x' }), 'invalid_state');
     await fails(c.call('edit.undo'), 'invalid_state');
-    await fails(c.call('document.saveBytes'), 'invalid_state');
     await fails(c.call('solve.start', { problem: p }), 'invalid_state');
-    // and what goes on
+    // and what goes on: a save too, the running problem as its save copy has
+    // it, the run never paused for it (before any save point: without the
+    // solve, the problem as before Solve)
+    const dir = mkdtempSync(join(tmpdir(), 'sl-solving-'));
+    const file = join(dir, 'dominoes.xmpuzzle');
+    expect((await c.call('document.saveBytes')).data.length).toBeGreaterThan(0);
+    const beside = await c.call('document.save', { path: file });
+    expect(beside.solving.map((x) => [x.problem, x.kind, x.move])).toEqual([[p, 'left', null]]);
+    expect((await c.call('solve.status', { problem: p })).state).not.toBe('paused');
     await c.call('document.setNotes', { text: 'while solving' });
     await c.call('color.edit', { color: c1, rgb: '#00ff00' });
     await c.call('problem.rename', { problem: other, name: 'not solving' });
@@ -110,21 +120,33 @@ describe.skipIf(ENGINE === null)('solving', () => {
     const detail = await c.call('problem.get', { problem: p });
     expect([detail.state, detail.savedPosition, detail.solve]).toEqual(['solving', true, 'paused']);
     const pausedAt = (await c.call('solve.status', { problem: p })).progress;
-    expect([pausedAt.stage, pausedAt.atSavePoint]).toEqual(['paused', false]);
-    const dir = mkdtempSync(join(tmpdir(), 'sl-solving-'));
+    expect([pausedAt.stage, pausedAt.atSavePoint, pausedAt.savePointMs]).toEqual([
+      'paused',
+      false,
+      null,
+    ]);
     try {
-      await c.call('document.save', { path: join(dir, 'paused.xmpuzzle') });
+      // paused by the user: no solve runs, none is reported
+      expect((await c.call('document.save', { path: file })).solving).toEqual([]);
+
+      from = s.events.length;
+      await c.call('solve.continue', { problem: p, options: one });
+      expect(await state(s, p, ['assembling', 'finished'], from)).toBe('assembling');
+      // carried on from the pause: the file holds the solve as that pause left it
+      const carried = await c.call('document.save', { path: file });
+      expect(carried.solving.map((x) => [x.problem, x.kind])).toEqual([[p, 'savePoint']]);
+      const running = (await c.call('solve.status', { problem: p })).progress;
+      expect(running.savePointMs === null || running.savePointMs >= 0).toBe(true);
+      await c.call('solve.savePoint', { problem: p });
+      expect(await state(s, p, ['paused', 'finished'], from)).toBe('paused');
+      // paused at the save point asked for: saved as it stands, then carried on
+      expect((await c.call('solve.status', { problem: p })).progress.atSavePoint).toBe(true);
+      const now = await c.call('document.save', { path: file });
+      expect(now.solving.map((x) => [x.problem, x.kind, x.ageMs])).toEqual([[p, 'now', 0]]);
+      expect((await c.call('problem.get', { problem: p })).savedPosition).toBe(true);
     } finally {
       rmSync(dir, { recursive: true });
     }
-
-    from = s.events.length;
-    await c.call('solve.continue', { problem: p, options: one });
-    expect(await state(s, p, ['assembling', 'finished'], from)).toBe('assembling');
-    await c.call('solve.savePoint', { problem: p });
-    expect(await state(s, p, ['paused', 'finished'], from)).toBe('paused');
-    // paused at the save point asked for: the autosave saves and carries on
-    expect((await c.call('solve.status', { problem: p })).progress.atSavePoint).toBe(true);
     from = s.events.length;
     await c.call('solve.continue', { problem: p, options: one });
     expect(await state(s, p, ['assembling', 'draining', 'finished'], from)).not.toBe('finished');

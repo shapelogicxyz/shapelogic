@@ -88,6 +88,13 @@ export interface SolveRecord {
   launched: boolean;
   /** The last solve.progress (null before the first). */
   progress: SolveProgress | null;
+  /**
+   * The run's last progress that told a sliding move under way
+   * (slideMove), kept while the search stops and saves (slideMove is null
+   * then), so that the stopping text can say which move and in what phase
+   * the stop found it; null before one, and from a launch or a new run on.
+   */
+  lastMove: SolveProgress | null;
   /** The failure of a run that ended in error (solve.error); cleared by the next launch. */
   failure: SolveFailure | null;
   /** The last solve.solutionsAdded. */
@@ -129,6 +136,9 @@ export class Solves {
     events.on('solve.progress', (p) => {
       const r = this.get(p.problem);
       r.progress = p.progress;
+      if (p.progress.slideMove !== null) {
+        r.lastMove = p.progress;
+      }
       this.emit({ problem: p.problem, kind: 'progress' });
     });
     events.on('solve.preview', (p) => {
@@ -197,6 +207,7 @@ export class Solves {
         phase: 'none',
         launched: false,
         progress: null,
+        lastMove: null,
         failure: null,
         added: null,
         preview: null,
@@ -230,6 +241,7 @@ export class Solves {
   launch(problem: string): void {
     const r = this.get(problem);
     r.launched = true;
+    r.lastMove = null;
     r.failure = null;
     r.preview = null;
     r.tilts = null;
@@ -342,6 +354,10 @@ export class Solves {
     r.state = state;
     r.told = true;
     if (isActive(state)) {
+      if (!isActive(before) && !r.launched) {
+        // a new run this client did not launch (launch() forgets for those it did)
+        r.lastMove = null;
+      }
       r.phase = 'active';
       // a new run: the try of the last one is over
       r.tilts = null;

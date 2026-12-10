@@ -131,6 +131,7 @@ add_library(sl_core STATIC
   shapelogic/solve/sliding_search_512.cpp
   shapelogic/solve/solve_progress.cpp
   shapelogic/solve/solve_session.cpp
+  shapelogic/solve/solve_session_save.cpp
   shapelogic/solve/solve_session_sliding.cpp
   shapelogic/solve/solve_session_stacking.cpp
   shapelogic/solve/solver_type.cpp

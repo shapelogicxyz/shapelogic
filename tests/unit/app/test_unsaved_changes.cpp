@@ -1602,7 +1602,8 @@ TEST_CASE("unsaved changes: a solve that runs is told as running",
     CHECK(e->severity == ChangeSeverity::Lost);
     CHECK(e->subject == "Problem “START/GOAL 1”");
     CHECK(e->text.starts_with("solve running, "));
-    CHECK(e->text.ends_with(" deep. Save pauses it at a save point and saves it."));
+    // (begun afresh since the file was saved)
+    CHECK(e->text.ends_with(" deep. Not saved: the file holds it as before Solve."));
     CHECK(e->folders.empty());
     CHECK(e->bytes == 0);
     CHECK(list.dirty);
@@ -1614,6 +1615,23 @@ TEST_CASE("unsaved changes: a solve that runs is told as running",
     const UnsavedChanges plain = d.unsavedChanges();
     REQUIRE(searchIn(plain, p) != nullptr);
     CHECK(searchIn(plain, p)->text.starts_with("solve running"));
+  }
+  // saved beside the run: as of the move its search had finished
+  {
+    const Result<SaveReport> saved = d.save(scratch.path() / "saved.xmpuzzle");
+    REQUIRE(saved.has_value());
+    if (!saved->solving.empty()) {
+      REQUIRE(saved->solving[0].copy.kind == SaveCopy::Kind::Move);
+      const std::uint64_t move = saved->solving[0].copy.move.value_or(0);
+      const UnsavedChanges list = d.unsavedChanges(query);
+      const UnsavedChange* e = searchIn(list, p);
+      REQUIRE(e != nullptr);
+      INFO(e->text);
+      CHECK(e->severity == ChangeSeverity::Lost);
+      CHECK(e->text.ends_with(". Saved as of move " + std::to_string(move) +
+                              "; what it finds after that is not in the file."));
+      CHECK(list.dirty);
+    }
   }
   REQUIRE(d.solvePause(p).has_value());
   REQUIRE(d.solveWait(p).has_value());
@@ -1672,7 +1690,9 @@ TEST_CASE("unsaved changes: a paused stacking search is carried on by the file's
     INFO(e.text);
     CHECK(e.severity == ChangeSeverity::Lost);
     CHECK(e.text.starts_with("solve running, "));
-    CHECK(e.text.ends_with(" deep. Save pauses it at a save point and saves it."));
+    // (its search saves itself in the folder the file's uid names)
+    CHECK(e.text.ends_with(" deep. Its search is kept in the cache folder, and the saved file "
+                           "carries it on from there."));
   }
   REQUIRE(d.solvePause(p).has_value());
   REQUIRE(d.solveWait(p).has_value());
@@ -2062,32 +2082,78 @@ TEST_CASE("unsaved changes: the words of a search, by what is known of it", "[ap
   }
 
   SECTION("running") {
+    // (the run carries on the file's paused solve, twelve moves deep)
+    const std::string after = "; what it finds after that is not in the file.";
+    const std::string asFile = "Saved as of move 12" + after;
     runs[id] = RunNow{true, false, false, 210};
     UnsavedChange e = told();
     CHECK(e.severity == ChangeSeverity::Lost);
-    CHECK(e.text == "solve running, 210 moves deep (106 + 104). Save pauses it at a save point "
-                    "and saves it.");
+    CHECK(e.text == "solve running, 210 moves deep (106 + 104). " + asFile);
     CHECK(e.folders.empty());
     CHECK(e.bytes == 0);
     // (no walk of a folder the run writes, nor of an offload folder)
     CHECK_FALSE(sized);
     // its last save is of an earlier level: the total alone
     disk.ends = {100, 104};
-    CHECK(told().text ==
-          "solve running, 210 moves deep. Save pauses it at a save point and saves it.");
+    CHECK(told().text == "solve running, 210 moves deep. " + asFile);
     // nothing known of the cache folders
     context.onDisk = nullptr;
-    CHECK(told().text ==
-          "solve running, 210 moves deep. Save pauses it at a save point and saves it.");
+    CHECK(told().text == "solve running, 210 moves deep. " + asFile);
     // before its first move
     runs[id].depth = 0;
-    CHECK(told().text == "solve running. Save pauses it at a save point and saves it.");
+    CHECK(told().text == "solve running. " + asFile);
     // told even when the run has changed nothing yet
     runs[id].depth = 12;
     Puzzle asSaved = p;
     asSaved.getProblem(0).setSearchStats(1000, 12, 0);
-    CHECK(toldOf(asSaved, base).text ==
-          "solve running, 12 moves deep. Save pauses it at a save point and saves it.");
+    CHECK(toldOf(asSaved, base).text == "solve running, 12 moves deep. " + asFile);
+    // What a save made while it ran wrote of it (Document::save): as of a
+    // move, before its first, as it stood (paused at a save point), as at an
+    // earlier pause or save point, or the problem as before Solve (also a
+    // Solve begun since the save).
+    runs[id].depth = 210;
+    runs[id].file = RunInFile::Move;
+    runs[id].fileMove = 179;
+    CHECK(told().text == "solve running, 210 moves deep. Saved as of move 179" + after);
+    runs[id].fileMove = 0;
+    CHECK(told().text == "solve running, 210 moves deep. Saved before its first move" + after);
+    runs[id].file = RunInFile::AtSave;
+    CHECK(told().text == "solve running, 210 moves deep. Saved as it stood at the save" + after);
+    // Carried on since as another search (the switch): the file holds the
+    // search it was carried on from, kept until the search made from it
+    // deletes it (Audit S, finding 3); as of a move, or as the file's
+    // paused solve.
+    const std::string kept =
+        " of the search it was carried on from, which the file takes up only while that is kept.";
+    const std::string gone =
+        "solve running, 210 moves deep. Not saved: the file holds the search it was carried on "
+        "from, which is deleted, so Continue begins it again.";
+    runs[id].file = RunInFile::Move;
+    runs[id].fileMove = 0;
+    runs[id].fileSearch = FileSearch::CarriedFrom;
+    CHECK(told().text == "solve running, 210 moves deep. Saved before the first move" + kept);
+    runs[id].fileMove = 179;
+    CHECK(told().text == "solve running, 210 moves deep. Saved as of move 179" + kept);
+    runs[id].fileSearch = FileSearch::Gone;
+    CHECK(told().text == gone);
+    runs[id].file = RunInFile::AsFile;
+    CHECK(told().text == gone);
+    runs[id].fileSearch = FileSearch::CarriedFrom;
+    CHECK(told().text == "solve running, 210 moves deep. Saved as of move 12" + kept);
+    // (a file that holds the run otherwise than as of a move: as before)
+    runs[id].file = RunInFile::AtSave;
+    CHECK(told().text == "solve running, 210 moves deep. Saved as it stood at the save" + after);
+    runs[id].fileSearch = FileSearch::Same;
+    runs[id].file = RunInFile::Earlier;
+    CHECK(told().text ==
+          "solve running, 210 moves deep. Saved as at an earlier pause or save point" + after);
+    runs[id].file = RunInFile::BeforeSolve;
+    CHECK(told().text ==
+          "solve running, 210 moves deep. Not saved: the file holds it as before Solve.");
+    // the file has the problem as no paused solve: the run began afresh
+    runs[id].file = RunInFile::AsFile;
+    CHECK(toldOf(p, changeBaseOf(d.puzzle(), ids.ids())).text ==
+          "solve running, 210 moves deep. Not saved: the file holds it as before Solve.");
     // a brick puzzle's solve has no depth to tell
     const Document cube = fixture(On::Cube);
     const Ids cubeIds(cube);
@@ -2099,7 +2165,7 @@ TEST_CASE("unsaved changes: the words of a search, by what is known of it", "[ap
     REQUIRE(list.entries.size() == 1);
     CHECK(list.entries[0].kind == ChangeKind::Search);
     CHECK(list.entries[0].severity == ChangeSeverity::Lost);
-    CHECK(list.entries[0].text == "solve running. Save pauses it at a save point and saves it.");
+    CHECK(list.entries[0].text == "solve running. Not saved: the file holds it as before Solve.");
   }
 
   SECTION("paused with nothing saved on disk") {

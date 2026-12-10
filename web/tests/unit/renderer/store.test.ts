@@ -305,10 +305,11 @@ describe('the store', () => {
     expect(f.calls.map((c) => [c.method, c.params])).toEqual([
       ['document.save', { path: '/p/x.xmpuzzle' }],
     ]);
-    f.answer('document.save', { revision: 2, path: '/p/x.xmpuzzle' });
+    f.answer('document.save', { revision: 2, path: '/p/x.xmpuzzle', solving: [] });
     await tick();
     f.answer('document.get', snapshot(2, ['s1', 's2']));
-    expect(await saving).toBe('/p/x.xmpuzzle');
+    // the file, and how each running problem was written (none ran)
+    expect(await saving).toEqual({ path: '/p/x.xmpuzzle', solving: [] });
   });
 
   it('sends the Play tab’s games before a merge’s undo or redo, and reloads them after', async () => {

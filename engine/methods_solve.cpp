@@ -3,6 +3,9 @@
 #include "convert.h"
 #include "engine.h"
 
+#include "shapelogic/model/sliding.h"
+#include "shapelogic/model/stacking.h"
+
 #include <optional>
 #include <utility>
 
@@ -78,6 +81,24 @@ Reply solveSavePoint(State& s, Params& p) {
   return Json::object();
 }
 
+// The pause at the end of the level a sliding run's search is making, or
+// that wish taken back: the search goes on and stops as the level ends,
+// saved, with nothing to search again (SolveSession::pauseAtLevelEnd).
+Reply solvePauseAtLevelEnd(State& s, Params& p) {
+  const app::Id problem = p.id("problem", IdKind::Problem);
+  const bool on = p.boolean("on");
+  SLE_CHECK(p.finish());
+  SLE_CHECK(s.document().problemIndex(problem));
+  // the puzzle's kind first: no run of another one could ever wait
+  const Puzzle& puzzle = s.document().puzzle();
+  if (!sliding::isSliding(puzzle) || stacking::isStacking(puzzle)) {
+    return coreError(Errc::Unsupported, "only a sliding search can pause at the end of its level");
+  }
+  SLE_CHECK(running(s, problem));
+  SLE_CHECK(s.document().solvePauseAtLevelEnd(problem, on));
+  return Json::object();
+}
+
 Reply solveAbort(State& s, Params& p) {
   const app::Id problem = p.id("problem", IdKind::Problem);
   SLE_CHECK(p.finish());
@@ -96,6 +117,8 @@ Reply solveStatus(State& s, Params& p) {
   const app::Id problem = p.id("problem", IdKind::Problem);
   SLE_CHECK(p.finish());
   app::Document& d = s.document();
+  // the state told is the progress's own: read apart, a run that paused
+  // between the two reads would be told paused with its running progress
   SLE_TRY(const SolveProgress progress, d.solveProgress(problem));
   SLE_TRY(const SolveStats stats, d.solveStats(problem));
   const std::optional<SolveFailure> failure = d.solveFailure(problem);
@@ -111,7 +134,7 @@ Reply solveStatus(State& s, Params& p) {
                      {"ms", saved->ms},
                      {"levelBytes", saved->levelBytes}};
   }
-  return Json{{"state", solveStateName(d.solveState(problem))},
+  return Json{{"state", solveStateName(progress.state)},
               {"progress", progressJson(progress)},
               {"stats", statsJson(stats)},
               {"failure", failure ? failureJson(*failure) : Json(nullptr)},
@@ -193,6 +216,7 @@ void addSolveMethods(MethodTable& t) {
   t["solve.continue"] = solveContinue;
   t["solve.pause"] = solvePause;
   t["solve.savePoint"] = solveSavePoint;
+  t["solve.pauseAtLevelEnd"] = solvePauseAtLevelEnd;
   t["solve.abort"] = solveAbort;
   t["solve.reset"] = solveReset;
   t["solve.status"] = solveStatus;

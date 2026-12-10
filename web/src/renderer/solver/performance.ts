@@ -24,7 +24,11 @@
 // estimated. A search that keeps only its newest moves says so, from which
 // move and whether as the relaxed puzzle (SlideStorage), and while a
 // switch to it writes the saved search's levels again, the row of the move
-// under way says which (slideRewrite). It goes
+// under way says which (slideRewrite). While a pause waits for the end of
+// the move under way (solve.pauseAtLevelEnd), a line under its row says it
+// pauses at its end; while the long search's switch waits for it (which
+// pauses there and carries the search on), that the search switches at
+// its end. It goes
 // when the solve is through and the solution shows.
 // DOM-free (HTML strings of numbers and fixed words, nothing to escape),
 // for the unit tests.
@@ -266,12 +270,60 @@ export function phaseTag(ph: SlidePhase): string {
 }
 
 /**
+ * What waits for the end of the move under way: a pause (Pause at End of
+ * Move, a close's), or the long search's switch, which pauses there and
+ * carries the search on in its new way.
+ */
+export type PendingEnd = 'pause' | 'switch';
+
+/** The Performance Analysis' word on the move under way's row while a pause waits for its end. */
+export const PENDING_ROW = 'pauses at its end';
+
+/** The same while the long search's switch waits for it. */
+export const SWITCH_ROW = 'switches at its end';
+
+/** What the line says on hover. */
+const PENDING_NOTE: Record<PendingEnd, string> = {
+  pause:
+    'A pause waits for the end of this move: the search stops there, saved, with nothing to search again. Press Pause to pause at once or to keep searching.',
+  switch:
+    'The long search’s switch waits for the end of this move: the search stops there, saved, with nothing to search again, and goes on in its new way from the next move. Press Pause to pause at once instead, dropping the switch.',
+};
+
+/**
+ * What the line under the move under way's row says while something waits
+ * for its end: "Pauses at its end", "The search switches at its end", or
+ * the half's search's.
+ */
+function pendingText(kind: PendingEnd, half = false): string {
+  const row = kind === 'switch' ? SWITCH_ROW : PENDING_ROW;
+  if (half) {
+    return `The half’s search ${row}`;
+  }
+  return kind === 'switch' ? `The search ${row}` : `${row.charAt(0).toUpperCase()}${row.slice(1)}`;
+}
+
+/** The same said of move `level` in the text before there are estimates. */
+function pendingSentence(kind: PendingEnd, level: number): string {
+  return kind === 'switch'
+    ? `The search switches at the end of move ${String(level)}.`
+    : `Move ${String(level)} ${PENDING_ROW}.`;
+}
+
+/** The line under the move under way's row while something waits for its end (`more`: the phase's line follows). */
+function pendingRow(kind: PendingEnd, text: string, more: boolean): string {
+  return `<tr class="slv-perf-pending${more ? ' more' : ''}" title="${PENDING_NOTE[kind]}"><td></td><td colspan="2">${text}</td></tr>`;
+}
+
+/**
  * The panel's contents (its heading included): the growth, and the table:
  * the move last searched, the move under way and every fifth move to come;
  * `paused` says the times from now count from when the solve is continued,
  * `elapsedMs` how long since the forecast came (while it runs),
  * `pickingUpMs` for how long the run has been taking its saved search up,
- * searching no move yet (null: it is not).
+ * searching no move yet (null: it is not), `pending` what waits for the
+ * end of the move under way (a pause, the long search's switch), if
+ * anything.
  */
 export function performanceHtml(
   f: SlideForecast,
@@ -282,6 +334,7 @@ export function performanceHtml(
   half: SlideHalf | null = null,
   rewrite: SlideRewrite | null = null,
   storage: SlideStorage | null = null,
+  pending: PendingEnd | false = false,
 ): string {
   const carried = storageNote(storage);
   // the moves searched before the times were kept (a paused solve opened
@@ -307,10 +360,13 @@ export function performanceHtml(
     if (half !== null) {
       // the ends met: no move runs, the path's halves are searched
       const part = phase === null ? '' : ` ${phaseText(phase, f.depth + 1, true)}`;
-      return `<b>Performance Analysis</b>${done}${carried}${notKept} ${halfText(half, f.depth)}${part}`;
+      const waits = pending === false ? '' : ` ${pendingText(pending, true)}.`;
+      return `<b>Performance Analysis</b>${done}${carried}${notKept} ${halfText(half, f.depth)}${part}${waits}`;
     }
     const part = phase === null ? '' : ` ${phaseText(phase, f.depth + 1)}`;
-    return `<b>Performance Analysis</b>${done}${carried}${notKept}${running}${part}${pickingUpMs === null ? '' : ` ${pickingUpText(pickingUpMs, rewrite)}`}${why}`;
+    const waits =
+      pending !== false && pickingUpMs === null ? ` ${pendingSentence(pending, f.depth + 1)}` : '';
+    return `<b>Performance Analysis</b>${done}${carried}${notKept}${running}${part}${waits}${pickingUpMs === null ? '' : ` ${pickingUpText(pickingUpMs, rewrite)}`}${why}`;
   }
   const growth = `Each move takes about ${f.growth.toFixed(2)}× as long as the one before.`;
   const from = paused ? 'Once continued' : 'Remaining';
@@ -323,22 +379,24 @@ export function performanceHtml(
   if (half !== null) {
     // The two ends met: the search goes no deeper, and makes its path of
     // two halves, each a search of its own; their time is no move's.
-    const now = `<tr class="slv-perf-now half${phase === null ? '' : ' phased'}" data-depth="${String(f.depth)}"><td></td><td colspan="2">${halfText(half, f.depth)}</td></tr>`;
+    const now = `<tr class="slv-perf-now half${phase === null ? '' : ' phased'}${pending === false ? '' : ' pending'}" data-depth="${String(f.depth)}"><td></td><td colspan="2">${halfText(half, f.depth)}</td></tr>`;
     const part =
-      phase === null
+      (pending === false ? '' : pendingRow(pending, pendingText(pending, true), phase !== null)) +
+      (phase === null
         ? ''
-        : `<tr class="slv-perf-phase" title="${PHASE_NOTE}"><td></td><td colspan="2">${phaseText(phase, f.depth + 1, true)}</td></tr>`;
+        : `<tr class="slv-perf-phase" title="${PHASE_NOTE}"><td></td><td colspan="2">${phaseText(phase, f.depth + 1, true)}</td></tr>`);
     return (
       `<b>Performance Analysis</b>${growth}${carried}${notKept}` +
       `<table class="slv-perf-t"><thead><tr><th title="How many moves deep">Move</th><th title="How long that one move took">Time</th><th title="How long until the search is that deep">${from}</th></tr></thead><tbody>${done}${now}${part}</tbody></table>`
     );
   }
   const [time, left] = liveCells(f, elapsedMs);
+  const waits = pending !== false && pickingUpMs === null;
   const now =
     pickingUpMs !== null
       ? `<tr class="slv-perf-now picking" data-depth="${String(f.depth + 1)}"><td>${String(f.depth + 1)}</td><td colspan="2">${pickingUpText(pickingUpMs, rewrite)}</td></tr>`
       : row(
-          `slv-perf-now${left.startsWith('−') ? ' over' : ''}${phase === null ? '' : ' phased'}`,
+          `slv-perf-now${left.startsWith('−') ? ' over' : ''}${phase === null ? '' : ' phased'}${waits ? ' pending' : ''}`,
           f.depth + 1,
           time,
           left,
@@ -346,9 +404,10 @@ export function performanceHtml(
   // the part of the move that visits nothing, under its row: why the
   // clock runs on with nothing else moving
   const part =
-    phase === null || pickingUpMs !== null
+    (waits ? pendingRow(pending, pendingText(pending), phase !== null) : '') +
+    (phase === null || pickingUpMs !== null
       ? ''
-      : `<tr class="slv-perf-phase" title="${PHASE_NOTE}"><td></td><td colspan="2">${phaseText(phase, f.depth + 1)}</td></tr>`;
+      : `<tr class="slv-perf-phase" title="${PHASE_NOTE}"><td></td><td colspan="2">${phaseText(phase, f.depth + 1)}</td></tr>`);
   // the move under way is on its own row: not again among every fifth
   const rows = f.estimates
     .filter((e) => e.depth > f.depth + 1)

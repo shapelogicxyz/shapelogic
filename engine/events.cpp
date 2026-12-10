@@ -19,7 +19,20 @@ std::string problemName(app::Id id) { return formatId(IdKind::Problem, id); }
 void pollSolve(State& s, app::Id id, unsigned int index, State::Watch& w,
                std::chrono::steady_clock::time_point now) {
   app::Document& d = s.document();
-  const SolveState state = d.solveState(id);
+  const bool due = now - w.progressAt >= kProgressEvery;
+  // The state and the progress told with it are one picture: a run that
+  // is due a progress tells the state that progress was taken in (a pause
+  // that came meanwhile is told now, not with the progress of a running
+  // search beside it). A state not active stays as it is until this
+  // thread moves it, so a progress read later at the end goes with it.
+  SolveState state = d.solveState(id);
+  std::optional<SolveProgress> progress;
+  if (isActive(state) && due) {
+    if (Result<SolveProgress> g = d.solveProgress(id)) {
+      state = g->state;
+      progress = std::move(*g);
+    }
+  }
   const bool changed = state != w.state || w.launched;
   const bool ended = changed && !isActive(state);
   w.launched = false;
@@ -59,13 +72,17 @@ void pollSolve(State& s, app::Id id, unsigned int index, State::Watch& w,
       }
     }
   }
-  const bool due = now - w.progressAt >= kProgressEvery;
-  if ((isActive(state) && due) || ended) {
-    if (const Result<SolveProgress> g = d.solveProgress(id)) {
-      s.out.notify("solve.progress", Json{{"problem", problemName(id)},
-                                          {"state", solveStateName(state)},
-                                          {"progress", progressJson(*g)}});
+  if (!progress && ended) {
+    if (Result<SolveProgress> g = d.solveProgress(id)) {
+      progress = std::move(*g);
     }
+  }
+  if (progress) {
+    s.out.notify("solve.progress", Json{{"problem", problemName(id)},
+                                        {"state", solveStateName(progress->state)},
+                                        {"progress", progressJson(*progress)}});
+  }
+  if ((isActive(state) && due) || ended) {
     w.progressAt = now;
   }
   if (w.preview && isActive(state) && due) {

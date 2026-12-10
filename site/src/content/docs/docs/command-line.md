@@ -810,8 +810,28 @@ freed: 899 bytes: the saved search in …/slide-53683fafed617268, which kept onl
 its newest 3 levels at each end`; with `--json`, `window`), and the JSON
 of the run has `fromWindow`, the window the saved search kept.
 
-Ctrl-C ends a `-d` sliding run at once: the level under way is lost, and
-the search goes on from its last save the next time.
+Ctrl-C in a `-d` sliding run stops the search at the end of the move under
+way, saved with nothing to search again, and says about how long that is
+and what stopping now would lose:
+
+```text
+Stopping at the end of move 39 (about 24 min left). Press Ctrl-C again to stop now: the 1 h 32 min of work on move 39 would be searched again.
+```
+
+A second Ctrl-C stops at once: the move under way is cut short, the search
+is saved at its last whole move, and that move is searched again the next
+time. A third quits at once, leaving the search as it was last saved. A
+search that can't wait for the end of a move (before its first move, or
+with no folder to save in) stops at the first Ctrl-C, and the second quits.
+Pressed while no start layout's search is running (before the first, or
+while the tool looks for the next start layout), Ctrl-C ends the search
+for start layouts there: no more are searched, those already searched are
+kept as they ended, and a second Ctrl-C quits. The end says how the search stopped and where it is saved ("the search is
+saved at move 39, with nothing to search again", or "…, its last whole
+move, and move 40 is searched again"); with `--json` the output has
+`"interrupted": "levelEnd"` or `"now"`. Run the same command again to carry
+the search on. (With `--save`, Ctrl-C in a sliding solve works as
+before.)
 
 `--slide-meeting-only` ends the search where the two ends meet: the tool
 says how many moves the goal is from the start, and prints no solution.

@@ -21,9 +21,12 @@
 .slv-perf-t tr.slv-perf-now td{color:var(--text);font-weight:600;padding-bottom:4px;border-bottom:1px solid var(--line2)}
 .slv-perf-t tr.slv-perf-now.over td:last-child{color:var(--danger)}
 .slv-perf-t tr.slv-perf-now+tr td{padding-top:4px}
-.slv-perf-t tr.slv-perf-now.phased td{border-bottom:0;padding-bottom:0}
+.slv-perf-t tr.slv-perf-now.phased td,.slv-perf-t tr.slv-perf-now.pending td{border-bottom:0;padding-bottom:0}
 .slv-perf-t tr.slv-perf-now.phased+tr.slv-perf-phase td{padding-top:0}
 .slv-perf-t tr.slv-perf-phase td{white-space:normal;color:var(--muted);padding-bottom:4px;border-bottom:1px solid var(--line2);cursor:help}
+.slv-perf-t tr.slv-perf-pending td{white-space:normal;color:var(--text);font-style:italic;padding-bottom:4px;border-bottom:1px solid var(--line2);cursor:help}
+.slv-perf-t tr.slv-perf-pending.more td{border-bottom:0;padding-bottom:0}
+.slv-perf-t tr.slv-perf-now.pending+tr.slv-perf-pending td,.slv-perf-t tr.slv-perf-pending+tr.slv-perf-phase td{padding-top:0}
 .slv-perf-t th:first-child,.slv-perf-t td:first-child{text-align:right;padding-right:14px;width:1%;white-space:nowrap}
 .splayer .msg{flex:1;font-size:calc(12.5px + var(--fs));color:var(--muted);display:flex;align-items:center;gap:10px}
 .splayer .msg .btn{flex:none}

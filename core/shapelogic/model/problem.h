@@ -512,6 +512,17 @@ class Problem {
   /// About the bytes the saved solutions, the assemblies to take apart and
   /// the other tilts' results hold, for the budget of the undo steps.
   [[nodiscard]] std::size_t solutionBytes() const;
+  /// removeAllSolutions(), and the problem as it stood given back: a copy
+  /// of everything else with the saved solutions, the assemblies to take
+  /// apart and the other tilts' results moved into it, never copied. What
+  /// a solve begun anew drops is kept whole so, for a save made while it
+  /// runs (SolveSession::saveCopy).
+  [[nodiscard]] Problem takeSolveOut();
+  /// Puts `list` in place of the saved solutions: solutions of this
+  /// problem's own, from another state of it (or copies of those), each
+  /// with the id and the disassembly stamp it has. No id is given, and
+  /// lastSolutionId() stays: the list of a save copy, put together again.
+  void setSavedSolutions(std::vector<Solution> list);
 
   /// Adds an assembly as a solution, numbered as the current assembly count.
   void addSolution(Assembly assm);
@@ -543,6 +554,8 @@ class Problem {
 
   /// Removes one saved solution.
   void removeSolution(unsigned int sol);
+  /// Removes one saved solution and gives it back, as it was.
+  [[nodiscard]] Solution takeSolution(unsigned int sol);
   /// Removes the saved solutions for which gone(index, solution) holds, in
   /// one pass over the list (removeSolution moves every later solution, so
   /// a loop of it is the square of the list); the others keep their order.

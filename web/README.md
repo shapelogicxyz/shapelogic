@@ -166,8 +166,9 @@ challenge-dev` serves it with live reload (the test challenge too,
   else `build/dev/engine/shapelogic_engine`, else the release one. A
   packaged app runs the copy in its resources and nothing else: it ignores
   `SHAPELOGIC_ENGINE`, `SHAPELOGIC_CALL_LOG`, `SHAPELOGIC_AUTOSAVE_SECONDS`,
-  `SHAPELOGIC_BACKGROUND` and electron-vite's `ELECTRON_RENDERER_URL`
-  (`src/main/security.ts`); only `SHAPELOGIC_USER_DATA` is taken (or, when
+  `SHAPELOGIC_PAUSE_ASK_SECONDS`, `SHAPELOGIC_BRIEF_SAVE_POINT_SECONDS`,
+  `SHAPELOGIC_LONG_SEARCH_SECONDS`, `SHAPELOGIC_BACKGROUND` and
+  electron-vite's `ELECTRON_RENDERER_URL` (`src/main/security.ts`); only `SHAPELOGIC_USER_DATA` is taken (or, when
   it is not set, its name up to v2.1, `BT_USER_DATA`). Either way the
   engine must say the app's version.
 
@@ -188,7 +189,12 @@ challenge-dev` serves it with live reload (the test challenge too,
   `state-store.ts`, `index.ts` (with `SHAPELOGIC_CALL_LOG=<file>` every call
   of the renderer is logged there with how it ended; the e2e tests read it;
   `SHAPELOGIC_AUTOSAVE_SECONDS=<n>` shortens the Solver's autosave from 20
-  minutes, for the e2e tests).
+  minutes, `SHAPELOGIC_PAUSE_ASK_SECONDS=<n>` the work a sliding move must
+  lose before Pause asks, from a minute,
+  `SHAPELOGIC_BRIEF_SAVE_POINT_SECONDS=<n>` how long a save point File ▸ Save
+  asks of an assembly run may take, from 3 minutes, and
+  `SHAPELOGIC_LONG_SEARCH_SECONDS=<n>` the Time used at which the notice of
+  a long sliding search comes, from 5 hours, for the e2e tests).
 - `src/preload/`: `window.sl` and `window.slApp`.
 - `src/renderer/`: `index.html` and `styles.css` (the mockup's body and
   stylesheet; a module's own rules sit beside it as `<module>.css`), `main.ts`, `engine-proxy.ts` (the client's interface over

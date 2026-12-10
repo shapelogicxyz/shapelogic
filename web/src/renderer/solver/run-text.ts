@@ -7,7 +7,15 @@
 // DOM-free, over `RunView`, a narrow read-only view of the workspace, so
 // that the unit tests can run it. From docs/mockup/index.html: `svTag`,
 // `svStatus` and renderSolverScene's message; the Details lines from the
-// original's mainwindow.cpp (`shortCount`, finishedActivity).
+// original's mainwindow.cpp (`shortCount`, finishedActivity). While a
+// pause waits for the end of a sliding move (solve.pauseAtLevelEnd), the
+// Activity and status lines say so, with the time left counted down and
+// the time into the move counted on between progress reports
+// (`progressAgeMs`, as the Performance Analysis counts its cells on); a
+// stop says what it does to the move under way by its phase
+// (move-end-text.ts' stopping lines, docs/PLAN_FINISHED/SLIDE-RESUME-PAUSE-PLAN.md);
+// an assembly run going to the save point a save asked for says so, never
+// "paused" (save-text.ts' savePointLine).
 
 import type {
   Methods,
@@ -35,6 +43,10 @@ import {
   storageText,
 } from './performance.ts';
 import type { SlideHalf, SlidePhase, SlideStorage } from './performance.ts';
+import { moveEndSolve, slideStopLine, waitingLine } from './move-end-text.ts';
+import { switchWaitLine } from './long-search.ts';
+import type { LongSwitch } from './long-search.ts';
+import { savePointLine } from './save-text.ts';
 import { solverLabel } from './settings.ts';
 import type { Family, SearchOptions } from './settings.ts';
 import { formatSpan } from './span.ts';
@@ -102,10 +114,28 @@ export interface RunView {
   readonly explorer: { readonly mode: unknown; tag(): string };
   readonly autosave: {
     carriesOn(problem: string): boolean;
-    worksOn(problem: string): boolean;
+    savesAt(problem: string): boolean;
   };
   stateOf(problem: string): SolveState;
   isAborting(problem: string): boolean;
+  /**
+   * A pause waits for the end of the move under way of a problem's run
+   * (solve.pauseAtLevelEnd), and is shown so: not once the run is stopping
+   * or being aborted.
+   */
+  pausePending(problem: string): boolean;
+  /**
+   * The switch of the long search's notice (long-search.ts) that waits for
+   * the end of the move of a problem's run, shown so; null with none.
+   */
+  switchPending(problem: string): LongSwitch | null;
+  /**
+   * Whether a switch of the long search's notice carries a problem's run on
+   * once it has paused: its stopping text says the search carries on.
+   */
+  switchCarriesOn(problem: string): boolean;
+  /** How long since the last progress of the problem shown came, in milliseconds (0 with none). */
+  readonly progressAgeMs: number;
   probChip(): string;
 }
 
@@ -237,18 +267,35 @@ export function counts(v: RunView): RunCounts {
   };
 }
 
-/** Whether the run shown is paused by a save that carries it on (not by Pause, not aborted). */
+/** Whether the run shown is stopped by a save that carries it on (not by Pause, not aborted). */
 export function savingFor(v: RunView, r: SolveRecord | null): boolean {
   if (r === null || !v.autosave.carriesOn(r.problem)) {
     return false;
   }
-  // a sliding search asked for a save point searches on to its level's
-  // end, and is shown searching until its run ends
-  if (r.phase === 'active' && isActive(r.state) && v.autosave.worksOn(r.problem)) {
-    return false;
-  }
   const g = r.progress;
   return g?.stage !== 'stopping' || g.stopKind !== 'abort';
+}
+
+/**
+ * Whether the run shown, stopping, is carried on after: by a save (`savingFor`) or by
+ * the long search's switch (its stopping text's carry-on words).
+ */
+function carriedOn(v: RunView, r: SolveRecord): boolean {
+  return savingFor(v, r) || v.switchCarriesOn(r.problem);
+}
+
+/**
+ * The Activity line of a run a save stops and carries on (`savingFor`):
+ * an assembly run on its way to the save point, as long as its progress
+ * estimates (and whether a save still waits to write there); at the save
+ * point, the save, or the carry-on that follows a save past its bound.
+ */
+function savingLine(v: RunView, r: SolveRecord): string {
+  const saving = v.autosave.savesAt(r.problem);
+  if (v.family === 'brick' && r.phase === 'active' && isActive(r.state)) {
+    return savePointLine(r.progress?.savePointMs ?? null, saving);
+  }
+  return saving ? 'Saving the search, then carrying on…' : 'Carrying the search on…';
 }
 
 /** The name of the solver the options choose, from the engine's list. */
@@ -269,14 +316,18 @@ export function activity(v: RunView): string {
   if (v.current !== null && v.isAborting(v.current)) {
     return 'Aborting the search…';
   }
-  // paused for a save (the crash recovery copy, File ▸ Save), to carry on
-  if (savingFor(v, r)) {
-    return 'Saving the search, then carrying on…';
+  // stopped for a save (the crash recovery copy, File ▸ Save), to carry on
+  if (r !== null && savingFor(v, r)) {
+    return savingLine(v, r);
   }
   if (r !== null && r.phase !== 'none' && r.progress !== null) {
     switch (r.progress.stage) {
       case 'stopping':
-        return r.progress.stopKind === 'abort' ? 'Aborting the search…' : 'Pausing the search…';
+        return r.progress.stopKind === 'abort'
+          ? 'Aborting the search…'
+          : v.switchCarriesOn(r.problem)
+            ? 'Pausing the search to switch it…'
+            : 'Pausing the search…';
       case 'paused':
         return 'Search paused';
       case 'done':
@@ -285,8 +336,24 @@ export function activity(v: RunView): string {
         return 'Search failed';
       case 'idle':
         break;
-      default:
+      default: {
+        const sw = v.sliding ? v.switchPending(r.problem) : null;
+        if (sw !== null) {
+          return switchWaitLine(
+            sw,
+            moveEndSolve(p?.name ?? '', v.family, r.progress),
+            v.progressAgeMs,
+          );
+        }
+        if (v.sliding && v.pausePending(r.problem)) {
+          return waitingLine(
+            'pause',
+            moveEndSolve(p?.name ?? '', v.family, r.progress),
+            v.progressAgeMs,
+          );
+        }
         return searchActive(solverName(v));
+      }
     }
   }
   // a run started whose first progress has not come yet
@@ -344,7 +411,7 @@ export function details(v: RunView): string {
       const rewrite = g.slideRewrite ?? null;
       if (v.sliding && rewrite !== null) {
         const rw = rewriteText(rewrite);
-        return stopping ? `${rw} ${stopDetails(g, v.family, savingFor(v, r))}` : rw;
+        return stopping ? `${rw} ${stopDetails(g, v.family, carriedOn(v, r), r.lastMove)}` : rw;
       }
       const what = v.stacking
         ? stackingDetails(g.panexSearch, g.searched, g.searchDepth, g.searchTraced)
@@ -362,10 +429,10 @@ export function details(v: RunView): string {
         .join(' ');
       if (part !== '') {
         return stopping
-          ? `${what} ${part} ${stopDetails(g, v.family, savingFor(v, r))}`
+          ? `${what} ${part} ${stopDetails(g, v.family, carriedOn(v, r), r.lastMove)}`
           : `${what} ${part}`;
       }
-      return stopping ? `${what} ${stopDetails(g, v.family, savingFor(v, r))}` : what;
+      return stopping ? `${what} ${stopDetails(g, v.family, carriedOn(v, r), r.lastMove)}` : what;
     }
     // preparing: the piece, and counts that move while one piece takes minutes
     if (g.stage === 'prepare' || g.stage === 'reduce') {
@@ -501,22 +568,29 @@ export function slidingDetails(
 
 /**
  * What a run asked to stop is doing, after its search's Details line: a
- * sliding search finishes the level under way (merging it cannot be cut
- * short), then, for a pause, writes its levels to disk for Continue, so
- * much of so much; a Panex search saves itself; an abort keeps nothing.
- * `carryOn`: the pause is a save's (the crash recovery copy, File ▸ Save),
- * which carries the solve on.
+ * sliding search cuts the move under way short in its expansion and while
+ * it waits to be merged into the arrangements already seen, finishes its
+ * last merge, or stops at its end (by the phase its last slideMove told:
+ * `last`, the solve record's lastMove, where the progress tells none, as
+ * while it saves), then, for a pause, writes its levels to disk for
+ * Continue, so much of so much; a Panex search saves itself; an abort
+ * keeps nothing. `carryOn`: the pause is a save's (the crash recovery
+ * copy, File ▸ Save), which carries the solve on.
  */
 export function stopDetails(
-  g: Pick<SolveProgress, 'stopKind' | 'slideStop' | 'panexSearch'>,
+  g: Pick<SolveProgress, 'stopKind' | 'slideStop' | 'panexSearch'> &
+    Partial<Pick<SolveProgress, 'slideMove' | 'slidePhase'>>,
   family: Family,
   carryOn = false,
+  last: Pick<SolveProgress, 'slideMove' | 'slidePhase'> | null = null,
 ): string {
   const s = g.slideStop;
+  const sliding = family === 'sliding';
+  // the move as the progress tells it, else as it was last told
+  const told = g.slideMove ?? null;
+  const moved = told !== null ? { slideMove: told, slidePhase: g.slidePhase ?? null } : last;
   if (g.stopKind === 'abort') {
-    return s !== null
-      ? 'Aborting: finishing the level under way; nothing is saved.'
-      : 'Aborting: waiting for the search to stop.';
+    return sliding ? slideStopLine('abort', moved) : 'Aborting: waiting for the search to stop.';
   }
   if (s?.saving === true) {
     const written = `${sizeText(s.doneBytes)} of ${sizeText(s.totalBytes)} written`;
@@ -524,10 +598,8 @@ export function stopDetails(
       ? `Saving the search to disk, ${written}; then it carries on.`
       : `Pausing: saving the search to disk for Continue, ${written}.`;
   }
-  if (s !== null) {
-    return carryOn
-      ? 'Finishing the level under way, which can’t be cut short; then the search is saved to disk and carries on.'
-      : 'Pausing: finishing the level under way, which can’t be cut short; then the search is saved to disk for Continue.';
+  if (sliding) {
+    return slideStopLine(carryOn ? 'carryOn' : 'pause', moved);
   }
   if (family === 'stacking' && g.panexSearch) {
     return carryOn

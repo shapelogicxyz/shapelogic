@@ -166,6 +166,11 @@ changes you haven't saved. Hover over the ● to see the first few of them.
 Click it, or press `Tab` until it is selected and press `Enter`, for the
 whole list, with **Save** beside **Close**.
 
+If a solve is running when you close the window, quit, open another
+puzzle or start a new one, ShapeLogic first says so and asks whether to go
+on (see [Closing with a solve
+running](/docs/solver-tab/#closing-with-a-solve-running)).
+
 Before you close the window, open another puzzle, or start a new one,
 ShapeLogic asks whether to save (**Save**, **Don't Save** or **Cancel**)
 and lists what changed since the last save, in three groups:
@@ -177,7 +182,11 @@ and lists what changed since the last save, in three groups:
 - **Searches**: a solve that is running, or a sliding or stacking search
   paused in the cache folder. Each line says whether the saved file carries
   the search on, and which choice leaves it with nothing to carry it on
-  (see [Run](/docs/solver-tab/#run)).
+  (see [Run](/docs/solver-tab/#run)). Saving never pauses a solve, so a
+  running solve's line says what the saved file holds of it, such as
+  "Saved as of move 179; what it finds after that is not in the file." or
+  "Not saved: the file holds it as before Solve." (see [Saving during a
+  solve](/docs/solver-tab/#saving-during-a-solve)).
 - **Changes**: shapes, problems, colors and notes you edited, and what
   **Save** takes out of the file, such as solutions you deleted.
 
@@ -216,8 +225,12 @@ file on disk. Open the file again in that window to make it the owner.
 **Threads** and **Search memory** settings, so two large solves running at
 once share the computer's cores and memory.
 
-When you quit with unsaved changes in several windows, ShapeLogic asks about
-each window in turn. **Cancel** in any of them stops the quit.
+When you quit with unsaved changes or solves running in several windows,
+ShapeLogic asks about each window in turn. A window you tell to quit at the
+end of the move waits on its own while the quit goes on to the next; the
+app quits when the last window has closed. **Cancel** in any of them stops
+the quit there: the windows already closed stay closed, and those waiting
+still close when their moves end.
 
 ## Next
 

@@ -847,6 +847,23 @@ void Problem::copySolutionsFrom(const Problem& from) {
   otherTilts_ = from.otherTilts_;
 }
 
+Problem Problem::takeSolveOut() {
+  Problem was = copyWithoutSolutions();
+  was.solutions_ = std::move(solutions_);
+  was.pending_ = std::move(pending_);
+  was.otherTilts_ = std::move(otherTilts_);
+  // (moved from: emptied and counted as any drop of the list)
+  removeAllSolutions();
+  return was;
+}
+
+void Problem::setSavedSolutions(std::vector<Solution> list) {
+  solutions_ = std::move(list);
+  sortedBy_ = -1;
+  sortedUpTo_ = 0;
+  touchSolutions();
+}
+
 std::size_t Problem::solutionBytes() const {
   std::size_t bytes = 0;
   for (const Solution& s : solutions_) {
@@ -944,6 +961,13 @@ void Problem::removeSolution(unsigned int sol) {
   if (sol < sortedUpTo_) {
     sortedUpTo_--;
   }
+}
+
+Solution Problem::takeSolution(unsigned int sol) {
+  SL_ASSERT(sol < solutions_.size());
+  Solution taken = std::move(solutions_[sol]);
+  removeSolution(sol);
+  return taken;
 }
 
 std::size_t Problem::removeSolutionsIf(

@@ -4,7 +4,7 @@
 // a run waited for by its end (the card's data-phase none, its end's
 // revision shown), the rows the list draws, the engine's own answers
 // (solution.page, playback.poses with its frame, shapelogic_cli --json), a box of
-// dominoes made through the bridge.
+// dominoes made through the bridge, a Panex swap's file.
 
 import { execFileSync } from 'node:child_process';
 import { resolve } from 'node:path';
@@ -259,4 +259,32 @@ export async function confirm(page: Page, title: RegExp, ok: boolean): Promise<v
   await expect(d.locator('h3')).toHaveText(title);
   await d.locator(`[data-x="${ok ? 'ok' : 'cancel'}"]`).click();
   await expect(d).toHaveCount(0);
+}
+
+/** A Panex swap of two towers of n discs, as a puzzle file's text (the corpus's stack_panex_swap_<n>, as the contract suite makes it). */
+export function panexSwap(n: number): string {
+  const disc = (size: number): string => {
+    const d = 2 * size + 1;
+    const half = Math.floor((d * d) / 2);
+    return `  <voxel x="${String(d)}" y="${String(d)}" z="1" hx="${String(size)}" hy="${String(size)}" diskSize="${String(size)}" type="0">${'#'.repeat(half)}_${'#'.repeat(half)}</voxel>\n`;
+  };
+  const tower = Array.from({ length: n }, (_, i) => disc(n - i)).join('');
+  const parts = Array.from(
+    { length: 2 * n },
+    (_, i) => `    <shape id="${String(i)}" count="1"/>\n`,
+  ).join('');
+  const left = Array.from({ length: n }, (_, i) => `${String(i)}:0`).join(',');
+  const right = Array.from({ length: n }, (_, i) => `${String(n + i)}:0`).join(',');
+  return (
+    '<?xml version="1.0"?>\n<puzzle version="2">\n <gridType type="6"/>\n <colors/>\n' +
+    ` <shapes>\n${tower}${tower} </shapes>\n <rodSets>\n` +
+    `  <rodSet rods="3" grow="0" height="${String(n)}" sizeMatters="0" distanceMatters="0" moveOver="0" panex="1"/>\n </rodSets>\n <problems>\n  <problem state="0">\n` +
+    `   <shapes>\n${parts}   </shapes>\n   <result id="4294967295"/>\n` +
+    '   <stacking rodSet="0">\n    <start>\n' +
+    `     <rod pieces="${left}"/>\n     <rod/>\n     <rod pieces="${right}"/>\n` +
+    '    </start>\n    <goal>\n' +
+    `     <rod pieces="${right}"/>\n     <rod/>\n     <rod pieces="${left}"/>\n` +
+    '    </goal>\n   </stacking>\n   <bitmap/>\n  </problem>\n </problems>\n' +
+    ' <comment/>\n</puzzle>\n'
+  );
 }

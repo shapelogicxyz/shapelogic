@@ -67,9 +67,13 @@ function view(o: Partial<Mutable<RunView>> = {}): RunView {
     pager: null,
     player: { row: null },
     explorer: { mode: null, tag: () => '' },
-    autosave: { carriesOn: () => false, worksOn: () => false },
+    autosave: { carriesOn: () => false, savesAt: () => false },
     stateOf: () => 'idle',
     isAborting: () => false,
+    pausePending: () => false,
+    switchPending: () => null,
+    switchCarriesOn: () => false,
+    progressAgeMs: 0,
     probChip: () => 'background:#123',
     ...o,
   };
@@ -122,12 +126,44 @@ describe('run-text', () => {
 
   it('says a save that carries the run on', () => {
     const r = running({ stage: 'stopping', stopKind: 'pause' });
-    const v = view({ record: r, autosave: { carriesOn: () => true, worksOn: () => false } });
+    const v = view({ record: r, autosave: { carriesOn: () => true, savesAt: () => true } });
     expect(savingFor(v, r)).toBe(true);
-    expect(activity(v)).toBe('Saving the search, then carrying on…');
+    // an assembly run on its way to the save point: never "paused"
+    expect(activity(v)).toBe('Saving: stopping the solve at a save point (take-aparts finishing)…');
     // an abort is no save
     const a = running({ stage: 'stopping', stopKind: 'abort' });
     expect(savingFor(view({ autosave: v.autosave }), a)).toBe(false);
+  });
+
+  it('says how long an assembly run takes to reach the save point a save asked for', () => {
+    const at = (savePointMs: number | null, savesAt = true): string =>
+      activity(
+        view({
+          record: running({ stage: 'disassemble', savePointMs }),
+          autosave: { carriesOn: () => true, savesAt: () => savesAt },
+        }),
+      );
+    expect(at(38_200)).toBe(
+      'Saving: stopping the solve at a save point (take-aparts finishing, at most about 40 s)…',
+    );
+    expect(at(0)).toBe('Saving: stopping the solve at a save point…');
+    // the save written without it (past the bound): the run is carried on there
+    expect(at(95_000, false)).toBe(
+      'Stopping the solve at a save point (take-aparts finishing, at most about 2 min), then carrying it on…',
+    );
+    // at the save point: the save, then the run carried on
+    const paused = {
+      ...running({ stage: 'paused', atSavePoint: true }),
+      phase: 'none',
+      state: 'paused',
+    };
+    const v = (savesAt: boolean): RunView =>
+      view({
+        record: paused as unknown as SolveRecord,
+        autosave: { carriesOn: () => true, savesAt: () => savesAt },
+      });
+    expect(activity(v(true))).toBe('Saving the search, then carrying on…');
+    expect(activity(v(false))).toBe('Carrying the search on…');
   });
 
   it('counts a run from its progress, else the problem', () => {
@@ -293,6 +329,157 @@ describe('run-text', () => {
     );
     // not sliding: nothing of it
     expect(statusLine(view({ slideStorage: storage }))).not.toContain('newest');
+  });
+
+  it('says, while a pause waits for the end of the move, how long the move has left, counted on', () => {
+    const MIN = 60_000;
+    const move = {
+      level: 179,
+      made: false,
+      runningMs: 94 * MIN,
+      cut: true,
+      lostMs: 94 * MIN,
+      leftMs: 24 * MIN,
+      leftFrom: 'progress' as const,
+      done: 500,
+      total: 1000,
+      part: 1,
+      parts: 1,
+    };
+    const record = running({
+      stage: 'search',
+      searched: 5_000,
+      searchDepth: 178,
+      slidePhase: null,
+      slideHalf: null,
+      slideParts: null,
+      slideWindowEdge: null,
+      slideMove: move,
+      slideCanWait: true,
+      slidePauseAtEnd: true,
+    });
+    const waiting = { sliding: true, family: 'sliding' as const, record, pausePending: () => true };
+    const v = view(waiting);
+    expect(activity(v)).toBe(
+      'Pausing at the end of move 179: about 24 min left (1 h 34 min into the move)',
+    );
+    expect(statusLine(v)).toContain(
+      'Activity: Pausing at the end of move 179: about 24 min left (1 h 34 min into the move)',
+    );
+    // counted on between progress reports
+    expect(activity(view({ ...waiting, progressAgeMs: 2 * MIN }))).toBe(
+      'Pausing at the end of move 179: about 22 min left (1 h 36 min into the move)',
+    );
+    // the time left unknown
+    const unknown = running({
+      ...record.progress,
+      slideMove: { ...move, leftMs: null, leftFrom: null },
+    });
+    expect(activity(view({ ...waiting, record: unknown }))).toBe(
+      'Pausing at the end of move 179 (1 h 34 min into the move); how long it has left is not known yet.',
+    );
+    // no pause waiting (or not shown so: stopping, aborting): as before
+    expect(activity(view({ ...waiting, pausePending: () => false }))).toMatch(/^Search active/);
+    // the Details line is the search's, as ever
+    expect(details(v)).toBe('178 moves deep. Scanned 5,000 arrangements.');
+    // a switch of the long search's notice waiting for the end of the move
+    const switching = { ...waiting, switchPending: () => 'lessDisk' as const };
+    expect(activity(view(switching))).toBe(
+      'Switching to Use Less Disk (keeping only the newest moves) at the end of move 179: about 24 min left (1 h 34 min into the move)',
+    );
+    expect(statusLine(view(switching))).toContain(
+      'Activity: Switching to Use Less Disk (keeping only the newest moves) at the end of move 179',
+    );
+    expect(activity(view({ ...switching, switchPending: () => 'relaxed' as const }))).toMatch(
+      /^Switching to Continue as Relaxed \(the relaxed puzzle, keeping only the newest moves\) at the end of move 179: about 24 min left/,
+    );
+  });
+
+  it('says what a stop does to the move under way, by its phase, from the move last told', () => {
+    const move = {
+      level: 179,
+      made: false,
+      runningMs: 60_000,
+      cut: true,
+      lostMs: 60_000,
+      leftMs: null,
+      leftFrom: null,
+      done: 0,
+      total: 0,
+      part: 1,
+      parts: 1,
+    };
+    const stopping = {
+      stage: 'stopping' as const,
+      stopKind: 'pause' as const,
+      searched: 5_000,
+      searchDepth: 178,
+      slidePhase: null,
+      slideHalf: null,
+      slideParts: null,
+      slideWindowEdge: null,
+      slideStop: { saving: false, doneBytes: 0, totalBytes: 0 },
+      slideMove: null,
+    };
+    const v = (lastMove: Partial<SolveProgress> | null, o: Partial<SolveProgress> = {}): RunView =>
+      view({
+        sliding: true,
+        family: 'sliding',
+        record: { ...running({ ...stopping, ...o }), lastMove } as SolveRecord,
+      });
+    // the progress tells no move while it stops: the last one told
+    expect(details(v({ slideMove: move, slidePhase: null }))).toBe(
+      '178 moves deep. Scanned 5,000 arrangements. Pausing: move 179 is cut short (searched again at Continue); then the search is saved to disk for Continue.',
+    );
+    expect(details(v({ slideMove: { ...move, cut: false }, slidePhase: null }))).toContain(
+      'Pausing: finishing move 179’s last merge, which can’t be cut short; then',
+    );
+    expect(
+      details(v({ slideMove: { ...move, made: true, part: 0, cut: false }, slidePhase: null })),
+    ).toContain('Pausing at the end of move 179; then the search is saved to disk for Continue.');
+    // none told: the move is not named, and nothing says it can't be cut short
+    const none = details(v(null));
+    expect(none).toContain('Pausing: waiting for the search to stop; then');
+    expect(none).not.toContain('can’t be cut short');
+    // the progress's own move first
+    expect(details(v(null, { slideMove: move }))).toContain('move 179 is cut short');
+    // an abort keeps nothing
+    expect(details(v({ slideMove: move, slidePhase: null }, { stopKind: 'abort' }))).toContain(
+      'Aborting: move 179 is cut short; nothing is saved.',
+    );
+    // stopping for the long search's switch: the search carries on after
+    const switched = (lastMove: Partial<SolveProgress>): RunView =>
+      view({
+        sliding: true,
+        family: 'sliding',
+        record: { ...running(stopping), lastMove } as SolveRecord,
+        switchCarriesOn: () => true,
+      });
+    const atEnd = switched({
+      slideMove: { ...move, made: true, part: 0, cut: false },
+      slidePhase: null,
+    });
+    expect(activity(atEnd)).toBe('Pausing the search to switch it…');
+    expect(details(atEnd)).toContain(
+      'At the end of move 179; then the search is saved to disk and carries on.',
+    );
+    expect(details(switched({ slideMove: move, slidePhase: null }))).toContain(
+      'Move 179 is cut short (searched again as the search carries on); then the search is saved to disk and carries on.',
+    );
+    // an abort meanwhile is an abort
+    expect(
+      details(
+        view({
+          sliding: true,
+          family: 'sliding',
+          record: {
+            ...running({ ...stopping, stopKind: 'abort' }),
+            lastMove: { slideMove: move, slidePhase: null },
+          } as SolveRecord,
+          switchCarriesOn: () => true,
+        }),
+      ),
+    ).toContain('Aborting: move 179 is cut short; nothing is saved.');
   });
 
   it('draws the tag and the empty scene', () => {

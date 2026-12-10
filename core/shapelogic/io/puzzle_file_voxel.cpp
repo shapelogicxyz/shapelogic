@@ -306,7 +306,8 @@ std::unique_ptr<Voxel> readVoxel(const XmlElement& e, GridType gt) {
   return v;
 }
 
-void writeVoxel(XmlWriter& xml, const Voxel& v, bool whole, bool identity) {
+void writeVoxel(XmlWriter& xml, const Voxel& v, bool whole, bool identity,
+                const std::vector<std::uint64_t>* history) {
   xml.newTag("voxel");
 
   xml.newAttrib("x", v.getX());
@@ -343,8 +344,9 @@ void writeVoxel(XmlWriter& xml, const Voxel& v, bool whole, bool identity) {
     if (v.getUid() != 0) {
       xml.newAttrib("uid", uidText(v.getUid()));
     }
-    if (!v.getHistory().empty()) {
-      xml.newAttrib("was", historyText(v.getHistory()));
+    const std::vector<std::uint64_t>& was = history != nullptr ? *history : v.getHistory();
+    if (!was.empty()) {
+      xml.newAttrib("was", historyText(was));
     }
   }
 

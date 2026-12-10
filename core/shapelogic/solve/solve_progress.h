@@ -13,10 +13,12 @@
 #include "shapelogic/base/solve_state.h"
 #include "shapelogic/solve/disassembler.h"
 #include "shapelogic/solve/prepare_progress.h"
+#include "shapelogic/solve/slide_forecast.h"
 #include "shapelogic/solve/slide_phase.h"
 #include "shapelogic/solve/solver_type.h"
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -38,8 +40,60 @@ enum class SolveStage : std::uint8_t {
   Other,
 };
 
+/// The move a sliding run's slide search has under way, has just made or
+/// is about to make: what a pause now would lose of it, and how long it has
+/// left (SolveProgress::slideMove; the Solver's Pause question). Worked out
+/// by sliding::slideMoveEstimate from what the level search tells
+/// (sliding::SlideMoveTell).
+struct SlideMove {
+  /// The move: the one under way; between two moves (part 0) the one just
+  /// made (`made`) until the search has gone past its end, then the one to
+  /// come. So a pause wished for the end of the level
+  /// (SolveSession::pauseAtLevelEnd) is taken at the end of this move,
+  /// whenever it is asked.
+  std::uint64_t level = 0;
+  /// Between two moves: move `level` is made and whole, and the search is
+  /// at its end, not past it (it saves itself, writes sets to the disk,
+  /// waits for its offload folder; then it looks whether to stop there).
+  /// False while a move is under way, and once the search goes on to the
+  /// next.
+  bool made = false;
+  /// How long the move has run: since it began, 0 between two moves. The
+  /// move's own work: what the search does between two moves (its saves,
+  /// the sets written, the wait for the offload folder) is in no move's
+  /// (SolveProgress::slideLevelRunningMs counts from the end of the move
+  /// before, as the moves' times kept with the problem do).
+  std::uint64_t runningMs = 0;
+  /// Whether a pause now cuts the move short, to be searched again: not
+  /// between two moves, and not once every block of the move's last pass is
+  /// taken and the merge into the visited sets beside it is whole (only
+  /// its last merge is left).
+  bool cut = false;
+  /// The work a pause now throws away: runningMs when it cuts, else 0.
+  std::uint64_t lostMs = 0;
+  /// The time to the move's end, when the engine can tell, and what it was
+  /// worked out from (None with none). The save after the move is not
+  /// counted. Never 0, and never told between two moves.
+  std::optional<std::uint64_t> leftMs;
+  sliding::SlideLeftFrom leftFrom = sliding::SlideLeftFrom::None;
+  /// The arrangements of the level the pass under way has expanded, of the
+  /// level's; both 0 between two moves.
+  std::uint64_t done = 0;
+  std::uint64_t total = 0;
+  /// The pass under way, from 1, of how many the level is made in (1 of 1:
+  /// made at once); both 0 between two moves.
+  unsigned int part = 0;
+  unsigned int parts = 0;
+  /// As SolveProgress::slideCanWait and slidePauseAtEnd.
+  bool canWait = false;
+  bool pauseAtEnd = false;
+};
+
 /// A picture of a solve (solveProgress_c).
 struct SolveProgress {
+  /// The solve's state when the picture was taken: the one every other
+  /// field goes with (the session's own state may have moved on since).
+  SolveState state = SolveState::Idle;
   SolveStage stage = SolveStage::Idle;
   /// Milliseconds since this run started.
   std::uint64_t elapsedMs = 0;
@@ -158,8 +212,26 @@ struct SolveProgress {
   /// sliding::SlideFreed::window); 0 where it kept every level.
   unsigned int slideFreedWindow = 0;
   bool panexSearch = false;
+  /// A sliding run: whether a pause could wait for the end of the level
+  /// its slide search is making (SolveSession::canWaitAtLevelEnd), and
+  /// whether one is asked for (SolveSession::pauseAtLevelEnd): the search
+  /// goes on, and pauses at the level's end with nothing to search again.
+  /// slidePauseAtEnd stays on while the run then stops there (stage
+  /// Stopping, pausing); it is off once the pause is taken back, and with
+  /// no run active. A search that already stops at a level's end for a
+  /// save point and saves itself is told as searching and able to wait
+  /// until it has come back: a pause asked for then is kept, and is that
+  /// stop's as the search comes back.
+  bool slideCanWait = false;
+  bool slidePauseAtEnd = false;
+  /// A sliding run whose slide search is making levels (not while it takes
+  /// a saved search up, nor in the halves of a path, whose moves are not
+  /// timed): the move under way. None otherwise.
+  std::optional<SlideMove> slideMove;
   /// Stage Stopping: the stop is a pause (the solve is kept, to be
-  /// continued), not an abort.
+  /// continued), not an abort. A sliding run pausing at the end of its
+  /// level as asked (slidePauseAtEnd) is in that stage from the level's end
+  /// on, while its search saves itself.
   bool pausing = false;
   /// Stage Stopping with a slide search under way (slideStopping): until
   /// stopSaving it finishes the step it has under way (the level being
@@ -172,9 +244,24 @@ struct SolveProgress {
   /// Stage Paused: the run paused at the save point it was asked for
   /// (SolveSession::pauseAtSavePoint) and for no other reason, so whoever
   /// asked saves and carries it on. False when it paused for anything
-  /// else meanwhile (a pause, a slide search out of disk), which the user
-  /// is to see.
+  /// else meanwhile (a pause, a slide search out of disk, a pause wished
+  /// for the end of a level: pausedAtLevelEnd), which the user is to see.
   bool atSavePoint = false;
+  /// Stage Paused: the sliding run paused at the end of the level its
+  /// search was making, as SolveSession::pauseAtLevelEnd asked, and for no
+  /// other reason: nothing is searched again when it is carried on.
+  /// atSavePoint is false then, so that nobody who asked for a save point
+  /// meanwhile carries on a solve the user paused. So it is of a run that
+  /// a save point stopped while the pause was still wished for: asked for
+  /// as the search already stopped at a level's end for the save point, or
+  /// waiting for the next start's search, which the save point did not let
+  /// begin (the run paused between two starts). False when it paused for
+  /// anything else (a pause or an abort asked for as well, a slide search
+  /// out of disk), and where the search could not save itself as it
+  /// stopped at the level's end (it is searched again from the first move,
+  /// or from the last save made while it ran; atSavePoint is false too,
+  /// the pause being the user's).
+  bool pausedAtLevelEnd = false;
 
   /// Taking apart: is it wanted, how many done, how many found and not
   /// done, by how many workers.
@@ -184,6 +271,21 @@ struct SolveProgress {
   unsigned int disasmWorkers = 0;
   /// The take-aparts under way, the longest running first.
   std::vector<DisassemblyProgress> running;
+  /// An assembly run (classic, Crowell; a sliding puzzle's run that does
+  /// not search its starts too) assembling or taking apart: about how long
+  /// a save point asked now (SolveSession::pauseAtSavePoint) would take to
+  /// be reached. The assembly search stops at once and what it handed over
+  /// is taken apart: each take-apart under way at the mean time of those
+  /// finished in the solve's runs since Solve less the time it has run, but
+  /// at least as long again as it has run, and each waiting at the mean, on
+  /// the workers there are (drainEstimateMs). 0 with none under way or
+  /// waiting, and for a run that takes nothing apart. None while fewer than
+  /// kTimedTakeAparts have finished in the solve's runs and some are under
+  /// way or waiting, while it prepares or is stopping, on a sliding run
+  /// that searches its starts and a stacking run, and with no run active.
+  /// What a save's brief save point is judged by (kBriefSavePointMs,
+  /// SaveCopy::NoSavePoint).
+  std::optional<std::uint64_t> savePointMs;
 
   /// The whole solve, 0..1; it does not go back during a run. An estimate
   /// while the assembly search runs. When all that is left is take-aparts

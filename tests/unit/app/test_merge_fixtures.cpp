@@ -65,7 +65,7 @@ void solve(Document& d, Id problem) {
 
 void write(Document& d, const std::string& name) {
   std::filesystem::create_directories(kFolder);
-  const Result<void> saved = d.save(kFolder / name);
+  const auto saved = d.save(kFolder / name);
   INFO((saved ? std::string() : saved.error().message));
   REQUIRE(saved.has_value());
 }

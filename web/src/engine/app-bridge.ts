@@ -42,8 +42,12 @@ export type AppCommand =
   | { cmd: 'exportVector' }
   | { cmd: 'exportStl' }
   | { cmd: 'exportGlb' }
-  /** The window is closing (its button, Ctrl+W, quit): ask about unsaved changes, then `closeWindow`. */
-  | { cmd: 'close' }
+  /**
+   * The window is closing (its button, Ctrl+W, quit: `quit`, so the
+   * question says Quit): ask about running solves and unsaved changes,
+   * then `closeWindow`.
+   */
+  | { cmd: 'close'; quit?: boolean }
   | { cmd: 'undo' }
   | { cmd: 'redo' }
   | { cmd: 'toShapes' }
@@ -604,6 +608,7 @@ export interface AppChannels {
   'sl:close-window': { kind: 'send'; args: [] };
   'sl:close-taken': { kind: 'send'; args: [] };
   'sl:close-canceled': { kind: 'send'; args: [] };
+  'sl:close-waits': { kind: 'send'; args: [] };
   'sl:engine-ready': { kind: 'send'; args: [] };
   'sl:engine-retry': { kind: 'send'; args: [] };
   'sl:command-held': { kind: 'send'; args: [command: AppCommandName, dropped: boolean] };
@@ -699,6 +704,7 @@ export const APP_CHANNELS = {
   'sl:close-window': 'send',
   'sl:close-taken': 'send',
   'sl:close-canceled': 'send',
+  'sl:close-waits': 'send',
   'sl:engine-ready': 'send',
   'sl:engine-retry': 'send',
   'sl:command-held': 'send',
@@ -906,6 +912,12 @@ export interface SlApp {
   closeTaken(): void;
   /** The question about unsaved changes was answered Cancel: a quit waiting on the window is given up. */
   closeCanceled(): void;
+  /**
+   * The window's close waits for the end of a sliding move (Close at End of
+   * Move): its close stays taken (no native question), and a quit goes on to
+   * the next window; closeWindow or closeCanceled ends it.
+   */
+  closeWaits(): void;
 }
 
 /**
@@ -978,6 +990,8 @@ export function isAppCommand(v: unknown): v is AppCommand {
       return typeof c.path === 'string' && c.path !== '';
     case 'colorView':
       return typeof c.on === 'boolean';
+    case 'close':
+      return c.quit === undefined || typeof c.quit === 'boolean';
     case 'style':
       return isMeshStyle(c.style);
     case 'theme':
