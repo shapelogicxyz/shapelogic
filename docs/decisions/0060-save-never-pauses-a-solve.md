@@ -197,7 +197,8 @@ under way, then writes the file, so it holds each solve where it stopped.
 A save behind an assembly run with no brief save point held it as at its
 last save point or not at all, and the close then threw the run's position
 away with the engine (Audit S's finding 5). Only that Save pauses: the
-puzzle is being closed.
+puzzle is being closed. If it fails, the close is given up and the solves
+it paused go on (decision 0059, Audit B's finding 1).
 
 ## Consequences
 - Decision 0034's last paragraph no longer holds: a save the user asks for

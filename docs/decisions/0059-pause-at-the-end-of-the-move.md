@@ -2,7 +2,7 @@
 
 **Status:** accepted (2026-12-09); built by the stages of
 `docs/PLAN_REVIEW/SLIDE-RESUME-PAUSE-PLAN.md` (1 to 3, 5 and 6, Audit A's
-fixes). Builds on decision
+and Audit B's fixes). Builds on decision
 0034 (the slide search's save point, which the pause at the end of the
 move is), 0030 (the moves' times and the forecast, which the estimate of
 the time left goes on from), 0004 (no token is reset) and 0024 (the crash
@@ -256,24 +256,47 @@ follows a Close answer at once, and its answer is kept. A Save there asks
 the Save As path first where there is none, then pauses every run
 (`Workspace.pauseAll`) and saves, so the file holds each solve where it
 stopped (decision 0060). Don't Save closes; Cancel cancels the close.
+After Close Now and the short form's Close nothing is paused before that
+question is answered, so its Cancel costs nothing.
+
+**A close's Save that fails gives the close up** (Audit B's finding 1: the
+solves stayed paused, a waiting switch was dropped, and nothing said so).
+The window stays open, the solves the close paused go on
+(`solve.continue`: a run waited for once it has paused at its move's end,
+and only if it did), and a switch the close held carries its search on. A
+run the user had paused, or asked to pause at the end of its move, before
+the close stays as the user left it. The error says so after its own
+words, with the move a pause cut ("Save: could not open … for writing:
+Permission denied (errno 13). The window stays open, and the solve goes
+on; move 52 was cut short and is searched again."). A save written but not
+for good (the Play tab's last moves, or a change, after it) gives the
+close up the same way.
 
 **Close at End of Move.** Each sliding run worth waiting for that can wait
-is asked to pause at the end of its move (`solve.pauseAtLevelEnd`), every
-other run is paused at once, and a banner over the stage gives a line per
-solve ("Closing when move 179 ends: about 24 min left (1 h 34 min into the
-move)", counted on each second; once the move is done, "Closing: move 179
-is done, and the search is being saved.") with **Close Now** and **Don't
-Close**. When every run waited for has ended (paused at its move's end, or
-otherwise: finished, a disk stop, a failure, an Abort), the kept answer is
-carried out: Save writes the file then, one move further (a failed save
-keeps the window open, says why and ends the close); Don't Save closes.
+is asked to pause at the end of its move (`solve.pauseAtLevelEnd`) as soon
+as the answer is given, before the unsaved-changes question, so that the
+move named cannot end while that is answered (Audit B's finding 4: the
+close then waited a whole move more). Every other run is paused at once
+only once that question (and Save As's path) is answered; Cancel there
+takes the waits back (`on: false`) and ends the close. Then a banner over
+the stage gives a line per solve ("Closing when move 179 ends: about 24
+min left (1 h 34 min into the move)", counted on each second; once the
+move is done, "Closing: move 179 is done, and the search is being saved.")
+with **Close Now** and **Don't Close**. When every run waited for has
+ended (paused at its move's end, or otherwise: finished, a disk stop, a
+failure, an Abort), the kept answer is carried out: Save writes the file
+then, one move further (a failed save gives the close up, as above); Don't
+Save closes.
 - Closing again (the close button, Cmd-W) asks **Close Waiting for the End
   of Move 179**: **Keep Waiting** (the default), **Close Now**, **Don't
   Close**.
-- **Don't Close** takes each wait back, but a pause the user had asked for
-  before the close, and carries on the runs the close paused at once (a
-  choice the plan left open). **Close Now** pauses each run still waited
-  for at once, cutting its move, and closes.
+- **Don't Close** takes back each wait the close asked (a pause the user
+  had asked for before the close stays) and carries on every run the
+  close paused, at once, or once paused at the end of a move waited for (a
+  choice the plan left open). A run the user had paused, or was pausing,
+  before the close is not the close's to carry on (Audit B's finding 2).
+  **Close Now** pauses each run still waited for at once, cutting its
+  move, and closes.
 - The Pause button's Keep Searching, taking a wait back, takes the close
   back with it ("The close is taken back: the search goes on past the
   move's end").
@@ -320,8 +343,10 @@ which drops the switch, or **Keep Waiting**. Where the run cannot wait
 (or the engine says it cannot now) the switch pauses at once as before,
 and its flash and the notice's tips say the move under way is searched
 again. A close that waits meanwhile holds the switch: the run stays paused
-for the close's Save and is switched only if the close is taken back (Don't
-Close), also when the close cut it; a close's Save drops every switch. The
+for the close's Save and is switched only if the close is given up (Don't
+Close, or its Save failed), also when the close cut it; a close's Save
+holds every switch the same way, so one that fails carries the switches
+on (before Audit B's finding 1, it dropped them). The
 notice is not shown while a pause or a close waits. A reload during the
 switch's wait leaves a plain pause.
 

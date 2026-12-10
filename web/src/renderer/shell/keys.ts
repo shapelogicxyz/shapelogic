@@ -188,7 +188,7 @@ export const KEY_MAP: readonly KeyRow[] = [
   {
     group: 'Everywhere',
     keys: 'Ctrl+W',
-    does: 'Close the window (asks about unsaved changes)',
+    does: 'Close the window (asks about a running solve and unsaved changes)',
     chords: [{ chord: mod('w', 'KeyW'), action: 'file.close' }],
   },
   { group: 'Everywhere', keys: 'Tab / Shift+Tab', does: 'Move keyboard focus between controls' },

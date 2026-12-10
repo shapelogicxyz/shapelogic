@@ -358,12 +358,13 @@ describe('a switch waiting for the end of the move', () => {
 });
 
 describe('a switch at its run’s end', () => {
-  it('goes on with no close or one taken back, holds for a close still waiting, drops for one over', () => {
+  it('goes on with no close or one taken back or given up, holds for a close still waiting or over and not done', () => {
     expect(switchUnderClose('none')).toBe('go');
     expect(switchUnderClose('takeBack')).toBe('go');
     expect(switchUnderClose(null)).toBe('hold');
-    expect(switchUnderClose('ended')).toBe('drop');
-    expect(switchUnderClose('now')).toBe('drop');
+    // the close's Save may fail yet and give the close up: held, not dropped
+    expect(switchUnderClose('ended')).toBe('hold');
+    expect(switchUnderClose('now')).toBe('hold');
   });
 
   it('takes a run paused for it: at the end of its move as asked, or at once where it could not wait or a close cut it', () => {

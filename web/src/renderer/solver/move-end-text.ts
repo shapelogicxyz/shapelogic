@@ -519,7 +519,9 @@ export function closingDoes(s: MoveEndSolve, verb: MoveEndVerb = 'close'): strin
       return `${ing} pauses it once move ${level}’s last merge is done, losing no work; the moves are kept in the cache folder.`;
     default: {
       const wait = s.canWait ? '' : ' (this search cannot wait for the move’s end)';
-      return `${ing} pauses it on move ${level}${wait}; the ${timeText(m.lostMs)} of work on that move is searched again at Continue${keptBefore(m.level)} in the cache folder.`;
+      // (on move 1 nothing is kept, so the cache folder goes unsaid)
+      const kept = m.level <= 1 ? '' : `${keptBefore(m.level)} in the cache folder`;
+      return `${ing} pauses it on move ${level}${wait}; the ${timeText(m.lostMs)} of work on that move is searched again at Continue${kept}.`;
     }
   }
 }
@@ -787,6 +789,47 @@ export function windowInsteadFlash(verb: 'close' | 'quit'): string {
   return verb === 'quit'
     ? 'Quitting when the move ends, in place of closing the puzzle alone'
     : 'The window closes when the move ends, in place of the puzzle alone';
+}
+
+/** A sliding move a close's pause cut short (the words of a close given up name it). */
+export interface CutMove {
+  /** The solve's name, as the question named it. */
+  name: string;
+  /** The move cut. */
+  level: number;
+}
+
+/**
+ * The move a pause now would cut of a solve, from its last progress (in its
+ * expansion or the visited wait, with work to lose), or null: not sliding,
+ * between two moves, in its last merge, or no move told.
+ */
+export function cutMove(s: MoveEndSolve): CutMove | null {
+  const m = s.move;
+  if (s.family !== 'sliding' || m === null || m.lostMs <= 0) {
+    return null;
+  }
+  const phase = movePhase(m, s.phase);
+  return phase === 'expansion' || phase === 'visited' ? { name: s.name, level: m.level } : null;
+}
+
+/**
+ * What a close (a quit, the puzzle's close) given up after its pauses says
+ * after why (its Save failed, or left something unsaved; Audit B's finding
+ * 1): the window (the puzzle) stays open, the `goOn` solves it paused go on,
+ * and a move its pauses cut stays cut, searched again. The solve is named
+ * where several went on or were cut.
+ */
+export function closeGivenUpText(verb: CloseVerb, goOn: number, cut: readonly CutMove[]): string {
+  const stays = verb === 'replace' ? 'The puzzle stays open' : 'The window stays open';
+  const going = goOn === 0 ? '' : `, and the ${goOn === 1 ? 'solve goes' : 'solves go'} on`;
+  if (cut.length === 0) {
+    return `${stays}${going}.`;
+  }
+  const named = goOn > 1 || cut.length > 1;
+  const moves = listText(cut.map((c) => `move ${n(c.level)}${named ? ` of ${c.name}` : ''}`));
+  const was = cut.length === 1 ? 'was' : 'were';
+  return `${stays}${going}; ${moves} ${was} cut short and ${cut.length === 1 ? 'is' : 'are'} searched again.`;
 }
 
 /** The flash of New, Open or Import asked while a close waits for the end of the move. */

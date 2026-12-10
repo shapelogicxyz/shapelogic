@@ -2693,8 +2693,95 @@ Fixes (2026-12-10), findings 3 and 5 (Opus 5.5):
   CLI text check 86 of 86, 4 s; the new CLI test 5 of 5, 1.1 s each (and
   on the ASan CLI with the twice test, 59 s); `just test` passed, 183 s;
   clang-tidy (`just check`'s step) on the 11 changed C++ files clean,
-  3 min. `just check-names` fails on `cw-bt` in `close-banner.{ts,css}`
+  3 min. `just check-names` fails on the banner's button row class in
+  `close-banner.{ts,css}` (since renamed `cw-buttons`)
   (dd4f4a1, stage 5), not these fixes.
+
+Fixes (2026-12-10), findings 1, 2 and 4, the Ctrl+W words, the reload
+test, the banner's class and the nit with 5 (Opus 5.5):
+- **1** (`shell/files.ts`, `solver/workspace.ts`, `solver/close-wait.ts`,
+  `solver/long-search.ts`, `shell/status.ts`). A close's Save that fails,
+  or that is written but not for good, gives the close up
+  (`Files.giveUp`): the Solver's `closeGivenUp` carries on what `pauseAll`
+  paused (kept in `savePauses`, by generation) and what the close's wait
+  paused (`CloseWait.giveUp`), with `solve.continue`: at once, or, for a
+  run waited for, once it has paused at its move's end
+  (`pausedAtLevelEnd`). A run the user had paused, or asked to pause,
+  before the close stays as it was. `pauseAll` no longer drops the
+  long-search switches: it holds them (`cutByClose` where it pauses their
+  run), and a close given up carries them on (`carrySwitch`);
+  `switchUnderClose` answers `hold` for `ended` and `now` (no more
+  `drop`). The error is said with what followed (`errorText` and
+  `tellError`, split out of `reportError`; `closeGivenUpText`, `cutMove`),
+  for 10 s: "Save: could not open … for writing: Permission denied (errno
+  13). The window stays open, and the solve goes on; move 52 was cut short
+  and is searched again." Tests: move-end-text cases for the words;
+  close-wait cases for the give-up (after the wait ended, after Close Now,
+  before the other runs were paused); two e2e tests in
+  `slide-pause.e2e.ts`, the run's file saved into a folder made read-only
+  (0555) before the close. After Close Now, the flash names the move cut,
+  the run is carried on (`solve.continue` after the failed
+  `document.save`) and searches past that move. After Close at End of
+  Move, the move ends, the save fails, and the search goes on from the
+  next move, with no `solve.pause`.
+- **2** (`close-wait.ts`). `pausedAtOnce`: a run already stopping
+  (`CloseWaitRun.ending`: a pause, an abort or a save point under way, or
+  its end told) or with the user's pause at the move's end waiting is not
+  put in `pausedHere`, at the wait's start (`pauseOthers`) and at Close
+  Now; `wishedBefore` is kept as before for the runs waited for. Don't
+  Close and a give-up carry on only `pausedHere` and the waits the close
+  asked. One change on purpose: with several runs waited for, one that has
+  already paused at its move's end when Don't Close is pressed is now
+  carried on from its next move (before, it stayed paused). Unit tests in
+  `close-wait.test.ts`: the finding's two inputs (a Pause Now under way,
+  and the user's pause at the end of a short move), and `pausedAtOnce`
+  alone.
+- **4** (`files.ts` `askSolves`; `close-wait.ts` `ask`, `pauseOthers`).
+  Close at End of Move sends `solve.pauseAtLevelEnd` as soon as it is
+  answered, before the unsaved-changes question; the at-once pauses of the
+  runs that cannot wait come only after the save answer (and Save As's
+  path). A Cancel there, or of Save As, takes the waits back (`on: false`)
+  and ends the close, with nothing paused. Close Now and the short form's
+  Close keep their order. Decision 0059's close section (and 0060's line
+  on the close's Save), `docs/webui-spec.md`, the guide (`solver-tab.md`),
+  the comments and `ARCHITECTURE.md` say so. Unit tests: the order, a
+  Cancel before the move ended and after it. An e2e test:
+  `solve.pauseAtLevelEnd` is in the log, and `data-pause-waits` is 1,
+  while `#closeAsk` is open; after Cancel, `data-pause-waits` is 0,
+  `slidePauseAtEnd` is false, the search goes past the move, and no
+  `solve.pause` is sent.
+- **Ctrl+W** (`keys.ts`, `keyboard-shortcuts.md`): "Close the window
+  (asks about a running solve and unsaved changes)". No test compares the
+  guide's table with the key table (`keys.test.ts` checks the keys of
+  webui-spec section 6, not the words).
+- **The reload test** (`sliding.e2e.ts`, the 20 s wait for the preview
+  layer). The cause was in the app, not the test. After a reload the
+  engine still sends the search's pictures (its watch outlives the page),
+  and the first can come before the page has read the problem's parts
+  (the tab's `showPreview` runs while `detail` is still null).
+  `LivePreview.drawShot` then kept its key with no pieces, so nothing was
+  drawn until the next revision, and the layer stayed the player's. Now a
+  picture that comes before its problem's parts is not kept
+  (`live-preview.ts`), and the workspace shows the last picture again once
+  they are read (`loaded`). The test is unchanged.
+- **The banner's class**, its button row's, ended in the old two-letter
+  prefix: it is now `cw-buttons` (`close-banner.ts`, `close-banner.css`,
+  with its variable renamed `buttons`), and `just check-names` passes. The check reads this plan too, so the line of the
+  paragraph above that named the old class now says it was renamed.
+- **The nit with 5** (`move-end-text.ts` `closingDoes`): " in the cache
+  folder" moved into the kept part. On move 1 it reads "… is searched
+  again at Continue."; on later moves "… at Continue; the 11 moves before
+  it are kept in the cache folder." Two unit cases.
+- Runs (build/release not rebuilt after fe13fa9, whose engine change
+  these tests do not reach): the changed unit files 82 of 82; `just
+  app-check` passed, 21 s (the first run, 46 s, failed only on Prettier
+  for two files, then formatted); `just app-test` passed, 1345 tests,
+  91 s; `npm run build` 1.4 s; `just check-names` passed. Alone, with
+  `E2E_WORKERS=1`: `slide-pause.e2e.ts` 17 passed, 6.8 min;
+  `files.e2e.ts` 20 passed, 52 s; `solve-save.e2e.ts` 7 passed, 29 s;
+  `sliding.e2e.ts` 21 passed, 61 s. Five runs each: the three new
+  slide-pause tests 15 of 15, 5.6 min; the reload test of `sliding.e2e.ts`
+  5 of 5, 25 s (before the fix it failed one run in three).
 
 ## Open points
 

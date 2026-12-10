@@ -78,23 +78,39 @@ function toldWithHint(text: string): boolean {
  * as "pause first" (decision 0011), never retried.
  */
 export function reportError(e: unknown, doing?: string): void {
-  if (e instanceof EngineError) {
-    if (e.errc === 'superseded') {
-      return;
-    }
-    if (e.errc === 'invalid_state') {
-      flash('Pause the solve first', 4000);
-      return;
-    }
-    const text = `${doing === undefined ? '' : doing + ': '}${e.detail}`;
-    if (!toldWithHint(text)) {
-      flash(text, 5000);
-    }
+  if (e instanceof EngineError && e.errc === 'invalid_state') {
+    flash('Pause the solve first', 4000);
     return;
   }
+  const text = errorText(e, doing);
+  if (text !== null) {
+    tellError(text);
+  }
+}
+
+/**
+ * What reportError says of a failed call (null: nothing, a call another
+ * took the place of), for words that go on after it (a close given up
+ * after its Save failed says what became of the solves). An error not the
+ * engine's is logged to the console.
+ */
+export function errorText(e: unknown, doing?: string): string | null {
+  if (e instanceof EngineError) {
+    if (e.errc === 'superseded') {
+      return null;
+    }
+    if (e.errc === 'invalid_state') {
+      return 'Pause the solve first';
+    }
+    return `${doing === undefined ? '' : doing + ': '}${e.detail}`;
+  }
   console.error(e);
-  const text = `${doing ?? 'Something went wrong'}: ${e instanceof Error ? e.message : String(e)}`;
+  return `${doing ?? 'Something went wrong'}: ${e instanceof Error ? e.message : String(e)}`;
+}
+
+/** An error's words: in a flash for `ms`, or in a message with the hint where a failed write may have been blocked. */
+export function tellError(text: string, ms = 5000): void {
   if (!toldWithHint(text)) {
-    flash(text, 5000);
+    flash(text, ms);
   }
 }

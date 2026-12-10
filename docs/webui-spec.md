@@ -58,36 +58,44 @@ original GUI decides (section 7).
   quitting, and closing the puzzle for another (New, Open, Open Recent, a
   drop, Import) ask first whenever a solve runs, before the Unsaved changes
   question, whose answer is then kept. Where a sliding move would lose more
-  than a minute and can wait, the full question **Close Now or at the End
-  of the Move?** (`#moveEndClose`; "Quit …", "Close the Puzzle …"), worded
-  and defaulted as Pause's (section 8.3), one line a solve: **Cancel**,
-  **Close Now** (danger), **Close at End of Move** (Quit Now, Quit at End of
-  Move). Otherwise the short form **A Solve Is Running** (**Solves Are
-  Running**), a line a solve saying what closing does to it (an assembly
-  solve "pauses it where it stands" and is kept only by a save, which the
-  text asks for; a stacking search is kept in the cache folder; a sliding
-  search keeps its finished moves there, the move under way searched
-  again): **Close** (Quit) and **Cancel**, the default (Escape). A Save
-  answered next pauses every run first, then saves, so the file holds each
-  solve where it stopped.
+  than a minute and can wait, the full question **Close Now or at the End of
+  the Move?** (`#moveEndClose`; "Quit …", "Close the Puzzle …"), worded and
+  defaulted as Pause's (section 8.3), one line a solve: **Cancel**, **Close
+  Now** (danger), **Close at End of Move** (Quit Now, Quit at End of Move).
+  Otherwise the short form **A Solve Is Running** (**Solves Are Running**),
+  a line a solve saying what closing does to it (an assembly solve "pauses
+  it where it stands" and is kept only by a save, which the text asks for; a
+  stacking search is kept in the cache folder; a sliding search keeps its
+  finished moves there, the move under way searched again): **Close** (Quit)
+  and **Cancel**, the default (Escape). A Save answered next pauses every
+  run first, then saves, so the file holds each solve where it stopped. A
+  close's Save that fails (or leaves something unsaved, the Play tab's last
+  moves) gives the close up: the window stays open, the runs the close
+  paused go on (not one the user had paused or was pausing), a switch it
+  held carries on, and the error goes on "The window stays open, and the
+  solve goes on; move 52 was cut short and is searched again." (Audit B's
+  finding 1).
   - **While a close waits** for the end of the move (Close at End of Move:
-    each such run asked `solve.pauseAtLevelEnd`, the others paused at
-    once): a banner over the stage (`#closeWait`), a line a solve ("Closing
-    when move 179 ends: about 24 min left (1 h 34 min into the move)",
-    counted on each second; "Closing: move 179 is done, and the search is
-    being saved."), **Close Now** (danger) and **Don't Close** (Don't
-    Quit). When every waited run has ended the kept answer is carried out
-    (Save writes the file one move further; a failed save keeps the window
-    and ends the close; Don't Save closes). Closing again asks **Close
+    each such run asked `solve.pauseAtLevelEnd` at once, before the
+    unsaved-changes question, whose Cancel takes it back; the others paused
+    at once after that question): a banner over the stage (`#closeWait`), a
+    line a solve ("Closing when move 179 ends: about 24 min left (1 h 34 min
+    into the move)", counted on each second; "Closing: move 179 is done, and
+    the search is being saved."), **Close Now** (danger) and **Don't Close**
+    (Don't Quit). When every waited run has ended the kept answer is carried
+    out (Save writes the file one move further; a failed save gives the
+    close up, as above; Don't Save closes). Closing again asks **Close
     Waiting for the End of Move 179** (`#moveEndCloseWait`): **Don't
     Close**, **Close Now**, **Keep Waiting** (the default). Don't Close
     takes each wait back (not a pause the user asked before) and carries on
-    the runs the close paused; the Pause button's Keep Searching takes the
-    close back too ("The close is taken back: the search goes on past the
-    move’s end"). New, Open or Import meanwhile flash "Closing at the end of
-    the move: press Close Now or Don’t Close first". The main process holds
-    the close (`sl:close-waits`) so its native question does not come; a
-    reload ends the close (the engine keeps the pauses).
+    the runs the close paused, at once or once paused at a move's end (not
+    one the user had paused or was pausing); the Pause button's Keep
+    Searching takes the close back too ("The close is taken back: the search
+    goes on past the move’s end"). New, Open or Import meanwhile flash
+    "Closing at the end of the move: press Close Now or Don’t Close first".
+    The main process holds the close (`sl:close-waits`) so its native
+    question does not come; a reload ends the close (the engine keeps the
+    pauses).
   - **A quit** asks the windows in turn, the focused first, goes past one
     that waits, and quits once the last has closed; Cancel ends the quit
     there (closed windows stay closed, waiting ones close themselves).

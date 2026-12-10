@@ -42,7 +42,7 @@ export class CloseBanner {
     el.id = CLOSE_BANNER;
     el.className = 'cw';
     el.setAttribute('role', 'status');
-    el.innerHTML = '<div class="cw-lines" aria-live="polite"></div><div class="cw-bt"></div>';
+    el.innerHTML = '<div class="cw-lines" aria-live="polite"></div><div class="cw-buttons"></div>';
     el.addEventListener('click', (e) => {
       const b = (e.target as Element).closest<HTMLElement>('[data-x]');
       const key = b?.dataset.x;
@@ -62,7 +62,7 @@ export class CloseBanner {
   /** Draws the lines and the buttons again (the verb may have changed). */
   render(): void {
     const lines = this.el.querySelector<HTMLElement>('.cw-lines');
-    const bt = this.el.querySelector<HTMLElement>('.cw-bt');
+    const buttons = this.el.querySelector<HTMLElement>('.cw-buttons');
     if (lines !== null) {
       setHtml(
         lines,
@@ -72,10 +72,10 @@ export class CloseBanner {
           .join(''),
       );
     }
-    if (bt !== null) {
+    if (buttons !== null) {
       // (each button drawn as a dialog's, plain or danger)
       setHtml(
-        bt,
+        buttons,
         this.view
           .buttons()
           .map((b) => buttonHtml({ ...b, default: false }))

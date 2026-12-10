@@ -5,4 +5,4 @@
 .cw-lines{min-width:0}
 .cw-lines p{margin:0;font-size:calc(13px + var(--fs));line-height:1.4;overflow-wrap:anywhere}
 .cw-lines p+p{margin-top:3px}
-.cw-bt{display:flex;gap:8px;flex:none}
+.cw-buttons{display:flex;gap:8px;flex:none}

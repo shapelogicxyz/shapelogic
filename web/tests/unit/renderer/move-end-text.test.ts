@@ -5,8 +5,8 @@
 // "The Pause question" and "The close and quit question"): when it is
 // asked, its default, its words per verb, basis and phase, the short form,
 // the question while a pause waits, the waiting line, the flash, the
-// stopping lines, and the banner while a close waits for the end of the
-// move.
+// stopping lines, the banner while a close waits for the end of the
+// move, and what a close given up after its Save failed says.
 
 import { describe, expect, it } from 'vitest';
 
@@ -16,12 +16,14 @@ import {
   ASK_AFTER_MS,
   askAfterParam,
   askWhen,
+  closeGivenUpText,
   closeSolves,
   closeTakenBackFlash,
   closeWaitButtons,
   closeWaitLine,
   closeWaitsFlash,
   closingDoes,
+  cutMove,
   defaultChoice,
   fullQuestion,
   leftSentence,
@@ -346,6 +348,13 @@ describe('the close and quit question', () => {
       'Problem 4 is solving, on move 12. Quitting pauses it on move 12; the 40 s of work on that move is searched again at Continue; the 11 moves before it are kept in the cache folder. Save the puzzle (asked next) so that the file carries the search on.',
     );
     expect(shortQuestion('quit', [shortMove()]).buttons[0]?.label).toBe('Quit');
+    // on move 1 nothing is kept, so the cache folder goes unsaid
+    expect(closingDoes(sliding({ level: 1, lostMs: 40_000 }))).toBe(
+      'Closing pauses it on move 1; the 40 s of work on that move is searched again at Continue.',
+    );
+    expect(closingDoes(sliding({ level: 2, lostMs: 40_000 }))).toBe(
+      'Closing pauses it on move 2; the 40 s of work on that move is searched again at Continue; the move before it is kept in the cache folder.',
+    );
     expect(closingDoes(sliding({ cut: false, lostMs: 0 }))).toContain(
       'once move 179’s last merge is done, losing no work',
     );
@@ -671,6 +680,46 @@ describe('the banner while a close waits for the end of the move', () => {
     );
     expect(closeWaitsFlash('quit')).toBe(
       'Quitting at the end of the move: press Quit Now or Don’t Quit first',
+    );
+  });
+});
+
+describe('a close given up after its Save failed', () => {
+  it('names the move a pause would cut: in the expansion or the visited wait, with work to lose', () => {
+    expect(cutMove(sliding())).toEqual({ name: 'Problem 1', level: 179 });
+    expect(cutMove(sliding({}, { phase: 'visited' }))).toEqual({ name: 'Problem 1', level: 179 });
+    // its last merge, between two moves, nothing done yet, no move told, not sliding
+    expect(cutMove(sliding({ cut: false, lostMs: 0 }))).toBeNull();
+    expect(cutMove(sliding({ made: true }))).toBeNull();
+    expect(cutMove(sliding({ lostMs: 0 }))).toBeNull();
+    expect(cutMove(sliding(null))).toBeNull();
+    expect(cutMove(assembly())).toBeNull();
+    expect(cutMove(stacking())).toBeNull();
+  });
+
+  it('says the window stays open, the solves it paused go on, and a move cut is searched again', () => {
+    expect(closeGivenUpText('close', 1, [])).toBe('The window stays open, and the solve goes on.');
+    expect(closeGivenUpText('quit', 2, [])).toBe('The window stays open, and the solves go on.');
+    expect(closeGivenUpText('replace', 1, [])).toBe(
+      'The puzzle stays open, and the solve goes on.',
+    );
+    // none it paused goes on (the user had paused them)
+    expect(closeGivenUpText('close', 0, [])).toBe('The window stays open.');
+    // one solve: its move unnamed by solve
+    expect(closeGivenUpText('close', 1, [{ name: 'Problem 1', level: 179 }])).toBe(
+      'The window stays open, and the solve goes on; move 179 was cut short and is searched again.',
+    );
+    // several: each move with its solve
+    expect(
+      closeGivenUpText('close', 3, [
+        { name: 'Problem 1', level: 1204 },
+        { name: 'Problem 2', level: 12 },
+      ]),
+    ).toBe(
+      'The window stays open, and the solves go on; move 1,204 of Problem 1 and move 12 of Problem 2 were cut short and are searched again.',
+    );
+    expect(closeGivenUpText('close', 0, [{ name: 'Problem 1', level: 12 }])).toBe(
+      'The window stays open; move 12 was cut short and is searched again.',
     );
   });
 });

@@ -27,7 +27,13 @@
 // asks the short form (Cancel its default), and the file saved after Close
 // carries the search on in another window. A quit with three windows: the
 // first waits for its move, the second closes now, a Cancel in the third
-// ends the quit, and the first closes itself when its move ends.
+// ends the quit, and the first closes itself when its move ends. Close at
+// End of Move asks the pause at the end of the move before the
+// unsaved-changes question, and Cancel there takes it back (Audit B's
+// finding 4). A close's Save into a folder made read-only fails: after
+// Close Now the window stays open, the error says so and names the move
+// cut, and the search goes on, that move searched again; after Close at
+// End of Move it goes on from the next move (Audit B's finding 1).
 //
 // The long search's switch (step 5.4): Use Less Disk, chosen from the
 // notice (the page's longSearchAfter brings it at a second of Time used)
@@ -45,8 +51,8 @@
 // outlasts its expansion by itself (the C++ case holds the merge to land
 // it); its words are move-end-text.test.ts'.
 
-import { rmSync } from 'node:fs';
-import { join } from 'node:path';
+import { chmodSync, mkdirSync, rmSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 
 import { expect, test } from '@playwright/test';
 import type { Locator, Page } from '@playwright/test';
@@ -69,7 +75,7 @@ import {
   tmpLog,
   windowCount,
 } from './app.ts';
-import type { App } from './app.ts';
+import type { App, LoggedCall } from './app.ts';
 import { dominoBox, runButton, runEnded, shownProblem, solverSettled, toSolver } from './solver.ts';
 
 test.skip(ENGINE === null || !BUILT, 'needs the release engine and `npm run build`');
@@ -95,8 +101,9 @@ interface Run {
  * memory, so that several tests side by side neither starve one another
  * nor fill the machine's memory, and the crash recovery journal an hour
  * away, so that its save points do not stop the runs (stage 4's). With
- * `saveAs`, the puzzle is saved under that name in the run's folder before
- * the solve, so that a Save writes there and never over the fixture.
+ * `saveAs`, the puzzle is saved under that name in the run's folder (its
+ * own folders made) before the solve, so that a Save writes there and never
+ * over the fixture.
  */
 async function solveFifteen(
   pauseAskAfter?: number,
@@ -113,9 +120,10 @@ async function solveFifteen(
   const page = a.page;
   await openFixture(page, FIFTEEN);
   if (saveAs !== undefined) {
+    mkdirSync(dirname(join(dir, saveAs)), { recursive: true });
     await answerDialogs(page, { save: join(dir, saveAs) });
     await menu(page, 'saveAs');
-    await expect(page.locator('#fname')).toHaveText(saveAs);
+    await expect(page.locator('#fname')).toHaveText(basename(saveAs));
   }
   await startFifteen(page, more.nestedSlides === true);
   return { a, page, dir, log, problem: await shownProblem(page) };
@@ -144,10 +152,13 @@ async function startFifteen(page: Page, nestedSlides = false): Promise<void> {
   await expect(page.locator('#leftS')).toHaveAttribute('data-state', 'assembling');
 }
 
-/** The app closed, its folder removed, after no call of the page was refused. */
-async function finish(r: Run): Promise<void> {
+/**
+ * The app closed, its folder removed, after no call of the page was
+ * refused (but those `allowed`, a refusal the test brought about).
+ */
+async function finish(r: Run, allowed: (c: LoggedCall) => boolean = () => false): Promise<void> {
   try {
-    expect(readCallLog(r.log).filter(counted)).toEqual([]);
+    expect(readCallLog(r.log).filter((c) => counted(c) && !allowed(c))).toEqual([]);
   } finally {
     await r.a.close();
     rmSync(r.dir, { recursive: true, force: true });
@@ -739,6 +750,142 @@ test('Close at End of Move, then a second close asks Keep Waiting, Close Now or 
     expect(await boxes()).toBe(0);
   } finally {
     await finish(r);
+  }
+});
+
+test('Close at End of Move asks the pause at the end of the move before the unsaved-changes question; Cancel there takes it back, the search going on past the move', async () => {
+  test.setTimeout(400_000);
+  const r = await solveFifteen(0);
+  const page = r.page;
+  const stops = (): string[] =>
+    readCallLog(r.log)
+      .map((c) => c.method)
+      .filter((m) => ['solve.pause', 'solve.pauseAtLevelEnd'].includes(m));
+  try {
+    const wait = await moveWhere(page, 'a long move expanding', cutting(LONG_MOVE + 1, 0.3));
+    await closeWindow(page);
+    await (await closeQuestion(page, wait.level)).locator('[data-x="atEnd"]').click();
+    // the pause at the end of the move asked while the unsaved-changes
+    // question is open (Audit B's finding 4: the move cannot end unasked
+    // while it is answered), nothing paused at once yet
+    const ask = page.locator('#closeAsk');
+    await expect(ask).toBeVisible();
+    await expect.poll(stops, { timeout: 30_000 }).toEqual(['solve.pauseAtLevelEnd']);
+    await expect(page.locator('#leftS')).toHaveAttribute('data-pause-waits', '1');
+    await expect(ask).toBeVisible();
+    await expect(page.locator(BANNER)).toHaveCount(0);
+
+    // Cancel: the pause taken back, the close ended, the search past the
+    // move's end, the window open
+    await ask.locator('[data-x="cancel"]').click();
+    await expect(ask).toHaveCount(0);
+    await expect(page.locator('#leftS')).toHaveAttribute('data-pause-waits', '0');
+    await moveWhere(page, 'the move after the one waited for', (m) => m.level > wait.level);
+    await expect(page.locator('#leftS')).toHaveAttribute('data-state', 'assembling');
+    await expect(page.locator(BANNER)).toHaveCount(0);
+    expect(await windowCount(appOf(page))).toBe(1);
+    expect(stops()).toEqual(['solve.pauseAtLevelEnd', 'solve.pauseAtLevelEnd']);
+    const st = await engineCall<{ progress: SolveProgress }>(page, 'solve.status', {
+      problem: r.problem,
+    });
+    expect(st.progress.slidePauseAtEnd).toBe(false);
+  } finally {
+    await finish(r);
+  }
+});
+
+/**
+ * The folder of a run's file made read-only (`locked`), so that a close's
+ * Save fails ("could not open … for writing: Permission denied"), and the
+ * folder made writable again once the test is done, to be removed.
+ */
+function lock(r: Run): () => void {
+  const locked = join(r.dir, 'locked');
+  chmodSync(locked, 0o555);
+  return () => {
+    chmodSync(locked, 0o755);
+  };
+}
+
+/** The close's failed save, the one refusal the read-only folder brings about. */
+const failedSave = (c: LoggedCall): boolean => c.method === 'document.save';
+
+test('Close Now, then a Save that fails: the window stays open, the error says so, and the search goes on, the move the pause cut searched again', async () => {
+  test.setTimeout(400_000);
+  const r = await solveFifteen(0, 'locked/fifteen.xmpuzzle');
+  const page = r.page;
+  const unlock = lock(r);
+  const methods = (): string[] => readCallLog(r.log).map((c) => c.method);
+  try {
+    const cut = await moveWhere(page, 'a long move expanding', cutting(LONG_MOVE, 0.5));
+    await closeWindow(page);
+    await (await closeQuestion(page, cut.level)).locator('[data-x="now"]').click();
+    await page.locator('#closeAsk [data-x="save"]').click();
+    await expect(page.locator('#closeAsk')).toHaveCount(0);
+    // the error, then what became of the solve and of the move the pause cut
+    await expect(page.locator('#stText')).toHaveText(
+      new RegExp(
+        `^Save: could not open .* for writing: Permission denied.*\\. The window stays open, and the solve goes on; move ${String(cut.level)} was cut short and is searched again\\.$`,
+      ),
+    );
+    // carried on: the move cut searched again, then the next
+    await expect(page.locator('#leftS')).toHaveAttribute('data-state', 'assembling', {
+      timeout: 30_000,
+    });
+    await moveWhere(page, 'the move after the one cut', (m) => m.level > cut.level);
+    expect(await windowCount(appOf(page))).toBe(1);
+    const m = methods();
+    // (the Save As before the solve, then the close's pause, its failed
+    // save and the solve carried on)
+    expect(m.filter((x) => ['solve.pause', 'document.save', 'solve.continue'].includes(x))).toEqual(
+      ['document.save', 'solve.pause', 'document.save', 'solve.continue'],
+    );
+    expect(
+      readCallLog(r.log)
+        .filter(counted)
+        .map((c) => c.method),
+    ).toEqual(['document.save']);
+  } finally {
+    unlock();
+    await finish(r, failedSave);
+  }
+});
+
+test('Close at End of Move, then a Save that fails: the window stays open, the error says so, and the search goes on from the next move, nothing searched again', async () => {
+  test.setTimeout(400_000);
+  const r = await solveFifteen(0, 'locked/fifteen.xmpuzzle');
+  const page = r.page;
+  const unlock = lock(r);
+  try {
+    const wait = await moveWhere(page, 'a long move expanding', cutting(LONG_MOVE + 1, 0.3));
+    await closeAtEnd(page, wait.level, 'save');
+    // the move ends: paused at its end, the save refused, the close given up
+    await expect(page.locator('#stText')).toHaveText(
+      /^Save: could not open .* for writing: Permission denied.*\. The window stays open, and the solve goes on\.$/,
+      { timeout: 200_000 },
+    );
+    await expect(page.locator(BANNER)).toHaveCount(0);
+    // carried on from the move after the one waited for
+    const next = await moveWhere(
+      page,
+      'the move after the one waited for',
+      (m) => m.level > wait.level,
+    );
+    expect(next.level).toBe(wait.level + 1);
+    await expect(page.locator('#leftS')).toHaveAttribute('data-state', 'assembling');
+    await expect(page.locator('#leftS')).toHaveAttribute('data-pause-waits', '0');
+    expect(await windowCount(appOf(page))).toBe(1);
+    const methods = readCallLog(r.log).map((c) => c.method);
+    expect(methods).not.toContain('solve.pause');
+    expect(methods.lastIndexOf('solve.continue')).toBeGreaterThan(
+      methods.lastIndexOf('document.save'),
+    );
+    expect(methods.lastIndexOf('document.save')).toBeGreaterThan(
+      methods.indexOf('solve.pauseAtLevelEnd'),
+    );
+  } finally {
+    unlock();
+    await finish(r, failedSave);
   }
 });
 

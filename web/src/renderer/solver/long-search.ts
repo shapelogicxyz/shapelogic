@@ -382,17 +382,15 @@ export function switchDroppedFlash(k: LongSwitch): string {
 /**
  * What a close that waited for the end of the move (close-wait.ts), asked
  * while a switch waited, does to the switch once its run has ended: with
- * no close (`none`) or one taken back (Don't Close), the switch goes on
- * (`go`); with the close still waiting for other runs, the run stays
- * paused and is switched if the close is taken back yet (`hold`); with the
- * close over (every run ended, or Close Now), the run stays paused for the
- * close's Save, the switch dropped (`drop`).
+ * no close (`none`) or one taken back or given up (Don't Close; its Save
+ * failed), the switch goes on (`go`); with the close still waiting for
+ * other runs, or over (every run ended, or Close Now) and not done yet, the
+ * run stays paused for the close's Save, the switch held (`hold`): switched
+ * yet if the close is taken back or given up (Audit B's finding 1: it used
+ * to be dropped once the wait was over, and a Save that failed lost it).
  */
-export function switchUnderClose(close: 'none' | CloseWaitEnd | null): 'go' | 'hold' | 'drop' {
-  if (close === 'none' || close === 'takeBack') {
-    return 'go';
-  }
-  return close === null ? 'hold' : 'drop';
+export function switchUnderClose(close: 'none' | CloseWaitEnd | null): 'go' | 'hold' {
+  return close === 'none' || close === 'takeBack' ? 'go' : 'hold';
 }
 
 /**

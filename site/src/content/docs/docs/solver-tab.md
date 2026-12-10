@@ -676,7 +676,10 @@ the question about unsaved changes.
 
 If you then choose **Save** in the unsaved-changes question, the solves are
 paused first and the file holds each one where it stopped, so **Continue**
-carries it on when you open the file again.
+carries it on when you open the file again. After **Close at End of Move**
+the search is told at once to pause when its move ends, so the move cannot
+end while you answer; **Cancel** there takes that back and the search goes
+on.
 
 While a close waits for the end of a move, a banner over the window says
 "Closing when move 179 ends: about 24 min left", counted on each second,
@@ -685,7 +688,8 @@ works. Closing the window again asks whether to keep waiting, close now or
 not close. **Don't Close** takes the close back and the solves go on; so
 does **Keep Searching** after pressing **Pause**. When the move ends, the
 answer you gave about saving is carried out and the window closes. If the
-save fails, the window stays open and says why.
+save fails, the window stays open, says why, and the solves go on (a move
+that was cut short is searched again).
 
 When the computer shuts down or you log out, ShapeLogic closes every window
 at once without asking: a sliding search's move under way is searched
