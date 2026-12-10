@@ -9,9 +9,14 @@
 // list in a dialog of its own from the top bar's unsaved mark), the
 // window's close with the same question, and the
 // paused solver state (solve.importPaused, solve.exportPaused). A save
-// while a solve runs is refused by the engine; it is offered at a save
-// point instead (the Solver's Autosave.saveAtSavePoint: the runs pause
-// where they can be saved, the puzzle is saved, they carry on). A file
+// while solves run never pauses one (SLIDE-RESUME-PAUSE-PLAN stage 4): the
+// engine writes each running problem from its save copy, an assembly run
+// first stopped at a brief save point and carried on (the Solver's
+// Autosave.saveFile), and the flash and the status bar's tooltip say what
+// the file holds of each solve (solver/save-text.ts) until the next save;
+// a solve that runs on behind the file is no change to save again before a
+// close or an Open (`savedForGood`). Only an analysis or a try of the
+// tray's placements or tilts keeps a save out. A file
 // opened or saved goes first in Open Recent. A file dropped that has no
 // path (from another application) is opened by its bytes, without a file.
 // Several windows (decision 0036): a file opened is claimed (the main
@@ -29,6 +34,10 @@ import { NEW_TRAY, trayPicture } from '../state/tilted.ts';
 import { sizeText } from '../state/stacking.ts';
 import { EngineError } from '../../engine/errors.ts';
 import type { Store } from '../state/store.ts';
+import type { FileSaved } from '../solver/autosave.ts';
+import { SAVED_FLASH_MS } from '../solver/autosave.ts';
+import { problemSubject, savedLines } from '../solver/save-text.ts';
+import { familyOf } from '../solver/settings.ts';
 import { showChanges } from './changes-list.ts';
 import { dropTip, LIST_WAIT_MS } from './changes-text.ts';
 import { askChoice, dialogOpen, onDialogsClosed, openDialog, topDialog } from './dialog.ts';
@@ -45,10 +54,15 @@ export interface FilesSolver {
   readonly current: string | null;
   /** Shows a problem in the Solver. */
   showProblem(problem: string): void;
-  /** Whether a run is under way in the document (a save must wait for a save point). */
+  /** Whether a solve's run is under way in the document (not only an analysis). */
   runsUnderWay(): boolean;
-  /** Pauses the runs at a save point, saves, carries them on; the file, or null. */
-  saveAtSavePoint(path?: string): Promise<string | null>;
+  /**
+   * Saves the puzzle to its file, or to `path`, pausing no run (an
+   * assembly run stopped at a brief save point first, and carried on):
+   * what was written, or null when another document took its place;
+   * a refusal or a failure is thrown.
+   */
+  saveFile(path?: string): Promise<FileSaved | null>;
   /** The saved search of the stacking problem the Solver shows (null: none). */
   readonly savedSearch: { levelBytes: number } | null;
   /** Shows the Shapes workspace (a new puzzle starts there). */
@@ -69,6 +83,11 @@ export class Files {
   private closeWaiting = false;
   /** The document's file is open in another window, which owns it: Save is Save As. */
   private readOnly = false;
+  /**
+   * The last save made, while solves ran (`behind`: the file is behind
+   * them at once, so the document stays unsaved), by document.
+   */
+  private lastSave: { generation: number; behind: boolean } | null = null;
 
   constructor(store: Store, app: SlApp, solver: FilesSolver, discardRescue: () => Promise<void>) {
     this.store = store;
@@ -107,6 +126,17 @@ export class Files {
       return true;
     });
     this.installDrop();
+    // the status bar's word of a save is of its document's file
+    store.subscribe((c) => {
+      if (
+        c.kind === 'document' &&
+        this.lastSave !== null &&
+        this.lastSave.generation !== store.generation
+      ) {
+        this.lastSave = null;
+        this.sayBehind([]);
+      }
+    });
   }
 
   /** The name a document goes by: its file's, else the one shown. */
@@ -117,6 +147,24 @@ export class Files {
   // read through a call: the checker keeps a narrowing of the snapshot across awaits
   private clean(): boolean {
     return this.store.snapshot !== null && !this.store.unsaved;
+  }
+
+  /**
+   * After a save that succeeded: whether nothing is left to save before
+   * the puzzle goes. A solve that runs on is behind the file at once and
+   * keeps the document unsaved (the engine's `dirty`), but the save wrote
+   * what it could of it, and saving again would write no more: it is no
+   * change to save again (the close question, SLIDE-RESUME-PAUSE-PLAN stage
+   * 5, says what closing does to it). The Play tab's games still count.
+   */
+  private savedForGood(): boolean {
+    if (this.clean()) {
+      return true;
+    }
+    const s = this.lastSave;
+    return (
+      s !== null && s.behind && s.generation === this.store.generation && !this.store.playUnsaved
+    );
   }
 
   private ready(): boolean {
@@ -142,7 +190,7 @@ export class Files {
       return true;
     }
     if (k === 'save') {
-      return (await this.save()) && this.clean();
+      return (await this.save()) && this.savedForGood();
     }
     return false;
   }
@@ -414,57 +462,62 @@ export class Files {
     return path !== null && this.saveTo(path);
   }
 
+  // Save and Save As: with solves running too, none paused (an assembly
+  // run stopped at a brief save point first, autosave.ts)
   private async saveTo(path: string | undefined): Promise<boolean> {
-    if (this.store.solving) {
-      return this.saveWhileSolving(path);
+    if (this.store.solving && !this.solver.runsUnderWay()) {
+      return this.saveWhileSolving();
     }
+    let saved: FileSaved | null;
     try {
-      const saved = await this.store.save(path);
-      this.app.addRecent(saved);
-      flash(`Saved ${baseName(saved)}`);
-      return true;
+      saved = await this.solver.saveFile(path);
     } catch (e) {
       if (e instanceof EngineError && e.errc === 'invalid_state') {
-        // a run started between the check and the call
-        return this.saveWhileSolving(path);
+        // an analysis or a try began between the check and the call
+        return this.saveWhileSolving();
       }
       reportError(e, 'Save');
       return false;
     }
+    if (saved === null) {
+      // another document took this one's place while a save point was awaited
+      return false;
+    }
+    this.app.addRecent(saved.path);
+    this.lastSave = { generation: this.store.generation, behind: saved.solving.length > 0 };
+    const lines = savedLines(saved.solving, {
+      family: familyOf(this.store.snapshot?.grid),
+      subjectOf: (id) => {
+        const p = this.store.snapshot?.problems.find((x) => x.id === id);
+        return p === undefined ? 'A problem' : problemSubject(p.name, p.label);
+      },
+      why: saved.why,
+      boundMs: saved.boundMs,
+    });
+    flash(lines.length === 0 ? `Saved ${baseName(saved.path)}` : lines.join(' '), SAVED_FLASH_MS);
+    this.sayBehind(lines);
+    return true;
   }
 
-  /** A save the engine refuses while solving: offered at a save point. */
-  private async saveWhileSolving(path: string | undefined): Promise<boolean> {
-    if (!this.solver.runsUnderWay()) {
-      // an analysis, which has no save point
-      flash('An analysis is running: stop it or let it finish, then save', 5000);
-      return false;
-    }
-    const k = await askChoice(
-      'savePoint',
-      'A solve is running',
-      this.store.snapshot?.grid === 'stacking'
-        ? 'The puzzle cannot be saved while a solve runs. Pause it to save? The search saves itself as it pauses, the puzzle is saved, and the search carries on.'
-        : 'The puzzle cannot be saved while a solve runs. Save at a save point? The solves pause where they can be saved, the puzzle is saved, and they carry on.',
-      [
-        { key: 'cancel', label: 'Cancel' },
-        {
-          key: 'save',
-          label: 'Save at a save point',
-          kind: 'pri',
-          default: true,
-          tip: 'Pause the solves where they can be saved, save the puzzle, and carry on',
-        },
-      ],
+  /**
+   * What the last save wrote of the solves that ran, in the status bar's
+   * tooltip (one line each) until the next save or another document; none
+   * when it wrote no running solve.
+   */
+  private sayBehind(lines: readonly string[]): void {
+    setTitle(byId('stText'), lines.join('\n'));
+  }
+
+  /**
+   * A save the engine refuses: while solutions are taken apart (an
+   * analysis), or the tray's placements or other tilts are tried. A
+   * solve's run never keeps a save out.
+   */
+  private saveWhileSolving(): boolean {
+    flash(
+      'Solutions are being taken apart or the tray tried: let it finish or stop it, then save',
+      5000,
     );
-    if (k !== 'save') {
-      return false;
-    }
-    const saved = await this.solver.saveAtSavePoint(path);
-    if (saved !== null) {
-      this.app.addRecent(saved);
-      return true;
-    }
     return false;
   }
 
@@ -513,9 +566,11 @@ export class Files {
           return;
         }
       } else if (unsaved) {
+        // (the close question of a running solve, SLIDE-RESUME-PAUSE-PLAN
+        // stage 5, comes before this one)
         const k = await this.askSave('closeAsk', 'close the window');
         if (k === 'save') {
-          if (!(await this.save()) || !this.clean()) {
+          if (!(await this.save()) || !this.savedForGood()) {
             this.app.closeCanceled();
             return;
           }

@@ -140,6 +140,12 @@ export interface Switches {
    * a minute without it); development only.
    */
   pauseAskAfter?: string;
+  /**
+   * How long in seconds a save point may be expected to take for File ▸
+   * Save to ask an assembly run for one, and to wait for it
+   * (SHAPELOGIC_BRIEF_SAVE_POINT_SECONDS; 3 minutes without it); development only.
+   */
+  briefSavePoint?: string;
   /** The dev server the renderer is loaded from (electron-vite's ELECTRON_RENDERER_URL); development only. */
   rendererUrl?: string;
   /**
@@ -181,6 +187,7 @@ export function switches(
   const callLog = take('SHAPELOGIC_CALL_LOG');
   const autosave = take('SHAPELOGIC_AUTOSAVE_SECONDS');
   const pauseAskAfter = take('SHAPELOGIC_PAUSE_ASK_SECONDS');
+  const briefSavePoint = take('SHAPELOGIC_BRIEF_SAVE_POINT_SECONDS');
   const rendererUrl = take('ELECTRON_RENDERER_URL');
   const background = take('SHAPELOGIC_BACKGROUND');
   if (engine !== undefined) {
@@ -194,6 +201,9 @@ export function switches(
   }
   if (pauseAskAfter !== undefined) {
     s.pauseAskAfter = pauseAskAfter;
+  }
+  if (briefSavePoint !== undefined) {
+    s.briefSavePoint = briefSavePoint;
   }
   if (rendererUrl !== undefined) {
     s.rendererUrl = rendererUrl;

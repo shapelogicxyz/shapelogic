@@ -135,6 +135,7 @@ flow.
 | `SHAPELOGIC_CALL_LOG` | a file every call the renderer makes is logged to, with how it ended; the e2e tests read it |
 | `SHAPELOGIC_AUTOSAVE_SECONDS` | the least time between two rescue copies of a running solve (a minute without it), for the e2e tests |
 | `SHAPELOGIC_PAUSE_ASK_SECONDS` | the work a sliding move must lose before Pause asks whether to pause now or at the end of the move (a minute without it; 0 always asks), for the e2e tests |
+| `SHAPELOGIC_BRIEF_SAVE_POINT_SECONDS` | how long a save point File ▸ Save asks of a running assembly solve may be expected to take, and how long Save waits for it (3 minutes without it; 0 asks none), for the e2e tests |
 | `SHAPELOGIC_BACKGROUND` | the app's windows stay hidden and it has no Dock icon, so nothing covers the app in front; the e2e tests set it (set it empty, `SHAPELOGIC_BACKGROUND=`, to watch a run) |
 | `SHAPELOGIC_USER_DATA` | moves the app's data directory (settings, recent files, the rescue copy); the only switch a packaged app takes. Its name up to v2.1, `BT_USER_DATA`, still works when it is not set |
 | `SHAPELOGIC_PACKAGED_APP` | another executable for `just app-smoke` to test |

@@ -690,7 +690,7 @@ Files in `web/src/renderer/shell/`:
 - `engine-failure.ts`: the dialog when the engine cannot start.
 - `escape.ts`: Esc's step-back order.
 - `files-order.ts`: the order File ▸ New lists the grids in.
-- `files.{ts,css}`: `Files`: New, Open, Save, Save As, the Unsaved changes question (its list, `changes-list.ts`) and the same list from the unsaved mark, the window's close, recent files, drops, paused solves, read-only files.
+- `files.{ts,css}`: `Files`: New, Open, Save, Save As (with solves running too, none paused: `savedForGood`, a solve running on behind the file no change to save again), the Unsaved changes question (its list, `changes-list.ts`) and the same list from the unsaved mark, the window's close, recent files, drops, paused solves, read-only files.
 - `help.{ts,css}`: the F1 dialog over the one table, About, the Notes dialog.
 - `history.ts`: undo and redo, named by `edit.history` (the step is `Store.undoRedo`'s: a merge's step sends the Play tab's games before it and reloads them after); `undoStep`, the undo key's undo for a dialog's Undo.
 - `html.ts`: `esc`, for modules the unit tests run without a DOM.
@@ -790,7 +790,7 @@ Files in `web/src/renderer/puzzle/`:
 - `workspace.ts`: `PuzzleWorkspace`, put together; the frozen state.
 
 Files in `web/src/renderer/solver/`:
-- `autosave.ts`: `Autosave`, the crash recovery journal; `saveAtSavePoint` (decisions 0024, 0034, 0043).
+- `autosave.ts`: `Autosave`, the crash recovery journal (sliding and stacking solves written as they run, assembly ones at a save point) and File ▸ Save's brief save point of an assembly solve (`saveFile`: asked when its estimate is under 3 minutes, waited for at most that long, the run carried on; a Save and the journal's save join one `Stop`); decisions 0024, 0034, 0043.
 - `boxes.ts`: the Search Options' check boxes in one ordered table (`BOXES`): where each shows, what stores it, its default and setting (DOM-free).
 - `cache-links.ts`: tells the main process which puzzle and problem each search folder belongs to.
 - `cadence.ts`: when the journal saves (base/save_cadence.h's rule).
@@ -811,6 +811,7 @@ Files in `web/src/renderer/solver/`:
 - `run-card.{ts,css}`: the left card: problems, options, the run, the other tilts' try (its Stop, Try other tilts).
 - `run-questions.ts`: `RunQuestions`: a run's note at its end, Choose Search Type, Full Search, optimized paths, Continue in the storage the search was saved in (`askContinue`; with the type changed to Relaxed, `askRelaxed`), a search from the start alone, a cache folder that cannot be written, Cache Disk Full at a disk stop and at Continue after it (`offerSwitch`, decisions 0054, 0055; Settings ▸ Solver's When the disk fills; at Continue the switches' room read again from sliding.resumeAdvice and the disk's free space from the main process, `freshOffers`).
 - `run-text.ts`: a run's words over `RunView`: the tag, the empty scene, the status bar, the counters, Activity and Details (a sliding search's storage, a level made in parts, the window's edge; the waiting line while a pause waits for the end of the move, counted on between progress reports; the stopping text by the move's phase, from the solve record's `lastMove`) (DOM-free).
+- `save-text.ts`: the words of a save made while solves run (the flash and the status bar's tooltip, from document.save's `solving`), whether Save asks an assembly run for a brief save point (`noBriefWhy`; the page's `briefSavePoint` parameter), the run card's line while one is awaited (DOM-free).
 - `settings.ts`: the options over a problem's stored `SolverSettings`; `defaultsOf`; the solvers' names.
 - `solutions-card.{ts,css}`: the right card: the list, the player's controls, analysis, Manage; a tilted problem's tabs of its other tilts and their lists, Use this tilt.
 - `span.ts`: the time counters as words.

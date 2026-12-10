@@ -205,6 +205,7 @@ describe('the switches a packaged app takes', () => {
     SHAPELOGIC_CALL_LOG: '/tmp/calls.log',
     SHAPELOGIC_AUTOSAVE_SECONDS: '3',
     SHAPELOGIC_PAUSE_ASK_SECONDS: '0',
+    SHAPELOGIC_BRIEF_SAVE_POINT_SECONDS: '2',
     ELECTRON_RENDERER_URL: 'http://localhost:5173/',
     SHAPELOGIC_BACKGROUND: '1',
   };
@@ -221,6 +222,7 @@ describe('the switches a packaged app takes', () => {
       callLog: '/tmp/calls.log',
       autosave: '3',
       pauseAskAfter: '0',
+      briefSavePoint: '2',
       rendererUrl: 'http://localhost:5173/',
       background: true,
     });
@@ -229,6 +231,7 @@ describe('the switches a packaged app takes', () => {
         SHAPELOGIC_ENGINE: '',
         SHAPELOGIC_CALL_LOG: '',
         SHAPELOGIC_PAUSE_ASK_SECONDS: '',
+        SHAPELOGIC_BRIEF_SAVE_POINT_SECONDS: '',
         SHAPELOGIC_BACKGROUND: '',
       }),
     ).toEqual({});
@@ -261,6 +264,7 @@ describe('the switches a packaged app takes', () => {
       'SHAPELOGIC_CALL_LOG',
       'SHAPELOGIC_AUTOSAVE_SECONDS',
       'SHAPELOGIC_PAUSE_ASK_SECONDS',
+      'SHAPELOGIC_BRIEF_SAVE_POINT_SECONDS',
       'SHAPELOGIC_BACKGROUND',
     ]) {
       expect(occurrences(new RegExp(`process\\.env\\.${name}\\b`, 'g')), name).toEqual([]);

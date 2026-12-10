@@ -13,7 +13,9 @@
 // the time into the move counted on between progress reports
 // (`progressAgeMs`, as the Performance Analysis counts its cells on); a
 // stop says what it does to the move under way by its phase
-// (move-end-text.ts' stopping lines, docs/PLAN_REVIEW/SLIDE-RESUME-PAUSE-PLAN.md).
+// (move-end-text.ts' stopping lines, docs/PLAN_REVIEW/SLIDE-RESUME-PAUSE-PLAN.md);
+// an assembly run going to the save point a save asked for says so, never
+// "paused" (save-text.ts' savePointLine).
 
 import type {
   Methods,
@@ -42,6 +44,7 @@ import {
 } from './performance.ts';
 import type { SlideHalf, SlidePhase, SlideStorage } from './performance.ts';
 import { moveEndSolve, slideStopLine, waitingLine } from './move-end-text.ts';
+import { savePointLine } from './save-text.ts';
 import { solverLabel } from './settings.ts';
 import type { Family, SearchOptions } from './settings.ts';
 import { formatSpan } from './span.ts';
@@ -109,7 +112,7 @@ export interface RunView {
   readonly explorer: { readonly mode: unknown; tag(): string };
   readonly autosave: {
     carriesOn(problem: string): boolean;
-    worksOn(problem: string): boolean;
+    savesAt(problem: string): boolean;
   };
   stateOf(problem: string): SolveState;
   isAborting(problem: string): boolean;
@@ -252,18 +255,27 @@ export function counts(v: RunView): RunCounts {
   };
 }
 
-/** Whether the run shown is paused by a save that carries it on (not by Pause, not aborted). */
+/** Whether the run shown is stopped by a save that carries it on (not by Pause, not aborted). */
 export function savingFor(v: RunView, r: SolveRecord | null): boolean {
   if (r === null || !v.autosave.carriesOn(r.problem)) {
     return false;
   }
-  // a sliding search asked for a save point searches on to its level's
-  // end, and is shown searching until its run ends
-  if (r.phase === 'active' && isActive(r.state) && v.autosave.worksOn(r.problem)) {
-    return false;
-  }
   const g = r.progress;
   return g?.stage !== 'stopping' || g.stopKind !== 'abort';
+}
+
+/**
+ * The Activity line of a run a save stops and carries on (`savingFor`):
+ * an assembly run on its way to the save point, as long as its progress
+ * estimates (and whether a save still waits to write there); at the save
+ * point, the save, or the carry-on that follows a save past its bound.
+ */
+function savingLine(v: RunView, r: SolveRecord): string {
+  const saving = v.autosave.savesAt(r.problem);
+  if (v.family === 'brick' && r.phase === 'active' && isActive(r.state)) {
+    return savePointLine(r.progress?.savePointMs ?? null, saving);
+  }
+  return saving ? 'Saving the search, then carrying on…' : 'Carrying the search on…';
 }
 
 /** The name of the solver the options choose, from the engine's list. */
@@ -284,9 +296,9 @@ export function activity(v: RunView): string {
   if (v.current !== null && v.isAborting(v.current)) {
     return 'Aborting the search…';
   }
-  // paused for a save (the crash recovery copy, File ▸ Save), to carry on
-  if (savingFor(v, r)) {
-    return 'Saving the search, then carrying on…';
+  // stopped for a save (the crash recovery copy, File ▸ Save), to carry on
+  if (r !== null && savingFor(v, r)) {
+    return savingLine(v, r);
   }
   if (r !== null && r.phase !== 'none' && r.progress !== null) {
     switch (r.progress.stage) {

@@ -15,6 +15,7 @@ import type {
   Grid,
   Methods,
   PlayGame,
+  SavedSolve,
   Settings,
   ShapeSummary,
   Snapshot,
@@ -378,17 +379,18 @@ export class Store {
 
   /**
    * Saves to a file (the document's own when none is given) and waits for
-   * the snapshot that shows it clean: a save sends no document.changed.
-   * Returns the file's path.
+   * the snapshot that shows it saved: a save sends no document.changed.
+   * Returns the file's path and how each problem whose solve ran was
+   * written (`solving`: the document stays unsaved while such a run goes on).
    */
-  async save(path?: string): Promise<string> {
+  async save(path?: string): Promise<{ path: string; solving: SavedSolve[] }> {
     // the engine writes the games it holds: the Play tab's last changes are sent first
     await this.playSource?.flush();
     const r = await this.engine.call('document.save', path === undefined ? {} : { path });
-    // the save has a revision of its own; the snapshot read after it shows the document clean
+    // the save has a revision of its own; the snapshot read after it shows it
     this.reloadSnapshot();
     await this.whenRevision(r.revision);
-    return r.path;
+    return { path: r.path, solving: r.solving };
   }
 
   // another document took the place of the old one

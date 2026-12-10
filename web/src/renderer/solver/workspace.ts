@@ -544,8 +544,8 @@ export class SolverWorkspace {
 
   /**
    * For how long the run of the problem shown has been taking its saved
-   * search up (SolveProgress.slidePickingUp: after a Continue, the
-   * journal's too), searching no move yet, so that no move's clock runs
+   * search up (SolveProgress.slidePickingUp: after a Continue), searching
+   * no move yet, so that no move's clock runs
    * and no picture comes; null when it is not. The engine's count, with
    * the time since its progress came: it is drawn again each second
    * (`pickTimer`), so that a pause of minutes is seen to be at work.
@@ -566,7 +566,7 @@ export class SolverWorkspace {
   /**
    * The part of a move the run of the problem shown is in while its slide
    * search visits no arrangement (SolveProgress.slidePhase: the merges
-   * between moves, an autosave), so that neither the counts nor the live
+   * between moves, a save of its own), so that neither the counts nor the live
    * preview move; null while it expands a move, or runs no slide search.
    */
   get slidePhase(): SlidePhase | null {
@@ -682,7 +682,7 @@ export class SolverWorkspace {
   /**
    * A sliding run's Time used crossing 5 or 25 hours in this page: the long
    * search's notice is due (long-search.ts), shown once the run goes on
-   * (not while it pauses, for the journal say) and no other dialog is open.
+   * (not while it pauses) and no other dialog is open.
    */
   private followLong(problem: string): void {
     const g = this.solves.peek(problem)?.progress ?? null;
@@ -803,7 +803,7 @@ export class SolverWorkspace {
       this.longFor = null;
     });
     if (k === null && this.closedAsRunStopped() && gen === this.store.generation) {
-      // closed as its run stopped (the journal's pause, say): due again for when it goes on
+      // closed as its run stopped (a pause, say): due again for when it goes on
       this.longDue.set(problem, hours);
       return;
     }
@@ -860,8 +860,6 @@ export class SolverWorkspace {
       `Finishing the move under way, then going on keeping only the newest moves${k === 'relaxed' ? ', as the relaxed puzzle' : ''}`,
       6000,
     );
-    // a crash recovery save waiting for its save point must not carry it on
-    this.autosave.hold(problem);
     this.calling = true;
     this.render();
     try {
@@ -2074,7 +2072,7 @@ export class SolverWorkspace {
    */
   private async pauseNow(problem: string, asked: boolean): Promise<void> {
     this.calling = true;
-    // a crash recovery save waiting for its save point must not carry it on
+    // a save waiting for an assembly run's save point must not carry it on
     this.autosave.hold(problem);
     this.runCard.render();
     try {
@@ -2094,26 +2092,18 @@ export class SolverWorkspace {
 
   /**
    * solve.pauseAtLevelEnd: the run pauses at the end of the move under way
-   * (`on`), saved, with nothing to search again, or that wait is taken back.
-   * The journal is held while it waits: a save point it asked for meanwhile
-   * ends the run paused (pausedAtLevelEnd, never atSavePoint), not carried
-   * on; taken back, the hold is released, and a save point the journal
-   * asked for meanwhile still stops the search, for the journal to carry it
-   * on (a token is never reset). `asked` is the run as the question showed it.
+   * (`on`), saved, with nothing to search again, or that wait is taken back
+   * (a true cancel: no save stops a sliding search, SLIDE-RESUME-PAUSE-PLAN
+   * stage 4, so nothing else is waiting for the move's end). `asked` is the
+   * run as the question showed it.
    */
   private async pauseAtMoveEnd(problem: string, on: boolean, asked: MoveEndSolve): Promise<void> {
     this.calling = true;
-    if (on) {
-      this.autosave.hold(problem);
-    }
     this.runCard.render();
     try {
       await this.edits.track(this.store.engine.call('solve.pauseAtLevelEnd', { problem, on }));
       const p = this.solves.peek(problem)?.progress ?? null;
       this.pauseWishes.set(problem, { on, seen: p });
-      if (!on) {
-        this.autosave.release(problem);
-      }
       const was = asked.move?.level;
       const now = p?.slideMove?.level;
       if (on && was !== undefined && now !== undefined && now > was) {
@@ -2125,9 +2115,6 @@ export class SolverWorkspace {
         );
       }
     } catch (e) {
-      if (on) {
-        this.autosave.release(problem);
-      }
       this.pauseAtMoveEndRefused(e);
     } finally {
       this.calling = false;
@@ -2154,9 +2141,8 @@ export class SolverWorkspace {
   /**
    * A run's end: paused at the end of its move as asked (pausedAtLevelEnd),
    * it is flashed with the move it paused at the end of (its last
-   * searchDepth, which may be later than the move the question named). The
-   * journal leaves such a run paused (atSavePoint is false), so the hold
-   * needs nothing more; the wish this page kept goes with the run.
+   * searchDepth, which may be later than the move the question named); the
+   * wish this page kept goes with the run.
    */
   private endedAtMoveEnd(problem: string): void {
     this.pauseWishes.delete(problem);
@@ -2287,7 +2273,7 @@ export class SolverWorkspace {
   private async abortSolve(problem: string): Promise<void> {
     this.calling = true;
     this.aborting = problem;
-    // a crash recovery save waiting for this run must not carry it on or keep it
+    // a save waiting for this run's save point must not carry it on, nor the journal keep it
     this.autosave.abort(problem);
     if (problem === this.current) {
       this.player.holdOpen();

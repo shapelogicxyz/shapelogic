@@ -23,8 +23,9 @@
 // an analysis is active or a call that may start one is under way (the
 // engine refuses saveRescue then, as it does once another document is
 // open than the revision the write names). While a solve runs the crash recovery
-// journal writes the copy instead (solver/autosave.ts, `saveNow`): it
-// pauses the solve at a save point for it, so the copy holds the solve's
+// journal writes the copy instead (solver/autosave.ts, `saveNow`): the
+// engine writes each running problem from its save copy (an assembly run
+// stopped at a save point for it first), so the copy holds the solve's
 // results and its position, and reopened, the solve is continued. Writes
 // and removals run one at a time, in order, so a removal is never
 // overtaken by a write that started before it.
@@ -193,9 +194,9 @@ export class Rescue {
   }
 
   /**
-   * Writes the copy now: the crash recovery journal's save point
-   * (solver/autosave.ts), which has paused the solves for it. True when the
-   * copy was written.
+   * Writes the copy now: the crash recovery journal's (solver/autosave.ts),
+   * with solves running or stopped at its save point. True when the copy
+   * was written.
    */
   async saveNow(): Promise<boolean> {
     if (this.stopped()) {
@@ -209,8 +210,9 @@ export class Rescue {
     return ok;
   }
 
-  // `atSavePoint`: the journal paused the solves for this write, so what is
-  // "under way" is its own save, and the snapshot may still say solving
+  // `atSavePoint`: the journal's write, made while solves run or stand at
+  // its save point: what is "under way" is its own save, and the snapshot
+  // may say solving
   private async write(atSavePoint = false): Promise<boolean> {
     if (this.stopped()) {
       return false;

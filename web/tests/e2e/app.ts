@@ -81,6 +81,9 @@ const NO_SCROLLBARS = '::-webkit-scrollbar{display:none}';
  * (SHAPELOGIC_AUTOSAVE_SECONDS; without it solver/cadence.ts's, a minute at least),
  * `pauseAskAfter` the work in seconds a sliding move must lose before Pause
  * asks (SHAPELOGIC_PAUSE_ASK_SECONDS; without it a minute, 0 asks always),
+ * `briefSavePoint` how long in seconds a save point File ▸ Save asks of an
+ * assembly run may take, and is waited for (SHAPELOGIC_BRIEF_SAVE_POINT_SECONDS;
+ * without it 3 minutes),
  * `userData` the app's data directory (a new one, removed on close, unless
  * given: a restart keeps its settings in the one given), `args` the app's
  * command line after its
@@ -95,6 +98,7 @@ export async function launch(
     callLog?: string;
     autosave?: number;
     pauseAskAfter?: number;
+    briefSavePoint?: number;
     userData?: string;
     args?: string[];
     scale?: number;
@@ -117,6 +121,9 @@ export async function launch(
   }
   if (opts.pauseAskAfter !== undefined) {
     env.SHAPELOGIC_PAUSE_ASK_SECONDS = String(opts.pauseAskAfter);
+  }
+  if (opts.briefSavePoint !== undefined) {
+    env.SHAPELOGIC_BRIEF_SAVE_POINT_SECONDS = String(opts.briefSavePoint);
   }
   const userData = opts.userData ?? mkdtempSync(join(tmpdir(), 'sl-e2e-data-'));
   env.SHAPELOGIC_USER_DATA = userData;

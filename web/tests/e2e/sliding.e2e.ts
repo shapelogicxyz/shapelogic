@@ -1961,15 +1961,16 @@ test('a reload of the page while a sliding search runs: the new page takes the r
     });
     const sp = await shownProblem(page);
     const { slideFolder } = await engineCall<{ slideFolder: string }>(page, 'settings.get');
-    // the searches saved in the cache folder: one, while the run is carried
-    // on as the search it is
+    // the searches saved in the cache folder: one, while the run goes on as
+    // the search it is (made at the end of the move after the journal's
+    // copy, which never stops the search)
     const searches = (): string[] =>
       existsSync(slideFolder)
         ? readdirSync(slideFolder).filter(
             (n) => n.startsWith('slide-') && statSync(join(slideFolder, n)).isDirectory(),
           )
         : [];
-    expect(searches()).toHaveLength(1);
+    await expect.poll(() => searches().length, { timeout: 30_000 }).toBe(1);
     const depth = async (): Promise<number> =>
       (
         await engineCall<{ progress: { slideForecast: { depth: number } | null } }>(
@@ -2165,7 +2166,8 @@ test('a reload while the run of a problem that is not the one shown goes on: the
             (n) => n.startsWith('slide-') && statSync(join(slideFolder, n)).isDirectory(),
           )
         : [];
-    expect(searches()).toHaveLength(1);
+    // (made at the end of the move after the journal's copy)
+    await expect.poll(() => searches().length, { timeout: 30_000 }).toBe(1);
 
     await reloadToSolver(page);
     await expect(page.locator('#leftS')).toHaveAttribute('data-problem', first);

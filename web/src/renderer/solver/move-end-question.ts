@@ -9,8 +9,8 @@
 // the move (Keep Waiting, Now, take the wait back). The words, the buttons
 // and the default are move-end-text.ts'; this only shows them and answers
 // which button was pressed. Esc and a click beside the card answer what
-// does nothing: Cancel, or Keep Waiting. What an answer does (the calls,
-// the journal's hold) is the caller's.
+// does nothing: Cancel, or Keep Waiting. What an answer does (the calls)
+// is the caller's.
 
 import { closeDialog, openDialog } from '../shell/dialog.ts';
 import type { DialogButton } from '../shell/dialog.ts';

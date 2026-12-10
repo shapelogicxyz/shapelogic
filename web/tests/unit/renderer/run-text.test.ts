@@ -67,7 +67,7 @@ function view(o: Partial<Mutable<RunView>> = {}): RunView {
     pager: null,
     player: { row: null },
     explorer: { mode: null, tag: () => '' },
-    autosave: { carriesOn: () => false, worksOn: () => false },
+    autosave: { carriesOn: () => false, savesAt: () => false },
     stateOf: () => 'idle',
     isAborting: () => false,
     pausePending: () => false,
@@ -124,12 +124,44 @@ describe('run-text', () => {
 
   it('says a save that carries the run on', () => {
     const r = running({ stage: 'stopping', stopKind: 'pause' });
-    const v = view({ record: r, autosave: { carriesOn: () => true, worksOn: () => false } });
+    const v = view({ record: r, autosave: { carriesOn: () => true, savesAt: () => true } });
     expect(savingFor(v, r)).toBe(true);
-    expect(activity(v)).toBe('Saving the search, then carrying on…');
+    // an assembly run on its way to the save point: never "paused"
+    expect(activity(v)).toBe('Saving: stopping the solve at a save point (take-aparts finishing)…');
     // an abort is no save
     const a = running({ stage: 'stopping', stopKind: 'abort' });
     expect(savingFor(view({ autosave: v.autosave }), a)).toBe(false);
+  });
+
+  it('says how long an assembly run takes to reach the save point a save asked for', () => {
+    const at = (savePointMs: number | null, savesAt = true): string =>
+      activity(
+        view({
+          record: running({ stage: 'disassemble', savePointMs }),
+          autosave: { carriesOn: () => true, savesAt: () => savesAt },
+        }),
+      );
+    expect(at(38_200)).toBe(
+      'Saving: stopping the solve at a save point (take-aparts finishing, at most about 40 s)…',
+    );
+    expect(at(0)).toBe('Saving: stopping the solve at a save point…');
+    // the save written without it (past the bound): the run is carried on there
+    expect(at(95_000, false)).toBe(
+      'Stopping the solve at a save point (take-aparts finishing, at most about 2 min), then carrying it on…',
+    );
+    // at the save point: the save, then the run carried on
+    const paused = {
+      ...running({ stage: 'paused', atSavePoint: true }),
+      phase: 'none',
+      state: 'paused',
+    };
+    const v = (savesAt: boolean): RunView =>
+      view({
+        record: paused as unknown as SolveRecord,
+        autosave: { carriesOn: () => true, savesAt: () => savesAt },
+      });
+    expect(activity(v(true))).toBe('Saving the search, then carrying on…');
+    expect(activity(v(false))).toBe('Carrying the search on…');
   });
 
   it('counts a run from its progress, else the problem', () => {
