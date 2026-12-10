@@ -235,6 +235,13 @@ export class SolverWorkspace {
   private analysisRun: AnalysisRun | null = null;
   /** The options of the runs this client started, by problem (autosave carries them on). */
   private readonly launched = new Map<string, ReturnType<typeof solveOptions>>();
+  /**
+   * Problems whose solve was aborted here since their last run, the solve
+   * gone: an Abort of a solve a file left solving leaves its sliding
+   * searches in the cache, and Solve throws them away without asking
+   * (askDropSaved), since Abort, then Solve, is the way to start over.
+   */
+  private readonly aborted = new Set<string>();
   /** Waiting for a document.changed of a problem's solutions. */
   private changeWaiters: { problem: string; done: () => void }[] = [];
   private generation = -1;
@@ -371,6 +378,9 @@ export class SolverWorkspace {
           .cacheUse()
           .then((u) => u?.free ?? null)
           .catch(() => null),
+      searchOptions: () => this.options,
+      setOptions: (change) => this.setOption(change),
+      track: (p) => this.edits.track(p),
     });
     this.autosave = new Autosave(
       store,
@@ -1413,6 +1423,7 @@ export class SolverWorkspace {
       this.inseparables.clear();
       this.analysisRun = null;
       this.launched.clear();
+      this.aborted.clear();
       this.tiltTab = null;
       this.changeWaiters = [];
       this.player.close();
@@ -2015,15 +2026,22 @@ export class SolverWorkspace {
 
   // ---- the run ----
 
-  /** Solve or Continue: the run is the record's once the call is answered. */
-  async run(kind: 'start' | 'continue'): Promise<void> {
+  /**
+   * Solve or Continue: the run is the record's once the call is answered.
+   * Continue's Start Over (Saved Search Found) is a Solve with the options
+   * shown; a Solve of a sliding problem that is not paused tells first the
+   * saved searches of it that it would throw away (askDropSaved), unless
+   * an Abort here left them.
+   */
+  async run(asked: 'start' | 'continue'): Promise<void> {
+    let kind = asked;
     const problem = this.current;
     if (problem === null || this.calling || this.running || this.analysing) {
       return;
     }
     let options = this.optionsNow();
-    if (this.sliding && options.sliding?.optimizedPaths !== true) {
-      if (kind === 'continue') {
+    if (this.sliding && kind === 'continue') {
+      if (options.sliding?.optimizedPaths !== true) {
         // a run that used optimized paths goes on with them: as this session
         // started it, or (a file opened with the solve paused) by the grid
         // the problem keeps
@@ -2031,30 +2049,46 @@ export class SolverWorkspace {
         if (this.launched.get(problem)?.sliding?.optimizedPaths ?? kept > 0) {
           options = withOptimizedPaths(options, true);
         }
-      } else {
-        const type = await this.questions.askSearchType(problem, options);
-        if (type === null || problem !== this.current || this.busyNow()) {
-          return;
-        }
-        options = withSearchType(options, type);
-        // the type on the grid is the problem's Relaxed puzzle box: its
-        // Continue finds the search by it
-        if (type !== 'full' && this.options.relaxed !== (type === 'relaxed')) {
-          await this.storeRelaxed(problem, type === 'relaxed');
-          if (problem !== this.current || this.busyNow()) {
-            return;
-          }
-        }
       }
-    }
-    if (this.sliding && kind === 'continue') {
       // the storage the paused search was saved in, and the questions of
-      // its disk stop and of a type changed since
+      // its disk stop, of a type changed since and of options that name
+      // another search (Saved Search Found)
       const carried = await this.questions.askContinue(problem, options);
       if (carried === null || problem !== this.current || this.busyNow()) {
         return;
       }
-      options = carried;
+      if (carried === 'startOver') {
+        // Solve with the options shown, the saved search thrown away
+        kind = 'start';
+        options = this.optionsNow();
+      } else {
+        options = carried;
+      }
+    } else if (this.sliding && !this.abortMode && !this.aborted.has(problem)) {
+      // saved searches of a problem that is not paused: told before Solve
+      // throws them away
+      const folders = await this.questions.savedFolders(problem);
+      if (!(await this.questions.askDropSaved(folders))) {
+        return;
+      }
+      if (problem !== this.current || this.busyNow()) {
+        return;
+      }
+    }
+    if (this.sliding && kind === 'start' && options.sliding?.optimizedPaths !== true) {
+      const type = await this.questions.askSearchType(problem, options);
+      if (type === null || problem !== this.current || this.busyNow()) {
+        return;
+      }
+      options = withSearchType(options, type);
+      // the type on the grid is the problem's Relaxed puzzle box: its
+      // Continue finds the search by it
+      if (type !== 'full' && this.options.relaxed !== (type === 'relaxed')) {
+        await this.storeRelaxed(problem, type === 'relaxed');
+        if (problem !== this.current || this.busyNow()) {
+          return;
+        }
+      }
     }
     if (kind !== 'continue') {
       // the run drops the solutions: nothing of them is read (or played) from now on
@@ -2113,6 +2147,7 @@ export class SolverWorkspace {
           }
           this.solves.launch(problem);
           this.launched.set(problem, options);
+          this.aborted.delete(problem);
           if (this.family !== 'brick') {
             void this.questions.tellNote(problem);
           }
@@ -2744,6 +2779,10 @@ export class SolverWorkspace {
       // paused after it: the run carried a saved search on by a switch, and
       // only the search the switch made went
       const st = await this.store.engine.call('solve.status', { problem }).catch(() => null);
+      if (st?.state !== 'paused') {
+        // the solve gone: Solve after it asks nothing of the searches it left
+        this.aborted.add(problem);
+      }
       flash(st?.state === 'paused' ? ABORT_KEPT_FLASH : 'Solve aborted', 5000);
     } catch (e) {
       reportError(e, 'Abort');

@@ -1053,7 +1053,7 @@ Precision is "about": the page rounds as `counterText` does
 - [ ] Audit S: stage 4 — Fable 5.2, a fresh agent, xhigh
 - [x] Stage 5: Close Now or at the End of the Move; quit; the long-search switch (web, main process) — Opus 5.5, high (5.1, 5.4), xhigh (5.2, 5.3, 5.5) (done 2026-12-10)
 - [x] Stage 6: the CLI — Opus 5.5, high (done 2026-12-09)
-- [ ] Stage 7: Resume, rewritten against main (engine, web) — Opus 5.5, high (7.1, 7.3 to 7.5), medium (7.2); open point 1 answered (Decided 16)
+- [x] Stage 7: Resume, rewritten against main (engine, web) — Opus 5.5, high (7.1, 7.3 to 7.5), medium (7.2); open point 1 answered (Decided 16) (done 2026-12-10)
 - [ ] Stage 8: decision records, docs, guide — Opus 5.5, medium
 - [ ] Audit B: stages 3, 5, 6, 7 and 8 — Opus 5.5, a fresh agent, `/code-review high`
 
@@ -2320,6 +2320,100 @@ a search runs, then Continue with other options offers it as it was.
 `just app-check`, `just app-test`, the specs above, five runs each.
 
 **Commit messages.** `Engine: sliding.resumeAdvice tells the paused search the options do not name` (7.1), then `Solver: Past Results Found at Continue and at Solve` (7.2 to 7.5).
+
+Done (2026-12-10), in three commits: 5b2c1c0 (7.1), 1041a62 (7.2), then
+`Solver: Saved Search Found at Continue and at Solve` (7.3 to 7.5; the
+title is the decided one, Decided 16, not "Past Results Found").
+**7.1** (5b2c1c0, 15 files, +706 −25): `sliding.resumeAdvice` gains
+`found` where the options name none of a paused sliding solve's saved
+search (`savedAs` none): the search found under the boxes that name one
+(nested, partially nested, vertical moves, the orientations, optimized
+paths, the relaxed puzzle). For a solve paused in memory its last run's
+options are tried first; then, and for one a file left solving, the
+nearest sets of those boxes, one changed first, in the old probes' order,
+each looked up in process (`sliding::foundSaved`), a set counting only
+where what is saved under it is the type it names. It tells the options,
+`type`, `storage`, depth, bytes and folders (the saved summary of decision
+0057) and `differ`, the refusal's labels. The first check found that main's
+Continue of a solve a file left solving, with options naming another
+search, was not refused: it searched from the first move beside the saved
+search and threw it away once through (the v1.8.1 fixture: "no
+solution", the folder gone). Such a Continue is refused now where
+`foundSaved` finds the search, with the in-memory refusal's words
+(decision 0043, extended; open point 6), and the search is kept. Tests:
+the contract case (found set and null, the refused Continue), an
+in-process engine case (paused in memory, saved and reopened, refused,
+carried on with the options found), a `[slow]` core case for the types
+and storages found, the API tables' enums; `api.generated.ts` regenerated
+(the recordings unchanged). **7.2** (1041a62, 5 files, +543 −15):
+`web/src/renderer/solver/resume-text.ts` (DOM-free: `TYPE_NAME`,
+`resumeOptions`, `tabChange`, `resumeQuestion`, `resumeButtons`,
+`matchedFlash`, `dropSavedText`, `dropSavedButtons`, `folderBytes`) and
+its unit test, and `askChoice`'s extras in `shell/dialog.ts` (modal only,
+wide, a Details fold). **7.3**: `run-questions.ts` `askContinue` answers
+`ContinueAnswer` (options, `'startOver'` or null). On `savedAs` none with
+`found` it asks Saved Search Found (`askResume`, dialog id `resumeSaved`,
+wide, the storage, disk and folders under Details): Continue as <Type>
+(the default, as Behavior has it) sets the boxes `tabChange` names through
+the host's new `setOptions` (the workspace's `setOption`, as `storeRelaxed`
+does), flashes `matchedFlash` and carries on with `resumeOptions`. A found
+search kept with a window goes on `fromWindow`, never on to Continue as the
+Relaxed Puzzle?. Start Over (danger) answers `'startOver'`, Cancel null.
+It is not asked, but carried on so, when the boxes are already as they
+must be (a page that guessed the run's options) and after Cache Disk Full
+answered with a plain Continue (one question at most). A question asked
+here also keeps Carry On the Slower Search? from following it. What
+`found` does not name is left to the engine's refusal, shown as before.
+`workspace.ts` `run()`: `'startOver'` becomes Solve with the options shown
+(Choose Search Type where the box is off). **7.4**: before `solve.start`
+on a sliding problem that is not paused (not `abortMode`) and not in the
+new `aborted` set, `savedFolders` (`solve.searchFolders`), then, with
+folders, `askDropSaved` (dialog id `dropSaved`; the disk from the cache
+listing through `folderBytes`, the folders under Details; Cancel the
+default, Start Over solves). `abortSolve` adds the problem when the solve
+is gone afterwards, a launched run removes it, a new document clears it.
+The extra lookup before Solve's call widened an old race: the nested
+fixture's e2e test, which Solves a problem that is already finished
+again, read the old run's counts once (`runEnded` matched the finished
+state before the new run began). The lookups between Solve and its call
+(`solve.searchFolders` and Choose Search Type's `sliding.gridAdvice`) now
+count as edits under way through the host's new `track`
+(`Edits.track`), so `#stage[data-busy]` holds from the click to the
+call. That closes the older `gridAdvice` gap too. **7.5**: in
+`sliding.e2e.ts`, two new tests on the heart that has the relaxed puzzle,
+paused out of disk (helpers `answerNote` and `pausedHeart`): a Relaxed
+search with its Relaxed puzzle box ticked off (the words, the buttons'
+order, the default, the danger, the Details fold with the folder, Cancel
+leaving it paused), then Allow Nested Slides off too (both told),
+Continue as Relaxed setting both boxes (the flash, the stored settings)
+and carrying the search on to its one solution; and a full search with
+optimized paths ticked (Continue as Full Search offered), Start Over
+solving anew with no type question and the folder gone, then paused
+again, the fixture opened afresh (the copy saved before the pause), Solve
+warning with Cancel focused and the folder under Details, Cancel keeping
+it, Start Over then Choose Search Type solving and deleting it. The reload
+test's Continue with other options now offers the search as it was
+(Cancel, then Continue as Full Search setting the box back) instead of
+the refusal; and the v1.8.1 test's Abort, then Solve, now asserts that
+the folder is still there and Solve asks only the search type (the
+`aborted` set). Unit tests in `web/tests/unit/dom/run-questions.test.ts`
+(11 new): the question's buttons, default and extras; Continue as <Type>
+setting the boxes and carrying on; Start Over; unasked when the boxes
+match; a window found; none after Cache Disk Full or before Carry On the
+Slower Search?; nothing found; Solve's warning with none, Cancel and
+Start Over. Runs: `just app-check` passed (21 s); `just app-test` passed
+(92 s, 1334 tests); `npm run build`; `sliding.e2e.ts` whole, alone (first
+run 20 of 21, the nested fixture's race above; after the fix 21 passed,
+59 s); the three new and changed tests and the nested fixture's,
+`--repeat-each 5 -g`, alone: 20 passed (48 s); the other specs that Solve
+sliding puzzles (`cache`, `keymap`, `play`, `solve-save`, `solver`,
+`slide-pause`, `tray-border`), side by side: 53 passed (2.6 min); the
+v1.8.1 test with its new assertion, `--repeat-each 5`, alone: 5 passed
+(8 s). Not run: the C++ suites (no C++ change in 7.3 to 7.5; 7.1's runs
+are its own); the whole e2e suite (not asked). Not tested end to end:
+Saved Search Found after Cache Disk Full, which is covered only by the
+unit test (getting both on one heart depends on the disk budget's
+offers).
 
 ## Stage 8: decision records, docs, guide
 

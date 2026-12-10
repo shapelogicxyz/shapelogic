@@ -14,7 +14,12 @@
 // to go on: with the offload folder (decision 0054), or by Free Disk and
 // Continue, keeping the type or as the relaxed puzzle
 // (docs/PLAN_FINISHED/SLIDE-SWITCH-PLAN.md), asked, or made by itself as
-// Settings ▸ Solver's "When the disk fills" says.
+// Settings ▸ Solver's "When the disk fills" says. At Continue, when the
+// Solver tab's options name none of the paused search (sliding.resumeAdvice's
+// found), "Saved Search Found" offers to carry it on as it was made, the
+// boxes set to match, or to start over (resume-text.ts); at Solve on a
+// problem that is not paused, the saved searches of it that Solve would
+// throw away are told first.
 // What an answer does (a new run, Continue, Abort) is the workspace's,
 // through `RunQuestionsHost`.
 
@@ -30,10 +35,21 @@ import { noteWithAdvice } from './carry-text.ts';
 import type { ResumeAdvice } from './carry-text.ts';
 import type { OffloadPlace, SlideDiskStop } from './offload-offer.ts';
 import { noteIsTrouble } from './problem-note.ts';
+import {
+  dropSavedButtons,
+  dropSavedText,
+  folderBytes,
+  matchedFlash,
+  resumeButtons,
+  resumeOptions,
+  resumeQuestion,
+  tabChange,
+} from './resume-text.ts';
+import type { FoundSearch } from './resume-text.ts';
 import { offersRelaxed, searchTypeText } from './search-type.ts';
 import type { SearchType } from './search-type.ts';
 import { freeDiskOptions, withRelaxed, withStorage } from './settings.ts';
-import type { Family } from './settings.ts';
+import type { Family, SearchOptions } from './settings.ts';
 import {
   relaxedOffer,
   switchButtons,
@@ -67,7 +83,24 @@ export interface RunQuestionsHost {
   abortSolve(problem: string): Promise<void>;
   /** What the cache folder's disk has free now, in bytes; null when not known (the demo). */
   diskFree(): Promise<number | null>;
+  /** The Solver tab's options of the problem shown. */
+  searchOptions(): SearchOptions;
+  /** Sets boxes of the Solver tab, stored with the problem shown (the workspace's setOption). */
+  setOptions(change: Partial<SearchOptions>): Promise<void>;
+  /**
+   * Counts a call as an edit under way until it settles (Edits.track): the
+   * lookups between Solve and its call, so that a page waiting for the
+   * edits (`#stage[data-busy]`) sees the Solve coming.
+   */
+  track<T>(p: Promise<T>): Promise<T>;
 }
+
+/**
+ * What Continue's questions answer: the options to carry the solve on
+ * with, Start Over (the workspace solves again with the options shown), or
+ * null (canceled: the solve stays paused).
+ */
+export type ContinueAnswer = SolveOptions | 'startOver' | null;
 
 /** Free Disk and Continue's offers at Continue, read again, and the options they go from. */
 interface FreshOffers {
@@ -313,9 +346,10 @@ export class RunQuestions {
 
   /**
    * Continue on a sliding puzzle (sliding.resumeAdvice): the options the
-   * paused search goes on with, or null when a question was canceled or
-   * dismissed (the solve stays paused). Paused at its disk stop, "Cache
-   * Disk Full" is asked first (offerSwitch). A paused search goes on in the
+   * paused search goes on with, 'startOver' when Saved Search Found's Start
+   * Over was chosen, or null when a question was canceled or dismissed (the
+   * solve stays paused). Paused at its disk stop, "Cache Disk Full" is asked
+   * first (offerSwitch). A paused search goes on in the
    * storage it was saved in, whatever the setting of a new Solve says
    * (savedAs): only its newest moves (efficiency), every level (full), or,
    * cut by Free Disk and Continue, by that switch alone (cut). The type is
@@ -330,8 +364,13 @@ export class RunQuestions {
    * Disk Full" was answered with a plain Continue, the search goes on as it
    * was saved, with nothing more asked (the Relaxed puzzle box ticked off
    * again where the switch would have asked, as Continue as It Was does).
+   * Options that name none of the paused search, where resumeAdvice finds
+   * it under others (found), ask "Saved Search Found" (askResume): carried
+   * on as it was made, or started over; after "Cache Disk Full" it goes on
+   * as it was made unasked. What found does not name is left to the
+   * engine's refusal of the Continue, which the workspace shows.
    */
-  async askContinue(problem: string, options: SolveOptions): Promise<SolveOptions | null> {
+  async askContinue(problem: string, options: SolveOptions): Promise<ContinueAnswer> {
     let move = 0;
     // a question was answered already: Continue asks no second one
     let asked = false;
@@ -414,11 +453,23 @@ export class RunQuestions {
         }
         break;
       }
-      case 'none':
+      case 'none': {
+        // the options name none of the paused search: the one found under
+        // others carried on as it was made, or started over
+        if (advice.found === null) {
+          break;
+        }
+        const r = await this.askResume(options, advice.found, asked);
+        if (r === null || r === 'startOver') {
+          return r;
+        }
+        asked ||= r.asked;
+        o = r.options;
         break;
+      }
     }
     let last = advice;
-    if (o !== options && advice.savedAs !== 'none') {
+    if (o !== options) {
       const again = await advise(o);
       if (again === null) {
         return o;
@@ -448,6 +499,97 @@ export class RunQuestions {
       ],
     );
     return k === 'continue' ? o : null;
+  }
+
+  /**
+   * "Saved Search Found" at Continue (resume-text.ts): the paused search
+   * the Solver tab's options do not name, with its type, depth and the
+   * boxes that differ (its storage, disk and folders under Details), and
+   * Continue as <Type> (the default: the boxes set to match it through the
+   * host, so the next Continue names it too, flashed, and the options that
+   * carry it on as it was made and kept), Start Over ('startOver', never
+   * the default) or Cancel (null). Not asked, but carried on so, when the
+   * boxes are as they must be already (a page that guessed the run's
+   * options) or a question was answered before (`asked`: "Cache Disk Full"
+   * answered with a plain Continue, which goes on as the search was saved).
+   * `asked` in the answer: whether this asked.
+   */
+  private async askResume(
+    options: SolveOptions,
+    found: FoundSearch,
+    asked: boolean,
+  ): Promise<{ options: SolveOptions; asked: boolean } | 'startOver' | null> {
+    const gen = this.host.store.generation;
+    const now = this.host.searchOptions();
+    const change = tabChange(now, found);
+    const ask = !asked && Object.keys(change).length > 0;
+    if (ask) {
+      const q = resumeQuestion(found, change, now);
+      const k = await askChoice('resumeSaved', q.title, q.text, resumeButtons(found.type), {
+        wide: true,
+        details: q.details,
+      });
+      if (gen !== this.host.store.generation || (k !== 'continue' && k !== 'startOver')) {
+        return null;
+      }
+      if (k === 'startOver') {
+        return k;
+      }
+    }
+    if (Object.keys(change).length > 0) {
+      try {
+        await this.host.setOptions(change);
+      } catch (e) {
+        reportError(e, 'The Solver tab’s options were not set');
+        return null;
+      }
+      if (gen !== this.host.store.generation) {
+        return null;
+      }
+    }
+    flash(matchedFlash(change, found.type), 5000);
+    return { options: resumeOptions(options, found), asked: ask };
+  }
+
+  /**
+   * The folders of a problem's saved searches (solve.searchFolders), for
+   * askDropSaved; none when they cannot be read (Solve then goes on as it
+   * did before the warning).
+   */
+  async savedFolders(problem: string): Promise<string[]> {
+    try {
+      return (
+        await this.host.track(this.host.store.engine.call('solve.searchFolders', { problem }))
+      ).folders;
+    } catch {
+      return [];
+    }
+  }
+
+  /**
+   * Solve on a sliding problem that is not paused while the cache holds
+   * saved searches of it (`folders`, savedFolders': a copy of the puzzle
+   * saved before its solve was paused, a solve undone): Solve throws them
+   * away, so "Saved Search Found" tells them first, with the disk they take
+   * (the cache listing) and their folders under Details. True to solve
+   * (none saved, or Start Over), false when canceled (Cancel is the
+   * default).
+   */
+  async askDropSaved(folders: readonly string[]): Promise<boolean> {
+    if (folders.length === 0) {
+      return true;
+    }
+    const gen = this.host.store.generation;
+    const items = await window.slApp.cacheItems().catch(() => null);
+    if (gen !== this.host.store.generation) {
+      return false;
+    }
+    const q = dropSavedText(items === null ? null : folderBytes(items, folders), folders);
+    const k = await askChoice('dropSaved', q.title, q.text, dropSavedButtons(), {
+      wide: true,
+      details: q.details,
+    });
+    return k === 'startOver' && gen === this.host.store.generation;
   }
 
   /**
@@ -534,7 +676,9 @@ export class RunQuestions {
   async askSearchType(problem: string, options: SolveOptions): Promise<SearchType | null> {
     let advice;
     try {
-      advice = await this.host.store.engine.call('sliding.gridAdvice', { problem });
+      advice = await this.host.track(
+        this.host.store.engine.call('sliding.gridAdvice', { problem }),
+      );
     } catch (e) {
       reportError(e, 'The board could not be looked at for optimized paths');
       return 'full';
