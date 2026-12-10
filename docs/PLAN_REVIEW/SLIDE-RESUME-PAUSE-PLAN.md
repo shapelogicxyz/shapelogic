@@ -2500,6 +2500,142 @@ never pauses, and that the words match the engine's fields. Go, no-go, or
 go with fixes; fixes by a new agent of the step's model. Then the plan
 moves to `docs/PLAN_FINISHED/`.
 
+Verdict (2026-12-10): go with fixes. No path pauses a sliding move of
+more than a minute without first saying what is lost; Save never paused a
+sliding or stacking run; the words read the engine's fields as the API
+describes them; every spec of the flows passes, and four flows they did
+not cover pass too. One bug leaves the solves paused after a close that
+failed (1); one carries on a run against the user's earlier pause (2); one
+is the CLI's Ctrl-C outside a search (3); two are words that go stale or
+say more than the engine tells (4, 5). None fixed yet:
+1. **Bug: a close's Save that fails leaves every solve paused, and drops
+   a waiting long-search switch, without a word.** `saveBeforeClosing`
+   (`shell/files.ts:491-503`) calls `pauseAll` first, then `saveTo`; when
+   the write fails (or `savedForGood` is false: the Play tab's games still
+   unsaved), `closeAfter` (`:512-518`) and `confirmDiscard` end the close
+   and keep the window, but nothing carries on the runs `pauseAll` paused.
+   `pauseAll` has also cleared every switch (`workspace.ts:2339`), and a
+   switch whose run paused after a close's wait ended is dropped by
+   `switchUnderClose` ('drop', `workspace.ts:961`), so a Continue as Relaxed
+   that waited is lost too. Inputs: a solve running, the window closed,
+   Close (or Close Now), then Save, and a write that fails (a read-only or
+   full disk): the window stays, a sliding move already cut (as the
+   question said, since the window was to close), every run paused. The
+   guide says only "If the save fails, the window stays open and says
+   why." Low (needs a failed write). Steps 5.1 (`saveBeforeClosing`,
+   2a9d2fd) and 5.4 (the switch, fefc369): carry the runs `pauseAll`
+   paused on again when the close is given up (as `carryOnAfterClose`
+   does), or at least say they are paused.
+2. **Bug: Don't Close carries on a run the user had paused, or had asked
+   to pause at the end of its move, before the close.** `CloseWait.begin`
+   (`solver/close-wait.ts:117-124`) puts every run that is not waited for
+   into `pausedHere`, also one already stopping by the user's Pause (its
+   `slideCanWait` is false then) and one whose own pause at the move's end
+   waits but whose move loses a minute or less (not worth waiting for);
+   `wishedBefore` is kept only for the runs waited for. `takeBack`
+   (`:183-192`) then calls `carryOn`, and `carryOnAfterCloseNow` continues
+   each once it has ended paused. Inputs: two sliding runs in one window;
+   Pause Now on B (or Pause at End of Move on a short move of B); the
+   window closed, Close at End of Move for A; Don't Close: B is continued,
+   against the user's Pause. Low (two runs in one window and a Pause just
+   before a close). Step 5.2 (dd4f4a1): leave out of `pausedHere` the runs
+   already stopping or with a pause of the user's waiting, as
+   `wishedBefore` does for the runs waited for.
+3. **Bug: in the CLI, Ctrl-C while no start's search runs does not stop
+   the program.** For the whole of a sliding `-d` solve the handler only
+   counts. With no search under way (`SlideInterruptWatch::act`,
+   `cli/main.cpp:550-556`: preparing, the assembler finding the next start
+   or exhausting its space after the last) the first Ctrl-C prints
+   "Stopping: no more start layouts are searched." and the assembler goes
+   on until its next assembly, whose callback then stops it; the second
+   Ctrl-C does nothing, and only the third ends the process. Before stage
+   6 one Ctrl-C ended it. Also, a Ctrl-C counted between the check at
+   `:1732` and `ctrlCWatch.searching(&stops)` at `:1751`, with the
+   watcher waking in that window, is taken as "between searches" and the
+   start's whole search runs (microseconds a start: theoretical). Low.
+   Step 6.1 (2df08fe): with no search under way, stop the assembly (or
+   quit on the second Ctrl-C), and look at the count again once
+   `searching` is set. (The exit code 0 after a Ctrl-C is as 0059
+   decided, not a finding.)
+4. **Words: the questions' numbers are those of the moment they open,
+   and the next dialogs come before anything is asked of the engine.**
+   The close question, then the unsaved-changes question (and a Save As
+   path for a puzzle with no file) are answered before `solve.pause`
+   (Close Now, the short form's Close, through `pauseAll` or the engine's
+   end) or `solve.pauseAtLevelEnd` (Close at End of Move, `waitForMoveEnds`
+   after `askSave` in `files.ts` `close` and `confirmDiscard`). The move
+   goes on meanwhile: the short form's "the 40 s of work on that move is
+   searched again" can be minutes by the time Close and Save are
+   answered, and the move a Close at End of Move named can end while the
+   unsaved-changes question is open, so the close waits for the next
+   move, about twice as long (the banner names it, so this is not
+   silent). The Pause question and the pending questions keep the numbers
+   they opened with too. Property (a) holds when the question opens. Low.
+   Steps 3.2 and 5.1/5.2 (as the plan ordered them): ask
+   `pauseAtLevelEnd` as soon as Close at End of Move is answered, and keep
+   the save answer for after; or say again in a flash what was cut.
+5. **Words: Saved Search Found's depth and disk are of all the problem's
+   saved searches, not the one found.** `slideFoundJson`
+   (`engine/methods_sliding.cpp`) takes `savedSummary` of the problem
+   (the deepest search's depth, every folder's bytes and folders), as the
+   API says, while the question says "This problem's paused search was
+   found: Relaxed, 186 moves deep" (`resume-text.ts` `foundText`) and its
+   Details list every folder. A problem with two saved searches (a relaxed
+   switch keeps the old one until the new search has made its first move
+   at each end, decision 0055) is told the other one's depth. Low. Step
+   7.1 (5b2c1c0): the summary of the found search's own folders. A nit
+   with it: `closingDoes` on move 1 reads "is searched again at Continue in
+   the cache folder" (`move-end-text.ts`, no moves before it to keep).
+
+Tried and found sound:
+- The code review (`/code-review high` over the fourteen commits, then
+  each finding checked in the code): its six findings are 1 (two of
+  them), 2, 3 (two) and the CLI's exit code; nothing else held up. The
+  dialogs and the engine's events: the Pause question closes with its run,
+  no answer acts on a run that has stopped or on another document, and a
+  run that ends during the close question or its wait settles the wait
+  (`solves.whenEnded`, released by `clear` for a new document). The main
+  process's closes (`window-closes.ts`): a waiting window never gets the
+  native ask, a page that died still does, a quit goes past a waiting
+  window and quits after the last, Cancel ends it there, a reload ends
+  the close.
+- (a) Every `solve.pause` the app sends: Pause (no question only at a
+  minute or less, in a last merge, between moves, with no move told, or
+  where the run cannot wait: text keys or no work folder, which the plan
+  allows), the pending questions' Pause Now, the close questions (the full
+  question says the amount, the short form's sliding line says it too,
+  with "this search cannot wait for the move's end" where so), a close's
+  Save after them, and the long-search switch where it cannot wait (its
+  tips say the move is searched again, its flash how much).
+- (b) The app's only `solve.savePoint` is the assembly save point
+  (`autosave.ts`); a Save while a pause waits writes the file, the pause
+  stays and the run ends paused at the move's end (flow T2 below, the call
+  log holding no `solve.pause` or `solve.savePoint`); Audit S's try 5
+  stands.
+- (c) `askWhen`, `worthWaiting`, `defaultChoice` and `movePhase` read
+  `cut`, `made`, `part`, `canWait`, `lostMs` and `leftFrom` as
+  api/types.json describes them; the CLI's lines read `slideMoveEstimate`
+  as the session does.
+- Flows driven beyond the specs (a throwaway spec, deleted): T1, a reload
+  while a pause waits: the new page shows it (the tag, Activity), Keep
+  Searching from it, then a pause waited for across a second reload ends
+  paused at that move's end with the flash; T2 above; T3, a pause of the
+  user's waiting, then Close at End of Move and the banner's Don't Close:
+  the user's pause stays and ends the run paused at the move's end, no
+  `solve.continue`; T4, the banner's Close Now with the kept Save: the
+  window closes, the file one move short. 4 passed, 2.5 min.
+- Runs, one at a time after the sanitizer runs had ended:
+  `slide-pause.e2e.ts` alone 14 passed, 5.6 min (as TEST-SUITES.md);
+  `sliding.e2e.ts` and `solve-save.e2e.ts` 27 of 28, 1.7 min; the close
+  and quit tests of `files.e2e.ts` and `windows.e2e.ts` 6 passed, 24 s;
+  `ctest --preset dev -R "^cli"` passed, 25 s. The one failure is the
+  reload test of `sliding.e2e.ts` (line 2076, the search's pictures
+  awaited for 20 s after the reload), which failed once more in three
+  runs alone: the assertion is older than this branch, which changes
+  neither the preview nor its event, and the engine sends a picture only
+  when the search has one, so a reload into a long move likely waits past
+  the 20 s. A flake to look into, not traced to these stages.
+
 ## Open points
 
 Marked **(the user)** where the user's decision is needed; the rest are
