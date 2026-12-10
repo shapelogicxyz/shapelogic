@@ -84,7 +84,9 @@ const NO_SCROLLBARS = '::-webkit-scrollbar{display:none}';
  * asks (SHAPELOGIC_PAUSE_ASK_SECONDS; without it a minute, 0 asks always),
  * `briefSavePoint` how long in seconds a save point File ▸ Save asks of an
  * assembly run may take, and is waited for (SHAPELOGIC_BRIEF_SAVE_POINT_SECONDS;
- * without it 3 minutes),
+ * without it 3 minutes), `longSearchAfter` the Time used in seconds at which
+ * the notice of a long sliding search comes (SHAPELOGIC_LONG_SEARCH_SECONDS;
+ * without it 5 hours),
  * `userData` the app's data directory (a new one, removed on close, unless
  * given: a restart keeps its settings in the one given), `args` the app's
  * command line after its
@@ -100,6 +102,7 @@ export async function launch(
     autosave?: number;
     pauseAskAfter?: number;
     briefSavePoint?: number;
+    longSearchAfter?: number;
     userData?: string;
     args?: string[];
     scale?: number;
@@ -125,6 +128,9 @@ export async function launch(
   }
   if (opts.briefSavePoint !== undefined) {
     env.SHAPELOGIC_BRIEF_SAVE_POINT_SECONDS = String(opts.briefSavePoint);
+  }
+  if (opts.longSearchAfter !== undefined) {
+    env.SHAPELOGIC_LONG_SEARCH_SECONDS = String(opts.longSearchAfter);
   }
   const userData = opts.userData ?? mkdtempSync(join(tmpdir(), 'sl-e2e-data-'));
   env.SHAPELOGIC_USER_DATA = userData;

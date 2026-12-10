@@ -59,8 +59,10 @@
 // SHAPELOGIC_PAUSE_ASK_SECONDS the work a sliding move must lose before
 // Pause asks (a minute, solver/move-end-text.ts), and
 // SHAPELOGIC_BRIEF_SAVE_POINT_SECONDS how long a save point File ▸ Save
-// asks of an assembly run may take (3 minutes, solver/save-text.ts), each
-// passed in the page's address. A packaged app takes SHAPELOGIC_USER_DATA only (security.ts's
+// asks of an assembly run may take (3 minutes, solver/save-text.ts), and
+// SHAPELOGIC_LONG_SEARCH_SECONDS the Time used at which the notice of a
+// long sliding search comes (5 hours, solver/long-search.ts), each passed
+// in the page's address. A packaged app takes SHAPELOGIC_USER_DATA only (security.ts's
 // switches).
 
 import {
@@ -455,12 +457,14 @@ let started = false;
 /**
  * The page's parameters: the autosave's interval when SHAPELOGIC_AUTOSAVE_SECONDS
  * sets one, the work Pause asks after when SHAPELOGIC_PAUSE_ASK_SECONDS does,
- * and Save's brief save point when SHAPELOGIC_BRIEF_SAVE_POINT_SECONDS does.
+ * Save's brief save point when SHAPELOGIC_BRIEF_SAVE_POINT_SECONDS does, and
+ * the long search's notice when SHAPELOGIC_LONG_SEARCH_SECONDS does.
  */
 const query: Record<string, string> = {
   ...(env.autosave !== undefined ? { autosave: env.autosave } : {}),
   ...(env.pauseAskAfter !== undefined ? { pauseAskAfter: env.pauseAskAfter } : {}),
   ...(env.briefSavePoint !== undefined ? { briefSavePoint: env.briefSavePoint } : {}),
+  ...(env.longSearchAfter !== undefined ? { longSearchAfter: env.longSearchAfter } : {}),
 };
 
 function send(w: WindowState, command: AppCommand): void {

@@ -4,23 +4,38 @@
 // (solver/long-search.ts): when Time used crosses 5 and 25 hours as this
 // page sees it (never at the first sight), which ways of searching are
 // offered for the search under way (none: no notice), Skip for Now the
-// default, and the options each choice sends.
+// default, and the options each choice sends; the words of a switch that
+// waits for the end of the move (SLIDE-RESUME-PAUSE-PLAN step 5.4): its
+// flash, the Activity line, the tag and tip, the question Pause asks
+// meanwhile, the flash when Pause Now drops it.
 
 import { describe, expect, it } from 'vitest';
 
 import type { SolveOptions } from '../../../src/engine/api.generated.ts';
 import {
+  LONG_SEARCH_HOURS,
   LongSearchClock,
   longSearchButtons,
+  longSearchHours,
   longSearchText,
   longSwitchOptions,
   pieceWithoutGoal,
   startOverOptions,
   stillPast,
+  SWITCH_TAG,
+  switchDroppedFlash,
+  switchFlash,
+  switchPendingQuestion,
+  switchTakes,
+  switchTip,
+  switchUnderClose,
+  switchWaitLine,
 } from '../../../src/renderer/solver/long-search.ts';
 import type { LongSearchRun } from '../../../src/renderer/solver/long-search.ts';
+import type { MoveEndSolve, SlideMove } from '../../../src/renderer/solver/move-end-text.ts';
 
 const H = 3_600_000;
+const MIN = 60_000;
 
 /** A sliding run's options with nested slides, the rest as given. */
 const opts = (sliding: NonNullable<SolveOptions['sliding']>): SolveOptions => ({
@@ -69,6 +84,21 @@ describe('the long search clock', () => {
     expect(c.seen('P2', 6 * H)).toBeNull();
   });
 
+  it('takes its marks from the page parameter longSearchAfter in seconds, the second five times the first', () => {
+    expect(longSearchHours('')).toBe(LONG_SEARCH_HOURS);
+    expect(longSearchHours('?longSearchAfter=36')).toEqual([0.01, 0.05]);
+    for (const bad of ['?longSearchAfter=', '?longSearchAfter=0', '?longSearchAfter=-1', '?x=3']) {
+      expect(longSearchHours(bad), bad).toBe(LONG_SEARCH_HOURS);
+    }
+    const c = new LongSearchClock(longSearchHours('?longSearchAfter=2'));
+    expect(c.seen('P1', 0)).toBeNull();
+    expect(c.seen('P1', 2500)).toBeCloseTo(2 / 3600);
+    expect(c.seen('P1', 10_500)).toBeCloseTo(10 / 3600);
+    expect(longSearchText(2 / 3600)).toMatch(
+      /^This search has been running for 2 s \(its Time used\)/,
+    );
+  });
+
   it('keeps a notice due only while Time used is past its mark (not once a new solve began)', () => {
     expect(stillPast(5 * H, 5)).toBe(true);
     expect(stillPast(6 * H, 5)).toBe(true);
@@ -93,6 +123,33 @@ describe('the long search notice', () => {
     }
     // without the relaxed puzzle on the board, less disk alone
     expect(keys({ ...r, boardRelaxed: false })).toEqual(['lessDisk', 'skip']);
+  });
+
+  it('says the switches finish the move under way only where the run can wait for its end', () => {
+    const r = run({ optimizedPaths: true });
+    for (const b of longSearchButtons(r).filter((x) => x.key !== 'skip')) {
+      expect(b.tip, b.key).toMatch(/^Finish the move under way, then go on /);
+      expect(b.description, b.key).toMatch(
+        /^Waits for the end of the move under way \(nothing is searched again\), then carries on /,
+      );
+      expect(b.details, b.key).toContain(
+        'Pause meanwhile pauses at once instead, and drops the switch.',
+      );
+      // the Solver's word is move, never step
+      expect(`${b.tip} ${b.description} ${b.details ?? ''}`, b.key).not.toMatch(/\bsteps?\b/);
+    }
+    for (const b of longSearchButtons({ ...r, canWait: false }).filter((x) => x.key !== 'skip')) {
+      expect(b.tip, b.key).toMatch(
+        /^Pause now \(the move under way is searched again\), then go on /,
+      );
+      expect(b.description, b.key).toMatch(
+        /^Stops the move under way at once \(its work is searched again: this search cannot wait for the move’s end\)/,
+      );
+      expect(b.details, b.key).not.toContain('Pause meanwhile');
+    }
+    expect(longSearchButtons(r).find((b) => b.key === 'lessDisk')?.tip).toBe(
+      'Finish the move under way, then go on keeping only the newest moves',
+    );
   });
 
   it('offers a relaxed search keeping every level less disk alone', () => {
@@ -185,5 +242,152 @@ describe('a piece without a goal', () => {
     expect(pieceWithoutGoal([at('S1', false), at('S1', true), at('S2', false)])).toBe(true);
     expect(pieceWithoutGoal([at('S1', false), at('S1', false), at('S1', true)])).toBe(true);
     expect(pieceWithoutGoal([])).toBe(false);
+  });
+});
+
+/** Move 179, 1 h 32 min into its expansion, about 24 min left from its progress. */
+const move = (m: Partial<SlideMove> = {}): SlideMove => ({
+  level: 179,
+  made: false,
+  runningMs: 92 * MIN,
+  cut: true,
+  lostMs: 92 * MIN,
+  leftMs: 24 * MIN,
+  leftFrom: 'progress',
+  done: 500,
+  total: 1000,
+  part: 1,
+  parts: 1,
+  ...m,
+});
+
+const solve = (m: Partial<SlideMove> | null = {}, s: Partial<MoveEndSolve> = {}): MoveEndSolve => ({
+  name: 'Problem 1',
+  family: 'sliding',
+  move: m === null ? null : move(m),
+  canWait: true,
+  phase: null,
+  depth: 178,
+  solutions: 0,
+  ...s,
+});
+
+describe('a switch waiting for the end of the move', () => {
+  it('flashes the move and the time left, or that the move is searched again where it cannot wait', () => {
+    expect(switchFlash('lessDisk', solve(), true)).toBe(
+      'Finishing move 179 (about 24 min left), then going on keeping only the newest moves',
+    );
+    expect(switchFlash('relaxed', solve(), true)).toBe(
+      'Finishing move 179 (about 24 min left), then going on keeping only the newest moves, as the relaxed puzzle',
+    );
+    expect(switchFlash('lessDisk', solve({ leftMs: null, leftFrom: null }), true)).toBe(
+      'Finishing move 179 (how long it has left is not known yet), then going on keeping only the newest moves',
+    );
+    // its last merge, between two moves, no move told
+    expect(switchFlash('lessDisk', solve({ cut: false, leftMs: 3 * MIN }), true)).toBe(
+      'Finishing move 179’s last merge (about 3 min left), then going on keeping only the newest moves',
+    );
+    expect(switchFlash('lessDisk', solve({ made: true, part: 0, cut: false }), true)).toBe(
+      'Move 179 is done: saving the search, then going on keeping only the newest moves',
+    );
+    expect(switchFlash('lessDisk', solve(null), true)).toBe(
+      'Finishing the move under way, then going on keeping only the newest moves',
+    );
+    expect(switchFlash('lessDisk', null, false)).toBe(
+      'Pausing the search, then going on keeping only the newest moves',
+    );
+    // it cannot wait: paused now, the move searched again (but in its last merge)
+    expect(switchFlash('lessDisk', solve({}, { canWait: false }), false)).toBe(
+      'Pausing now (this search cannot wait for the end of the move): the 1 h 32 min of work on move 179 is searched again; then going on keeping only the newest moves',
+    );
+    expect(switchFlash('lessDisk', solve({ cut: false }), false)).toBe(
+      'Finishing move 179’s last merge, then going on keeping only the newest moves',
+    );
+  });
+
+  it('says so in Activity, counted on between progress reports', () => {
+    expect(switchWaitLine('lessDisk', solve())).toBe(
+      'Switching to keeping only the newest moves at the end of move 179: about 24 min left (1 h 32 min into the move)',
+    );
+    expect(switchWaitLine('lessDisk', solve(), 2 * MIN)).toBe(
+      'Switching to keeping only the newest moves at the end of move 179: about 22 min left (1 h 34 min into the move)',
+    );
+    expect(switchWaitLine('relaxed', solve({ leftMs: null, leftFrom: null }))).toBe(
+      'Switching to the relaxed puzzle, keeping only the newest moves, at the end of move 179 (1 h 32 min into the move); how long it has left is not known yet.',
+    );
+    expect(switchWaitLine('lessDisk', solve(null))).toBe(
+      'Switching to keeping only the newest moves at the end of move 179.',
+    );
+    expect(SWITCH_TAG).toBe('solving, switching at move end');
+    expect(switchTip(1179)).toBe(
+      'The search switches at the end of move 1,179; press to pause at once instead',
+    );
+  });
+
+  it('asks Pause Now, which drops the switch, or Keep Waiting, the default', () => {
+    const q = switchPendingQuestion('lessDisk', solve());
+    expect(q.title).toBe('Switch Waiting for the End of Move 179');
+    expect(q.paragraphs).toEqual([
+      'About 24 min of move 179 is left. Then the search goes on keeping only the newest moves.',
+      'Pause Now pauses at once instead: the 1 h 32 min of work on move 179 is thrown away and searched again at Continue, and the switch to keeping only the newest moves is dropped: Continue carries the search on as it was. Keep Waiting goes on waiting for the switch.',
+    ]);
+    expect(q.buttons.map((b) => [b.key, b.label])).toEqual([
+      ['now', 'Pause Now'],
+      ['keepWaiting', 'Keep Waiting'],
+    ]);
+    expect(q.buttons.find((b) => b.default === true)?.key).toBe('keepWaiting');
+    expect(q.buttons.find((b) => b.key === 'now')?.kind).toBe('danger');
+    // nothing to throw away in its last merge or between two moves
+    const merge = switchPendingQuestion('relaxed', solve({ cut: false, leftMs: 3 * MIN }));
+    expect(merge.paragraphs[0]).toBe(
+      'Move 179 is in its last merge: about 3 min of it is left. Then the search goes on keeping only the newest moves, as the relaxed puzzle.',
+    );
+    expect(merge.paragraphs[1]).toMatch(
+      /^Pause Now pauses as soon as that merge is done, with nothing thrown away, and the switch to the relaxed puzzle is dropped/,
+    );
+    expect(
+      switchPendingQuestion('lessDisk', solve({ made: true, part: 0, cut: false })).paragraphs[1],
+    ).toMatch(/^Pause Now pauses at once, with nothing thrown away/);
+    expect(switchDroppedFlash('relaxed')).toBe(
+      'Pausing now: the switch to the relaxed puzzle is dropped',
+    );
+    expect(switchDroppedFlash('lessDisk')).toBe(
+      'Pausing now: the switch to keeping only the newest moves is dropped',
+    );
+  });
+});
+
+describe('a switch at its run’s end', () => {
+  it('goes on with no close or one taken back, holds for a close still waiting, drops for one over', () => {
+    expect(switchUnderClose('none')).toBe('go');
+    expect(switchUnderClose('takeBack')).toBe('go');
+    expect(switchUnderClose(null)).toBe('hold');
+    expect(switchUnderClose('ended')).toBe('drop');
+    expect(switchUnderClose('now')).toBe('drop');
+  });
+
+  it('takes a run paused for it: at the end of its move as asked, or at once where it could not wait or a close cut it', () => {
+    const waited = { waits: true, cutByClose: false };
+    expect(switchTakes({ state: 'paused', pausedAtLevelEnd: true }, waited)).toBe(true);
+    // paused for something else at that move's end (a disk stop), or by a
+    // pause that wins (Pause Now dropped the switch already)
+    expect(switchTakes({ state: 'paused', pausedAtLevelEnd: false }, waited)).toBe(false);
+    // a close's Close Now cut it, then the close was taken back
+    expect(
+      switchTakes({ state: 'paused', pausedAtLevelEnd: false }, { ...waited, cutByClose: true }),
+    ).toBe(true);
+    // paused at once where it could not wait
+    expect(
+      switchTakes(
+        { state: 'paused', pausedAtLevelEnd: false },
+        { waits: false, cutByClose: false },
+      ),
+    ).toBe(true);
+    // finished, aborted, failed
+    for (const state of ['solved', 'idle', 'error']) {
+      expect(
+        switchTakes({ state, pausedAtLevelEnd: false }, { waits: false, cutByClose: false }),
+      ).toBe(false);
+    }
   });
 });

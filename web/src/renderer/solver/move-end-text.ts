@@ -599,6 +599,29 @@ export function moveEndQuestion(
 }
 
 /**
+ * The first sentence of the question asked while something waits for the
+ * end of the move (a pause, a close, the long search's switch): where the
+ * move stands and how long it has left.
+ */
+export function pendingLeft(s: MoveEndSolve): string {
+  const m = s.move;
+  const level = m?.level ?? s.depth + 1;
+  if (m === null) {
+    return `The search is on move ${n(level)}.`;
+  }
+  const phase = movePhase(m, s.phase);
+  if (phase === 'between') {
+    return `Move ${n(level)} is done; the search stops at its end.`;
+  }
+  if (m.leftMs === null) {
+    return `How long move ${n(level)} has left is not known yet.`;
+  }
+  return phase === 'lastMerge'
+    ? `Move ${n(level)} is in its last merge: about ${timeText(m.leftMs)} of it is left.`
+    : `About ${timeText(m.leftMs)} of move ${n(level)} is left.`;
+}
+
+/**
  * The question asked while a pause (or a close) waits for the end of the
  * move and the verb is asked again: Keep Waiting (the default), Now, or
  * take the wait back (Keep Searching; Don't Close, Don't Quit).
@@ -608,16 +631,7 @@ export function pendingQuestion(verb: MoveEndVerb, s: MoveEndSolve): MoveEndQues
   const m = s.move;
   const level = m?.level ?? s.depth + 1;
   const phase = m === null ? 'expansion' : movePhase(m, s.phase);
-  const left =
-    m === null
-      ? `The search is on move ${n(level)}.`
-      : phase === 'between'
-        ? `Move ${n(level)} is done; the search stops at its end.`
-        : m.leftMs === null
-          ? `How long move ${n(level)} has left is not known yet.`
-          : phase === 'lastMerge'
-            ? `Move ${n(level)} is in its last merge: about ${timeText(m.leftMs)} of it is left.`
-            : `About ${timeText(m.leftMs)} of move ${n(level)} is left.`;
+  const left = pendingLeft(s);
   const window =
     verb === 'pause'
       ? ''
@@ -677,13 +691,23 @@ export function waitingLine(
   elapsedMs = 0,
   of?: string,
 ): string {
-  const m = s.move;
-  const level = m?.level ?? s.depth + 1;
+  const level = s.move?.level ?? s.depth + 1;
   const whose = of === undefined ? '' : ` of ${of}`;
   const head =
     verb === 'pause'
       ? `Pausing at the end of move ${n(level)}${whose}`
       : `${VERB[verb].ing} when move ${n(level)}${whose} ends`;
+  return waitingTail(head, s, elapsedMs);
+}
+
+/**
+ * A waiting line from its head ("Pausing at the end of move 179"): the
+ * time left counted down and the time into the move counted on
+ * `elapsedMs` after the progress was read (waitingLine; the long search's
+ * switch, long-search.ts).
+ */
+export function waitingTail(head: string, s: MoveEndSolve, elapsedMs = 0): string {
+  const m = s.move;
   if (m === null) {
     return `${head}.`;
   }

@@ -44,6 +44,8 @@ import {
 } from './performance.ts';
 import type { SlideHalf, SlidePhase, SlideStorage } from './performance.ts';
 import { moveEndSolve, slideStopLine, waitingLine } from './move-end-text.ts';
+import { switchWaitLine } from './long-search.ts';
+import type { LongSwitch } from './long-search.ts';
 import { savePointLine } from './save-text.ts';
 import { solverLabel } from './settings.ts';
 import type { Family, SearchOptions } from './settings.ts';
@@ -122,6 +124,16 @@ export interface RunView {
    * or being aborted.
    */
   pausePending(problem: string): boolean;
+  /**
+   * The switch of the long search's notice (long-search.ts) that waits for
+   * the end of the move of a problem's run, shown so; null with none.
+   */
+  switchPending(problem: string): LongSwitch | null;
+  /**
+   * Whether a switch of the long search's notice carries a problem's run on
+   * once it has paused: its stopping text says the search carries on.
+   */
+  switchCarriesOn(problem: string): boolean;
   /** How long since the last progress of the problem shown came, in milliseconds (0 with none). */
   readonly progressAgeMs: number;
   probChip(): string;
@@ -265,6 +277,14 @@ export function savingFor(v: RunView, r: SolveRecord | null): boolean {
 }
 
 /**
+ * Whether the run shown, stopping, is carried on after: by a save (`savingFor`) or by
+ * the long search's switch (its stopping text's carry-on words).
+ */
+function carriedOn(v: RunView, r: SolveRecord): boolean {
+  return savingFor(v, r) || v.switchCarriesOn(r.problem);
+}
+
+/**
  * The Activity line of a run a save stops and carries on (`savingFor`):
  * an assembly run on its way to the save point, as long as its progress
  * estimates (and whether a save still waits to write there); at the save
@@ -303,7 +323,11 @@ export function activity(v: RunView): string {
   if (r !== null && r.phase !== 'none' && r.progress !== null) {
     switch (r.progress.stage) {
       case 'stopping':
-        return r.progress.stopKind === 'abort' ? 'Aborting the search…' : 'Pausing the search…';
+        return r.progress.stopKind === 'abort'
+          ? 'Aborting the search…'
+          : v.switchCarriesOn(r.problem)
+            ? 'Pausing the search to switch it…'
+            : 'Pausing the search…';
       case 'paused':
         return 'Search paused';
       case 'done':
@@ -312,7 +336,15 @@ export function activity(v: RunView): string {
         return 'Search failed';
       case 'idle':
         break;
-      default:
+      default: {
+        const sw = v.sliding ? v.switchPending(r.problem) : null;
+        if (sw !== null) {
+          return switchWaitLine(
+            sw,
+            moveEndSolve(p?.name ?? '', v.family, r.progress),
+            v.progressAgeMs,
+          );
+        }
         if (v.sliding && v.pausePending(r.problem)) {
           return waitingLine(
             'pause',
@@ -321,6 +353,7 @@ export function activity(v: RunView): string {
           );
         }
         return searchActive(solverName(v));
+      }
     }
   }
   // a run started whose first progress has not come yet
@@ -378,7 +411,7 @@ export function details(v: RunView): string {
       const rewrite = g.slideRewrite ?? null;
       if (v.sliding && rewrite !== null) {
         const rw = rewriteText(rewrite);
-        return stopping ? `${rw} ${stopDetails(g, v.family, savingFor(v, r), r.lastMove)}` : rw;
+        return stopping ? `${rw} ${stopDetails(g, v.family, carriedOn(v, r), r.lastMove)}` : rw;
       }
       const what = v.stacking
         ? stackingDetails(g.panexSearch, g.searched, g.searchDepth, g.searchTraced)
@@ -396,10 +429,10 @@ export function details(v: RunView): string {
         .join(' ');
       if (part !== '') {
         return stopping
-          ? `${what} ${part} ${stopDetails(g, v.family, savingFor(v, r), r.lastMove)}`
+          ? `${what} ${part} ${stopDetails(g, v.family, carriedOn(v, r), r.lastMove)}`
           : `${what} ${part}`;
       }
-      return stopping ? `${what} ${stopDetails(g, v.family, savingFor(v, r), r.lastMove)}` : what;
+      return stopping ? `${what} ${stopDetails(g, v.family, carriedOn(v, r), r.lastMove)}` : what;
     }
     // preparing: the piece, and counts that move while one piece takes minutes
     if (g.stage === 'prepare' || g.stage === 'reduce') {

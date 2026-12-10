@@ -12,6 +12,7 @@
 
 import type { ProblemSummary, SolveState } from '../../engine/api.generated.ts';
 import { isActive } from '../state/solves.ts';
+import { SWITCH_TAG } from './long-search.ts';
 import { PENDING_TAG } from './move-end-text.ts';
 import type { Family } from './settings.ts';
 
@@ -52,7 +53,8 @@ export interface ProblemNote {
  * `abort` from the user's Abort until it is shown, the run paused for a
  * save meanwhile too), or `save`: paused by a save that carries it on (the
  * crash recovery copy), or `wait`: a pause waits for the end of the sliding
- * move under way (solve.pauseAtLevelEnd).
+ * move under way (solve.pauseAtLevelEnd), or `switch`: the long search's
+ * switch waits for it (long-search.ts).
  */
 export function problemNote(
   state: SolveState,
@@ -61,7 +63,7 @@ export function problemNote(
   family: Family,
   found: FinishedSolve | null,
   pausedSearch = false,
-  stop: 'pause' | 'abort' | 'save' | 'wait' | null = null,
+  stop: 'pause' | 'abort' | 'save' | 'wait' | 'switch' | null = null,
 ): ProblemNote {
   if ((stop === 'save' || stop === 'abort') && (isActive(state) || state === 'paused')) {
     return { kind: 'solving', text: stop === 'save' ? 'saving' : 'aborting' };
@@ -74,7 +76,9 @@ export function problemNote(
           ? 'aborting'
           : stop === 'wait'
             ? PENDING_TAG
-            : 'solving';
+            : stop === 'switch'
+              ? SWITCH_TAG
+              : 'solving';
     return { kind: 'solving', text };
   }
   // paused in memory, or a started solve kept in the file

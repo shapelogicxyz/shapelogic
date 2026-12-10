@@ -23,6 +23,14 @@
 // second close asks Keep Waiting, Close Now or Don't Close, and Don't Close
 // keeps the window, the search going on past the move's end.
 //
+// The long search's switch (step 5.4): Use Less Disk, chosen from the
+// notice (the page's longSearchAfter brings it at a second of Time used)
+// early in a long move, waits for the end of that move: the flash, the
+// Activity line, the tag and the Pause button say so, Pause meanwhile asks
+// Pause Now or Keep Waiting, and at the move's end the search is carried
+// on keeping only the newest moves from the move after it, with nothing
+// searched again and no solve.pause asked.
+//
 // The visited wait (a move expanded and waiting for its merge into the
 // arrangements already seen) cannot be landed here: no fixture's merge
 // outlasts its expansion by itself (the C++ case holds the merge to land
@@ -80,12 +88,17 @@ interface Run {
  * `saveAs`, the puzzle is saved under that name in the run's folder before
  * the solve, so that a Save writes there and never over the fixture.
  */
-async function solveFifteen(pauseAskAfter?: number, saveAs?: string): Promise<Run> {
+async function solveFifteen(
+  pauseAskAfter?: number,
+  saveAs?: string,
+  more: { longSearchAfter?: number; nestedSlides?: boolean } = {},
+): Promise<Run> {
   const { dir, log } = tmpLog();
   const a = await launch({
     callLog: log,
     autosave: 3600,
     ...(pauseAskAfter === undefined ? {} : { pauseAskAfter }),
+    ...(more.longSearchAfter === undefined ? {} : { longSearchAfter: more.longSearchAfter }),
   });
   const page = a.page;
   await openFixture(page, FIFTEEN);
@@ -98,6 +111,14 @@ async function solveFifteen(pauseAskAfter?: number, saveAs?: string): Promise<Ru
   await engineCall(page, 'settings.set', { threads: 2, searchMemoryGB: 2 });
   await page.click('#slvMode [data-m="dis"]');
   await expect(page.locator('#slvMode .mcard[data-m="dis"]')).toHaveClass(/on/);
+  if (more.nestedSlides === true) {
+    const nested = page.locator('#slvOpts [data-o="nestedSlides"]');
+    if (!(await nested.isVisible())) {
+      await page.click('#slvOptHead');
+    }
+    await nested.click();
+    await expect(nested).toHaveAttribute('aria-checked', 'true');
+  }
   await solverSettled(page);
   await runButton(page, 'start');
   await expect(page.locator('#leftS')).toHaveAttribute('data-state', 'assembling');
@@ -585,6 +606,76 @@ test('Close at End of Move, then a second close asks Keep Waiting, Close Now or 
     });
     expect(st.progress.slidePauseAtEnd).toBe(false);
     expect(await boxes()).toBe(0);
+  } finally {
+    await finish(r);
+  }
+});
+
+test('the long search’s Use Less Disk waits for the end of the move, then carries the search on keeping only the newest moves, nothing searched again', async () => {
+  test.setTimeout(400_000);
+  // nested slides: the search from both ends that a switch to the newest moves takes
+  const r = await solveFifteen(0, undefined, { longSearchAfter: 1, nestedSlides: true });
+  const page = r.page;
+  try {
+    // the notice, a second or a few into the run; its switch's words true
+    const notice = page.locator('#longSearch');
+    await expect(notice.locator('h3')).toHaveText('This Search Is Taking a Long Time', {
+      timeout: 60_000,
+    });
+    const less = notice.locator('[data-x="lessDisk"]');
+    await expect(less).toHaveAttribute(
+      'title',
+      'Finish the move under way, then go on keeping only the newest moves',
+    );
+    await expect(notice).toContainText(
+      'Waits for the end of the move under way (nothing is searched again), then carries on keeping only its newest moves',
+    );
+
+    // chosen early in a long move's expansion: the pause waits for its end
+    const wait = await moveWhere(page, 'a long move expanding', cutting(LONG_MOVE, 0.3));
+    const level = String(wait.level);
+    await less.click();
+    await expect(notice).toHaveCount(0);
+    await expect(page.locator('#leftS')).toHaveAttribute('data-pause-waits', '1');
+    await expect(page.locator('#stText')).toContainText(
+      new RegExp(`^Finishing move ${level} \\(.*\\), then going on keeping only the newest moves$`),
+    );
+    const switching = `Switching to keeping only the newest moves at the end of move ${level}`;
+    await expect(page.locator('#slvActivity')).toContainText(switching);
+    await expect(page.locator(`#slvProbs .row[data-id="${r.problem}"] .st`)).toHaveText(
+      'solving, switching at move end',
+    );
+    await expect(page.locator('#leftS [data-r="pause"]')).toHaveAttribute(
+      'title',
+      `The search switches at the end of move ${level}; press to pause at once instead`,
+    );
+
+    // Pause meanwhile: Pause Now (dropping the switch) or Keep Waiting, the
+    // default; Escape keeps waiting
+    await runButton(page, 'pause');
+    const q = page.locator(PENDING);
+    await expect(q.locator('h3')).toHaveText(`Switch Waiting for the End of Move ${level}`);
+    await expect(q).toContainText('and the switch to keeping only the newest moves is dropped');
+    await expect(q.locator('[data-x]')).toHaveText(['Pause Now', 'Keep Waiting']);
+    await expect(q.locator('[data-x="keepWaiting"]')).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(q).toHaveCount(0);
+    await expect(page.locator('#leftS')).toHaveAttribute('data-pause-waits', '1');
+
+    // the move ends: carried on keeping only the newest moves, from the
+    // move after it, nothing searched again, never cut by a solve.pause
+    const next = await moveWhere(page, 'the move after the switch', (m) => m.level > wait.level);
+    expect(next.level).toBe(wait.level + 1);
+    await expect(page.locator('#leftS')).toHaveAttribute('data-state', 'assembling');
+    await expect(page.locator('#leftS')).toHaveAttribute('data-pause-waits', '0');
+    await expect(page.locator('#stText')).toContainText('newest moves only');
+    const methods = readCallLog(r.log).map((c) => c.method);
+    expect(methods.filter((m) => m === 'solve.pauseAtLevelEnd')).toHaveLength(1);
+    expect(methods).not.toContain('solve.pause');
+    expect(methods.lastIndexOf('solve.continue')).toBeGreaterThan(
+      methods.indexOf('solve.pauseAtLevelEnd'),
+    );
+    expect((await searched(r)).depth).toBeGreaterThanOrEqual(wait.level);
   } finally {
     await finish(r);
   }

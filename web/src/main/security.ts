@@ -146,6 +146,12 @@ export interface Switches {
    * (SHAPELOGIC_BRIEF_SAVE_POINT_SECONDS; 3 minutes without it); development only.
    */
   briefSavePoint?: string;
+  /**
+   * The Time used in seconds at which the Solver's notice of a long sliding
+   * search comes first, five times that the second time
+   * (SHAPELOGIC_LONG_SEARCH_SECONDS; 5 and 25 hours without it); development only.
+   */
+  longSearchAfter?: string;
   /** The dev server the renderer is loaded from (electron-vite's ELECTRON_RENDERER_URL); development only. */
   rendererUrl?: string;
   /**
@@ -188,6 +194,7 @@ export function switches(
   const autosave = take('SHAPELOGIC_AUTOSAVE_SECONDS');
   const pauseAskAfter = take('SHAPELOGIC_PAUSE_ASK_SECONDS');
   const briefSavePoint = take('SHAPELOGIC_BRIEF_SAVE_POINT_SECONDS');
+  const longSearchAfter = take('SHAPELOGIC_LONG_SEARCH_SECONDS');
   const rendererUrl = take('ELECTRON_RENDERER_URL');
   const background = take('SHAPELOGIC_BACKGROUND');
   if (engine !== undefined) {
@@ -204,6 +211,9 @@ export function switches(
   }
   if (briefSavePoint !== undefined) {
     s.briefSavePoint = briefSavePoint;
+  }
+  if (longSearchAfter !== undefined) {
+    s.longSearchAfter = longSearchAfter;
   }
   if (rendererUrl !== undefined) {
     s.rendererUrl = rendererUrl;

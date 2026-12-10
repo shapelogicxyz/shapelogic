@@ -38,6 +38,7 @@ import type {
   ProblemDetail,
   ProblemSummary,
   SolutionRow,
+  SolveOptions,
   SolveProgress,
   SolveState,
   TiltSlope,
@@ -63,11 +64,17 @@ import { problemChipStyle } from '../puzzle/counts.ts';
 import { Explorer } from '../explore/explorer.ts';
 import { Autosave } from './autosave.ts';
 import { CloseWait } from './close-wait.ts';
-import type { CloseWaitRun } from './close-wait.ts';
+import type { CloseWaitEnd, CloseWaitRun } from './close-wait.ts';
 import { ABORT_KEPT_FLASH, abortKeeps, abortText, carriedFlash, freedFlash } from './carry-text.ts';
 import type { AbortKeeps } from './carry-text.ts';
 import { LivePreview } from './live-preview.ts';
-import { askMoveEnd, askPending, closeMoveEndQuestion } from './move-end-question.ts';
+import {
+  askMoveEnd,
+  askPending,
+  askQuestion,
+  closeMoveEndQuestion,
+  MOVE_END_WAIT_DIALOG,
+} from './move-end-question.ts';
 import {
   askAfterParam,
   closeSolves,
@@ -81,13 +88,19 @@ import {
   LONG_SEARCH_TITLE,
   LongSearchClock,
   longSearchButtons,
+  longSearchHours,
   longSearchText,
   longSwitchOptions,
   pieceWithoutGoal,
   startOverOptions,
   stillPast,
+  switchDroppedFlash,
+  switchFlash,
+  switchPendingQuestion,
+  switchTakes,
+  switchUnderClose,
 } from './long-search.ts';
-import type { LongChoice, LongSearchRun } from './long-search.ts';
+import type { LongChoice, LongSearchRun, LongSwitch } from './long-search.ts';
 import { SolutionPager } from './pager.ts';
 import type { SortKey } from './pager.ts';
 import { Player } from './player.ts';
@@ -134,6 +147,26 @@ interface AnalysisRun {
   problem: string;
   /** The solutions it takes apart, in the stored order; null while being read. */
   targets: string[] | null;
+}
+
+/**
+ * A switch of the long search's notice under way (`switchLongSearch`): the
+ * run waits for the end of its move, or pauses at once where it cannot,
+ * then is continued with the switch's options.
+ */
+interface SwitchUnderWay {
+  choice: LongSwitch;
+  /** The options the paused search is continued with (longSwitchOptions). */
+  options: SolveOptions;
+  /** Waits for the end of the move (solve.pauseAtLevelEnd); else paused at once (solve.pause). */
+  waits: boolean;
+  /**
+   * A close that waited for the end of the move asked meanwhile: the
+   * switch goes on only if that close is taken back.
+   */
+  close: CloseWait | null;
+  /** A close paused the run at once meanwhile (its move cut): carried on even so if the close is taken back. */
+  cutByClose: boolean;
 }
 
 /** How a sort key sorts first (the mockup's svDefDir: the number ascending, the others hardest first). */
@@ -219,12 +252,25 @@ export class SolverWorkspace {
    */
   private readonly switchedAt = new Map<string, number>();
   /** Each problem's Time used as last seen, for the long search's notice (long-search.ts). */
-  private readonly longClock = new LongSearchClock();
+  private readonly longClock = new LongSearchClock(longSearchHours(window.location.search));
   /**
-   * Problems a switch of the long search's notice is pausing, to continue
-   * them with its options: their pause's note is not told (the run goes on).
+   * The switches of the long search's notice under way, by problem: the run
+   * waits for the end of its move (or is pausing), to be continued with the
+   * switch's options. Their pause's note is not told (the run goes on); a
+   * switch dropped (Pause Now, a close's Save) is taken out, and its run's
+   * end told as ever.
    */
-  private readonly switching = new Set<string>();
+  private readonly switches = new Map<string, SwitchUnderWay>();
+  /**
+   * Switches whose run paused while a close waited (close-wait.ts), by
+   * problem: carried on if that close is taken back (Don't Close), else
+   * left paused for the close.
+   */
+  private readonly closeSwitches = new Map<string, { wait: CloseWait; sw: SwitchUnderWay }>();
+  /** The problems a close taken back is carrying on (`carryOnAfterClose`), so only one call does. */
+  private readonly afterClose = new Set<string>();
+  /** The last close that waited for the end of the move (`closeWait`), or null. */
+  private closeLive: CloseWait | null = null;
   /** The long search's notices due and not yet shown: the mark crossed, by problem. */
   private readonly longDue = new Map<string, number>();
   /** The problem whose long search's notice is being made or is open, or null. */
@@ -311,7 +357,7 @@ export class SolverWorkspace {
     this.questions = new RunQuestions({
       store,
       whenEnded: (p) => solves.whenEnded(p),
-      carriesOn: (p) => this.autosave.carriesOn(p) || this.switching.has(p),
+      carriesOn: (p) => this.autosave.carriesOn(p) || this.switches.has(p),
       family: () => this.family,
       calling: () => this.calling,
       searchFully: (p) => this.searchFully(p),
@@ -429,6 +475,7 @@ export class SolverWorkspace {
         this.preview.clear();
         this.longClock.clear();
         this.longDue.clear();
+        this.closeSwitches.clear();
       } else if (c.problem !== null && c.problem === this.current) {
         if (c.kind === 'preview') {
           // a picture only: nothing else to draw
@@ -746,8 +793,9 @@ export class SolverWorkspace {
 
   /**
    * Whether a problem's sliding run is under way and not stopping (no
-   * pause or abort asked, no run call of this page under way): the notice
-   * is shown, and its choice made, only then.
+   * pause or abort asked, no pause, close or switch waiting for the end of
+   * its move, no run call of this page under way): the notice is shown,
+   * and its choice made, only then.
    */
   private longRunning(problem: string): boolean {
     const r = this.solves.peek(problem);
@@ -755,7 +803,10 @@ export class SolverWorkspace {
       this.sliding &&
       !this.calling &&
       this.aborting !== problem &&
-      !this.switching.has(problem) &&
+      !this.switches.has(problem) &&
+      // a pause or a close waiting for the end of the move: the run is to stop there
+      !this.pauseWaiting(problem) &&
+      this.closeLive?.over !== false &&
       r?.phase === 'active' &&
       isActive(this.stateOf(problem)) &&
       (r.progress?.stopKind ?? null) === null
@@ -800,6 +851,7 @@ export class SolverWorkspace {
       grid: advice?.grid ?? 0,
       boardRelaxed: advice?.relaxed ?? false,
       noGoal: tray !== null && pieceWithoutGoal(tray.placed),
+      canWait: this.solves.peek(problem)?.progress?.slideCanWait !== false,
     };
     const buttons = longSearchButtons(run);
     if (buttons.length === 0) {
@@ -832,11 +884,18 @@ export class SolverWorkspace {
 
   /**
    * A choice of the long search's notice made: Start Over aborts the run and
-   * solves again with optimized paths; a switch pauses it (the move under
-   * way finished, as Pause does) and continues it with the switch's options
-   * (as the relaxed puzzle, the Relaxed puzzle box ticked). Where the run
-   * ended otherwise meanwhile (solved, say), its note is told as ever; a
-   * switch the engine refuses says why as at the disk stop.
+   * solves again with optimized paths; a switch waits for the end of the
+   * move under way where the run can (solve.pauseAtLevelEnd: nothing is
+   * searched again), else pauses it at once (the move cut), and once the
+   * run has paused so continues it with the switch's options (as the
+   * relaxed puzzle, the Relaxed puzzle box ticked). Pause meanwhile asks
+   * Pause Now (which drops the switch) or Keep Waiting (`pause`). A close
+   * that waits for the end of the move meanwhile holds the switch: the run
+   * stays paused for the close, and is switched only if the close is taken
+   * back (`carryOnAfterClose`); a close's Save drops it (`pauseAll`). Where
+   * the run ended otherwise meanwhile (solved, a disk stop, aborted), its
+   * note is told as ever; a switch the engine refuses says why as at the
+   * disk stop.
    */
   private async switchLongSearch(
     problem: string,
@@ -868,44 +927,154 @@ export class SolverWorkspace {
     if (options === null) {
       return;
     }
-    this.switching.add(problem);
-    flash(
-      `Finishing the move under way, then going on keeping only the newest moves${k === 'relaxed' ? ', as the relaxed puzzle' : ''}`,
-      6000,
-    );
+    const sw: SwitchUnderWay = {
+      choice: k,
+      options,
+      waits: this.solves.peek(problem)?.progress?.slideCanWait === true,
+      close: null,
+      cutByClose: false,
+    };
+    this.switches.set(problem, sw);
+    if (!(await this.askSwitchPause(problem, sw))) {
+      return;
+    }
+    flash(switchFlash(k, this.moveEndSolveOf(problem), sw.waits), 8000);
+    await this.solves.whenEnded(problem);
+    if (this.switches.get(problem) !== sw) {
+      // dropped meanwhile (Pause Now, a close's Save): its end told as ever
+      return;
+    }
+    if (gen !== this.store.generation) {
+      this.switches.delete(problem);
+      return;
+    }
+    const held = switchUnderClose(sw.close === null ? 'none' : sw.close.ending);
+    if (sw.close !== null && held !== 'go') {
+      // a close waits for the end of the move, or has closed: the run stays
+      // paused for it (its Save holds the solve there); switched if that
+      // close is taken back yet
+      this.switches.delete(problem);
+      if (held === 'hold') {
+        this.closeSwitches.set(problem, { wait: sw.close, sw });
+      }
+      return;
+    }
+    await this.carrySwitch(problem, sw);
+  }
+
+  /**
+   * A switch's pause: at the end of the move where the run can wait (its
+   * wish kept as Pause's, so the run card, Activity and the Pause button
+   * show it), else at once, as where the engine says it cannot wait now
+   * (between two moves, stopping). False when neither was taken (the run
+   * ended meanwhile: its note as ever; another refusal reported), the
+   * switch then gone.
+   */
+  private async askSwitchPause(problem: string, sw: SwitchUnderWay): Promise<boolean> {
     this.calling = true;
     this.render();
     try {
+      if (sw.waits) {
+        try {
+          await this.edits.track(
+            this.store.engine.call('solve.pauseAtLevelEnd', { problem, on: true }),
+          );
+          this.pauseWishes.set(problem, {
+            on: true,
+            seen: this.solves.peek(problem)?.progress ?? null,
+          });
+          return true;
+        } catch (e) {
+          if (!(e instanceof EngineError && e.errc === 'unsupported')) {
+            throw e;
+          }
+          sw.waits = false;
+        }
+      }
       await this.edits.track(this.store.engine.call('solve.pause', { problem }));
+      return true;
     } catch (e) {
-      this.switching.delete(problem);
-      reportError(e, 'Pause');
-      return;
+      this.switches.delete(problem);
+      if (e instanceof EngineError && e.errc === 'invalid_state') {
+        // ended meanwhile (decision 0011: never retried)
+        void this.questions.tellNote(problem);
+      } else {
+        reportError(e, 'Pause');
+      }
+      return false;
     } finally {
       this.calling = false;
       this.render();
+      this.followPauseWait();
     }
-    await this.solves.whenEnded(problem);
-    this.switching.delete(problem);
-    if (gen !== this.store.generation) {
-      return;
-    }
+  }
+
+  /**
+   * A switch's run has ended: continued with the switch's options when it
+   * paused for the switch (at the end of its move as asked, at once where
+   * it could not wait, or at once by a close taken back since), else (it
+   * finished, stopped for the disk, was aborted, or another call came
+   * first) its note told as ever.
+   */
+  private async carrySwitch(problem: string, sw: SwitchUnderWay): Promise<void> {
+    const gen = this.store.generation;
     const st = await this.store.engine.call('solve.status', { problem }).catch(() => null);
-    if (gen !== this.store.generation) {
+    if (this.switches.get(problem) !== sw) {
+      // dropped meanwhile (Pause Now as the move ended, a close's Save)
       return;
     }
-    if (st?.state !== 'paused' || this.callingNow()) {
-      // ended otherwise (solved, say), or another call came first: its note as ever
+    if (gen !== this.store.generation) {
+      this.dropSwitch(problem, sw);
+      return;
+    }
+    const paused =
+      st !== null &&
+      switchTakes({ state: st.state, pausedAtLevelEnd: st.progress.pausedAtLevelEnd }, sw);
+    if (!paused || this.callingNow()) {
+      this.dropSwitch(problem, sw);
       void this.questions.tellNote(problem);
       return;
     }
-    if (k === 'relaxed') {
+    if (sw.choice === 'relaxed') {
       await this.storeRelaxed(problem, true);
-      if (gen !== this.store.generation || this.callingNow()) {
+      if (gen !== this.store.generation || this.callingNow() || this.switches.get(problem) !== sw) {
+        this.dropSwitch(problem, sw);
         return;
       }
     }
-    await this.launchRun(problem, 'continue', options);
+    this.dropSwitch(problem, sw);
+    await this.launchRun(problem, 'continue', sw.options);
+  }
+
+  /** Takes a switch out of those under way, if it is still the problem's. */
+  private dropSwitch(problem: string, sw: SwitchUnderWay): void {
+    if (this.switches.get(problem) === sw) {
+      this.switches.delete(problem);
+    }
+  }
+
+  /**
+   * The switch of the long search's notice that waits for the end of the
+   * move of a problem's run, shown so (the tag, Activity, the Pause
+   * button): not while a close holds it (the close's banner and Pause's
+   * waiting words show then), nor once the run is stopping.
+   */
+  switchPending(problem: string): LongSwitch | null {
+    const sw = this.switches.get(problem);
+    if (sw === undefined || !sw.waits || !this.pausePending(problem)) {
+      return null;
+    }
+    return sw.close === null || sw.close.ending === 'takeBack' ? sw.choice : null;
+  }
+
+  /**
+   * Whether a problem's run is stopping or waiting for a switch of the long
+   * search's notice that will carry it on (the stopping text's carry-on
+   * words), not held by a close.
+   */
+  switchCarriesOn(problem: string): boolean {
+    const sw = this.switches.get(problem);
+    return sw !== undefined && (sw.close === null || sw.close.ending === 'takeBack');
   }
 
   /**
@@ -1995,6 +2164,13 @@ export class SolverWorkspace {
     }
     const s = this.moveEndSolveOf(problem);
     const step = pauseStep(s, this.pauseWaiting(problem), this.askAfterMs);
+    const sw = this.switches.get(problem);
+    if (sw !== undefined && (step !== 'pending' || s === null)) {
+      // a switch that pauses at once (or cannot be asked about): Pause
+      // keeps the run paused, the switch dropped
+      this.switches.delete(problem);
+      flash(switchDroppedFlash(sw.choice), 6000);
+    }
     if (step === 'now' || s === null) {
       await this.pauseNow(problem, false);
       return;
@@ -2002,13 +2178,28 @@ export class SolverWorkspace {
     const gen = this.store.generation;
     this.moveEndFor = problem;
     let choice: MoveEndChoice | null;
+    // a switch of the long search's notice waits for the end of the move:
+    // Pause Now (dropping it) or Keep Waiting, never a take-back
+    const switching = step === 'pending' && sw !== undefined ? sw : null;
     try {
       choice =
-        step === 'pending'
-          ? await askPending('pause', s)
-          : await askMoveEnd('pause', [s], this.askAfterMs);
+        switching !== null
+          ? await askQuestion(
+              MOVE_END_WAIT_DIALOG,
+              switchPendingQuestion(switching.choice, s),
+              'keepWaiting',
+            )
+          : step === 'pending'
+            ? await askPending('pause', s)
+            : await askMoveEnd('pause', [s], this.askAfterMs);
     } finally {
       this.moveEndFor = null;
+    }
+    if (choice === 'now' && switching !== null && this.switches.get(problem) === switching) {
+      // dropped even where the move has ended meanwhile: the run stays
+      // paused there (nothing cut), as Pause asked
+      this.switches.delete(problem);
+      flash(switchDroppedFlash(switching.choice), 6000);
     }
     // the run ended meanwhile (the question closed so), is stopping already
     // (its pause at the end of the move taken: nothing is cut, and a
@@ -2109,6 +2300,9 @@ export class SolverWorkspace {
    */
   async pauseAll(): Promise<void> {
     const gen = this.store.generation;
+    // the solves are saved where they pause: no switch carries one on
+    this.switches.clear();
+    this.closeSwitches.clear();
     const runs = this.runningProblems();
     if (runs.length === 0) {
       return;
@@ -2149,7 +2343,7 @@ export class SolverWorkspace {
    * and the run card shows a pause at the end of the move as Pause's own.
    */
   closeWait(asked: readonly MoveEndSolve[]): CloseWait {
-    return new CloseWait(
+    const wait: CloseWait = new CloseWait(
       {
         runs: () => this.closeRuns(),
         pauseAtEnd: (p, on) => this.closePauseAtEnd(p, on),
@@ -2157,11 +2351,32 @@ export class SolverWorkspace {
         whenEnded: (p) => this.solves.whenEnded(p),
         running: (p) => this.runningProblems().includes(p),
         pauseWaits: (p) => this.pauseWaiting(p),
-        carryOn: (p) => this.carryOnAfterClose(p),
+        carryOn: (p) => this.carryOnAfterClose(p, wait, true),
       },
       asked,
       this.askAfterMs,
     );
+    // a switch of the long search's notice under way is held by the close:
+    // its run stays paused for it, and is switched only if it is taken back
+    this.closeLive = wait;
+    for (const sw of this.switches.values()) {
+      sw.close = wait;
+    }
+    for (const [p, c] of this.closeSwitches) {
+      if (c.wait.over) {
+        this.closeSwitches.delete(p);
+      }
+    }
+    void wait.done.then((end: CloseWaitEnd) => {
+      if (end === 'takeBack') {
+        for (const [p, c] of this.closeSwitches) {
+          if (c.wait === wait) {
+            void this.carryOnAfterClose(p, wait, false);
+          }
+        }
+      }
+    });
+    return wait;
   }
 
   /** The runs under way as a close's wait reads them: the close question's record, stopping or not, how old its progress is. */
@@ -2217,6 +2432,10 @@ export class SolverWorkspace {
   /** A close's solve.pause, the journal held off carrying the run on; one ended meanwhile is no error. */
   private async closePauseNow(problem: string): Promise<void> {
     this.autosave.hold(problem);
+    const sw = this.switches.get(problem);
+    if (sw !== undefined) {
+      sw.cutByClose = true;
+    }
     try {
       await this.edits.track(this.store.engine.call('solve.pause', { problem }));
     } catch (e) {
@@ -2230,16 +2449,51 @@ export class SolverWorkspace {
   }
 
   /**
-   * Don't Close: a run the close paused at once is carried on as it ran
-   * (solve.continue without options: the engine keeps a paused solve's)
-   * once it has ended paused; one that ended otherwise, or that another
-   * call carried on meanwhile, is left.
+   * Don't Close: a run the close paused at once (`plain`), or one a switch
+   * of the long search's notice was waiting for when the close held it
+   * (`closeSwitches`), is carried on once it has ended paused: with the
+   * switch's options where a switch waited, else as it ran (solve.continue
+   * without options: the engine keeps a paused solve's). One that ended
+   * otherwise, or that another call carried on meanwhile, is left; a switch
+   * still under way carries its run on itself (it sees the close taken
+   * back). One call at a time for a problem.
    */
-  private async carryOnAfterClose(problem: string): Promise<void> {
+  private async carryOnAfterClose(problem: string, wait: CloseWait, plain: boolean): Promise<void> {
+    if (this.afterClose.has(problem)) {
+      return;
+    }
+    this.afterClose.add(problem);
+    try {
+      await this.carryOnAfterCloseNow(problem, wait, plain);
+    } finally {
+      this.afterClose.delete(problem);
+    }
+  }
+
+  private async carryOnAfterCloseNow(
+    problem: string,
+    wait: CloseWait,
+    plain: boolean,
+  ): Promise<void> {
     const gen = this.store.generation;
     await this.solves.whenEnded(problem);
+    if (this.switches.has(problem)) {
+      return;
+    }
+    const held = this.closeSwitches.get(problem);
+    const sw = held?.wait === wait ? held.sw : null;
+    if (sw !== null) {
+      this.closeSwitches.delete(problem);
+    } else if (!plain) {
+      return;
+    }
     const r = this.solves.peek(problem);
     if (gen !== this.store.generation || r?.state !== 'paused' || r.launched || this.calling) {
+      return;
+    }
+    if (sw !== null) {
+      this.switches.set(problem, sw);
+      await this.carrySwitch(problem, sw);
       return;
     }
     try {
@@ -2348,7 +2602,11 @@ export class SolverWorkspace {
   private endedAtMoveEnd(problem: string): void {
     this.pauseWishes.delete(problem);
     const r = this.solves.peek(problem);
-    if (r?.state === 'paused' && r.progress?.pausedAtLevelEnd === true) {
+    if (
+      r?.state === 'paused' &&
+      r.progress?.pausedAtLevelEnd === true &&
+      !this.switchCarriesOn(problem)
+    ) {
       flash(pausedFlash(r.progress.searchDepth), 6000);
     }
   }

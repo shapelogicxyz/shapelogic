@@ -35,6 +35,11 @@ describe('the problems list notes', () => {
       text: 'solving, pausing at move end',
     });
     expect(problemNote('paused', solved, 'sliding', null, false, 'wait').text).toBe('paused');
+    // the long search's switch waiting for the end of the move
+    expect(problemNote('assembling', solved, 'sliding', null, false, 'switch')).toEqual({
+      kind: 'solving',
+      text: 'solving, switching at move end',
+    });
     expect(problemNote('draining', solved, 'brick', null, false, 'abort').text).toBe('aborting');
     expect(problemNote('paused', solved, 'sliding', null, false, 'pause').text).toBe('paused');
     // paused by the crash recovery copy, to carry on: saving, not paused

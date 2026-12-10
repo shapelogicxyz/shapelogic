@@ -64,6 +64,7 @@ import {
   stackingSolverLabel,
 } from './settings.ts';
 import type { BoxName, SearchOptions } from './settings.ts';
+import { switchTip } from './long-search.ts';
 import { pendingTip } from './move-end-text.ts';
 import { problemNote } from './problem-note.ts';
 import { tiltsIdleText, tiltsRunText } from '../state/other-tilts.ts';
@@ -167,9 +168,11 @@ export class RunCard {
                 ? 'save'
                 : g?.stage === 'stopping'
                   ? (g.stopKind ?? 'pause')
-                  : ws.pausePending(q.id)
-                    ? 'wait'
-                    : null,
+                  : ws.switchPending(q.id) !== null
+                    ? 'switch'
+                    : ws.pausePending(q.id)
+                      ? 'wait'
+                      : null,
           );
           return `<div class="row" role="option" aria-selected="false" data-id="${q.id}" title="Solve this problem"><span class="chip" style="${problemChipStyle(n)}">${esc(q.label)}</span><span class="lbl">${esc(q.name) || 'Problem'}</span>${note.kind === 'none' ? '' : `<span class="st ${note.kind}">${esc(note.text)}</span>`}</div>`;
         })
@@ -464,6 +467,7 @@ export class RunCard {
       r.progress?.stage !== 'stopping';
     // a pause waiting for the end of the move: Pause asks what to do with it
     const waits = ws.current !== null && ws.pausePending(ws.current);
+    const switches = ws.current !== null && ws.switchPending(ws.current) !== null;
     const waitMove = r?.progress?.slideMove?.level ?? (r?.progress?.searchDepth ?? 0) + 1;
     const aborting = ws.abortMode;
     const btn = (k: string, label: string, on: boolean, tip: string, pri = false): string =>
@@ -505,7 +509,11 @@ export class RunCard {
           'pause',
           'Pause',
           canPause,
-          waits ? esc(pendingTip(waitMove)) : 'Pause the search where it can be continued',
+          switches
+            ? esc(switchTip(waitMove))
+            : waits
+              ? esc(pendingTip(waitMove))
+              : 'Pause the search where it can be continued',
         ) +
         (aborting
           ? btn(

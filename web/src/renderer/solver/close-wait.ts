@@ -101,6 +101,11 @@ export class CloseWait {
     return this.end !== null;
   }
 
+  /** How the wait ended, or null while it waits (the long search's switch goes on only after `takeBack`). */
+  get ending(): CloseWaitEnd | null {
+    return this.end;
+  }
+
   /**
    * Asks the pauses: at the end of the move for each run worth waiting for
    * that can wait, at once for every other run. The problems waited for;
