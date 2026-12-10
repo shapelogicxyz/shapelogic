@@ -29,6 +29,7 @@
 #include "shapelogic/model/problem.h"
 #include "shapelogic/model/solution.h"
 #include "shapelogic/model/xml_element.h"
+#include "shapelogic/solve/panex_search.h"
 #include "shapelogic/solve/sliding_search.h"
 #include "shapelogic/solve/solve_progress.h"
 #include "shapelogic/solve/solve_session.h"
@@ -787,63 +788,68 @@ TEST_CASE("document save: an assembly run saved at several save points, each fil
 // A stacking search saves itself in its folder as it goes: a save beside it
 // writes the problem as before the run, which names that folder, so the
 // file carries the search on from there (Continue, in a second document,
-// once the run is paused), to the straight solve's end.
+// once the run is paused), to the straight solve's end. The run is held at
+// a level while it is saved beside and its pause asked for, so that both
+// land before its end however fast the build: the whole search of the
+// four-disc swap takes about 10 ms in the release build, and a save 5 ms.
 TEST_CASE("document save: beside a stacking run, the problem as before the run",
           "[app][save][stacking][parallel]") {
   const ScratchDir scratch("docsave_stacking");
   const Answer expected = straight(kPanex, solveIn(scratch.path() / "straight"));
   const std::filesystem::path file = scratch.path() / "saved.xmpuzzle";
-  // (a run through before the save, or before the pause, is tried again)
-  bool carried = false;
-  for (int attempt = 0; attempt < 20 && !carried; attempt++) {
-    // (a folder each: an attempt's search is never another's)
-    const SolveOptions o = solveIn(scratch.path() / ("work" + std::to_string(attempt)));
-    Document d = fresh(kPanex);
-    REQUIRE(d.save(file).has_value());
-    const Id p = d.problemIds().front();
-    REQUIRE(d.solveStart(p, o).has_value());
-    while (isActive(d.solveState(p)) && d.solveProgress(p).value().searchDepth < 20) {
-      std::this_thread::yield();
-    }
-    const Result<SaveReport> report = d.save(file);
-    REQUIRE(report.has_value());
-    if (report->solving.empty()) {
-      REQUIRE(d.solveWait(p).has_value());
-      continue;
-    }
-    REQUIRE(report->solving.size() == 1);
-    CHECK(report->solving[0].copy.kind == Kind::BeforeRun);
-    CHECK(d.dirty());
-    if (isActive(d.solveState(p))) {
-      const std::string line = runLine(d, p);
-      INFO(line);
-      CHECK(line.ends_with(". Its search is kept in the cache folder, and the saved file carries "
-                           "it on from there."));
-    }
-    (void)d.solvePause(p);
-    REQUIRE(d.solveWait(p).has_value());
-    (void)d.poll();
-    if (d.solveState(p) != SolveState::Paused) {
-      CHECK(answerOf(d, 0) == expected);
-      continue;
-    }
-    carried = true;
-    // the file names the folder, and its Continue carries the search on
-    {
-      Document e = opened(file);
-      const Id q = e.problemIds().front();
-      CHECK(e.puzzle().getProblem(0).getSolveState() == ProblemState::Unsolved);
-      CHECK(e.savedSearch(q, o.stacking.workDir).value().has_value());
-      solveToEnd(e, q, o);
-      CHECK(answerOf(e, 0) == expected);
-    }
-    // and the run saved beside, which begins again (the file's Continue
-    // finished the search it had saved)
-    REQUIRE(d.solveStart(p, o).has_value());
-    REQUIRE(d.solveWait(p).has_value());
-    CHECK(answerOf(d, 0) == expected);
+  const SolveOptions o = solveIn(scratch.path() / "work");
+  Document d = fresh(kPanex);
+  REQUIRE(d.save(file).has_value());
+  const Id p = d.problemIds().front();
+  SolveSession& s = DocumentTestAccess::session(d, p, o);
+  Hold hold;
+  std::atomic<unsigned int> levels{0};
+  std::atomic<bool> holdArmed{true};
+  SolveSessionTestAccess::onPanexSearch(s, [&](panex::PanexSearch& search) {
+    search.onLevel = [&](const std::string&) {
+      if (++levels == 10 && holdArmed.exchange(false)) {
+        hold.arrive();
+      }
+    };
+  });
+  REQUIRE(d.solveStart(p, o).has_value());
+  REQUIRE(hold.awaitArrival(d, p));
+  REQUIRE(isActive(d.solveState(p)));
+
+  const Result<SaveReport> report = d.save(file);
+  REQUIRE(report.has_value());
+  CHECK(isActive(d.solveState(p)));
+  REQUIRE(report->solving.size() == 1);
+  CHECK(report->solving[0].problem == p);
+  CHECK(report->solving[0].copy.kind == Kind::BeforeRun);
+  CHECK(d.dirty());
+  {
+    const std::string line = runLine(d, p);
+    INFO(line);
+    CHECK(line.ends_with(". Its search is kept in the cache folder, and the saved file carries "
+                         "it on from there."));
   }
-  CHECK(carried);
+  REQUIRE(d.solvePause(p).has_value());
+  hold.release();
+  REQUIRE(d.solveWait(p).has_value());
+  (void)d.poll();
+  REQUIRE(d.solveState(p) == SolveState::Paused);
+  CHECK(d.dirty());
+
+  // the file names the folder, and its Continue carries the search on
+  {
+    Document e = opened(file);
+    const Id q = e.problemIds().front();
+    CHECK(e.puzzle().getProblem(0).getSolveState() == ProblemState::Unsolved);
+    CHECK(e.savedSearch(q, o.stacking.workDir).value().has_value());
+    solveToEnd(e, q, o);
+    CHECK(answerOf(e, 0) == expected);
+  }
+  // and the run saved beside, which begins again (the file's Continue
+  // finished the search it had saved)
+  REQUIRE(d.solveStart(p, o).has_value());
+  REQUIRE(d.solveWait(p).has_value());
+  CHECK(answerOf(d, 0) == expected);
 }
 
 // ---- refusals, and the problems no run writes -------------------------------------
@@ -1132,7 +1138,11 @@ TEST_CASE("document save: refused beside a background job, written beside a run"
 // changes again and again while runs of each family write their problems:
 // for ThreadSanitizer (the writer never reads a problem a run writes), with
 // a puzzle whose result has a symmetry breaker. Each file opens, and the
-// runs end as the straight solves.
+// runs end as the straight solves. A run that ended before any save was
+// taken beside it is solved again: in the release build Bermuda's search
+// after Prepare, the assembly run and the four-disc swap are each through
+// in a few saves (one takes about 5 ms), and on a busy machine before the
+// first.
 TEST_CASE("document save: saved again and again beside runs of each family",
           "[app][save][parallel][slow]") {
   const ScratchDir scratch("docsave_again");
@@ -1154,50 +1164,53 @@ TEST_CASE("document save: saved again and again beside runs of each family",
   for (const Family& f : families) {
     INFO(f.fixture);
     const std::filesystem::path work = scratch.path() / std::filesystem::path(f.fixture).stem();
-    SolveOptions o = solveIn(work / "work", f.threads);
-    o.disassemble = f.takeApart;
-    SolveOptions straightOptions = o;
-    straightOptions.sliding.workDir = (work / "straight").string();
-    straightOptions.stacking.workDir = (work / "straight").string();
+    SolveOptions straightOptions = solveIn(work / "straight", f.threads);
+    straightOptions.disassemble = f.takeApart;
     const Answer expected = straight(f.fixture, straightOptions);
-
-    Document d = fresh(f.fixture);
-    const Id p = d.problemIds().front();
-    if (f.prepareFirst) {
-      REQUIRE(d.solvePrepare(p, o).has_value());
-      REQUIRE(d.solveWait(p).has_value());
-      (void)d.poll();
-      REQUIRE(d.solveState(p) == SolveState::Paused);
-      REQUIRE(d.solveResume(p, o).has_value());
-    } else {
-      REQUIRE(d.solveStart(p, o).has_value());
-    }
-    unsigned int beside = 0;
-    unsigned int saves = 0;
     std::filesystem::create_directories(work);
     const std::filesystem::path file = work / "saved.xmpuzzle";
-    // (each save asks a sliding search to save its level soon, which slows
-    // it: enough saves beside the run, then it goes on alone)
-    while ((isActive(d.solveState(p)) && beside < 20) || saves < 3) {
-      const Result<SaveReport> report = d.save(file);
-      INFO((report ? std::string() : report.error().message));
-      REQUIRE(report.has_value());
-      const Result<WrittenBytes> bytes = d.writeBytes(true);
-      REQUIRE(bytes.has_value());
-      (void)d.unsavedChanges();
-      if (!report->solving.empty()) {
-        beside++;
-        CHECK(report->solving[0].copy.kind != Kind::None);
+
+    unsigned int beside = 0;
+    unsigned int saves = 0;
+    unsigned int runs = 0;
+    for (; runs < 20 && beside == 0; runs++) {
+      // (a folder each: a run's search is never another's)
+      SolveOptions o = solveIn(work / ("work" + std::to_string(runs)), f.threads);
+      o.disassemble = f.takeApart;
+      Document d = fresh(f.fixture);
+      const Id p = d.problemIds().front();
+      if (f.prepareFirst) {
+        REQUIRE(d.solvePrepare(p, o).has_value());
+        REQUIRE(d.solveWait(p).has_value());
+        (void)d.poll();
+        REQUIRE(d.solveState(p) == SolveState::Paused);
+        REQUIRE(d.solveResume(p, o).has_value());
+      } else {
+        REQUIRE(d.solveStart(p, o).has_value());
       }
-      CHECK(Document::openBytes(bytes->bytes).has_value());
-      Result<Document> reopen = Document::open(file);
-      CHECK(reopen.has_value());
-      saves++;
+      // (each save asks a sliding search to save its level soon, which
+      // slows it: enough saves beside the run, then it goes on alone)
+      for (unsigned int now = 0; (isActive(d.solveState(p)) && beside < 20) || now < 3; now++) {
+        const Result<SaveReport> report = d.save(file);
+        INFO((report ? std::string() : report.error().message));
+        REQUIRE(report.has_value());
+        const Result<WrittenBytes> bytes = d.writeBytes(true);
+        REQUIRE(bytes.has_value());
+        (void)d.unsavedChanges();
+        if (!report->solving.empty()) {
+          beside++;
+          CHECK(report->solving[0].copy.kind != Kind::None);
+        }
+        CHECK(Document::openBytes(bytes->bytes).has_value());
+        Result<Document> reopen = Document::open(file);
+        CHECK(reopen.has_value());
+        saves++;
+      }
+      REQUIRE(d.solveWait(p).has_value());
+      solveToEnd(d, p, o);
+      CHECK(answerOf(d, 0) == expected);
     }
-    REQUIRE(d.solveWait(p).has_value());
-    solveToEnd(d, p, o);
-    CHECK(answerOf(d, 0) == expected);
-    INFO(saves << " saves, " << beside << " beside the run");
+    INFO(runs << " runs, " << saves << " saves, " << beside << " beside a run");
     CHECK(beside > 0);
   }
 }

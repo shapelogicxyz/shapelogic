@@ -144,6 +144,9 @@ void SolveSession::runStacking(const Plan& plan) {
       const std::lock_guard<std::mutex> lock(resultsMutex_);
       problem_.addTimeMs(before);
     }
+    if (panexHook_) {
+      panexHook_(search);
+    }
     path = panex::solve(puzzle_, problem_, search);
     stopped = search.outcome == panex::Outcome::Stopped;
     // A search that ended in an error with a saved search still in its

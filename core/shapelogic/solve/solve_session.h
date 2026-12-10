@@ -62,6 +62,9 @@ class Puzzle;
 class Separation;
 class ThreadPool;
 struct PendingAssembly;
+namespace panex {
+struct PanexSearch;
+}
 
 /// How the saved solutions are kept in order as they come (the solve
 /// thread's sort method). The numbers are the original's SRT_ values.
@@ -979,6 +982,12 @@ class SolveSession {
   /// request at a point of a move (never its workDir, which the session
   /// has read by then); set only while no run is active. Empty for none.
   std::function<void(sliding::SlideSearch&)> searchHook_;
+  /// For the tests (SolveSessionTestAccess): told the Panex search of a
+  /// stacking run as it is set up, right before it begins, on the run's
+  /// thread: they set its level callback to hold the run at a level (never
+  /// its workDir, which the session has read by then); set only while no
+  /// run is active. Empty for none.
+  std::function<void(panex::PanexSearch&)> panexHook_;
   /// For the tests (SolveSessionTestAccess): told as the assembly search of
   /// a sliding run that searches has stopped at a start it found, before
   /// the run takes that start in (searchStarts), on the run's thread: a save

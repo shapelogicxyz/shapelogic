@@ -6,6 +6,7 @@
 // choosing, and the session's tally of starts a search gave up on.
 
 #include "shapelogic/model/assembly.h"
+#include "shapelogic/solve/panex_search.h"
 #include "shapelogic/solve/solve_session.h"
 #include "shapelogic/solve/take_apart_pool.h"
 
@@ -56,6 +57,13 @@ struct SolveSessionTestAccess {
   // (between two runs only; empty for none).
   static void onSearch(SolveSession& s, std::function<void(sliding::SlideSearch&)> hook) {
     s.searchHook_ = std::move(hook);
+  }
+
+  // Told the Panex search of a stacking run as it is set up, right before
+  // it begins, on the run's thread: a case sets its level callback to hold
+  // the run at a level (between two runs only; empty for none).
+  static void onPanexSearch(SolveSession& s, std::function<void(panex::PanexSearch&)> hook) {
+    s.panexHook_ = std::move(hook);
   }
 
   // Told as the assembly search of a sliding run that searches has stopped
