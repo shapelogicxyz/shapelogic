@@ -1824,6 +1824,178 @@ a solve", not the writers' reports. It tries to:
    the mean).
 Go, no-go, or go with fixes; fixes by a new agent of the step's model.
 
+Verdict (2026-12-09): go with fixes. No save lost a solution, repeated
+one or left a run paused; no race showed; no path of the app pauses a run
+for a save. One bug keeps the brief save point from the solves that need
+it most (1); one leaves a false unsaved mark (2); three are words that
+stay after they stopped being true (3, 4, 7); two are risks to weigh (5,
+6). Stage 4 must not ship without stage 5 (5). Findings, none fixed yet:
+1. **Bug: the save point estimate is "not known" while nothing is being
+   taken apart.** `drainEstimateMs` (`take_apart_pool.cpp:436-439`)
+   answers none while fewer than five take-aparts have finished, before
+   it looks at what is under way or waiting, and the pool with its counts
+   is made anew at every launch (`solve_session.cpp:1535-1544`), so each
+   carry-on (a Save's, the journal's) starts the count again. Behavior
+   says "0 with none under way". Evidence: a 12x12 board less two
+   opposite corners, 71 dominoes, Assemble and Disassemble, the release
+   engine, two threads: 2, 6 and 14 s into the run `savePointMs` is null
+   (0 assemblies) and `document.save` writes kind `left`, why `unknown`;
+   a `solve.savePoint` asked then is reached in 55 ms; carried on, 2 s
+   later the estimate is null again and a save writes `savePoint`,
+   `unknown`. So Save never asks a run that has taken apart fewer than
+   five assemblies since it was last carried on (a long search with few
+   assemblies): the file holds nothing of the solve in its first minute,
+   then the journal's last save point, "(how long a save point would take
+   is not known yet)". Medium. Step 4.8's engine code (commit 2a8def4):
+   with nothing under way and nothing waiting the answer is 0 whatever
+   has finished, with a unit case; the mean could also be kept over the
+   session's runs.
+2. **Bug: a save made between a run's end and the engine's next poll
+   leaves the document unsaved with nothing to list.** `Document::save`
+   clears `solveDirty_` (`document.cpp:305`) and writes the ended run's
+   results; `poll` then sets `solveDirty_ = solveDirty_ || results` for
+   that run (`:2286`); the engine handles a request before its poll
+   (`engine.cpp:487-497`: up to 50 ms after the run's end). Evidence: at
+   Document level, klotski and DemoPieceGenerator: `dirty()` false after
+   the save, true after `poll()`, `unsavedChanges()` empty, the file
+   holding the finished solve; through the release engine, klotski solved
+   with a save every 2 ms: 29 of 30 tries end with `document.get` dirty
+   and `document.changes` saying `sameAsSaved: true, entries: []`
+   (DemoPieceGenerator: 2 of 30); the next save clears it. In the app:
+   the unsaved mark, a list that says "The changes were undone: the
+   puzzle is as it was saved.", and a needless question at close. The
+   logic is older than stage 4, but until stage 4 the app paused first.
+   Low. Step 4.3's code (commit 471cc09).
+3. **Words: "Saved as of move N" stays on the running line after the
+   search was carried on as another search** (the relaxed switch).
+   `fileRuns_` changes only at a save, at a Solve or Prepare and with a
+   new base (`document.cpp:326`, `:1751`, `:420`, `:511`), and
+   `runInFileText` (`unsaved_changes.cpp:1063-1105`) compares the
+   search's name only for stacking. Evidence (`slide_carried_cells`,
+   nested slides and optimized paths, one thread): saved beside the full
+   search at move 2, paused at 3, Continue in Efficiency mode from the
+   saved search; at the switched run's level end 7 the full search's
+   folder is gone (the switch deletes it once its ends have met) and the
+   list says "solve running, 7 moves deep. Saved as of move 2; what it
+   finds after that is not in the file."; the file holds the full search
+   at move 2, and with no folder left its Continue begins at move 0.
+   While the full search's folder is there the file's Continue takes it
+   up (from move 3), so the words hold until the deletion. A Continue
+   with other settings that would make another search is refused ("the
+   paused search was made with other search options (nested slides)"),
+   so the switch is the only way there. Low: the next Save puts it right.
+   Step 4.3's code.
+4. **Words: the status bar's tooltip stays as written after the run is
+   gone.** `sayBehind` (`shell/files.ts`) is cleared only by the next
+   save or another document. Evidence (the built app, the fifteen): after
+   an Abort the tooltip still says "Saved. The solve goes on: the file
+   holds it as of move 28, its last finished move, with 0 solutions so
+   far. Opening the file later carries the saved search on from wherever
+   it has got to.", while the list says "results of the solve removed
+   (Save removes them from the file)" and the search's folder is deleted.
+   The same code keeps it after a run finishes (`slide_fuzz_03` saved at
+   move 10 through the engine, the run finished: the folder gone, the
+   file's Continue begins again and ends with the same answer). Behavior
+   says "until the next save", so the code does what the plan says; the
+   words are untrue once the run has ended. Low. Step 4.6's code (commit
+   46e5e5a): clear the tooltip when a run it names ends.
+5. **Risk, until stage 5: Save in the close question, or before New or
+   Open, counts a save behind a running solve as enough**
+   (`savedForGood`, as step 4.6 says). Evidence (the built app, a 2x4x6
+   box of dominoes, `briefSavePoint` 0, the journal an hour away): the
+   window's close answered Save: the window closed, the page had shown
+   3,117 solutions, the file holds the problem unsolved. With the bound
+   at 3 minutes the same happens to an assembly run with no brief save
+   point (finding 1's runs, a run in its first take-aparts, a long
+   take-apart); until stage 4 this Save paused the run first. Stage 5's
+   close question covers `Files.close`; step 5.1's text does not name
+   `confirmDiscard` (New, Open, Open Recent, a dropped file, Import),
+   after whose Save the engine's `replaceDocument` throws the running
+   solve away, though Behavior says "Closing or opening another puzzle
+   then asks the close question". Medium: stage 4 must not ship without
+   stage 5, and step 5.1 should name `confirmDiscard`. Step 4.6's code,
+   step 5.1's text.
+6. **Risk: a take-apart that has outrun the mean counts as nothing
+   left** (`take_apart_pool.cpp:448`, `max(mean - running, 0)`; the unit
+   case's "one past the mean is due now" pins it). The run most likely
+   to overrun is so judged brief: Save asks, says nothing for the whole
+   bound, writes "(it took longer than 3 minutes to reach)", and the
+   assembly search stands still until that take-apart ends; each further
+   Save meanwhile waits its whole bound again (the scripted page, a bound
+   of 50 ms: `solve.savePoint@0 document.save@50 document.save@105`).
+   Nothing is lost, and the journal's save points wait for the same
+   take-apart with no bound, as they did before stage 4. Low, for the
+   user to weigh: a take-apart far past the mean (several times it, or
+   longer than the bound) could make the estimate long. Step 4.8's engine
+   code.
+7. **Words: a sliding puzzle's Assemble Only run is never asked for a
+   save point** (`Autosave.assembly()` goes by the puzzle type), by Save
+   or by the journal, which asked until stage 4; the engine writes it as
+   `left` with no reason, and the flash says "Save again once its search
+   has begun to include it", though no search begins. Evidence: the
+   scripted page (grid `sliding`, an assembly run: no `solve.savePoint`,
+   the journal's copy written as it runs); the dev engine, each sliding
+   fixture solved Assemble Only and saved at once: kind `left`, why null
+   wherever the save caught the run. Each of those runs is over within
+   0.3 s, so low. Step 4.6's code (`autosave.ts`, `save-text.ts`'s
+   `againText`).
+
+Tried and found sound:
+- Try 1 (a file whose Continue loses, repeats or begins again). Sliding,
+  459 starts: a copy taken at searches 0, 3, 40, 200 and 440, the run
+  going on 0, 1 or 7 searches further before it is paused (the folder
+  ahead of the file), carried on from the copy: the straight solve's
+  counts, endings and starts with no limit and with limit 40, and with
+  limit 5 (thinning) what the solve paused at that moment gives.
+  Assembly, classic and Crowell, 1 and 3 threads, Unsorted with limits 7
+  and 30: the file saved beside the run, 15 or more solutions after a
+  save point and with solutions of before it thinned away meanwhile, is
+  the file written at that save point to the letter, and the final
+  counts are the straight solve's. The fifteen through the engine: saved
+  at move 38, the engine killed 0.3 s later (`state.bin` written by then,
+  step 4.4), the file in a second engine: solving at move 38, its saved
+  search found, Continue's first move 42. Stacking (Panex swap 5): saved
+  beside the run (`beforeRun`), then the engine killed, the run paused,
+  or the run finished: the file's Continue gives the straight solve's
+  answer each time. The stage's `[save]` cases (27) pass.
+- Try 2 (races). `build/tsan`, `[save][parallel]`: 23 cases, no warning.
+  The TSan engine with a save, a rescue copy, the list and the status
+  every few milliseconds beside cycles of pause, save point, pause at the
+  move's end, abort and continue, 45 s a family: 946, 3,279 and 2,232
+  saves, every kind seen, no warning, no refusal, each file opened.
+- Try 3 (a file naming a search that cannot be carried on). The switch
+  and the run's end are findings 3 and 4; Free Disk and Continue gives
+  what the switch without it gives; a run aborted and solved afresh says
+  "Not saved: the file holds it as before Solve."
+- Try 4 (words against the file). The list through a save, a pause,
+  Continue, an abort, Solve afresh and a second save says what the file
+  holds at each step, but for findings 2 to 4.
+- Try 5 (a path that pauses). The app's only `solve.pause` calls are
+  Pause and the long-search switch, its only `solve.savePoint` the
+  assembly save point. In the built app, five saves during the fifteen's
+  search (Save and Save As, by shortcut and by menu) and the close
+  question's Save: `document.save` alone in the call log, the search
+  going on. The journal writes sliding and stacking runs as they run.
+- Try 6 (the brief save point). The scripted page: after an overrun, an
+  Abort, a Pause (plain, or meeting the save point) and the run
+  finishing each leave the run as it ended; a run that reaches its save
+  point in the bound's last millisecond is written once and carried on;
+  another document meanwhile is not written and nothing is carried on; a
+  Save that joins the journal's unbounded wait writes at its own bound,
+  and the run is carried on when it gets there. Closing the window ends
+  its engine, so no run stays paused behind it. The stage's e2e spec
+  passes (5 tests).
+
+Beside the stage: with a limit that thins, a sliding solve paused and
+carried on counts 341 to 344 solutions where the straight solve counts
+343 (the 459 starts, limit 5): a start's ending is compared with the kept
+solutions only (`solve_session_sliding.cpp:882-927`), older code, and a
+save copy does as the pause does. A solve that finished from the file in
+a second document deleted the first document's paused relaxed search of
+the same problem with its own. `build/tsan` and `build/release` held an
+older `test_document_save.cpp` object until this audit built them, so the
+final step 4.7 cases may not have run under TSan before; they pass.
+
 ## Stage 5: Close Now or at the End of the Move; quit; the long-search switch
 
 Decided (14, amended by 15): the Pause question's twin for close and
@@ -1833,7 +2005,9 @@ replaces the first round's question without a wait.
 Stage 3's `move-end-text.ts` and `move-end-question.ts` are the code.
 
 **5.1 The question (Opus 5.5, high).** `Files.close`
-(`shell/files.ts:474-530`): before the unsaved-changes question, read
+(`shell/files.ts:474-530`), and `confirmDiscard` (New, Open, Open Recent,
+a dropped file, Import: after its Save the engine's `replaceDocument`
+throws the running solve away; Audit S finding 5): before the unsaved-changes question, read
 each running solve's last progress (`slideMove` for sliding) and ask
 through `move-end-question.ts` with the `close` verb (`quit` when the
 main process says the close is a quit's), always when any solve runs
