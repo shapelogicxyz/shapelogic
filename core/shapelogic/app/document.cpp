@@ -1743,10 +1743,22 @@ Result<void> Document::solveLaunch(Id problem, const SolveOptions& options, Laun
   // a sliding solve paused here is carried on as the search it is, or not
   // at all: with other search options it would begin again unasked
   if (mode == LaunchMode::Resume) {
-    if (const auto it = sessions_.find(problem); it != sessions_.end()) {
+    const auto it = sessions_.find(problem);
+    if (it != sessions_.end() && it->second->state() == SolveState::Paused) {
       const std::string why = it->second->resumeRefusal(options);
       if (!why.empty()) {
         return fail(Errc::InvalidArgument, why);
+      }
+    } else if (sliding::isSliding(*puzzle_) && !isActive(solveState(problem))) {
+      // None paused here (a file left the problem solving): with options
+      // that name none of its saved searches the run would search from the
+      // first move beside them, and throw them away once through; refused
+      // where one is found under other options, which are told (decision
+      // 0043's refusal, extended to it). Where none is found, nothing is
+      // told, and nothing refused.
+      if (const std::optional<sliding::SlideFound> found =
+              sliding::foundSaved(*puzzle_, puzzle_->getProblem(*p), options.sliding)) {
+        return fail(Errc::InvalidArgument, sliding::otherSearchRefusal(found->differ));
       }
     }
   }
@@ -2105,6 +2117,24 @@ Result<bool> Document::slideFullSaved(Id problem, const sliding::SlidingOptions&
   return sliding::pendingSavedNamed(*puzzle_, pr, sliding::fullOptionsOf(options, false)) ||
          (options.relaxedPuzzle &&
           sliding::pendingSavedNamed(*puzzle_, pr, sliding::fullOptionsOf(options, true)));
+}
+
+Result<std::optional<sliding::SlideFound>> Document::slideFound(
+    Id problem, const sliding::SlidingOptions& options) const {
+  const Result<unsigned int> p = problemIndex(problem);
+  if (!p) {
+    return std::unexpected(p.error());
+  }
+  // a run writes the starts it keeps for the next one, and its search's files
+  if (!sliding::isSliding(*puzzle_) || isActive(solveState(problem))) {
+    return std::nullopt;
+  }
+  std::optional<sliding::SlidingOptions> run;
+  if (const auto it = sessions_.find(problem); it != sessions_.end()) {
+    run = it->second->pausedSlideOptions();
+  }
+  return sliding::foundSaved(*puzzle_, puzzle_->getProblem(*p), options,
+                             run ? &*run : nullptr);
 }
 
 Result<sliding::SlideCarryPlan> Document::slideCarryPlan(

@@ -821,6 +821,119 @@ TEST_CASE("engine: a Continue without options works in the folders the settings 
   CHECK(line.find(good.string()) != std::string::npos);
 }
 
+// sliding.resumeAdvice's found: the paused search the options do not name,
+// of a solve paused in memory (its last run's options) and of one a file
+// left solving (the boxes nearest the options given). Continue of the
+// latter with those options searched from the first move beside the saved
+// search and threw it away once through; it is refused now, as the former
+// is (decision 0043), and carried on with the options found.
+TEST_CASE("engine: resumeAdvice finds the paused search the options do not name",
+          "[engine][resume]") {
+  const ScratchDir scratch("engine_resume_found");
+  const std::filesystem::path work = scratch.path() / "sliding";
+  Harness h;
+  h.result("settings.set", {{"slideFolder", work.string()}});
+  const Json snap = h.result(
+      "document.open", {{"path", "tests/data/puzzles/sliding/slide_swapped_fifteen.xmpuzzle"}});
+  const std::string p = snap["problems"][0]["id"];
+  const app::Id id = *parseId(IdKind::Problem, p);
+  const Json plain = {{"disassemble", true}, {"threads", 2}};
+  const Json nested = {{"disassemble", true}, {"threads", 2}, {"sliding", {{"nestedSlides", true}}}};
+  const auto advice = [&](const std::string& q, const Json& options) {
+    return h.result("sliding.resumeAdvice", {{"problem", q}, {"options", options}});
+  };
+  CHECK(advice(p, nested)["found"].is_null());
+
+  // a few moves made, then paused: its levels saved
+  h.result("solve.start", {{"problem", p}, {"options", plain}});
+  for (int i = 0; i < 600000; i++) {
+    h.engine.poll();
+    const Json st = h.result("solve.status", {{"problem", p}});
+    REQUIRE((st["state"] != "finished" && st["state"] != "paused"));
+    if (st["progress"]["searchDepth"].get<std::uint64_t>() >= 3) {
+      break;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  h.result("solve.pause", {{"problem", p}});
+  REQUIRE(h.engine.state().document().solveWait(id).has_value());
+  h.engine.poll();
+  REQUIRE(h.result("solve.status", {{"problem", p}})["state"] == "paused");
+  std::vector<std::string> folders;
+  for (const auto& e : std::filesystem::directory_iterator(work)) {
+    if (e.is_directory()) {
+      folders.push_back(e.path().string());
+    }
+  }
+  REQUIRE(folders.size() == 1);
+
+  // what it is, from the paused run (and the options it was made with
+  // name it: nothing found)
+  const auto checkFound = [&](const Json& found) {
+    INFO(found.dump());
+    REQUIRE(found.is_object());
+    CHECK(found["options"] == Json{{"nestedSlides", false},
+                                   {"partialNested", false},
+                                   {"verticalMoves", false},
+                                   {"anyOrientation", false},
+                                   {"mirroredOrientations", false},
+                                   {"optimizedPaths", false},
+                                   {"relaxed", false}});
+    CHECK(found["type"] == "full");
+    CHECK(found["storage"] == "full");
+    CHECK(found["differ"] == Json::array({"nested slides"}));
+    CHECK(found["folders"] == Json(folders));
+    CHECK(found["depth"].get<std::uint64_t>() >= 2);
+    CHECK(found["bytes"].get<std::uint64_t>() > 0);
+  };
+  CHECK(advice(p, plain)["found"].is_null());
+  Json a = advice(p, nested);
+  CHECK(a["savedAs"] == "none");
+  checkFound(a["found"]);
+  CHECK(h.errc("solve.continue", {{"problem", p}, {"options", nested}}) == "invalid_argument");
+
+  // saved and opened again: left solving by the file, no run in memory;
+  // found among the problem's folders
+  const std::filesystem::path file = scratch.path() / "left_solving.xmpuzzle";
+  h.result("document.save", {{"path", file.string()}});
+  const std::string q = h.result("document.open", {{"path", file.string()}})["problems"][0]["id"];
+  REQUIRE(h.result("problem.get", {{"problem", q}})["state"] == "solving");
+  CHECK(advice(q, plain)["found"].is_null());
+  a = advice(q, nested);
+  CHECK(a["savedAs"] == "none");
+  checkFound(a["found"]);
+  // more boxes changed: the nearest set that names it still found
+  Json more = nested;
+  more["sliding"]["verticalMoves"] = true;
+  more["sliding"]["optimizedPaths"] = true;
+  const Json far = advice(q, more)["found"];
+  REQUIRE(far.is_object());
+  CHECK(far["differ"] == Json::array({"nested slides", "vertical moves"}));
+
+  // Continue with options that name another search: refused, the saved
+  // search kept, the problem still left solving
+  const Captured c = h.call("solve.continue", {{"problem", q}, {"options", nested}});
+  const Json& refused = Harness::reply(c);
+  INFO(refused.dump());
+  REQUIRE(refused.contains("error"));
+  CHECK(refused["error"]["data"]["errc"] == "invalid_argument");
+  CHECK(refused["error"]["message"].get<std::string>().find(
+            "made with other search options (nested slides)") != std::string::npos);
+  CHECK(h.result("problem.get", {{"problem", q}})["state"] == "solving");
+  CHECK(std::filesystem::exists(folders[0]));
+
+  // with the options found it is carried on
+  Json carried = plain;
+  carried["sliding"] = a["found"]["options"];
+  h.result("solve.continue", {{"problem", q}, {"options", carried}});
+  h.result("solve.pause", {{"problem", q}});
+  REQUIRE(h.engine.state().document().solveWait(*parseId(IdKind::Problem, q)).has_value());
+  h.engine.poll();
+  CHECK(std::filesystem::exists(folders[0]));
+  h.result("solve.abort", {{"problem", q}});
+  CHECK_FALSE(h.engine.busy());
+}
+
 TEST_CASE("engine: a run that ends before the next poll still tells its end", "[engine]") {
   Harness h;
   h.result("document.new", {{"grid", "bricks"}});

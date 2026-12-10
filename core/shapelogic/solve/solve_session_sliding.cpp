@@ -205,13 +205,14 @@ std::string SolveSession::resumeRefusal(const SolveOptions& options) const {
   } else if (std::ranges::find(names, "the relaxed puzzle") != names.end()) {
     std::erase(names, std::string_view("ranked keys"));
   }
-  std::string differ;
-  for (const std::string_view name : names) {
-    differ.append(differ.empty() ? "" : ", ").append(name);
+  return sliding::otherSearchRefusal(names);
+}
+
+std::optional<sliding::SlidingOptions> SolveSession::pausedSlideOptions() const {
+  if (!sliding_ || stacking_ || state_.load() != SolveState::Paused) {
+    return std::nullopt;
   }
-  return "the paused search was made with other search options (" + differ +
-         "): set them as they were to carry it on; to search with these instead, Abort, then "
-         "Solve";
+  return runOptions_.sliding;
 }
 
 void SolveSession::prepareSlideRun(const SolveOptions& o) {

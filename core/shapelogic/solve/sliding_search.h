@@ -1864,6 +1864,59 @@ enum class SlideSavedAs : std::uint8_t {
 [[nodiscard]] bool pendingSavedNamed(const Puzzle& puzzle, const Problem& problem,
                                      const SlidingOptions& options);
 
+/// The search type (decision 0055): what a sliding search searches, the
+/// one thing chosen that can change the answer.
+enum class SlideSearchType : std::uint8_t {
+  /// Every stop: no grid.
+  Full,
+  /// The stops of the grid (optimized paths), of the board's own puzzle.
+  Optimized,
+  /// The relaxed puzzle on the stops of the grid.
+  Relaxed,
+};
+
+/// A paused solve's saved search that the options Continue is given do not
+/// name (foundSaved; sliding.resumeAdvice's found).
+struct SlideFound {
+  /// The options given, with the members the Solver's boxes set that name
+  /// a search (nested, partialNested, verticalMoves, anyOrientation,
+  /// mirroredOrientations, optimizedPaths, relaxedPuzzle) as the saved
+  /// search was made with them: what Continue carries it on with. Their
+  /// storage is the options given's (efficiency read as newestOnly).
+  SlidingOptions options;
+  /// What the saved search searches.
+  SlideSearchType type = SlideSearchType::Full;
+  /// pendingSavedAs of `options`: never None.
+  SlideSavedAs storage = SlideSavedAs::None;
+  /// The labels (slideNameValues) of those members that differ between
+  /// `options` and the options given, in that order.
+  std::vector<std::string_view> differ;
+};
+
+/// Where the options given name no saved search of a paused solve's starts
+/// (pendingSavedAs None) while the problem has saved searches, the one
+/// found under the members the Solver's boxes set (SlideFound::options):
+/// first those of `run`, the last run of a solve paused in memory, when
+/// given; then, nearest first, the sets of them the boxes can make, one
+/// member changed first, then two and so on, the earlier box first (nested
+/// slides, partially nested, vertical moves, any orientation, mirrored,
+/// optimized paths, the relaxed puzzle), as the Solver once tried them one
+/// call each. A set counts only where what is saved under it is of the
+/// type it names (pendingSavedAs also finds the relaxed puzzle's window
+/// under the board's own type, and the board's own search under Relaxed):
+/// the set that names that type is found as well. Nothing when the options
+/// name a saved search, when nothing is saved, and when no set names what
+/// is (a search named by an A/B switch of the command line). Nothing is
+/// searched or changed.
+[[nodiscard]] std::optional<SlideFound> foundSaved(const Puzzle& puzzle, const Problem& problem,
+                                                   const SlidingOptions& options,
+                                                   const SlidingOptions* run = nullptr);
+
+/// The words of Continue's refusal of options that name another search
+/// than the paused one (decision 0043), with the labels of the options
+/// that differ (namesDiffer's).
+[[nodiscard]] std::string otherSearchRefusal(const std::vector<std::string_view>& differ);
+
 /// What a search with a window of levels asked to begin from a saved search
 /// that keeps every level (SlideSettings::windowFromSaved, Efficiency mode's
 /// Continue) would make of that saved search (slideCarryPlan).

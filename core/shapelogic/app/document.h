@@ -769,7 +769,11 @@ class Document {
   /// Carries a solve on (solve.continue), with these options. Refused
   /// (InvalidArgument) when they name another search than the one a
   /// sliding solve paused in memory has saved
-  /// (SolveSession::resumeRefusal): it would search from the first move.
+  /// (SolveSession::resumeRefusal), and, for a solve with none paused in
+  /// memory (one a file left solving), when they name no saved search of
+  /// it while another is found under other options (sliding::foundSaved,
+  /// slideFound): it would search from the first move, and throw the saved
+  /// search away once through.
   Result<void> solveResume(Id problem, const SolveOptions& options);
   /// The options of the last run of a problem's solve paused in memory:
   /// what solve.continue without options carries it on with. None when
@@ -886,6 +890,14 @@ class Document {
   /// run is active, and on the other grids.
   [[nodiscard]] Result<bool> slideFullSaved(Id problem,
                                             const sliding::SlidingOptions& options) const;
+
+  /// The saved search of a sliding problem's paused solve that these
+  /// options do not name (sliding::foundSaved, sliding.resumeAdvice's
+  /// found): of a solve paused in memory its last run's options tried
+  /// first, then the nearest the Solver's boxes make. None while the
+  /// problem's run is active, and on the other grids.
+  [[nodiscard]] Result<std::optional<sliding::SlideFound>> slideFound(
+      Id problem, const sliding::SlidingOptions& options) const;
 
   /// What Continue with a switch to newest moves only (these options' own,
   /// else Efficiency mode's: sliding::windowOptionsOf; and windowFromSaved)

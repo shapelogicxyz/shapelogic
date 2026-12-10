@@ -17113,6 +17113,119 @@ TEST_CASE("sliding: Efficiency mode is the relaxed puzzle and newest moves only 
   CHECK_FALSE(windowOptionsOf(relaxedNewest(none), 3).efficiency);
 }
 
+// sliding.resumeAdvice's found (foundSaved): where the options name none
+// of a paused solve's saved search, it is found under the Solver's boxes
+// that name it, nearest first, told as the type it is (the relaxed puzzle's
+// window, which the board's own type finds too, is Relaxed; the board's own
+// search, which Relaxed finds too, is Optimized Paths), with the storage
+// those boxes find it in and the boxes that differ. Nothing where the
+// options name it, where no box names it (an A/B switch), or with nothing
+// paused.
+TEST_CASE("sliding: the paused search the options do not name is found by its boxes",
+          "[sliding][cells][relaxed][resume][slow]") {
+  const ScratchDir scratch("slide_found_saved");
+  const std::filesystem::path dir = scratch.path() / "work";
+  GridBoard g = deepCellBoard(10);
+  REQUIRE(slideGridFor(g.puz, g.pr()).size == 3);
+  Problem& pr = g.puz.getProblem(0);
+  // the Solver's options: nested slides, optimized paths on the board's grid
+  SlidingOptions optimized;
+  optimized.nested = true;
+  optimized.optimizedPaths = true;
+  optimized.workDir = dir.string();
+  SlidingOptions relaxed = optimized;
+  relaxed.relaxedPuzzle = true;
+  SlidingOptions full = optimized;
+  full.optimizedPaths = false;
+  // a search saved 4 moves deep with these options
+  const auto save = [&](SlidingOptions o) {
+    std::filesystem::remove_all(dir);
+    o.grid = o.optimizedPaths ? 3 : 0;
+    SlideSearch s = solveSearch(o, dir);
+    s.maxDepth = 4;
+    CHECK_FALSE(findSlidePath(g.puz, pr, *g.start, s).has_value());
+    REQUIRE(s.saved);
+  };
+  const auto differ = [](const SlideFound& f) {
+    return std::vector<std::string>(f.differ.begin(), f.differ.end());
+  };
+  using Labels = std::vector<std::string>;
+
+  // nothing paused: nothing found
+  save(relaxed);
+  CHECK_FALSE(foundSaved(g.puz, pr, optimized).has_value());
+  pr.addPending(PendingAssembly{*g.start, false, 0, 0});
+
+  {
+    INFO("the relaxed puzzle's search keeping every level, the box off");
+    CHECK_FALSE(foundSaved(g.puz, pr, relaxed).has_value());
+    const std::optional<SlideFound> f = foundSaved(g.puz, pr, optimized);
+    REQUIRE(f.has_value());
+    CHECK(f->type == SlideSearchType::Relaxed);
+    CHECK(f->storage == SlideSavedAs::Full);
+    CHECK(f->options.relaxedPuzzle);
+    CHECK(f->options.nested);
+    CHECK(f->options.optimizedPaths);
+    CHECK(differ(*f) == Labels{"the relaxed puzzle"});
+    CHECK(pendingSavedAs(g.puz, pr, f->options) == f->storage);
+  }
+  {
+    INFO("the relaxed puzzle's window, a full search asked");
+    save(relaxedNewest(optimized));
+    // (the board's own type with every level finds it: Efficiency mode's)
+    CHECK_FALSE(foundSaved(g.puz, pr, optimized).has_value());
+    const std::optional<SlideFound> f = foundSaved(g.puz, pr, full);
+    REQUIRE(f.has_value());
+    CHECK(f->type == SlideSearchType::Relaxed);
+    CHECK(f->storage == SlideSavedAs::Efficiency);
+    CHECK(f->options.relaxedPuzzle);
+    CHECK(differ(*f) == Labels{"optimized paths", "the relaxed puzzle"});
+    CHECK(pendingSavedAs(g.puz, pr, f->options) == f->storage);
+  }
+  {
+    INFO("the board's own search on the grid");
+    save(optimized);
+    // (Relaxed finds it too: Continue then asks whether to switch)
+    CHECK_FALSE(foundSaved(g.puz, pr, relaxed).has_value());
+    std::optional<SlideFound> f = foundSaved(g.puz, pr, full);
+    REQUIRE(f.has_value());
+    CHECK(f->type == SlideSearchType::Optimized);
+    CHECK(f->storage == SlideSavedAs::Full);
+    CHECK_FALSE(f->options.relaxedPuzzle);
+    CHECK(differ(*f) == Labels{"optimized paths"});
+    // Relaxed with vertical moves: the box nearer, Relaxed with them off,
+    // finds the board's own search too, but is not its type
+    SlidingOptions vertical = relaxed;
+    vertical.verticalMoves = true;
+    f = foundSaved(g.puz, pr, vertical);
+    REQUIRE(f.has_value());
+    CHECK(f->type == SlideSearchType::Optimized);
+    CHECK_FALSE(f->options.relaxedPuzzle);
+    CHECK_FALSE(f->options.verticalMoves);
+    CHECK(differ(*f) == Labels{"vertical moves", "the relaxed puzzle"});
+    // the last run's options first, where a run is paused in memory
+    f = foundSaved(g.puz, pr, vertical, &optimized);
+    REQUIRE(f.has_value());
+    CHECK(differ(*f) == Labels{"vertical moves", "the relaxed puzzle"});
+    // its own options, and other options that name it: nothing found
+    CHECK_FALSE(foundSaved(g.puz, pr, optimized).has_value());
+    SlidingOptions same = optimized;
+    same.compression = 3;
+    same.mirroredOrientations = true;  // (only with anyOrientation)
+    CHECK_FALSE(foundSaved(g.puz, pr, same).has_value());
+  }
+  {
+    INFO("named by an A/B switch no box sets");
+    SlidingOptions apart = optimized;
+    apart.likePiecesApart = true;
+    save(apart);
+    CHECK(pendingSavedAs(g.puz, pr, optimized) == SlideSavedAs::None);
+    CHECK_FALSE(foundSaved(g.puz, pr, optimized).has_value());
+  }
+  std::filesystem::remove_all(dir);
+  CHECK_FALSE(foundSaved(g.puz, pr, optimized).has_value());
+}
+
 // A switch to newest moves only on a board with no cell model, asked with
 // the relaxed puzzle or ranked keys that the board cannot have (Efficiency
 // mode, the relaxed puzzle with newest moves only): before, the window was

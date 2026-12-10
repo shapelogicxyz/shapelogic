@@ -5405,8 +5405,11 @@ export interface Methods {
    * saved search was made in (savedAs), so that Continue carries it on in that mode, or offers to
    * carry one of Efficiency mode off on in it; and what that would make of it (carryOn: the
    * relaxed puzzle's search where the board has one), with the levels it takes and the room it
-   * needs (carry), so that the Solver can say so before it asks. Changes nothing: the saved
-   * search's state is read and its files looked at.
+   * needs (carry), so that the Solver can say so before it asks. And where these options name none
+   * of the paused search, the one found under other options (found: its type, storage, depth, disk
+   * and folders, and the options that differ), so that the Solver can offer to carry it on as it
+   * was made rather than show solve.continue's refusal. Changes nothing: the saved searches'
+   * states are read and their files looked at.
    * (sliding.json)
    */
   'sliding.resumeAdvice': {
@@ -5534,6 +5537,45 @@ export interface Methods {
        * that would be made, nothing to switch.
        */
       carryWhy: string | null;
+      /**
+       * With savedAs none, the paused solve's saved search that these options do not name, found
+       * under the options the Solver's boxes set that name a search (nestedSlides, partialNested,
+       * verticalMoves, anyOrientation, mirroredOrientations, optimizedPaths, relaxed): of a solve
+       * paused in memory, its last run's first; then, and for a solve a file left solving, the
+       * sets of those the boxes can make nearest these options (one box changed first, then two
+       * and so on, the earlier box first in that order), each counting only where what is saved
+       * under it is of the type it names. options: those boxes as the saved search was made with
+       * them (the rest of the options given, its storage, is what Continue sends with them;
+       * resumeAdvice with these options set says savedAs storage); type: what it searches (full,
+       * every stop; optimized, the grid's stops of the board's own puzzle; relaxed, the relaxed
+       * puzzle on them); storage: savedAs of those options (never none); depth: how many moves
+       * deep the deepest of the problem's saved searches is, its two ends together; bytes and
+       * folders: what the problem's saved searches take and where (the saved summary the list of
+       * changes tells, document.changes: the folders in slideFolder, then those in offload folders
+       * their states name; a level two searches share counted once); differ: the labels of the
+       * boxes that differ between these options and the found ones, in that order, as
+       * solve.continue's refusal names them (nested slides, partially nested slides, vertical
+       * moves, any orientation for unplaced pieces, mirrored orientations, optimized paths, the
+       * relaxed puzzle). solve.continue with these options is refused (invalid_argument) where
+       * this is set, for a solve paused in memory and, since this was added, for one a file left
+       * solving (no run of it paused in memory), which before searched from the first move beside
+       * the saved search and threw it away once through. Null with savedAs other than none, with
+       * nothing paused or saved, where no set of the boxes names what is saved (a search named by
+       * an A/B switch of the command line: solve.continue's refusal of a solve paused in memory
+       * still names it), and while the problem's run is active.
+       */
+      found: {
+        options: SlidingOptions;
+        type: 'full' | 'optimized' | 'relaxed';
+        storage: 'full' | 'efficiency' | 'window' | 'cut';
+        /** @minimum 0 */
+        depth: number;
+        /** @minimum 0 */
+        bytes: number;
+        folders: string[];
+        /** @minItems 1 */
+        differ: string[];
+      } | null;
     };
     errors: 'not_found' | 'unsupported' | 'invalid_argument';
   };

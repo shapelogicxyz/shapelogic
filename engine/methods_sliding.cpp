@@ -273,6 +273,50 @@ Json slideCarryJson(const sliding::SlideCarryPlan& plan) {
               {"window", plan.window}};
 }
 
+// The API's name of a search type (sliding.resumeAdvice's found.type).
+const char* slideSearchTypeName(sliding::SlideSearchType type) {
+  switch (type) {
+    case sliding::SlideSearchType::Full:
+      return "full";
+    case sliding::SlideSearchType::Optimized:
+      return "optimized";
+    case sliding::SlideSearchType::Relaxed:
+      return "relaxed";
+  }
+  return "full";
+}
+
+// sliding.resumeAdvice's found: the paused search the options do not name,
+// with the boxes that name it, what is saved of the problem's searches
+// (sliding::savedSummary, as the list of changes tells it) and the options
+// that differ; null where nothing is found.
+Json slideFoundJson(const Puzzle& puzzle, const Problem& problem,
+                    const std::optional<sliding::SlideFound>& found) {
+  if (!found) {
+    return nullptr;
+  }
+  const sliding::SlidingOptions& o = found->options;
+  const sliding::SlideSaved saved = sliding::savedSummary(puzzle, problem, o.workDir);
+  Json differ = Json::array();
+  for (const std::string_view label : found->differ) {
+    differ.push_back(std::string(label));
+  }
+  return Json{{"options",
+               {{"nestedSlides", o.nested},
+                {"partialNested", o.partialNested},
+                {"verticalMoves", o.verticalMoves},
+                {"anyOrientation", o.anyOrientation},
+                {"mirroredOrientations", o.mirroredOrientations},
+                {"optimizedPaths", o.optimizedPaths},
+                {"relaxed", o.relaxedPuzzle}}},
+              {"type", slideSearchTypeName(found->type)},
+              {"storage", slideSavedAsName(found->storage)},
+              {"depth", std::uint64_t{saved.depth[0]} + saved.depth[1]},
+              {"bytes", saved.bytes},
+              {"folders", saved.folders},
+              {"differ", std::move(differ)}};
+}
+
 Reply slidingResumeAdvice(State& s, Params& p) {
   const app::Id problem = p.id("problem", IdKind::Problem);
   const Json given = p.has("options") ? p.value("options") : Json(nullptr);
@@ -287,6 +331,10 @@ Reply slidingResumeAdvice(State& s, Params& p) {
   SLE_TRY(const sliding::SlideCarryPlan carry,
           s.document().slideCarryPlan(problem, options.sliding));
   SLE_TRY(const bool full, s.document().slideFullSaved(problem, options.sliding));
+  SLE_TRY(const std::optional<sliding::SlideFound> found,
+          s.document().slideFound(problem, options.sliding));
+  SLE_TRY(const unsigned int index, s.document().problemIndex(problem));
+  const Puzzle& puzzle = s.document().puzzle();
   return Json{{"fromStartAlone", alone},
               {"savedAs", slideSavedAsName(as)},
               {"fullSaved", full},
@@ -294,7 +342,8 @@ Reply slidingResumeAdvice(State& s, Params& p) {
               {"carry", slideCarryJson(carry)},
               {"carryWhy", carry.carryOn != sliding::SlideCarryOn::None || carry.why.empty()
                                ? Json(nullptr)
-                               : Json(carry.why)}};
+                               : Json(carry.why)},
+              {"found", slideFoundJson(puzzle, puzzle.getProblem(index), found)}};
 }
 
 // The play calls (sliding.play*, sliding.setLayout): a sliding puzzle

@@ -2663,6 +2663,213 @@ bool pendingSavedNamed(const Puzzle& puzzle, const Problem& problem,
   });
 }
 
+namespace {
+
+// The members of SlidingOptions that the Solver's boxes set and that name
+// a search (foundSaved), in the Solver tab's order.
+struct SlideBoxes {
+  bool nested = false;
+  bool partialNested = false;
+  bool verticalMoves = false;
+  bool anyOrientation = false;
+  bool mirroredOrientations = false;
+  bool optimizedPaths = false;
+  bool relaxed = false;
+};
+
+// The boxes as these options set them, each only where it plays a part
+// (partially nested slides bring nested slides, mirrored orientations need
+// any orientation, the relaxed puzzle nested slides and optimized paths);
+// Efficiency mode is the relaxed puzzle.
+SlideBoxes boxesOf(const SlidingOptions& o) {
+  SlideBoxes b;
+  b.nested = o.nested || o.partialNested;
+  b.partialNested = o.partialNested;
+  b.verticalMoves = o.verticalMoves;
+  b.anyOrientation = o.anyOrientation;
+  b.mirroredOrientations = o.anyOrientation && o.mirroredOrientations;
+  b.optimizedPaths = o.optimizedPaths || o.grid > 1;
+  b.relaxed = (o.relaxedPuzzle || o.efficiency) && b.nested && b.optimizedPaths;
+  return b;
+}
+
+std::array<bool, 7> boxValues(const SlideBoxes& b) {
+  return {b.nested,         b.partialNested,  b.verticalMoves, b.anyOrientation,
+          b.mirroredOrientations, b.optimizedPaths, b.relaxed};
+}
+
+// `options` with the boxes `b`, the rest as they are: Efficiency mode read
+// as the storage it gave (newest moves only), its type being a box here.
+SlidingOptions withBoxes(const SlidingOptions& options, const SlideBoxes& b) {
+  SlidingOptions o = options;
+  o.newestOnly = options.newestOnly || options.efficiency;
+  o.efficiency = false;
+  o.nested = b.nested;
+  o.partialNested = b.partialNested;
+  o.verticalMoves = b.verticalMoves;
+  o.anyOrientation = b.anyOrientation;
+  o.mirroredOrientations = b.mirroredOrientations;
+  o.optimizedPaths = b.optimizedPaths;
+  if (!b.optimizedPaths) {
+    o.grid = 0;
+  }
+  o.relaxedPuzzle = b.relaxed;
+  return o;
+}
+
+// What of these options names a search as the boxes set it (SlideNaming's
+// members of the boxes, as the search reads them on this board: the grid
+// optimized paths find, none where it fits none), the rest at their
+// defaults: two option sets name the same search but for their storage
+// and the A/B switches when namesDiffer of these is empty.
+SlideNaming boxNaming(const Puzzle& puzzle, const Problem& problem, const SlidingOptions& o) {
+  SlidingOptions plain = fullOptionsOf(o, false);
+  plain.relaxedPuzzle = o.relaxedPuzzle || o.efficiency;
+  const SlideNaming n = slideNaming(plain, searchGrid(puzzle, problem, plain));
+  SlideNaming out;
+  out.nested = n.nested;
+  out.partialNested = n.partialNested;
+  out.verticalMoves = n.verticalMoves;
+  out.anyOrientation = n.anyOrientation;
+  out.mirroredOrientations = n.mirroredOrientations;
+  out.grid = n.grid;
+  out.relaxed = n.relaxed;
+  return out;
+}
+
+SlideSearchType typeOf(bool relaxed, int grid) {
+  return relaxed ? SlideSearchType::Relaxed
+                 : (grid > 1 ? SlideSearchType::Optimized : SlideSearchType::Full);
+}
+
+// The type of what pendingSavedAs found as `as` under `o`: its window as
+// windowOptionsOf keeps it (Efficiency mode's is the relaxed puzzle's), the
+// board's own window (Window), or a search that keeps every level of these
+// options' puzzle, else, where they ask for the relaxed puzzle, of the
+// board's own (Full, Cut).
+SlideSearchType savedType(const Puzzle& puzzle, const Problem& problem, const SlidingOptions& o,
+                          SlideSavedAs as) {
+  const int grid = searchGrid(puzzle, problem, o);
+  switch (as) {
+    case SlideSavedAs::Efficiency:
+      return typeOf(slideSettingsFor(windowOptionsOf(o, grid), grid).relaxed, grid);
+    case SlideSavedAs::Window:
+      return typeOf(false, grid);
+    case SlideSavedAs::Full:
+    case SlideSavedAs::Cut:
+    case SlideSavedAs::None:
+      break;
+  }
+  const bool relaxed = boxNaming(puzzle, problem, o).relaxed;
+  return typeOf(relaxed && pendingSavedNamed(puzzle, problem, fullOptionsOf(o, false)), grid);
+}
+
+// The sets of boxes nearest `shown`, never `shown` itself: fewest boxes
+// changed first, then by the first box changed, in the Solver tab's order
+// (the order the Solver's probes once had, with the relaxed puzzle after
+// optimized paths). Partially nested only with nested, mirrored only with
+// any orientation, the relaxed puzzle only with both nested and optimized
+// paths, as the boxes allow.
+std::vector<SlideBoxes> nearestBoxes(const SlideBoxes& shown) {
+  struct Near {
+    SlideBoxes boxes;
+    int changed = 0;
+    int first = 0;
+  };
+  std::vector<Near> all;
+  const std::array<bool, 7> now = boxValues(shown);
+  for (const int nest : {0, 1, 2}) {
+    for (const bool vertical : {false, true}) {
+      for (const int turns : {0, 1, 2}) {
+        for (const int type : {0, 1, 2}) {
+          if (type == 2 && nest == 0) {
+            continue;
+          }
+          SlideBoxes b;
+          b.nested = nest > 0;
+          b.partialNested = nest == 2;
+          b.verticalMoves = vertical;
+          b.anyOrientation = turns > 0;
+          b.mirroredOrientations = turns == 2;
+          b.optimizedPaths = type > 0;
+          b.relaxed = type == 2;
+          const std::array<bool, 7> v = boxValues(b);
+          Near n{b, 0, -1};
+          for (std::size_t i = 0; i < v.size(); i++) {
+            if (v.at(i) != now.at(i)) {
+              n.changed++;
+              n.first = n.first < 0 ? static_cast<int>(i) : n.first;
+            }
+          }
+          if (n.changed > 0) {
+            all.push_back(n);
+          }
+        }
+      }
+    }
+  }
+  std::ranges::stable_sort(all, [](const Near& a, const Near& b) {
+    return a.changed != b.changed ? a.changed < b.changed : a.first < b.first;
+  });
+  std::vector<SlideBoxes> out;
+  out.reserve(all.size());
+  for (const Near& n : all) {
+    out.push_back(n.boxes);
+  }
+  return out;
+}
+
+}  // namespace
+
+std::optional<SlideFound> foundSaved(const Puzzle& puzzle, const Problem& problem,
+                                     const SlidingOptions& options, const SlidingOptions* run) {
+  if (problem.getPending().empty() || savedFolders(puzzle, problem, options.workDir).empty() ||
+      pendingSavedAs(puzzle, problem, options) != SlideSavedAs::None) {
+    return std::nullopt;
+  }
+  const SlideNaming shown = boxNaming(puzzle, problem, options);
+  // each search's naming once (optimized paths on a board that fits no
+  // grid name what they name off), never the options' own
+  std::vector<SlideNaming> tried{shown};
+  const auto found = [&](const SlideBoxes& b) -> std::optional<SlideFound> {
+    SlidingOptions o = withBoxes(options, b);
+    const SlideNaming naming = boxNaming(puzzle, problem, o);
+    if (std::ranges::any_of(tried, [&](const SlideNaming& t) {
+          return namesDiffer(t, naming).empty();
+        })) {
+      return std::nullopt;
+    }
+    tried.push_back(naming);
+    const SlideSavedAs as = pendingSavedAs(puzzle, problem, o);
+    const SlideSearchType type = typeOf(naming.relaxed, naming.grid);
+    if (as == SlideSavedAs::None || savedType(puzzle, problem, o, as) != type) {
+      return std::nullopt;
+    }
+    return SlideFound{std::move(o), type, as, namesDiffer(naming, shown)};
+  };
+  if (run != nullptr) {
+    if (std::optional<SlideFound> f = found(boxesOf(*run))) {
+      return f;
+    }
+  }
+  for (const SlideBoxes& b : nearestBoxes(boxesOf(options))) {
+    if (std::optional<SlideFound> f = found(b)) {
+      return f;
+    }
+  }
+  return std::nullopt;
+}
+
+std::string otherSearchRefusal(const std::vector<std::string_view>& differ) {
+  std::string names;
+  for (const std::string_view name : differ) {
+    names.append(names.empty() ? "" : ", ").append(name);
+  }
+  return "the paused search was made with other search options (" + names +
+         "): set them as they were to carry it on; to search with these instead, Abort, then "
+         "Solve";
+}
+
 SlideCarryPlan slideCarryPlan(const Puzzle& puzzle, const Problem& problem, const Assembly& start,
                               const SlideSearch& search) {
   SlideCarryPlan out;

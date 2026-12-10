@@ -407,6 +407,10 @@ class SolveSession {
   /// options carry it on, when nothing is saved, and for any other solve.
   /// The owner asks before setOptions(); not while a run is active.
   [[nodiscard]] std::string resumeRefusal(const SolveOptions& options) const;
+  /// The sliding options of the last run of a sliding solve paused here
+  /// (those resumeRefusal compares with; sliding::foundSaved tries them
+  /// first); none for any other solve, and unless paused.
+  [[nodiscard]] std::optional<sliding::SlidingOptions> pausedSlideOptions() const;
 
   /// Solves from the start: drops what the problem holds of earlier
   /// solving (Solve in the original). Not while a run is active.

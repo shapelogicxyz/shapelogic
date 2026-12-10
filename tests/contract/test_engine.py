@@ -1632,7 +1632,7 @@ def sliding_grid_advice(e):
     # no paused solve, so no saved search to carry on from the start alone
     nested = {"disassemble": True, "sliding": {"nestedSlides": True, "optimizedPaths": True}}
     nothing = {"fromStartAlone": False, "savedAs": "none", "fullSaved": False, "carryOn": "none",
-               "carry": None, "carryWhy": None}
+               "carry": None, "carryWhy": None, "found": None}
     check(e.call("sliding.resumeAdvice", {"problem": p}) == nothing, "nothing paused")
     check(e.call("sliding.resumeAdvice", {"problem": p, "options": nested}) == nothing,
           "nothing paused, with nested slides on the grid")
@@ -1708,13 +1708,44 @@ def sliding_resume_advice(e):
             advice = e.call("sliding.resumeAdvice", {"problem": p, "options": nested})
             check(advice ==
                   {"fromStartAlone": True, "savedAs": "full", "fullSaved": True, "carryOn": "none",
-                   "carry": None, "carryWhy": alone_why},
+                   "carry": None, "carryWhy": alone_why, "found": None},
                   f"saved from the start alone {advice}")
-            # not the search a solve without the grid looks for
-            check(e.call("sliding.resumeAdvice", {"problem": p, "options": {"disassemble": True}}) ==
+            # not the search a solve without the grid looks for: the saved one is
+            # found under the boxes that name it (found), nearest first
+            plain = {"disassemble": True}
+            found = {"options": {"nestedSlides": True, "partialNested": False,
+                                 "verticalMoves": False, "anyOrientation": False,
+                                 "mirroredOrientations": False, "optimizedPaths": True,
+                                 "relaxed": False},
+                     "type": "optimized", "storage": "full", "folders": [os.path.join(tmp, name)],
+                     "differ": ["nested slides", "optimized paths"]}
+            advice = e.call("sliding.resumeAdvice", {"problem": p, "options": plain})
+            check({k: v for k, v in advice.items() if k != "found"} ==
                   {"fromStartAlone": False, "savedAs": "none", "fullSaved": False, "carryOn": "none",
                    "carry": None, "carryWhy": None},
-                  "another search without optimized paths")
+                  f"another search without optimized paths {advice}")
+            got = advice["found"]
+            check(got is not None and {k: got[k] for k in found} == found and
+                  got["depth"] >= 1 and got["bytes"] > 0, f"the search found {got}")
+            # one box nearer: only the grid differs
+            near = e.call("sliding.resumeAdvice",
+                          {"problem": p, "options": {"disassemble": True,
+                                                     "sliding": {"nestedSlides": True}}})["found"]
+            check(near is not None and near["differ"] == ["optimized paths"] and
+                  near["options"] == found["options"], f"found nearer {near}")
+            # A solve a file left solving has no run paused in memory, so no
+            # refusal of its own: Continue with these options searched from the
+            # first move beside the saved search, and threw it away once
+            # through. It is refused now, as a solve paused in memory is, and
+            # the saved search is kept.
+            if not again:
+                why = e.fails("solve.continue", {"problem": p, "options": plain},
+                              "invalid_argument")
+                check("(nested slides, optimized paths)" in str(why) and
+                      "Abort, then Solve" in str(why), f"the refusal {why}")
+                check(os.listdir(tmp) == [name], "the saved search kept after the refusal")
+                check(e.call("problem.get", {"problem": p})["state"] == "solving",
+                      "still paused")
             # Efficiency mode: saved with it off; carried on in it, the search from
             # the start alone is refused (it needs one from both ends that keeps
             # every level), nothing searched, the saved search kept: nothing it
@@ -1727,7 +1758,7 @@ def sliding_resume_advice(e):
             for options in (efficient, from_saved):
                 check(e.call("sliding.resumeAdvice", {"problem": p, "options": options}) ==
                       {"fromStartAlone": False, "savedAs": "full", "fullSaved": True,
-                       "carryOn": "none", "carry": None, "carryWhy": alone_why},
+                       "carryOn": "none", "carry": None, "carryWhy": alone_why, "found": None},
                       f"saved with it off {options}")
             if not again:
                 start = len(e.events)
@@ -1748,7 +1779,7 @@ def sliding_resume_advice(e):
             check(not os.listdir(tmp), "no saved search left")
             check(e.call("sliding.resumeAdvice", {"problem": p, "options": nested}) ==
                   {"fromStartAlone": False, "savedAs": "none", "fullSaved": False, "carryOn": "none",
-                   "carry": None, "carryWhy": None},
+                   "carry": None, "carryWhy": None, "found": None},
                   "nothing paused any more")
             if again:
                 # solved again in Efficiency mode: the same moves, its halves told
