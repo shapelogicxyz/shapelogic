@@ -239,42 +239,174 @@ void Document::assignIds() {
   }
 }
 
-Result<void> Document::save(const std::filesystem::path& path) {
-  if (Result<void> r = checkNotSolving(); !r) {
-    return r;
+Result<SaveReport> Document::save(const std::filesystem::path& path) {
+  if (Result<void> r = checkNoJobs(); !r) {
+    return std::unexpected(r.error());
   }
+  catchUpSaved();
+  // A problem whose solve runs is written as its session's save copy has
+  // it, never read from the problem the run writes; the others are the
+  // document's own, which nothing else writes (this thread starts the runs,
+  // and starts none until the file is written).
+  const SaveCopies copies = takeSaveCopies();
+  const ProblemReader written = writtenReader(copies);
   // What is written is the next base. Each shape and problem that changed
   // since the last one keeps that one's digest in its history (`was`),
   // written with it; the histories go back as they were if the write fails.
-  // (No run is active: the problems are the document's to write.)
-  ChangeBase written = changeBaseOf(*puzzle_, changeIds());
-  const SavedHistories before = savedHistories();
-  const SavedHistories after = historiesFor(written);
-  putHistories(after);
+  // A copied problem's history is the writer's to put in its place.
+  ChangeBase base = changeBaseOf(*puzzle_, changeIds(), written);
+  const SavedHistories before = savedHistories(&copies);
+  const SavedHistories after = historiesFor(base, written);
+  putHistories(after, &copies);
   const io::PlayGames games = liveGames();
-  if (Result<void> r = io::savePuzzle(*puzzle_, path, &games); !r) {
-    putHistories(before);
-    return r;
+  std::vector<io::ProblemWrite> problems(ids_.problems.size());
+  for (unsigned int i = 0; i < ids_.problems.size(); i++) {
+    if (copies.copied(i)) {
+      problems[i] = io::ProblemWrite{copies.problems[i].get(), &after.problems[i]};
+    }
   }
+  std::vector<const std::vector<std::uint64_t>*> shapes;
+  if (copies.running) {
+    for (const std::vector<std::uint64_t>& h : after.shapes) {
+      shapes.push_back(&h);
+    }
+  }
+  const io::PuzzleWrite write{&games, &problems, copies.running ? &shapes : nullptr};
+  if (Result<void> r = io::savePuzzle(*puzzle_, path, write); !r) {
+    putHistories(before, &copies);
+    return std::unexpected(r.error());
+  }
+  askSaveSoon(copies);
+  shapeHistoriesHeld_ = shapeHistoriesHeld_ || copies.running;
   for (unsigned int i = 0; i < ids_.shapes.size(); i++) {
     savedHistory_[ids_.shapes[i]] = after.shapes[i];
   }
   for (unsigned int i = 0; i < ids_.problems.size(); i++) {
     savedHistory_[ids_.problems[i]] = after.problems[i];
   }
-  // the live games are the file's now
+  // the live games are the file's now; a problem a run writes is given its
+  // game, and its history, once the run is over
   for (unsigned int i = 0; i < ids_.problems.size(); i++) {
-    puzzle_->getProblem(i).setPlayState(games[i] != nullptr ? *games[i] : PlayGame{});
+    PlayGame game = games[i] != nullptr ? *games[i] : PlayGame{};
+    if (copies.copied(i)) {
+      savedWhileRunning_[ids_.problems[i]] = std::move(game);
+    } else {
+      puzzle_->getProblem(i).setPlayState(std::move(game));
+    }
   }
   filePlayFromLive();
   cleanStamp_ = currentStamp();
-  solveDirty_ = false;
   // what was written is the saved state now (neither a history nor a game
   // is in a digest: the base taken before the write is the file's)
-  takeBase(ChangeOrigin::Opened, std::move(written));
+  takeBase(ChangeOrigin::Opened, std::move(base));
+  // A run that goes on is behind the file at once: the document stays
+  // unsaved, and the list says what the file holds of the solve. (A solve
+  // paused at a save point is in the file as it stands.)
+  solveDirty_ = false;
+  for (const SavedSolve& s : copies.solving) {
+    using Kind = SaveCopy::Kind;
+    FileRun run;
+    switch (s.copy.kind) {
+      case Kind::Move:
+        run.file = s.copy.move ? RunInFile::Move : RunInFile::Earlier;
+        run.move = s.copy.move.value_or(0);
+        break;
+      case Kind::Now:
+        run.file = RunInFile::AtSave;
+        break;
+      case Kind::SavePoint:
+        run.file = RunInFile::Earlier;
+        break;
+      case Kind::BeforeRun:
+      case Kind::Left:
+      case Kind::None:
+        run.file = RunInFile::BeforeSolve;
+        break;
+    }
+    fileRuns_[s.problem] = run;
+    solveDirty_ = solveDirty_ || s.copy.kind != Kind::Now;
+  }
   revision_++;
   lastChange_ = ChangeSet{};
+  return SaveReport{copies.solving};
+}
+
+Result<void> Document::checkNoJobs() const {
+  if (!jobs_.empty()) {
+    return fail(Errc::InvalidState,
+                "solutions are being taken apart or the tray tried: wait for it to finish, or "
+                "stop it first");
+  }
   return {};
+}
+
+Document::SaveCopies Document::takeSaveCopies() const {
+  SaveCopies copies;
+  copies.problems.resize(ids_.problems.size());
+  for (unsigned int i = 0; i < ids_.problems.size(); i++) {
+    const Id id = ids_.problems[i];
+    const auto it = sessions_.find(id);
+    if (it == sessions_.end()) {
+      continue;
+    }
+    // (None and Now: no run is active, and none starts before the write,
+    // so the problem itself is written)
+    SaveCopy copy = it->second->saveCopy();
+    if (copy.kind == SaveCopy::Kind::None) {
+      continue;
+    }
+    copies.running = copies.running || copy.kind != SaveCopy::Kind::Now;
+    copies.problems[i] = std::move(copy.problem);
+    copy.problem.reset();
+    copies.solving.push_back(SavedSolve{id, std::move(copy)});
+  }
+  return copies;
+}
+
+ProblemReader Document::writtenReader(const SaveCopies& copies) const {
+  return [this, &copies](unsigned int index, const std::function<void(const Problem&)>& visit) {
+    if (copies.copied(index)) {
+      visit(*copies.problems[index]);
+    } else {
+      readProblem(index, [&visit](const Problem& pr) { visit(pr); });
+    }
+  };
+}
+
+void Document::askSaveSoon(const SaveCopies& copies) const {
+  for (const SavedSolve& s : copies.solving) {
+    if (s.copy.kind == SaveCopy::Kind::Move) {
+      if (const auto it = sessions_.find(s.problem); it != sessions_.end()) {
+        it->second->saveSoon();
+      }
+    }
+  }
+}
+
+void Document::catchUpSaved() {
+  for (auto it = savedWhileRunning_.begin(); it != savedWhileRunning_.end();) {
+    const auto s = sessions_.find(it->first);
+    if (s != sessions_.end() && isActive(s->second->state())) {
+      ++it;
+      continue;
+    }
+    if (const Result<unsigned int> p = problemIndex(it->first); p) {
+      Problem& pr = puzzle_->getProblem(*p);
+      pr.setPlayState(std::move(it->second));
+      if (const auto h = savedHistory_.find(it->first); h != savedHistory_.end()) {
+        pr.setHistory(h->second);
+      }
+    }
+    it = savedWhileRunning_.erase(it);
+  }
+  if (shapeHistoriesHeld_ && !solving()) {
+    for (unsigned int i = 0; i < ids_.shapes.size(); i++) {
+      if (const auto h = savedHistory_.find(ids_.shapes[i]); h != savedHistory_.end()) {
+        puzzle_->getShape(i).setHistory(h->second);
+      }
+    }
+    shapeHistoriesHeld_ = false;
+  }
 }
 
 void Document::markUnsaved() {
@@ -285,6 +417,7 @@ void Document::markUnsaved() {
   origin_ = ChangeOrigin::RescuedUnknown;
   edits_.clear();
   merged_.clear();
+  fileRuns_.clear();
   changesKept_.reset();
 }
 
@@ -365,8 +498,8 @@ bool Document::adoptChangeBase(std::string_view text) {
 }
 
 void Document::takeBase(ChangeOrigin origin) {
-  // (no run is active: at construction there is none, and a save is
-  // refused while one is)
+  // (no run is active: at construction there is none; a save takes the
+  // base of what it wrote)
   takeBase(origin, changeBaseOf(*puzzle_, changeIds()));
 }
 
@@ -375,18 +508,21 @@ void Document::takeBase(ChangeOrigin origin, ChangeBase base) {
   origin_ = origin;
   edits_.clear();
   merged_.clear();
+  fileRuns_.clear();
   changesKept_.reset();
 }
 
 // ---- the histories of the saved states (`was`) --------------------------------------
 
-Document::SavedHistories Document::savedHistories() const {
+Document::SavedHistories Document::savedHistories(const SaveCopies* copies) const {
   SavedHistories h;
   for (unsigned int i = 0; i < ids_.shapes.size(); i++) {
     h.shapes.push_back(puzzle_->getShape(i).getHistory());
   }
   for (unsigned int i = 0; i < ids_.problems.size(); i++) {
-    h.problems.push_back(puzzle_->getProblem(i).getHistory());
+    h.problems.push_back(copies != nullptr && copies->copied(i)
+                             ? std::vector<std::uint64_t>{}
+                             : puzzle_->getProblem(i).getHistory());
   }
   return h;
 }
@@ -422,7 +558,8 @@ std::vector<std::uint64_t> unitedHistory(std::vector<std::uint64_t> first,
   return first;
 }
 
-Document::SavedHistories Document::historiesFor(const ChangeBase& written) const {
+Document::SavedHistories Document::historiesFor(const ChangeBase& written,
+                                                const ProblemReader& read) const {
   // A part's history as last saved: savedHistory_ has it once the document
   // saved it, with what a merge since gave the part beside it (the other
   // puzzle's line of saved states: unitedHistory, which leaves the last
@@ -448,7 +585,9 @@ Document::SavedHistories Document::historiesFor(const ChangeBase& written) const
   }
   for (unsigned int i = 0; i < ids_.problems.size(); i++) {
     const Id id = ids_.problems[i];
-    std::vector<std::uint64_t> history = last(id, puzzle_->getProblem(i).getHistory());
+    std::vector<std::uint64_t> own;
+    read(i, [&own](const Problem& pr) { own = pr.getHistory(); });
+    std::vector<std::uint64_t> history = last(id, own);
     if (base_) {
       if (const auto was = base_->problems.find(id); was != base_->problems.end()) {
         const std::uint64_t before = historyDigest(was->second);
@@ -480,12 +619,15 @@ void Document::keepSavedHistories() {
   }
 }
 
-void Document::putHistories(const SavedHistories& histories) {
-  for (unsigned int i = 0; i < ids_.shapes.size(); i++) {
+void Document::putHistories(const SavedHistories& histories, const SaveCopies* copies) {
+  for (unsigned int i = 0; i < ids_.shapes.size() && (copies == nullptr || !copies->running);
+       i++) {
     puzzle_->getShape(i).setHistory(histories.shapes[i]);
   }
   for (unsigned int i = 0; i < ids_.problems.size(); i++) {
-    puzzle_->getProblem(i).setHistory(histories.problems[i]);
+    if (copies == nullptr || !copies->copied(i)) {
+      puzzle_->getProblem(i).setHistory(histories.problems[i]);
+    }
   }
 }
 
@@ -506,6 +648,10 @@ UnsavedChanges Document::unsavedChanges(const ChangeQuery& asked) const {
     if (run.running) {
       run.depth = session->progress().searchDepth;
       running = true;
+      if (const auto f = fileRuns_.find(id); f != fileRuns_.end()) {
+        run.file = f->second.file;
+        run.fileMove = f->second.move;
+      }
     }
     runs.emplace(id, run);
   }
@@ -630,11 +776,52 @@ UnsavedChanges Document::unsavedChanges(const ChangeQuery& asked) const {
 }
 
 Result<std::string> Document::saveBytes() const {
-  if (Result<void> r = checkNotSolving(); !r) {
+  Result<WrittenBytes> written = writeBytes();
+  if (!written) {
+    return std::unexpected(written.error());
+  }
+  return std::move(written->bytes);
+}
+
+Result<WrittenBytes> Document::writeBytes(bool withBase) const {
+  if (Result<void> r = checkNoJobs(); !r) {
     return std::unexpected(r.error());
   }
+  // as save writes them (a problem whose solve runs as its save copy has
+  // it), the histories as the problems hold them; but a problem a save
+  // wrote while its run went on holds that save's history only once the
+  // run is over (catchUpSaved), so its file's is written
+  const SaveCopies copies = takeSaveCopies();
+  const auto lastSaved = [this](Id id) -> const std::vector<std::uint64_t>* {
+    const auto h = savedHistory_.find(id);
+    return h != savedHistory_.end() ? &h->second : nullptr;
+  };
+  std::vector<io::ProblemWrite> problems(ids_.problems.size());
+  for (unsigned int i = 0; i < ids_.problems.size(); i++) {
+    problems[i].problem = copies.problems[i].get();
+    if (savedWhileRunning_.contains(ids_.problems[i])) {
+      problems[i].history = lastSaved(ids_.problems[i]);
+    }
+  }
+  std::vector<const std::vector<std::uint64_t>*> shapes;
+  if (shapeHistoriesHeld_) {
+    for (const Id id : ids_.shapes) {
+      shapes.push_back(lastSaved(id));
+    }
+  }
   const io::PlayGames games = liveGames();
-  return io::writePuzzle(*puzzle_, &games);
+  WrittenBytes out;
+  out.bytes = io::writePuzzle(
+      *puzzle_, io::PuzzleWrite{&games, &problems, shapeHistoriesHeld_ ? &shapes : nullptr});
+  // the base keyed by these bytes' places and counted by their solutions
+  // (the file's games are known whenever the base is)
+  if (withBase && base_ && playFile_) {
+    out.base = app::changeBaseText(*base_, ChangeCarried{origin_, *playFile_, edits_, merged_},
+                                   *puzzle_, changeIds(), writtenReader(copies));
+  }
+  askSaveSoon(copies);
+  out.solving = copies.solving;
+  return out;
 }
 
 bool Document::dirty() const { return solveDirty_ || currentStamp() != cleanStamp_; }
@@ -1556,6 +1743,13 @@ Result<void> Document::solveLaunch(Id problem, const SolveOptions& options, Laun
   step.started = true;
   solveDirty_ = true;
   runsStarted_.insert(problem);
+  // Solve and Prepare begin afresh: whatever the saved file holds of the
+  // problem's solve, this run does not carry it on (a Continue carries on
+  // the solve the problem held, which a save during an earlier run wrote,
+  // or the file's own)
+  if (mode != LaunchMode::Resume) {
+    fileRuns_[problem] = FileRun{RunInFile::BeforeSolve, 0};
+  }
   // the name its search is saved under, for the list of changes
   // (searchNames_): no command changes the problem while the run goes on
   if (searchName != 0) {
@@ -2067,6 +2261,9 @@ bool Document::poll() {
     results = true;
     it = runsStarted_.erase(it);
   }
+  // what a save while they ran wrote, given to the parts now nothing
+  // touches them
+  catchUpSaved();
   // A tilted problem solved to its end: its pieces are tried at the other
   // tilts of the tray, with the run's options, unless the problem's stored
   // settings turn that off (decision 0056). Told with the run's end, in the

@@ -1252,21 +1252,20 @@ def pause_continue_and_the_guards(e):
     e.fails("problem.move", {"problem": other, "toIndex": 0}, "invalid_state")
     e.fails("problem.rename", {"problem": p, "name": "x"}, "invalid_state")
     e.fails("edit.undo", {}, "invalid_state")
-    e.fails("document.save", {"path": "/tmp/never.xmpuzzle"}, "invalid_state")
-    e.fails("document.saveBytes", {}, "invalid_state")
     e.fails("solve.start", {"problem": p}, "invalid_state")
     e.fails("solution.analyse", {"problem": p, "which": "all"}, "invalid_state")
     e.fails("solve.exportPaused", {"problem": p, "path": "/tmp/never.slsolve"}, "invalid_state")
     e.fails("document.convertGrid", {"grid": "rhombic"}, "invalid_state")
-    # and what goes on
+    # and what goes on: a save, the running problem as its save copy has it
+    # (Document::save beside a run, SLIDE-RESUME-PAUSE-PLAN step 4.3)
+    check(e.call("document.saveBytes")["data"], "the file's bytes beside the run")
     check("burr_plate" in e.call("document.exportPuzzlecad", {"problem": p})["text"], "the Puzzlecad export")
     e.call("document.setNotes", {"text": "while solving"})
-    # the Play tab's game is sent while a run is active; the copy waits
+    # the Play tab's game is sent while a run is active
     rev = e.call("document.get")["revision"]
     played = {"text": "g", "moves": 1, "at": 1}
     check(e.call("document.setPlayState", {"problem": p, "revision": rev, "game": played}) == {"unsaved": True},
           "a game sent while solving")
-    e.fails("document.saveRescue", {"path": "/tmp/never.xmpuzzle", "revision": rev}, "invalid_state")
     e.call("color.edit", {"color": c1, "rgb": "#00ff00"})
     e.call("problem.rename", {"problem": other, "name": "not solving"})
     # a problem added at the end, new or a copy of the one being solved

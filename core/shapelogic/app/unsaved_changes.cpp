@@ -790,12 +790,15 @@ std::uint64_t historyDigest(const ProblemBase& problem) {
 }
 
 ChangeBase changeBaseOf(const Puzzle& puzzle, const ChangeIds& ids) {
-  return changeStateOf(puzzle, ids, nullptr,
-                       [&puzzle](unsigned int index,
-                                 const std::function<void(const Problem&)>& visit) {
-                         visit(puzzle.getProblem(index));
-                       })
-      .base;
+  return changeBaseOf(puzzle, ids,
+                      [&puzzle](unsigned int index,
+                                const std::function<void(const Problem&)>& visit) {
+                        visit(puzzle.getProblem(index));
+                      });
+}
+
+ChangeBase changeBaseOf(const Puzzle& puzzle, const ChangeIds& ids, const ProblemReader& read) {
+  return changeStateOf(puzzle, ids, nullptr, read).base;
 }
 
 // ---- the comparison -----------------------------------------------------------------
@@ -1050,6 +1053,55 @@ std::string deepText(std::uint64_t depth) {
 // " (106 + 104)": the start end's depth and the goal end's
 std::string endsText(const SearchOnDisk& disk) {
   return " (" + number(disk.ends[0]) + " + " + number(disk.ends[1]) + ")";
+}
+
+// What the saved file holds of a solve that runs (RunNow::file), after
+// "solve running…. ": a save never pauses a run, so the file holds the solve
+// as of some moment (a finished move, a save point) or not at all, and what
+// the run finds after that moment is the document's alone. `was` is the
+// file's problem; null for a problem the file does not have.
+std::string runInFileText(const ProblemBase* was, const ProblemBase& is, const ChangeState& now,
+                          const RunNow& run) {
+  static constexpr std::string_view kAfter = "; what it finds after that is not in the file.";
+  if (was == nullptr) {
+    return "Not saved: the saved file does not have the problem.";
+  }
+  if (now.stacking) {
+    // the search saves itself as it goes, in the folder the problem's name
+    // gives it: a file that gives the problem that name carries it on
+    if (was->search.name != 0 && was->search.name == is.search.name) {
+      return "Its search is kept in the cache folder, and the saved file carries it on from "
+             "there.";
+    }
+    return "Not saved: the saved file does not carry its search on.";
+  }
+  const auto asOfMove = [](std::uint64_t move) {
+    return (move == 0 ? std::string("Saved before its first move")
+                      : "Saved as of move " + number(move)) +
+           std::string(kAfter);
+  };
+  const auto earlier = [] {
+    return "Saved as at an earlier pause or save point" + std::string(kAfter);
+  };
+  static constexpr std::string_view kBefore = "Not saved: the file holds it as before Solve.";
+  switch (run.file) {
+    case RunInFile::Move:
+      return asOfMove(run.fileMove);
+    case RunInFile::AtSave:
+      return "Saved as it stood at the save" + std::string(kAfter);
+    case RunInFile::Earlier:
+      return earlier();
+    case RunInFile::BeforeSolve:
+      return std::string(kBefore);
+    case RunInFile::AsFile:
+      break;
+  }
+  // as the file's problem says: a paused solve is what the run carries on
+  // (a Solve begun since the save would have said BeforeSolve)
+  if (was->results.state != ProblemState::Solving) {
+    return std::string(kBefore);
+  }
+  return now.arrangements ? asOfMove(was->results.searchDepth) : earlier();
 }
 
 // What becomes of a paused search that is saved in the cache folders when
@@ -1351,7 +1403,7 @@ bool searchRow(Rows& out, Id id, std::size_t at, const ProblemBase* was, const P
     }
     // (no noun: a search's row never joins a row of entries made one)
     out.add(ChangeKind::Search, ChangeSeverity::Lost, is.subject,
-            text + ". Save pauses it at a save point and saves it.", Group::Problems, at)
+            text + ". " + runInFileText(was, is, now, run), Group::Problems, at)
         .entry.problem = id;
     return true;
   }

@@ -96,9 +96,9 @@ describe.skipIf(ENGINE === null)('solving', () => {
     await fails(c.call('shape.create'), 'invalid_state');
     await fails(c.call('problem.rename', { problem: p, name: 'x' }), 'invalid_state');
     await fails(c.call('edit.undo'), 'invalid_state');
-    await fails(c.call('document.saveBytes'), 'invalid_state');
     await fails(c.call('solve.start', { problem: p }), 'invalid_state');
-    // and what goes on
+    // and what goes on: a save too, the running problem as its save copy has it
+    expect((await c.call('document.saveBytes')).data.length).toBeGreaterThan(0);
     await c.call('document.setNotes', { text: 'while solving' });
     await c.call('color.edit', { color: c1, rgb: '#00ff00' });
     await c.call('problem.rename', { problem: other, name: 'not solving' });

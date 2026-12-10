@@ -272,8 +272,10 @@ std::optional<tilted::Tray> readTray(const XmlElement& e);
 
 /// A shape's element; with `whole` false, without its hotspot and its
 /// cells (shapeAttributesText); with `identity` false, without its uid and
-/// its history (`was`).
-void writeVoxel(XmlWriter& xml, const Voxel& v, bool whole = true, bool identity = true);
+/// its history (`was`); with `history`, that as its `was` in the place of
+/// its own (PuzzleWrite::shapeHistories).
+void writeVoxel(XmlWriter& xml, const Voxel& v, bool whole = true, bool identity = true,
+                const std::vector<std::uint64_t>* history = nullptr);
 
 void writeAssembly(XmlWriter& xml, const Assembly& a);
 
@@ -307,10 +309,12 @@ void writeRodSet(XmlWriter& xml, const stacking::RodSet& r);
 /// text): the document's live game, not always the problem's own. With
 /// `parts` (ProblemPart bits), those parts of it alone; with `names`, the
 /// shapes, colors and rod set it names by place written by name
-/// (PlaceNames).
+/// (PlaceNames); with `history`, that as its `was` in the place of its own
+/// (ProblemWrite).
 void writeProblem(XmlWriter& xml, const Puzzle& puzzle, const Problem& prob,
                   const PlayGame& play, unsigned int parts = kProblemAll,
-                  const PlaceNames* names = nullptr);
+                  const PlaceNames* names = nullptr,
+                  const std::vector<std::uint64_t>* history = nullptr);
 
 /// The puzzle's own attributes (its version, where a sliding puzzle's
 /// marks are, and the kept ones) and its <gridType>.

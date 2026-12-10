@@ -2256,7 +2256,7 @@ int mergeMode(const Options& o) {
                  done.error().message.c_str());
     return kExitError;
   }
-  if (const sl::Result<void> saved = a->save(o.mergeOut); !saved) {
+  if (const auto saved = a->save(o.mergeOut); !saved) {
     std::fprintf(stderr, "shapelogic_cli: could not write \"%s\": %s\n", o.mergeOut,
                  saved.error().message.c_str());
     return kExitError;
