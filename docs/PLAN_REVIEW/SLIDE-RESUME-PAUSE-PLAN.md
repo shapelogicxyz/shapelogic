@@ -2636,6 +2636,66 @@ Tried and found sound:
   when the search has one, so a reload into a long move likely waits past
   the 20 s. A flake to look into, not traced to these stages.
 
+Fixes (2026-12-10), findings 3 and 5 (Opus 5.5):
+- **3** (`cli/main.cpp`). The assembly search runs on a token of the run
+  (`assemblyStop`, also given to `reduce`). With no start's search under
+  way, the first Ctrl-C stops it, prints "Stopping: the search for start
+  layouts ends here, and no more of them are searched; those searched so
+  far are kept as they ended. Press Ctrl-C again to quit at once.", and
+  the second quits (the handler's `gSlideQuitAt` 2; two counted before
+  the watcher woke quit at once). The run ends at once, exit 0, saying
+  "Ctrl-C stopped the solve between start layouts' searches: …" (also
+  after a start cut for memory before it), `--json` `"interrupted":
+  "now"`. A start's search that a Ctrl-C was taken by but that ended by
+  itself (found, met) stops the assembly search too as it ends
+  (`SlideInterruptWatch::searched`), and the next Ctrl-C quits. The race:
+  `searching(stops)` acts on the count under the watcher's lock before it
+  sets the start, and answers false where a Ctrl-C came (the start is not
+  searched), so a Ctrl-C is taken either before the search or in it,
+  never lost between. `createMatrix` still runs without the token (a
+  sliding matrix is quick; a stopped one would need its own end): a
+  Ctrl-C there takes effect as it returns. The help, the guide
+  (`command-line.md`) and decision 0059 say so. Test
+  `test_sliding_ctrl_c_before_a_start` (a board of 11 by 11 with 26
+  two-by-two pieces, made by the test, whose assembly search finds no
+  start for hours; SIGINT at "using assembler", and with `--json
+  --progress` at the first progress line): the run ends at once with the
+  two lines; on the CLI before the fix it ran on until killed (60 s). The
+  second Ctrl-C's quit is not tested (the first ends the run within
+  milliseconds, and two signals sent together may merge into one).
+- **5** (core `sliding_search`, `engine/methods_sliding.cpp`).
+  `SlideFound::folders`: the found search's own folders, every start's
+  (`pendingSaved`, the body of `pendingSavedAs` with the folders of the
+  lookup that answered, from `savedSearchOf` and `tableProbe`'s new
+  `folder`), and `savedSummaryOf` over them; `found`'s `depth`, `bytes`
+  and `folders` are that search's alone, not the problem's
+  (`api/sliding.json`, `docs/API.md`, decision 0061). `resume-text.ts`
+  needed no change ("Relaxed, 186 moves deep", "It takes … of disk. Its
+  folder:" now read the found search's numbers). Tests: the Efficiency
+  mode session case, after the relaxed switch with the board's own search
+  kept beside it, finds the relaxed window alone (its folder, disk and 5
+  moves) from two option sets; the `[slow]` foundSaved case checks its
+  one folder; the engine case and the contract case put a copy of the
+  saved search beside it (a second saved search of the problem no box
+  names) and get the same `found`; both fail with the old
+  `slideFoundJson` (two folders, twice the bytes). The case of a found
+  search shallower than another could not be set up (the window a switch
+  makes is the deeper and hides the old one), so the depth is checked
+  only through the same summary.
+- The nit with 5 (`move-end-text.ts`, left to the app's agent):
+  `closingDoes` on move 1 reads "Closing pauses it on move 1; the 40 s of
+  work on that move is searched again at Continue in the cache folder."
+  Suggested: "… is searched again at Continue." on move 1, and "… at
+  Continue; the 3 moves before it are kept in the cache folder." after it
+  (` in the cache folder` moved into the `keptBefore` part).
+- Runs (dev): the changed cases 3 of 3 (ASan 3 of 3, 20 s);
+  `ctest --preset dev -R "^(cli|contract|api-docs)"` passed, 52 s; the
+  CLI text check 86 of 86, 4 s; the new CLI test 5 of 5, 1.1 s each (and
+  on the ASan CLI with the twice test, 59 s); `just test` passed, 183 s;
+  clang-tidy (`just check`'s step) on the 11 changed C++ files clean,
+  3 min. `just check-names` fails on `cw-bt` in `close-banner.{ts,css}`
+  (dd4f4a1, stage 5), not these fixes.
+
 ## Open points
 
 Marked **(the user)** where the user's decision is needed; the rest are

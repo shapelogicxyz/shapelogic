@@ -501,13 +501,32 @@ class SlideStartStops {
   bool timing_ = false;
 };
 
+// The first Ctrl-C's line with no start's search under way (preparing, or
+// the assembly search finding the next start or ending after the last).
+constexpr const char* kBetweenLine =
+    "Stopping: the search for start layouts ends here, and no more of them are searched; those "
+    "searched so far are kept as they ended. Press Ctrl-C again to quit at once.";
+
+// The run's end after such a Ctrl-C.
+constexpr const char* kBetweenEnd =
+    "Ctrl-C stopped the solve between start layouts' searches: the start layouts not yet "
+    "searched, and any the assembly search had not yet found, were not searched, so solutions "
+    "may be missing";
+
+// Ends the program as Ctrl-C does by default.
+void quitByInterrupt() {
+  (void)std::signal(SIGINT, SIG_DFL);
+  (void)std::raise(SIGINT);
+}
+
 // The solve's thread is in a start's search when Ctrl-C comes: this thread
 // watches the count (SlideInterrupts) and stops the search under way as
-// the count asks, printing what it does on stderr. A Ctrl-C between two
-// searches stops no search: the next start is not searched (interrupted).
+// the count asks, printing what it does on stderr. With no search under way
+// Ctrl-C stops the assembly search (`assembly`, the run's assembly token),
+// so no more starts are found or searched, and the next Ctrl-C quits.
 class SlideInterruptWatch {
  public:
-  explicit SlideInterruptWatch(bool on) {
+  SlideInterruptWatch(bool on, const sl::StopSource& assembly) : on_(on), assembly_(&assembly) {
     if (!on) {
       return;
     }
@@ -532,10 +551,32 @@ class SlideInterruptWatch {
   SlideInterruptWatch(const SlideInterruptWatch&) = delete;
   SlideInterruptWatch& operator=(const SlideInterruptWatch&) = delete;
 
-  // The start whose search runs from now on; null once it has ended.
-  void searching(SlideStartStops* start) {
+  // The start whose search runs from now on: false where a Ctrl-C came
+  // before it (the start is not searched). The count is looked at under the
+  // same lock, so a Ctrl-C is acted on either as before the search or as in
+  // it, never missed between the two.
+  [[nodiscard]] bool searching(SlideStartStops& start) {
     const std::lock_guard<std::mutex> lock(mutex_);
-    current_ = start;
+    if (on_) {
+      act(SlideInterrupts::count());
+    }
+    if (acted_ > 0) {
+      return false;
+    }
+    current_ = &start;
+    return true;
+  }
+
+  // The start's search has ended. One that a Ctrl-C was taken by but that
+  // ended by itself (found, met, nothing left) leaves the assembly search
+  // to be stopped here, and the next Ctrl-C quits.
+  void searched() {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    current_ = nullptr;
+    if (acted_ > 0) {
+      assembly_->request(sl::StopKind::Pause);
+      gSlideQuitAt.store(std::min(gSlideQuitAt.load(), acted_ + 1));
+    }
   }
 
   // Ctrl-C was pressed: no start is searched from here on.
@@ -548,11 +589,18 @@ class SlideInterruptWatch {
       return;
     }
     if (current_ == nullptr) {
-      // (between two searches: the next one is not begun)
+      // (no search under way: the assembly search ends, no start after it
+      // is searched, and the next Ctrl-C quits; two counted before this
+      // thread woke quit now)
+      assembly_->request(sl::StopKind::Pause);
       if (acted_ == 0) {
-        std::fputs("Stopping: no more start layouts are searched.\n", stderr);
+        std::fprintf(stderr, "%s\n", kBetweenLine);
+        gSlideQuitAt.store(2);
       }
       acted_ = count;
+      if (count >= gSlideQuitAt.load()) {
+        quitByInterrupt();
+      }
       return;
     }
     if (count >= 2 && current_->did() != SlideInterrupt::Now) {
@@ -571,6 +619,8 @@ class SlideInterruptWatch {
     acted_ = count;
   }
 
+  bool on_;
+  const sl::StopSource* assembly_;
   std::mutex mutex_;
   std::condition_variable_any cv_;
   SlideStartStops* current_ = nullptr;
@@ -1459,8 +1509,11 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
   // Ctrl-C stops a start's search at the end of its move, a second at once
   // (--slide-carry-check searches nothing)
   const bool slideStops = sliding && o.disassemble && !o.slideCarryCheck;
+  // (with no start's search under way, Ctrl-C stops the assembly search
+  // through this: one run's token for every problem, as Ctrl-C ends them all)
+  const sl::StopSource assemblyStop;
   const SlideInterrupts ctrlC(slideStops);
-  SlideInterruptWatch ctrlCWatch(slideStops);
+  SlideInterruptWatch ctrlCWatch(slideStops, assemblyStop);
 
   const ProblemRange range = problemRange(o, puzzle);
   for (unsigned int pr = range.first; pr < range.last; pr++) {
@@ -1511,7 +1564,7 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
       if (!o.quiet && !o.json) {
         std::printf("start reduce\n\n");
       }
-      const sl::ReduceStats removed = assembler->reduce(sl::StopToken{});
+      const sl::ReduceStats removed = assembler->reduce(assemblyStop.token());
       if (!o.json) {
         std::fprintf(stderr, "removed %u rows and %u columns\n", removed.rows, removed.columns);
       }
@@ -1748,10 +1801,17 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
               }
               return true;
             }
-            ctrlCWatch.searching(&stops);
+            // (a Ctrl-C since the look above: as before the search)
+            if (slideStops && !ctrlCWatch.searching(stops)) {
+              slideInterrupted = SlideInterrupt::Now;
+              slideInterruptBetween = true;
+              return false;
+            }
             const std::optional<sl::Separation> path =
                 sl::sliding::findSlidePath(puzzle, problem, assembly, search);
-            ctrlCWatch.searching(nullptr);
+            if (slideStops) {
+              ctrlCWatch.searched();
+            }
             // the saved search cut for the switch first (--slide-free-disk)
             if (!search.cutFrom.empty()) {
               if (o.json) {
@@ -1987,7 +2047,15 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
           }
           return !tooDeep.load(std::memory_order_relaxed);
         },
-        search, sl::StopToken{});
+        search, assemblyStop.token());
+    // Ctrl-C with no start's search under way stopped the assembly search
+    // (or came as a start's search ended by itself): no start after it is
+    // searched
+    if (end == sl::RunEnd::Stopped && assemblyStop.stopRequested() &&
+        slideInterrupted == SlideInterrupt::None) {
+      slideInterrupted = SlideInterrupt::Now;
+      slideInterruptBetween = true;
+    }
     if (takeAparts) {
       // the search is over: every thread takes apart what is left
       takeAparts->finish();
@@ -2068,6 +2136,8 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
           if (slideUnread) {
             std::printf("nothing was searched: run the same command again to try the saved "
                         "search again, or add --restart to throw it away and start over\n");
+          } else if (slideInterruptBetween) {
+            std::printf("%s\n", kBetweenEnd);
           } else if (slideInterrupted != SlideInterrupt::None) {
             std::printf("%s\n", slideInterruptSaved.c_str());
           } else if (slideSaved && slideDepthStop) {
@@ -2136,8 +2206,7 @@ int solveMode(const Options& o, sl::Puzzle& puzzle) {
                         slideMet, slideMetStart + slideMetGoal, slideMet > 1 ? " or more" : "");
           }
         } else if (slideInterruptBetween) {
-          std::printf("Ctrl-C stopped the solve before a start layout's search: that start "
-                      "layout and any after it were not searched, so solutions may be missing\n");
+          std::printf("%s\n", kBetweenEnd);
         } else if (solutions == 0 && assemblies > 0 && slideGrid > 1) {
           std::printf("no solution with optimized paths (a %d-cell grid); a full search may "
                       "find one\n",

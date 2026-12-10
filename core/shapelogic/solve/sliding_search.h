@@ -1891,6 +1891,11 @@ struct SlideFound {
   /// The labels (slideNameValues) of those members that differ between
   /// `options` and the options given, in that order.
   std::vector<std::string_view> differ;
+  /// The folders of the saved search found, every start's (those that
+  /// `options` name as `storage`): not the problem's other saved searches,
+  /// such as the one a relaxed switch keeps until the search made from it
+  /// no longer needs it. savedSummaryOf tells what they hold.
+  std::vector<std::string> folders;
 };
 
 /// Where the options given name no saved search of a paused solve's starts
@@ -2555,6 +2560,12 @@ struct SlideSaved {
 /// it another). Nothing for the name 0.
 [[nodiscard]] SlideSaved savedSummaryNamed(std::uint64_t name, const std::string& workDir,
                                            bool bytes = true);
+
+/// savedSummary of the saved searches in `folders` alone (each a search's
+/// own folder, as SlideFound::folders lists them), with the folders in
+/// offload folders that their states name.
+[[nodiscard]] SlideSaved savedSummaryOf(const std::vector<std::string>& folders,
+                                        bool bytes = true);
 
 /// Whether Continue would search all over again what Solve would: a paused
 /// solve (the problem left solving) whose starts all wait for their search

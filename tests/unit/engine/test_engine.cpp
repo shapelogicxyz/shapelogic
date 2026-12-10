@@ -891,6 +891,22 @@ TEST_CASE("engine: resumeAdvice finds the paused search the options do not name"
   CHECK(a["savedAs"] == "none");
   checkFound(a["found"]);
   CHECK(h.errc("solve.continue", {{"problem", p}, {"options", nested}}) == "invalid_argument");
+  {
+    // Another saved search of the problem beside it (one no box names, as
+    // an A/B switch's): the search found is told alone, its own folder and
+    // disk, not the problem's two (Audit B's finding 5)
+    INFO("another saved search beside it");
+    const std::uint64_t own = a["found"]["bytes"].get<std::uint64_t>();
+    const std::filesystem::path other = work / "slide-0123456789abcdef";
+    std::filesystem::copy(folders[0], other);
+    // (a copy: the same problem's state, under a name of its own)
+    REQUIRE(std::ranges::distance(std::filesystem::directory_iterator(work),
+                                  std::filesystem::directory_iterator()) == 2);
+    const Json beside = advice(p, nested)["found"];
+    checkFound(beside);
+    CHECK(beside["bytes"].get<std::uint64_t>() == own);
+    std::filesystem::remove_all(other);
+  }
 
   // saved and opened again: left solving by the file, no run in memory;
   // found among the problem's folders

@@ -48,9 +48,11 @@ changed first, in the order the old probes had, each looked up in process
 (`sliding::foundSaved`). A set counts only where what is saved under it is
 the type it names, so `type` (full, optimized, relaxed) is true and
 `storage` is the found options' `savedAs`. It tells the options, the type,
-the storage, the depth, the disk and the folders (the saved summary of
-decision 0057) and `differ`, the refusal's labels of the options that
-differ. Null otherwise.
+the storage, the depth, the disk and the folders of that search alone (the
+saved summary of decision 0057 over its own folders, `SlideFound::folders`,
+not over all of the problem's saved searches: a relaxed switch keeps the old
+one beside it for a while, decision 0055; Audit B's fix) and `differ`, the
+refusal's labels of the options that differ. Null otherwise.
 
 **Saved Search Found at Continue.** With `found`, Continue asks:
 

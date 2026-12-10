@@ -1866,11 +1866,11 @@ std::vector<std::string> foldersOfKey(std::uint64_t key, const std::string& work
   return out;
 }
 
-// savedSummary of the saved searches that carry the problem key `key`.
-SlideSaved summaryOfKey(std::uint64_t key, const std::string& workDir, bool bytes) {
+// savedSummaryOf: what `folders` hold, each a saved search's own folder.
+SlideSaved summaryOfFolders(const std::vector<std::string>& folders, bool bytes) {
   SlideSaved out;
   std::vector<std::string> away;
-  for (const std::string& folder : foldersOfKey(key, workDir)) {
+  for (const std::string& folder : folders) {
     SavedSearch st;
     if (!readState(folder, st, true)) {
       // (gone since foldersOfKey looked, or no state this version reads whole)
@@ -1896,6 +1896,11 @@ SlideSaved summaryOfKey(std::uint64_t key, const std::string& workDir, bool byte
     out.bytes = folderFileBytes(paths);
   }
   return out;
+}
+
+// savedSummary of the saved searches that carry the problem key `key`.
+SlideSaved summaryOfKey(std::uint64_t key, const std::string& workDir, bool bytes) {
+  return summaryOfFolders(foldersOfKey(key, workDir), bytes);
 }
 
 }  // namespace
@@ -1935,6 +1940,10 @@ SlideSaved savedSummary(const Puzzle& puzzle, const Problem& problem,
 SlideSaved savedSummaryNamed(std::uint64_t name, const std::string& workDir, bool bytes) {
   // (0 is the name of a problem without a result: it has no saved search)
   return name == 0 ? SlideSaved{} : summaryOfKey(name, workDir, bytes);
+}
+
+SlideSaved savedSummaryOf(const std::vector<std::string>& folders, bool bytes) {
+  return summaryOfFolders(folders, bytes);
 }
 
 bool pausedWithNothingSaved(const Puzzle& puzzle, const Problem& problem,
@@ -2575,9 +2584,10 @@ namespace {
 
 // Whether findSlidePath with these options would carry a saved search of
 // this start on (one of the attempts that only carry a saved search on
-// finds one; with windowFromSaved, also one it would be made from).
+// finds one; with windowFromSaved, also one it would be made from). With
+// `folder`, the folder of the saved search found is told (tableProbe's).
 bool savedSearchOf(const Puzzle& puzzle, const Problem& problem, const Assembly& start,
-                   const SlideSearch& search) {
+                   const SlideSearch& search, std::string* folder = nullptr) {
   const SlideNaming naming = slideNaming(search, search.grid);
   if (search.legacy || !search.resume || !problem.resultValid()) {
     return false;
@@ -2597,15 +2607,17 @@ bool savedSearchOf(const Puzzle& puzzle, const Problem& problem, const Assembly&
     return a.savedOnly &&
            eachKey(search, a.loose, triesRanked(search, a.savedOnly), triesRelaxed(search),
                    [&]<class Key>(std::type_identity<Key>, bool pack, bool ranked, bool relaxed) {
-                     return tableProbe<Key>(board, a.form(pack, ranked, relaxed), true, search);
+                     return tableProbe<Key>(board, a.form(pack, ranked, relaxed), true, search,
+                                            folder);
                    }) == Tabled::Searched;
   });
 }
 
-}  // namespace
-
-SlideSavedAs pendingSavedAs(const Puzzle& puzzle, const Problem& problem,
-                            const SlidingOptions& options) {
+// pendingSavedAs; with `folders`, those of the saved searches it found as
+// what it answers, of every start waiting for its search, each once, in
+// the order of the starts (set only where the answer is not None).
+SlideSavedAs pendingSaved(const Puzzle& puzzle, const Problem& problem,
+                          const SlidingOptions& options, std::vector<std::string>* folders) {
   if (problem.getPending().empty() || savedFolders(puzzle, problem, options.workDir).empty()) {
     return SlideSavedAs::None;
   }
@@ -2624,9 +2636,27 @@ SlideSavedAs pendingSavedAs(const Puzzle& puzzle, const Problem& problem,
     // the search's own saved search only: not one it would be made from
     search.windowFromSaved = false;
     search.resume = true;
-    return std::ranges::any_of(problem.getPending(), [&](const PendingAssembly& p) {
-      return savedSearchOf(puzzle, problem, p.assembly, search);
-    });
+    if (folders == nullptr) {
+      return std::ranges::any_of(problem.getPending(), [&](const PendingAssembly& p) {
+        return savedSearchOf(puzzle, problem, p.assembly, search);
+      });
+    }
+    // (every start's, not the first found alone)
+    bool any = false;
+    std::vector<std::string> found;
+    for (const PendingAssembly& p : problem.getPending()) {
+      std::string folder;
+      if (savedSearchOf(puzzle, problem, p.assembly, search, &folder)) {
+        any = true;
+        if (!folder.empty() && std::ranges::find(found, folder) == found.end()) {
+          found.push_back(std::move(folder));
+        }
+      }
+    }
+    if (any) {
+      *folders = std::move(found);
+    }
+    return any;
   };
   // newest moves only as these options keep it, else as Efficiency mode did
   const SlidingOptions mode = windowOptionsOf(options, grid);
@@ -2647,6 +2677,13 @@ SlideSavedAs pendingSavedAs(const Puzzle& puzzle, const Problem& problem,
   // (a start's search that keeps every level is the only kind ever cut)
   return savedCutFolder(puzzle, problem, options.workDir).empty() ? SlideSavedAs::Full
                                                                   : SlideSavedAs::Cut;
+}
+
+}  // namespace
+
+SlideSavedAs pendingSavedAs(const Puzzle& puzzle, const Problem& problem,
+                            const SlidingOptions& options) {
+  return pendingSaved(puzzle, problem, options, nullptr);
 }
 
 bool pendingSavedNamed(const Puzzle& puzzle, const Problem& problem,
@@ -2845,16 +2882,21 @@ std::optional<SlideFound> foundSaved(const Puzzle& puzzle, const Problem& proble
     if (as == SlideSavedAs::None || savedType(puzzle, problem, o, as) != type) {
       return std::nullopt;
     }
-    return SlideFound{std::move(o), type, as, namesDiffer(naming, shown)};
+    return SlideFound{std::move(o), type, as, namesDiffer(naming, shown), {}};
+  };
+  // the found search's own folders, not the problem's other saved searches
+  const auto withFolders = [&](SlideFound f) {
+    (void)pendingSaved(puzzle, problem, f.options, &f.folders);
+    return f;
   };
   if (run != nullptr) {
     if (std::optional<SlideFound> f = found(boxesOf(*run))) {
-      return f;
+      return withFolders(std::move(*f));
     }
   }
   for (const SlideBoxes& b : nearestBoxes(boxesOf(options))) {
     if (std::optional<SlideFound> f = found(b)) {
-      return f;
+      return withFolders(std::move(*f));
     }
   }
   return std::nullopt;

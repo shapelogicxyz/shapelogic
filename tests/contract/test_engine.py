@@ -1727,6 +1727,14 @@ def sliding_resume_advice(e):
             got = advice["found"]
             check(got is not None and {k: got[k] for k in found} == found and
                   got["depth"] >= 1 and got["bytes"] > 0, f"the search found {got}")
+            # another saved search of the problem beside it (a copy, which no
+            # box names): the one found is told alone, its own folder and disk
+            if got is not None:
+                other = pathlib.Path(tmp) / "slide-0123456789abcdef"
+                shutil.copytree(paused / name, other)
+                beside = e.call("sliding.resumeAdvice", {"problem": p, "options": plain})["found"]
+                check(beside == got, f"the search found alone, another beside it {beside} {got}")
+                shutil.rmtree(other)
             # one box nearer: only the grid differs
             near = e.call("sliding.resumeAdvice",
                           {"problem": p, "options": {"disassemble": True,

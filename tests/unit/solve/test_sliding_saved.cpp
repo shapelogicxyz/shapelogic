@@ -15164,6 +15164,42 @@ TEST_CASE("sliding session: a paused solve is carried on in Efficiency mode from
     CHECK(all.depth[0] + all.depth[1] == 5);
     CHECK(all.bothEnds);
   }
+  {
+    // Saved Search Found (foundSaved) of options that name neither: the
+    // search found told alone, its own folder, disk and depth, never the
+    // other's (Audit B's finding 5: the problem's summary of both was told)
+    const auto ownBytes = [](const std::string& folder) {
+      std::uint64_t bytes = 0;
+      for (const auto& e : std::filesystem::directory_iterator(folder)) {
+        bytes += e.file_size();
+      }
+      return bytes;
+    };
+    // a full search keeping every level: the relaxed puzzle's window, the
+    // newest of the two (as Continue with optimized paths takes it up), its
+    // folder alone
+    SolveOptions fullSearch = o;
+    fullSearch.sliding.grid = 0;
+    fullSearch.sliding.optimizedPaths = false;
+    const std::optional<SlideFound> newest = foundSaved(g.puz, pr, fullSearch.sliding);
+    REQUIRE(newest.has_value());
+    CHECK(newest->type == SlideSearchType::Relaxed);
+    CHECK(newest->folders == std::vector<std::string>{carried});
+    CHECK(savedSummaryOf(newest->folders).bytes == ownBytes(carried));
+    // the relaxed puzzle with vertical moves, newest moves only: the
+    // relaxed puzzle's window is found, 5 moves deep, without the other
+    SolveOptions vertical = efficient;
+    vertical.sliding.verticalMoves = true;
+    const std::optional<SlideFound> window = foundSaved(g.puz, pr, vertical.sliding);
+    REQUIRE(window.has_value());
+    CHECK(window->type == SlideSearchType::Relaxed);
+    CHECK(window->storage == SlideSavedAs::Efficiency);
+    CHECK(window->folders == std::vector<std::string>{carried});
+    const SlideSaved windowSaved = savedSummaryOf(window->folders);
+    CHECK(windowSaved.folders == std::vector<std::string>{carried});
+    CHECK(windowSaved.depth[0] + windowSaved.depth[1] == 5);
+    CHECK(windowSaved.bytes == ownBytes(carried));
+  }
   CHECK(pr.getPending().size() == 1);
   // the mode's own search from here on
   CHECK(pendingSavedAs(g.puz, pr, efficient.sliding) == SlideSavedAs::Efficiency);
@@ -17168,6 +17204,9 @@ TEST_CASE("sliding: the paused search the options do not name is found by its bo
     CHECK(f->options.optimizedPaths);
     CHECK(differ(*f) == Labels{"the relaxed puzzle"});
     CHECK(pendingSavedAs(g.puz, pr, f->options) == f->storage);
+    // (its folder: the problem's only saved search)
+    CHECK(f->folders == savedFolders(g.puz, pr, dir.string()));
+    CHECK(f->folders.size() == 1);
   }
   {
     INFO("the relaxed puzzle's window, a full search asked");

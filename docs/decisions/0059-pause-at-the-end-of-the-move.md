@@ -206,10 +206,16 @@ of work on move 39 would be searched again.", the numbers from
 move cut and the search saved at its last whole move; the third restores
 the default handler and raises it (the process ends, the search as it was
 last saved). A search that cannot wait stops on the first, and the second
-then quits. The end says how the search stopped and where it is saved
-("the search is saved at move 39, with nothing to search again", or "…,
-its last whole move, and move 40 is searched again"), `--json` adds
-`"interrupted": "levelEnd"` or `"now"`, and the exit code is 0. The
+then quits. With no start's search under way (preparing, or the assembly
+search finding the next start or ending after the last) the first Ctrl-C
+stops the assembly search through its token, so the run ends promptly with
+no more starts searched, those searched so far kept as they ended, and the
+second quits (Audit B's fix; before, the assembly went on to its next start
+and only a third Ctrl-C ended it). The end says how the search stopped and
+where it is saved ("the search is saved at move 39, with nothing to search
+again", or "…, its last whole move, and move 40 is searched again"),
+`--json` adds `"interrupted": "levelEnd"` or `"now"`, and the exit code is
+0. The
 handler only stores lock-free atomics; a watching thread acts on the count,
 since the CLI drives `findSlidePath` itself, not through a `SolveSession`.
 

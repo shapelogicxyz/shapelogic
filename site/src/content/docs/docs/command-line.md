@@ -823,7 +823,10 @@ is saved at its last whole move, and that move is searched again the next
 time. A third quits at once, leaving the search as it was last saved. A
 search that can't wait for the end of a move (before its first move, or
 with no folder to save in) stops at the first Ctrl-C, and the second quits.
-The end says how the search stopped and where it is saved ("the search is
+Pressed while no start layout's search is running (before the first, or
+while the tool looks for the next start layout), Ctrl-C ends the search
+for start layouts there: no more are searched, those already searched are
+kept as they ended, and a second Ctrl-C quits. The end says how the search stopped and where it is saved ("the search is
 saved at move 39, with nothing to search again", or "…, its last whole
 move, and move 40 is searched again"); with `--json` the output has
 `"interrupted": "levelEnd"` or `"now"`. Run the same command again to carry

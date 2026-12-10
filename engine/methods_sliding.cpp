@@ -287,16 +287,15 @@ const char* slideSearchTypeName(sliding::SlideSearchType type) {
 }
 
 // sliding.resumeAdvice's found: the paused search the options do not name,
-// with the boxes that name it, what is saved of the problem's searches
-// (sliding::savedSummary, as the list of changes tells it) and the options
-// that differ; null where nothing is found.
-Json slideFoundJson(const Puzzle& puzzle, const Problem& problem,
-                    const std::optional<sliding::SlideFound>& found) {
+// with the boxes that name it, what is saved of that search alone (its own
+// folders, sliding::savedSummaryOf: not the problem's other saved searches)
+// and the options that differ; null where nothing is found.
+Json slideFoundJson(const std::optional<sliding::SlideFound>& found) {
   if (!found) {
     return nullptr;
   }
   const sliding::SlidingOptions& o = found->options;
-  const sliding::SlideSaved saved = sliding::savedSummary(puzzle, problem, o.workDir);
+  const sliding::SlideSaved saved = sliding::savedSummaryOf(found->folders);
   Json differ = Json::array();
   for (const std::string_view label : found->differ) {
     differ.push_back(std::string(label));
@@ -333,8 +332,6 @@ Reply slidingResumeAdvice(State& s, Params& p) {
   SLE_TRY(const bool full, s.document().slideFullSaved(problem, options.sliding));
   SLE_TRY(const std::optional<sliding::SlideFound> found,
           s.document().slideFound(problem, options.sliding));
-  SLE_TRY(const unsigned int index, s.document().problemIndex(problem));
-  const Puzzle& puzzle = s.document().puzzle();
   return Json{{"fromStartAlone", alone},
               {"savedAs", slideSavedAsName(as)},
               {"fullSaved", full},
@@ -343,7 +340,7 @@ Reply slidingResumeAdvice(State& s, Params& p) {
               {"carryWhy", carry.carryOn != sliding::SlideCarryOn::None || carry.why.empty()
                                ? Json(nullptr)
                                : Json(carry.why)},
-              {"found", slideFoundJson(puzzle, puzzle.getProblem(index), found)}};
+              {"found", slideFoundJson(found)}};
 }
 
 // The play calls (sliding.play*, sliding.setLayout): a sliding puzzle

@@ -6627,10 +6627,13 @@ Tabled tableSearch(const SlideBoard& b, const TableForm& form, bool savedOnly,
 
 // What tableSearch would do with the same arguments, nothing searched:
 // Searched where it would search (with `savedOnly`, carry a saved search
-// on).
+// on). With `savedOnly` and `folder` given, the folder of the saved search
+// found is told where it is the search's own or the one that keeps every
+// level it would be made from (left as it is where a linked one is found:
+// those are only looked for with windowFromSaved).
 template <class Key>
 Tabled tableProbe(const SlideBoard& b, const TableForm& form, bool savedOnly,
-                  const SlideSearch& search) {
+                  const SlideSearch& search, std::string* folder = nullptr) {
   NamedSpace<Key> named;
   if (const std::optional<Tabled> no = nameSpace(b, form, named)) {
     return *no;
@@ -6642,6 +6645,9 @@ Tabled tableProbe(const SlideBoard& b, const TableForm& form, bool savedOnly,
   if (savedOnly && !relaxedAtGoal(named.space)) {
     const FromSaved saved = savedForWindow(b, named, search, fullKey);
     if (saved == FromSaved::Full) {
+      if (folder != nullptr) {
+        *folder = SearchFolder(search.workDir, fullKey).place().string();
+      }
       return Tabled::Searched;
     }
     if constexpr (std::is_same_v<Key, std::uint64_t>) {
@@ -6668,9 +6674,14 @@ Tabled tableProbe(const SlideBoard& b, const TableForm& form, bool savedOnly,
   }
   // (where the relaxed puzzle's start is its goal its search is over at once,
   // whatever is saved: relaxedAtGoal)
-  if (savedOnly && !relaxedAtGoal(named.space) &&
-      !SearchFolder(search.workDir, named.name).exists()) {
-    return Tabled::NoFit;
+  if (savedOnly && !relaxedAtGoal(named.space)) {
+    const SearchFolder own(search.workDir, named.name);
+    if (!own.exists()) {
+      return Tabled::NoFit;
+    }
+    if (folder != nullptr) {
+      *folder = own.place().string();
+    }
   }
   return Tabled::Searched;
 }
@@ -6906,7 +6917,7 @@ using Key128 = BigKey<2>;
 extern template Tabled tableSearch<std::uint64_t>(const SlideBoard&, const TableForm&, bool,
                                             SlideSearch&, std::vector<SlideState>&);
 extern template Tabled tableProbe<std::uint64_t>(const SlideBoard&, const TableForm&, bool,
-                                           const SlideSearch&);
+                                           const SlideSearch&, std::string*);
 extern template Tabled tableCarry<std::uint64_t>(const SlideBoard&, const TableForm&, bool,
                                            const SlideSearch&, SlideCarryPlan&);
 extern template std::optional<Tabled> nameSpace<std::uint64_t>(const SlideBoard&, const TableForm&,
@@ -6914,7 +6925,7 @@ extern template std::optional<Tabled> nameSpace<std::uint64_t>(const SlideBoard&
 extern template Tabled tableSearch<Key128>(const SlideBoard&, const TableForm&, bool,
                                             SlideSearch&, std::vector<SlideState>&);
 extern template Tabled tableProbe<Key128>(const SlideBoard&, const TableForm&, bool,
-                                           const SlideSearch&);
+                                           const SlideSearch&, std::string*);
 extern template Tabled tableCarry<Key128>(const SlideBoard&, const TableForm&, bool,
                                            const SlideSearch&, SlideCarryPlan&);
 extern template std::optional<Tabled> nameSpace<Key128>(const SlideBoard&, const TableForm&,
@@ -6922,7 +6933,7 @@ extern template std::optional<Tabled> nameSpace<Key128>(const SlideBoard&, const
 extern template Tabled tableSearch<BigKey<3>>(const SlideBoard&, const TableForm&, bool,
                                             SlideSearch&, std::vector<SlideState>&);
 extern template Tabled tableProbe<BigKey<3>>(const SlideBoard&, const TableForm&, bool,
-                                           const SlideSearch&);
+                                           const SlideSearch&, std::string*);
 extern template Tabled tableCarry<BigKey<3>>(const SlideBoard&, const TableForm&, bool,
                                            const SlideSearch&, SlideCarryPlan&);
 extern template std::optional<Tabled> nameSpace<BigKey<3>>(const SlideBoard&, const TableForm&,
@@ -6930,7 +6941,7 @@ extern template std::optional<Tabled> nameSpace<BigKey<3>>(const SlideBoard&, co
 extern template Tabled tableSearch<BigKey<4>>(const SlideBoard&, const TableForm&, bool,
                                             SlideSearch&, std::vector<SlideState>&);
 extern template Tabled tableProbe<BigKey<4>>(const SlideBoard&, const TableForm&, bool,
-                                           const SlideSearch&);
+                                           const SlideSearch&, std::string*);
 extern template Tabled tableCarry<BigKey<4>>(const SlideBoard&, const TableForm&, bool,
                                            const SlideSearch&, SlideCarryPlan&);
 extern template std::optional<Tabled> nameSpace<BigKey<4>>(const SlideBoard&, const TableForm&,
@@ -6938,7 +6949,7 @@ extern template std::optional<Tabled> nameSpace<BigKey<4>>(const SlideBoard&, co
 extern template Tabled tableSearch<BigKey<8>>(const SlideBoard&, const TableForm&, bool,
                                             SlideSearch&, std::vector<SlideState>&);
 extern template Tabled tableProbe<BigKey<8>>(const SlideBoard&, const TableForm&, bool,
-                                           const SlideSearch&);
+                                           const SlideSearch&, std::string*);
 extern template Tabled tableCarry<BigKey<8>>(const SlideBoard&, const TableForm&, bool,
                                            const SlideSearch&, SlideCarryPlan&);
 extern template std::optional<Tabled> nameSpace<BigKey<8>>(const SlideBoard&, const TableForm&,

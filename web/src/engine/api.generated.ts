@@ -5549,20 +5549,23 @@ export interface Methods {
        * resumeAdvice with these options set says savedAs storage); type: what it searches (full,
        * every stop; optimized, the grid's stops of the board's own puzzle; relaxed, the relaxed
        * puzzle on them); storage: savedAs of those options (never none); depth: how many moves
-       * deep the deepest of the problem's saved searches is, its two ends together; bytes and
-       * folders: what the problem's saved searches take and where (the saved summary the list of
-       * changes tells, document.changes: the folders in slideFolder, then those in offload folders
-       * their states name; a level two searches share counted once); differ: the labels of the
-       * boxes that differ between these options and the found ones, in that order, as
-       * solve.continue's refusal names them (nested slides, partially nested slides, vertical
-       * moves, any orientation for unplaced pieces, mirrored orientations, optimized paths, the
-       * relaxed puzzle). solve.continue with these options is refused (invalid_argument) where
-       * this is set, for a solve paused in memory and, since this was added, for one a file left
-       * solving (no run of it paused in memory), which before searched from the first move beside
-       * the saved search and threw it away once through. Null with savedAs other than none, with
-       * nothing paused or saved, where no set of the boxes names what is saved (a search named by
-       * an A/B switch of the command line: solve.continue's refusal of a solve paused in memory
-       * still names it), and while the problem's run is active.
+       * deep the saved search found is (the deepest of its starts' searches), its two ends
+       * together; bytes and folders: what that search alone takes and where, not the problem's
+       * other saved searches (such as the one a relaxed switch keeps until the search made from it
+       * has made its first move at each end): its starts' own folders in slideFolder, then those
+       * in offload folders their states name, a level two of them share counted once (the saved
+       * summary the list of changes tells for all of the problem's, document.changes, of these
+       * folders alone); differ: the labels of the boxes that differ between these options and the
+       * found ones, in that order, as solve.continue's refusal names them (nested slides,
+       * partially nested slides, vertical moves, any orientation for unplaced pieces, mirrored
+       * orientations, optimized paths, the relaxed puzzle). solve.continue with these options is
+       * refused (invalid_argument) where this is set, for a solve paused in memory and, since this
+       * was added, for one a file left solving (no run of it paused in memory), which before
+       * searched from the first move beside the saved search and threw it away once through. Null
+       * with savedAs other than none, with nothing paused or saved, where no set of the boxes
+       * names what is saved (a search named by an A/B switch of the command line: solve.continue's
+       * refusal of a solve paused in memory still names it), and while the problem's run is
+       * active.
        */
       found: {
         options: SlidingOptions;
