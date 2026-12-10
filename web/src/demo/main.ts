@@ -448,6 +448,7 @@ function idleProgress(t: number, o: Original): SolveProgress {
     disasmCompleted: 0,
     disasmPending: 0,
     disasmWorkers: 0,
+    savePointMs: null,
     overall: Math.min(0.99, t),
     overallKnown: true,
     levelFraction: 0,

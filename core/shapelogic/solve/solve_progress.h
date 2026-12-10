@@ -271,6 +271,18 @@ struct SolveProgress {
   unsigned int disasmWorkers = 0;
   /// The take-aparts under way, the longest running first.
   std::vector<DisassemblyProgress> running;
+  /// An assembly run (classic, Crowell) assembling or taking apart: about
+  /// how long a save point asked now (SolveSession::pauseAtSavePoint) would
+  /// take to be reached. The assembly search stops at once and what it
+  /// handed over is taken apart: each take-apart under way at the mean
+  /// time of those finished in the run less the time it has run, and each
+  /// waiting at the mean, on the workers there are (drainEstimateMs). 0
+  /// with none under way or waiting, and for a run that takes nothing
+  /// apart. None while fewer than kTimedTakeAparts have finished in the
+  /// run, while it prepares or is stopping, on sliding and stacking runs,
+  /// and with no run active. What a save's brief save point is judged by
+  /// (kBriefSavePointMs, SaveCopy::NoSavePoint).
+  std::optional<std::uint64_t> savePointMs;
 
   /// The whole solve, 0..1; it does not go back during a run. An estimate
   /// while the assembly search runs. When all that is left is take-aparts

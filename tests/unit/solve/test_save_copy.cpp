@@ -506,10 +506,12 @@ TEST_CASE("save copy: before the first save point a file holds the problem as be
       REQUIRE(c.problem == held);
     }
     held = c.problem;
+    // why it is of no save point: from the run's estimate (no save point
+    // was asked for, so none overran)
     if (c.why == SaveCopy::NoSavePoint::Preparing) {
       preparing++;
     } else {
-      CHECK(c.why == SaveCopy::NoSavePoint::None);
+      CHECK(c.why != SaveCopy::NoSavePoint::Overran);
     }
     CHECK(c.assemblies == ref.getProblem(0).getNumAssemblies());
     CHECK(c.saved == ref.getProblem(0).getNumberOfSavedSolutions());
@@ -629,7 +631,9 @@ TEST_CASE("save copy: a run carried on gives the solve as its last pause left it
         REQUIRE(textOf(ref, *copy.problem) == paused);
         REQUIRE(idsOf(*copy.problem) == ids);
         CHECK(copy.saved == ids.size());
-        CHECK(copy.why == SaveCopy::NoSavePoint::None);
+        // (carried on: it does not prepare, and no save point was asked for)
+        CHECK(copy.why != SaveCopy::NoSavePoint::Preparing);
+        CHECK(copy.why != SaveCopy::NoSavePoint::Overran);
         if (removed) {
           afterRemoval = true;
           late = std::move(copy);
@@ -1651,4 +1655,186 @@ TEST_CASE("save copy: a stacking run gives the problem as before the run",
   REQUIRE(s.state() == SolveState::Finished);
   REQUIRE(pr.getNumberOfSavedSolutions() == 1);
   CHECK(stacking::logicalMoves(*pr.getSavedSolution(0).getDisassembly()) == moves);
+}
+
+// ---- the save point's estimate ---------------------------------------------------
+
+// Why a copy of an assembly run is of no save point taken for the save
+// (SaveCopy::why), from the run's state and the estimate of how long one
+// would take (SolveProgress::savePointMs's number). New (step 4.8).
+TEST_CASE("save point estimate: why a copy has no save point", "[solve][save]") {
+  using Why = SaveCopy::NoSavePoint;
+  CHECK(noSavePointWhy(true, false, std::nullopt) == Why::Preparing);
+  CHECK(noSavePointWhy(true, true, 0) == Why::Preparing);
+  CHECK(noSavePointWhy(false, true, std::nullopt) == Why::Overran);
+  CHECK(noSavePointWhy(false, true, 10) == Why::Overran);
+  CHECK(noSavePointWhy(false, false, std::nullopt) == Why::Unknown);
+  CHECK(noSavePointWhy(false, false, 0) == Why::None);
+  CHECK(noSavePointWhy(false, false, kBriefSavePointMs - 1) == Why::None);
+  CHECK(noSavePointWhy(false, false, kBriefSavePointMs) == Why::Long);
+  CHECK(noSavePointWhy(false, false, 10 * kBriefSavePointMs) == Why::Long);
+}
+
+// An assembly run tells how long a save point would take (savePointMs):
+// none while it prepares, once it is stopping and with no run; known once
+// five take-aparts have finished in the run. A copy of the run says why it
+// is of no save point from that same number, and Overran where one was
+// asked for and is not reached yet; at the save point the copy is the
+// solve as it stands, with nothing to say. Each Continue is a run of its
+// own: its estimate begins again. New (step 4.8).
+TEST_CASE("save point estimate: an assembly run's progress, and a copy's why from it",
+          "[solve][save][parallel]") {
+  using Why = SaveCopy::NoSavePoint;
+  SolveOptions o;
+  o.disassemble = true;
+  o.threads = 2;
+  Puzzle p = fresh("SolidSixPieceBurrs.xmpuzzle");
+  SolveSession s(p, p.getProblem(0), o);
+
+  // progress and copies read all the while (ThreadSanitizer)
+  // (the save points asked for, and the runs they stopped that have ended:
+  // a copy that says Overran comes between the two of one of them)
+  std::atomic<bool> over{false};
+  std::atomic<unsigned int> asks{0};
+  std::atomic<unsigned int> ended{0};
+  std::atomic<unsigned int> bad{0};
+  std::atomic<unsigned int> known{0};
+  std::thread watcher([&] {
+    while (!over.load()) {
+      const unsigned int endedBefore = ended.load();
+      const SolveProgress g = s.progress();
+      if (g.savePointMs &&
+          (!isActive(g.state) || g.state == SolveState::Preparing ||
+           g.stage == SolveStage::Stopping)) {
+        bad++;
+      }
+      if (g.savePointMs) {
+        known++;
+      }
+      const SaveCopy c = s.saveCopy();
+      const bool ofRun = c.kind == Kind::Left || c.kind == Kind::SavePoint;
+      if ((!ofRun && c.why != Why::None) || (c.why == Why::Overran && asks.load() <= endedBefore)) {
+        bad++;
+      }
+      std::this_thread::yield();
+    }
+  });
+
+  // until an estimate is told, then a save point asked for
+  const auto toSavePoint = [&]() -> bool {
+    std::optional<std::uint64_t> told;
+    while (isActive(s.state()) && !(told = s.progress().savePointMs)) {
+      std::this_thread::yield();
+    }
+    if (!told) {
+      s.wait();
+      return false;
+    }
+    // known, it stays known until the run stops: a copy says why from it
+    // (the first copy may come as the run ends: then it has nothing to say)
+    const SaveCopy before = s.saveCopy();
+    if (before.kind == Kind::Left || before.kind == Kind::SavePoint) {
+      CHECK((before.why == Why::None || before.why == Why::Long));
+    }
+    asks++;
+    s.pauseAtSavePoint();
+    const SaveCopy waiting = s.saveCopy();
+    const bool overran = waiting.kind == Kind::Left || waiting.kind == Kind::SavePoint;
+    if (overran) {
+      CHECK(waiting.why == Why::Overran);
+    }
+    s.wait();
+    ended++;
+    if (s.state() == SolveState::Paused) {
+      const SolveProgress g = s.progress();
+      CHECK(g.atSavePoint);
+      CHECK_FALSE(g.savePointMs.has_value());
+      const SaveCopy at = s.saveCopy();
+      CHECK(at.kind == Kind::Now);
+      CHECK(at.why == Why::None);
+    }
+    return overran;
+  };
+
+  REQUIRE(s.start().has_value());
+  unsigned int overran = toSavePoint() ? 1 : 0;
+  unsigned int rounds = 1;
+  while (s.state() == SolveState::Paused && rounds < 20) {
+    REQUIRE(s.resume().has_value());
+    // a run of its own: nothing it has taken apart yet tells it the time
+    const SaveCopy first = s.saveCopy();
+    if (first.kind == Kind::SavePoint) {
+      CHECK(first.why != Why::Preparing);
+      CHECK(first.why != Why::Overran);
+    }
+    overran += toSavePoint() ? 1 : 0;
+    rounds++;
+  }
+  solveToEnd(s);
+  over.store(true);
+  watcher.join();
+  CHECK(bad.load() == 0);
+  CHECK(known.load() > 0);
+  INFO(rounds << " save points, " << overran << " copies taken before one was reached");
+  CHECK(overran > 0);
+  CHECK_FALSE(s.progress().savePointMs.has_value());
+}
+
+// A run that takes nothing apart is at its save point at once (0), and the
+// sliding and stacking runs tell no estimate: a save never stops them.
+TEST_CASE("save point estimate: 0 where nothing is taken apart, none on sliding and stacking",
+          "[solve][save][parallel]") {
+  {
+    INFO("assemblies alone");
+    SolveOptions o;
+    o.disassemble = false;
+    o.threads = 2;
+    Puzzle p = fresh("Bermuda.xmpuzzle");
+    SolveSession s(p, p.getProblem(0), o);
+    // prepared apart, so that the search's run starts assembling at once
+    REQUIRE(s.prepare().has_value());
+    s.wait();
+    REQUIRE(s.state() == SolveState::Paused);
+    CHECK_FALSE(s.progress().savePointMs.has_value());
+    REQUIRE(s.resume().has_value());
+    const SolveProgress g = s.progress();
+    if (g.state == SolveState::Assembling && g.stage != SolveStage::Stopping) {
+      CHECK(g.savePointMs == 0);
+    }
+    s.wait();
+    CHECK_FALSE(s.progress().savePointMs.has_value());
+  }
+
+  // read all through each run
+  const auto noneThrough = [](SolveSession& s) {
+    unsigned int active = 0;
+    while (isActive(s.state())) {
+      const SolveProgress g = s.progress();
+      CHECK_FALSE(g.savePointMs.has_value());
+      active += isActive(g.state) ? 1 : 0;
+      std::this_thread::yield();
+    }
+    s.wait();
+    CHECK_FALSE(s.progress().savePointMs.has_value());
+    return active;
+  };
+  {
+    INFO("sliding");
+    Puzzle p = manyStarts();
+    SolveSession s(p, p.getProblem(0), slideSolve(2));
+    REQUIRE(s.start().has_value());
+    CHECK(noneThrough(s) > 0);
+  }
+  {
+    INFO("stacking");
+    const ScratchDir scratch("savepoint_stacking");
+    SolveOptions o;
+    o.disassemble = true;
+    o.threads = 2;
+    o.stacking.workDir = (scratch.path() / "work").string();
+    Puzzle p = panexSwap(4);
+    SolveSession s(p, p.getProblem(0), o);
+    REQUIRE(s.start().has_value());
+    CHECK(noneThrough(s) > 0);
+  }
 }

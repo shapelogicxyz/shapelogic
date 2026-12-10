@@ -37,6 +37,22 @@
       "required": ["problem", "text", "saved"],
       "additionalProperties": false
     },
+    "SavedSolve": {
+      "type": "object",
+      "description": "How document.save wrote a problem whose solve was running, or stood paused at the save point asked for: from the solve's save copy, taken while the run went on, never by pausing or stopping it. For the words of whoever saved. The document stays unsaved while such a run goes on (the file is behind it at once; document.changes says what the file holds of the solve), but for kind now.",
+      "properties": {
+        "problem": {"$ref": "#/$defs/ProblemId"},
+        "kind": {"enum": ["move", "now", "savePoint", "beforeRun", "left"], "description": "What the file holds of the solve. move: a sliding run that searches its starts, the solve as it stands with its search as of the last move it finished (move): the assembler's position, the starts still to search (the one under search first), the solutions, counts and moves' times so far; the search goes on, and saves itself in its folder at the end of the move under way, so that the folder holds it at least as far as the file says; the file opened later carries the search on from wherever its folder has got to. now: no run was active, the solve having paused at the save point asked for (solve.savePoint) and for nothing else: written as it stands, nothing behind (solve.continue then carries it on). savePoint: the solve as at its last pause or save point, where this run began: what the run has found since is not in the file. beforeRun: a stacking run, the problem as before the run; its search is the one in its folder (panexFolder), which a solve.continue of the file carries on while the folder is there. left: without the solve, the problem as it was before this Solve (with the results of an earlier solve where Solve had not dropped them yet), the run having no save point behind it yet, or being aborted; never a state solving without its position."},
+        "move": {"type": ["integer", "null"], "minimum": 0, "description": "Kind move: the last move the search under way had finished (0: none yet). Null while that search takes its saved search up (the file then holds the solve as the searches before it left it), and for the other kinds."},
+        "ageMs": {"type": "integer", "minimum": 0, "description": "How long the run had been going, in milliseconds: for savePoint, beforeRun and left, how old what the file holds of the solve is; for move, the run's time, which the file's time used counts; 0 for now."},
+        "assemblies": {"type": "integer", "minimum": 0, "description": "The assemblies the problem written counts (0 where it does not know)."},
+        "solutions": {"type": "integer", "minimum": 0, "description": "The solutions it counts (0 where it does not know)."},
+        "saved": {"type": "integer", "minimum": 0, "description": "The solutions in its list."},
+        "why": {"enum": ["long", "unknown", "overran", "preparing", null], "description": "Kind savePoint or left of an assembly run (classic, Crowell): why the file holds no save point taken for the save, from the estimate the run's progress tells (savePointMs) as the copy was taken. long: a save point would have taken 3 minutes or more; unknown: how long one would take is not known yet (fewer than 5 take-aparts finished in the run); overran: one was asked for (solve.savePoint) and is not reached yet; preparing: the run has not begun to search. Null for the other kinds and for sliding and stacking runs, for a run that is stopping, and where a save point would have taken under 3 minutes and none was asked for."}
+      },
+      "required": ["problem", "kind", "move", "ageMs", "assemblies", "solutions", "saved", "why"],
+      "additionalProperties": false
+    },
     "Changed": {
       "type": "object",
       "description": "The result of a mutating call: the revision after it (unchanged when the call changed nothing).",
@@ -695,6 +711,7 @@
         "disasmCompleted": {"type": "integer", "minimum": 0},
         "disasmPending": {"type": "integer", "minimum": 0},
         "disasmWorkers": {"type": "integer", "minimum": 0},
+        "savePointMs": {"type": ["integer", "null"], "minimum": 0, "description": "An assembly run (classic, Crowell) assembling or taking apart: about how long a save point asked now (solve.savePoint) would take to be reached, in milliseconds. The assembly search stops at once and what it handed over is taken apart, the take-aparts under way and those waiting: each at the mean time of the take-aparts finished in this run, less the time it has run (never below 0), on the run's take-apart workers. 0 with none under way or waiting, and for a run that takes nothing apart. Null while fewer than 5 take-aparts have finished in the run, while it prepares or is stopping, on sliding and stacking runs, and with no run active. An estimate, not a bound: a take-apart can run far past the mean. A save writes an assembly solve as it stands only through a brief save point, under 3 minutes (document.save's SavedSolve.why says long otherwise)."},
         "overall": {"type": "number", "description": "The whole solve, 0 to 1; never goes back during a run. A sliding puzzle's counts its starts searched through: a start still searched, or left for solve.continue by a pause, is not done."},
         "overallKnown": {"type": "boolean"},
         "levelFraction": {"type": "number"},
@@ -863,7 +880,7 @@
           ]
         }
       },
-      "required": ["stage", "elapsedMs", "usedMs", "piece", "pieces", "prepare", "assemblyFraction", "iterations", "assemblerThreads", "assemblies", "solutions", "disassembly", "disasmCompleted", "disasmPending", "disasmWorkers", "overall", "overallKnown", "levelFraction", "secondsLeft", "activity", "searched", "searchDepth", "searchTraced", "panexSearch", "stopKind", "slideStop", "atSavePoint", "pausedAtLevelEnd", "slideCanWait", "slidePauseAtEnd", "slideMove", "slideForecast", "slidePickingUp", "slidePickingUpMs", "slidePhase", "slideHalf", "slideCarriedFrom", "slideRewrite", "slideParts", "slideWindowEdge", "slideFreed"],
+      "required": ["stage", "elapsedMs", "usedMs", "piece", "pieces", "prepare", "assemblyFraction", "iterations", "assemblerThreads", "assemblies", "solutions", "disassembly", "disasmCompleted", "disasmPending", "disasmWorkers", "savePointMs", "overall", "overallKnown", "levelFraction", "secondsLeft", "activity", "searched", "searchDepth", "searchTraced", "panexSearch", "stopKind", "slideStop", "atSavePoint", "pausedAtLevelEnd", "slideCanWait", "slidePauseAtEnd", "slideMove", "slideForecast", "slidePickingUp", "slidePickingUpMs", "slidePhase", "slideHalf", "slideCarriedFrom", "slideRewrite", "slideParts", "slideWindowEdge", "slideFreed"],
       "additionalProperties": false
     },
     "SlideForecast": {

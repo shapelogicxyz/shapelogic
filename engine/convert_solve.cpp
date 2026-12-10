@@ -369,6 +369,7 @@ Json progressJson(const SolveProgress& g) {
   j["disasmCompleted"] = g.disasmCompleted;
   j["disasmPending"] = g.disasmPending;
   j["disasmWorkers"] = g.disasmWorkers;
+  j["savePointMs"] = g.savePointMs ? Json(*g.savePointMs) : Json(nullptr);
   j["overall"] = g.overall;
   j["overallKnown"] = g.overallKnown;
   j["levelFraction"] = g.levelFraction;
@@ -458,6 +459,38 @@ Json statsJson(const SolveStats& t) {
   j["avgDisasmSeconds"] = t.avgDisasmSeconds;
   j["running"] = std::move(running);
   return j;
+}
+
+Json savedSolveJson(const app::SavedSolve& s) {
+  using Kind = SaveCopy::Kind;
+  using Why = SaveCopy::NoSavePoint;
+  const SaveCopy& c = s.copy;
+  std::string_view kind = "left";
+  switch (c.kind) {
+    case Kind::Move: kind = "move"; break;
+    case Kind::Now: kind = "now"; break;
+    case Kind::SavePoint: kind = "savePoint"; break;
+    case Kind::BeforeRun: kind = "beforeRun"; break;
+    // (a save writes no copy of a problem with no run: Document::save)
+    case Kind::None:
+    case Kind::Left: break;
+  }
+  Json why = nullptr;
+  switch (c.why) {
+    case Why::None: break;
+    case Why::Long: why = "long"; break;
+    case Why::Unknown: why = "unknown"; break;
+    case Why::Overran: why = "overran"; break;
+    case Why::Preparing: why = "preparing"; break;
+  }
+  return Json{{"problem", formatId(IdKind::Problem, s.problem)},
+              {"kind", kind},
+              {"move", c.kind == Kind::Move && c.move ? Json(*c.move) : Json(nullptr)},
+              {"ageMs", c.ageMs},
+              {"assemblies", c.assemblies},
+              {"solutions", c.solutions},
+              {"saved", c.saved},
+              {"why", std::move(why)}};
 }
 
 Json failureJson(const SolveFailure& f) {

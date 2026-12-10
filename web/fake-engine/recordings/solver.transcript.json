@@ -24,11 +24,11 @@
     "state:p3:assembling:active",
     "progress:p3:assembling:active",
     "added:p3:assembling:active",
-    "added:9622:3:1",
+    "added:9486:3:1",
     "state:p3:paused:ending",
     "progress:p3:paused:ending",
     "added:p3:paused:ending",
-    "added:9628:9626:1",
+    "added:9492:9490:1",
     "changed:10:p3",
     "ended:p3:paused:none"
    ]
@@ -40,7 +40,7 @@
    "revision": 12
   },
   {
-   "version": 9629,
+   "version": 9493,
    "trace": [
     "changed:11:p3",
     "launch:p3:paused:none",
@@ -48,7 +48,7 @@
     "state:p3:assembling:active",
     "progress:p3:assembling:active",
     "added:p3:assembling:active",
-    "added:9629:9629:0"
+    "added:9493:9493:0"
    ]
   },
   {
@@ -61,7 +61,7 @@
     "state:p3:idle:ending",
     "progress:p3:idle:ending",
     "added:p3:idle:ending",
-    "added:9634:9630:1",
+    "added:9498:9494:1",
     "changed:14:p3",
     "ended:p3:idle:none"
    ]
@@ -80,7 +80,7 @@
     "state:p3:paused:ending",
     "progress:p3:paused:ending",
     "added:p3:paused:ending",
-    "added:10470:9630:0",
+    "added:10426:9494:0",
     "changed:16:p3",
     "ended:p3:paused:none"
    ]
@@ -95,7 +95,7 @@
     "state:p3:idle:none",
     "progress:p3:idle:none",
     "added:p3:idle:none",
-    "added:10471:9630:0"
+    "added:10427:9494:0"
    ]
   },
   {
@@ -117,11 +117,11 @@
     "state:p3:preparing:active",
     "progress:p3:preparing:active",
     "added:p3:preparing:active",
-    "added:3:9630:0",
+    "added:3:9494:0",
     "state:p3:finished:ending",
     "progress:p3:finished:ending",
     "added:p3:finished:ending",
-    "added:2859:9630:0",
+    "added:2859:9494:0",
     "changed:27:p3",
     "ended:p3:finished:none"
    ]
@@ -298,6 +298,7 @@
      "disasmCompleted": 0,
      "disasmPending": 0,
      "disasmWorkers": 0,
+     "savePointMs": null,
      "overall": 0,
      "overallKnown": true,
      "levelFraction": 0,
@@ -351,25 +352,26 @@
     "state": "assembling",
     "progress": {
      "stage": "assemble",
-     "elapsedMs": 292,
-     "usedMs": 292,
+     "elapsedMs": 282,
+     "usedMs": 282,
      "piece": 0,
      "pieces": 0,
      "prepare": null,
      "assemblyFraction": 0.0036008229944854975,
-     "iterations": 32027,
+     "iterations": 31789,
      "assemblerThreads": 1,
-     "assemblies": 5023,
-     "solutions": 4812,
+     "assemblies": 4967,
+     "solutions": 4743,
      "disassembly": true,
-     "disasmCompleted": 4812,
-     "disasmPending": 212,
+     "disasmCompleted": 4743,
+     "disasmPending": 225,
      "disasmWorkers": 1,
-     "overall": 0.0035252489615231752,
+     "savePointMs": 12,
+     "overall": 0.0035198372788727283,
      "overallKnown": true,
      "levelFraction": 0,
-     "secondsLeft": 80.80057257221063,
-     "activity": "assemble, disassemble 4812 done 212 waiting, level 0: 0/1, split 3/19",
+     "secondsLeft": 78.03342967590203,
+     "activity": "assemble, disassemble 4743 done 225 waiting, level 0: 0/1, split 11/19",
      "searched": 0,
      "searchDepth": 0,
      "searchTraced": 0,
@@ -399,9 +401,9 @@
    "params": {
     "problem": "p3",
     "saved": 5,
-    "solutionsVersion": 9622,
-    "assemblies": 5023,
-    "solutions": 4812
+    "solutionsVersion": 9486,
+    "assemblies": 4967,
+    "solutions": 4744
    }
   },
   {
@@ -418,21 +420,22 @@
     "state": "paused",
     "progress": {
      "stage": "paused",
-     "elapsedMs": 352,
-     "usedMs": 292,
+     "elapsedMs": 342,
+     "usedMs": 282,
      "piece": 0,
      "pieces": 0,
      "prepare": null,
-     "assemblyFraction": 0.003809799440205097,
-     "iterations": 32027,
+     "assemblyFraction": 0.00373210315592587,
+     "iterations": 31789,
      "assemblerThreads": 1,
-     "assemblies": 5024,
-     "solutions": 4815,
+     "assemblies": 4968,
+     "solutions": 4747,
      "disassembly": true,
-     "disasmCompleted": 4815,
+     "disasmCompleted": 4747,
      "disasmPending": 0,
      "disasmWorkers": 1,
-     "overall": 0.003730844473466277,
+     "savePointMs": null,
+     "overall": 0.003649388439953327,
      "overallKnown": true,
      "levelFraction": 0,
      "secondsLeft": null,
@@ -466,9 +469,9 @@
    "params": {
     "problem": "p3",
     "saved": 5,
-    "solutionsVersion": 9628,
-    "assemblies": 5024,
-    "solutions": 4815
+    "solutionsVersion": 9492,
+    "assemblies": 4968,
+    "solutions": 4747
    }
   },
   {
@@ -527,20 +530,21 @@
     "progress": {
      "stage": "assemble",
      "elapsedMs": 0,
-     "usedMs": 292,
+     "usedMs": 282,
      "piece": 0,
      "pieces": 0,
      "prepare": null,
-     "assemblyFraction": 0.003809799440205097,
-     "iterations": 32027,
+     "assemblyFraction": 0.00373210315592587,
+     "iterations": 31789,
      "assemblerThreads": 1,
-     "assemblies": 5024,
-     "solutions": 4815,
+     "assemblies": 4968,
+     "solutions": 4747,
      "disassembly": true,
      "disasmCompleted": 0,
      "disasmPending": 0,
      "disasmWorkers": 1,
-     "overall": 0.0019048997201025486,
+     "savePointMs": null,
+     "overall": 0.001866051577962935,
      "overallKnown": false,
      "levelFraction": 0,
      "secondsLeft": null,
@@ -574,9 +578,9 @@
    "params": {
     "problem": "p3",
     "saved": 4,
-    "solutionsVersion": 9629,
-    "assemblies": 5024,
-    "solutions": 4815
+    "solutionsVersion": 9493,
+    "assemblies": 4968,
+    "solutions": 4747
    }
   },
   {
@@ -612,7 +616,7 @@
      "piece": 0,
      "pieces": 0,
      "prepare": null,
-     "assemblyFraction": 0.5009780526161194,
+     "assemblyFraction": 0.5009586811065674,
      "iterations": 0,
      "assemblerThreads": 1,
      "assemblies": 0,
@@ -621,6 +625,7 @@
      "disasmCompleted": 2,
      "disasmPending": 0,
      "disasmWorkers": 1,
+     "savePointMs": null,
      "overall": 0,
      "overallKnown": true,
      "levelFraction": 0,
@@ -655,7 +660,7 @@
    "params": {
     "problem": "p3",
     "saved": 0,
-    "solutionsVersion": 9634,
+    "solutionsVersion": 9498,
     "assemblies": 0,
     "solutions": 0
    }
@@ -716,21 +721,22 @@
     "state": "paused",
     "progress": {
      "stage": "paused",
-     "elapsedMs": 110,
-     "usedMs": 50,
+     "elapsedMs": 115,
+     "usedMs": 55,
      "piece": 0,
      "pieces": 0,
      "prepare": null,
-     "assemblyFraction": 0.00032249436480924487,
-     "iterations": 5822,
+     "assemblyFraction": 0.00032189898774959147,
+     "iterations": 5815,
      "assemblerThreads": 1,
-     "assemblies": 664,
-     "solutions": 420,
+     "assemblies": 662,
+     "solutions": 466,
      "disassembly": true,
-     "disasmCompleted": 420,
+     "disasmCompleted": 466,
      "disasmPending": 0,
      "disasmWorkers": 1,
-     "overall": 0.00026325296494178474,
+     "savePointMs": null,
+     "overall": 0.00027425706502981484,
      "overallKnown": true,
      "levelFraction": 0,
      "secondsLeft": null,
@@ -764,9 +770,9 @@
    "params": {
     "problem": "p3",
     "saved": 5,
-    "solutionsVersion": 10470,
-    "assemblies": 664,
-    "solutions": 420
+    "solutionsVersion": 10426,
+    "assemblies": 662,
+    "solutions": 466
    }
   },
   {
@@ -811,20 +817,21 @@
     "state": "idle",
     "progress": {
      "stage": "idle",
-     "elapsedMs": 110,
+     "elapsedMs": 116,
      "usedMs": 0,
      "piece": 0,
      "pieces": 0,
      "prepare": null,
-     "assemblyFraction": 0.00032249436480924487,
+     "assemblyFraction": 0.00032189898774959147,
      "iterations": 0,
      "assemblerThreads": 1,
      "assemblies": 0,
      "solutions": 0,
      "disassembly": true,
-     "disasmCompleted": 420,
+     "disasmCompleted": 466,
      "disasmPending": 0,
      "disasmWorkers": 1,
+     "savePointMs": null,
      "overall": 0,
      "overallKnown": true,
      "levelFraction": 0,
@@ -859,7 +866,7 @@
    "params": {
     "problem": "p3",
     "saved": 0,
-    "solutionsVersion": 10471,
+    "solutionsVersion": 10427,
     "assemblies": 0,
     "solutions": 0
    }
@@ -1007,6 +1014,7 @@
      "disasmCompleted": 0,
      "disasmPending": 0,
      "disasmWorkers": 0,
+     "savePointMs": null,
      "overall": 0,
      "overallKnown": true,
      "levelFraction": 0,
@@ -1060,7 +1068,7 @@
     "state": "finished",
     "progress": {
      "stage": "done",
-     "elapsedMs": 50,
+     "elapsedMs": 60,
      "usedMs": 19,
      "piece": 0,
      "pieces": 0,
@@ -1074,6 +1082,7 @@
      "disasmCompleted": 0,
      "disasmPending": 0,
      "disasmWorkers": 0,
+     "savePointMs": null,
      "overall": 1,
      "overallKnown": true,
      "levelFraction": 0,

@@ -302,15 +302,16 @@ struct SaveCopy {
     /// behind it yet.
     Left,
   };
-  /// Why the copy of an assembly run is not of a save point taken for the
-  /// save (a brief one): for the words of whoever saves. saveCopy() says
-  /// Preparing where the run is still preparing; the others are the
-  /// caller's to set, who knows what it asked for.
+  /// Why the copy of an assembly run (classic, Crowell) is of no save
+  /// point taken for the save, a brief one: for the words of whoever saves.
+  /// saveCopy() sets it on a SavePoint or Left copy of such a run, by
+  /// noSavePointWhy from the estimate the progress tells
+  /// (SolveProgress::savePointMs); None on every other copy.
   enum class NoSavePoint : std::uint8_t {
     None,       ///< nothing to say
-    Long,       ///< a save point now would take too long
+    Long,       ///< a save point now would take kBriefSavePointMs or more
     Unknown,    ///< how long one would take is not known
-    Overran,    ///< one was asked for and was not reached in time
+    Overran,    ///< one was asked for and is not reached yet
     Preparing,  ///< the run has not begun to search
   };
 
@@ -336,6 +337,22 @@ struct SaveCopy {
   std::uint64_t saved = 0;
   NoSavePoint why = NoSavePoint::None;
 };
+
+/// A save point of an assembly run is brief, and worth stopping the run
+/// for to save it as it stands, when it is estimated to take less than
+/// this (3 minutes; SolveProgress::savePointMs): the bound of the app's
+/// Save, and what SaveCopy::NoSavePoint::Long says the estimate was not
+/// under.
+inline constexpr std::uint64_t kBriefSavePointMs = 180'000;
+
+/// Why a save copy of an assembly run under way is of no save point taken
+/// for the save (SaveCopy::why): Preparing while the run prepares (it has
+/// no save point to give); Overran where one was asked for and is not
+/// reached yet; else from `estimateMs`, how long one would take now (the
+/// number SolveProgress::savePointMs tells): Unknown with none, Long at
+/// kBriefSavePointMs or more, None under it (one would have been brief).
+[[nodiscard]] SaveCopy::NoSavePoint noSavePointWhy(bool preparing, bool asked,
+                                                   std::optional<std::uint64_t> estimateMs);
 
 /// The solve of one problem, across all its runs.
 ///
@@ -613,7 +630,9 @@ class SolveSession {
   /// - A stacking run: BeforeRun, the problem as the launch found it.
   /// - A run that is being aborted or has failed, its results gone
   ///   already: Left, the problem as it is by then.
-  /// Any thread.
+  /// A SavePoint or Left copy of an assembly run says why it is of no save
+  /// point taken for the save (SaveCopy::why, noSavePointWhy, from the
+  /// estimate progress().savePointMs tells). Any thread.
   [[nodiscard]] SaveCopy saveCopy() const;
 
   /// A puzzle file was saved from saveCopy() while a sliding run searches:
@@ -743,6 +762,12 @@ class SolveSession {
   [[nodiscard]] bool takeLevelEndAtSavePoint();
   /// canWaitAtLevelEnd(), under runMutex_.
   [[nodiscard]] bool canWaitLocked() const;
+  /// How long a save point of the assembly run under way would take now
+  /// (SolveProgress::savePointMs; drainEstimateMs of the run's take-aparts,
+  /// 0 for a run that takes none apart); none for a sliding or stacking
+  /// run, one that prepares or is stopping, with no run active, and before
+  /// the run's take-aparts have begun. Under runMutex_, `st` the state read.
+  [[nodiscard]] std::optional<std::uint64_t> savePointEstimateLocked(SolveState st) const;
   /// On the run's thread, of a slide search that stopped: the log's line of
   /// the move a pause cut short and how long it had run (nothing else
   /// keeps that time: only moves that end are timed), or of the pause at
@@ -863,6 +888,9 @@ class SolveSession {
   /// run's pool without it.
   std::unique_ptr<ThreadPool> takeApartThreads_;
   std::unique_ptr<TakeApartPool> takeAparts_;
+  /// takeAparts_ is the run under way's (startWorkers), not the last run's
+  /// kept for its statistics. Under runMutex_.
+  bool takeApartsOfRun_ = false;
 
   /// The search: made by a run, kept across pauses (a paused run carries
   /// on with it), dropped when the solve starts again or is aborted.

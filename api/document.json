@@ -99,7 +99,7 @@
       "errors": ["unsupported", "invalid_argument", "invalid_state"]
     },
     "document.save": {
-      "summary": "Saves (gzip, as the original) to the path given, or to the document's path; the document is clean afterwards. Refused while a solve runs: save at a save point (solve.savePoint). The problems' games are the live ones (document.setPlayState), which are the file's from then on (playUnsaved false).",
+      "summary": "Saves (gzip, as the original) to the path given, or to the document's path; the document is clean afterwards, but while a solve the file is behind runs. Never pauses, stops or waits for a solve: each problem whose solve runs is written from its save copy, taken as the run goes on, and `solving` says how (SavedSolve: a sliding search as of its last finished move, which then saves itself in its folder at the end of the move under way; an assembly solve as at its last pause or save point; a stacking problem as before its run; or the problem as before Solve). An assembly solve is saved as it stands by a brief save point first: solve.savePoint while progress.savePointMs is under 3 minutes, document.save once the run says atSavePoint (kind now), then solve.continue. Refused (invalid_state) while solutions are taken apart afterwards (solution.analyse), the tray's placements are tried or its other tilts. The problems' games are the live ones (document.setPlayState), which are the file's from then on (playUnsaved false).",
       "params": {
         "type": "object",
         "properties": {
@@ -109,14 +109,18 @@
       },
       "result": {
         "type": "object",
-        "properties": {"revision": {"$ref": "types.json#/$defs/Revision"}, "path": {"type": "string"}},
-        "required": ["revision", "path"],
+        "properties": {
+          "revision": {"$ref": "types.json#/$defs/Revision"},
+          "path": {"type": "string"},
+          "solving": {"type": "array", "items": {"$ref": "types.json#/$defs/SavedSolve"}, "description": "Each problem written from its solve's save copy, in list order: those whose solve was running, and those paused at the save point asked for (kind now). Empty when no solve ran."}
+        },
+        "required": ["revision", "path", "solving"],
         "additionalProperties": false
       },
       "errors": ["invalid_state", "io_error", "invalid_argument"]
     },
     "document.saveBytes": {
-      "summary": "The file's bytes as plain XML, base64, without marking the document clean, with the problems' live games (document.setPlayState). document.openBytes takes them (or gzip-compressed bytes, as a .xmpuzzle file is).",
+      "summary": "The file's bytes as plain XML, base64, without marking the document clean, with the problems' live games (document.setPlayState): what document.save would write now, a problem whose solve runs as its save copy has it (never by pausing the run; a sliding search so written saves itself at the end of its move, as after document.save), refused (invalid_state) as document.save is. document.openBytes takes them (or gzip-compressed bytes, as a .xmpuzzle file is).",
       "params": {"type": "object", "properties": {}, "additionalProperties": false},
       "result": {
         "type": "object",
@@ -127,7 +131,7 @@
       "errors": ["invalid_state"]
     },
     "document.saveRescue": {
-      "summary": "Writes the rescue copy (the app's crash copy of a document with unsaved changes, as the original's __rescue.xmpuzzle) to the path given: the file's bytes, with the problems' live games (document.setPlayState), gzip-compressed at the fastest level (not a save's level 9, so the bytes differ from a saved file's), replacing the file only once the new one is whole (a temporary file beside it, synced and renamed over it); the document is not marked clean. document.open with `as` and `dirty` reopens it. `revision` is the revision the caller last saw: when it is not of the open document (another was opened since, or a new engine runs after a crash), the copy would hold another puzzle and is refused (invalid_state). Refused while a solve runs, as saveBytes: write it at a save point. `base` goes with the copy: document.open with it lists the changes as they were.",
+      "summary": "Writes the rescue copy (the app's crash copy of a document with unsaved changes, as the original's __rescue.xmpuzzle) to the path given: the file's bytes, with the problems' live games (document.setPlayState), gzip-compressed at the fastest level (not a save's level 9, so the bytes differ from a saved file's), replacing the file only once the new one is whole (a temporary file beside it, synced and renamed over it); the document is not marked clean. document.open with `as` and `dirty` reopens it. `revision` is the revision the caller last saw: when it is not of the open document (another was opened since, or a new engine runs after a crash), the copy would hold another puzzle and is refused (invalid_state). Written while solves run, as saveBytes is: each problem whose solve runs as its save copy has it, never by pausing the run (a sliding search so written saves itself at the end of the move under way, so that its folder holds it at least as far as the copy says); refused (invalid_state) as document.save is. `base` goes with the copy: document.open with it lists the changes as they were.",
       "params": {
         "type": "object",
         "properties": {

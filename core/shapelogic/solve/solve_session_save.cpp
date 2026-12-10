@@ -161,6 +161,21 @@ SaveCopy SolveSession::saveCopy() const {
   std::optional<bool> lookedLive;
   unsigned int looked = 0;
 
+  // Why a copy of an assembly run is of no save point taken for the save,
+  // from the estimate the progress tells (one source for both, so that the
+  // words of a save agree with the number the save was judged by); read
+  // before the results lock, never under it. A run stopping (a pause, an
+  // abort) has nothing to say.
+  SaveCopy::NoSavePoint why = SaveCopy::NoSavePoint::None;
+  if (!sliding_ && !stacking_) {
+    const std::lock_guard<std::mutex> lock(runMutex_);
+    const SolveState st = state_.load();
+    if (isActive(st) && !runStop_.stopRequested()) {
+      why = noSavePointWhy(st == SolveState::Preparing, assemblyStop_.stopRequested(),
+                           savePointEstimateLocked(st));
+    }
+  }
+
   for (;;) {
     SaveCopy out;
     std::optional<Problem> made;
@@ -179,9 +194,6 @@ SaveCopy SolveSession::saveCopy() const {
         return out;
       }
       out.ageMs = runMs();
-      if (st == SolveState::Preparing && !stacking_) {
-        out.why = SaveCopy::NoSavePoint::Preparing;
-      }
       if (serial != saveSerial_) {
         // another run's solutions (the owner may have changed them between)
         have.clear();
@@ -193,6 +205,9 @@ SaveCopy SolveSession::saveCopy() const {
       if (!live && start != nullptr && start->whole) {
         out.kind = start->kind;
         out.problem = start->whole;
+        if (out.kind == SaveCopy::Kind::Left) {
+          out.why = why;
+        }
         tellCounts(out, *out.problem);
         return out;
       }
@@ -202,6 +217,9 @@ SaveCopy SolveSession::saveCopy() const {
         // thrown its results away (an abort, a failure) and is about to end.
         out.kind = start != nullptr ? start->kind : SaveCopy::Kind::Left;
         out.problem = std::make_shared<const Problem>(problem_);
+        if (out.kind == SaveCopy::Kind::Left) {
+          out.why = why;
+        }
         tellCounts(out, *out.problem);
         return out;
       }
@@ -256,6 +274,7 @@ SaveCopy SolveSession::saveCopy() const {
         }
       } else {
         out.kind = SaveCopy::Kind::SavePoint;
+        out.why = why;
         bare = start->bare;
         order = start->order;
       }

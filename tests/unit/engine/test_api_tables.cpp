@@ -429,6 +429,11 @@ TEST_CASE("api tables: every Names table is the schema's enum", "[engine][api]")
       // progressJson's slideMove: what its time left comes from, from one switch
       // (convert_solve.cpp's slideMoveJson)
       "types.json#/$defs/SolveProgress/properties/slideMove/oneOf/0/properties/leftFrom",
+      // document.save's SavedSolve: what the file holds of a running solve and
+      // why no save point, from one switch each (convert_solve.cpp's
+      // savedSolveJson)
+      "types.json#/$defs/SavedSolve/properties/kind",
+      "types.json#/$defs/SavedSolve/properties/why",
       // fitJson, progressJson's stopKind, slidePhaseJson and slideHalf, failureJson,
       // solutionRow (convert.cpp)
       "types.json#/$defs/FitStats/properties/verdict",

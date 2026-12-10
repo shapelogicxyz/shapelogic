@@ -79,6 +79,35 @@ struct TakeApartTask {
   std::uint64_t takeApartNs = 0;
 };
 
+/// How far a pool's take-aparts are, for how long it would take to finish
+/// what it has been handed (drainEstimateMs): TakeApartPool::times().
+struct TakeApartTimes {
+  /// The take-aparts finished since the pool began (one that was stopped is
+  /// not), and the time they took in all, in nanoseconds.
+  std::uint64_t finished = 0;
+  std::uint64_t finishedNs = 0;
+  /// How long each take-apart under way has run, in milliseconds.
+  std::vector<std::uint64_t> runningMs;
+  /// The assemblies handed over whose take-apart has not begun.
+  std::uint64_t waiting = 0;
+  /// The threads that take apart.
+  unsigned int workers = 1;
+};
+
+/// The finished take-aparts drainEstimateMs needs before it trusts their
+/// mean.
+inline constexpr std::uint64_t kTimedTakeAparts = 5;
+
+/// About how long the pool would take to finish every take-apart it has
+/// been handed, with no more coming (what a solve's save point waits for:
+/// the assembly search stops at once, and what it handed over is taken
+/// apart): each take-apart under way taking the mean of those finished, less
+/// the time it has run (never below 0), and each one waiting the mean, on
+/// the first worker free. 0 with nothing under way or waiting; none while
+/// fewer than kTimedTakeAparts have finished. An estimate, not a bound: a
+/// take-apart may run far past the mean.
+[[nodiscard]] std::optional<std::uint64_t> drainEstimateMs(const TakeApartTimes& times);
+
 /// The take-aparts of one problem's assemblies, on several threads.
 ///
 /// submit() is called from one thread at a time (a search hands over its
@@ -141,6 +170,12 @@ class TakeApartPool {
   [[nodiscard]] std::uint64_t submitted() const;
   [[nodiscard]] std::uint64_t delivered() const;
 
+  /// The take-aparts finished, under way and waiting, and their times:
+  /// what drainEstimateMs works from. From any thread; the workers time
+  /// each take-apart as they always did, and count it as they hand their
+  /// batch in.
+  [[nodiscard]] TakeApartTimes times() const;
+
  private:
   struct Task {
     std::uint64_t seq = 0;
@@ -192,6 +227,9 @@ class TakeApartPool {
   std::size_t window_ = 256;
   std::uint64_t nextSeq_ = 0;
   std::uint64_t delivered_ = 0;
+  /// The take-aparts finished (not stopped), and their time in all (times()).
+  std::uint64_t finished_ = 0;
+  std::uint64_t finishedNs_ = 0;
   /// Workers taking apart, looking for work, and asleep.
   unsigned int working_ = 0;
   unsigned int looking_ = 0;

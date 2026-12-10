@@ -290,6 +290,39 @@ bool SolveSession::canWaitLocked() const {
          slide_.levelEnd.load(std::memory_order_acquire) != SlideRun::LevelEnd::Taken;
 }
 
+std::optional<std::uint64_t> SolveSession::savePointEstimateLocked(SolveState st) const {
+  // A save point stops the assembly search at once (each task left
+  // exactly) and waits for what it handed over to be taken apart: the
+  // take-aparts under way and those waiting (the run drains them, its own
+  // token not stopped). A run that only assembles is there at once.
+  if (sliding_ || stacking_ || (st != SolveState::Assembling && st != SolveState::Draining) ||
+      runStop_.stopRequested()) {
+    return std::nullopt;
+  }
+  if (!runOptions_.disassemble) {
+    return 0;
+  }
+  if (!takeApartsOfRun_ || !takeAparts_) {
+    return std::nullopt;
+  }
+  return drainEstimateMs(takeAparts_->times());
+}
+
+SaveCopy::NoSavePoint noSavePointWhy(bool preparing, bool asked,
+                                     std::optional<std::uint64_t> estimateMs) {
+  using Why = SaveCopy::NoSavePoint;
+  if (preparing) {
+    return Why::Preparing;
+  }
+  if (asked) {
+    return Why::Overran;
+  }
+  if (!estimateMs) {
+    return Why::Unknown;
+  }
+  return *estimateMs >= kBriefSavePointMs ? Why::Long : Why::None;
+}
+
 void SolveSession::pauseAtSavePoint() {
   const SolveState st = state_.load();
   if (stacking_ || (st != SolveState::Assembling && st != SolveState::Draining)) {
@@ -539,6 +572,8 @@ void SolveSession::resetRun(const SolveOptions& o, Plan& plan) {
     assemblyStop_ = runStop_.child();
     runOptions_ = o;
     plan.assemblyToken = assemblyStop_.token();
+    // the take-aparts there are now are the last run's (startWorkers)
+    takeApartsOfRun_ = false;
     // no pause wished for the end of a level: a run's own (pauseAtLevelEnd)
     slide_.levelEnd.store(SlideRun::LevelEnd::None, std::memory_order_release);
   }
@@ -1506,6 +1541,7 @@ TakeApartPool* SolveSession::startWorkers(const Plan& plan, unsigned int workers
     const std::lock_guard<std::mutex> lock(runMutex_);
     takeAparts_.swap(pool);
     takeApartThreads_.swap(threads);
+    takeApartsOfRun_ = true;
   }
   pool.reset();
   threads.reset();
@@ -1676,6 +1712,7 @@ SolveProgress SolveSession::progress() const {
       p.running = takeAparts_->progress();
     }
     p.disassembly = runOptions_.disassemble && takeAparts_ != nullptr;
+    p.savePointMs = savePointEstimateLocked(st);
   }
   af = std::clamp(af, 0.0F, 1.0F);
   p.assemblyFraction = af;

@@ -177,9 +177,15 @@ Reply documentSave(State& s, Params& p) {
     return coreError(Errc::InvalidArgument, "the document has no file yet: give a path");
   }
   const std::filesystem::path path = given ? std::filesystem::path(*given) : *s.path;
-  SLE_CHECK(s.document().save(path));
+  SLE_TRY(const app::SaveReport report, s.document().save(path));
   s.path = path;
-  return Json{{"revision", s.revision()}, {"path", path.string()}};
+  // how each problem whose solve runs (or stood at a save point) was
+  // written, for the words of whoever saved
+  Json solving = Json::array();
+  for (const app::SavedSolve& saved : report.solving) {
+    solving.push_back(savedSolveJson(saved));
+  }
+  return Json{{"revision", s.revision()}, {"path", path.string()}, {"solving", std::move(solving)}};
 }
 
 Reply documentSaveBytes(State& s, Params& p) {

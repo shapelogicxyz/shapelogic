@@ -30,6 +30,7 @@
 #include <mutex>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace sl;
@@ -350,6 +351,132 @@ TEST_CASE("take-apart pool: destroyed without finish(), it drops what is left",
   pool.close();
   CHECK(back == atClose);
   CHECK(back <= 50);
+}
+
+// How long a pool would take to finish what it has been handed (the drain
+// a solve's save point waits for), worked out from made-up times: a pool
+// scripted by its TakeApartTimes. New (docs/PLAN_REVIEW/
+// SLIDE-RESUME-PAUSE-PLAN.md, step 4.8).
+TEST_CASE("take-apart pool: the drain estimate of a scripted pool", "[solve][save]") {
+  constexpr std::uint64_t kMs = 1'000'000;
+  TakeApartTimes t;
+  t.workers = 4;
+  t.finished = 4;
+  t.finishedNs = 4 * 1000 * kMs;
+  t.runningMs = {200};
+  // fewer than five finished: their mean is not trusted
+  CHECK_FALSE(drainEstimateMs(t).has_value());
+  t.finished = kTimedTakeAparts;
+  t.finishedNs = 5 * 1000 * kMs;
+  // a mean of 1 s: the longest rest of the take-aparts under way
+  t.runningMs = {200, 900, 1500};
+  CHECK(drainEstimateMs(t) == 800);
+  // one past the mean is due now, never below nothing
+  t.runningMs = {5000};
+  CHECK(drainEstimateMs(t) == 0);
+  // nothing under way or waiting: there at once
+  t.runningMs = {};
+  CHECK(drainEstimateMs(t) == 0);
+  // those waiting go to the first worker free: two workers, one free at
+  // 600 ms and one now; three waiting end at 1000, 1600 and 2000 ms
+  t.workers = 2;
+  t.runningMs = {400};
+  t.waiting = 3;
+  CHECK(drainEstimateMs(t) == 2000);
+  // on one worker they follow each other
+  t.workers = 1;
+  t.runningMs = {};
+  t.waiting = 3;
+  CHECK(drainEstimateMs(t) == 3000);
+  // as many take-aparts under way as told, whatever the workers say
+  t.workers = 1;
+  t.runningMs = {100, 300};
+  t.waiting = 0;
+  CHECK(drainEstimateMs(t) == 900);
+  t.workers = 0;
+  t.runningMs = {};
+  t.waiting = 2;
+  CHECK(drainEstimateMs(t) == 2000);
+  // take-aparts of microseconds: about nothing
+  t.workers = 4;
+  t.finishedNs = 5 * 3000;
+  t.runningMs = {0, 0};
+  t.waiting = 200;
+  CHECK(drainEstimateMs(t) == 0);
+}
+
+// A pool's own times: each take-apart that ran to its end counted once, with
+// the time it took (the time its result came back with), a stopped one not;
+// read from another thread while the workers take apart (ThreadSanitizer),
+// they only grow, and nothing is left once the pool is through.
+TEST_CASE("take-apart pool: its times, as the workers take apart and once through",
+          "[solve][save][parallel]") {
+  Puzzle puzzle = test::loadFixture("SolidSixPieceBurrs.xmpuzzle");
+  puzzle.getProblem(0).removeAllSolutions();
+  const std::vector<Assembly> all = allAssemblies(puzzle);
+  REQUIRE(all.size() > 500);
+
+  for (const std::size_t stopAfter : {std::size_t{0}, std::size_t{150}}) {
+    INFO((stopAfter == 0 ? "to the end" : "stopped part way"));
+    std::mutex mutex;
+    std::uint64_t ran = 0;
+    std::uint64_t ranNs = 0;
+    std::size_t back = 0;
+    StopSource stop;
+    TakeApartPoolOptions options;
+    options.workers = 3;
+    options.ordered = false;
+    TakeApartPool pool(
+        puzzle, puzzle.getProblem(0), options,
+        [&](TakeApartTask& task, TakeApartResult& r) {
+          const std::lock_guard<std::mutex> lock(mutex);
+          if (!r.stopped) {
+            ran++;
+            ranNs += task.takeApartNs;
+          }
+          if (++back == stopAfter) {
+            stop.request(StopKind::Pause);
+          }
+        },
+        stop.token());
+    std::atomic<bool> over{false};
+    std::atomic<unsigned int> bad{0};
+    std::thread reader([&] {
+      std::uint64_t last = 0;
+      while (!over.load()) {
+        const TakeApartTimes t = pool.times();
+        if (t.finished < last || t.workers != 3 || t.runningMs.size() > 3 ||
+            t.finished + t.waiting + t.runningMs.size() > pool.submitted() + 3) {
+          bad++;
+        }
+        last = t.finished;
+        (void)drainEstimateMs(t);
+        std::this_thread::yield();
+      }
+    });
+    for (const Assembly& a : all) {
+      pool.submit(a);
+    }
+    pool.finish();
+    over.store(true);
+    reader.join();
+    CHECK(bad.load() == 0);
+    const TakeApartTimes t = pool.times();
+    CHECK(t.finished == ran);
+    CHECK(t.finishedNs == ranNs);
+    CHECK(t.runningMs.empty());
+    CHECK(t.waiting == 0);
+    if (stopAfter == 0) {
+      CHECK(ran == all.size());
+      CHECK(ranNs > 0);
+      // through: there at once
+      CHECK(drainEstimateMs(t) == 0);
+    } else {
+      // every result before the stop ran to its end
+      CHECK(ran >= stopAfter);
+      CHECK(ran < all.size());
+    }
+  }
 }
 
 // The fast analysis closes its matrix and makes its bit masks with vector

@@ -1116,6 +1116,56 @@ std::ptrdiff_t indexOf(const std::vector<Json>& ms, F&& f) {
   return it == ms.end() ? -1 : it - ms.begin();
 }
 
+// document.save between the polls of an assembly solve
+// (docs/PLAN_REVIEW/SLIDE-RESUME-PAUSE-PLAN.md, steps 4.5 and 4.8): taken,
+// the run going on, with how the running problem was written; every
+// progress tells how long a save point would take, null or not below 0;
+// with no run, nothing to tell.
+TEST_CASE("engine: document.save while a solve runs, and the save point's estimate",
+          "[engine][save][parallel]") {
+  const ScratchDir scratch("engine_save_running");
+  Harness h;
+  h.result("document.new", {{"grid", "bricks"}});
+  const std::string p = dominoBox(h, 2, 4, 4);
+  h.result("solve.start", {{"problem", p}, {"options", {{"disassemble", true}, {"threads", 2}}}});
+  const Json saved = h.result("document.save", {{"path", (scratch.path() / "a.xmpuzzle").string()}});
+  REQUIRE(saved["solving"].size() == 1);
+  const Json& s = saved["solving"][0];
+  CHECK(s["problem"] == p);
+  // a fresh Solve before its first save point: the problem as before Solve
+  CHECK(s["kind"] == "left");
+  CHECK(s["move"].is_null());
+  CHECK(s["why"] != "overran");
+  CHECK_FALSE(h.result("document.saveBytes")["data"].get<std::string>().empty());
+
+  bool finished = false;
+  unsigned int progress = 0;
+  for (int i = 0; i < 20000 && !finished; i++) {
+    h.out.str("");
+    h.engine.poll();
+    for (const Json& m : parse(h.out.str()).messages) {
+      finished = finished || (m["method"] == "solve.state" && m["params"]["state"] == "finished");
+      if (m["method"] == "solve.progress") {
+        const Json& g = m["params"]["progress"];
+        REQUIRE(g.contains("savePointMs"));
+        CHECK((g["savePointMs"].is_null() || g["savePointMs"].get<std::int64_t>() >= 0));
+        progress++;
+      }
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  while (h.engine.busy()) {
+    h.engine.poll();
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  REQUIRE(finished);
+  CHECK(progress > 0);
+  CHECK(h.result("solve.status", {{"problem", p}})["progress"]["savePointMs"].is_null());
+  // no run: written as it is, nothing to tell
+  CHECK(h.result("document.save", {{"path", (scratch.path() / "b.xmpuzzle").string()}})["solving"]
+            .empty());
+}
+
 TEST_CASE("engine: a run that ends inside a poll is told before the revision of its end",
           "[engine][parallel]") {
   Harness h;

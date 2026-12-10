@@ -945,6 +945,73 @@ export interface PlayState {
 }
 
 /**
+ * How document.save wrote a problem whose solve was running, or stood paused at the save point
+ * asked for: from the solve's save copy, taken while the run went on, never by pausing or stopping
+ * it. For the words of whoever saved. The document stays unsaved while such a run goes on (the
+ * file is behind it at once; document.changes says what the file holds of the solve), but for kind
+ * now.
+ */
+export interface SavedSolve {
+  problem: ProblemId;
+  /**
+   * What the file holds of the solve. move: a sliding run that searches its starts, the solve as
+   * it stands with its search as of the last move it finished (move): the assembler's position,
+   * the starts still to search (the one under search first), the solutions, counts and moves'
+   * times so far; the search goes on, and saves itself in its folder at the end of the move under
+   * way, so that the folder holds it at least as far as the file says; the file opened later
+   * carries the search on from wherever its folder has got to. now: no run was active, the solve
+   * having paused at the save point asked for (solve.savePoint) and for nothing else: written as
+   * it stands, nothing behind (solve.continue then carries it on). savePoint: the solve as at its
+   * last pause or save point, where this run began: what the run has found since is not in the
+   * file. beforeRun: a stacking run, the problem as before the run; its search is the one in its
+   * folder (panexFolder), which a solve.continue of the file carries on while the folder is there.
+   * left: without the solve, the problem as it was before this Solve (with the results of an
+   * earlier solve where Solve had not dropped them yet), the run having no save point behind it
+   * yet, or being aborted; never a state solving without its position.
+   */
+  kind: 'move' | 'now' | 'savePoint' | 'beforeRun' | 'left';
+  /**
+   * Kind move: the last move the search under way had finished (0: none yet). Null while that
+   * search takes its saved search up (the file then holds the solve as the searches before it left
+   * it), and for the other kinds.
+   * @minimum 0
+   */
+  move: number | null;
+  /**
+   * How long the run had been going, in milliseconds: for savePoint, beforeRun and left, how old
+   * what the file holds of the solve is; for move, the run's time, which the file's time used
+   * counts; 0 for now.
+   * @minimum 0
+   */
+  ageMs: number;
+  /**
+   * The assemblies the problem written counts (0 where it does not know).
+   * @minimum 0
+   */
+  assemblies: number;
+  /**
+   * The solutions it counts (0 where it does not know).
+   * @minimum 0
+   */
+  solutions: number;
+  /**
+   * The solutions in its list.
+   * @minimum 0
+   */
+  saved: number;
+  /**
+   * Kind savePoint or left of an assembly run (classic, Crowell): why the file holds no save point
+   * taken for the save, from the estimate the run's progress tells (savePointMs) as the copy was
+   * taken. long: a save point would have taken 3 minutes or more; unknown: how long one would take
+   * is not known yet (fewer than 5 take-aparts finished in the run); overran: one was asked for
+   * (solve.savePoint) and is not reached yet; preparing: the run has not begun to search. Null for
+   * the other kinds and for sliding and stacking runs, for a run that is stopping, and where a
+   * save point would have taken under 3 minutes and none was asked for.
+   */
+  why: 'long' | 'unknown' | 'overran' | 'preparing' | null;
+}
+
+/**
  * The result of a mutating call: the revision after it (unchanged when the call changed nothing).
  */
 export interface Changed {
@@ -2583,6 +2650,20 @@ export interface SolveProgress {
   /** @minimum 0 */
   disasmWorkers: number;
   /**
+   * An assembly run (classic, Crowell) assembling or taking apart: about how long a save point
+   * asked now (solve.savePoint) would take to be reached, in milliseconds. The assembly search
+   * stops at once and what it handed over is taken apart, the take-aparts under way and those
+   * waiting: each at the mean time of the take-aparts finished in this run, less the time it has
+   * run (never below 0), on the run's take-apart workers. 0 with none under way or waiting, and
+   * for a run that takes nothing apart. Null while fewer than 5 take-aparts have finished in the
+   * run, while it prepares or is stopping, on sliding and stacking runs, and with no run active.
+   * An estimate, not a bound: a take-apart can run far past the mean. A save writes an assembly
+   * solve as it stands only through a brief save point, under 3 minutes (document.save's
+   * SavedSolve.why says long otherwise).
+   * @minimum 0
+   */
+  savePointMs: number | null;
+  /**
    * The whole solve, 0 to 1; never goes back during a run. A sliding puzzle's counts its starts
    * searched through: a start still searched, or left for solve.continue by a pause, is not done.
    */
@@ -3368,7 +3449,15 @@ export interface Methods {
   };
   /**
    * Saves (gzip, as the original) to the path given, or to the document's path; the document is
-   * clean afterwards. Refused while a solve runs: save at a save point (solve.savePoint). The
+   * clean afterwards, but while a solve the file is behind runs. Never pauses, stops or waits for
+   * a solve: each problem whose solve runs is written from its save copy, taken as the run goes
+   * on, and `solving` says how (SavedSolve: a sliding search as of its last finished move, which
+   * then saves itself in its folder at the end of the move under way; an assembly solve as at its
+   * last pause or save point; a stacking problem as before its run; or the problem as before
+   * Solve). An assembly solve is saved as it stands by a brief save point first: solve.savePoint
+   * while progress.savePointMs is under 3 minutes, document.save once the run says atSavePoint
+   * (kind now), then solve.continue. Refused (invalid_state) while solutions are taken apart
+   * afterwards (solution.analyse), the tray's placements are tried or its other tilts. The
    * problems' games are the live ones (document.setPlayState), which are the file's from then on
    * (playUnsaved false).
    * (document.json)
@@ -3381,13 +3470,21 @@ export interface Methods {
     result: {
       revision: Revision;
       path: string;
+      /**
+       * Each problem written from its solve's save copy, in list order: those whose solve was
+       * running, and those paused at the save point asked for (kind now). Empty when no solve ran.
+       */
+      solving: SavedSolve[];
     };
     errors: 'invalid_state' | 'io_error' | 'invalid_argument';
   };
   /**
    * The file's bytes as plain XML, base64, without marking the document clean, with the problems'
-   * live games (document.setPlayState). document.openBytes takes them (or gzip-compressed bytes,
-   * as a .xmpuzzle file is).
+   * live games (document.setPlayState): what document.save would write now, a problem whose solve
+   * runs as its save copy has it (never by pausing the run; a sliding search so written saves
+   * itself at the end of its move, as after document.save), refused (invalid_state) as
+   * document.save is. document.openBytes takes them (or gzip-compressed bytes, as a .xmpuzzle file
+   * is).
    * (document.json)
    */
   'document.saveBytes': {
@@ -3405,9 +3502,12 @@ export interface Methods {
    * temporary file beside it, synced and renamed over it); the document is not marked clean.
    * document.open with `as` and `dirty` reopens it. `revision` is the revision the caller last
    * saw: when it is not of the open document (another was opened since, or a new engine runs after
-   * a crash), the copy would hold another puzzle and is refused (invalid_state). Refused while a
-   * solve runs, as saveBytes: write it at a save point. `base` goes with the copy: document.open
-   * with it lists the changes as they were.
+   * a crash), the copy would hold another puzzle and is refused (invalid_state). Written while
+   * solves run, as saveBytes is: each problem whose solve runs as its save copy has it, never by
+   * pausing the run (a sliding search so written saves itself at the end of the move under way, so
+   * that its folder holds it at least as far as the copy says); refused (invalid_state) as
+   * document.save is. `base` goes with the copy: document.open with it lists the changes as they
+   * were.
    * (document.json)
    */
   'document.saveRescue': {
@@ -5908,17 +6008,19 @@ export interface Methods {
     errors: 'not_found' | 'invalid_state';
   };
   /**
-   * Asks the assembly search alone to pause where the solve can be saved; the take-aparts under
-   * way finish, then 'paused'. A sliding solve's search stops at the end of the level it is on,
-   * saved in its folder (the engine's slideFolder): no level is cut short, and each run that stops
-   * here is at least a level further, so saving a long search again and again cannot hold it in
-   * place (solve.pause cuts the level under way short, to be searched again, unless only its last
-   * merge is left). That can take as long as a level does. The autosave: when the run's last
-   * progress has atSavePoint, save, then solve.continue. The user's own wait for the level's end
-   * is solve.pauseAtLevelEnd beside it, which stops the search at the same point but can be taken
-   * back and ends with pausedAtLevelEnd, never atSavePoint: a run paused there with a save point
-   * asked as well is not the autosave's to carry on. Refused (unsupported) on a stacking solve,
-   * which the original never autosaved: its search saves itself as it runs
+   * Asks the assembly search alone to pause where the solve can be saved; what it has handed over
+   * is taken apart (the take-aparts under way and those waiting), then 'paused'. How long that
+   * would take an assembly run now: progress.savePointMs. A sliding solve's search stops at the
+   * end of the level it is on, saved in its folder (the engine's slideFolder): no level is cut
+   * short, and each run that stops here is at least a level further, so saving a long search again
+   * and again cannot hold it in place (solve.pause cuts the level under way short, to be searched
+   * again, unless only its last merge is left). That can take as long as a level does. The
+   * autosave, and a save that writes an assembly solve as it stands (document.save): when the
+   * run's last progress has atSavePoint, save, then solve.continue. The user's own wait for the
+   * level's end is solve.pauseAtLevelEnd beside it, which stops the search at the same point but
+   * can be taken back and ends with pausedAtLevelEnd, never atSavePoint: a run paused there with a
+   * save point asked as well is not the autosave's to carry on. Refused (unsupported) on a
+   * stacking solve, which the original never autosaved: its search saves itself as it runs
    * (StackingOptions.autosave: a minute in, then each save at least 50 times the last one's time
    * after it) and when it stops.
    * (solve.json)

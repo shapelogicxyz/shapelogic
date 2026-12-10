@@ -8,8 +8,14 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <memory>
 #include <optional>
 #include <utility>
+#include <vector>
 
 namespace sl {
 
@@ -207,6 +213,9 @@ void TakeApartPool::workerLoop(Disassembler& disassembler) {
   std::vector<Done> results;
   std::size_t finished = 0;
   double batchNs = 0;
+  // of those, the take-aparts that ran to their end, and their time
+  std::uint64_t timed = 0;
+  std::uint64_t timedNs = 0;
 
   std::unique_lock<std::mutex> lock(mutex_);
   for (;;) {
@@ -214,6 +223,10 @@ void TakeApartPool::workerLoop(Disassembler& disassembler) {
       working_--;
       const double each = batchNs / static_cast<double>(finished);
       jobNs_ = jobNs_ >= 1e9 ? each : 0.75 * jobNs_ + 0.25 * each;
+      finished_ += timed;
+      finishedNs_ += timedNs;
+      timed = 0;
+      timedNs = 0;
       if (options_.ordered) {
         // its results wait for the ones before them
         for (Done& d : results) {
@@ -301,6 +314,10 @@ void TakeApartPool::workerLoop(Disassembler& disassembler) {
           at = now;
           t.task.takeApartNs = static_cast<std::uint64_t>(ns);
           batchNs += static_cast<double>(ns);
+          if (!r.stopped) {
+            timed++;
+            timedNs += t.task.takeApartNs;
+          }
         }
         if (options_.ordered) {
           results.push_back(Done{t.seq, std::move(t.task), std::move(r)});
@@ -394,6 +411,50 @@ std::uint64_t TakeApartPool::submitted() const {
 std::uint64_t TakeApartPool::delivered() const {
   const std::lock_guard<std::mutex> lock(mutex_);
   return delivered_;
+}
+
+TakeApartTimes TakeApartPool::times() const {
+  TakeApartTimes t;
+  t.workers = workers();
+  for (const std::unique_ptr<Disassembler>& d : disassemblers_) {
+    const DisassemblyProgress p = d->progress();
+    if (p.active) {
+      t.runningMs.push_back(p.elapsedMs);
+    }
+  }
+  const std::lock_guard<std::mutex> lock(mutex_);
+  t.finished = finished_;
+  t.finishedNs = finishedNs_;
+  // Handed over and not handed on: under way, waiting, or taken apart in a
+  // worker's batch not handed in yet (a batch of small ones: what that
+  // counts too many costs next to nothing).
+  const std::uint64_t open = nextSeq_ - delivered_;
+  t.waiting = open - std::min<std::uint64_t>(open, t.runningMs.size());
+  return t;
+}
+
+std::optional<std::uint64_t> drainEstimateMs(const TakeApartTimes& times) {
+  if (times.finished < kTimedTakeAparts) {
+    return std::nullopt;
+  }
+  const double mean =
+      static_cast<double>(times.finishedNs) / static_cast<double>(times.finished) / 1e6;
+  // when each worker is free: those taking apart once the mean is up, the
+  // others now; each waiting take-apart goes to the first one free
+  const std::size_t workers =
+      std::max({std::size_t{times.workers}, times.runningMs.size(), std::size_t{1}});
+  std::vector<double> free(workers, 0.0);
+  for (std::size_t i = 0; i < times.runningMs.size(); i++) {
+    free[i] = std::max(mean - static_cast<double>(times.runningMs[i]), 0.0);
+  }
+  std::make_heap(free.begin(), free.end(), std::greater<>());
+  for (std::uint64_t i = 0; i < times.waiting; i++) {
+    std::pop_heap(free.begin(), free.end(), std::greater<>());
+    free.back() += mean;
+    std::push_heap(free.begin(), free.end(), std::greater<>());
+  }
+  const double last = *std::max_element(free.begin(), free.end());
+  return static_cast<std::uint64_t>(std::llround(last));
 }
 
 }  // namespace sl
