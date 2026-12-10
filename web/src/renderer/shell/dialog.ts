@@ -327,6 +327,8 @@ function textHtml(text: string, buttons: readonly DialogButton[]): string {
  * A question with buttons; resolves with the key of the one pressed, or
  * null. With VIEW_LOGS among them, its hint is said below the text. Buttons
  * with a description are listed as rows below the text (choiceRowsHtml).
+ * `foot`: HTML at the left of the bar, already escaped (a link that opens
+ * help over the question, which stays unanswered).
  */
 export function askChoice(
   id: string,
@@ -334,6 +336,7 @@ export function askChoice(
   text: string,
   buttons: readonly DialogButton[],
   modalOnly = false,
+  foot?: string,
 ): Promise<string | null> {
   return openDialog({
     id,
@@ -341,6 +344,7 @@ export function askChoice(
     body: textHtml(text, buttons),
     buttons,
     modalOnly,
+    ...(foot === undefined ? {} : { foot }),
   });
 }
 

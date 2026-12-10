@@ -30,6 +30,7 @@ import { noteWithAdvice } from './carry-text.ts';
 import type { ResumeAdvice } from './carry-text.ts';
 import type { OffloadPlace, SlideDiskStop } from './offload-offer.ts';
 import { noteIsTrouble } from './problem-note.ts';
+import { searchHelpLinkHtml } from './search-help.ts';
 import { offersRelaxed, searchTypeText } from './search-type.ts';
 import type { SearchType } from './search-type.ts';
 import { freeDiskOptions, withRelaxed, withStorage } from './settings.ts';
@@ -571,7 +572,15 @@ export class RunQuestions {
         b.default = true;
       }
     }
-    const k = await askChoice('searchType', 'Choose Search Type', searchTypeText(board), buttons);
+    // About the Search Types opens over the question, which stays open
+    const k = await askChoice(
+      'searchType',
+      'Choose Search Type',
+      searchTypeText(board),
+      buttons,
+      false,
+      searchHelpLinkHtml(),
+    );
     return k === 'full' || k === 'optimized' || k === 'relaxed' ? k : null;
   }
 

@@ -18,6 +18,7 @@ import { entitiesStatus, EntitiesWorkspace } from '../entities/workspace.ts';
 import { PlayWorkspace } from '../play/workspace.ts';
 import { PuzzleWorkspace } from '../puzzle/workspace.ts';
 import { CacheLinker } from '../solver/cache-links.ts';
+import { installSearchHelp } from '../solver/search-help.ts';
 import { openToShapes } from '../solver/to-shapes.ts';
 import { SolverWorkspace } from '../solver/workspace.ts';
 import type { FileExport } from '../export/exports.ts';
@@ -169,6 +170,7 @@ export function startApp(saved: StoredState = {}): {
   installTheme();
   installPopover();
   installDialogs();
+  installSearchHelp();
   // a failed write Windows may have blocked: a message with the hint (cleanup item 2.5)
   setHintTeller((text) => {
     tell(text, true);

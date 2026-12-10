@@ -362,8 +362,9 @@ export const SITE_ORIGIN = 'https://shapelogic.xyz';
 
 /**
  * The links of the Help menu, the research page on tilted trays (the Tilt
- * & tolerance section's link), and the guide's page on an engine that does
- * not start (the engine's dialog): a page of the site by its path, or an
+ * & tolerance section's link), the guide's page on an engine that does
+ * not start (the engine's dialog) and its section on the sliding search
+ * types (About the Search Types): a page of the site by its path, or an
  * address elsewhere. The renderer names a link, never a URL; the main
  * process opens only these (shell.openExternal), and the demo opens its
  * own site's (cleanup item 12.3: the table was written in four places).
@@ -380,6 +381,8 @@ export const HELP_URLS = {
   tilted: '/research/tilted-square-geometry.html',
   // the engine's dialog when it cannot start (cleanup item 2.9)
   troubleshooting: '/docs/windows-troubleshooting/',
+  // About the Search Types' link: the sliding page's choice of a search
+  searchTypes: '/docs/puzzle-types/sliding/#which-search-to-use',
 } as const satisfies Record<string, string>;
 
 /** A help link's name. */

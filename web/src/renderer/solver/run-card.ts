@@ -65,6 +65,7 @@ import {
 } from './settings.ts';
 import type { BoxName, SearchOptions } from './settings.ts';
 import { problemNote } from './problem-note.ts';
+import { SEARCH_HELP_LINK, searchHelpShown } from './search-help-text.ts';
 import { tiltsIdleText, tiltsRunText } from '../state/other-tilts.ts';
 import { activity, counts, details, savingFor, shortCount } from './run-text.ts';
 import type { FinishedSolve } from './problem-note.ts';
@@ -353,6 +354,13 @@ export class RunCard {
     setHtml(
       byId('slvOptHead'),
       `<span class="gi">${ic('gear', 16)}</span><div><b>Search Options</b><span class="d">Additional options for searching and filtering results</span>${folded}</div><span class="sp"></span><span id="slvOptTog" style="${ws.optOpen ? '' : 'transform:rotate(-90deg)'}">${ic('chevD', 16)}</span>`,
+    );
+    // About the Search Types (search-help.ts opens it), under the card, folded or not
+    setHtml(
+      byId('slvHelp'),
+      searchHelpShown(kindOf(ws.family, ws.tilted))
+        ? `<button type="button" class="slv-helplink" data-search-help title="${esc(SEARCH_HELP_LINK.tip)}">${ic('info', 14)}<span>${esc(SEARCH_HELP_LINK.label)}</span></button>`
+        : '',
     );
     const opts = byId('slvOpts');
     opts.style.display = ws.optOpen ? '' : 'none';
