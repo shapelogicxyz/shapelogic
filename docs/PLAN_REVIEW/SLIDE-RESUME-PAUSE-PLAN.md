@@ -1049,7 +1049,7 @@ Precision is "about": the page rounds as `counterText` does
 - [x] Stage 2: engine and API — Opus 5.5, high (2.1, 2.2), medium (2.3) (done 2026-12-09)
 - [x] Audit A: stages 1 and 2 — Fable 5.2, a fresh agent, high (done 2026-12-09: go with fixes, fixed)
 - [x] Stage 3: the Pause question in the app (web) — Opus 5.5, medium (3.1), high (3.2 to 3.5) (done 2026-12-09)
-- [ ] Stage 4: Save never pauses a solve (core, engine, web) — Fable 5.2 xhigh (4.1, 4.2, 4.4), Opus 5.5 xhigh (4.3, 4.8), high (4.5 to 4.7)
+- [x] Stage 4: Save never pauses a solve (core, engine, web) — Fable 5.2 xhigh (4.1, 4.2, 4.4), Opus 5.5 xhigh (4.3, 4.5 with 4.8, 4.6 with 4.8), high (4.7) (done 2026-12-09)
 - [ ] Audit S: stage 4 — Fable 5.2, a fresh agent, xhigh
 - [ ] Stage 5: Close Now or at the End of the Move; quit; the long-search switch (web, main process) — Opus 5.5, high (5.1, 5.4), xhigh (5.2, 5.3, 5.5)
 - [ ] Stage 6: the CLI — Opus 5.5, high
@@ -1728,6 +1728,80 @@ regress --tier sliding`, `--tier all` (and `--solver classic`, `crowell`,
 specs above, five runs each.
 
 **Commit messages.** `Solve sessions: a copy of a running problem for a save` (4.1, 4.2, 4.4), `Document: save while solves run` (4.3), `Engine: document.save while solving, and how long a save point would take` (4.5, 4.8's engine part), `Solver: Save and Save As never pause a solve; an assembly solve saved at a brief save point` (4.6, 4.7, 4.8's app part).
+
+Done (2026-12-09), in six commits (4.1 and 4.4 5aa084b, 4.2 983c6d9,
+4.3 471cc09, 4.5 and 4.8's engine part 2a8def4, 4.6 and 4.8's app part
+46e5e5a, 4.7 0c52bfd; 4.7 was committed apart from 4.6, so 46e5e5a
+leaves the old Save flow's five e2e tests failing until 0c52bfd):
+
+- **4.1, 4.4** `SolveSession::saveCopy()` (`SaveCopy`: kind None, Now,
+  Move, SavePoint, BeforeRun or Left; the problem, null for None and
+  Now; the move, age, counts, `why`), from a record made at each launch
+  and, for a sliding run searching its waiting starts, the solve as it
+  stands; solutions copied about 4 MiB per hold of the results lock. A
+  fresh Solve's Left keeps the earlier results until the run's thread
+  ends (accepted: the memory of both during the run). `saveSoon()` sets
+  a flag the autosave takes by one exchange, never a stop.
+- **4.2** A sliding run stops the assembly search at each start and
+  searches it on the run's thread, so its copy is Move from the first
+  start of a fresh Solve. That assembly search is the plain one on one
+  thread (a stopped split search grew with the starts: 12.7 s against
+  0.76 s on 16,559 starts), which fixes the order of starts across
+  thread counts: multi-start with a limit gives the one-thread answer
+  at any thread count (a visible change). Speed 0.99 and 1.00 on
+  slide_fuzz_03 and 11 at 10 threads; files saved at one thread
+  identical to the earlier build's on 37 fixtures.
+- **4.3** `Document::save`, `saveBytes` and the new `writeBytes` (which
+  `document.saveRescue` uses) write beside live runs, refused only by a
+  background job. Each running problem is written from its copy through
+  `io::PuzzleWrite`, never read live; the 0057 base is of what was
+  written; `was` histories and games of running problems go in once the
+  runs end (`catchUpSaved`); the document stays dirty while a run the
+  file is behind is active, and the list's running line says what the
+  file holds (`RunInFile`).
+- **4.5, 4.8 (engine)** `document.save` answers `solving` (`SavedSolve`
+  per problem; `why` long, unknown, overran or preparing on an assembly
+  run's savePoint or left copy). `SolveProgress.savePointMs` from the
+  take-apart pool: null before five have finished, while preparing,
+  after a stop, and on sliding and stacking runs. A save point drains the
+  waiting take-aparts as well as those under way (this plan's "the
+  queued ones are written as pending" was wrong), so the estimate places
+  the waiting ones on the workers. `kBriefSavePointMs` (180 s) is in
+  core and `why` comes from the same estimate. Rescue writes still ask
+  `saveSoon` (requests coalesce, one save per level end).
+- **4.6, 4.8 (app)** Save and Save As go through `Autosave.saveFile`:
+  an assembly run through the brief save point (3 minutes before and as
+  the cap; the page parameter `briefSavePoint`, from
+  `SHAPELOGIC_BRIEF_SAVE_POINT_SECONDS` in unpackaged builds, lowers
+  both), the overrun fallback, Abort and Pause win, one stop serving the
+  journal and Save. The journal writes sliding and stacking solves from
+  their copy without pausing, assembly solves at save points. The flash
+  (6 s) and the status bar's tooltip from `save-text.ts`; `savedForGood`
+  is stage 5's hook for the close question. Stage 3's hold and release
+  are gone.
+- **4.7** The C++ gaps (a sliding run saved at three moves, each file
+  the paused solve's file at that move; an assembly run saved at three
+  save points, both solvers, multisets); the old flow's e2e tests
+  rewritten or moved to assembly runs; `solve-save.e2e.ts` (5 tests) and
+  `brief-save-point.test.ts` (6, the overrun among them, checked to fail
+  with the overrun line removed).
+
+Runs, by the steps: `[save]` 27 cases 27 s (ASan and TSan on each
+step's cases, no reports); `[pause]` 43, 56 s; the quick sliding cases;
+`just test` 31/31 (twice in 4.1, 4.2 and 4.3); the contract suite; `just
+regress` sliding 25/25, `--threads 1` 34/34, all tiers 31/31 (also one
+thread and classic), crowell 30/30, stacking 40/40, panex 11/11;
+`regress-text` 134/134; `just check` clean on every changed file; `just
+app-check`; `just app-test` 1268; `solve-save.e2e.ts` x5,
+`sliding.e2e.ts` 19, `files.e2e.ts` 19, `slide-pause`, `solver`,
+`stacking`, `play`, `windows`, `keymap`. Not covered: the overrun end
+to end (no fixture outlasts the estimate it was judged by; unit-covered);
+Windows and Emscripten not built. Open, for Audit S and stage 5: a Save
+just after Continue may see `why` unknown and skip the brief save point;
+the stacking line can say the search is kept in the cache folder before
+the Panex autosave's first save; the unsaved-changes question is still
+asked on close with a run going and nothing saved since (stage 5); the
+lowered test bound reads "longer than 0 seconds".
 
 ## Audit S: stage 4
 
