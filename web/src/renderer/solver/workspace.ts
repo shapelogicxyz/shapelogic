@@ -68,6 +68,7 @@ import { LivePreview } from './live-preview.ts';
 import { askMoveEnd, askPending, closeMoveEndQuestion } from './move-end-question.ts';
 import {
   askAfterParam,
+  closeSolves,
   moveEndSolve,
   pausedFlash,
   pauseStep,
@@ -88,6 +89,7 @@ import type { LongChoice, LongSearchRun } from './long-search.ts';
 import { SolutionPager } from './pager.ts';
 import type { SortKey } from './pager.ts';
 import { Player } from './player.ts';
+import { problemSubject } from './save-text.ts';
 import type { SlideHalf, SlidePhase } from './performance.ts';
 import type { SlideStorage } from './performance.ts';
 import { RunCard } from './run-card.ts';
@@ -226,10 +228,11 @@ export class SolverWorkspace {
   /** The problem whose long search's notice is being made or is open, or null. */
   private longFor: string | null = null;
   /**
-   * The work Pause asks before throwing away (move-end-text.ts: a minute,
-   * or the page's `pauseAskAfter` parameter, for the e2e tests).
+   * The work Pause asks before throwing away, and the closes' question
+   * judges a move worth waiting for by (move-end-text.ts: a minute, or the
+   * page's `pauseAskAfter` parameter, for the e2e tests).
    */
-  private readonly askAfterMs = askAfterParam(window.location.search);
+  readonly askAfterMs = askAfterParam(window.location.search);
   /** The pause at the end of the move this page last asked for or took back, by problem (`pauseWaiting`). */
   private readonly pauseWishes = new Map<string, PauseWish>();
   /** The problem the Pause question is open for, or null: closed when its run ends. */
@@ -2060,6 +2063,78 @@ export class SolverWorkspace {
       r?.progress?.stage !== 'stopping' &&
       !this.isAborting(problem)
     );
+  }
+
+  /**
+   * The problems whose run is under way: as the journal counts them
+   * (launched, or an active state told), or active in the snapshot where
+   * no event has told otherwise (a page that met the runs going).
+   */
+  private runningProblems(): string[] {
+    const active = new Set(this.autosave.activeRuns());
+    return (this.store.snapshot?.problems ?? [])
+      .map((p) => p.id)
+      .filter((id) => active.has(id) || isActive(this.stateOf(id)));
+  }
+
+  /**
+   * The solves under way, as the close question reads them
+   * (move-end-text.ts, `closeSolves`): one per run, from its last progress.
+   */
+  runningSolves(): MoveEndSolve[] {
+    const problems = this.store.snapshot?.problems ?? [];
+    const runs = this.runningProblems().map((id) => {
+      const p = problems.find((x) => x.id === id);
+      return {
+        name: problemSubject(p?.name ?? '', p?.label ?? ''),
+        assembly: this.autosave.assemblyRun(id),
+        progress: this.solves.peek(id)?.progress ?? null,
+      };
+    });
+    return closeSolves(runs, this.family);
+  }
+
+  /**
+   * Pauses every run under way at once and waits for each to end and the
+   * snapshot to show it: a close's Save (shell/files.ts) then writes each
+   * solve paused where it stopped, as the engine's end would have paused
+   * it, rather than a copy behind the run (an assembly run's as at its
+   * last save point: Audit S, finding 5). The journal is held off carrying
+   * them on. A refusal other than a run already ended is thrown.
+   */
+  async pauseAll(): Promise<void> {
+    const gen = this.store.generation;
+    const runs = this.runningProblems();
+    if (runs.length === 0) {
+      return;
+    }
+    this.calling = true;
+    this.runCard.render();
+    try {
+      await Promise.all(
+        runs.map(async (problem) => {
+          this.autosave.hold(problem);
+          try {
+            await this.edits.track(this.store.engine.call('solve.pause', { problem }));
+          } catch (e) {
+            // ended meanwhile: nothing to pause (decision 0011: never retried)
+            if (!(e instanceof EngineError && e.errc === 'invalid_state')) {
+              throw e;
+            }
+          }
+        }),
+      );
+    } finally {
+      this.calling = false;
+      this.render();
+    }
+    let rev = -1;
+    for (const problem of runs) {
+      rev = Math.max(rev, await this.solves.whenEnded(problem));
+    }
+    if (gen === this.store.generation) {
+      await this.store.whenRevision(rev);
+    }
   }
 
   /** A problem's run as the Pause question reads it, from its last progress (null before the first). */

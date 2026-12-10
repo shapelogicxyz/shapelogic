@@ -15,6 +15,7 @@ import {
   ASK_AFTER_MS,
   askAfterParam,
   askWhen,
+  closeSolves,
   closingDoes,
   defaultChoice,
   fullQuestion,
@@ -141,7 +142,7 @@ describe('when to ask', () => {
     for (let mask = 1; mask < 1 << kinds.length; mask++) {
       const mix = kinds.filter((_, i) => (mask & (1 << i)) !== 0);
       const longOne = mix.some((s) => s.name === 'Problem 5');
-      for (const verb of ['close', 'quit'] as const) {
+      for (const verb of ['close', 'quit', 'replace'] as const) {
         expect(askWhen(verb, mix)).toBe(longOne ? 'full' : 'short');
         const q = moveEndQuestion(verb, mix);
         expect(q).not.toBeNull();
@@ -151,6 +152,7 @@ describe('when to ask', () => {
       }
     }
     expect(askWhen('close', [])).toBe('none');
+    expect(moveEndQuestion('replace', [])).toBeNull();
   });
 });
 
@@ -322,8 +324,10 @@ describe('the close and quit question', () => {
   it('words the short form per kind of solve', () => {
     const a = shortQuestion('close', [assembly('Problem 1')]);
     expect(a.title).toBe('A Solve Is Running');
+    // the position lives in the document alone: only a save (which pauses
+    // the run first) keeps it, and no promise of "losing no work" without one
     expect(a.paragraphs).toEqual([
-      'Problem 1 is solving (1,204 solutions so far). Closing pauses it where it stands, losing no work. Save the puzzle (asked next) to keep it: Continue carries it on when the file is opened again. Without saving, what it found since the last save is lost.',
+      'Problem 1 is solving (1,204 solutions so far). Closing pauses it where it stands. Save the puzzle (asked next) to keep it: it is paused first and saved where it stops, and Continue carries it on when the file is opened again. Without saving, what it has done since the last save is lost.',
     ]);
     expect(a.buttons.map((b) => [b.label, b.default === true])).toEqual([
       ['Close', false],
@@ -345,6 +349,101 @@ describe('the close and quit question', () => {
     const several = shortQuestion('close', [assembly(), shortMove()]);
     expect(several.title).toBe('Solves Are Running');
     expect(several.paragraphs).toHaveLength(3);
+    // the assembly solve named where it is not alone in what a save keeps
+    expect(several.paragraphs[2]).toBe(
+      'Save the puzzle (asked next) to keep them: they are paused first and saved where they stop, and Continue carries them on when the file is opened again. Without saving, what Problem 2 has done since the last save is lost.',
+    );
+    expect(text(shortQuestion('close', [assembly('Problem 1'), assembly()]))).toContain(
+      'Without saving, what they have done since the last save is lost.',
+    );
+    // two searches, and a stacking search, which needs no save
+    expect(text(shortQuestion('close', [shortMove(), shortMove('Problem 5')]))).toContain(
+      'Save the puzzle (asked next) so that the file carries the searches on.',
+    );
+    expect(shortQuestion('close', [stacking()]).paragraphs).toHaveLength(1);
+    expect(text(shortQuestion('close', [stacking()]))).not.toContain('Save the puzzle');
+    const mixed = shortQuestion('quit', [stacking(), assembly()]);
+    expect(mixed.paragraphs[2]).toContain('to keep it: it is paused first');
+    expect(mixed.paragraphs[2]).toContain('what Problem 2 has done since the last save is lost');
+  });
+
+  it('says what a save keeps of the assembly solves beside a long move', () => {
+    const q = fullQuestion('close', [sliding(), assembly()]);
+    expect(q.paragraphs[1]).toBe(
+      'Save the puzzle (asked next) to keep them: they are paused first and saved where they stop, and Continue carries them on when the file is opened again. Without saving, what Problem 2 has done since the last save is lost.',
+    );
+    // none of it without an assembly solve
+    expect(text(fullQuestion('close', [sliding(), stacking()]))).not.toContain('Save the puzzle');
+  });
+
+  it('words closing the puzzle for another (New, Open, Import)', () => {
+    const f = fullQuestion('replace', [sliding()]);
+    expect(f.title).toBe('Close the Puzzle Now or at the End of the Move?');
+    expect(f.paragraphs[0]).toBe(
+      'Problem 1 is solving, on move 179, which has run for 1 h 32 min. About 24 min of it is left, from how far it has got through the move.',
+    );
+    expect(f.paragraphs[1]).toBe(
+      'Close at End of Move waits until move 179 is done, then pauses the solve, saves it and then closes this puzzle.',
+    );
+    expect(f.paragraphs[2]).toBe(
+      'Close Now closes the puzzle at once. The 1 h 32 min of work on move 179 is thrown away and searched again at Continue; the 178 moves before it are kept.',
+    );
+    expect(f.buttons.map((b) => b.label)).toEqual(['Cancel', 'Close Now', 'Close at End of Move']);
+    expect(f.buttons[0]?.tip).toBe('Keep this puzzle open; the solve goes on');
+    expect(text(f)).not.toContain('window');
+    const s = shortQuestion('replace', [assembly('Problem 1')]);
+    expect(s.paragraphs[0]).toContain('Closing the puzzle pauses it where it stands.');
+    expect(s.buttons.map((b) => [b.label, b.default === true])).toEqual([
+      ['Close', false],
+      ['Cancel', true],
+    ]);
+    expect(s.buttons[0]?.tip).toBe('Pause the solves and close this puzzle');
+    expect(text(shortQuestion('replace', [shortMove()]))).toContain(
+      'Closing the puzzle pauses it on move 12;',
+    );
+    const p = pendingQuestion('replace', sliding());
+    expect(p.buttons.map((b) => b.label)).toEqual(['Don’t Close', 'Close Now', 'Keep Waiting']);
+    expect(text(p)).toContain('and closes the puzzle.');
+    expect(text(p)).toContain('Don’t Close takes the close back: the puzzle stays open');
+    expect(waitingLine('replace', sliding())).toMatch(/^Closing the puzzle when move 179 ends: /);
+  });
+
+  it('lists each run under way, an assembly run of a sliding puzzle as an assembly solve', () => {
+    const p = {
+      slideMove: move(),
+      slideCanWait: true,
+      slidePhase: null,
+      searchDepth: 178,
+      solutions: 3,
+    };
+    const [search, assemble, fresh] = closeSolves(
+      [
+        { name: 'Problem 1', assembly: false, progress: p },
+        { name: 'Problem 2', assembly: true, progress: { ...p, slideMove: null } },
+        { name: 'Problem 3', assembly: false, progress: null },
+      ],
+      'sliding',
+    );
+    expect(search).toEqual(sliding({}, { solutions: 3 }));
+    expect(assemble?.family).toBe('brick');
+    expect(closingDoes(assemble ?? assembly())).toBe('Closing pauses it where it stands.');
+    // launched, no progress yet: nothing of a move
+    expect(fresh).toEqual({
+      name: 'Problem 3',
+      family: 'sliding',
+      move: null,
+      canWait: false,
+      phase: null,
+      depth: 0,
+      solutions: 0,
+    });
+    // a brick puzzle's and a stacking puzzle's keep their family
+    expect(closeSolves([{ name: 'P', assembly: true, progress: null }], 'brick')[0]?.family).toBe(
+      'brick',
+    );
+    expect(
+      closeSolves([{ name: 'P', assembly: false, progress: null }], 'stacking')[0]?.family,
+    ).toBe('stacking');
   });
 });
 

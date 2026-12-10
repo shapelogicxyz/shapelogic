@@ -232,6 +232,9 @@ export function startApp(saved: StoredState = {}): {
       get savedSearch() {
         return solver.savedSearch;
       },
+      runningSolves: () => solver.runningSolves(),
+      askAfterMs: solver.askAfterMs,
+      pauseAll: () => solver.pauseAll(),
       showEntities: () => {
         setTab('entities');
       },
@@ -303,8 +306,8 @@ export function startApp(saved: StoredState = {}): {
       openPath: (c) => {
         void files.openPath(c.path);
       },
-      close: () => {
-        void files.close();
+      close: (c) => {
+        void files.close(c.quit === true);
       },
       importPaused: () => {
         void files.importPaused();

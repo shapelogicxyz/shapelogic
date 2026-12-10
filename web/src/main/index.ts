@@ -1010,7 +1010,8 @@ function createWindow(first?: AppCommand): void {
       void askNatively(w);
       return;
     }
-    send(w, { cmd: 'close' });
+    // a quit's close says so: the window's question says Quit
+    send(w, quitting ? { cmd: 'close', quit: true } : { cmd: 'close' });
     w.closeTimer = setTimeout(() => {
       w.closeTimer = null;
       void askNatively(w);

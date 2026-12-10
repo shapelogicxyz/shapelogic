@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// The words of the question Pause, closing a window and quitting ask while
-// a solve runs (docs/PLAN_REVIEW/SLIDE-RESUME-PAUSE-PLAN.md, "The Pause
-// question" and "The close and quit question"): whether to ask at all
-// (`askWhen`: Pause skips a move losing a minute or less, close and quit
-// always ask), the default (`defaultChoice`: at the end of the move, unless
+// The words of the question Pause, closing a window, quitting and closing
+// the puzzle for another (New, Open, Import) ask while a solve runs
+// (docs/PLAN_REVIEW/SLIDE-RESUME-PAUSE-PLAN.md, "The Pause question" and
+// "The close and quit question"): whether to ask at all (`askWhen`: Pause
+// skips a move losing a minute or less, the closes always ask), the default (`defaultChoice`: at the end of the move, unless
 // waiting would take far longer than the work it saves), the full
 // question's title, text and buttons per verb, the short form close and
 // quit ask when nothing or almost nothing would be lost, the question
@@ -19,8 +19,15 @@ import type { SolveProgress } from '../../engine/api.generated.ts';
 import { counterText, durationText } from './performance.ts';
 import type { Family } from './settings.ts';
 
-/** What asks: the Pause button, a window's close, the app's quit. */
-export type MoveEndVerb = 'pause' | 'close' | 'quit';
+/**
+ * What asks: the Pause button, a window's close, the app's quit, or the
+ * puzzle closed for another in its window (`replace`: New, Open, Open
+ * Recent, a file dropped, Import).
+ */
+export type MoveEndVerb = 'pause' | 'close' | 'quit' | 'replace';
+
+/** The verbs that close: always asked while a solve runs (decided 15). */
+export type CloseVerb = Exclude<MoveEndVerb, 'pause'>;
 
 /** A sliding run's move under way (SolveProgress.slideMove). */
 export type SlideMove = NonNullable<SolveProgress['slideMove']>;
@@ -50,17 +57,45 @@ export type MoveEndProgress = Pick<
   'slideMove' | 'slideCanWait' | 'slidePhase' | 'searchDepth' | 'solutions'
 >;
 
-/** One running solve's record from its last progress. */
-export function moveEndSolve(name: string, family: Family, p: MoveEndProgress): MoveEndSolve {
+/**
+ * One running solve's record from its last progress; with none told yet (a
+ * run just launched) nothing of a move, no solutions.
+ */
+export function moveEndSolve(
+  name: string,
+  family: Family,
+  p: MoveEndProgress | null,
+): MoveEndSolve {
   return {
     name,
     family,
-    move: p.slideMove,
-    canWait: p.slideCanWait,
-    phase: p.slidePhase?.part ?? null,
-    depth: p.searchDepth,
-    solutions: p.solutions,
+    move: p?.slideMove ?? null,
+    canWait: p?.slideCanWait ?? false,
+    phase: p?.slidePhase?.part ?? null,
+    depth: p?.searchDepth ?? 0,
+    solutions: p?.solutions ?? 0,
   };
+}
+
+/** A run under way as the close question lists it (`closeSolves`). */
+export interface RunningSolve {
+  /** The problem's name as the Solver lists it. */
+  name: string;
+  /** An assembly run (a brick puzzle's, or a sliding puzzle's Assemble Only or Just Count run). */
+  assembly: boolean;
+  /** Its last progress (null before the first). */
+  progress: MoveEndProgress | null;
+}
+
+/**
+ * The solves the closes ask about, one per run under way: a sliding
+ * puzzle's run that searches no starts is worded as the assembly solve it
+ * is (a brick puzzle's), not as a search of moves.
+ */
+export function closeSolves(runs: readonly RunningSolve[], family: Family): MoveEndSolve[] {
+  return runs.map((r) =>
+    moveEndSolve(r.name, r.assembly && family === 'sliding' ? 'brick' : family, r.progress),
+  );
 }
 
 /**
@@ -283,10 +318,42 @@ export interface MoveEndQuestion {
   buttons: MoveEndButton[];
 }
 
-const VERB: Record<MoveEndVerb, { now: string; atEnd: string; plain: string; does: string }> = {
-  pause: { now: 'Pause Now', atEnd: 'Pause at End of Move', plain: 'Pause', does: 'pauses' },
-  close: { now: 'Close Now', atEnd: 'Close at End of Move', plain: 'Close', does: 'closes' },
-  quit: { now: 'Quit Now', atEnd: 'Quit at End of Move', plain: 'Quit', does: 'quits' },
+const VERB: Record<
+  MoveEndVerb,
+  { now: string; atEnd: string; plain: string; does: string; title: string; ing: string }
+> = {
+  pause: {
+    now: 'Pause Now',
+    atEnd: 'Pause at End of Move',
+    plain: 'Pause',
+    does: 'pauses',
+    title: 'Pause',
+    ing: 'Pausing',
+  },
+  close: {
+    now: 'Close Now',
+    atEnd: 'Close at End of Move',
+    plain: 'Close',
+    does: 'closes',
+    title: 'Close',
+    ing: 'Closing',
+  },
+  quit: {
+    now: 'Quit Now',
+    atEnd: 'Quit at End of Move',
+    plain: 'Quit',
+    does: 'quits',
+    title: 'Quit',
+    ing: 'Quitting',
+  },
+  replace: {
+    now: 'Close Now',
+    atEnd: 'Close at End of Move',
+    plain: 'Close',
+    does: 'closes the puzzle',
+    title: 'Close the Puzzle',
+    ing: 'Closing the puzzle',
+  },
 };
 
 /** What the verb does once the moves have ended: "pauses it and saves it" and, for close and quit, closes the window. */
@@ -299,6 +366,8 @@ function afterEnd(verb: MoveEndVerb, it: string, saved: string): string {
       return `${pauses} and closes the window by itself`;
     case 'quit':
       return `${pauses} and closes the window by itself, to finish the quit`;
+    case 'replace':
+      return `${pauses} and then closes this puzzle`;
   }
 }
 
@@ -329,6 +398,9 @@ export function fullQuestion(
   );
   const def = defaultChoice(solves, askAfterMs);
   const paragraphs = alone ? lines : [lines.join(' ')];
+  if (verb !== 'pause' && solves.some((s) => s.family === 'brick')) {
+    paragraphs.push(saveAdvice(solves));
+  }
   if (def === 'now') {
     paragraphs.push('Waiting would take far longer than the work it saves.');
   }
@@ -364,7 +436,7 @@ export function fullQuestion(
     );
   }
   return {
-    title: `${v.plain} Now or at the End of the Move?`,
+    title: `${v.title} Now or at the End of the Move?`,
     paragraphs,
     buttons: [
       { key: 'cancel', label: 'Cancel', tip: cancelTip(verb) },
@@ -393,9 +465,14 @@ function listText(items: readonly string[]): string {
 }
 
 function cancelTip(verb: MoveEndVerb): string {
-  return verb === 'pause'
-    ? 'Keep searching, with no pause'
-    : 'Keep the window open; the solve goes on';
+  switch (verb) {
+    case 'pause':
+      return 'Keep searching, with no pause';
+    case 'replace':
+      return 'Keep this puzzle open; the solve goes on';
+    default:
+      return 'Keep the window open; the solve goes on';
+  }
 }
 
 /** "Problem 1 is solving (1,204 solutions so far).", "Problem 3 is solving, on move 12." */
@@ -409,11 +486,18 @@ function solveLine(s: MoveEndSolve): string {
   return `${s.name} is solving.`;
 }
 
-/** What closing (or quitting) does to a solve, by its kind, in the short form's words. */
+/**
+ * What closing (quitting, closing the puzzle) does to a solve, by its kind,
+ * in the short form's words: the engine's end (or the document's, when
+ * another replaces it) pauses each run. An assembly run's position is then
+ * the document's alone, kept only by a save (`saveAdvice`); a sliding
+ * search keeps its finished moves in the cache folder, the move under way
+ * cut; a stacking search saves itself there.
+ */
 export function closingDoes(s: MoveEndSolve, verb: MoveEndVerb = 'close'): string {
-  const ing = verb === 'quit' ? 'Quitting' : 'Closing';
+  const ing = VERB[verb].ing;
   if (s.family === 'brick') {
-    return `${ing} pauses it where it stands, losing no work.`;
+    return `${ing} pauses it where it stands.`;
   }
   if (s.family === 'stacking') {
     return `${ing} pauses it; its search is kept in the cache folder, and Continue carries it on from there when the file is opened again, while the folder is there.`;
@@ -435,16 +519,31 @@ export function closingDoes(s: MoveEndSolve, verb: MoveEndVerb = 'close'): strin
   }
 }
 
-/** What saving (asked next) does for a kind of solve. */
-function saveAdvice(family: Family, several: boolean): string {
-  const it = several ? 'them' : 'it';
-  if (family === 'brick') {
-    return `Save the puzzle (asked next) to keep ${it}: Continue carries ${it} on when the file is opened again. Without saving, what ${several ? 'they' : 'it'} found since the last save is lost.`;
+/**
+ * What saving (asked next) does for the solves listed: a Save after a close
+ * pauses them first, so the file holds each where it stopped (an assembly
+ * run's position is in no folder, and a save behind it would hold it only
+ * as at its last save point: Audit S, finding 5); without it an assembly
+ * run's work since the last save is lost. A stacking search needs no save:
+ * its folder carries it on.
+ */
+function saveAdvice(listed: readonly MoveEndSolve[]): string {
+  const bricks = listed.filter((s) => s.family === 'brick');
+  const slides = listed.filter((s) => s.family === 'sliding');
+  if (bricks.length === 0) {
+    return slides.length === 0
+      ? ''
+      : `Save the puzzle (asked next) so that the file carries the ${slides.length > 1 ? 'searches' : 'search'} on.`;
   }
-  if (family === 'sliding') {
-    return `Save the puzzle (asked next) so that the file carries the ${several ? 'searches' : 'search'} on.`;
-  }
-  return '';
+  const one = bricks.length + slides.length === 1;
+  const it = one ? 'it' : 'them';
+  const lost =
+    bricks.length === listed.length
+      ? one
+        ? 'it has'
+        : 'they have'
+      : `${listText(bricks.map((s) => s.name))} ${bricks.length === 1 ? 'has' : 'have'}`;
+  return `Save the puzzle (asked next) to keep ${it}: ${one ? 'it is' : 'they are'} paused first and saved where ${one ? 'it stops' : 'they stop'}, and Continue carries ${it} on when the file is opened again. Without saving, what ${lost} done since the last save is lost.`;
 }
 
 /**
@@ -452,28 +551,15 @@ function saveAdvice(family: Family, several: boolean): string {
  * solve is running and what closing does to it, Close (Quit) and Cancel,
  * the default.
  */
-export function shortQuestion(
-  verb: 'close' | 'quit',
-  solves: readonly MoveEndSolve[],
-): MoveEndQuestion {
+export function shortQuestion(verb: CloseVerb, solves: readonly MoveEndSolve[]): MoveEndQuestion {
   const v = VERB[verb];
   const several = solves.length > 1;
   const paragraphs = solves.map((s) => `${solveLine(s)} ${closingDoes(s, verb)}`);
-  if (several) {
-    const families = new Set(solves.map((s) => s.family));
-    const advice = (['brick', 'sliding'] as const)
-      .filter((f) => families.has(f))
-      .map((f) => saveAdvice(f, true));
-    if (advice.length > 0) {
-      paragraphs.push(
-        advice.length === 2
-          ? 'Save the puzzle (asked next) to keep them: Continue carries them on when the file is opened again.'
-          : (advice[0] ?? ''),
-      );
-    }
-  } else if (solves[0] !== undefined) {
-    const advice = saveAdvice(solves[0].family, false);
-    paragraphs[0] = advice === '' ? (paragraphs[0] ?? '') : `${paragraphs[0] ?? ''} ${advice}`;
+  const advice = saveAdvice(solves);
+  if (several && advice !== '') {
+    paragraphs.push(advice);
+  } else if (advice !== '') {
+    paragraphs[0] = `${paragraphs[0] ?? ''} ${advice}`;
   }
   return {
     title: several ? 'Solves Are Running' : 'A Solve Is Running',
@@ -483,14 +569,18 @@ export function shortQuestion(
         key: 'now',
         label: v.plain,
         tip:
-          verb === 'quit' ? 'Pause the solves and quit' : 'Pause the solves and close this window',
+          verb === 'quit'
+            ? 'Pause the solves and quit'
+            : verb === 'replace'
+              ? 'Pause the solves and close this puzzle'
+              : 'Pause the solves and close this window',
       },
       { key: 'cancel', label: 'Cancel', kind: 'pri', default: true, tip: cancelTip(verb) },
     ],
   };
 }
 
-/** The question askWhen says to ask, or null (Pause: pause at once). */
+/** The question askWhen says to ask, or null (Pause: pause at once; the closes: no solve runs). */
 export function moveEndQuestion(
   verb: MoveEndVerb,
   solves: readonly MoveEndSolve[],
@@ -523,23 +613,30 @@ export function pendingQuestion(verb: MoveEndVerb, s: MoveEndSolve): MoveEndQues
           : phase === 'lastMerge'
             ? `Move ${n(level)} is in its last merge: about ${timeText(m.leftMs)} of it is left.`
             : `About ${timeText(m.leftMs)} of move ${n(level)} is left.`;
-  const window = verb === 'pause' ? '' : ' and closes the window';
+  const window =
+    verb === 'pause'
+      ? ''
+      : verb === 'replace'
+        ? ' and closes the puzzle'
+        : ' and closes the window';
   const now = m?.cut
     ? `${v.now} pauses at once and throws away the ${timeText(m.lostMs)} of work on it${window}.`
     : phase === 'lastMerge'
       ? `${v.now} pauses as soon as that merge is done${window}; nothing is thrown away.`
       : `${v.now} pauses at once${window}; nothing is thrown away.`;
+  const takeBack =
+    verb === 'pause' ? 'Keep Searching' : verb === 'quit' ? 'Don’t Quit' : 'Don’t Close';
   const back =
     verb === 'pause'
       ? 'Keep Searching takes the pause back: the search goes on past the move’s end.'
-      : `${verb === 'quit' ? 'Don’t Quit' : 'Don’t Close'} takes the ${verb} back: the window stays and the search goes on past the move’s end.`;
+      : `${takeBack} takes the ${verb === 'quit' ? 'quit' : 'close'} back: ${verb === 'replace' ? 'the puzzle stays open' : 'the window stays'} and the search goes on past the move’s end.`;
   return {
     title: `${v.plain} Waiting for the End of Move ${n(level)}`,
     paragraphs: [`${left} ${now} ${back}`],
     buttons: [
       {
         key: 'takeBack',
-        label: verb === 'pause' ? 'Keep Searching' : verb === 'quit' ? 'Don’t Quit' : 'Don’t Close',
+        label: takeBack,
         tip: 'Take the wait back: the search goes on past the move’s end',
       },
       { key: 'now', label: v.now, kind: 'danger', tip: `${v.plain} at once` },
@@ -573,7 +670,7 @@ export function waitingLine(verb: MoveEndVerb, s: MoveEndSolve, elapsedMs = 0): 
   const head =
     verb === 'pause'
       ? `Pausing at the end of move ${n(level)}`
-      : `${verb === 'quit' ? 'Quitting' : 'Closing'} when move ${n(level)} ends`;
+      : `${VERB[verb].ing} when move ${n(level)} ends`;
   if (m === null) {
     return `${head}.`;
   }

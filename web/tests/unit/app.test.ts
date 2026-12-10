@@ -699,6 +699,10 @@ describe('the bridge’s checks', () => {
   it('takes the commands and states it knows, nothing else', () => {
     expect(isAppCommand({ cmd: 'save' })).toBe(true);
     expect(isAppCommand({ cmd: 'openPath', path: '' })).toBe(false);
+    // a quit's close says so (the window's question says Quit)
+    expect(isAppCommand({ cmd: 'close' })).toBe(true);
+    expect(isAppCommand({ cmd: 'close', quit: true })).toBe(true);
+    expect(isAppCommand({ cmd: 'close', quit: 'yes' })).toBe(false);
     expect(isAppCommand({ cmd: 'style', style: 'stl' })).toBe(true);
     expect(isAppCommand({ cmd: 'style', style: 'anaglyph' })).toBe(false);
     expect(isMenuState({ ...NO_STATE, style: 'stl' })).toBe(true);

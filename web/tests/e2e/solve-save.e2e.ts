@@ -15,8 +15,13 @@
 // all the same. The crash recovery journal's save points of an assembly
 // run: a Save asked as one ends waits for the run to be carried on, then
 // saves; and a save point the page before a reload asked for is the new
-// page's to carry on. The apps run with the journal an hour away unless a
-// test is about it, so that its save points do not mix with the saves'.
+// page's to carry on. Closing the window or opening another puzzle with an
+// assembly solve running asks first (stage 5's short form, Cancel its
+// default), and a Save answered then pauses the run before it writes, so
+// the file holds the solve where it stopped (Audit S, finding 5: with no
+// brief save point it used to hold the problem unsolved). The apps run with
+// the journal an hour away unless a test is about it, so that its save
+// points do not mix with the saves'.
 
 import { rmSync } from 'node:fs';
 import { join } from 'node:path';
@@ -27,9 +32,11 @@ import type { Page } from '@playwright/test';
 import {
   answerDialogs,
   BUILT,
+  command,
   counted,
   ENGINE,
   engineCall,
+  FIXTURES,
   launch,
   menu,
   newDocument,
@@ -402,6 +409,84 @@ test('a save point the page before a reload asked for: the new page saves at onc
     await page.waitForTimeout(1500);
     expect(await status()).toMatchObject({ state: 'paused', progress: { atSavePoint: false } });
     expect(methods('solve.continue')).toBe(2);
+  } finally {
+    await finish(r);
+  }
+});
+
+// ---- closing with a solve running ------------------------------------------------
+
+/** The close question's dialog (solver/move-end-question.ts, MOVE_END_CLOSE_DIALOG). */
+function closeQuestion(page: Page): ReturnType<Page['locator']> {
+  return page.locator('#moveEndClose');
+}
+
+const SHORT_FORM =
+  /^A Solve Is RunningProblem .+ is solving \([\d,]+ solutions? so far\)\. Closing pauses it where it stands\. Save the puzzle \(asked next\) to keep it: it is paused first and saved where it stops, and Continue carries it on when the file is opened again\. Without saving, what it has done since the last save is lost\./;
+
+test('closing the window during an assembly solve asks first; Cancel keeps it running; Close, then Save, pauses it first so the file holds it where it stopped', async () => {
+  test.setTimeout(120_000);
+  // no brief save point (the bound 0), so a save beside the run would hold
+  // the problem as before Solve: Audit S's finding 5
+  const r = await solveDominoes({ autosave: 3600, briefSavePoint: 0 });
+  const { a, page } = r;
+  const windows = (): Promise<number> =>
+    a.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length);
+  try {
+    await solutionsAtLeast(page, 5);
+    // Cancel is the default (Esc): the window and the run go on, nothing more asked
+    await page.keyboard.press('Control+w');
+    const q = closeQuestion(page);
+    await expect(q).toBeVisible();
+    await expect(q).toHaveText(SHORT_FORM);
+    await expect(q.locator('[data-x="cancel"]')).toHaveClass(/pri/);
+    await page.keyboard.press('Escape');
+    await expect(q).toHaveCount(0);
+    await expect(page.locator('#closeAsk')).toHaveCount(0);
+    await expect(page.locator('#leftS')).toHaveAttribute('data-state', 'assembling');
+    expect(await windows()).toBe(1);
+
+    // Close, then Save (Save As: no file yet, its path asked first): the run
+    // paused, then the file written, then the window closed
+    const file = join(r.dir, 'dominoes.xmpuzzle');
+    await answerDialogs(page, { save: file });
+    await page.keyboard.press('Control+w');
+    await q.locator('[data-x="now"]').click();
+    await page.locator('#closeAsk [data-x="save"]').click();
+    await expect.poll(windows, { timeout: 30_000 }).toBe(0);
+    expect(stops(r.log)).toEqual(['solve.pause', 'document.save']);
+    const held = openInEngine(file).problems.find((p) => p.state === 'solving');
+    expect(held?.solutions).toBeGreaterThanOrEqual(5);
+  } finally {
+    await finish(r);
+  }
+});
+
+test('opening another puzzle during an assembly solve asks first (closing the puzzle); Cancel keeps it; Close, then Don’t Save, opens the other', async () => {
+  test.setTimeout(120_000);
+  const r = await solveDominoes({ autosave: 3600 });
+  const { page } = r;
+  try {
+    const before = await page.getAttribute('#stage', 'data-generation');
+    const open = (): Promise<void> =>
+      command(page, { cmd: 'openPath', path: join(FIXTURES, 'Bermuda.xmpuzzle') });
+    await open();
+    const q = closeQuestion(page);
+    await expect(q).toBeVisible();
+    await expect(q).toContainText('Closing the puzzle pauses it where it stands.');
+    await q.locator('[data-x="cancel"]').click();
+    await expect(q).toHaveCount(0);
+    await expect(page.locator('#discard')).toHaveCount(0);
+    await expect(page.locator('#leftS')).toHaveAttribute('data-state', 'assembling');
+    expect(await page.getAttribute('#stage', 'data-generation')).toBe(before);
+
+    await open();
+    await q.locator('[data-x="now"]').click();
+    await page.locator('#discard [data-x="drop"]').click();
+    await expect(page.locator('#fname')).toHaveText('Bermuda.xmpuzzle');
+    await expect(page.locator('#stage')).not.toHaveAttribute('data-generation', before ?? '');
+    // the engine's replacing of the document paused the run: no call of the app's
+    expect(stops(r.log)).toEqual([]);
   } finally {
     await finish(r);
   }

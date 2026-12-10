@@ -42,8 +42,12 @@ export type AppCommand =
   | { cmd: 'exportVector' }
   | { cmd: 'exportStl' }
   | { cmd: 'exportGlb' }
-  /** The window is closing (its button, Ctrl+W, quit): ask about unsaved changes, then `closeWindow`. */
-  | { cmd: 'close' }
+  /**
+   * The window is closing (its button, Ctrl+W, quit: `quit`, so the
+   * question says Quit): ask about running solves and unsaved changes,
+   * then `closeWindow`.
+   */
+  | { cmd: 'close'; quit?: boolean }
   | { cmd: 'undo' }
   | { cmd: 'redo' }
   | { cmd: 'toShapes' }
@@ -978,6 +982,8 @@ export function isAppCommand(v: unknown): v is AppCommand {
       return typeof c.path === 'string' && c.path !== '';
     case 'colorView':
       return typeof c.on === 'boolean';
+    case 'close':
+      return c.quit === undefined || typeof c.quit === 'boolean';
     case 'style':
       return isMeshStyle(c.style);
     case 'theme':

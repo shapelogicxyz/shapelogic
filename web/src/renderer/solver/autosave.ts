@@ -585,10 +585,12 @@ export class Autosave {
     return this.activeRuns().length > 0;
   }
 
-  // The problems whose run is under way: an active state told, or a run
-  // this page started or carried on whose first state is still to come
-  // (`launched`: the engine answered the call, so the run is there).
-  private activeRuns(): string[] {
+  /**
+   * The problems whose run is under way: an active state told, or a run
+   * this page started or carried on whose first state is still to come
+   * (`launched`: the engine answered the call, so the run is there).
+   */
+  activeRuns(): string[] {
     const snap = this.store.snapshot;
     if (snap === null) {
       return [];
