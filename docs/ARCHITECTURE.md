@@ -596,7 +596,7 @@ Files in `web/src/main/`:
 - `goal-window.ts`: `GoalWindows`, the Play tab's goal picture in a window of its own.
 - `gpu-check.ts`: WebGL2 at start-up on Linux.
 - `health.ts`: the "App Health" block logged at every start.
-- `index.ts`: Electron's main process: windows, hosts, IPC, menus, files the system opens, the app's scheme.
+- `index.ts`: Electron's main process: windows, hosts, IPC, menus, files the system opens, the app's scheme, the OS shutdown (powerMonitor's `shutdown`, Windows' `session-end`).
 - `ipc/cache.ts`: the cache folder's choice and its disk's use; the offload folder's choice; the cache manager's items (the offload folders' with their searches), deletes and links.
 - `ipc/cli.ts`: the command line tool's info, install and uninstall.
 - `ipc/engine.ts`: the window's engine: `sl:call`, the first document, Try Again, held commands, Copy and Save Diagnostics.
@@ -605,7 +605,7 @@ Files in `web/src/main/`:
 - `ipc/register.ts`: `registrar` (`handle`, `on`, `sync`: the sender checked once), `post`, `startDir`, `logRefusedWrite`.
 - `ipc/rescue.ts`: the rescue copy's record: written by the window's engine, read, cleared.
 - `ipc/store.ts`: the stored settings and layouts, recent files, the app's info, the update check.
-- `ipc/window.ts`: the menus' state, the close, New Window, a file's owner, the goal window, the help links (`openHelp`).
+- `ipc/window.ts`: the menus' state, the close (and its wait for the end of a move, `sl:close-waits`), New Window, a file's owner, the goal window, the help links (`openHelp`).
 - `menu.ts`: the menus' template from the menu state (Electron's types only).
 - `path-grants.ts`: `PathGrants`, the files a window's engine may be given; `settingsRefusal`.
 - `path-owners.ts`: `PathOwners`, which window owns a file (decision 0036).
@@ -617,6 +617,7 @@ Files in `web/src/main/`:
 - `startup-line.ts`: each window's Startup line.
 - `state-store.ts`: `StateStore`, `state.json`.
 - `updates.ts`: whether a newer ShapeLogic is out (GitHub's latest release); `VERSION_PATTERN`, the app's and the tools' one version pattern.
+- `window-closes.ts`: `WindowCloses` (Electron-free): each window's close held until its page takes it (else the native question after `CLOSE_TAKEN_MS`), kept taken while the page waits for the end of a move (`waits`, until the page closes the window or gives it up, or a reload); the quit asking the windows in turn, the focused first, going on past one that waits, quitting once the last has closed; an OS shutdown or logout closing every window at once with no question (`shutdown`, `delayShutdown`).
 
 Files in `web/src/preload/`:
 - `index.ts`: exposes `window.sl` and `window.slApp`; keeps the commands that come before the page listens.
@@ -678,6 +679,7 @@ Files in `web/src/renderer/shell/`:
 - `changes-list.ts`: `showChanges`, the list of unsaved changes (`document.changes`) drawn into the Unsaved changes question and the unsaved mark's dialog: listing, then the answer, or "could not be listed" after 2 s or an error, never holding the question up; asked again while shown.
 - `changes-text.ts`: that list's words (DOM-free): the groups (lost if you don't save; the searches, whose lines say which choice loses them; the changes), the origins, the changes undone, Don't Save's tooltip, the unsaved mark's tooltip (its first four lines).
 - `cli-tool.ts`: the Command Line Tool dialog.
+- `close-banner.{ts,css}`: `CloseBanner`, the banner over the stage while a close (a quit, the puzzle's close) waits for the end of the move: a line per solve, counted on each second, Close Now and Don't Close.
 - `color-picker.{ts,css}`: the color picker in the popover.
 - `command-gate.ts`: document commands held for the first document or while a dialog is open, or dropped once the engine failed.
 - `confirm.ts`: a question before an action that cannot be taken back.
@@ -690,7 +692,7 @@ Files in `web/src/renderer/shell/`:
 - `engine-failure.ts`: the dialog when the engine cannot start.
 - `escape.ts`: Esc's step-back order.
 - `files-order.ts`: the order File ▸ New lists the grids in.
-- `files.{ts,css}`: `Files`: New, Open, Save, Save As (with solves running too, none paused: `savedForGood`, a solve running on behind the file no change to save again), the Unsaved changes question (its list, `changes-list.ts`) and the same list from the unsaved mark, the window's close, recent files, drops, paused solves, read-only files.
+- `files.{ts,css}`: `Files`: New, Open, Save, Save As (with solves running too, none paused: `savedForGood`, a solve running on behind the file no change to save again), the Unsaved changes question (its list, `changes-list.ts`) and the same list from the unsaved mark, the window's close (at the end of the move: `waitForMoveEnds`, the banner, the kept answer carried out after), recent files, drops, paused solves, read-only files.
 - `help.{ts,css}`: the F1 dialog over the one table, About, the Notes dialog.
 - `history.ts`: undo and redo, named by `edit.history` (the step is `Store.undoRedo`'s: a merge's step sends the Play tab's games before it and reloads them after); `undoStep`, the undo key's undo for a dialog's Undo.
 - `html.ts`: `esc`, for modules the unit tests run without a DOM.
@@ -794,21 +796,22 @@ Files in `web/src/renderer/solver/`:
 - `boxes.ts`: the Search Options' check boxes in one ordered table (`BOXES`): where each shows, what stores it, its default and setting (DOM-free).
 - `cache-links.ts`: tells the main process which puzzle and problem each search folder belongs to.
 - `cadence.ts`: when the journal saves (base/save_cadence.h's rule).
+- `close-wait.ts`: `CloseWait`, a close waiting for the end of the move (DOM-free): the pause at the move's end for each sliding run worth waiting for that can wait, every other run paused at once; ended when every run waited for has, at Close Now (`now`) or Don't Close (`takeBack`: the waits taken back, the runs it paused carried on), or with a wait Keep Searching took back (`check`).
 - `carry-text.ts`: the words around a paused sliding search carried on by a switch (decision 0053): the flashes of the switch and the deletion, Abort's words by the engine's word (`abortKeeps`: solve.status's abortKeepsPaused), a refusal's advice (DOM-free).
 - `live-preview.ts`: `LivePreview`, the newest `solve.preview` on the view's preview layer.
 - `long-search.ts`: the notice when a sliding search's Time used crosses 5 and 25 hours in this page (`LongSearchClock`), the ways of searching it offers for the search under way (Continue as Relaxed, Use Less Disk, Start Over with Optimized Paths, Skip for Now; none: no notice; no switch for a search from the start alone, a piece without a goal by sliding.tray's placed) and the options each sends (DOM-free); `SolverWorkspace` shows it and makes the choice (a pause, then Continue with the switch's options; Abort, then Solve).
-- `move-end-question.ts`: the dialog runner of that question, shared by Pause and the closes: `askMoveEnd` (Pause: the full question, or null where it pauses at once), `askClose` (the window's close, a quit, New, Open, Import: the full question or the short form in a dialog of its own, `moveEndClose`), `askPending` (while a pause or a close waits for the end of the move), the answer as `now`, `atEnd`, `cancel`, `keepWaiting` or `takeBack` (Esc: the one that does nothing), `closeMoveEndQuestion` when the run ends.
-- `move-end-text.ts`: the words of the question Pause, closing, quitting and closing the puzzle for another (`replace`) ask while a solve runs (decided 1, 2, 13 to 15 of SLIDE-RESUME-PAUSE-PLAN): `askWhen` (Pause: a sliding move losing over a minute that can wait; the closes: always, full or short), `closeSolves` (each run under way, an assembly run of a sliding puzzle worded as one), what closing does to each kind of solve and what a Save then keeps (it pauses them first), `defaultChoice` (Now when the time left is 4 times the work, 8 from growth), the full and short questions, the question while a pause waits, the waiting line, the flash and the stopping lines by the move's phase; what Pause does (`pauseStep`, `pauseWaits`) and the page's `pauseAskAfter` parameter (DOM-free).
+- `move-end-question.ts`: the dialog runner of that question, shared by Pause and the closes: `askMoveEnd` (Pause: the full question, or null where it pauses at once), `askClose` (the window's close, a quit, New, Open, Import: the full question or the short form in a dialog of its own, `moveEndClose`), `askPending` (while a pause waits for the end of the move), `askClosePending` (a close while a close waits, `moveEndCloseWait`), the answer as `now`, `atEnd`, `cancel`, `keepWaiting` or `takeBack` (Esc: the one that does nothing), `closeMoveEndQuestion` when the run ends.
+- `move-end-text.ts`: the words of the question Pause, closing, quitting and closing the puzzle for another (`replace`) ask while a solve runs (decided 1, 2, 13 to 15 of SLIDE-RESUME-PAUSE-PLAN): `askWhen` (Pause: a sliding move losing over a minute that can wait; the closes: always, full or short), `closeSolves` (each run under way, an assembly run of a sliding puzzle worded as one), what closing does to each kind of solve and what a Save then keeps (it pauses them first), `defaultChoice` (Now when the time left is 4 times the work, 8 from growth), the full and short questions, the question while a pause waits, the waiting line, the flash and the stopping lines by the move's phase; the banner's lines, buttons and flashes while a close waits (`closeWaitLine`, `closeWaitButtons`); what Pause does (`pauseStep`, `pauseWaits`) and the page's `pauseAskAfter` parameter (DOM-free).
 - `option-text.ts`: the Search Options' names and help.
 - `pager.ts`: `SolutionPager`, `solution.page` in pages of 100 by `solutionsVersion`, or one other tilt's kept assemblies (DOM-free).
 - `performance.ts`: the Performance Analysis of a sliding solve (once the ends of a search keeping only its newest moves met, the half of the path being made; how such a search is stored, `SlideStorage`, and the level its switch writes again; the move under way's row says it pauses at its end while a pause waits).
 - `player.ts`: `Player`, the disassembly player; another tilt's assembly drawn on its board.
 - `poses.ts`: `PoseTrack`, a playback's poses in chunks, interpolated (DOM-free).
 - `offload-offer.ts`: the words of the offer to keep a sliding search going with the offload folder when its next move does not fit the cache disk (decision 0054).
+- `resume-text.ts`: Saved Search Found: Continue's question on a paused sliding search the Solver tab's options do not name (`resumeAdvice`'s found: its type, depth and the options that differ, its storage, disk and folders under Details; Continue as <Type>'s options and the boxes it sets, `tabChange`; Start Over), and Solve's warning on saved searches of a problem that is not paused (DOM-free).
 - `switch-offer.ts`: the words and buttons of Cache Disk Full (Keep Going (Slower), Free Disk and Continue, as Relaxed, Pause, by the stop's fields) and of Continue with the type changed to Relaxed, each button with a plain description and its details; the default, and what Switch by itself makes (DOM-free; decision 0055).
 - `search-type.ts`: the words of Choose Search Type, Solve's question on a sliding board that fits a grid (full search, optimized paths, and with nested slides where the board has the relaxed puzzle Relaxed: sliding.gridAdvice's relaxed), and the options each choice sends.
 - `problem-note.ts`: the note beside each problem in the Solver's list (*solving, pausing at move end* while a pause waits).
-- `resume-text.ts`: Saved Search Found: Continue's question on a paused sliding search the Solver tab's options do not name (`resumeAdvice`'s found: its type, depth and the options that differ, its storage, disk and folders under Details; Continue as <Type>'s options and the boxes it sets, `tabChange`; Start Over), and Solve's warning on saved searches of a problem that is not paused (DOM-free).
 - `run-card.{ts,css}`: the left card: problems, options, the run, the other tilts' try (its Stop, Try other tilts).
 - `run-questions.ts`: `RunQuestions`: a run's note at its end, Choose Search Type, Full Search, optimized paths, Continue in the storage the search was saved in (`askContinue`; with the type changed to Relaxed, `askRelaxed`), a search from the start alone, a cache folder that cannot be written, Cache Disk Full at a disk stop and at Continue after it (`offerSwitch`, decisions 0054, 0055; Settings ▸ Solver's When the disk fills; at Continue the switches' room read again from sliding.resumeAdvice and the disk's free space from the main process, `freshOffers`).
 - `run-text.ts`: a run's words over `RunView`: the tag, the empty scene, the status bar, the counters, Activity and Details (a sliding search's storage, a level made in parts, the window's edge; the waiting line while a pause waits for the end of the move, counted on between progress reports; the stopping text by the move's phase, from the solve record's `lastMove`) (DOM-free).

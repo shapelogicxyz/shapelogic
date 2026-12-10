@@ -37,6 +37,8 @@ export type SlideMove = NonNullable<SolveProgress['slideMove']>;
  * from the run's last progress, so that close can list several.
  */
 export interface MoveEndSolve {
+  /** The problem's id (the closes' solves, closeSolves; none in Pause's record). */
+  problem?: string;
   /** The problem's name as the Solver lists it. */
   name: string;
   family: Family;
@@ -79,6 +81,8 @@ export function moveEndSolve(
 
 /** A run under way as the close question lists it (`closeSolves`). */
 export interface RunningSolve {
+  /** The problem's id, kept in its record (a close that waits for the end of the move pauses it by it). */
+  problem?: string;
   /** The problem's name as the Solver lists it. */
   name: string;
   /** An assembly run (a brick puzzle's, or a sliding puzzle's Assemble Only or Just Count run). */
@@ -93,9 +97,10 @@ export interface RunningSolve {
  * is (a brick puzzle's), not as a search of moves.
  */
 export function closeSolves(runs: readonly RunningSolve[], family: Family): MoveEndSolve[] {
-  return runs.map((r) =>
-    moveEndSolve(r.name, r.assembly && family === 'sliding' ? 'brick' : family, r.progress),
-  );
+  return runs.map((r) => ({
+    ...moveEndSolve(r.name, r.assembly && family === 'sliding' ? 'brick' : family, r.progress),
+    ...(r.problem === undefined ? {} : { problem: r.problem }),
+  }));
 }
 
 /**
@@ -662,15 +667,23 @@ export function pendingTip(level: number): string {
 /**
  * The waiting line (Activity, the status line; for close and quit the
  * window's banner): the move, the time left counted down and the time
- * into the move counted on `elapsedMs` after the progress was read.
+ * into the move counted on `elapsedMs` after the progress was read. `of`
+ * names the solve where a close waits for several ("when move 179 of
+ * Problem 1 ends").
  */
-export function waitingLine(verb: MoveEndVerb, s: MoveEndSolve, elapsedMs = 0): string {
+export function waitingLine(
+  verb: MoveEndVerb,
+  s: MoveEndSolve,
+  elapsedMs = 0,
+  of?: string,
+): string {
   const m = s.move;
   const level = m?.level ?? s.depth + 1;
+  const whose = of === undefined ? '' : ` of ${of}`;
   const head =
     verb === 'pause'
-      ? `Pausing at the end of move ${n(level)}`
-      : `${VERB[verb].ing} when move ${n(level)} ends`;
+      ? `Pausing at the end of move ${n(level)}${whose}`
+      : `${VERB[verb].ing} when move ${n(level)}${whose} ends`;
   if (m === null) {
     return `${head}.`;
   }
@@ -685,6 +698,77 @@ export function waitingLine(verb: MoveEndVerb, s: MoveEndSolve, elapsedMs = 0): 
   return left < 1000
     ? `${head} (${into}); it is taking longer than estimated.`
     : `${head}: about ${timeText(left)} left (${into})`;
+}
+
+/**
+ * A line of the banner while a close (a quit, the puzzle's close) waits for
+ * the end of the move (SLIDE-RESUME-PAUSE-PLAN step 5.2), one per solve it
+ * waits for: the waiting line, or, once the move has ended and the search
+ * saves itself before the run pauses (`stopping`; its depth is then the
+ * move it stopped at the end of), that it is being saved.
+ */
+export function closeWaitLine(
+  verb: CloseVerb,
+  s: MoveEndSolve,
+  elapsedMs: number,
+  opts: { of?: string; stopping: boolean },
+): string {
+  if (!opts.stopping) {
+    return waitingLine(verb, s, elapsedMs, opts.of);
+  }
+  const whose = opts.of === undefined ? '' : ` of ${opts.of}`;
+  return `${VERB[verb].ing}: move ${n(s.depth)}${whose} is done, and the search is being saved.`;
+}
+
+/**
+ * The banner's buttons while a close waits: Now (Close Now, Quit Now; danger)
+ * and the close taken back (Don’t Close, Don’t Quit), as the question asked
+ * again (pendingQuestion) has them.
+ */
+export function closeWaitButtons(verb: CloseVerb): MoveEndButton[] {
+  const v = VERB[verb];
+  const what = verb === 'replace' ? 'the puzzle' : 'the window';
+  return [
+    {
+      key: 'now',
+      label: v.now,
+      kind: 'danger',
+      tip: `${v.plain} at once: the work on the move under way is thrown away and searched again at Continue`,
+    },
+    {
+      key: 'takeBack',
+      label: verb === 'quit' ? 'Don’t Quit' : 'Don’t Close',
+      tip: `Keep ${what} open: the search goes on past the move’s end`,
+    },
+  ];
+}
+
+/**
+ * The flash when a close waiting for the end of the move is taken back by
+ * the Pause button's Keep Searching (the search goes on past the move's
+ * end, so the close would wait for ever).
+ */
+export function closeTakenBackFlash(verb: CloseVerb): string {
+  const what =
+    verb === 'quit' ? 'The quit is' : verb === 'replace' ? 'The puzzle’s close is' : 'The close is';
+  return `${what} taken back: the search goes on past the move’s end`;
+}
+
+/**
+ * The flash when the window is closed (or the app quit) while the puzzle's
+ * close for New, Open or Import waits for the end of the move: the window
+ * closes then in its place, and what was asked of the puzzle is dropped.
+ */
+export function windowInsteadFlash(verb: 'close' | 'quit'): string {
+  return verb === 'quit'
+    ? 'Quitting when the move ends, in place of closing the puzzle alone'
+    : 'The window closes when the move ends, in place of the puzzle alone';
+}
+
+/** The flash of New, Open or Import asked while a close waits for the end of the move. */
+export function closeWaitsFlash(verb: CloseVerb): string {
+  const v = VERB[verb];
+  return `${v.ing} at the end of the move: press ${v.now} or ${verb === 'quit' ? 'Don’t Quit' : 'Don’t Close'} first`;
 }
 
 /**

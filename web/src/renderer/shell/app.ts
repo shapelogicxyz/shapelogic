@@ -235,6 +235,7 @@ export function startApp(saved: StoredState = {}): {
       runningSolves: () => solver.runningSolves(),
       askAfterMs: solver.askAfterMs,
       pauseAll: () => solver.pauseAll(),
+      closeWait: (asked) => solver.closeWait(asked),
       showEntities: () => {
         setTab('entities');
       },

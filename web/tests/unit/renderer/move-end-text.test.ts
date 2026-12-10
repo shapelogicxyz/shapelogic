@@ -4,8 +4,9 @@
 // (solver/move-end-text.ts; docs/PLAN_REVIEW/SLIDE-RESUME-PAUSE-PLAN.md,
 // "The Pause question" and "The close and quit question"): when it is
 // asked, its default, its words per verb, basis and phase, the short form,
-// the question while a pause waits, the waiting line, the flash and the
-// stopping lines.
+// the question while a pause waits, the waiting line, the flash, the
+// stopping lines, and the banner while a close waits for the end of the
+// move.
 
 import { describe, expect, it } from 'vitest';
 
@@ -16,6 +17,10 @@ import {
   askAfterParam,
   askWhen,
   closeSolves,
+  closeTakenBackFlash,
+  closeWaitButtons,
+  closeWaitLine,
+  closeWaitsFlash,
   closingDoes,
   defaultChoice,
   fullQuestion,
@@ -33,6 +38,7 @@ import {
   stopLine,
   timeText,
   waitingLine,
+  windowInsteadFlash,
 } from '../../../src/renderer/solver/move-end-text.ts';
 
 const MIN = 60_000;
@@ -607,5 +613,64 @@ describe('the stopping lines', () => {
       stopLine('abort', 'lastMerge', 179),
     );
     expect(slideStopLine('pause', null)).toBe(stopLine('pause', null, 0));
+  });
+});
+
+describe('the banner while a close waits for the end of the move', () => {
+  it('counts each solve’s line on, naming the solve where it waits for several', () => {
+    const s = sliding({ runningMs: 94 * MIN, leftMs: 24 * MIN });
+    expect(closeWaitLine('close', s, 0, { stopping: false })).toBe(
+      'Closing when move 179 ends: about 24 min left (1 h 34 min into the move)',
+    );
+    expect(closeWaitLine('quit', s, 2 * MIN, { of: 'Problem 1', stopping: false })).toBe(
+      'Quitting when move 179 of Problem 1 ends: about 22 min left (1 h 36 min into the move)',
+    );
+    expect(closeWaitLine('replace', s, 0, { stopping: false })).toMatch(
+      /^Closing the puzzle when move 179 ends: /,
+    );
+    expect(waitingLine('pause', s, 0, 'Problem 2')).toMatch(
+      /^Pausing at the end of move 179 of Problem 2: /,
+    );
+  });
+
+  it('says once the move is done that the search is being saved', () => {
+    // stopping: its depth is the move it stopped at the end of
+    const s = sliding(null, { depth: 179 });
+    expect(closeWaitLine('close', s, 0, { stopping: true })).toBe(
+      'Closing: move 179 is done, and the search is being saved.',
+    );
+    expect(closeWaitLine('quit', s, 0, { of: 'Problem 1', stopping: true })).toBe(
+      'Quitting: move 179 of Problem 1 is done, and the search is being saved.',
+    );
+  });
+
+  it('has Now and the close taken back as its buttons', () => {
+    expect(closeWaitButtons('close').map((b) => [b.key, b.label, b.kind])).toEqual([
+      ['now', 'Close Now', 'danger'],
+      ['takeBack', 'Don’t Close', undefined],
+    ]);
+    expect(closeWaitButtons('quit').map((b) => b.label)).toEqual(['Quit Now', 'Don’t Quit']);
+    const replace = closeWaitButtons('replace');
+    expect(replace.map((b) => b.label)).toEqual(['Close Now', 'Don’t Close']);
+    expect(replace[1]?.tip).toContain('Keep the puzzle open');
+    expect(closeWaitButtons('close')[1]?.tip).toContain('Keep the window open');
+  });
+
+  it('flashes what became of the close', () => {
+    expect(closeTakenBackFlash('close')).toBe(
+      'The close is taken back: the search goes on past the move’s end',
+    );
+    expect(closeTakenBackFlash('quit')).toMatch(/^The quit is taken back/);
+    expect(closeTakenBackFlash('replace')).toMatch(/^The puzzle’s close is taken back/);
+    expect(windowInsteadFlash('close')).toBe(
+      'The window closes when the move ends, in place of the puzzle alone',
+    );
+    expect(windowInsteadFlash('quit')).toMatch(/^Quitting when the move ends/);
+    expect(closeWaitsFlash('close')).toBe(
+      'Closing at the end of the move: press Close Now or Don’t Close first',
+    );
+    expect(closeWaitsFlash('quit')).toBe(
+      'Quitting at the end of the move: press Quit Now or Don’t Quit first',
+    );
   });
 });

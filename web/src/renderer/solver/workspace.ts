@@ -62,6 +62,8 @@ import type { View3D } from '../view3d/view.ts';
 import { problemChipStyle } from '../puzzle/counts.ts';
 import { Explorer } from '../explore/explorer.ts';
 import { Autosave } from './autosave.ts';
+import { CloseWait } from './close-wait.ts';
+import type { CloseWaitRun } from './close-wait.ts';
 import { ABORT_KEPT_FLASH, abortKeeps, abortText, carriedFlash, freedFlash } from './carry-text.ts';
 import type { AbortKeeps } from './carry-text.ts';
 import { LivePreview } from './live-preview.ts';
@@ -254,6 +256,8 @@ export class SolverWorkspace {
   private progressSeen: { progress: SolveProgress; at: number } | null = null;
   /** Counts the waiting line on each second while a pause waits for the end of the move (`followPauseWait`). */
   private waitTimer: number | null = null;
+  /** Each running problem's last progress and when it came, for a close's banner (`closeRuns`). */
+  private readonly progressAt = new Map<string, { progress: SolveProgress; at: number }>();
   private loads = 0;
   private readonly waits = new RevisionWaits();
   /**
@@ -2086,6 +2090,7 @@ export class SolverWorkspace {
     const runs = this.runningProblems().map((id) => {
       const p = problems.find((x) => x.id === id);
       return {
+        problem: id,
         name: problemSubject(p?.name ?? '', p?.label ?? ''),
         assembly: this.autosave.assemblyRun(id),
         progress: this.solves.peek(id)?.progress ?? null,
@@ -2134,6 +2139,121 @@ export class SolverWorkspace {
     }
     if (gen === this.store.generation) {
       await this.store.whenRevision(rev);
+    }
+  }
+
+  /**
+   * The wait of a close answered Close at End of Move (shell/files.ts;
+   * close-wait.ts): `asked` the solves the question was asked about. Its
+   * calls are made here, the journal held off carrying on what it pauses,
+   * and the run card shows a pause at the end of the move as Pause's own.
+   */
+  closeWait(asked: readonly MoveEndSolve[]): CloseWait {
+    return new CloseWait(
+      {
+        runs: () => this.closeRuns(),
+        pauseAtEnd: (p, on) => this.closePauseAtEnd(p, on),
+        pauseNow: (p) => this.closePauseNow(p),
+        whenEnded: (p) => this.solves.whenEnded(p),
+        running: (p) => this.runningProblems().includes(p),
+        pauseWaits: (p) => this.pauseWaiting(p),
+        carryOn: (p) => this.carryOnAfterClose(p),
+      },
+      asked,
+      this.askAfterMs,
+    );
+  }
+
+  /** The runs under way as a close's wait reads them: the close question's record, stopping or not, how old its progress is. */
+  private closeRuns(): CloseWaitRun[] {
+    const now = performance.now();
+    return this.runningSolves().flatMap((solve) => {
+      const problem = solve.problem;
+      if (problem === undefined) {
+        return [];
+      }
+      const r = this.solves.peek(problem);
+      const p = r?.progress ?? null;
+      let seen = this.progressAt.get(problem);
+      if (p !== null && seen?.progress !== p) {
+        seen = { progress: p, at: now };
+        this.progressAt.set(problem, seen);
+      }
+      return [
+        {
+          problem,
+          solve,
+          // its end told and its document.changed not yet (phase ending),
+          // or not under way yet: no pause can wait in it (pauseWaiting),
+          // and none was taken back
+          stopping: p?.stage === 'stopping' || r?.phase !== 'active',
+          ageMs: seen === undefined ? 0 : now - seen.at,
+        },
+      ];
+    });
+  }
+
+  /**
+   * A close's solve.pauseAtLevelEnd (the Pause question's own words follow
+   * it: the tag, Activity, the Pause button): true when taken, false when
+   * refused (the run cannot wait now, or has ended).
+   */
+  private async closePauseAtEnd(problem: string, on: boolean): Promise<boolean> {
+    try {
+      await this.edits.track(this.store.engine.call('solve.pauseAtLevelEnd', { problem, on }));
+      this.pauseWishes.set(problem, { on, seen: this.solves.peek(problem)?.progress ?? null });
+      return true;
+    } catch (e) {
+      if (!(e instanceof EngineError && (e.errc === 'unsupported' || e.errc === 'invalid_state'))) {
+        reportError(e, 'Close');
+      }
+      return false;
+    } finally {
+      this.render();
+      this.followPauseWait();
+    }
+  }
+
+  /** A close's solve.pause, the journal held off carrying the run on; one ended meanwhile is no error. */
+  private async closePauseNow(problem: string): Promise<void> {
+    this.autosave.hold(problem);
+    try {
+      await this.edits.track(this.store.engine.call('solve.pause', { problem }));
+    } catch (e) {
+      // ended meanwhile: nothing to pause (decision 0011: never retried)
+      if (!(e instanceof EngineError && e.errc === 'invalid_state')) {
+        reportError(e, 'Pause');
+      }
+    } finally {
+      this.render();
+    }
+  }
+
+  /**
+   * Don't Close: a run the close paused at once is carried on as it ran
+   * (solve.continue without options: the engine keeps a paused solve's)
+   * once it has ended paused; one that ended otherwise, or that another
+   * call carried on meanwhile, is left.
+   */
+  private async carryOnAfterClose(problem: string): Promise<void> {
+    const gen = this.store.generation;
+    await this.solves.whenEnded(problem);
+    const r = this.solves.peek(problem);
+    if (gen !== this.store.generation || r?.state !== 'paused' || r.launched || this.calling) {
+      return;
+    }
+    try {
+      await this.edits.track(this.store.engine.call('solve.continue', { problem }));
+      this.solves.launch(problem);
+      if (this.family !== 'brick') {
+        void this.questions.tellNote(problem);
+      }
+    } catch (e) {
+      if (!(e instanceof EngineError && e.errc === 'invalid_state')) {
+        reportError(e, 'Continue');
+      }
+    } finally {
+      this.render();
     }
   }
 

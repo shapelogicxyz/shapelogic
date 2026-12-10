@@ -24,8 +24,18 @@
 // engine's end (or the document's) pauses the runs; a Save answered after
 // that question pauses them first (`saveBeforeClosing`), so the file holds
 // each solve where it stopped and not a copy behind the run (Audit S,
-// finding 5). Only an analysis or a try of the tray's placements or tilts
-// keeps a save out. A file opened or saved goes first in Open Recent. A
+// finding 5). At the End of the Move (`waitForMoveEnds`) sends each sliding
+// solve that can wait the wish to pause where its move ends (the Solver's
+// CloseWait; the rest are paused at once) and shows the banner over the
+// stage (close-banner.ts), one counted line per solve, Close Now and Don't
+// Close; the window tells the main process it waits (`closeWaits`), so its
+// close stays taken. When every waited run has ended, the kept answer to
+// the unsaved-changes question is carried out (Save writes the file then;
+// a failed save keeps the window open and ends the close). A second close
+// while it waits asks the pending question (`closeWhileWaiting`); one
+// while New or Open waits takes the wait over as the window's close. Only
+// an analysis or a try of the tray's placements or tilts keeps a save
+// out. A file opened or saved goes first in Open Recent. A
 // file dropped that has no path (from another application) is opened by
 // its bytes, without a file.
 // Several windows (decision 0036): a file opened is claimed (the main
@@ -47,13 +57,33 @@ import type { SavedSolve } from '../../engine/api.generated.ts';
 import type { FileSaved } from '../solver/autosave.ts';
 import { SAVED_FLASH_MS } from '../solver/autosave.ts';
 import { problemSubject, savedLines } from '../solver/save-text.ts';
-import { askClose } from '../solver/move-end-question.ts';
+import type { CloseWait } from '../solver/close-wait.ts';
+import {
+  askClose,
+  askClosePending,
+  MOVE_END_CLOSE_WAIT_DIALOG,
+} from '../solver/move-end-question.ts';
+import {
+  closeTakenBackFlash,
+  closeWaitButtons,
+  closeWaitLine,
+  closeWaitsFlash,
+  windowInsteadFlash,
+} from '../solver/move-end-text.ts';
 import type { CloseVerb, MoveEndSolve } from '../solver/move-end-text.ts';
+import { CloseBanner } from './close-banner.ts';
 import type { SaveTextContext } from '../solver/save-text.ts';
 import { familyOf } from '../solver/settings.ts';
 import { showChanges } from './changes-list.ts';
 import { dropTip, LIST_WAIT_MS } from './changes-text.ts';
-import { askChoice, dialogOpen, onDialogsClosed, openDialog, topDialog } from './dialog.ts';
+import {
+  askChoice,
+  closeDialog,
+  dialogOpen,
+  onDialogsClosed,
+  openDialog,
+  topDialog,
+} from './dialog.ts';
 import type { DialogButton } from './dialog.ts';
 import { byId, esc } from './dom.ts';
 import { onKey } from './keyboard.ts';
@@ -92,6 +122,11 @@ export interface FilesSolver {
    * close's Save writes them paused); a refusal is thrown.
    */
   pauseAll(): Promise<void>;
+  /**
+   * The wait of a close answered Close at End of Move (solver/close-wait.ts),
+   * not begun yet: `asked` the solves the question was asked about.
+   */
+  closeWait(asked: readonly MoveEndSolve[]): CloseWait;
   /** Shows the Shapes workspace (a new puzzle starts there). */
   showEntities(): void;
 }
@@ -105,6 +140,19 @@ interface SolvesEnding {
   atEnd: boolean;
 }
 
+/** A close waiting for the end of the move (`waitForMoveEnds`). */
+interface Waiting {
+  /** Its verb: a puzzle's close for New or Open (`replace`) becomes the window's when the window is closed meanwhile. */
+  verb: CloseVerb;
+  wait: CloseWait;
+  banner: CloseBanner | null;
+  /** The question asked again (a close of the window meanwhile) is open. */
+  asking: boolean;
+}
+
+/** Where a close's Save writes: the puzzle's own file (undefined), or the Save As path chosen. */
+type SaveTarget = string | undefined;
+
 export class Files {
   private readonly store: Store;
   private readonly app: SlApp;
@@ -115,6 +163,14 @@ export class Files {
   private closing = false;
   /** A close came while a save of the one under way ran (not taken: see close()). */
   private closeWaiting = false;
+  /** A close waiting for the end of the move (its banner shown), or null. */
+  private waiting: Waiting | null = null;
+  /**
+   * The window was closed (or the app quit) while the puzzle's close for
+   * New, Open or Import waited: the window closes in its place once the
+   * wait is over, and what was asked of the puzzle is dropped.
+   */
+  private takeover = false;
   /** The document's file is open in another window, which owns it: Save is Save As. */
   private readOnly = false;
   /**
@@ -222,24 +278,51 @@ export class Files {
   /**
    * Before the puzzle is replaced: with solves running, the close question
    * first (`askSolves`), then about unsaved changes (Save, Don't Save,
-   * Cancel); true when it may go. The engine's replacing of the document
-   * pauses the runs left (as its end does).
+   * Cancel), then, after Close at End of Move, the wait for the moves'
+   * ends, and the answer acted on after it; true when the puzzle may go.
+   * The engine's replacing of the document pauses the runs left (as its end
+   * does). A window closed during the wait closes in the puzzle's place
+   * (`takeover`): false then, whatever was asked is dropped.
    */
   async confirmDiscard(action: string): Promise<boolean> {
+    const w = this.waiting;
+    if (w !== null) {
+      // a close already waits for the end of the move: answered first
+      flash(closeWaitsFlash(w.verb), 5000);
+      return false;
+    }
     const ending = await this.askSolves('replace');
     if (ending === null) {
       return false;
     }
+    let k: string | null = 'none';
     // the Play tab's last moves reach the engine first: its answer says
     // whether they are saved; one not answered in time may be unsaved
-    if ((await this.flushPlay()) && !this.store.unsaved) {
-      return this.solvesEnd(ending);
+    if (!(await this.flushPlay()) || this.store.unsaved) {
+      k = await this.askSave('discard', action);
+      if (k !== 'save' && k !== 'drop') {
+        return false;
+      }
     }
-    const k = await this.askSave('discard', action);
-    if ((k !== 'save' && k !== 'drop') || !(await this.solvesEnd(ending))) {
+    const target = k === 'save' ? await this.closeSaveTarget() : undefined;
+    if (target === null) {
       return false;
     }
-    return k === 'drop' || this.saveBeforeClosing();
+    const go = await this.solvesEnd(ending);
+    if (this.takeover) {
+      // the window's close took the puzzle's place while it waited
+      this.takeover = false;
+      try {
+        await this.closeAfter(go, k === 'save', target);
+      } finally {
+        this.closeEnded();
+      }
+      return false;
+    }
+    if (!go) {
+      return false;
+    }
+    return k !== 'save' || (await this.saveBeforeClosing(target));
   }
 
   /**
@@ -265,58 +348,174 @@ export class Files {
    * (`waitForMoveEnds`). False when the close was taken back meanwhile.
    */
   private solvesEnd(ending: SolvesEnding): Promise<boolean> {
-    return ending.atEnd ? this.waitForMoveEnds() : Promise.resolve(true);
+    return ending.atEnd ? this.waitForMoveEnds(ending) : Promise.resolve(true);
   }
 
   /**
    * Close at End of Move (Quit at End of Move; before New or Open, the
-   * puzzle closed then): waits until each sliding move worth waiting for
-   * has ended and its run paused there, the rest paused at once, then
-   * answers true so the close goes on with the unsaved-changes answer kept
-   * from before the wait; false when it is taken back (Don't Close).
+   * puzzle's): each sliding run worth waiting for is asked to pause at the
+   * end of its move and every other run paused at once (close-wait.ts); the
+   * banner says so over the stage, counted on each second, with Close Now
+   * and Don't Close, until every run waited for has ended. A window's close
+   * tells the main process that it waits on its own (`closeWaits`: no
+   * native question comes, and a quit goes on to the next window), and a
+   * close of the window meanwhile asks again (`closeWhileWaiting`). True
+   * once the runs have ended (or on Close Now), so the close goes on with
+   * the unsaved-changes answer kept from before the wait; false when it is
+   * taken back (Don't Close, the Pause button's Keep Searching), or the
+   * document went meanwhile (the engine died).
    */
-  private waitForMoveEnds(): Promise<boolean> {
-    // TODO(SLIDE-RESUME-PAUSE-PLAN step 5.2, the step after this one): the
-    // wait itself, given the close question's answer (`SolvesEnding`: the
-    // verb and the solves asked about): solve.pauseAtLevelEnd for each long
-    // move that can wait, the banner, Close Now, Don't Close, a second
-    // close, the main process's close held as taken. Until then the answer
-    // closes at once, as Close Now does.
-    return Promise.resolve(true);
+  private async waitForMoveEnds(ending: SolvesEnding): Promise<boolean> {
+    const gen = this.store.generation;
+    const wait = this.solver.closeWait(ending.solves);
+    const waited = await wait.begin();
+    if (waited.length === 0) {
+      // nothing could wait after all: each run paused at once, as Close Now
+      return gen === this.store.generation;
+    }
+    const w: Waiting = { verb: ending.verb, wait, banner: null, asking: false };
+    this.waiting = w;
+    if (ending.verb !== 'replace') {
+      this.app.closeWaits();
+    }
+    // (a box: the checker would keep a plain flag false across the await)
+    const pauseTakenBack = { seen: false };
+    w.banner = new CloseBanner({
+      lines: () => {
+        const runs = wait.waiting();
+        return runs.map((r) =>
+          closeWaitLine(w.verb, r.solve, r.ageMs, {
+            ...(runs.length > 1 ? { of: r.solve.name } : {}),
+            stopping: r.stopping,
+          }),
+        );
+      },
+      buttons: () => closeWaitButtons(w.verb),
+      pressed: (key) => {
+        void (key === 'now' ? wait.now() : wait.takeBack());
+      },
+      tick: () => {
+        if (wait.check()) {
+          pauseTakenBack.seen = true;
+        }
+      },
+    });
+    try {
+      const end = await wait.done;
+      if (end === 'takeBack' && pauseTakenBack.seen) {
+        flash(closeTakenBackFlash(w.verb), 6000);
+      }
+      return end !== 'takeBack' && gen === this.store.generation;
+    } finally {
+      w.banner.remove();
+      this.waiting = null;
+      closeDialog(MOVE_END_CLOSE_WAIT_DIALOG);
+    }
   }
 
   /**
-   * A close's Save (the window's, a quit's, before New or Open): with solves
-   * running they are paused first, then the file saved, so it holds each
-   * solve where it stopped (Audit S, finding 5: a save behind an assembly
-   * run with no brief save point held it only as at its last save point,
-   * or not at all, and the engine's end then dropped the run's position).
-   * The path is asked first where Save is Save As, so a canceled Save As
-   * leaves the solves running. True when nothing is left to save.
+   * A close of the window (its button, Ctrl+W, a quit's) while a close waits
+   * for the end of the move. The puzzle's close for New or Open: the window
+   * closes in its place when the wait is over, its banner saying so, and
+   * the main process is told it waits (a quit goes on). A window's close:
+   * the question asked again (Keep Waiting, the default; Close Now; Don't
+   * Close), in a quit's words when a quit asks.
    */
-  private async saveBeforeClosing(): Promise<boolean> {
-    if (!this.solver.runsUnderWay()) {
-      return (await this.save()) && this.savedForGood();
+  private async closeWhileWaiting(quit: boolean): Promise<void> {
+    const w = this.waiting;
+    if (w === null) {
+      return;
     }
+    if (w.verb === 'replace') {
+      w.verb = quit ? 'quit' : 'close';
+      this.takeover = true;
+      this.closing = true;
+      this.app.closeWaits();
+      w.banner?.render();
+      flash(windowInsteadFlash(w.verb), 6000);
+      return;
+    }
+    if (quit && w.verb === 'close') {
+      w.verb = 'quit';
+      w.banner?.render();
+    }
+    const s = w.wait.biggest();
+    if (w.asking || s === null) {
+      return;
+    }
+    w.asking = true;
+    let a: string;
+    try {
+      a = await askClosePending(w.verb, s.solve);
+    } finally {
+      w.asking = false;
+    }
+    if (this.waiting !== w) {
+      return;
+    }
+    if (a === 'now') {
+      await w.wait.now();
+    } else if (a === 'takeBack') {
+      await w.wait.takeBack();
+    }
+  }
+
+  /**
+   * Where a close's Save will write, asked before any wait so that a long
+   * wait is not followed by a dialog nobody is there to answer: the
+   * puzzle's file (undefined), or Save As's path where Save is Save As (no
+   * file yet, or read-only here); null when it is canceled, which ends the
+   * close with the solves left running.
+   */
+  private async closeSaveTarget(): Promise<SaveTarget | null> {
     const snap = this.store.snapshot;
     if (!this.ready() || snap === null) {
+      return null;
+    }
+    if (snap.path !== null && !this.readOnly) {
+      return undefined;
+    }
+    return this.chooseSavePath();
+  }
+
+  /**
+   * A close's Save (the window's, a quit's, before New or Open), to `target`
+   * (closeSaveTarget's): with solves running they are paused first, then
+   * the file saved, so it holds each solve where it stopped (Audit S,
+   * finding 5: a save behind an assembly run with no brief save point held
+   * it only as at its last save point, or not at all, and the engine's end
+   * then dropped the run's position). After Close at End of Move the runs
+   * waited for have paused already, a move further. True when nothing is
+   * left to save; a failed save is reported and the close ends.
+   */
+  private async saveBeforeClosing(target: SaveTarget): Promise<boolean> {
+    if (!this.ready()) {
       return false;
     }
-    let path: string | undefined;
-    if (snap.path === null || this.readOnly) {
-      const chosen = await this.chooseSavePath();
-      if (chosen === null) {
+    if (this.solver.runsUnderWay()) {
+      try {
+        await this.solver.pauseAll();
+      } catch (e) {
+        reportError(e, 'Pause');
         return false;
       }
-      path = chosen;
     }
-    try {
-      await this.solver.pauseAll();
-    } catch (e) {
-      reportError(e, 'Pause');
-      return false;
+    return (await this.saveTo(target)) && this.savedForGood();
+  }
+
+  /**
+   * The window's close once its questions are answered and any wait is
+   * over (`go`; false: taken back): the Save answered made, the rescue copy
+   * cleared, the window closed; or the close ended (closeCanceled), the
+   * window kept (a failed save says why).
+   */
+  private async closeAfter(go: boolean, save: boolean, target: SaveTarget): Promise<void> {
+    if (!go || (save && !(await this.saveBeforeClosing(target)))) {
+      this.app.closeCanceled();
+      return;
     }
-    return (await this.saveTo(path)) && this.savedForGood();
+    await this.discardRescue();
+    this.app.closeWindow();
   }
 
   /**
@@ -679,9 +878,17 @@ export class Files {
    * The window is closing (its button, File ▸ Close, Ctrl+W, quitting:
    * `quit`, as the main process says): with solves running the close
    * question first (Quit Now, Quit at End of Move when quitting), then
-   * about unsaved changes; then closes it, or keeps it on Cancel.
+   * about unsaved changes (a Save's path where it is Save As), then after
+   * Close at End of Move the wait for the moves' ends, the answer acted on
+   * after it; then closes it, or keeps it on Cancel or Don't Close. While a
+   * close waits, another close asks again (`closeWhileWaiting`).
    */
   async close(quit = false): Promise<void> {
+    if (this.waiting !== null) {
+      this.app.closeTaken();
+      void this.closeWhileWaiting(quit);
+      return;
+    }
     if (this.closing) {
       // another close while one is under way: a question on screen takes it;
       // a save under way does not, so a save that never ends (an engine that
@@ -722,35 +929,35 @@ export class Files {
             },
           ],
         );
-        if (k !== 'drop') {
-          this.app.closeCanceled();
-          return;
-        }
+        await this.closeAfter(k === 'drop', false, undefined);
       } else if (unsaved) {
         // asked at once, after the close question; acted on once the solves
-        // have ended as that answered (5.2: after the wait)
+        // have ended as that answered (after Close at End of Move's wait)
         const k = await this.askSave('closeAsk', 'close the window');
-        if (
-          (k !== 'save' && k !== 'drop') ||
-          !(await this.solvesEnd(ending)) ||
-          (k === 'save' && !(await this.saveBeforeClosing()))
-        ) {
+        if (k !== 'save' && k !== 'drop') {
           this.app.closeCanceled();
           return;
         }
-      } else if (!(await this.solvesEnd(ending))) {
-        this.app.closeCanceled();
-        return;
+        const target = k === 'save' ? await this.closeSaveTarget() : undefined;
+        if (target === null) {
+          this.app.closeCanceled();
+          return;
+        }
+        await this.closeAfter(await this.solvesEnd(ending), k === 'save', target);
+      } else {
+        await this.closeAfter(await this.solvesEnd(ending), false, undefined);
       }
-      await this.discardRescue();
-      this.app.closeWindow();
     } finally {
-      this.closing = false;
-      if (this.closeWaiting) {
-        // the close that came during the save ends with this one
-        this.closeWaiting = false;
-        this.app.closeTaken();
-      }
+      this.closeEnded();
+    }
+  }
+
+  /** The window's close is over (closed, or kept): a close that came during its save ends with it. */
+  private closeEnded(): void {
+    this.closing = false;
+    if (this.closeWaiting) {
+      this.closeWaiting = false;
+      this.app.closeTaken();
     }
   }
 

@@ -310,6 +310,9 @@ const slApp: SlApp = {
   closeCanceled() {
     send('sl:close-canceled');
   },
+  closeWaits() {
+    send('sl:close-waits');
+  },
 };
 
 contextBridge.exposeInMainWorld('sl', bridge);

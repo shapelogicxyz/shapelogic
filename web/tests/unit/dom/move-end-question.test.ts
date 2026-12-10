@@ -5,7 +5,8 @@
 // (the paragraphs escaped, the default and the danger kept), the button
 // pressed answered as its choice, Esc as the choice that does nothing
 // (Cancel; Keep Waiting while a pause waits), no question where Pause
-// pauses at once, and both questions closed when their run ends. (In
+// pauses at once, both questions closed when their run ends, and the
+// question a close asks while a close waits, a dialog of its own. (In
 // tests/unit/dom: it imports renderer code that names the DOM's types, so
 // tsconfig.e2e.json checks it, not tsconfig.node.json.)
 
@@ -28,8 +29,15 @@ vi.mock('../../../src/renderer/shell/dialog.ts', () => ({
   },
 }));
 
-const { askMoveEnd, askPending, closeMoveEndQuestion, MOVE_END_DIALOG, MOVE_END_WAIT_DIALOG } =
-  await import('../../../src/renderer/solver/move-end-question.ts');
+const {
+  askClosePending,
+  askMoveEnd,
+  askPending,
+  closeMoveEndQuestion,
+  MOVE_END_CLOSE_WAIT_DIALOG,
+  MOVE_END_DIALOG,
+  MOVE_END_WAIT_DIALOG,
+} = await import('../../../src/renderer/solver/move-end-question.ts');
 
 const MIN = 60_000;
 
@@ -119,5 +127,25 @@ describe('while a pause waits', () => {
   it('closes both questions when their run ends', () => {
     closeMoveEndQuestion();
     expect(closed).toEqual([MOVE_END_DIALOG, MOVE_END_WAIT_DIALOG]);
+  });
+});
+
+describe('while a close waits', () => {
+  it('asks Keep Waiting, Close Now or Don’t Close in a dialog of its own; Esc keeps waiting', async () => {
+    answer = 'now';
+    expect(await askClosePending('close', solve())).toBe('now');
+    const o = opened[0];
+    expect(o?.id).toBe(MOVE_END_CLOSE_WAIT_DIALOG);
+    expect(o?.id).not.toBe(MOVE_END_WAIT_DIALOG);
+    expect(o?.title).toBe('Close Waiting for the End of Move 179');
+    expect(o?.buttons.map((b) => b.label)).toEqual(['Don’t Close', 'Close Now', 'Keep Waiting']);
+    expect(o?.buttons.find((b) => b.default === true)?.key).toBe('keepWaiting');
+    answer = null;
+    expect(await askClosePending('quit', solve())).toBe('keepWaiting');
+    expect(opened[1]?.buttons.map((b) => b.label)).toEqual([
+      'Don’t Quit',
+      'Quit Now',
+      'Keep Waiting',
+    ]);
   });
 });

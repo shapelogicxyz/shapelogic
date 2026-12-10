@@ -37,6 +37,13 @@ export const MOVE_END_WAIT_DIALOG = 'moveEndWait';
 export const MOVE_END_CLOSE_DIALOG = 'moveEndClose';
 
 /**
+ * The id of the question a close of the window asks while a close waits
+ * for the end of the move (Keep Waiting, Close Now, Don't Close): apart
+ * from the Pause question's, which closes when its own run ends.
+ */
+export const MOVE_END_CLOSE_WAIT_DIALOG = 'moveEndCloseWait';
+
+/**
  * Shows a question and answers the button pressed; `escape` when it is
  * canceled (Esc, a click beside it) or closed by `closeMoveEndQuestion`.
  */
@@ -101,6 +108,16 @@ export async function askClose(
  */
 export function askPending(verb: MoveEndVerb, s: MoveEndSolve): Promise<MoveEndChoice> {
   return askQuestion(MOVE_END_WAIT_DIALOG, pendingQuestion(verb, s), 'keepWaiting');
+}
+
+/**
+ * The question a close of the window asks while a close (a quit, the
+ * puzzle's close) waits for the end of the move, of the move that would
+ * lose the most: `keepWaiting` (the default, and Esc), `now` or `takeBack`.
+ * shell/files.ts closes it when the wait ends.
+ */
+export function askClosePending(verb: CloseVerb, s: MoveEndSolve): Promise<MoveEndChoice> {
+  return askQuestion(MOVE_END_CLOSE_WAIT_DIALOG, pendingQuestion(verb, s), 'keepWaiting');
 }
 
 /**
