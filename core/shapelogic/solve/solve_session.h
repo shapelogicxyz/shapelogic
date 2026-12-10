@@ -302,8 +302,9 @@ struct SaveCopy {
     /// behind it yet.
     Left,
   };
-  /// Why the copy of an assembly run (classic, Crowell) is of no save
-  /// point taken for the save, a brief one: for the words of whoever saves.
+  /// Why the copy of an assembly run (classic, Crowell; a sliding puzzle's
+  /// run that does not search its starts too) is of no save point taken
+  /// for the save, a brief one: for the words of whoever saves.
   /// saveCopy() sets it on a SavePoint or Left copy of such a run, by
   /// noSavePointWhy from the estimate the progress tells
   /// (SolveProgress::savePointMs); None on every other copy.
@@ -762,11 +763,22 @@ class SolveSession {
   [[nodiscard]] bool takeLevelEndAtSavePoint();
   /// canWaitAtLevelEnd(), under runMutex_.
   [[nodiscard]] bool canWaitLocked() const;
+  /// A run with options `o` on this puzzle searches its starts' moves (a
+  /// sliding puzzle's Find Solutions): its save point is its slide
+  /// search's, at the end of a move, and its save copy is of the search as
+  /// of its last finished move. Any other run but a stacking one is an
+  /// assembly run (a sliding puzzle's Assemble Only or count too).
+  [[nodiscard]] bool slideSearches(const SolveOptions& o) const {
+    return sliding_ && o.disassemble && !o.justCount;
+  }
   /// How long a save point of the assembly run under way would take now
   /// (SolveProgress::savePointMs; drainEstimateMs of the run's take-aparts,
-  /// 0 for a run that takes none apart); none for a sliding or stacking
-  /// run, one that prepares or is stopping, with no run active, and before
-  /// the run's take-aparts have begun. Under runMutex_, `st` the state read.
+  /// by the mean of those finished in the solve's runs since it began, 0
+  /// for a run that takes none apart: a sliding puzzle's that does not
+  /// search its starts too); none for a sliding run that searches its
+  /// starts (slideSearches) or a stacking run, one that prepares or is
+  /// stopping, with no run active, and before the run's take-aparts have
+  /// begun. Under runMutex_, `st` the state read.
   [[nodiscard]] std::optional<std::uint64_t> savePointEstimateLocked(SolveState st) const;
   /// On the run's thread, of a slide search that stopped: the log's line of
   /// the move a pause cut short and how long it had run (nothing else
@@ -891,6 +903,19 @@ class SolveSession {
   /// takeAparts_ is the run under way's (startWorkers), not the last run's
   /// kept for its statistics. Under runMutex_.
   bool takeApartsOfRun_ = false;
+  /// The take-aparts finished in the solve's runs before the one under way,
+  /// and their time in all, in nanoseconds: added to the run's own for the
+  /// mean the save point's estimate goes by (savePointEstimateLocked), so
+  /// that a run carried on after a pause or a save point knows it at once.
+  /// Added to as the next run's take-aparts begin (startWorkers); forgotten
+  /// when Solve or Prepare starts the solve anew, as the slide search's
+  /// splits are (SlideRun::move). Under runMutex_.
+  std::uint64_t earlierTakeAparts_ = 0;
+  std::uint64_t earlierTakeApartNs_ = 0;
+  /// takeAparts_ is of the solve under way, its times not yet added to
+  /// those; false once Solve or Prepare starts the solve anew. Under
+  /// runMutex_.
+  bool takeApartsOfSolve_ = false;
 
   /// The search: made by a run, kept across pauses (a paused run carries
   /// on with it), dropped when the solve starts again or is aborted.

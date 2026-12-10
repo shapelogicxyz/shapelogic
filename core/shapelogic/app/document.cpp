@@ -301,8 +301,16 @@ Result<SaveReport> Document::save(const std::filesystem::path& path) {
   takeBase(ChangeOrigin::Opened, std::move(base));
   // A run that goes on is behind the file at once: the document stays
   // unsaved, and the list says what the file holds of the solve. (A solve
-  // paused at a save point is in the file as it stands.)
+  // paused at a save point is in the file as it stands.) A run that had
+  // ended, its end not polled yet, is in the file whole: its end makes the
+  // document unsaved no more (poll).
   solveDirty_ = false;
+  for (unsigned int i = 0; i < ids_.problems.size(); i++) {
+    const Id id = ids_.problems[i];
+    if (!copies.copied(i) && runsStarted_.contains(id)) {
+      savedEnded_.insert(id);
+    }
+  }
   for (const SavedSolve& s : copies.solving) {
     using Kind = SaveCopy::Kind;
     FileRun run;
@@ -326,9 +334,31 @@ Result<SaveReport> Document::save(const std::filesystem::path& path) {
     fileRuns_[s.problem] = run;
     solveDirty_ = solveDirty_ || s.copy.kind != Kind::Now;
   }
+  keepFileSearches();
   revision_++;
   lastChange_ = ChangeSet{};
   return SaveReport{copies.solving};
+}
+
+void Document::keepFileSearches() {
+  if (!sliding::isSliding(*puzzle_)) {
+    return;
+  }
+  for (const Id id : ids_.problems) {
+    const auto session = sessions_.find(id);
+    const auto naming = runNamings_.find(id);
+    if (session == sessions_.end() || naming == runNamings_.end()) {
+      continue;
+    }
+    // written as of a move of the run under way, or paused by the last run
+    // (the file's problem, which the next Continue carries on)
+    const auto f = fileRuns_.find(id);
+    const bool asOfMove = f != fileRuns_.end() && f->second.file == RunInFile::Move;
+    if (!asOfMove && (f != fileRuns_.end() || session->second->state() != SolveState::Paused)) {
+      continue;
+    }
+    fileRuns_[id].naming = naming->second;
+  }
 }
 
 Result<void> Document::checkNoJobs() const {
@@ -381,6 +411,29 @@ void Document::askSaveSoon(const SaveCopies& copies) const {
       }
     }
   }
+}
+
+FileSearch Document::fileSearchOf(Id problem, const FileRun& run,
+                                  const SolveProgress& progress) const {
+  if (!run.naming) {
+    // nothing recorded (the file's own solve, opened and not saved since):
+    // the run says whether it took the file's search up as the relaxed
+    // puzzle's, and whether it has deleted the search it was made from
+    if (!progress.slideFreedFolder.empty()) {
+      return FileSearch::Gone;
+    }
+    return progress.slideCarriedFrom[0] != 0 || progress.slideCarriedFrom[1] != 0
+               ? FileSearch::CarriedFrom
+               : FileSearch::Same;
+  }
+  const auto now = runNamings_.find(problem);
+  if (now == runNamings_.end() || sliding::namesDiffer(*run.naming, now->second).empty()) {
+    return FileSearch::Same;
+  }
+  // carried on as another search since: the file's search is the one it
+  // was carried on from, which that deletes once it no longer needs it
+  // (and says so: slideFreedFolder)
+  return progress.slideFreedFolder.empty() ? FileSearch::CarriedFrom : FileSearch::Gone;
 }
 
 void Document::catchUpSaved() {
@@ -646,11 +699,15 @@ UnsavedChanges Document::unsavedChanges(const ChangeQuery& asked) const {
     run.paused = state == SolveState::Paused;
     run.savedUnread = session->slideSavedUnread();
     if (run.running) {
-      run.depth = session->progress().searchDepth;
+      const SolveProgress progress = session->progress();
+      run.depth = progress.searchDepth;
       running = true;
       if (const auto f = fileRuns_.find(id); f != fileRuns_.end()) {
         run.file = f->second.file;
         run.fileMove = f->second.move;
+        run.fileSearch = fileSearchOf(id, f->second, progress);
+      } else {
+        run.fileSearch = fileSearchOf(id, FileRun{}, progress);
       }
     }
     runs.emplace(id, run);
@@ -1734,6 +1791,11 @@ Result<void> Document::solveLaunch(Id problem, const SolveOptions& options, Laun
   // (read before the run starts: of the problem's definition alone, which
   // a run does not write)
   const std::uint64_t searchName = searchNameOf(*puzzle_, puzzle_->getProblem(*p));
+  std::optional<sliding::SlideNaming> naming;
+  if (sliding::isSliding(*puzzle_)) {
+    naming = sliding::slideNaming(
+        options.sliding, sliding::searchGrid(*puzzle_, puzzle_->getProblem(*p), options.sliding));
+  }
   Result<void> r = mode == LaunchMode::Start     ? s.start()
                    : mode == LaunchMode::Prepare ? s.prepare()
                                                  : s.resume();
@@ -1743,12 +1805,19 @@ Result<void> Document::solveLaunch(Id problem, const SolveOptions& options, Laun
   step.started = true;
   solveDirty_ = true;
   runsStarted_.insert(problem);
+  // (this run's end is not one a save wrote)
+  savedEnded_.erase(problem);
   // Solve and Prepare begin afresh: whatever the saved file holds of the
   // problem's solve, this run does not carry it on (a Continue carries on
   // the solve the problem held, which a save during an earlier run wrote,
   // or the file's own)
   if (mode != LaunchMode::Resume) {
-    fileRuns_[problem] = FileRun{RunInFile::BeforeSolve, 0};
+    fileRuns_[problem] = FileRun{RunInFile::BeforeSolve, 0, std::nullopt};
+  }
+  // the options that name its searches, for what a save records of the
+  // search it writes the solve in (FileRun::naming)
+  if (naming) {
+    runNamings_[problem] = *naming;
   }
   // the name its search is saved under, for the list of changes
   // (searchNames_): no command changes the problem while the run goes on
@@ -2181,6 +2250,9 @@ bool Document::poll() {
   // whoever mirrors solving() learns it is over; an analysis's separations
   // go in (the problem cannot have changed: it was frozen)
   bool results = false;
+  // what the saved file does not hold (all of it but a run's end that a
+  // save wrote after it: savedEnded_)
+  bool dirtied = false;
   const auto touch = [&touched](Id id) {
     if (std::find(touched.begin(), touched.end(), id) == touched.end()) {
       touched.push_back(id);
@@ -2203,6 +2275,7 @@ bool Document::poll() {
           puzzle_->getProblem(*p).setOtherTilt(std::move(r));
         }
         results = true;
+        dirtied = true;
         touch(id);
       }
       if (ended) {
@@ -2240,6 +2313,7 @@ bool Document::poll() {
           }
         }
         results = true;
+        dirtied = true;
         break;
       }
     }
@@ -2259,6 +2333,9 @@ bool Document::poll() {
     }
     touch(*it);
     results = true;
+    // (a save since the run ended wrote what it left: no change of the file's)
+    dirtied = dirtied || !savedEnded_.contains(*it);
+    savedEnded_.erase(*it);
     it = runsStarted_.erase(it);
   }
   // what a save while they ran wrote, given to the parts now nothing
@@ -2283,7 +2360,7 @@ bool Document::poll() {
   if (touched.empty()) {
     return false;
   }
-  solveDirty_ = solveDirty_ || results;
+  solveDirty_ = solveDirty_ || dirtied;
   lastChange_ = ChangeSet{(results ? kChangeSolutions : 0U) | kChangeProblems, {},
                           std::move(touched), {}, {}};
   revision_++;

@@ -83,7 +83,9 @@ struct TakeApartTask {
 /// what it has been handed (drainEstimateMs): TakeApartPool::times().
 struct TakeApartTimes {
   /// The take-aparts finished since the pool began (one that was stopped is
-  /// not), and the time they took in all, in nanoseconds.
+  /// not), and the time they took in all, in nanoseconds (a solve session
+  /// adds those of its earlier runs of the same solve: the mean is the
+  /// solve's).
   std::uint64_t finished = 0;
   std::uint64_t finishedNs = 0;
   /// How long each take-apart under way has run, in milliseconds.
@@ -101,11 +103,12 @@ inline constexpr std::uint64_t kTimedTakeAparts = 5;
 /// About how long the pool would take to finish every take-apart it has
 /// been handed, with no more coming (what a solve's save point waits for:
 /// the assembly search stops at once, and what it handed over is taken
-/// apart): each take-apart under way taking the mean of those finished, less
-/// the time it has run (never below 0), and each one waiting the mean, on
-/// the first worker free. 0 with nothing under way or waiting; none while
-/// fewer than kTimedTakeAparts have finished. An estimate, not a bound: a
-/// take-apart may run far past the mean.
+/// apart): each take-apart under way taking the mean of those finished less
+/// the time it has run, but at least as long again as it has run (one past
+/// the mean is likely to run on), and each one waiting the mean, on the
+/// first worker free. 0 with nothing under way or waiting, however few
+/// have finished; otherwise none while fewer than kTimedTakeAparts have
+/// finished. An estimate, not a bound: a take-apart may run far past it.
 [[nodiscard]] std::optional<std::uint64_t> drainEstimateMs(const TakeApartTimes& times);
 
 /// The take-aparts of one problem's assemblies, on several threads.

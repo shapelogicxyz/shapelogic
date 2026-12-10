@@ -167,10 +167,11 @@ SaveCopy SolveSession::saveCopy() const {
   // before the results lock, never under it. A run stopping (a pause, an
   // abort) has nothing to say.
   SaveCopy::NoSavePoint why = SaveCopy::NoSavePoint::None;
-  if (!sliding_ && !stacking_) {
+  if (!stacking_) {
     const std::lock_guard<std::mutex> lock(runMutex_);
     const SolveState st = state_.load();
-    if (isActive(st) && !runStop_.stopRequested()) {
+    // (a sliding puzzle's run that does not search its starts is one too)
+    if (!slideSearches(runOptions_) && isActive(st) && !runStop_.stopRequested()) {
       why = noSavePointWhy(st == SolveState::Preparing, assemblyStop_.stopRequested(),
                            savePointEstimateLocked(st));
     }

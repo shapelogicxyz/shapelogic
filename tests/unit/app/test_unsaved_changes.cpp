@@ -2119,6 +2119,31 @@ TEST_CASE("unsaved changes: the words of a search, by what is known of it", "[ap
     CHECK(told().text == "solve running, 210 moves deep. Saved before its first move" + after);
     runs[id].file = RunInFile::AtSave;
     CHECK(told().text == "solve running, 210 moves deep. Saved as it stood at the save" + after);
+    // Carried on since as another search (the switch): the file holds the
+    // search it was carried on from, kept until the search made from it
+    // deletes it (Audit S, finding 3); as of a move, or as the file's
+    // paused solve.
+    const std::string kept =
+        " of the search it was carried on from, which the file takes up only while that is kept.";
+    const std::string gone =
+        "solve running, 210 moves deep. Not saved: the file holds the search it was carried on "
+        "from, which is deleted, so Continue begins it again.";
+    runs[id].file = RunInFile::Move;
+    runs[id].fileMove = 0;
+    runs[id].fileSearch = FileSearch::CarriedFrom;
+    CHECK(told().text == "solve running, 210 moves deep. Saved before the first move" + kept);
+    runs[id].fileMove = 179;
+    CHECK(told().text == "solve running, 210 moves deep. Saved as of move 179" + kept);
+    runs[id].fileSearch = FileSearch::Gone;
+    CHECK(told().text == gone);
+    runs[id].file = RunInFile::AsFile;
+    CHECK(told().text == gone);
+    runs[id].fileSearch = FileSearch::CarriedFrom;
+    CHECK(told().text == "solve running, 210 moves deep. Saved as of move 12" + kept);
+    // (a file that holds the run otherwise than as of a move: as before)
+    runs[id].file = RunInFile::AtSave;
+    CHECK(told().text == "solve running, 210 moves deep. Saved as it stood at the save" + after);
+    runs[id].fileSearch = FileSearch::Same;
     runs[id].file = RunInFile::Earlier;
     CHECK(told().text ==
           "solve running, 210 moves deep. Saved as at an earlier pause or save point" + after);

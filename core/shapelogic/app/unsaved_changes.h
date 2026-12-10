@@ -507,6 +507,21 @@ enum class RunInFile : std::uint8_t {
   Earlier,
 };
 
+/// Of a running sliding solve, the search the saved file holds it in
+/// (RunNow::fileSearch).
+enum class FileSearch : std::uint8_t {
+  /// The one running (or none known to differ).
+  Same,
+  /// The one the run was carried on from as another search (the switch to
+  /// newest moves only, or to the relaxed puzzle's), still kept: the
+  /// file's Continue takes it up only while it is.
+  CarriedFrom,
+  /// That one, since deleted by the search made from it, which no longer
+  /// needs it (SolveProgress::slideFreedFolder): the file's Continue
+  /// begins it again.
+  Gone,
+};
+
 /// A problem's solve as its session has it, for the comparison.
 struct RunNow {
   /// A run is active: the problem is being solved.
@@ -523,6 +538,9 @@ struct RunNow {
   /// RunInFile::Move the move (both ends together).
   RunInFile file = RunInFile::AsFile;
   std::uint64_t fileMove = 0;
+  /// Of a running sliding solve the file holds as of a move (RunInFile::Move,
+  /// or AsFile paused): whether in the search running.
+  FileSearch fileSearch = FileSearch::Same;
 };
 
 /// What a problem's search has saved in the cache folders (searchOnDisk).

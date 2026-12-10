@@ -434,18 +434,29 @@ TakeApartTimes TakeApartPool::times() const {
 }
 
 std::optional<std::uint64_t> drainEstimateMs(const TakeApartTimes& times) {
+  // nothing to finish: there at once, however few have finished (a search
+  // that finds few assemblies is not held up by not knowing their time)
+  if (times.runningMs.empty() && times.waiting == 0) {
+    return 0;
+  }
   if (times.finished < kTimedTakeAparts) {
     return std::nullopt;
   }
   const double mean =
       static_cast<double>(times.finishedNs) / static_cast<double>(times.finished) / 1e6;
-  // when each worker is free: those taking apart once the mean is up, the
+  // when each worker is free: those taking apart once their rest is up, the
   // others now; each waiting take-apart goes to the first one free
   const std::size_t workers =
       std::max({std::size_t{times.workers}, times.runningMs.size(), std::size_t{1}});
   std::vector<double> free(workers, 0.0);
   for (std::size_t i = 0; i < times.runningMs.size(); i++) {
-    free[i] = std::max(mean - static_cast<double>(times.runningMs[i]), 0.0);
+    // The mean less what it has run, but at least as long again as it has
+    // run: one that has outrun the mean is one of the long ones, and likely
+    // to run on (counted as due now, it was the save point judged brief
+    // that overran), so a long take-apart makes the estimate long well
+    // before the bound of a brief save point.
+    const double ran = static_cast<double>(times.runningMs[i]);
+    free[i] = std::max(mean - ran, ran);
   }
   std::make_heap(free.begin(), free.end(), std::greater<>());
   for (std::uint64_t i = 0; i < times.waiting; i++) {

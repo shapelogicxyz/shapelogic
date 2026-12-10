@@ -22,11 +22,14 @@
 // run, with no save point and no pause (SLIDE-RESUME-PAUSE-PLAN stage 4;
 // it used to stop a sliding search at the end of its move, and the search
 // paid for taking its saved search up again at each save, decision 0043).
-// An assembly solve's copy is only as recent as its last save point or
+// An assembly run's copy is only as recent as its last save point or
 // pause, so the journal stops assembly runs at a save point (solve.savePoint:
 // the assembly stops where it can be saved, the take-aparts handed over
 // finish), writes the copy (`rescue`), and carries them on
-// (solve.continue): lossless (decision 0024).
+// (solve.continue): lossless (decision 0024). An assembly run is one of a
+// brick puzzle, or of a sliding puzzle that does not search its starts
+// (Assemble Only, Just Count): the run's kind decides, not the puzzle
+// type (`assemblyRun`).
 //
 // When: the first save a minute into the solves, then spaced by what the
 // last save cost (cadence.ts: its save point, the take-aparts it waited
@@ -47,8 +50,8 @@
 // File ▸ Save and Save As (`saveFile`) never pause a run either: the
 // puzzle goes to its file at once, each running problem as its save copy
 // has it (shell/files.ts words what each copy holds, save-text.ts). But an
-// assembly run is first stopped at a brief save point (decided 10), so the
-// file holds it as it stands: when its progress says a save point would
+// assembly run (whatever the puzzle type) is first stopped at a brief save
+// point (decided 10), so the file holds it as it stands: when its progress says a save point would
 // take under 3 minutes (savePointMs; the page's `briefSavePoint` parameter
 // lowers the bound for the e2e tests), Save asks it for one, waits for it
 // at most that long from asking, saves, and the run is carried on. Past
@@ -92,7 +95,7 @@
 // save had it at its save point is carried on by the page that follows a
 // reload, which cannot tell it from a save left unfinished.
 
-import type { SavedSolve } from '../../engine/api.generated.ts';
+import type { SavedSolve, SolveOptions } from '../../engine/api.generated.ts';
 import { isActive } from '../state/solves.ts';
 import type { Solves } from '../state/solves.ts';
 import type { Store } from '../state/store.ts';
@@ -112,12 +115,21 @@ function floor(): number {
 /** How long a Save's flash stays up (files.ts): the journal's flash does not cover it meanwhile. */
 export const SAVED_FLASH_MS = 6000;
 
+/** Of a run's options, what tells whether it is an assembly run (`Autosave.assemblyRun`). */
+export type RunKindOptions = Pick<SolveOptions, 'disassemble' | 'justCount'>;
+
 /** A save to the puzzle's file made by `saveFile`: what the engine wrote, and the app's reasons. */
 export interface FileSaved {
   /** The file written. */
   path: string;
   /** document.save's `solving`: how each running problem was written. */
   solving: SavedSolve[];
+  /**
+   * The problems whose run under way was an assembly run (`assemblyRun`),
+   * whatever the puzzle type: their copies are as of a save point
+   * (save-text.ts's SaveTextContext.assembly).
+   */
+  assembly: ReadonlySet<string>;
   /**
    * Why an assembly run's copy is of no brief save point, by problem,
    * where the app knows (save-text.ts's SaveTextContext.why): it asked
@@ -182,6 +194,12 @@ export class Autosave {
   rescue: (() => Promise<boolean>) | null = null;
   /** A solve paused for the save was continued (the workspace waits for its end again). */
   private readonly continued: (problem: string) => void;
+  /**
+   * The options this page launched a problem's run with (the workspace's
+   * `launched`); undefined where it launched none (a run met after a
+   * reload).
+   */
+  private readonly ranWith: (problem: string) => RunKindOptions | undefined;
   /** The journal's save is under way (its stop, or its write). */
   private journalling = false;
   /** The save points awaited, the writes waiting for them; null when none is. */
@@ -210,10 +228,12 @@ export class Autosave {
     store: Store,
     solves: Solves,
     continued: (problem: string) => void = () => undefined,
+    ranWith: (problem: string) => RunKindOptions | undefined = () => undefined,
   ) {
     this.store = store;
     this.solves = solves;
     this.continued = continued;
+    this.ranWith = ranWith;
     window.setInterval(
       () => {
         this.tick();
@@ -250,11 +270,12 @@ export class Autosave {
     if (mark === this.saved) {
       return;
     }
-    if (this.assembly()) {
+    const assembly = active.filter((p) => this.assemblyRun(p));
+    if (assembly.length > 0) {
       // an assembly run still preparing its search has no save point yet:
       // the save waits till it searches (`preparing`); a stop whose runs
       // are being carried on is over in a moment
-      if (this.stop?.phase === 'carrying' || (this.stop === null && this.preparing(active))) {
+      if (this.stop?.phase === 'carrying' || (this.stop === null && this.preparing(assembly))) {
         return;
       }
     }
@@ -351,11 +372,25 @@ export class Autosave {
     }
   }
 
-  // An assembly puzzle: its runs' copies are as recent as their last save
-  // point, so its saves stop them at one (sliding and stacking runs are
-  // written as they run).
-  private assembly(): boolean {
-    return familyOf(this.store.snapshot?.grid) === 'brick';
+  /**
+   * Whether a problem's run is an assembly run, whose copy is as recent as
+   * its last save point, so that saves stop it at one: any run of a brick
+   * puzzle, and a sliding puzzle's that does not search its starts
+   * (Assemble Only, Just Count); a sliding search and a stacking run are
+   * written as they run. Of a sliding run, the options this page launched
+   * it with say; of one it did not launch (met after a reload), its
+   * progress: only an assembly run tells an estimate (savePointMs).
+   */
+  assemblyRun(problem: string): boolean {
+    const family = familyOf(this.store.snapshot?.grid);
+    if (family !== 'sliding') {
+      return family === 'brick';
+    }
+    const o = this.ranWith(problem);
+    if (o !== undefined) {
+      return o.disassemble !== true || o.justCount === true;
+    }
+    return (this.solves.peek(problem)?.progress?.savePointMs ?? null) !== null;
   }
 
   // What the copy of the solves under way would hold, as far as their last
@@ -383,10 +418,10 @@ export class Autosave {
     const began = Date.now();
     this.journalling = true;
     try {
-      if (this.assembly()) {
+      if (this.activeRuns().some((p) => this.assemblyRun(p))) {
         await this.journalAtSavePoint();
       } else if (this.rescue !== null && (await this.rescue())) {
-        // a sliding or stacking run: written as it runs
+        // sliding searches or a stacking run: written as they run
         this.journalled(false);
       }
     } catch (x) {
@@ -400,15 +435,16 @@ export class Autosave {
     }
   }
 
-  // The journal's copy of an assembly puzzle: its runs stopped at a save
-  // point (the stop a Save waits on, if there is one), the copy written
-  // there, and the runs carried on.
+  // The journal's copy with assembly runs under way: those stopped at a
+  // save point (the stop a Save waits on, if there is one), the copy
+  // written there, and the runs carried on (a sliding search beside them is
+  // written as it runs).
   private async journalAtSavePoint(): Promise<void> {
     const had = this.stop;
     const stop = had ?? this.openStop();
     if (stop.phase === 'waiting') {
       for (const p of this.activeRuns()) {
-        if (!stop.runs.has(p) && !this.preparing([p])) {
+        if (!stop.runs.has(p) && this.assemblyRun(p) && !this.preparing([p])) {
           void this.ask(stop, p);
         }
       }
@@ -484,6 +520,19 @@ export class Autosave {
       const r = this.solves.peek(p);
       return r?.phase === 'active' && r.state === 'preparing';
     });
+  }
+
+  /**
+   * Whether a problem's solve goes on: its run under way (or launched, its
+   * first state still to come), or stopped at a save point a save of this
+   * page asked for, to be carried on there (`carriesOn`); not one whose
+   * run has ended otherwise (finished, failed, paused or aborted by the
+   * user). What the last Save said of a solve holds while it goes on
+   * (shell/files.ts).
+   */
+  goesOn(problem: string): boolean {
+    const r = this.solves.peek(problem);
+    return (r !== undefined && (r.launched || r.phase !== 'none')) || this.carriesOn(problem);
   }
 
   /**
@@ -643,10 +692,11 @@ export class Autosave {
   private async saveNow(
     path: string | undefined,
     why: ReadonlyMap<string, NoBriefWhy>,
+    assembly: ReadonlySet<string>,
   ): Promise<FileSaved> {
     const r = await this.store.save(path);
     this.userSavedAt = Date.now();
-    return { path: r.path, solving: r.solving, why, boundMs: this.boundMs };
+    return { path: r.path, solving: r.solving, assembly, why, boundMs: this.boundMs };
   }
 
   /**
@@ -658,9 +708,11 @@ export class Autosave {
    */
   async saveFile(path?: string): Promise<FileSaved | null> {
     const why = new Map<string, NoBriefWhy>();
-    const runs = this.activeRuns();
-    if (runs.length === 0 || !this.assembly()) {
-      return this.saveNow(path, why);
+    // (a sliding search or a stacking run beside them is written as it runs)
+    const runs = this.activeRuns().filter((p) => this.assemblyRun(p));
+    const assembly: ReadonlySet<string> = new Set(runs);
+    if (runs.length === 0) {
+      return this.saveNow(path, why, assembly);
     }
     const had = this.stop;
     if (had !== null && had.phase !== 'waiting') {
@@ -681,7 +733,7 @@ export class Autosave {
       }
     }
     if (brief.length === 0) {
-      return this.saveNow(path, why);
+      return this.saveNow(path, why, assembly);
     }
     const stop = had ?? this.openStop();
     for (const p of brief) {
@@ -689,7 +741,7 @@ export class Autosave {
         void this.ask(stop, p);
       }
     }
-    const saved = this.saveAtStop(stop, path, brief, why);
+    const saved = this.saveAtStop(stop, path, brief, why, assembly);
     if (had === null) {
       void this.runStop(stop);
     }
@@ -705,6 +757,7 @@ export class Autosave {
     path: string | undefined,
     waited: readonly string[],
     why: Map<string, NoBriefWhy>,
+    assembly: ReadonlySet<string>,
   ): Promise<FileSaved | null> {
     return new Promise<FileSaved | null>((resolve, reject) => {
       let timer = 0;
@@ -715,7 +768,7 @@ export class Autosave {
           return;
         }
         try {
-          resolve(await this.saveNow(path, why));
+          resolve(await this.saveNow(path, why, assembly));
         } catch (x) {
           // (told by the caller, not by the stop)
           reject(x instanceof Error ? x : new Error(String(x)));

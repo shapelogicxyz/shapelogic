@@ -1677,11 +1677,10 @@ TEST_CASE("save point estimate: why a copy has no save point", "[solve][save]") 
 
 // An assembly run tells how long a save point would take (savePointMs):
 // none while it prepares, once it is stopping and with no run; known once
-// five take-aparts have finished in the run. A copy of the run says why it
-// is of no save point from that same number, and Overran where one was
+// five take-aparts have finished in the solve. A copy of the run says why
+// it is of no save point from that same number, and Overran where one was
 // asked for and is not reached yet; at the save point the copy is the
-// solve as it stands, with nothing to say. Each Continue is a run of its
-// own: its estimate begins again. New (step 4.8).
+// solve as it stands, with nothing to say. New (step 4.8).
 TEST_CASE("save point estimate: an assembly run's progress, and a copy's why from it",
           "[solve][save][parallel]") {
   using Why = SaveCopy::NoSavePoint;
@@ -1720,17 +1719,26 @@ TEST_CASE("save point estimate: an assembly run's progress, and a copy's why fro
     }
   });
 
-  // until an estimate is told, then a save point asked for
+  // the take-aparts the solve has finished: its earlier runs' and the run's
+  const auto finishedInSolve = [&s]() -> std::uint64_t {
+    const auto t = SolveSessionTestAccess::takeApartTimes(s);
+    return SolveSessionTestAccess::earlierTakeAparts(s).first +
+           (t && t->second ? t->first.finished : 0);
+  };
+  // until an estimate is told from five take-aparts or more (before that it
+  // is told only while none is under way or waiting: 0), then a save point
+  // asked for
   const auto toSavePoint = [&]() -> bool {
     std::optional<std::uint64_t> told;
-    while (isActive(s.state()) && !(told = s.progress().savePointMs)) {
+    while (isActive(s.state()) &&
+           !((told = s.progress().savePointMs) && finishedInSolve() >= kTimedTakeAparts)) {
       std::this_thread::yield();
     }
     if (!told) {
       s.wait();
       return false;
     }
-    // known, it stays known until the run stops: a copy says why from it
+    // known so, it stays known until the run stops: a copy says why from it
     // (the first copy may come as the run ends: then it has nothing to say)
     const SaveCopy before = s.saveCopy();
     if (before.kind == Kind::Left || before.kind == Kind::SavePoint) {
@@ -1761,7 +1769,7 @@ TEST_CASE("save point estimate: an assembly run's progress, and a copy's why fro
   unsigned int rounds = 1;
   while (s.state() == SolveState::Paused && rounds < 20) {
     REQUIRE(s.resume().has_value());
-    // a run of its own: nothing it has taken apart yet tells it the time
+    // carried on: neither preparing nor asked for a save point yet
     const SaveCopy first = s.saveCopy();
     if (first.kind == Kind::SavePoint) {
       CHECK(first.why != Why::Preparing);
@@ -1778,6 +1786,105 @@ TEST_CASE("save point estimate: an assembly run's progress, and a copy's why fro
   INFO(rounds << " save points, " << overran << " copies taken before one was reached");
   CHECK(overran > 0);
   CHECK_FALSE(s.progress().savePointMs.has_value());
+}
+
+// The mean the estimate goes by is the solve's: a run carried on after a
+// save point (a Save's, the journal's) knows it from its first take-apart,
+// with the take-aparts of the runs before it, not only once five more have
+// finished; Solve begins the solve again and forgets it. Without that,
+// each carry-on began the count again, and a run that takes few apart was
+// "not known" each time (Audit S, finding 1).
+TEST_CASE("save point estimate: a Continue keeps the solve's take-aparts' mean, Solve forgets it",
+          "[solve][save][parallel]") {
+  using Access = SolveSessionTestAccess;
+  SolveOptions o;
+  o.disassemble = true;
+  o.threads = 2;
+  Puzzle p = fresh("SolidSixPieceBurrs.xmpuzzle");
+  SolveSession s(p, p.getProblem(0), o);
+
+  // until five or more have finished in the run, then to a save point
+  const auto toSavePoint = [&] {
+    for (;;) {
+      const auto t = Access::takeApartTimes(s);
+      if (!isActive(s.state()) ||
+          (t && t->second && t->first.finished >= kTimedTakeAparts)) {
+        break;
+      }
+      std::this_thread::yield();
+    }
+    s.pauseAtSavePoint();
+    s.wait();
+    return s.state() == SolveState::Paused;
+  };
+  // the run's own take-aparts, once they are there (none if it ends first)
+  const auto runsOwn = [&]() -> std::optional<TakeApartTimes> {
+    for (;;) {
+      if (const auto t = Access::takeApartTimes(s); t && t->second) {
+        return t->first;
+      }
+      if (!isActive(s.state())) {
+        return std::nullopt;
+      }
+      std::this_thread::yield();
+    }
+  };
+  // While the run's own take-aparts are there and it assembles or takes
+  // apart, its estimate is told: the earlier runs' five or more count, also
+  // before five of its own have finished with one under way or waiting
+  // (`early`: such reads; without the earlier runs' times, not known then).
+  // Read until five of its own have finished.
+  const auto toldThrough = [&] {
+    unsigned int early = 0;
+    for (;;) {
+      const auto t = Access::takeApartTimes(s);
+      const SolveProgress g = s.progress();
+      if (!isActive(g.state) || (t && t->second && t->first.finished >= kTimedTakeAparts)) {
+        return early;
+      }
+      if (t && t->second && (g.state == SolveState::Assembling || g.state == SolveState::Draining) &&
+          g.stage != SolveStage::Stopping) {
+        CHECK(g.savePointMs.has_value());
+        if (!t->first.runningMs.empty() || t->first.waiting != 0) {
+          early++;
+        }
+      }
+      std::this_thread::yield();
+    }
+  };
+
+  REQUIRE(s.start().has_value());
+  REQUIRE(toSavePoint());
+  using Times = std::pair<std::uint64_t, std::uint64_t>;
+  CHECK(Access::earlierTakeAparts(s) == Times{0, 0});
+  const auto first = Access::takeApartTimes(s);
+  REQUIRE(first.has_value());
+  REQUIRE(first->first.finished >= kTimedTakeAparts);
+
+  // carried on: its pool comes with the first run's times
+  REQUIRE(s.resume().has_value());
+  REQUIRE(runsOwn().has_value());
+  CHECK(Access::earlierTakeAparts(s) == Times{first->first.finished, first->first.finishedNs});
+  unsigned int early = toldThrough();
+  REQUIRE(toSavePoint());
+  const auto second = Access::takeApartTimes(s);
+  REQUIRE(second.has_value());
+
+  // and again: both runs' times
+  REQUIRE(s.resume().has_value());
+  REQUIRE(runsOwn().has_value());
+  CHECK(Access::earlierTakeAparts(s) ==
+        Times{first->first.finished + second->first.finished,
+              first->first.finishedNs + second->first.finishedNs});
+  early += toldThrough();
+  CHECK(early > 0);
+  REQUIRE(toSavePoint());
+
+  // Solve begins the solve again: nothing of the earlier runs is kept
+  REQUIRE(s.start().has_value());
+  (void)runsOwn();
+  CHECK(Access::earlierTakeAparts(s) == Times{0, 0});
+  s.abort();
 }
 
 // A run that takes nothing apart is at its save point at once (0), and the
@@ -1802,6 +1909,33 @@ TEST_CASE("save point estimate: 0 where nothing is taken apart, none on sliding 
       CHECK(g.savePointMs == 0);
     }
     s.wait();
+    CHECK_FALSE(s.progress().savePointMs.has_value());
+  }
+
+  {
+    // A sliding puzzle's run that does not search its starts (Assemble
+    // Only) is an assembly run too: at its save point at once, which Save
+    // asks for (Audit S, finding 7: it told none, so Save never asked).
+    INFO("a sliding puzzle's assemblies alone");
+    SolveOptions o = slideSolve(2);
+    o.disassemble = false;
+    Puzzle p = manyStarts();
+    SolveSession s(p, p.getProblem(0), o);
+    REQUIRE(s.prepare().has_value());
+    s.wait();
+    REQUIRE(s.state() == SolveState::Paused);
+    REQUIRE(s.resume().has_value());
+    unsigned int told = 0;
+    while (isActive(s.state())) {
+      const SolveProgress g = s.progress();
+      if (g.state == SolveState::Assembling && g.stage != SolveStage::Stopping) {
+        CHECK(g.savePointMs == 0);
+        told++;
+      }
+      std::this_thread::yield();
+    }
+    s.wait();
+    INFO(told << " progresses told while it assembled");
     CHECK_FALSE(s.progress().savePointMs.has_value());
   }
 

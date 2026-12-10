@@ -70,6 +70,14 @@ export function problemSubject(name: string, label: string): string {
 export interface SaveTextContext {
   /** The document's puzzle type. */
   family: Family;
+  /**
+   * The problems whose run was an assembly run, whatever the puzzle type
+   * (autosave.ts's FileSaved.assembly: a sliding puzzle's Assemble Only
+   * run is one): their copy is as of a save point, and a copy without the
+   * solve is saved again in a minute or so. A brick puzzle's runs are
+   * assembly runs whether named or not.
+   */
+  assembly?: ReadonlySet<string>;
   /** A problem's subject (`problemSubject`), by its id. */
   subjectOf(problem: string): string;
   /**
@@ -124,9 +132,14 @@ export function whyText(why: NoBriefWhy, boundMs = BRIEF_SAVE_POINT_MS): string 
   }
 }
 
+/** Whether a problem's run was an assembly run (SaveTextContext.assembly). */
+function assemblyRun(problem: string, c: SaveTextContext): boolean {
+  return c.family === 'brick' || c.assembly?.has(problem) === true;
+}
+
 /** The reason of a copy, in parentheses with a space before it; '' where there is none. */
 function reasonOf(s: SavedSolve, c: SaveTextContext): string {
-  if (c.family !== 'brick' || (s.kind !== 'savePoint' && s.kind !== 'left')) {
+  if (!assemblyRun(s.problem, c) || (s.kind !== 'savePoint' && s.kind !== 'left')) {
     return '';
   }
   const why = c.why?.get(s.problem) ?? s.why;
@@ -147,11 +160,20 @@ function moveHolds(s: SavedSolve): string {
 
 const CARRIED = 'Opening the file later carries the saved search on from wherever it has got to.';
 
-/** What a save that left a solve out says to do: save again, when. */
-function againText(c: SaveTextContext): string {
-  return c.family === 'sliding'
+/**
+ * What a save that left solves out (`left`) says to do: save again, when.
+ * A sliding search is in a save once its search has begun; an assembly
+ * run (a sliding puzzle's Assemble Only run too) once it has a save point,
+ * which a save asks for.
+ */
+function againText(left: readonly SavedSolve[], c: SaveTextContext): string {
+  const searches = left.filter((s) => c.family === 'sliding' && !assemblyRun(s.problem, c));
+  if (searches.length === 0) {
+    return 'Save again in a minute or so to include it.';
+  }
+  return searches.length === left.length
     ? 'Save again once its search has begun to include it.'
-    : 'Save again in a minute or so to include it.';
+    : 'Save again in a minute or so, and once each search has begun, to include them.';
 }
 
 /** The words of one running problem saved, alone in the save. */
@@ -167,7 +189,7 @@ function oneLine(s: SavedSolve, c: SaveTextContext): string {
     case 'beforeRun':
       return `${goes} its search is kept in the cache folder, and the file carries it on from there.`;
     case 'left':
-      return `Saved, without the solve of ${c.subjectOf(s.problem)}: it goes on, and the file holds the problem as it was before Solve${reasonOf(s, c)}. ${againText(c)}`;
+      return `Saved, without the solve of ${c.subjectOf(s.problem)}: it goes on, and the file holds the problem as it was before Solve${reasonOf(s, c)}. ${againText([s], c)}`;
   }
 }
 
@@ -211,8 +233,9 @@ export function savedLines(solving: readonly SavedSolve[], c: SaveTextContext): 
   if (more > 0) {
     out.push(`and ${n(more)} more.`);
   }
-  if (solving.some((s) => s.kind === 'left')) {
-    out.push(againText(c));
+  const left = solving.filter((s) => s.kind === 'left');
+  if (left.length > 0) {
+    out.push(againText(left, c));
   }
   return out;
 }

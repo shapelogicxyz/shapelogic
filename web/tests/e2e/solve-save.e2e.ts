@@ -3,8 +3,9 @@
 // File ▸ Save and Save As while a solve runs
 // (docs/PLAN_REVIEW/SLIDE-RESUME-PAUSE-PLAN.md, "Save during a solve"):
 // a save never pauses a run. A sliding search goes on through the save
-// and past it, the flash names the move the file holds it as of, and the
-// file, opened in a second window once the run is paused, offers Continue,
+// and past it, the flash names the move the file holds it as of (the
+// status bar's tooltip too, until the search is paused), and the file,
+// opened in a second window once the run is paused, offers Continue,
 // which takes the saved search up. An assembly solve is stopped at a brief
 // save point and carried on at once, the file holding it as it stands; with
 // the bound lowered (the page's `briefSavePoint`) so that no save point is
@@ -154,6 +155,8 @@ test('Save during a sliding search: the search goes on, the flash names its move
     // cache folder, as deep as the file says or deeper
     await runButton(page, 'pause');
     await runEnded(page, 'paused');
+    // the solve goes on no more: the tooltip no longer says it does
+    await expect(saveWords(page)).toHaveAttribute('title', '');
     const b = await nextWindow(a.app, () => menu(page, 'newWindow'));
     await answerDialogs(b, { open: file });
     await b.keyboard.press('Control+o');
@@ -238,6 +241,8 @@ test('Save during an assembly solve: a brief save point, the file holding the so
       .toEqual(['solve.savePoint', 'document.save', 'solve.continue']);
     await expect(page.locator('#leftS')).toHaveAttribute('data-state', 'assembling');
     await expect.poll(() => shownSolutions(page), { timeout: 30_000 }).toBeGreaterThan(n);
+    // carried on at the save point: the solve goes on, and the tooltip says so still
+    await expect(saveWords(page)).toHaveAttribute('title', words);
     // behind the run at once: the document stays unsaved
     await expect(page.locator('#fname')).toHaveText('dominoes.xmpuzzle●');
     // the file holds the solve paused at that save point, with the solutions the flash says

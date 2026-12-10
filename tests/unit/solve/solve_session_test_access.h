@@ -7,12 +7,14 @@
 
 #include "shapelogic/model/assembly.h"
 #include "shapelogic/solve/solve_session.h"
+#include "shapelogic/solve/take_apart_pool.h"
 
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <utility>
 
@@ -69,6 +71,25 @@ struct SolveSessionTestAccess {
   // is taken in many parts with the run writing between them.
   static void saveChunk(SolveSession& s, std::size_t bytes) {
     s.saveChunkBytes_.store(bytes, std::memory_order_relaxed);
+  }
+
+  // What the save point's estimate goes by besides the run's own
+  // take-aparts: those the solve's earlier runs finished, and their time
+  // in nanoseconds (from any thread).
+  static std::pair<std::uint64_t, std::uint64_t> earlierTakeAparts(SolveSession& s) {
+    const std::lock_guard<std::mutex> lock(s.runMutex_);
+    return {s.earlierTakeAparts_, s.earlierTakeApartNs_};
+  }
+
+  // The times of the take-aparts the session holds (the run under way's,
+  // else the last run's), and whether they are the run under way's; none
+  // before any run took apart (from any thread).
+  static std::optional<std::pair<TakeApartTimes, bool>> takeApartTimes(SolveSession& s) {
+    const std::lock_guard<std::mutex> lock(s.runMutex_);
+    if (!s.takeAparts_) {
+      return std::nullopt;
+    }
+    return std::pair<TakeApartTimes, bool>{s.takeAparts_->times(), s.takeApartsOfRun_};
   }
 
   // An abort asked of the run under way as abort() asks it, from any

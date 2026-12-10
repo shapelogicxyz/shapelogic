@@ -13,7 +13,8 @@
 // engine writes each running problem from its save copy, an assembly run
 // first stopped at a brief save point and carried on (the Solver's
 // Autosave.saveFile), and the flash and the status bar's tooltip say what
-// the file holds of each solve (solver/save-text.ts) until the next save;
+// the file holds of each solve (solver/save-text.ts), the tooltip until the
+// next save and of a solve only while it goes on (`dropEnded`);
 // a solve that runs on behind the file is no change to save again before a
 // close or an Open (`savedForGood`). Only an analysis or a try of the
 // tray's placements or tilts keeps a save out. A file
@@ -34,9 +35,11 @@ import { NEW_TRAY, trayPicture } from '../state/tilted.ts';
 import { sizeText } from '../state/stacking.ts';
 import { EngineError } from '../../engine/errors.ts';
 import type { Store } from '../state/store.ts';
+import type { SavedSolve } from '../../engine/api.generated.ts';
 import type { FileSaved } from '../solver/autosave.ts';
 import { SAVED_FLASH_MS } from '../solver/autosave.ts';
 import { problemSubject, savedLines } from '../solver/save-text.ts';
+import type { SaveTextContext } from '../solver/save-text.ts';
 import { familyOf } from '../solver/settings.ts';
 import { showChanges } from './changes-list.ts';
 import { dropTip, LIST_WAIT_MS } from './changes-text.ts';
@@ -63,6 +66,11 @@ export interface FilesSolver {
    * a refusal or a failure is thrown.
    */
   saveFile(path?: string): Promise<FileSaved | null>;
+  /**
+   * Whether a problem's solve goes on: its run under way, or stopped at a
+   * save point a save asked for and carried on there (Autosave.goesOn).
+   */
+  goesOn(problem: string): boolean;
   /** The saved search of the stacking problem the Solver shows (null: none). */
   readonly savedSearch: { levelBytes: number } | null;
   /** Shows the Shapes workspace (a new puzzle starts there). */
@@ -85,9 +93,16 @@ export class Files {
   private readOnly = false;
   /**
    * The last save made, while solves ran (`behind`: the file is behind
-   * them at once, so the document stays unsaved), by document.
+   * them at once, so the document stays unsaved), by document; with what
+   * it wrote of the solves that go on still and its words' context, for
+   * the status bar's tooltip (`dropEnded`).
    */
-  private lastSave: { generation: number; behind: boolean } | null = null;
+  private lastSave: {
+    generation: number;
+    behind: boolean;
+    solving: SavedSolve[];
+    context: SaveTextContext;
+  } | null = null;
 
   constructor(store: Store, app: SlApp, solver: FilesSolver, discardRescue: () => Promise<void>) {
     this.store = store;
@@ -126,15 +141,18 @@ export class Files {
       return true;
     });
     this.installDrop();
-    // the status bar's word of a save is of its document's file
+    // the status bar's word of a save is of its document's file, and of
+    // the solves that go on (a run's end is a revision: a 'document' change
+    // follows it)
     store.subscribe((c) => {
-      if (
-        c.kind === 'document' &&
-        this.lastSave !== null &&
-        this.lastSave.generation !== store.generation
-      ) {
+      if (c.kind !== 'document' || this.lastSave === null) {
+        return;
+      }
+      if (this.lastSave.generation !== store.generation) {
         this.lastSave = null;
         this.sayBehind([]);
+      } else {
+        this.dropEnded(this.lastSave);
       }
     });
   }
@@ -484,19 +502,44 @@ export class Files {
       return false;
     }
     this.app.addRecent(saved.path);
-    this.lastSave = { generation: this.store.generation, behind: saved.solving.length > 0 };
-    const lines = savedLines(saved.solving, {
+    const context: SaveTextContext = {
       family: familyOf(this.store.snapshot?.grid),
       subjectOf: (id) => {
         const p = this.store.snapshot?.problems.find((x) => x.id === id);
         return p === undefined ? 'A problem' : problemSubject(p.name, p.label);
       },
+      assembly: saved.assembly,
       why: saved.why,
       boundMs: saved.boundMs,
-    });
+    };
+    this.lastSave = {
+      generation: this.store.generation,
+      behind: saved.solving.length > 0,
+      solving: saved.solving,
+      context,
+    };
+    const lines = savedLines(saved.solving, context);
     flash(lines.length === 0 ? `Saved ${baseName(saved.path)}` : lines.join(' '), SAVED_FLASH_MS);
     this.sayBehind(lines);
+    // (a run that ended while the save was made)
+    this.dropEnded(this.lastSave);
     return true;
+  }
+
+  /**
+   * What the last save said of a solve is true while the solve goes on: a
+   * run that ended since (finished, failed, paused or aborted by the user;
+   * not one stopped at a save point and carried on there) loses its line
+   * in the status bar's tooltip, which says the rest, or nothing once none
+   * goes on (Audit S, finding 4).
+   */
+  private dropEnded(s: { solving: SavedSolve[]; context: SaveTextContext }): void {
+    const going = s.solving.filter((x) => this.solver.goesOn(x.problem));
+    if (going.length === s.solving.length) {
+      return;
+    }
+    s.solving = going;
+    this.sayBehind(savedLines(going, s.context));
   }
 
   /**

@@ -295,17 +295,24 @@ std::optional<std::uint64_t> SolveSession::savePointEstimateLocked(SolveState st
   // exactly) and waits for what it handed over to be taken apart: the
   // take-aparts under way and those waiting (the run drains them, its own
   // token not stopped). A run that only assembles is there at once.
-  if (sliding_ || stacking_ || (st != SolveState::Assembling && st != SolveState::Draining) ||
-      runStop_.stopRequested()) {
+  // A sliding run that searches its starts is stopped at a save point by
+  // its slide search, at the end of a move: no estimate of that here.
+  if (stacking_ || slideSearches(runOptions_) ||
+      (st != SolveState::Assembling && st != SolveState::Draining) || runStop_.stopRequested()) {
     return std::nullopt;
   }
-  if (!runOptions_.disassemble) {
+  // (a sliding run that does not search hands nothing to take-aparts)
+  if (!runOptions_.disassemble || sliding_) {
     return 0;
   }
   if (!takeApartsOfRun_ || !takeAparts_) {
     return std::nullopt;
   }
-  return drainEstimateMs(takeAparts_->times());
+  // the mean is the solve's: of this run's take-aparts and its earlier runs'
+  TakeApartTimes times = takeAparts_->times();
+  times.finished += earlierTakeAparts_;
+  times.finishedNs += earlierTakeApartNs_;
+  return drainEstimateMs(times);
 }
 
 SaveCopy::NoSavePoint noSavePointWhy(bool preparing, bool asked,
@@ -549,6 +556,15 @@ Result<void> SolveSession::launch(Mode mode) {
   plan.prepareOnly = mode == Mode::Prepare;
 
   resetRun(o, plan);
+  // Solve and Prepare start the solve anew: the times of its take-aparts so
+  // far say nothing of the ones to come (a Continue keeps them, for the
+  // save point's estimate: savePointEstimateLocked)
+  if (mode != Mode::Resume) {
+    const std::lock_guard<std::mutex> lock(runMutex_);
+    earlierTakeAparts_ = 0;
+    earlierTakeApartNs_ = 0;
+    takeApartsOfSolve_ = false;
+  }
   if (o.justCount) {
     action_ = o.disassemble ? Action::CountSolutions : Action::CountAssemblies;
   } else {
@@ -1537,11 +1553,18 @@ TakeApartPool* SolveSession::startWorkers(const Plan& plan, unsigned int workers
       [this](TakeApartTask& task, TakeApartResult& r) { takenApart(task, r); }, runToken());
   TakeApartPool* running = pool.get();
   {
-    // the last run's take-aparts go before the threads they used
+    // the last run's take-aparts go before the threads they used, their
+    // times kept with the solve's where it is the same solve
     const std::lock_guard<std::mutex> lock(runMutex_);
+    if (takeAparts_ && takeApartsOfSolve_) {
+      const TakeApartTimes last = takeAparts_->times();
+      earlierTakeAparts_ += last.finished;
+      earlierTakeApartNs_ += last.finishedNs;
+    }
     takeAparts_.swap(pool);
     takeApartThreads_.swap(threads);
     takeApartsOfRun_ = true;
+    takeApartsOfSolve_ = true;
   }
   pool.reset();
   threads.reset();

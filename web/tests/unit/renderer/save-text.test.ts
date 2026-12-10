@@ -153,6 +153,49 @@ describe('the words of a save while solves run', () => {
     );
   });
 
+  it('an assembly run of a sliding puzzle (Assemble Only) is worded as an assembly run, not a search', () => {
+    // (Audit S, finding 7: the words went by the puzzle type)
+    const assembly = new Set(['p1']);
+    expect(one(saved({ kind: 'left', move: null, why: 'unknown' }), 'sliding', { assembly })).toBe(
+      'Saved, without the solve of Problem “Board 1”: it goes on, and the file holds the problem as it was before Solve (how long a save point would take is not known yet). Save again in a minute or so to include it.',
+    );
+    expect(
+      one(
+        saved({ kind: 'savePoint', move: null, ageMs: 60_000, solutions: 3, why: null }),
+        'sliding',
+        {
+          assembly,
+          why: new Map([['p1', 'overran']]),
+        },
+      ),
+    ).toContain('goes into the next save (it took longer than 3 minutes to reach).');
+    // another problem's run, a search: as a search
+    expect(one(saved({ problem: 'p2', kind: 'left', move: null }), 'sliding', { assembly })).toBe(
+      'Saved, without the solve of Problem P2: it goes on, and the file holds the problem as it was before Solve. Save again once its search has begun to include it.',
+    );
+    // several left out: the search's wait and the save point's both said
+    const both = savedLines(
+      [
+        saved({ kind: 'left', move: null, why: 'preparing' }),
+        saved({ problem: 'p2', kind: 'left', move: null }),
+      ],
+      ctx('sliding', { assembly }),
+    );
+    expect(both).toEqual([
+      'Saved. The solves go on, and the file holds each as follows.',
+      'Problem “Board 1”: not in the file, which holds the problem as it was before Solve (it is still preparing its search).',
+      'Problem P2: not in the file, which holds the problem as it was before Solve.',
+      'Save again in a minute or so, and once each search has begun, to include them.',
+    ]);
+    // only assembly runs left out: a minute or so
+    expect(
+      savedLines(
+        [saved({ kind: 'left', move: null }), saved({ problem: 'p2', kind: 'move', move: 4 })],
+        ctx('sliding', { assembly }),
+      ).at(-1),
+    ).toBe('Save again in a minute or so to include it.');
+  });
+
   it('a stacking search kept in the cache folder', () => {
     expect(one(saved({ kind: 'beforeRun', move: null }), 'stacking')).toBe(
       'Saved. The solve goes on: its search is kept in the cache folder, and the file carries it on from there.',

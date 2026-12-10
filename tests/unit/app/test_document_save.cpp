@@ -848,6 +848,226 @@ TEST_CASE("document save: beside a stacking run, the problem as before the run",
 
 // ---- refusals, and the problems no run writes -------------------------------------
 
+// ---- what the document says after the save ----------------------------------------
+
+// A save made after a run has ended and before the document has polled its
+// end writes the problem as the run left it (no run is active: its copy is
+// None, or Now at a save point): the run's end, polled, is then no change
+// of the file's, and the document is clean, its list empty. A run that
+// ends after the save still makes it unsaved at its poll. (Audit S,
+// finding 2: the poll made it unsaved again, its list saying the changes
+// were undone; the engine handles a request before its poll, up to 50 ms
+// after a run's end.)
+TEST_CASE("document save: between a run's end and its poll, the file holds it whole",
+          "[app][save][parallel]") {
+  const ScratchDir scratch("docsave_endpoll");
+  const SolveOptions o = solveIn(scratch.path() / "work");
+  const std::filesystem::path file = scratch.path() / "saved.xmpuzzle";
+  for (const char* name : {kPieces, kKlotski}) {
+    INFO(name);
+    Document d = fresh(name);
+    REQUIRE(d.save(file).has_value());
+    const Id p = d.problemIds().front();
+    REQUIRE(d.solveStart(p, o).has_value());
+    REQUIRE(d.solveWait(p).has_value());
+    REQUIRE(d.solveState(p) == SolveState::Finished);
+    // (not polled yet)
+    const Result<SaveReport> report = d.save(file);
+    REQUIRE(report.has_value());
+    CHECK(report->solving.empty());
+    CHECK_FALSE(d.dirty());
+    CHECK(d.poll());
+    CHECK_FALSE(d.dirty());
+    const UnsavedChanges list = d.unsavedChanges();
+    CHECK_FALSE(list.dirty);
+    CHECK(list.entries.empty());
+    CHECK(opened(file).puzzle().getProblem(0).getSolveState() == ProblemState::Solved);
+
+    // a run that ends after the save: unsaved at its poll, as ever
+    REQUIRE(d.solveStart(p, o).has_value());
+    REQUIRE(d.solveWait(p).has_value());
+    (void)d.poll();
+    CHECK(d.dirty());
+    // and saved after its end again, before the poll of a third run's end
+    REQUIRE(d.save(file).has_value());
+    REQUIRE(d.solveStart(p, o).has_value());
+    REQUIRE(d.solveWait(p).has_value());
+    REQUIRE(d.save(file).has_value());
+    (void)d.poll();
+    CHECK_FALSE(d.dirty());
+  }
+
+  // An assembly run paused at a save point, saved before the poll (Now):
+  // in the file as it stands, so clean once polled; carried on, unsaved.
+  SolveOptions one = o;
+  one.threads = 1;
+  bool paused = false;
+  for (int attempt = 0; attempt < 40 && !paused; attempt++) {
+    Document d = fresh(kPieces);
+    REQUIRE(d.save(file).has_value());
+    const Id p = d.problemIds().front();
+    REQUIRE(d.solveStart(p, one).has_value());
+    for (;;) {
+      const SolveProgress now = d.solveProgress(p).value();
+      if (!isActive(now.state) || now.solutions >= 20) {
+        break;
+      }
+      std::this_thread::yield();
+    }
+    while (isActive(d.solveState(p))) {
+      REQUIRE(d.solvePauseAtSavePoint(p).has_value());
+      std::this_thread::yield();
+    }
+    REQUIRE(d.solveWait(p).has_value());
+    if (d.solveState(p) != SolveState::Paused) {
+      continue;
+    }
+    paused = true;
+    const Result<SaveReport> report = d.save(file);
+    REQUIRE(report.has_value());
+    REQUIRE(report->solving.size() == 1);
+    CHECK(report->solving[0].copy.kind == Kind::Now);
+    (void)d.poll();
+    CHECK_FALSE(d.dirty());
+    CHECK(d.unsavedChanges().entries.empty());
+    REQUIRE(d.solveResume(p, one).has_value());
+    CHECK(d.dirty());
+    REQUIRE(d.solveAbort(p).has_value());
+    (void)d.poll();
+  }
+  CHECK(paused);
+}
+
+// A sliding run saved as of a move, paused, and carried on as another
+// search (the switch: Efficiency mode's Continue from a full search, as the
+// relaxed puzzle's): the file holds the search it was carried on from,
+// which its Continue takes up only while that search's folder is there,
+// and which the search made from it deletes once its ends have met. The
+// running line says so, and once the folder is gone, that the file's
+// Continue begins that search again; the same of a file saved while the
+// solve was paused, and of that file opened in a second document (with a
+// copy of the folder) and carried on there as the relaxed puzzle's, no
+// save of its own made. (Audit S, finding 3: the line said "Saved as of
+// move 2" all through.)
+TEST_CASE("document save: a run carried on as another search, the file's search kept and gone",
+          "[app][save][sliding][parallel]") {
+  const ScratchDir scratch("docsave_switch");
+  const auto optionsIn = [](const std::filesystem::path& work) {
+    SolveOptions o = solveIn(work, 1);
+    o.sliding.nested = true;
+    o.sliding.optimizedPaths = true;
+    return o;
+  };
+  const auto relaxedOf = [](SolveOptions o) {
+    o.sliding.efficiency = true;
+    o.sliding.windowFromSaved = true;
+    return o;
+  };
+  // The full search's folder in a work folder: the one the paused solve has.
+  const auto folderIn = [](const std::filesystem::path& work) {
+    std::filesystem::path full;
+    for (const auto& e : std::filesystem::directory_iterator(work / "sliding")) {
+      if (e.is_directory()) {
+        REQUIRE(full.empty());
+        full = e.path();
+      }
+    }
+    REQUIRE_FALSE(full.empty());
+    return full;
+  };
+  // A paused solve carried on as the relaxed puzzle's, its running line
+  // read at the first level end with the full search's folder there, and at
+  // the first with it gone.
+  const auto switched = [](Document& d, Id p, const SolveOptions& relaxed,
+                           const std::filesystem::path& full, std::uint64_t move) {
+    SolveSession& s = DocumentTestAccess::session(d, p, relaxed);
+    Hold kept;
+    Hold gone;
+    std::atomic<bool> keptArmed{true};
+    std::atomic<bool> goneArmed{true};
+    const DepthWatch watch(s, [&](std::uint64_t /*depth*/) {
+      if (std::filesystem::exists(full)) {
+        if (keptArmed.exchange(false)) {
+          kept.arrive();
+        }
+      } else if (goneArmed.exchange(false)) {
+        gone.arrive();
+      }
+    });
+    REQUIRE(d.solveResume(p, relaxed).has_value());
+    REQUIRE(kept.awaitArrival(d, p));
+    {
+      const std::string line = runLine(d, p);
+      INFO(line);
+      CHECK(line.ends_with(". Saved as of move " + std::to_string(move) +
+                           " of the search it was carried on from, which the file takes up only "
+                           "while that is kept."));
+    }
+    kept.release();
+    REQUIRE(gone.awaitArrival(d, p));
+    {
+      const std::string line = runLine(d, p);
+      INFO(line);
+      CHECK(line.ends_with(". Not saved: the file holds the search it was carried on from, which "
+                           "is deleted, so Continue begins it again."));
+    }
+    gone.release();
+    REQUIRE(d.solveWait(p).has_value());
+    (void)d.poll();
+  };
+
+  enum class Saved : std::uint8_t { Beside, Paused, Opened };
+  for (const Saved saved : {Saved::Beside, Saved::Paused, Saved::Opened}) {
+    INFO((saved == Saved::Beside   ? "saved beside the run"
+          : saved == Saved::Paused ? "saved while paused"
+                                   : "the file opened in a second document"));
+    const std::filesystem::path work = scratch.path() / ("w" + std::to_string(static_cast<int>(saved)));
+    const SolveOptions o = optionsIn(work);
+    const std::filesystem::path file =
+        scratch.path() / ("saved" + std::to_string(static_cast<int>(saved)) + ".xmpuzzle");
+
+    Document d = fresh("sliding/slide_carried_cells.xmpuzzle");
+    REQUIRE(d.save(file).has_value());
+    const Id p = d.problemIds().front();
+    {
+      SolveSession& s = DocumentTestAccess::session(d, p, o);
+      Hold atSave;
+      const DepthWatch watch(s, [&](std::uint64_t depth) {
+        if (depth == 2 && saved == Saved::Beside) {
+          atSave.arrive();
+        } else if (depth == 3) {
+          s.pause();
+        }
+      });
+      REQUIRE(d.solveStart(p, o).has_value());
+      if (saved == Saved::Beside) {
+        REQUIRE(atSave.awaitArrival(d, p));
+        const Result<SaveReport> report = d.save(file);
+        REQUIRE(report.has_value());
+        REQUIRE(report->solving.size() == 1);
+        REQUIRE(report->solving[0].copy.kind == Kind::Move);
+        REQUIRE(report->solving[0].copy.move == 2);
+        atSave.release();
+      }
+      REQUIRE(d.solveWait(p).has_value());
+      (void)d.poll();
+      REQUIRE(d.solveState(p) == SolveState::Paused);
+    }
+    if (saved != Saved::Beside) {
+      REQUIRE(d.save(file).has_value());
+    }
+    const std::uint64_t move = saved == Saved::Beside ? 2 : 3;
+    if (saved != Saved::Opened) {
+      switched(d, p, relaxedOf(o), folderIn(work), move);
+      continue;
+    }
+    const std::filesystem::path copied = scratch.path() / "copied";
+    std::filesystem::copy(work, copied, std::filesystem::copy_options::recursive);
+    Document e = opened(file);
+    switched(e, e.problemIds().front(), relaxedOf(optionsIn(copied)), folderIn(copied), move);
+  }
+}
+
 // A background job still refuses a save; a run does not, and a problem whose
 // solve is not running is written as it is, its game the live one.
 TEST_CASE("document save: refused beside a background job, written beside a run",

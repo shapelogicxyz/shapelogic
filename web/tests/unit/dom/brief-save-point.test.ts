@@ -10,7 +10,11 @@
 // races the write) is written without it at the bound, said so, and
 // carried on as soon as it gets there; a run aborted, paused by the user or
 // finished meanwhile is left as it ended; a run whose estimate is long, not
-// known or still preparing is not asked; a sliding run is never stopped.
+// known or still preparing is not asked; a sliding search is never stopped,
+// but a sliding puzzle's assembly run (Assemble Only) is, by Save and by
+// the journal: the run's kind decides, not the puzzle type. And whether a
+// solve goes on (Autosave.goesOn: what the status bar's word of the last
+// Save holds to).
 // (In tests/unit/dom: it imports renderer code that names the DOM's types.)
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -63,7 +67,9 @@ let waiting: ((rev: number) => void)[];
 let grid: string;
 let continued: string[];
 
-function make(): InstanceType<typeof Autosave> {
+type RanWith = ConstructorParameters<typeof Autosave>[3];
+
+function make(ranWith?: RanWith): InstanceType<typeof Autosave> {
   const store = {
     get snapshot() {
       return { grid, problems: [{ id: 'p1', solve: rec.state }] };
@@ -110,9 +116,14 @@ function make(): InstanceType<typeof Autosave> {
       calls.push('launch');
     },
   };
-  return new Autosave(store as unknown as StoreArg, solves as unknown as SolvesArg, (p) => {
-    continued.push(p);
-  });
+  return new Autosave(
+    store as unknown as StoreArg,
+    solves as unknown as SolvesArg,
+    (p) => {
+      continued.push(p);
+    },
+    ranWith,
+  );
 }
 
 /** The run ends (its last state and progress told, its revision come). */
@@ -274,6 +285,106 @@ describe('a Save during a sliding search', () => {
     await after(BOUND_MS * 2);
     expect(calls).toEqual(['document.save']);
     expect([...(r?.why ?? new Map<string, string>())]).toEqual([]);
+    expect([...(r?.assembly ?? new Set<string>())]).toEqual([]);
     expect(continued).toEqual([]);
+    expect(a.assemblyRun('p1')).toBe(false);
+    // launched by this page as a search (Find Solutions): the same
+    calls = [];
+    const b = make(() => ({ disassemble: true, justCount: false }));
+    expect(b.assemblyRun('p1')).toBe(false);
+    await b.saveFile();
+    expect(calls).toEqual(['document.save']);
+  });
+});
+
+// Audit S, finding 7: the brief save point and the journal's save points
+// went by the puzzle type, so a sliding puzzle's Assemble Only run was
+// written as of its last save point, or before Solve, as a search's copy.
+describe('an assembly run of a sliding puzzle', () => {
+  it('is told by the options it was launched with, else by its estimate', () => {
+    grid = 'sliding';
+    rec.progress = { stage: 'assemble', savePointMs: null };
+    expect(make(() => ({ disassemble: false, justCount: false })).assemblyRun('p1')).toBe(true);
+    expect(make(() => ({ disassemble: true, justCount: true })).assemblyRun('p1')).toBe(true);
+    expect(make(() => ({ disassemble: true, justCount: false })).assemblyRun('p1')).toBe(false);
+    // a run this page did not launch (met after a reload): only an assembly run tells an estimate
+    expect(make().assemblyRun('p1')).toBe(false);
+    rec.progress = { stage: 'assemble', savePointMs: 0 };
+    expect(make().assemblyRun('p1')).toBe(true);
+    // a brick puzzle's runs are, a stacking puzzle's are not
+    grid = 'bricks';
+    rec.progress = { stage: 'assemble', savePointMs: null };
+    expect(make().assemblyRun('p1')).toBe(true);
+    grid = 'stacking';
+    expect(make(() => ({ disassemble: false })).assemblyRun('p1')).toBe(false);
+  });
+
+  it('a Save stops it at a brief save point, writes the file there, and carries it on', async () => {
+    grid = 'sliding';
+    rec.progress = { stage: 'assemble', savePointMs: 0, atSavePoint: false };
+    const a = make(() => ({ disassemble: false, justCount: false }));
+    const saved = a.saveFile();
+    await after();
+    expect(calls).toEqual(['solve.savePoint']);
+    end('paused', true);
+    const r = await saved;
+    expect(r?.solving.map((s) => s.kind)).toEqual(['now']);
+    expect([...(r?.assembly ?? new Set<string>())]).toEqual(['p1']);
+    await after();
+    expect(calls).toEqual(['solve.savePoint', 'document.save', 'solve.continue', 'launch']);
+    expect(continued).toEqual(['p1']);
+  });
+
+  it('the journal stops it at a save point for its copy, and carries it on; a search it writes as it runs', async () => {
+    for (const kind of ['assembly', 'search'] as const) {
+      calls = [];
+      continued = [];
+      grid = 'sliding';
+      carriedOn();
+      rec.launched = false;
+      const a = make(() => ({ disassemble: kind === 'search', justCount: false }));
+      a.rescue = () => {
+        calls.push('rescue');
+        return Promise.resolve(true);
+      };
+      // (a run met at the page's start: the journal is due at once)
+      await after(1000);
+      if (kind === 'search') {
+        expect(calls, kind).toEqual(['rescue']);
+        continue;
+      }
+      expect(calls, kind).toEqual(['solve.savePoint']);
+      end('paused', true);
+      await after();
+      expect(calls, kind).toEqual(['solve.savePoint', 'rescue', 'solve.continue', 'launch']);
+      expect(continued, kind).toEqual(['p1']);
+    }
+  });
+});
+
+describe('whether a solve goes on', () => {
+  it('while its run is under way or launched, and while a save carries it on at its save point; not once it has ended', async () => {
+    const a = make();
+    expect(a.goesOn('p1')).toBe(true);
+    end('finished', false);
+    expect(a.goesOn('p1')).toBe(false);
+    rec.launched = true;
+    expect(a.goesOn('p1')).toBe(true);
+    // stopped at the save point a Save asked for: carried on there
+    carriedOn();
+    rec.launched = false;
+    const saved = a.saveFile();
+    await after();
+    end('paused', true);
+    await saved;
+    expect(a.goesOn('p1')).toBe(true);
+    await after();
+    expect(a.goesOn('p1')).toBe(true);
+    // the user's Pause, or an abort: over
+    end('paused', false);
+    expect(a.goesOn('p1')).toBe(false);
+    end('idle', false);
+    expect(a.goesOn('p1')).toBe(false);
+    expect(a.goesOn('p2')).toBe(false);
   });
 });

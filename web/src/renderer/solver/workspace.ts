@@ -319,12 +319,18 @@ export class SolverWorkspace {
           .then((u) => u?.free ?? null)
           .catch(() => null),
     });
-    this.autosave = new Autosave(store, solves, (p) => {
-      // a sliding run carried on after an autosave tells its note at its end too
-      if (this.family !== 'brick') {
-        void this.questions.tellNote(p);
-      }
-    });
+    this.autosave = new Autosave(
+      store,
+      solves,
+      (p) => {
+        // a sliding run carried on after an autosave tells its note at its end too
+        if (this.family !== 'brick') {
+          void this.questions.tellNote(p);
+        }
+      },
+      // (a sliding puzzle's run is an assembly run or a search by its options)
+      (p) => this.launched.get(p),
+    );
     this.explorer = new Explorer({
       store,
       view,

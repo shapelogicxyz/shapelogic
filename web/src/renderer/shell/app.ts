@@ -228,6 +228,7 @@ export function startApp(saved: StoredState = {}): {
       },
       runsUnderWay,
       saveFile: (path) => solver.autosave.saveFile(path),
+      goesOn: (problem) => solver.autosave.goesOn(problem),
       get savedSearch() {
         return solver.savedSearch;
       },

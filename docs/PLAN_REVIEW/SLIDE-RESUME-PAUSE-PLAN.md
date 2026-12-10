@@ -1996,6 +1996,53 @@ the same problem with its own. `build/tsan` and `build/release` held an
 older `test_document_save.cpp` object until this audit built them, so the
 final step 4.7 cases may not have run under TSan before; they pass.
 
+Fixes (2026-12-09): 1 fixed: `drainEstimateMs` answers 0 with nothing
+under way or waiting, however few have finished, and the session keeps
+the finished take-aparts' count and time across the runs of a solve
+(`earlierTakeAparts_`, added as each run's pool is made, forgotten by
+Solve and Prepare), so a carried-on run knows its estimate from its first
+take-apart (the scripted pool's 0 cases; "a Continue keeps the solve's
+take-aparts' mean, Solve forgets it", which fails without the carry). 6
+fixed as decided: a take-apart past the mean is expected to need as long
+again as it has run (its rest `max(mean - running, running)`, which from
+half the mean on is the time it has run); the pinned case and
+`savePointMs`'s words changed. 2 fixed: a save that writes a problem with
+no run active, its run's end not polled yet, marks it (`savedEnded_`), and
+that poll does not make the document unsaved again; a run launched since
+takes the mark away ("between a run's end and its poll, the file holds it
+whole": klotski and DemoPieceGenerator, and an assembly run at a save
+point; clean and an empty list after the poll). 3 fixed: a save records
+the options that name a sliding run's search (`FileRun::naming`, the
+launch's `runNamings_`); while a run goes on as another search the running
+line says "Saved as of move N of the search it was carried on from, which
+the file takes up only while that is kept.", and once that run has deleted
+it (`slideFreedFolder`) "Not saved: the file holds the search it was
+carried on from, which is deleted, so Continue begins it again."; where
+no save recorded the search (the file's own paused solve, opened and
+carried on as the relaxed puzzle's), the run's `slideCarriedFrom` tells
+it (the auditor's A8 as a case: saved beside the run, saved paused, and
+that file opened in a second document; and the words' unit checks). 4 fixed: the tooltip keeps what the last Save wrote
+and drops a solve's line once its run has ended other than at a save point
+it is carried on from (`Autosave.goesOn`, looked at on each document
+change), the rest said again or nothing (unit cases of `goesOn`;
+`solve-save.e2e.ts` checks the title empty after the Pause, and kept
+through a brief save point). 7 fixed: `Autosave.assemblyRun` goes by the
+run (a brick puzzle's runs; a sliding puzzle's that do not search, by the
+options the page launched them with, else by a told estimate), so a
+sliding puzzle's Assemble Only run gets the brief save point and the
+journal's save points, and the words give its reason and "Save again in a
+minute or so" (unit cases in `brief-save-point.test.ts` and
+`save-text.test.ts`); the engine tells such a run's `savePointMs` (0) and
+its copy's `why` too. 5 is stage 5's. Beside the stage: the counts of a
+thinning solve paused and carried on vary on main as well (a scratch case
+on a build of 455077f, the 459 starts with limit 5, paused at 66 points in
+three rounds: 330 to 352 against the straight 343; with no limit, 102
+every time), so it predates this branch: the ending compared with the kept
+solutions only. The second document's finished solve deleting the first
+document's paused search is decision 0035's sharing (a problem's saved
+searches belong to the problem, not the document, and a paused solve holds
+no lock; `sliding::discardSaved` at a finish, on main), not a bug.
+
 ## Stage 5: Close Now or at the End of the Move; quit; the long-search switch
 
 Decided (14, amended by 15): the Pause question's twin for close and

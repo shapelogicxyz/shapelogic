@@ -361,19 +361,40 @@ TEST_CASE("take-apart pool: the drain estimate of a scripted pool", "[solve][sav
   constexpr std::uint64_t kMs = 1'000'000;
   TakeApartTimes t;
   t.workers = 4;
+  // nothing under way or waiting: there at once, however few have finished
+  // (Audit S, finding 1: a run that had taken apart fewer than five was
+  // "not known", and Save never asked it for a save point)
+  CHECK(drainEstimateMs(t) == 0);
   t.finished = 4;
   t.finishedNs = 4 * 1000 * kMs;
+  CHECK(drainEstimateMs(t) == 0);
+  // fewer than five finished and one under way, or one waiting: their mean
+  // is not trusted
   t.runningMs = {200};
-  // fewer than five finished: their mean is not trusted
   CHECK_FALSE(drainEstimateMs(t).has_value());
+  t.runningMs = {};
+  t.waiting = 1;
+  CHECK_FALSE(drainEstimateMs(t).has_value());
+  t.waiting = 0;
   t.finished = kTimedTakeAparts;
   t.finishedNs = 5 * 1000 * kMs;
-  // a mean of 1 s: the longest rest of the take-aparts under way
-  t.runningMs = {200, 900, 1500};
+  // a mean of 1 s: the longest rest of the take-aparts under way, each the
+  // mean less what it has run
+  t.runningMs = {200, 300};
   CHECK(drainEstimateMs(t) == 800);
-  // one past the mean is due now, never below nothing
+  // but at least as long again as it has run: one past half the mean
+  t.runningMs = {200, 900};
+  CHECK(drainEstimateMs(t) == 900);
+  // one past the mean is likely to run on: as long again as it has run, so
+  // a long one makes the estimate long (Audit S, finding 6: it was due now)
+  t.runningMs = {200, 900, 1500};
+  CHECK(drainEstimateMs(t) == 1500);
   t.runningMs = {5000};
-  CHECK(drainEstimateMs(t) == 0);
+  CHECK(drainEstimateMs(t) == 5000);
+  // (one that has run a brief save point's 3 minutes makes it long: Save
+  // asks no save point it would wait for in vain)
+  t.runningMs = {180'000};
+  CHECK(drainEstimateMs(t) == 180'000);
   // nothing under way or waiting: there at once
   t.runningMs = {};
   CHECK(drainEstimateMs(t) == 0);

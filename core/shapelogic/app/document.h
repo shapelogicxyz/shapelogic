@@ -38,6 +38,7 @@
 #include "shapelogic/model/puzzle.h"
 #include "shapelogic/model/sliding.h"
 #include "shapelogic/model/stacking_types.h"
+#include "shapelogic/solve/sliding_search.h"
 #include "shapelogic/solve/solve_progress.h"
 #include "shapelogic/solve/solve_session.h"
 
@@ -1062,6 +1063,10 @@ class Document {
   /// job is active, theirs (shapeHistoriesHeld_), from savedHistory_.
   /// Called from poll() and save().
   void catchUpSaved();
+  /// After a save, of each sliding problem whose run the file holds as of a
+  /// move or which is paused: the search the file holds it in
+  /// (FileRun::naming).
+  void keepFileSearches();
   /// Refuses what may not run beside a background job (an analysis, a fit of
   /// the tray's placements, a try of the other tilts): a save.
   [[nodiscard]] Result<void> checkNoJobs() const;
@@ -1326,8 +1331,27 @@ class Document {
   struct FileRun {
     RunInFile file = RunInFile::AsFile;
     std::uint64_t move = 0;
+    /// Of a sliding solve the save wrote as of a move, or paused: the
+    /// options that name the search the file holds it in (the run's under
+    /// way, or the last one's: runNamings_). A run carried on since as
+    /// another search (the switch) leaves the file with one it takes up
+    /// only until the search made from it deletes it (RunNow::fileSearch).
+    /// None where not known.
+    std::optional<sliding::SlideNaming> naming;
   };
   std::map<Id, FileRun> fileRuns_;
+  /// The options that name the searches of each sliding problem's last run
+  /// started here (sliding::slideNaming), by problem id: what a save
+  /// records of the search it wrote the solve in (FileRun::naming), and
+  /// what the list compares it with while a run goes on.
+  std::map<Id, sliding::SlideNaming> runNamings_;
+  /// Whether the search a save recorded (`run`) is the one the problem's
+  /// run under way goes by, and else whether that run (its `progress`) has
+  /// deleted it (RunNow::fileSearch). Where no save recorded one (the
+  /// file's own solve), whether the run took it up as the relaxed
+  /// puzzle's (SolveProgress::slideCarriedFrom), and whether it deleted it.
+  [[nodiscard]] FileSearch fileSearchOf(Id problem, const FileRun& run,
+                                        const SolveProgress& progress) const;
   /// The games a save during a run wrote for its problem, by problem id,
   /// which the problem itself is given once the run is over (catchUpSaved),
   /// with the history the save wrote: the document never writes a problem a
@@ -1372,6 +1396,13 @@ class Document {
   std::map<Id, std::unique_ptr<SolveSession>> sessions_;
   /// The problems whose run started since poll() last looked.
   std::set<Id> runsStarted_;
+  /// Of those, the ones whose run had ended when a save wrote the problem
+  /// itself (no run active: its copy None or Now): the file holds what the
+  /// run left, so poll() does not count the run's end as a change to save
+  /// (Audit S, finding 2: a save between a run's end and the poll left the
+  /// document unsaved with nothing to list). Taken out by poll() and by a
+  /// run of the problem launched since.
+  std::set<Id> savedEnded_;
   /// The background jobs, one of each kind per problem: an analysis until
   /// poll() puts its results in, a fit of the tray's placements (on a
   /// puzzle of its own) until poll() sees it ended, a try of the tray's

@@ -1075,7 +1075,24 @@ std::string runInFileText(const ProblemBase* was, const ProblemBase& is, const C
     }
     return "Not saved: the saved file does not carry its search on.";
   }
-  const auto asOfMove = [](std::uint64_t move) {
+  // (of the search running; or of the one it was carried on from as
+  // another search, the switch, which the file takes up only while that
+  // is kept, and which the search made from it deletes once it no longer
+  // needs it)
+  const auto asOfMove = [&run](std::uint64_t move) {
+    switch (run.fileSearch) {
+      case FileSearch::Same:
+        break;
+      case FileSearch::CarriedFrom:
+        return (move == 0 ? std::string("Saved before the first move")
+                          : "Saved as of move " + number(move)) +
+               " of the search it was carried on from, which the file takes up only while that "
+               "is kept.";
+      case FileSearch::Gone:
+        return std::string(
+            "Not saved: the file holds the search it was carried on from, which is deleted, so "
+            "Continue begins it again.");
+    }
     return (move == 0 ? std::string("Saved before its first move")
                       : "Saved as of move " + number(move)) +
            std::string(kAfter);
