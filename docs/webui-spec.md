@@ -54,6 +54,34 @@ original GUI decides (section 7).
   the list for a new puzzle, an import, a conversion, a paused solve file
   and a rescue copy. Don't Save's tooltip names a game and the solutions
   found. The engine not running: the text alone.
+- **File ▸ Save and Save As during a solve** (decision 0060): save at once
+  and pause no run; refused only while an analysis or fit runs ("wait for
+  it to finish"). Each running problem is written from its save copy
+  (`document.save`'s `solving`): a sliding search as of its last finished
+  move, a stacking search as before its run (its search is the cache
+  folder's), an assembly solve as at its last pause or save point, or the
+  problem as before Solve. An assembly run whose `savePointMs` is known and
+  under 3 minutes is first stopped at a **brief save point**
+  (`solve.savePoint`, waited for at most 3 minutes, the file written there,
+  then `solve.continue`); meanwhile the run card says "Saving: stopping the
+  solve at a save point (take-aparts finishing, at most about 40 s)…",
+  never "paused", and Pause and Abort win over it. Past the 3 minutes the
+  save writes the fallback copy and the run is carried on when it reaches
+  the save point. A flash of 6 s says what the file holds of each solve
+  ("Saved. The solve goes on: the file holds it as of move 179, its last
+  finished move, with 0 solutions so far. Opening the file later carries
+  the saved search on from wherever it has got to."; "… as it stands now
+  (1,204 solutions)."; "… as it stood 3 min ago (1,204 solutions); what it
+  has found since goes into the next save (how long a save point would
+  take is not known yet)."; "Saved, without the solve of Problem “Board
+  1”: …"; several: a line each, at most three, then "and N more"), and the
+  status bar's tooltip keeps those lines until the next save, dropping a
+  solve's line once its run ends other than at a save point it is carried
+  on from. The puzzle stays unsaved while such a run goes on, and the
+  list's line of the running solve says what the file holds ("Saved as of
+  move 179; what it finds after that is not in the file."). The page
+  parameter `briefSavePoint` (seconds) lowers the bound and the wait, for
+  the tests.
 - **File ▸ Merge 2 Puzzle Files…** (decision 0058; after Save As, on with a
   puzzle open and no solve running): the other file chosen in the open
   dialog and read by the engine (`merge.open`), never written; two puzzles
@@ -343,7 +371,9 @@ it all).
   disassemblies; Sort found solutions by.
 - **Run**: Solve problem (from the start), **Continue** (resume a
   stopped search: in Solve's place while a solve runs, is paused or has a
-  saved search; starting over is Abort, then Solve), **Pause**; no
+  saved search; starting over is Abort, then Solve), **Pause** (on a
+  sliding search it may ask first whether to pause now or at the end of
+  the move, section 8.3); no
   **Prepare** (the original's built the search and paused, which its
   placement browser and Step needed; here they build assemblers of their
   own); progress bar with percentage; activity, assemblies, solutions,
@@ -722,6 +752,38 @@ where the problem's counts are.
   The solver's **note** (`solve.status.note`:
   "no solution, proven", or the limit that stopped it) comes in a
   message box when the run ends, as `bt_message`.
+- **Pause** (decision 0059): with the move under way losing more than a
+  minute (`slideMove.lostMs`), a pause cutting it (`slideMove.cut`) and the
+  run able to wait (`slideCanWait`), Pause asks **Pause Now or at the End
+  of the Move?** ("The search is on move 179, which has run for 1 h 32
+  min. About 24 min of it is left, from how far it has got through the
+  move.", by `slideMove.leftFrom`: "… judged from how the moves’ times
+  grow.", "…: its last merge, from how far that has got.", "…: its merge
+  into the arrangements already seen, then its last merge." in the visited
+  wait, or "How long it has left is not known yet."; then what each button
+  does). Buttons **Cancel** (Escape), **Pause Now** (danger), **Pause at
+  End of Move**; the default Pause at End of Move, or Pause Now when
+  `leftMs` is at least 4 × `lostMs` (`progress`, `phase`) or 8 × (`growth`),
+  with "Waiting would take far longer than the work it saves." Otherwise
+  (a minute or less, the last merge, no move told, the run unable to wait)
+  Pause pauses at once, as on every other solve. Pause at End of Move asks
+  `solve.pauseAtLevelEnd {on: true}`. While it waits (`slidePauseAtEnd`,
+  so a reloaded page shows it too): the run card's tag and the problems
+  list *solving, pausing at move end*, the Pause tip "A pause waits for the
+  end of move 179; press for the choices", Activity and the status line
+  "Pausing at the end of move 179: about 24 min left (1 h 34 min into the
+  move)" counted on each second, the Performance Analysis' row "Pauses at
+  its end"; Pause again asks **Pause Waiting for the End of Move 179**:
+  **Keep Searching** (`on: false`), **Pause Now** (danger), **Keep
+  Waiting** (default, Escape). At the move's end (`pausedAtLevelEnd`) a
+  flash: "Paused at the end of move 179: nothing will be searched again".
+  An Abort or the run's other ends end the wait with the run. While any
+  pause stops, the Details line says what it does by the move's phase:
+  "Pausing: move 179 is cut short (searched again at Continue); then the
+  search is saved to disk for Continue.", or in the last merge "Pausing:
+  finishing move 179’s last merge, which can’t be cut short; then …". The
+  page parameter `pauseAskAfter` (seconds, default 60) sets the minute, for
+  the tests.
 - **Player:** the moves follow their routes (a move round a corner turns
   it); the **walls** are drawn around the tray's floor
   (`buildSlidingWalls`: black lines, 0.08 outside the floor's edge, at
@@ -941,8 +1003,9 @@ disc lies flat, the rods stand up).
   or "Scanned N stackings."; the solver's note comes in a message
   box when a run ends (through, or paused: where it was saved). The
   other grids' save point is not used (the search saves itself as it
-  runs); File ▸ Save while a stacking solve runs offers to pause it (the
-  search saves itself as it pauses), saves, and carries it on.
+  runs); File ▸ Save while a stacking solve runs saves at once and the
+  search goes on: the file holds the problem as before the run, and
+  carries the search on from the cache folder (decision 0060).
 - **Solutions:** one at most, its moves the transfers; Analyse,
   Movements, Placements and Step are not offered (no take-apart, no
   assembler).

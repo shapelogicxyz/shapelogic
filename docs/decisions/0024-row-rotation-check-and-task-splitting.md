@@ -1,6 +1,8 @@
 # 0024: The rotation check on matrix rows; tasks that split while they are searched
 
 **Status:** accepted (idea 5 of docs/PLAN_FINISHED/V2-IDEAS-PLAN.md);
+amended 2026-12-09 by decision 0060 (File ▸ Save during a solve no longer
+pauses it);
 `core/shapelogic/solve/row_rotation_check.h`,
 `core/shapelogic/solve/search_run.h` (`SplitTasks`),
 `core/shapelogic/solve/subtree_split.h`,
@@ -162,7 +164,14 @@ original's stored Autosave box is read and written back and not looked at
 (a stacking search always saves itself). What is given up: the copy is on
 this machine, so a solve is no longer mirrored into a file that may be
 backed up elsewhere unless the user saves it (File ▸ Save during a solve
-pauses at a save point, saves, and carries on).
+pauses at a save point, saves, and carries on). (Amended 2026-12-09 by
+decision 0060: File ▸ Save during an assembly solve stops it only at a save
+point the engine estimates at under about 3 minutes (`savePointMs`), waits
+for it at most 3 minutes, and carries the run on at once; with no such
+estimate, or past the wait, it writes the solve as at its last save point,
+or the file without the solve, and says why, and the run is carried on
+when it reaches a save point asked for. The journal writes sliding and
+stacking solves without a save point or a pause.)
 
 There is no journal file beside the document either: a position can only
 be taken by pausing the search, so solutions appended between two pauses

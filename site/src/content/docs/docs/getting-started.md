@@ -177,7 +177,11 @@ and lists what changed since the last save, in three groups:
 - **Searches**: a solve that is running, or a sliding or stacking search
   paused in the cache folder. Each line says whether the saved file carries
   the search on, and which choice leaves it with nothing to carry it on
-  (see [Run](/docs/solver-tab/#run)).
+  (see [Run](/docs/solver-tab/#run)). Saving never pauses a solve, so a
+  running solve's line says what the saved file holds of it, such as
+  "Saved as of move 179; what it finds after that is not in the file." or
+  "Not saved: the file holds it as before Solve." (see [Saving during a
+  solve](/docs/solver-tab/#saving-during-a-solve)).
 - **Changes**: shapes, problems, colors and notes you edited, and what
   **Save** takes out of the file, such as solutions you deleted.
 

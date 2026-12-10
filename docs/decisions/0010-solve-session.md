@@ -1,6 +1,8 @@
 # 0010: The solve session
 
-**Status:** accepted (stage 5); `core/shapelogic/solve/solve_session.h`,
+**Status:** accepted (stage 5); amended 2026-12-09 by decision 0060 (a
+puzzle saved while a solve runs holds the solve);
+`core/shapelogic/solve/solve_session.h`,
 `core/shapelogic/solve/solve_progress.h`
 
 ## Context
@@ -42,7 +44,12 @@ for room goes on.)
 under its own mutex; others read through `readProblem(f)`. The saved
 position belongs to the paused state: a run clears it when it starts
 assembling and writes it when it pauses; a puzzle saved while a solve runs
-has none (save at a save point instead).
+has none (save at a save point instead). (Amended 2026-12-09 by decision
+0060: a puzzle saved while a solve runs holds the solve, from the session's
+save copy taken as the run goes on: a sliding solve as of the last move its
+search finished, an assembly solve as at its last pause or save point, or
+as it stands at a brief save point the save asks for, a stacking problem as
+before its run; with none of those, the problem as it was before Solve.)
 
 **Threads.** The session makes two pools per run from
 `SolveOptions::threads`: the assembly search's (the original's assembler
