@@ -350,6 +350,11 @@ export interface ChoiceExtras {
   wide?: boolean;
   /** Words behind a Details fold below the text (detailsFoldHtml); none when left out or empty. */
   details?: string;
+  /**
+   * HTML at the left of the bar, already escaped (a link that opens help
+   * over the question, which stays unanswered).
+   */
+  foot?: string;
 }
 
 /**
@@ -374,6 +379,7 @@ export function askChoice(
     buttons,
     modalOnly: x.modalOnly === true,
     wide: x.wide === true,
+    ...(x.foot === undefined ? {} : { foot: x.foot }),
   });
 }
 

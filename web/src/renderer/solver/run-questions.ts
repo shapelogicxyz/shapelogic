@@ -46,6 +46,7 @@ import {
   tabChange,
 } from './resume-text.ts';
 import type { FoundSearch } from './resume-text.ts';
+import { searchHelpLinkHtml } from './search-help.ts';
 import { offersRelaxed, searchTypeText } from './search-type.ts';
 import type { SearchType } from './search-type.ts';
 import { freeDiskOptions, withRelaxed, withStorage } from './settings.ts';
@@ -715,7 +716,10 @@ export class RunQuestions {
         b.default = true;
       }
     }
-    const k = await askChoice('searchType', 'Choose Search Type', searchTypeText(board), buttons);
+    // About the Search Types opens over the question, which stays open
+    const k = await askChoice('searchType', 'Choose Search Type', searchTypeText(board), buttons, {
+      foot: searchHelpLinkHtml(),
+    });
     return k === 'full' || k === 'optimized' || k === 'relaxed' ? k : null;
   }
 

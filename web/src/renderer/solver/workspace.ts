@@ -117,6 +117,7 @@ import type { SlideHalf, SlidePhase } from './performance.ts';
 import type { SlideStorage } from './performance.ts';
 import { RunCard } from './run-card.ts';
 import { RunQuestions } from './run-questions.ts';
+import { searchHelpLinkHtml } from './search-help.ts';
 import { withSearchType } from './search-type.ts';
 import { emptyText, statusLine, tagHtml } from './run-text.ts';
 import { openPlacements } from '../entities/placements-dialog.ts';
@@ -901,12 +902,10 @@ export class SolverWorkspace {
     }
     this.longFor = problem;
     this.longClosed = false;
-    const k = await askChoice(
-      'longSearch',
-      LONG_SEARCH_TITLE,
-      longSearchText(hours),
-      buttons,
-    ).finally(() => {
+    // About the Search Types opens over the notice, which stays open
+    const k = await askChoice('longSearch', LONG_SEARCH_TITLE, longSearchText(hours), buttons, {
+      foot: searchHelpLinkHtml(),
+    }).finally(() => {
       this.longFor = null;
     });
     if (k === null && this.closedAsRunStopped() && gen === this.store.generation) {
@@ -1150,6 +1149,7 @@ export class SolverWorkspace {
         LONG_SEARCH_TITLE,
         changeChoiceText(k, s, this.progressAgeMs),
         changeChoiceButtons(sw.run, k),
+        { foot: searchHelpLinkHtml() },
       )) as ChangeChoice | null;
     } finally {
       this.changeFor = null;

@@ -728,7 +728,7 @@ where the problem's counts are.
   asks first when the board fits one (**Choose Search Type**,
   `sliding.gridAdvice`: the grid and the stops it leaves, and each type
   explained; for that solve **Full Search**, **Optimized Paths**, and with
-  nested slides **Efficiency Mode**, the default when its box is on;
+  nested slides **Relaxed**, the default when its box is on;
   **Cancel** or Escape solves nothing), a result found so is "(optimized)" in
   the problems list, and when it finds no solution the note offers **Full
   Search**; Continue goes on with optimized paths when the paused problem
@@ -739,6 +739,22 @@ where the problem's counts are.
   (the default) or Escape leaves the solve paused, and the question says
   that Abort, then Solve, searches again from both ends; **Continue**
   carries the saved search on to its end; Just count, Keep every n-th and the limit stay.
+- **About the search types** (`solver/search-help.ts`): a link with an
+  info icon under the Search Options card, folded or open, while solving
+  too, on a sliding puzzle only, opens **About the Search Types**: a
+  dialog that only explains, in plain words, the choices a sliding
+  search asks for: which to pick first, then Choose Search Type's Full
+  Search, Optimized Paths and Relaxed; the ways on at Cache Disk Full and
+  in the long search's notice (Free Disk and Continue with Use Less Disk,
+  as Relaxed with Continue as Relaxed, Keep Going (Slower), Start Over
+  with Optimized Paths, Pause); the Search Options' Automatically use
+  optimized paths and Relaxed puzzle; Settings ▸ Solver's Keep only the
+  newest moves from the first move and When the disk fills; and that the
+  sliding rules (nested, partly nested, vertical moves, orientations) are
+  not search types. It scrolls; Close or Escape closes it; its foot links
+  to the guide's "Which search to use" (Help link `searchTypes`). Choose
+  Search Type and the long search's notice have the same link at their
+  foot: the dialog opens over the question, which stays unanswered.
 - **Performance Analysis** (decision 0030): while a sliding solve is under
   way or paused and no solution is listed, a second dashed box under the
   empty solutions card: the growth of the moves' times ("Each move takes

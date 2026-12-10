@@ -3,8 +3,9 @@
 // The app's Help menu opens the pages of web/src/engine/app-bridge.ts's
 // HELP_URLS (imported: Node strips its types), and the main process the
 // site's pages of web/src/main/security.ts's SYSTEM_URLS. Fails when the
-// built site (`npm run build`) has no page at one of them, so a renamed or
-// removed doc page cannot break the menu.
+// built site (`npm run build`) has no page at one of them, or no heading
+// at a link's section, so a renamed or removed doc page cannot break the
+// menu.
 
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
@@ -35,9 +36,18 @@ for (const url of urls) {
   test(`${url} is a page of the built site`, () => {
     const { pathname } = new URL(url);
     const file = pathname.endsWith("/") ? `${pathname}index.html` : pathname;
+    const built = new URL(`../dist${file}`, import.meta.url);
     assert.ok(
-      existsSync(new URL(`../dist${file}`, import.meta.url)),
+      existsSync(built),
       `dist${file} is missing: build the site, or fix HELP_URLS`,
     );
+    // a link to a section: the page has a heading of that id
+    const { hash } = new URL(url);
+    if (hash !== "") {
+      assert.ok(
+        readFileSync(built, "utf8").includes(`id="${hash.slice(1)}"`),
+        `dist${file} has no ${hash}: fix HELP_URLS or the heading`,
+      );
+    }
   });
 }

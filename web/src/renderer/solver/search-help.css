@@ -1,0 +1,12 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* search-help.ts's rules: the body of About the Search Types (search-help-text.ts's searchHelpHtml), after styles.css; the card scrolls as a wide dialog's. Compact, as styles.css. */
+#searchHelp .cfm.wide{width:min(640px,calc(100% - 48px))}
+.search-help h4{margin:14px 0 6px;font-size:calc(13px + var(--fs));color:var(--text)}
+.search-help h4:first-of-type{margin-top:4px}
+.search-help ul{margin:0 0 10px;padding-left:20px;color:var(--text);line-height:1.5}
+.search-help li{margin:0 0 4px}
+.search-help dl{margin:0 0 6px}
+.search-help dt{font-weight:600;color:var(--text);margin:8px 0 2px}
+.search-help dt .sh-where{font-weight:400;color:var(--muted);font-size:calc(11.5px + var(--fs));margin-left:6px}
+.search-help dd{margin:0 0 0 14px}
+.cfm .cb .search-help dd p{margin:0 0 6px}

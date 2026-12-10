@@ -211,6 +211,14 @@ at their defaults each time ShapeLogic starts.
 
 ### Options for sliding puzzles
 
+**About the search types**, under **Search Options**, opens a short
+explanation in plain words of the choices a sliding search asks you to
+make: which search type to pick first, what **Full Search**, **Optimized
+Paths** and **Relaxed** each give up, the ways on when the disk fills or a
+search takes a long time, and the settings for them. It only explains:
+nothing in it changes a setting. **Choose Search Type** and the long search
+notice have the same link at their foot.
+
 A [sliding puzzle](/docs/puzzle-types/sliding/) shows **Find Solutions** in
 place of Assemble and Disassemble, and these options in place of the
 symmetry and color ones:
