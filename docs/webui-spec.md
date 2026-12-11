@@ -54,6 +54,19 @@ original GUI decides (section 7).
   the list for a new puzzle, an import, a conversion, a paused solve file
   and a rescue copy. Don't Save's tooltip names a game and the solutions
   found. The engine not running: the text alone.
+- **Opening a file by its path** (Open, Open Recent, a drop, the system;
+  FILE-REPAIRS-AND-BACKUPS-PLAN): a file whose repairs on opening are all
+  cleanups (the engine's `saveOnOpen`: missing uids, an older layout) is
+  saved at once through the usual save, its original kept first in the save
+  backups, and the status line says "Fixed and saved <name>: 6 shapes given
+  a uid" (the first three repairs, then "and N more"). When that save fails
+  (a read-only file or folder, a locked file, no backup kept first) the
+  repairs stay in the puzzle, the unsaved mark shows (its list: "File: 6
+  shapes given a uid as it opened, not saved yet"; the close asks), and the
+  status line says why; a later save writes them. A window holding the file
+  read-only (another window owns it) does not save it. A file opened with a
+  loss, a BurrTools file and a newer one are never saved on open (the first
+  two show the mark).
 - **The close and quit question** (decision 0059): closing the window,
   quitting, and closing the puzzle for another (New, Open, Open Recent, a
   drop, Import) ask first whenever a solve runs, before the Unsaved changes

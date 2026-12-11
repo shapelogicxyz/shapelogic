@@ -320,7 +320,11 @@ export interface BackupChanges {
   more: number;
   /** What the list compared with (the file as opened or saved, a rescue copy's file…); null with no list. */
   origin: ChangeOrigin | null;
-  /** A cleanup save on open (`fixOnOpen`): what opening the file repaired (Snapshot.repairs); else empty. */
+  /**
+   * A cleanup save on open (`fixOnOpen`), or a later save that writes what a
+   * failed one could not: what opening the file repaired (Snapshot.repairs);
+   * else empty.
+   */
   repairs: Repair[];
 }
 
@@ -829,7 +833,7 @@ export interface AppChannels {
   'sl:recent-add': { kind: 'send'; args: [path: string] };
   'sl:recent-remove': { kind: 'send'; args: [path: string] };
   'sl:new-window': { kind: 'send'; args: [] };
-  'sl:claim-path': { kind: 'send'; args: [path: string] };
+  'sl:claim-path': { kind: 'invoke'; args: [path: string]; result: boolean };
   'sl:dropped': { kind: 'send'; args: [path: string] };
   'sl:help': { kind: 'send'; args: [link: HelpLink] };
   'sl:goal-window': { kind: 'send'; args: [picture: GoalPicture, raise: boolean] };
@@ -940,7 +944,7 @@ export const APP_CHANNELS = {
   'sl:recent-add': 'send',
   'sl:recent-remove': 'send',
   'sl:new-window': 'send',
-  'sl:claim-path': 'send',
+  'sl:claim-path': 'invoke',
   'sl:dropped': 'send',
   'sl:help': 'send',
   'sl:goal-window': 'send',
@@ -1052,8 +1056,10 @@ export interface SlApp {
   /**
    * The window opened this file (Open, Open Recent, a drop, the rescue
    * copy's Reopen): it holds it, read-only when another window owns it.
+   * Resolves with whether it holds it read-only (false for a file it was
+   * not handed: not held); the window has heard `onReadOnly` by then.
    */
-  claimPath(path: string): void;
+  claimPath(path: string): Promise<boolean>;
   /**
    * Listens to whether the window holds its file read-only (another
    * window owns it: Save is Save As); called at once with the state now.

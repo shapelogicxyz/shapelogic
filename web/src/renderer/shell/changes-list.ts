@@ -11,11 +11,14 @@
 // engine answered and solve.solutionsAdded ask again (coalesced), so a
 // solve that runs meanwhile is told as it goes; an older answer never
 // replaces a newer one. A query, so nothing of it waits for a revision.
+// The repairs a failed cleanup save on open left (Store.unsavedRepairs),
+// which the engine does not list, are put among the edits (open-text.ts).
 
 import type { UnsavedChanges } from '../../engine/api.generated.ts';
 import type { Store } from '../state/store.ts';
 import { changesHtml, LIST_LIMIT, LIST_WAIT_MS } from './changes-text.ts';
 import type { ListState } from './changes-text.ts';
+import { withRepairs } from './open-text.ts';
 
 /** How long the list stays blank before it says it is listing (ms). */
 const QUIET_MS = 150;
@@ -66,11 +69,12 @@ export function showChanges(
         coalesce ? { coalesce: 'document.changes' } : undefined,
       )
       .then(
-        (c) => {
+        (answer) => {
           // an answer older than one drawn, or after the list was given up, is not drawn
           if (!live() || seq < drawn || state.kind === 'failed') {
             return;
           }
+          const c = withRepairs(answer, store.unsavedRepairs);
           drawn = seq;
           state = { kind: 'answer', changes: c };
           window.clearTimeout(wait);

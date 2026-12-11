@@ -192,7 +192,7 @@ const slApp: SlApp = {
     send('sl:new-window');
   },
   claimPath(path) {
-    send('sl:claim-path', path);
+    return invoke('sl:claim-path', path);
   },
   onReadOnly(handler) {
     readOnlyHandlers.add(handler);

@@ -58,7 +58,7 @@ export function demoApp(version: string): DemoApp {
     clearRescue: () => Promise.resolve(),
     // one page, one document: no other window, nothing held read-only
     newWindow: nothing,
-    claimPath: nothing,
+    claimPath: () => Promise.resolve(false),
     onReadOnly(handler) {
       handler(false);
       return nothing;

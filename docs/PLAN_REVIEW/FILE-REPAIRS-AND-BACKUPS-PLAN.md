@@ -617,6 +617,77 @@ As its own) and `solve-save.e2e.ts` (a Save As beside a sliding search).
   a file whose tray does not fit opens with the dot and is not written; a
   BurrTools file opens with the dot and is not written.
 
+**Done 2026-12-10:** `Files.load` (`shell/files.ts`), the one caller of
+`Store.openPath`, saves when the open's snapshot says `saveOnOpen`
+(`fixOnOpen`): `write(undefined, {reason: 'fixOnOpen', repairs})`, whose
+flash is then `fixedText` ("Fixed and saved EightByEight.xmpuzzle: 6 shapes
+given a uid", the first three repairs, then "and N more";
+`shell/open-text.ts`, new). The open paths: File ▸ Open, Open Recent, a drop
+with a path, the system's open-file and the command line, and a file opened
+in a second window all reach `load`, so all save on open; a drop without a
+path (`openBytes`), Import Paused, imports, the rescue copy's Reopen (`as`,
+`dirty`) and Merge's sources (`merge.open`, a side document that never
+replaces the window's) do not reach it, and the engine says false for them
+anyway. Beyond the plan: a window that holds the file read-only (another
+window owns it) does not save it: `claimPath` became an invoke
+(`sl:claim-path`) that answers whether the window holds the file read-only,
+after its `sl:read-only` message; the window flashes the read-only words
+and leaves the file to its owner. Also beyond the plan, since
+document.save writes the engine's document of the moment: an open (or New,
+an import, a drop) asked during the cleanup save waits for it
+(`Files.fixing`, awaited by `confirmDiscard` and `load`), and `Store.save`
+rejects as `superseded`, writing nothing, when another document took the
+place of the one saved before the write (two files the system opens at
+once would otherwise have the second written by the first's cleanup save,
+a BurrTools file among them). A failed save (the engine's "… is
+read-only", a locked file, the `before` copy refused) keeps the repairs:
+`Store.unsavedRepairs` (`keepRepairsUnsaved`, by generation) is part of
+`Store.unsaved`, so the mark, the window's title, the menu state's
+`dirty`, the close, quit and replace questions and the rescue copy all
+follow it; `withRepairs` puts "File: 6 shapes given a uid as it opened, not
+saved yet" among the edits of the list and the mark's tooltip; the status
+line says `notFixedText` ("Opened …, but what opening it fixed could not be
+saved: … is read-only. It is kept until you save.", 10 s). Any later
+successful save (Save, Save As, a close's Save) clears them, and its backup
+records them as `repairs`; another document or an engine restart drops
+them. Left as it is: a reload of the page (a renderer that died) loses
+them, and the mark with them (the engine's `dirty` is false); nothing the
+user made is at stake (cleanups only), and the next open repairs the file
+again. The dot for a loss or a BurrTools file is stage
+C's, checked again here; a BurrTools or newer file is never saved on open
+(the engine's rule, followed, not repeated in the renderer). The tests'
+files: none of `tests/data` was opened in place by a spec that would save
+it now except `sliding.e2e.ts`'s two v1.8.1 cases
+(`../slide_paused_by_v1.8.1/cup_and_blocks.xmpuzzle`, now a copy in the
+test's folder, made anew before each open) and `slide-pause.e2e.ts`'s
+heart, which opened `site/public/challenge/puzzles/heart8-v1.xmpuzzle` in
+place (now a copy in the run's folder): every `site/public` puzzle (the
+examples, the demo's, the challenge's) has shapes without uids and is saved
+on open. `fixturePath` now refuses a name that leaves `tests/data/puzzles`
+(the test copies the file and gives its full path), and `openFixture` waits
+for `saveOnOpen` to be false (the cleanup save done) before it returns. The
+other specs, the guide's shots and the engine tests open the run's saved
+copies, a `SWEEP` original (none is saved on open), or the engine directly
+(which never saves by itself). Tests: `open-repairs.e2e.ts` (new: the older
+file written at once with its uids, `before` + `fixOnOpen` backups, opened
+again not written; the tray dropped, a BurrTools file and a newer file with
+cleanups not written; a read-only copy unsaved with the error, listed, the
+close asking, then a Save writing it with the repairs in its backup; a
+second window holding it read-only not writing it), `open-text.test.ts`
+(new), `store.test.ts` (the repairs kept, cleared by a save, dropped by
+another document and a restart; a save whose document was replaced before
+the write writes nothing), `security.test.ts` (the claim's answer).
+**For G:** the open's words go in `open-text.ts`; `Files.load`'s `else`
+branch (`flash('Opened …')`) is where a newer file's notice goes (`origin`
+`newer`, `fileVersion`; a newer file with cleanups alone is neither saved
+nor unsaved). Every write of the file passes `Files.write(path, why)`
+(Save, Save As, a close's Save through `saveBeforeClosing`, the cleanup
+save); the first-save question and the BurrTools note belong before it, in
+`save()`/`saveAs()` and the close's Save (asked before any wait, as
+`closeSaveTarget` is), never for `fixOnOpen` (which never meets those
+files). `claimPath` answers read-only now; a read-only window's Save is Save
+As.
+
 ### Stage G: newer files and BurrTools files (renderer)
 
 **Agent:** Opus 5.5, medium.
@@ -676,7 +747,7 @@ where Fable is not available); the rest, Opus 5.5, medium.
 | C | dot for a loss | Fable 5.2, high | done 2026-12-10 |
 | D | saved games | Opus 5.5, high | done 2026-12-10 |
 | E | backup store | Opus 5.5, xhigh | done 2026-12-10 |
-| F | cleanup save on open | Opus 5.5, xhigh | not started |
+| F | cleanup save on open | Opus 5.5, xhigh | done 2026-12-10 |
 | G | newer and BurrTools files | Opus 5.5, medium | not started |
 | H | Manage Save Files | Opus 5.5, high | not started |
 | I | audit and finish | Fable 5.2, xhigh (audit); Opus 5.5, medium (finish) | not started |

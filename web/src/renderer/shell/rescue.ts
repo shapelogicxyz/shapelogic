@@ -315,7 +315,7 @@ export class Rescue {
           await this.store.openRescue(found.file, info.path, info.name, info.revision, info.base);
           if (info.path !== null) {
             // held by this window: read-only when another window owns the file
-            this.app.claimPath(info.path);
+            this.app.claimPath(info.path).catch(noop);
           }
           flash(`Reopened the rescue copy of ${what}: save it to keep it`, 5000);
           return;

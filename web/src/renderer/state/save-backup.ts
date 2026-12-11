@@ -24,7 +24,11 @@ import type { EngineApi } from '../../engine/client-types.ts';
 /** Why the puzzle file is written, as its backup records it: the reason, and for a cleanup save on open what opening it repaired. */
 export interface SaveWhy {
   reason: SaveReason;
-  /** `fixOnOpen`: the open report's repairs (Snapshot.repairs), the backup's record of what changed. */
+  /**
+   * `fixOnOpen` (and a later save that writes what a failed one could not:
+   * Store.unsavedRepairs): the open report's repairs (Snapshot.repairs),
+   * the backup's record of what changed.
+   */
   repairs?: readonly Repair[];
 }
 

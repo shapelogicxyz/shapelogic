@@ -18,6 +18,7 @@
 // searches that Solve would throw away told first.
 
 import {
+  copyFileSync,
   cpSync,
   existsSync,
   mkdirSync,
@@ -100,6 +101,17 @@ async function openPath(page: Page, path: string): Promise<void> {
     new RegExp(`^${basename(path).replace('.', '\\.')}●?$`),
   );
   await settled(page);
+}
+
+/**
+ * A copy of the file `name` of the folder `from`, made anew in the test's
+ * folder `dir`: a file of tests/data is never opened in place (one whose
+ * repairs are all cleanups is saved as it opens).
+ */
+function copyOf(from: string, name: string, dir: string): string {
+  const file = join(dir, name);
+  copyFileSync(join(from, name), file);
+  return file;
 }
 
 /** Ids replaced by the shapes' labels (two documents' ids differ). */
@@ -1342,7 +1354,8 @@ test('a search paused in v1.8.1: Continue asks first, Abort then Solve searches 
     const open = async (): Promise<string> => {
       mkdirSync(slideFolder, { recursive: true });
       cpSync(join(paused, name), saved, { recursive: true });
-      await openFixture(page, '../slide_paused_by_v1.8.1/cup_and_blocks.xmpuzzle');
+      // a copy of the file as v1.8.1 wrote it: opened, it is saved with its shapes' uids
+      await openFixture(page, copyOf(paused, 'cup_and_blocks.xmpuzzle', dir));
       await toSolver(page);
       await solverSettled(page);
       return shownProblem(page);
@@ -1662,7 +1675,8 @@ test('a paused search whose saved search is deleted: Continue becomes Solve', as
         mkdirSync(slideFolder, { recursive: true });
         cpSync(join(paused, name), saved, { recursive: true });
       }
-      await openFixture(page, '../slide_paused_by_v1.8.1/cup_and_blocks.xmpuzzle');
+      // a copy of the file as v1.8.1 wrote it: opened, it is saved with its shapes' uids
+      await openFixture(page, copyOf(paused, 'cup_and_blocks.xmpuzzle', dir));
       await toSolver(page);
       await solverSettled(page);
       return shownProblem(page);

@@ -654,6 +654,8 @@ describe('the IPC handlers', () => {
       paths,
       owners: {
         claim: (id: number, path: string) => claimed.push([id, path]),
+        // a window holds read-only a file it claimed twice (another owns it, in the test)
+        readOnly: (id: number) => claimed.filter(([w]) => w === id).length > 1,
       },
       newWindow: () => {
         newWindows++;
@@ -888,12 +890,14 @@ describe('the IPC handlers', () => {
     newWindows = 0;
     electron.openPaths = [join(dir, 'mine.xmpuzzle')];
     await invoke('sl:choose-open', ours, 'puzzle');
-    const claim = on('sl:claim-path');
-    claim?.({ sender: ours }, join(dir, 'mine.xmpuzzle'));
-    claim?.({ sender: ours }, '/etc/elsewhere.xmpuzzle');
-    claim?.({ sender: ours }, 42);
-    claim?.({ sender: foreign }, join(dir, 'mine.xmpuzzle'));
+    const claim = (sender: object, path: unknown): unknown => invoke('sl:claim-path', sender, path);
+    // the answer: whether the window holds the file read-only (false for one not held)
+    expect(await claim(ours, join(dir, 'mine.xmpuzzle'))).toBe(false);
+    expect(await claim(ours, '/etc/elsewhere.xmpuzzle')).toBe(false);
+    expect(await claim(ours, 42)).toBe(false);
+    expect(await claim(foreign, join(dir, 'mine.xmpuzzle'))).toBe(false);
     expect(claimed).toEqual([[1, join(dir, 'mine.xmpuzzle')]]);
+    expect(await claim(ours, join(dir, 'mine.xmpuzzle'))).toBe(true);
     on('sl:new-window')?.({ sender: foreign });
     on('sl:new-window')?.({ sender: ours });
     expect(newWindows).toBe(1);

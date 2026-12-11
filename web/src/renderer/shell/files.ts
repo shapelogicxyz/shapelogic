@@ -17,7 +17,11 @@
 // next save and of a solve only while it goes on (`dropEnded`). Each write
 // of the file is backed up around it (Store.save, state/save-backup.ts:
 // FILE-REPAIRS-AND-BACKUPS-PLAN's save backups); one not kept fails nothing,
-// and the flash says so once until one is kept again.
+// and the flash says so once until one is kept again. A file opened by its
+// path whose repairs are all cleanups (the engine's `saveOnOpen`) is saved
+// at once, its original backed up first (`fixOnOpen`; not where another
+// window owns it); a failed one keeps the repairs unsaved (the mark, the
+// close question: Store.unsavedRepairs) and says why.
 // Closing the window, quitting, and New, Open, Open Recent, a dropped file
 // or Import (`confirmDiscard`) with solves running ask first, before the
 // unsaved-changes question (SLIDE-RESUME-PAUSE-PLAN stage 5,
@@ -64,7 +68,7 @@ import { NEW_TRAY, trayPicture } from '../state/tilted.ts';
 import { sizeText } from '../state/stacking.ts';
 import { EngineError } from '../../engine/errors.ts';
 import type { Store } from '../state/store.ts';
-import type { SavedSolve } from '../../engine/api.generated.ts';
+import type { Repair, SavedSolve } from '../../engine/api.generated.ts';
 import type { FileSaved } from '../solver/autosave.ts';
 import type { SaveWhy } from '../state/save-backup.ts';
 import { SAVED_FLASH_MS } from '../solver/autosave.ts';
@@ -88,6 +92,7 @@ import { CloseBanner } from './close-banner.ts';
 import type { SaveTextContext } from '../solver/save-text.ts';
 import { familyOf } from '../solver/settings.ts';
 import { showChanges } from './changes-list.ts';
+import { fixedText, notFixedText } from './open-text.ts';
 import { dropTip, LIST_WAIT_MS } from './changes-text.ts';
 import {
   askChoice,
@@ -168,6 +173,9 @@ interface SolvesEnding {
 /** How a save ended: written, or not, with why in words (null: nothing to say, another document having taken this one's place). */
 type SaveEnd = { saved: true } | { saved: false; failure: string | null };
 
+/** The flash of a window that holds its file read-only (another window owns it). */
+const READ_ONLY_FLASH = 'Open in another window: read-only here; Save As keeps your changes';
+
 /** Why a save is refused while an analysis or a try of the tray runs (a solve's run never keeps one out). */
 const SAVE_WHILE_SOLVING =
   'Solutions are being taken apart or the tray tried: let it finish or stop it, then save';
@@ -206,6 +214,12 @@ export class Files {
   /** The document's file is open in another window, which owns it: Save is Save As. */
   private readOnly = false;
   /**
+   * The cleanup save on open under way (`fixOnOpen`), or null: another
+   * document waits for it before it is opened (`confirmDiscard`, `load`),
+   * so the save never writes the document that replaces this one.
+   */
+  private fixing: Promise<void> | null = null;
+  /**
    * A save's backup was not kept and the status line said so: later ones
    * are logged by the main process alone, until a backup is kept again.
    */
@@ -232,7 +246,7 @@ export class Files {
       const was = this.readOnly;
       this.readOnly = readOnly;
       if (readOnly && !was) {
-        flash('Open in another window: read-only here; Save As keeps your changes', 6000);
+        flash(READ_ONLY_FLASH, 6000);
       }
     });
     onKey('file.new', () => {
@@ -324,6 +338,8 @@ export class Files {
    * was asked is dropped.
    */
   async confirmDiscard(action: string): Promise<boolean> {
+    // a cleanup save on open ends first (it writes the engine's document of the moment)
+    await this.fixing;
     const w = this.waiting;
     if (w !== null) {
       // a close already waits for the end of the move: answered first
@@ -835,17 +851,71 @@ export class Files {
         flash(`Imported the paused solve of ${baseName(path)}: Continue carries it on`, 5000);
         return;
       }
+      // (two files opened at once: the second waits for the first's cleanup save)
+      await this.fixing;
       await this.store.openPath(path);
+      const opened = this.store.snapshot;
+      const generation = this.store.generation;
       // held by this window now: owned, or read-only when another owns it
-      this.app.claimPath(path);
+      // (a claim not answered is not taken as read-only: main refuses a save it may not make)
+      const readOnly = this.app.claimPath(path).catch(() => false);
       this.app.addRecent(path);
-      flash(`Opened ${baseName(path)}`);
+      if (opened?.saveOnOpen !== true) {
+        flash(`Opened ${baseName(path)}`);
+        return;
+      }
+      // (set before any wait: an open asked from now on waits for it)
+      const fixing = this.fixOnOpen(path, opened.repairs, generation, readOnly);
+      this.fixing = fixing;
+      try {
+        await fixing;
+      } finally {
+        if (this.fixing === fixing) {
+          this.fixing = null;
+        }
+      }
     } catch (e) {
       reportError(e, `Could not open ${baseName(path)}`);
       if (recent && e instanceof EngineError && e.errc === 'io_error') {
         this.app.removeRecent(path);
       }
     }
+  }
+
+  /**
+   * The cleanup save on open (FILE-REPAIRS-AND-BACKUPS-PLAN stage F): a file
+   * opened by its path whose repairs are all cleanups (the engine's
+   * `saveOnOpen`: never a loss, a conversion, a BurrTools or newer file, a
+   * rescue copy, an import or a document opened from bytes) is saved at once
+   * through the usual save (`write`: `fixOnOpen`, the repairs its backup's
+   * record, made only once the file as it was is backed up), and the flash
+   * says what was fixed. Not where the window holds the file read-only
+   * (`readOnly`, the claim's answer: another window owns it and saves it;
+   * here Save is Save As). A save that fails (a read-only file or folder,
+   * a locked file, no backup kept first) keeps the repairs in the document,
+   * unsaved (Store.keepRepairsUnsaved: the mark, the close and quit
+   * questions, until a save writes them), and says why in the status line.
+   */
+  private async fixOnOpen(
+    path: string,
+    repairs: readonly Repair[],
+    generation: number,
+    readOnly: Promise<boolean>,
+  ): Promise<void> {
+    if (await readOnly) {
+      flash(READ_ONLY_FLASH, 6000);
+      return;
+    }
+    if (generation !== this.store.generation) {
+      // another document took its place meanwhile
+      return;
+    }
+    const end = await this.write(undefined, { reason: 'fixOnOpen', repairs });
+    if (end.saved || end.failure === null) {
+      return;
+    }
+    this.store.keepRepairsUnsaved(generation, repairs);
+    tellError(notFixedText(baseName(path), end.failure), 10_000);
   }
 
   /** File ▸ Save; true when the puzzle was saved. */
@@ -935,7 +1005,12 @@ export class Files {
       context,
     };
     const lines = savedLines(saved.solving, context);
-    const said = lines.length === 0 ? `Saved ${baseName(saved.path)}` : lines.join(' ');
+    const said =
+      why?.reason === 'fixOnOpen'
+        ? fixedText(baseName(saved.path), why.repairs ?? [])
+        : lines.length === 0
+          ? `Saved ${baseName(saved.path)}`
+          : lines.join(' ');
     // a backup not kept: said once (the main process logs each), until one is kept again
     const unkept = saved.backup !== null && !this.backupFailTold ? saved.backup : null;
     this.backupFailTold = saved.backup !== null;

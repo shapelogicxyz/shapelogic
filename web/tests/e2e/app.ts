@@ -374,17 +374,27 @@ async function dropChanges(page: Page): Promise<void> {
 }
 
 /**
- * A fixture's path: the run's saved copy of a file of tests/data/puzzles, and
- * the file itself for a name that leaves the folder (`../merge/…`: only the
- * folder's own files are copied).
+ * A fixture's path: the run's saved copy of a file of tests/data/puzzles, or
+ * a full path as it is (a file the test copied into its own folder). A
+ * name that leaves the folder (`../…`) is refused: only the folder's own
+ * files are saved as copies, and a file opened by its path whose repairs are
+ * all cleanups is saved as it opens (FILE-REPAIRS-AND-BACKUPS-PLAN stage
+ * F), so such a file is copied by the test first (ORIGINALS).
  */
 export function fixturePath(name: string): string {
-  return resolve(name.startsWith('..') ? ORIGINALS : FIXTURES, name);
+  if (name.startsWith('..')) {
+    throw new Error(
+      `${name}: a file outside tests/data/puzzles is opened as a copy in the test's folder (it may be saved as it opens)`,
+    );
+  }
+  return resolve(FIXTURES, name);
 }
 
 /**
- * Opens a fixture of tests/data/puzzles (a path under it, as File ▸ Open Recent does, unsaved
- * changes given up) and waits for its first shape to be drawn.
+ * Opens a fixture of tests/data/puzzles (a path under it, as File ▸ Open
+ * Recent does, unsaved changes given up; or a full path, fixturePath) and
+ * waits for its first shape to be drawn, and for the cleanup save on open
+ * of a file that needs one (the engine's `saveOnOpen` cleared by it).
  */
 export async function openFixture(page: Page, name: string): Promise<void> {
   const before = await page.locator('#stage').getAttribute('data-generation');
@@ -392,6 +402,7 @@ export async function openFixture(page: Page, name: string): Promise<void> {
   await dropChanges(page);
   await expect(page.locator('#stage')).not.toHaveAttribute('data-generation', before ?? '');
   await expect(page.locator('#fname')).toHaveText(fileName(name));
+  await expect.poll(async () => (await docOf(page)).saveOnOpen).toBe(false);
   const first = page.locator(SHAPE_ROWS).first();
   await expect(first).toHaveClass(/sel/);
   const id = await first.getAttribute('data-id');

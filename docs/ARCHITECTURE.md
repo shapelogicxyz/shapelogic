@@ -607,7 +607,7 @@ Files in `web/src/main/`:
 - `ipc/register.ts`: `registrar` (`handle`, `on`, `sync`: the sender checked once), `post`, `startDir`, `logRefusedWrite`.
 - `ipc/rescue.ts`: the rescue copy's record: written by the window's engine, read, cleared.
 - `ipc/store.ts`: the stored settings and layouts, recent files, the app's info, the update check.
-- `ipc/window.ts`: the menus' state, the close (and its wait for the end of a move, `sl:close-waits`), New Window, a file's owner, the goal window, the help links (`openHelp`).
+- `ipc/window.ts`: the menus' state, the close (and its wait for the end of a move, `sl:close-waits`), New Window, a file's owner (`sl:claim-path` answers whether the window holds it read-only), the goal window, the help links (`openHelp`).
 - `menu.ts`: the menus' template from the menu state (Electron's types only).
 - `path-grants.ts`: `PathGrants`, the files a window's engine may be given; `settingsRefusal`.
 - `path-owners.ts`: `PathOwners`, which window owns a file (decision 0036); `mayWrite`, the files a window may save to.
@@ -671,7 +671,7 @@ Files in `web/src/renderer/state/`:
 - `save-backup.ts`: a save's backups (`beforeSave`: the changes list and the `before` copy before the write, the file backed up after it with the list or the repairs and the reason, `SaveWhy`); a backup not kept fails no Save or Save As, its words come back; a cleanup save on open is made only once its `before` copy is kept (`backupFirst`) (DOM-free).
 - `solves.ts`: `Solves`, the solve records, one per problem: the run, an analysis, the try of the other tilts (DOM-free).
 - `stacking.ts`: what the stacking screens work out (DOM-free).
-- `store.ts`: `Store`, the mirror of the engine: status, info, settings, `Snapshot`, `generation`, `whenRevision`, the documents' replacements (`rescuedAt`: the revision of the rescue copy reopened), `save` (`playSource.flush()` first: the Play tab's last changes sent; backed up around the write, `backups`: save-backup.ts), `flushPlay` (the same flush waited for at most a given time, before a question), `sendGame` (`document.setPlayState`; `playSent` counts the answers), `unsaved` (`dirty`, or `playUnsaved`: the newest of the snapshot's and a sent game's answer), `wantedSettings`.
+- `store.ts`: `Store`, the mirror of the engine: status, info, settings, `Snapshot`, `generation`, `whenRevision`, the documents' replacements (`rescuedAt`: the revision of the rescue copy reopened), `save` (`playSource.flush()` first: the Play tab's last changes sent; backed up around the write, `backups`: save-backup.ts), `flushPlay` (the same flush waited for at most a given time, before a question), `sendGame` (`document.setPlayState`; `playSent` counts the answers), `unsaved` (`dirty`, or `playUnsaved`: the newest of the snapshot's and a sent game's answer, or `unsavedRepairs`: what a failed cleanup save on open did not write, until a save does), `wantedSettings`.
 - `tilted.ts`: a Tilted Square puzzle's words and `trayPicture`.
 
 Files in `web/src/renderer/shell/`:
@@ -680,7 +680,7 @@ Files in `web/src/renderer/shell/`:
 - `cache-files.{ts,css}`: the Manage Cache and Autosave Files dialog.
 - `cache-notice.{ts,css}`: the notice at the start of what the cache folder holds.
 - `cache-text.ts`: the cache files' words (DOM-free).
-- `changes-list.ts`: `showChanges`, the list of unsaved changes (`document.changes`) drawn into the Unsaved changes question and the unsaved mark's dialog: listing, then the answer, or "could not be listed" after 2 s or an error, never holding the question up; asked again while shown.
+- `changes-list.ts`: `showChanges`, the list of unsaved changes (`document.changes`, with `Store.unsavedRepairs`) drawn into the Unsaved changes question and the unsaved mark's dialog: listing, then the answer, or "could not be listed" after 2 s or an error, never holding the question up; asked again while shown.
 - `changes-text.ts`: that list's words (DOM-free): the groups (lost if you don't save; the searches, whose lines say which choice loses them; the changes), the origins, the changes undone, Don't Save's tooltip, the unsaved mark's tooltip (its first four lines).
 - `cli-tool.ts`: the Command Line Tool dialog.
 - `close-banner.{ts,css}`: `CloseBanner`, the banner over the stage while a close (a quit, the puzzle's close) waits for the end of the move: a line per solve, counted on each second, Close Now and Don't Close.
@@ -696,7 +696,7 @@ Files in `web/src/renderer/shell/`:
 - `engine-failure.ts`: the dialog when the engine cannot start.
 - `escape.ts`: Esc's step-back order.
 - `files-order.ts`: the order File ▸ New lists the grids in.
-- `files.{ts,css}`: `Files`: New, Open, Save, Save As (with solves running too, none paused: `savedForGood`, a solve running on behind the file no change to save again; each backed up, a backup not kept said once: `write`'s `why`), the Unsaved changes question (its list, `changes-list.ts`) and the same list from the unsaved mark, the window's close (at the end of the move: the pauses at the moves' ends asked before the Unsaved changes question, `askSolves`, then `waitForMoveEnds`, the banner, the kept answer carried out after; a close's Save that fails gives the close up, `giveUp`, the solves it paused carried on and the error saying so; Audit B's findings 1 and 4), recent files, drops, paused solves, read-only files.
+- `files.{ts,css}`: `Files`: New, Open, Save, Save As (with solves running too, none paused: `savedForGood`, a solve running on behind the file no change to save again; each backed up, a backup not kept said once: `write`'s `why`), the cleanup save on open (`fixOnOpen`: a file opened by its path with the engine's `saveOnOpen`, not where it is held read-only; a failure keeps the repairs unsaved), the Unsaved changes question (its list, `changes-list.ts`) and the same list from the unsaved mark, the window's close (at the end of the move: the pauses at the moves' ends asked before the Unsaved changes question, `askSolves`, then `waitForMoveEnds`, the banner, the kept answer carried out after; a close's Save that fails gives the close up, `giveUp`, the solves it paused carried on and the error saying so; Audit B's findings 1 and 4), recent files, drops, paused solves, read-only files.
 - `help.{ts,css}`: the F1 dialog over the one table, About, the Notes dialog.
 - `history.ts`: undo and redo, named by `edit.history` (the step is `Store.undoRedo`'s: a merge's step sends the Play tab's games before it and reloads them after); `undoStep`, the undo key's undo for a dialog's Undo.
 - `html.ts`: `esc`, for modules the unit tests run without a DOM.
@@ -711,6 +711,7 @@ Files in `web/src/renderer/shell/`:
 - `merge.{ts,css}`: `Merger`, File ▸ Merge 2 Puzzle Files…: the other file chosen and read (`merge.open`), the list (`merge.plan`, the Play tab's games flushed first) or the refusal, the dialog (the tree and its keys from the one table, the detail pane with a shape's two pictures in the STL dialog's preview, `merge.preview`'s summary asked again after each change; below the list a checkbox "Keep unrecognized data from <file>" for each file that holds some, with More info…, a dialog over it, `#mergeUnrecognized`, the data as text in a code view), Merge (`merge.apply` with the choices the preview resolved, its revision waited for), `merge.close` however it ends; `MergeHost.merged` is where the Play tab hears of the games merged (stage 8).
 - `new-grid-images/`: File ▸ New's example pictures.
 - `new-grids.ts`: what File ▸ New says about each grid (`NewKind`).
+- `open-text.ts`: what opening a file did, in words (DOM-free): the cleanup save on open's flash (`fixedText`) and its failure's (`notFixedText`); the repairs a failed one left, among the edits of the list of unsaved changes (`withRepairs`).
 - `paths.ts`: `baseName`, `puzzleStem`: file names as the dialogs show and propose them (DOM-free).
 - `panel.{ts,css}`: a non-modal window over the workspace (status window, debug statistics).
 - `persist.ts`: the settings and layouts kept across sessions.

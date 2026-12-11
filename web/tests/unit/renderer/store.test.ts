@@ -11,7 +11,9 @@
 // PLAN stage E): the changes list and the `before` copy first, the write
 // only once both are done, then the file backed up with the list and the
 // reason; a backup not kept, or a list not had, fails no save, but the
-// cleanup save on open is not made without its `before` copy.
+// cleanup save on open is not made without its `before` copy; the repairs
+// a failed one left keep the document unsaved until a save writes them
+// (stage F).
 
 import { describe, expect, it } from 'vitest';
 
@@ -698,6 +700,123 @@ describe('a save’s backups', () => {
     );
     expect(f.calls.map((c) => c.method)).toEqual([]);
     expect(b.calls.map((c) => c.kind)).toEqual(['before', 'before']);
+  });
+
+  it('keep the repairs of a failed cleanup save on open unsaved until a save writes them, its backup recording them', async () => {
+    const f = new FakeEngine();
+    const b = new FakeBackups();
+    const store = await storeWithFile(f, b, '/p/old.xmpuzzle');
+    const kinds: string[] = [];
+    store.subscribe((c) => kinds.push(c.kind));
+    const repairs = [
+      { kind: 'shapeUids', cls: 'cleanup', count: 2, text: '2 shapes given a uid' },
+    ] as const;
+    // another document's: nothing
+    store.keepRepairsUnsaved(store.generation - 1, [...repairs]);
+    expect(store.unsaved).toBe(false);
+    // the engine's `dirty` is false for cleanups alone: the store's own say it is unsaved
+    store.keepRepairsUnsaved(store.generation, [...repairs]);
+    expect(store.snapshot?.dirty).toBe(false);
+    expect(store.unsaved).toBe(true);
+    expect(store.unsavedRepairs).toEqual(repairs);
+    expect(kinds).toEqual(['unsaved']);
+    // a save that fails keeps them
+    const failing = store.save();
+    await tick();
+    f.answer('document.changes', {
+      revision: 5,
+      dirty: false,
+      sameAsSaved: false,
+      origin: 'opened',
+      entries: [],
+      more: 0,
+      moreLost: 0,
+    });
+    b.calls[0]?.answer({ ok: true, kept: 'abc/1' });
+    await tick();
+    f.fail('document.save', new EngineError(0, 'io_error', 'read-only', 'document.save'));
+    await expect(failing).rejects.toThrow('read-only');
+    expect(store.unsaved).toBe(true);
+    // Save writes them: its backup records them, and they are gone
+    const saving = store.save();
+    await tick();
+    f.answer('document.changes', {
+      revision: 5,
+      dirty: false,
+      sameAsSaved: false,
+      origin: 'opened',
+      entries: [],
+      more: 0,
+      moreLost: 0,
+    });
+    b.calls[1]?.answer({ ok: true, kept: null });
+    await tick();
+    f.answer('document.save', { revision: 6, path: '/p/old.xmpuzzle', solving: [] });
+    await tick();
+    expect(store.unsaved).toBe(false);
+    expect(store.unsavedRepairs).toEqual([]);
+    expect(kinds).toEqual(['unsaved', 'unsaved']);
+    expect(b.calls[2]).toMatchObject({ kind: 'keep', reason: 'save', changes: { repairs } });
+    b.calls[2]?.answer({ ok: true, kept: 'abc/2' });
+    f.answer('document.get', { ...snapshot(6, ['s1']), path: '/p/old.xmpuzzle' });
+    await saving;
+    // and the next save records none
+    const again = store.save();
+    await tick();
+    f.answer('document.changes', {
+      revision: 6,
+      dirty: false,
+      sameAsSaved: false,
+      origin: 'opened',
+      entries: [],
+      more: 0,
+      moreLost: 0,
+    });
+    b.calls[3]?.answer({ ok: true, kept: null });
+    await tick();
+    f.answer('document.save', { revision: 7, path: '/p/old.xmpuzzle', solving: [] });
+    await tick();
+    expect(b.calls[4]).toMatchObject({ kind: 'keep', changes: { repairs: [] } });
+    b.calls[4]?.answer({ ok: true, kept: null });
+    f.answer('document.get', { ...snapshot(7, ['s1']), path: '/p/old.xmpuzzle' });
+    await again;
+
+    // another document, or the engine started again, has none
+    store.keepRepairsUnsaved(store.generation, [...repairs]);
+    const other = store.openPath('/p/other.xmpuzzle');
+    f.answer('document.open', { ...snapshot(8, ['s1']), path: '/p/other.xmpuzzle' });
+    await other;
+    expect(store.unsaved).toBe(false);
+    store.keepRepairsUnsaved(store.generation, [...repairs]);
+    f.setStatus({ state: 'exited', code: null, signal: 'SIGKILL', stderr: '' });
+    await running(f, 1, ['s1']);
+    expect(store.unsavedRepairs).toEqual([]);
+  });
+
+  it('write nothing when another document took the place of the one saved before the write', async () => {
+    const f = new FakeEngine();
+    const b = new FakeBackups();
+    const store = await storeWithFile(f, b, '/p/old.xmpuzzle');
+    const saving = store.save(undefined, { reason: 'fixOnOpen', repairs: [] });
+    await tick();
+    // another file opened while the backups are made (sent before document.save would be)
+    const other = store.openPath('/p/burr.xmpuzzle');
+    f.answer('document.open', { ...snapshot(9, ['s1']), path: '/p/burr.xmpuzzle', dirty: true });
+    await other;
+    f.answer('document.changes', {
+      revision: 9,
+      dirty: true,
+      sameAsSaved: false,
+      origin: 'opened',
+      entries: [],
+      more: 0,
+      moreLost: 0,
+    });
+    b.calls[0]?.answer({ ok: true, kept: 'abc/1' });
+    await expect(saving).rejects.toMatchObject({ errc: 'superseded' });
+    // document.save would have written the new document over its own file
+    expect(f.calls.map((c) => c.method)).toEqual([]);
+    expect(b.calls.map((c) => c.kind)).toEqual(['before']);
   });
 
   it('word what was not kept', () => {

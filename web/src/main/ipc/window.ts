@@ -30,7 +30,7 @@ export interface WindowIpc {
   /** The files each window was handed (a window claims only those). */
   paths: Pick<PathGrants<WebContents>, 'allows'>;
   /** Which window owns each file it holds, by the web contents' id. */
-  owners: Pick<PathOwners<number>, 'claim'>;
+  owners: Pick<PathOwners<number>, 'claim' | 'readOnly'>;
   closeTaken(sender: WebContents): void;
   closeWindow(sender: WebContents): void;
   cancelQuit(sender: WebContents): void;
@@ -52,11 +52,15 @@ export function installWindowIpc(r: Registrar, h: WindowIpc): void {
     h.newWindow();
   });
 
-  // the window opened this file: it holds it, owned or read-only (path-owners.ts)
-  r.on('sl:claim-path', (e, _win, path) => {
-    if (typeof path === 'string' && h.paths.allows(e.sender, path)) {
-      h.owners.claim(e.sender.id, path);
+  // the window opened this file: it holds it, owned or read-only (path-owners.ts);
+  // the answer says which, after the read-only message the claim posted
+  // (the cleanup save on open is not made where the file is read-only)
+  r.handle('sl:claim-path', false, (e, _win, path) => {
+    if (typeof path !== 'string' || !h.paths.allows(e.sender, path)) {
+      return false;
     }
+    h.owners.claim(e.sender.id, path);
+    return h.owners.readOnly(e.sender.id);
   });
 
   r.on('sl:close-taken', (e) => {

@@ -15,6 +15,7 @@ import type {
   Grid,
   Methods,
   PlayGame,
+  Repair,
   SavedSolve,
   Settings,
   ShapeSummary,
@@ -122,6 +123,15 @@ export class Store {
   /** Counts the games sent and answered (the rescue copy writes again when it grew during a write). */
   playSent = 0;
   /**
+   * What opening the file repaired that the file does not hold yet: its
+   * cleanup save on open failed (Files, `keepRepairsUnsaved`). The engine's
+   * `dirty` stays false for cleanups alone, so these keep the document
+   * unsaved here (`unsaved`: the mark, the close and quit questions, the
+   * rescue copy) until a save writes them or another document comes;
+   * empty: none.
+   */
+  unsavedRepairs: readonly Repair[] = [];
+  /**
    * The revision the rescue copy the document was reopened from was written
    * at (its record's), or null when the document came another way.
    */
@@ -191,12 +201,26 @@ export class Store {
   }
 
   /**
-   * The document has changes no file holds: the engine's (`Snapshot.dirty`)
-   * or the Play tab's games (`playUnsaved`).
+   * The document has changes no file holds: the engine's (`Snapshot.dirty`),
+   * the Play tab's games (`playUnsaved`), or what opening the file repaired
+   * that its failed cleanup save on open did not write (`unsavedRepairs`).
    */
   get unsaved(): boolean {
     const snap = this.snapshot;
-    return snap !== null && (snap.dirty || this.playUnsaved);
+    return snap !== null && (snap.dirty || this.playUnsaved || this.unsavedRepairs.length > 0);
+  }
+
+  /**
+   * The cleanup save on open of the document of `generation` failed: its
+   * repairs keep it unsaved (`unsavedRepairs`) until a save writes them.
+   * Nothing for another document, which took its place meanwhile.
+   */
+  keepRepairsUnsaved(generation: number, repairs: readonly Repair[]): void {
+    if (generation !== this.generation || repairs.length === 0) {
+      return;
+    }
+    this.unsavedRepairs = [...repairs];
+    this.emit({ kind: 'unsaved' });
   }
 
   /**
@@ -392,22 +416,41 @@ export class Store {
    * the words of a backup not kept (`backup`; null: kept or none needed),
    * which never fails the save; but a cleanup save on open (`fixOnOpen`) is
    * not made, and rejects, when the file as it was could not be backed up
-   * first.
+   * first. A save writes the repairs a failed cleanup save on open left
+   * (`unsavedRepairs`, its backup's record of them) and clears them.
+   * Rejects as `superseded`, writing nothing, when another document took
+   * this one's place before the write (document.save writes the engine's
+   * document of the moment: an open sent meanwhile would be written, over
+   * its own file and without its backups).
    */
   async save(
     path?: string,
     why: SaveWhy = saveWhyOf(path),
   ): Promise<{ path: string; solving: SavedSolve[]; backup: string | null }> {
+    const generation = this.generation;
     // the engine writes the games it holds: the Play tab's last changes are sent first
     await this.playSource?.flush();
     // (after the games: the changes list counts them)
     const target = path ?? this.snapshot?.path ?? null;
+    // the repairs a failed cleanup save on open left are written by this one
+    const record: SaveWhy =
+      why.repairs === undefined && this.unsavedRepairs.length > 0
+        ? { ...why, repairs: this.unsavedRepairs }
+        : why;
     const backup =
-      this.backups === null ? null : await beforeSave(this.engine, this.backups, target, why);
+      this.backups === null ? null : await beforeSave(this.engine, this.backups, target, record);
+    // (an open sent before the list was asked has answered by now: the engine answers in order)
+    if (generation !== this.generation) {
+      throw new EngineError(0, 'superseded', 'another document took its place', 'document.save');
+    }
     if (backupFirst(why) && backup?.kept !== true) {
       throw new Error(noBackupFirstText(backup?.failure ?? null));
     }
     const r = await this.engine.call('document.save', path === undefined ? {} : { path });
+    if (generation === this.generation && this.unsavedRepairs.length > 0) {
+      this.unsavedRepairs = [];
+      this.emit({ kind: 'unsaved' });
+    }
     // the file the save named, which the window may save to (the engine's own words for it may differ)
     const kept = backup?.after(target ?? r.path) ?? Promise.resolve(null);
     // the save has a revision of its own; the snapshot read after it shows it
@@ -421,6 +464,7 @@ export class Store {
     this.snapshotLoads++; // a reload under way answers for the old document
     this.displayName = name;
     this.rescuedAt = rescuedAt;
+    this.unsavedRepairs = [];
     this.generation++;
     this.selected = null;
     this.setSnapshot(snap, false);
@@ -460,6 +504,7 @@ export class Store {
     if (restarted) {
       this.displayName = null;
       this.rescuedAt = null;
+      this.unsavedRepairs = [];
       this.generation++;
       this.selected = null;
     }
