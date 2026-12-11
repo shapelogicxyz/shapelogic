@@ -367,7 +367,7 @@ export async function continueDropped(page: Page): Promise<void> {
  * The question about unsaved changes, if the document has them: answered
  * Don't Save (a test's edits are thrown away when it opens another file).
  */
-async function dropChanges(page: Page): Promise<void> {
+export async function dropChanges(page: Page): Promise<void> {
   if ((await page.locator('#stage').getAttribute('data-dirty')) === '1') {
     await page.click('#discard [data-x="drop"]');
   }

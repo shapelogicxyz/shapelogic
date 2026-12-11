@@ -24,12 +24,14 @@ import {
   command,
   display,
   docOf,
+  dropChanges,
   ENGINE,
   engineCall,
   launch,
   menu,
   openFixture,
   FIXTURES,
+  fixturePath,
   ROOT,
   selectShape,
   settle,
@@ -310,10 +312,15 @@ test('the exports, the keys and the rotations', async () => {
   }
 });
 
-/** Opens a fixture in a folder of tests/data/puzzles (openFixture takes top-level names only). */
+/**
+ * Opens a fixture in a folder of tests/data/puzzles (the run's saved copy),
+ * unsaved changes given up: a game played by hand is one, so the question
+ * comes up when a shot opens the next puzzle after playing.
+ */
 async function openNested(page: Page, name: string): Promise<void> {
   const before = await page.locator('#stage').getAttribute('data-generation');
-  await command(page, { cmd: 'openPath', path: resolve(FIXTURES, name) });
+  await command(page, { cmd: 'openPath', path: fixturePath(name) });
+  await dropChanges(page);
   await expect(page.locator('#stage')).not.toHaveAttribute('data-generation', before ?? '');
   await expect(page.locator('#fname')).toHaveText(basename(name));
   await settle(page);
@@ -365,10 +372,17 @@ test('the Play tab', async () => {
   try {
     await openNested(page, 'sliding/slide_klotski.xmpuzzle');
     await toPlay(page);
-    // two moves made, so the count and the playback bar have something to show
+    // two moves made, so the count and the playback bar have something to
+    // show: one piece each, so with Push Rows off while they are made (a
+    // drag past a piece's last stop would push the row ahead, a move for
+    // each piece pushed); on again for the shots, as it starts
+    await page.click('#plPush');
+    await expect(page.locator('#plPush')).toHaveText('Push Rows');
     const first = await oneMove(page, []);
     await oneMove(page, [first]);
     await expect(page.locator(STAGE)).toHaveAttribute('data-moves', '2');
+    await page.click('#plPush');
+    await expect(page.locator('#plPush')).toHaveText('Stop Pushing Rows');
     await page.mouse.move(0, 0);
     await shot(page, 'play-tab');
     await cropContent(page, '#leftPl', 'play-left');
