@@ -249,7 +249,7 @@ Every group chosen (2026-12-11); A.2 dropped; nothing built yet.
 
 - [x] Stage 0: this plan (draft, 2026-12-08; the user's answers, 2026-12-11)
 - [x] Stage 0b: the worktree — Opus 5.5, low. Done 2026-12-11: `/Users/colin/git/shapelogic/feature_slide-pause-keep-work` on `feature/slide-pause-keep-work` from main at 47f6484; `just build`, `just build release`, `just app-install` and Electron's install script, 3 min
-- [ ] Stage M: the visited merge measured — Opus 5.5, medium
+- [x] Stage M: the visited merge measured — Opus 5.5, medium. Done 2026-12-11 on Board 1 to move 155. The visited wait was 0 on every move (the merge beside the expansion is at most 0.45 of it). The pickup was 45 s for the largest merge (about 25 min at the user's depth). The flush at a halt is up to the whole memory budget: 2 s at 2 GB, 18 to 22 s at the app's 17.2 GB.
 - [ ] Group A: A.3 only (A.1 moved to SLIDE-RESUME-PAUSE-PLAN step 1.5; A.2 dropped) — Opus 5.5, medium
 - [ ] Group F: the running search in the Cache and Autosave Files window (F.1, F.2; asked 2026-12-11) — Opus 5.5, high (F.1), xhigh (F.2)
 - [ ] Audit A: groups A and F — Opus 5.5, a fresh agent, high
@@ -298,6 +298,132 @@ the visited wait after it (from the phase tell: `slidePhase` visited,
 user's own log is offered, its "the level took …" lines (S:4061) too,
 read only. The Done paragraph gives the table and says how long a pause
 in the visited wait would wait at the user's depth, by extrapolation.
+
+**Done (2026-12-11).** *Setup.* Board 1 of "1 to 8 Heart" (Problem 0 of
+a scratch copy of `site/public/challenge/puzzles/heart8-v1.xmpuzzle`),
+the full search: `--nested-slides --optimized-paths` (ranked 64-bit keys,
+every level kept, the visited sets), `--high-memory` (half of the 34.4 GB,
+17.2 GB: the app's default, `Settings::searchMemoryBytes`; the CLI's
+default is 2 GB), ten threads, release build of the worktree at 47f6484,
+`SHAPELOGIC_SLIDE_DIR`/`PANEX_DIR` scratch folders, `SHAPELOGIC_SLIDE_DISK_GB=58`.
+Run 1 from the start to `--slide-max-depth 150` (31.6 min), run 2
+carried on to 154 (10.2 min), run 3 carried on and stopped at once (two
+Ctrl-Cs) 20 s into move 155 (1.7 min): 44 min of solving, one run at a
+time with nothing else busy (the load average over 4 was the run's own
+11 threads). The numbers come from the engine's own tells:
+a scratch copy of the CLI (`tmp/stage-m/cli`, git-ignored, built against
+the worktree's `libsl_core.a`) sampled `SlideMoveTell::snapshot()` and
+`SlidePhaseProgress` every 20 ms and printed each change; the expansion,
+writing and merges are the level's `SlideLevelSplit`; the merge into
+the visited sets beside the expansion is from the pass's start until
+`visitedWhole`; the visited wait is the time in `SlideMoveStage::Visited`;
+"took" is the log's "the level took" (S:4207).
+
+| Move | End | Level expanded | Expansion | Writing (all at its end) | Visited merge beside it | Visited wait | Level's merges | Took |
+|---|---|---|---|---|---|---|---|---|
+| 141 | start | 121.6 M | 58.6 s | 2.5 s | 4.7 s (0.17 G keys) | 0 | 2.8 s | 64.2 s |
+| 142 | goal | 122.1 M | 63.0 s | 2.7 s | 26.7 s (1.09 G) | 0 | 3.2 s | 69.1 s |
+| 143 | start | 138.8 M | 69.3 s | 3.1 s | 27.2 s (1.10 G) | 0 | 3.3 s | 75.8 s |
+| 144 | goal | 138.8 M | 66.6 s | 3.1 s | < 0.1 s | 0 | 3.2 s | 73.1 s |
+| 145 | start | 158.2 M | 75.3 s | 3.8 s | < 0.1 s | 0 | 3.6 s | 82.9 s |
+| 146 | goal | 158.8 M | 78.8 s | 3.7 s | 6.8 s (0.26 G) | 0 | 4.2 s | 87.2 s |
+| 147 | start | 180.8 M | 85.3 s | 4.2 s | 6.3 s (0.26 G) | 0 | 4.9 s | 94.7 s |
+| 148 | goal | 180.8 M | 94.6 s | 4.3 s | 42.4 s (1.65 G) | 0 | 4.6 s | 104.0 s |
+| 149 | start | 205.8 M | 101.4 s | 5.3 s | 40.7 s (1.65 G) | 0 | 6.1 s | 113.4 s |
+| 150 | goal | 206.6 M | 99.3 s | 3.7 s | < 0.1 s | 0 | 5.3 s | 108.7 s |
+| 151 | start | 235.4 M | 107.5 s | 4.3 s | < 0.1 s | 0 | 6.5 s | 118.8 s |
+| 152 | goal | 235.5 M | 117.3 s | 5.3 s | 10.1 s (0.39 G) | 0 | 5.3 s | 128.0 s |
+| 153 | start | 267.8 M | 130.9 s | 6.3 s | 11.9 s (0.39 G) | 0 | 7.2 s | 145.4 s |
+| 154 | goal | 268.8 M | 140.9 s | 6.5 s | 62.9 s (2.48 G) | 0 | 7.0 s | 154.9 s |
+
+(151 to 154 in run 2, after a Continue. Between moves the autosaves added
+24 s after 143 and 46.5 s after 149; they are in no column.)
+
+- **The move's split.** Expansion about 91% of a move, the writing of its
+  runs about 4%, the level's merges about 5%. The writing was all in the
+  flush at the expansion's end (`writeMs` = `flushMs`): at this depth no
+  thread's pieces reached `cap` (781 MB) during an expansion.
+- **The visited wait was 0 on every move.** The merge beside the
+  expansion (one thread, 40 to 55 M keys/s, in memory here) follows a
+  six-move cycle per end: about 0.07, 1 and 6.4 times a middle size. The
+  largest (moves 142/143, 148/149, 154: 58% of the end's visited keys)
+  took 0.39 to 0.45 of the expansion, so it always ended first.
+- **Picking up.** Run 3's Continue, after run 2 had stopped at 154 with
+  move 154's level waiting to go into the visited sets: "Taken up in
+  45.2 s, of which 44.7 s for the visited sets" (2.48 G keys, the largest
+  merge, serially: 55 M keys/s, 0.32 of move 154's expansion). Run 2's
+  Continue at 150 took 0.4 s (its waiting merge was tiny). The stop-now
+  save in run 3 took 31.8 s (2.4 GB of sets held in memory written at the
+  search's compression); run 1's autosave after move 149 took 46.5 s (10 GB).
+- **Run write rate and the flush at a halt.** A scratch program
+  (`tmp/stage-m/flushbench.cpp`) fills every thread's two `RunBuilder`s
+  (11 pairs with ten threads, `cap` = budget / 2 / 11) to just under `cap`
+  with random keys, then runs every thread's `finishAll` at once, as D.2's
+  flush would, into run files (fast compression). Keys of 45 bits give
+  2.95 to 3.4 bytes a key on the disk, like the search's own sets (3.07);
+  63-bit keys give 5.4 to 5.9 (the worst case).
+
+  | Budget | `cap` | Held (full) | Flush, full | Flush, half full |
+  |---|---|---|---|---|
+  | 2 GB (CLI default) | 91 MB | 1.98 GB | 1.8 s (45-bit) to 2.0 s (63-bit) | 0.8 to 1.0 s |
+  | 17.2 GB (app default) | 781 MB | 17.1 GB | 18.3 s (45-bit) to 22.5 s (63-bit) | 8.5 s |
+
+  The rate is 0.94 to 1.1 GB/s of keys (117 to 150 M keys/s) over the 11
+  threads, 0.76 GB/s at worst (about 85 to 100 MB/s of keys a thread:
+  the heap merge of the pieces and zstd level 1), or about 0.35 GB/s of
+  file bytes. The bench writes into the page cache: a sync of the 3 to
+  11 GB of files (D.3 syncs them before the sidecar) comes on top, not
+  measured. In the search, the expansion-end flush took 2.5 to 6.5 s.
+- **At the user's depth** (Board 1, moves 179 to 208, a move about 1.5 h,
+  the folder about 913 GB, 141 G keys visited at 208). Both the expansion
+  and the merges grow with the keys, so the shares hold. Expansion about
+  82 min, the level's merges about 4 to 5 min.
+  - The visited merge beside the expansion is at most about 0.45 of the
+    expansion, about 37 min on the largest merges (every sixth move), so
+    still no wait. A wait appears only if, with the sets on the disk, the
+    one merging thread slows by more than 2.2 times against the ten that
+    expand. That was not measured, since run 1's sets were mostly in memory.
+    Where there is a wait, it is the rest of that merge, up to tens of
+    minutes. A pause there stops at once (the merge polls every 4,096 keys)
+    but drops the expansion.
+  - The pickup redoes the waiting merge serially. At 55 M keys/s, the
+    largest (58% of an end's visited keys, about 80 G keys) is about
+    25 min. By the ratio to the expansion it is 0.32 × 82 min, about 26 min,
+    and longer if reading the sets from the disk is slower. A mid-size
+    merge is about 4 min, a small one seconds.
+  - The flush does not grow with depth: it is bounded by the budget. It
+    takes up to 2 s at 2 GB. At the app's default 17.2 GB it takes up to 18
+    to 22 s, about 9 to 11 s on average, plus the sync. (A move there emits many
+    times `cap`, so runs are written whenever it fills, and at a random
+    halt the builders are about half full.) On a disk slower than about 0.35 GB/s of writes it scales by
+    the disk.
+- **What it means for later stages.**
+  - The first estimate for D.2's and D.7's countdown is
+    `SetStore::pieces` (the bytes the builders hold, already counted) at
+    0.9 GB/s, or 0.75 GB/s to be safe, plus the sync.
+  - The 2 s threshold for the Saving dialog is sensible. At 2 GB the
+    dialog never shows. At the app's default it shows on most halts deep
+    in a search (0 to 22 s), and quick ones stay silent.
+  - The host's 10 s grace is shorter than the worst flush, so D.7's held
+    grace is needed.
+  - Group P's payoff is real: at the user's depth the pickup is about
+    25 min on every sixth Continue.
+- **Where the plan is wrong.**
+  - The worst-case flush is the whole budget, not "half the memory budget"
+    (D.2). Each thread has two builders of up to `cap` each, so the
+    builders hold up to 2 × (threads + 1) × budget / 2 / (threads + 1).
+    The app's budget is 17.2 GB on this machine, not 2 GB, so the flush is
+    up to about 20 s, not "seconds" (groups D and D.8, "The options at a
+    glance").
+  - The visited wait that M was to size never occurred: the merge's cost
+    falls on the pickup at Continue, not on the pause. This agrees with
+    dropping A.2.
+  - The stop's own save writes the sets held in memory: 31.8 s at move
+    154. So today's Close Now can already be cut by the 10 s grace at
+    depths where the newest levels still fit in memory. D.7's progress and
+    countdown should cover that save as well as the flush. At the user's
+    depth new levels outgrow the memory and go to files as they are made,
+    so the save there should write less (not measured).
 
 ## Group A: cheap wins
 
