@@ -250,7 +250,7 @@ Every group chosen (2026-12-11); A.2 dropped; nothing built yet.
 - [x] Stage 0: this plan (draft, 2026-12-08; the user's answers, 2026-12-11)
 - [x] Stage 0b: the worktree — Opus 5.5, low. Done 2026-12-11: `/Users/colin/git/shapelogic/feature_slide-pause-keep-work` on `feature/slide-pause-keep-work` from main at 47f6484; `just build`, `just build release`, `just app-install` and Electron's install script, 3 min
 - [x] Stage M: the visited merge measured — Opus 5.5, medium. Done 2026-12-11 on Board 1 to move 155. The visited wait was 0 on every move (the merge beside the expansion is at most 0.45 of it). The pickup was 45 s for the largest merge (about 25 min at the user's depth). The flush at a halt is up to the whole memory budget: 2 s at 2 GB, 18 to 22 s at the app's 17.2 GB.
-- [ ] Group A: A.3 only (A.1 moved to SLIDE-RESUME-PAUSE-PLAN step 1.5; A.2 dropped) — Opus 5.5, medium
+- [x] Group A: A.3 only (A.1 moved to SLIDE-RESUME-PAUSE-PLAN step 1.5; A.2 dropped) — Opus 5.5, medium. Done 2026-12-11: a cut move's time kept on the problem (`slideCutMs`, `slideCutMove`) and added once to the move's time when a later run makes it
 - [ ] Group F: the running search in the Cache and Autosave Files window (F.1, F.2; asked 2026-12-11) — Opus 5.5, high (F.1), xhigh (F.2)
 - [ ] Audit A: groups A and F — Opus 5.5, a fresh agent, high
 - [ ] Group P: picking up beside the first expansion — Fable 5.2, high
@@ -458,6 +458,37 @@ pause that cut a move keeps the move's time so far on the problem
 the attribute), and the next run's first time of that move adds it, so
 the moves' times and the growth are not thrown off by a pause. Tests in
 `test_puzzle_file.cpp` and `test_sliding_session.cpp`.
+
+**Done (2026-12-11).** `Problem::getSlideCut` (`SlideCutTime`: the move
+and its milliseconds), written as `slideCutMs=` with `slideCutMove=`
+beside `slideLevelMs=`: the move is needed because an older version keeps
+attributes it does not know and writes them back after carrying the search
+on, so a cut read for any move but the one after the last timed is
+dropped. Kept by `SolveSession::keepSlideCut` at a pause that cut the move
+(`levelCut`, saved as it stopped, not in a path's halves), counted to when
+the pause was asked, as `lostMs` is; a second pause in the same move adds
+to it; `onSlideDepth` adds it once to the move's time and clears it, and
+drops it where the next search begins at another depth; Abort, Solve and
+a solve through clear it with the times. The live forecast's running time
+(`slideLevelRunningMs`) includes it, so the move under way is never told
+shorter than it will be kept; `slideMove.runningMs` and `lostMs` stay this
+run's work (no API change). A Move save copy keeps what a pause then would
+(`slideCutAt`, only where the level search says a pause would cut:
+`SlideMoveTell::State::cut`). **Decided:** a switch at Continue that goes on from the
+same depth keeps the time (the move is still the solve's next move, and
+the times before the switch are kept likewise, decision 0030); one that
+goes on from another depth drops it. **Note:** until groups C and D keep
+a cut move's work, Continue makes the move again whole, so its time is
+the time spent on it in all, the cut part done twice: the move looks
+slower than its work by the cut part, which moves the growth only while
+it is the newest or the oldest of the five ratios. The CLI keeps no times
+across runs and was left alone. Tests (`[keepwork]`):
+`test_puzzle_file.cpp` (the round trip, an older file, a cut of another
+move or half written, an unsolved problem, dropped with the results) and
+`test_sliding_session.cpp` (cut, cut again in the same move with a save
+copy and the progress between, the move made with the times bounded by
+the runs' clocks, a pause at the move's end keeping nothing, an abort
+clearing; a search going on from its first move dropping it).
 
 **Tests.** `[keepwork]` cases, `"[sliding]~[slow]~[.]"`, ASan and TSan
 on the new cases, `just regress --tier sliding`.

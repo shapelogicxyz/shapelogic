@@ -363,7 +363,8 @@ enum ProblemPart : unsigned int {
   kProblemSolverOptions = 4,
   /// What a solve left beside its solutions: the state and the counts (the
   /// attributes state, assemblies, solutions, time, timeMs, searched,
-  /// searchDepth, triedApart, slideGrid, slideLevelMs) and <assembler>.
+  /// searchDepth, triedApart, slideGrid, slideLevelMs, slideCutMs,
+  /// slideCutMove) and <assembler>.
   kProblemCounts = 8,
   /// <pending>: the assemblies a paused solve still has to take apart.
   kProblemPending = 16,

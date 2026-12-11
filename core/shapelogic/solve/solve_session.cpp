@@ -1171,6 +1171,7 @@ void SolveSession::endRun(RunEnd end) {
       problem_.finishedSolving();
       // the forecast is for a solve under way
       problem_.setSlideLevelMs({});
+      problem_.setSlideCut({});
     } else {
       storePosition(problem_, *assembler_);
     }
@@ -1773,10 +1774,9 @@ SolveProgress SolveSession::progress() const {
     p.slideLevelMs = problem_.getSlideLevelMs();
     slideTiming = slide_.levelTiming;
     if (slideTiming) {
-      p.slideLevelRunningMs = static_cast<std::uint64_t>(
-          std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() -
-                                                                slide_.levelStart)
-              .count());
+      // (with what earlier runs spent on the move before a pause cut it, as
+      // the move's time will count it once it ends)
+      p.slideLevelRunningMs = slideCutAt(std::chrono::steady_clock::now()).ms;
     }
   }
   slideOpen += slideHeld ? 1 : slide_.searching.load(std::memory_order_relaxed);

@@ -363,6 +363,50 @@ TEST_CASE("puzzle file: a paused solve keeps its position and pending assemblies
   CHECK_THAT(io::writePuzzle(solved), !ContainsSubstring("slideLevelMs"));
 }
 
+// The time a pause cut short of the move after the last one timed
+// (slideCutMs, with the move it belongs to, slideCutMove: A.3 of
+// docs/PLAN_REVIEW/SLIDE-PAUSE-KEEP-WORK-PLAN.md) is written beside the
+// moves' times and read back; a file without it (every older version's)
+// has none, and one of another move, which an older version that keeps
+// the attributes it does not know left behind as it carried the search
+// on, is dropped.
+TEST_CASE("puzzle file: a paused sliding solve keeps the time of the move a pause cut",
+          "[io][file][keepwork]") {
+  const std::string times = " state=\"1\" searchDepth=\"3\" slideLevelMs=\"0 12 340\"";
+  const Puzzle p = parse(withProblem(times + " slideCutMs=\"5400\" slideCutMove=\"4\"", ""));
+  CHECK(p.getProblem(0).getSlideCut() == SlideCutTime{4, 5400});
+  const std::string out = io::writePuzzle(p);
+  CHECK_THAT(out, ContainsSubstring(" slideLevelMs=\"0 12 340\" slideCutMs=\"5400\""
+                                    " slideCutMove=\"4\""));
+  CHECK(io::writePuzzle(parse(out)) == out);
+
+  // an older version's file: none, and none written
+  const Puzzle older = parse(withProblem(times, ""));
+  CHECK(older.getProblem(0).getSlideCut() == SlideCutTime{});
+  CHECK_THAT(io::writePuzzle(older), !ContainsSubstring("slideCut"));
+
+  // of a move that is not the one to come, or half of it: dropped, and not
+  // kept as an attribute this version does not know
+  for (const std::string cut :
+       {" slideCutMs=\"5400\" slideCutMove=\"3\"", " slideCutMs=\"5400\" slideCutMove=\"6\"",
+        " slideCutMs=\"5400\"", " slideCutMove=\"4\"", " slideCutMs=\"0\" slideCutMove=\"4\""}) {
+    INFO(cut);
+    const Puzzle other = parse(withProblem(times + cut, ""));
+    CHECK(other.getProblem(0).getSlideCut() == SlideCutTime{});
+    CHECK_THAT(io::writePuzzle(other), !ContainsSubstring("slideCut"));
+  }
+  // of an unsolved problem: no results, none read
+  CHECK(parse(withProblem(" slideCutMs=\"5400\" slideCutMove=\"1\"", ""))
+            .getProblem(0)
+            .getSlideCut() == SlideCutTime{});
+
+  // dropped with the results
+  Puzzle solved = p;
+  solved.getProblem(0).removeAllSolutions();
+  CHECK(solved.getProblem(0).getSlideCut() == SlideCutTime{});
+  CHECK_THAT(io::writePuzzle(solved), !ContainsSubstring("slideCut"));
+}
+
 TEST_CASE("puzzle file: rotation solutions win over classic ones", "[io][file]") {
   const std::string classic =
       "<solutions><solution asmNum=\"1\"><assembly>0 0 0 0 1 0 0 0</assembly></solution>"

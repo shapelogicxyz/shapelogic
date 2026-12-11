@@ -766,6 +766,7 @@ bool SolveSession::onSlidingAssembly(Assembly assembly) {
       // the run has the start under search until here, and what became of
       // it from here, never both and never neither (saveCopy).
       const std::lock_guard<std::mutex> lock(resultsMutex_);
+      keepSlideCut(search);
       slide_.levelTiming = false;
       slide_.current.reset();
       slide_.moved.reset();
@@ -952,28 +953,89 @@ SlideRelaxedPaths SolveSession::slideRelaxedPaths() const {
   return slide_.relaxed;
 }
 
+namespace {
+
+std::uint64_t msBetween(std::chrono::steady_clock::time_point from,
+                        std::chrono::steady_clock::time_point to) {
+  return to <= from ? 0
+                    : static_cast<std::uint64_t>(
+                          std::chrono::duration_cast<std::chrono::milliseconds>(to - from).count());
+}
+
+}  // namespace
+
 // The problem keeps the times: a move that ends one deeper than the times
-// known is timed; any other depth is a search beginning (a new start, at
-// 0) or carried on (from its saved depth), and the times are cut to it or
-// padded with untimed moves (a search saved before the times were kept).
-// Then the next move's clock starts.
+// known is timed, with what earlier runs spent on it before a pause cut it
+// (Problem::getSlideCut); any other depth is a search beginning (a new
+// start, at 0) or carried on (from its saved depth), and the times are cut
+// to it or padded with untimed moves (a search saved before the times were
+// kept). The cut time is kept while the move it belongs to is the one to
+// come, and dropped once it is timed or the search goes on elsewhere. Then
+// the next move's clock starts.
 void SolveSession::onSlideDepth(std::uint64_t depth) {
   const auto now = std::chrono::steady_clock::now();
   const std::lock_guard<std::mutex> lock(resultsMutex_);
   std::vector<std::uint64_t> ms = problem_.getSlideLevelMs();
+  SlideCutTime cut = problem_.getSlideCut();
   if (slide_.levelTiming && depth == ms.size() + 1) {
-    ms.push_back(static_cast<std::uint64_t>(
-        std::chrono::duration_cast<std::chrono::milliseconds>(now - slide_.levelStart).count()));
+    const std::uint64_t before = cut.move == depth ? cut.ms : 0;
+    ms.push_back(msBetween(slide_.levelStart, now) + before);
+    cut = {};
   } else {
     ms.resize(static_cast<std::size_t>(depth), kUntimedMs);
+    if (cut.move != depth + 1) {
+      cut = {};
+    }
   }
   problem_.setSlideLevelMs(std::move(ms));
+  problem_.setSlideCut(cut);
   slide_.levelStart = now;
   slide_.levelTiming = true;
   // what a save copy says of the search: this far, with what it has visited
   // (the level to come adds to the count as it is made)
   slide_.moved = depth;
   slide_.searched = slideProgress_.load(std::memory_order_relaxed);
+}
+
+// Under resultsMutex_. The move being timed as it would be kept if the
+// search stopped at `at`, cutting it: the time earlier runs spent on it and
+// what this run has, to `at`. Nothing new where no move is timed.
+SlideCutTime SolveSession::slideCutAt(std::chrono::steady_clock::time_point at) const {
+  SlideCutTime cut = problem_.getSlideCut();
+  if (!slide_.levelTiming) {
+    return cut;
+  }
+  const std::uint64_t move = problem_.getSlideLevelMs().size() + 1;
+  return SlideCutTime{move, (cut.move == move ? cut.ms : 0) + msBetween(slide_.levelStart, at)};
+}
+
+// Under resultsMutex_, as a slide search comes back. A pause that cut the
+// move under way short, the search saved as it stopped (so that Continue
+// makes that move again from its start): the move's time so far is kept,
+// to the moment the pause was asked for (the save after it is no work on
+// the move), as SlideMove::lostMs counts it. Anything else keeps what the
+// problem had: a stop that cut nothing (the move ended, and its time was
+// added), a pause while the saved search was taken up (no move was timed
+// yet), an abort (which drops the times), and a search not saved as it
+// stopped or whose ends had met (carried on from elsewhere: the next run's
+// first depth drops it).
+void SolveSession::keepSlideCut(const sliding::SlideSearch& search) {
+  if (search.outcome != sliding::SlideOutcome::Stopped || !search.levelCut ||
+      !search.savedAsStopped || search.meeting.has_value() || !slide_.levelTiming ||
+      runStopKind() != StopKind::Pause) {
+    return;
+  }
+  const auto now = std::chrono::steady_clock::now();
+  auto at = now;
+  if (const std::int64_t asked = pauseAskedNs_.load(std::memory_order_acquire); asked != 0) {
+    const std::chrono::steady_clock::time_point when{
+        std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+            std::chrono::nanoseconds(asked))};
+    if (when >= slide_.levelStart && when <= now) {
+      at = when;
+    }
+  }
+  problem_.setSlideCut(slideCutAt(at));
 }
 
 // A pause wished for the end of the level becomes the save point's request

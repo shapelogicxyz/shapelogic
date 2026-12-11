@@ -286,7 +286,7 @@ Problem readProblem(const XmlElement& e, const Puzzle& puzzle, LoadReport& repor
   Keeper keep(prob.preserved());
   keep.attributes(e, {"name", "uid", "was", "state", "assemblies", "solutions", "time", "timeMs",
                       "searched", "searchDepth", "triedApart", "slideGrid", "slideLevelMs",
-                      "maxHoles"});
+                      "slideCutMs", "slideCutMove", "maxHoles"});
 
   // 16 hex digits; anything else is no uid, which giveUids settles
   A::uid(prob) = readUid(e.attribute("uid"));
@@ -367,6 +367,15 @@ Problem readProblem(const XmlElement& e, const Puzzle& puzzle, LoadReport& repor
         prob.getSolveState() == ProblemState::Solving && sliding::isSliding(puzzle)) {
       ms.assign(static_cast<std::size_t>(depth), kUntimedMs);
       report.add(RepairKind::SlideTimesPadded);
+    }
+    // the time a pause cut short of the move after the last one timed; of
+    // any other move it is no longer the move to come (an older version,
+    // which keeps the attributes it does not know, carried the search on
+    // past it), and it is dropped. None in a file of an older version: 0.
+    const std::uint64_t cutMove = strtoullOf(e.attribute("slideCutMove"));
+    const std::uint64_t cutMs = strtoullOf(e.attribute("slideCutMs"));
+    if (cutMs != 0 && cutMove != 0 && cutMove == ms.size() + 1) {
+      prob.setSlideCut(SlideCutTime{cutMove, cutMs});
     }
     prob.setSlideLevelMs(std::move(ms));
   }
@@ -778,6 +787,11 @@ void writeProblem(XmlWriter& xml, const Puzzle& puzzle, const Problem& prob,
           ms += (ms.empty() ? "" : " ") + (v == kUntimedMs ? std::string("-") : std::to_string(v));
         }
         xml.newAttrib("slideLevelMs", ms);
+      }
+      // (an older version ignores it: the move it cut is timed without it)
+      if (const SlideCutTime cut = prob.getSlideCut(); cut.ms != 0 && cut.move != 0) {
+        xml.newAttrib("slideCutMs", cut.ms);
+        xml.newAttrib("slideCutMove", cut.move);
       }
     }
   }

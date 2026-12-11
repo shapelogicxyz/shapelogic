@@ -138,6 +138,13 @@ Problem SolveSession::slideCopyNow() const {
   now.setSearchStats(slide_.searched,
                      std::max(problem_.getSearchDepth(), slide_.moved.value_or(0)),
                      problem_.getTriedApart());
+  // where a pause now would cut the move under way (the level search's own
+  // word), which the copy carried on makes again from its start: its time
+  // so far, as the pause keeps it (not once the ends have met: the halves
+  // of the path are not timed). Between two moves nothing is cut.
+  if (slide_.halves.half.load(std::memory_order_acquire) == 0 && slide_.move.snapshot().cut) {
+    now.setSlideCut(slideCutAt(std::chrono::steady_clock::now()));
+  }
   return now;
 }
 

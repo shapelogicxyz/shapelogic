@@ -2584,3 +2584,230 @@ TEST_CASE("sliding session: a pause for the end of the move kept as a save point
   CHECK(slideTotals(pr, true) == straight);
   CHECK(std::filesystem::is_empty(dir));
 }
+
+// A pause that cuts a move short keeps the move's time so far on the
+// problem (Problem::getSlideCut, the file's slideCutMs and slideCutMove),
+// and the run that makes the move adds it, so that the move's time is the
+// whole of it (docs/PLAN_REVIEW/SLIDE-PAUSE-KEEP-WORK-PLAN.md, A.3). One
+// thread, so that the pause asked at a grab that is not the level's last
+// cuts the move (no other thread takes its last block meanwhile); each
+// landing holds the move for a while first, so that the times are known to
+// be at least that, and each run's wall clock bounds them from above: a
+// time counted twice would pass it.
+TEST_CASE("sliding session: a cut move's time is kept and added once the move is made",
+          "[sliding][session][pause][keepwork]") {
+  using Clock = std::chrono::steady_clock;
+  const auto msSince = [](Clock::time_point from) {
+    return static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - from).count());
+  };
+  const ScratchDir scratch("slide_session_cut_time");
+  const std::filesystem::path dir = scratch.path() / "work";
+  SolveOptions o = findSolutions(1);
+  o.sliding.workDir = dir.string();
+  Puzzle p = swapped(3);
+  const Problem& pr = p.getProblem(0);
+  SolveSession s(p, p.getProblem(0), o);
+
+  // Each run's search, one thread; `hold` is told at the first grab of a
+  // move from `from` moves deep or more that leaves blocks to take, with
+  // the depth, and `depthTold` each depth the search tells (set between
+  // two runs, by `each`; empty for none).
+  std::atomic<std::uint64_t> at{0};
+  std::atomic<bool> claimed{false};
+  std::uint64_t from = 0;
+  std::function<void(std::uint64_t)> hold;
+  std::function<void(std::uint64_t)> depthTold;
+  SolveSessionTestAccess::onSearch(s, [&](sliding::SlideSearch& search) {
+    search.threads = 1;
+    search.onDepth = [&, told = search.onDepth](std::uint64_t depth) {
+      told(depth);
+      at.store(depth);
+      if (depthTold) {
+        depthTold(depth);
+      }
+    };
+    search.onGrab = [&](std::size_t end, std::size_t blocks) {
+      if (hold && at.load() >= from && end < blocks && !claimed.exchange(true)) {
+        hold(at.load());
+      }
+    };
+  });
+  const auto each = [&](std::uint64_t deep, std::function<void(std::uint64_t)> onHold,
+                        std::function<void(std::uint64_t)> onDepth) {
+    at.store(0);
+    claimed.store(false);
+    from = deep;
+    hold = std::move(onHold);
+    depthTold = std::move(onDepth);
+  };
+
+  // 1. Paused at a move's first grab, 300 ms into it.
+  std::uint64_t depth = 0;
+  each(
+      8,
+      [&](std::uint64_t d) {
+        depth = d;
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        s.pause();
+      },
+      nullptr);
+  REQUIRE(s.start().has_value());
+  s.wait();
+  REQUIRE(s.state() == SolveState::Paused);
+  REQUIRE(depth >= 8);
+  const std::vector<std::uint64_t> before = pr.getSlideLevelMs();
+  REQUIRE(before.size() == depth);
+  const SlideCutTime first = pr.getSlideCut();
+  CHECK(first.move == depth + 1);
+  CHECK(first.ms >= 300);
+  // (the times known, not the cut move's, while paused)
+  CHECK(s.progress().slideLevelRunningMs == 0);
+  // written beside the moves' times, and read back
+  const std::string xml = io::writePuzzle(p);
+  CHECK(xml.find(" slideCutMs=\"" + std::to_string(first.ms) + "\" slideCutMove=\"" +
+                 std::to_string(depth + 1) + "\"") != std::string::npos);
+  {
+    Result<Puzzle> opened = io::parsePuzzle(xml);
+    REQUIRE(opened.has_value());
+    CHECK(opened->getProblem(0).getSlideCut() == first);
+  }
+
+  // 2. Paused again in the same move, 200 ms into it: the times add up.
+  // The save copy taken meanwhile has what a pause then would keep, and
+  // the progress the move's time with the cut part.
+  std::uint64_t again = 0;
+  SaveCopy copy;
+  std::uint64_t runningThen = 0;
+  each(
+      0,
+      [&](std::uint64_t d) {
+        again = d;
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        copy = s.saveCopy();
+        runningThen = s.progress().slideLevelRunningMs;
+        s.pause();
+      },
+      nullptr);
+  Clock::time_point began = Clock::now();
+  REQUIRE(s.resume().has_value());
+  s.wait();
+  const std::uint64_t secondWall = msSince(began);
+  REQUIRE(s.state() == SolveState::Paused);
+  CHECK(again == depth);
+  CHECK(pr.getSlideLevelMs() == before);
+  const SlideCutTime second = pr.getSlideCut();
+  CHECK(second.move == depth + 1);
+  CHECK(second.ms >= first.ms + 200);
+  CHECK(second.ms <= first.ms + secondWall);
+  CHECK(runningThen >= first.ms + 200);
+  CHECK(runningThen <= second.ms);
+  REQUIRE(copy.kind == SaveCopy::Kind::Move);
+  REQUIRE(copy.problem != nullptr);
+  CHECK(copy.problem->getSlideLevelMs() == before);
+  CHECK(copy.problem->getSlideCut().move == depth + 1);
+  CHECK(copy.problem->getSlideCut().ms >= first.ms + 200);
+  CHECK(copy.problem->getSlideCut().ms <= second.ms);
+
+  // 3. Carried on to the move's end, where a pause asked for it stops the
+  // run: that pause cuts nothing, and the move's time has both cut parts
+  // and this run's, once.
+  LevelEndAsk asked;
+  each(0, nullptr, [&](std::uint64_t d) {
+    if (d == depth) {
+      asked.ask(s);
+    }
+  });
+  began = Clock::now();
+  REQUIRE(s.resume().has_value());
+  s.wait();
+  const std::uint64_t thirdWall = msSince(began);
+  REQUIRE(asked.ok.load());
+  REQUIRE(s.state() == SolveState::Paused);
+  CHECK(s.progress().pausedAtLevelEnd);
+  const std::vector<std::uint64_t> made = pr.getSlideLevelMs();
+  REQUIRE(made.size() == depth + 1);
+  CHECK(std::equal(before.begin(), before.end(), made.begin()));
+  CHECK(made[depth] >= second.ms);
+  CHECK(made[depth] <= second.ms + thirdWall);
+  CHECK(pr.getSlideCut() == SlideCutTime{});
+  CHECK(io::writePuzzle(p).find("slideCut") == std::string::npos);
+
+  // 4. Cut once more, in a later move, then aborted: nothing is kept.
+  std::uint64_t later = 0;
+  each(
+      0,
+      [&](std::uint64_t d) {
+        later = d;
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        s.pause();
+      },
+      nullptr);
+  REQUIRE(s.resume().has_value());
+  s.wait();
+  REQUIRE(s.state() == SolveState::Paused);
+  CHECK(later > depth);
+  CHECK(pr.getSlideCut().move == later + 1);
+  CHECK(pr.getSlideCut().ms >= 20);
+  SolveSessionTestAccess::onSearch(s, nullptr);
+  s.abort();
+  CHECK(pr.getSlideLevelMs().empty());
+  CHECK(pr.getSlideCut() == SlideCutTime{});
+  std::filesystem::remove_all(dir);
+}
+
+// A cut time belongs to the move it was cut from: a run whose search goes
+// on from another depth drops it (here the search from the start, its
+// saved search gone), and so does a solve that is through.
+TEST_CASE("sliding session: a cut time is dropped where the search goes on elsewhere",
+          "[sliding][session][pause][keepwork]") {
+  const ScratchDir scratch("slide_session_cut_elsewhere");
+  const std::filesystem::path dir = scratch.path() / "work";
+  SolveOptions o = findSolutions(1);
+  o.sliding.workDir = dir.string();
+  Puzzle p = swapped(3);
+  const Problem& pr = p.getProblem(0);
+  SolveSession s(p, p.getProblem(0), o);
+  std::atomic<std::uint64_t> at{0};
+  std::atomic<bool> claimed{false};
+  SolveSessionTestAccess::onSearch(s, [&](sliding::SlideSearch& search) {
+    search.threads = 1;
+    search.onDepth = [&, told = search.onDepth](std::uint64_t depth) {
+      told(depth);
+      at.store(depth);
+    };
+    search.onGrab = [&](std::size_t end, std::size_t blocks) {
+      if (at.load() >= 8 && end < blocks && !claimed.exchange(true)) {
+        s.pause();
+      }
+    };
+  });
+  REQUIRE(s.start().has_value());
+  s.wait();
+  REQUIRE(s.state() == SolveState::Paused);
+  const SlideCutTime cut = pr.getSlideCut();
+  REQUIRE(cut.move == pr.getSlideLevelMs().size() + 1);
+  REQUIRE(cut.move > 8);
+
+  // the saved search gone: Continue searches the start again from its
+  // first move, and the solve goes through
+  std::filesystem::remove_all(dir);
+  std::atomic<bool> dropped{false};
+  std::atomic<bool> firstDepth{true};
+  SolveSessionTestAccess::onSearch(s, [&](sliding::SlideSearch& search) {
+    search.threads = 1;
+    search.onDepth = [&, told = search.onDepth](std::uint64_t depth) {
+      told(depth);
+      if (firstDepth.exchange(false)) {
+        CHECK(depth == 0);
+        dropped.store(true);
+      }
+    };
+  });
+  REQUIRE(s.resume().has_value());
+  s.wait();
+  CHECK(dropped.load());
+  REQUIRE(s.state() == SolveState::Finished);
+  CHECK(pr.getSlideLevelMs().empty());
+  CHECK(pr.getSlideCut() == SlideCutTime{});
+}

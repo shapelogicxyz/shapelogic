@@ -58,6 +58,7 @@
 namespace sl {
 
 class Problem;
+struct SlideCutTime;
 class Puzzle;
 class Separation;
 class ThreadPool;
@@ -795,6 +796,14 @@ class SolveSession {
   /// is not saved, nor of a save point alone, after which the run is
   /// carried on.
   void logSlidePause(const sliding::SlideSearch& search);
+  /// Under resultsMutex_, of a slide search that came back: a pause that
+  /// cut the move under way short keeps the move's time so far on the
+  /// problem (Problem::getSlideCut), added to the move's time once a later
+  /// run makes it.
+  void keepSlideCut(const sliding::SlideSearch& search);
+  /// Under resultsMutex_: the cut time the problem would keep if the move
+  /// being timed were cut at `at` (the problem's own where none is).
+  [[nodiscard]] SlideCutTime slideCutAt(std::chrono::steady_clock::time_point at) const;
   /// Of progress(): what the slide search tells of itself. `timing`: a
   /// move of it is being timed (SlideRun::levelTiming), so that
   /// p.slideLevelRunningMs is the move under way's.

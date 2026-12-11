@@ -37,6 +37,17 @@ namespace sl {
 /// one searched before the times were kept, such as by an older version.
 inline constexpr std::uint64_t kUntimedMs = ~std::uint64_t{0};
 
+/// The time a pause cut short of a slide search's move (Problem::getSlideCut):
+/// the move that was under way (`move`, 1 for the first; 0 for none) and
+/// how long it had run in the runs it was cut in (`ms`). The move is made
+/// again at Continue, and its time there adds this, so that the moves' times
+/// hold the whole of it.
+struct SlideCutTime {
+  std::uint64_t move = 0;
+  std::uint64_t ms = 0;
+  friend bool operator==(const SlideCutTime&, const SlideCutTime&) = default;
+};
+
 class Puzzle;
 class Voxel;
 
@@ -374,6 +385,13 @@ class Problem {
   }
   void setSlideLevelMs(std::vector<std::uint64_t> ms) { slideLevelMs_ = std::move(ms); }
 
+  /// The time a pause cut short of the move after the last one timed
+  /// (SlideCutTime; its `move` is getSlideLevelMs().size() + 1 where it
+  /// counts), added to that move's time once it ends. Kept and dropped with
+  /// the moves' times.
+  [[nodiscard]] SlideCutTime getSlideCut() const { return slideCut_; }
+  void setSlideCut(SlideCutTime cut) { slideCut_ = cut; }
+
   /// What the problem names changed under it (a shape of its own replaced
   /// by another: a merge's): what solving found no longer holds, as after
   /// an edit of its pieces. The counts, the saved position, the assemblies
@@ -663,6 +681,7 @@ class Problem {
   std::uint64_t triedApart_ = 0;
   unsigned int slideGrid_ = 0;
   std::vector<std::uint64_t> slideLevelMs_;
+  SlideCutTime slideCut_;
   unsigned int maxHoles_ = kNoMaxHoles;
 
   unsigned int rodSetId_ = stacking::kNoRodSet;

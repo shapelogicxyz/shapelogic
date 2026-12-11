@@ -691,6 +691,7 @@ void Problem::makeUnknown() {
   triedApart_ = 0;
   slideGrid_ = 0;
   slideLevelMs_.clear();
+  slideCut_ = {};
 }
 
 void Problem::definitionChanged() {
@@ -710,6 +711,7 @@ void Problem::takeResultsFrom(const Problem& from) {
   triedApart_ = from.triedApart_;
   slideGrid_ = from.slideGrid_;
   slideLevelMs_ = from.slideLevelMs_;
+  slideCut_ = from.slideCut_;
   pending_ = from.pending_;
   otherTilts_ = from.otherTilts_;
 }
@@ -720,8 +722,8 @@ bool Problem::sameResultsAs(const Problem& other) const {
          assemblerVersion_ == other.assemblerVersion_ && usedMs_ == other.usedMs_ &&
          searched_ == other.searched_ && searchDepth_ == other.searchDepth_ &&
          triedApart_ == other.triedApart_ && slideGrid_ == other.slideGrid_ &&
-         slideLevelMs_ == other.slideLevelMs_ && pending_ == other.pending_ &&
-         otherTilts_ == other.otherTilts_;
+         slideLevelMs_ == other.slideLevelMs_ && slideCut_ == other.slideCut_ &&
+         pending_ == other.pending_ && otherTilts_ == other.otherTilts_;
 }
 
 bool Problem::raiseCounts(std::uint64_t assemblies, std::uint64_t solutions) {
@@ -758,6 +760,7 @@ void Problem::removeAllSolutions() {
   triedApart_ = 0;
   slideGrid_ = 0;
   slideLevelMs_.clear();
+  slideCut_ = {};
 }
 
 // ---- the other tilts ------------------------------------------------------------
