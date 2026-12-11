@@ -99,6 +99,7 @@ import type { SavedSolve, SolveOptions } from '../../engine/api.generated.ts';
 import { isActive } from '../state/solves.ts';
 import type { Solves } from '../state/solves.ts';
 import type { Store } from '../state/store.ts';
+import type { SaveWhy } from '../state/save-backup.ts';
 import { byId } from '../shell/dom.ts';
 import { flash, reportError } from '../shell/status.ts';
 import { FLOOR_MS, nextWait } from './cadence.ts';
@@ -138,6 +139,8 @@ export interface FileSaved {
   why: ReadonlyMap<string, NoBriefWhy>;
   /** The bound the app judged by, in milliseconds. */
   boundMs: number;
+  /** Why a backup of this save was not kept, in words (Store.save's; null: kept, or none needed). */
+  backup: string | null;
 }
 
 /** One write waiting at a stop: the journal's rescue copy, or a Save's file. */
@@ -690,15 +693,23 @@ export class Autosave {
   }
 
   // The puzzle saved to its file (or `path`) now, each running problem as
-  // its save copy has it.
+  // its save copy has it; `saveWhy` is why, for its backup.
   private async saveNow(
     path: string | undefined,
+    saveWhy: SaveWhy | undefined,
     why: ReadonlyMap<string, NoBriefWhy>,
     assembly: ReadonlySet<string>,
   ): Promise<FileSaved> {
-    const r = await this.store.save(path);
+    const r = await this.store.save(path, saveWhy);
     this.userSavedAt = Date.now();
-    return { path: r.path, solving: r.solving, assembly, why, boundMs: this.boundMs };
+    return {
+      path: r.path,
+      solving: r.solving,
+      assembly,
+      why,
+      boundMs: this.boundMs,
+      backup: r.backup,
+    };
   }
 
   /**
@@ -707,21 +718,23 @@ export class Autosave {
    * where its estimate allows, and carried on. What was written, or null
    * when another document took this one's place meanwhile; the engine's
    * refusal (an analysis or a fit under way) and failures are thrown.
+   * `saveWhy` says why, for the save's backup (Store.save: by default Save,
+   * or Save As with a path; the cleanup save on open gives `fixOnOpen`).
    */
-  async saveFile(path?: string): Promise<FileSaved | null> {
+  async saveFile(path?: string, saveWhy?: SaveWhy): Promise<FileSaved | null> {
     const why = new Map<string, NoBriefWhy>();
     // (a sliding search or a stacking run beside them is written as it runs)
     const runs = this.activeRuns().filter((p) => this.assemblyRun(p));
     const assembly: ReadonlySet<string> = new Set(runs);
     if (runs.length === 0) {
-      return this.saveNow(path, why, assembly);
+      return this.saveNow(path, saveWhy, why, assembly);
     }
     const had = this.stop;
     if (had !== null && had.phase !== 'waiting') {
       // its runs, at their save point, are being written or carried on (and
       // these runs were not of it): judged again once they are
       await had.over;
-      return this.saveFile(path);
+      return this.saveFile(path, saveWhy);
     }
     // the runs whose save point is brief (the stop's included: their
     // estimate tells what is left to take apart); the reasons of the others
@@ -735,7 +748,7 @@ export class Autosave {
       }
     }
     if (brief.length === 0) {
-      return this.saveNow(path, why, assembly);
+      return this.saveNow(path, saveWhy, why, assembly);
     }
     const stop = had ?? this.openStop();
     for (const p of brief) {
@@ -743,7 +756,7 @@ export class Autosave {
         void this.ask(stop, p);
       }
     }
-    const saved = this.saveAtStop(stop, path, brief, why, assembly);
+    const saved = this.saveAtStop(stop, path, saveWhy, brief, why, assembly);
     if (had === null) {
       void this.runStop(stop);
     }
@@ -757,6 +770,7 @@ export class Autosave {
   private saveAtStop(
     stop: Stop,
     path: string | undefined,
+    saveWhy: SaveWhy | undefined,
     waited: readonly string[],
     why: Map<string, NoBriefWhy>,
     assembly: ReadonlySet<string>,
@@ -770,7 +784,7 @@ export class Autosave {
           return;
         }
         try {
-          resolve(await this.saveNow(path, why, assembly));
+          resolve(await this.saveNow(path, saveWhy, why, assembly));
         } catch (x) {
           // (told by the caller, not by the stop)
           reject(x instanceof Error ? x : new Error(String(x)));

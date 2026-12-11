@@ -13,23 +13,33 @@
 // the main process log every call of the renderer with how it ended
 // (SHAPELOGIC_CALL_LOG). `killEngine`, `killForOffer` and `rescued` kill
 // the engine (and wait for the rescue copy's offer) and wait for the copy;
-// `openInEngine` opens a saved file in an engine of its own.
+// `openInEngine` opens a saved file in an engine of its own; `saveBackups`
+// reads the save backups an app kept in its data directory.
 
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 import { _electron as electron, expect } from '@playwright/test';
 import type { ElectronApplication, Page } from '@playwright/test';
 
 import type { Snapshot } from '../../src/engine/api.generated.ts';
+import type { BackupRecord } from '../../src/engine/app-bridge.ts';
 import { testEngine } from '../helpers/engine-path.ts';
 import { fileName } from '../helpers/fixtures.ts';
+import { fixturesRoot, ORIGINALS } from '../helpers/saved-fixtures.ts';
 
 export const WEB = resolve(import.meta.dirname, '../..');
 export const ROOT = resolve(WEB, '..');
-export const FIXTURES = resolve(ROOT, 'tests/data/puzzles');
+/**
+ * The fixtures the specs open: tests/data/puzzles as the run's engine saves
+ * them (helpers/saved-fixtures.ts, made by the global setup), so each opens
+ * clean with nothing to repair; ORIGINALS are the files themselves, for the
+ * specs about what opening a file repairs.
+ */
+export const FIXTURES = fixturesRoot();
+export { ORIGINALS };
 
 /** The engine the app runs, or null (the tests are skipped). */
 export const ENGINE: string | null = testEngine();
@@ -357,22 +367,73 @@ export async function continueDropped(page: Page): Promise<void> {
  * The question about unsaved changes, if the document has them: answered
  * Don't Save (a test's edits are thrown away when it opens another file).
  */
-async function dropChanges(page: Page): Promise<void> {
+export async function dropChanges(page: Page): Promise<void> {
   if ((await page.locator('#stage').getAttribute('data-dirty')) === '1') {
     await page.click('#discard [data-x="drop"]');
   }
 }
 
+/** A path as the system names it (its links followed), or as it is when it is not there. */
+function realOf(path: string): string {
+  try {
+    return realpathSync.native(path);
+  } catch {
+    return path;
+  }
+}
+
 /**
- * Opens a fixture of tests/data/puzzles (a path under it, as File ▸ Open Recent does, unsaved
- * changes given up) and waits for its first shape to be drawn.
+ * The repository's folders no test opens a file in, as given and with
+ * their links followed: a file opened by its path may be saved as it opens.
+ */
+const NEVER_OPENED = ['tests/data', 'site/public'].flatMap((f) => {
+  const folder = resolve(ROOT, f);
+  return [folder, realOf(folder)];
+});
+
+/** Whether `path` is inside `folder` (or is it). */
+function inside(folder: string, path: string): boolean {
+  const r = relative(folder, path);
+  return r === '' || (r !== '..' && !r.startsWith(`..${sep}`) && !isAbsolute(r));
+}
+
+/**
+ * A fixture's path: the run's saved copy of a file of tests/data/puzzles, or
+ * a full path as it is (a file the test copied into its own folder). A
+ * name that leaves the folder (`../…`), or any path inside the repository's
+ * tests/data or site/public (the files themselves, by any spelling or link),
+ * is refused: only the folder's own files are saved as copies, and a file
+ * opened by its path whose repairs are all cleanups is saved as it opens
+ * (FILE-REPAIRS-AND-BACKUPS-PLAN stage F), so such a file is copied by the
+ * test first (ORIGINALS).
+ */
+export function fixturePath(name: string): string {
+  const path = resolve(FIXTURES, name);
+  const real = realOf(path);
+  if (
+    name.startsWith('..') ||
+    NEVER_OPENED.some((folder) => inside(folder, path) || inside(folder, real))
+  ) {
+    throw new Error(
+      `${name}: a file of tests/data or site/public is opened as a copy in the test's folder (it may be saved as it opens)`,
+    );
+  }
+  return path;
+}
+
+/**
+ * Opens a fixture of tests/data/puzzles (a path under it, as File ▸ Open
+ * Recent does, unsaved changes given up; or a full path, fixturePath) and
+ * waits for its first shape to be drawn, and for the cleanup save on open
+ * of a file that needs one (the engine's `saveOnOpen` cleared by it).
  */
 export async function openFixture(page: Page, name: string): Promise<void> {
   const before = await page.locator('#stage').getAttribute('data-generation');
-  await command(page, { cmd: 'openPath', path: resolve(FIXTURES, name) });
+  await command(page, { cmd: 'openPath', path: fixturePath(name) });
   await dropChanges(page);
   await expect(page.locator('#stage')).not.toHaveAttribute('data-generation', before ?? '');
   await expect(page.locator('#fname')).toHaveText(fileName(name));
+  await expect.poll(async () => (await docOf(page)).saveOnOpen).toBe(false);
   const first = page.locator(SHAPE_ROWS).first();
   await expect(first).toHaveClass(/sel/);
   const id = await first.getAttribute('data-id');
@@ -706,4 +767,36 @@ export async function rescued(page: Page): Promise<number> {
     timeout: 10_000,
   });
   return rev;
+}
+
+/**
+ * The save backups in an app's data folder (main/save-backups.ts): each
+ * file's (by its folder), its path, and its backups oldest first, each
+ * with its record and bytes.
+ */
+export function saveBackups(
+  userData: string,
+): { path: string; backups: { file: string; record: BackupRecord; bytes: Buffer }[] }[] {
+  const root = join(userData, 'save-backups');
+  if (!existsSync(root)) {
+    return [];
+  }
+  return readdirSync(root)
+    .sort()
+    .map((folder) => {
+      const d = join(root, folder);
+      const file = JSON.parse(readFileSync(join(d, 'file.json'), 'utf8')) as { path: string };
+      const stems = readdirSync(d)
+        .filter((n) => n.endsWith('.xmpuzzle'))
+        .map((n) => n.slice(0, -'.xmpuzzle'.length))
+        .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+      return {
+        path: file.path,
+        backups: stems.map((stem) => ({
+          file: join(d, `${stem}.xmpuzzle`),
+          record: JSON.parse(readFileSync(join(d, `${stem}.json`), 'utf8')) as BackupRecord,
+          bytes: readFileSync(join(d, `${stem}.xmpuzzle`)),
+        })),
+      };
+    });
 }

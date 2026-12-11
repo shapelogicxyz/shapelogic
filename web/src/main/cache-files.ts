@@ -684,6 +684,15 @@ async function offloadGroups(
   }
 }
 
+/** Whether a plain file is at the path now. */
+async function isFile(path: string): Promise<boolean> {
+  try {
+    return (await lstat(path)).isFile();
+  } catch {
+    return false;
+  }
+}
+
 /** A group, named and walked. */
 async function itemOf(g: Group): Promise<{ item: CacheItem; roots: string[] }> {
   const all = [...g.roots, ...(g.offloaded ?? [])];
@@ -697,12 +706,14 @@ async function itemOf(g: Group): Promise<{ item: CacheItem; roots: string[] }> {
       about: about + offloadedWords(g, w.files),
       bytes: w.bytes,
       puzzle: g.link?.path ?? null,
+      puzzleThere: g.link?.path != null && (await isFile(g.link.path)),
       puzzleName: g.link !== null && g.link.path === null ? g.link.name : null,
       problem: g.link !== null && g.link.problem !== '' ? g.link.problem : null,
       created: w.created,
       modified: w.modified,
       files: w.files.slice(0, MAX_FILES),
       moreFiles: Math.max(0, w.files.length - MAX_FILES),
+      folders: all,
     },
     roots: all,
   };

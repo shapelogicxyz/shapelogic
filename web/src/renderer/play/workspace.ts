@@ -21,19 +21,21 @@
 // change). A file opened with games is asked about the first time the tab
 // is shown: Restore gives each problem its game back as it is played
 // (imported as a moves file is, so a game the puzzle no longer allows
-// starts again), Start Over sets them aside (an unsaved change: the next
-// save leaves them out), and a question closed unanswered is asked again;
-// until it is answered a save keeps them. Games the engine holds that are
-// not the file's (the page reloaded, a rescue copy reopened) come back
-// without the question; after the engine's death the games the page held
-// are sent again once the rescue copy is reopened, where the copy is of
-// the document the page last saw. A merge, its undo and its redo set games
-// in the engine: those it changed are read again (reload) and replace the
-// page's, given back as they are shown. After every change of the document the start is read again: a
-// game of the same start is checked move by move and goes on, any other
-// starts anew. Ctrl+Z and Shift+Ctrl+Z are the game's here, never the
-// document's. A position saved as the Start or the Goal is a change of the
-// document, one undo step there, refused while a solve runs.
+// starts again; its text kept while its moves are the file's, so Restore
+// alone is no unsaved change), Start Over sets them aside (an unsaved
+// change: the next save leaves them out), and a question closed unanswered
+// is asked again; until it is answered a save keeps them. Games the engine
+// holds that are not the file's (the page reloaded, a rescue copy reopened)
+// come back without the question; after the engine's death the games the
+// page held are sent again once the rescue copy is reopened, where the copy
+// is of the document the page last saw. A merge, its undo and its redo set
+// games in the engine: those it changed are read again (reload) and replace
+// the page's, given back as they are shown. After every change of the
+// document the start is read again: a game of the same start is checked
+// move by move and goes on, any other starts anew. Ctrl+Z and Shift+Ctrl+Z
+// are the game's here, never the document's. A position saved as the Start
+// or the Goal is a change of the document, one undo step there, refused
+// while a solve runs.
 
 import './workspace.css';
 import { puzzleStem } from '../shell/paths.ts';
@@ -61,6 +63,13 @@ import { StackingPlay } from './stacking.ts';
 /** The pause between two moves played back, in ms. */
 const PLAY_GAP_MS = 160;
 
+/**
+ * The names a game's text is written with for the engine: none, since the
+ * file is the puzzle and the problem holds it, so a rename or Save As
+ * leaves the text as it was.
+ */
+const NO_NAMES = { puzzle: '', problem: '' };
+
 /** What the workspace needs of the shell. */
 export interface PlayHost {
   /** The puzzle's file name, for the moves file's. */
@@ -86,6 +95,14 @@ export class PlayWorkspace implements PlaySource {
   private readonly texts = new Map<string, PlayGame>();
   /** The engine's games not made into games yet: unanswered, or Restored and not played yet. */
   private readonly held = new Map<string, PlayGame>();
+  /**
+   * The games Restored, by problem: the text they were read from and their
+   * moves file as this page writes it. While a game's moves file is that one
+   * the engine keeps the text read (keepText): a v2.3 file's text has the
+   * move shown inside it, and the engine, which never reads a text, holds a
+   * game of another text as another game (an unsaved change).
+   */
+  private readonly restored = new Map<string, { exported: string; text: string }>();
   /** Sends each problem's game to the engine. */
   private readonly sender: GameSender;
   /** The file's games wait for the question (Restore or Start Over). */
@@ -210,6 +227,7 @@ export class PlayWorkspace implements PlaySource {
         for (const problem of taken) {
           this.games.delete(problem);
           this.texts.delete(problem);
+          this.restored.delete(problem);
           const game = engine.get(problem);
           if (game === undefined) {
             this.held.delete(problem);
@@ -274,6 +292,7 @@ export class PlayWorkspace implements PlaySource {
       this.games.clear();
       this.texts.clear();
       this.held.clear();
+      this.restored.clear();
       this.sender.reset();
       this.unanswered = false;
       this.current = null;
@@ -371,6 +390,10 @@ export class PlayWorkspace implements PlaySource {
             flash(`The game saved with ${label} no longer fits the puzzle: it starts again`, 5000);
           } else {
             game = seek(back, Math.min(kept.at, back.moves.length));
+            this.restored.set(problem, {
+              exported: kind.exportText(back, NO_NAMES),
+              text: kept.text,
+            });
             flash(`The game of ${label} restored: ${movesText(game.moves.length)}`, 3500);
           }
         }
@@ -411,11 +434,12 @@ export class PlayWorkspace implements PlaySource {
     } else if (game.moves.length === 0) {
       this.texts.delete(problem);
     } else {
-      // without names: the file is the puzzle and the problem holds it, so a
-      // rename or Save As leaves the text as it was
-      const names = { puzzle: '', problem: '' };
+      // the game Restored, whatever move it shows, keeps the text it was read
+      // from: the file's game, no unsaved change (the plan's stage D)
+      const text = kind.exportText(game, NO_NAMES);
+      const file = this.restored.get(problem);
       this.texts.set(problem, {
-        text: kind.exportText(game, names),
+        text: file?.exported === text ? file.text : text,
         moves: game.moves.length,
         at: game.at,
       });

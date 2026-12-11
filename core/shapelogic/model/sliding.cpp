@@ -1585,28 +1585,31 @@ bool prepareForSolving(const Puzzle& puzzle, Problem& problem) {
          (hadMaxHoles && maxHoles != problem.getMaxHoles());
 }
 
-void convertLegacyStarts(Puzzle& puzzle) {
+LegacyStarts convertLegacyStarts(Puzzle& puzzle) {
+  LegacyStarts out;
   if (!isSliding(puzzle)) {
-    return;
+    return out;
   }
-  bool trays = false;
+  unsigned int trays = 0;
+  bool changed = false;
   for (unsigned int s = 0; s < puzzle.getNumberOfShapes(); s++) {
     Voxel& v = puzzle.getShape(s);
     if (!isStartGoalShape(&v)) {
       continue;
     }
-    trays = true;
+    trays++;
     const Voxel::BatchEdit batch(v);
     for (unsigned int i = 0; i < v.getXYZ(); i++) {
       if (const unsigned int c = v.getColor(i); c != 0) {
         v.setStartPiece(i, c);
         v.setColor(i, 0);
+        changed = true;
       }
     }
   }
-  if (!trays) {
+  if (trays == 0) {
     // the older model, a tray and a goal map painted in piece colors
-    return;
+    return out;
   }
   // the pieces' lock colors, and the palette the locks needed, unless a
   // problem has rules of its own for it (none the original made had)
@@ -1619,6 +1622,7 @@ void convertLegacyStarts(Puzzle& puzzle) {
     for (unsigned int i = 0; i < v.getXYZ(); i++) {
       if (v.getColor(i) != 0) {
         v.setColor(i, 0);
+        changed = true;
       }
     }
   }
@@ -1629,17 +1633,22 @@ void convertLegacyStarts(Puzzle& puzzle) {
   if (!rules) {
     while (puzzle.colorNumber() > 0) {
       puzzle.removeColor(puzzle.colorNumber());
+      changed = true;
     }
   }
-  adoptBoardMarks(puzzle);
+  out.adopted = adoptBoardMarks(puzzle);
+  out.boards = (changed || out.adopted.boards != 0) ? trays : 0;
+  return out;
 }
 
-void adoptBoardMarks(Puzzle& puzzle) {
+AdoptedMarks adoptBoardMarks(Puzzle& puzzle) {
+  AdoptedMarks out;
   for (unsigned int s = 0; s < puzzle.getNumberOfShapes(); s++) {
     Voxel& v = puzzle.getShape(s);
     if (!v.hasStartPieces() && !v.hasGoalPieces()) {
       continue;
     }
+    bool taken = false;
     for (unsigned int p = 0; p < puzzle.getNumberOfProblems() && isStartGoalShape(&v); p++) {
       Problem& pr = puzzle.getProblem(p);
       if (!onTray(pr, s)) {
@@ -1651,9 +1660,12 @@ void adoptBoardMarks(Puzzle& puzzle) {
         marks.set(i, false, v.getStartPiece(i));
         marks.set(i, true, v.getGoalPiece(i));
       }
+      taken = true;
     }
+    (taken ? out.boards : out.dropped)++;
     v.clearMarks();
   }
+  return out;
 }
 
 // ---- a board that changes under its problems' starts and goals ----------------

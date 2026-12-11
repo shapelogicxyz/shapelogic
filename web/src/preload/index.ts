@@ -192,7 +192,7 @@ const slApp: SlApp = {
     send('sl:new-window');
   },
   claimPath(path) {
-    send('sl:claim-path', path);
+    return invoke('sl:claim-path', path);
   },
   onReadOnly(handler) {
     readOnlyHandlers.add(handler);
@@ -265,6 +265,35 @@ const slApp: SlApp = {
   },
   linkCacheFolders(link) {
     send('sl:cache-link', link);
+  },
+  async keepBeforeSave(path) {
+    return (await invoke('sl:backup-before', path)) ?? { ok: false, error: NOT_OURS };
+  },
+  async backUpSave(path, reason, changes) {
+    return (
+      (await invoke('sl:backup-keep', path, reason, changes)) ?? { ok: false, error: NOT_OURS }
+    );
+  },
+  saveBackups() {
+    return invoke('sl:backup-list');
+  },
+  readSaveBackup(id) {
+    return invoke('sl:backup-read', id);
+  },
+  async deleteSaveBackup(id) {
+    return (await invoke('sl:backup-delete', id)) ?? { ok: false, error: NOT_OURS };
+  },
+  async deleteFileBackups(file) {
+    return (await invoke('sl:backup-delete-file', file)) ?? { ok: false, error: NOT_OURS };
+  },
+  saveBackupRecord(id) {
+    return invoke('sl:backup-record', id);
+  },
+  openBackupCopy(id) {
+    return invoke('sl:backup-open-copy', id);
+  },
+  saveBackupAt(path) {
+    return invoke('sl:backup-at', path);
   },
   logPage(query) {
     return invoke('sl:log-page', query);

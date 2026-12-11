@@ -114,7 +114,7 @@ describe('run-text', () => {
     expect(activity(view({ problem: summary({ state: 'solved' }) }))).toBe('Search finished');
     expect(
       activity(view({ problem: summary({ state: 'solving' }), continueStartsOver: true })),
-    ).toBe('Search paused, its saved search gone');
+    ).toBe('Search aborted. Previous search progress was deleted.');
     expect(activity(view({ savedSearch: {} }))).toBe('Search paused and saved');
     expect(activity(view({ record: running({}) }))).toBe(
       'Search active with the Complete (ShapeLogic) solver',

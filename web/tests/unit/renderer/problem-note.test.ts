@@ -54,6 +54,12 @@ describe('the problems list notes', () => {
     expect(problemNote('idle', started, 'brick', null).text).toBe('paused');
     expect(problemNote('idle', started, 'stacking', null).kind).toBe('none');
     expect(problemNote('idle', started, 'stacking', null, true).text).toBe('paused');
+    // its search progress deleted: paused no more
+    expect(problemNote('idle', started, 'sliding', null, false, null, true)).toEqual({
+      kind: 'none',
+      text: '',
+    });
+    expect(problemNote('paused', solved, 'sliding', null, false, null, true).kind).toBe('none');
   });
 
   it('say what a finished solve found, by the mode', () => {

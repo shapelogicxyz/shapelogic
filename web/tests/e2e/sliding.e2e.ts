@@ -18,6 +18,7 @@
 // searches that Solve would throw away told first.
 
 import {
+  copyFileSync,
   cpSync,
   existsSync,
   mkdirSync,
@@ -43,6 +44,7 @@ import {
   ENGINE,
   engineCall,
   FIXTURES,
+  ORIGINALS,
   launch,
   menu,
   newDocument,
@@ -99,6 +101,17 @@ async function openPath(page: Page, path: string): Promise<void> {
     new RegExp(`^${basename(path).replace('.', '\\.')}●?$`),
   );
   await settled(page);
+}
+
+/**
+ * A copy of the file `name` of the folder `from`, made anew in the test's
+ * folder `dir`: a file of tests/data is never opened in place (one whose
+ * repairs are all cleanups is saved as it opens).
+ */
+function copyOf(from: string, name: string, dir: string): string {
+  const file = join(dir, name);
+  copyFileSync(join(from, name), file);
+  return file;
 }
 
 /** Ids replaced by the shapes' labels (two documents' ids differ). */
@@ -1334,14 +1347,15 @@ test('a search paused in v1.8.1: Continue asks first, Abort then Solve searches 
     // tests/data/slide_paused_by_v1.8.1: a board paused by release v1.8.1's
     // engine with nested slides on a grid, and the search it saved from the
     // start alone, put in this app's cache folder
-    const paused = resolve(FIXTURES, '../slide_paused_by_v1.8.1');
+    const paused = resolve(ORIGINALS, '../slide_paused_by_v1.8.1');
     const name = 'slide-cafc026be534476e';
     const { slideFolder } = await engineCall<{ slideFolder: string }>(page, 'settings.get');
     const saved = join(slideFolder, name);
     const open = async (): Promise<string> => {
       mkdirSync(slideFolder, { recursive: true });
       cpSync(join(paused, name), saved, { recursive: true });
-      await openFixture(page, '../slide_paused_by_v1.8.1/cup_and_blocks.xmpuzzle');
+      // a copy of the file as v1.8.1 wrote it: opened, it is saved with its shapes' uids
+      await openFixture(page, copyOf(paused, 'cup_and_blocks.xmpuzzle', dir));
       await toSolver(page);
       await solverSettled(page);
       return shownProblem(page);
@@ -1651,7 +1665,7 @@ test('a paused search whose saved search is deleted: Continue becomes Solve', as
   try {
     // the board paused by v1.8.1 (its one start waiting), with and without
     // its saved search in this app's cache folder
-    const paused = resolve(FIXTURES, '../slide_paused_by_v1.8.1');
+    const paused = resolve(ORIGINALS, '../slide_paused_by_v1.8.1');
     const name = 'slide-cafc026be534476e';
     const { slideFolder } = await engineCall<{ slideFolder: string }>(page, 'settings.get');
     const saved = join(slideFolder, name);
@@ -1661,7 +1675,8 @@ test('a paused search whose saved search is deleted: Continue becomes Solve', as
         mkdirSync(slideFolder, { recursive: true });
         cpSync(join(paused, name), saved, { recursive: true });
       }
-      await openFixture(page, '../slide_paused_by_v1.8.1/cup_and_blocks.xmpuzzle');
+      // a copy of the file as v1.8.1 wrote it: opened, it is saved with its shapes' uids
+      await openFixture(page, copyOf(paused, 'cup_and_blocks.xmpuzzle', dir));
       await toSolver(page);
       await solverSettled(page);
       return shownProblem(page);
@@ -1672,7 +1687,13 @@ test('a paused search whose saved search is deleted: Continue becomes Solve', as
       await expect(run.locator('[data-r="continue"]')).toHaveCount(0);
       // the paused state is still the solve's: Abort throws it away
       await expect(run.locator('[data-r="abort"]')).toBeEnabled();
-      await expect(page.locator('#slvActivity')).toHaveText('Search paused, its saved search gone');
+      await expect(page.locator('#slvActivity')).toHaveText(
+        'Search aborted. Previous search progress was deleted.',
+      );
+      // paused no more in the problems list
+      await expect(
+        page.locator(`#slvProbs .row[data-id="${await shownProblem(page)}"] .st`),
+      ).toHaveCount(0);
     };
 
     // the saved search there: Continue carries it on
@@ -1680,6 +1701,7 @@ test('a paused search whose saved search is deleted: Continue becomes Solve', as
     await expect(run.locator('[data-r="continue"]')).toHaveText('Continue');
     await expect(run.locator('[data-r="start"]')).toHaveCount(0);
     await expect(page.locator('#slvActivity')).toHaveText('Search paused');
+    await expect(page.locator(`#slvProbs .row[data-id="${p}"] .st`)).toHaveText('paused');
 
     // deleted (as the cache's Delete does, which tells the window): Solve
     rmSync(saved, { recursive: true, force: true });

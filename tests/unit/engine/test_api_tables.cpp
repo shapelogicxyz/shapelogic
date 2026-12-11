@@ -22,6 +22,7 @@
 #include "shapelogic/base/thread_pool.h"
 #include "shapelogic/grid/shape_image.h"
 #include "shapelogic/grid/tray_border.h"
+#include "shapelogic/io/puzzle_file.h"
 #include "shapelogic/mesh/stl.h"
 #include "shapelogic/model/problem.h"
 #include "shapelogic/model/stacking_types.h"
@@ -229,7 +230,8 @@ constexpr bool named(app::ChangeKind k) {
     case K::Tray:
     case K::RodSets:
     case K::Order:
-    case K::Other: return true;
+    case K::Other:
+    case K::Opened: return true;
   }
   return false;
 }
@@ -252,6 +254,60 @@ constexpr bool named(app::ChangeOrigin o) {
     case O::ImportedPaused:
     case O::Rescued:
     case O::RescuedUnknown: return true;
+  }
+  return false;
+}
+constexpr bool named(io::FileOrigin o) {
+  switch (o) {
+    case io::FileOrigin::Current:
+    case io::FileOrigin::Newer:
+    case io::FileOrigin::OlderShapeLogic:
+    case io::FileOrigin::BurrTools: return true;
+  }
+  return false;
+}
+constexpr bool named(io::RepairKind k) {
+  using K = io::RepairKind;
+  switch (k) {
+    case K::ProblemUids:
+    case K::ShapeUids:
+    case K::SlideColorStarts:
+    case K::ShapeStarts:
+    case K::ShapeMarksDropped:
+    case K::PicturesDropped:
+    case K::PicturesLost:
+    case K::TrayOffGrid:
+    case K::StackingBoard:
+    case K::SecondsOnly:
+    case K::SlideTimesPadded:
+    case K::PendingDropped:
+    case K::EmptyPendingDropped:
+    case K::GameDropped:
+    case K::OtherTiltsDropped:
+    case K::ShapeRefsCleared:
+    case K::UnknownDropped:
+    case K::TrayRefit:
+    case K::TrayDropped:
+    case K::BoardsMoved:
+    case K::SlideMarksLost:
+    case K::OtherTiltsCleared: return true;
+  }
+  return false;
+}
+constexpr bool named(app::FirstSave f) {
+  switch (f) {
+    // (none is null)
+    case app::FirstSave::None: return false;
+    case app::FirstSave::BurrTools:
+    case app::FirstSave::Newer: return true;
+  }
+  return false;
+}
+constexpr bool named(io::RepairClass c) {
+  switch (c) {
+    case io::RepairClass::Cleanup:
+    case io::RepairClass::Loss:
+    case io::RepairClass::Conversion: return true;
   }
   return false;
 }
@@ -359,6 +415,10 @@ TEST_CASE("api tables: every Names table is the schema's enum", "[engine][api]")
       {"types.json#/$defs/ChangeEntryKind", namesOf(changeEntryKindNames())},
       {"types.json#/$defs/ChangeSeverity", namesOf(changeSeverityNames())},
       {"types.json#/$defs/ChangeOrigin", namesOf(changeOriginNames())},
+      {"types.json#/$defs/FileOrigin", namesOf(fileOriginNames())},
+      {"types.json#/$defs/RepairKind", namesOf(repairKindNames())},
+      {"types.json#/$defs/RepairClass", namesOf(repairClassNames())},
+      {"types.json#/$defs/FirstSave", namesOf(firstSaveNames())},
       {"engine.json#/$defs/LogSetting", namesOf(logSettingNames())},
       {"document.json#/methods/document.import/params/properties/format",
        namesOf(importFormatNames())},
@@ -464,6 +524,10 @@ TEST_CASE("api tables: every value the engine writes by name has one", "[engine]
   everyValueNamed(changeEntryKindNames());
   everyValueNamed(changeSeverityNames());
   everyValueNamed(changeOriginNames());
+  everyValueNamed(fileOriginNames());
+  everyValueNamed(repairKindNames());
+  everyValueNamed(repairClassNames());
+  everyValueNamed(firstSaveNames());
   everyValueNamed(tiltStateNames());
   everyValueNamed(mergeSectionNames());
   everyValueNamed(mergeStatusNames());

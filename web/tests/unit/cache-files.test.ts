@@ -70,6 +70,19 @@ describe('the cache items', () => {
     expect(await listItems(f, rescue, new CacheLinks(dir))).toEqual([]);
   });
 
+  it('says whether a search’s puzzle file is there, and gives its folders', async () => {
+    const a = search(f.slide, S1, 100);
+    const puzzle = join(dir, 'Heart.xmpuzzle');
+    const links = new CacheLinks(dir);
+    await links.record({ folders: [a], path: puzzle, name: 'Heart', problem: 'B1' }, f);
+    const there = async (): Promise<boolean | undefined> =>
+      (await listItems(f, rescue, links))[0]?.puzzleThere;
+    expect(await there()).toBe(false);
+    writeFileSync(puzzle, 'a puzzle');
+    expect(await there()).toBe(true);
+    expect((await listItems(f, rescue, links))[0]?.folders).toEqual([a]);
+  });
+
   it('names linked searches after their puzzle and problem, a problem’s starts as one item', async () => {
     const a = search(f.slide, S1, 100);
     const b = search(f.slide, S2, 50);
@@ -91,6 +104,8 @@ describe('the cache items', () => {
       title: 'Paused sliding solve of Block 15.xmpuzzle, Main',
       bytes: 150 + 16,
       puzzle: '/puzzles/Block 15.xmpuzzle',
+      // (no such file here)
+      puzzleThere: false,
       puzzleName: null,
       problem: 'Main',
       moreFiles: 0,

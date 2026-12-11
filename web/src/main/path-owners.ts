@@ -120,19 +120,30 @@ export class PathOwners<K> {
       return null;
     }
     const named = callPaths(method, params)[0] ?? null;
-    const own = this.holds.get(window);
     if (named === null) {
       // the document's own file
+      const own = this.holds.get(window);
       return own?.readOnly === true ? this.message(own.path) : null;
     }
-    const key = this.keyOf(named);
+    return this.mayWrite(window, named) ? null : this.message(named);
+  }
+
+  /**
+   * Whether the window may write this file: it owns it, or no window does
+   * and the window does not hold it read-only (a Save As's new file). The
+   * rule its engine's document.save is held to; the save backups copy only
+   * such files (ipc/backups.ts).
+   */
+  mayWrite(window: K, path: string): boolean {
+    const key = this.keyOf(path);
+    const own = this.holds.get(window);
     if (own?.key === key && own.readOnly) {
-      return this.message(named);
+      return false;
     }
     // a file only held read-only elsewhere (its owner gone) may be saved
     // over: those windows never save to it
     const owner = this.owners.get(key);
-    return owner !== undefined && owner !== window ? this.message(named) : null;
+    return owner === undefined || owner === window;
   }
 
   private message(path: string): string {

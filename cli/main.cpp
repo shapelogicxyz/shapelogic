@@ -25,6 +25,7 @@
 #include "shapelogic/base/stop.h"
 #include "shapelogic/base/system.h"
 #include "shapelogic/base/thread_pool.h"
+#include "shapelogic/base/version.h"
 #include "shapelogic/grid/grid_type.h"
 #include "shapelogic/grid/voxel.h"
 #include "shapelogic/io/puzzle_file.h"
@@ -65,6 +66,14 @@
 #include <vector>
 
 namespace {
+
+/// How --save writes the file: with this build's release as its version, as
+/// the app does (decision 0062).
+sl::io::PuzzleWrite fileWrite() {
+  sl::io::PuzzleWrite write;
+  write.version = sl::io::fileVersionFor(sl::versionString());
+  return write;
+}
 
 using sl::cli::Ask;
 using sl::cli::Options;
@@ -2500,7 +2509,7 @@ int saveStacking(const Options& o, sl::Puzzle& puzzle) {
     }
   }
 
-  if (const sl::Result<void> written = sl::io::savePuzzle(puzzle, o.saveTo); !written) {
+  if (const sl::Result<void> written = sl::io::savePuzzle(puzzle, o.saveTo, fileWrite()); !written) {
     std::fprintf(stderr, "shapelogic_cli: %s\n", written.error().message.c_str());
     return kExitUsage;
   }
@@ -2654,7 +2663,7 @@ int saveMode(const Options& o, sl::Puzzle& puzzle) {
     }
   }
 
-  if (const sl::Result<void> saved = sl::io::savePuzzle(puzzle, o.saveTo); !saved) {
+  if (const sl::Result<void> saved = sl::io::savePuzzle(puzzle, o.saveTo, fileWrite()); !saved) {
     std::fprintf(stderr, "shapelogic_cli: %s\n", saved.error().message.c_str());
     return kExitUsage;
   }

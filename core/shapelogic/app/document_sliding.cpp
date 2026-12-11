@@ -39,30 +39,31 @@ std::string shapeList(const Puzzle& puzzle, const std::vector<unsigned int>& sha
 
 }  // namespace
 
-bool Document::boardsAbovePieces() {
+Document::BoardsRaised Document::boardsAbovePieces() {
   // the boards (start/goal shapes) stay above the pieces: one below a
   // piece moves up, one place at a time as moveShape moves, the marks and
   // problems following each swap
-  bool lost = false;
+  BoardsRaised out;
   unsigned int top = 0;
   for (unsigned int i = 0; i < puzzle_->getNumberOfShapes(); i++) {
     if (!sliding::isStartGoalShape(&puzzle_->getShape(i))) {
       continue;
     }
+    out.boards += i > top ? 1 : 0;
     for (unsigned int at = i; at > top; at--) {
-      lost = !sliding::noteShapeSwap(*puzzle_, at - 1, at).empty() || lost;
+      out.marksLost += sliding::noteShapeSwap(*puzzle_, at - 1, at).empty() ? 0 : 1;
       puzzle_->exchangeShapes(at - 1, at);
       std::swap(ids_.shapes[at - 1], ids_.shapes[at]);
     }
     top++;
   }
-  return lost;
+  return out;
 }
 
 void Document::syncSliding() {
   touchWhole();
   endSessions();
-  const bool lost = boardsAbovePieces();
+  const bool lost = boardsAbovePieces().marksLost != 0;
   // the problems are the user's: none comes or goes (syncSlidingParts)
   sliding::syncSlidingParts(*puzzle_);
   SL_ASSERT(ids_.problems.size() == puzzle_->getNumberOfProblems());

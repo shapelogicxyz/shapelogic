@@ -5,17 +5,27 @@
 // commands one way and their state the other, the file dialogs, the
 // stored settings and layouts, the recent files, the rescue copy, the
 // help links, the window's close, the windows (New Window, a file held
-// read-only, the settings another window changed), from stage 7 the exports' files, and
+// read-only, the settings another window changed), from stage 7 the exports' files,
 // the cache manager's items (View ▸ Manage Cache and Autosave Files),
-// and the Play tab's goal picture in a window of its own.
+// the Play tab's goal picture in a window of its own, and the save
+// backups (main/save-backups.ts: kept at each write of the puzzle file,
+// listed, read and deleted by id).
 // The preload exposes it as `window.slApp`; the renderer never sees a path
 // it did not get from a dialog, a drop, the recent files or the rescue
 // copy's record, and the main process writes an export only to a path its
 // own save dialog gave for that kind. Plain types and checks, free of
 // Electron and Node.
 
-import { MESH_STYLE_VALUES } from './api.generated.ts';
-import type { MeshStyle } from './api.generated.ts';
+import {
+  CHANGE_ENTRY_KIND_VALUES,
+  CHANGE_ORIGIN_VALUES,
+  CHANGE_SEVERITY_VALUES,
+  FIRST_SAVE_VALUES,
+  MESH_STYLE_VALUES,
+  REPAIR_CLASS_VALUES,
+  REPAIR_KIND_VALUES,
+} from './api.generated.ts';
+import type { ChangeEntry, ChangeOrigin, FirstSave, MeshStyle, Repair } from './api.generated.ts';
 import { toBase64 } from './base64.ts';
 import type { BridgeMessage, BridgeRequest } from './bridge.ts';
 
@@ -27,6 +37,13 @@ export type AppCommand =
   | { cmd: 'open' }
   /** A file to open: Open Recent, a file the system opened with the app. */
   | { cmd: 'openPath'; path: string }
+  /**
+   * A save backup opened as a new, untitled document (View ▸ Manage Save
+   * Files: Open as Copy, sent to the new window it opens): its file, granted
+   * by the main process, and the file's name and the backup's time, for the
+   * name the copy goes by (time null: not known).
+   */
+  | { cmd: 'openCopy'; path: string; name: string; time: number | null }
   | { cmd: 'save' }
   | { cmd: 'saveAs' }
   /** File ▸ Merge 2 Puzzle Files…: another puzzle file merged into this one (shell/merge.ts). */
@@ -58,6 +75,8 @@ export type AppCommand =
   | { cmd: 'statusWindow' }
   /** View ▸ Manage Cache and Autosave Files…: the dialog listing what solves, pauses, the journal and crashes left. */
   | { cmd: 'cacheFiles' }
+  /** View ▸ Manage Save Files…: the save backups of each puzzle file, Restore, Open as Copy, Delete. */
+  | { cmd: 'saveFiles' }
   /** View ▸ Log File Manager…: the app's log, newest first, with its filters, Export and Clear. */
   | { cmd: 'logFiles' }
   | { cmd: 'colorView'; on: boolean }
@@ -236,6 +255,8 @@ export interface CacheItem {
   bytes: number;
   /** The puzzle file it belongs to; null when it has none or it is not known. */
   puzzle: string | null;
+  /** Whether that file is there now (false when it is not known): Open opens it, or asks where it went. */
+  puzzleThere: boolean;
   /** The puzzle's name when it has no file (a puzzle never saved); null when not known. */
   puzzleName: string | null;
   /** The problem it was solving; null when not known or not a solve's. */
@@ -247,6 +268,8 @@ export interface CacheItem {
   files: string[];
   /** The files beyond those listed. */
   moreFiles: number;
+  /** Its folders, full paths (a search's as solve.searchFolders names them): which problem it is. */
+  folders: string[];
 }
 
 /** What a window tells of the search folders its problem saved (solve.searchFolders). */
@@ -278,6 +301,239 @@ export function isCacheLink(v: unknown): v is CacheLink {
 
 /** The answer to deleting a cache item: the items now there, or why not. */
 export type CacheDeleteResult = { ok: true; items: CacheItem[] } | { ok: false; error: string };
+
+/**
+ * Why a save backup was kept (main/save-backups.ts): File ▸ Save, Save As,
+ * the cleanup save on open, or the file as it was before a save wrote over
+ * it (it differed from the newest backup of its path: a BurrTools file, one
+ * changed outside the app, one never backed up).
+ */
+export type BackupReason = 'save' | 'saveAs' | 'fixOnOpen' | 'before';
+
+/** The reasons a window gives for a write of the puzzle file (`before` is the main process's own). */
+export type SaveReason = Exclude<BackupReason, 'before'>;
+
+const SAVE_REASONS = ['save', 'saveAs', 'fixOnOpen'] as const satisfies readonly SaveReason[];
+const BACKUP_REASONS = [...SAVE_REASONS, 'before'] as const satisfies readonly BackupReason[];
+
+/** Whether a value is a reason a window gives for a write of the puzzle file. */
+export function isSaveReason(v: unknown): v is SaveReason {
+  return oneOf(SAVE_REASONS, v);
+}
+
+/**
+ * What a save backup records of what changed at that save: the changes
+ * list (document.changes) as the engine gave it just before the save, and
+ * for the cleanup save on open the open report's repairs. The words are
+ * the engine's, as the unsaved mark's list showed them.
+ */
+export interface BackupChanges {
+  /** document.changes's entries; null when there is no list (a `before`, or it could not be asked). */
+  entries: ChangeEntry[] | null;
+  /** How many entries the list left out (its `more`). */
+  more: number;
+  /** What the list compared with (the file as opened or saved, a rescue copy's file…); null with no list. */
+  origin: ChangeOrigin | null;
+  /**
+   * A cleanup save on open (`fixOnOpen`), or a later save that writes what a
+   * failed one could not: what opening the file repaired (Snapshot.repairs);
+   * else empty.
+   */
+  repairs: Repair[];
+}
+
+/** A save backup's record (`<time>-<n>.json` beside its bytes): when, why, by which version, what changed. */
+export interface BackupRecord extends BackupChanges {
+  /** When it was kept (ms since 1970). */
+  time: number;
+  reason: BackupReason;
+  /** The app's version that kept it. */
+  version: string;
+  /** The bytes kept, and their SHA-256 (hex). */
+  size: number;
+  sha256: string;
+}
+
+/** One backup in the list of a file's (View ▸ Manage Save Files). */
+export interface BackupEntry {
+  /** `<file id>/<time>-<n>`: what readSaveBackup and deleteSaveBackup take. */
+  id: string;
+  /** When it was kept (ms since 1970): its record's, or its file's when the record cannot be read. */
+  time: number;
+  /** Null when its record cannot be read (it lists, opens and is swept by its file's time). */
+  reason: BackupReason | null;
+  version: string | null;
+  /** The bytes of its file. */
+  size: number;
+  /** The first line of what changed ("Notes: changed", or a repair's words); null for none. */
+  first: string | null;
+  /** How many lines say what changed (the entries and those the list left out, or the repairs). */
+  lines: number;
+}
+
+/** A puzzle file's backups (one folder each, by a hash of its path). */
+export interface BackupFile {
+  /** Its folder's name, 16 hex digits: what deleteFileBackups takes. */
+  id: string;
+  /** The file's full path as it was last backed up; null when its record cannot be read. */
+  path: string | null;
+  /** Its name ('' when not known). */
+  name: string;
+  /** Whether a file is at that path now (a gone file's backups list, and open as a copy). */
+  present: boolean;
+  /** Whether that file's bytes are its newest backup's: the newest is the current version. */
+  current: boolean;
+  /** The bytes of all its backups. */
+  bytes: number;
+  /** Its backups, the newest first. */
+  backups: BackupEntry[];
+}
+
+/** One backup to open: its file (granted to the window: document.open's `path`), the file it is of, its record. */
+export interface BackupCopy {
+  /** The backup's bytes on disk (a .xmpuzzle file in the backups' folder). */
+  file: string;
+  /** The puzzle file it is a backup of (document.open's `as` for Restore); null when not known. */
+  path: string | null;
+  name: string;
+  /** Null when its record cannot be read. */
+  record: BackupRecord | null;
+}
+
+/**
+ * A save backup opened as a file (File ▸ Open, the system, a drop, Open
+ * Recent): it is never a document's own file, so it opens as an untitled
+ * copy named after the file it is a backup of ('' when not known) and the
+ * backup's time (null when not known), as Open as Copy's.
+ */
+export interface BackupAt {
+  name: string;
+  time: number | null;
+}
+
+/** How a save backup's keep ended: the backup's id, null when none was needed (the same bytes, or no file), or why not. */
+export type BackupKept = { ok: true; kept: string | null } | { ok: false; error: string };
+
+/** The answer to deleting a backup or a file's: the files now listed, or why not. */
+export type BackupDeleteResult = { ok: true; files: BackupFile[] } | { ok: false; error: string };
+
+/** The most entries or repairs a backup's record keeps (the engine's list gives 100 by default). */
+export const MAX_BACKUP_LINES = 1000;
+/** The longest text a record's entry keeps (the engine's subjects are at most 80 bytes, its texts 160). */
+const MAX_BACKUP_TEXT = 1000;
+
+const shortText = (v: unknown, max = MAX_BACKUP_TEXT): v is string =>
+  typeof v === 'string' && v.length <= max;
+const count = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
+
+/** A changes list's entry as it may be kept, its known fields alone; null when it is not one. */
+function changeEntryOf(v: unknown): ChangeEntry | null {
+  if (typeof v !== 'object' || v === null) {
+    return null;
+  }
+  const e = v as Record<string, unknown>;
+  if (
+    !oneOf(CHANGE_ENTRY_KIND_VALUES, e.kind) ||
+    !oneOf(CHANGE_SEVERITY_VALUES, e.severity) ||
+    !shortText(e.subject) ||
+    !shortText(e.text)
+  ) {
+    return null;
+  }
+  const out: ChangeEntry = { kind: e.kind, severity: e.severity, subject: e.subject, text: e.text };
+  for (const k of ['problem', 'shape', 'color'] as const) {
+    const id = e[k];
+    if (shortText(id, 100)) {
+      out[k] = id;
+    }
+  }
+  for (const k of ['edits', 'moves', 'bytes'] as const) {
+    const n = e[k];
+    if (count(n)) {
+      out[k] = n;
+    }
+  }
+  if (
+    Array.isArray(e.folders) &&
+    e.folders.length <= 100 &&
+    e.folders.every((f) => shortText(f, 4096))
+  ) {
+    out.folders = [...e.folders];
+  }
+  return out;
+}
+
+/** A repair as it may be kept; null when it is not one. */
+function repairOf(v: unknown): Repair | null {
+  if (typeof v !== 'object' || v === null) {
+    return null;
+  }
+  const r = v as Record<string, unknown>;
+  return oneOf(REPAIR_KIND_VALUES, r.kind) &&
+    oneOf(REPAIR_CLASS_VALUES, r.cls) &&
+    count(r.count) &&
+    shortText(r.text)
+    ? { kind: r.kind, cls: r.cls, count: r.count, text: r.text }
+    : null;
+}
+
+/** Those of a list that are well formed, at most MAX_BACKUP_LINES of them. */
+function wellFormed<T>(v: unknown, of: (x: unknown) => T | null): T[] {
+  if (!Array.isArray(v)) {
+    return [];
+  }
+  const out: T[] = [];
+  for (const x of v.slice(0, MAX_BACKUP_LINES)) {
+    const t = of(x);
+    if (t !== null) {
+      out.push(t);
+    }
+  }
+  return out;
+}
+
+/**
+ * What changed at a save as a backup keeps it, from what a window sent (or
+ * a record read back): the well-formed entries and repairs alone, the rest
+ * dropped. Never refused whole: the bytes matter more than the record, so a
+ * list that is not one is kept as none.
+ */
+export function backupChangesOf(v: unknown): BackupChanges {
+  const c = typeof v === 'object' && v !== null ? (v as Record<string, unknown>) : {};
+  const entries = Array.isArray(c.entries) ? wellFormed(c.entries, changeEntryOf) : null;
+  return {
+    entries,
+    more: entries !== null && count(c.more) ? c.more : 0,
+    origin: entries !== null && oneOf(CHANGE_ORIGIN_VALUES, c.origin) ? c.origin : null,
+    repairs: wellFormed(c.repairs, repairOf),
+  };
+}
+
+/** A backup's record read back from disk, or null when its own fields are not well formed. */
+export function backupRecordOf(v: unknown): BackupRecord | null {
+  if (typeof v !== 'object' || v === null) {
+    return null;
+  }
+  const r = v as Record<string, unknown>;
+  if (
+    !count(r.time) ||
+    !oneOf(BACKUP_REASONS, r.reason) ||
+    !shortText(r.version, 100) ||
+    !count(r.size) ||
+    typeof r.sha256 !== 'string' ||
+    !/^[0-9a-f]{64}$/.test(r.sha256)
+  ) {
+    return null;
+  }
+  return {
+    ...backupChangesOf(r),
+    time: r.time,
+    reason: r.reason,
+    version: r.version,
+    size: r.size,
+    sha256: r.sha256,
+  };
+}
 
 /** How much a line of the app's log matters (main/app-log.ts); DEBUG only while Debug logging is on. */
 export type LogLevel = 'DEBUG' | 'INFO' | 'WARN' | 'ERROR';
@@ -466,6 +722,14 @@ export interface RescueInfo {
    * main process alone (a window's own is not kept).
    */
   base?: string;
+  /**
+   * The question the document's first save still asked (document.saveRescue's
+   * `firstSave`), kept when the record has no `base` (none known, or past
+   * 1 MiB), which carries it otherwise: document.open takes it back, so the
+   * reopened document's first save asks it too. Written by the main process
+   * alone.
+   */
+  firstSave?: FirstSave;
 }
 
 /** A rescue copy on disk: its file (document.open's `path`) and its record. */
@@ -604,7 +868,7 @@ export interface AppChannels {
   'sl:recent-add': { kind: 'send'; args: [path: string] };
   'sl:recent-remove': { kind: 'send'; args: [path: string] };
   'sl:new-window': { kind: 'send'; args: [] };
-  'sl:claim-path': { kind: 'send'; args: [path: string] };
+  'sl:claim-path': { kind: 'invoke'; args: [path: string]; result: boolean };
   'sl:dropped': { kind: 'send'; args: [path: string] };
   'sl:help': { kind: 'send'; args: [link: HelpLink] };
   'sl:goal-window': { kind: 'send'; args: [picture: GoalPicture, raise: boolean] };
@@ -658,6 +922,24 @@ export interface AppChannels {
   'sl:offload-folder': { kind: 'invoke'; args: []; result: OffloadFolderInfo | null };
   'sl:offload-choose': { kind: 'invoke'; args: [off: boolean]; result: OffloadChoice | null };
   'sl:cache-use': { kind: 'invoke'; args: []; result: DiskUse | null };
+  // the save backups (main/save-backups.ts): kept around a save, listed, read and deleted by id
+  'sl:backup-before': { kind: 'invoke'; args: [path: string]; result: BackupKept | null };
+  'sl:backup-keep': {
+    kind: 'invoke';
+    args: [path: string, reason: SaveReason, changes: BackupChanges];
+    result: BackupKept | null;
+  };
+  'sl:backup-list': { kind: 'invoke'; args: []; result: BackupFile[] | null };
+  'sl:backup-read': { kind: 'invoke'; args: [id: string]; result: BackupCopy | null };
+  'sl:backup-delete': { kind: 'invoke'; args: [id: string]; result: BackupDeleteResult | null };
+  'sl:backup-delete-file': {
+    kind: 'invoke';
+    args: [file: string];
+    result: BackupDeleteResult | null;
+  };
+  'sl:backup-record': { kind: 'invoke'; args: [id: string]; result: BackupRecord | null };
+  'sl:backup-open-copy': { kind: 'invoke'; args: [id: string]; result: boolean };
+  'sl:backup-at': { kind: 'invoke'; args: [path: string]; result: BackupAt | null };
   // the log manager and the diagnostics
   'sl:log-page': { kind: 'invoke'; args: [query: LogQuery]; result: LogPage | null };
   'sl:log-clear': { kind: 'invoke'; args: []; result: null };
@@ -700,7 +982,7 @@ export const APP_CHANNELS = {
   'sl:recent-add': 'send',
   'sl:recent-remove': 'send',
   'sl:new-window': 'send',
-  'sl:claim-path': 'send',
+  'sl:claim-path': 'invoke',
   'sl:dropped': 'send',
   'sl:help': 'send',
   'sl:goal-window': 'send',
@@ -736,6 +1018,15 @@ export const APP_CHANNELS = {
   'sl:offload-folder': 'invoke',
   'sl:offload-choose': 'invoke',
   'sl:cache-use': 'invoke',
+  'sl:backup-before': 'invoke',
+  'sl:backup-keep': 'invoke',
+  'sl:backup-list': 'invoke',
+  'sl:backup-read': 'invoke',
+  'sl:backup-delete': 'invoke',
+  'sl:backup-delete-file': 'invoke',
+  'sl:backup-record': 'invoke',
+  'sl:backup-open-copy': 'invoke',
+  'sl:backup-at': 'invoke',
   'sl:log-page': 'invoke',
   'sl:log-clear': 'invoke',
   'sl:log-closed': 'invoke',
@@ -806,8 +1097,10 @@ export interface SlApp {
   /**
    * The window opened this file (Open, Open Recent, a drop, the rescue
    * copy's Reopen): it holds it, read-only when another window owns it.
+   * Resolves with whether it holds it read-only (false for a file it was
+   * not handed: not held); the window has heard `onReadOnly` by then.
    */
-  claimPath(path: string): void;
+  claimPath(path: string): Promise<boolean>;
   /**
    * Listens to whether the window holds its file read-only (another
    * window owns it: Save is Save As); called at once with the state now.
@@ -874,6 +1167,49 @@ export interface SlApp {
   deleteCacheItem(id: string): Promise<CacheDeleteResult>;
   /** These search folders belong to this puzzle and problem: the cache manager names them so. */
   linkCacheFolders(link: CacheLink): void;
+  /**
+   * Before a write of the puzzle file at `path` (the window's own, or a
+   * Save As's): the file as it is now kept as a `before` backup when it
+   * differs from the newest backup of that path. Null where no backups are
+   * kept (the demo). A path the window may not save to is refused.
+   */
+  keepBeforeSave(path: string): Promise<BackupKept | null>;
+  /**
+   * After the write: the file at `path` backed up as written, with why and
+   * what changed (none when its bytes are the newest backup's). Null where
+   * no backups are kept (the demo).
+   */
+  backUpSave(path: string, reason: SaveReason, changes: BackupChanges): Promise<BackupKept | null>;
+  /** Every file's backups, the newest saved first (View ▸ Manage Save Files); null where there are none (the demo). */
+  saveBackups(): Promise<BackupFile[] | null>;
+  /**
+   * One backup by its id: its file and the file it is of, which the window
+   * may then open (document.open's `path` and `as`); null when it is not there.
+   */
+  readSaveBackup(id: string): Promise<BackupCopy | null>;
+  /** Deletes one backup. */
+  deleteSaveBackup(id: string): Promise<BackupDeleteResult>;
+  /** Deletes every backup of a file (its id: BackupFile.id). */
+  deleteFileBackups(file: string): Promise<BackupDeleteResult>;
+  /**
+   * One backup's record (what changed at its save), for the details: grants
+   * nothing (readSaveBackup does, for Restore); null when it is not there or
+   * cannot be read.
+   */
+  saveBackupRecord(id: string): Promise<BackupRecord | null>;
+  /**
+   * Open as Copy: the main process opens a new window with the backup as an
+   * untitled document (the window is granted its file). False when it is
+   * not there, or where there are no backups (the demo).
+   */
+  openBackupCopy(id: string): Promise<boolean>;
+  /**
+   * Whether a file the window was handed is a save backup, which opens only
+   * as an untitled copy (never as its own file: the main process refuses
+   * that): the copy's name and time; null when it is not one, or where
+   * there are no backups (the demo).
+   */
+  saveBackupAt(path: string): Promise<BackupAt | null>;
   /** A page of the app's log, newest first; null where there is none (the demo). */
   logPage(query: LogQuery): Promise<LogPage | null>;
   /** Deletes the app's log (the current file and the compressed one). */
@@ -932,6 +1268,7 @@ const COMMANDS = {
   newWindow: true,
   open: true,
   openPath: true,
+  openCopy: true,
   save: true,
   saveAs: true,
   mergePuzzle: true,
@@ -953,6 +1290,7 @@ const COMMANDS = {
   settings: true,
   statusWindow: true,
   cacheFiles: true,
+  saveFiles: true,
   logFiles: true,
   colorView: true,
   style: true,
@@ -991,6 +1329,13 @@ export function isAppCommand(v: unknown): v is AppCommand {
   switch (c.cmd) {
     case 'openPath':
       return typeof c.path === 'string' && c.path !== '';
+    case 'openCopy':
+      return (
+        typeof c.path === 'string' &&
+        c.path !== '' &&
+        typeof c.name === 'string' &&
+        (c.time === null || Number.isFinite(c.time))
+      );
     case 'colorView':
       return typeof c.on === 'boolean';
     case 'close':
@@ -1015,21 +1360,27 @@ export function isRescueInfo(v: unknown): v is RescueInfo {
     typeof r.name === 'string' &&
     typeof r.revision === 'number' &&
     typeof r.time === 'number' &&
-    (r.base === undefined || typeof r.base === 'string')
+    (r.base === undefined || typeof r.base === 'string') &&
+    (r.firstSave === undefined || isFirstSave(r.firstSave))
   );
+}
+
+/** Whether `v` is one of the first save's questions (FirstSave). */
+function isFirstSave(v: unknown): v is FirstSave {
+  return (FIRST_SAVE_VALUES as readonly unknown[]).includes(v);
 }
 
 /**
  * A rescue record read back from disk, or null when its own fields are not
  * well formed. A `base` that is not text (or empty) is dropped alone: the
  * copy keeps its file and name, and the reopened document's changes are
- * not known.
+ * not known; so is a `firstSave` that is none of the questions.
  */
 export function rescueInfoOf(v: unknown): RescueInfo | null {
   if (typeof v !== 'object' || v === null) {
     return null;
   }
-  const { base, ...rest } = v as Record<string, unknown>;
+  const { base, firstSave, ...rest } = v as Record<string, unknown>;
   if (!isRescueInfo(rest)) {
     return null;
   }
@@ -1041,6 +1392,9 @@ export function rescueInfoOf(v: unknown): RescueInfo | null {
   };
   if (typeof base === 'string' && base !== '') {
     info.base = base;
+  }
+  if (isFirstSave(firstSave)) {
+    info.firstSave = firstSave;
   }
   return info;
 }

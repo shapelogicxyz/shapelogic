@@ -14,10 +14,12 @@
 // test's), else the installers: macOS a .dmg and a .zip, Windows an NSIS
 // installer, Linux an AppImage and a .deb. Before packing it checks that the
 // engine is there, built for that architecture, and says the project's
-// version (`shapelogic_engine --version`); electron-builder takes the
-// version from here (extraMetadata), not from package.json. Beside the
-// engine goes engine.sha256, the engine's and the tool's SHA-256, which the
-// app checks its engine against (src/main/engine-hash.ts).
+// version (`shapelogic_engine --version`), which must be a release's: a
+// tree with no vX.Y tag says 0.0.0, and is not packed
+// (`packageVersionProblem`); electron-builder takes the version from here
+// (extraMetadata), not from package.json. Beside the engine goes
+// engine.sha256, the engine's and the tool's SHA-256, which the app checks
+// its engine against (src/main/engine-hash.ts).
 //
 // Signing (docs/handoff/web-8.md, "Signing and notarisation"): on macOS the
 // app is signed ad hoc unless CSC_NAME or CSC_LINK names a Developer ID
@@ -41,6 +43,19 @@ import { builtProgram, sameBuild } from '../src/main/engine-path.ts';
 import { projectVersion, REPO_ROOT } from './project-version.ts';
 
 const WEB = resolve(import.meta.dirname, '..');
+
+/**
+ * Why an app of this version is not packed, or null. 0.0.0 is the version
+ * of a tree with no vX.Y tag (project-version.ts: a checkout without its
+ * tags): such an app would take every file for one of its own release or
+ * older and never ask before saving over a newer one, and would write
+ * version="2" (decision 0062).
+ */
+export function packageVersionProblem(version: string): string | null {
+  return version === '0.0.0'
+    ? 'the version is 0.0.0: no vX.Y tag was found (fetch the tags, or set SHAPELOGIC_VERSION=vX.Y)'
+    : null;
+}
 
 /** The architecture a binary was built for, read from its header; null when not known. */
 export function binaryArch(path: string): 'x64' | 'arm64' | null {
@@ -244,6 +259,10 @@ async function main(): Promise<void> {
   }
   const platform = process.platform;
   const version = projectVersion();
+  const refused = packageVersionProblem(version);
+  if (refused !== null) {
+    throw new Error(refused);
+  }
   if (!existsSync(resolve(WEB, 'out/main/index.js'))) {
     throw new Error('no build in out/: run `npm run build` first');
   }

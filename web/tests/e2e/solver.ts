@@ -261,14 +261,21 @@ export async function confirm(page: Page, title: RegExp, ok: boolean): Promise<v
   await expect(d).toHaveCount(0);
 }
 
-/** A Panex swap of two towers of n discs, as a puzzle file's text (the corpus's stack_panex_swap_<n>, as the contract suite makes it). */
+/**
+ * A Panex swap of two towers of n discs, as a puzzle file's text (the corpus's
+ * stack_panex_swap_<n>, as the contract suite makes it), written as a
+ * ShapeLogic release writes it: its version named and a uid on every shape
+ * and on the problem, so it opens with nothing to repair (a file without
+ * them is BurrTools', unsaved from the open on).
+ */
 export function panexSwap(n: number): string {
-  const disc = (size: number): string => {
+  const uid = (k: number): string => (0x5a00 + k).toString(16).padStart(16, '0');
+  const disc = (size: number, k: number): string => {
     const d = 2 * size + 1;
     const half = Math.floor((d * d) / 2);
-    return `  <voxel x="${String(d)}" y="${String(d)}" z="1" hx="${String(size)}" hy="${String(size)}" diskSize="${String(size)}" type="0">${'#'.repeat(half)}_${'#'.repeat(half)}</voxel>\n`;
+    return `  <voxel x="${String(d)}" y="${String(d)}" z="1" hx="${String(size)}" hy="${String(size)}" diskSize="${String(size)}" type="0" uid="${uid(k)}">${'#'.repeat(half)}_${'#'.repeat(half)}</voxel>\n`;
   };
-  const tower = Array.from({ length: n }, (_, i) => disc(n - i)).join('');
+  const tower = Array.from({ length: 2 * n }, (_, i) => disc(n - (i % n), i + 1)).join('');
   const parts = Array.from(
     { length: 2 * n },
     (_, i) => `    <shape id="${String(i)}" count="1"/>\n`,
@@ -276,9 +283,9 @@ export function panexSwap(n: number): string {
   const left = Array.from({ length: n }, (_, i) => `${String(i)}:0`).join(',');
   const right = Array.from({ length: n }, (_, i) => `${String(n + i)}:0`).join(',');
   return (
-    '<?xml version="1.0"?>\n<puzzle version="2">\n <gridType type="6"/>\n <colors/>\n' +
-    ` <shapes>\n${tower}${tower} </shapes>\n <rodSets>\n` +
-    `  <rodSet rods="3" grow="0" height="${String(n)}" sizeMatters="0" distanceMatters="0" moveOver="0" panex="1"/>\n </rodSets>\n <problems>\n  <problem state="0">\n` +
+    '<?xml version="1.0"?>\n<puzzle version="1.0.0">\n <gridType type="6"/>\n <colors/>\n' +
+    ` <shapes>\n${tower} </shapes>\n <rodSets>\n` +
+    `  <rodSet rods="3" grow="0" height="${String(n)}" sizeMatters="0" distanceMatters="0" moveOver="0" panex="1"/>\n </rodSets>\n <problems>\n  <problem state="0" uid="${uid(0)}">\n` +
     `   <shapes>\n${parts}   </shapes>\n   <result id="4294967295"/>\n` +
     '   <stacking rodSet="0">\n    <start>\n' +
     `     <rod pieces="${left}"/>\n     <rod/>\n     <rod pieces="${right}"/>\n` +

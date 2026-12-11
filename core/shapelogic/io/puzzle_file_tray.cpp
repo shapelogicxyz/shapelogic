@@ -141,11 +141,20 @@ void writeTray(XmlWriter& xml, const tilted::Tray& t) {
 
 // ---- the other tilts (decision 0056) ----------------------------------------------
 
-void readOtherTilts(const XmlElement& e, unsigned int pieces, GridType gt, Problem& prob) {
+void readOtherTilts(const XmlElement& e, unsigned int pieces, GridType gt, Problem& prob,
+                    LoadReport& report) {
+  dropUnknown(report, e, {}, {"tilt"});
+  // (each tilt read, kept or not: those left out, or put over by a later
+  // one of the same slope, are what the report counts)
+  std::size_t read = 0;
+  const std::size_t before = prob.otherTilts().size();
   for (const XmlElement& t : e.children) {
     if (t.name != "tilt") {
       continue;
     }
+    read++;
+    dropUnknown(report, t, {"down", "over", "boards", "tried", "assemblies", "atLeast", "finished"},
+                {"solution"});
     // a tilt that is none of those tried, or whose numbers are not numbers,
     // is left out: an edited file can hold anything
     const std::optional<unsigned int> down = wholeOf(t, "down", 1);
@@ -168,6 +177,7 @@ void readOtherTilts(const XmlElement& e, unsigned int pieces, GridType gt, Probl
       if (sol.name != "solution") {
         continue;
       }
+      dropUnknown(report, sol, {"asmNum", "shiftX", "shiftY"}, {"assembly"});
       const std::optional<double> shiftX = realOf(sol.attribute("shiftX"));
       const std::optional<double> shiftY = realOf(sol.attribute("shiftY"));
       const XmlElement* placed = nullptr;
@@ -188,6 +198,7 @@ void readOtherTilts(const XmlElement& e, unsigned int pieces, GridType gt, Probl
       prob.setOtherTilt(std::move(r));
     }
   }
+  report.add(RepairKind::OtherTiltsDropped, read - (prob.otherTilts().size() - before));
 }
 
 void writeOtherTilts(XmlWriter& xml, const Problem& prob) {

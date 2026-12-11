@@ -58,8 +58,8 @@
 // outlasts its expansion by itself (the C++ case holds the merge to land
 // it); its words are move-end-text.test.ts'.
 
-import { chmodSync, mkdirSync, rmSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { chmodSync, copyFileSync, mkdirSync, rmSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
 
 import { expect, test } from '@playwright/test';
 import type { Locator, Page } from '@playwright/test';
@@ -79,6 +79,7 @@ import {
   openFixture,
   openInEngine,
   readCallLog,
+  ROOT,
   tmpLog,
   windowCount,
 } from './app.ts';
@@ -97,9 +98,10 @@ const LONG_MOVE = 49;
  * "1 to 8 Heart" (the website's challenge puzzle): a board on a 6-cell grid
  * with the relaxed puzzle, nested slides stored with its problems; with
  * optimized paths its moves take seconds from about move 90 with two
- * threads, a full search's from about move 58.
+ * threads, a full search's from about move 58. Opened as a copy in the
+ * run's folder (solveFifteen's `fixture`).
  */
-const HEART = '../../../site/public/challenge/puzzles/heart8-v1.xmpuzzle';
+const HEART = resolve(ROOT, 'site/public/challenge/puzzles/heart8-v1.xmpuzzle');
 
 /** The first move of the heart's that takes seconds with two threads, optimized paths (3 s alone). */
 const HEART_LONG_MOVE = 90;
@@ -132,7 +134,11 @@ async function solveFifteen(
   more: {
     longSearchAfter?: number;
     nestedSlides?: boolean;
-    /** Another puzzle than the fifteen. */
+    /**
+     * Another puzzle than the fifteen: its full path, opened as a copy in
+     * the run's folder (a file opened by its path whose repairs are all
+     * cleanups is saved as it opens, and the website's file must not be).
+     */
     fixture?: string;
     /** The answer to Choose Search Type, on a board that fits a grid. */
     searchType?: 'full' | 'optimized';
@@ -146,7 +152,12 @@ async function solveFifteen(
     ...(more.longSearchAfter === undefined ? {} : { longSearchAfter: more.longSearchAfter }),
   });
   const page = a.page;
-  await openFixture(page, more.fixture ?? FIFTEEN);
+  let fixture = FIFTEEN;
+  if (more.fixture !== undefined) {
+    fixture = join(dir, basename(more.fixture));
+    copyFileSync(more.fixture, fixture);
+  }
+  await openFixture(page, fixture);
   if (saveAs !== undefined) {
     mkdirSync(dirname(join(dir, saveAs)), { recursive: true });
     await answerDialogs(page, { save: join(dir, saveAs) });

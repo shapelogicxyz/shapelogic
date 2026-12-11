@@ -937,6 +937,10 @@ TEST_CASE("unsaved changes: a game whose counts are not known", "[app][changes]"
   REQUIRE(d.playStates().size() == 1);
   REQUIRE(d.playStates()[0].game.moves == -1);
   CHECK(d.unsavedChanges() == UnsavedChanges{});
+  // its text with the counts the page reads from it (Restore): the file's game
+  REQUIRE(d.setPlayState(p, PlayGame{R"({"at":2})", 5, 2}).value());
+  CHECK(d.unsavedChanges() == UnsavedChanges{});
+  CHECK_FALSE(d.playUnsaved());
   // another game: the file's count cannot be told
   REQUIRE(d.setPlayState(p, PlayGame{"a game", 12, 12}).value());
   CHECK(lines(d) ==
@@ -1049,7 +1053,10 @@ TEST_CASE("unsaved changes: the answer follows what it was worked out from", "[a
 TEST_CASE("unsaved changes: what the saved state is", "[app][changes]") {
   const ScratchDir scratch("changes_origin");
   SECTION("opened") {
-    Document d = openFixture("PelikanBurr.xmpuzzle");
+    // (a file this version wrote: a BurrTools one lists that a save
+    // rewrites it, test_open_report.cpp)
+    const Document d =
+        Document::openBytes(openFixture("PelikanBurr.xmpuzzle").saveBytes().value()).value();
     CHECK(d.unsavedChanges().origin == ChangeOrigin::Opened);
     CHECK(d.unsavedChanges().entries.empty());
   }
@@ -1099,7 +1106,8 @@ TEST_CASE("unsaved changes: what the saved state is", "[app][changes]") {
     CHECK(d.unsavedChanges() == UnsavedChanges{});
   }
   SECTION("converted") {
-    const Document bricks = openFixture("PelikanBurr.xmpuzzle");
+    const Document bricks =
+        Document::openBytes(openFixture("PelikanBurr.xmpuzzle").saveBytes().value()).value();
     Document d = bricks.convertGrid(GridKind::Rhombic).value();
     const UnsavedChanges list = d.unsavedChanges();
     CHECK(list.origin == ChangeOrigin::Converted);
@@ -1129,7 +1137,8 @@ TEST_CASE("unsaved changes: what the saved state is", "[app][changes]") {
     CHECK_FALSE(list.sameAsSaved);
   }
   SECTION("a rescue copy: the changes are not known in detail") {
-    Document d = openFixture("PelikanBurr.xmpuzzle");
+    Document d =
+        Document::openBytes(openFixture("PelikanBurr.xmpuzzle").saveBytes().value()).value();
     d.markUnsaved();
     {
       const UnsavedChanges list = d.unsavedChanges();
@@ -1916,20 +1925,22 @@ TEST_CASE("unsaved changes: the results at the other tilts", "[app][changes][til
 
   // A file edited by hand to have no tray keeps its <otherTilts> on disk,
   // but a puzzle without a tray has none, so they are cleared on open and
-  // the next save drops them: the base is the file's, so the list says it
-  // once the puzzle is unsaved (the open itself changes nothing to ask
-  // about).
+  // the next save drops them: the base is the file's, so the list says it,
+  // and the document is unsaved from the open on (the file repairs plan,
+  // stage C: test_open_report.cpp).
   Puzzle hand = d.puzzle();
   REQUIRE_FALSE(hand.getProblem(0).otherTilts().empty());
   hand.setTray(std::nullopt);
-  Document opened = Document::openBytes(io::writePuzzle(hand)).value();
+  const Document opened = Document::openBytes(io::writePuzzle(hand)).value();
   REQUIRE(opened.puzzle().getProblem(0).otherTilts().empty());
-  CHECK_FALSE(opened.dirty());
-  REQUIRE(opened.setNotes("edited").has_value());
+  CHECK(opened.dirty());
   const UnsavedChanges dropped = opened.unsavedChanges();
   CHECK(std::ranges::any_of(dropped.entries, [&opened](const UnsavedChange& e) {
     return e.problem == problemAt(opened, 0) && e.severity == ChangeSeverity::Removed &&
            e.text == "results at the other tilts removed (Save removes them from the file)";
+  }));
+  CHECK(std::ranges::any_of(dropped.entries, [](const UnsavedChange& e) {
+    return e.kind == ChangeKind::Opened && e.severity == ChangeSeverity::Removed;
   }));
 }
 
@@ -3118,7 +3129,10 @@ constexpr double kSlack = 5.0;
 TEST_CASE("unsaved changes: the base costs little beside reading the file",
           "[app][changes][slow]") {
   const std::string path = "tests/data/puzzles/stacking/PanexLevel3to10.xmpuzzle";
-  const Document d = Document::open(path).value();
+  Document d = Document::open(path).value();
+  // (as a copy that stands for no file: the list of the file's own
+  // document says that a save rewrites it, test_open_report.cpp)
+  d.openedUntitled();
   const Ids ids(d);
   const double load = fastestMs(5, [&path] { REQUIRE(Document::open(path).has_value()); });
   const double base = fastestMs(5, [&d, &ids] {

@@ -12,7 +12,8 @@
 // changes (document.changes asked on pointer enter and focus, the Play
 // tab's games sent first, and asked again while it is held when the
 // document changes, a game is answered or a solve finds solutions), and
-// a click, Enter or Space opens the whole list (Files.listChanges). The
+// a click, Enter or Space opens the whole list (Files.listChanges); the
+// repairs a failed cleanup save on open left are among them (open-text.ts). The
 // bar's name is drawn anew only when it changes, so the mark keeps the
 // focus and the pointer through the document's changes. The name has an
 // element of its own, which is ellipsized; the mark follows it, so a long
@@ -24,6 +25,7 @@ import type { SlApp } from '../../engine/app-bridge.ts';
 import type { Store } from '../state/store.ts';
 import { LIST_WAIT_MS, MARK_LABEL, MARK_LIMIT, MARK_TIP, markTitle } from './changes-text.ts';
 import { byId, esc } from './dom.ts';
+import { withRepairs } from './open-text.ts';
 import { setTitle } from './tooltip.ts';
 
 /** The window holds its file read-only (another window owns it). */
@@ -157,7 +159,7 @@ function unsavedMark(store: Store, showList: () => void): Mark {
     // an older answer never replaces a newer one; none once the mark is gone
     if (seq > told && mark.isConnected) {
       told = seq;
-      setTitle(mark, markTitle(c));
+      setTitle(mark, markTitle(withRepairs(c, store.unsavedRepairs)));
     }
   };
   const held = (): boolean => (hovered || focused) && mark.isConnected && store.running;

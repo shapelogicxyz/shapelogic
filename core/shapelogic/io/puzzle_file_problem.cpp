@@ -60,11 +60,15 @@ std::int64_t playCount(const std::string& str) {
 
 }  // namespace
 
-void readRodSets(const XmlElement& e, Puzzle& puzzle) {
+void readRodSets(const XmlElement& e, Puzzle& puzzle, LoadReport& report) {
+  dropUnknown(report, e, {}, {"rodSet"});
   for (const XmlElement& c : e.children) {
     if (c.name != "rodSet") {
       continue;
     }
+    dropUnknown(report, c,
+                {"name", "rods", "grow", "height", "sizeMatters", "distanceMatters", "moveOver",
+                 "panex", "pocket", "channel"});
     stacking::RodSet r;
     r.name = c.attribute("name");
     r.rodCount = std::max(1U, countAttribute(c, "rods", r.rodCount, kMaxFileCount));
@@ -109,11 +113,14 @@ std::vector<stacking::DiskRef> decodeRod(const std::string& str) {
   return rod;
 }
 
-/// <start> or <goal>: a <rod> per rod; anything else is skipped.
-stacking::StackMap readStackMap(const XmlElement& e) {
+/// <start> or <goal>: a <rod> per rod; anything else is skipped (counted
+/// into `report` as unknown).
+stacking::StackMap readStackMap(const XmlElement& e, LoadReport& report) {
   stacking::StackMap map;
+  dropUnknown(report, e, {}, {"rod"});
   for (const XmlElement& c : e.children) {
     if (c.name == "rod") {
+      dropUnknown(report, c, {"pieces"});
       map.rods.push_back(decodeRod(c.attribute("pieces")));
     }
   }
@@ -121,16 +128,17 @@ stacking::StackMap readStackMap(const XmlElement& e) {
 }
 
 /// A problem's <stacking>: its rod set and the start and goal stacks.
-void readStacking(const XmlElement& e, Problem& prob) {
+void readStacking(const XmlElement& e, Problem& prob, LoadReport& report) {
+  dropUnknown(report, e, {"rodSet"}, {"start", "goal"});
   const std::string id = e.attribute("rodSet");
   if (!id.empty()) {
     prob.setRodSetId(static_cast<unsigned int>(atoiOf(id)));
   }
   for (const XmlElement& c : e.children) {
     if (c.name == "start") {
-      prob.editStart() = readStackMap(c);
+      prob.editStart() = readStackMap(c, report);
     } else if (c.name == "goal") {
-      prob.editGoal() = readStackMap(c);
+      prob.editGoal() = readStackMap(c, report);
     }
   }
 }
@@ -140,7 +148,8 @@ void readStacking(const XmlElement& e, Problem& prob) {
 constexpr unsigned int kMaxMarkCells = 1U << 30U;
 
 /// A problem's <slideMarks>: its starts and goals on its board.
-void readSlideMarks(const XmlElement& e, Problem& prob) {
+void readSlideMarks(const XmlElement& e, Problem& prob, LoadReport& report) {
+  dropUnknown(report, e, {"start", "goal"});
   SlideMarks& marks = prob.editSlideMarks();
   marks.clear();
   for (int goal = 0; goal < 2; goal++) {
@@ -219,10 +228,11 @@ bool uidIsPlaceMade(const Puzzle& puzzle, unsigned int place) {
   return uid == made(bare);
 }
 
-void giveUids(Puzzle& puzzle) {
+unsigned int giveUids(Puzzle& puzzle) {
   using A = ProblemFileAccess;
   std::set<std::uint64_t> seen;
   std::set<std::string> legacy;
+  unsigned int given = 0;
   for (unsigned int i = 0; i < puzzle.getNumberOfProblems(); i++) {
     Problem& prob = puzzle.getProblem(i);
     std::uint64_t uid = prob.getUid();
@@ -240,10 +250,35 @@ void giveUids(Puzzle& puzzle) {
     }
     A::uid(prob) = h;
     seen.insert(h);
+    given++;
   }
+  return given;
 }
 
-Problem readProblem(const XmlElement& e, const Puzzle& puzzle) {
+std::uint32_t problemMarks(const XmlElement& e) {
+  std::uint32_t marks = 0;
+  for (const XmlAttribute& a : e.attributes) {
+    if (a.name == "uid") {
+      marks |= kMarkUid;
+    } else if (a.name == "was") {
+      marks |= kMarkHistory;
+    } else if (a.name == "slideGrid" || a.name == "slideLevelMs") {
+      marks |= kMarkSlideCounts;
+    }
+  }
+  for (const XmlElement& c : e.children) {
+    if (c.name == "slideMarks") {
+      marks |= kMarkSlideMarks;
+    } else if (c.name == "play") {
+      marks |= kMarkPlay;
+    } else if (c.name == "otherTilts") {
+      marks |= kMarkOtherTilts;
+    }
+  }
+  return marks;
+}
+
+Problem readProblem(const XmlElement& e, const Puzzle& puzzle, LoadReport& report) {
   using A = ProblemFileAccess;
   Problem prob;
   prob.setName(e.attribute("name"));
@@ -267,6 +302,9 @@ Problem readProblem(const XmlElement& e, const Puzzle& puzzle) {
     const int st = atoiOf(str);
     if (st == 1 || st == 2 || st == 3) {
       A::state(prob) = static_cast<ProblemState>(st);
+    } else if (st != 0) {
+      // a state this version does not know: read as unsolved
+      report.add(RepairKind::UnknownDropped);
     }
   }
 
@@ -283,6 +321,10 @@ Problem readProblem(const XmlElement& e, const Puzzle& puzzle) {
     str = e.attribute("time");
     if (!str.empty()) {
       A::usedMs(prob) = 1000ull * strtoulOf(str);
+      // (an older BurrTools wrote the seconds alone; a save writes both)
+      if (e.attribute("timeMs").empty()) {
+        report.add(RepairKind::SecondsOnly);
+      }
     }
     str = e.attribute("timeMs");
     if (!str.empty()) {
@@ -324,6 +366,7 @@ Problem readProblem(const XmlElement& e, const Puzzle& puzzle) {
     if (ms.empty() && depth > 0 && depth <= kMaxSlideDepth &&
         prob.getSolveState() == ProblemState::Solving && sliding::isSliding(puzzle)) {
       ms.assign(static_cast<std::size_t>(depth), kUntimedMs);
+      report.add(RepairKind::SlideTimesPadded);
     }
     prob.setSlideLevelMs(std::move(ms));
   }
@@ -334,10 +377,12 @@ Problem readProblem(const XmlElement& e, const Puzzle& puzzle) {
     if (c.name == "shapes") {
       // the parts are saved as <shape> for historical reasons
       keep.known(kSlotParts);
+      dropUnknown(report, c, {}, {"shape"});
       for (const XmlElement& s : c.children) {
         if (s.name != "shape") {
           continue;
         }
+        dropUnknown(report, s, {"id", "count", "min", "max", "group"}, {"group"});
 
         str = s.attribute("id");
         if (str.empty()) {
@@ -378,6 +423,7 @@ Problem readProblem(const XmlElement& e, const Puzzle& puzzle) {
             if (g.name != "group") {
               continue;
             }
+            dropUnknown(report, g, {"group", "count"});
             str = g.attribute("group");
             if (str.empty()) {
               error(g, "a group node must have a valid group attribute");
@@ -394,6 +440,7 @@ Problem readProblem(const XmlElement& e, const Puzzle& puzzle) {
       }
     } else if (c.name == "result") {
       keep.known(kSlotResult);
+      dropUnknown(report, c, {"id"});
       str = c.attribute("id");
       if (str.empty()) {
         error(c, "the result node must have an 'id' attribute with content");
@@ -401,6 +448,7 @@ Problem readProblem(const XmlElement& e, const Puzzle& puzzle) {
       A::result(prob) = asUnsigned(atoiOf(str));
     } else if (c.name == "goal") {
       keep.known(kSlotGoal);
+      dropUnknown(report, c, {"id"});
       str = c.attribute("id");
       if (str.empty()) {
         error(c, "the goal node must have an 'id' attribute with content");
@@ -408,10 +456,10 @@ Problem readProblem(const XmlElement& e, const Puzzle& puzzle) {
       A::goal(prob) = asUnsigned(atoiOf(str));
     } else if (c.name == "stacking") {
       keep.known(kSlotStacking);
-      readStacking(c, prob);
+      readStacking(c, prob, report);
     } else if (c.name == "slideMarks") {
       keep.known(kSlotSlideMarks);
-      readSlideMarks(c, prob);
+      readSlideMarks(c, prob, report);
     } else if (c.name == "solutions" || c.name == "solutionsWithRotations") {
       keep.known(kSlotSolutions);
       if (c.name == "solutionsWithRotations") {
@@ -422,6 +470,7 @@ Problem readProblem(const XmlElement& e, const Puzzle& puzzle) {
       } else if (prob.getSolutionsWithRotations()) {
         continue;  // a classic block after the rotation-aware one is ignored
       }
+      dropUnknown(report, c, {}, {"solution"});
       for (const XmlElement& s : c.children) {
         if (s.name == "solution") {
           A::solutions(prob).push_back(readSolution(s, pieces, puzzle.getGridType()));
@@ -430,10 +479,12 @@ Problem readProblem(const XmlElement& e, const Puzzle& puzzle) {
       prob.assignSolutionIds();
     } else if (c.name == "bitmap") {
       keep.known(kSlotBitmap);
+      dropUnknown(report, c, {}, {"pair"});
       for (const XmlElement& p : c.children) {
         if (p.name != "pair") {
           continue;
         }
+        dropUnknown(report, p, {"piece", "result"});
         str = p.attribute("piece");
         if (str.empty()) {
           error(p, "a pair node must have a piece attribute");
@@ -448,6 +499,8 @@ Problem readProblem(const XmlElement& e, const Puzzle& puzzle) {
       }
     } else if (c.name == "solverOptions") {
       keep.known(kSlotSolverOptions);
+      // (every attribute is a setting; an element inside is not kept)
+      report.add(RepairKind::UnknownDropped, c.children.size());
       std::map<std::string, std::string> opts;
       for (const XmlAttribute& a : c.attributes) {
         opts[a.name] = a.value;
@@ -455,26 +508,34 @@ Problem readProblem(const XmlElement& e, const Puzzle& puzzle) {
       prob.setSolverOptions(opts);
     } else if (c.name == "pending") {
       keep.known(kSlotPending);
+      dropUnknown(report, c, {}, {"item"});
       for (const XmlElement& item : c.children) {
         if (item.name != "item") {
           continue;
         }
+        dropUnknown(report, item, {"counted", "assembly", "solution"}, {"assembly"});
         std::optional<Assembly> assembly;
         for (const XmlElement& a : item.children) {
           if (a.name == "assembly") {
             assembly = readAssembly(a, pieces, puzzle.getGridType());
           }
         }
-        // an item without an assembly is dropped
+        // an item without an assembly is dropped: a loss of what else it
+        // holds, nothing lost when it holds nothing
         if (assembly) {
           prob.addPending(PendingAssembly{std::move(*assembly),
                                           atoiOf(item.attribute("counted")) != 0,
                                           strtoullOf(item.attribute("assembly")),
                                           strtoullOf(item.attribute("solution"))});
+        } else if (item.attributes.empty() && item.children.empty()) {
+          report.add(RepairKind::EmptyPendingDropped);
+        } else {
+          report.add(RepairKind::PendingDropped);
         }
       }
     } else if (c.name == "assembler") {
       keep.known(kSlotAssembler);
+      dropUnknown(report, c, {"version"});
       // the saved search position; without a version it is useless
       str = c.attribute("version");
       if (!str.empty()) {
@@ -483,9 +544,10 @@ Problem readProblem(const XmlElement& e, const Puzzle& puzzle) {
       }
     } else if (c.name == "otherTilts") {
       keep.known(kSlotOtherTilts);
-      readOtherTilts(c, pieces, puzzle.getGridType(), prob);
+      readOtherTilts(c, pieces, puzzle.getGridType(), prob, report);
     } else if (c.name == "play") {
       keep.known(kSlotPlay);
+      dropUnknown(report, c, {"moves", "at"});
       // the front end's text; a longer one than any game is dropped. The
       // counts are known when both are there and fit (a file of v2.3 has
       // none: its `at` is inside the text, which the front end reads)
@@ -496,6 +558,8 @@ Problem readProblem(const XmlElement& e, const Puzzle& puzzle) {
           game.at = -1;
         }
         prob.setPlayState(std::move(game));
+      } else {
+        report.add(RepairKind::GameDropped);
       }
     } else {
       keep.unknown(c);
@@ -525,11 +589,13 @@ Problem readProblem(const XmlElement& e, const Puzzle& puzzle) {
   }
 
   // a shape id that is not right is reset to "none"
-  if (A::result(prob) >= puzzle.getNumberOfShapes()) {
-    A::result(prob) = kNoShape;
-  }
-  if (A::goal(prob) >= puzzle.getNumberOfShapes()) {
-    A::goal(prob) = kNoShape;
+  for (unsigned int* id : {&A::result(prob), &A::goal(prob)}) {
+    if (*id >= puzzle.getNumberOfShapes()) {
+      if (*id != kNoShape) {
+        report.add(RepairKind::ShapeRefsCleared);
+      }
+      *id = kNoShape;
+    }
   }
 
   return prob;

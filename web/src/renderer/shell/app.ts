@@ -34,6 +34,7 @@ import { Files } from './files.ts';
 import { Imports } from './imports.ts';
 import { Merger } from './merge.ts';
 import { openCacheFiles } from './cache-files.ts';
+import { openSaveFiles } from './save-files.ts';
 import { noticeCacheAtStart } from './cache-notice.ts';
 import { openLogFiles } from './log-files.ts';
 import { openCliTool } from './cli-tool.ts';
@@ -132,6 +133,8 @@ export function startApp(saved: StoredState = {}): {
   }
   const engine = new EngineProxy(window.sl);
   const store = new Store(engine);
+  // each write of the puzzle file is backed up by the main process (none in the demo)
+  store.backups = app;
   // each engine gets the settings kept (undo depth, threads, memory, disk)
   store.wantedSettings = () => engineSettingsOf(prefs);
   // settings another window changed (persist.ts) reach this window's
@@ -228,8 +231,11 @@ export function startApp(saved: StoredState = {}): {
         setTab('solver');
         solver.selectProblem(problem);
       },
+      showSolver: () => {
+        setTab('solver');
+      },
       runsUnderWay,
-      saveFile: (path) => solver.autosave.saveFile(path),
+      saveFile: (path, why) => solver.autosave.saveFile(path, why),
       goesOn: (problem) => solver.autosave.goesOn(problem),
       get savedSearch() {
         return solver.savedSearch;
@@ -310,6 +316,9 @@ export function startApp(saved: StoredState = {}): {
       openPath: (c) => {
         void files.openPath(c.path);
       },
+      openCopy: (c) => {
+        void files.openCopy(c.path, c.name, c.time);
+      },
       close: (c) => {
         void files.close(c.quit === true);
       },
@@ -346,7 +355,10 @@ export function startApp(saved: StoredState = {}): {
         status.open();
       },
       cacheFiles: () => {
-        void openCacheFiles(app);
+        void openCacheFiles(app, files);
+      },
+      saveFiles: () => {
+        void openSaveFiles(app, files);
       },
       logFiles: () => {
         void openLogFiles(app);
@@ -477,7 +489,7 @@ export function startApp(saved: StoredState = {}): {
   // what else the cache folder holds, once the rescue copy's offer is answered
   void rescue.startLooked.then(() =>
     noticeCacheAtStart(app, () => {
-      void openCacheFiles(app);
+      void openCacheFiles(app, files);
     }),
   );
   return { store, view, entities, puzzle, solver, play };

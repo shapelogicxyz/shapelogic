@@ -1,6 +1,6 @@
 ---
 title: Data Storage Options
-description: "Where the solver keeps its data on disk: the cache folder, an offload folder on another disk, how sliding and stacking searches keep their disk use down, and the window that manages the cache and autosave files."
+description: "Where the solver keeps its data on disk: the cache folder, an offload folder on another disk, how sliding and stacking searches keep their disk use down, the window that manages the cache and autosave files, and the backups of your puzzle files."
 ---
 
 Most puzzles need no disk at all: a brick solve keeps everything in memory,
@@ -12,7 +12,9 @@ to disk, and on a long search the disk is what decides how far it gets.
 
 This page covers where that data goes (the **cache folder**, and an
 **offload folder** on another disk), how the searches keep the disk they
-use down, and how to see and delete what they have left behind. How much
+use down, and how to see and delete what they have left behind. It ends
+with the [backups of your puzzle files](#save-backups) that ShapeLogic
+keeps each time it saves one. How much
 memory and disk a search may take is set in **Settings ▸ Solver**: see
 [Memory and disk space](/docs/solver-tab/#memory-and-disk-space).
 
@@ -145,8 +147,22 @@ Select an item to see below the list what it is, the disk space it takes,
 the puzzle file and problem it belongs to, when it was made and last
 written, and every file it is, by its full path. **Delete…** removes it
 from the disk after asking. Searches can't be deleted while a solve is
-running; a paused solve whose search you delete starts that search again
-from the beginning when you continue it. **Refresh** lists the files again.
+running. A paused solve whose search you delete is no longer paused: the
+Solver tab says **Search aborted. Previous search progress was deleted.**,
+and **Solve** searches again from the beginning. **Refresh** lists the files again.
+
+For a paused sliding or stacking solve, **Open**, beside **Delete…**, opens
+its puzzle file in this window (asking about unsaved changes first) and
+shows its problem on the Solver tab, ready to **Continue**. The window that
+names these files as the app starts opens this same list, so **Open** is
+there too. If the puzzle file has been moved, renamed or deleted, ShapeLogic
+says where it was and asks:
+
+- **Update File Location…** lets you find the file where it is now and opens
+  it. The search is found by the puzzle's problem, not by the file's name,
+  so from then on it's listed under the file's new place.
+- **Delete Search** deletes the search's files from the disk.
+- **Cancel** leaves both as they are.
 
 ShapeLogic records which puzzle a search belongs to when the search is
 saved. Searches saved by an earlier version, or by a puzzle never opened
@@ -166,4 +182,58 @@ copy, which it offers to reopen first), it lists them with their sizes.
 **Manage Files…** opens this window, **Delete All…** deletes them all after
 asking, and **Ignore** leaves them as they are; they are listed again at the
 next start.
+
+## Save backups
+
+Each time ShapeLogic writes a puzzle file (**Save**, **Save As**, or a
+file it fixed and saved as it opened), it keeps a copy of what it wrote in
+its application data folder, with a note of what changed at that save.
+Before it first saves over a file it has no copy of (a BurrTools file, say,
+or one changed by another program), it keeps the file as it was, too.
+Backups are deleted 90 days after they were made.
+
+If a backup can't be kept (the disk is full, or the application data
+folder can't be written), the status line says so after the save. The first
+save over a BurrTools file or one from a newer version of ShapeLogic isn't
+made without its original kept: ShapeLogic asks **Save without a backup?**
+first, and says why. **Save Anyway** saves over the file with no copy of
+it; **Cancel** leaves it as it is.
+
+**View ▸ Manage Save Files…** lists them: each puzzle file, the one saved
+last first, with its backups below it, the newest first. The arrow beside
+a file's name folds its backups away, leaving their count and size below
+the name; holding the pointer over the name shows its full path. Each backup says
+when and why it was kept, the version of ShapeLogic that wrote it, its size
+and the first line of what changed. The newest one ends **(Current
+Version)** when it is the same as the file on the disk; it doesn't when the
+file has been changed outside ShapeLogic since. The total disk space they
+take is above the list.
+
+![The Save files window: two puzzle files with their backups, the newest first, the newest of the file still there marked as its current version, one file no longer there with its name in gray and its backups folded away; below the list the selected backup's details, what changed at that save, and its buttons.](../../../assets/screens/guide/save-files-dialog.png)
+
+Select a backup to see below the list why it was kept, the full path of its
+puzzle file, and everything that changed at that save. Then:
+
+- **Restore** opens the backup in this window as the puzzle file, with the
+  unsaved mark (●) beside its name. If this window has unsaved changes,
+  ShapeLogic asks about them first, as **Open** does. When they are changes
+  to the same file, it offers **Save As…** instead of **Save**, so they are
+  kept in a new file and the file itself is left alone. Nothing is written
+  until you save: **Save** then writes the backup over the file, and keeps
+  a backup of what the file was, so a restore can be undone the same way.
+- **Open as Copy** opens the backup in a new window as an untitled puzzle,
+  named after the file and the time of the backup. Use **Save As** to keep
+  it under a name of its own.
+- **Delete…** deletes the backup after asking, and **Delete All Backups of
+  This File…** deletes all of the file's backups. The puzzle file itself is
+  never touched.
+- **Refresh** lists the backups again.
+
+A puzzle file that has been moved, renamed or deleted keeps its backups:
+its name shows in gray, and its backups can be opened as a copy but not
+restored.
+
+A backup is never saved over. Opening one from its folder (**File ▸
+Open**, a double-click in the file manager, a drop on the window) opens an
+untitled copy of it, as **Open as Copy** does.
 

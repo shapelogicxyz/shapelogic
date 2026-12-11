@@ -2,7 +2,8 @@
 //
 // The demo's window.slApp: what Electron's main process gives the app,
 // for a page on the website. There are no menus, dialogs or files: the
-// settings start from the defaults and are not kept, nothing is written,
+// settings start from the defaults and are not kept, nothing is written
+// (so no save backups),
 // Help opens the site's pages, and the Play tab's goal window is a popup.
 
 import { goalPage, goalWindowSize, helpUrl } from '../engine/app-bridge.ts';
@@ -57,7 +58,7 @@ export function demoApp(version: string): DemoApp {
     clearRescue: () => Promise.resolve(),
     // one page, one document: no other window, nothing held read-only
     newWindow: nothing,
-    claimPath: nothing,
+    claimPath: () => Promise.resolve(false),
     onReadOnly(handler) {
       handler(false);
       return nothing;
@@ -103,6 +104,16 @@ export function demoApp(version: string): DemoApp {
     cacheItemsAtStart: () => Promise.resolve(null),
     deleteCacheItem: () => Promise.resolve({ ok: false, error: NOT_HERE }),
     linkCacheFolders: nothing,
+    // no file is written, so no save backup is kept
+    keepBeforeSave: () => Promise.resolve(null),
+    backUpSave: () => Promise.resolve(null),
+    saveBackups: () => Promise.resolve(null),
+    readSaveBackup: () => Promise.resolve(null),
+    deleteSaveBackup: () => Promise.resolve({ ok: false, error: NOT_HERE }),
+    deleteFileBackups: () => Promise.resolve({ ok: false, error: NOT_HERE }),
+    saveBackupRecord: () => Promise.resolve(null),
+    openBackupCopy: () => Promise.resolve(false),
+    saveBackupAt: () => Promise.resolve(null),
     // the demo keeps no log
     logPage: () => Promise.resolve(null),
     clearLog: () => Promise.resolve(),

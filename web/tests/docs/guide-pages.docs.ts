@@ -3,7 +3,7 @@
 // The screenshots of the user guide's reference pages (the 3D Model Viewer,
 // the Shapes, Puzzle, Solver and Play tabs, color restrictions, piece
 // rotations, imports and exports, keyboard shortcuts, solve notation,
-// merging puzzle files):
+// merging puzzle files, the save files' manager):
 // whole-window shots and crops of single cards, toolbars and menus, so a
 // page can show the button it talks about. Written to
 // site/src/assets/screens/guide. Not a test of the app: run it with the
@@ -23,11 +23,15 @@ import {
   BUILT,
   command,
   display,
+  docOf,
+  dropChanges,
   ENGINE,
+  engineCall,
   launch,
   menu,
   openFixture,
   FIXTURES,
+  fixturePath,
   ROOT,
   selectShape,
   settle,
@@ -308,10 +312,15 @@ test('the exports, the keys and the rotations', async () => {
   }
 });
 
-/** Opens a fixture in a folder of tests/data/puzzles (openFixture takes top-level names only). */
+/**
+ * Opens a fixture in a folder of tests/data/puzzles (the run's saved copy),
+ * unsaved changes given up: a game played by hand is one, so the question
+ * comes up when a shot opens the next puzzle after playing.
+ */
 async function openNested(page: Page, name: string): Promise<void> {
   const before = await page.locator('#stage').getAttribute('data-generation');
-  await command(page, { cmd: 'openPath', path: resolve(FIXTURES, name) });
+  await command(page, { cmd: 'openPath', path: fixturePath(name) });
+  await dropChanges(page);
   await expect(page.locator('#stage')).not.toHaveAttribute('data-generation', before ?? '');
   await expect(page.locator('#fname')).toHaveText(basename(name));
   await settle(page);
@@ -363,10 +372,17 @@ test('the Play tab', async () => {
   try {
     await openNested(page, 'sliding/slide_klotski.xmpuzzle');
     await toPlay(page);
-    // two moves made, so the count and the playback bar have something to show
+    // two moves made, so the count and the playback bar have something to
+    // show: one piece each, so with Push Rows off while they are made (a
+    // drag past a piece's last stop would push the row ahead, a move for
+    // each piece pushed); on again for the shots, as it starts
+    await page.click('#plPush');
+    await expect(page.locator('#plPush')).toHaveText('Push Rows');
     const first = await oneMove(page, []);
     await oneMove(page, [first]);
     await expect(page.locator(STAGE)).toHaveAttribute('data-moves', '2');
+    await page.click('#plPush');
+    await expect(page.locator('#plPush')).toHaveText('Stop Pushing Rows');
     await page.mouse.move(0, 0);
     await shot(page, 'play-tab');
     await cropContent(page, '#leftPl', 'play-left');
@@ -498,6 +514,63 @@ test('the merge dialog', async () => {
     await page.waitForTimeout(800);
     await crop(page, '#mergeFiles .cfm', 'merge-dialog');
     await page.click('#mergeFiles [data-x="cancel"]');
+  } finally {
+    await app.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('the save files dialog', async () => {
+  // two puzzles saved a few times in a folder of the test's own, one of
+  // them deleted since: its name in gray, its backups folded away
+  const dir = mkdtempSync(join(tmpdir(), 'sl-docs-saves-'));
+  const cube = join(dir, 'CubeInCage.xmpuzzle');
+  const bermuda = join(dir, 'Bermuda.xmpuzzle');
+  copyFileSync(join(FIXTURES, 'CubeInCage.xmpuzzle'), cube);
+  copyFileSync(join(FIXTURES, 'Bermuda.xmpuzzle'), bermuda);
+  const app = await launch({ scale: 2 });
+  const { page } = app;
+  /** File ▸ Save, waited for until its flash says it saved (its backups are kept by then). */
+  const save = async (name: string): Promise<void> => {
+    await page.evaluate(() => {
+      const st = document.getElementById('stText');
+      if (st !== null) {
+        st.textContent = '';
+      }
+    });
+    await menu(page, 'save');
+    await expect(page.locator('#stText')).toHaveText(`Saved ${name}`);
+  };
+  try {
+    await openFixture(page, bermuda);
+    const shape = (await shapes(page))[0]?.id ?? '';
+    await engineCall(page, 'shape.rename', { shape, name: 'Frame' });
+    await save('Bermuda.xmpuzzle');
+    await openFixture(page, cube);
+    await engineCall(page, 'document.setNotes', { text: 'A cube in a cage.' });
+    await save('CubeInCage.xmpuzzle');
+    const problem = (await docOf(page)).problems[0]?.id ?? '';
+    await engineCall(page, 'problem.rename', { problem, name: 'Tight fit' });
+    await engineCall(page, 'document.setNotes', { text: 'A cube in a cage, a tight fit.' });
+    await save('CubeInCage.xmpuzzle');
+    rmSync(bermuda);
+    await menu(page, 'saveFiles');
+    const dlg = page.locator('#saveFiles');
+    await expect(dlg.locator('.sf-row')).toHaveCount(5);
+    await expect(dlg.locator('.sf-fhead .sf-ft.gone')).toHaveCount(1);
+    await expect(dlg.locator('.sf-detail .sf-changes li')).toHaveCount(2);
+    await dlg.locator('.sf-file:has(.sf-ft.gone) .sf-fold').click();
+    await expect(dlg.locator('.sf-fsum')).toHaveText(/^2 backups · /);
+    // the test's temporary folder shown as a folder of puzzles would be
+    await dlg.evaluate((root, temp) => {
+      for (const el of root.querySelectorAll<HTMLElement>('.sf-dl code')) {
+        el.textContent = el.textContent.replace(temp, '/Users/me/Puzzles');
+      }
+    }, dir);
+    await page.mouse.move(0, 0);
+    await page.waitForTimeout(400);
+    await crop(page, '#saveFiles .cfm', 'save-files-dialog');
+    await page.click('#saveFiles [data-x="close"]');
   } finally {
     await app.close();
     rmSync(dir, { recursive: true, force: true });

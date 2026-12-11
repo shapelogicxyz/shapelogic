@@ -206,3 +206,73 @@ a game not answered in time counts as unsaved.
   list is not yet trusted to treat a dirty document as clean.
 - The mark does not change color when something would be lost (it would
   need the list at every change).
+
+## Amendment (2026-12-10): what opening the file dropped is a change
+
+Built by stage C of `docs/PLAN_FINISHED/FILE-REPAIRS-AND-BACKUPS-PLAN.md`
+(the open report is its stage B's: `io::LoadReport`, `Document::openReport`).
+
+A file opened with a tray a shape does not fit, with results at other
+tilts and no tray, or with data this version does not keep opened clean:
+dirtiness came from the undo stamps and the base was taken after the
+repairs, so the next save removed that from the file with no unsaved mark
+and nothing listed (the cleared other tilts were listed, behind a mark that
+was off). A BurrTools file opened clean too, and a save wrote ShapeLogic's
+format over it.
+
+- **Unsaved from the open on.** `Document::dirty()` is also true while the
+  document has something its opening dropped or converted that no save has
+  written (`openDirty_`, `Document::openedChanges`): each loss and each
+  conversion of the open report, and a BurrTools origin
+  (`app/open_report.h`: `openedChanges`). Nothing of it is an undo step, so
+  no undo clears it; `save` does, once the write succeeded (a save beside a
+  running solve too: the run keeps the document unsaved as before, by
+  `solveDirty_`). Cleanups alone leave no mark: the file is saved as it
+  opens instead (`saveOnOpen`).
+- **Listed, so the mark and the list agree.** Each is an entry of the list
+  (`ChangeKind::Opened`, `opened` in the API; the subject "File", the
+  words the open report's, `repairText`; a loss `removed`, a conversion
+  and "From BurrTools (or ShapeLogic before 2.1): Save rewrites the file
+  in ShapeLogic’s format" `edit`), the first of its severity, given to the
+  comparison by `ChangeContext::opened`. They are the one part of the list
+  that is not compared: what the reader dropped is in no document to
+  compare. So `sameAsSaved` is never said of such a document.
+- **The base is the file's.** The constructor makes the cleanups, takes
+  the base, then makes the losses it can hold back: the tray is dropped
+  after the base (`adoptTray` only answers that a shape does not fit;
+  `dropTray`), as the other tilts were already, and the base of a sliding
+  puzzle of more than 255 shapes is taken before its boards move and kept
+  when a piece lost its marks by it. So the comparison tells those too
+  ("Tray: removed", "results at the other tilts removed", "start position
+  changed") beside the entry that says why. What the reader drops (a tray
+  on another grid, unknown data, marks on a shape no problem uses) has the
+  entry alone.
+- **A rescue copy carries them.** `changeBaseText` writes the entries
+  after the flag of version 4 (their severity and words, 64 at most);
+  `kChangeBaseVersion` is 5, and a base of version 4 is read as one with
+  none. `adoptChangeBase` takes them on, then what opening the copy itself
+  dropped; `markUnsaved` keeps the copy's own.
+- **A document that stands for no file is not unsaved by them**
+  (`Document::openedUntitled`, which the engine calls for `document.open`
+  with `as` null and `document.openBytes` without a path: an example, a
+  file dropped in, a copy): its save writes over nothing, so it opens
+  clean, its base the puzzle as opened, and nothing is listed. One that
+  stands for another file (a backup restored over its file) is unsaved by
+  them as the file's own document is.
+
+- **What opening removed from the file is a loss** (the plan's audit,
+  stage I): a picture the file holds whose attributes, type or part are
+  refused (`PicturesLost`), a tilt's results dropped (`OtherTiltsDropped`),
+  a game dropped (`GameDropped`), a waiting entry that held something
+  (`PendingDropped`). Each marks the document and is listed, and the file
+  is never saved as it opens. What the file only pointed at (a picture it
+  does not have, a shape that is not there, an empty waiting entry) stays a
+  cleanup. The base's text is version 6 since the audit: it carries the
+  first save's question (`FirstSave`: a BurrTools or a newer file), which
+  `adoptChangeBase` takes back.
+
+Consequences: a BurrTools file opened by its path has the mark at once and
+asks at close, as the user decided (2026-12-08); a rescue copy is written
+for it as for any unsaved document. A base of version 5 is refused by a
+build before this one, whose reopened copy then says "not known in
+detail"; so is one of version 6 by a build before the audit's.

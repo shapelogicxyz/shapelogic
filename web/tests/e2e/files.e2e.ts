@@ -27,7 +27,10 @@
 // (SLIDE-RESUME-PAUSE-PLAN step 5.5): the short form first, Cancel its
 // default, then Close and the unsaved-changes question, the file opened
 // again carrying the search on; with no solve running, the unsaved-changes
-// question alone.
+// question alone. Each save keeps a backup in the app's data folder
+// (FILE-REPAIRS-AND-BACKUPS-PLAN stage E): the file as it was before the
+// first save over it, then what the save wrote with what changed; the same
+// bytes again none; Save As one of its own file.
 
 import { spawn, spawnSync } from 'node:child_process';
 import {
@@ -50,7 +53,7 @@ import type { Page } from '@playwright/test';
 
 import type { Snapshot, UnsavedChanges } from '../../src/engine/api.generated.ts';
 import { CLOSE_TAKEN_MS } from '../../src/main/renderer-watch.ts';
-import { fileName, SWEEP } from '../helpers/fixtures.ts';
+import { fileName, opensUnsaved, savedOnOpen, SWEEP } from '../helpers/fixtures.ts';
 import {
   answerDialogs,
   APP_MAIN,
@@ -71,8 +74,10 @@ import {
   nextWindow,
   openFixture,
   openInEngine,
+  ORIGINALS,
   readCallLog,
   rescued,
+  saveBackups,
   settled,
   windowCount,
 } from './app.ts';
@@ -245,25 +250,57 @@ test('a fixture of each grid opened and saved as a copy: no change on open, the 
   const a = await launch({ callLog: log });
   try {
     const { page } = a;
-    // one fixture of each grid (the C++ tests save every file as the original does)
+    // one fixture of each grid (the C++ tests save every file as the original does): copies of
+    // the files themselves, not of the run's saved copies, so a BurrTools file is opened as one;
+    // copies, since an older file with cleanups alone is written as it opens (stage F)
     const files = SWEEP.map((x) => fileName(x.file));
     for (const { file } of SWEEP) {
       const f = fileName(file);
-      const fixture = join(FIXTURES, file);
+      const fixture = join(dir, f);
+      copyFileSync(join(ORIGINALS, file), fixture);
       await watchChanges(page);
       await answerDialogs(page, { open: fixture });
       const gen = await page.getAttribute('#stage', 'data-generation');
       await menu(page, 'open');
       await expect(page.locator('#stage')).not.toHaveAttribute('data-generation', gen ?? '');
-      await expect(page.locator('#fname')).toHaveText(f);
+      // (the unsaved mark follows the name of a file that opens unsaved)
+      await expect(page.locator('#fname')).toHaveText(
+        new RegExp(`^${f.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}●?$`),
+      );
       await settled(page);
-      // the workspace shown has read what it shows; nothing was changed by opening
+      // an older file with cleanups alone (the new grids' files, from before their mark) is
+      // written as it opens: the flash says so once it is
+      const first = await docOf(page);
+      if (savedOnOpen(first)) {
+        await expect(page.locator('#stText'), f).toContainText(`Fixed and saved ${f}: `);
+      }
+      // the workspace shown has read what it shows; nothing was changed by opening (the
+      // cleanup save's own change says nothing of the puzzle changed)
       await page.waitForTimeout(300);
-      expect(await changes(page), f).toEqual([]);
+      expect(await changes(page), f).toEqual(
+        savedOnOpen(first) ? [expect.objectContaining({ what: [], shapes: [], problems: [] })] : [],
+      );
       const opened = await docOf(page);
-      expect(opened.dirty, f).toBe(false);
+      expect(opened.repairs, f).toEqual(first.repairs);
+      // (a BurrTools file is unsaved from the open on, with no edit and no undo step)
+      expect(opened.dirty, f).toBe(opensUnsaved(opened));
+      expect(opened.canUndo, f).toBe(false);
       expect(opened.path).toBe(fixture);
-      await expect(page.locator('#stage')).toHaveAttribute('data-dirty', '0');
+      await expect(page.locator('#stage')).toHaveAttribute(
+        'data-dirty',
+        opensUnsaved(opened) ? '1' : '0',
+      );
+      // and the list of changes says why, by entries of the file's own
+      const listed = await engineCall<UnsavedChanges>(page, 'document.changes');
+      expect(
+        listed.entries.map((e) => e.kind),
+        f,
+      ).toEqual(opensUnsaved(opened) ? expect.arrayContaining(['opened']) : []);
+      if (opened.origin === 'burrTools') {
+        expect(listed.entries.map((e) => `${e.subject}: ${e.text}`)).toContain(
+          'File: From BurrTools (or ShapeLogic before 2.1): Save rewrites the file in ShapeLogic’s format',
+        );
+      }
 
       // Save As: the copy, then the document is the copy's, clean
       const copy = join(dir, `copy-${f}`);
@@ -273,7 +310,7 @@ test('a fixture of each grid opened and saved as a copy: no change on open, the 
       await expect(page.locator('#stage')).toHaveAttribute('data-path', copy);
       await expect(page.locator('#stage')).toHaveAttribute('data-dirty', '0');
       const own = join(dir, `own-${f}`);
-      engineSave(fixture, own);
+      engineSave(join(ORIGINALS, file), own);
       expect(readFileSync(copy).equals(readFileSync(own)), f).toBe(true);
       expect(existsSync(`${copy}.tmp`)).toBe(false);
     }
@@ -564,6 +601,63 @@ test('the window’s close asks about unsaved changes: Cancel keeps it, Save sav
       .toBe(0);
   } finally {
     await c.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('each save keeps a backup: the file as it was, then what the save wrote and what changed; the same bytes again none; Save As its own', async () => {
+  const dir = tmp();
+  const file = join(dir, 'Bermuda.xmpuzzle');
+  copyFileSync(join(FIXTURES, 'Bermuda.xmpuzzle'), file);
+  const original = readFileSync(file);
+  const a = await launch();
+  const { page } = a;
+  /** File ▸ Save or Save As, waited for until its flash says it saved (its backups are kept by then). */
+  const save = async (item: 'save' | 'saveAs', name: string): Promise<void> => {
+    await page.evaluate(() => {
+      const st = document.getElementById('stText');
+      if (st !== null) {
+        st.textContent = '';
+      }
+    });
+    await menu(page, item);
+    await expect(page.locator('#stText')).toHaveText(`Saved ${name}`);
+  };
+  try {
+    await answerDialogs(page, { open: file });
+    await menu(page, 'open');
+    await expect(page.locator('#fname')).toHaveText('Bermuda.xmpuzzle');
+    await settled(page);
+    await engineCall(page, 'document.setNotes', { text: 'kept in a backup' });
+    await expect(page.locator('#stage')).toHaveAttribute('data-dirty', '1');
+    await save('save', 'Bermuda.xmpuzzle');
+    await expect(page.locator('#stage')).toHaveAttribute('data-dirty', '0');
+    // the file was never backed up: as it was, then as the save wrote it
+    const [kept] = saveBackups(a.userData);
+    expect(kept?.path).toBe(file);
+    expect(kept?.backups.map((b) => b.record.reason)).toEqual(['before', 'save']);
+    expect(kept?.backups[0]?.bytes.equals(original)).toBe(true);
+    expect(kept?.backups[0]?.record.entries).toBeNull();
+    const saved = kept?.backups[1];
+    expect(saved?.bytes.equals(readFileSync(file))).toBe(true);
+    expect(saved?.record.entries?.map((e) => `${e.subject}: ${e.text}`)).toEqual([
+      'Notes: changed',
+    ]);
+    expect(saved?.record.version).toBe(await page.evaluate(() => window.slApp.version));
+    // nothing changed since: the same bytes, no backup
+    await save('save', 'Bermuda.xmpuzzle');
+    expect(saveBackups(a.userData)[0]?.backups).toHaveLength(2);
+    // Save As: a backup of the new file, in a folder of its own
+    const copy = join(dir, 'copy.xmpuzzle');
+    await answerDialogs(page, { save: copy });
+    await save('saveAs', 'copy.xmpuzzle');
+    const all = saveBackups(a.userData);
+    expect(all.map((f) => f.path).sort()).toEqual([file, copy].sort());
+    const ofCopy = all.find((f) => f.path === copy)?.backups;
+    expect(ofCopy?.map((b) => b.record.reason)).toEqual(['saveAs']);
+    expect(ofCopy?.[0]?.bytes.equals(readFileSync(copy))).toBe(true);
+  } finally {
+    await a.close();
     rmSync(dir, { recursive: true, force: true });
   }
 });

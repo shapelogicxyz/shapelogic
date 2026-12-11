@@ -11,22 +11,23 @@
 // what it is nested in when pushed into its walls; the game saved with the
 // puzzle, offered back when the Play tab is shown, and left out of the
 // next save after Start Over (an unsaved change), the move shown alone
-// none; the game sent to the engine as it is played, so the rescue copy
-// keeps it: Reopen after the engine or the whole app was killed, and a
-// reload of the page, give it back without the question, and a game
-// played while a sliding solve runs reaches the journal's copy, the moves
-// played after it coming back over it after the engine's death; a
-// straight drag past a piece's last stop pushing the row ahead, one move
-// for each piece pushed, refused at a wall, and not made with Push Rows
-// off. The question about unsaved changes lists a game played by hand
-// with its count of moves (CHANGES-SINCE-SAVE-PLAN.md, stage 8), and so
-// does the unsaved mark's tooltip, told again while the pointer stays on
-// it (stage 9); a stalled engine never holds that question up (audit B).
+// none, and a v2.3 file's game (no counts) Restored none; the game sent to
+// the engine as it is played, so the rescue copy keeps it: Reopen after the
+// engine or the whole app was killed, and a reload of the page, give it
+// back without the question, and a game played while a sliding solve runs
+// reaches the journal's copy, the moves played after it coming back over it
+// after the engine's death; a straight drag past a piece's last stop
+// pushing the row ahead, one move for each piece pushed, refused at a wall,
+// and not made with Push Rows off. The question about unsaved changes lists
+// a game played by hand with its count of moves
+// (CHANGES-SINCE-SAVE-PLAN.md, stage 8), and so does the unsaved mark's
+// tooltip, told again while the pointer stays on it (stage 9); a stalled
+// engine never holds that question up (audit B).
 
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { gunzipSync } from 'node:zlib';
+import { gunzipSync, gzipSync } from 'node:zlib';
 
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
@@ -588,6 +589,87 @@ test('File ▸ Save keeps the game; it is offered back on the Play tab, or set a
     await toPlay(page);
     await expectGame(page, 0, 0, false);
     await expect(page.locator('#playRestore')).toHaveCount(0);
+  } finally {
+    await a.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// FILE-REPAIRS-AND-BACKUPS-PLAN.md, stage D: v2.3 kept a game as its text
+// alone, the move shown inside it, and the engine does not know its counts.
+// Restore gives the file's game back unchanged, so the puzzle stays saved,
+// whatever move is shown; a move played is an unsaved change.
+test('Restore of a v2.3 file’s game leaves the file saved; a move played does not', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sl-e2e-play-v23-'));
+  const file = join(dir, 'played.xmpuzzle');
+  const a = await launch();
+  const page = a.page;
+  const stage = page.locator('#stage');
+  const mark = page.locator('#fname .dirty');
+  const held = async (): Promise<PlayStates['play'][number] | undefined> =>
+    (await engineCall<PlayStates>(page, 'document.playStates')).play[0];
+  try {
+    await build(page);
+    await toPlay(page);
+    await drag(page, '0,1,0', [[2, 0]]);
+    await drag(page, '0,0,0', [[1, 0]]);
+    await page.click('#plUndo');
+    await expectGame(page, 2, 1, true);
+    await answerDialogs(page, { save: file });
+    await menu(page, 'saveAs');
+    await expect(stage).toHaveAttribute('data-dirty', '0');
+
+    // the file's game written as v2.3 wrote it: no counts, `at` in the text
+    // (its savedGameText); the version and the uids stay, so it opens clean
+    const xml = gunzipSync(readFileSync(file)).toString('utf8');
+    const play = /<play moves="2" at="1">([^<]*)<\/play>/.exec(xml);
+    expect(play).not.toBeNull();
+    const moves = JSON.parse((play?.[1] ?? '').replaceAll('&quot;', '"')) as object;
+    const old = JSON.stringify({ ...moves, at: 1 });
+    writeFileSync(
+      file,
+      gzipSync(xml.replace(play?.[0] ?? '', `<play>${old.replaceAll('"', '&quot;')}</play>`)),
+    );
+
+    // opened again (from the Puzzle tab: asked once Play is shown)
+    await page.click('.rbtn[data-tab=puzzle]');
+    const before = await stage.getAttribute('data-generation');
+    await answerDialogs(page, { open: file });
+    await menu(page, 'open');
+    await expect(stage).not.toHaveAttribute('data-generation', before ?? '');
+    await expect(stage).toHaveAttribute('data-dirty', '0');
+    // as the file has it: the text, no counts
+    const opened = await held();
+    expect(opened).toMatchObject({ text: old, saved: true });
+    expect(opened?.moves).toBeUndefined();
+    await page.click('.rbtn[data-tab=play]');
+    await expect(page.locator('#playRestore')).toContainText('2 moves');
+    await page.click('#playRestore [data-x="restore"]');
+    await expectGame(page, 2, 1, true);
+    // another move shown: the page sends it (the engine holds at 0 once it
+    // landed), with the file's text, and the file's game it stays
+    await page.click('#plUndo');
+    await expectGame(page, 2, 0, false);
+    await engineHolds(page, 2, 0);
+    expect(await held()).toMatchObject({ text: old, moves: 2, at: 0, saved: true });
+    await expect(stage).toHaveAttribute('data-dirty', '0');
+    await expect(mark).toHaveCount(0);
+    await page.click('#plRedo');
+    await page.click('#plRedo');
+    await expectGame(page, 2, 2, true);
+    await engineHolds(page, 2, 2);
+    await expect(stage).toHaveAttribute('data-dirty', '0');
+
+    // a move played: another game, the mark; taken back, still another
+    await drag(page, '2,1,0', [[-1, 0]]);
+    await expectGame(page, 3, 3, false);
+    await expect(stage).toHaveAttribute('data-dirty', '1');
+    await expect(mark).toBeVisible();
+    await page.click('#plUndo');
+    await expectGame(page, 3, 2, true);
+    await engineHolds(page, 3, 2);
+    await expect(stage).toHaveAttribute('data-dirty', '1');
+    expect((await held())?.saved).toBe(false);
   } finally {
     await a.close();
     rmSync(dir, { recursive: true, force: true });

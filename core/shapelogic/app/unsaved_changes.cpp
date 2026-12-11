@@ -807,8 +807,10 @@ namespace {
 
 // where an entry stands among those of its severity: the file's order of
 // its parts
-// (a merge's line heads the solutions it brought)
+// (what opening the file dropped or converted comes first; a merge's line
+// heads the solutions it brought)
 enum class Group : std::uint8_t {
+  Opened,
   Merge,
   Tray,
   Colors,
@@ -1644,8 +1646,9 @@ void compareGame(Rows& out, Id id, std::size_t at, const std::string& subject,
     row.entry.moves = file->moves;
     return;
   }
-  // the move shown alone is no change (the text and the count are the game)
-  if (file != nullptr && file->hash == live->hash && file->moves == live->moves) {
+  // the move shown alone is no change (the text and the count are the game;
+  // a count the file does not know matches any: FileGame::holds)
+  if (file != nullptr && file->holds(live->hash, live->moves)) {
     return;
   }
   std::string text = "game played by hand";
@@ -1780,6 +1783,7 @@ std::string_view rowText(ChangeKind kind) {
     case ChangeKind::Tray:
     case ChangeKind::RodSets:
     case ChangeKind::Other:
+    case ChangeKind::Opened:
       break;
   }
   return "changed";
@@ -1833,10 +1837,27 @@ UnsavedChange unknownChanges() {
   return e;
 }
 
+UnsavedChange openedEntry(const OpenedChange& opened) {
+  UnsavedChange e;
+  e.kind = ChangeKind::Opened;
+  e.severity = opened.severity;
+  e.subject = "File";
+  e.text = capped(opened.text, kMaxChangeText);
+  return e;
+}
+
 UnsavedChanges compareChanges(const ChangeBase& base, const ChangeState& now,
                               const ChangeContext& context) {
   const ChangeBase& is = now.base;
   Rows out;
+
+  // ---- what opening the file dropped or converted
+  if (context.opened != nullptr) {
+    for (std::size_t i = 0; i < context.opened->size(); i++) {
+      const UnsavedChange e = openedEntry((*context.opened)[i]);
+      out.add(e.kind, e.severity, e.subject, e.text, Group::Opened, i);
+    }
+  }
 
   // ---- the tray
   if (base.tray != is.tray) {
@@ -2524,6 +2545,15 @@ std::string changeBaseText(const ChangeBase& base, const ChangeCarried& carried,
   }
   // (version 4: how the definitions were hashed)
   w.flag(base.uidInDefinitions);
+  // (version 5: what opening the file dropped or converted)
+  const std::size_t opened = std::min(carried.opened.size(), kMaxOpenedChanges);
+  w.n(opened);
+  for (std::size_t i = 0; i < opened; i++) {
+    w.n(static_cast<std::uint64_t>(carried.opened[i].severity));
+    w.text(capped(carried.opened[i].text, kMaxChangeText));
+  }
+  // (version 6: the first save's question)
+  w.n(static_cast<std::uint64_t>(carried.firstSave));
   w.word("end");
   if (w.size() > kMaxChangeBaseBytes) {
     return {};
@@ -2540,7 +2570,9 @@ std::optional<std::pair<ChangeBase, ChangeCarried>> changeBaseFromText(
   BaseReader r(text);
   r.word(kBaseSignature);
   // (version 2 is version 3 without the merges' section: read as one with
-  // no merge; versions 2 and 3 hashed the definitions with the uids)
+  // no merge; versions 2 and 3 hashed the definitions with the uids;
+  // version 4 is version 5 without what opening the file dropped, version 5
+  // version 6 without the first save's question)
   const std::uint64_t version = r.n();
   if (version < kOldestChangeBaseVersion || version > kChangeBaseVersion || !r.ok()) {
     return std::nullopt;
@@ -2724,6 +2756,22 @@ std::optional<std::pair<ChangeBase, ChangeCarried>> changeBaseFromText(
   }
   // (before version 4 the definitions were hashed with the uids)
   base.uidInDefinitions = version < 4 || r.flag();
+  // what opening the file dropped or converted (none before version 5)
+  const std::uint64_t opened = version < 5 ? 0 : r.upTo(kMaxOpenedChanges);
+  for (std::uint64_t k = 0; k < opened && r.ok(); k++) {
+    OpenedChange o;
+    o.severity =
+        static_cast<ChangeSeverity>(r.upTo(static_cast<std::uint64_t>(ChangeSeverity::Minor)));
+    o.text = r.text();
+    if (o.text.size() > kMaxChangeText) {
+      return std::nullopt;
+    }
+    carried.opened.push_back(std::move(o));
+  }
+  // the first save's question (none before version 6)
+  carried.firstSave =
+      version < 6 ? FirstSave::None
+                  : static_cast<FirstSave>(r.upTo(static_cast<std::uint64_t>(FirstSave::Newer)));
   r.word("end");
   if (!r.ok() || !r.atEnd()) {
     return std::nullopt;

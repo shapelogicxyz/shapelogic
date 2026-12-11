@@ -54,6 +54,64 @@ original GUI decides (section 7).
   the list for a new puzzle, an import, a conversion, a paused solve file
   and a rescue copy. Don't Save's tooltip names a game and the solutions
   found. The engine not running: the text alone.
+- **Opening a file by its path** (Open, Open Recent, a drop, the system;
+  FILE-REPAIRS-AND-BACKUPS-PLAN): a file whose repairs on opening are all
+  cleanups (the engine's `saveOnOpen`: missing uids, an older layout) is
+  saved at once through the usual save, its original kept first in the save
+  backups, and the status line says "Fixed and saved <name>: 6 shapes given
+  a uid" (the first three repairs, then "and N more"). When that save fails
+  (a read-only file or folder, a locked file, no backup kept first) the
+  repairs stay in the puzzle, the unsaved mark shows (its list: "File: 6
+  shapes given a uid as it opened, not saved yet"; the close asks), and the
+  status line says why; a later save writes them. A window holding the file
+  read-only (another window owns it) does not save it. A file opened with a
+  loss (what the file holds removed: a picture refused, a tilt's results, a
+  game, a waiting entry), a BurrTools file and a newer one are never saved
+  on open (the first two show the mark). A save backup opened by its path
+  (Open, Open Recent, a drop, the system) opens as an untitled copy, as
+  Manage Save Files' Open as Copy (never as its own file: never written
+  over, not in Open Recent).
+- **Newer and BurrTools files** (stage G): a newer file opens with a message
+  box, "Made with ShapeLogic 9.0.0, newer than this version (2.4.0). What
+  this version does not know may be dropped when you save it" (": 3 pieces
+  of data." when the open dropped some). Its first save over the file asks
+  (`#newerSave`: Save Anyway, Save As… the default, Cancel); a BurrTools
+  file's says "This file is from BurrTools (or an early ShapeLogic). Saving
+  writes it in ShapeLogic's format; … The original is kept for 90 days in
+  View ▸ Manage Save Files." (`#burrSave`: Save the default, Save As…,
+  Cancel). As the engine says (the snapshot's `firstSave`): a rescue copy
+  of either file asks too, and so does either file converted to another
+  grid. Asked once per document, by Save and a close's Save (before any
+  wait), never by Save As. That first save over the file (Save, a close's
+  Save, Save As onto the file itself) keeps the original first; when it
+  cannot (the backups' folder full or not writable), **Save without a
+  backup?** (`#noBackup`) asks, at each such save, saying why ("“Bob.xmpuzzle”
+  could not be backed up before it is saved over: …"; Save Anyway red,
+  Cancel the default); Cancel writes nothing. Any save whose backup is not
+  kept says so after "Saved …", at each save.
+- **View ▸ Manage Save Files…** (stage H; under Manage Cache and Autosave
+  Files, no key, not in the demo): the dialog `#saveFiles` ("Save files",
+  wide) over the save backups (main/save-backups.ts): the total above the
+  list ("2 files, 5 backups, 4.7 KB in all"); the list (`.sf-list`, a
+  listbox, Up, Down, Home, End) by file, the file saved last first, each
+  under its heading (name, path, "3 backups · 2.7 KB", "the file is not
+  there any more" and the path in gray when it is gone), its backups the
+  newest first: "Dec 10, 2026, 7:01 PM · Saved" (Saved As, Fixed as it
+  opened, The file before a save, Record not readable) over "Version 2.4.0 ·
+  827 bytes · Notes: changed, and 1 more". Below it the selected backup's
+  details: Restore (the default look; off for a file gone), Open as Copy,
+  Delete…, Delete All Backups of This File…; Why, Version, Size, File (the
+  path), What changed (the record's repairs and entries, "… and N more",
+  read for the details and granting nothing). **Restore** asks about the
+  window's unsaved changes as Open does (`#discard`), then opens the backup
+  as the file with the unsaved mark (`document.open {path, as, dirty}`),
+  the dialog closed and "Restored Bob.xmpuzzle from its backup of …: Save
+  writes it over the file, and backs up what the file is now first";
+  **Open as Copy** has the main process open a new window that opens it
+  untitled and clean ("Bob (backup 2026-12-10 14.05).xmpuzzle", what Save
+  As proposes); **Delete…** (`#saveFilesDelete`) and **Delete All Backups
+  of This File…** (`#saveFilesDeleteAll`) ask, Cancel the default;
+  **Refresh** and **Close** in the bar.
 - **The close and quit question** (decision 0059): closing the window,
   quitting, and closing the puzzle for another (New, Open, Open Recent, a
   drop, Import) ask first whenever a solve runs, before the Unsaved changes

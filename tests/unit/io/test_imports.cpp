@@ -5,6 +5,7 @@
 // committed inputs of tests/data/imports/ and the cube-grid fixtures
 // against what the original made of them (tests/data/imports_by_original/,
 // `oracle.py record-imports`), through the document as the engine calls it.
+#include "../app/app_test_helpers.h"
 #include "../model/model_test_helpers.h"
 #include "../scratch_dir.h"
 #include "shapelogic/app/document.h"
@@ -130,7 +131,7 @@ TEST_CASE("imports: each input gives the puzzle the original's import saved", "[
     const std::string stem = in.stem().string() + "_" + ext.substr(1);
     INFO(in.string());
 
-    Result<Document> d = Document::importFile(format, in);
+    Result<Document> d = Document::importFile(format, in, test::formatSettings());
     if (std::filesystem::exists(kRecorded / (stem + ".refused"))) {
       REQUIRE_FALSE(d.has_value());
       CHECK(d.error().code == Errc::ParseError);
@@ -143,7 +144,7 @@ TEST_CASE("imports: each input gives the puzzle the original's import saved", "[
     CHECK(d->dirty());
     CHECK_FALSE(d->canUndo());
     // the same from the bytes
-    Result<Document> b = Document::importBytes(format, readFile(in));
+    Result<Document> b = Document::importBytes(format, readFile(in), test::formatSettings());
     REQUIRE(b.has_value());
     CHECK(savedXml(*b) == savedXml(*d));
     compared++;
@@ -157,8 +158,11 @@ TEST_CASE("imports: each cube-grid fixture converts to what the original made", 
   REQUIRE(fixtures.size() == 9);
   for (const std::filesystem::path& f : fixtures) {
     INFO(f.string());
-    Result<Document> d = Document::open(f);
+    Result<Document> d = Document::open(f, test::formatSettings());
     REQUIRE(d.has_value());
+    // (a BurrTools file is unsaved from the open on: test_open_report.cpp)
+    const bool dirty = d->dirty();
+    const std::uint64_t revision = d->revision();
     for (const auto& [grid, name] : {std::pair{GridKind::Rhombic, "rhombic"},
                                      std::pair{GridKind::TetraOcta, "tetra-octa"}}) {
       Result<Document> c = d->convertGrid(grid);
@@ -170,7 +174,9 @@ TEST_CASE("imports: each cube-grid fixture converts to what the original made", 
       CHECK(c->puzzle().getGridType().getType() == grid);
     }
     // the document converted from is as it was
-    CHECK_FALSE(d->dirty());
+    CHECK(d->dirty() == dirty);
+    CHECK(d->revision() == revision);
+    CHECK_FALSE(d->canUndo());
     Result<Document> other = d->convertGrid(GridKind::TriangularPrism);
     REQUIRE_FALSE(other.has_value());
     CHECK(other.error().code == Errc::Unsupported);

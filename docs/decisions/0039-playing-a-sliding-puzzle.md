@@ -230,7 +230,11 @@ rescue copy, so the crash recovery journal's copy too. It is no edit: no
 undo step, no revision, no `document.changed`, `dirty` untouched; the
 snapshot's `playUnsaved` says whether a game differs from the file's by
 its text or its count of moves (the move shown alone is no unsaved
-change), and `Store.unsaved` is `dirty` or that.
+change), and `Store.unsaved` is `dirty` or that. (2026-12-10,
+FILE-REPAIRS-AND-BACKUPS-PLAN.md stage D: a count the file does not
+know, a v2.3 file's, matches any (`FileGame::holds`), and a game
+Restored keeps the text it was read from while its moves are the
+file's, so Restore alone leaves the file saved.)
 
 The page sends each problem's whole game (`document.setPlayState`: the
 moves file's text, its count of moves and the move shown, which the file

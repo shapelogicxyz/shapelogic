@@ -13,7 +13,7 @@ import { EngineError } from '../../src/engine/errors.ts';
 import { meshArrays } from '../../src/engine/frames.ts';
 import { engineVersion, NodeTransport } from '../../src/engine/node-transport.ts';
 import { ENGINE, FIXTURES, ROOT, Session } from '../helpers/engine.ts';
-import { GRIDS, SWEEP } from '../helpers/fixtures.ts';
+import { GRIDS, opensUnsaved, SWEEP } from '../helpers/fixtures.ts';
 
 async function failure(p: Promise<unknown>): Promise<EngineError> {
   try {
@@ -80,7 +80,9 @@ describe.skipIf(ENGINE === null)('the engine', () => {
     for (const f of fixtures) {
       const from = s.events.length;
       const snap = await s.client.call('document.open', { path: `${FIXTURES}/${f}` });
-      expect(snap.dirty).toBe(false);
+      // (unsaved only by what opening the file dropped or converted: no edit, no undo step)
+      expect(snap.dirty, f).toBe(opensUnsaved(snap));
+      expect(snap.canUndo).toBe(false);
       expect(snap.path).toBe(`${FIXTURES}/${f}`);
       expect(snap.shapes.length).toBeGreaterThan(0);
       grids.add(snap.grid);

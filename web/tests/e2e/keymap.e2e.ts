@@ -26,6 +26,7 @@ import {
   ENGINE,
   engineCall,
   FIXTURES,
+  ORIGINALS,
   launch,
   menu,
   openFixture,
@@ -157,7 +158,7 @@ async function openMerge(c: Ctx): Promise<void> {
   const { page } = c;
   if (c.state !== 'merge') {
     for (const f of ['cube_a.xmpuzzle', 'cube_b.xmpuzzle']) {
-      copyFileSync(join(FIXTURES, '../merge', f), join(c.dir, f));
+      copyFileSync(join(ORIGINALS, '../merge', f), join(c.dir, f));
     }
     await openFixture(page, join(c.dir, 'cube_a.xmpuzzle'));
     c.state = 'merge';

@@ -12,9 +12,11 @@
 
 import { baseName } from '../shell/paths.ts';
 import type {
+  FirstSave,
   Grid,
   Methods,
   PlayGame,
+  Repair,
   SavedSolve,
   Settings,
   ShapeSummary,
@@ -26,6 +28,8 @@ import { toBase64 } from '../../engine/base64.ts';
 import { EngineError } from '../../engine/errors.ts';
 import { setBoardCount, isTray } from '../shell/piece-colors.ts';
 import { RevisionWaits } from './revision-waits.ts';
+import { backupFirst, beforeSave, noBackupFirstText, saveWhyOf } from './save-backup.ts';
+import type { BackupApp, SaveWhy } from './save-backup.ts';
 
 /** The engine as the store needs it: the proxy (engine-proxy.ts) or a test's stand-in. */
 export interface EngineLink extends EngineApi {
@@ -109,6 +113,8 @@ export class Store {
   wantedSettings: () => Partial<Settings> = () => ({});
   /** The Play tab's games, flushed before the engine's readers of them, or null. */
   playSource: PlaySource | null = null;
+  /** Where a save's backups are kept (window.slApp: save-backup.ts), or null: none kept. */
+  backups: BackupApp | null = null;
   /**
    * A live game of the Play tab differs from the file's: the newest of the
    * snapshot's `playUnsaved` and a sent game's answer (the engine answers
@@ -117,6 +123,15 @@ export class Store {
   playUnsaved = false;
   /** Counts the games sent and answered (the rescue copy writes again when it grew during a write). */
   playSent = 0;
+  /**
+   * What opening the file repaired that the file does not hold yet: its
+   * cleanup save on open failed (Files, `keepRepairsUnsaved`). The engine's
+   * `dirty` stays false for cleanups alone, so these keep the document
+   * unsaved here (`unsaved`: the mark, the close and quit questions, the
+   * rescue copy) until a save writes them or another document comes;
+   * empty: none.
+   */
+  unsavedRepairs: readonly Repair[] = [];
   /**
    * The revision the rescue copy the document was reopened from was written
    * at (its record's), or null when the document came another way.
@@ -187,12 +202,26 @@ export class Store {
   }
 
   /**
-   * The document has changes no file holds: the engine's (`Snapshot.dirty`)
-   * or the Play tab's games (`playUnsaved`).
+   * The document has changes no file holds: the engine's (`Snapshot.dirty`),
+   * the Play tab's games (`playUnsaved`), or what opening the file repaired
+   * that its failed cleanup save on open did not write (`unsavedRepairs`).
    */
   get unsaved(): boolean {
     const snap = this.snapshot;
-    return snap !== null && (snap.dirty || this.playUnsaved);
+    return snap !== null && (snap.dirty || this.playUnsaved || this.unsavedRepairs.length > 0);
+  }
+
+  /**
+   * The cleanup save on open of the document of `generation` failed: its
+   * repairs keep it unsaved (`unsavedRepairs`) until a save writes them.
+   * Nothing for another document, which took its place meanwhile.
+   */
+  keepRepairsUnsaved(generation: number, repairs: readonly Repair[]): void {
+    if (generation !== this.generation || repairs.length === 0) {
+      return;
+    }
+    this.unsavedRepairs = [...repairs];
+    this.emit({ kind: 'unsaved' });
   }
 
   /**
@@ -324,7 +353,9 @@ export class Store {
    * the document stands for its file (`path`, or none) and has unsaved changes.
    * `base`, the record's comparison with the saved file, gives the engine
    * back the changes the document had (none, or one that does not fit the
-   * copy: they are not known).
+   * copy: they are not known); `firstSave`, the record's question for the
+   * first save, the one a copy without a base carries (the snapshot's
+   * `firstSave`).
    */
   async openRescue(
     file: string,
@@ -332,14 +363,26 @@ export class Store {
     name: string,
     revision: number | null = null,
     base?: string,
+    firstSave?: FirstSave,
   ): Promise<void> {
-    const snap = await this.engine.call(
-      'document.open',
-      base === undefined || base === ''
-        ? { path: file, as: path, dirty: true }
-        : { path: file, as: path, dirty: true, base },
-    );
+    const snap = await this.engine.call('document.open', {
+      path: file,
+      as: path,
+      dirty: true,
+      ...(base === undefined || base === '' ? {} : { base }),
+      ...(firstSave === undefined ? {} : { firstSave }),
+    });
     this.replaced(snap, path === null ? name : null, revision);
+  }
+
+  /**
+   * Opens a puzzle file as a new, untitled document shown as `name`, with no
+   * unsaved changes (document.open's `as` null): a save backup opened as a
+   * copy (View ▸ Manage Save Files), which Save As saves under a name.
+   */
+  async openUntitledCopy(file: string, name: string): Promise<void> {
+    const snap = await this.engine.call('document.open', { path: file, as: null });
+    this.replaced(snap, name);
   }
 
   /** Opens a paused solve (.slsolve) as a new, untitled document; its problem. */
@@ -380,17 +423,78 @@ export class Store {
   /**
    * Saves to a file (the document's own when none is given) and waits for
    * the snapshot that shows it saved: a save sends no document.changed.
-   * Returns the file's path and how each problem whose solve ran was
-   * written (`solving`: the document stays unsaved while such a run goes on).
+   * With `backups`, the file is backed up around the write (save-backup.ts:
+   * the changes list and the file as it was before it, the file written
+   * after it, `why` saying why: by default Save, or Save As with a path).
+   * Returns the file's path, how each problem whose solve ran was written
+   * (`solving`: the document stays unsaved while such a run goes on), and
+   * the words of a backup not kept (`backup`; null: kept or none needed),
+   * which never fails the save; but a cleanup save on open (`fixOnOpen`),
+   * and the first save over a BurrTools or newer file (the snapshot's
+   * `firstSave`, a save that writes its own file) unless `why` says
+   * `withoutBackup`, are not made, and reject, when the file as it was
+   * could not be backed up first. A save writes the repairs a failed
+   * cleanup save on open left (`unsavedRepairs`, its backup's record of
+   * them) and clears them.
+   * Rejects as `superseded`, writing nothing, when another document took
+   * this one's place before the write (document.save writes the engine's
+   * document of the moment: an open sent meanwhile would be written, over
+   * its own file and without its backups). The engine holds that too: the
+   * save names the revision of the document this store showed when it
+   * began, and an open the engine took before the save is refused there
+   * (not_found), which the store's own check cannot see when the open's
+   * answer comes after the save was sent.
    */
-  async save(path?: string): Promise<{ path: string; solving: SavedSolve[] }> {
+  async save(
+    path?: string,
+    why: SaveWhy = saveWhyOf(path),
+  ): Promise<{ path: string; solving: SavedSolve[]; backup: string | null }> {
+    const generation = this.generation;
+    const revision = this.snapshot?.revision;
     // the engine writes the games it holds: the Play tab's last changes are sent first
     await this.playSource?.flush();
-    const r = await this.engine.call('document.save', path === undefined ? {} : { path });
+    // (after the games: the changes list counts them)
+    const target = path ?? this.snapshot?.path ?? null;
+    // the first save over a BurrTools or newer file: over its own file only
+    const own = path === undefined || path === this.snapshot?.path;
+    const firstSave = own ? (this.snapshot?.firstSave ?? null) : null;
+    // the repairs a failed cleanup save on open left are written by this one
+    const record: SaveWhy =
+      why.repairs === undefined && this.unsavedRepairs.length > 0
+        ? { ...why, repairs: this.unsavedRepairs }
+        : why;
+    const backup =
+      this.backups === null ? null : await beforeSave(this.engine, this.backups, target, record);
+    // (an open sent before the list was asked has answered by now: the engine answers in order)
+    if (generation !== this.generation) {
+      throw new EngineError(0, 'superseded', 'another document took its place', 'document.save');
+    }
+    if (backupFirst(why, firstSave) && backup?.kept !== true) {
+      throw new Error(noBackupFirstText(backup?.failure ?? null));
+    }
+    let r: Methods['document.save']['result'];
+    try {
+      r = await this.engine.call('document.save', {
+        ...(path === undefined ? {} : { path }),
+        ...(revision === undefined ? {} : { revision }),
+      });
+    } catch (e) {
+      if (e instanceof EngineError && e.errc === 'not_found') {
+        // an open the engine took first: that document is not written
+        throw new EngineError(0, 'superseded', 'another document took its place', 'document.save');
+      }
+      throw e;
+    }
+    if (generation === this.generation && this.unsavedRepairs.length > 0) {
+      this.unsavedRepairs = [];
+      this.emit({ kind: 'unsaved' });
+    }
+    // the file the save named, which the window may save to (the engine's own words for it may differ)
+    const kept = backup?.after(target ?? r.path) ?? Promise.resolve(null);
     // the save has a revision of its own; the snapshot read after it shows it
     this.reloadSnapshot();
     await this.whenRevision(r.revision);
-    return { path: r.path, solving: r.solving };
+    return { path: r.path, solving: r.solving, backup: await kept };
   }
 
   // another document took the place of the old one
@@ -398,6 +502,7 @@ export class Store {
     this.snapshotLoads++; // a reload under way answers for the old document
     this.displayName = name;
     this.rescuedAt = rescuedAt;
+    this.unsavedRepairs = [];
     this.generation++;
     this.selected = null;
     this.setSnapshot(snap, false);
@@ -437,6 +542,7 @@ export class Store {
     if (restarted) {
       this.displayName = null;
       this.rescuedAt = null;
+      this.unsavedRepairs = [];
       this.generation++;
       this.selected = null;
     }

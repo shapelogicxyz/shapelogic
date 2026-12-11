@@ -357,7 +357,7 @@ the option changed while paused, the words against what was checked.
 
 **Agent:** Opus 5.5, medium.
 
-Decision 0059 (or the next free number): the lemma, the procedure, the
+The next free decision number (0059 to 0063 are taken): the lemma, the procedure, the
 measurements, what is not proven (C5). ARCHITECTURE.md's map lines and
 rules for the changed files. The guide's page on Efficiency mode. This
 plan's Status, and the plan moved to docs/PLAN_FINISHED/.

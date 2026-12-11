@@ -14,7 +14,25 @@
 // first stopped at a brief save point and carried on (the Solver's
 // Autosave.saveFile), and the flash and the status bar's tooltip say what
 // the file holds of each solve (solver/save-text.ts), the tooltip until the
-// next save and of a solve only while it goes on (`dropEnded`).
+// next save and of a solve only while it goes on (`dropEnded`). Each write
+// of the file is backed up around it (Store.save, state/save-backup.ts:
+// FILE-REPAIRS-AND-BACKUPS-PLAN's save backups); one not kept fails nothing,
+// and the flash says so, at each save where it fails. The first save over a
+// BurrTools or newer file is made only once the file as it is was backed up
+// first (`keepOriginal`), else after "Save without a backup?" (Save Anyway,
+// Cancel the default) says why. A save backup opened as a file opens as an
+// untitled copy (never as its own file). A file opened by its
+// path whose repairs are all cleanups (the engine's `saveOnOpen`) is saved
+// at once, its original backed up first (`fixOnOpen`; not where another
+// window owns it); a failed one keeps the repairs unsaved (the mark, the
+// close question: Store.unsavedRepairs) and says why. A file a newer
+// ShapeLogic wrote is told as it opens (a message box: what this version
+// does not know may be dropped); its first save asks (Save Anyway, Save
+// As…, Cancel), and a BurrTools file's first save says that it is written in
+// ShapeLogic's format (Save, Save As…, Cancel): as the engine says (the
+// snapshot's `firstSave`, kept by Convert grid and by a rescue copy), asked
+// once per document, before any write or wait (`askFirstSave`), never by
+// Save As.
 // Closing the window, quitting, and New, Open, Open Recent, a dropped file
 // or Import (`confirmDiscard`) with solves running ask first, before the
 // unsaved-changes question (SLIDE-RESUME-PAUSE-PLAN stage 5,
@@ -55,14 +73,17 @@ import './files.css';
 import { baseName, puzzleStem } from './paths.ts';
 import type { SlApp } from '../../engine/app-bridge.ts';
 import { newOrder } from './files-order.ts';
+import { copyName, restoredText } from './save-files-text.ts';
 import { newGridBody, newGridInfoHtml } from './new-grids.ts';
 import type { NewKind } from './new-grids.ts';
 import { NEW_TRAY, trayPicture } from '../state/tilted.ts';
 import { sizeText } from '../state/stacking.ts';
 import { EngineError } from '../../engine/errors.ts';
 import type { Store } from '../state/store.ts';
-import type { SavedSolve } from '../../engine/api.generated.ts';
+import type { Repair, SavedSolve } from '../../engine/api.generated.ts';
 import type { FileSaved } from '../solver/autosave.ts';
+import type { SaveWhy } from '../state/save-backup.ts';
+import { saveWhyOf } from '../state/save-backup.ts';
 import { SAVED_FLASH_MS } from '../solver/autosave.ts';
 import { problemSubject, savedLines } from '../solver/save-text.ts';
 import type { CloseWait } from '../solver/close-wait.ts';
@@ -84,6 +105,14 @@ import { CloseBanner } from './close-banner.ts';
 import type { SaveTextContext } from '../solver/save-text.ts';
 import { familyOf } from '../solver/settings.ts';
 import { showChanges } from './changes-list.ts';
+import {
+  BURRTOOLS_SAVE_TEXT,
+  fixedText,
+  newerSaveText,
+  newerText,
+  noBackupSaveText,
+  notFixedText,
+} from './open-text.ts';
 import { dropTip, LIST_WAIT_MS } from './changes-text.ts';
 import {
   askChoice,
@@ -91,6 +120,7 @@ import {
   dialogOpen,
   onDialogsClosed,
   openDialog,
+  tell,
   topDialog,
 } from './dialog.ts';
 import type { DialogButton } from './dialog.ts';
@@ -106,15 +136,18 @@ export interface FilesSolver {
   readonly current: string | null;
   /** Shows a problem in the Solver. */
   showProblem(problem: string): void;
+  /** Shows the Solver tab, at the problem it shows. */
+  showSolver(): void;
   /** Whether a solve's run is under way in the document (not only an analysis). */
   runsUnderWay(): boolean;
   /**
    * Saves the puzzle to its file, or to `path`, pausing no run (an
-   * assembly run stopped at a brief save point first, and carried on):
+   * assembly run stopped at a brief save point first, and carried on),
+   * backed up (`why`: by default Save, or Save As with a path):
    * what was written, or null when another document took its place;
    * a refusal or a failure is thrown.
    */
-  saveFile(path?: string): Promise<FileSaved | null>;
+  saveFile(path?: string, why?: SaveWhy): Promise<FileSaved | null>;
   /**
    * Whether a problem's solve goes on: its run under way, or stopped at a
    * save point a save asked for and carried on there (Autosave.goesOn).
@@ -163,6 +196,9 @@ interface SolvesEnding {
 /** How a save ended: written, or not, with why in words (null: nothing to say, another document having taken this one's place). */
 type SaveEnd = { saved: true } | { saved: false; failure: string | null };
 
+/** The flash of a window that holds its file read-only (another window owns it). */
+const READ_ONLY_FLASH = 'Open in another window: read-only here; Save As keeps your changes';
+
 /** Why a save is refused while an analysis or a try of the tray runs (a solve's run never keeps one out). */
 const SAVE_WHILE_SOLVING =
   'Solutions are being taken apart or the tray tried: let it finish or stop it, then save';
@@ -179,6 +215,13 @@ interface Waiting {
 
 /** Where a close's Save writes: the puzzle's own file (undefined), or the Save As path chosen. */
 type SaveTarget = string | undefined;
+
+/** A folder's last name ("slide-<key>"): a search's folder by the problem's contents, wherever its folder is. */
+const folderName = (path: string): string =>
+  path
+    .split(/[\\/]/)
+    .filter((x) => x !== '')
+    .pop() ?? '';
 
 export class Files {
   private readonly store: Store;
@@ -201,6 +244,26 @@ export class Files {
   /** The document's file is open in another window, which owns it: Save is Save As. */
   private readOnly = false;
   /**
+   * The cleanup save on open under way (`fixOnOpen`), or null: another
+   * document waits for it before it is opened (`confirmDiscard`, `load`),
+   * so the save never writes the document that replaces this one.
+   */
+  private fixing: Promise<void> | null = null;
+  /**
+   * The document (its generation) whose first save over a BurrTools or
+   * newer file was answered Save Anyway to "Save without a backup?"
+   * (`keepOriginal`: the file as it is could not be backed up first): its
+   * write is made without that copy (SaveWhy's `withoutBackup`); null: none.
+   */
+  private withoutBackup: number | null = null;
+  /**
+   * The document (its generation) whose first save was answered (Save
+   * Anyway, Save): asked once, even when that save then fails; a save that
+   * writes clears the engine's question itself (`askFirstSave`); null:
+   * none yet.
+   */
+  private firstSaveDone: number | null = null;
+  /**
    * The last save made, while solves ran (`behind`: the file is behind
    * them at once, so the document stays unsaved), by document; with what
    * it wrote of the solves that go on still and its words' context, for
@@ -222,7 +285,7 @@ export class Files {
       const was = this.readOnly;
       this.readOnly = readOnly;
       if (readOnly && !was) {
-        flash('Open in another window: read-only here; Save As keeps your changes', 6000);
+        flash(READ_ONLY_FLASH, 6000);
       }
     });
     onKey('file.new', () => {
@@ -313,7 +376,9 @@ export class Files {
    * the wait closes in the puzzle's place (`takeover`): false then, whatever
    * was asked is dropped.
    */
-  async confirmDiscard(action: string): Promise<boolean> {
+  async confirmDiscard(action: string, opts: { saveAs?: boolean } = {}): Promise<boolean> {
+    // a cleanup save on open ends first (it writes the engine's document of the moment)
+    await this.fixing;
     const w = this.waiting;
     if (w !== null) {
       // a close already waits for the end of the move: answered first
@@ -328,13 +393,21 @@ export class Files {
     // the Play tab's last moves reach the engine first: its answer says
     // whether they are saved; one not answered in time may be unsaved
     if (!(await this.flushPlay()) || this.store.unsaved) {
-      k = await this.askSave('discard', action);
-      if (k !== 'save' && k !== 'drop') {
+      k = await this.askSave('discard', action, opts.saveAs === true);
+      if (k !== 'save' && k !== 'saveAs' && k !== 'drop') {
         void ending.wait?.giveUp();
         return false;
       }
     }
-    const target = k === 'save' ? await this.closeSaveTarget() : undefined;
+    const target =
+      k === 'saveAs'
+        ? await this.saveAsTarget()
+        : k === 'save'
+          ? await this.closeSaveTarget()
+          : undefined;
+    if (k === 'saveAs') {
+      k = 'save';
+    }
     if (target === null) {
       void ending.wait?.giveUp();
       return false;
@@ -515,9 +588,141 @@ export class Files {
       return null;
     }
     if (snap.path !== null && !this.readOnly) {
-      return undefined;
+      const a = await this.askFirstSave();
+      if (a === null) {
+        return null;
+      }
+      if (a === 'save') {
+        return (await this.keepOriginal(undefined)) ? undefined : null;
+      }
     }
-    return this.chooseSavePath();
+    return this.saveAsTarget();
+  }
+
+  /** Save As's path for a save before something, chosen; null when it is canceled. */
+  private async saveAsTarget(): Promise<SaveTarget | null> {
+    const path = await this.chooseSavePath();
+    return path !== null && (await this.keepOriginal(path)) ? path : null;
+  }
+
+  /**
+   * Before the first save of a document over its own file, what the engine
+   * says it asks (the snapshot's `firstSave`: set as the file opened, kept
+   * by Convert grid and by a rescue copy, cleared by a save that wrote): a
+   * file a newer ShapeLogic wrote asks (Save Anyway, Save As…, Cancel), and
+   * a BurrTools file says that it is written in ShapeLogic's format (Save,
+   * Save As…, Cancel). Asked once per document: Save Anyway or Save ends it
+   * (`firstSaveDone`), as the save that writes does in the engine. 'save'
+   * to write the file, 'saveAs' for Save As, null on Cancel.
+   */
+  private async askFirstSave(): Promise<'save' | 'saveAs' | null> {
+    const snap = this.store.snapshot;
+    const generation = this.store.generation;
+    const question = snap?.firstSave ?? null;
+    if (snap === null || question === null || this.firstSaveDone === generation) {
+      return 'save';
+    }
+    const saveAs: DialogButton = {
+      key: 'saveAs',
+      label: 'Save As…',
+      tip: 'Save the puzzle as another file; this one is left as it is',
+    };
+    let k: string | null;
+    if (question === 'newer') {
+      const thisVersion = this.store.info?.version ?? this.app.version;
+      // (a rescue copy or a conversion of the file: its own report is not the file's)
+      const own = snap.origin === 'newer';
+      k = await askChoice(
+        'newerSave',
+        'Saving a file from a newer version',
+        newerSaveText(
+          this.name,
+          own ? snap.fileVersion : null,
+          thisVersion,
+          own ? snap.repairs : [],
+        ),
+        [
+          { key: 'cancel', label: 'Cancel' },
+          { key: 'save', label: 'Save Anyway', kind: 'danger', tip: 'Save over the file' },
+          { ...saveAs, kind: 'pri', default: true },
+        ],
+      );
+    } else {
+      k = await askChoice('burrSave', 'Saving a BurrTools file', BURRTOOLS_SAVE_TEXT, [
+        { key: 'cancel', label: 'Cancel' },
+        saveAs,
+        {
+          key: 'save',
+          label: 'Save',
+          kind: 'pri',
+          default: true,
+          tip: 'Save over the file in ShapeLogic’s format',
+        },
+      ]);
+    }
+    if (generation !== this.store.generation) {
+      // another document took its place while it was asked
+      return null;
+    }
+    if (k === 'save') {
+      this.firstSaveDone = generation;
+      return 'save';
+    }
+    return k === 'saveAs' ? 'saveAs' : null;
+  }
+
+  /**
+   * Before the first save over a BurrTools or newer file (the snapshot's
+   * `firstSave`, a save that writes the document's own file: `target`
+   * undefined or its path), the file as it is kept first as a `before`
+   * backup, as the cleanup save on open's is (Store.save refuses the write
+   * without it); when it cannot be kept, "Save without a backup?" asks,
+   * saying why (Save Anyway, Cancel the default), before any write or wait.
+   * True to save (kept, nothing to keep, or Save Anyway: `withoutBackup`),
+   * false on Cancel or when another document took this one's place.
+   */
+  private async keepOriginal(target: string | undefined): Promise<boolean> {
+    const snap = this.store.snapshot;
+    const generation = this.store.generation;
+    const file = snap?.path ?? null;
+    if (
+      snap?.firstSave == null ||
+      file === null ||
+      this.readOnly ||
+      (target !== undefined && target !== file)
+    ) {
+      return true;
+    }
+    let failure: string;
+    try {
+      const kept = await this.app.keepBeforeSave(file);
+      if (kept?.ok === true) {
+        this.withoutBackup = null;
+        return generation === this.store.generation;
+      }
+      failure = kept === null ? 'no backups are kept here' : kept.error;
+    } catch (e) {
+      failure = e instanceof Error ? e.message : String(e);
+    }
+    const k = await askChoice(
+      'noBackup',
+      'Save without a backup?',
+      noBackupSaveText(this.name, failure),
+      [
+        { key: 'cancel', label: 'Cancel', default: true },
+        {
+          key: 'save',
+          label: 'Save Anyway',
+          kind: 'danger',
+          tip: 'Save over the file with no copy of it as it is now',
+        },
+      ],
+    );
+    if (k !== 'save' || generation !== this.store.generation) {
+      return false;
+    }
+    this.withoutBackup = generation;
+    return true;
   }
 
   /**
@@ -609,16 +814,28 @@ export class Files {
 
   /**
    * The question about unsaved changes before something: Save, Don't Save
-   * or Cancel (null). Under its text the list of what changed
-   * (changes-list.ts), which never holds it up; the engine not running:
-   * the text alone.
+   * or Cancel (null). With `saveAs` (what comes next replaces the document
+   * with another state of its own file: Restore), Save As… in Save's place,
+   * so the changes are kept as a new file and the file is not written.
+   * Under its text the list of what changed (changes-list.ts), which never
+   * holds it up; the engine not running: the text alone.
    */
-  private askSave(id: string, before: string): Promise<string | null> {
-    const text = `The puzzle “${this.name}” has unsaved changes.\nSave before you ${before}?`;
+  private askSave(id: string, before: string, saveAs = false): Promise<string | null> {
+    const text = saveAs
+      ? `The puzzle “${this.name}” has unsaved changes.\nSave current changes as a new file before you ${before}?`
+      : `The puzzle “${this.name}” has unsaved changes.\nSave before you ${before}?`;
     const buttons: DialogButton[] = [
       { key: 'cancel', label: 'Cancel' },
       { key: 'drop', label: 'Don’t Save', kind: 'danger', tip: dropTip(null) },
-      { key: 'save', label: 'Save', kind: 'pri', default: true, tip: 'Save the puzzle first' },
+      saveAs
+        ? {
+            key: 'saveAs',
+            label: 'Save As…',
+            kind: 'pri',
+            default: true,
+            tip: 'Save the changes as another file first; this file is left as it is',
+          }
+        : { key: 'save', label: 'Save', kind: 'pri', default: true, tip: 'Save the puzzle first' },
     ];
     if (!this.store.running) {
       return askChoice(id, 'Unsaved changes', text, buttons);
@@ -825,17 +1042,88 @@ export class Files {
         flash(`Imported the paused solve of ${baseName(path)}: Continue carries it on`, 5000);
         return;
       }
+      // (two files opened at once: the second waits for the first's cleanup save)
+      await this.fixing;
+      // a save backup is never a document's own file (main/save-backups.ts):
+      // it opens as an untitled copy, as Manage Save Files' Open as Copy
+      const backup = await this.app.saveBackupAt(path).catch(() => null);
+      if (backup !== null) {
+        await this.copyOpened(path, backup.name, backup.time);
+        return;
+      }
       await this.store.openPath(path);
+      const opened = this.store.snapshot;
+      const generation = this.store.generation;
       // held by this window now: owned, or read-only when another owns it
-      this.app.claimPath(path);
+      // (a claim not answered is not taken as read-only: main refuses a save it may not make)
+      const readOnly = this.app.claimPath(path).catch(() => false);
       this.app.addRecent(path);
-      flash(`Opened ${baseName(path)}`);
+      if (opened?.saveOnOpen !== true) {
+        flash(`Opened ${baseName(path)}`);
+        if (opened?.origin === 'newer') {
+          // (a message box, not a flash: it matters until the first save)
+          tell(
+            newerText(
+              opened.fileVersion,
+              this.store.info?.version ?? this.app.version,
+              opened.repairs,
+            ),
+          );
+        }
+        return;
+      }
+      // (set before any wait: an open asked from now on waits for it)
+      const fixing = this.fixOnOpen(path, opened.repairs, generation, readOnly);
+      this.fixing = fixing;
+      try {
+        await fixing;
+      } finally {
+        if (this.fixing === fixing) {
+          this.fixing = null;
+        }
+      }
     } catch (e) {
       reportError(e, `Could not open ${baseName(path)}`);
       if (recent && e instanceof EngineError && e.errc === 'io_error') {
         this.app.removeRecent(path);
       }
     }
+  }
+
+  /**
+   * The cleanup save on open (FILE-REPAIRS-AND-BACKUPS-PLAN stage F): a file
+   * opened by its path whose repairs are all cleanups (the engine's
+   * `saveOnOpen`: never a loss, a conversion, a BurrTools or newer file, a
+   * rescue copy, an import or a document opened from bytes) is saved at once
+   * through the usual save (`write`: `fixOnOpen`, the repairs its backup's
+   * record, made only once the file as it was is backed up), and the flash
+   * says what was fixed. Not where the window holds the file read-only
+   * (`readOnly`, the claim's answer: another window owns it and saves it;
+   * here Save is Save As). A save that fails (a read-only file or folder,
+   * a locked file, no backup kept first) keeps the repairs in the document,
+   * unsaved (Store.keepRepairsUnsaved: the mark, the close and quit
+   * questions, until a save writes them), and says why in the status line.
+   */
+  private async fixOnOpen(
+    path: string,
+    repairs: readonly Repair[],
+    generation: number,
+    readOnly: Promise<boolean>,
+  ): Promise<void> {
+    if (await readOnly) {
+      flash(READ_ONLY_FLASH, 6000);
+      return;
+    }
+    if (generation !== this.store.generation) {
+      // another document took its place meanwhile
+      return;
+    }
+    const end = await this.write(undefined, { reason: 'fixOnOpen', repairs });
+    if (end.saved || end.failure === null) {
+      return;
+    }
+    this.store.keepRepairsUnsaved(generation, repairs);
+    tellError(notFixedText(baseName(path), end.failure), 10_000);
   }
 
   /** File ▸ Save; true when the puzzle was saved. */
@@ -848,7 +1136,11 @@ export class Files {
       // read-only: the file is another window's; saved under another name
       return this.saveAs();
     }
-    return this.saveTo(undefined);
+    const a = await this.askFirstSave();
+    if (a === 'saveAs') {
+      return this.saveAs();
+    }
+    return a === 'save' && (await this.keepOriginal(undefined)) && this.saveTo(undefined);
   }
 
   /** File ▸ Save As; true when the puzzle was saved. */
@@ -857,7 +1149,8 @@ export class Files {
       return false;
     }
     const path = await this.chooseSavePath();
-    return path !== null && this.saveTo(path);
+    // (the file's own path chosen: written over as Save would)
+    return path !== null && (await this.keepOriginal(path)) && this.saveTo(path);
   }
 
   /** Save As's file, chosen; null when canceled. */
@@ -884,15 +1177,26 @@ export class Files {
    * became of the solves): the file written and its flash, or why not. A
    * save is refused only while solutions are taken apart or the tray's
    * placements or other tilts are tried; a solve's run never keeps a save
-   * out.
+   * out. The file is backed up around the write (Store.save; `why`: by
+   * default Save, or Save As with a path; the cleanup save on open passes
+   * `fixOnOpen` and the open report's repairs; Save Anyway to "Save
+   * without a backup?" adds `withoutBackup`); a backup not kept fails
+   * nothing (but the first save over a BurrTools or newer file, which
+   * Store.save refuses without its `before` copy unless `withoutBackup`),
+   * and the flash says so at each save where it fails.
    */
-  private async write(path: string | undefined): Promise<SaveEnd> {
+  private async write(path: string | undefined, why?: SaveWhy): Promise<SaveEnd> {
     if (this.store.solving && !this.solver.runsUnderWay()) {
       return { saved: false, failure: SAVE_WHILE_SOLVING };
     }
+    // (Save Anyway answered for this document: its first save goes without the original kept)
+    const given: SaveWhy | undefined =
+      this.withoutBackup === this.store.generation && why?.reason !== 'fixOnOpen'
+        ? { ...(why ?? saveWhyOf(path)), withoutBackup: true }
+        : why;
     let saved: FileSaved | null;
     try {
-      saved = await this.solver.saveFile(path);
+      saved = await this.solver.saveFile(path, given);
     } catch (e) {
       if (e instanceof EngineError && e.errc === 'invalid_state') {
         // an analysis or a try began between the check and the call
@@ -922,7 +1226,18 @@ export class Files {
       context,
     };
     const lines = savedLines(saved.solving, context);
-    flash(lines.length === 0 ? `Saved ${baseName(saved.path)}` : lines.join(' '), SAVED_FLASH_MS);
+    const said =
+      why?.reason === 'fixOnOpen'
+        ? fixedText(baseName(saved.path), why.repairs ?? [])
+        : lines.length === 0
+          ? `Saved ${baseName(saved.path)}`
+          : lines.join(' ');
+    // a backup not kept: said at each save where it fails (the main process logs each)
+    if (saved.backup === null) {
+      flash(said, SAVED_FLASH_MS);
+    } else {
+      flash(`${said.replace(/\.?$/, '.')} ${saved.backup}`, 2 * SAVED_FLASH_MS);
+    }
     this.sayBehind(lines);
     // (a run that ended while the save was made)
     this.dropEnded(this.lastSave);
@@ -1142,6 +1457,120 @@ export class Files {
         }
       });
     });
+  }
+
+  /**
+   * View ▸ Manage Cache and Autosave Files' Open: a paused search's puzzle
+   * file opened in this window (its unsaved changes asked about first, as
+   * Open Recent; not opened again when the window shows it already), then
+   * the Solver shown at the problem whose search it is: the one the engine
+   * names one of `folders` for (solve.searchFolders, by folder name, which
+   * is the problem's contents). A file with no such problem (changed since
+   * the pause, or another file chosen) opens at the Solver, and says so.
+   * True when the file is open.
+   */
+  async openSearch(path: string, folders: readonly string[]): Promise<boolean> {
+    if (!this.ready()) {
+      return false;
+    }
+    if (this.store.snapshot?.path !== path) {
+      if (!(await this.confirmDiscard('open another puzzle'))) {
+        return false;
+      }
+      // (a failure is said by load, which leaves the window as it was)
+      await this.load(path, true);
+    }
+    const snap = this.store.snapshot;
+    if (snap?.path !== path) {
+      return false;
+    }
+    const generation = this.store.generation;
+    const names = new Set(folders.map(folderName));
+    for (const p of snap.problems) {
+      let found: string[];
+      try {
+        ({ folders: found } = await this.store.engine.call('solve.searchFolders', {
+          problem: p.id,
+        }));
+      } catch {
+        continue;
+      }
+      if (this.store.generation !== generation) {
+        return true;
+      }
+      if (found.some((f) => names.has(folderName(f)))) {
+        this.solver.showProblem(p.id);
+        return true;
+      }
+    }
+    this.solver.showSolver();
+    flash(
+      `No problem of ${baseName(path)} is the paused search's: the puzzle may have changed since it was paused`,
+      8000,
+    );
+    return true;
+  }
+
+  /**
+   * View ▸ Manage Save Files' Restore: a save backup (`file`, granted by
+   * readSaveBackup) opened in this window as the file it is of (`path`),
+   * with unsaved changes (document.open's `as` and `dirty`, as the rescue
+   * copy's Reopen); the window's own document asked about first, as Open
+   * asks, but when it is that same file with unsaved changes, with Save As…
+   * in Save's place: a Save would write the changes over the file the
+   * backup is to replace. Nothing is written until a save, which writes it
+   * over the file and backs up what the file was. `when` names the backup
+   * in the flash. True when it was opened.
+   */
+  async restoreBackup(file: string, path: string, when: string): Promise<boolean> {
+    const saveAs = this.store.snapshot?.path === path;
+    if (!this.ready() || !(await this.confirmDiscard('restore the backup', { saveAs }))) {
+      return false;
+    }
+    const name = baseName(path);
+    try {
+      await this.store.openRescue(file, path, name);
+    } catch (e) {
+      reportError(e, `Could not restore the backup of ${name}`);
+      return false;
+    }
+    // held by this window: read-only when another window owns the file
+    this.app.claimPath(path).catch(() => false);
+    this.app.addRecent(path);
+    flash(restoredText(name, when), 6000);
+    return true;
+  }
+
+  /**
+   * An `openCopy` command (Open as Copy of View ▸ Manage Save Files, in the
+   * window it opened): the backup's file as a new, untitled document named
+   * after its file and time, with nothing unsaved; asked about first as
+   * any open is.
+   */
+  async openCopy(file: string, name: string, time: number | null): Promise<void> {
+    if (!this.ready() || !(await this.confirmDiscard('open another puzzle'))) {
+      return;
+    }
+    await this.copyOpened(file, name, time);
+  }
+
+  /**
+   * A save backup's file opened as a new, untitled document named after its
+   * file and time (`copyName`), with nothing unsaved: an `openCopy` command,
+   * and a backup opened as a file (`load`: File ▸ Open, a drop, Open Recent,
+   * the system), which is never a document's own file.
+   */
+  private async copyOpened(file: string, name: string, time: number | null): Promise<void> {
+    const shown = copyName(name, time);
+    try {
+      await this.store.openUntitledCopy(file, shown);
+      flash(
+        `Opened a copy of a save backup of ${name === '' ? 'a file' : name}: Save As keeps it`,
+        6000,
+      );
+    } catch (e) {
+      reportError(e, 'Could not open the copy of the backup');
+    }
   }
 
   private async openDropped(f: File): Promise<void> {

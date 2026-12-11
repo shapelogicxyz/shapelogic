@@ -28,6 +28,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <initializer_list>
+#include <limits>
 #include <map>
 #include <memory>
 #include <optional>
@@ -72,12 +73,15 @@ GridType readGridType(const XmlElement& e) {
 
 /// The <images> of a puzzle: each <image> with its id, type and the file in
 /// base64. A picture whose bytes are not a PNG or JPEG of the stated type,
-/// or whose id comes twice, is left out (the shapes showing it lose it).
-void readImages(const XmlElement& e, std::vector<PuzzleImage>& images) {
+/// or whose id comes twice, is left out (the shapes showing it lose it,
+/// which the report counts: readPuzzleElement).
+void readImages(const XmlElement& e, std::vector<PuzzleImage>& images, LoadReport& report) {
+  dropUnknown(report, e, {}, {"image"});
   for (const XmlElement& c : e.children) {
     if (c.name != "image") {
       continue;
     }
+    dropUnknown(report, c, {"id", "type", "width", "height"});
     const std::string idText = c.attribute("id");
     const int id = atoiOf(idText);
     if (idText.empty() || id < 0) {
@@ -102,21 +106,112 @@ void readImages(const XmlElement& e, std::vector<PuzzleImage>& images) {
   }
 }
 
-Puzzle readPuzzleElement(const XmlElement& root) {
+}  // namespace
+
+namespace detail {
+
+HeldImages heldImages(const XmlElement& root) {
+  HeldImages held;
+  for (const XmlElement& c : root.children) {
+    if (c.name != "images") {
+      continue;
+    }
+    for (const XmlElement& im : c.children) {
+      const std::string idText = im.attribute("id");
+      if (im.name == "image" && !idText.empty() && atoiOf(idText) >= 0) {
+        held.push_back(atoiOf(idText));
+      }
+    }
+  }
+  return held;
+}
+
+bool holdsImage(const HeldImages& held, int id) {
+  return std::find(held.begin(), held.end(), id) != held.end();
+}
+
+}  // namespace detail
+
+namespace {
+
+/// The most bytes of a file's `version` a LoadReport keeps.
+constexpr std::size_t kMaxVersionText = 32;
+
+/// What the <puzzle>'s `version` says (decision 0062): "1" and "2" are the
+/// format's mark alone, X.Y.Z (or X.Y, or another single number) the
+/// release that wrote the file. What reads as 1 or 2 the original's way
+/// (atoi: "2 " or "2abc") is the mark too, so every file that opened before
+/// still does; anything else that is not a number is refused.
+void readVersion(const XmlElement& root, LoadReport& report) {
+  const std::string text = root.attribute("version");
+  if (text.empty()) {
+    error(root, "puzzle node must have a 'version' attribute");
+  }
+  report.version = text.substr(0, kMaxVersionText);
+  if (text == "1" || text == "2") {
+    return;
+  }
+  if (std::optional<Release> release = parseRelease(text)) {
+    report.release = release;
+    return;
+  }
+  const int mark = atoiOf(text);
+  if (mark != 1 && mark != 2) {
+    error(root, "the file's version is not a number: \"" + report.version + "\"");
+  }
+}
+
+/// The ShapeLogicMark bits of the file: the puzzle's attributes and
+/// children (its grid among them), its shapes' attributes, its problems'
+/// attributes and children.
+std::uint32_t fileMarks(const XmlElement& root) {
+  std::uint32_t marks = root.findAttribute("slideMarks") != nullptr ? kMarkSlideMarks : 0U;
+  for (const XmlElement& c : root.children) {
+    if (c.name == "gridType") {
+      const int type = atoiOf(c.attribute("type"));
+      if (type == static_cast<int>(GridKind::Hexagonal) ||
+          type == static_cast<int>(GridKind::Cairo)) {
+        marks |= kMarkNewGrid;
+      }
+    } else if (c.name == "tray") {
+      marks |= kMarkTray;
+    } else if (c.name == "images") {
+      marks |= kMarkImages;
+    } else if (c.name == "shapes") {
+      for (const XmlElement& v : c.children) {
+        if (v.name == "voxel") {
+          marks |= voxelMarks(v);
+        }
+      }
+    } else if (c.name == "problems") {
+      for (const XmlElement& p : c.children) {
+        if (p.name == "problem") {
+          marks |= problemMarks(p);
+        }
+      }
+    }
+  }
+  return marks;
+}
+
+FileOrigin originOf(const LoadReport& report) {
+  if (report.release) {
+    return report.reader && *report.release > *report.reader ? FileOrigin::Newer
+                                                             : FileOrigin::Current;
+  }
+  return report.marks != 0 ? FileOrigin::OlderShapeLogic : FileOrigin::BurrTools;
+}
+
+Puzzle readPuzzleElement(const XmlElement& root, LoadReport& report) {
   using A = PuzzleFileAccess;
 
   if (root.name != "puzzle") {
     error(root, "expected: START_TAGpuzzle");
   }
 
-  const std::string versionStr = root.attribute("version");
-  if (versionStr.empty()) {
-    error(root, "puzzle node must have a 'version' attribute");
-  }
-  const int version = atoiOf(versionStr);
-  if (version != 1 && version != 2) {
-    error(root, "can only load files of version 1 and 2");
-  }
+  readVersion(root, report);
+  report.marks = fileMarks(root);
+  report.origin = originOf(report);
 
   Puzzle puzzle;
   bool haveGrid = false;
@@ -129,6 +224,8 @@ Puzzle readPuzzleElement(const XmlElement& root) {
   bool startMarks = false;
   // the uids the file gives its shapes (0 for none), for giveShapeUids
   std::vector<std::uint64_t> shapeUids;
+  // the pictures the file holds, read or not: a shape's dropped is a loss
+  const HeldImages held = heldImages(root);
   Keeper keep(puzzle.preserved());
   keep.attributes(root, {"version", "slideMarks"});
 
@@ -138,6 +235,7 @@ Puzzle readPuzzleElement(const XmlElement& root) {
       if (haveGrid) {
         error(c, "only one gridtype can be defined, and it must be before the first shape");
       }
+      dropUnknown(report, c, {"type"});
       A::setGridType(puzzle, readGridType(c));
       haveGrid = true;
     } else if (c.name == "tray") {
@@ -145,14 +243,19 @@ Puzzle readPuzzleElement(const XmlElement& root) {
       std::optional<tilted::Tray> tray = A::tray(puzzle) ? std::nullopt : readTray(c);
       if (tray) {
         keep.known(kSlotTray);
+        dropUnknown(report, c,
+                    {"size", "width", "height", "over", "down", "allowance", "placement", "shiftX",
+                     "shiftY", "walls"});
         A::tray(puzzle) = std::move(tray);
       } else {
         keep.unknown(c);
       }
     } else if (c.name == "colors") {
       keep.known(kSlotColors);
+      dropUnknown(report, c, {}, {"color"});
       for (const XmlElement& col : c.children) {
         if (col.name == "color") {
+          dropUnknown(report, col, {"red", "green", "blue"});
           A::colors(puzzle).push_back(
               (asUnsigned(atoiOf(col.attribute("red"))) & 0xFF) |
               (asUnsigned(atoiOf(col.attribute("green"))) & 0xFF) << 8 |
@@ -161,31 +264,34 @@ Puzzle readPuzzleElement(const XmlElement& root) {
       }
     } else if (c.name == "images") {
       keep.known(kSlotImages);
-      readImages(c, A::images(puzzle));
+      readImages(c, A::images(puzzle), report);
     } else if (c.name == "shapes") {
       keep.known(kSlotShapes);
       // without a grid type, the grid is cubes
       haveGrid = true;
+      dropUnknown(report, c, {}, {"voxel"});
       for (const XmlElement& v : c.children) {
         if (v.name == "voxel") {
           startMarks = startMarks || v.findAttribute("start") != nullptr;
-          std::unique_ptr<Voxel> shape = readVoxel(v, puzzle.getGridType());
+          std::unique_ptr<Voxel> shape = readVoxel(v, puzzle.getGridType(), held, report);
           shapeUids.push_back(shape->getUid());
           puzzle.addShape(std::move(shape));
         }
       }
     } else if (c.name == "rodSets") {
       keep.known(kSlotRodSets);
-      readRodSets(c, puzzle);
+      readRodSets(c, puzzle, report);
     } else if (c.name == "problems") {
       keep.known(kSlotProblems);
+      dropUnknown(report, c, {}, {"problem"});
       for (const XmlElement& p : c.children) {
         if (p.name == "problem") {
-          (void)puzzle.appendProblem(readProblem(p, puzzle));
+          (void)puzzle.appendProblem(readProblem(p, puzzle, report));
         }
       }
     } else if (c.name == "comment") {
       keep.known(kSlotComment);
+      dropUnknown(report, c, {"popup"});
       if (c.findAttribute("popup") != nullptr) {
         puzzle.setCommentPopup(true);
       }
@@ -195,12 +301,18 @@ Puzzle readPuzzleElement(const XmlElement& root) {
     }
   }
 
-  // a shape loses a picture the file does not have, or one whose part
-  // shown misses it
-  auto present = [&puzzle](ShapeImages stack) {
-    std::erase_if(stack, [&puzzle](const ShapeImage& im) {
+  // a shape loses a picture the file does not have (a reference to
+  // nothing), and one the file holds that was refused or whose part shown
+  // misses it (a loss: a save writes neither)
+  auto present = [&puzzle, &report, &held](ShapeImages stack) {
+    std::erase_if(stack, [&puzzle, &report, &held](const ShapeImage& im) {
       const PuzzleImage* file = puzzle.findImage(im.id);
-      return file == nullptr || !overlapsPicture(im.src, file->width, file->height);
+      if (file != nullptr && overlapsPicture(im.src, file->width, file->height)) {
+        return false;
+      }
+      report.add(file != nullptr || holdsImage(held, im.id) ? RepairKind::PicturesLost
+                                                            : RepairKind::PicturesDropped);
+      return true;
     });
     return stack;
   };
@@ -213,22 +325,37 @@ Puzzle readPuzzleElement(const XmlElement& root) {
   }
 
   // only a cube-grid puzzle has a tilted tray
-  if (puzzle.getGridType().getType() != GridKind::Bricks) {
+  if (puzzle.getGridType().getType() != GridKind::Bricks && A::tray(puzzle)) {
     A::tray(puzzle).reset();
+    report.add(RepairKind::TrayOffGrid);
   }
   // a stacking puzzle has a board, even when its file has none
   if (puzzle.getGridType().getType() == GridKind::Stacking && puzzle.rodSetCount() == 0) {
     puzzle.addRodSet();
+    report.add(RepairKind::StackingBoard);
   }
   if (puzzle.getGridType().getType() == GridKind::Sliding && !problemMarks) {
     if (startMarks) {
-      sliding::adoptBoardMarks(puzzle);
+      const sliding::AdoptedMarks adopted = sliding::adoptBoardMarks(puzzle);
+      report.add(RepairKind::ShapeStarts, adopted.boards);
+      report.add(RepairKind::ShapeMarksDropped, adopted.dropped);
     } else {
-      sliding::convertLegacyStarts(puzzle);
+      const sliding::LegacyStarts converted = sliding::convertLegacyStarts(puzzle);
+      report.add(RepairKind::SlideColorStarts, converted.boards);
+      report.add(RepairKind::ShapeMarksDropped, converted.adopted.dropped);
     }
   }
-  giveUids(puzzle);
-  giveShapeUids(puzzle, shapeUids);
+  report.add(RepairKind::ProblemUids, giveUids(puzzle));
+  report.add(RepairKind::ShapeUids, giveShapeUids(puzzle, shapeUids));
+  // What marks a shape still carries are no file's: the writer writes a
+  // shape's none (an older model's goal map; a puzzle whose marks are its
+  // problems', or not sliding, has its shapes' cleared below).
+  for (unsigned int s = 0; s < puzzle.getNumberOfShapes(); s++) {
+    const Voxel& v = puzzle.getShape(s);
+    if (v.hasStartPieces() || v.hasGoalPieces()) {
+      report.add(RepairKind::ShapeMarksDropped);
+    }
+  }
   if (problemMarks || puzzle.getGridType().getType() != GridKind::Sliding) {
     // the marks are the problems': a shape carries none; and only the
     // sliding grid has marks at all (its grid classes alone move them as
@@ -256,9 +383,19 @@ std::unexpected<Error> unreadable(const std::exception& e) {
 
 }  // namespace
 
-Result<Puzzle> readPuzzle(const XmlElement& root) {
+Result<Puzzle> readPuzzle(const XmlElement& root, LoadReport* report) {
   try {
-    return readPuzzleElement(root);
+    // filled apart and given back only whole: a refused file leaves the
+    // caller's report as it was
+    LoadReport read;
+    if (report != nullptr) {
+      read.reader = report->reader;
+    }
+    Puzzle puzzle = readPuzzleElement(root, read);
+    if (report != nullptr) {
+      *report = std::move(read);
+    }
+    return puzzle;
   } catch (const ReadError& e) {
     return fail(Errc::ParseError, e.what());
   } catch (const std::exception& e) {
@@ -266,25 +403,25 @@ Result<Puzzle> readPuzzle(const XmlElement& root) {
   }
 }
 
-Result<Puzzle> parsePuzzle(std::string_view xml) {
+Result<Puzzle> parsePuzzle(std::string_view xml, LoadReport* report) {
   try {
     Result<XmlElement> root = parseXmlDocument(xml);
     if (!root) {
       return std::unexpected(root.error());
     }
-    return readPuzzle(*root);
+    return readPuzzle(*root, report);
   } catch (const std::exception& e) {
     return unreadable(e);
   }
 }
 
-Result<Puzzle> loadPuzzle(const std::filesystem::path& path) {
+Result<Puzzle> loadPuzzle(const std::filesystem::path& path, LoadReport* report) {
   try {
     Result<std::string> data = readMaybeGzipFile(path);
     if (!data) {
       return std::unexpected(data.error());
     }
-    Result<Puzzle> puzzle = parsePuzzle(*data);
+    Result<Puzzle> puzzle = parsePuzzle(*data, report);
     if (!puzzle) {
       return fail(puzzle.error().code, path.string() + ": " + puzzle.error().message);
     }
@@ -294,10 +431,109 @@ Result<Puzzle> loadPuzzle(const std::filesystem::path& path) {
   }
 }
 
+std::optional<Release> parseRelease(std::string_view text) {
+  Release out;
+  std::array<std::uint32_t*, 3> parts{&out.x, &out.y, &out.z};
+  std::size_t at = 0;
+  for (std::size_t i = 0; i < parts.size(); i++) {
+    std::size_t end = at;
+    while (end < text.size() && text[end] >= '0' && text[end] <= '9') {
+      end++;
+    }
+    // 9 digits at most: a part always fits, and no file's number is longer
+    if (end == at || end - at > 9) {
+      return std::nullopt;
+    }
+    std::uint32_t v = 0;
+    for (std::size_t k = at; k < end; k++) {
+      v = v * 10U + static_cast<std::uint32_t>(text[k] - '0');
+    }
+    *parts[i] = v;
+    if (end == text.size()) {
+      return out;
+    }
+    if (text[end] != '.') {
+      return std::nullopt;
+    }
+    at = end + 1;
+  }
+  return std::nullopt;
+}
+
+std::string_view fileVersionFor(std::string_view release) {
+  const std::optional<Release> r = parseRelease(release);
+  const bool whole = std::count(release.begin(), release.end(), '.') == 2;
+  return r && whole && *r != Release{} ? release : kFormatVersion;
+}
+
+LoadReport::LoadReport(std::string_view reader) {
+  if (const std::optional<Release> r = parseRelease(reader); r && *r != Release{}) {
+    this->reader = r;
+  }
+}
+
+void LoadReport::add(RepairKind kind, std::uint64_t count) {
+  if (count == 0) {
+    return;
+  }
+  auto at = std::find_if(repairs.begin(), repairs.end(),
+                         [kind](const Repair& r) { return r.kind >= kind; });
+  if (at == repairs.end() || at->kind != kind) {
+    at = repairs.insert(at, Repair{kind, 0});
+  }
+  constexpr std::uint64_t kMost = std::numeric_limits<std::uint32_t>::max();
+  at->count = static_cast<std::uint32_t>(std::min(kMost, at->count + count));
+}
+
+std::uint32_t LoadReport::count(RepairKind kind) const {
+  const auto at = std::find_if(repairs.begin(), repairs.end(),
+                               [kind](const Repair& r) { return r.kind == kind; });
+  return at != repairs.end() ? at->count : 0;
+}
+
+bool LoadReport::has(RepairClass cls) const {
+  return std::any_of(repairs.begin(), repairs.end(),
+                     [cls](const Repair& r) { return repairClass(r.kind) == cls; });
+}
+
+RepairClass repairClass(RepairKind kind) {
+  switch (kind) {
+    case RepairKind::SlideColorStarts:
+      return RepairClass::Conversion;
+    // (what the file holds and a save drops)
+    case RepairKind::ShapeMarksDropped:
+    case RepairKind::PicturesLost:
+    case RepairKind::TrayOffGrid:
+    case RepairKind::PendingDropped:
+    case RepairKind::GameDropped:
+    case RepairKind::OtherTiltsDropped:
+    case RepairKind::UnknownDropped:
+    case RepairKind::TrayDropped:
+    case RepairKind::SlideMarksLost:
+    case RepairKind::OtherTiltsCleared:
+      return RepairClass::Loss;
+    // (what was missing or broken; of what is dropped, only references to
+    // what the file does not have and items that hold nothing)
+    case RepairKind::ProblemUids:
+    case RepairKind::ShapeUids:
+    case RepairKind::ShapeStarts:
+    case RepairKind::PicturesDropped:
+    case RepairKind::StackingBoard:
+    case RepairKind::SecondsOnly:
+    case RepairKind::SlideTimesPadded:
+    case RepairKind::EmptyPendingDropped:
+    case RepairKind::ShapeRefsCleared:
+    case RepairKind::TrayRefit:
+    case RepairKind::BoardsMoved:
+      return RepairClass::Cleanup;
+  }
+  return RepairClass::Loss;
+}
+
 namespace detail {
 
-void writePuzzleAttributes(XmlWriter& xml, const Puzzle& puzzle) {
-  xml.newAttrib("version", "2");
+void writePuzzleAttributes(XmlWriter& xml, const Puzzle& puzzle, std::string_view version) {
+  xml.newAttrib("version", version);
   if (puzzle.getGridType().getType() == GridKind::Sliding) {
     // the starts and goals are the problems' (see readPuzzleElement)
     xml.newAttrib("slideMarks", "problem");
@@ -339,7 +575,7 @@ std::string writePuzzle(const Puzzle& puzzle, const PuzzleWrite& write) {
   XmlWriter xml;
 
   xml.newTag("puzzle");
-  writePuzzleAttributes(xml, puzzle);
+  writePuzzleAttributes(xml, puzzle, write.version);
 
   writeKept(xml, kept, kSlotGridType);
   writeGridType(xml, puzzle);
@@ -484,7 +720,9 @@ std::string notesText(const Puzzle& puzzle) {
 std::string restText(const Puzzle& puzzle) {
   XmlWriter xml;
   xml.newTag("puzzle");
-  writePuzzleAttributes(xml, puzzle);
+  // (the format's mark, whatever version a save writes: which release
+  // writes the file is no change of what it holds)
+  writePuzzleAttributes(xml, puzzle, kFormatVersion);
   writeGridType(xml, puzzle);
   // (the kept children, whatever their place among the known ones)
   for (const PreservedXml::Child& c : puzzle.preserved().children) {

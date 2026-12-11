@@ -248,7 +248,7 @@ Result<Document> Document::newTilted(tilted::Tray tray, DocumentSettings setting
   fillTrayBoard(puzzle->getShape(board), lay);
   const unsigned int problem = puzzle->addProblem();
   puzzle->getProblem(problem).setResultId(*puzzle, board);
-  Document d(std::move(puzzle), settings);
+  Document d(std::move(puzzle), std::move(settings));
   // (the base is the new puzzle: the list is what was added)
   d.origin_ = ChangeOrigin::New;
   return d;
@@ -297,7 +297,7 @@ Result<void> Document::refuseTiltedBoard(unsigned int shape, const char* why) co
   return {};
 }
 
-void Document::adoptTray() {
+bool Document::adoptTray() {
   const tilted::Tray& tray = trayOf(*puzzle_);
   const tilted::Layout lay = tilted::layout(tray);
   // every piece on the board's grid, before anything is changed
@@ -309,24 +309,36 @@ void Document::adoptTray() {
     }
     std::optional<TrayFit> fit = fitToTray(v, cellsMiddle(v), lay);
     if (!fit) {
-      puzzle_->setTray(std::nullopt);
-      openNotice_ = "A shape of this puzzle does not fit its tilted tray: it was opened as a "
-                    "Brick puzzle, without the tray.";
-      return;
+      return false;
     }
     fitted[i] = std::move(fit->shape);
   }
-  if (puzzle_->getNumberOfShapes() == 0) {
+  // (the open report counts the shapes made to agree: the board added or
+  // filled, each piece moved onto its grid)
+  bool board = puzzle_->getNumberOfShapes() == 0;
+  if (board) {
     (void)puzzle_->addShape(lay.sizeX, lay.sizeY, 1);
   }
   if (!isBoardOf(puzzle_->getShape(0), lay)) {
     fillTrayBoard(puzzle_->getShape(0), lay);
+    board = true;
   }
+  unsigned int refitted = board ? 1 : 0;
   for (unsigned int i = 1; i < puzzle_->getNumberOfShapes(); i++) {
     if (fitted[i]) {
       (void)puzzle_->replaceShape(i, std::move(fitted[i]));
+      refitted++;
     }
   }
+  openReport_.add(io::RepairKind::TrayRefit, refitted);
+  return true;
+}
+
+void Document::dropTray() {
+  puzzle_->setTray(std::nullopt);
+  openNotice_ = "A shape of this puzzle does not fit its tilted tray: it was opened as a "
+                "Brick puzzle, without the tray.";
+  openReport_.add(io::RepairKind::TrayDropped);
 }
 
 Result<void> TrayEdits::setTray(tilted::Tray tray) {

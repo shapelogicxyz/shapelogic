@@ -38,6 +38,15 @@ def without_uids(xml):
     """A saved file without its problems' uids (decision 0044): the
     original's files, and the fixtures, have none."""
     return re.sub(rb' uid="[0-9a-f]{16}"', b"", xml)
+
+
+def as_engine_writes(e, xml):
+    """A fixture's XML with the version the engine writes (decision 0062):
+    its release, or "2" for a build without one (0.0.0), where the fixture
+    has the format's mark "2"."""
+    release = e.call("engine.hello", {"protocol": 1})["version"]
+    version = b"2" if release == "0.0.0" else release.encode()
+    return xml.replace(b'<puzzle version="2"', b'<puzzle version="' + version + b'"', 1)
 TESTS = []
 
 
@@ -393,7 +402,10 @@ def document_files(e):
         fixture = pathlib.Path(tmp) / "Bermuda.xmpuzzle"
         shutil.copy(FIXTURES / "Bermuda.xmpuzzle", fixture)
         snap = e.call("document.open", {"path": str(fixture)})
-        check(snap["grid"] == "prisms" and len(snap["shapes"]) > 0 and not snap["dirty"], "opened")
+        check(snap["grid"] == "prisms" and len(snap["shapes"]) > 0, "opened")
+        # (a BurrTools file: unsaved until a save rewrites it, document_open_report)
+        check(snap["origin"] == "burrTools" and snap["dirty"] and not snap["canUndo"],
+              "a BurrTools file opens unsaved")
         check(snap["path"] == str(fixture), "its path")
         rev0 = snap["revision"]
 
@@ -469,8 +481,280 @@ def document_files(e):
         e.fails("document.open", {"path": str(copy), "as": ""}, "invalid_params")
         e.fails("document.open", {"path": str(copy), "as": 3}, "invalid_params")
 
+        # a save names the revision of the document it means: one opened
+        # since (an open sent while the caller made ready) is not written,
+        # over its own file or any (not_found), and nothing is written
+        one = e.call("document.open", {"path": str(path)})
+        check(e.call("document.save", {"revision": one["revision"]})["path"] == str(path),
+              "a save of the document of that revision")
+        saved_bytes, fixture_bytes = path.read_bytes(), fixture.read_bytes()
+        two = e.call("document.open", {"path": str(fixture)})
+        e.fails("document.save", {"revision": one["revision"]}, "not_found")
+        e.fails("document.save", {"revision": one["revision"], "path": str(path)}, "not_found")
+        e.fails("document.save", {"revision": two["revision"] + 1}, "not_found")
+        check(path.read_bytes() == saved_bytes and fixture.read_bytes() == fixture_bytes,
+              "a refused save writes nothing")
+        check(e.call("document.get")["dirty"], "and the document stays unsaved")
+        check(e.call("document.save", {"revision": two["revision"]})["path"] == str(fixture),
+              "its own revision saves it")
+
     e.fails("document.open", {"path": str(FIXTURES / "no such file.xmpuzzle")}, "io_error")
     e.fails("document.open", {"path": str(ROOT / "api" / "types.json")}, "parse_error")
+
+
+@test
+def document_open_report(e):
+    # what opening a file found (decision 0062, the FILE-REPAIRS plan's stage
+    # B): who wrote it, what opening it repaired, and whether the front end
+    # saves it at once; a call for each origin
+    release = e.call("engine.hello", {"protocol": 1})["version"]
+    fresh = e.call("document.new", {"grid": "bricks"})
+    check(fresh["origin"] == "current" and fresh["fileVersion"] is None and fresh["repairs"] == []
+          and fresh["saveOnOpen"] is False, f"a new puzzle has no open report: {fresh}")
+    e.call("shape.create", {"size": [2, 2, 2]})
+    e.call("problem.create")
+    saved = base64.b64decode(e.call("document.saveBytes")["data"])
+
+    def versioned(xml, version):
+        return re.sub(rb'<puzzle version="[^"]*"', b'<puzzle version="' + version.encode() + b'"', xml, count=1)
+
+    def b64(xml):
+        return base64.b64encode(xml).decode()
+
+    def kinds(snap):
+        return {r["kind"]: (r["cls"], r["count"]) for r in snap["repairs"]}
+
+    uids = {"problemUids": ("cleanup", 1), "shapeUids": ("cleanup", 1)}
+    with tempfile.TemporaryDirectory() as tmp:
+        clean = pathlib.Path(tmp) / "clean.xmpuzzle"
+        clean.write_bytes(versioned(saved, "1.0.0"))
+        bare = pathlib.Path(tmp) / "bare.xmpuzzle"
+        bare.write_bytes(without_uids(versioned(saved, "1.0.0")))
+
+        # current: a release no newer than the engine's; nothing to repair
+        snap = e.call("document.open", {"path": str(clean)})
+        check(snap["origin"] == "current" and snap["fileVersion"] == "1.0.0" and snap["repairs"] == []
+              and not snap["saveOnOpen"], f"a clean file: {snap}")
+        # without its uids: cleanups only, so saved at once
+        snap = e.call("document.open", {"path": str(bare)})
+        check(kinds(snap) == uids, f"the uids given: {snap['repairs']}")
+        check([r["text"] for r in snap["repairs"]] == ["1 problem given a uid", "1 shape given a uid"],
+              f"the words: {snap['repairs']}")
+        check(snap["saveOnOpen"] and not snap["dirty"], f"saved on open, not dirty: {snap}")
+        got = e.call("document.get")
+        check(got["saveOnOpen"] and got["repairs"] == snap["repairs"], "the snapshot says the same")
+        e.call("document.save")
+        got = e.call("document.get")
+        check(not got["saveOnOpen"] and got["repairs"] == snap["repairs"],
+              "after a save: nothing to save, the report kept")
+        check(e.call("document.open", {"path": str(bare)})["repairs"] == [], "the saved file needs nothing")
+
+        # a document that is not the file's own is never saved on open
+        bare.write_bytes(without_uids(versioned(saved, "1.0.0")))
+        for params in ({"as": str(clean)}, {"as": None}, {"dirty": True}):
+            snap = e.call("document.open", {"path": str(bare), **params})
+            check(kinds(snap) == uids and not snap["saveOnOpen"], f"not the file's own {params}: {snap}")
+        check(e.call("document.open", {"path": str(bare), "as": str(bare)})["saveOnOpen"], "as itself")
+        data = b64(bare.read_bytes())
+        check(not e.call("document.openBytes", {"data": data})["saveOnOpen"], "bytes without a path")
+        check(e.call("document.openBytes", {"data": data, "path": str(bare)})["saveOnOpen"], "bytes with a path")
+
+        # olderShapeLogic: the format's mark alone, with what only ShapeLogic
+        # writes (the problem's uid); without the shape's uid (v2.3 wrote
+        # none), a cleanup saved at once
+        older = versioned(saved, "2")
+        snap = e.call("document.openBytes", {"data": b64(older), "path": str(clean)})
+        check(snap["origin"] == "olderShapeLogic" and snap["fileVersion"] == "2" and snap["repairs"] == []
+              and not snap["saveOnOpen"], f"an older ShapeLogic's file: {snap}")
+        older = re.sub(rb'(<voxel [^>]*?) uid="[0-9a-f]{16}"', rb"\1", older)
+        snap = e.call("document.openBytes", {"data": b64(older), "path": str(clean)})
+        check(snap["origin"] == "olderShapeLogic" and kinds(snap) == {"shapeUids": ("cleanup", 1)}
+              and snap["saveOnOpen"], f"an older ShapeLogic's file without its shape's uid: {snap}")
+
+        # newer: a later release (none is later for a build without one),
+        # never saved on open
+        snap = e.call("document.openBytes", {"data": b64(without_uids(versioned(saved, "9.0.0"))),
+                                             "path": str(clean)})
+        newer = release != "0.0.0"
+        check(snap["origin"] == ("newer" if newer else "current") and snap["fileVersion"] == "9.0.0"
+              and kinds(snap) == uids and snap["saveOnOpen"] is not newer, f"a newer file: {snap}")
+
+        # a loss: data this version does not know, not saved on open
+        unknown = versioned(saved, "1.0.0").replace(b"<colors/>", b"<colors><tint/></colors>", 1)
+        snap = e.call("document.openBytes", {"data": b64(unknown), "path": str(clean)})
+        check(kinds(snap) == {"unknownDropped": ("loss", 1)} and not snap["saveOnOpen"], f"a loss: {snap}")
+        check(snap["repairs"][0]["text"].endswith("(Save removes it from the file)"), f"its words: {snap}")
+
+        # The unsaved mark (stage C): a loss leaves the document dirty from
+        # the open on, and document.changes lists it (kind opened, by the
+        # repair's words) until a save; no undo clears it.
+        def opened_entries():
+            return [(c["severity"], c["subject"], c["text"])
+                    for c in e.call("document.changes")["entries"] if c["kind"] == "opened"]
+
+        lossy = pathlib.Path(tmp) / "lossy.xmpuzzle"
+        lossy.write_bytes(unknown)
+        snap = e.call("document.open", {"path": str(lossy)})
+        told = [("removed", "File", snap["repairs"][0]["text"])]
+        check(snap["dirty"] and not snap["canUndo"], f"a loss: dirty at once: {snap}")
+        changes = e.call("document.changes")
+        check(changes["dirty"] and not changes["sameAsSaved"] and changes["origin"] == "opened"
+              and opened_entries() == told and len(changes["entries"]) == 1, f"and listed: {changes}")
+        e.call("document.setNotes", {"text": "edited"})
+        e.call("edit.undo")
+        check(e.call("document.get")["dirty"] and opened_entries() == told, "an undo does not clear it")
+        # a rescue copy carries it in its base; without the base the copy is
+        # unsaved all the same
+        rev = e.call("document.get")["revision"]
+        copy = pathlib.Path(tmp) / "__rescue.xmpuzzle"
+        base = e.call("document.saveRescue", {"path": str(copy), "revision": rev})["base"]
+        back = e.call("document.open", {"path": str(copy), "as": str(lossy), "dirty": True, "base": base})
+        check(back["dirty"] and opened_entries() == told, "a rescue copy keeps it")
+        check(e.call("document.changes")["origin"] == "rescued", "by the base it carried")
+        check(e.call("document.open", {"path": str(copy), "as": str(lossy), "dirty": True})["dirty"]
+              and opened_entries() == [], "without its base: unsaved, the loss not known")
+        # a save clears both, and the file it wrote opens clean
+        e.call("document.open", {"path": str(lossy)})
+        e.call("document.save")
+        check(not e.call("document.get")["dirty"] and e.call("document.changes")["entries"] == [],
+              "a save clears the mark and the list")
+        snap = e.call("document.open", {"path": str(lossy)})
+        check(not snap["dirty"] and snap["repairs"] == [], f"the saved file opens clean: {snap}")
+        # a document that stands for no file is not unsaved by it; one that
+        # stands for another file is
+        snap = e.call("document.openBytes", {"data": b64(unknown)})
+        check(not snap["dirty"] and kinds(snap) == {"unknownDropped": ("loss", 1)}
+              and e.call("document.changes")["entries"] == [], f"bytes without a path: {snap}")
+        lossy.write_bytes(unknown)
+        snap = e.call("document.open", {"path": str(lossy), "as": None})
+        check(not snap["dirty"] and e.call("document.changes")["entries"] == [], f"as none: {snap}")
+        snap = e.call("document.open", {"path": str(lossy), "as": str(clean)})
+        check(snap["dirty"] and opened_entries() == told, f"as another file: {snap}")
+        # cleanups alone leave no mark
+        bare.write_bytes(without_uids(versioned(saved, "1.0.0")))
+        snap = e.call("document.open", {"path": str(bare)})
+        check(not snap["dirty"] and e.call("document.changes")["entries"] == [], f"cleanups: {snap}")
+
+        # burrTools: no release and no mark; a conversion (cell colors made
+        # start marks), never saved on open
+        fixture = FIXTURES / "sliding" / "slide_variable_crossed.xmpuzzle"
+        snap = e.call("document.openBytes", {"data": b64(fixture.read_bytes()), "path": str(clean)})
+        check(snap["origin"] == "burrTools" and snap["fileVersion"] == "2" and not snap["saveOnOpen"],
+              f"a BurrTools file: {snap}")
+        check(kinds(snap).get("slideColorStarts") == ("conversion", 1), f"its conversion: {snap['repairs']}")
+        # unsaved at once: a save rewrites the file in ShapeLogic's format
+        # (the list says so, and tells the conversion)
+        burr = [("edit", "File", "From BurrTools (or ShapeLogic before 2.1): Save rewrites the file "
+                 "in ShapeLogic’s format")]
+        conversion = [("edit", "File", r["text"]) for r in snap["repairs"] if r["cls"] == "conversion"]
+        check(snap["dirty"] and opened_entries() == burr + conversion,
+              f"a BurrTools file is unsaved and listed: {e.call('document.changes')}")
+        check(not e.call("document.openBytes", {"data": b64(fixture.read_bytes())})["dirty"],
+              "but not as bytes that stand for no file (an example)")
+        plain = pathlib.Path(tmp) / "plain.xmpuzzle"
+        shutil.copy(FIXTURES / "PelikanBurr.xmpuzzle", plain)
+        snap = e.call("document.open", {"path": str(plain)})
+        check(snap["origin"] == "burrTools" and snap["dirty"] and opened_entries() == burr,
+              f"a BurrTools file by its path: {snap['repairs']}")
+        e.call("document.save")
+        check(not e.call("document.get")["dirty"] and opened_entries() == [], "saved: clean")
+        snap = e.call("document.open", {"path": str(plain)})
+        check(snap["origin"] != "burrTools" and not snap["dirty"], f"and ShapeLogic's from then on: {snap}")
+
+        # a tilted tray a shape does not fit: the notice as before, and the loss
+        tray = b'<tray size="4" over="1" down="0" allowance="0" placement="best" shiftX="0" shiftY="0"/>'
+        thick = (b'<?xml version="1.0"?>\n<puzzle version="1.0.0"><gridType type="0"/>' + tray
+                 + b'<colors/><shapes><voxel x="1" y="1" z="1" type="0">#</voxel>'
+                 b'<voxel x="1" y="1" z="2" type="0">##</voxel></shapes><problems/><comment/></puzzle>')
+        snap = e.call("document.openBytes", {"data": b64(thick), "path": str(clean)})
+        check(snap["tray"] is None and "tilted tray" in snap.get("notice", ""), f"the notice: {snap}")
+        check(kinds(snap) == {"shapeUids": ("cleanup", 2), "trayDropped": ("loss", 1)}
+              and not snap["saveOnOpen"], f"the tray dropped: {snap['repairs']}")
+        # the base is the file's, tray and all: the list tells the tray twice,
+        # why it went and that it is gone
+        lines = [f'{c["subject"]}: {c["text"]}' for c in e.call("document.changes")["entries"]]
+        check(snap["dirty"] and lines == [
+            "File: Opened without its tray: a shape does not fit it (Save removes the tray from the file)",
+            "Tray: removed"], f"the tray dropped is unsaved and listed: {lines}")
+        check("notice" not in e.call("document.get"), "the notice only in the open's reply")
+
+
+@test
+def document_first_save(e):
+    # what the first save over a file asks before it writes (the
+    # FILE-REPAIRS audit's findings 5 and 6): held by the engine, in every
+    # snapshot; kept by a grid conversion and a rescue copy, cleared by a
+    # save and by a document that stands for no file
+    release = e.call("engine.hello", {"protocol": 1})["version"]
+    check(e.call("document.new", {"grid": "bricks"})["firstSave"] is None, "a new puzzle asks nothing")
+    with tempfile.TemporaryDirectory() as tmp:
+        burr = pathlib.Path(tmp) / "burr.xmpuzzle"
+        shutil.copy(FIXTURES / "PelikanBurr.xmpuzzle", burr)
+        snap = e.call("document.open", {"path": str(burr)})
+        check(snap["origin"] == "burrTools" and snap["firstSave"] == "burrTools", f"a BurrTools file: {snap}")
+        check(e.call("document.get")["firstSave"] == "burrTools", "in every snapshot")
+        check(e.call("document.open", {"path": str(burr), "as": None})["firstSave"] is None,
+              "a document that stands for no file asks nothing")
+        check(e.call("document.open", {"path": str(burr), "as": str(burr) + ".other"})["firstSave"]
+              == "burrTools", "one that stands for another file (Restore) asks")
+
+        # kept by a grid conversion, whose Save writes over the file it was read from
+        e.call("document.open", {"path": str(burr)})
+        conv = e.call("document.convertGrid", {"grid": "rhombic"})
+        check(conv["origin"] == "current" and conv["path"] == str(burr) and conv["firstSave"] == "burrTools",
+              f"a conversion keeps it: {conv}")
+
+        # a rescue copy carries it: in its base, and in the reply for its
+        # record, which document.open takes back when there is no base
+        copy = pathlib.Path(tmp) / "__rescue.xmpuzzle"
+        written = e.call("document.saveRescue", {"path": str(copy), "revision": conv["revision"]})
+        check(written["firstSave"] == "burrTools" and written["base"], f"the copy's reply: {written['firstSave']}")
+        back = e.call("document.open", {"path": str(copy), "as": str(burr), "dirty": True,
+                                        "base": written["base"]})
+        check(back["origin"] == "current" and back["firstSave"] == "burrTools", "by its base")
+        back = e.call("document.open", {"path": str(copy), "as": str(burr), "dirty": True})
+        check(back["firstSave"] is None, "neither base nor record: not known")
+        back = e.call("document.open", {"path": str(copy), "as": str(burr), "dirty": True,
+                                        "firstSave": "burrTools"})
+        check(back["firstSave"] == "burrTools", "by its record")
+        data = base64.b64encode(copy.read_bytes()).decode()
+        check(e.call("document.openBytes", {"data": data, "path": str(burr), "dirty": True,
+                                            "firstSave": "newer"})["firstSave"] == "newer",
+              "openBytes takes it too")
+        e.fails("document.open", {"path": str(copy), "firstSave": "burrTools"}, "invalid_params")
+        e.fails("document.open", {"path": str(copy), "dirty": True, "firstSave": "none"}, "invalid_params")
+        e.fails("document.openBytes", {"data": data, "firstSave": "newer"}, "invalid_params")
+
+        # a base past its longest (a shape's name of 1 MiB) is none: the reply
+        # still carries the question
+        big = pathlib.Path(tmp) / "big.xmpuzzle"
+        big.write_text('<?xml version="1.0"?>\n<puzzle version="2"><gridType type="0"/><colors/><shapes>'
+                       '<voxel x="1" y="1" z="1" type="0" name="' + "x" * (1 << 20) + '">#</voxel>'
+                       '</shapes><problems/><comment/></puzzle>')
+        snap = e.call("document.open", {"path": str(big)})
+        written = e.call("document.saveRescue", {"path": str(copy), "revision": snap["revision"]})
+        check(written["base"] == "" and written["firstSave"] == "burrTools",
+              f"no base, the question kept: {written['firstSave']}")
+
+        # a newer version's file asks, and so does its rescue copy (a build
+        # without a release tells no file newer)
+        newer = pathlib.Path(tmp) / "newer.xmpuzzle"
+        newer.write_text('<?xml version="1.0"?>\n<puzzle version="9.0.0"><gridType type="0"/><colors/>'
+                         '<shapes/><problems/><comment/></puzzle>')
+        snap = e.call("document.open", {"path": str(newer)})
+        want = "newer" if release != "0.0.0" else None
+        check(snap["firstSave"] == want, f"a newer file: {snap['firstSave']}")
+        written = e.call("document.saveRescue", {"path": str(copy), "revision": snap["revision"]})
+        check(written["firstSave"] == want, "its copy's reply")
+        back = e.call("document.open", {"path": str(copy), "as": str(newer), "dirty": True,
+                                        "base": written["base"]})
+        check(back["firstSave"] == want, f"its copy reopened: {back['firstSave']}")
+
+        # a save clears it, and the file it wrote asks nothing
+        e.call("document.open", {"path": str(burr)})
+        e.call("document.save")
+        check(e.call("document.get")["firstSave"] is None, "saved: nothing to ask")
+        check(e.call("document.open", {"path": str(burr)})["firstSave"] is None, "nor its file")
 
 
 @test
@@ -2932,7 +3216,7 @@ def stacking_rod_sets_discs_and_stacks(e):
     check(detail["rodSet"] == board and detail["result"] is None, f"the problem's board {detail}")
     hanoi = FIXTURES / "test_stacking_hanoi.xmpuzzle"
     check(without_uids(base64.b64decode(e.call("document.saveBytes")["data"]))
-          == read_puzzle_bytes(hanoi), "Hanoi built through the commands is the fixture")
+          == as_engine_writes(e, read_puzzle_bytes(hanoi)), "Hanoi built through the commands is the fixture")
     check(detail["stacks"]["start"] == [[{"shape": d, "instance": 0} for d in discs], [], []],
           f"the start {detail['stacks']['start']}")
 
@@ -3453,7 +3737,7 @@ def imports_exports_conversions(e):
     """Other programs' files imported (deferred part 6): each the puzzle the original's import
     saved, a new untitled document with unsaved changes."""
     for name, fmt in (("pieces.puz", "puzzleSolver3D"), ("plate.scad", "puzzlecad")):
-        recorded = read_puzzle_bytes(IMPORTED / (name.replace(".", "_") + ".xmpuzzle"))
+        recorded = as_engine_writes(e, read_puzzle_bytes(IMPORTED / (name.replace(".", "_") + ".xmpuzzle")))
         snap = e.call("document.import", {"format": fmt, "path": str(IMPORTS / name)})
         check(snap["grid"] == "bricks" and snap["path"] is None and snap["dirty"], f"{name} imported {snap}")
         check(not snap["canUndo"], "nothing to undo")
@@ -3519,7 +3803,8 @@ def imports_exports_conversions(e):
             check(snap["path"] == str(copy), "the path kept, as the original kept its file name")
             check([x["name"] for x in snap["shapes"]] == [x["name"] for x in before["shapes"]], "the names")
             check(without_uids(base64.b64decode(e.call("document.saveBytes")["data"]))
-                  == read_puzzle_bytes(IMPORTED / f"CubeInCage.{name}.xmpuzzle"), f"{grid} as the original's")
+                  == as_engine_writes(e, read_puzzle_bytes(IMPORTED / f"CubeInCage.{name}.xmpuzzle")),
+                  f"{grid} as the original's")
         e.call("document.save")
         check(e.call("document.open", {"path": str(copy)})["grid"] == "tetraOcta", "saved over its file")
     e.fails("document.convertGrid", {"grid": "prisms"}, "unsupported")

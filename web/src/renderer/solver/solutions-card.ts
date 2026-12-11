@@ -473,7 +473,7 @@ export class SolutionsCard {
     // unless its saved search is gone
     if (ws.sliding && (s === 'paused' || (s === 'idle' && p?.state === 'solving'))) {
       if (ws.continueStartsOver) {
-        return '<b>Search paused, its saved search gone</b>Press <b style="display:inline">Solve</b> to search again from the beginning; solutions appear here as they are found.';
+        return '<b>Search aborted</b>Its previous search progress was deleted, or is not in this computer’s cache folder. Press <b style="display:inline">Solve</b> to search again from the beginning; solutions appear here as they are found.';
       }
       return '<b>Search paused</b>Press <b style="display:inline">Continue</b> to carry the search on; solutions appear here as they are found.';
     }

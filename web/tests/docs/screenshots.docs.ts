@@ -15,6 +15,7 @@ import type { Page } from '@playwright/test';
 import {
   BUILT,
   command,
+  continueDropped,
   docOf,
   ENGINE,
   engineCall,
@@ -150,6 +151,8 @@ test('the tilted other tilts screenshot', async () => {
     const problem = (await docOf(page)).problems[1]?.id ?? '';
     await page.click(`#slvProbs .row[data-id="${problem}"]`);
     await engineCall(page, 'tray.set', { tray: { over: 2, down: 1 } });
+    // the tray's change drops both problems' solutions: the notice says so
+    await continueDropped(page);
     await settle(page);
     await runButton(page, 'start');
     await runEnded(page, 'finished');

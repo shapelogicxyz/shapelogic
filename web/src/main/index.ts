@@ -46,12 +46,13 @@
 // cache folder, cache-folder.ts: by default `sliding` and `panex` in the
 // system's application data folder for ShapeLogic)
 // on every engine before the page may call it, and again on every engine
-// when Settings ▸ General changes the cache folder; exports written only
-// where the dialog said (ipc/files.ts).
+// when Settings ▸ General changes the cache folder; a call that would write
+// into the save backups' folder refused too (save-backups.ts); exports
+// written only where the dialog said (ipc/files.ts).
 //
 // For the e2e tests: SHAPELOGIC_USER_DATA puts the app's data (the store,
-// the default cache folder's saved searches, the rescue copy) in a
-// directory of the test's own; with SHAPELOGIC_CALL_LOG set every call the
+// the default cache folder's saved searches, the rescue copy, the save
+// backups) in a directory of the test's own; with SHAPELOGIC_CALL_LOG set every call the
 // renderer makes is written to that file with how it ended
 // (a JSON line: method, errc), so the tests can check that the UI never
 // asked for what the engine refused; SHAPELOGIC_AUTOSAVE_SECONDS shortens the
@@ -155,6 +156,7 @@ import { PathGrants, settingsRefusal } from './path-grants.ts';
 import { PathOwners } from './path-owners.ts';
 import { RELOADS_MAX, RendererWatch } from './renderer-watch.ts';
 import { RescueSlots } from './rescue.ts';
+import { SaveBackups } from './save-backups.ts';
 import {
   allowedRequest,
   APP_SCHEME,
@@ -284,6 +286,8 @@ function setLogDebug(on: boolean): void {
 let cache: CacheFolderManager<WebContents>;
 let offload: OffloadFolderManager;
 let rescue: RescueSlots<number>;
+/** The save backups (save-backups.ts), in the app's data directory beside the rescue copies. */
+let backups: SaveBackups;
 /**
  * The windows' closes and the quit (window-closes.ts): a quit asks the
  * windows to close one after the other, the focused first; a Cancel ends it.
@@ -467,10 +471,21 @@ const query: Record<string, string> = {
   ...(env.longSearchAfter !== undefined ? { longSearchAfter: env.longSearchAfter } : {}),
 };
 
-function send(w: WindowState, command: AppCommand): void {
+function send(w: WindowState, given: AppCommand): void {
+  // a save backup is never a document's own file: opened as a file (Open
+  // Recent, the system, the command line), it opens as an untitled copy,
+  // as Manage Save Files' Open as Copy (save-backups.ts)
+  let command = given;
+  if (given.cmd === 'openPath') {
+    const copy = backups.copyOf(given.path);
+    if (copy !== null) {
+      command = { cmd: 'openCopy', path: given.path, ...copy };
+    }
+  }
   if (!w.win.isDestroyed() && !w.win.webContents.isDestroyed()) {
-    if (command.cmd === 'openPath') {
-      // a file the menus or the system opened with the app
+    if (command.cmd === 'openPath' || command.cmd === 'openCopy') {
+      // a file the menus or the system opened with the app, or a save
+      // backup opened as a copy (named here, never by a renderer)
       paths.grant(w.win.webContents, command.path);
     }
     post(w.win.webContents, 'sl:command', command);
@@ -939,7 +954,8 @@ function createWindow(first?: AppCommand): void {
       (method, params) =>
         paths.refusal(contents, method, params) ??
         settingsRefusal(method, params) ??
-        owners.refusal(id, method, params),
+        owners.refusal(id, method, params) ??
+        backups.writeRefusal(method, params),
     );
   servers.set(id, serve());
   contents.on('did-start-navigation', (details) => {
@@ -1327,6 +1343,7 @@ void app.whenReady().then(async () => {
     `ShapeLogic ${VERSION} (${process.platform} ${process.arch}${app.isPackaged ? '' : ', development'}${logDebug ? ', debug logging on' : ''}); the log is ${appLog.file}`,
   );
   rescue = new RescueSlots<number>(app.getPath('userData'));
+  backups = new SaveBackups(app.getPath('userData'), VERSION);
   cache = new CacheFolderManager<WebContents>({
     defaults: cacheDefaults(),
     stored: () => store.cacheRoot,
@@ -1394,6 +1411,8 @@ void app.whenReady().then(async () => {
       return sweepOther(cache.folders);
     })
     .catch(() => undefined);
+  // the save backups 90 days old go, unasked (a save meanwhile waits for it)
+  void backups.sweep().catch(() => undefined);
   pendingOpen.push(...argFiles());
   // the page and its files, from the renderer's directory and nowhere else
   protocol.handle(APP_SCHEME, (request) => {
@@ -1436,6 +1455,7 @@ void app.whenReady().then(async () => {
     cache,
     offload,
     cacheLinks: new CacheLinks(app.getPath('userData')),
+    backups,
     log: appLog,
     background: env.background === true,
     prefsChanged: (prefs) => {
@@ -1452,6 +1472,10 @@ void app.whenReady().then(async () => {
     },
     newWindow: () => {
       createWindow();
+    },
+    openCopyWindow: (file, name, time) => {
+      // its first command, once loaded, is handed the file (send)
+      createWindow({ cmd: 'openCopy', path: file, name, time });
     },
     others: (sender) =>
       [...windows.values()]
