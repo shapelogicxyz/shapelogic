@@ -1,10 +1,21 @@
-# Plan: keeping a move's work through a pause (draft, not scheduled)
+# Plan: keeping a move's work through a pause
 
-**Not scheduled (2026-12-08).** The user will discuss new plans in a
-separate chat; this plan is a draft to clean up then, and nothing of it is
-built now. The one exception, the fix for a pause on a move's last block
-(this plan's former A.1), moved to docs/PLAN_FINISHED/SLIDE-RESUME-PAUSE-PLAN.md,
-step 1.5.
+**Chosen (2026-12-11): build every group, D included** (open point 1),
+**and group F**, added at the user's request the same day: a running
+search's line in the Cache and Autosave Files window from Solve on, its
+size kept current, Delete aborting that solve.
+A.2 is dropped (open point 3: group D keeps the expansion through a pause
+in the visited wait, so no pause has to wait for that merge). Close Now,
+quit and an OS shutdown ask while the move's work is written (D.7, open
+point 5); dropping the half-built move is offered where it matters (D.6,
+open point 6). Nothing is built yet. The fix for a pause on a move's last
+block (this plan's former A.1) is
+docs/PLAN_FINISHED/SLIDE-RESUME-PAUSE-PLAN.md's step 1.5, merged.
+
+**Line numbers.** "What the code does" was read on main at 2330008; main
+has moved since (47f6484 on 2026-12-11, after SLIDE-RESUME-PAUSE-PLAN and
+FILE-REPAIRS merged). Each stage checks the lines it relies on before it
+builds on them.
 
 ## Context
 
@@ -41,9 +52,11 @@ step X, in the same run.
 | 0b.1 | The worktree and branch from main | Opus 5.5, low | Git commands; nothing to decide. |
 | 0b.2 | The builds there | Opus 5.5, low (the agent of 0b.1) | `just build`, `just build release`, `just app-install`. |
 | M.1 | Measure the visited merge's wait and the level's merges deep in a search | Opus 5.5, medium | Runs one at a time and a write-up; decides how long group A's pause waits. |
-| A.2 | A pause in the visited wait lets the visited merge finish, and the move completes | Opus 5.5, xhigh | Reverses cleanup item 18.4's choice for one phase only; pickup must stay stoppable. |
+| ~~A.2~~ | ~~A pause in the visited wait lets the visited merge finish~~ Dropped 2026-12-11: group D keeps the expansion through such a pause | — | Open point 3. |
 | A.3 | The cut move's time carried into the moves' times | Opus 5.5, medium | One saved field on the problem and the file; the forecast reads it. |
-| Audit A | Group A | Opus 5.5, a fresh agent, high | Tries to lose a finished expansion, or make a pause wait where the plan says it does not. |
+| F.1 | Engine: `solve.searchFolders` names a running solve's folders from its start, saved or not, and says which are in use | Opus 5.5, high | An API change by api/README.md; the folders of a switch's source and the offload folders counted as in use. |
+| F.2 | The running search in the Cache and Autosave Files window from Solve on, its size updated as it runs; Delete aborts that solve | Opus 5.5, xhigh | Several windows (the solve may run in another), an abort asked of another window's engine, a list refreshed under the user's selection. |
+| Audit A | Groups A and F | Opus 5.5, a fresh agent, high | Tries to make the cut move's time count twice, delete a running search without aborting it, abort the wrong solve, or leave a deleted search's solve running. |
 
 (The former A.1, the last-block fix, is SLIDE-RESUME-PAUSE-PLAN's step 1.5.)
 | P.1 | Picking up after Continue runs beside the first expansion | Fable 5.2, high | The level waiting for the visited sets handed back as `pending`; several missing levels from older saves; the visited sets must be the same. |
@@ -55,8 +68,8 @@ step X, in the same run.
 | D.4 | Resume from the checkpoint | Fable 5.2, xhigh | The remaining blocks expanded, the saved runs added to the merges, the counts and the goal check right. |
 | D.5 | When the checkpoint is dropped | Fable 5.2, xhigh (the agent of D.4) | Every switch and conversion at resume (relaxed, window, Free Disk, ranked keys, `convertOlder`), a changed level file, an older build. |
 | D.6 | Disk: the budget counts the runs kept; the save falls back on a full disk | Opus 5.5, xhigh | The stop's save relies today on the move's files being gone; the disk checks run only between levels. |
-| D.7 | Close Now and the OS shutdown: the flush within the engine's grace | Opus 5.5, high | The host kills the engine 10 s after asking it to stop; Close at End of Move needs nothing. |
-| D.8 | Engine and app: what a pause keeps, told | Opus 5.5, high | `slideMove.lostMs` falls to what is truly lost; the words of the Pause and close questions follow. |
+| D.7 | Close Now, quit and the OS shutdown: the Saving dialog (countdown, Continue to Wait, Drop This Move and Quit Now), the host's grace held while the engine reports progress | Opus 5.5, xhigh | Timers in two processes, the OS's own limits on a delayed shutdown (three platforms), a window that must still close when the engine hangs. |
+| D.8 | Engine and app: what a pause keeps, told; the half-built move in the Cache and Autosave Files window and at Continue | Opus 5.5, high | `slideMove.lostMs` falls to what is truly lost; the words of the Pause and close questions follow; the Continue questions gain the drop where it matters. |
 | Audit D | Groups C and D | Fable 5.2, a fresh agent, xhigh | Tries to lose or repeat a block, break a saved search, fill the disk, and make an older build misread a folder. |
 | E.1 | Decision record, ARCHITECTURE.md, the guide | Opus 5.5, medium | Writing from what the stages recorded. |
 
@@ -197,8 +210,8 @@ nothing overall).
 
 1. Work only in the worktree stage 0b makes,
    `/Users/colin/git/shapelogic/feature_slide-pause-keep-work` (branch
-   `feature/slide-pause-keep-work`), made from main once
-   SLIDE-RESUME-PAUSE-PLAN's stages 1 to 3 are merged; never in the main
+   `feature/slide-pause-keep-work`), made from main (SLIDE-RESUME-PAUSE-PLAN
+   is merged, 02e2fa4, 2026-12-10); never in the main
    checkout. Never read or write outside `/Users/colin/git/shapelogic/`
    and the agent's scratchpad.
 2. No test writes in the user's cache folder: every engine or CLI run sets
@@ -232,14 +245,14 @@ nothing overall).
 
 ## Status
 
-Draft, not scheduled (2026-12-08): the user will discuss it in a separate
-chat; nothing chosen yet (open point 1).
+Every group chosen (2026-12-11); A.2 dropped; nothing built yet.
 
-- [x] Stage 0: this plan (draft, 2026-12-08)
+- [x] Stage 0: this plan (draft, 2026-12-08; the user's answers, 2026-12-11)
 - [ ] Stage 0b: the worktree — Opus 5.5, low
 - [ ] Stage M: the visited merge measured — Opus 5.5, medium
-- [ ] Group A: cheap wins (A.2, A.3; A.1 moved to SLIDE-RESUME-PAUSE-PLAN step 1.5) — Opus 5.5, xhigh (A.2), medium (A.3)
-- [ ] Audit A — Opus 5.5, a fresh agent, high
+- [ ] Group A: A.3 only (A.1 moved to SLIDE-RESUME-PAUSE-PLAN step 1.5; A.2 dropped) — Opus 5.5, medium
+- [ ] Group F: the running search in the Cache and Autosave Files window (F.1, F.2; asked 2026-12-11) — Opus 5.5, high (F.1), xhigh (F.2)
+- [ ] Audit A: groups A and F — Opus 5.5, a fresh agent, high
 - [ ] Group P: picking up beside the first expansion — Fable 5.2, high
 - [ ] Group C: a checkpoint per part — Opus 5.5, high
 - [ ] Group D: a checkpoint inside the expansion (D.1 to D.8) — Fable 5.2 xhigh/high (D.2 to D.5), Opus 5.5 (D.1, D.6 to D.8)
@@ -249,13 +262,15 @@ chat; nothing chosen yet (open point 1).
 ## Order
 
 ```
-0b ──> M ──> A ──> Audit A ──┬──> P
-                             ├──> C ──┐
-                             └──> D.1 ──> D.2 ──> D.3 ──> D.4, D.5 ──> D.6 ──> D.7 ──> D.8 ──> Audit D ──> E
+0b ──> M ──> A ──> F ──> Audit A ──> P ──> C ──> D.1 ──> D.2 ──> D.3 ──> D.4, D.5 ──> D.6 ──> D.7 ──> D.8 ──> Audit D ──> E
 ```
 
-- M before A.2: how long a pause may wait decides whether A.2 is worth
-  it as written, or needs the app to offer Pause Now during the wait.
+- One worktree, so the groups run one after the other in this order.
+- M first: its numbers (the visited merge, the flush's time) feed D.2's
+  and D.7's estimates and the Saving dialog's countdown.
+- F needs nothing of the other groups and comes early, so D.8's line for
+  the half-built move is added to a list that already shows running
+  searches.
 - The former A.1 is built by SLIDE-RESUME-PAUSE-PLAN (step 1.5) before
   this plan starts.
 - P, C and D are independent of each other; C and D share the state of
@@ -288,7 +303,14 @@ in the visited wait would wait at the user's depth, by extrapolation.
 
 (A.1, the last-block fix, moved to SLIDE-RESUME-PAUSE-PLAN's step 1.5.)
 
-**A.2 The visited wait finishes on a pause (Opus 5.5, xhigh).**
+**A.2: dropped (2026-12-11).** The user's answer (open point 3) left the
+choice to Claude. With group D a pause in the visited wait keeps the
+finished expansion (D.3's sidecar says the visited merge did not end, and
+Continue redoes that merge), so the pause neither waits nor loses the
+move, which is better than either A.2 or today's question. Until D lands,
+Pause at End of Move covers it. The text below is kept as a record only.
+
+~~**A.2 The visited wait finishes on a pause (Opus 5.5, xhigh).**~~
 `insertVisited`'s stop check (S:2659-2665) hears a pause only while the
 expansion is still running (`expanding > 0`, the atomics there already);
 once every other thread has expanded everything, a pause lets the visited
@@ -314,15 +336,111 @@ the moves' times and the growth are not thrown off by a pause. Tests in
 **Tests.** `[keepwork]` cases, `"[sliding]~[slow]~[.]"`, ASan and TSan
 on the new cases, `just regress --tier sliding`.
 
-**Commit message.** `Sliding search: a pause after a move's expansion keeps the move`
+**Commit message.** `Sliding search: a cut move's time kept for the moves' times`
 
 ## Audit A
 
 A fresh Opus 5.5 agent, high, given the diff and this group's text: tries
-to make a pause after the expansion still drop the move, to make a pause
-during the expansion wait for the visited merge, to make pickup unstoppable,
-and to break an earlier version's saved search. Go, no-go, or go with
-fixes.
+to make the cut move's time count twice or not at all (a pause, a second
+pause in the same move, a switch at Continue, an older version's file),
+and to break an earlier version's saved problem. For group F: tries to
+delete a running search's files while its solve still writes them, to
+abort another solve than the one asked, to leave a solve running whose
+search is gone, and to make the list jump or lose the selection as it
+refreshes. Go, no-go, or go with fixes.
+
+## Group F: the running search in the Cache and Autosave Files window
+
+The user's request (2026-12-11): "as soon as 'solve' is pressed we should
+display the line in 'cache and autosave files' with a regular update to
+the current file size. We shouldn't have to pause to see that cache data
+in the list. Deleting it would abort the running solve."
+
+**Today** (main at 47f6484): the window lists the folders once when it
+opens, and Refresh lists them again (`web/src/renderer/shell/cache-files.ts`).
+A running search's folder is named after its puzzle only once the window
+links it (`web/src/renderer/solver/cache-links.ts`: at a run's end, and at
+most once a minute while it runs, from `solve.searchFolders`, which names
+no folder of a search that has saved nothing yet), so for a while it shows
+as an unnamed search "that never saved". Deleting any search's item is
+refused while a solve runs in any window (`deleteItem`,
+`web/src/main/cache-files.ts`; `SOLVING` in `search-folders.ts`), because
+the main process cannot tell which folders a running solve writes.
+
+**F.1 Engine (Opus 5.5, high).** `solve.searchFolders` names the folders
+of the problem's run under way from its start, before anything is saved
+(the folder is known from the problem's key; a carry-on's `.making`
+folder too), and marks each folder the run uses (`inUse`): its own, the
+source a switch carries it on from, and its folders in an offload folder.
+Its schema, a contract call, `python3 api/gen_api_md.py`, `just app-gen`,
+the recordings.
+
+**F.2 The window (Opus 5.5, xhigh).**
+- **At Solve.** The window links the problem's folders at once when its
+  run starts (not a minute later), and tells the main process which of
+  its runs uses which folders; the run's end tells it again. So the main
+  process knows, for every window, which items running solves use.
+- **The line.** A running search's item is in the list from the start,
+  named after its puzzle and problem, at the top of the list; before its
+  folder exists, "Starting" with no size.
+- **A running search never looks idle or paused** (the user, 2026-12-11:
+  "make sure it's clear for a line if it's for an actively running search
+  so the user doesn't just think it's idle or paused data"). Every item
+  says what state it is in, in words, and the running one stands apart at
+  a glance:
+  - a **Solving now** badge in the accent color, with a moving activity
+    mark (the spinner the Solver's run card uses; still where the system
+    asks for reduced motion, the words and color carrying it alone), and
+    "in window 2" when another window runs it;
+  - its size with "growing" and its last written as "now" or "5 s ago",
+    which change with each update;
+  - every other search item labeled too, in plain gray: **Paused**
+    (Continue carries it on), **Not saved** (a crash left it), **Being
+    switched**, and so on, so a line with no label never stands for "idle";
+  - the details pane's title "Solving now: *puzzle*, *problem*", its first
+    line "This search is running: its files are being written as it goes"
+    and the move under way ("move 179, 42% expanded", from the run's
+    progress);
+  - its Delete button named **Abort and Delete…**, and Open named **Show
+    Solve**, so neither reads as the paused search's buttons;
+  - when its run ends, the badge goes at the next update and the line
+    becomes the paused search (or goes, after an Abort), and the change is
+    said in the window's status line ("The solve of *puzzle* paused").
+  The tests check the badge, the words and the button names for each
+  state, and that no item is shown without a state.
+- **Its size, kept current.** While the window is open and a solve runs,
+  the items running solves use are listed again every 5 seconds (only
+  those folders are walked again; the rest as they were), so their size,
+  "last written" and file list follow the search, D.8's half-built move
+  line among them. The selection, the scroll position and the details
+  shown stay where they are across these updates. A run that ends turns
+  its line into the paused search or removes it (an Abort), at the next
+  update.
+- **Delete aborts the solve.** Delete on a running search's item asks
+  first: "Deleting this search aborts the solve of *puzzle*, *problem*
+  running in this window (or window 2). Its moves so far, 7 h 12 min of
+  work, are lost." Buttons **Abort and Delete** and **Cancel** (the
+  default). Abort and Delete asks the window that runs it to abort that
+  solve (the window's Abort, without its own question), waits for the run
+  to end, then deletes the item's files; a solve that will not end within
+  the host's grace leaves the files and says so. Only that solve stops:
+  other solves, in that window or others, go on.
+- **Other items while solves run.** An item no running solve uses can be
+  deleted while solves run (the refusal is narrowed to the items in use,
+  which the main process now knows); a solve that starts using an item
+  while its Delete is asked is checked again just before the files go.
+- **Open** on a running search's item brings its window forward at the
+  Solver tab instead of opening the file again.
+- Stacking searches keep folders in the cache folder too and get the
+  same lines; they have no half-built move.
+- Tests: unit tests of the list's refresh (the in-use items walked again,
+  the selection kept) and of the refusal narrowed to items in use, with
+  fake folders; an e2e spec that starts a sliding solve, sees its line
+  appear at once and its size grow, deletes it, and finds the solve
+  aborted and its folder gone; one with two windows (the line marked "in
+  window 2", Delete aborting the other window's solve).
+
+**Commit messages.** `Engine: solve.searchFolders names a running solve's folders` (F.1), `Cache and Autosave Files: the running search from Solve on, its size kept current; Delete aborts it` (F.2).
 
 ## Group P: picking up beside the first expansion
 
@@ -417,16 +535,83 @@ the kept runs (`store_.adopt`, T:254-259) and the rest of the move's need
 is reckoned again before it goes on (the disk checks run only between
 levels, S:3931-4129): a disk stop there if it no longer fits, with the
 checkpoint kept for the next Continue. The disk the kept runs take is
-told: the Cache Manager's size of the search, and the paused solve's
-note ("move 179's work so far is kept: 23 GB").
+told: the Cache and Autosave Files window's size of the search, with the
+half-built move's share on a line of its own, and the paused solve's note
+("move 179's work so far is kept: 23 GB").
 
-**D.7 Close and quit (Opus 5.5, high).** The flush and the sidecar must
-fit the host's grace (10 s, `web/src/main/engine-host.ts:149-169`) and the
-quit's cap (15 s, `main/engine-stops.ts:16`): measured on the deepest
-fixture; the grace grown for a sliding run that reports a flush under way,
-up to a cap (a minute?), or the checkpoint skipped at close (open point
-5). Only Close Now and the OS shutdown need it: Close at End of Move
-(SLIDE-RESUME-PAUSE-PLAN, stage 5) closes after the move has ended.
+**Dropping the half-built move** (the user's answer to open point 6,
+2026-12-11: the user shows the size in the Cache and Autosave Files window
+and leaves where and when to Claude; the options at Continue are wanted).
+Decided:
+- **At Continue, a question only where the choice matters.** A plain
+  Continue that has the room carries the move on with no question (a
+  question every time would only ever be answered one way). The Continue
+  questions that exist gain the half-built move where it changes the
+  answer:
+  - *Cache Disk Full at Continue* (`offerSwitch`, `freshOffers`): when the
+    kept runs and the rest of the move do not fit, a button **Drop the
+    Half-Built Move (23 GB) and Continue** beside the switches, which
+    deletes the sidecar and its runs and makes the move again; where
+    dropping it makes the room, it is the default.
+  - *A switch at Continue* (Continue as Relaxed, Free Disk and Continue,
+    another search type: `askContinue`, `askRelaxed`, `askResume`): the
+    question says that the half-built move (its size and the work it
+    holds, "1 h 10 min of move 179") is dropped by the switch, since D.5
+    drops it.
+- **In the Cache and Autosave Files window**, a paused search with a
+  half-built move has **Drop Half-Built Move** beside its size (the move
+  is made again at Continue; the search is kept). Refused while the search
+  runs.
+- The engine gives both through `sliding.resumeAdvice` (the half-built
+  move: bytes, move, the work's time) and one method that drops it (its
+  schema, contract call, API docs).
+
+**D.7 Close Now, quit and the OS shutdown: the Saving dialog (Opus 5.5,
+xhigh).** The user's answer to open point 5 (2026-12-11). Close at End of
+Move (SLIDE-RESUME-PAUSE-PLAN, stage 5) needs nothing: the move has ended.
+Close Now, a quit that closes at once, and an OS shutdown or logout keep
+the move's work as a pause does, and while the engine writes it the window
+shows a dialog:
+
+> **Saving move 179's work to disk**
+> About 0:25 left. [countdown, from the engine's own estimate]
+> [**Continue to Wait**] (default)   [Drop This Move and Quit Now]
+
+- The engine reports the flush while it runs (bytes written of the total,
+  so the time left; M's and D.2's measurements give the first estimate).
+  The dialog shows only when the flush will take more than about 2 s
+  (otherwise the window just closes) and closes itself when the writing
+  ends.
+- **Continue to Wait**: the host's kill (10 s grace,
+  `web/src/main/engine-host.ts`) and the quit's cap (15 s,
+  `main/engine-stops.ts`) are held while the engine reports progress, and
+  fire only when it reports none for 15 s (a hung engine is still ended).
+- **Drop This Move and Quit Now**: the engine is told to drop the
+  checkpoint (it deletes what it wrote of it and saves the state at the
+  last whole move, as today's Close Now), and the window closes.
+- **What the app knows.** Close Now and quit are the app's own questions.
+  An OS shutdown is reported on every platform: macOS and Linux through
+  `powerMonitor`'s `shutdown` (`web/src/main/index.ts`, already delayed
+  there with `delayShutdown`), Windows through each window's
+  `query-session-end`, which comes before the `session-end` the app
+  listens to now and can delay the end (`event.preventDefault()`).
+- **The OS has the last word**, and the dialog cannot change that; each
+  platform's limit is checked and written in the decision record:
+  - Windows: a delayed shutdown shows Windows' own screen ("ShapeLogic is
+    preventing shutdown", with Shut Down Anyway), over the app's dialog;
+    a reason string is set where Electron allows it.
+  - macOS: the system waits for the app to quit; if it takes too long,
+    macOS cancels the restart and says ShapeLogic stopped it. The save then
+    finishes and the app quits, and the user restarts again.
+  - Linux: logind lets an app delay a shutdown only briefly (its
+    `InhibitDelayMaxSec`, a few seconds by default), then shuts down.
+  Where the OS ends the engine before the checkpoint is whole, the next
+  Continue finds no checkpoint (or an incomplete one, refused by its
+  signature and sizes: Audit D kills at every step) and makes the move
+  again, exactly as today. The search is never lost.
+- Tests: the dialog's words and timer (DOM-free, unit tests), the host's
+  held grace and its hang guard (unit tests with fake timers), an e2e spec
+  closing a window during a fixture's flush, slowed by a test switch.
 
 **D.8 Engine and app (Opus 5.5, high).** `SolveProgress.slideMove`:
 `lostMs` is what is truly lost (the flush's few seconds; the whole move
@@ -435,9 +620,12 @@ search it does not cover), `kept` (what a pause keeps, in moves' work and
 disk); `cut` as before. The Pause and close questions of
 SLIDE-RESUME-PAUSE-PLAN follow from those fields without new words, but
 for the stopping text ("Pausing: saving move 179's work so far, 23 GB,
-for Continue") and the paused note. API, contract, `gen_api_md`,
-`app-gen`, recordings; e2e: a pause mid-move asks nothing and Continue
-goes on with the move's count where it was.
+for Continue") and the paused note. The half-built move in the Cache and
+Autosave Files window and at Continue, as D.6's "Dropping the half-built
+move" decides. API, contract, `gen_api_md`, `app-gen`, recordings; e2e: a
+pause mid-move asks nothing and Continue goes on with the move's count
+where it was; Drop Half-Built Move in the cache window, and Cache Disk
+Full's drop button at Continue.
 
 **Tests.** D.1's harness at many stop points per fixture; `[keepwork]`
 and `[keepwork][parallel]` (TSan on the flush on a halt); `test_sliding_saved.cpp`'s
@@ -464,20 +652,26 @@ Go, no-go, or go with fixes.
 **E.1 (Opus 5.5, medium).** A decision record for what was built (what a
 pause keeps, the sidecar and its signature, the disk rule, what is still
 lost); ARCHITECTURE.md's sliding rules and map lines; the guide's Pause
-text (`solver-tab.md`) and the API docs generated.
+text (`solver-tab.md`), its page on the Cache and Autosave Files window
+(the running search's line, Delete aborting it, the half-built move, the
+Saving dialog at close) and the API docs generated.
 
 ## Open points
 
 All are for the conversation the user asked for; marked **(the user)**
 where the user's choice is needed.
 
-1. **(the user)** Which groups to build, when the plan is discussed.
-   Proposed: A (cheap) and P; D if a pause losing at most seconds is
-   worth 1.5 to 3 weeks and a new saved file; C only with D, or not at
-   all (it helps only a short disk).
+1. **Answered 2026-12-11: every group, D included.** (Proposed before:
+   A and P; D if worth it; C only with D.) The estimates in "The options
+   at a glance" are a developer's working time; built by agents, a plan of
+   SLIDE-RESUME-PAUSE-PLAN's size (44 commits) took about a day and a half
+   from its worktree to the merge.
 2. (Answered 2026-12-08: yes. A.1 is SLIDE-RESUME-PAUSE-PLAN's step
    1.5.)
-3. **(the user)** A.2 makes a pause in the visited wait wait for the
+3. **Answered 2026-12-11: A.2 dropped** (the user: "leave it as is, or
+   change it if you think there is a better way"; group D is the better
+   way, see A.2). The question as it stood:
+   A.2 makes a pause in the visited wait wait for the
    merge, which stage M may show takes many minutes deep in a search
    (cleanup item 18.4 made it stoppable for that reason). With
    SLIDE-RESUME-PAUSE-PLAN's prompt, the user can choose Pause Now there
@@ -495,16 +689,22 @@ where the user's choice is needed.
    the project's prefix (`SLSLPT01`, which check-names need not list).
    Claude's choice in D.3; the family's name proposed, as the folder's
    other files have it.
-5. **(the user)** At Close Now and at an OS shutdown, the checkpoint's
+5. **Answered 2026-12-11: the Saving dialog** (D.7: a countdown,
+   Continue to Wait by default, Drop This Move and Quit Now; within what
+   each OS allows). The question as it stood:
+   At Close Now and at an OS shutdown, the checkpoint's
    flush may outlast the engine's 10 s grace on a large move: grow the
    grace for it (the window then takes longer to go), or skip the
    checkpoint there (Close Now loses the move, as SLIDE-RESUME-PAUSE-PLAN's
    close question says)? Close at End of Move (decided there 2026-12-08)
    needs no checkpoint: the move ends before the window closes.
-6. The disk the kept runs take while paused (a large share of the move's
-   peak, which is 3 to 8 times its level): told in the note and the Cache
-   Manager; should Free Disk and Continue, or a "drop the kept work"
-   button, be offered when the disk is short at Continue? Not in the
-   stages.
+6. **Answered 2026-12-11** (D.6, "Dropping the half-built move"): the
+   size in the Cache and Autosave Files window; Drop Half-Built Move
+   there; at Continue, a drop button in Cache Disk Full and the switch
+   questions saying what they drop, with no question on a plain Continue
+   that has the room. The question as it stood: the disk the kept runs
+   take while paused (a large share of the move's peak, which is 3 to 8
+   times its level); should a "drop the kept work" button be offered when
+   the disk is short at Continue?
 7. The estimates are rough and unmeasured; stage M and D.1's harness are
    where they get real numbers, and the plan is revised then.
