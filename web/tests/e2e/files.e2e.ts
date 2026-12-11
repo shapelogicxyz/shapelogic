@@ -27,7 +27,10 @@
 // (SLIDE-RESUME-PAUSE-PLAN step 5.5): the short form first, Cancel its
 // default, then Close and the unsaved-changes question, the file opened
 // again carrying the search on; with no solve running, the unsaved-changes
-// question alone.
+// question alone. Each save keeps a backup in the app's data folder
+// (FILE-REPAIRS-AND-BACKUPS-PLAN stage E): the file as it was before the
+// first save over it, then what the save wrote with what changed; the same
+// bytes again none; Save As one of its own file.
 
 import { spawn, spawnSync } from 'node:child_process';
 import {
@@ -74,6 +77,7 @@ import {
   ORIGINALS,
   readCallLog,
   rescued,
+  saveBackups,
   settled,
   windowCount,
 } from './app.ts';
@@ -585,6 +589,63 @@ test('the window’s close asks about unsaved changes: Cancel keeps it, Save sav
       .toBe(0);
   } finally {
     await c.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('each save keeps a backup: the file as it was, then what the save wrote and what changed; the same bytes again none; Save As its own', async () => {
+  const dir = tmp();
+  const file = join(dir, 'Bermuda.xmpuzzle');
+  copyFileSync(join(FIXTURES, 'Bermuda.xmpuzzle'), file);
+  const original = readFileSync(file);
+  const a = await launch();
+  const { page } = a;
+  /** File ▸ Save or Save As, waited for until its flash says it saved (its backups are kept by then). */
+  const save = async (item: 'save' | 'saveAs', name: string): Promise<void> => {
+    await page.evaluate(() => {
+      const st = document.getElementById('stText');
+      if (st !== null) {
+        st.textContent = '';
+      }
+    });
+    await menu(page, item);
+    await expect(page.locator('#stText')).toHaveText(`Saved ${name}`);
+  };
+  try {
+    await answerDialogs(page, { open: file });
+    await menu(page, 'open');
+    await expect(page.locator('#fname')).toHaveText('Bermuda.xmpuzzle');
+    await settled(page);
+    await engineCall(page, 'document.setNotes', { text: 'kept in a backup' });
+    await expect(page.locator('#stage')).toHaveAttribute('data-dirty', '1');
+    await save('save', 'Bermuda.xmpuzzle');
+    await expect(page.locator('#stage')).toHaveAttribute('data-dirty', '0');
+    // the file was never backed up: as it was, then as the save wrote it
+    const [kept] = saveBackups(a.userData);
+    expect(kept?.path).toBe(file);
+    expect(kept?.backups.map((b) => b.record.reason)).toEqual(['before', 'save']);
+    expect(kept?.backups[0]?.bytes.equals(original)).toBe(true);
+    expect(kept?.backups[0]?.record.entries).toBeNull();
+    const saved = kept?.backups[1];
+    expect(saved?.bytes.equals(readFileSync(file))).toBe(true);
+    expect(saved?.record.entries?.map((e) => `${e.subject}: ${e.text}`)).toEqual([
+      'Notes: changed',
+    ]);
+    expect(saved?.record.version).toBe(await page.evaluate(() => window.slApp.version));
+    // nothing changed since: the same bytes, no backup
+    await save('save', 'Bermuda.xmpuzzle');
+    expect(saveBackups(a.userData)[0]?.backups).toHaveLength(2);
+    // Save As: a backup of the new file, in a folder of its own
+    const copy = join(dir, 'copy.xmpuzzle');
+    await answerDialogs(page, { save: copy });
+    await save('saveAs', 'copy.xmpuzzle');
+    const all = saveBackups(a.userData);
+    expect(all.map((f) => f.path).sort()).toEqual([file, copy].sort());
+    const ofCopy = all.find((f) => f.path === copy)?.backups;
+    expect(ofCopy?.map((b) => b.record.reason)).toEqual(['saveAs']);
+    expect(ofCopy?.[0]?.bytes.equals(readFileSync(copy))).toBe(true);
+  } finally {
+    await a.close();
     rmSync(dir, { recursive: true, force: true });
   }
 });

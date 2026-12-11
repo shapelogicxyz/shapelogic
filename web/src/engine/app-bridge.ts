@@ -5,17 +5,26 @@
 // commands one way and their state the other, the file dialogs, the
 // stored settings and layouts, the recent files, the rescue copy, the
 // help links, the window's close, the windows (New Window, a file held
-// read-only, the settings another window changed), from stage 7 the exports' files, and
+// read-only, the settings another window changed), from stage 7 the exports' files,
 // the cache manager's items (View ▸ Manage Cache and Autosave Files),
-// and the Play tab's goal picture in a window of its own.
+// the Play tab's goal picture in a window of its own, and the save
+// backups (main/save-backups.ts: kept at each write of the puzzle file,
+// listed, read and deleted by id).
 // The preload exposes it as `window.slApp`; the renderer never sees a path
 // it did not get from a dialog, a drop, the recent files or the rescue
 // copy's record, and the main process writes an export only to a path its
 // own save dialog gave for that kind. Plain types and checks, free of
 // Electron and Node.
 
-import { MESH_STYLE_VALUES } from './api.generated.ts';
-import type { MeshStyle } from './api.generated.ts';
+import {
+  CHANGE_ENTRY_KIND_VALUES,
+  CHANGE_ORIGIN_VALUES,
+  CHANGE_SEVERITY_VALUES,
+  MESH_STYLE_VALUES,
+  REPAIR_CLASS_VALUES,
+  REPAIR_KIND_VALUES,
+} from './api.generated.ts';
+import type { ChangeEntry, ChangeOrigin, MeshStyle, Repair } from './api.generated.ts';
 import { toBase64 } from './base64.ts';
 import type { BridgeMessage, BridgeRequest } from './bridge.ts';
 
@@ -278,6 +287,222 @@ export function isCacheLink(v: unknown): v is CacheLink {
 
 /** The answer to deleting a cache item: the items now there, or why not. */
 export type CacheDeleteResult = { ok: true; items: CacheItem[] } | { ok: false; error: string };
+
+/**
+ * Why a save backup was kept (main/save-backups.ts): File ▸ Save, Save As,
+ * the cleanup save on open, or the file as it was before a save wrote over
+ * it (it differed from the newest backup of its path: a BurrTools file, one
+ * changed outside the app, one never backed up).
+ */
+export type BackupReason = 'save' | 'saveAs' | 'fixOnOpen' | 'before';
+
+/** The reasons a window gives for a write of the puzzle file (`before` is the main process's own). */
+export type SaveReason = Exclude<BackupReason, 'before'>;
+
+const SAVE_REASONS = ['save', 'saveAs', 'fixOnOpen'] as const satisfies readonly SaveReason[];
+const BACKUP_REASONS = [...SAVE_REASONS, 'before'] as const satisfies readonly BackupReason[];
+
+/** Whether a value is a reason a window gives for a write of the puzzle file. */
+export function isSaveReason(v: unknown): v is SaveReason {
+  return oneOf(SAVE_REASONS, v);
+}
+
+/**
+ * What a save backup records of what changed at that save: the changes
+ * list (document.changes) as the engine gave it just before the save, and
+ * for the cleanup save on open the open report's repairs. The words are
+ * the engine's, as the unsaved mark's list showed them.
+ */
+export interface BackupChanges {
+  /** document.changes's entries; null when there is no list (a `before`, or it could not be asked). */
+  entries: ChangeEntry[] | null;
+  /** How many entries the list left out (its `more`). */
+  more: number;
+  /** What the list compared with (the file as opened or saved, a rescue copy's file…); null with no list. */
+  origin: ChangeOrigin | null;
+  /** A cleanup save on open (`fixOnOpen`): what opening the file repaired (Snapshot.repairs); else empty. */
+  repairs: Repair[];
+}
+
+/** A save backup's record (`<time>-<n>.json` beside its bytes): when, why, by which version, what changed. */
+export interface BackupRecord extends BackupChanges {
+  /** When it was kept (ms since 1970). */
+  time: number;
+  reason: BackupReason;
+  /** The app's version that kept it. */
+  version: string;
+  /** The bytes kept, and their SHA-256 (hex). */
+  size: number;
+  sha256: string;
+}
+
+/** One backup in the list of a file's (View ▸ Manage Save Files). */
+export interface BackupEntry {
+  /** `<file id>/<time>-<n>`: what readSaveBackup and deleteSaveBackup take. */
+  id: string;
+  /** When it was kept (ms since 1970): its record's, or its file's when the record cannot be read. */
+  time: number;
+  /** Null when its record cannot be read (it lists, opens and is swept by its file's time). */
+  reason: BackupReason | null;
+  version: string | null;
+  /** The bytes of its file. */
+  size: number;
+  /** The first line of what changed ("Notes: changed", or a repair's words); null for none. */
+  first: string | null;
+  /** How many lines say what changed (the entries and those the list left out, or the repairs). */
+  lines: number;
+}
+
+/** A puzzle file's backups (one folder each, by a hash of its path). */
+export interface BackupFile {
+  /** Its folder's name, 16 hex digits: what deleteFileBackups takes. */
+  id: string;
+  /** The file's full path as it was last backed up; null when its record cannot be read. */
+  path: string | null;
+  /** Its name ('' when not known). */
+  name: string;
+  /** Whether a file is at that path now (a gone file's backups list, and open as a copy). */
+  present: boolean;
+  /** The bytes of all its backups. */
+  bytes: number;
+  /** Its backups, the newest first. */
+  backups: BackupEntry[];
+}
+
+/** One backup to open: its file (granted to the window: document.open's `path`), the file it is of, its record. */
+export interface BackupCopy {
+  /** The backup's bytes on disk (a .xmpuzzle file in the backups' folder). */
+  file: string;
+  /** The puzzle file it is a backup of (document.open's `as` for Restore); null when not known. */
+  path: string | null;
+  name: string;
+  /** Null when its record cannot be read. */
+  record: BackupRecord | null;
+}
+
+/** How a save backup's keep ended: the backup's id, null when none was needed (the same bytes, or no file), or why not. */
+export type BackupKept = { ok: true; kept: string | null } | { ok: false; error: string };
+
+/** The answer to deleting a backup or a file's: the files now listed, or why not. */
+export type BackupDeleteResult = { ok: true; files: BackupFile[] } | { ok: false; error: string };
+
+/** The most entries or repairs a backup's record keeps (the engine's list gives 100 by default). */
+export const MAX_BACKUP_LINES = 1000;
+/** The longest text a record's entry keeps (the engine's subjects are at most 80 bytes, its texts 160). */
+const MAX_BACKUP_TEXT = 1000;
+
+const shortText = (v: unknown, max = MAX_BACKUP_TEXT): v is string =>
+  typeof v === 'string' && v.length <= max;
+const count = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
+
+/** A changes list's entry as it may be kept, its known fields alone; null when it is not one. */
+function changeEntryOf(v: unknown): ChangeEntry | null {
+  if (typeof v !== 'object' || v === null) {
+    return null;
+  }
+  const e = v as Record<string, unknown>;
+  if (
+    !oneOf(CHANGE_ENTRY_KIND_VALUES, e.kind) ||
+    !oneOf(CHANGE_SEVERITY_VALUES, e.severity) ||
+    !shortText(e.subject) ||
+    !shortText(e.text)
+  ) {
+    return null;
+  }
+  const out: ChangeEntry = { kind: e.kind, severity: e.severity, subject: e.subject, text: e.text };
+  for (const k of ['problem', 'shape', 'color'] as const) {
+    const id = e[k];
+    if (shortText(id, 100)) {
+      out[k] = id;
+    }
+  }
+  for (const k of ['edits', 'moves', 'bytes'] as const) {
+    const n = e[k];
+    if (count(n)) {
+      out[k] = n;
+    }
+  }
+  if (
+    Array.isArray(e.folders) &&
+    e.folders.length <= 100 &&
+    e.folders.every((f) => shortText(f, 4096))
+  ) {
+    out.folders = [...e.folders];
+  }
+  return out;
+}
+
+/** A repair as it may be kept; null when it is not one. */
+function repairOf(v: unknown): Repair | null {
+  if (typeof v !== 'object' || v === null) {
+    return null;
+  }
+  const r = v as Record<string, unknown>;
+  return oneOf(REPAIR_KIND_VALUES, r.kind) &&
+    oneOf(REPAIR_CLASS_VALUES, r.cls) &&
+    count(r.count) &&
+    shortText(r.text)
+    ? { kind: r.kind, cls: r.cls, count: r.count, text: r.text }
+    : null;
+}
+
+/** Those of a list that are well formed, at most MAX_BACKUP_LINES of them. */
+function wellFormed<T>(v: unknown, of: (x: unknown) => T | null): T[] {
+  if (!Array.isArray(v)) {
+    return [];
+  }
+  const out: T[] = [];
+  for (const x of v.slice(0, MAX_BACKUP_LINES)) {
+    const t = of(x);
+    if (t !== null) {
+      out.push(t);
+    }
+  }
+  return out;
+}
+
+/**
+ * What changed at a save as a backup keeps it, from what a window sent (or
+ * a record read back): the well-formed entries and repairs alone, the rest
+ * dropped. Never refused whole: the bytes matter more than the record, so a
+ * list that is not one is kept as none.
+ */
+export function backupChangesOf(v: unknown): BackupChanges {
+  const c = typeof v === 'object' && v !== null ? (v as Record<string, unknown>) : {};
+  const entries = Array.isArray(c.entries) ? wellFormed(c.entries, changeEntryOf) : null;
+  return {
+    entries,
+    more: entries !== null && count(c.more) ? c.more : 0,
+    origin: entries !== null && oneOf(CHANGE_ORIGIN_VALUES, c.origin) ? c.origin : null,
+    repairs: wellFormed(c.repairs, repairOf),
+  };
+}
+
+/** A backup's record read back from disk, or null when its own fields are not well formed. */
+export function backupRecordOf(v: unknown): BackupRecord | null {
+  if (typeof v !== 'object' || v === null) {
+    return null;
+  }
+  const r = v as Record<string, unknown>;
+  if (
+    !count(r.time) ||
+    !oneOf(BACKUP_REASONS, r.reason) ||
+    !shortText(r.version, 100) ||
+    !count(r.size) ||
+    typeof r.sha256 !== 'string' ||
+    !/^[0-9a-f]{64}$/.test(r.sha256)
+  ) {
+    return null;
+  }
+  return {
+    ...backupChangesOf(r),
+    time: r.time,
+    reason: r.reason,
+    version: r.version,
+    size: r.size,
+    sha256: r.sha256,
+  };
+}
 
 /** How much a line of the app's log matters (main/app-log.ts); DEBUG only while Debug logging is on. */
 export type LogLevel = 'DEBUG' | 'INFO' | 'WARN' | 'ERROR';
@@ -658,6 +883,21 @@ export interface AppChannels {
   'sl:offload-folder': { kind: 'invoke'; args: []; result: OffloadFolderInfo | null };
   'sl:offload-choose': { kind: 'invoke'; args: [off: boolean]; result: OffloadChoice | null };
   'sl:cache-use': { kind: 'invoke'; args: []; result: DiskUse | null };
+  // the save backups (main/save-backups.ts): kept around a save, listed, read and deleted by id
+  'sl:backup-before': { kind: 'invoke'; args: [path: string]; result: BackupKept | null };
+  'sl:backup-keep': {
+    kind: 'invoke';
+    args: [path: string, reason: SaveReason, changes: BackupChanges];
+    result: BackupKept | null;
+  };
+  'sl:backup-list': { kind: 'invoke'; args: []; result: BackupFile[] | null };
+  'sl:backup-read': { kind: 'invoke'; args: [id: string]; result: BackupCopy | null };
+  'sl:backup-delete': { kind: 'invoke'; args: [id: string]; result: BackupDeleteResult | null };
+  'sl:backup-delete-file': {
+    kind: 'invoke';
+    args: [file: string];
+    result: BackupDeleteResult | null;
+  };
   // the log manager and the diagnostics
   'sl:log-page': { kind: 'invoke'; args: [query: LogQuery]; result: LogPage | null };
   'sl:log-clear': { kind: 'invoke'; args: []; result: null };
@@ -736,6 +976,12 @@ export const APP_CHANNELS = {
   'sl:offload-folder': 'invoke',
   'sl:offload-choose': 'invoke',
   'sl:cache-use': 'invoke',
+  'sl:backup-before': 'invoke',
+  'sl:backup-keep': 'invoke',
+  'sl:backup-list': 'invoke',
+  'sl:backup-read': 'invoke',
+  'sl:backup-delete': 'invoke',
+  'sl:backup-delete-file': 'invoke',
   'sl:log-page': 'invoke',
   'sl:log-clear': 'invoke',
   'sl:log-closed': 'invoke',
@@ -874,6 +1120,30 @@ export interface SlApp {
   deleteCacheItem(id: string): Promise<CacheDeleteResult>;
   /** These search folders belong to this puzzle and problem: the cache manager names them so. */
   linkCacheFolders(link: CacheLink): void;
+  /**
+   * Before a write of the puzzle file at `path` (the window's own, or a
+   * Save As's): the file as it is now kept as a `before` backup when it
+   * differs from the newest backup of that path. Null where no backups are
+   * kept (the demo). A path the window may not save to is refused.
+   */
+  keepBeforeSave(path: string): Promise<BackupKept | null>;
+  /**
+   * After the write: the file at `path` backed up as written, with why and
+   * what changed (none when its bytes are the newest backup's). Null where
+   * no backups are kept (the demo).
+   */
+  backUpSave(path: string, reason: SaveReason, changes: BackupChanges): Promise<BackupKept | null>;
+  /** Every file's backups, the newest saved first (View ▸ Manage Save Files); null where there are none (the demo). */
+  saveBackups(): Promise<BackupFile[] | null>;
+  /**
+   * One backup by its id: its file and the file it is of, which the window
+   * may then open (document.open's `path` and `as`); null when it is not there.
+   */
+  readSaveBackup(id: string): Promise<BackupCopy | null>;
+  /** Deletes one backup. */
+  deleteSaveBackup(id: string): Promise<BackupDeleteResult>;
+  /** Deletes every backup of a file (its id: BackupFile.id). */
+  deleteFileBackups(file: string): Promise<BackupDeleteResult>;
   /** A page of the app's log, newest first; null where there is none (the demo). */
   logPage(query: LogQuery): Promise<LogPage | null>;
   /** Deletes the app's log (the current file and the compressed one). */

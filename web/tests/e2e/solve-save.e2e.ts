@@ -20,11 +20,12 @@
 // default), and a Save answered then pauses the run before it writes, so
 // the file holds the solve where it stopped (Audit S, finding 5: with no
 // brief save point it used to hold the problem unsolved), and Continue
-// carries it on when the file is opened again. The apps run with
-// the journal an hour away unless a test is about it, so that its save
-// points do not mix with the saves'.
+// carries it on when the file is opened again. A save beside a running
+// search is backed up as any save is (FILE-REPAIRS-AND-BACKUPS-PLAN stage
+// E). The apps run with the journal an hour away unless a test is about
+// it, so that its save points do not mix with the saves'.
 
-import { rmSync } from 'node:fs';
+import { readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { expect, test } from '@playwright/test';
@@ -45,6 +46,7 @@ import {
   openFixture,
   openInEngine,
   readCallLog,
+  saveBackups,
   tmpLog,
 } from './app.ts';
 import type { App } from './app.ts';
@@ -157,6 +159,10 @@ test('Save during a sliding search: the search goes on, the flash names its move
     // the file holds the solve paused at that move, its start still to search
     const held = openInEngine(file).problems.find((p) => p.state === 'solving');
     expect(held?.searchDepth).toBe(move);
+    // and the save beside the search is backed up as any is: the bytes written, Save As's
+    const kept = saveBackups(a.userData).find((f) => f.path === file)?.backups;
+    expect(kept?.map((b) => b.record.reason)).toEqual(['saveAs']);
+    expect(kept?.[0]?.bytes.equals(readFileSync(file))).toBe(true);
 
     // paused: the file, opened in a second window (read-only: the first owns
     // it), is a paused solve, and Continue takes its saved search up from the

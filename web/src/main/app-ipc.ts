@@ -7,14 +7,17 @@
 // rescue copy (ipc/rescue.ts), the cache folder and manager
 // (ipc/cache.ts), the log (ipc/log.ts), the command line tool
 // (ipc/cli.ts), the window: menus, close, goal picture and help
-// (ipc/window.ts), and the window's engine: its bridge, its start and the
-// diagnostics (ipc/engine.ts). Every message is checked before it is
-// used, and only the app's windows are answered: each channel of
+// (ipc/window.ts), the window's engine: its bridge, its start and the
+// diagnostics (ipc/engine.ts), and the save backups (ipc/backups.ts).
+// Every message is checked before it is used, and only the app's windows
+// are answered: each channel of
 // app-bridge.ts's table (cleanup item 12.2) is registered through
 // ipc/register.ts's `handle`, `on` or `sync`, which check the sender once.
 // A new channel goes in the group it belongs to; a group's new need goes
 // in its interface, which AppIpcHost joins.
 
+import type { BackupsIpc } from './ipc/backups.ts';
+import { installBackupsIpc } from './ipc/backups.ts';
 import type { CacheIpc } from './ipc/cache.ts';
 import { installCacheIpc } from './ipc/cache.ts';
 import type { CliIpc } from './ipc/cli.ts';
@@ -43,7 +46,8 @@ export type AppIpcHost = IpcWindows &
   LogIpc &
   CliIpc &
   WindowIpc &
-  EngineIpc;
+  EngineIpc &
+  BackupsIpc;
 
 /** Installs every group's handlers, each answering only the app's windows. */
 export function installAppIpc(h: AppIpcHost): void {
@@ -56,4 +60,5 @@ export function installAppIpc(h: AppIpcHost): void {
   installCliIpc(r, h);
   installCacheIpc(r, h);
   installLogIpc(r, h);
+  installBackupsIpc(r, h);
 }

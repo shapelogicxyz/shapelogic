@@ -266,6 +266,26 @@ const slApp: SlApp = {
   linkCacheFolders(link) {
     send('sl:cache-link', link);
   },
+  async keepBeforeSave(path) {
+    return (await invoke('sl:backup-before', path)) ?? { ok: false, error: NOT_OURS };
+  },
+  async backUpSave(path, reason, changes) {
+    return (
+      (await invoke('sl:backup-keep', path, reason, changes)) ?? { ok: false, error: NOT_OURS }
+    );
+  },
+  saveBackups() {
+    return invoke('sl:backup-list');
+  },
+  readSaveBackup(id) {
+    return invoke('sl:backup-read', id);
+  },
+  async deleteSaveBackup(id) {
+    return (await invoke('sl:backup-delete', id)) ?? { ok: false, error: NOT_OURS };
+  },
+  async deleteFileBackups(file) {
+    return (await invoke('sl:backup-delete-file', file)) ?? { ok: false, error: NOT_OURS };
+  },
   logPage(query) {
     return invoke('sl:log-page', query);
   },

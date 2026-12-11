@@ -14,7 +14,10 @@
 // first stopped at a brief save point and carried on (the Solver's
 // Autosave.saveFile), and the flash and the status bar's tooltip say what
 // the file holds of each solve (solver/save-text.ts), the tooltip until the
-// next save and of a solve only while it goes on (`dropEnded`).
+// next save and of a solve only while it goes on (`dropEnded`). Each write
+// of the file is backed up around it (Store.save, state/save-backup.ts:
+// FILE-REPAIRS-AND-BACKUPS-PLAN's save backups); one not kept fails nothing,
+// and the flash says so once until one is kept again.
 // Closing the window, quitting, and New, Open, Open Recent, a dropped file
 // or Import (`confirmDiscard`) with solves running ask first, before the
 // unsaved-changes question (SLIDE-RESUME-PAUSE-PLAN stage 5,
@@ -63,6 +66,7 @@ import { EngineError } from '../../engine/errors.ts';
 import type { Store } from '../state/store.ts';
 import type { SavedSolve } from '../../engine/api.generated.ts';
 import type { FileSaved } from '../solver/autosave.ts';
+import type { SaveWhy } from '../state/save-backup.ts';
 import { SAVED_FLASH_MS } from '../solver/autosave.ts';
 import { problemSubject, savedLines } from '../solver/save-text.ts';
 import type { CloseWait } from '../solver/close-wait.ts';
@@ -110,11 +114,12 @@ export interface FilesSolver {
   runsUnderWay(): boolean;
   /**
    * Saves the puzzle to its file, or to `path`, pausing no run (an
-   * assembly run stopped at a brief save point first, and carried on):
+   * assembly run stopped at a brief save point first, and carried on),
+   * backed up (`why`: by default Save, or Save As with a path):
    * what was written, or null when another document took its place;
    * a refusal or a failure is thrown.
    */
-  saveFile(path?: string): Promise<FileSaved | null>;
+  saveFile(path?: string, why?: SaveWhy): Promise<FileSaved | null>;
   /**
    * Whether a problem's solve goes on: its run under way, or stopped at a
    * save point a save asked for and carried on there (Autosave.goesOn).
@@ -200,6 +205,11 @@ export class Files {
   private takeover = false;
   /** The document's file is open in another window, which owns it: Save is Save As. */
   private readOnly = false;
+  /**
+   * A save's backup was not kept and the status line said so: later ones
+   * are logged by the main process alone, until a backup is kept again.
+   */
+  private backupFailTold = false;
   /**
    * The last save made, while solves ran (`behind`: the file is behind
    * them at once, so the document stays unsaved), by document; with what
@@ -884,15 +894,18 @@ export class Files {
    * became of the solves): the file written and its flash, or why not. A
    * save is refused only while solutions are taken apart or the tray's
    * placements or other tilts are tried; a solve's run never keeps a save
-   * out.
+   * out. The file is backed up around the write (Store.save; `why`: by
+   * default Save, or Save As with a path; the cleanup save on open passes
+   * `fixOnOpen` and the open report's repairs); a backup not kept fails
+   * nothing, and the flash says so once (`backupFailTold`).
    */
-  private async write(path: string | undefined): Promise<SaveEnd> {
+  private async write(path: string | undefined, why?: SaveWhy): Promise<SaveEnd> {
     if (this.store.solving && !this.solver.runsUnderWay()) {
       return { saved: false, failure: SAVE_WHILE_SOLVING };
     }
     let saved: FileSaved | null;
     try {
-      saved = await this.solver.saveFile(path);
+      saved = await this.solver.saveFile(path, why);
     } catch (e) {
       if (e instanceof EngineError && e.errc === 'invalid_state') {
         // an analysis or a try began between the check and the call
@@ -922,7 +935,15 @@ export class Files {
       context,
     };
     const lines = savedLines(saved.solving, context);
-    flash(lines.length === 0 ? `Saved ${baseName(saved.path)}` : lines.join(' '), SAVED_FLASH_MS);
+    const said = lines.length === 0 ? `Saved ${baseName(saved.path)}` : lines.join(' ');
+    // a backup not kept: said once (the main process logs each), until one is kept again
+    const unkept = saved.backup !== null && !this.backupFailTold ? saved.backup : null;
+    this.backupFailTold = saved.backup !== null;
+    if (unkept === null) {
+      flash(said, SAVED_FLASH_MS);
+    } else {
+      flash(`${said.replace(/\.?$/, '.')} ${unkept}`, 2 * SAVED_FLASH_MS);
+    }
     this.sayBehind(lines);
     // (a run that ended while the save was made)
     this.dropEnded(this.lastSave);

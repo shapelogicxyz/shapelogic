@@ -132,6 +132,8 @@ export function startApp(saved: StoredState = {}): {
   }
   const engine = new EngineProxy(window.sl);
   const store = new Store(engine);
+  // each write of the puzzle file is backed up by the main process (none in the demo)
+  store.backups = app;
   // each engine gets the settings kept (undo depth, threads, memory, disk)
   store.wantedSettings = () => engineSettingsOf(prefs);
   // settings another window changed (persist.ts) reach this window's
@@ -229,7 +231,7 @@ export function startApp(saved: StoredState = {}): {
         solver.selectProblem(problem);
       },
       runsUnderWay,
-      saveFile: (path) => solver.autosave.saveFile(path),
+      saveFile: (path, why) => solver.autosave.saveFile(path, why),
       goesOn: (problem) => solver.autosave.goesOn(problem),
       get savedSearch() {
         return solver.savedSearch;

@@ -13,10 +13,11 @@
 // the main process log every call of the renderer with how it ended
 // (SHAPELOGIC_CALL_LOG). `killEngine`, `killForOffer` and `rescued` kill
 // the engine (and wait for the rescue copy's offer) and wait for the copy;
-// `openInEngine` opens a saved file in an engine of its own.
+// `openInEngine` opens a saved file in an engine of its own; `saveBackups`
+// reads the save backups an app kept in its data directory.
 
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -24,6 +25,7 @@ import { _electron as electron, expect } from '@playwright/test';
 import type { ElectronApplication, Page } from '@playwright/test';
 
 import type { Snapshot } from '../../src/engine/api.generated.ts';
+import type { BackupRecord } from '../../src/engine/app-bridge.ts';
 import { testEngine } from '../helpers/engine-path.ts';
 import { fileName } from '../helpers/fixtures.ts';
 import { fixturesRoot, ORIGINALS } from '../helpers/saved-fixtures.ts';
@@ -723,4 +725,35 @@ export async function rescued(page: Page): Promise<number> {
     timeout: 10_000,
   });
   return rev;
+}
+
+/**
+ * The save backups in an app's data folder (main/save-backups.ts): each
+ * file's (by its folder), its path, and its backups oldest first, each
+ * with its record and bytes.
+ */
+export function saveBackups(
+  userData: string,
+): { path: string; backups: { record: BackupRecord; bytes: Buffer }[] }[] {
+  const root = join(userData, 'save-backups');
+  if (!existsSync(root)) {
+    return [];
+  }
+  return readdirSync(root)
+    .sort()
+    .map((folder) => {
+      const d = join(root, folder);
+      const file = JSON.parse(readFileSync(join(d, 'file.json'), 'utf8')) as { path: string };
+      const stems = readdirSync(d)
+        .filter((n) => n.endsWith('.xmpuzzle'))
+        .map((n) => n.slice(0, -'.xmpuzzle'.length))
+        .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+      return {
+        path: file.path,
+        backups: stems.map((stem) => ({
+          record: JSON.parse(readFileSync(join(d, `${stem}.json`), 'utf8')) as BackupRecord,
+          bytes: readFileSync(join(d, `${stem}.xmpuzzle`)),
+        })),
+      };
+    });
 }

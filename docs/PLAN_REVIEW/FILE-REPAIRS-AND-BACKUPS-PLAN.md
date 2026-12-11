@@ -557,6 +557,52 @@ Tests: the unit case above and one in `test_unsaved_changes.cpp`;
   deletes at 90 days and keeps 89; a broken record is listed and swept by
   the file's time; a failed backup does not fail the save.
 
+**Done 2026-12-10:** `web/src/main/save-backups.ts` (`SaveBackups`, made in
+`index.ts` on the data folder with the app's version; swept at the start
+beside the cache sweep): `save-backups/<16 hex of the SHA-256 of pathKey>/`
+holds `file.json` (`{path, name}`) and `<YYYYMMDDTHHMMSSZ>-<n>.xmpuzzle` +
+`.json`; the record is app-bridge.ts's `BackupRecord` (`time`, `reason`,
+`version`, `size`, `sha256`, and `BackupChanges`: `entries` as
+document.changes gave them, null for a `before` or a list not had, `more`,
+`origin`, `repairs`). The newest backup is the latest name (time, then n);
+its digest is its record's, else its bytes'. The sweep deletes at 90 days
+or more (`now - time >= BACKUP_MAX_AGE`), only plain files with a backup's
+name in 16-hex folders, plus the store's own temporary files that old, and
+a folder left with only `file.json`. Beyond the plan: `writeRefusal`, in
+the engine calls' refusal chain, refuses a save, rescue copy or paused
+export into the folder and a document.open `as` (or openBytes `path`)
+there; and the cleanup save on open is never made without its `before`
+copy (`backupFirst`: Store.save rejects with "Not saved: no backup of the
+file could be kept first (…)"). The ownership rule: main copies a path
+only when `PathGrants.allows` it for that window and the new
+`PathOwners.mayWrite` (owned by it, or by no window and not held read-only
+by it: the rule document.save is held to, so a Save As's new file passes
+before the menu state names it). A failed Save or Save As backup is logged
+by main ("Backup Not Kept" / "Backup Refused") and flashed once after
+"Saved …" until a backup is kept again. **For F:** inside `Files`, call
+`this.write(undefined, { reason: 'fixOnOpen', repairs: snapshot.repairs })`
+(`SaveWhy`, `state/save-backup.ts`; threaded through
+`Autosave.saveFile(path, why)` to `Store.save(path, why)`); a refused save
+comes back as `{saved: false, failure}` with those words. The `before`
+copy is the file as opened, so the original is kept; the e2e helper
+`saveBackups(userData)` (`e2e/app.ts`) reads what was kept. **For H:**
+`window.slApp.saveBackups()` → `BackupFile[]` (newest saved first: `id`,
+`path`, `name`, `present`, `bytes`, `backups: BackupEntry[]` newest first
+with `id`, `time`, `reason`, `version`, `size`, `first`, `lines`; a broken
+record has `reason` null), `readSaveBackup(id)` → `BackupCopy` (`file`,
+`path`, `name`, `record`; main grants `file` and `path` to the window, so
+Restore is `document.open {path: file, as: path, dirty: true}`),
+`deleteSaveBackup(id)` and `deleteFileBackups(fileId)` →
+`{ok: true, files} | {ok: false, error}`; channels `sl:backup-list`,
+`sl:backup-read`, `sl:backup-delete`, `sl:backup-delete-file` (and
+`sl:backup-before`, `sl:backup-keep` for the save). The demo answers null
+(list, read, keep) or `{ok: false}` (deletes): no menu item there. Open as
+Copy in a new window needs that window's own grant of the backup's file.
+Tests: `tests/unit/save-backups.test.ts` (store and IPC, 14),
+`tests/unit/renderer/store.test.ts` (the four steps, failures, fixOnOpen),
+`files.e2e.ts` (a Save keeps `before` + `save`, the same bytes none, Save
+As its own) and `solve-save.e2e.ts` (a Save As beside a sliding search).
+
 ### Stage F: the cleanup save on open (renderer)
 
 **Agent:** Opus 5.5, xhigh.
@@ -629,7 +675,7 @@ where Fable is not available); the rest, Opus 5.5, medium.
 | B | open report | Opus 5.5, xhigh | done 2026-12-10 |
 | C | dot for a loss | Fable 5.2, high | done 2026-12-10 |
 | D | saved games | Opus 5.5, high | done 2026-12-10 |
-| E | backup store | Opus 5.5, xhigh | not started |
+| E | backup store | Opus 5.5, xhigh | done 2026-12-10 |
 | F | cleanup save on open | Opus 5.5, xhigh | not started |
 | G | newer and BurrTools files | Opus 5.5, medium | not started |
 | H | Manage Save Files | Opus 5.5, high | not started |

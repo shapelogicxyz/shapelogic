@@ -26,6 +26,8 @@ import { toBase64 } from '../../engine/base64.ts';
 import { EngineError } from '../../engine/errors.ts';
 import { setBoardCount, isTray } from '../shell/piece-colors.ts';
 import { RevisionWaits } from './revision-waits.ts';
+import { backupFirst, beforeSave, noBackupFirstText, saveWhyOf } from './save-backup.ts';
+import type { BackupApp, SaveWhy } from './save-backup.ts';
 
 /** The engine as the store needs it: the proxy (engine-proxy.ts) or a test's stand-in. */
 export interface EngineLink extends EngineApi {
@@ -109,6 +111,8 @@ export class Store {
   wantedSettings: () => Partial<Settings> = () => ({});
   /** The Play tab's games, flushed before the engine's readers of them, or null. */
   playSource: PlaySource | null = null;
+  /** Where a save's backups are kept (window.slApp: save-backup.ts), or null: none kept. */
+  backups: BackupApp | null = null;
   /**
    * A live game of the Play tab differs from the file's: the newest of the
    * snapshot's `playUnsaved` and a sent game's answer (the engine answers
@@ -380,17 +384,36 @@ export class Store {
   /**
    * Saves to a file (the document's own when none is given) and waits for
    * the snapshot that shows it saved: a save sends no document.changed.
-   * Returns the file's path and how each problem whose solve ran was
-   * written (`solving`: the document stays unsaved while such a run goes on).
+   * With `backups`, the file is backed up around the write (save-backup.ts:
+   * the changes list and the file as it was before it, the file written
+   * after it, `why` saying why: by default Save, or Save As with a path).
+   * Returns the file's path, how each problem whose solve ran was written
+   * (`solving`: the document stays unsaved while such a run goes on), and
+   * the words of a backup not kept (`backup`; null: kept or none needed),
+   * which never fails the save; but a cleanup save on open (`fixOnOpen`) is
+   * not made, and rejects, when the file as it was could not be backed up
+   * first.
    */
-  async save(path?: string): Promise<{ path: string; solving: SavedSolve[] }> {
+  async save(
+    path?: string,
+    why: SaveWhy = saveWhyOf(path),
+  ): Promise<{ path: string; solving: SavedSolve[]; backup: string | null }> {
     // the engine writes the games it holds: the Play tab's last changes are sent first
     await this.playSource?.flush();
+    // (after the games: the changes list counts them)
+    const target = path ?? this.snapshot?.path ?? null;
+    const backup =
+      this.backups === null ? null : await beforeSave(this.engine, this.backups, target, why);
+    if (backupFirst(why) && backup?.kept !== true) {
+      throw new Error(noBackupFirstText(backup?.failure ?? null));
+    }
     const r = await this.engine.call('document.save', path === undefined ? {} : { path });
+    // the file the save named, which the window may save to (the engine's own words for it may differ)
+    const kept = backup?.after(target ?? r.path) ?? Promise.resolve(null);
     // the save has a revision of its own; the snapshot read after it shows it
     this.reloadSnapshot();
     await this.whenRevision(r.revision);
-    return { path: r.path, solving: r.solving };
+    return { path: r.path, solving: r.solving, backup: await kept };
   }
 
   // another document took the place of the old one
