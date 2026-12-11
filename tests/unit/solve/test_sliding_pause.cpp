@@ -52,6 +52,7 @@
 #include "shapelogic/solve/solve_session_internal.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_container_properties.hpp>
 
 #include "../scratch_dir.h"
 #include "file_size_limit.h"
@@ -100,6 +101,9 @@ SlideSearch pauseSearch(const std::filesystem::path& dir, unsigned int parts) {
   s.parts = parts;
   s.workDir = dir.string();
   s.memoryLevelBytes = 1;
+  // (what a pause keeps of a pass it halts, SLIDE-PAUSE-KEEP-WORK-PLAN
+  // group D, is checked by the level search as it halts: checkPaused)
+  s.proveBlocksKept = true;
   return s;
 }
 
@@ -332,6 +336,16 @@ void checkPaused(const SlideSearch& paused, const std::vector<std::string>& told
   CHECK(progress == b.visited);
   // the levels told are those of the moves kept
   CHECK(told == b.levels);
+  // where the pause halted a pass and kept the blocks it had expanded
+  // (SlideSearch::blocksKept), the level search's own check of them found
+  // nothing wrong: the runs hold what those blocks reach, and with the rest
+  // of the level expanded afresh what the whole pass reaches
+  CHECK(paused.blocksKept.has_value() == paused.blocksProof.has_value());
+  if (paused.blocksProof) {
+    CHECK(paused.blocksProof->checked);
+    CHECK(paused.blocksProof->wholeChecked);
+    CHECK_THAT(paused.blocksProof->wrong, Catch::Matchers::IsEmpty());
+  }
   checkSaved(dir, kept, parts, visited);
 }
 
@@ -641,6 +655,11 @@ TEST_CASE("sliding pause: a pause in the expansion cuts the move short",
     // (the expansion still under way, or done and waiting for the merge:
     // the same either way)
     CHECK((seen == SlidePhase::None || seen == SlidePhase::Visited));
+    // the pass was halted, wherever it had come to: its blocks done are
+    // handed to the save (group D), the merge beside it no part of them
+    REQUIRE(first.blocksKept.has_value());
+    CHECK(first.blocksKept->pass == 0);
+    CHECK(first.blocksKept->blocks <= first.blocksKept->ofBlocks);
     checkPaused(first, levels.lines, progress.load(), dir, depth, 1, VisitedLeft::Appended);
     checkCarriedOn(dir, levels.lines, progress.load());
   }
@@ -660,6 +679,13 @@ TEST_CASE("sliding pause: a pause in the expansion cuts the move short",
     CHECK(run.told.done > 0);
     CHECK(run.told.done < run.told.total);
     checkTold(run.told, run.search, depth, 1, 1);
+    // a user's pause, heard by the threads at their next grab: the blocks
+    // of the grabs they were in are done, and kept (group D)
+    REQUIRE(run.search.blocksKept.has_value());
+    CHECK(run.search.blocksKept->blocks > 0);
+    CHECK(run.search.blocksKept->blocks < run.search.blocksKept->ofBlocks);
+    CHECK(run.search.blocksKept->keys > 0);
+    CHECK_FALSE(run.search.blocksKept->next.empty());
     checkPaused(run.search, run.levels.lines, run.progress.load(), dir, depth, 1,
                 VisitedLeft::Whole);
     checkCarriedOn(dir, run.levels.lines, run.progress.load());
@@ -766,6 +792,13 @@ TEST_CASE("sliding pause: a pause in the visited wait loses the whole expansion"
     checkTold(told, first, depth, 1, 1);
     // (nothing told once the search has ended)
     CHECK_FALSE(move.snapshot().searching);
+    // the whole expansion is what the pause hands its save (group D): every
+    // block of the level, every arrangement, and none to go on from
+    REQUIRE(first.blocksKept.has_value());
+    CHECK(first.blocksKept->blocks == first.blocksKept->ofBlocks);
+    CHECK(first.blocksKept->keys == reference().expands(depth));
+    CHECK(first.blocksKept->next.empty());
+    CHECK(first.blocksKept->runs > 0);
     checkPaused(first, levels.lines, progress.load(), dir, depth, 1, VisitedLeft::Appended);
     checkCarriedOn(dir, levels.lines, progress.load());
   }

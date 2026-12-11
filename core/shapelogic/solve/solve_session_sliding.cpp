@@ -695,6 +695,7 @@ bool SolveSession::onSlidingAssembly(Assembly assembly) {
       search.onLog = [this](LogLevel level, const std::string& text) { addLog(level, text); };
       search.onFreed = [this](const sliding::SlideFreed& freed) { onSlideFreed(freed); };
       slide_.stop.saving.store(false, std::memory_order_relaxed);
+      slide_.stop.flushing.store(false, std::memory_order_relaxed);
       slide_.phase.end();
       slide_.halves.end();
       slide_.parts.end();

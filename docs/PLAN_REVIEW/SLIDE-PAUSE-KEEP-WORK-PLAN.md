@@ -255,7 +255,7 @@ Every group chosen (2026-12-11); A.2 dropped. Built: 0b, M, A (A.3), F (F.1, F.2
 - [x] Audit A: groups A and F — Opus 5.5, a fresh agent, high. Done 2026-12-11: go with fixes (4 should-fix, 8 minor, 1 older gap); every one fixed in two commits (engine: Opus 5.5 high; window: Opus 5.5 xhigh)
 - [x] Group P: picking up beside the first expansion — Fable 5.2, high. Done 2026-12-11: `restoreVisited` hands the level that waited back as the end's `pending`, merged beside the first move; a Continue of Board 1 at 130 moves to the end of move 131 took 37.9 s where it took 45.2 s (the pickup 0.1 s, was 7.8 s)
 - [x] Group C: a checkpoint per part — Opus 5.5, high. Done 2026-12-11: a pause in pass k > 0 of a move made in parts keeps the passes done beside `state.bin` (the parts and `partial.bin`, signature `BTSLPT01`), and Continue goes on from pass k in the saved cuts; a sidecar that does not fit is dropped and the move made again; a move in 3 parts to 94 moves of Board 1 took 55.8 s before and after
-- [ ] Group D: a checkpoint inside the expansion (D.1 to D.8) — Fable 5.2 xhigh/high (D.2 to D.5), Opus 5.5 (D.1, D.6 to D.8). D.1 done 2026-12-11: the tests' stop after so many grabs of a pass (`SlideSearch::stopAtGrab`) and the harness (`tests/unit/solve/keepwork_harness.h`); no stop gives other levels today
+- [ ] Group D: a checkpoint inside the expansion (D.1 to D.8) — Fable 5.2 xhigh/high (D.2 to D.5), Opus 5.5 (D.1, D.6 to D.8). D.1 done 2026-12-11: the tests' stop after so many grabs of a pass (`SlideSearch::stopAtGrab`) and the harness (`tests/unit/solve/keepwork_harness.h`); no stop gives other levels today. D.2 done 2026-12-11: a pause that halts a pass writes out what the blocks it expanded reached and hands it to the stop's save with the first arrangement not expanded (`LevelKept::blocks`, `SlideSearch::blocksKept`), proved block for block by the level search itself in the tests (`proveBlocksKept`); the save still lets go of it, so the folder and Continue are as before until D.3 and D.4
 - [ ] Audit D: groups C and D — Fable 5.2, a fresh agent, xhigh
 - [ ] Stage E: decision record, docs, guide — Opus 5.5, medium
 
@@ -1132,6 +1132,185 @@ up to `cap` a thread, about half the memory budget, seconds); in-memory
 runs written to files; the counts of the blocks done (S:2107-2111) kept.
 The goal check needs nothing: blocks done held no goal (a hit ends the
 step, S:3797-3811). The preview sample is not kept.
+
+**D.2 done (2026-12-11).** *What a halt keeps.* `expand` with `keepHalt`
+(`step` asks for it in the first pass of any level, an end's first level
+after a carry too, and in a later pass where the passes done are kept:
+not in a later pass of that first level) keeps the blocks done when a
+pause halts it: `Expanded::kept`, with the runs of `back` and `oneWay`,
+the watermark `min(nextBlock, blocks)`, the first arrangement not
+expanded (`next`) and the arrangements expanded (`keys`). An abort keeps
+nothing, nor a search with no work folder, nor a flush that an abort
+ends or that cannot write a run. The goal check needs nothing, as the
+plan said (`e.hit` and `e.failed` return before the halt is looked at),
+and the preview sample is not kept. *The watermark's proof.* In the
+code: the blocks are handed out a grab at a time by one counter
+(`fetch_add`, or the tests' compare and swap), so the grabs taken lie
+end to end from the first block to the counter's last value; a thread
+looks at the halt only before a grab, and leaves a grab it took only at
+the goal or a failure, which end the step before the halt counts. So,
+halted with neither, every block below the watermark is expanded whole,
+once, and none from it on is touched: no grabbed range is half done.
+That is counted and not taken on trust: each thread adds the blocks it
+expanded whole to `blocksDone` (the count the visited wait's tell
+already kept), and where it is not the watermark at the halt nothing is
+kept and a Warning says so. In the tests: `LevelSearch::proveKept`
+(`SlideSearch::proveBlocksKept`, `blocksProof`; set by the harness for
+every stop and by the `[pause]` cases' search) expands the blocks below
+the watermark again in a serial loop of its own and requires the runs
+kept to hold exactly what they reach, kind for kind, their count to be
+`keys`, none of them at or past `next`, and no goal among what they
+reach; then it expands the rest of the level from `next` with `expand`
+(as D.4 will) and the whole pass, and requires the runs kept with the
+rest's to be the whole pass's, kind for kind, and the counts to add up
+to the level's; and the same of a copy of the level cut into other
+blocks, `next` inside a block. Eleven mutations were each caught by the
+quick cases (a thread leaving a grab at the halt, with the count's guard
+and without; the watermark a grab high, with and without; `next` a block
+early; the flush skipped; the one-way builders not flushed; the unsorted
+keys dropped; the count off by one; the block taken up not trimmed;
+`blockFrom` off by one). *By arrangement, not by block.* A block's
+number cannot be handed on: a level held in memory is cut into other
+blocks when the stop's save writes its file (`SetStore::toFile` fills
+every block; a level joined from the parts of its merge has short ones,
+and how many depends on the threads), so the same number names other
+arrangements afterwards. The harness found it at once (2,961
+arrangements expanded where the first 24 blocks of the saved file hold
+3,072). So what is handed on is `next`, and `expand` can take a level up
+at an arrangement (`ExpandFrom`, `blockFrom`: it begins in the block
+that holds it and expands only the arrangements from it on), wherever
+the blocks are cut. D.3 stores `next` in the key's words, as C stores
+its cuts, never the block's number. *The flush.* `keepPieces`, once the
+pool has joined: each builder that holds anything (`RunBuilder::held`)
+writes its pieces as one run, a file at once (`RunBuilder::keep`: a set
+made in memory would be written again by the save, on one thread), on
+the pool's threads, a builder each. The earlier runs still in memory are
+written by `saveState`'s loop over the live sets, which now visits what
+is kept and pins it. An abort ends the flush (looked for every 64 K keys
+of a run; the token is only read, decision 0004): nothing is kept and
+nothing marked failed. A run that cannot be written loses only what was
+to be kept: the failure is taken back (`SetStore::forgive`) and the
+pause saves as it did before. *The struct.* C's `PartsKept` is
+`LevelKept` now (`levelKept_`), with `blocks` (`BlocksKept`: the
+watermark, the level's blocks, `next`, `keys`, the runs of each kind,
+the flush's bytes and time) beside C's passes; a level made at once is
+one pass with no cuts and no parts. `counted` is the first pass's count
+as far as it went. No field for the merge into the visited sets:
+`restoreVisited` finds by itself whether the level that waited is in
+them (group P), so a pause in the visited wait keeps the whole expansion
+(the watermark the level's blocks, no `next`). The stop's save (`run`)
+calls `saveBlocks` once `state.bin` is written: it tells
+`SlideSearch::blocksKept` (`SlideBlocksKept`: end, depth, pass, passes,
+blocks of how many, `keys`, `next` in words, each kind's runs, files,
+keys and bytes, the flush's bytes and time) and `onBlocksKept` (the
+tests read the files there), writes a Debug line, and lets go of the
+runs, whose files go as the save unpins them: the folder holds exactly
+what it held before D.2, and Continue makes the move again. D.3 writes
+the sidecar there instead. *Progress, for D.7.* `SlideStopProgress`
+gained `flushing`, `flushDoneBytes` and `flushTotalBytes`: bytes of keys
+as the threads hold them, the total exact before the first write (which
+is why the flush comes after the join), added to as the runs are
+written; the save's own `doneBytes` and `totalBytes` follow as before.
+The session clears `flushing` with `saving`; nothing reads it yet
+(`SolveProgress` and the API are D.7's and D.8's). A "drop this move"
+would poll in `RunBuilder::write` where the abort is looked for. *The
+flush's time.* Board 1 of "1 to 8 Heart", the full search as stage M ran
+it (`--high-memory`: 17.2 GB, ten threads, a builder's `cap` 781 MB;
+release CLI), paused at once (two Ctrl-Cs) inside a move, beside the
+build before (909116c2) pausing a clone of the same saved search at the
+same point. 15 s into move 131 (a level of 62 M arrangements, 264,208 of
+its 484,325 blocks done) the threads held 697 MB of keys, written as 20
+runs of 212 MB in 0.6 s; from the first Ctrl-C to the exit 7.3 s, the
+build before 6.7 s. 30 s into move 141 (122 M, 564,704 of 950,327
+blocks) 1.61 GB of keys, 20 runs of 474 MB in 1.3 s; 5.3 s against 4.0
+s. So about 1.2 GB of keys a second on ten threads, the files about 30%
+of the keys' bytes, and the pause longer by the flush alone: the save
+took the same time in both builds (6.0 and 6.1 s, 3.5 and 3.5 s), no run
+of the pass being in memory for it to write (no builder had reached its
+`cap`, as stage M found: they held 35 and 80 MB each). At the very most
+each of ten threads' twenty builders is a piece short of its `cap`, 15.6
+GB of keys: about 13 s at this rate, which is reckoned, not measured.
+*Speed* of a search never paused, one solve at a time. Board 1 to 108
+moves, each run begun with the 1-minute load under 4, in the order
+before, this, this, before: 909116c2 89 and 88 s, this build 87 and 87 s
+(the levels' own times 81.5 and 80.2 s against 79.2 and 79.7 s), the
+output the same. To 112 moves back to back (this, before, before, this):
+139 and 152 s against 153 and 154 s. The regression suite's sliding
+tier: slide_fuzz_03 twelve times each in turn, 3.83 s against 3.85 s in
+the mean. (The whole tier run once each, before then this, twice,
+drifted up with every run, 53.1, 56.3, 61.3, 63.5 s: the machine has no
+fan and had just run the sanitizer suites; taken in turn the difference
+goes.) `tests/bench/bench.py --session --old-bin` (the assembly solvers,
+whose object code is byte for byte the same in both builds): the same
+counts in every row, the rows of 0.06 s and under 0.95 to 1.06, the
+pentominoes on ten threads 0.99; on one thread 1.03 (0.87 against 0.89
+s, the best of 3) and 1.04 (of 9), then 1.02 and 1.00 (of 15) and 1.00
+with the two builds swapped, and twenty solves each in turn 0.894
+against 0.902 s in the mean: noise of a percent or two, not a change.
+*Tests.* The harness (`keepwork_harness.h`) checks every stop of every
+`[keepwork]` case for what the pause kept (`stopRun`: the pass, the
+blocks, `keys` against the level's saved file by `next`, the runs' files
+in the search's folder while the save holds them, the flush told to its
+end, the level search's proof, the runs gone and no file unnamed
+afterwards), `stopOnly` stops without carrying on, and `KeepWorkRun`
+gained `arm` and `keeps`. `test_sliding_keepwork.cpp`: three quick cases
+more (a move stopped with one to four threads and the stops compared
+with each other, by the arrangements they expanded: a stop that expanded
+more kept everything the other kept, two that expanded as many the same;
+what keeps nothing: an abort, no work folder, a run that cannot be
+written, which is saved and carried on to the search never stopped;
+`RunBuilder::keep` whole, told, aborted and failed) and three `[slow]`
+sweeps (every grab of the small board's last two moves with each thread
+count and of the heart board's last two; keys of 64 to 512 bits; three
+parts in every pass, a window, an offload folder, from the start alone).
+The `[pause]` cases' search proves what it keeps too, and three of them
+say what is kept (a user's pause at the first grab, beside the merge,
+and in the visited wait: the whole expansion). *Checks* (each told with
+its time from docs/TEST-SUITES.md first): `just build` and `just build
+release`; `just test` three times, 31 of 31 each, 184, 188 and 188 s
+(162 s there; 224 s once more on the last source, beside the user's own
+programs); the sliding quick filter in 8 shards, 376 cases, 111 s;
+`[keepwork]`, 34 cases, 287 s in one process; every `[slow]` sliding
+case (57 ctest tests side by side, 251 s); `[pause]`, 46 cases, 64 s;
+ASan on `[keepwork]` (the quick ones 29 s, the eight `[slow]` ones side
+by side 274 s) and `[pause]` (290 s beside them); TSan on the thirteen
+`[keepwork][parallel]` cases (193 s side by side) and
+`[pause][parallel]` (30 cases, 233 s beside them), no race, all four on
+the last source (once before its last small change too); `ctest
+--preset dev -R "^(contract|cli|api-docs)"`, 3 of 3, 51 s; `just regress
+--tier sliding`, 25 of 25 in 55 s, and with `--threads 1`, 34 of 34 in
+260 s; `just check-names`; `just check` on the ten changed sources,
+clean, 215 s. *Where the plan was off.* The watermark as a block number
+(above). `finishAll` on a halt would make the last runs in memory, to be
+written again by the save on one thread: the flush writes files.
+"In-memory runs written to files" had nothing to write at these sizes:
+every run at the halts measured was the flush's own. The line numbers
+(S:2107, S:3797) are from before groups P and C. *For D.3 to D.7 and
+Audit D.* D.3: the sidecar's next version holds `next` as key words,
+`keys`, the runs' names and counts of each kind, and the cuts even for a
+halt in the first pass (`LevelKept::cuts`; a level made at once has
+none); `saveBlocks` is where it is written, and where `levelKept_` is
+dropped today for a halt in the first pass; the runs are live sets, so
+`saveState` has numbered the state's files after them. D.4: `expand`'s
+`from` is the take-up (with `none` for a level expanded whole, whose
+`expanded()` and `tookLast()` tells it then never gives); the kept runs
+go into `e.runs` and `e.oneWay`, `keys` back into the count
+(`LevelKept::counted` is the same number for a halt in the first pass);
+a second pause in the pass taken up, before any grab, leaves `next`
+inside a block, which `proveKept`'s first check takes for wrong today;
+`extra` must still run beside the first expansion (group P's note); an
+end's first level after a carry (`wall`) is kept in its first pass, and
+`step` asserts no wall where it takes `levelKept_` up; a half of a path
+is a level search like any, and its pause keeps as any does (only the
+tests' hooks are cleared for it, `halfSearch`). D.6: the kept runs are
+in `store_.used()` at the stop, so in `diskBytes`; a save that fits only
+without them is written without (C's fallback, its Debug line now says
+"the work kept"); `forgive` is the only place a failed write is taken
+back, and only the flush's own. D.7: the flush is over before the save
+begins, so the two progress pairs follow each other. Audit D: a kill
+during the flush leaves run files the state does not name (leftovers,
+swept at the next take-up as any are); the proof is only as wide as the
+boards (levels of up to 572 blocks).
 
 **D.3 The sidecar (Fable 5.2, high).** `partial.bin` beside `state.bin`
 in the search's folder, with its own signature (open point 4): the end

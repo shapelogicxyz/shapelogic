@@ -7,7 +7,9 @@
 /// and C of docs/PLAN_REVIEW/SLIDE-PAUSE-KEEP-WORK-PLAN.md), and group D's
 /// harness (KeepWorkHarness, D.1): a search stopped inside a move's
 /// expansion, carried on, and compared with the same search never stopped,
-/// level for level (test_sliding_keepwork.cpp).
+/// level for level (test_sliding_keepwork.cpp); and, of the run stopped,
+/// what the pause kept of the pass it halted (D.2): the blocks expanded,
+/// exactly.
 
 #include "../scratch_dir.h"
 #include "slide_levels_test_helpers.h"
@@ -21,6 +23,7 @@
 #include "shapelogic/solve/sliding_search.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_container_properties.hpp>
 
 #include <algorithm>
 #include <array>
@@ -72,6 +75,65 @@ inline std::string keyBytesOf(const std::filesystem::path& file, unsigned int ke
       FAIL("no key of " << keyWidth << " bits");
       return {};
   }
+}
+
+// The arrangements of some key sets' files together, each once, as the
+// bytes of their keys.
+inline std::set<std::string> arrangementsIn(const std::vector<std::string>& files,
+                                            unsigned int keyWidth) {
+  const std::size_t width = keyWidth / 8;
+  std::set<std::string> all;
+  for (const std::string& file : files) {
+    const std::string keys = keyBytesOf(file, keyWidth);
+    REQUIRE(keys.size() % width == 0);
+    // (never an empty run)
+    CHECK_FALSE(keys.empty());
+    for (std::size_t at = 0; at < keys.size(); at += width) {
+      all.insert(keys.substr(at, width));
+    }
+  }
+  return all;
+}
+
+// The files of a saved search's folder that neither its state names nor,
+// of a level made in parts a pause cut short, the sidecar beside it
+// (kPartsFile and the parts it names), their names in a line: none (an
+// empty line), after a stop's save, whatever the stop kept in passing.
+inline std::string unnamedFiles(const std::filesystem::path& folder) {
+  sliding::detail::SavedSearch st;
+  REQUIRE(sliding::detail::readState(folder, st, true));
+  std::set<std::string> named = {"state.bin"};
+  for (const sliding::detail::SavedSide& side : st.side) {
+    named.insert(side.prev);
+    named.insert(side.cur);
+    for (const auto& [level, name] : side.stored) {
+      named.insert(name);
+    }
+    for (const auto& [level, name] : side.wall) {
+      named.insert(name);
+    }
+  }
+  named.insert(st.visitedSets.begin(), st.visitedSets.end());
+  named.insert(st.goalVisitedSets.begin(), st.goalVisitedSets.end());
+  sliding::detail::SavedParts parts;
+  if (sliding::detail::readSavedParts(folder, parts)) {
+    named.insert(std::string(sliding::detail::kPartsFile));
+    for (const auto& part : parts.parts) {
+      named.insert(part.first);
+    }
+  }
+  std::set<std::string> unnamed;
+  for (const auto& e : std::filesystem::directory_iterator(folder)) {
+    const std::string name = e.path().filename().string();
+    if (!named.contains(name)) {
+      unnamed.insert(name);
+    }
+  }
+  std::string line;
+  for (const std::string& name : unnamed) {
+    line += (line.empty() ? "" : " ") + name;
+  }
+  return line;
 }
 
 // A saved search by its arrangements: each end's depth, its levels by level
@@ -208,11 +270,16 @@ struct KeepWorkMove {
 
 // How a stop is run: the threads of the run stopped and of the runs that
 // carry it on (0: the kind's), and whether the search is carried on to its
-// end after the move (else only to that move's end).
+// end after the move (else only to that move's end). With `arm`, the search
+// of the run stopped is changed by it first (a disk that fills as the pause
+// writes what it keeps, say); `keeps` false where the pause is then to keep
+// nothing of the pass it halted, and to be saved all the same.
 struct KeepWorkRun {
   unsigned int stopThreads = 0;
   unsigned int carryThreads = 0;
   bool toEnd = true;
+  std::function<void(SlideSearch&)> arm = {};
+  bool keeps = true;
 };
 
 // What a stop came to.
@@ -222,6 +289,12 @@ struct KeepWorkResult {
   // names), and the blocks it let the pass take (SlideSearch::grabStopped)
   bool stopped = false;
   std::uint64_t blocksTaken = 0;
+  // what the pause handed its save of the pass it halted (group D:
+  // SlideSearch::blocksKept), and the arrangements of the runs, each kind's,
+  // read from their files while the save held them (onBlocksKept)
+  std::optional<SlideBlocksKept> blocksKept;
+  std::set<std::string> keptRuns;
+  std::set<std::string> keptOneWay;
   // the run stopped: whether it cut the move short, and the passes of a
   // move made in parts it kept (group C)
   bool levelCut = false;
@@ -251,6 +324,14 @@ struct KeepWorkResult {
 //   the count of the search stopped there between two moves), and the
 //   grabs expanded of the pass stopped exactly those the stop names,
 //   whatever the thread count;
+// - what the pause kept of the pass it halted (group D, D.2): the blocks
+//   before the stop, their arrangements those of the level's file; the
+//   runs files in the search's folder while the save held them, holding
+//   what those blocks reach and nothing else, and with the blocks left
+//   expanded afresh what the whole pass reaches (the level search's own
+//   check, SlideSearch::proveBlocksKept); the flush told to its end; and,
+//   until a search carried on takes them up, the runs gone again and the
+//   folder as a stop that kept nothing leaves it;
 // - carried on to the move's end: every level, as arrangements, the
 //   visited sets (set for set where the stop left them so, else as each
 //   end's arrangements; each set whole levels), the count and the one-way
@@ -310,6 +391,25 @@ class KeepWorkHarness {
     return out;
   }
 
+  // The search stopped at `at` (its `on` set here) and not carried on: the
+  // checks of the run stopped and of what its pause kept, as the class's
+  // comment says, at the cost of one run. For sweeps of many stops.
+  KeepWorkResult stopOnly(const SlideGrabStop& at, const KeepWorkRun& run = {}) {
+    INFO(kind_.name << ": stopped in the move from " << at.move << " moves deep, pass " << at.pass
+                    << ", after " << at.grabs << " grabs");
+    KeepWorkResult r;
+    r.at = at;
+    r.at.on = true;
+    const ScratchDir scratch("slidekeepstop");
+    const std::filesystem::path dir = scratch.path() / "work";
+    if (kind_.prepare) {
+      kind_.prepare(dir);
+    }
+    std::vector<std::string> told;
+    (void)stopRun(run, dir, r, told);
+    return r;
+  }
+
   // The search stopped at `at` (its `on` set here), carried on and
   // compared, as the class's comment says. A stop that did not stop the
   // search (no such pass, or no blocks past its grabs; a search from the
@@ -330,72 +430,9 @@ class KeepWorkHarness {
     // (the move's end, when the search goes on after it)
     const bool movesOn = at.move < lastMove();
     std::vector<std::string> told;
-
-    // the run stopped, its grabs of the pass counted as they are expanded
-    SlideSearch first = kind_.make(dir);
-    if (run.stopThreads != 0) {
-      first.threads = run.stopThreads;
-    }
-    first.stopAtGrab = r.at;
-    first.maxDepth = movesOn ? static_cast<unsigned int>(at.move + 1) : 0;
-    SlideMoveTell tell;
-    first.moveTell = &tell;
-    std::atomic<std::uint64_t> moveAt{0};
-    std::atomic<std::size_t> grabbed{0};
-    std::atomic<std::size_t> furthest{0};
-    first.onDepth = [&](std::uint64_t depth) { moveAt.store(depth); };
-    first.onGrab = [&](std::size_t end, std::size_t) {
-      if (moveAt.load() == at.move && tell.snapshot().pass == at.pass + 1) {
-        grabbed.fetch_add(1);
-        std::size_t was = furthest.load();
-        while (was < end && !furthest.compare_exchange_weak(was, end)) {
-        }
-      }
-    };
-    LevelSizes firstLevels;
-    firstLevels.watch(first);
-    const std::optional<Separation> stoppedPath = findSlidePath(g.puz, g.pr(), *g.start, first);
-    r.stopped = first.grabStopped.has_value();
+    const std::filesystem::path folder = stopRun(run, dir, r, told);
     if (!r.stopped) {
-      CHECK(first.stopAtGrab.on);
       return r;
-    }
-    r.blocksTaken = *first.grabStopped;
-    r.levelCut = first.levelCut;
-    r.partsKept = first.partsKept;
-    CHECK_FALSE(stoppedPath.has_value());
-    REQUIRE(first.outcome == SlideOutcome::Stopped);
-    CHECK(first.stop.kind() == StopKind::Pause);
-    CHECK_FALSE(first.stopAtGrab.on);
-    CHECK(first.saved);
-    CHECK(first.savedAsStopped);
-    CHECK(first.depth == at.move);
-    // exactly the grabs named, and the blocks before the stop, whatever
-    // the threads
-    const KeepWorkMove& move = moves_.at(at.move);
-    CHECK(r.blocksTaken == at.grabs * sliding::detail::kBlocksPerGrab);
-    CHECK(r.blocksTaken < move.blocks);
-    CHECK(grabbed.load() == at.grabs);
-    CHECK(furthest.load() == r.blocksTaken);
-    told = firstLevels.lines;
-    const std::filesystem::path folder = dir / searchName(g.puz, g.pr(), *g.start, first).folder;
-    // saved as the search stopped between the moves: its levels and count
-    // (the visited sets may hold the level that waited beside the move)
-    // (in the first move of a search made afresh, against the start: no
-    // depth limit stops a search there, 0 being none)
-    const SavedSets paused = savedSets(folder, first.keyWidth);
-    if (at.move == 0) {
-      CHECK(paused.depth == std::array<unsigned int, 2>{});
-      CHECK(paused.visited == 0);
-      r.setForSet = movesOn;
-    } else {
-      const SavedSets& before = between(at.move);
-      CHECK(paused.depth == before.depth);
-      CHECK(paused.levels == before.levels);
-      CHECK(paused.visited == before.visited);
-      CHECK(paused.oneWayRepeats == before.oneWayRepeats);
-      r.setForSet =
-          movesOn && (paused.sets == before.sets || paused.sets == between(at.move + 1).sets);
     }
 
     // carried on to the move's end
@@ -477,6 +514,198 @@ class KeepWorkHarness {
   }
 
  private:
+  // The run stopped at r.at in the work folder `dir` (stopAndCarryOn's and
+  // stopOnly's): the checks of the run stopped and of what its pause kept,
+  // its levels told into `told`, and what it came to into `r`. Gives the
+  // search's folder; empty where the stop did not stop the search.
+  std::filesystem::path stopRun(const KeepWorkRun& run, const std::filesystem::path& dir,
+                                KeepWorkResult& r, std::vector<std::string>& told) {
+    const GridBoard& g = *kind_.board;
+    const SlideGrabStop at = r.at;
+    const bool movesOn = at.move < lastMove();
+
+    // the run stopped, its grabs of the pass counted as they are expanded
+    SlideSearch first = kind_.make(dir);
+    if (run.stopThreads != 0) {
+      first.threads = run.stopThreads;
+    }
+    first.stopAtGrab = r.at;
+    first.maxDepth = movesOn ? static_cast<unsigned int>(at.move + 1) : 0;
+    SlideMoveTell tell;
+    first.moveTell = &tell;
+    std::atomic<std::uint64_t> moveAt{0};
+    std::atomic<std::size_t> grabbed{0};
+    std::atomic<std::size_t> furthest{0};
+    std::atomic<std::size_t> blocksTold{0};
+    first.onDepth = [&](std::uint64_t depth) { moveAt.store(depth); };
+    first.onGrab = [&](std::size_t end, std::size_t blocks) {
+      if (moveAt.load() == at.move && tell.snapshot().pass == at.pass + 1) {
+        grabbed.fetch_add(1);
+        blocksTold.store(blocks);
+        std::size_t was = furthest.load();
+        while (was < end && !furthest.compare_exchange_weak(was, end)) {
+        }
+      }
+    };
+    // what the pause keeps of the pass (group D): checked by the level
+    // search as it halts, and its runs read here while the save holds them
+    first.proveBlocksKept = true;
+    SlideStopProgress stopping;
+    first.stopProgress = &stopping;
+    bool runsRead = false;
+    bool flushedBySave = false;
+    first.onBlocksKept = [&](const SlideBlocksKept& kept) {
+      // (the flush is over before the save has anything in hand)
+      flushedBySave = !stopping.flushing.load();
+      for (const std::vector<std::string>* files : {&kept.runFiles, &kept.oneWayFiles}) {
+        for (const std::string& file : *files) {
+          CHECK(std::filesystem::path(file).parent_path().parent_path() == dir);
+        }
+      }
+      r.keptRuns = arrangementsIn(kept.runFiles, first.keyWidth);
+      r.keptOneWay = arrangementsIn(kept.oneWayFiles, first.keyWidth);
+      runsRead = true;
+    };
+    if (run.arm) {
+      run.arm(first);
+    }
+    LevelSizes firstLevels;
+    firstLevels.watch(first);
+    const std::optional<Separation> stoppedPath = findSlidePath(g.puz, g.pr(), *g.start, first);
+    r.stopped = first.grabStopped.has_value();
+    if (!r.stopped) {
+      CHECK(first.stopAtGrab.on);
+      CHECK_FALSE(first.blocksKept.has_value());
+      return {};
+    }
+    r.blocksTaken = *first.grabStopped;
+    r.levelCut = first.levelCut;
+    r.partsKept = first.partsKept;
+    r.blocksKept = first.blocksKept;
+    CHECK_FALSE(stoppedPath.has_value());
+    REQUIRE(first.outcome == SlideOutcome::Stopped);
+    CHECK(first.stop.kind() == StopKind::Pause);
+    CHECK_FALSE(first.stopAtGrab.on);
+    CHECK(first.saved);
+    CHECK(first.savedAsStopped);
+    CHECK(first.depth == at.move);
+    // exactly the grabs named, and the blocks before the stop, whatever
+    // the threads
+    const KeepWorkMove& move = moves_.at(at.move);
+    CHECK(r.blocksTaken == at.grabs * sliding::detail::kBlocksPerGrab);
+    CHECK(r.blocksTaken < move.blocks);
+    CHECK(grabbed.load() == at.grabs);
+    CHECK(furthest.load() == r.blocksTaken);
+    told = firstLevels.lines;
+    const std::filesystem::path folder = dir / searchName(g.puz, g.pr(), *g.start, first).folder;
+    // saved as the search stopped between the moves: its levels and count
+    // (the visited sets may hold the level that waited beside the move)
+    // (in the first move of a search made afresh, against the start: no
+    // depth limit stops a search there, 0 being none)
+    const SavedSets paused = savedSets(folder, first.keyWidth);
+    if (at.move == 0) {
+      CHECK(paused.depth == std::array<unsigned int, 2>{});
+      CHECK(paused.visited == 0);
+      r.setForSet = movesOn;
+    } else {
+      const SavedSets& before = between(at.move);
+      CHECK(paused.depth == before.depth);
+      CHECK(paused.levels == before.levels);
+      CHECK(paused.visited == before.visited);
+      CHECK(paused.oneWayRepeats == before.oneWayRepeats);
+      r.setForSet =
+          movesOn && (paused.sets == before.sets || paused.sets == between(at.move + 1).sets);
+    }
+
+    // What the pause kept of the pass it halted: the blocks before the
+    // stop, each expanded whole and once.
+    INFO("what the pause kept of the pass");
+    if (!run.keeps) {
+      // (nothing, where it could not: the search saved as a stop that kept
+      // nothing saves it)
+      CHECK_FALSE(first.blocksKept.has_value());
+      CHECK_FALSE(first.blocksProof.has_value());
+      CHECK_FALSE(runsRead);
+      CHECK_FALSE(stopping.flushing.load());
+      CHECK_THAT(unnamedFiles(folder), Catch::Matchers::IsEmpty());
+      return folder;
+    }
+    REQUIRE(first.blocksKept.has_value());
+    const SlideBlocksKept& kept = *first.blocksKept;
+    CHECK(kept.end == move.end);
+    CHECK(kept.depth == paused.depth.at(static_cast<std::size_t>(kept.end)));
+    CHECK(kept.pass == at.pass);
+    CHECK(kept.passes == move.passes);
+    CHECK(kept.blocks == r.blocksTaken);
+    // (of the level's blocks as this run cut them: a level made in memory
+    // is cut where the threads of its merge met, so by their number, and
+    // not as the search never stopped cut it, KeepWorkMove::blocks)
+    CHECK(kept.blocks < kept.ofBlocks);
+    if (at.grabs != 0) {
+      CHECK(kept.ofBlocks == blocksTold.load());
+    }
+    // (their arrangements: those of the level as it is saved that come
+    // before the first one not expanded, however the save cut its blocks;
+    // a block holds kBlockKeys at the most, and the stop leaves some)
+    {
+      const std::size_t width = first.keyWidth / 8;
+      const std::string& level =
+          paused.levels.at(static_cast<std::size_t>(kept.end)).at(kept.depth);
+      REQUIRE(kept.next.size() * sizeof(std::uint64_t) == width);
+      const std::string next(reinterpret_cast<const char*>(kept.next.data()), width);
+      std::size_t before = 0;
+      while (before * width < level.size() && level.compare(before * width, width, next) != 0) {
+        before++;
+      }
+      CHECK(before * width < level.size());
+      CHECK(kept.keys == before);
+      CHECK(kept.keys <= kept.blocks * levels::kBlockKeys);
+      CHECK((kept.keys == 0) == (kept.blocks == 0));
+    }
+    // the runs: files of the search's folder, read whole while the save
+    // held them, with as many arrangements as it says, no fewer than each
+    // kind's own (one reached from several threads is in several runs)
+    CHECK(runsRead);
+    CHECK(flushedBySave);
+    CHECK(kept.runFiles.size() == kept.runs);
+    CHECK(kept.oneWayFiles.size() == kept.oneWayRuns);
+    CHECK(r.keptRuns.size() <= kept.runKeys);
+    CHECK(r.keptOneWay.size() <= kept.oneWayKeys);
+    CHECK((kept.runKeys == 0) == r.keptRuns.empty());
+    CHECK((kept.oneWayKeys == 0) == r.keptOneWay.empty());
+    if (kept.blocks == 0) {
+      CHECK(kept.runs + kept.oneWayRuns == 0);
+    }
+    if (kept.runs + kept.oneWayRuns != 0) {
+      CHECK(kept.fileBytes > 0);
+    }
+    // the flush was told to its end, in bytes of keys: all the threads
+    // held, written
+    CHECK_FALSE(stopping.flushing.load());
+    CHECK(stopping.flushTotalBytes.load() == kept.flushBytes);
+    CHECK(stopping.flushDoneBytes.load() == kept.flushBytes);
+    CHECK(kept.flushBytes % (first.keyWidth / 8) == 0);
+    // the level search's own check (SlideSearch::proveBlocksKept): the
+    // runs hold exactly what the blocks before the watermark reach, none of
+    // them reaches the goal, and with the blocks left expanded afresh they
+    // come to the whole pass (but where a block left reaches the goal, in
+    // the last move of a search from the start alone)
+    REQUIRE(first.blocksProof.has_value());
+    CHECK(first.blocksProof->checked);
+    CHECK_THAT(first.blocksProof->wrong, Catch::Matchers::IsEmpty());
+    CHECK((first.blocksProof->wholeChecked || (!fromGoal_ && !movesOn)));
+    // until a search carried on takes them up (D.3, D.4), the save lets go
+    // of the runs: the folder is as a stop that kept nothing leaves it
+    for (const std::vector<std::string>* files : {&kept.runFiles, &kept.oneWayFiles}) {
+      for (const std::string& file : *files) {
+        INFO(file);
+        CHECK_FALSE(std::filesystem::exists(file));
+      }
+    }
+    CHECK_THAT(unnamedFiles(folder), Catch::Matchers::IsEmpty());
+    return folder;
+  }
+
   // Each end's arrangements in a list of its sets.
   static std::set<std::string> arrangementsOf(const std::vector<std::string>& sets,
                                               unsigned int keyWidth) {

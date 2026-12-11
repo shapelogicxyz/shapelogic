@@ -9,6 +9,7 @@
 
 #include "shapelogic/base/error.h"
 #include "shapelogic/base/memory_share.h"
+#include "shapelogic/base/stop.h"
 #include "shapelogic/base/thread_pool.h"
 #include "shapelogic/solve/slide_board.h"
 #include "shapelogic/solve/slide_levels.h"
@@ -344,6 +345,16 @@ class SetStore {
     }
     set = copy;
     return true;
+  }
+
+  // A failed write taken back: one of a pause's flush of the blocks its
+  // halt left expanded (RunBuilder::keep), which loses only what it was to
+  // keep when it cannot be written; the search is then saved as it is
+  // without it. Only while no other thread writes a set.
+  void forgive() {
+    const std::lock_guard<std::mutex> lock(errorMutex_);
+    failure = SlideOutcome::NoPath;
+    error.clear();
   }
 
   // The write failed: the disk is full, or the folder gone.
@@ -906,6 +917,51 @@ class RunBuilder {
   // The last pieces merged into a run.
   bool finishAll() { return settle() && flush(); }
 
+  // What became of the pieces a pause's flush was to keep (keep).
+  enum class Kept : std::uint8_t { Whole, Aborted, Failed };
+
+  // Bytes of keys the builder holds: its sorted pieces, and the keys not
+  // sorted yet (among which a key may still be twice).
+  [[nodiscard]] std::uint64_t held() const {
+    return bytes_ + std::uint64_t{raw_.size()} * sizeof(Key);
+  }
+
+  // The last pieces merged into a run for a pause that halted the expansion
+  // and keeps what its blocks done reached (LevelSearch::expand). The run
+  // is a file at once, whatever memory is free: a saved search keeps only
+  // files, and one thread would write it again otherwise. The bytes of
+  // keys taken from the pieces are added to `written` as they go, held()
+  // as it was before the call once the run is whole. An abort asked of
+  // `stop` ends it (Aborted) with nothing of the store marked failed; a
+  // run that cannot be written ends it (Failed) with the store marked as
+  // any failed write marks it, which a caller that only loses the pieces
+  // by it takes back (SetStore::forgive). The pieces are gone either way.
+  Kept keep(const StopToken& stop, std::atomic<std::uint64_t>* written) {
+    const std::uint64_t all = held();
+    gather();
+    Keeping how{.stop = &stop, .written = written};
+    bool ok = true;
+    if (!pieces_.empty()) {
+      if (onWrite) {
+        onWrite(true);
+      }
+      ok = write(&how);
+      if (onWrite) {
+        onWrite(false);
+      }
+    }
+    if (how.aborted) {
+      return Kept::Aborted;
+    }
+    if (!ok) {
+      return Kept::Failed;
+    }
+    if (written != nullptr) {
+      written->fetch_add(all - how.told, std::memory_order_relaxed);
+    }
+    return Kept::Whole;
+  }
+
   std::vector<SetPtr<Key>> runs;
 
   // Told as the builder begins to write a run (true) and once it is written
@@ -914,11 +970,29 @@ class RunBuilder {
   std::function<void(bool)> onWrite;
 
  private:
+  // How a pause's flush writes its run (keep): told as it goes, ended by an
+  // abort; and what it told, and whether an abort ended it.
+  struct Keeping {
+    const StopToken* stop = nullptr;
+    std::atomic<std::uint64_t>* written = nullptr;
+    std::uint64_t told = 0;
+    bool aborted = false;
+  };
+
   // Sorts the raw keys into a piece; merges the pieces into a run when they
   // fill the thread's share.
   bool settle() {
     if (raw_.empty()) {
       return true;
+    }
+    gather();
+    return bytes_ < cap_ || flush();
+  }
+
+  // Sorts the raw keys into a piece.
+  void gather() {
+    if (raw_.empty()) {
+      return;
     }
     std::sort(raw_.begin(), raw_.end());
     raw_.erase(std::unique(raw_.begin(), raw_.end()), raw_.end());
@@ -927,7 +1001,6 @@ class RunBuilder {
     raw_.clear();
     bytes_ += bytes;
     store_.pieces.fetch_add(bytes, std::memory_order_relaxed);
-    return bytes_ < cap_ || flush();
   }
 
   bool flush() {
@@ -944,13 +1017,14 @@ class RunBuilder {
     return ok;
   }
 
-  // The pieces merged into a run and written.
-  bool write() {
+  // The pieces merged into a run and written; with `keeping`, as a pause's
+  // flush writes it (keep): a file, told, and let go where an abort ends it.
+  bool write(Keeping* keeping = nullptr) {
     std::uint64_t keys = 0;
     for (const std::vector<Key>& p : pieces_) {
       keys += p.size();
     }
-    SetPtr<Key> set = store_.make(keys * 4, false, false);
+    SetPtr<Key> set = store_.make(keys * 4, keeping != nullptr, false);
     bool ok = set != nullptr;
     if (ok && pieces_.size() == 1) {
       ok = set->addAll(pieces_[0].begin(), pieces_[0].end());
@@ -963,6 +1037,7 @@ class RunBuilder {
       }
       bool haveLast = false;
       Key last = 0;
+      std::uint64_t taken = 0;
       while (ok && !heap.empty()) {
         const Item top = heap.top();
         heap.pop();
@@ -975,9 +1050,22 @@ class RunBuilder {
           last = top.first;
           haveLast = true;
         }
+        // (a pause's flush: told now and then, and an abort looked for)
+        if (keeping != nullptr && (++taken & (kTellEvery - 1)) == 0) {
+          const std::uint64_t bytes = kTellEvery * sizeof(Key);
+          keeping->told += bytes;
+          if (keeping->written != nullptr) {
+            keeping->written->fetch_add(bytes, std::memory_order_relaxed);
+          }
+          if (keeping->stop->kind() == StopKind::Abort) {
+            keeping->aborted = true;
+            break;
+          }
+        }
       }
     }
-    ok = ok && store_.finish(set);
+    const bool cut = keeping != nullptr && keeping->aborted;
+    ok = ok && !cut && store_.finish(set);
     if (ok) {
       set->release();
       store_.refresh(set);
@@ -985,6 +1073,10 @@ class RunBuilder {
     pieces_.clear();
     store_.pieces.fetch_sub(bytes_, std::memory_order_relaxed);
     bytes_ = 0;
+    if (cut) {
+      // (the set goes here, with what was written of its file)
+      return false;
+    }
     if (!ok) {
       if (store_.failure == SlideOutcome::NoPath) {
         store_.ioFailed();
@@ -1004,7 +1096,17 @@ class RunBuilder {
   std::uint64_t bytes_ = 0;
 };
 
-// What expanding a level came to.
+// What expanding a level came to. Of an expansion a pause halted that
+// keeps the blocks it had expanded (`kept`; SLIDE-PAUSE-KEEP-WORK-PLAN,
+// group D): `runs` and `oneWay` are what those blocks reached, all of it;
+// the blocks are those from the expansion's first to `watermark`, each
+// expanded whole and once, none after it touched; `next` is the first
+// arrangement not expanded (that block's first; none when no block is
+// left), `keys` the arrangements this expansion expanded, all before
+// `next`; and the last runs were written in `flushMs` from `flushBytes` of
+// keys the threads still held. Halted otherwise, or failed, or at the goal
+// (`hit`), it has no runs. Whole, `watermark` is the level's blocks and
+// `keys` the arrangements of those this expansion took.
 template <class Key>
 struct Expanded {
   std::vector<SetPtr<Key>> runs;
@@ -1012,6 +1114,12 @@ struct Expanded {
   bool hit = false;
   bool halted = false;
   bool failed = false;
+  bool kept = false;
+  std::size_t watermark = 0;
+  std::optional<Key> next;
+  std::uint64_t keys = 0;
+  std::uint64_t flushBytes = 0;
+  std::uint64_t flushMs = 0;
 };
 
 // ---------------------------------------------------------------------------

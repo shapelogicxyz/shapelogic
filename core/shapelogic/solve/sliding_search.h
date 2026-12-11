@@ -99,10 +99,22 @@ inline constexpr int kSlideCompression = 9;
 /// until `saving`, it finishes what it has under way (the level being
 /// merged cannot be cut short); then it writes its sets still in memory to
 /// its folder, `doneBytes` of `totalBytes`, so that it can be carried on.
+///
+/// Before that, where a pause halted a move's expansion
+/// (SLIDE-PAUSE-KEEP-WORK-PLAN, group D): while `flushing`, the search's
+/// threads write what the blocks expanded reached and they still hold as
+/// runs in its folder, `flushDoneBytes` of `flushTotalBytes`. Those are
+/// bytes of keys as the threads hold them (SetStore::pieces), the total
+/// known before the first is written and the same to the end; the files
+/// come to about a third of them. An abort ends the flush. It is over when
+/// `flushing` goes off, and the save follows (`saving`).
 struct SlideStopProgress {
   std::atomic<bool> saving{false};
   std::atomic<std::uint64_t> doneBytes{0};
   std::atomic<std::uint64_t> totalBytes{0};
+  std::atomic<bool> flushing{false};
+  std::atomic<std::uint64_t> flushDoneBytes{0};
+  std::atomic<std::uint64_t> flushTotalBytes{0};
 };
 
 
@@ -1157,6 +1169,71 @@ struct SlideGrabStop {
   std::size_t grabs = 0;
 };
 
+/// Of a pause that halted a move's expansion: the blocks of the pass under
+/// way whose work the level search handed to its stop's save
+/// (SlideSearch::blocksKept; SLIDE-PAUSE-KEEP-WORK-PLAN, group D). The
+/// level's blocks before `blocks` were each expanded whole and once, none
+/// from it on was touched, and the runs hold what they reached, all of it.
+struct SlideBlocksKept {
+  /// The end whose level the move expands (0 the start's, 1 the goal's),
+  /// and that end's depth: the level expanded is its newest.
+  int end = 0;
+  unsigned int depth = 0;
+  /// The pass halted, from 0, of how many (0 of 1: a level made at once).
+  unsigned int pass = 0;
+  unsigned int passes = 1;
+  /// The watermark: the blocks done, of how many the level had, as it was
+  /// cut into blocks while it was expanded; and the arrangements of the
+  /// blocks done.
+  std::uint64_t blocks = 0;
+  std::uint64_t ofBlocks = 0;
+  std::uint64_t keys = 0;
+  /// The first arrangement of the level not expanded, as the 64-bit words
+  /// of its key, the least significant first (as many as the key has);
+  /// empty where every block is done. The level's arrangements before it
+  /// are the `keys` expanded, whatever blocks the level is cut into: a
+  /// save that writes the level from memory to its file cuts them anew, so
+  /// what is left of the level is told by this arrangement, never by the
+  /// blocks' number.
+  std::vector<std::uint64_t> next;
+  /// The runs of what the blocks done reached by moves that can be made
+  /// backwards and by those that cannot, and the arrangements in each
+  /// kind's runs together (one reached from several threads is in several).
+  std::size_t runs = 0;
+  std::size_t oneWayRuns = 0;
+  std::uint64_t runKeys = 0;
+  std::uint64_t oneWayKeys = 0;
+  /// The runs' files, each kind's, and what they take on the disk.
+  std::vector<std::string> runFiles;
+  std::vector<std::string> oneWayFiles;
+  std::uint64_t fileBytes = 0;
+  /// The halt's flush: the bytes of keys the threads still held, which it
+  /// wrote as the last runs, and how long that took.
+  std::uint64_t flushBytes = 0;
+  std::uint64_t flushMs = 0;
+};
+
+/// For the tests (SlideSearch::proveBlocksKept): what the level search
+/// found when it checked the blocks a pause kept against the level
+/// expanded again.
+struct SlideBlocksProof {
+  /// The blocks kept were checked against the blocks before the watermark
+  /// expanded again, one after the other on one thread: the runs hold
+  /// exactly what those reach, by each kind of move, their arrangements
+  /// are the count kept, and none of them reaches the goal.
+  bool checked = false;
+  /// And the runs kept with the rest of the level expanded afresh, from
+  /// the first arrangement not expanded on, came to what the whole pass
+  /// expanded at once comes to: of the level as it is, and of a copy of it
+  /// cut into other blocks (as a save cuts a level it writes from memory),
+  /// in which that arrangement lies inside a block. Off where what is left
+  /// reaches the goal (a search from the start alone, in its last move):
+  /// that pass ends there, with no runs to compare.
+  bool wholeChecked = false;
+  /// What differed; empty when nothing did.
+  std::string wrong;
+};
+
 /// The settings of one slide search, and how it went.
 struct SlideSearch : SlideSettings {
   /// Arrangements' worth of memory the search may fill (memoryStates each)
@@ -1397,6 +1474,21 @@ struct SlideSearch : SlideSettings {
   /// before it stopped the search (its grabs times kBlocksPerGrab: never
   /// the pass's last); empty when it did not stop it.
   std::optional<std::uint64_t> grabStopped;
+  /// For the tests: the level search checks the blocks a pause keeps of the
+  /// pass it halted (blocksKept) as it halts, before anything is saved or
+  /// dropped: the level's blocks before the watermark expanded again on one
+  /// thread, the rest expanded afresh from the watermark as a search
+  /// carried on will, and the whole pass at once, none of them counted or
+  /// told; blocksProof says what it found. The pause is not heard by it;
+  /// an abort ends it.
+  bool proveBlocksKept = false;
+  /// Out, for the tests: what proveBlocksKept found; empty when nothing
+  /// was checked (no pause kept blocks, or it was off).
+  std::optional<SlideBlocksProof> blocksProof;
+  /// For the tests: told by the stop's save, on the search's thread, what
+  /// it holds of the pass a pause halted (blocksKept), once every run is a
+  /// file and before the save lets go of them. Empty for none.
+  std::function<void(const SlideBlocksKept&)> onBlocksKept;
   /// For the tests: told as the search of one half of a split search is set
   /// up (findSlidePath), with the half's settings, which it may change, and
   /// whether that search keeps a window of levels (a half searched on the
@@ -1492,6 +1584,18 @@ struct SlideSearch : SlideSettings {
   /// them again (SLIDE-PAUSE-KEEP-WORK-PLAN, group D); 0 when it took up
   /// none, as every search does until a pause keeps them.
   std::uint64_t blocksTakenUp = 0;
+  /// Out, for the level search: of a pause that halted a move's expansion,
+  /// the blocks done of the pass under way that its save was handed, their
+  /// work written as runs in the search's folder beside the state
+  /// (SLIDE-PAUSE-KEEP-WORK-PLAN, group D); empty where none was: a stop
+  /// that is no pause, one outside an expansion, a search with no folder, a
+  /// later pass of an end's first level after a carry, a flush an abort
+  /// ended or that could not be written, a save that fits only without
+  /// them. Until the sidecar names them (D.3) and a search carried on takes
+  /// them up (D.4) the save lets go of the runs once it has them: the
+  /// folder is left as a search without them leaves it, and the move is
+  /// made again.
+  std::optional<SlideBlocksKept> blocksKept;
   /// Out, for the level search: the stops inside a grid cell were searched
   /// as one (see grid). Then `visited` counts arrangements that may each
   /// stand for several.
