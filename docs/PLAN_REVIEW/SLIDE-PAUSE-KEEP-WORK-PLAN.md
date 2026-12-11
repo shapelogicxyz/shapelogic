@@ -248,7 +248,7 @@ nothing overall).
 Every group chosen (2026-12-11); A.2 dropped; nothing built yet.
 
 - [x] Stage 0: this plan (draft, 2026-12-08; the user's answers, 2026-12-11)
-- [ ] Stage 0b: the worktree — Opus 5.5, low
+- [x] Stage 0b: the worktree — Opus 5.5, low. Done 2026-12-11: `/Users/colin/git/shapelogic/feature_slide-pause-keep-work` on `feature/slide-pause-keep-work` from main at 47f6484; `just build`, `just build release`, `just app-install` and Electron's install script, 3 min
 - [ ] Stage M: the visited merge measured — Opus 5.5, medium
 - [ ] Group A: A.3 only (A.1 moved to SLIDE-RESUME-PAUSE-PLAN step 1.5; A.2 dropped) — Opus 5.5, medium
 - [ ] Group F: the running search in the Cache and Autosave Files window (F.1, F.2; asked 2026-12-11) — Opus 5.5, high (F.1), xhigh (F.2)
