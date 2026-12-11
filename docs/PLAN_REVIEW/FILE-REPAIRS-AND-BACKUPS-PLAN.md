@@ -704,6 +704,37 @@ As.
   Manage Save Files." Save, Save As…, Cancel.
 - Specs in `open-repairs.e2e.ts`.
 
+**Done 2026-12-10:** the words in `shell/open-text.ts` (`newerText`,
+`newerSaveText`, `BURRTOOLS_SAVE_TEXT`, `unknownCount`,
+`openedFromBurrTools`). The notice is a message box (`tell`, `#notice`, the
+box the engine's open notices already use, queued after one), not a flash:
+it matters until the first save, and a flash is gone in seconds; the
+"Opened …" flash stays. "This version" is the engine's (`engine.info`,
+the number it judged the file newer by; the app's if not had yet). The
+count is the report's `unknownDropped` (the data this version does not
+know); other losses (a tray) are in the changes list already. The question
+and the note (`Files.askFirstSave`, before any write) are asked by Save and
+by a close's Save inside `closeSaveTarget` (so before any wait), never by
+Save As, `fixOnOpen` or a read-only window (its Save is Save As); the
+newer question's default is Save As…, Save Anyway is red; the note's
+default is Save. Once per document: `firstSaveDone` (the generation) is set
+by Save Anyway or Save, and by any save that wrote (a Save As to another
+file ends it too). A rescue copy of a BurrTools file (origin `current`) is
+known by the engine's list: before the first save of an unsaved document
+with a path and origin `current`, `document.changes` is asked once and an
+`opened` entry beginning "From BurrTools" (`burrToolsText`) gives the note.
+Left: a rescue copy of a newer file is not asked about (nothing in the copy
+says newer, and what it dropped is already in its list); a Save As that
+picks the newer file's own path does not ask (its `before` backup keeps
+the original). Tests: `open-text.test.ts` (the words, the rescue check);
+`open-repairs.e2e.ts` (the newer notice with and without a count; Cancel
+writes nothing, Save Anyway writes, a second Save does not ask; Save As to
+another path and the Save after it ask nothing; the question's Save As…
+leaves the newer file; the BurrTools note, Cancel, Save writes with its
+`before` backup, the second Save asks nothing; a close's Save asks before
+it writes, Cancel keeps the window; a rescue copy of a BurrTools file
+reopened asks).
+
 ### Stage H: Manage Save Files (renderer)
 
 **Agent:** Opus 5.5, high.
@@ -748,7 +779,7 @@ where Fable is not available); the rest, Opus 5.5, medium.
 | D | saved games | Opus 5.5, high | done 2026-12-10 |
 | E | backup store | Opus 5.5, xhigh | done 2026-12-10 |
 | F | cleanup save on open | Opus 5.5, xhigh | done 2026-12-10 |
-| G | newer and BurrTools files | Opus 5.5, medium | not started |
+| G | newer and BurrTools files | Opus 5.5, medium | done 2026-12-10 |
 | H | Manage Save Files | Opus 5.5, high | not started |
 | I | audit and finish | Fable 5.2, xhigh (audit); Opus 5.5, medium (finish) | not started |
 

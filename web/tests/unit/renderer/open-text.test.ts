@@ -2,15 +2,21 @@
 //
 // The words of what opening a file did (shell/open-text.ts): the cleanup
 // save on open's flash, its failure's line, and the repairs it left unsaved
-// among the edits of the list of unsaved changes.
+// among the edits of the list of unsaved changes; a newer file's notice and
+// first-save question, and the BurrTools file's note.
 
 import { describe, expect, it } from 'vitest';
 
 import type { Repair, UnsavedChanges } from '../../../src/engine/api.generated.ts';
 import {
+  BURRTOOLS_SAVE_TEXT,
   fixedText,
+  newerSaveText,
+  newerText,
   notFixedText,
+  openedFromBurrTools,
   repairEntry,
+  unknownCount,
   withRepairs,
 } from '../../../src/renderer/shell/open-text.ts';
 
@@ -90,5 +96,40 @@ describe('the words of what opening a file did', () => {
       minor,
     ]);
     expect(withRepairs(list([lost]), [r]).entries).toEqual([lost, repairEntry(r)]);
+  });
+
+  it('tell a newer file’s versions, with the count of what it dropped where there is one', () => {
+    const unknown: Repair = { ...repair('3 pieces …', 'unknownDropped'), cls: 'loss', count: 3 };
+    expect(unknownCount([repair('a')])).toBe(0);
+    expect(unknownCount([repair('a'), unknown])).toBe(3);
+    expect(newerText('9.0.0', '2.4.0', [repair('2 shapes given a uid')])).toBe(
+      'Made with ShapeLogic 9.0.0, newer than this version (2.4.0). What this version does not know may be dropped when you save it.',
+    );
+    expect(newerText('9.0.0', '2.4.0', [unknown])).toBe(
+      'Made with ShapeLogic 9.0.0, newer than this version (2.4.0). What this version does not know may be dropped when you save it: 3 pieces of data.',
+    );
+    expect(newerText('9.0.0', '2.4.0', [{ ...unknown, count: 1 }])).toMatch(/: 1 piece of data\.$/);
+    expect(newerSaveText('New.xmpuzzle', '9.0.0', '2.4.0', [])).toBe(
+      '“New.xmpuzzle” was made with ShapeLogic 9.0.0, newer than this version (2.4.0). What this version does not know may be dropped when you save it.\nSave it over the file anyway, or as another file?',
+    );
+    expect(newerSaveText('New.xmpuzzle', '9.0.0', '2.4.0', [unknown])).toContain(
+      'save it: 3 pieces of data.\n',
+    );
+  });
+
+  it('say a BurrTools file is rewritten, and know a rescue copy of one by its list', () => {
+    expect(BURRTOOLS_SAVE_TEXT).toBe(
+      'This file is from BurrTools (or an early ShapeLogic). Saving writes it in ShapeLogic’s format; BurrTools may not open it again. The original is kept in View ▸ Manage Save Files.',
+    );
+    const burr = {
+      kind: 'opened',
+      severity: 'edit',
+      subject: 'File',
+      text: 'From BurrTools (or ShapeLogic before 2.1): Save rewrites the file in ShapeLogic’s format',
+    } as const;
+    expect(openedFromBurrTools(list([burr]))).toBe(true);
+    expect(openedFromBurrTools(list([{ ...burr, kind: 'notes' }]))).toBe(false);
+    expect(openedFromBurrTools(list([repairEntry(repair('2 shapes given a uid'))]))).toBe(false);
+    expect(openedFromBurrTools(list([]))).toBe(false);
   });
 });

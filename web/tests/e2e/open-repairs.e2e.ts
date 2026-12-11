@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// What opening a file repairs (FILE-REPAIRS-AND-BACKUPS-PLAN stages C and
-// F). An older file whose repairs are all cleanups (no shape uids) opens
+// What opening a file repairs (FILE-REPAIRS-AND-BACKUPS-PLAN stages C, F
+// and G). An older file whose repairs are all cleanups (no shape uids) opens
 // with no unsaved mark and is written at once, its original kept first (a
 // `before` and a `fixOnOpen` backup), the flash saying what was fixed;
 // opened again, it is not written. A file whose tray no shape fits, a
@@ -10,7 +10,11 @@
 // the error in the status line and the repairs in the list of unsaved
 // changes; the close asks, and a Save writes them once it can. A window
 // that holds such a file read-only (another window owns it) does not write
-// it. Every file is a copy in the test's own folder, from tests/data's
+// it. A newer file is told as it opens (with the count of what it dropped),
+// and its first save asks (Save Anyway, Save As…, Cancel), once; a
+// BurrTools file's first save says it is rewritten (a rescue copy of one
+// too); Save As to another path asks nothing; a close's Save asks before it
+// writes. Every file is a copy in the test's own folder, from tests/data's
 // originals (helpers/saved-fixtures.ts's ORIGINALS: the run's saved copies
 // have nothing to repair) or written here.
 
@@ -29,10 +33,12 @@ import {
   command,
   docOf,
   ENGINE,
+  killForOffer,
   launch,
   menu,
   nextWindow,
   ORIGINALS,
+  rescued,
   saveBackups,
 } from './app.ts';
 
@@ -67,6 +73,29 @@ const THICK = `<?xml version="1.0"?>
 const NEWER = `<?xml version="1.0"?>
 <puzzle version="9.0.0"><gridType type="0"/><colors/><shapes><voxel x="2" y="1" z="1" type="0">##</voxel><voxel x="1" y="1" z="1" type="0">#</voxel></shapes><problems/><comment/></puzzle>
 `;
+
+/**
+ * A file a newer release wrote with data this version does not know: two
+ * attributes of the grid and an element of the colors (3 pieces dropped, a
+ * loss: unsaved from the open on).
+ */
+const NEWER_UNKNOWN = `<?xml version="1.0"?>
+<puzzle version="9.0.0"><gridType type="0" a="1" b="2"/><colors><x/></colors><shapes><voxel x="2" y="1" z="1" type="0">##</voxel><voxel x="1" y="1" z="1" type="0">#</voxel></shapes><problems/><comment/></puzzle>
+`;
+
+/** The newer file's notice, before this version's number. */
+const NEWER_HEAD = 'Made with ShapeLogic 9.0.0, newer than this version (';
+
+/** Answers the notice of a newer file as it opens, after checking its words. */
+async function newerTold(page: Page, tail: string): Promise<void> {
+  const notice = page.locator('#notice');
+  await expect(notice).toContainText(NEWER_HEAD);
+  await expect(notice).toContainText(
+    `). What this version does not know may be dropped when you save it${tail}`,
+  );
+  await notice.locator('[data-x="ok"]').click();
+  await expect(notice).toHaveCount(0);
+}
 
 /** Empties the status line, so that the next flash is told apart. */
 async function clearStatus(page: Page): Promise<void> {
@@ -175,9 +204,10 @@ test('a file whose tray no shape fits, a BurrTools file and a newer file are not
     expect(burrTools.origin).toBe('burrTools');
     expect(burrTools.saveOnOpen).toBe(false);
 
-    // a newer file: its cleanups not saved on open (stage G asks at its first save)
+    // a newer file: its cleanups not saved on open (its first save asks)
     await openFile(page, newer);
     await expect(page.locator('#stText')).toHaveText('Opened newer.xmpuzzle');
+    await newerTold(page, '.');
     const fromNewer = await docOf(page);
     expect(fromNewer.origin).toBe('newer');
     expect(fromNewer.repairs.map((r) => r.cls)).toEqual(['cleanup']);
@@ -287,6 +317,178 @@ test('a window that holds an older file read-only does not write it', async () =
   } finally {
     await a.close();
     chmodSync(file, 0o644);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a newer file is told as it opens, and its first save asks once', async () => {
+  const dir = tmp();
+  const newer = join(dir, 'newer.xmpuzzle');
+  writeFileSync(newer, NEWER_UNKNOWN);
+  const other = join(dir, 'other.xmpuzzle');
+  writeFileSync(other, NEWER);
+  const third = join(dir, 'third.xmpuzzle');
+  writeFileSync(third, NEWER);
+  const original = readFileSync(newer);
+  const a = await launch();
+  try {
+    const { page } = a;
+    const stage = page.locator('#stage');
+    const ask = page.locator('#newerSave');
+
+    // told, with the count of what it dropped; unsaved by that loss
+    await openFile(page, newer);
+    await newerTold(page, ': 3 pieces of data.');
+    await expect(stage).toHaveAttribute('data-dirty', '1');
+
+    // its first save asks; Cancel writes nothing
+    await menu(page, 'save');
+    await expect(ask).toBeVisible();
+    await expect(ask).toContainText('“newer.xmpuzzle” was made with ShapeLogic 9.0.0');
+    await expect(ask.locator('[data-x]')).toHaveText(['Cancel', 'Save Anyway', 'Save As…']);
+    await ask.locator('[data-x="cancel"]').click();
+    await expect(ask).toHaveCount(0);
+    await expect(stage).toHaveAttribute('data-dirty', '1');
+    expect(readFileSync(newer).equals(original)).toBe(true);
+    expect(saveBackups(a.userData)).toEqual([]);
+
+    // Save Anyway writes it
+    await clearStatus(page);
+    await menu(page, 'save');
+    await ask.locator('[data-x="save"]').click();
+    await expect(page.locator('#stText')).toHaveText('Saved newer.xmpuzzle');
+    await expect(stage).toHaveAttribute('data-dirty', '0');
+    expect(readFileSync(newer).equals(original)).toBe(false);
+    expect(saveBackups(a.userData)[0]?.backups.map((b) => b.record.reason)).toEqual([
+      'before',
+      'save',
+    ]);
+
+    // a second Save does not ask
+    await clearStatus(page);
+    await menu(page, 'save');
+    await expect(page.locator('#stText')).toHaveText('Saved newer.xmpuzzle');
+    await expect(ask).toHaveCount(0);
+
+    // Save As to another path asks nothing, nor a Save after it
+    const copy = join(dir, 'copy.xmpuzzle');
+    await openFile(page, other);
+    await newerTold(page, '.');
+    const otherBytes = readFileSync(other);
+    await answerDialogs(page, { save: copy });
+    await clearStatus(page);
+    await menu(page, 'saveAs');
+    await expect(page.locator('#stText')).toHaveText('Saved copy.xmpuzzle');
+    await expect(ask).toHaveCount(0);
+    await clearStatus(page);
+    await menu(page, 'save');
+    await expect(page.locator('#stText')).toHaveText('Saved copy.xmpuzzle');
+    await expect(ask).toHaveCount(0);
+    expect(readFileSync(other).equals(otherBytes)).toBe(true);
+
+    // the question's Save As… saves as another file, the newer one left as it is
+    const asked = join(dir, 'asked.xmpuzzle');
+    await openFile(page, third);
+    await newerTold(page, '.');
+    const thirdBytes = readFileSync(third);
+    await answerDialogs(page, { save: asked });
+    await clearStatus(page);
+    await menu(page, 'save');
+    await ask.locator('[data-x="saveAs"]').click();
+    await expect(page.locator('#stText')).toHaveText('Saved asked.xmpuzzle');
+    await expect(stage).toHaveAttribute('data-path', asked);
+    expect(readFileSync(third).equals(thirdBytes)).toBe(true);
+  } finally {
+    await a.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a BurrTools file’s first save says it is rewritten, and a close’s Save asks first', async () => {
+  const dir = tmp();
+  const burr = copyOf(dir, 'CubeInCage.xmpuzzle');
+  const original = readFileSync(burr);
+  const second = join(dir, 'second.xmpuzzle');
+  copyFileSync(burr, second);
+  const a = await launch();
+  try {
+    const { page } = a;
+    const stage = page.locator('#stage');
+    const note = page.locator('#burrSave');
+
+    // the note; Cancel writes nothing
+    await openFile(page, burr);
+    await expect(stage).toHaveAttribute('data-dirty', '1');
+    expect((await docOf(page)).origin).toBe('burrTools');
+    await menu(page, 'save');
+    await expect(note).toHaveText(
+      /This file is from BurrTools \(or an early ShapeLogic\)\. Saving writes it in ShapeLogic’s format; BurrTools may not open it again\. The original is kept in View ▸ Manage Save Files\./,
+    );
+    await expect(note.locator('[data-x]')).toHaveText(['Cancel', 'Save As…', 'Save']);
+    await note.locator('[data-x="cancel"]').click();
+    await expect(note).toHaveCount(0);
+    expect(readFileSync(burr).equals(original)).toBe(true);
+
+    // Save writes it, its original kept; a second Save does not ask
+    await clearStatus(page);
+    await menu(page, 'save');
+    await note.locator('[data-x="save"]').click();
+    await expect(page.locator('#stText')).toHaveText('Saved CubeInCage.xmpuzzle');
+    await expect(stage).toHaveAttribute('data-dirty', '0');
+    expect(readFileSync(burr).equals(original)).toBe(false);
+    const kept = saveBackups(a.userData)[0];
+    expect(kept?.backups.map((b) => b.record.reason)).toEqual(['before', 'save']);
+    expect(kept?.backups[0]?.bytes.equals(original)).toBe(true);
+    await clearStatus(page);
+    await menu(page, 'save');
+    await expect(page.locator('#stText')).toHaveText('Saved CubeInCage.xmpuzzle');
+    await expect(note).toHaveCount(0);
+
+    // a close's Save asks before it writes; Cancel keeps the window and the file
+    await openFile(page, second);
+    await expect(stage).toHaveAttribute('data-dirty', '1');
+    const win = await appOf(page).browserWindow(page);
+    await win.evaluate((w: Electron.BrowserWindow) => {
+      w.close();
+    });
+    const ask = page.locator('#closeAsk');
+    await ask.locator('[data-x="save"]').click();
+    await expect(note).toBeVisible();
+    await note.locator('[data-x="cancel"]').click();
+    await expect(note).toHaveCount(0);
+    await expect(ask).toHaveCount(0);
+    await expect(stage).toHaveAttribute('data-path', second);
+    await expect(stage).toHaveAttribute('data-dirty', '1');
+    expect(readFileSync(second).equals(original)).toBe(true);
+  } finally {
+    await a.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a rescue copy of a BurrTools file reopened: its first save says it is rewritten', async () => {
+  const dir = tmp();
+  const burr = copyOf(dir, 'CubeInCage.xmpuzzle');
+  const original = readFileSync(burr);
+  const a = await launch();
+  try {
+    const { page } = a;
+    await openFile(page, burr);
+    await expect(page.locator('#stage')).toHaveAttribute('data-dirty', '1');
+    await rescued(page);
+    await killForOffer(page);
+    await page.locator('#rescueAsk [data-x="open"]').click();
+    await expect(page.locator('#fname')).toHaveText('CubeInCage.xmpuzzle●');
+    // the reopened copy's origin is its own; the list's line says BurrTools
+    expect((await docOf(page)).origin).toBe('current');
+    await menu(page, 'save');
+    const note = page.locator('#burrSave');
+    await expect(note).toBeVisible();
+    await note.locator('[data-x="cancel"]').click();
+    await expect(note).toHaveCount(0);
+    expect(readFileSync(burr).equals(original)).toBe(true);
+  } finally {
+    await a.close();
     rmSync(dir, { recursive: true, force: true });
   }
 });
