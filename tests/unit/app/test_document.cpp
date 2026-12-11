@@ -13,6 +13,7 @@
 #include "shapelogic/base/int_cast.h"
 #include "shapelogic/base/solve_state.h"
 #include "shapelogic/grid/voxel.h"
+#include "shapelogic/io/gzip_file.h"
 #include "shapelogic/io/puzzle_file.h"
 #include "shapelogic/model/assembly.h"
 #include "shapelogic/model/disassembly.h"
@@ -281,6 +282,70 @@ TEST_CASE("document: a game that cannot be kept is refused, nothing set",
   CHECK(d.playStates()[0].game == PlayGame{"a game", 2, 2});
   // tabs and line breaks are text; unknown counts go together
   CHECK(d.setPlayState(p, PlayGame{"a\tb\r\nc", -1, -1}).value());
+}
+
+// A file of v2.3 keeps a game as its text alone, `at` inside it; the page
+// reads the counts from the text (saved-game.ts, playGameOf) and, once the
+// game is Restored, sends the file's text with them. That is the file's
+// game: the counts the file does not know match any (the plan's stage D).
+TEST_CASE("document: a v2.3 file's game restored is the file's", "[app][document][play]") {
+  const ScratchDir scratch("play_v23");
+  const std::string text = R"({"format":"shapelogic-moves","moves":[1,2,3],"at":2})";
+  std::string bytes;
+  {
+    Document made = openFixture("PelikanBurr.xmpuzzle", test::formatSettings());
+    REQUIRE(made.setPlayState(firstProblem(made), PlayGame{text, 3, 2}).has_value());
+    bytes = made.saveBytes().value();
+  }
+  // as v2.3 wrote it: no counts
+  const std::string counts = R"( moves="3" at="2")";
+  const std::size_t c = bytes.find(counts);
+  REQUIRE(c != std::string::npos);
+  bytes.erase(c, counts.size());
+  const std::filesystem::path file = scratch.path() / "v23.xmpuzzle";
+  REQUIRE(io::writeGzipFile(file, bytes).has_value());
+
+  Document d = Document::open(file).value();
+  const Id p = firstProblem(d);
+  REQUIRE(d.playStates().size() == 1);
+  CHECK(d.playStates()[0].game == PlayGame{text, -1, -1});
+  CHECK_FALSE(d.playUnsaved());
+  CHECK_FALSE(d.dirty());
+  // Restore: the file's text, the counts read from it
+  CHECK(d.setPlayState(p, PlayGame{text, 3, 2}).value());
+  CHECK_FALSE(d.playUnsaved());
+  CHECK(d.playStates()[0].saved);
+  CHECK(d.unsavedChanges().entries.empty());
+  // another move shown: still the file's game (the move shown alone is no change)
+  CHECK(d.setPlayState(p, PlayGame{text, 3, 0}).value());
+  CHECK_FALSE(d.playUnsaved());
+  // a move played, then taken back: the game holds it (Redo), not the file's
+  const std::string more = R"({"format":"shapelogic-moves","moves":[1,2,3,4]})";
+  CHECK(d.setPlayState(p, PlayGame{more, 4, 4}).value());
+  CHECK(d.playUnsaved());
+  CHECK(d.setPlayState(p, PlayGame{more, 4, 3}).value());
+  CHECK(d.playUnsaved());
+  CHECK(d.unsavedChanges().entries.size() == 1);
+  // the same moves in another text (the page's own export): another game,
+  // since the engine never reads the text
+  CHECK(d.setPlayState(p, PlayGame{R"({"moves":[1,2,3]})", 3, 3}).value());
+  CHECK(d.playUnsaved());
+  // Start Over: the file's game set aside
+  CHECK(d.setPlayState(p, std::nullopt).value());
+  CHECK(d.playUnsaved());
+  CHECK(d.unsavedChanges().entries.size() == 1);
+  // back to the file's
+  CHECK(d.setPlayState(p, PlayGame{text, 3, 2}).value());
+  CHECK_FALSE(d.playUnsaved());
+  // a file that knows its counts holds them to the count of moves
+  REQUIRE(d.save(file).has_value());
+  CHECK_FALSE(d.playUnsaved());
+  Document back = Document::open(file).value();
+  CHECK(back.playStates().at(0).game == PlayGame{text, 3, 2});
+  CHECK(back.setPlayState(back.problemIds()[0], PlayGame{text, 4, 2}).value());
+  CHECK(back.playUnsaved());
+  CHECK(back.setPlayState(back.problemIds()[0], PlayGame{text, 3, 1}).value());
+  CHECK_FALSE(back.playUnsaved());
 }
 
 // An XML reader gives CR LF and a lone CR back as LF: a game kept with CR

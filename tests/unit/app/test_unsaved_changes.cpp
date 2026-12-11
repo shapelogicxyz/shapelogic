@@ -937,6 +937,10 @@ TEST_CASE("unsaved changes: a game whose counts are not known", "[app][changes]"
   REQUIRE(d.playStates().size() == 1);
   REQUIRE(d.playStates()[0].game.moves == -1);
   CHECK(d.unsavedChanges() == UnsavedChanges{});
+  // its text with the counts the page reads from it (Restore): the file's game
+  REQUIRE(d.setPlayState(p, PlayGame{R"({"at":2})", 5, 2}).value());
+  CHECK(d.unsavedChanges() == UnsavedChanges{});
+  CHECK_FALSE(d.playUnsaved());
   // another game: the file's count cannot be told
   REQUIRE(d.setPlayState(p, PlayGame{"a game", 12, 12}).value());
   CHECK(lines(d) ==

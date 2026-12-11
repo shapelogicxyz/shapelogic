@@ -107,7 +107,7 @@ bool Document::playSaved(Id problem) const {
   if (live == play_.end() || file == playFile_->end()) {
     return live == play_.end() && file == playFile_->end();
   }
-  return file->second == FileGame{textHash(live->second.text), live->second.moves};
+  return file->second.holds(textHash(live->second.text), live->second.moves);
 }
 
 std::vector<Document::PlayState> Document::playStates() const {

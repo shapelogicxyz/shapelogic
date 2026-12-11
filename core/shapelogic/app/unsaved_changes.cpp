@@ -1646,8 +1646,9 @@ void compareGame(Rows& out, Id id, std::size_t at, const std::string& subject,
     row.entry.moves = file->moves;
     return;
   }
-  // the move shown alone is no change (the text and the count are the game)
-  if (file != nullptr && file->hash == live->hash && file->moves == live->moves) {
+  // the move shown alone is no change (the text and the count are the game;
+  // a count the file does not know matches any: FileGame::holds)
+  if (file != nullptr && file->holds(live->hash, live->moves)) {
     return;
   }
   std::string text = "game played by hand";

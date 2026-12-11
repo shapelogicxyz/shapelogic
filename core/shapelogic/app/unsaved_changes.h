@@ -216,11 +216,19 @@ struct ChangeQuery {
 
 // ---- the base ---------------------------------------------------------------------
 
-/// A game as the file has it: its text's hash and its count of moves.
+/// A game as the file has it: its text's hash and its count of moves (-1
+/// when the file does not say it: a file of v2.3).
 struct FileGame {
   std::uint64_t hash = 0;
   std::int64_t moves = -1;
   bool operator==(const FileGame&) const = default;
+  /// Whether a live game of this text hash and count of moves is this one:
+  /// the same text, and the same count where the file has one (the page
+  /// reads a v2.3 game's counts from its text, so a count the file does
+  /// not know matches any). The move shown is never compared.
+  [[nodiscard]] bool holds(std::uint64_t textHash, std::int64_t liveMoves) const {
+    return hash == textHash && (moves < 0 || moves == liveMoves);
+  }
 };
 
 /// A shape's digest.

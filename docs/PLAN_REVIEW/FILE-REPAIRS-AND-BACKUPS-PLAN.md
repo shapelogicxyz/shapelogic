@@ -514,6 +514,31 @@ save, so that is normally nothing.
 - The Play tab's e2e spec that covers Restore (find it under
   `web/tests/e2e/`), run alone.
 
+**Done 2026-12-10:** the bug reproduced, with two causes. In the engine,
+`playSaved` compared the counts exactly, so the file's -1 never matched
+the counts the page reads from a v2.3 text and sends (a unit test,
+`document: a v2.3 file's game restored is the file's`, failed 5 checks
+before the fix). In the renderer, Restore wrote the game again
+(`exportText`: the moves file with its line break, no `at`), not the
+v2.3 text (compact JSON with `at` inside), so the engine, which never
+reads a text, held another game: the engine fix alone did not clear the
+dot (the new e2e case fails without the renderer's part). The fix:
+`FileGame::holds` (`unsaved_changes.h`), the one comparison of
+`playSaved` and the changes list's `compareGame`: the same text hash, and
+the same count of moves where the file has one; and in
+`play/workspace.ts` a game Restored keeps the text it was read from
+(`restored`) while its moves file is the one restored, whatever move it
+shows. A move played (taken back with Undo too: the game keeps it for
+Redo), another text and Start Over are each unsaved. `<play moves at>`
+writes the move shown, but moving through the moves still shows no dot:
+decision 0039's rule (the move shown alone is no unsaved change, open
+point 9 of CHANGES-SINCE-SAVE) is kept, so a save after moving writes the
+new position while the mark was off; making it a change would reverse
+that decision, for the user to ask. Decision 0039 notes the change.
+Tests: the unit case above and one in `test_unsaved_changes.cpp`;
+`play.e2e.ts`'s new case (the engine's file rewritten with a v2.3
+`<play>`: Restore, Undo and Redo leave it saved, a move does not).
+
 ### Stage E: the backup store (main process)
 
 **Agent:** Opus 5.5, xhigh.
@@ -603,7 +628,7 @@ where Fable is not available); the rest, Opus 5.5, medium.
 | A | version in the file | Opus 5.5, high | done 2026-12-10 |
 | B | open report | Opus 5.5, xhigh | done 2026-12-10 |
 | C | dot for a loss | Fable 5.2, high | done 2026-12-10 |
-| D | saved games | Opus 5.5, high | not started |
+| D | saved games | Opus 5.5, high | done 2026-12-10 |
 | E | backup store | Opus 5.5, xhigh | not started |
 | F | cleanup save on open | Opus 5.5, xhigh | not started |
 | G | newer and BurrTools files | Opus 5.5, medium | not started |

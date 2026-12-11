@@ -528,9 +528,10 @@ class Document {
   /// `at` above `moves`, or one count known and the other not. Nothing is
   /// set when it fails.
   Result<bool> setPlayState(Id problem, std::optional<PlayGame> game);
-  /// A live game differs from the file's (its text or count of moves; a
-  /// game added or set aside) for a problem the document has; every live
-  /// game when the file's are not known (markUnsaved).
+  /// A live game differs from the file's (its text or count of moves, a
+  /// count the file does not know matching any: FileGame::holds; a game
+  /// added or set aside) for a problem the document has; every live game
+  /// when the file's are not known (markUnsaved).
   [[nodiscard]] bool playUnsaved() const;
 
   // ---- shapes -----------------------------------------------------------------
