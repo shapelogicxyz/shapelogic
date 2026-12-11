@@ -1108,6 +1108,62 @@ inline GridBoard pocketBoard(std::uint64_t seed, bool& made) {
   return made ? gridBoardOf(W, H, placed, places) : GridBoard{};
 }
 
+// The pieces of "1 to 8 Heart" (miniHeartBoard's) on four cells by three of
+// 6 x 6: the heart, eight cups and `smalls` small pieces (1 to 4), two
+// cells empty. Start and goal:
+//   H H C C     C C C C
+//   C C . C     C . C C
+//   C . C C     C . H H
+// The small pieces in a cup's pocket, the heart's left one and the empty
+// cells. With `copies` the cups are the copies of one piece and the small
+// pieces of another: a few thousand arrangements a level at 8 to 10 moves
+// an end (19 moves in all with three small pieces); without, the levels
+// grow by about 2.5 a move (two small pieces: 129,148 at the start end's
+// level 9, 205,657 at the goal end's level 10, the ends not met).
+inline GridBoard wideHeartBoard(bool copies, int smalls) {
+  const auto without = [](int w, const std::vector<std::array<int, 2>>& pockets) {
+    BoardCells cells;
+    for (int cy = 0; cy < 6; cy++) {
+      for (int cx = 0; cx < w; cx++) {
+        const bool hole = std::ranges::any_of(pockets, [&](std::array<int, 2> p) {
+          return cx >= p[0] && cx < p[0] + 4 && cy >= p[1] && cy < p[1] + 4;
+        });
+        if (!hole) {
+          cells.emplace_back(cx, cy);
+        }
+      }
+    }
+    return cells;
+  };
+  const BoardCells cup = without(6, {{1, 0}});
+  const BoardCells heart = without(12, {{0, 1}, {8, 1}});
+  BoardCells small;
+  for (int cy = 0; cy < 4; cy++) {
+    for (int cx = 0; cx < 4; cx++) {
+      small.emplace_back(cx, cy);
+    }
+  }
+  std::vector<BoardCells> shapes{heart};
+  std::vector<GridBoard::Place> places{{0, 0, 12, 12, true}};
+  const std::array<std::array<int, 2>, 8> from = {
+      {{2, 0}, {3, 0}, {0, 1}, {1, 1}, {3, 1}, {0, 2}, {2, 2}, {3, 2}}};
+  const std::array<std::array<int, 2>, 8> to = {
+      {{0, 2}, {3, 1}, {2, 1}, {0, 1}, {3, 0}, {2, 0}, {1, 0}, {0, 0}}};
+  for (std::size_t i = 0; i < from.size(); i++) {
+    shapes.push_back(cup);
+    places.push_back({6 * from[i][0], 6 * from[i][1], 6 * to[i][0], 6 * to[i][1], true});
+  }
+  const std::array<GridBoard::Place, 4> smallPlaces = {{{13, 0, 19, 0, false},
+                                                        {0, 1, 12, 13, false},
+                                                        {13, 6, 7, 6, false},
+                                                        {7, 12, 7, 12, false}}};
+  for (int i = 0; i < smalls; i++) {
+    shapes.push_back(small);
+    places.push_back(smallPlaces.at(static_cast<std::size_t>(i)));
+  }
+  return gridBoardOf(24, 18, shapes, places, copies);
+}
+
 // The board searched, and whether the search went from the goal as well.
 inline std::optional<Separation> searched(const GridBoard& g, SlideSearch& s, bool& fromGoal) {
   LevelSizes levels;

@@ -716,6 +716,8 @@ SlideSearch halfSearch(const SlideSearch& whole, HalfMode mode, const std::strin
   half.meetFrom = kNestedMeetFrom;
   half.maxDepth = 0;
   half.onDepth = nullptr;
+  // (nor the tests' stop inside a move: its move is the whole's)
+  half.stopAtGrab = {};
   half.depthProgress = nullptr;
   // the whole's halves are told, not a half's; nor is a half carried on
   half.halves = nullptr;

@@ -1137,6 +1137,26 @@ struct SlideDiskStop {
   std::optional<SlideFreeDisk> freeDiskRelaxed;
 };
 
+/// For the tests, never set by the app or the CLI: the point inside the
+/// expansion of a move at which the level search stops itself as a pause
+/// would (SlideSearch::stopAtGrab).
+struct SlideGrabStop {
+  /// Off unless set.
+  bool on = false;
+  /// The move, by the depth it starts from: both ends' depths together, as
+  /// SlideSearch::onDepth tells it as the move before ends.
+  std::uint64_t move = 0;
+  /// The end whose level the move expands: 0 the start's, 1 the goal's, -1
+  /// either.
+  int end = -1;
+  /// The pass of a level made in parts, from 0 (0 for a level made at once).
+  unsigned int pass = 0;
+  /// The grabs of the pass's blocks (kBlocksPerGrab blocks each) taken
+  /// before the stop: 0 stops the pass before its first block. A pass with
+  /// no more grabs than this is not stopped.
+  std::size_t grabs = 0;
+};
+
 /// The settings of one slide search, and how it went.
 struct SlideSearch : SlideSettings {
   /// Arrangements' worth of memory the search may fill (memoryStates each)
@@ -1359,6 +1379,24 @@ struct SlideSearch : SlideSettings {
   /// tests, which stop a search inside a move's expansion with it, and as
   /// its last block is taken. Empty for none.
   std::function<void(std::size_t, std::size_t)> onGrab;
+  /// For the tests, never set by an option: the level search stops itself
+  /// inside the expansion of the move this names, once so many grabs of the
+  /// pass's blocks are taken, as a pause asked there would: a Pause asked of
+  /// a stop source the run makes from `stop` (decision 0009), whose token
+  /// `stop` is from then on, so that everything that hears a pause (the
+  /// merge into the visited sets beside the move, the stop's save, the
+  /// halves of a path) hears it. Exactly the grabs before the stop are taken
+  /// and expanded, whatever the thread count: the grabs are handed out one
+  /// at a time against the limit, none past it. Not fixed by it is how far
+  /// the merge into the visited sets beside the move had got, which runs on
+  /// a thread of its own and hears the pause as it would a user's. Spent
+  /// once it stops a search (`on` goes off), so that the same settings carry
+  /// the search on; a half of a path (findSlidePath) never has it.
+  SlideGrabStop stopAtGrab;
+  /// Out, for the tests: the blocks of the pass that stopAtGrab let be taken
+  /// before it stopped the search (its grabs times kBlocksPerGrab: never
+  /// the pass's last); empty when it did not stop it.
+  std::optional<std::uint64_t> grabStopped;
   /// For the tests: told as the search of one half of a split search is set
   /// up (findSlidePath), with the half's settings, which it may change, and
   /// whether that search keeps a window of levels (a half searched on the
@@ -1449,6 +1487,11 @@ struct SlideSearch : SlideSettings {
   /// done it took up of the level a pause cut short (partsKept), the level
   /// going on with the next; 0 when it took up none.
   unsigned int partsTakenUp = 0;
+  /// Out, for the level search: of a saved search carried on, the blocks of
+  /// the expansion a pause cut short that it took up instead of expanding
+  /// them again (SLIDE-PAUSE-KEEP-WORK-PLAN, group D); 0 when it took up
+  /// none, as every search does until a pause keeps them.
+  std::uint64_t blocksTakenUp = 0;
   /// Out, for the level search: the stops inside a grid cell were searched
   /// as one (see grid). Then `visited` counts arrangements that may each
   /// stand for several.

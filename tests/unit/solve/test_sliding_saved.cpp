@@ -6,6 +6,7 @@
 #include "../model/model_test_helpers.h"
 #include "../scratch_dir.h"
 #include "file_size_limit.h"
+#include "keepwork_harness.h"
 #include "slide_levels_test_helpers.h"
 #include "sliding_test_helpers.h"
 #include "solve_session_test_access.h"
@@ -4081,141 +4082,6 @@ GridBoard deepCellBoard(unsigned int least) {
 
 namespace {
 
-// The arrangements of a key set's file, in order, as the bytes of its keys.
-template <class Key>
-std::string keyBytesOf(const std::filesystem::path& file) {
-  levels::KeySet<Key> set;
-  std::vector<Key> keys;
-  const bool read = set.open(file) && set.load(keys);
-  set.keepFile();
-  INFO(file.string());
-  REQUIRE(read);
-  return {reinterpret_cast<const char*>(keys.data()), keys.size() * sizeof(Key)};
-}
-
-// The same of a search that ran in keys of `keyWidth` bits.
-std::string keyBytesOf(const std::filesystem::path& file, unsigned int keyWidth) {
-  switch (keyWidth) {
-    case 64:
-      return keyBytesOf<std::uint64_t>(file);
-    case 128:
-#ifdef __SIZEOF_INT128__
-      return keyBytesOf<Wide>(file);
-#else
-      return keyBytesOf<BigKey<2>>(file);
-#endif
-    case 192:
-      return keyBytesOf<BigKey<3>>(file);
-    case 256:
-      return keyBytesOf<BigKey<4>>(file);
-    case 512:
-      return keyBytesOf<BigKey<8>>(file);
-    default:
-      FAIL("no key of " << keyWidth << " bits");
-      return {};
-  }
-}
-
-// A saved search by its arrangements: each end's depth, its levels by level
-// (the newest two and those it keeps, wherever their files are), and its
-// visited sets, set for set in the state's order; with the counts the state
-// keeps.
-struct SavedSets {
-  std::array<unsigned int, 2> depth{};
-  std::uint64_t visited = 0;
-  std::uint64_t oneWayRepeats = 0;
-  std::array<std::map<unsigned int, std::string>, 2> levels;
-  std::array<std::vector<std::string>, 2> sets;
-  bool operator==(const SavedSets&) const = default;
-};
-
-SavedSets savedSets(const std::filesystem::path& folder, unsigned int keyWidth) {
-  using sliding::detail::SavedLevel;
-  sliding::detail::SavedSearch st;
-  REQUIRE(sliding::detail::readState(folder, st, true));
-  SavedSets s;
-  s.visited = st.visited;
-  s.oneWayRepeats = st.oneWayRepeats;
-  for (int i = 0; i < 2; i++) {
-    const sliding::detail::SavedSide& side = st.side[i];
-    const auto end = static_cast<std::size_t>(i);
-    s.depth.at(end) = side.depth;
-    if (!side.cur.empty()) {
-      s.levels.at(end)[side.depth] =
-          keyBytesOf(sliding::detail::levelPath(folder, st, i, SavedLevel::Cur), keyWidth);
-    }
-    if (!side.prev.empty()) {
-      s.levels.at(end)[side.depth - 1] =
-          keyBytesOf(sliding::detail::levelPath(folder, st, i, SavedLevel::Prev), keyWidth);
-    }
-    for (std::size_t k = 0; k < side.stored.size(); k++) {
-      s.levels.at(end)[side.stored[k].first] =
-          keyBytesOf(sliding::detail::storedPath(folder, st, i, k), keyWidth);
-    }
-    for (const std::string& name : i == 0 ? st.visitedSets : st.goalVisitedSets) {
-      s.sets.at(end).push_back(keyBytesOf(folder / name, keyWidth));
-    }
-  }
-  return s;
-}
-
-// The levels each end's visited sets hold. Every set holds whole levels of
-// its end older than the newest two and nothing else, no level twice: a
-// level is in whole or not at all (what restoreVisited goes by when it
-// looks a level up by its first arrangement), and no merge cut short is
-// ever taken for a set.
-std::array<std::set<unsigned int>, 2> levelsInSets(const SavedSets& s, unsigned int keyWidth) {
-  const std::size_t width = keyWidth / 8;
-  std::array<std::set<unsigned int>, 2> in;
-  for (std::size_t end = 0; end < 2; end++) {
-    INFO((end == 0 ? "the start end" : "the goal end"));
-    // each arrangement of the levels that may be in, and its level
-    std::map<std::string, unsigned int> levelOf;
-    std::map<unsigned int, std::size_t> sizes;
-    for (const auto& [level, keys] : s.levels.at(end)) {
-      if (level + 2 > s.depth.at(end)) {
-        continue;
-      }
-      REQUIRE(keys.size() % width == 0);
-      sizes[level] = keys.size() / width;
-      for (std::size_t at = 0; at < keys.size(); at += width) {
-        // (no two levels share an arrangement)
-        REQUIRE(levelOf.emplace(keys.substr(at, width), level).second);
-      }
-    }
-    std::map<unsigned int, std::size_t> held;
-    std::set<std::string> seen;
-    for (const std::string& set : s.sets.at(end)) {
-      REQUIRE(set.size() % width == 0);
-      // (never an empty set: a merge cut short leaves none behind)
-      CHECK_FALSE(set.empty());
-      for (std::size_t at = 0; at < set.size(); at += width) {
-        const std::string key = set.substr(at, width);
-        const auto it = levelOf.find(key);
-        REQUIRE(it != levelOf.end());
-        REQUIRE(seen.insert(key).second);
-        held[it->second]++;
-      }
-    }
-    for (const auto& [level, count] : held) {
-      INFO("level " << level);
-      CHECK(count == sizes.at(level));
-      in.at(end).insert(level);
-    }
-  }
-  return in;
-}
-
-// A board and a search of it that keeps every level, with nested slides
-// (so with visited sets), for the cases of a saved search taken up: `make`
-// gives the search in a work folder (and an offload folder beside it, for
-// the search that has one).
-struct TakeUpKind {
-  std::string name;
-  const GridBoard* board;
-  std::function<SlideSearch(const std::filesystem::path& work)> make;
-};
-
 // How a search stopped between two moves gets one move further.
 enum class OneMore : std::uint8_t {
   // Taken up, the level that waited going into the visited sets beside
@@ -4315,20 +4181,6 @@ Stepped stepped(const TakeUpKind& kind, unsigned int from, unsigned int to, OneM
     out.saved.emplace(depth, savedSets(folder, s.keyWidth));
   }
   return out;
-}
-
-// The same search stopped `depth` moves deep in one run from its start.
-SavedSets stoppedAt(const TakeUpKind& kind, unsigned int depth) {
-  const ScratchDir scratch("slidetakeupone");
-  const std::filesystem::path dir = scratch.path() / "work";
-  const GridBoard& g = *kind.board;
-  SlideSearch s = kind.make(dir);
-  s.maxDepth = depth;
-  REQUIRE_FALSE(findSlidePath(g.puz, g.pr(), *g.start, s).has_value());
-  REQUIRE(s.outcome == SlideOutcome::Stopped);
-  REQUIRE(s.saved);
-  REQUIRE(s.depth == depth);
-  return savedSets(dir / searchName(g.puz, g.pr(), *g.start, s).folder, s.keyWidth);
 }
 
 // A saved search taken up puts the level that waited into its visited sets
@@ -4858,62 +4710,6 @@ TEST_CASE("sliding: a saved search's levels written again in ranked keys: a stop
 }
 
 namespace {
-
-// The pieces of "1 to 8 Heart" (miniHeartBoard's) on four cells by three of
-// 6 x 6: the heart, eight cups and `smalls` small pieces (1 to 4), two
-// cells empty. Start and goal:
-//   H H C C     C C C C
-//   C C . C     C . C C
-//   C . C C     C . H H
-// The small pieces in a cup's pocket, the heart's left one and the empty
-// cells. With `copies` the cups are the copies of one piece and the small
-// pieces of another: a few thousand arrangements a level at 8 to 10 moves
-// an end (19 moves in all with three small pieces); without, the levels
-// grow by about 2.5 a move (two small pieces: 129,148 at the start end's
-// level 9, 205,657 at the goal end's level 10, the ends not met).
-GridBoard wideHeartBoard(bool copies, int smalls) {
-  const auto without = [](int w, const std::vector<std::array<int, 2>>& pockets) {
-    BoardCells cells;
-    for (int cy = 0; cy < 6; cy++) {
-      for (int cx = 0; cx < w; cx++) {
-        const bool hole = std::ranges::any_of(pockets, [&](std::array<int, 2> p) {
-          return cx >= p[0] && cx < p[0] + 4 && cy >= p[1] && cy < p[1] + 4;
-        });
-        if (!hole) {
-          cells.emplace_back(cx, cy);
-        }
-      }
-    }
-    return cells;
-  };
-  const BoardCells cup = without(6, {{1, 0}});
-  const BoardCells heart = without(12, {{0, 1}, {8, 1}});
-  BoardCells small;
-  for (int cy = 0; cy < 4; cy++) {
-    for (int cx = 0; cx < 4; cx++) {
-      small.emplace_back(cx, cy);
-    }
-  }
-  std::vector<BoardCells> shapes{heart};
-  std::vector<GridBoard::Place> places{{0, 0, 12, 12, true}};
-  const std::array<std::array<int, 2>, 8> from = {
-      {{2, 0}, {3, 0}, {0, 1}, {1, 1}, {3, 1}, {0, 2}, {2, 2}, {3, 2}}};
-  const std::array<std::array<int, 2>, 8> to = {
-      {{0, 2}, {3, 1}, {2, 1}, {0, 1}, {3, 0}, {2, 0}, {1, 0}, {0, 0}}};
-  for (std::size_t i = 0; i < from.size(); i++) {
-    shapes.push_back(cup);
-    places.push_back({6 * from[i][0], 6 * from[i][1], 6 * to[i][0], 6 * to[i][1], true});
-  }
-  const std::array<GridBoard::Place, 4> smallPlaces = {{{13, 0, 19, 0, false},
-                                                        {0, 1, 12, 13, false},
-                                                        {13, 6, 7, 6, false},
-                                                        {7, 12, 7, 12, false}}};
-  for (int i = 0; i < smalls; i++) {
-    shapes.push_back(small);
-    places.push_back(smallPlaces.at(static_cast<std::size_t>(i)));
-  }
-  return gridBoardOf(24, 18, shapes, places, copies);
-}
 
 // A fixture's first start layout, as a solve of its problem finds it.
 Assembly fixtureStart(Puzzle& puzzle, unsigned int problem) {

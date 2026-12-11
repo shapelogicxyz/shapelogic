@@ -245,7 +245,7 @@ nothing overall).
 
 ## Status
 
-Every group chosen (2026-12-11); A.2 dropped. Built: 0b, M, A (A.3), F (F.1, F.2), Audit A and its fixes, P, C.
+Every group chosen (2026-12-11); A.2 dropped. Built: 0b, M, A (A.3), F (F.1, F.2), Audit A and its fixes, P, C, D.1.
 
 - [x] Stage 0: this plan (draft, 2026-12-08; the user's answers, 2026-12-11)
 - [x] Stage 0b: the worktree — Opus 5.5, low. Done 2026-12-11: `/Users/colin/git/shapelogic/feature_slide-pause-keep-work` on `feature/slide-pause-keep-work` from main at 47f6484; `just build`, `just build release`, `just app-install` and Electron's install script, 3 min
@@ -255,7 +255,7 @@ Every group chosen (2026-12-11); A.2 dropped. Built: 0b, M, A (A.3), F (F.1, F.2
 - [x] Audit A: groups A and F — Opus 5.5, a fresh agent, high. Done 2026-12-11: go with fixes (4 should-fix, 8 minor, 1 older gap); every one fixed in two commits (engine: Opus 5.5 high; window: Opus 5.5 xhigh)
 - [x] Group P: picking up beside the first expansion — Fable 5.2, high. Done 2026-12-11: `restoreVisited` hands the level that waited back as the end's `pending`, merged beside the first move; a Continue of Board 1 at 130 moves to the end of move 131 took 37.9 s where it took 45.2 s (the pickup 0.1 s, was 7.8 s)
 - [x] Group C: a checkpoint per part — Opus 5.5, high. Done 2026-12-11: a pause in pass k > 0 of a move made in parts keeps the passes done beside `state.bin` (the parts and `partial.bin`, signature `BTSLPT01`), and Continue goes on from pass k in the saved cuts; a sidecar that does not fit is dropped and the move made again; a move in 3 parts to 94 moves of Board 1 took 55.8 s before and after
-- [ ] Group D: a checkpoint inside the expansion (D.1 to D.8) — Fable 5.2 xhigh/high (D.2 to D.5), Opus 5.5 (D.1, D.6 to D.8)
+- [ ] Group D: a checkpoint inside the expansion (D.1 to D.8) — Fable 5.2 xhigh/high (D.2 to D.5), Opus 5.5 (D.1, D.6 to D.8). D.1 done 2026-12-11: the tests' stop after so many grabs of a pass (`SlideSearch::stopAtGrab`) and the harness (`tests/unit/solve/keepwork_harness.h`); no stop gives other levels today
 - [ ] Audit D: groups C and D — Fable 5.2, a fresh agent, xhigh
 - [ ] Stage E: decision record, docs, guide — Opus 5.5, medium
 
@@ -1051,6 +1051,79 @@ and a list of N, pauses there, carries on, and compares every level file
 (arrangement sets) and the path with an uninterrupted run. Fixtures of
 every key width the tests have, from both ends with nested slides, one
 end, with a window, with offload.
+
+**D.1 done (2026-12-11).** *The hook.* `SlideSearch::stopAtGrab`
+(`SlideGrabStop`: `on`, `move` by the depth it starts from as `onDepth`
+tells it, `end` 0, 1 or -1 for either, `pass`, `grabs`), for the tests
+only. `LevelSearch::run` makes a `StopSource` from the search's token when
+it is on (decision 0009) and puts its token in `stop`, so the stop is a
+user's Pause: the merge into the visited sets beside the move, the
+stop's save and the halves hear it. `loop` arms it for the move and end
+it names (`armGrabStop`), `step` hands the named pass's limit to
+`expand`, and there the grabs of that pass are taken by a compare and
+swap against the limit (`grabBelow`): the first refused below the
+level's last block asks for the pause and halts. So exactly the grabs
+before the stop are taken and expanded, and `nextBlock` ends at the
+limit, with any number of threads (the harness counts the grabs through
+`onGrab` with 1, 2, 3 and 4 threads). What is not fixed is how far the
+merge into the visited sets beside the move had got, which runs on its
+own thread and hears the pause as it would a user's. Off, `expand` costs
+one compare a grab (`grabLimit == kNoGrabLimit`, then the old
+`fetch_add`). It is spent once it stops a search (`on` off), and
+`halfSearch` clears it. `grabStopped` says the blocks it let the pass
+take; `blocksTakenUp` (always 0 now) is D.4's: the blocks Continue took up
+instead of expanding them again. *The harness.*
+`tests/unit/solve/keepwork_harness.h`: `KeepWorkHarness(TakeUpKind)` runs
+the search to its end once (its path, count, levels told, and each move:
+`moves()`, the end, blocks, grabs and passes, read through `onGrab` and
+`moveTell`); `stopAndCarryOn(SlideGrabStop, KeepWorkRun)` stops a fresh
+search there and checks the run stopped (saved at the move before, its
+levels, depth and count those of the search stopped there between two
+moves, the grabs expanded exactly those named), carries it on to the
+move's end (every level as arrangements, the visited sets set for set
+where the stop left them so, else as each end's arrangements, each set
+whole levels, the count, the one-way repeats, against `between(move + 1)`,
+the search stopped there in one run) and, with `KeepWorkRun::toEnd` or
+for the last move, to the end (path, levels told, count and repeats of a
+search from both ends, the folder gone); `KeepWorkResult` says whether it
+stopped, the blocks taken, `levelCut`, `partsKept`, whether the sets were
+compared set for set, and the Continue's `blocksTakenUp` and
+`partsTakenUp`. `points(from, to, everyPass)` gives stops after 0, 1,
+half and all but the last grab of each pass. `TakeUpKind` gained
+`prepare` (a search made from another saved first: the relaxed carry);
+`savedSets`, `levelsInSets`, `keyBytesOf`, `stoppedAt` and `TakeUpKind`
+moved there from `test_sliding_saved.cpp`, and `wideHeartBoard` to
+`sliding_test_helpers.h`. *Fixtures* (`test_sliding_keepwork.cpp`, three
+quick `[keepwork][parallel]` cases and five `[slow]`): settledHeartBoard(1)
+with every position a stop (levels up to 229 blocks, 29 grabs) in keys of
+64, 128, 192, 256 and 512 bits, every set a file and saved as it runs,
+an offload folder, three parts in every pass, a window of 3 from the first
+move; settledHeartBoard(284) (up to 4 grabs from both ends, 97 from the
+start alone) from both ends, with the threads 1, 2 and 4, in three parts,
+from the start alone; settledHeartBoard(1) on a grid of 3 from the start
+alone (loose stops); wideHeartBoard(true, 3) carried on as the relaxed
+puzzle's from 10 moves (the first move after the carry, before its first
+grab, and moves 15 to 18). *What today's code does.* A broad sweep (14
+kinds, every move, every pass, 541 stops, each to the end; 10 min) found no
+stop that gives other levels, sets, counts or path: a stop throws the
+move's work away and Continue makes it again, the same. The visited sets
+were set for set in about three stops of four; in the rest the merge
+beside the move had stopped part way through its cascade, which leaves
+other sets of the same arrangements. *For D.2 to D.6.* Call
+`stopAndCarryOn` and check, after D.4, `r.blocksTakenUp == r.blocksTaken`
+where the checkpoint fits (the quick threads case says where); the
+harness's checks already hold for a move made from a checkpoint, and the
+stop's `state.bin` is checked only for its levels, depth and count (D.3
+leaves it unchanged). A search from the start alone may reach the goal
+before a stop late in its last move (no stop then: `stopped` false).
+Every run saves and syncs, so a stop costs about five runs; the quick
+cases keep to three or four stops each. *Where the plan was off.* `onGrab`
+(SLIDE-RESUME-PAUSE-PLAN) already told each grab; the hook is still
+needed, as a callback that asks for a pause cannot keep the other threads
+from taking grabs first. The level sizes: the boards the earlier
+`[keepwork]` cases use (settledBoard(37), the heart board on a grid of 3)
+have levels of one or two blocks, a single grab, so D.1 needed boards
+with every position a stop.
 
 **D.2 The watermark and the flush (Fable 5.2, xhigh).** On a halt: the
 pass's watermark `min(nextBlock, blocks)`; every thread's `back` and

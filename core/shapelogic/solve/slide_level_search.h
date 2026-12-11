@@ -370,6 +370,15 @@ class LevelSearch {
     search_.levelParts = 0;
     search_.partsKept = 0;
     search_.partsTakenUp = 0;
+    search_.blocksTakenUp = 0;
+    search_.grabStopped.reset();
+    // the tests' stop inside a move (SlideSearch::stopAtGrab) is a pause
+    // asked of a source of this run's own, which everything that hears the
+    // search's token hears (decision 0009)
+    if (search_.stopAtGrab.on) {
+      grabStop_.emplace(search_.stop);
+      search_.stop = grabStop_->token();
+    }
     search_.offloadedFiles = 0;
     search_.offloadedBytes = 0;
     search_.offloadWaitMs = 0;
@@ -2363,6 +2372,31 @@ class LevelSearch {
     return failed();
   }
 
+  // SlideSearch::stopAtGrab, where it names the move from `depth` moves
+  // deep, of `side`: the pass it stops and the block no grab of that pass
+  // may start at (armedPass_, armedBlocks_); kNoGrabLimit for none.
+  void armGrabStop(const Side& side, std::uint64_t depth) {
+    armedBlocks_ = kNoGrabLimit;
+    const SlideGrabStop& at = search_.stopAtGrab;
+    if (!at.on || at.move != depth || (at.end >= 0 && at.end != (&side == &bwd_ ? 1 : 0))) {
+      return;
+    }
+    armedPass_ = at.pass;
+    armedBlocks_ = std::min(at.grabs, (kNoGrabLimit - 1) / kBlocksPerGrab) * kBlocksPerGrab;
+  }
+
+  // The first block of the next grab of an expansion, taken only below
+  // `limit`; kNoGrabLimit when the next would start at or past it.
+  static std::size_t grabBelow(std::atomic<std::size_t>& nextBlock, std::size_t limit) {
+    std::size_t b0 = nextBlock.load();
+    do {
+      if (b0 >= limit) {
+        return kNoGrabLimit;
+      }
+    } while (!nextBlock.compare_exchange_weak(b0, b0 + kBlocksPerGrab));
+    return b0;
+  }
+
   // An abort was asked for: what the trace and the merges, which let a
   // pause wait, end for (cleanup item 18.4).
   [[nodiscard]] bool aborted() const { return search_.stop.kind() == StopKind::Abort; }
@@ -2387,10 +2421,17 @@ class LevelSearch {
   // count as visited when `counted` (the first pass: the later ones go
   // through the same level again); else they are told in `passTell`, when
   // set, as work of the level's merge.
+  //
+  // With `grabLimit` (SlideSearch::stopAtGrab) no grab starts at or past
+  // that block: the threads take their grabs one at a time against it, and
+  // the first refused below the level's last block asks the run's stop
+  // source for a pause (grabStop_), so exactly the blocks before it are
+  // expanded, whatever the thread count.
   Expanded<Key> expand(Set& cur, bool checkGoal, bool mayStop,
                        const std::function<VisitedEnd()>& extra, bool backward,
                        const KeyRange<Key>* range = nullptr, bool counted = true,
-                       SlidePhaseProgress* passTell = nullptr) {
+                       SlidePhaseProgress* passTell = nullptr,
+                       std::size_t grabLimit = kNoGrabLimit) {
     Expanded<Key> e;
     if (!cur.reload()) {
       store_.ioFailed();
@@ -2484,7 +2525,20 @@ class LevelSearch {
           halt.store(true);
           break;
         }
-        const std::size_t b0 = nextBlock.fetch_add(kBlocksPerGrab);
+        // (the tests' stop inside a move: one compare a grab when it is off)
+        const std::size_t b0 = grabLimit == kNoGrabLimit
+                                   ? nextBlock.fetch_add(kBlocksPerGrab)
+                                   : grabBelow(nextBlock, grabLimit);
+        if (b0 == kNoGrabLimit && grabLimit < blocks) {
+          // the grabs the tests' stop lets be taken are, and blocks are
+          // left: a pause, as a user's asked here
+          grabFired_.store(true);
+          if (grabStop_) {
+            grabStop_->request(StopKind::Pause);
+          }
+          halt.store(true);
+          break;
+        }
         if (b0 >= blocks) {
           break;
         }
@@ -2718,7 +2772,7 @@ class LevelSearch {
       Expanded<Key> e = expand(*side.cur, checkGoal, mayStop,
                                pass == firstPass ? extra : std::function<VisitedEnd()>(),
                                &side == &bwd_ && s_.nested, passes > 1 ? &range : nullptr,
-                               pass == 0, tell);
+                               pass == 0, tell, pass == armedPass_ ? armedBlocks_ : kNoGrabLimit);
       if (e.failed) {
         return StepEnd::Failed;
       }
@@ -4308,11 +4362,17 @@ class LevelSearch {
                                 static_cast<bool>(extra));
       }
       move_ = search_.moveTell;
+      armGrabStop(side, depthNow());
       const StepEnd end =
           step(side, bidirectional_ ? other.cur : nullptr, !bidirectional_, true, extra, parts,
                next, met, oneWayReached, oneWayNew, edgeRepeats, &madeIn,
                first ? &look : nullptr, first ? &found : nullptr);
       move_ = nullptr;
+      if (grabFired_.exchange(false)) {
+        search_.grabStopped = armedBlocks_;
+        search_.stopAtGrab.on = false;
+      }
+      armedBlocks_ = kNoGrabLimit;
       if (search_.partsTell != nullptr) {
         search_.partsTell->end();
       }
@@ -5233,6 +5293,15 @@ class LevelSearch {
   // Their parts stand among the live sets (forEachLiveSet), so a save
   // writes them to files and numbers its files after theirs.
   std::optional<PartsKept> partsKept_;
+  // The tests' stop inside a move (SlideSearch::stopAtGrab): the run's
+  // stop source it asks for a pause, the pass and the block it stops at in
+  // the move under way (armGrabStop), and whether it did (set by the thread
+  // whose grab it refused, read once the expansion's threads are joined).
+  static constexpr std::size_t kNoGrabLimit = std::numeric_limits<std::size_t>::max();
+  std::optional<StopSource> grabStop_;
+  unsigned int armedPass_ = 0;
+  std::size_t armedBlocks_ = kNoGrabLimit;
+  std::atomic<bool> grabFired_{false};
   unsigned int interval_ = 1;
   std::atomic<std::uint64_t> visited_{0};
   // Of a search carried on as the relaxed puzzle's: what the saved search it
