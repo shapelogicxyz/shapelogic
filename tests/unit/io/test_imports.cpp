@@ -160,6 +160,9 @@ TEST_CASE("imports: each cube-grid fixture converts to what the original made", 
     INFO(f.string());
     Result<Document> d = Document::open(f, test::formatSettings());
     REQUIRE(d.has_value());
+    // (a BurrTools file is unsaved from the open on: test_open_report.cpp)
+    const bool dirty = d->dirty();
+    const std::uint64_t revision = d->revision();
     for (const auto& [grid, name] : {std::pair{GridKind::Rhombic, "rhombic"},
                                      std::pair{GridKind::TetraOcta, "tetra-octa"}}) {
       Result<Document> c = d->convertGrid(grid);
@@ -171,7 +174,9 @@ TEST_CASE("imports: each cube-grid fixture converts to what the original made", 
       CHECK(c->puzzle().getGridType().getType() == grid);
     }
     // the document converted from is as it was
-    CHECK_FALSE(d->dirty());
+    CHECK(d->dirty() == dirty);
+    CHECK(d->revision() == revision);
+    CHECK_FALSE(d->canUndo());
     Result<Document> other = d->convertGrid(GridKind::TriangularPrism);
     REQUIRE_FALSE(other.has_value());
     CHECK(other.error().code == Errc::Unsupported);

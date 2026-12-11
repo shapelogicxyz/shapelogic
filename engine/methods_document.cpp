@@ -83,8 +83,11 @@ Reply documentOpen(State& s, Params& p) {
           app::Document::open(path, app::DocumentSettings{s.settings.undoDepth}));
   reopened(d, dirty, base);
   // (a document that stands for another file than the one read, or for
-  // none, is never written as it opens: a rescue copy, a backup)
-  if (file != std::filesystem::path(path)) {
+  // none, is never written as it opens: a rescue copy, a backup; one that
+  // stands for none is not unsaved by what opening dropped or converted)
+  if (!file) {
+    d.openedUntitled();
+  } else if (*file != std::filesystem::path(path)) {
     d.openedAsCopy();
   }
   s.replaceDocument(std::move(d), std::move(file));
@@ -107,9 +110,11 @@ Reply documentOpenBytes(State& s, Params& p) {
   SLE_TRY(app::Document d,
           app::Document::openBytes(*bytes, app::DocumentSettings{s.settings.undoDepth}));
   reopened(d, dirty, base);
-  // bytes that stand for no file are saved by no save on open
+  // bytes that stand for no file are saved by no save on open, and are not
+  // unsaved by what opening them dropped or converted (an example, a file
+  // dropped in)
   if (!path) {
-    d.openedAsCopy();
+    d.openedUntitled();
   }
   s.replaceDocument(std::move(d),
                     path ? std::optional<std::filesystem::path>(*path) : std::nullopt);

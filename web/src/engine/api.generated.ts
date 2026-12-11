@@ -1253,7 +1253,9 @@ export interface DroppedResults {
  * pieces, result, groups, color rules), its starts, goals or stacks, its stored Solver settings
  * changed; a shape added, removed, or changed (cells, name, weight, color), its pictures, a
  * board's border; a color added, removed or changed; the notes; the tray; the rod sets; a list in
- * another order; whatever else the file holds.
+ * another order; whatever else the file holds; what opening the file dropped or converted (opened,
+ * of the subject "File": each loss of the open report, severity removed, its text the Repair's;
+ * each conversion and a BurrTools file, severity edit), listed until a save writes it.
  */
 export type ChangeEntryKind =
   | 'merge'
@@ -1281,9 +1283,10 @@ export type ChangeEntryKind =
   | 'tray'
   | 'rodSets'
   | 'order'
-  | 'other';
+  | 'other'
+  | 'opened';
 /** ChangeEntryKind's values, in the schema's order. */
-export const CHANGE_ENTRY_KIND_VALUES = ['merge', 'solutions', 'solve', 'search', 'game', 'gameRemoved', 'disassemblies', 'solutionsRemoved', 'problemAdded', 'problemRemoved', 'problem', 'layout', 'solverSettings', 'shapeAdded', 'shapeRemoved', 'shape', 'images', 'border', 'colorAdded', 'colorRemoved', 'color', 'notes', 'tray', 'rodSets', 'order', 'other'] as const satisfies readonly ChangeEntryKind[];
+export const CHANGE_ENTRY_KIND_VALUES = ['merge', 'solutions', 'solve', 'search', 'game', 'gameRemoved', 'disassemblies', 'solutionsRemoved', 'problemAdded', 'problemRemoved', 'problem', 'layout', 'solverSettings', 'shapeAdded', 'shapeRemoved', 'shape', 'images', 'border', 'colorAdded', 'colorRemoved', 'color', 'notes', 'tray', 'rodSets', 'order', 'other', 'opened'] as const satisfies readonly ChangeEntryKind[];
 
 /**
  * What becomes of an entry of document.changes: lost, Don't Save throws away what took computing
@@ -1905,6 +1908,14 @@ export interface ProblemSummary {
 /** Everything a front end shows of the document's lists. */
 export interface Snapshot {
   revision: Revision;
+  /**
+   * The document has changes its file does not hold: edits not undone, a solve's results, a save
+   * made while a solve ran on, a rescue copy reopened, an import or a conversion; and, from the
+   * open on, a file opened with something dropped (a loss among `repairs`) or converted, or a
+   * BurrTools file (`origin` burrTools), whose save rewrites the file: no undo clears that, a save
+   * does, and document.changes lists each (kind opened). Not for a document that stands for no
+   * file (document.open's `as` null, document.openBytes without a path).
+   */
   dirty: boolean;
   /**
    * A live game of the Play tab differs from the file's (document.setPlayState): an unsaved change
@@ -3393,7 +3404,9 @@ export interface Methods {
    * read, unless `as` says otherwise (a rescue copy, document.saveRescue, reopened with `dirty`
    * and its `base`). The open document goes as with document.new. Its snapshot says who wrote the
    * file (`origin`, `fileVersion`), what opening it repaired (`repairs`) and whether the front end
-   * saves it at once (`saveOnOpen`: never with `as`, `dirty` or `base`).
+   * saves it at once (`saveOnOpen`: never with `as`, `dirty` or `base`). A file opened with a loss
+   * among its repairs or a conversion, or a BurrTools file, is `dirty` at once and
+   * document.changes lists why (kind opened), unless the document stands for no file (`as` null).
    * (document.json)
    */
   'document.open': {
@@ -3425,7 +3438,7 @@ export interface Methods {
    * Opens a puzzle from its file's bytes (gzip or plain XML; gzip that inflates to more than 256
    * MiB is refused as parse_error), base64; the document has no path unless one is given. The open
    * document goes as with document.new, with the open report as document.open's (`saveOnOpen` only
-   * with a path).
+   * with a path, and so `dirty` for what opening dropped or converted).
    * (document.json)
    */
   'document.openBytes': {

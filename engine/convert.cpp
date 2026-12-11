@@ -270,7 +270,8 @@ const Names<app::ChangeKind>& changeEntryKindNames() {
                              {"tray", K::Tray},
                              {"rodSets", K::RodSets},
                              {"order", K::Order},
-                             {"other", K::Other}};
+                             {"other", K::Other},
+                             {"opened", K::Opened}};
   return n;
 }
 

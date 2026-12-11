@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace sl::app {
 
@@ -26,7 +27,8 @@ std::string repairText(const io::Repair& repair) {
     case K::ShapeUids:
       return counted(n, "shape") + " given a uid";
     case K::SlideColorStarts:
-      return "Starts held as cell colors (BurrTools' layout) made start marks on " +
+      // (BurrTools’ layout)
+      return "Starts held as cell colors (BurrTools\xE2\x80\x99 layout) made start marks on " +
              counted(n, "board");
     case K::ShapeStarts:
       return "Starts and goals on " + counted(n, "board") + " moved to " +
@@ -81,6 +83,32 @@ bool savesOnOpen(const io::LoadReport& report) {
       report.origin == io::FileOrigin::Current || report.origin == io::FileOrigin::OlderShapeLogic;
   return ours && !report.repairs.empty() && !report.has(io::RepairClass::Loss) &&
          !report.has(io::RepairClass::Conversion);
+}
+
+std::string burrToolsText() {
+  // (ShapeLogic’s format)
+  return "From BurrTools (or ShapeLogic before 2.1): Save rewrites the file in "
+         "ShapeLogic\xE2\x80\x99s format";
+}
+
+std::vector<OpenedChange> openedChanges(const io::LoadReport& report) {
+  std::vector<OpenedChange> out;
+  if (report.origin == io::FileOrigin::BurrTools) {
+    out.push_back(OpenedChange{ChangeSeverity::Edit, burrToolsText()});
+  }
+  for (const io::Repair& repair : report.repairs) {
+    switch (io::repairClass(repair.kind)) {
+      case io::RepairClass::Loss:
+        out.push_back(OpenedChange{ChangeSeverity::Removed, repairText(repair)});
+        break;
+      case io::RepairClass::Conversion:
+        out.push_back(OpenedChange{ChangeSeverity::Edit, repairText(repair)});
+        break;
+      case io::RepairClass::Cleanup:
+        break;
+    }
+  }
+  return out;
 }
 
 }  // namespace sl::app

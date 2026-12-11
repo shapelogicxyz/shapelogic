@@ -297,7 +297,7 @@ Result<void> Document::refuseTiltedBoard(unsigned int shape, const char* why) co
   return {};
 }
 
-void Document::adoptTray() {
+bool Document::adoptTray() {
   const tilted::Tray& tray = trayOf(*puzzle_);
   const tilted::Layout lay = tilted::layout(tray);
   // every piece on the board's grid, before anything is changed
@@ -309,11 +309,7 @@ void Document::adoptTray() {
     }
     std::optional<TrayFit> fit = fitToTray(v, cellsMiddle(v), lay);
     if (!fit) {
-      puzzle_->setTray(std::nullopt);
-      openNotice_ = "A shape of this puzzle does not fit its tilted tray: it was opened as a "
-                    "Brick puzzle, without the tray.";
-      openReport_.add(io::RepairKind::TrayDropped);
-      return;
+      return false;
     }
     fitted[i] = std::move(fit->shape);
   }
@@ -335,6 +331,14 @@ void Document::adoptTray() {
     }
   }
   openReport_.add(io::RepairKind::TrayRefit, refitted);
+  return true;
+}
+
+void Document::dropTray() {
+  puzzle_->setTray(std::nullopt);
+  openNotice_ = "A shape of this puzzle does not fit its tilted tray: it was opened as a "
+                "Brick puzzle, without the tray.";
+  openReport_.add(io::RepairKind::TrayDropped);
 }
 
 Result<void> TrayEdits::setTray(tilted::Tray tray) {

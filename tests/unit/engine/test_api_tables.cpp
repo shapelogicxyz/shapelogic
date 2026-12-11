@@ -230,7 +230,8 @@ constexpr bool named(app::ChangeKind k) {
     case K::Tray:
     case K::RodSets:
     case K::Order:
-    case K::Other: return true;
+    case K::Other:
+    case K::Opened: return true;
   }
   return false;
 }

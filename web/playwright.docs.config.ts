@@ -9,6 +9,7 @@ import { defineConfig } from '@playwright/test';
 export default defineConfig({
   testDir: 'tests/docs',
   testMatch: '**/*.docs.ts',
+  globalSetup: './tests/docs/global-setup.ts',
   fullyParallel: false,
   workers: 1,
   retries: 0,

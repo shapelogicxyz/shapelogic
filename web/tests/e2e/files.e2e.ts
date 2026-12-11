@@ -50,7 +50,7 @@ import type { Page } from '@playwright/test';
 
 import type { Snapshot, UnsavedChanges } from '../../src/engine/api.generated.ts';
 import { CLOSE_TAKEN_MS } from '../../src/main/renderer-watch.ts';
-import { fileName, SWEEP } from '../helpers/fixtures.ts';
+import { fileName, opensUnsaved, SWEEP } from '../helpers/fixtures.ts';
 import {
   answerDialogs,
   APP_MAIN,
@@ -71,6 +71,7 @@ import {
   nextWindow,
   openFixture,
   openInEngine,
+  ORIGINALS,
   readCallLog,
   rescued,
   settled,
@@ -245,25 +246,45 @@ test('a fixture of each grid opened and saved as a copy: no change on open, the 
   const a = await launch({ callLog: log });
   try {
     const { page } = a;
-    // one fixture of each grid (the C++ tests save every file as the original does)
+    // one fixture of each grid (the C++ tests save every file as the original does): the files
+    // themselves, not the run's saved copies, so a BurrTools file is opened as one
     const files = SWEEP.map((x) => fileName(x.file));
     for (const { file } of SWEEP) {
       const f = fileName(file);
-      const fixture = join(FIXTURES, file);
+      const fixture = join(ORIGINALS, file);
       await watchChanges(page);
       await answerDialogs(page, { open: fixture });
       const gen = await page.getAttribute('#stage', 'data-generation');
       await menu(page, 'open');
       await expect(page.locator('#stage')).not.toHaveAttribute('data-generation', gen ?? '');
-      await expect(page.locator('#fname')).toHaveText(f);
+      // (the unsaved mark follows the name of a file that opens unsaved)
+      await expect(page.locator('#fname')).toHaveText(
+        new RegExp(`^${f.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}●?$`),
+      );
       await settled(page);
       // the workspace shown has read what it shows; nothing was changed by opening
       await page.waitForTimeout(300);
       expect(await changes(page), f).toEqual([]);
       const opened = await docOf(page);
-      expect(opened.dirty, f).toBe(false);
+      // (a BurrTools file is unsaved from the open on, with no edit and no undo step)
+      expect(opened.dirty, f).toBe(opensUnsaved(opened));
+      expect(opened.canUndo, f).toBe(false);
       expect(opened.path).toBe(fixture);
-      await expect(page.locator('#stage')).toHaveAttribute('data-dirty', '0');
+      await expect(page.locator('#stage')).toHaveAttribute(
+        'data-dirty',
+        opensUnsaved(opened) ? '1' : '0',
+      );
+      // and the list of changes says why, by entries of the file's own
+      const listed = await engineCall<UnsavedChanges>(page, 'document.changes');
+      expect(
+        listed.entries.map((e) => e.kind),
+        f,
+      ).toEqual(opensUnsaved(opened) ? expect.arrayContaining(['opened']) : []);
+      if (opened.origin === 'burrTools') {
+        expect(listed.entries.map((e) => `${e.subject}: ${e.text}`)).toContain(
+          'File: From BurrTools (or ShapeLogic before 2.1): Save rewrites the file in ShapeLogic’s format',
+        );
+      }
 
       // Save As: the copy, then the document is the copy's, clean
       const copy = join(dir, `copy-${f}`);

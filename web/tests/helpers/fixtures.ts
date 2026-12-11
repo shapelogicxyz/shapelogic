@@ -39,3 +39,16 @@ export const GRIDS: readonly string[] = [...new Set(SWEEP.map((f) => f.grid))];
 export function fileName(file: string): string {
   return file.slice(file.lastIndexOf('/') + 1);
 }
+
+/**
+ * Whether a file opened by its path is unsaved from the open on (the
+ * engine's rule, decision 0057 amended 2026-12-10): a BurrTools file, whose
+ * save rewrites it in ShapeLogic's format, or one opened with something
+ * dropped or converted. Most fixtures are BurrTools' files.
+ */
+export function opensUnsaved(snap: {
+  origin: string;
+  repairs: readonly { cls: string }[];
+}): boolean {
+  return snap.origin === 'burrTools' || snap.repairs.some((r) => r.cls !== 'cleanup');
+}

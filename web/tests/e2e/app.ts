@@ -26,10 +26,18 @@ import type { ElectronApplication, Page } from '@playwright/test';
 import type { Snapshot } from '../../src/engine/api.generated.ts';
 import { testEngine } from '../helpers/engine-path.ts';
 import { fileName } from '../helpers/fixtures.ts';
+import { fixturesRoot, ORIGINALS } from '../helpers/saved-fixtures.ts';
 
 export const WEB = resolve(import.meta.dirname, '../..');
 export const ROOT = resolve(WEB, '..');
-export const FIXTURES = resolve(ROOT, 'tests/data/puzzles');
+/**
+ * The fixtures the specs open: tests/data/puzzles as the run's engine saves
+ * them (helpers/saved-fixtures.ts, made by the global setup), so each opens
+ * clean with nothing to repair; ORIGINALS are the files themselves, for the
+ * specs about what opening a file repairs.
+ */
+export const FIXTURES = fixturesRoot();
+export { ORIGINALS };
 
 /** The engine the app runs, or null (the tests are skipped). */
 export const ENGINE: string | null = testEngine();
@@ -364,12 +372,21 @@ async function dropChanges(page: Page): Promise<void> {
 }
 
 /**
+ * A fixture's path: the run's saved copy of a file of tests/data/puzzles, and
+ * the file itself for a name that leaves the folder (`../merge/…`: only the
+ * folder's own files are copied).
+ */
+export function fixturePath(name: string): string {
+  return resolve(name.startsWith('..') ? ORIGINALS : FIXTURES, name);
+}
+
+/**
  * Opens a fixture of tests/data/puzzles (a path under it, as File ▸ Open Recent does, unsaved
  * changes given up) and waits for its first shape to be drawn.
  */
 export async function openFixture(page: Page, name: string): Promise<void> {
   const before = await page.locator('#stage').getAttribute('data-generation');
-  await command(page, { cmd: 'openPath', path: resolve(FIXTURES, name) });
+  await command(page, { cmd: 'openPath', path: fixturePath(name) });
   await dropChanges(page);
   await expect(page.locator('#stage')).not.toHaveAttribute('data-generation', before ?? '');
   await expect(page.locator('#fname')).toHaveText(fileName(name));

@@ -8,9 +8,11 @@
 /// filled by the reader and finished by the Document's constructor
 /// (Document::openReport).
 
+#include "shapelogic/app/unsaved_changes.h"
 #include "shapelogic/io/puzzle_file.h"
 
 #include <string>
+#include <vector>
 
 namespace sl::app {
 
@@ -27,5 +29,19 @@ namespace sl::app {
 /// conversion is a BurrTools file's, and a BurrTools file or a newer
 /// version's is written only by a Save the user makes.
 [[nodiscard]] bool savesOnOpen(const io::LoadReport& report);
+
+/// What a BurrTools file's entry of the list of changes says
+/// (FileOrigin::BurrTools): the next save writes ShapeLogic's format over
+/// it.
+[[nodiscard]] std::string burrToolsText();
+
+/// What of the report leaves the file's document unsaved as it opens (the
+/// plan's stage C; Document::dirty), each an entry of the list of changes
+/// (ChangeKind::Opened): a BurrTools file (burrToolsText), then each loss
+/// (something the file holds that a save removes from it) and each
+/// conversion, in the report's order, by repairText. Empty for a file whose
+/// repairs are cleanups alone (it is saved as it opens instead:
+/// savesOnOpen) and for one with none.
+[[nodiscard]] std::vector<OpenedChange> openedChanges(const io::LoadReport& report);
 
 }  // namespace sl::app

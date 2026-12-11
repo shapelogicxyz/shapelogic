@@ -51,25 +51,42 @@ Document::Document(std::unique_ptr<Puzzle> puzzle, DocumentSettings settings,
                    io::LoadReport report)
     : puzzle_(std::move(puzzle)), settings_(std::move(settings)), openReport_(std::move(report)) {
   // Each repair below goes into the open report beside the reader's (the
-  // file repairs plan, stage B).
-  // a tilted puzzle's board and shapes follow its tray
-  if (puzzle_->tray()) {
-    adoptTray();
-  }
+  // file repairs plan, stage B). The cleanups come first, then the base of
+  // the list of changes, then the losses (stage C): the base holds what the
+  // file has and a save would remove, so the list tells it.
+  // a tilted puzzle's board and shapes follow its tray; one a shape does
+  // not fit is left as read until the base is taken
+  const bool trayFits = !puzzle_->tray() || adoptTray();
   assignIds();
   takeFilePlay();
-  // a file from the original may list a board below a piece
+  // A file from the original may list a board below a piece. A piece moved
+  // past the 255th place loses its starts and goals, which only a puzzle of
+  // more shapes than that can: its base is taken first, and kept when one
+  // did.
+  std::optional<ChangeBase> asRead;
   if (sliding::isSliding(*puzzle_)) {
+    if (puzzle_->getNumberOfShapes() > SlideMarks::kMaxMark) {
+      asRead = changeBaseOf(*puzzle_, changeIds());
+    }
     const BoardsRaised raised = boardsAbovePieces();
     openReport_.add(io::RepairKind::BoardsMoved, raised.boards);
     openReport_.add(io::RepairKind::SlideMarksLost, raised.marksLost);
+    if (raised.marksLost == 0) {
+      asRead.reset();
+    }
   }
   // the document as read is its saved state (the factories that make
   // another kind of document say which: origin_)
-  takeBase(ChangeOrigin::Opened);
+  if (asRead) {
+    takeBase(ChangeOrigin::Opened, std::move(*asRead));
+  } else {
+    takeBase(ChangeOrigin::Opened);
+  }
+  if (!trayFits) {
+    dropTray();
+  }
   // without a tray there are no other tilts (a file edited by hand, or one
-  // whose tray adoptTray() gave up): cleared after the base is taken, so
-  // the file's are in it and the list tells that the next save drops them
+  // whose tray was just dropped)
   if (!puzzle_->tray()) {
     for (unsigned int p = 0; p < puzzle_->getNumberOfProblems(); p++) {
       Problem& pr = puzzle_->getProblem(p);
@@ -82,6 +99,28 @@ Document::Document(std::unique_ptr<Puzzle> puzzle, DocumentSettings settings,
   // (a report with no version read is of no file: a new puzzle, an import,
   // a conversion, a paused solve imported)
   saveOnOpen_ = !openReport_.version.empty() && savesOnOpen(openReport_);
+  // what was dropped or converted leaves the document unsaved, and is listed
+  setOpened(app::openedChanges(openReport_));
+}
+
+void Document::setOpened(std::vector<OpenedChange> opened) {
+  opened_ = std::move(opened);
+  openDirty_ = !opened_.empty();
+  changesKept_.reset();
+}
+
+void Document::openedUntitled() {
+  openedAsCopy();
+  if (opened_.empty()) {
+    return;
+  }
+  setOpened({});
+  // The puzzle as it opened is all this document stands for: its saved
+  // state, with nothing of a file to tell as removed. (Not a rescue copy's,
+  // which has the base it carried or none.)
+  if (base_ && origin_ == ChangeOrigin::Opened && !solveDirty_) {
+    takeBase(ChangeOrigin::Opened);
+  }
 }
 
 Document::Document(Document&&) noexcept = default;
@@ -327,8 +366,10 @@ Result<SaveReport> Document::save(const std::filesystem::path& path) {
   // ended, its end not polled yet, is in the file whole: its end makes the
   // document unsaved no more (poll).
   solveDirty_ = false;
-  // (the repairs made on open are in the file now)
+  // (the repairs made on open are in the file now, and so is what opening
+  // dropped or converted)
   saveOnOpen_ = false;
+  setOpened({});
   for (unsigned int i = 0; i < ids_.problems.size(); i++) {
     const Id id = ids_.problems[i];
     if (!copies.copied(i) && runsStarted_.contains(id)) {
@@ -488,7 +529,8 @@ void Document::catchUpSaved() {
 
 void Document::markUnsaved() {
   solveDirty_ = true;
-  // a rescue copy: its file is not what it holds
+  // a rescue copy: its file is not what it holds (what opening the copy
+  // itself dropped or converted stays: opened_)
   saveOnOpen_ = false;
   playFile_.reset();
   // the copy's changes against its file are not known
@@ -517,7 +559,8 @@ std::string Document::changeBaseText() const {
   if (!base_ || !playFile_) {
     return {};
   }
-  return app::changeBaseText(*base_, ChangeCarried{origin_, *playFile_, edits_, merged_},
+  return app::changeBaseText(*base_,
+                             ChangeCarried{origin_, *playFile_, edits_, merged_, opened_},
                              *puzzle_, changeIds(), problemReader());
 }
 
@@ -573,6 +616,15 @@ bool Document::adoptChangeBase(std::string_view text) {
   playFile_ = std::move(taken->second.file);
   edits_ = std::move(taken->second.edits);
   merged_ = std::move(taken->second.merged);
+  // what opening the file dropped or converted, as the document that wrote
+  // the copy had it, then what opening the copy itself did
+  std::vector<OpenedChange> opened = std::move(taken->second.opened);
+  for (OpenedChange& own : opened_) {
+    if (std::ranges::find(opened, own) == opened.end()) {
+      opened.push_back(std::move(own));
+    }
+  }
+  setOpened(std::move(opened));
   return true;
 }
 
@@ -755,6 +807,14 @@ UnsavedChanges Document::unsavedChanges(const ChangeQuery& asked) const {
   UnsavedChanges list;
   if (!base_) {
     list.entries.push_back(unknownChanges());
+    // (what opening the copy dropped or converted is known all the same)
+    for (const OpenedChange& o : opened_) {
+      if (list.entries.size() < query.limit) {
+        list.entries.push_back(openedEntry(o));
+      } else {
+        list.more++;
+      }
+    }
   } else {
     const ChangeState now = changeStateOf(*puzzle_, changeIds(), &*base_, problemReader());
     const std::map<Id, LiveGame> live = liveGameDigests();
@@ -829,6 +889,7 @@ UnsavedChanges Document::unsavedChanges(const ChangeQuery& asked) const {
       });
     }
     context.merged = &merged;
+    context.opened = &opened_;
     // only a file carries a paused search on: a new puzzle, an import, a
     // conversion and a paused solve file opened have none yet
     context.fileHeld = origin_ == ChangeOrigin::Opened || origin_ == ChangeOrigin::Rescued;
@@ -900,7 +961,8 @@ Result<WrittenBytes> Document::writeBytes(bool withBase) const {
   // the base keyed by these bytes' places and counted by their solutions
   // (the file's games are known whenever the base is)
   if (withBase && base_ && playFile_) {
-    out.base = app::changeBaseText(*base_, ChangeCarried{origin_, *playFile_, edits_, merged_},
+    out.base = app::changeBaseText(*base_,
+                                   ChangeCarried{origin_, *playFile_, edits_, merged_, opened_},
                                    *puzzle_, changeIds(), writtenReader(copies));
   }
   askSaveSoon(copies);
@@ -908,7 +970,9 @@ Result<WrittenBytes> Document::writeBytes(bool withBase) const {
   return out;
 }
 
-bool Document::dirty() const { return solveDirty_ || currentStamp() != cleanStamp_; }
+bool Document::dirty() const {
+  return solveDirty_ || openDirty_ || currentStamp() != cleanStamp_;
+}
 
 std::uint64_t Document::currentStamp() const {
   return undo_.empty() ? baseStamp_ : undo_.back().stamp;

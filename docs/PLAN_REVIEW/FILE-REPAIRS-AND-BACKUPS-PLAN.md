@@ -455,6 +455,52 @@ are in every snapshot.
   listed; a save clears both; an undo does not clear it; a cleanup-only
   file is clean. Decision 0057 amended.
 
+**Done (2026-12-10).** `Document` keeps what opening the file dropped as
+`opened_` (`OpenedChange`: a severity and the words), made from the report
+by `app::openedChanges` (`open_report.cpp`): a BurrTools origin first
+(`burrToolsText`), then each loss and each conversion with `repairText`'s
+words. `openDirty_` is "the list is not empty", and `dirty()` is
+`solveDirty_ || openDirty_ || the stamp differs`. Wider than the plan in
+one point: a conversion (`SlideColorStarts`) marks the file too, since
+`savesOnOpen` refuses it and a save writes it. Only `save()` clears them
+(a failed save, an undo back to the opened state, `markUnsaved` and a
+save beside a running solve keep them; the solve's own flag is apart).
+The base is the file's: taken before the tray is dropped (`adoptTray`
+only answers whether it fits, `dropTray` drops it after the base) and,
+for a sliding file with more shapes than marks, before the boards are
+raised; the other tilts were cleared after it already. The list
+(`ChangeKind::Opened`, `opened` in the API, subject "File") names them
+first, and the comparison's own rows stay beside them ("Tray: removed").
+A rescue copy carries them in the base's text (version 5; 4 and older
+read as none), and `adoptChangeBase` puts them back; `markUnsaved` keeps
+the document's own. A document that stands for no file is not unsaved by
+them: `openedUntitled()` (the engine's, for `document.open` with `as`
+null and `openBytes` without a path: an example, a dropped file) clears
+them and takes the base again; `as` naming another file keeps them.
+Readers of dirtiness checked: the snapshot's `dirty` and
+`document.changes` both read `dirty()`, and the renderer's mark, close
+and quit questions, autosave and rescue writer all follow the snapshot.
+No file under `web/src/renderer` changed: the list shows an entry as
+"File: …" under Changes. **The tests' fixtures:** nearly every file of
+`tests/data/puzzles` is BurrTools', so opens unsaved by its path. The
+e2e specs and the guide's shots now open copies saved by the run's engine
+(`web/tests/helpers/saved-fixtures.ts`, made in the global setups;
+`FIXTURES` in `e2e/app.ts`), which open clean with nothing to repair;
+`ORIGINALS` are the files themselves, and `openFixture` takes a name that
+leaves the folder (`../…`) from there. `opensUnsaved(snapshot)`
+(`helpers/fixtures.ts`) says whether a snapshot must be dirty.
+**For F:** a spec about repairs copies a file of `ORIGINALS` to a temp
+folder (the saved copies have no repairs and no `saveOnOpen`); a file with
+cleanups alone still opens with `dirty` false, so a failed save on open
+needs the front end's own mark. **For G:** after a rescue copy of a
+BurrTools file is reopened, `origin` is the copy's (`current`), while the
+carried entry still says BurrTools: the first-save note cannot rely on
+`origin` there. A newer file is not marked by its origin, only by what
+its report lost. **For H:** Restore (`as` and `dirty`) goes through
+`markUnsaved` (the list says the changes are not known in detail) and
+keeps what opening the backup itself dropped; a backup is this version's
+save, so that is normally nothing.
+
 ### Stage D: saved games (core, renderer if needed)
 
 **Agent:** Opus 5.5, high.
@@ -556,7 +602,7 @@ where Fable is not available); the rest, Opus 5.5, medium.
 | 0 | worktree | Opus 5.5, low | done 2026-12-10 |
 | A | version in the file | Opus 5.5, high | done 2026-12-10 |
 | B | open report | Opus 5.5, xhigh | done 2026-12-10 |
-| C | dot for a loss | Fable 5.2, high | not started |
+| C | dot for a loss | Fable 5.2, high | done 2026-12-10 |
 | D | saved games | Opus 5.5, high | not started |
 | E | backup store | Opus 5.5, xhigh | not started |
 | F | cleanup save on open | Opus 5.5, xhigh | not started |

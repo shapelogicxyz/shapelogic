@@ -7,7 +7,7 @@
 // detail said once), the loading and failure lines, and Don't Save's
 // tooltip with and without lost entries, with a game, never counting a
 // search or a merge's line; the unsaved mark's tooltip (its first four lines, lost first,
-// then how many more).
+// then how many more); what opening the file dropped or converted, among the changes.
 
 import { describe, expect, it } from 'vitest';
 
@@ -211,6 +211,44 @@ describe('the list of unsaved changes', () => {
     expect(changesHtml({ kind: 'failed' })).toBe(`<p class="chg-wait">${NOT_LISTED}</p>`);
     expect(LISTING).toBe('Listing the changes…');
     expect(NOT_LISTED).toBe('The changes could not be listed.');
+  });
+});
+
+describe('what opening the file dropped or converted (kind opened)', () => {
+  // as the engine words them (decision 0057 amended 2026-12-10)
+  const TRAY: ChangeEntry = {
+    kind: 'opened',
+    severity: 'removed',
+    subject: 'File',
+    text: 'Opened without its tray: a shape does not fit it (Save removes the tray from the file)',
+  };
+  const BURR: ChangeEntry = {
+    kind: 'opened',
+    severity: 'edit',
+    subject: 'File',
+    text: 'From BurrTools (or ShapeLogic before 2.1): Save rewrites the file in ShapeLogic’s format',
+  };
+
+  it('stands under Changes, never under what Don’t Save loses', () => {
+    const groups = changeGroups(answer([SOLUTIONS, TRAY, BURR, NOTES]));
+    expect(groups.map((g) => [g.id, g.entries])).toEqual([
+      ['lost', [SOLUTIONS]],
+      ['changes', [TRAY, BURR, NOTES]],
+    ]);
+    const html = changesHtml({ kind: 'answer', changes: answer([TRAY]) });
+    expect(html).toContain('<h4>Changes (1)</h4>');
+    expect(html).toContain(
+      '<li><span class="chg-subj">File</span>: Opened without its tray: a shape does not fit it (Save removes the tray from the file)</li>',
+    );
+    expect(html).not.toContain('chg-lost');
+    // nothing is lost by Don't Save: the file stays as it is
+    expect(dropTip(answer([TRAY, BURR]))).toBe(DROP_TIP);
+  });
+
+  it('is what the unsaved mark says of a file only opened', () => {
+    expect(markTitle(answer([BURR]))).toBe(
+      'Unsaved changes:\nFile: From BurrTools (or ShapeLogic before 2.1): Save rewrites the file in ShapeLogic’s format',
+    );
   });
 });
 

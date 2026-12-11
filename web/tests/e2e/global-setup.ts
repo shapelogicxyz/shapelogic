@@ -6,9 +6,11 @@
 // the run instead: a gate that skipped every spec must not pass. The apps
 // run a copy of the engine, removed at the end (helpers/engine-path.ts):
 // another session's build of the release preset cannot change it during
-// the run.
+// the run. The specs open the fixtures as that engine saves them
+// (helpers/saved-fixtures.ts), made here once and removed at the end.
 
 import { useRunCopyOfEngine } from '../helpers/engine-path.ts';
+import { useSavedFixtures } from '../helpers/saved-fixtures.ts';
 
 import { APP_MAIN, BUILT, ENGINE, OUT_DIR } from './app.ts';
 
@@ -27,5 +29,16 @@ export default function setup(): () => void {
   } else {
     console.log(`e2e: the app in ${OUT_DIR} with a copy of ${ENGINE}`);
   }
-  return useRunCopyOfEngine('sl-e2e');
+  const removeEngine = useRunCopyOfEngine('sl-e2e');
+  let removeFixtures: () => void;
+  try {
+    removeFixtures = BUILT ? useSavedFixtures('sl-e2e') : (): void => undefined;
+  } catch (e) {
+    removeEngine();
+    throw e;
+  }
+  return () => {
+    removeFixtures();
+    removeEngine();
+  };
 }

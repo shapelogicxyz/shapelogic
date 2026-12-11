@@ -43,6 +43,7 @@ import {
   ENGINE,
   engineCall,
   FIXTURES,
+  ORIGINALS,
   launch,
   menu,
   newDocument,
@@ -1334,7 +1335,7 @@ test('a search paused in v1.8.1: Continue asks first, Abort then Solve searches 
     // tests/data/slide_paused_by_v1.8.1: a board paused by release v1.8.1's
     // engine with nested slides on a grid, and the search it saved from the
     // start alone, put in this app's cache folder
-    const paused = resolve(FIXTURES, '../slide_paused_by_v1.8.1');
+    const paused = resolve(ORIGINALS, '../slide_paused_by_v1.8.1');
     const name = 'slide-cafc026be534476e';
     const { slideFolder } = await engineCall<{ slideFolder: string }>(page, 'settings.get');
     const saved = join(slideFolder, name);
@@ -1651,7 +1652,7 @@ test('a paused search whose saved search is deleted: Continue becomes Solve', as
   try {
     // the board paused by v1.8.1 (its one start waiting), with and without
     // its saved search in this app's cache folder
-    const paused = resolve(FIXTURES, '../slide_paused_by_v1.8.1');
+    const paused = resolve(ORIGINALS, '../slide_paused_by_v1.8.1');
     const name = 'slide-cafc026be534476e';
     const { slideFolder } = await engineCall<{ slideFolder: string }>(page, 'settings.get');
     const saved = join(slideFolder, name);

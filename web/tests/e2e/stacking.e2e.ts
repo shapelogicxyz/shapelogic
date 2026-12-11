@@ -13,7 +13,7 @@
 
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, join, resolve } from 'node:path';
+import { basename, join, relative, resolve } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 
 import { expect, test } from '@playwright/test';
@@ -27,6 +27,7 @@ import {
   ENGINE,
   engineCall,
   FIXTURES,
+  ORIGINALS,
   launch,
   menu,
   newDocument,
@@ -52,9 +53,9 @@ test.skip(ENGINE === null || !BUILT, 'needs the release engine and `npm run buil
 const HANOI = resolve(FIXTURES, 'test_stacking_hanoi.xmpuzzle');
 const SWAP3 = resolve(FIXTURES, 'stacking/stack_panex_swap_3.xmpuzzle');
 
-/** A puzzle file's XML (the corpus keeps some gzipped). */
+/** The XML of a fixture as the repository holds it (the corpus keeps some gzipped). */
 function fileText(path: string): string {
-  const b = readFileSync(path);
+  const b = readFileSync(resolve(ORIGINALS, relative(FIXTURES, path)));
   return (b[0] === 0x1f && b[1] === 0x8b ? gunzipSync(b) : b).toString('utf8');
 }
 
@@ -78,14 +79,16 @@ async function openPath(page: Page, path: string): Promise<void> {
 }
 
 /**
- * The document's file as the engine would save it now, without its
- * problems' uids (decision 0044): the fixtures were written before them.
+ * The document's file as the engine would save it now, without its uids
+ * (decision 0044) and with the version the fixtures carry: they were written
+ * before the uids, and before a file named the release that saved it.
  */
 async function savedText(page: Page): Promise<string> {
   const r = await engineCall<{ data: string }>(page, 'document.saveBytes');
   return Buffer.from(r.data, 'base64')
     .toString('utf8')
-    .replace(/ uid="[0-9a-f]{16}"/g, '');
+    .replace(/ uid="[0-9a-f]{16}"/g, '')
+    .replace(/<puzzle version="\d+\.\d+\.\d+"/, '<puzzle version="2"');
 }
 
 /** Waits until the Puzzle's cards show the engine's revision (the stacking's board read with it). */

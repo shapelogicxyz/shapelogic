@@ -284,6 +284,23 @@ class Document {
   /// with `as`, document.openBytes without a path): it is never saved as it
   /// opens (saveOnOpen). Called at once after the open.
   void openedAsCopy() { saveOnOpen_ = false; }
+  /// The document stands for no file (document.open with `as` null,
+  /// document.openBytes without a path: an example, a file dropped in, a
+  /// copy): openedAsCopy, and what opening dropped or converted
+  /// (openedChanges) neither leaves it unsaved nor is listed, since its save
+  /// writes over no file; the puzzle as it opened is its saved state.
+  /// Called at once after the open (after adoptChangeBase or markUnsaved,
+  /// for a rescue copy of an untitled document, which stays unsaved and
+  /// keeps its base).
+  void openedUntitled();
+  /// What opening the file dropped or converted that no save has written
+  /// yet (the file repairs plan, stage C): the open report's losses and
+  /// conversions and a BurrTools origin (open_report.h: openedChanges), or
+  /// those a rescue copy's base carried (adoptChangeBase). While there is
+  /// one the document is dirty() and unsavedChanges() lists each
+  /// (ChangeKind::Opened); no undo takes one away. Empty once saved, and
+  /// for a document that stands for no file (openedUntitled).
+  [[nodiscard]] const std::vector<OpenedChange>& openedChanges() const { return opened_; }
   /// The `version` this document's files get (DocumentSettings::fileVersion).
   [[nodiscard]] std::string_view fileVersion() const;
 
@@ -365,7 +382,8 @@ class Document {
   /// reopened after the engine died): dirty until it is saved. The file's
   /// games are not known then, so every live game counts as unsaved, and
   /// neither is the saved state: unsavedChanges() answers the one entry that
-  /// says so (ChangeOrigin::RescuedUnknown).
+  /// says so (ChangeOrigin::RescuedUnknown), and what opening this copy
+  /// dropped or converted (openedChanges), which is kept.
   void markUnsaved();
   /// The base of the saved state as a rescue copy of the document carries
   /// it (unsaved_changes.h changeBaseText), keyed by the parts' places in
@@ -382,8 +400,10 @@ class Document {
   /// again. A saved state a file holds is ChangeOrigin::Rescued; a new
   /// puzzle, an import or a conversion stays what it was. Answers whether
   /// the base was taken: one of another version, cut short or of another
-  /// copy is not, and the changes stay not known (RescuedUnknown). Called
-  /// at once after the open, before any solve.
+  /// copy is not, and the changes stay not known (RescuedUnknown). What
+  /// opening the file dropped or converted comes with the base
+  /// (openedChanges: the carried ones, then this copy's own). Called at once
+  /// after the open, before any solve.
   bool adoptChangeBase(std::string_view text);
   /// What opening the file changed and said (the original's load
   /// message), to tell the user. Empty mostly.
@@ -398,7 +418,8 @@ class Document {
   [[nodiscard]] std::uint64_t revision() const { return revision_; }
   /// Changed since it was opened or saved (undoing back to there is clean;
   /// solving makes it dirty until saved, and a save while a solve runs
-  /// leaves it so).
+  /// leaves it so), or opened with something dropped or converted that no
+  /// save has written yet (openedChanges: no undo makes that clean).
   [[nodiscard]] bool dirty() const;
   /// What the last successful command changed.
   [[nodiscard]] const ChangeSet& lastChange() const { return lastChange_; }
@@ -1289,9 +1310,13 @@ class Document {
                                                                const Voxel& after,
                                                                ShapeTask task) const;
   /// After a file is read: makes the board and the shapes agree with the
-  /// tray; a puzzle whose shapes cannot is opened without its tray. What it
-  /// did goes into the open report (io::RepairKind::TrayRefit, TrayDropped).
-  void adoptTray();
+  /// tray, and says so in the open report (io::RepairKind::TrayRefit).
+  /// False, with nothing changed, when a shape cannot: the constructor then
+  /// opens the puzzle without its tray (dropTray), after the base is taken.
+  [[nodiscard]] bool adoptTray();
+  /// Opens the puzzle without its tray, which a shape does not fit: the
+  /// tray dropped, the open notice, io::RepairKind::TrayDropped.
+  void dropTray();
   /// A puzzle for a job that solves a tilted problem board by board
   /// (PlacementFit, TiltFit): the tray, the colors, every shape in its
   /// place (so that the problem's shape numbers hold) and the problem's
@@ -1421,6 +1446,14 @@ class Document {
   /// saveOnOpen(): set by the constructor from the report, cleared by
   /// openedAsCopy, markUnsaved and save.
   bool saveOnOpen_ = false;
+  /// openedChanges(): set by the constructor from the report, added to by
+  /// adoptChangeBase, cleared by save and openedUntitled; and whether there
+  /// is one, which dirty() reads beside solveDirty_ (always
+  /// !opened_.empty(): setOpened).
+  std::vector<OpenedChange> opened_;
+  bool openDirty_ = false;
+  /// Sets opened_ and openDirty_.
+  void setOpened(std::vector<OpenedChange> opened);
   /// The edits of each shape, problem and color that can be undone back to
   /// the saved state, by id: a command's step adds one for each id it
   /// named, its undo takes it off, its redo adds it again; a new base

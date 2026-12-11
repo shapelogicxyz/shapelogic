@@ -289,7 +289,8 @@ test('the packaged app: its fuses, its engine, its page, a fixture solved', asyn
     expect(consoleErrors).toContain('Not allowed to load local resource: file:///etc/hosts');
 
     // the fixture given on the command line is open; a path no dialog gave is refused
-    await expect(page.locator('#fname')).toHaveText('Bermuda.xmpuzzle', { timeout: 30_000 });
+    // (a BurrTools file, so unsaved from the open on: the name carries the mark)
+    await expect(page.locator('#fname')).toHaveText('Bermuda.xmpuzzle●', { timeout: 30_000 });
     await expect(
       engineCall(page, 'document.save', { path: join(userData, 'elsewhere.xmpuzzle') }),
     ).rejects.toThrow(/invalid_argument: elsewhere\.xmpuzzle was not chosen/);

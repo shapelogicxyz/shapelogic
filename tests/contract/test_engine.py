@@ -402,7 +402,10 @@ def document_files(e):
         fixture = pathlib.Path(tmp) / "Bermuda.xmpuzzle"
         shutil.copy(FIXTURES / "Bermuda.xmpuzzle", fixture)
         snap = e.call("document.open", {"path": str(fixture)})
-        check(snap["grid"] == "prisms" and len(snap["shapes"]) > 0 and not snap["dirty"], "opened")
+        check(snap["grid"] == "prisms" and len(snap["shapes"]) > 0, "opened")
+        # (a BurrTools file: unsaved until a save rewrites it, document_open_report)
+        check(snap["origin"] == "burrTools" and snap["dirty"] and not snap["canUndo"],
+              "a BurrTools file opens unsaved")
         check(snap["path"] == str(fixture), "its path")
         rev0 = snap["revision"]
 
@@ -565,6 +568,56 @@ def document_open_report(e):
         check(kinds(snap) == {"unknownDropped": ("loss", 1)} and not snap["saveOnOpen"], f"a loss: {snap}")
         check(snap["repairs"][0]["text"].endswith("(Save removes it from the file)"), f"its words: {snap}")
 
+        # The unsaved mark (stage C): a loss leaves the document dirty from
+        # the open on, and document.changes lists it (kind opened, by the
+        # repair's words) until a save; no undo clears it.
+        def opened_entries():
+            return [(c["severity"], c["subject"], c["text"])
+                    for c in e.call("document.changes")["entries"] if c["kind"] == "opened"]
+
+        lossy = pathlib.Path(tmp) / "lossy.xmpuzzle"
+        lossy.write_bytes(unknown)
+        snap = e.call("document.open", {"path": str(lossy)})
+        told = [("removed", "File", snap["repairs"][0]["text"])]
+        check(snap["dirty"] and not snap["canUndo"], f"a loss: dirty at once: {snap}")
+        changes = e.call("document.changes")
+        check(changes["dirty"] and not changes["sameAsSaved"] and changes["origin"] == "opened"
+              and opened_entries() == told and len(changes["entries"]) == 1, f"and listed: {changes}")
+        e.call("document.setNotes", {"text": "edited"})
+        e.call("edit.undo")
+        check(e.call("document.get")["dirty"] and opened_entries() == told, "an undo does not clear it")
+        # a rescue copy carries it in its base; without the base the copy is
+        # unsaved all the same
+        rev = e.call("document.get")["revision"]
+        copy = pathlib.Path(tmp) / "__rescue.xmpuzzle"
+        base = e.call("document.saveRescue", {"path": str(copy), "revision": rev})["base"]
+        back = e.call("document.open", {"path": str(copy), "as": str(lossy), "dirty": True, "base": base})
+        check(back["dirty"] and opened_entries() == told, "a rescue copy keeps it")
+        check(e.call("document.changes")["origin"] == "rescued", "by the base it carried")
+        check(e.call("document.open", {"path": str(copy), "as": str(lossy), "dirty": True})["dirty"]
+              and opened_entries() == [], "without its base: unsaved, the loss not known")
+        # a save clears both, and the file it wrote opens clean
+        e.call("document.open", {"path": str(lossy)})
+        e.call("document.save")
+        check(not e.call("document.get")["dirty"] and e.call("document.changes")["entries"] == [],
+              "a save clears the mark and the list")
+        snap = e.call("document.open", {"path": str(lossy)})
+        check(not snap["dirty"] and snap["repairs"] == [], f"the saved file opens clean: {snap}")
+        # a document that stands for no file is not unsaved by it; one that
+        # stands for another file is
+        snap = e.call("document.openBytes", {"data": b64(unknown)})
+        check(not snap["dirty"] and kinds(snap) == {"unknownDropped": ("loss", 1)}
+              and e.call("document.changes")["entries"] == [], f"bytes without a path: {snap}")
+        lossy.write_bytes(unknown)
+        snap = e.call("document.open", {"path": str(lossy), "as": None})
+        check(not snap["dirty"] and e.call("document.changes")["entries"] == [], f"as none: {snap}")
+        snap = e.call("document.open", {"path": str(lossy), "as": str(clean)})
+        check(snap["dirty"] and opened_entries() == told, f"as another file: {snap}")
+        # cleanups alone leave no mark
+        bare.write_bytes(without_uids(versioned(saved, "1.0.0")))
+        snap = e.call("document.open", {"path": str(bare)})
+        check(not snap["dirty"] and e.call("document.changes")["entries"] == [], f"cleanups: {snap}")
+
         # burrTools: no release and no mark; a conversion (cell colors made
         # start marks), never saved on open
         fixture = FIXTURES / "sliding" / "slide_variable_crossed.xmpuzzle"
@@ -572,6 +625,24 @@ def document_open_report(e):
         check(snap["origin"] == "burrTools" and snap["fileVersion"] == "2" and not snap["saveOnOpen"],
               f"a BurrTools file: {snap}")
         check(kinds(snap).get("slideColorStarts") == ("conversion", 1), f"its conversion: {snap['repairs']}")
+        # unsaved at once: a save rewrites the file in ShapeLogic's format
+        # (the list says so, and tells the conversion)
+        burr = [("edit", "File", "From BurrTools (or ShapeLogic before 2.1): Save rewrites the file "
+                 "in ShapeLogic’s format")]
+        conversion = [("edit", "File", r["text"]) for r in snap["repairs"] if r["cls"] == "conversion"]
+        check(snap["dirty"] and opened_entries() == burr + conversion,
+              f"a BurrTools file is unsaved and listed: {e.call('document.changes')}")
+        check(not e.call("document.openBytes", {"data": b64(fixture.read_bytes())})["dirty"],
+              "but not as bytes that stand for no file (an example)")
+        plain = pathlib.Path(tmp) / "plain.xmpuzzle"
+        shutil.copy(FIXTURES / "PelikanBurr.xmpuzzle", plain)
+        snap = e.call("document.open", {"path": str(plain)})
+        check(snap["origin"] == "burrTools" and snap["dirty"] and opened_entries() == burr,
+              f"a BurrTools file by its path: {snap['repairs']}")
+        e.call("document.save")
+        check(not e.call("document.get")["dirty"] and opened_entries() == [], "saved: clean")
+        snap = e.call("document.open", {"path": str(plain)})
+        check(snap["origin"] != "burrTools" and not snap["dirty"], f"and ShapeLogic's from then on: {snap}")
 
         # a tilted tray a shape does not fit: the notice as before, and the loss
         tray = b'<tray size="4" over="1" down="0" allowance="0" placement="best" shiftX="0" shiftY="0"/>'
@@ -582,6 +653,12 @@ def document_open_report(e):
         check(snap["tray"] is None and "tilted tray" in snap.get("notice", ""), f"the notice: {snap}")
         check(kinds(snap) == {"shapeUids": ("cleanup", 2), "trayDropped": ("loss", 1)}
               and not snap["saveOnOpen"], f"the tray dropped: {snap['repairs']}")
+        # the base is the file's, tray and all: the list tells the tray twice,
+        # why it went and that it is gone
+        lines = [f'{c["subject"]}: {c["text"]}' for c in e.call("document.changes")["entries"]]
+        check(snap["dirty"] and lines == [
+            "File: Opened without its tray: a shape does not fit it (Save removes the tray from the file)",
+            "Tray: removed"], f"the tray dropped is unsaved and listed: {lines}")
         check("notice" not in e.call("document.get"), "the notice only in the open's reply")
 
 

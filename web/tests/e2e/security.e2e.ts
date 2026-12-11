@@ -31,12 +31,19 @@ const NOTES = '</textarea><i class="xp" data-at="notes">N</i>';
 const xml = (s: string): string =>
   s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('"', '&quot;');
 
-/** A small puzzle (a 2-cell box, two 1-cell pieces: one assembly) with markup in every name. */
+/**
+ * A small puzzle (a 2-cell box, two 1-cell pieces: one assembly) with markup
+ * in every name, written as a ShapeLogic release writes it (its version
+ * named, a uid on every shape and on the problem), so it opens with nothing
+ * to repair.
+ */
 function puzzleFile(dir: string): string {
+  let made = 0;
+  const uid = (): string => (0x5b00 + ++made).toString(16).padStart(16, '0');
   const voxel = (size: string, name: string, cells: string): string =>
-    `<voxel ${size} name="${xml(name)}" type="0">${cells}</voxel>`;
+    `<voxel ${size} name="${xml(name)}" type="0" uid="${uid()}">${cells}</voxel>`;
   const text = `<?xml version="1.0"?>
-<puzzle version="2">
+<puzzle version="1.0.0">
  <gridType type="0"/>
  <colors/>
  <shapes>
@@ -45,7 +52,7 @@ function puzzleFile(dir: string): string {
   ${voxel('x="1" y="1" z="1"', probe('s3') + STYLE, '#')}
  </shapes>
  <problems>
-  <problem name="${xml(probe('p1'))}" state="0">
+  <problem name="${xml(probe('p1'))}" state="0" uid="${uid()}">
    <shapes><shape id="1" count="1"/><shape id="2" count="1"/></shapes>
    <result id="0"/>
    <bitmap/>

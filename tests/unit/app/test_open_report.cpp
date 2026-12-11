@@ -5,22 +5,30 @@
 // without a tray), the rule of the save on open (Document::saveOnOpen, one
 // case for each row of the plan's "What opening does then"), the words of
 // each repair, and that a file this version wrote has nothing to repair.
+// Then the unsaved mark for what opening dropped or converted (stage C):
+// each loss, a conversion and a BurrTools file leave the document dirty()
+// from the open on and are listed (ChangeKind::Opened) until a save.
 
 #include "../scratch_dir.h"
+#include "change_fixtures.h"
 
 #include "shapelogic/app/document.h"
 #include "shapelogic/app/open_report.h"
+#include "shapelogic/app/unsaved_changes.h"
 #include "shapelogic/base/version.h"
 #include "shapelogic/io/puzzle_file.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/catch_tostring.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cctype>
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace sl;
@@ -83,6 +91,108 @@ std::vector<io::Repair> repairsOf(const std::string& xml) { return opened(xml).o
 
 /// Whether this build has a release to tell a newer file by (none: 0.0.0).
 bool buildHasRelease() { return io::fileVersionFor(versionString()) != io::kFormatVersion; }
+
+using Lines = std::vector<std::string>;
+
+/// A document's list of changes, a line an entry: "subject: text".
+Lines lines(const Document& d) {
+  Lines out;
+  for (const app::UnsavedChange& e : d.unsavedChanges().entries) {
+    out.push_back(e.subject + ": " + e.text);
+  }
+  return out;
+}
+
+/// The list's entries of what opening dropped or converted, as lines.
+Lines openedLines(const Document& d) {
+  Lines out;
+  for (const app::UnsavedChange& e : d.unsavedChanges().entries) {
+    if (e.kind == app::ChangeKind::Opened) {
+      CHECK(e.subject == "File");
+      out.push_back(e.text);
+    }
+  }
+  return out;
+}
+
+bool has(const Lines& all, const std::string& line) {
+  return std::ranges::find(all, line) != all.end();
+}
+
+const std::string kBurrToolsLine =
+    "From BurrTools (or ShapeLogic before 2.1): Save rewrites the file in ShapeLogic’s format";
+const std::string kTrayLine =
+    "Opened without its tray: a shape does not fit it (Save removes the tray from the file)";
+
+/// A puzzle whose tray a shape does not fit, one with results at other tilts
+/// and no tray, and one with a tray on another grid than bricks.
+std::string thickFile() {
+  return file("1.0.0", voxel(0, "", 1, 1, "#") + voxel(1, "", 1, 1, "##", 2), "", 0, kTray);
+}
+std::string tiltsFile() {
+  const std::string tilt =
+      "<otherTilts><tilt down=\"0\" over=\"1\" boards=\"1\" tried=\"1\" assemblies=\"0\" "
+      "atLeast=\"0\" finished=\"1\"/></otherTilts>";
+  return file("1.0.0", voxel(0, "", 2, 1, "##") + voxel(1, "", 1, 1, "#"),
+              problem(50, tilt) + problem(51, tilt) + problem(52));
+}
+std::string hexagonTrayFile() {
+  return file("1.0.0", voxel(0, "", 2, 1, "##") + voxel(1, "", 1, 1, "#"), problem(50), 7, kTray);
+}
+/// What BurrTools writes: no release named, no uid.
+std::string burrToolsFile() {
+  return file("2", voxel(-1, "", 2, 1, "##") + voxel(-1, "", 1, 1, "#"), problem(-1));
+}
+
+/// A document unsaved by what opening dropped or converted alone: dirty and
+/// listed as `opened`; an edit undone leaves both; a save clears both, and
+/// the file it wrote opens clean.
+void unsavedUntilSaved(Document d, const Lines& opened) {
+  REQUIRE_FALSE(opened.empty());
+  CHECK(d.dirty());
+  CHECK_FALSE(d.saveOnOpen());
+  CHECK(openedLines(d) == opened);
+  {
+    const app::UnsavedChanges list = d.unsavedChanges();
+    CHECK(list.dirty);
+    CHECK_FALSE(list.sameAsSaved);
+    CHECK(list.origin == app::ChangeOrigin::Opened);
+  }
+  const Lines before = lines(d);
+  // no undo makes it clean: nothing it did is a step
+  CHECK(d.history().undo.empty());
+  REQUIRE(d.setNotes("edited").has_value());
+  CHECK(d.dirty());
+  CHECK(has(lines(d), "Notes: changed"));
+  CHECK(openedLines(d) == opened);
+  REQUIRE(d.undo().has_value());
+  CHECK(d.dirty());
+  CHECK(lines(d) == before);
+  CHECK_FALSE(d.unsavedChanges().sameAsSaved);
+  // a save that fails leaves it
+  const test::ScratchDir dir("sl-open-dirty");
+  CHECK_FALSE(d.save(dir.path() / "no such folder" / "saved.xmpuzzle").has_value());
+  CHECK(d.dirty());
+  CHECK(lines(d) == before);
+  // the bytes written for a copy neither
+  REQUIRE(d.saveBytes().has_value());
+  CHECK(d.dirty());
+  // a save clears both
+  const std::filesystem::path saved = dir.path() / "saved.xmpuzzle";
+  REQUIRE(d.save(saved).has_value());
+  CHECK_FALSE(d.dirty());
+  CHECK(d.openedChanges().empty());
+  CHECK(d.unsavedChanges() == app::UnsavedChanges{});
+  // and an undo after it does not bring it back
+  REQUIRE(d.setNotes("after").has_value());
+  REQUIRE(d.undo().has_value());
+  CHECK_FALSE(d.dirty());
+  // the file as saved has nothing dropped or converted
+  Result<Document> again = Document::open(saved);
+  REQUIRE(again.has_value());
+  CHECK_FALSE(again->dirty());
+  CHECK(again->unsavedChanges() == app::UnsavedChanges{});
+}
 
 }  // namespace
 
@@ -280,6 +390,358 @@ TEST_CASE("open report: what opening does then (saveOnOpen)", "[app][document][r
   if (imported) {
     CHECK_FALSE(imported->saveOnOpen());
   }
+}
+
+// ---- the unsaved mark for what opening dropped or converted (stage C) -----------------
+
+TEST_CASE("open report: a loss leaves the document unsaved, and listed, until a save",
+          "[app][document][repairs][changes]") {
+  SECTION("a tray a shape does not fit") {
+    const Document d = opened(thickFile());
+    REQUIRE_FALSE(d.tilted());
+    // the base is the file's, tray and all: the list says the tray goes too
+    CHECK(lines(d) == Lines{"File: " + kTrayLine, "Tray: removed"});
+    const app::UnsavedChange first = d.unsavedChanges().entries.at(0);
+    CHECK(first.kind == app::ChangeKind::Opened);
+    CHECK(first.severity == app::ChangeSeverity::Removed);
+    unsavedUntilSaved(opened(thickFile()), {kTrayLine});
+  }
+  SECTION("results at other tilts without a tray") {
+    const Document d = opened(tiltsFile());
+    const std::string removed =
+        "results at the other tilts removed (Save removes them from the file)";
+    CHECK(lines(d) ==
+          Lines{"File: Results at the other tilts of 2 problems dropped: the puzzle has no tray "
+                "(Save removes them from the file)",
+                "Problem P1: " + removed, "Problem P2: " + removed});
+    unsavedUntilSaved(opened(tiltsFile()),
+                      {"Results at the other tilts of 2 problems dropped: the puzzle has no "
+                       "tray (Save removes them from the file)"});
+  }
+  SECTION("a tray dropped, and the other tilts with it") {
+    const std::string tilt =
+        "<otherTilts><tilt down=\"0\" over=\"1\" boards=\"1\" tried=\"1\" assemblies=\"0\" "
+        "atLeast=\"0\" finished=\"1\"/></otherTilts>";
+    const std::string both =
+        file("1.0.0", voxel(0, "", 1, 1, "#") + voxel(1, "", 1, 1, "##", 2), problem(50, tilt),
+             0, kTray);
+    const Document d = opened(both);
+    CHECK(d.openReport().repairs == std::vector<io::Repair>{{RepairKind::TrayDropped, 1},
+                                                            {RepairKind::OtherTiltsCleared, 1}});
+    CHECK(d.puzzle().getProblem(0).otherTilts().empty());
+    const Lines all = lines(d);
+    CHECK(has(all, "File: " + kTrayLine));
+    CHECK(has(all, "Tray: removed"));
+    CHECK(has(all, "Problem P1: results at the other tilts removed (Save removes them from the "
+                   "file)"));
+    unsavedUntilSaved(opened(both),
+                      {kTrayLine, "Results at the other tilts of 1 problem dropped: the puzzle "
+                                  "has no tray (Save removes them from the file)"});
+  }
+  SECTION("a tray on hexagons") {
+    // (the reader drops it: no base holds it, the entry alone tells it)
+    const Document d = opened(hexagonTrayFile());
+    CHECK(d.openReport().repairs == std::vector<io::Repair>{{RepairKind::TrayOffGrid, 1}});
+    CHECK(lines(d) == Lines{"File: Tilted tray dropped: only a Brick puzzle has one (Save "
+                            "removes it from the file)"});
+    unsavedUntilSaved(opened(hexagonTrayFile()),
+                      {"Tilted tray dropped: only a Brick puzzle has one (Save removes it from "
+                       "the file)"});
+  }
+  SECTION("data this version does not know") {
+    std::string xml = file("1.0.0", voxel(0, "", 2, 1, "##") + voxel(1, "", 1, 1, "#"),
+                           problem(50));
+    xml.replace(xml.find("<gridType type=\"0\"/>"), 20, "<gridType type=\"0\" later=\"1\"/>");
+    unsavedUntilSaved(opened(xml), {"1 piece of data this version does not know dropped (Save "
+                                    "removes it from the file)"});
+  }
+  SECTION("the starts of a piece moved past the 255th place") {
+    std::string pieces;
+    for (int i = 0; i < 255; i++) {
+      pieces += voxel(i, "", 1, 1, "#");
+    }
+    const std::string xml =
+        file("1.0.0", pieces + voxel(255, "name=\"sg:1:\"", 1, 1, "+"),
+             "<problem uid=\"" + uid(500) +
+                 "\"><shapes/><result id=\"255\"/><slideMarks start=\"255\"/><bitmap/></problem>",
+             5, "", " slideMarks=\"problem\"");
+    // the base is the file's, taken before the board moved: the list tells
+    // the start that went, beside the entry
+    const Document d = opened(xml);
+    const Lines all = lines(d);
+    INFO(Catch::rangeToString(all));
+    CHECK(has(all, "File: Starts and goals of 1 piece dropped: moved past the 255th shape (Save "
+                   "removes them from the file)"));
+    CHECK(std::ranges::any_of(d.unsavedChanges().entries, [](const app::UnsavedChange& e) {
+      return e.kind == app::ChangeKind::Layout;
+    }));
+    unsavedUntilSaved(opened(xml), {"Starts and goals of 1 piece dropped: moved past the 255th "
+                                    "shape (Save removes them from the file)"});
+  }
+}
+
+TEST_CASE("open report: a BurrTools file is unsaved, and listed, until a save",
+          "[app][document][repairs][changes]") {
+  SECTION("as BurrTools writes it") {
+    const Document d = opened(burrToolsFile());
+    REQUIRE(d.openReport().origin == FileOrigin::BurrTools);
+    CHECK(lines(d) == Lines{"File: " + kBurrToolsLine});
+    const app::UnsavedChange only = d.unsavedChanges().entries.at(0);
+    CHECK(only.kind == app::ChangeKind::Opened);
+    CHECK(only.severity == app::ChangeSeverity::Edit);
+    unsavedUntilSaved(opened(burrToolsFile()), {kBurrToolsLine});
+  }
+  SECTION("a fixture from BurrTools") {
+    Result<Document> d = Document::open("tests/data/puzzles/PelikanBurr.xmpuzzle");
+    REQUIRE(d.has_value());
+    REQUIRE(d->openReport().origin == FileOrigin::BurrTools);
+    CHECK(d->dirty());
+    CHECK(lines(*d) == Lines{"File: " + kBurrToolsLine});
+    unsavedUntilSaved(std::move(*d), {kBurrToolsLine});
+  }
+  SECTION("with a loss: both told, the loss first") {
+    std::string xml = burrToolsFile();
+    xml.replace(xml.find("<gridType type=\"0\"/>"), 20, "<gridType type=\"0\" later=\"1\"/>");
+    const Document d = opened(xml);
+    CHECK(lines(d) == Lines{"File: 1 piece of data this version does not know dropped (Save "
+                            "removes it from the file)",
+                            "File: " + kBurrToolsLine});
+  }
+  SECTION("a conversion in a file of ours") {
+    // BurrTools' layout of the starts in a file with a mark of ShapeLogic's:
+    // not saved on open, so unsaved and told
+    const std::string xml = file(
+        "2", voxel(0, "name=\"sg:1:\"", 2, 1, "#2+") + voxel(1, "", 1, 1, "#2"), problem(50), 5);
+    const Document d = opened(xml);
+    REQUIRE(d.openReport().origin == FileOrigin::OlderShapeLogic);
+    REQUIRE(d.openReport().has(RepairClass::Conversion));
+    CHECK(d.dirty());
+    const Lines told = openedLines(d);
+    REQUIRE(told.size() == 1);
+    CHECK(told[0].starts_with("Starts held as cell colors (BurrTools’ layout) made start marks"));
+    CHECK(d.unsavedChanges().entries.at(0).severity == app::ChangeSeverity::Edit);
+  }
+}
+
+TEST_CASE("open report: what leaves no unsaved mark", "[app][document][repairs][changes]") {
+  const std::string shapes = voxel(0, "", 2, 1, "##") + voxel(1, "", 1, 1, "#");
+  const std::string noShapeUid = voxel(-1, "", 2, 1, "##") + voxel(1, "", 1, 1, "#");
+  // nothing to repair
+  for (const char* version : {"1.0.0", "2"}) {
+    const Document clean = opened(file(version, shapes, problem(50)));
+    CHECK_FALSE(clean.dirty());
+    CHECK(clean.openedChanges().empty());
+    CHECK(clean.unsavedChanges() == app::UnsavedChanges{});
+  }
+  // cleanups alone (saved as it opens instead): a uid given, a tray refitted
+  {
+    const Document fixed = opened(file("1.0.0", noShapeUid, problem(50)));
+    REQUIRE(fixed.saveOnOpen());
+    CHECK_FALSE(fixed.dirty());
+    CHECK(fixed.unsavedChanges() == app::UnsavedChanges{});
+    const Document refit = opened(
+        file("1.0.0", voxel(0, "", 2, 2, "####") + voxel(1, "", 2, 1, "##"), "", 0, kTray));
+    REQUIRE(refit.tilted());
+    REQUIRE(refit.saveOnOpen());
+    CHECK_FALSE(refit.dirty());
+    CHECK(refit.unsavedChanges() == app::UnsavedChanges{});
+    // (a sliding board moved above a piece, with no mark lost)
+    const Document raised = opened(file(
+        "1.0.0", voxel(0, "", 1, 1, "#") + voxel(1, "name=\"sg:1:\"", 2, 1, "+#"),
+        "<problem uid=\"" + uid(50) +
+            "\"><shapes><shape id=\"0\" count=\"1\"/></shapes><result id=\"1\"/>"
+            "<slideMarks start=\"1\"/><bitmap/></problem>",
+        5, "", " slideMarks=\"problem\""));
+    REQUIRE(raised.saveOnOpen());
+    CHECK_FALSE(raised.dirty());
+    CHECK(raised.unsavedChanges() == app::UnsavedChanges{});
+  }
+  // a newer file with no loss: the notice and the question at its save are
+  // the front end's
+  if (buildHasRelease()) {
+    const Document newer = opened(file("9.0.0", noShapeUid, problem(50)));
+    REQUIRE(newer.openReport().origin == FileOrigin::Newer);
+    CHECK_FALSE(newer.dirty());
+    CHECK(newer.unsavedChanges() == app::UnsavedChanges{});
+  }
+  // no file read: a new puzzle; a conversion of a BurrTools file is unsaved
+  // as any conversion, with nothing of the file's listed
+  CHECK_FALSE(Document(GridKind::Bricks).dirty());
+  {
+    const Document burr = opened(burrToolsFile());
+    const Document converted = burr.convertGrid(GridKind::Rhombic).value();
+    CHECK(converted.openedChanges().empty());
+    CHECK(converted.unsavedChanges().entries.empty());
+  }
+  // A document that stands for no file (an example, a file dropped in, a
+  // copy): its save writes over nothing, so it opens clean with nothing
+  // listed, whatever opening dropped; an edit lists the edit alone.
+  for (const std::string& xml : {thickFile(), tiltsFile(), hexagonTrayFile(), burrToolsFile()}) {
+    Document d = opened(xml);
+    REQUIRE(d.dirty());
+    d.openedUntitled();
+    CHECK_FALSE(d.dirty());
+    CHECK_FALSE(d.saveOnOpen());
+    CHECK(d.openedChanges().empty());
+    CHECK(d.unsavedChanges() == app::UnsavedChanges{});
+    // (what opening found stays in the report)
+    CHECK((d.openReport().has(RepairClass::Loss) ||
+           d.openReport().origin == FileOrigin::BurrTools));
+    REQUIRE(d.setNotes("edited").has_value());
+    CHECK(lines(d) == Lines{"Notes: changed"});
+    REQUIRE(d.undo().has_value());
+    CHECK_FALSE(d.dirty());
+  }
+  // one that stands for another file (a backup restored over its file) is
+  // unsaved by them as the file's own document is
+  {
+    Document d = opened(thickFile());
+    d.openedAsCopy();
+    CHECK(d.dirty());
+    CHECK(openedLines(d) == Lines{kTrayLine});
+  }
+}
+
+TEST_CASE("open report: a rescue copy keeps what opening dropped",
+          "[app][document][repairs][changes]") {
+  for (const std::string& xml : {thickFile(), tiltsFile(), hexagonTrayFile(), burrToolsFile()}) {
+    Document d = opened(xml);
+    const Lines told = openedLines(d);
+    REQUIRE_FALSE(told.empty());
+    // with nothing else changed, and after an edit
+    for (const bool edited : {false, true}) {
+      if (edited) {
+        REQUIRE(d.setNotes("edited").has_value());
+      }
+      // the copy's own file is one this version wrote: nothing dropped as it
+      // opens, and the base it carries brings the entries back
+      Result<Document> plain = Document::openBytes(d.saveBytes().value());
+      REQUIRE(plain.has_value());
+      CHECK(plain->openedChanges().empty());
+      Document copy = test::rescueOf(d);
+      CHECK(copy.dirty());
+      CHECK(openedLines(copy) == told);
+      CHECK(copy.unsavedChanges() == test::asRescued(d.unsavedChanges(), d, copy));
+      // a rescue copy of the copy carries them on
+      const Document second = test::rescueOf(copy);
+      CHECK(second.unsavedChanges() == copy.unsavedChanges());
+      // an undo does not clear it, a save does
+      const test::ScratchDir dir("sl-open-dirty-rescue");
+      REQUIRE(copy.save(dir.path() / "saved.xmpuzzle").has_value());
+      CHECK_FALSE(copy.dirty());
+      CHECK(copy.unsavedChanges() == app::UnsavedChanges{});
+    }
+  }
+  // a copy reopened without its base (markUnsaved): the changes are not
+  // known, and what opening the copy itself dropped is kept and told
+  {
+    Document d = opened(thickFile());
+    d.markUnsaved();
+    CHECK(d.dirty());
+    const app::UnsavedChanges list = d.unsavedChanges();
+    CHECK(list.origin == app::ChangeOrigin::RescuedUnknown);
+    REQUIRE(list.entries.size() == 2);
+    CHECK(list.entries[0] == app::unknownChanges());
+    CHECK(list.entries[1].kind == app::ChangeKind::Opened);
+    CHECK(list.entries[1].text == kTrayLine);
+    // (cut by the limit as any entry)
+    app::ChangeQuery one;
+    one.limit = 1;
+    CHECK(d.unsavedChanges(one).entries.size() == 1);
+    CHECK(d.unsavedChanges(one).more == 1);
+  }
+  // a rescue copy of an untitled document: unsaved as any, nothing of a
+  // file told
+  {
+    Document source = opened(burrToolsFile());
+    source.openedUntitled();
+    REQUIRE(source.setNotes("edited").has_value());
+    Document copy = test::rescueOf(source);
+    copy.openedUntitled();
+    CHECK(copy.dirty());
+    CHECK(lines(copy) == Lines{"Notes: changed"});
+  }
+}
+
+TEST_CASE("open report: the base a rescue copy carries, with what opening dropped",
+          "[app][repairs][changes]") {
+  using app::ChangeSeverity;
+  using app::OpenedChange;
+  const Document d = opened(thickFile());
+  const std::string text = d.changeBaseText();
+  REQUIRE_FALSE(text.empty());
+  const std::string head =
+      "shapelogic-change-base " + std::to_string(app::kChangeBaseVersion) + " ";
+  REQUIRE(text.starts_with(head));
+  // the entries, each its severity and its words, before the end
+  const std::string tail = " 1 " + std::to_string(static_cast<int>(ChangeSeverity::Removed)) +
+                           " " + std::to_string(kTrayLine.size()) + ":" + kTrayLine + " end ";
+  CHECK(text.ends_with(tail));
+  const std::string bytes = d.saveBytes().value();
+  const auto adopted = [&bytes](const std::string& base) {
+    Document copy = Document::openBytes(bytes).value();
+    const bool taken = copy.adoptChangeBase(base);
+    CHECK(copy.dirty());
+    return std::pair<bool, std::vector<OpenedChange>>(taken, copy.openedChanges());
+  };
+  CHECK(adopted(text) == std::pair<bool, std::vector<OpenedChange>>(
+                             true, {OpenedChange{ChangeSeverity::Removed, kTrayLine}}));
+  // version 4 is this one without them: read as one with none
+  const std::string v4 = "shapelogic-change-base 4 " +
+                         text.substr(head.size(), text.size() - head.size() - tail.size()) +
+                         " end ";
+  CHECK(adopted(v4) == std::pair<bool, std::vector<OpenedChange>>(true, {}));
+  // refused: a severity that is none, a text past the longest, more entries
+  // than a base carries, a count that is not the entries'
+  const std::string body = text.substr(0, text.size() - tail.size());
+  CHECK_FALSE(adopted(body + " 1 9 1:x end ").first);
+  const std::string longText(app::kMaxChangeText + 1, 'x');
+  CHECK_FALSE(
+      adopted(body + " 1 1 " + std::to_string(longText.size()) + ":" + longText + " end ").first);
+  CHECK_FALSE(
+      adopted(body + " " + std::to_string(app::kMaxOpenedChanges + 1) + " 1 1:x end ").first);
+  CHECK_FALSE(adopted(body + " 2 1 1:x end ").first);
+  CHECK(adopted(body + " 2 1 1:x 2 1:y end ") ==
+        std::pair<bool, std::vector<OpenedChange>>(
+            true, {OpenedChange{ChangeSeverity::Removed, "x"}, OpenedChange{ChangeSeverity::Edit, "y"}}));
+}
+
+TEST_CASE("open report: what of a report leaves the document unsaved", "[app][repairs]") {
+  using app::ChangeSeverity;
+  using app::OpenedChange;
+  for (const FileOrigin origin : {FileOrigin::Current, FileOrigin::Newer,
+                                  FileOrigin::OlderShapeLogic, FileOrigin::BurrTools}) {
+    const bool burr = origin == FileOrigin::BurrTools;
+    io::LoadReport r;
+    r.origin = origin;
+    CHECK(app::openedChanges(r).size() == (burr ? 1U : 0U));
+    // cleanups add nothing
+    r.add(RepairKind::ProblemUids);
+    r.add(RepairKind::TrayRefit, 3);
+    CHECK(app::openedChanges(r).size() == (burr ? 1U : 0U));
+    // every loss and conversion is told, by its words
+    std::size_t told = burr ? 1 : 0;
+    for (unsigned int k = 0; k <= static_cast<unsigned int>(io::kLastRepairKind); k++) {
+      const auto kind = static_cast<RepairKind>(k);
+      if (io::repairClass(kind) == RepairClass::Cleanup) {
+        continue;
+      }
+      r.add(kind, 2);
+      const std::vector<OpenedChange> all = app::openedChanges(r);
+      REQUIRE(all.size() == ++told);
+      const OpenedChange want{io::repairClass(kind) == RepairClass::Loss ? ChangeSeverity::Removed
+                                                                        : ChangeSeverity::Edit,
+                              app::repairText(io::Repair{kind, 2})};
+      CHECK(std::ranges::find(all, want) != all.end());
+      // (an entry is one line of the list, whole)
+      CHECK(want.text.size() <= app::kMaxChangeText);
+    }
+    if (burr) {
+      CHECK(app::openedChanges(r).front() ==
+            OpenedChange{ChangeSeverity::Edit, app::burrToolsText()});
+    }
+  }
+  CHECK(app::burrToolsText() == kBurrToolsLine);
 }
 
 TEST_CASE("open report: the words of each repair", "[app][repairs]") {

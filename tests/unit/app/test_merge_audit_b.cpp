@@ -117,17 +117,18 @@ TEST_CASE("audit B: a rescue copy's base of version 2 is still read",
           "[app][merge][changes][audit]") {
   Document d = burrs({0, 1});
   REQUIRE(d.setNotes("a change no file has").has_value());
-  const std::string v4 = d.changeBaseText();
-  REQUIRE_FALSE(v4.empty());
-  // version 2 as main writes it: the same text without the merged section
-  // and the flag of version 4 ("0 0 " before "end", no merge here), its
+  const std::string v5 = d.changeBaseText();
+  REQUIRE_FALSE(v5.empty());
+  // version 2 as main writes it: the same text without the merged section,
+  // the flag of version 4 and the count of version 5 ("0 0 0 " before
+  // "end": no merge here, and nothing dropped as the file opened), its
   // problems' definitions hashed with their uids (version 4 leaves them
   // out: decision 0058's amendment of 2026-12-08)
-  const std::size_t version = v4.find(' ') + 1;
-  REQUIRE(v4.substr(version, 2) == std::to_string(kChangeBaseVersion) + " ");
-  REQUIRE(v4.ends_with(" 0 0 end "));
-  std::string v2 = v4.substr(0, version) + "2 " + v4.substr(version + 2);
-  v2 = v2.substr(0, v2.size() - std::string("0 0 end ").size()) + "end ";
+  const std::size_t version = v5.find(' ') + 1;
+  REQUIRE(v5.substr(version, 2) == std::to_string(kChangeBaseVersion) + " ");
+  REQUIRE(v5.ends_with(" 0 0 0 end "));
+  std::string v2 = v5.substr(0, version) + "2 " + v5.substr(version + 2);
+  v2 = v2.substr(0, v2.size() - std::string("0 0 0 end ").size()) + "end ";
   std::vector<Id> shapes(d.shapeIds().size());
   std::vector<Id> colors(d.colorIds().size());
   std::vector<Id> rodSets(d.rodSetIds().size());

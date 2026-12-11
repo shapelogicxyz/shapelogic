@@ -94,7 +94,10 @@ TEST_CASE("document: new, open, save, and the ids of what it holds", "[app][docu
   Document d = openFixture("PelikanBurr.xmpuzzle", test::formatSettings());
   CHECK(d.shapeIds().size() == d.puzzle().getNumberOfShapes());
   CHECK(d.problemIds().size() == d.puzzle().getNumberOfProblems());
-  CHECK_FALSE(d.dirty());
+  // (a BurrTools file: unsaved until a save rewrites it in ShapeLogic's
+  // format, test_open_report.cpp)
+  CHECK(d.dirty());
+  CHECK_FALSE(d.canUndo());
   // ids are unique
   std::vector<Id> all = d.shapeIds();
   all.insert(all.end(), d.colorIds().begin(), d.colorIds().end());
