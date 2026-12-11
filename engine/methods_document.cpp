@@ -82,6 +82,11 @@ Reply documentOpen(State& s, Params& p) {
   SLE_TRY(app::Document d,
           app::Document::open(path, app::DocumentSettings{s.settings.undoDepth}));
   reopened(d, dirty, base);
+  // (a document that stands for another file than the one read, or for
+  // none, is never written as it opens: a rescue copy, a backup)
+  if (file != std::filesystem::path(path)) {
+    d.openedAsCopy();
+  }
   s.replaceDocument(std::move(d), std::move(file));
   return openedSnapshot(s);
 }
@@ -102,6 +107,10 @@ Reply documentOpenBytes(State& s, Params& p) {
   SLE_TRY(app::Document d,
           app::Document::openBytes(*bytes, app::DocumentSettings{s.settings.undoDepth}));
   reopened(d, dirty, base);
+  // bytes that stand for no file are saved by no save on open
+  if (!path) {
+    d.openedAsCopy();
+  }
   s.replaceDocument(std::move(d),
                     path ? std::optional<std::filesystem::path>(*path) : std::nullopt);
   return openedSnapshot(s);

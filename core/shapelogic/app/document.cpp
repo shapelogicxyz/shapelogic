@@ -7,6 +7,7 @@
 #include "shapelogic/app/document.h"
 
 #include "shapelogic/app/document_internal.h"
+#include "shapelogic/app/open_report.h"
 #include "shapelogic/app/solve_setup.h"
 #include "shapelogic/base/assert.h"
 #include "shapelogic/base/int_cast.h"
@@ -46,8 +47,11 @@ Document::Document(GridKind grid, DocumentSettings settings)
   origin_ = ChangeOrigin::New;
 }
 
-Document::Document(std::unique_ptr<Puzzle> puzzle, DocumentSettings settings)
-    : puzzle_(std::move(puzzle)), settings_(std::move(settings)) {
+Document::Document(std::unique_ptr<Puzzle> puzzle, DocumentSettings settings,
+                   io::LoadReport report)
+    : puzzle_(std::move(puzzle)), settings_(std::move(settings)), openReport_(std::move(report)) {
+  // Each repair below goes into the open report beside the reader's (the
+  // file repairs plan, stage B).
   // a tilted puzzle's board and shapes follow its tray
   if (puzzle_->tray()) {
     adoptTray();
@@ -56,7 +60,9 @@ Document::Document(std::unique_ptr<Puzzle> puzzle, DocumentSettings settings)
   takeFilePlay();
   // a file from the original may list a board below a piece
   if (sliding::isSliding(*puzzle_)) {
-    boardsAbovePieces();
+    const BoardsRaised raised = boardsAbovePieces();
+    openReport_.add(io::RepairKind::BoardsMoved, raised.boards);
+    openReport_.add(io::RepairKind::SlideMarksLost, raised.marksLost);
   }
   // the document as read is its saved state (the factories that make
   // another kind of document say which: origin_)
@@ -66,9 +72,16 @@ Document::Document(std::unique_ptr<Puzzle> puzzle, DocumentSettings settings)
   // the file's are in it and the list tells that the next save drops them
   if (!puzzle_->tray()) {
     for (unsigned int p = 0; p < puzzle_->getNumberOfProblems(); p++) {
-      puzzle_->getProblem(p).clearOtherTilts();
+      Problem& pr = puzzle_->getProblem(p);
+      if (!pr.otherTilts().empty()) {
+        pr.clearOtherTilts();
+        openReport_.add(io::RepairKind::OtherTiltsCleared);
+      }
     }
   }
+  // (a report with no version read is of no file: a new puzzle, an import,
+  // a conversion, a paused solve imported)
+  saveOnOpen_ = !openReport_.version.empty() && savesOnOpen(openReport_);
 }
 
 Document::Document(Document&&) noexcept = default;
@@ -85,9 +98,8 @@ Result<Document> Document::open(const std::filesystem::path& path, DocumentSetti
   if (!p) {
     return std::unexpected(p.error());
   }
-  Document d(std::make_unique<Puzzle>(std::move(*p)), std::move(settings));
-  d.loadReport_ = std::move(report);
-  return d;
+  return Document(std::make_unique<Puzzle>(std::move(*p)), std::move(settings),
+                  std::move(report));
 }
 
 Result<Document> Document::openBytes(std::string_view bytes, DocumentSettings settings) {
@@ -101,9 +113,8 @@ Result<Document> Document::openBytes(std::string_view bytes, DocumentSettings se
   if (!p) {
     return std::unexpected(p.error());
   }
-  Document d(std::make_unique<Puzzle>(std::move(*p)), std::move(settings));
-  d.loadReport_ = std::move(report);
-  return d;
+  return Document(std::make_unique<Puzzle>(std::move(*p)), std::move(settings),
+                  std::move(report));
 }
 
 std::string_view Document::fileVersion() const {
@@ -316,6 +327,8 @@ Result<SaveReport> Document::save(const std::filesystem::path& path) {
   // ended, its end not polled yet, is in the file whole: its end makes the
   // document unsaved no more (poll).
   solveDirty_ = false;
+  // (the repairs made on open are in the file now)
+  saveOnOpen_ = false;
   for (unsigned int i = 0; i < ids_.problems.size(); i++) {
     const Id id = ids_.problems[i];
     if (!copies.copied(i) && runsStarted_.contains(id)) {
@@ -475,6 +488,8 @@ void Document::catchUpSaved() {
 
 void Document::markUnsaved() {
   solveDirty_ = true;
+  // a rescue copy: its file is not what it holds
+  saveOnOpen_ = false;
   playFile_.reset();
   // the copy's changes against its file are not known
   base_.reset();

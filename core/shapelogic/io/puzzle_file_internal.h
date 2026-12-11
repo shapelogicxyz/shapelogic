@@ -117,6 +117,45 @@ class Keeper {
   unsigned int slot_ = 0;
 };
 
+/// What an element holds that its reader neither reads nor keeps (an
+/// element without a Keeper): each attribute not among `attributes` and
+/// each child not named among `children` is one. Its text is the reader's.
+/// The open report counts them (RepairKind::UnknownDropped), so a newer
+/// version's file says what a save would lose.
+inline std::uint32_t unknownIn(const XmlElement& e,
+                               std::initializer_list<std::string_view> attributes,
+                               std::initializer_list<std::string_view> children = {}) {
+  std::uint32_t n = 0;
+  for (const XmlAttribute& a : e.attributes) {
+    if (std::find(attributes.begin(), attributes.end(), a.name) == attributes.end()) {
+      n++;
+    }
+  }
+  for (const XmlElement& c : e.children) {
+    if (std::find(children.begin(), children.end(), c.name) == children.end()) {
+      n++;
+    }
+  }
+  return n;
+}
+
+/// The same counted into `report` (RepairKind::UnknownDropped).
+inline void dropUnknown(LoadReport& report, const XmlElement& e,
+                        std::initializer_list<std::string_view> attributes,
+                        std::initializer_list<std::string_view> children = {}) {
+  report.add(RepairKind::UnknownDropped, unknownIn(e, attributes, children));
+}
+
+/// A known attribute whose value is none of `known` (a newer version's,
+/// read as the default): one piece of data dropped. A missing or empty one
+/// is the default itself.
+inline void dropUnknownValue(LoadReport& report, const std::string& value,
+                             std::initializer_list<std::string_view> known) {
+  if (!value.empty() && std::find(known.begin(), known.end(), value) == known.end()) {
+    report.add(RepairKind::UnknownDropped);
+  }
+}
+
 // A file is untrusted (cleanup item 16.2): what it gives is bounded before
 // it is used as a size, an index or a term of a sum.
 
@@ -209,15 +248,17 @@ inline void writeKeptAttributes(XmlWriter& xml, const PreservedXml& p) {
 
 // ---- each element's reader and writer (its file) ------------------------------
 
-std::unique_ptr<Voxel> readVoxel(const XmlElement& e, GridType gt);
+/// A <voxel>: what it drops goes into `report` (its pictures that cannot be
+/// read, its values this version does not know).
+std::unique_ptr<Voxel> readVoxel(const XmlElement& e, GridType gt, LoadReport& report);
 
 Assembly readAssembly(const XmlElement& e, unsigned int pieces, GridType gt);
 
 Solution readSolution(const XmlElement& e, unsigned int pieces, GridType gt);
 
 /// <rodSets>: each <rodSet> a board; anything else is skipped, as the
-/// original did.
-void readRodSets(const XmlElement& e, Puzzle& puzzle);
+/// original did (and counted into `report` as unknown).
+void readRodSets(const XmlElement& e, Puzzle& puzzle, LoadReport& report);
 
 // Every problem a uid of its own (decision 0044), once the problems are as
 // the file means them. A problem the file gives none gets one made from
@@ -227,8 +268,9 @@ void readRodSets(const XmlElement& e, Puzzle& puzzle);
 // whose uid an earlier one has (copied by hand in the file). A problem
 // paused by a version before uids keeps none, so its saved search, named
 // without one, is still its own; of such problems with the same
-// definition only the first does, as they shared one folder.
-void giveUids(Puzzle& puzzle);
+// definition only the first does, as they shared one folder. Answers how
+// many problems it gave a uid.
+unsigned int giveUids(Puzzle& puzzle);
 /// Whether the uid of the problem at `place` is the one giveUids makes for
 /// it there as it is now (before it is kept apart from the uids taken),
 /// with or without its stored Solver settings.
@@ -243,8 +285,8 @@ bool uidIsPlaceMade(const Puzzle& puzzle, unsigned int place);
 // again names its shapes as before; so does a shape whose uid an earlier
 // one has (a version before shape uids kept `uid` as an attribute it did
 // not know, and copied it with Duplicate), which drops the history copied
-// with it.
-void giveShapeUids(Puzzle& puzzle, const std::vector<std::uint64_t>& fromFile);
+// with it. Answers how many shapes it gave a uid.
+unsigned int giveShapeUids(Puzzle& puzzle, const std::vector<std::uint64_t>& fromFile);
 /// The uid giveShapeUids makes for a shape at `place` whose file gave it
 /// `fileUid` (0: none), before it is kept apart from the uids taken.
 std::uint64_t placeUid(const Voxel& v, unsigned int place, std::uint64_t fileUid);
@@ -261,7 +303,8 @@ std::string historyText(const std::vector<std::uint64_t>& history);
 /// writes them, at most kMaxHistory; a word that is not is passed over.
 std::vector<std::uint64_t> readHistory(const std::string& text);
 
-Problem readProblem(const XmlElement& e, const Puzzle& puzzle);
+/// A <problem>: what its reader repairs or drops goes into `report`.
+Problem readProblem(const XmlElement& e, const Puzzle& puzzle, LoadReport& report);
 
 /// The ShapeLogicMark bits a <voxel> holds (its attributes only).
 std::uint32_t voxelMarks(const XmlElement& e);
@@ -298,8 +341,10 @@ void writeTray(XmlWriter& xml, const tilted::Tray& t);
 /// each a <solution> as the problem's solutions are, with its board's
 /// `shiftX` and `shiftY`. ShapeLogic's own: the original skips it. A tilt
 /// that is none of those tried or whose numbers are not sound is left out;
-/// an assembly is read as a solution's is, against `pieces`.
-void readOtherTilts(const XmlElement& e, unsigned int pieces, GridType gt, Problem& prob);
+/// an assembly is read as a solution's is, against `pieces`. What is left
+/// out goes into `report`.
+void readOtherTilts(const XmlElement& e, unsigned int pieces, GridType gt, Problem& prob,
+                    LoadReport& report);
 /// Written only when the problem holds any, so every other file is written
 /// as before.
 void writeOtherTilts(XmlWriter& xml, const Problem& prob);

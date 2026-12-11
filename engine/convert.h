@@ -12,6 +12,7 @@
 #include "shapelogic/app/queries.h"
 #include "shapelogic/app/unsaved_changes.h"
 #include "shapelogic/base/solve_state.h"
+#include "shapelogic/io/puzzle_file.h"
 #include "shapelogic/mesh/draw_mesh.h"
 #include "shapelogic/mesh/stl.h"
 #include "shapelogic/model/assembly.h"
@@ -74,6 +75,11 @@ using Names = std::vector<std::pair<std::string_view, E>>;
 [[nodiscard]] const Names<app::ChangeKind>& changeEntryKindNames();
 [[nodiscard]] const Names<app::ChangeSeverity>& changeSeverityNames();
 [[nodiscard]] const Names<app::ChangeOrigin>& changeOriginNames();
+/// The open report in the snapshot (types.json FileOrigin, RepairKind,
+/// RepairClass).
+[[nodiscard]] const Names<io::FileOrigin>& fileOriginNames();
+[[nodiscard]] const Names<io::RepairKind>& repairKindNames();
+[[nodiscard]] const Names<io::RepairClass>& repairClassNames();
 /// The list of a merge (merge.json MergeSection, MergeStatus, MergeChoice):
 /// the core's own names (app::toString, which the command line's --merge
 /// --json writes), held to them by tests/unit/engine/test_api_tables.cpp.
@@ -193,7 +199,13 @@ inline constexpr std::size_t kMaxFileName = 255;
 [[nodiscard]] Json colorJson(const State& s, unsigned int index);
 [[nodiscard]] Json problemSummary(const State& s, unsigned int index);
 [[nodiscard]] Json problemDetail(const State& s, unsigned int index);
+/// The snapshot (types.json Snapshot), with the open report: where the file
+/// came from, its version, what opening it repaired (repairsJson) and
+/// whether the front end saves it at once.
 [[nodiscard]] Json snapshot(const State& s);
+/// The open report's repairs (types.json Repair): kind, class, count and
+/// the words (app::repairText).
+[[nodiscard]] Json repairsJson(const io::LoadReport& report);
 /// The snapshot of a document just opened, with what opening it changed
 /// (Document::openNotice) when there is something to tell.
 [[nodiscard]] Json openedSnapshot(const State& s);

@@ -11,7 +11,7 @@ open in BurrTools) and 0008 (what a newer version wrote is kept).
 `io/puzzle_file_problem.cpp` (`problemMarks`), `io/paused_solve.{h,cpp}`
 (the `version` of `writePausedSolve`, `savePausedSolve`),
 `core/shapelogic/app/document.{h,cpp}` (`DocumentSettings::fileVersion`,
-`Document::fileVersion`, `loadReport`), `cli/main.cpp` (`fileWrite`).
+`Document::fileVersion`, `openReport`), `cli/main.cpp` (`fileWrite`).
 
 ## Context
 Every file BurrTools and ShapeLogic wrote said `<puzzle version="2">`
@@ -57,7 +57,8 @@ reader's opens (it was refused as "can only load files of version 1 and
 
 **Where the file came from** (`io::FileOrigin`, in the `io::LoadReport`
 the readers fill; the `Document` keeps the report of the file it opened,
-`loadReport()`, read against `versionString()`):
+`openReport()`, read against `versionString()`, with the repairs opening
+made, the FILE-REPAIRS plan's stage B):
 
 | Origin | When |
 |---|---|

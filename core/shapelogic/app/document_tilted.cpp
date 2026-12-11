@@ -312,21 +312,29 @@ void Document::adoptTray() {
       puzzle_->setTray(std::nullopt);
       openNotice_ = "A shape of this puzzle does not fit its tilted tray: it was opened as a "
                     "Brick puzzle, without the tray.";
+      openReport_.add(io::RepairKind::TrayDropped);
       return;
     }
     fitted[i] = std::move(fit->shape);
   }
-  if (puzzle_->getNumberOfShapes() == 0) {
+  // (the open report counts the shapes made to agree: the board added or
+  // filled, each piece moved onto its grid)
+  bool board = puzzle_->getNumberOfShapes() == 0;
+  if (board) {
     (void)puzzle_->addShape(lay.sizeX, lay.sizeY, 1);
   }
   if (!isBoardOf(puzzle_->getShape(0), lay)) {
     fillTrayBoard(puzzle_->getShape(0), lay);
+    board = true;
   }
+  unsigned int refitted = board ? 1 : 0;
   for (unsigned int i = 1; i < puzzle_->getNumberOfShapes(); i++) {
     if (fitted[i]) {
       (void)puzzle_->replaceShape(i, std::move(fitted[i]));
+      refitted++;
     }
   }
+  openReport_.add(io::RepairKind::TrayRefit, refitted);
 }
 
 Result<void> TrayEdits::setTray(tilted::Tray tray) {

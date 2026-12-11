@@ -359,6 +359,24 @@ void syncMaxHoles(const Puzzle& puzzle, Problem& problem);
 /// another problem may be running. True when it changed.
 bool prepareForSolving(const Puzzle& puzzle, Problem& problem);
 
+/// What adoptBoardMarks did, for the open report (io::LoadReport).
+struct AdoptedMarks {
+  /// Start/goal shapes whose marks became their problems'.
+  unsigned int boards = 0;
+  /// Shapes whose marks no problem took: a start/goal shape that is no
+  /// problem's result, a shape that is no start/goal shape.
+  unsigned int dropped = 0;
+};
+
+/// What convertLegacyStarts did, for the open report.
+struct LegacyStarts {
+  /// The start/goal shapes, when the conversion changed anything (a color
+  /// made a start or cleared, the palette removed); else 0.
+  unsigned int boards = 0;
+  /// What its adoptBoardMarks did.
+  AdoptedMarks adopted;
+};
+
 /// A file the original wrote (or one of ours from before the start marks
 /// had a place of their own) keeps the starts as the start/goal shapes'
 /// cell colors and paints each piece in its mark: the starts become start
@@ -366,14 +384,14 @@ bool prepareForSolving(const Puzzle& puzzle, Problem& problem);
 /// a problem has color rules of its own. Nothing happens to a puzzle
 /// without start/goal shapes (the older model). The marks then go to the
 /// problems (adoptBoardMarks).
-void convertLegacyStarts(Puzzle& puzzle);
+LegacyStarts convertLegacyStarts(Puzzle& puzzle);
 
 /// Marks a shape itself carries (Voxel::getStartPiece, getGoalPiece: what
 /// a file from before the marks were the problems' holds, decision 0021)
 /// become the marks of every problem whose result the start/goal shape is,
 /// and the shapes carry none any more. Those of a start/goal shape that is
 /// no problem's result are dropped.
-void adoptBoardMarks(Puzzle& puzzle);
+AdoptedMarks adoptBoardMarks(Puzzle& puzzle);
 
 /// What an edit of a start/goal shape needs to take the starts and goals
 /// of its problems along: before the edit each marked cell gets a tag,

@@ -537,7 +537,30 @@
     }
    ],
    "rodSets": [],
-   "tray": null
+   "tray": null,
+   "origin": "burrTools",
+   "fileVersion": "2",
+   "repairs": [
+    {
+     "kind": "problemUids",
+     "cls": "cleanup",
+     "count": 1,
+     "text": "1 problem given a uid"
+    },
+    {
+     "kind": "shapeUids",
+     "cls": "cleanup",
+     "count": 23,
+     "text": "23 shapes given a uid"
+    },
+    {
+     "kind": "secondsOnly",
+     "cls": "cleanup",
+     "count": 1,
+     "text": "Solve time of 1 problem kept in milliseconds too (the file gave seconds alone)"
+    }
+   ],
+   "saveOnOpen": false
   },
   {
    "frame": {
@@ -1697,7 +1720,7 @@
    "assemblies": 1,
    "solutions": 1,
    "saved": 1,
-   "timeMs": 28,
+   "timeMs": 29,
    "searched": 1866,
    "searchDepth": 0,
    "triedApart": 1,
@@ -2383,7 +2406,7 @@
     "progress": {
      "stage": "done",
      "elapsedMs": 60,
-     "usedMs": 28,
+     "usedMs": 29,
      "piece": 0,
      "pieces": 0,
      "prepare": null,

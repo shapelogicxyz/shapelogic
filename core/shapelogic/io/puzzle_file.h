@@ -123,9 +123,104 @@ inline constexpr std::array<ShapeLogicMarkInfo, 9> kShapeLogicMarks{{
     {kMarkOtherTilts, "other tilts", {2, 4, 0}},
 }};
 
-/// What a read found of who wrote the file (stage B of the file repairs
-/// plan adds what the reader repaired). Given to the readers below, which
-/// fill it.
+/// What opening a file changed of what it holds (the open report: the file
+/// repairs plan, stage B), one value a repair. The reader makes the first
+/// ones (readPuzzle), the document that opens the file the last ones
+/// (app::Document's constructor). Each has its class (repairClass): what a
+/// save of the file as opened does to it.
+enum class RepairKind : std::uint8_t {
+  // ---- the reader
+  /// Problems given a uid: none, a duplicate or a malformed one (decision
+  /// 0044). A problem paused before uids keeps none and is not counted.
+  ProblemUids,
+  /// Shapes given a uid: none, or another shape's (decision 0044 amended).
+  ShapeUids,
+  /// Sliding starts held as the boards' cell colors (BurrTools' layout)
+  /// made the problems' marks, the colors gone; counted by board.
+  SlideColorStarts,
+  /// Starts and goals on a board's own cells (`start`, ShapeLogic 1.6 to
+  /// 1.7.1) made its problems' marks; counted by board.
+  ShapeStarts,
+  /// Starts and goals on a shape that go nowhere: a board no problem is on,
+  /// a shape that is no board, a puzzle whose marks are the problems' or
+  /// that is not sliding; counted by shape.
+  ShapeMarksDropped,
+  /// Pictures taken off their shapes (and their tray borders): one the file
+  /// does not have or whose part shown misses it, one with an attribute
+  /// that cannot be read, one past the most a stack holds.
+  PicturesDropped,
+  /// A tilted tray on another grid than bricks, dropped.
+  TrayOffGrid,
+  /// A stacking puzzle without a board given one.
+  StackingBoard,
+  /// Problems whose solve time the file gives in seconds alone (`time`, no
+  /// `timeMs`): a save writes both.
+  SecondsOnly,
+  /// Paused sliding solves of a version that kept no times: each move
+  /// searched listed untimed.
+  SlideTimesPadded,
+  /// A paused solve's `<pending>` items without an assembly, dropped.
+  PendingDropped,
+  /// Games played by hand (`<play>`) longer than any game, dropped.
+  GameDropped,
+  /// Results at other tilts (`<otherTilts>`) that cannot be read or come
+  /// twice, dropped.
+  OtherTiltsDropped,
+  /// A problem's result or goal that names no shape of the puzzle, cleared.
+  ShapeRefsCleared,
+  /// What this version does not know and keeps nowhere (decision 0008
+  /// keeps the rest): each attribute and element (with what it holds) is
+  /// one; and a value of a known attribute this version does not know,
+  /// read as its default.
+  UnknownDropped,
+  // ---- the document that opens the file (app::Document)
+  /// A tilted puzzle's board and pieces made to agree with its tray: the
+  /// board added or filled, each piece moved onto the board's grid.
+  TrayRefit,
+  /// The tray dropped: a shape cannot lie on its board (opened as a Brick
+  /// puzzle; app::Document::openNotice tells it too).
+  TrayDropped,
+  /// Sliding boards moved above the pieces (a file of the original's may
+  /// list one below).
+  BoardsMoved,
+  /// Pieces moved past the 255th place by the boards' move, which lose
+  /// their starts and goals.
+  SlideMarksLost,
+  /// Problems whose results at the other tilts go, the puzzle having no
+  /// tray (decision 0056).
+  OtherTiltsCleared,
+};
+
+/// The last RepairKind (the tables of every value).
+inline constexpr RepairKind kLastRepairKind = RepairKind::OtherTiltsCleared;
+
+/// What a repair is to the file (RepairKind): what a save of the document
+/// as opened does.
+enum class RepairClass : std::uint8_t {
+  /// The data was missing or broken and is now what the file should have
+  /// held; nothing the user made is lost.
+  Cleanup,
+  /// Something the file holds is dropped: the save loses it.
+  Loss,
+  /// BurrTools' layout written in ShapeLogic's.
+  Conversion,
+};
+
+/// The class of a repair.
+[[nodiscard]] RepairClass repairClass(RepairKind kind);
+
+/// One repair of the open report, and how many of what it counts (its
+/// RepairKind says what: problems, shapes, pictures, pieces of data); 1
+/// for one that counts nothing.
+struct Repair {
+  RepairKind kind = RepairKind::ProblemUids;
+  std::uint32_t count = 1;
+  bool operator==(const Repair&) const = default;
+};
+
+/// What a read found of who wrote the file and what it repaired (the open
+/// report). Given to the readers below, which fill it; the document that
+/// opens the file adds its own repairs (app::Document::openReport).
 struct LoadReport {
   LoadReport() = default;
   /// A report for a build of release `reader` (versionString()), against
@@ -145,6 +240,17 @@ struct LoadReport {
   /// Where the file came from, set by every read. Current before one: what
   /// no file was read for (a new puzzle, an import) is this build's.
   FileOrigin origin = FileOrigin::Current;
+  /// What was repaired, each kind once, in the order of RepairKind; empty
+  /// for a file with nothing to repair.
+  std::vector<Repair> repairs;
+
+  /// Counts `count` more of `kind` (none for 0; the count stops at its
+  /// largest).
+  void add(RepairKind kind, std::uint64_t count = 1);
+  /// The count of `kind`; 0 when it was not repaired.
+  [[nodiscard]] std::uint32_t count(RepairKind kind) const;
+  /// Whether a repair of class `cls` was made.
+  [[nodiscard]] bool has(RepairClass cls) const;
 };
 
 /// A puzzle from its <puzzle> element. Errors are ParseError, with the line

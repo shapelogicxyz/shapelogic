@@ -22,13 +22,13 @@
    "state": "solving",
    "solve": "paused",
    "analysing": false,
-   "assemblies": 1120,
-   "solutions": 892,
+   "assemblies": 1118,
+   "solutions": 871,
    "saved": 5,
    "timeMs": 60,
-   "searched": 8123,
+   "searched": 8108,
    "searchDepth": 0,
-   "triedApart": 892,
+   "triedApart": 871,
    "slideGrid": 0,
    "otherTilts": [],
    "parts": [
@@ -72,7 +72,11 @@
    "colors": [],
    "problems": [],
    "rodSets": [],
-   "tray": null
+   "tray": null,
+   "origin": "current",
+   "fileVersion": null,
+   "repairs": [],
+   "saveOnOpen": false
   }
  ],
  "events": [
@@ -285,17 +289,17 @@
      "piece": 0,
      "pieces": 0,
      "prepare": null,
-     "assemblyFraction": 0.0005149986827746034,
-     "iterations": 8123,
+     "assemblyFraction": 0.0005132125224918127,
+     "iterations": 8108,
      "assemblerThreads": 1,
-     "assemblies": 1120,
-     "solutions": 892,
+     "assemblies": 1118,
+     "solutions": 871,
      "disassembly": true,
-     "disasmCompleted": 892,
+     "disasmCompleted": 871,
      "disasmPending": 0,
      "disasmWorkers": 1,
      "savePointMs": null,
-     "overall": 0.00046260067028924823,
+     "overall": 0.0004565431154333055,
      "overallKnown": true,
      "levelFraction": 0,
      "secondsLeft": null,
@@ -329,9 +333,9 @@
    "params": {
     "problem": "p3",
     "saved": 5,
-    "solutionsVersion": 1782,
-    "assemblies": 1120,
-    "solutions": 892
+    "solutionsVersion": 1740,
+    "assemblies": 1118,
+    "solutions": 871
    }
   },
   {
@@ -402,7 +406,7 @@
      "piece": 0,
      "pieces": 0,
      "prepare": null,
-     "assemblyFraction": 0.5001288056373596,
+     "assemblyFraction": 0.5001283884048462,
      "iterations": 0,
      "assemblerThreads": 1,
      "assemblies": 0,
@@ -446,7 +450,7 @@
    "params": {
     "problem": "p3",
     "saved": 0,
-    "solutionsVersion": 1784,
+    "solutionsVersion": 1742,
     "assemblies": 0,
     "solutions": 0
    }

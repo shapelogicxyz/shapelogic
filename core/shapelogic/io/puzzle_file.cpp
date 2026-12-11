@@ -28,6 +28,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <initializer_list>
+#include <limits>
 #include <map>
 #include <memory>
 #include <optional>
@@ -72,12 +73,15 @@ GridType readGridType(const XmlElement& e) {
 
 /// The <images> of a puzzle: each <image> with its id, type and the file in
 /// base64. A picture whose bytes are not a PNG or JPEG of the stated type,
-/// or whose id comes twice, is left out (the shapes showing it lose it).
-void readImages(const XmlElement& e, std::vector<PuzzleImage>& images) {
+/// or whose id comes twice, is left out (the shapes showing it lose it,
+/// which the report counts: readPuzzleElement).
+void readImages(const XmlElement& e, std::vector<PuzzleImage>& images, LoadReport& report) {
+  dropUnknown(report, e, {}, {"image"});
   for (const XmlElement& c : e.children) {
     if (c.name != "image") {
       continue;
     }
+    dropUnknown(report, c, {"id", "type", "width", "height"});
     const std::string idText = c.attribute("id");
     const int id = atoiOf(idText);
     if (idText.empty() || id < 0) {
@@ -194,6 +198,7 @@ Puzzle readPuzzleElement(const XmlElement& root, LoadReport& report) {
       if (haveGrid) {
         error(c, "only one gridtype can be defined, and it must be before the first shape");
       }
+      dropUnknown(report, c, {"type"});
       A::setGridType(puzzle, readGridType(c));
       haveGrid = true;
     } else if (c.name == "tray") {
@@ -201,14 +206,19 @@ Puzzle readPuzzleElement(const XmlElement& root, LoadReport& report) {
       std::optional<tilted::Tray> tray = A::tray(puzzle) ? std::nullopt : readTray(c);
       if (tray) {
         keep.known(kSlotTray);
+        dropUnknown(report, c,
+                    {"size", "width", "height", "over", "down", "allowance", "placement", "shiftX",
+                     "shiftY", "walls"});
         A::tray(puzzle) = std::move(tray);
       } else {
         keep.unknown(c);
       }
     } else if (c.name == "colors") {
       keep.known(kSlotColors);
+      dropUnknown(report, c, {}, {"color"});
       for (const XmlElement& col : c.children) {
         if (col.name == "color") {
+          dropUnknown(report, col, {"red", "green", "blue"});
           A::colors(puzzle).push_back(
               (asUnsigned(atoiOf(col.attribute("red"))) & 0xFF) |
               (asUnsigned(atoiOf(col.attribute("green"))) & 0xFF) << 8 |
@@ -217,31 +227,34 @@ Puzzle readPuzzleElement(const XmlElement& root, LoadReport& report) {
       }
     } else if (c.name == "images") {
       keep.known(kSlotImages);
-      readImages(c, A::images(puzzle));
+      readImages(c, A::images(puzzle), report);
     } else if (c.name == "shapes") {
       keep.known(kSlotShapes);
       // without a grid type, the grid is cubes
       haveGrid = true;
+      dropUnknown(report, c, {}, {"voxel"});
       for (const XmlElement& v : c.children) {
         if (v.name == "voxel") {
           startMarks = startMarks || v.findAttribute("start") != nullptr;
-          std::unique_ptr<Voxel> shape = readVoxel(v, puzzle.getGridType());
+          std::unique_ptr<Voxel> shape = readVoxel(v, puzzle.getGridType(), report);
           shapeUids.push_back(shape->getUid());
           puzzle.addShape(std::move(shape));
         }
       }
     } else if (c.name == "rodSets") {
       keep.known(kSlotRodSets);
-      readRodSets(c, puzzle);
+      readRodSets(c, puzzle, report);
     } else if (c.name == "problems") {
       keep.known(kSlotProblems);
+      dropUnknown(report, c, {}, {"problem"});
       for (const XmlElement& p : c.children) {
         if (p.name == "problem") {
-          (void)puzzle.appendProblem(readProblem(p, puzzle));
+          (void)puzzle.appendProblem(readProblem(p, puzzle, report));
         }
       }
     } else if (c.name == "comment") {
       keep.known(kSlotComment);
+      dropUnknown(report, c, {"popup"});
       if (c.findAttribute("popup") != nullptr) {
         puzzle.setCommentPopup(true);
       }
@@ -253,11 +266,12 @@ Puzzle readPuzzleElement(const XmlElement& root, LoadReport& report) {
 
   // a shape loses a picture the file does not have, or one whose part
   // shown misses it
-  auto present = [&puzzle](ShapeImages stack) {
-    std::erase_if(stack, [&puzzle](const ShapeImage& im) {
-      const PuzzleImage* file = puzzle.findImage(im.id);
-      return file == nullptr || !overlapsPicture(im.src, file->width, file->height);
-    });
+  auto present = [&puzzle, &report](ShapeImages stack) {
+    report.add(RepairKind::PicturesDropped,
+               std::erase_if(stack, [&puzzle](const ShapeImage& im) {
+                 const PuzzleImage* file = puzzle.findImage(im.id);
+                 return file == nullptr || !overlapsPicture(im.src, file->width, file->height);
+               }));
     return stack;
   };
   for (unsigned int s = 0; s < puzzle.getNumberOfShapes(); s++) {
@@ -269,22 +283,37 @@ Puzzle readPuzzleElement(const XmlElement& root, LoadReport& report) {
   }
 
   // only a cube-grid puzzle has a tilted tray
-  if (puzzle.getGridType().getType() != GridKind::Bricks) {
+  if (puzzle.getGridType().getType() != GridKind::Bricks && A::tray(puzzle)) {
     A::tray(puzzle).reset();
+    report.add(RepairKind::TrayOffGrid);
   }
   // a stacking puzzle has a board, even when its file has none
   if (puzzle.getGridType().getType() == GridKind::Stacking && puzzle.rodSetCount() == 0) {
     puzzle.addRodSet();
+    report.add(RepairKind::StackingBoard);
   }
   if (puzzle.getGridType().getType() == GridKind::Sliding && !problemMarks) {
     if (startMarks) {
-      sliding::adoptBoardMarks(puzzle);
+      const sliding::AdoptedMarks adopted = sliding::adoptBoardMarks(puzzle);
+      report.add(RepairKind::ShapeStarts, adopted.boards);
+      report.add(RepairKind::ShapeMarksDropped, adopted.dropped);
     } else {
-      sliding::convertLegacyStarts(puzzle);
+      const sliding::LegacyStarts converted = sliding::convertLegacyStarts(puzzle);
+      report.add(RepairKind::SlideColorStarts, converted.boards);
+      report.add(RepairKind::ShapeMarksDropped, converted.adopted.dropped);
     }
   }
-  giveUids(puzzle);
-  giveShapeUids(puzzle, shapeUids);
+  report.add(RepairKind::ProblemUids, giveUids(puzzle));
+  report.add(RepairKind::ShapeUids, giveShapeUids(puzzle, shapeUids));
+  // What marks a shape still carries are no file's: the writer writes a
+  // shape's none (an older model's goal map; a puzzle whose marks are its
+  // problems', or not sliding, has its shapes' cleared below).
+  for (unsigned int s = 0; s < puzzle.getNumberOfShapes(); s++) {
+    const Voxel& v = puzzle.getShape(s);
+    if (v.hasStartPieces() || v.hasGoalPieces()) {
+      report.add(RepairKind::ShapeMarksDropped);
+    }
+  }
   if (problemMarks || puzzle.getGridType().getType() != GridKind::Sliding) {
     // the marks are the problems': a shape carries none; and only the
     // sliding grid has marks at all (its grid classes alone move them as
@@ -399,6 +428,59 @@ LoadReport::LoadReport(std::string_view reader) {
   if (const std::optional<Release> r = parseRelease(reader); r && *r != Release{}) {
     this->reader = r;
   }
+}
+
+void LoadReport::add(RepairKind kind, std::uint64_t count) {
+  if (count == 0) {
+    return;
+  }
+  auto at = std::find_if(repairs.begin(), repairs.end(),
+                         [kind](const Repair& r) { return r.kind >= kind; });
+  if (at == repairs.end() || at->kind != kind) {
+    at = repairs.insert(at, Repair{kind, 0});
+  }
+  constexpr std::uint64_t kMost = std::numeric_limits<std::uint32_t>::max();
+  at->count = static_cast<std::uint32_t>(std::min(kMost, at->count + count));
+}
+
+std::uint32_t LoadReport::count(RepairKind kind) const {
+  const auto at = std::find_if(repairs.begin(), repairs.end(),
+                               [kind](const Repair& r) { return r.kind == kind; });
+  return at != repairs.end() ? at->count : 0;
+}
+
+bool LoadReport::has(RepairClass cls) const {
+  return std::any_of(repairs.begin(), repairs.end(),
+                     [cls](const Repair& r) { return repairClass(r.kind) == cls; });
+}
+
+RepairClass repairClass(RepairKind kind) {
+  switch (kind) {
+    case RepairKind::SlideColorStarts:
+      return RepairClass::Conversion;
+    case RepairKind::ShapeMarksDropped:
+    case RepairKind::TrayOffGrid:
+    case RepairKind::UnknownDropped:
+    case RepairKind::TrayDropped:
+    case RepairKind::SlideMarksLost:
+    case RepairKind::OtherTiltsCleared:
+      return RepairClass::Loss;
+    case RepairKind::ProblemUids:
+    case RepairKind::ShapeUids:
+    case RepairKind::ShapeStarts:
+    case RepairKind::PicturesDropped:
+    case RepairKind::StackingBoard:
+    case RepairKind::SecondsOnly:
+    case RepairKind::SlideTimesPadded:
+    case RepairKind::PendingDropped:
+    case RepairKind::GameDropped:
+    case RepairKind::OtherTiltsDropped:
+    case RepairKind::ShapeRefsCleared:
+    case RepairKind::TrayRefit:
+    case RepairKind::BoardsMoved:
+      return RepairClass::Cleanup;
+  }
+  return RepairClass::Loss;
 }
 
 namespace detail {

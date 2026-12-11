@@ -483,6 +483,109 @@ def document_files(e):
 
 
 @test
+def document_open_report(e):
+    # what opening a file found (decision 0062, the FILE-REPAIRS plan's stage
+    # B): who wrote it, what opening it repaired, and whether the front end
+    # saves it at once; a call for each origin
+    release = e.call("engine.hello", {"protocol": 1})["version"]
+    fresh = e.call("document.new", {"grid": "bricks"})
+    check(fresh["origin"] == "current" and fresh["fileVersion"] is None and fresh["repairs"] == []
+          and fresh["saveOnOpen"] is False, f"a new puzzle has no open report: {fresh}")
+    e.call("shape.create", {"size": [2, 2, 2]})
+    e.call("problem.create")
+    saved = base64.b64decode(e.call("document.saveBytes")["data"])
+
+    def versioned(xml, version):
+        return re.sub(rb'<puzzle version="[^"]*"', b'<puzzle version="' + version.encode() + b'"', xml, count=1)
+
+    def b64(xml):
+        return base64.b64encode(xml).decode()
+
+    def kinds(snap):
+        return {r["kind"]: (r["cls"], r["count"]) for r in snap["repairs"]}
+
+    uids = {"problemUids": ("cleanup", 1), "shapeUids": ("cleanup", 1)}
+    with tempfile.TemporaryDirectory() as tmp:
+        clean = pathlib.Path(tmp) / "clean.xmpuzzle"
+        clean.write_bytes(versioned(saved, "1.0.0"))
+        bare = pathlib.Path(tmp) / "bare.xmpuzzle"
+        bare.write_bytes(without_uids(versioned(saved, "1.0.0")))
+
+        # current: a release no newer than the engine's; nothing to repair
+        snap = e.call("document.open", {"path": str(clean)})
+        check(snap["origin"] == "current" and snap["fileVersion"] == "1.0.0" and snap["repairs"] == []
+              and not snap["saveOnOpen"], f"a clean file: {snap}")
+        # without its uids: cleanups only, so saved at once
+        snap = e.call("document.open", {"path": str(bare)})
+        check(kinds(snap) == uids, f"the uids given: {snap['repairs']}")
+        check([r["text"] for r in snap["repairs"]] == ["1 problem given a uid", "1 shape given a uid"],
+              f"the words: {snap['repairs']}")
+        check(snap["saveOnOpen"] and not snap["dirty"], f"saved on open, not dirty: {snap}")
+        got = e.call("document.get")
+        check(got["saveOnOpen"] and got["repairs"] == snap["repairs"], "the snapshot says the same")
+        e.call("document.save")
+        got = e.call("document.get")
+        check(not got["saveOnOpen"] and got["repairs"] == snap["repairs"],
+              "after a save: nothing to save, the report kept")
+        check(e.call("document.open", {"path": str(bare)})["repairs"] == [], "the saved file needs nothing")
+
+        # a document that is not the file's own is never saved on open
+        bare.write_bytes(without_uids(versioned(saved, "1.0.0")))
+        for params in ({"as": str(clean)}, {"as": None}, {"dirty": True}):
+            snap = e.call("document.open", {"path": str(bare), **params})
+            check(kinds(snap) == uids and not snap["saveOnOpen"], f"not the file's own {params}: {snap}")
+        check(e.call("document.open", {"path": str(bare), "as": str(bare)})["saveOnOpen"], "as itself")
+        data = b64(bare.read_bytes())
+        check(not e.call("document.openBytes", {"data": data})["saveOnOpen"], "bytes without a path")
+        check(e.call("document.openBytes", {"data": data, "path": str(bare)})["saveOnOpen"], "bytes with a path")
+
+        # olderShapeLogic: the format's mark alone, with what only ShapeLogic
+        # writes (the problem's uid); without the shape's uid (v2.3 wrote
+        # none), a cleanup saved at once
+        older = versioned(saved, "2")
+        snap = e.call("document.openBytes", {"data": b64(older), "path": str(clean)})
+        check(snap["origin"] == "olderShapeLogic" and snap["fileVersion"] == "2" and snap["repairs"] == []
+              and not snap["saveOnOpen"], f"an older ShapeLogic's file: {snap}")
+        older = re.sub(rb'(<voxel [^>]*?) uid="[0-9a-f]{16}"', rb"\1", older)
+        snap = e.call("document.openBytes", {"data": b64(older), "path": str(clean)})
+        check(snap["origin"] == "olderShapeLogic" and kinds(snap) == {"shapeUids": ("cleanup", 1)}
+              and snap["saveOnOpen"], f"an older ShapeLogic's file without its shape's uid: {snap}")
+
+        # newer: a later release (none is later for a build without one),
+        # never saved on open
+        snap = e.call("document.openBytes", {"data": b64(without_uids(versioned(saved, "9.0.0"))),
+                                             "path": str(clean)})
+        newer = release != "0.0.0"
+        check(snap["origin"] == ("newer" if newer else "current") and snap["fileVersion"] == "9.0.0"
+              and kinds(snap) == uids and snap["saveOnOpen"] is not newer, f"a newer file: {snap}")
+
+        # a loss: data this version does not know, not saved on open
+        unknown = versioned(saved, "1.0.0").replace(b"<colors/>", b"<colors><tint/></colors>", 1)
+        snap = e.call("document.openBytes", {"data": b64(unknown), "path": str(clean)})
+        check(kinds(snap) == {"unknownDropped": ("loss", 1)} and not snap["saveOnOpen"], f"a loss: {snap}")
+        check(snap["repairs"][0]["text"].endswith("(Save removes it from the file)"), f"its words: {snap}")
+
+        # burrTools: no release and no mark; a conversion (cell colors made
+        # start marks), never saved on open
+        fixture = FIXTURES / "sliding" / "slide_variable_crossed.xmpuzzle"
+        snap = e.call("document.openBytes", {"data": b64(fixture.read_bytes()), "path": str(clean)})
+        check(snap["origin"] == "burrTools" and snap["fileVersion"] == "2" and not snap["saveOnOpen"],
+              f"a BurrTools file: {snap}")
+        check(kinds(snap).get("slideColorStarts") == ("conversion", 1), f"its conversion: {snap['repairs']}")
+
+        # a tilted tray a shape does not fit: the notice as before, and the loss
+        tray = b'<tray size="4" over="1" down="0" allowance="0" placement="best" shiftX="0" shiftY="0"/>'
+        thick = (b'<?xml version="1.0"?>\n<puzzle version="1.0.0"><gridType type="0"/>' + tray
+                 + b'<colors/><shapes><voxel x="1" y="1" z="1" type="0">#</voxel>'
+                 b'<voxel x="1" y="1" z="2" type="0">##</voxel></shapes><problems/><comment/></puzzle>')
+        snap = e.call("document.openBytes", {"data": b64(thick), "path": str(clean)})
+        check(snap["tray"] is None and "tilted tray" in snap.get("notice", ""), f"the notice: {snap}")
+        check(kinds(snap) == {"shapeUids": ("cleanup", 2), "trayDropped": ("loss", 1)}
+              and not snap["saveOnOpen"], f"the tray dropped: {snap['repairs']}")
+        check("notice" not in e.call("document.get"), "the notice only in the open's reply")
+
+
+@test
 def document_play_states(e):
     # the Play tab's games, held beside the document (document.setPlayState),
     # written into the files it writes and given back as they were saved

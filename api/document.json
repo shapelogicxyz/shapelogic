@@ -19,7 +19,7 @@
       "errors": ["invalid_argument"]
     },
     "document.open": {
-      "summary": "Opens a .xmpuzzle file (gzip or plain XML; one that inflates to more than 256 MiB is refused as parse_error); what this version does not model is kept. The document's path is the file read, unless `as` says otherwise (a rescue copy, document.saveRescue, reopened with `dirty` and its `base`). The open document goes as with document.new.",
+      "summary": "Opens a .xmpuzzle file (gzip or plain XML; one that inflates to more than 256 MiB is refused as parse_error); what this version does not model is kept. The document's path is the file read, unless `as` says otherwise (a rescue copy, document.saveRescue, reopened with `dirty` and its `base`). The open document goes as with document.new. Its snapshot says who wrote the file (`origin`, `fileVersion`), what opening it repaired (`repairs`) and whether the front end saves it at once (`saveOnOpen`: never with `as`, `dirty` or `base`).",
       "params": {
         "type": "object",
         "properties": {
@@ -35,7 +35,7 @@
       "errors": ["io_error", "parse_error"]
     },
     "document.openBytes": {
-      "summary": "Opens a puzzle from its file's bytes (gzip or plain XML; gzip that inflates to more than 256 MiB is refused as parse_error), base64; the document has no path unless one is given. The open document goes as with document.new.",
+      "summary": "Opens a puzzle from its file's bytes (gzip or plain XML; gzip that inflates to more than 256 MiB is refused as parse_error), base64; the document has no path unless one is given. The open document goes as with document.new, with the open report as document.open's (`saveOnOpen` only with a path).",
       "params": {
         "type": "object",
         "properties": {

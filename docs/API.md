@@ -244,7 +244,7 @@ Errors: `invalid_argument`
 
 ### `document.open`
 
-Opens a .xmpuzzle file (gzip or plain XML; one that inflates to more than 256 MiB is refused as parse_error); what this version does not model is kept. The document's path is the file read, unless `as` says otherwise (a rescue copy, document.saveRescue, reopened with `dirty` and its `base`). The open document goes as with document.new.
+Opens a .xmpuzzle file (gzip or plain XML; one that inflates to more than 256 MiB is refused as parse_error); what this version does not model is kept. The document's path is the file read, unless `as` says otherwise (a rescue copy, document.saveRescue, reopened with `dirty` and its `base`). The open document goes as with document.new. Its snapshot says who wrote the file (`origin`, `fileVersion`), what opening it repaired (`repairs`) and whether the front end saves it at once (`saveOnOpen`: never with `as`, `dirty` or `base`).
 
 Params:
 
@@ -261,7 +261,7 @@ Errors: `io_error`, `parse_error`
 
 ### `document.openBytes`
 
-Opens a puzzle from its file's bytes (gzip or plain XML; gzip that inflates to more than 256 MiB is refused as parse_error), base64; the document has no path unless one is given. The open document goes as with document.new.
+Opens a puzzle from its file's bytes (gzip or plain XML; gzip that inflates to more than 256 MiB is refused as parse_error), base64; the document has no path unless one is given. The open document goes as with document.new, with the open report as document.open's (`saveOnOpen` only with a path).
 
 Params:
 
@@ -3986,6 +3986,35 @@ What document.changes compares with: opened, the file as opened or last saved; n
 
 `"opened"` \| `"new"` \| `"imported"` \| `"converted"` \| `"importedPaused"` \| `"rescued"` \| `"rescuedUnknown"`
 
+### FileOrigin
+
+Who wrote the file a document was opened from, by the version in it and what it holds (decision 0062): current, a release no newer than this one (its version is X.Y.Z), or a document no file was read for; newer, a later release (what this one does not know may be in it); olderShapeLogic, a ShapeLogic before 2.4 (version 1 or 2, with what only ShapeLogic writes); burrTools, BurrTools or a ShapeLogic before 2.1 that wrote what BurrTools writes.
+
+`"current"` \| `"newer"` \| `"olderShapeLogic"` \| `"burrTools"`
+
+### RepairKind
+
+What opening the file repaired (Repair): problems or shapes given the uid the file lacked; a sliding puzzle's starts held as cell colors (BurrTools' layout) made start marks; starts and goals on the shapes moved to their problems (an older layout); starts and goals on shapes no problem uses dropped; pictures missing from the file or broken taken off their shapes; a tilted tray on a grid other than Brick dropped; a stacking puzzle's missing board added; a solve time given in seconds alone kept in milliseconds; a paused sliding search's moves listed without times; a paused solve's waiting entries without an assembly dropped; a game played by hand longer than any game dropped; results at other tilts unreadable or given twice dropped; a problem's result or goal naming no shape cleared; data this version does not know dropped (a newer version's, counted by element or attribute); shapes fitted to the tray; a tray no shape fits dropped; sliding boards moved above the pieces; starts and goals of pieces moved past the 255th shape dropped; results at other tilts of a puzzle without a tray dropped.
+
+`"problemUids"` \| `"shapeUids"` \| `"slideColorStarts"` \| `"shapeStarts"` \| `"shapeMarksDropped"` \| `"picturesDropped"` \| `"trayOffGrid"` \| `"stackingBoard"` \| `"secondsOnly"` \| `"slideTimesPadded"` \| `"pendingDropped"` \| `"gameDropped"` \| `"otherTiltsDropped"` \| `"shapeRefsCleared"` \| `"unknownDropped"` \| `"trayRefit"` \| `"trayDropped"` \| `"boardsMoved"` \| `"slideMarksLost"` \| `"otherTiltsCleared"`
+
+### RepairClass
+
+What a repair is: cleanup, the data was missing or broken and is now what the file should have held (nothing the user made is lost); loss, something the file holds is dropped, which a save removes from the file; conversion, BurrTools' layout written in ShapeLogic's.
+
+`"cleanup"` \| `"loss"` \| `"conversion"`
+
+### Repair
+
+One repair opening the file made (Document::openReport): the front end shows `text` and works nothing out.
+
+| name | type | | description |
+|---|---|---|---|
+| `kind` | [RepairKind](#repairkind) | required | What opening the file repaired (Repair): problems or shapes given the uid the file lacked; a sliding puzzle's starts held as cell colors (BurrTools' layout) made start marks; starts and goals on the shapes moved to their problems (an older layout); starts and goals on shapes no problem uses dropped; pictures missing from the file or broken taken off their shapes; a tilted tray on a grid other than Brick dropped; a stacking puzzle's missing board added; a solve time given in seconds alone kept in milliseconds; a paused sliding search's moves listed without times; a paused solve's waiting entries without an assembly dropped; a game played by hand longer than any game dropped; results at other tilts unreadable or given twice dropped; a problem's result or goal naming no shape cleared; data this version does not know dropped (a newer version's, counted by element or attribute); shapes fitted to the tray; a tray no shape fits dropped; sliding boards moved above the pieces; starts and goals of pieces moved past the 255th shape dropped; results at other tilts of a puzzle without a tray dropped. |
+| `cls` | [RepairClass](#repairclass) | required | What a repair is: cleanup, the data was missing or broken and is now what the file should have held (nothing the user made is lost); loss, something the file holds is dropped, which a save removes from the file; conversion, BurrTools' layout written in ShapeLogic's. |
+| `count` | integer | required | How many things it repaired (problems, shapes, boards, pieces of data); 1 for a repair that has no count. |
+| `text` | string | required | What was repaired, a line without a final period ("2 problems given a uid"); a loss ends saying a save removes it from the file. |
+
 ### ChangeEntry
 
 One line of document.changes: the front end shows `subject`: `text` and works nothing out. The ids are of the parts it is about that the document still has.
@@ -4266,6 +4295,10 @@ Everything a front end shows of the document's lists.
 | `rodSets` | [RodSet](#rodset)[] | required | A stacking puzzle's boards (at least one); empty on other grids. |
 | `tray` | [Tray](#tray) or null | required | A Tilted Square puzzle's tray (tray.json); null on any other puzzle. A puzzle with a tray is on the bricks grid. |
 | `notice` | string |  | What opening the file changed, to tell the user (the original's load message). Only in the result of document.open, document.openBytes and solve.importPaused, and only when there is something to tell. |
+| `origin` | [FileOrigin](#fileorigin) | required | Who wrote the file the document was opened from; current for a document no file was read for (new, imported, converted). |
+| `fileVersion` | string or null | required | The file's version as written (cut to 32 bytes): the release that wrote it ("2.4.0"), or the format's mark alone ("1" or "2", as BurrTools and ShapeLogic before 2.4 wrote it); null for a document no file was read for. |
+| `repairs` | [Repair](#repair)[] | required | What opening the file repaired, in the order of RepairKind, one entry a kind; empty when nothing needed it. It stays the same until another file is opened: a save does not clear it. |
+| `saveOnOpen` | boolean | required | The front end saves the document at once, through its usual save: a ShapeLogic file of this version or an older one whose repairs are all cleanups. False with no repairs, a loss or a conversion, a newer or BurrTools file, a document that is not the file's own (document.open's `as`, `dirty` or `base`; document.openBytes without a path; an import) and after a save. |
 
 ### TrayPlacement
 

@@ -260,11 +260,30 @@ class Document {
   static Result<Document> open(const std::filesystem::path& path, DocumentSettings settings = {});
   /// The same from the file's bytes (document.openBytes).
   static Result<Document> openBytes(std::string_view bytes, DocumentSettings settings = {});
-  /// What the read of the file found (decision 0062): the version it says,
-  /// where it came from against this build's release. Of open and
-  /// openBytes; any other document's is the default (no version read,
-  /// FileOrigin::Current: no file was read).
-  [[nodiscard]] const io::LoadReport& loadReport() const { return loadReport_; }
+  /// The open report (decision 0062; the file repairs plan, stage B): the
+  /// version the file says, where it came from against this build's
+  /// release, and what opening it repaired, the reader's repairs and this
+  /// document's own (the tray refitted or dropped, the sliding boards moved
+  /// above the pieces, the other tilts of a puzzle without a tray), each
+  /// with its class (io::RepairClass). Of open and openBytes; any other
+  /// document has no version and FileOrigin::Current (no file was read),
+  /// with what its construction repaired of the puzzle it was given. What
+  /// opening found: a save or an edit changes none of it.
+  [[nodiscard]] const io::LoadReport& openReport() const { return openReport_; }
+  /// Whether the document is to be saved to its file at once as it opens
+  /// (the renderer saves it through its save path): a file this build or an
+  /// older ShapeLogic wrote (FileOrigin::Current, OlderShapeLogic), whose
+  /// repairs are cleanups alone, at least one; read by open or openBytes
+  /// and standing for that file (not openedAsCopy, nor reopened as a rescue
+  /// copy: markUnsaved, adoptChangeBase). A loss or a conversion, a
+  /// BurrTools file and a newer one are never saved on open. False once
+  /// the document is saved.
+  [[nodiscard]] bool saveOnOpen() const { return saveOnOpen_; }
+  /// The document does not stand for the file it was read from (a rescue
+  /// copy or a backup opened as the file it is of, or as none; document.open
+  /// with `as`, document.openBytes without a path): it is never saved as it
+  /// opens (saveOnOpen). Called at once after the open.
+  void openedAsCopy() { saveOnOpen_ = false; }
   /// The `version` this document's files get (DocumentSettings::fileVersion).
   [[nodiscard]] std::string_view fileVersion() const;
 
@@ -1040,7 +1059,10 @@ class Document {
   /// What applyMerge does, step by step (merge_apply.cpp).
   class MergeApplier;
 
-  explicit Document(std::unique_ptr<Puzzle> puzzle, DocumentSettings settings);
+  /// The document of `puzzle`; `report` is what reading its file found
+  /// (open, openBytes), which the construction's own repairs finish
+  /// (openReport), or none for a puzzle no file was read for.
+  Document(std::unique_ptr<Puzzle> puzzle, DocumentSettings settings, io::LoadReport report = {});
   void assignIds();
   /// The live games and the file's from what the reader gave each problem
   /// (Problem::getPlayState), at construction.
@@ -1219,9 +1241,16 @@ class Document {
   /// syncSlidingParts: saves the whole puzzle for undo and ends the
   /// sessions first (pieces' locks and parts change).
   void syncSliding();
-  /// Moves the boards above the pieces, the marks and ids following; true
-  /// when a piece lost its marks past the 255th place (a mark is a byte).
-  bool boardsAbovePieces();
+  /// What boardsAbovePieces did.
+  struct BoardsRaised {
+    /// The boards that moved up.
+    unsigned int boards = 0;
+    /// The pieces that lost their marks past the 255th place (a mark is a
+    /// byte).
+    unsigned int marksLost = 0;
+  };
+  /// Moves the boards above the pieces, the marks and ids following.
+  BoardsRaised boardsAbovePieces();
   /// The sliding part of changeShape, after shape `shape` was edited.
   void slidingShapeChanged(unsigned int shape);
   /// Before an edit of shape `shape`, made on `v` (the shape itself or the
@@ -1260,7 +1289,8 @@ class Document {
                                                                const Voxel& after,
                                                                ShapeTask task) const;
   /// After a file is read: makes the board and the shapes agree with the
-  /// tray; a puzzle whose shapes cannot is opened without its tray.
+  /// tray; a puzzle whose shapes cannot is opened without its tray. What it
+  /// did goes into the open report (io::RepairKind::TrayRefit, TrayDropped).
   void adoptTray();
   /// A puzzle for a job that solves a tilted problem board by board
   /// (PlacementFit, TiltFit): the tray, the colors, every shape in its
@@ -1386,8 +1416,11 @@ class Document {
   bool shapeHistoriesHeld_ = false;
   /// What the saved state is.
   ChangeOrigin origin_ = ChangeOrigin::Opened;
-  /// What reading the file found (loadReport()).
-  io::LoadReport loadReport_;
+  /// What opening the file found and repaired (openReport()).
+  io::LoadReport openReport_;
+  /// saveOnOpen(): set by the constructor from the report, cleared by
+  /// openedAsCopy, markUnsaved and save.
+  bool saveOnOpen_ = false;
   /// The edits of each shape, problem and color that can be undone back to
   /// the saved state, by id: a command's step adds one for each id it
   /// named, its undo takes it off, its redo adds it again; a new base

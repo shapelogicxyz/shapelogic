@@ -1996,10 +1996,10 @@ TEST_CASE("file version: the document writes its release and keeps what the read
           "[io][file][version][app]") {
   const std::string_view release = io::fileVersionFor(versionString());
   app::Document d = app::Document::openBytes(versioned("9.0.0")).value();
-  CHECK(d.loadReport().version == "9.0.0");
-  CHECK(d.loadReport().release == io::Release{9, 0, 0});
+  CHECK(d.openReport().version == "9.0.0");
+  CHECK(d.openReport().release == io::Release{9, 0, 0});
   // (this build is older than 9.0.0, unless it has no release at all)
-  CHECK(d.loadReport().origin == (io::fileVersionFor(versionString()) == io::kFormatVersion
+  CHECK(d.openReport().origin == (io::fileVersionFor(versionString()) == io::kFormatVersion
                                       ? io::FileOrigin::Current
                                       : io::FileOrigin::Newer));
   CHECK(d.fileVersion() == release);
@@ -2010,13 +2010,13 @@ TEST_CASE("file version: the document writes its release and keeps what the read
   app::DocumentSettings settings;
   settings.fileVersion = std::string(io::kFormatVersion);
   app::Document e = app::Document::openBytes(versioned("2"), settings).value();
-  CHECK(e.loadReport().origin == io::FileOrigin::BurrTools);
+  CHECK(e.openReport().origin == io::FileOrigin::BurrTools);
   CHECK_THAT(e.saveBytes().value(), ContainsSubstring("<puzzle version=\"2\">"));
   ScratchDir dir("sl-file-version-doc");
   REQUIRE(e.save(dir.path() / "e.xmpuzzle").has_value());
   CHECK(reportOfFile(dir.path() / "e.xmpuzzle").version == "2");
   // a new document read nothing: it is this build's
   const app::Document n(GridKind::Bricks);
-  CHECK(n.loadReport().version.empty());
-  CHECK(n.loadReport().origin == io::FileOrigin::Current);
+  CHECK(n.openReport().version.empty());
+  CHECK(n.openReport().origin == io::FileOrigin::Current);
 }

@@ -386,6 +386,60 @@ the fixture's version replaced by the engine's (`as_engine_writes`), and
   a file with nothing to repair reports nothing; `saveOnOpen` for each
   row of "What opening does then".
 
+**Done 2026-12-10:** `io::RepairKind` (one value a case), `RepairClass`
+(`repairClass`), `Repair` and `LoadReport::repairs` (`add`, `count`,
+`has`), in `puzzle_file.h`; `Document::loadReport()` is now
+`openReport()`, given to the private constructor. Kinds beyond the
+table, each because it changes what a save writes: `ShapeUids` (v2.3
+wrote no shape uids, so every v2.3 file with a shape is saved on open),
+`ShapeMarksDropped` (loss), `GameDropped`, `ShapeRefsCleared` (a result
+or goal naming no shape), `SlideMarksLost` (loss: `boardsAbovePieces`
+moving a piece past the 255th shape); the reader's row is split into
+`SecondsOnly`, `SlideTimesPadded`, `PendingDropped`, `OtherTiltsDropped`;
+pictures with bad attributes or past the stack's maximum count as
+`PicturesDropped`; an unknown value of a known attribute (problem state,
+picture fit, border corners, material, title place) as `UnknownDropped`.
+Losses: `ShapeMarksDropped`, `TrayOffGrid`, `UnknownDropped`,
+`TrayDropped`, `SlideMarksLost`, `OtherTiltsCleared`; the one conversion
+`SlideColorStarts`; the rest cleanups. Not counted: a `<play>` without
+counts (a save writes it as read; stage D), `<assembler>` without a
+version (BurrTools' own rule), rod set numbers out of range read as the
+defaults, a border's color, thickness and cut title, the inside of
+`<solution>`, `<assembly>` and `<separation>`, a `<group>` child beside a
+group attribute; a voxel with a child element is refused (no mixed
+content), so none is dropped. The words are in the core
+(`app/open_report.{h,cpp}`: `repairText`; a loss ends "(Save removes …
+from the file)") so that C's entries can use them; the engine sends them
+as `text`. `saveOnOpen()`: a file was read, its origin is `current` or
+`olderShapeLogic`, it has repairs and none is a loss or a conversion
+(`savesOnOpen`); cleared by `save`, `markUnsaved` (`dirty`),
+`adoptChangeBase` (`base`) and `openedAsCopy` (the engine's, for
+`document.open`'s `as` naming another file or null, and `openBytes`
+without a path). An edit does not clear it: the front end acts on the
+open's reply. The report never changes after the open (a save keeps it).
+The snapshot carries `origin`, `fileVersion` (null when no file was read),
+`repairs` and `saveOnOpen` everywhere (all required in `types.json`'s
+Snapshot), not only in the open's reply; the tray's `notice` stays beside
+`trayDropped`. **Where C hooks in:** `Document`'s constructor
+(`document.cpp`) has the whole report before the base is taken: set
+`openDirty_` there from `openReport_.has(io::RepairClass::Loss)` or
+`openReport_.origin == io::FileOrigin::BurrTools`, beside `saveOnOpen_`;
+`save()` clears `saveOnOpen_` right after `solveDirty_`: clear
+`openDirty_` there; `adoptTray` (`document_tilted.cpp`) records
+`TrayDropped` before `takeBase`, so C moves the base before it; the other
+tilts are still cleared (and counted) after `takeBase`; `repairText`
+gives each `ChangeKind::Opened` entry its words. **For F:** six fixtures
+are saved on open, each "N shapes given a uid":
+`tests/data/puzzles/sliding/slide_carried_cells`, `slide_relaxed_heart`,
+`tilted/EightByEight`, `OtherDiagonal`, `TriplePlay` and
+`tests/data/slide_paused_by_v1.8.1/cup_and_blocks`; `tilted.e2e.ts`,
+`solver.e2e.ts`, `search-help.e2e.ts`, `sliding.e2e.ts` and
+`screenshots.docs.ts` name some of them, and a spec that opens one in
+place would rewrite it, so they must open copies. The other files of
+`tests/data` (150 BurrTools, 8 older ShapeLogic) are never saved on open, and none
+has a loss. **For G:** `origin` (`newer`, `burrTools`) and `fileVersion`
+are in every snapshot.
+
 ### Stage C: the dot for a loss (core)
 
 **Agent:** Fable 5.2, high (Opus 5.5, xhigh where Fable is not available).
@@ -501,7 +555,7 @@ where Fable is not available); the rest, Opus 5.5, medium.
 |---|---|---|---|
 | 0 | worktree | Opus 5.5, low | done 2026-12-10 |
 | A | version in the file | Opus 5.5, high | done 2026-12-10 |
-| B | open report | Opus 5.5, xhigh | not started |
+| B | open report | Opus 5.5, xhigh | done 2026-12-10 |
 | C | dot for a loss | Fable 5.2, high | not started |
 | D | saved games | Opus 5.5, high | not started |
 | E | backup store | Opus 5.5, xhigh | not started |

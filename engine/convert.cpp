@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "convert.h"
 
+#include "shapelogic/app/open_report.h"
 #include "shapelogic/app/shape_tools.h"
 #include "shapelogic/base/system.h"
 #include "shapelogic/base/thread_pool.h"
@@ -289,6 +290,47 @@ const Names<app::ChangeOrigin>& changeOriginNames() {
                              {"importedPaused", O::ImportedPaused},
                              {"rescued", O::Rescued},
                              {"rescuedUnknown", O::RescuedUnknown}};
+  return n;
+}
+
+const Names<io::FileOrigin>& fileOriginNames() {
+  using O = io::FileOrigin;
+  static const Names<O> n = {{"current", O::Current},
+                             {"newer", O::Newer},
+                             {"olderShapeLogic", O::OlderShapeLogic},
+                             {"burrTools", O::BurrTools}};
+  return n;
+}
+
+const Names<io::RepairKind>& repairKindNames() {
+  using K = io::RepairKind;
+  static const Names<K> n = {{"problemUids", K::ProblemUids},
+                             {"shapeUids", K::ShapeUids},
+                             {"slideColorStarts", K::SlideColorStarts},
+                             {"shapeStarts", K::ShapeStarts},
+                             {"shapeMarksDropped", K::ShapeMarksDropped},
+                             {"picturesDropped", K::PicturesDropped},
+                             {"trayOffGrid", K::TrayOffGrid},
+                             {"stackingBoard", K::StackingBoard},
+                             {"secondsOnly", K::SecondsOnly},
+                             {"slideTimesPadded", K::SlideTimesPadded},
+                             {"pendingDropped", K::PendingDropped},
+                             {"gameDropped", K::GameDropped},
+                             {"otherTiltsDropped", K::OtherTiltsDropped},
+                             {"shapeRefsCleared", K::ShapeRefsCleared},
+                             {"unknownDropped", K::UnknownDropped},
+                             {"trayRefit", K::TrayRefit},
+                             {"trayDropped", K::TrayDropped},
+                             {"boardsMoved", K::BoardsMoved},
+                             {"slideMarksLost", K::SlideMarksLost},
+                             {"otherTiltsCleared", K::OtherTiltsCleared}};
+  return n;
+}
+
+const Names<io::RepairClass>& repairClassNames() {
+  using C = io::RepairClass;
+  static const Names<C> n = {
+      {"cleanup", C::Cleanup}, {"loss", C::Loss}, {"conversion", C::Conversion}};
   return n;
 }
 
@@ -730,7 +772,25 @@ Json snapshot(const State& s) {
   }
   j["rodSets"] = std::move(rodSets);
   j["tray"] = trayJson(d);
+  // the open report: what opening the file found and repaired (none for a
+  // document no file was read for), and whether the front end saves it now
+  const io::LoadReport& opened = d.openReport();
+  j["origin"] = nameOf(fileOriginNames(), opened.origin);
+  j["fileVersion"] = opened.version.empty() ? Json(nullptr) : Json(opened.version);
+  j["repairs"] = repairsJson(opened);
+  j["saveOnOpen"] = d.saveOnOpen();
   return j;
+}
+
+Json repairsJson(const io::LoadReport& report) {
+  Json out = Json::array();
+  for (const io::Repair& r : report.repairs) {
+    out.push_back(Json{{"kind", nameOf(repairKindNames(), r.kind)},
+                       {"cls", nameOf(repairClassNames(), io::repairClass(r.kind))},
+                       {"count", r.count},
+                       {"text", app::repairText(r)}});
+  }
+  return out;
 }
 
 Json unsavedChangesJson(const app::UnsavedChanges& list, std::uint64_t revision) {

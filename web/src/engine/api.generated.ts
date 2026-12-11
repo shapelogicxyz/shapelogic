@@ -1315,6 +1315,84 @@ export type ChangeOrigin =
 export const CHANGE_ORIGIN_VALUES = ['opened', 'new', 'imported', 'converted', 'importedPaused', 'rescued', 'rescuedUnknown'] as const satisfies readonly ChangeOrigin[];
 
 /**
+ * Who wrote the file a document was opened from, by the version in it and what it holds (decision
+ * 0062): current, a release no newer than this one (its version is X.Y.Z), or a document no file
+ * was read for; newer, a later release (what this one does not know may be in it);
+ * olderShapeLogic, a ShapeLogic before 2.4 (version 1 or 2, with what only ShapeLogic writes);
+ * burrTools, BurrTools or a ShapeLogic before 2.1 that wrote what BurrTools writes.
+ */
+export type FileOrigin = 'current' | 'newer' | 'olderShapeLogic' | 'burrTools';
+/** FileOrigin's values, in the schema's order. */
+export const FILE_ORIGIN_VALUES = ['current', 'newer', 'olderShapeLogic', 'burrTools'] as const satisfies readonly FileOrigin[];
+
+/**
+ * What opening the file repaired (Repair): problems or shapes given the uid the file lacked; a
+ * sliding puzzle's starts held as cell colors (BurrTools' layout) made start marks; starts and
+ * goals on the shapes moved to their problems (an older layout); starts and goals on shapes no
+ * problem uses dropped; pictures missing from the file or broken taken off their shapes; a tilted
+ * tray on a grid other than Brick dropped; a stacking puzzle's missing board added; a solve time
+ * given in seconds alone kept in milliseconds; a paused sliding search's moves listed without
+ * times; a paused solve's waiting entries without an assembly dropped; a game played by hand
+ * longer than any game dropped; results at other tilts unreadable or given twice dropped; a
+ * problem's result or goal naming no shape cleared; data this version does not know dropped (a
+ * newer version's, counted by element or attribute); shapes fitted to the tray; a tray no shape
+ * fits dropped; sliding boards moved above the pieces; starts and goals of pieces moved past the
+ * 255th shape dropped; results at other tilts of a puzzle without a tray dropped.
+ */
+export type RepairKind =
+  | 'problemUids'
+  | 'shapeUids'
+  | 'slideColorStarts'
+  | 'shapeStarts'
+  | 'shapeMarksDropped'
+  | 'picturesDropped'
+  | 'trayOffGrid'
+  | 'stackingBoard'
+  | 'secondsOnly'
+  | 'slideTimesPadded'
+  | 'pendingDropped'
+  | 'gameDropped'
+  | 'otherTiltsDropped'
+  | 'shapeRefsCleared'
+  | 'unknownDropped'
+  | 'trayRefit'
+  | 'trayDropped'
+  | 'boardsMoved'
+  | 'slideMarksLost'
+  | 'otherTiltsCleared';
+/** RepairKind's values, in the schema's order. */
+export const REPAIR_KIND_VALUES = ['problemUids', 'shapeUids', 'slideColorStarts', 'shapeStarts', 'shapeMarksDropped', 'picturesDropped', 'trayOffGrid', 'stackingBoard', 'secondsOnly', 'slideTimesPadded', 'pendingDropped', 'gameDropped', 'otherTiltsDropped', 'shapeRefsCleared', 'unknownDropped', 'trayRefit', 'trayDropped', 'boardsMoved', 'slideMarksLost', 'otherTiltsCleared'] as const satisfies readonly RepairKind[];
+
+/**
+ * What a repair is: cleanup, the data was missing or broken and is now what the file should have
+ * held (nothing the user made is lost); loss, something the file holds is dropped, which a save
+ * removes from the file; conversion, BurrTools' layout written in ShapeLogic's.
+ */
+export type RepairClass = 'cleanup' | 'loss' | 'conversion';
+/** RepairClass's values, in the schema's order. */
+export const REPAIR_CLASS_VALUES = ['cleanup', 'loss', 'conversion'] as const satisfies readonly RepairClass[];
+
+/**
+ * One repair opening the file made (Document::openReport): the front end shows `text` and works
+ * nothing out.
+ */
+export interface Repair {
+  kind: RepairKind;
+  cls: RepairClass;
+  /**
+   * How many things it repaired (problems, shapes, boards, pieces of data); 1 for a repair that
+   * has no count.
+   * @minimum 1
+   */
+  count: number;
+  /**
+   * What was repaired, a line without a final period ("2 problems given a uid"); a loss ends
+   * saying a save removes it from the file.
+   */
+  text: string;
+}
+
+/**
  * One line of document.changes: the front end shows `subject`: `text` and works nothing out. The
  * ids are of the parts it is about that the document still has.
  */
@@ -1858,6 +1936,29 @@ export interface Snapshot {
    * something to tell.
    */
   notice?: string;
+  /**
+   * Who wrote the file the document was opened from; current for a document no file was read for
+   * (new, imported, converted).
+   */
+  origin: FileOrigin;
+  /**
+   * The file's version as written (cut to 32 bytes): the release that wrote it ("2.4.0"), or the
+   * format's mark alone ("1" or "2", as BurrTools and ShapeLogic before 2.4 wrote it); null for a
+   * document no file was read for.
+   */
+  fileVersion: string | null;
+  /**
+   * What opening the file repaired, in the order of RepairKind, one entry a kind; empty when
+   * nothing needed it. It stays the same until another file is opened: a save does not clear it.
+   */
+  repairs: Repair[];
+  /**
+   * The front end saves the document at once, through its usual save: a ShapeLogic file of this
+   * version or an older one whose repairs are all cleanups. False with no repairs, a loss or a
+   * conversion, a newer or BurrTools file, a document that is not the file's own (document.open's
+   * `as`, `dirty` or `base`; document.openBytes without a path; an import) and after a save.
+   */
+  saveOnOpen: boolean;
 }
 
 /**
@@ -3290,7 +3391,9 @@ export interface Methods {
    * Opens a .xmpuzzle file (gzip or plain XML; one that inflates to more than 256 MiB is refused
    * as parse_error); what this version does not model is kept. The document's path is the file
    * read, unless `as` says otherwise (a rescue copy, document.saveRescue, reopened with `dirty`
-   * and its `base`). The open document goes as with document.new.
+   * and its `base`). The open document goes as with document.new. Its snapshot says who wrote the
+   * file (`origin`, `fileVersion`), what opening it repaired (`repairs`) and whether the front end
+   * saves it at once (`saveOnOpen`: never with `as`, `dirty` or `base`).
    * (document.json)
    */
   'document.open': {
@@ -3321,7 +3424,8 @@ export interface Methods {
   /**
    * Opens a puzzle from its file's bytes (gzip or plain XML; gzip that inflates to more than 256
    * MiB is refused as parse_error), base64; the document has no path unless one is given. The open
-   * document goes as with document.new.
+   * document goes as with document.new, with the open report as document.open's (`saveOnOpen` only
+   * with a path).
    * (document.json)
    */
   'document.openBytes': {
