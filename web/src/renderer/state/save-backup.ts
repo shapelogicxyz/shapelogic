@@ -13,11 +13,15 @@
 // kept never stops or fails File ▸ Save or Save As: its words come back
 // with the save (the status line says so; the main process has logged
 // why), and a list that could not be asked leaves the record without one.
-// The cleanup save on open is the one write that waits for its backup: the
-// user did not ask for it, so the file is written only once its `before`
-// copy is kept (`backupFirst`), else not at all. DOM-free.
+// Two writes wait for their backup, the file written only once its
+// `before` copy is kept (`backupFirst`), else not at all: the cleanup save
+// on open (the user did not ask for it), and the first save over a
+// BurrTools or newer file (the snapshot's `firstSave`: the original is
+// what the user may want back), unless "Save without a backup?" was
+// answered Save Anyway (`withoutBackup`; shell/files.ts asks it before any
+// write or wait). DOM-free.
 
-import type { Repair, UnsavedChanges } from '../../engine/api.generated.ts';
+import type { FirstSave, Repair, UnsavedChanges } from '../../engine/api.generated.ts';
 import type { BackupChanges, BackupKept, SaveReason, SlApp } from '../../engine/app-bridge.ts';
 import type { EngineApi } from '../../engine/client-types.ts';
 
@@ -30,6 +34,12 @@ export interface SaveWhy {
    * the backup's record of what changed.
    */
   repairs?: readonly Repair[];
+  /**
+   * Save Anyway to "Save without a backup?": the first save over a
+   * BurrTools or newer file is made though the file as it is could not be
+   * backed up first (backupFirst then does not hold it back).
+   */
+  withoutBackup?: boolean;
 }
 
 /** What a save's backups need of the main process (window.slApp's). */
@@ -52,9 +62,15 @@ export interface BeforeSave {
   after: (written: string) => Promise<string | null>;
 }
 
-/** Whether a write may be made only once the file as it is was backed up: the cleanup save on open. */
-export function backupFirst(why: SaveWhy): boolean {
-  return why.reason === 'fixOnOpen';
+/**
+ * Whether a write may be made only once the file as it is was backed up:
+ * the cleanup save on open, and the first save over a BurrTools or newer
+ * file (`firstSave`: the snapshot's, for a save that writes the document's
+ * own file; null for any other) unless Save Anyway was answered to "Save
+ * without a backup?".
+ */
+export function backupFirst(why: SaveWhy, firstSave: FirstSave | null): boolean {
+  return why.reason === 'fixOnOpen' || (firstSave !== null && why.withoutBackup !== true);
 }
 
 /** Why a cleanup save on open was not made: no backup of the file as it was could be kept first. */

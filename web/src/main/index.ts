@@ -471,7 +471,17 @@ const query: Record<string, string> = {
   ...(env.longSearchAfter !== undefined ? { longSearchAfter: env.longSearchAfter } : {}),
 };
 
-function send(w: WindowState, command: AppCommand): void {
+function send(w: WindowState, given: AppCommand): void {
+  // a save backup is never a document's own file: opened as a file (Open
+  // Recent, the system, the command line), it opens as an untitled copy,
+  // as Manage Save Files' Open as Copy (save-backups.ts)
+  let command = given;
+  if (given.cmd === 'openPath') {
+    const copy = backups.copyOf(given.path);
+    if (copy !== null) {
+      command = { cmd: 'openCopy', path: given.path, ...copy };
+    }
+  }
   if (!w.win.isDestroyed() && !w.win.webContents.isDestroyed()) {
     if (command.cmd === 'openPath' || command.cmd === 'openCopy') {
       // a file the menus or the system opened with the app, or a save

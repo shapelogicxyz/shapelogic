@@ -394,6 +394,17 @@ export interface BackupCopy {
   record: BackupRecord | null;
 }
 
+/**
+ * A save backup opened as a file (File ▸ Open, the system, a drop, Open
+ * Recent): it is never a document's own file, so it opens as an untitled
+ * copy named after the file it is a backup of ('' when not known) and the
+ * backup's time (null when not known), as Open as Copy's.
+ */
+export interface BackupAt {
+  name: string;
+  time: number | null;
+}
+
 /** How a save backup's keep ended: the backup's id, null when none was needed (the same bytes, or no file), or why not. */
 export type BackupKept = { ok: true; kept: string | null } | { ok: false; error: string };
 
@@ -922,6 +933,7 @@ export interface AppChannels {
   };
   'sl:backup-record': { kind: 'invoke'; args: [id: string]; result: BackupRecord | null };
   'sl:backup-open-copy': { kind: 'invoke'; args: [id: string]; result: boolean };
+  'sl:backup-at': { kind: 'invoke'; args: [path: string]; result: BackupAt | null };
   // the log manager and the diagnostics
   'sl:log-page': { kind: 'invoke'; args: [query: LogQuery]; result: LogPage | null };
   'sl:log-clear': { kind: 'invoke'; args: []; result: null };
@@ -1008,6 +1020,7 @@ export const APP_CHANNELS = {
   'sl:backup-delete-file': 'invoke',
   'sl:backup-record': 'invoke',
   'sl:backup-open-copy': 'invoke',
+  'sl:backup-at': 'invoke',
   'sl:log-page': 'invoke',
   'sl:log-clear': 'invoke',
   'sl:log-closed': 'invoke',
@@ -1184,6 +1197,13 @@ export interface SlApp {
    * not there, or where there are no backups (the demo).
    */
   openBackupCopy(id: string): Promise<boolean>;
+  /**
+   * Whether a file the window was handed is a save backup, which opens only
+   * as an untitled copy (never as its own file: the main process refuses
+   * that): the copy's name and time; null when it is not one, or where
+   * there are no backups (the demo).
+   */
+  saveBackupAt(path: string): Promise<BackupAt | null>;
   /** A page of the app's log, newest first; null where there is none (the demo). */
   logPage(query: LogQuery): Promise<LogPage | null>;
   /** Deletes the app's log (the current file and the compressed one). */

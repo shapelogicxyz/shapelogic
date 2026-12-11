@@ -7,12 +7,16 @@
 // bytes again makes none; the list, a backup read, deleted, a file's
 // deleted; the start's sweep at 90 days (89 kept), a broken record listed
 // and swept by its file's time, and what is not a backup left alone; no id
-// reaching outside the folder, and no call writing into it; and the IPC
+// reaching outside the folder, and no call writing into it, a backup never a
+// document's own file (opened by its path it is refused, and named for its
+// untitled copy) nor backed up itself; the same-bytes rule reading the
+// newest backup's bytes, not trusting its record; and the IPC
 // group (src/main/ipc/backups.ts): a path the window may not save to is
 // refused (not handed it, another window's, its own read-only), what
 // changed is kept as far as it is well formed, a failure is logged; a
-// backup's record for the details grants nothing, and Open as Copy has main
-// open a window with the backup's file named by main from the id.
+// backup's record for the details grants nothing, Open as Copy has main
+// open a window with the backup's file named by main from the id, and a
+// backup handed to the window as a file to open is told as one.
 
 import { createHash } from 'node:crypto';
 import {
@@ -177,6 +181,32 @@ describe('the save backups', () => {
     // other bytes: a backup
     writeFileSync(p, 'other');
     expect(await store.keep(p, 'save', CHANGES, T0 + 4000)).not.toBeNull();
+  });
+
+  it('compare with the newest backup’s own bytes, so a backup changed since never stands for a state it lost', async () => {
+    const store = new SaveBackups(data, '2.4.0');
+    const p = puzzle('Tampered.xmpuzzle', 'the state');
+    const first = (await store.keep(p, 'save', CHANGES, T0)) ?? '';
+    const d = join(store.root, store.folderOf(p));
+    const backup = join(store.root, `${first}.xmpuzzle`);
+    // the backup changed after its record was written (its record still names the state)
+    writeFileSync(backup, 'changed since');
+    const record = JSON.parse(readFileSync(join(store.root, `${first}.json`), 'utf8')) as {
+      sha256: string;
+    };
+    expect(record.sha256).toBe(sha('the state'));
+    // the file as it is now is no backup's bytes: the `before` copy is kept
+    const before = await store.keepBefore(p, T0 + 1000);
+    expect(before).not.toBeNull();
+    expect(readFileSync(join(store.root, `${before ?? ''}.xmpuzzle`), 'utf8')).toBe('the state');
+    // and, the newest changed again, a save of the same state is kept as well
+    writeFileSync(join(store.root, `${before ?? ''}.xmpuzzle`), 'changed again');
+    const again = await store.keep(p, 'save', CHANGES, T0 + 2000);
+    expect(again).not.toBeNull();
+    expect(readFileSync(join(store.root, `${again ?? ''}.xmpuzzle`), 'utf8')).toBe('the state');
+    // the newest whole: the same bytes make none
+    expect(await store.keep(p, 'save', CHANGES, T0 + 3000)).toBeNull();
+    expect(readdirSync(d).filter((n) => n.endsWith('.xmpuzzle'))).toHaveLength(3);
   });
 
   it('fail a keep whose file is not there, and keep nothing then', async () => {
@@ -410,6 +440,41 @@ describe('the save backups', () => {
     expect(store.writeRefusal('document.save', { path: p })).toBeNull();
     expect(store.writeRefusal('document.save', {})).toBeNull();
     expect(store.writeRefusal('document.get', { path: inside })).toBeNull();
+    // a backup is never a document's own file: opened by its own path (no
+    // `as`), a Save would write it; as an untitled copy (`as` null) it may
+    for (const params of [{ path: inside }, { path: inside, as: undefined }]) {
+      expect(store.writeRefusal('document.open', params)).toMatch(
+        /^20261210T153012Z-1\.xmpuzzle is a save backup: it opens only as a copy/,
+      );
+    }
+    expect(store.writeRefusal('document.open', { path: inside, as: null })).toBeNull();
+    expect(store.writeRefusal('document.open', { path: p })).toBeNull();
+  });
+
+  it('never keep a backup of a backup, and name a backup opened as a file for its untitled copy', async () => {
+    const store = new SaveBackups(data, '2.4.0');
+    const p = puzzle('Named.xmpuzzle', 'n');
+    const id = (await store.keepBefore(p, T0)) ?? '';
+    const inside = join(store.root, `${id}.xmpuzzle`);
+    const listed = await store.list();
+    await expect(store.keepBefore(inside, T0 + 1000)).rejects.toThrow(
+      /is a save backup: no backup is kept of a backup/,
+    );
+    await expect(store.keep(inside, 'save', CHANGES, T0 + 1000)).rejects.toThrow(
+      /is a save backup/,
+    );
+    // nothing made for it: no folder of its own, its bytes and record as they were
+    expect(await store.list()).toEqual(listed);
+    expect(readFileSync(inside, 'utf8')).toBe('n');
+    // its copy's name: the file it is a backup of, the backup's time (its record's)
+    expect(store.copyOf(inside)).toEqual({ name: 'Named.xmpuzzle', time: T0 });
+    expect(store.copyOf(p)).toBeNull();
+    // the record unreadable: the time its name says (to the second); the file's record gone: no name
+    writeFileSync(join(store.root, `${id}.json`), '{not json');
+    rmSync(join(store.root, store.folderOf(p), 'file.json'));
+    expect(store.copyOf(inside)).toEqual({ name: '', time: Date.UTC(2026, 11, 10, 15, 30, 12) });
+    // anything else in the folder: a copy too, with nothing known
+    expect(store.copyOf(join(store.root, 'mine.xmpuzzle'))).toEqual({ name: '', time: null });
   });
 });
 
@@ -600,5 +665,22 @@ describe('the save backups’ IPC', () => {
     expect(await invoke('sl:backup-open-copy', one, '../x')).toBe(false);
     expect(await invoke('sl:backup-open-copy', one, null)).toBe(false);
     expect(opened).toHaveLength(1);
+  });
+
+  it('tell a backup handed to the window as a file to open, which opens as an untitled copy', async () => {
+    const store = new SaveBackups(data, '2.4.0');
+    const { invoke, paths } = ipc(store);
+    const one = { id: 1 };
+    const p = puzzle('At.xmpuzzle', 'a');
+    const id = (await store.keep(p, 'save', CHANGES, T0)) ?? '';
+    const inside = join(store.root, `${id}.xmpuzzle`);
+    // not handed to the window (no dialog, drop or command gave it): nothing said
+    expect(await invoke('sl:backup-at', one, inside)).toBeNull();
+    paths.grant(one, inside);
+    paths.grant(one, p);
+    expect(await invoke('sl:backup-at', one, inside)).toEqual({ name: 'At.xmpuzzle', time: T0 });
+    // a file of the user's own: not a backup
+    expect(await invoke('sl:backup-at', one, p)).toBeNull();
+    expect(await invoke('sl:backup-at', one, 7)).toBeNull();
   });
 });

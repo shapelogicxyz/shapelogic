@@ -17,7 +17,11 @@
 // next save and of a solve only while it goes on (`dropEnded`). Each write
 // of the file is backed up around it (Store.save, state/save-backup.ts:
 // FILE-REPAIRS-AND-BACKUPS-PLAN's save backups); one not kept fails nothing,
-// and the flash says so once until one is kept again. A file opened by its
+// and the flash says so, at each save where it fails. The first save over a
+// BurrTools or newer file is made only once the file as it is was backed up
+// first (`keepOriginal`), else after "Save without a backup?" (Save Anyway,
+// Cancel the default) says why. A save backup opened as a file opens as an
+// untitled copy (never as its own file). A file opened by its
 // path whose repairs are all cleanups (the engine's `saveOnOpen`) is saved
 // at once, its original backed up first (`fixOnOpen`; not where another
 // window owns it); a failed one keeps the repairs unsaved (the mark, the
@@ -79,6 +83,7 @@ import type { Store } from '../state/store.ts';
 import type { Repair, SavedSolve } from '../../engine/api.generated.ts';
 import type { FileSaved } from '../solver/autosave.ts';
 import type { SaveWhy } from '../state/save-backup.ts';
+import { saveWhyOf } from '../state/save-backup.ts';
 import { SAVED_FLASH_MS } from '../solver/autosave.ts';
 import { problemSubject, savedLines } from '../solver/save-text.ts';
 import type { CloseWait } from '../solver/close-wait.ts';
@@ -105,6 +110,7 @@ import {
   fixedText,
   newerSaveText,
   newerText,
+  noBackupSaveText,
   notFixedText,
 } from './open-text.ts';
 import { dropTip, LIST_WAIT_MS } from './changes-text.ts';
@@ -235,10 +241,12 @@ export class Files {
    */
   private fixing: Promise<void> | null = null;
   /**
-   * A save's backup was not kept and the status line said so: later ones
-   * are logged by the main process alone, until a backup is kept again.
+   * The document (its generation) whose first save over a BurrTools or
+   * newer file was answered Save Anyway to "Save without a backup?"
+   * (`keepOriginal`: the file as it is could not be backed up first): its
+   * write is made without that copy (SaveWhy's `withoutBackup`); null: none.
    */
-  private backupFailTold = false;
+  private withoutBackup: number | null = null;
   /**
    * The document (its generation) whose first save was answered (Save
    * Anyway, Save): asked once, even when that save then fails; a save that
@@ -564,9 +572,15 @@ export class Files {
     }
     if (snap.path !== null && !this.readOnly) {
       const a = await this.askFirstSave();
-      return a === null ? null : a === 'saveAs' ? this.chooseSavePath() : undefined;
+      if (a === null) {
+        return null;
+      }
+      if (a === 'save') {
+        return (await this.keepOriginal(undefined)) ? undefined : null;
+      }
     }
-    return this.chooseSavePath();
+    const path = await this.chooseSavePath();
+    return path !== null && (await this.keepOriginal(path)) ? path : null;
   }
 
   /**
@@ -633,6 +647,60 @@ export class Files {
       return 'save';
     }
     return k === 'saveAs' ? 'saveAs' : null;
+  }
+
+  /**
+   * Before the first save over a BurrTools or newer file (the snapshot's
+   * `firstSave`, a save that writes the document's own file: `target`
+   * undefined or its path), the file as it is kept first as a `before`
+   * backup, as the cleanup save on open's is (Store.save refuses the write
+   * without it); when it cannot be kept, "Save without a backup?" asks,
+   * saying why (Save Anyway, Cancel the default), before any write or wait.
+   * True to save (kept, nothing to keep, or Save Anyway: `withoutBackup`),
+   * false on Cancel or when another document took this one's place.
+   */
+  private async keepOriginal(target: string | undefined): Promise<boolean> {
+    const snap = this.store.snapshot;
+    const generation = this.store.generation;
+    const file = snap?.path ?? null;
+    if (
+      snap?.firstSave == null ||
+      file === null ||
+      this.readOnly ||
+      (target !== undefined && target !== file)
+    ) {
+      return true;
+    }
+    let failure: string;
+    try {
+      const kept = await this.app.keepBeforeSave(file);
+      if (kept?.ok === true) {
+        this.withoutBackup = null;
+        return generation === this.store.generation;
+      }
+      failure = kept === null ? 'no backups are kept here' : kept.error;
+    } catch (e) {
+      failure = e instanceof Error ? e.message : String(e);
+    }
+    const k = await askChoice(
+      'noBackup',
+      'Save without a backup?',
+      noBackupSaveText(this.name, failure),
+      [
+        { key: 'cancel', label: 'Cancel', default: true },
+        {
+          key: 'save',
+          label: 'Save Anyway',
+          kind: 'danger',
+          tip: 'Save over the file with no copy of it as it is now',
+        },
+      ],
+    );
+    if (k !== 'save' || generation !== this.store.generation) {
+      return false;
+    }
+    this.withoutBackup = generation;
+    return true;
   }
 
   /**
@@ -942,6 +1010,13 @@ export class Files {
       }
       // (two files opened at once: the second waits for the first's cleanup save)
       await this.fixing;
+      // a save backup is never a document's own file (main/save-backups.ts):
+      // it opens as an untitled copy, as Manage Save Files' Open as Copy
+      const backup = await this.app.saveBackupAt(path).catch(() => null);
+      if (backup !== null) {
+        await this.copyOpened(path, backup.name, backup.time);
+        return;
+      }
       await this.store.openPath(path);
       const opened = this.store.snapshot;
       const generation = this.store.generation;
@@ -1031,7 +1106,7 @@ export class Files {
     if (a === 'saveAs') {
       return this.saveAs();
     }
-    return a === 'save' && this.saveTo(undefined);
+    return a === 'save' && (await this.keepOriginal(undefined)) && this.saveTo(undefined);
   }
 
   /** File ▸ Save As; true when the puzzle was saved. */
@@ -1040,7 +1115,8 @@ export class Files {
       return false;
     }
     const path = await this.chooseSavePath();
-    return path !== null && this.saveTo(path);
+    // (the file's own path chosen: written over as Save would)
+    return path !== null && (await this.keepOriginal(path)) && this.saveTo(path);
   }
 
   /** Save As's file, chosen; null when canceled. */
@@ -1069,16 +1145,24 @@ export class Files {
    * placements or other tilts are tried; a solve's run never keeps a save
    * out. The file is backed up around the write (Store.save; `why`: by
    * default Save, or Save As with a path; the cleanup save on open passes
-   * `fixOnOpen` and the open report's repairs); a backup not kept fails
-   * nothing, and the flash says so once (`backupFailTold`).
+   * `fixOnOpen` and the open report's repairs; Save Anyway to "Save
+   * without a backup?" adds `withoutBackup`); a backup not kept fails
+   * nothing (but the first save over a BurrTools or newer file, which
+   * Store.save refuses without its `before` copy unless `withoutBackup`),
+   * and the flash says so at each save where it fails.
    */
   private async write(path: string | undefined, why?: SaveWhy): Promise<SaveEnd> {
     if (this.store.solving && !this.solver.runsUnderWay()) {
       return { saved: false, failure: SAVE_WHILE_SOLVING };
     }
+    // (Save Anyway answered for this document: its first save goes without the original kept)
+    const given: SaveWhy | undefined =
+      this.withoutBackup === this.store.generation && why?.reason !== 'fixOnOpen'
+        ? { ...(why ?? saveWhyOf(path)), withoutBackup: true }
+        : why;
     let saved: FileSaved | null;
     try {
-      saved = await this.solver.saveFile(path, why);
+      saved = await this.solver.saveFile(path, given);
     } catch (e) {
       if (e instanceof EngineError && e.errc === 'invalid_state') {
         // an analysis or a try began between the check and the call
@@ -1114,13 +1198,11 @@ export class Files {
         : lines.length === 0
           ? `Saved ${baseName(saved.path)}`
           : lines.join(' ');
-    // a backup not kept: said once (the main process logs each), until one is kept again
-    const unkept = saved.backup !== null && !this.backupFailTold ? saved.backup : null;
-    this.backupFailTold = saved.backup !== null;
-    if (unkept === null) {
+    // a backup not kept: said at each save where it fails (the main process logs each)
+    if (saved.backup === null) {
       flash(said, SAVED_FLASH_MS);
     } else {
-      flash(`${said.replace(/\.?$/, '.')} ${unkept}`, 2 * SAVED_FLASH_MS);
+      flash(`${said.replace(/\.?$/, '.')} ${saved.backup}`, 2 * SAVED_FLASH_MS);
     }
     this.sayBehind(lines);
     // (a run that ended while the save was made)
@@ -1380,6 +1462,16 @@ export class Files {
     if (!this.ready() || !(await this.confirmDiscard('open another puzzle'))) {
       return;
     }
+    await this.copyOpened(file, name, time);
+  }
+
+  /**
+   * A save backup's file opened as a new, untitled document named after its
+   * file and time (`copyName`), with nothing unsaved: an `openCopy` command,
+   * and a backup opened as a file (`load`: File ▸ Open, a drop, Open Recent,
+   * the system), which is never a document's own file.
+   */
+  private async copyOpened(file: string, name: string, time: number | null): Promise<void> {
     const shown = copyName(name, time);
     try {
       await this.store.openUntitledCopy(file, shown);

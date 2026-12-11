@@ -378,6 +378,17 @@ cairo examples now read `olderShapeLogic` and are saved on open (their
 uids); `files.e2e.ts`' sweep, the one spec that opened `SWEEP` originals
 in place, opens copies in its folder. Tests: `test_puzzle_file.cpp` (each
 grid's mark, the two fixtures' origin).
+**Audit fix (stage I, finding 8):** `"0"`, `"0.0.0"` and `"2abc"` are read
+as decision 0062 has them. A build without a tag says 0.0.0 (no file
+newer, "2" written): the release workflow never ships one (a tag run builds
+with `SHAPELOGIC_VERSION` from its tag, which must be vX.Y or vX.Y.Z; a
+branch run is not published; `just release` takes the version given), but
+nothing refused to pack one, so `tools/dist.ts` does now
+(`packageVersionProblem`: "the version is 0.0.0: no vX.Y tag was found
+(fetch the tags, or set SHAPELOGIC_VERSION=vX.Y)"), for `just app-dist`
+and the workflow's `npm run dist` alike; no CI file changed, and the
+release preset still builds without a tag (the tests run on it). Tests:
+`dist.test.ts`.
 
 ### Stage B: the open report (core and engine)
 
@@ -631,6 +642,28 @@ Tests: `tests/unit/save-backups.test.ts` (store and IPC, 14),
 `files.e2e.ts` (a Save keeps `before` + `save`, the same bytes none, Save
 As its own) and `solve-save.e2e.ts` (a Save As beside a sliding search).
 
+**Audit fix (stage I, finding 2):** a save backup opened by its own path
+was written over in place (its cleanup save on open, then any Save), and a
+second backups folder made for the backup itself. A file in the backups'
+folder is never a document's own file now: `writeRefusal` refuses a
+`document.open` whose `path` is there unless `as` is given (null, an
+untitled copy; another file, Restore); main's `send` turns an `openPath`
+of such a file (Open Recent, the system's open-file, the command line, a
+second start) into `openCopy`, and `Files.load` (File ▸ Open and a drop
+too) asks `saveBackupAt` (`sl:backup-at`: `SaveBackups.copyOf`, the copy's
+name and time) and opens it as Open as Copy does; `sl:claim-path` answers
+read-only for it and claims nothing, `sl:recent-add` skips it, and
+`keepBefore`/`keep` refuse it (no backup of a backup). The same-bytes rule
+reads the newest backup's own bytes, no longer its record's `sha256`, so a
+backup changed since its record cannot make a later state of the file be
+skipped. Tests: `save-backups.test.ts` (the open without `as` refused, with
+`as` null allowed; `copyOf`; no backup of a backup; the rule with a
+tampered backup; `sl:backup-at` only for a file handed to the window),
+`security.test.ts` (the claim, the recent list), `save-files.e2e.ts` (the
+audit's scenario: a `before` backup opened by the system and by File ▸
+Open is an untitled copy, its bytes and record as they were, no second
+folder, not in Open Recent, the engine's own open of it refused).
+
 ### Stage F: the cleanup save on open (renderer)
 
 **Agent:** Opus 5.5, xhigh.
@@ -727,6 +760,13 @@ suite (`document_files`), `store.test.ts`, and `open-repairs.e2e.ts` (the
 audit's spec: a Save and a BurrTools file the system opens in the same
 turn, of 20000, 2000 and 200 shapes, which fail without the revision).
 
+**Audit fix (stage I, finding 8):** `fixturePath` (`e2e/app.ts`) refuses
+any path inside the repository's `tests/data` or `site/public`, as given
+and with links followed, not only a name beginning `..`. No spec passed
+one (each that needs an original copies it first); the specs that pass full
+paths or subfolders (keymap, rebuild, merge, merge-audit-b, and those this
+batch ran) pass.
+
 ### Stage G: newer files and BurrTools files (renderer)
 
 **Agent:** Opus 5.5, medium.
@@ -793,6 +833,31 @@ newer file asks too, and one written by a build without a release. Tests:
 `open-repairs.e2e.ts` (a converted BurrTools file's Save asks; a rescued
 one asks, its base carrying the question, and one whose base is past
 1 MiB, its record carrying it).
+
+**Audit fix (stage I, finding 4):** the BurrTools note said the original
+is kept, but a save whose `before` copy failed wrote over it all the same
+(said once a session, so a second file not at all). The first save over a
+BurrTools or newer file (the snapshot's `firstSave`, a save that writes
+the document's own file: Save, a close's Save, Save As onto the file
+itself) now needs its `before` copy, as the cleanup save on open does:
+`Files.keepOriginal` keeps it after `askFirstSave`, before any write or
+wait (`save`, `saveAs`, `closeSaveTarget`); when it cannot be kept, "Save
+without a backup?" (`#noBackup`, `noBackupSaveText`: why the backup failed;
+Save Anyway red, Cancel the default) asks, at each such save, and Save
+Anyway gives that document's write SaveWhy's `withoutBackup`. `Store.save`
+holds the rule itself (`backupFirst(why, firstSave)`: "Not saved: no
+backup of the file could be kept first (…)" unless `withoutBackup`). A
+backup not kept is said after "Saved …" at each save where it fails
+(`backupFailTold`, once until one was kept, is gone: the question covers
+the original, but a later save's lost copy is worth a word too).
+`BURRTOOLS_SAVE_TEXT` says "kept for 90 days". Tests: `store.test.ts`
+(Save and Save As onto the file refused without the copy, Save As
+elsewhere written, Save Anyway written with its words, a kept original
+written), `open-text.test.ts`, `open-repairs.e2e.ts` (the audit's
+scenario: the backups' folder a file; the note's Save asks, Cancel writes
+nothing, the next Save asks again and Save Anyway writes, saying no backup
+was kept; a later save says it again; a second BurrTools file is asked
+again).
 
 ### Stage H: Manage Save Files (renderer)
 

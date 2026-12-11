@@ -16,7 +16,10 @@
 // too, its record carrying the question when it has no comparison, and one
 // converted to another grid); Save As to another path asks nothing; a
 // close's Save asks before it writes. A Save with a file the system opens
-// right behind it never writes that file (the audit's finding 3). Every
+// right behind it never writes that file (the audit's finding 3). With no
+// backup to be had (the backups' folder cannot be written), the first save
+// over a BurrTools file asks "Save without a backup?" at each Save until
+// one writes it, and every save says its backup was not kept (finding 4). Every
 // file is a copy in the test's own folder, from tests/data's originals
 // (helpers/saved-fixtures.ts's ORIGINALS: the run's saved copies have
 // nothing to repair) or written here.
@@ -36,6 +39,7 @@ import {
   command,
   docOf,
   ENGINE,
+  engineCall,
   killForOffer,
   launch,
   menu,
@@ -442,7 +446,7 @@ test('a BurrTools file’s first save says it is rewritten, and a close’s Save
     expect((await docOf(page)).origin).toBe('burrTools');
     await menu(page, 'save');
     await expect(note).toHaveText(
-      /This file is from BurrTools \(or an early ShapeLogic\)\. Saving writes it in ShapeLogic’s format; BurrTools may not open it again\. The original is kept in View ▸ Manage Save Files\./,
+      /This file is from BurrTools \(or an early ShapeLogic\)\. Saving writes it in ShapeLogic’s format; BurrTools may not open it again\. The original is kept for 90 days in View ▸ Manage Save Files\./,
     );
     await expect(note.locator('[data-x]')).toHaveText(['Cancel', 'Save As…', 'Save']);
     await note.locator('[data-x="cancel"]').click();
@@ -646,3 +650,77 @@ for (const shapes of [20000, 2000, 200]) {
     }
   });
 }
+
+// the audit's finding 4: the backups' folder cannot be written (a file in
+// its place, as a full disk or a permission would). The BurrTools note's
+// Save does not write over the original silently: "Save without a backup?"
+// asks, saying why, Cancel its default; Cancel writes nothing, Save Anyway
+// writes. Asked again at each save that cannot keep the original (a second
+// file too), and each save says its backup was not kept.
+test('the first save over a BurrTools file that cannot keep its original asks first, at each save', async () => {
+  const dir = tmp();
+  const burr = copyOf(dir, 'CubeInCage.xmpuzzle');
+  const other = copyOf(dir, 'Bermuda.xmpuzzle');
+  const bytes = new Map([burr, other].map((f) => [f, readFileSync(f)]));
+  const a = await launch();
+  try {
+    const { page } = a;
+    const stage = page.locator('#stage');
+    const note = page.locator('#burrSave');
+    const ask = page.locator('#noBackup');
+    writeFileSync(join(a.userData, 'save-backups'), 'not a folder');
+    const notKept =
+      /No backup was kept of this save: ENOTDIR.*No backup was kept of the file as it was before: ENOTDIR/;
+
+    await openFile(page, burr);
+    await expect(stage).toHaveAttribute('data-dirty', '1');
+    await menu(page, 'save');
+    await note.locator('[data-x="save"]').click();
+    // asked, with why; Cancel the default: nothing written
+    await expect(ask).toContainText('Save without a backup?');
+    await expect(ask).toContainText(
+      '“CubeInCage.xmpuzzle” could not be backed up before it is saved over: ENOTDIR',
+    );
+    await expect(ask).toContainText(
+      'Save Anyway writes over it with no copy of the original kept; Cancel leaves the file as it is.',
+    );
+    await expect(ask.locator('[data-x]')).toHaveText(['Cancel', 'Save Anyway']);
+    await expect(ask.locator('[data-x="cancel"]')).toBeFocused();
+    await ask.locator('[data-x="cancel"]').click();
+    await expect(ask).toHaveCount(0);
+    await expect(stage).toHaveAttribute('data-dirty', '1');
+    expect(readFileSync(burr).equals(bytes.get(burr) ?? Buffer.alloc(0))).toBe(true);
+    // the next Save asks again (the note was answered); Save Anyway writes, saying no backup was kept
+    await clearStatus(page);
+    await menu(page, 'save');
+    await expect(note).toHaveCount(0);
+    await ask.locator('[data-x="save"]').click();
+    await expect(page.locator('#stText')).toHaveText(notKept);
+    await expect(page.locator('#stText')).toContainText('Saved CubeInCage.xmpuzzle.');
+    await expect(stage).toHaveAttribute('data-dirty', '0');
+    expect(readFileSync(burr).equals(bytes.get(burr) ?? Buffer.alloc(0))).toBe(false);
+    expect((await docOf(page)).firstSave).toBeNull();
+    // a later save of it asks nothing, and says again that no backup was kept
+    await engineCall(page, 'document.setNotes', { text: 'edited' });
+    await expect(stage).toHaveAttribute('data-dirty', '1');
+    await clearStatus(page);
+    await menu(page, 'save');
+    await expect(page.locator('#stText')).toHaveText(
+      /^Saved CubeInCage\.xmpuzzle\. No backup was kept of this save: ENOTDIR/,
+    );
+    await expect(ask).toHaveCount(0);
+
+    // a second BurrTools file: asked again, not once a session
+    await openFile(page, other);
+    await menu(page, 'save');
+    await note.locator('[data-x="save"]').click();
+    await expect(ask).toContainText('“Bermuda.xmpuzzle” could not be backed up');
+    await clearStatus(page);
+    await ask.locator('[data-x="save"]').click();
+    await expect(page.locator('#stText')).toHaveText(notKept);
+    expect(readFileSync(other).equals(bytes.get(other) ?? Buffer.alloc(0))).toBe(false);
+  } finally {
+    await a.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -67,18 +67,28 @@ original GUI decides (section 7).
   read-only (another window owns it) does not save it. A file opened with a
   loss (what the file holds removed: a picture refused, a tilt's results, a
   game, a waiting entry), a BurrTools file and a newer one are never saved
-  on open (the first two show the mark).
+  on open (the first two show the mark). A save backup opened by its path
+  (Open, Open Recent, a drop, the system) opens as an untitled copy, as
+  Manage Save Files' Open as Copy (never as its own file: never written
+  over, not in Open Recent).
 - **Newer and BurrTools files** (stage G): a newer file opens with a message
   box, "Made with ShapeLogic 9.0.0, newer than this version (2.4.0). What
   this version does not know may be dropped when you save it" (": 3 pieces
   of data." when the open dropped some). Its first save over the file asks
   (`#newerSave`: Save Anyway, Save As… the default, Cancel); a BurrTools
   file's says "This file is from BurrTools (or an early ShapeLogic). Saving
-  writes it in ShapeLogic's format; …" (`#burrSave`: Save the default, Save
-  As…, Cancel). As the engine says (the snapshot's `firstSave`): a rescue
-  copy of either file asks too, and so does either file converted to
-  another grid. Asked once per document, by Save and a close's Save (before
-  any wait), never by Save As.
+  writes it in ShapeLogic's format; … The original is kept for 90 days in
+  View ▸ Manage Save Files." (`#burrSave`: Save the default, Save As…,
+  Cancel). As the engine says (the snapshot's `firstSave`): a rescue copy
+  of either file asks too, and so does either file converted to another
+  grid. Asked once per document, by Save and a close's Save (before any
+  wait), never by Save As. That first save over the file (Save, a close's
+  Save, Save As onto the file itself) keeps the original first; when it
+  cannot (the backups' folder full or not writable), **Save without a
+  backup?** (`#noBackup`) asks, at each such save, saying why ("“Bob.xmpuzzle”
+  could not be backed up before it is saved over: …"; Save Anyway red,
+  Cancel the default); Cancel writes nothing. Any save whose backup is not
+  kept says so after "Saved …", at each save.
 - **View ▸ Manage Save Files…** (stage H; under Manage Cache and Autosave
   Files, no key, not in the demo): the dialog `#saveFiles` ("Save files",
   wide) over the save backups (main/save-backups.ts): the total above the

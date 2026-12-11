@@ -3,10 +3,10 @@
 // window.slApp's store, recent files and updates (a group of
 // ../app-ipc.ts, cleanup item 13.4): the stored settings and layouts (a
 // change of the settings in one window reaches the others, decision
-// 0036), Open Recent's list (only a file the window was handed), the app's
-// platform and version, and the update check (updates.ts), which asks
-// GitHub here, once at startup and when the menu asks; its Download opens
-// a fixed address, never one the renderer gives.
+// 0036), Open Recent's list (only a file the window was handed, never a
+// save backup), the app's platform and version, and the update check
+// (updates.ts), which asks GitHub here, once at startup and when the menu
+// asks; its Download opens a fixed address, never one the renderer gives.
 
 import { shell } from 'electron';
 import type { WebContents } from 'electron';
@@ -14,6 +14,7 @@ import { dirname } from 'node:path';
 
 import type { StoredState } from '../../engine/app-bridge.ts';
 import type { PathGrants } from '../path-grants.ts';
+import type { SaveBackups } from '../save-backups.ts';
 import { SYSTEM_URLS } from '../security.ts';
 import type { StateStore } from '../state-store.ts';
 import { checkForUpdate, parseVersion } from '../updates.ts';
@@ -26,6 +27,8 @@ export interface StoreIpc {
   store: StateStore;
   /** The files each window was handed (Open Recent takes only those). */
   paths: Pick<PathGrants<WebContents>, 'allows'>;
+  /** The save backups' folder: a file there is not listed (it opens only as a copy). */
+  backups: Pick<SaveBackups, 'holds'>;
   version: string;
   /** Whether the app is packaged: only a packaged app checks for updates at startup. */
   packaged: boolean;
@@ -106,7 +109,12 @@ export function installStoreIpc(r: Registrar, h: StoreIpc): void {
 
   // only a file the window was handed: Open Recent hands it back (path-grants.ts)
   r.on('sl:recent-add', (e, _win, path) => {
-    if (typeof path === 'string' && path !== '' && h.paths.allows(e.sender, path)) {
+    if (
+      typeof path === 'string' &&
+      path !== '' &&
+      h.paths.allows(e.sender, path) &&
+      !h.backups.holds(path)
+    ) {
       h.store.addRecent(path);
       h.store.setLastDir(dirname(path));
     }

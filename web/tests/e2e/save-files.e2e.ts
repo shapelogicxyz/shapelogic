@@ -7,9 +7,13 @@
 // the older backup as the file with the unsaved mark, the file untouched
 // until Save, which writes it and keeps a third; Delete and Delete All
 // Backups of This File ask first; a file that is gone lists in gray, cannot
-// be restored, and opens as a copy in a new, untitled window.
+// be restored, and opens as a copy in a new, untitled window. A backup
+// opened by its own path (the system, File ▸ Open) opens as an untitled
+// copy too: it is never written over, never backed up itself, never in Open
+// Recent, and the engine is never asked to open it as its own file (the
+// stage I audit's finding 2).
 
-import { copyFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -20,14 +24,17 @@ import {
   answerDialogs,
   appOf,
   BUILT,
+  command,
   docOf,
   ENGINE,
   engineCall,
   FIXTURES,
   launch,
   menu,
+  menuItem,
   nextWindow,
   openInEngine,
+  ORIGINALS,
   saveBackups,
   settled,
 } from './app.ts';
@@ -199,6 +206,67 @@ test('Delete asks and deletes; a file gone lists in gray and opens as a copy in 
     await expect(dlg.locator('.sf-empty')).toBeVisible();
     await expect(dlg.locator('.sf-total')).toHaveText('');
     expect(saveBackups(a.userData)).toEqual([]);
+  } finally {
+    await a.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a backup opened by its own path opens as an untitled copy: never written over, never backed up itself', async () => {
+  // an older file whose one repair is its shapes' uids: saved as it opens, its original kept first
+  const dir = mkdtempSync(join(tmpdir(), 'sl-e2e-savefiles-'));
+  const file = join(dir, 'EightByEight.xmpuzzle');
+  copyFileSync(join(ORIGINALS, 'tilted/EightByEight.xmpuzzle'), file);
+  const a = await launch();
+  const { page } = a;
+  const stage = page.locator('#stage');
+  try {
+    await command(page, { cmd: 'openPath', path: file });
+    await expect(page.locator('#stText')).toHaveText(
+      'Fixed and saved EightByEight.xmpuzzle: 6 shapes given a uid',
+    );
+    const [kept] = saveBackups(a.userData);
+    expect(kept?.backups.map((b) => b.record.reason)).toEqual(['before', 'fixOnOpen']);
+    const before = kept?.backups[0]?.file ?? '';
+    const bytes = readFileSync(before);
+    const record = readFileSync(before.replace(/\.xmpuzzle$/, '.json'));
+    const copyName = /^EightByEight \(backup \d{4}-\d\d-\d\d \d\d\.\d\d\)\.xmpuzzle$/;
+
+    /** The backup opened by `how`; it is then the window's untitled copy, nothing written. */
+    const opensAsCopy = async (how: () => Promise<void>): Promise<void> => {
+      const generation = await stage.getAttribute('data-generation');
+      await how();
+      await expect(stage).not.toHaveAttribute('data-generation', generation ?? '');
+      await expect(page.locator('#fname')).toHaveText(copyName);
+      await expect(stage).toHaveAttribute('data-dirty', '0');
+      await expect(page.locator('#stText')).toHaveText(
+        'Opened a copy of a save backup of EightByEight.xmpuzzle: Save As keeps it',
+      );
+      const shown = await docOf(page);
+      expect(shown.path).toBeNull();
+      expect(shown.saveOnOpen).toBe(false);
+    };
+    // by the system (macOS's open-file; the command line and Open Recent go the same way)
+    await opensAsCopy(() => command(page, { cmd: 'openPath', path: before }));
+    // by File ▸ Open
+    await opensAsCopy(async () => {
+      await answerDialogs(page, { open: before });
+      await menu(page, 'open');
+    });
+    // the engine is never asked to open it as its own file
+    await expect(engineCall(page, 'document.open', { path: before })).rejects.toThrow(
+      /is a save backup: it opens only as a copy/,
+    );
+    // its bytes and record as they were, no backups folder made for it, and not in Open Recent
+    expect(readFileSync(before).equals(bytes)).toBe(true);
+    expect(readFileSync(before.replace(/\.xmpuzzle$/, '.json')).equals(record)).toBe(true);
+    expect(readdirSync(join(a.userData, 'save-backups'))).toHaveLength(1);
+    expect(saveBackups(a.userData)[0]?.backups.map((b) => b.record.reason)).toEqual([
+      'before',
+      'fixOnOpen',
+    ]);
+    expect((await menuItem(page, 'recent.0'))?.label).toContain('EightByEight.xmpuzzle');
+    expect(await menuItem(page, 'recent.1')).toBeNull();
   } finally {
     await a.close();
     rmSync(dir, { recursive: true, force: true });

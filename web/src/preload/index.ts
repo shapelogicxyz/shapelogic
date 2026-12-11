@@ -292,6 +292,9 @@ const slApp: SlApp = {
   openBackupCopy(id) {
     return invoke('sl:backup-open-copy', id);
   },
+  saveBackupAt(path) {
+    return invoke('sl:backup-at', path);
+  },
   logPage(query) {
     return invoke('sl:log-page', query);
   },

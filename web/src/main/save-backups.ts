@@ -24,7 +24,9 @@
 // the app, over one never backed up: its original is kept); after it, the
 // file read back as written is kept with the reason and what changed,
 // unless its bytes are the newest backup's (a save that wrote the same
-// again makes none). The bytes are read from the disk here: nothing the
+// again makes none; compared with the newest backup's own bytes, never its
+// record's digest alone, so a backup changed since cannot stand for a state
+// it no longer holds). The bytes are read from the disk here: nothing the
 // renderer sends becomes a backup's bytes. They are written first and the
 // record after, each replacing whole (replace-file.ts), so a crash between
 // leaves a backup without its record: it lists with its file's time, and is
@@ -37,19 +39,25 @@
 // name that is not a backup's, a folder that is not 16 hex digits) is left
 // alone, and only plain files are deleted. A backup is deleted by its id
 // (`<folder>/<time>-<n>`), checked against those names before a path is
-// made of it, so no id reaches outside the folder. A call that would write
-// into the folder (a save, a rescue copy, a paused solve's export, a
-// document opened to stand for a file there) is refused before the engine
-// sees it (`writeRefusal`). The operations run one after another. Free of
+// made of it, so no id reaches outside the folder. A file in the folder is
+// never a document's own file: a call that would write into the folder (a
+// save, a rescue copy, a paused solve's export, a document opened to stand
+// for a file there, or opened by its own path there without `as`) is
+// refused before the engine sees it (`writeRefusal`); such a file opened as
+// a file (File ▸ Open, the system, a drop, Open Recent, the command line)
+// opens as an untitled copy (`copyOf`, the name and time of that copy), and
+// is never backed up itself. The operations run one after another. Free of
 // Electron (the folder is given), so the unit tests run it in a temporary
 // directory.
 
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { lstat, mkdir, readdir, readFile, rm, rmdir } from 'node:fs/promises';
-import { basename, join, sep } from 'node:path';
+import { basename, dirname, join, sep } from 'node:path';
 
 import { backupRecordOf } from '../engine/app-bridge.ts';
 import type {
+  BackupAt,
   BackupChanges,
   BackupCopy,
   BackupEntry,
@@ -88,6 +96,26 @@ export function stampOf(time: number): string {
   // 2026-12-10T15:30:12.345Z
   const iso = new Date(time).toISOString();
   return `${iso.slice(0, 19).replace(/[-:]/g, '')}Z`;
+}
+
+/** The time a backup's name says (stampOf's text read back), or null when it is not one. */
+function timeOfStamp(stamp: string): number | null {
+  const m = /^(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)Z$/.exec(stamp);
+  if (m === null) {
+    return null;
+  }
+  const [, y, mo, d, h, mi, se] = m.map(Number);
+  const t = Date.UTC(y ?? 0, (mo ?? 1) - 1, d ?? 1, h ?? 0, mi ?? 0, se ?? 0);
+  return Number.isFinite(t) ? t : null;
+}
+
+/** A small JSON file read at once (the main process's own, in the backups' folder), or undefined. */
+function jsonAtSync(path: string): unknown {
+  try {
+    return JSON.parse(readFileSync(path, 'utf8'));
+  } catch {
+    return undefined;
+  }
 }
 
 /** A backup's name without its ending, as its time and count (for the order). */
@@ -196,7 +224,8 @@ function changedLines(r: BackupRecord): { first: string | null; lines: number } 
 
 /**
  * The calls that write a file, and the parameter naming it (document.open's
- * `as` and document.openBytes' `path` are the file a save then writes).
+ * `as` and document.openBytes' `path` are the file a save then writes; a
+ * document.open without `as` stands for the file it opens, `path`).
  */
 const WRITES: Readonly<Record<string, string>> = {
   'document.save': 'path',
@@ -234,6 +263,9 @@ export class SaveBackups {
    * rejects when the file could not be read or the backup written.
    */
   keepBefore(path: string, now: number = Date.now()): Promise<string | null> {
+    if (this.holds(path)) {
+      return Promise.reject(this.ownFileError(path));
+    }
     return this.then(async () => {
       const bytes = await bytesIfThere(path);
       return bytes === null ? null : this.keepBytes(path, bytes, 'before', NO_CHANGES, now);
@@ -252,6 +284,9 @@ export class SaveBackups {
     changes: BackupChanges,
     now: number = Date.now(),
   ): Promise<string | null> {
+    if (this.holds(path)) {
+      return Promise.reject(this.ownFileError(path));
+    }
     return this.then(async () => {
       const bytes = new Uint8Array(await readFile(path));
       return this.keepBytes(path, bytes, reason, changes, now);
@@ -361,11 +396,43 @@ export class SaveBackups {
     if (k === undefined || typeof params !== 'object' || params === null) {
       return null;
     }
-    const p = (params as Record<string, unknown>)[k];
+    const given = params as Record<string, unknown>;
+    if (method === 'document.open' && given.as === undefined) {
+      // opened by its own path: a Save would write it
+      const opened = given.path;
+      return typeof opened === 'string' && this.holds(opened)
+        ? `${basename(opened)} is a save backup: it opens only as a copy, never as its own file`
+        : null;
+    }
+    const p = given[k];
     if (typeof p !== 'string' || !this.holds(p)) {
       return null;
     }
     return `${basename(p)} is a save backup: it is never written over (save the puzzle to its own file)`;
+  }
+
+  /**
+   * A path in the backups' folder opened as a file (File ▸ Open, the
+   * system, a drop, Open Recent, the command line), which opens as an
+   * untitled copy, as Open as Copy's: the name of the file it is a backup
+   * of ('' when not known) and the backup's time (its record's, else its
+   * name's; null when neither says), for the copy's name. Null for a path
+   * outside the folder. Read at once: the menus' commands are sent so.
+   */
+  copyOf(path: string): BackupAt | null {
+    if (!this.holds(path)) {
+      return null;
+    }
+    const dir = dirname(path);
+    const file = jsonAtSync(join(dir, FILE_RECORD)) as { name?: unknown } | null | undefined;
+    const m = BACKUP_NAME.exec(basename(path));
+    let time: number | null = null;
+    if (m !== null) {
+      const [, stamp = '', n = ''] = m;
+      time =
+        backupRecordOf(jsonAtSync(join(dir, `${stamp}-${n}.json`)))?.time ?? timeOfStamp(stamp);
+    }
+    return { name: typeof file?.name === 'string' ? file.name : '', time };
   }
 
   /** Whether a path is in the backups' folder. */
@@ -373,6 +440,11 @@ export class SaveBackups {
     const root = this.keyOf(this.root);
     const key = this.keyOf(path);
     return key === root || key.startsWith(root.endsWith(sep) ? root : root + sep);
+  }
+
+  /** A save backup's path given as a file a backup is kept of: never (it is no document's own file). */
+  private ownFileError(path: string): Error {
+    return new Error(`${basename(path)} is a save backup: no backup is kept of a backup`);
   }
 
   private async keepBytes(
@@ -411,7 +483,12 @@ export class SaveBackups {
     return `${folder}/${stem}`;
   }
 
-  /** The SHA-256 of a file's newest backup (its record's, else its bytes'), or null when it has none. */
+  /**
+   * The SHA-256 of a file's newest backup, of the bytes it holds now (never
+   * its record's digest alone: a backup changed since its record was written
+   * would make a later state of the file be taken for kept, and skipped), or
+   * null when it has none or it cannot be read.
+   */
   private async newestDigest(dir: string, files: readonly string[]): Promise<string | null> {
     const newest = [...stemsOf(files).values()]
       .filter((s) => s.bytes)
@@ -419,10 +496,6 @@ export class SaveBackups {
       .at(-1);
     if (newest === undefined) {
       return null;
-    }
-    const record = newest.record ? await recordAt(join(dir, `${newest.stem}.json`)) : null;
-    if (record !== null) {
-      return record.sha256;
     }
     const bytes = await bytesIfThere(join(dir, `${newest.stem}.xmpuzzle`)).catch(() => null);
     return bytes === null ? null : sha(bytes);

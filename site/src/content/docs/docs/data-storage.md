@@ -178,6 +178,13 @@ Before it first saves over a file it has no copy of (a BurrTools file, say,
 or one changed by another program), it keeps the file as it was, too.
 Backups are deleted 90 days after they were made.
 
+If a backup can't be kept (the disk is full, or the application data
+folder can't be written), the status line says so after the save. The first
+save over a BurrTools file or one from a newer version of ShapeLogic isn't
+made without its original kept: ShapeLogic asks **Save without a backup?**
+first, and says why. **Save Anyway** saves over the file with no copy of
+it; **Cancel** leaves it as it is.
+
 **View ▸ Manage Save Files…** lists them: each puzzle file, the one saved
 last first, with its backups below it, the newest first. Each backup says
 when and why it was kept, the version of ShapeLogic that wrote it, its size
@@ -205,4 +212,8 @@ puzzle file, and everything that changed at that save. Then:
 A puzzle file that has been moved, renamed or deleted keeps its backups:
 its path shows in gray, and its backups can be opened as a copy but not
 restored.
+
+A backup is never saved over. Opening one from its folder (**File ▸
+Open**, a double-click in the file manager, a drop on the window) opens an
+untitled copy of it, as **Open as Copy** does.
 

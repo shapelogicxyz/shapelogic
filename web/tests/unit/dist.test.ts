@@ -28,6 +28,7 @@ import { ENGINE_HASH_FILE, parseHashFile, sha256File } from '../../src/main/engi
 import {
   binaryArch,
   distConfig,
+  packageVersionProblem,
   releaseCli,
   releaseEngine,
   writeEngineHashes,
@@ -113,6 +114,12 @@ describe('the version', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it('is a release’s for a packed app: 0.0.0 (no tag) is not packed', () => {
+    expect(packageVersionProblem('0.0.0')).toMatch(/^the version is 0\.0\.0: no vX\.Y tag/);
+    expect(packageVersionProblem('2.3.0')).toBeNull();
+    expect(packageVersionProblem('0.0.1')).toBeNull();
   });
 });
 

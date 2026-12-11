@@ -3,7 +3,8 @@
 // The words of what opening a file did (shell/open-text.ts): the cleanup
 // save on open's flash, its failure's line, and the repairs it left unsaved
 // among the edits of the list of unsaved changes; a newer file's notice and
-// first-save question, and the BurrTools file's note.
+// first-save question, the BurrTools file's note, and the question when
+// that first save cannot keep the original first.
 
 import { describe, expect, it } from 'vitest';
 
@@ -13,6 +14,7 @@ import {
   fixedText,
   newerSaveText,
   newerText,
+  noBackupSaveText,
   notFixedText,
   repairEntry,
   unknownCount,
@@ -116,10 +118,16 @@ describe('the words of what opening a file did', () => {
     );
   });
 
-  it('say a BurrTools file is rewritten', () => {
+  it('say a BurrTools file is rewritten, its original kept for 90 days', () => {
     // (whether a save asks is the engine's: the snapshot's firstSave)
     expect(BURRTOOLS_SAVE_TEXT).toBe(
-      'This file is from BurrTools (or an early ShapeLogic). Saving writes it in ShapeLogic’s format; BurrTools may not open it again. The original is kept in View ▸ Manage Save Files.',
+      'This file is from BurrTools (or an early ShapeLogic). Saving writes it in ShapeLogic’s format; BurrTools may not open it again. The original is kept for 90 days in View ▸ Manage Save Files.',
+    );
+  });
+
+  it('ask before a first save that cannot keep the original, saying why', () => {
+    expect(noBackupSaveText('Old.xmpuzzle', 'ENOTDIR: not a directory, mkdir ‘x’.')).toBe(
+      '“Old.xmpuzzle” could not be backed up before it is saved over: ENOTDIR: not a directory, mkdir ‘x’.\nSave Anyway writes over it with no copy of the original kept; Cancel leaves the file as it is.',
     );
   });
 

@@ -429,10 +429,13 @@ export class Store {
    * Returns the file's path, how each problem whose solve ran was written
    * (`solving`: the document stays unsaved while such a run goes on), and
    * the words of a backup not kept (`backup`; null: kept or none needed),
-   * which never fails the save; but a cleanup save on open (`fixOnOpen`) is
-   * not made, and rejects, when the file as it was could not be backed up
-   * first. A save writes the repairs a failed cleanup save on open left
-   * (`unsavedRepairs`, its backup's record of them) and clears them.
+   * which never fails the save; but a cleanup save on open (`fixOnOpen`),
+   * and the first save over a BurrTools or newer file (the snapshot's
+   * `firstSave`, a save that writes its own file) unless `why` says
+   * `withoutBackup`, are not made, and reject, when the file as it was
+   * could not be backed up first. A save writes the repairs a failed
+   * cleanup save on open left (`unsavedRepairs`, its backup's record of
+   * them) and clears them.
    * Rejects as `superseded`, writing nothing, when another document took
    * this one's place before the write (document.save writes the engine's
    * document of the moment: an open sent meanwhile would be written, over
@@ -452,6 +455,9 @@ export class Store {
     await this.playSource?.flush();
     // (after the games: the changes list counts them)
     const target = path ?? this.snapshot?.path ?? null;
+    // the first save over a BurrTools or newer file: over its own file only
+    const own = path === undefined || path === this.snapshot?.path;
+    const firstSave = own ? (this.snapshot?.firstSave ?? null) : null;
     // the repairs a failed cleanup save on open left are written by this one
     const record: SaveWhy =
       why.repairs === undefined && this.unsavedRepairs.length > 0
@@ -463,7 +469,7 @@ export class Store {
     if (generation !== this.generation) {
       throw new EngineError(0, 'superseded', 'another document took its place', 'document.save');
     }
-    if (backupFirst(why) && backup?.kept !== true) {
+    if (backupFirst(why, firstSave) && backup?.kept !== true) {
       throw new Error(noBackupFirstText(backup?.failure ?? null));
     }
     let r: Methods['document.save']['result'];

@@ -10,7 +10,9 @@
 // repairs, which the engine's list does not name (a file with cleanups
 // alone is not `dirty` to the engine). Stage G's: the notice when a newer
 // file opens, the question at its first save, and the note at the first
-// save of a BurrTools file. DOM-free, for the unit tests.
+// save of a BurrTools file; and the question when that first save cannot
+// keep the original first ("Save without a backup?"). DOM-free, for the
+// unit tests.
 
 import type { ChangeEntry, Repair, UnsavedChanges } from '../../engine/api.generated.ts';
 
@@ -110,4 +112,15 @@ export function newerSaveText(
 
 /** The note at the first save of a BurrTools file (Save, Save As…, Cancel). */
 export const BURRTOOLS_SAVE_TEXT =
-  'This file is from BurrTools (or an early ShapeLogic). Saving writes it in ShapeLogic’s format; BurrTools may not open it again. The original is kept in View ▸ Manage Save Files.';
+  'This file is from BurrTools (or an early ShapeLogic). Saving writes it in ShapeLogic’s format; BurrTools may not open it again. The original is kept for 90 days in View ▸ Manage Save Files.';
+
+/**
+ * The question when the first save over a BurrTools or newer file cannot
+ * keep the file as it is first (Save Anyway, Cancel the default): why the
+ * backup failed (`failure`, the main process's words), and what Save
+ * Anyway does.
+ */
+export function noBackupSaveText(name: string, failure: string): string {
+  const why = failure.replace(/\.$/, '');
+  return `“${name}” could not be backed up before it is saved over: ${why}.\nSave Anyway writes over it with no copy of the original kept; Cancel leaves the file as it is.`;
+}

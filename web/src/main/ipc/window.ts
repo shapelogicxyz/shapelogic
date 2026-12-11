@@ -3,9 +3,11 @@
 // window.slApp's window (a group of ../app-ipc.ts, cleanup item 13.4): the
 // menus' state, the window's close, New Window, which file the window
 // opened (path-owners.ts: the first window to hold a file owns it,
-// another holds it read-only; decision 0036), the Play tab's goal picture
-// in a window of its own (goal-window.ts), and the help links
-// (app-bridge.ts's table: the renderer names a link, never a URL).
+// another holds it read-only; decision 0036; a save backup is held by no
+// window and answers read-only: it is never a document's own file), the
+// Play tab's goal picture in a window of its own (goal-window.ts), and the
+// help links (app-bridge.ts's table: the renderer names a link, never a
+// URL).
 
 import { shell } from 'electron';
 import type { WebContents } from 'electron';
@@ -15,6 +17,7 @@ import type { HelpLink, MenuState } from '../../engine/app-bridge.ts';
 import { GoalWindows } from '../goal-window.ts';
 import type { PathGrants } from '../path-grants.ts';
 import type { PathOwners } from '../path-owners.ts';
+import type { SaveBackups } from '../save-backups.ts';
 import type { Registrar } from './register.ts';
 
 /** Opens a help page in the system's browser. */
@@ -31,6 +34,8 @@ export interface WindowIpc {
   paths: Pick<PathGrants<WebContents>, 'allows'>;
   /** Which window owns each file it holds, by the web contents' id. */
   owners: Pick<PathOwners<number>, 'claim' | 'readOnly'>;
+  /** The save backups' folder: a file there is no window's to own. */
+  backups: Pick<SaveBackups, 'holds'>;
   closeTaken(sender: WebContents): void;
   closeWindow(sender: WebContents): void;
   cancelQuit(sender: WebContents): void;
@@ -58,6 +63,10 @@ export function installWindowIpc(r: Registrar, h: WindowIpc): void {
   r.handle('sl:claim-path', false, (e, _win, path) => {
     if (typeof path !== 'string' || !h.paths.allows(e.sender, path)) {
       return false;
+    }
+    if (h.backups.holds(path)) {
+      // a save backup: never written over (no cleanup save on open either)
+      return true;
     }
     h.owners.claim(e.sender.id, path);
     return h.owners.readOnly(e.sender.id);

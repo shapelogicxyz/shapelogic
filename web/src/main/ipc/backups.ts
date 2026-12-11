@@ -16,7 +16,9 @@
 // details grants nothing. Open as Copy opens a new window that is handed
 // the backup's file alone (the main process names it, from the id, as Open
 // Recent hands a file). Backups and files are deleted by the ids their
-// list gave.
+// list gave. A file in the backups' folder that the window was handed as a
+// file to open (File ▸ Open, a drop) is told as a backup (`sl:backup-at`):
+// it opens as an untitled copy, never as its own file.
 
 import type { WebContents } from 'electron';
 
@@ -31,7 +33,10 @@ import type { Registrar } from './register.ts';
 /** What the save backups need of the main process. */
 export interface BackupsIpc {
   /** The backups in the app's data folder. */
-  backups: Pick<SaveBackups, 'keepBefore' | 'keep' | 'list' | 'read' | 'remove' | 'removeFile'>;
+  backups: Pick<
+    SaveBackups,
+    'keepBefore' | 'keep' | 'list' | 'read' | 'remove' | 'removeFile' | 'copyOf'
+  >;
   /** The files each window was handed (a backup is made only of those), and the grant of a backup read. */
   paths: Pick<PathGrants<WebContents>, 'allows' | 'grant'>;
   /** Which window owns each file it holds, by the web contents' id. */
@@ -130,6 +135,11 @@ export function installBackupsIpc(r: Registrar, h: BackupsIpc): void {
     h.openCopyWindow(copy.file, copy.name, copy.record?.time ?? null);
     return true;
   });
+
+  // a file handed to the window that is a save backup: its untitled copy's name and time
+  r.handle('sl:backup-at', null, (e, _win, path) =>
+    typeof path === 'string' && h.paths.allows(e.sender, path) ? h.backups.copyOf(path) : null,
+  );
 
   r.handle('sl:backup-delete', null, async (_e, _win, id) => {
     if (typeof id !== 'string' || !(await h.backups.remove(id))) {

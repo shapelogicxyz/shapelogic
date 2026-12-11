@@ -703,6 +703,82 @@ describe('a save’s backups', () => {
     expect(b.calls.map((c) => c.kind)).toEqual(['before', 'before']);
   });
 
+  it('make no first save over a BurrTools or newer file without its original kept, unless Save Anyway was answered', async () => {
+    const f = new FakeEngine();
+    const b = new FakeBackups();
+    const store = new Store(f.link);
+    store.backups = b;
+    await running(f);
+    const opened = store.openPath('/p/bt.xmpuzzle');
+    f.answer('document.open', {
+      ...snapshot(5, ['s1']),
+      path: '/p/bt.xmpuzzle',
+      dirty: true,
+      firstSave: 'burrTools',
+    });
+    await opened;
+    const changes = {
+      revision: 5,
+      dirty: true,
+      sameAsSaved: false,
+      origin: 'opened',
+      entries: [],
+      more: 0,
+      moreLost: 0,
+    } as const;
+    // Save, and Save As onto the file itself: refused, nothing written
+    for (const path of [undefined, '/p/bt.xmpuzzle']) {
+      const refused = store.save(path);
+      await tick();
+      f.answer('document.changes', changes);
+      b.calls.at(-1)?.answer({ ok: false, error: 'ENOTDIR: not a directory.' });
+      await expect(refused).rejects.toThrow(
+        'Not saved: no backup of the file could be kept first (ENOTDIR: not a directory)',
+      );
+    }
+    expect(f.calls.map((c) => c.method)).toEqual([]);
+    // Save As to another file writes over no original of this one
+    const elsewhere = store.save('/q/copy.xmpuzzle');
+    await tick();
+    f.answer('document.changes', changes);
+    b.calls.at(-1)?.answer({ ok: false, error: 'ENOTDIR: not a directory.' });
+    await tick();
+    expect(f.calls.map((c) => c.method)).toEqual(['document.save']);
+    f.fail('document.save', new EngineError(0, 'io_error', 'read-only', 'document.save'));
+    await expect(elsewhere).rejects.toThrow('read-only');
+    // Save Anyway: written, the backups not kept said
+    const anyway = store.save(undefined, { reason: 'save', withoutBackup: true });
+    await tick();
+    f.answer('document.changes', changes);
+    b.calls.at(-1)?.answer({ ok: false, error: 'ENOTDIR: not a directory.' });
+    await tick();
+    f.answer('document.save', { revision: 6, path: '/p/bt.xmpuzzle', solving: [] });
+    await tick();
+    b.calls.at(-1)?.answer({ ok: false, error: 'ENOTDIR: not a directory.' });
+    f.answer('document.get', { ...snapshot(6, ['s1']), path: '/p/bt.xmpuzzle', firstSave: null });
+    expect((await anyway).backup).toBe(
+      'No backup was kept of this save: ENOTDIR: not a directory. No backup was kept of the file as it was before: ENOTDIR: not a directory.',
+    );
+    // the original kept: written without a word
+    const opened2 = store.openPath('/p/new.xmpuzzle');
+    f.answer('document.open', {
+      ...snapshot(7, ['s1']),
+      path: '/p/new.xmpuzzle',
+      firstSave: 'newer',
+    });
+    await opened2;
+    const kept = store.save();
+    await tick();
+    f.answer('document.changes', { ...changes, revision: 7 });
+    b.calls.at(-1)?.answer({ ok: true, kept: 'abc/1' });
+    await tick();
+    f.answer('document.save', { revision: 8, path: '/p/new.xmpuzzle', solving: [] });
+    await tick();
+    b.calls.at(-1)?.answer({ ok: true, kept: 'abc/2' });
+    f.answer('document.get', { ...snapshot(8, ['s1']), path: '/p/new.xmpuzzle', firstSave: null });
+    expect((await kept).backup).toBeNull();
+  });
+
   it('keep the repairs of a failed cleanup save on open unsaved until a save writes them, its backup recording them', async () => {
     const f = new FakeEngine();
     const b = new FakeBackups();
