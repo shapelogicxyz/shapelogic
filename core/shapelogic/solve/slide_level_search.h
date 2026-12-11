@@ -30,6 +30,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -147,6 +148,41 @@ struct KeyRange {
   Key hi = 0;
   [[nodiscard]] bool holds(Key k) const { return !(hasLo && k < lo) && (!hasHi || k < hi); }
 };
+
+// The 64-bit words of a key, as the sidecar of a level made in parts keeps
+// its keys (SavedParts): as many as the key has, the least significant
+// first; keyFromWords makes the key of them again.
+template <class Key>
+inline constexpr unsigned int kKeyWords = sizeof(Key) * 8 / 64;
+
+template <class Key>
+void appendKeyWords(const Key& k, std::vector<std::uint64_t>& out) {
+  if constexpr (std::is_same_v<Key, std::uint64_t>) {
+    out.push_back(k);
+#ifdef __SIZEOF_INT128__
+  } else if constexpr (std::is_same_v<Key, WideKey>) {
+    out.push_back(static_cast<std::uint64_t>(k));
+    out.push_back(static_cast<std::uint64_t>(k >> 64));
+#endif
+  } else {
+    out.insert(out.end(), k.w.begin(), k.w.end());
+  }
+}
+
+template <class Key>
+Key keyFromWords(const std::uint64_t* words) {
+  if constexpr (std::is_same_v<Key, std::uint64_t>) {
+    return words[0];
+#ifdef __SIZEOF_INT128__
+  } else if constexpr (std::is_same_v<Key, WideKey>) {
+    return (static_cast<WideKey>(words[1]) << 64) | words[0];
+#endif
+  } else {
+    Key k;
+    std::copy(words, words + kKeyWords<Key>, k.w.begin());
+    return k;
+  }
+}
 
 // Blocks of a level below which the cuts of a level made in parts are
 // quantiles of its keys themselves, not of its blocks' first keys (a block
@@ -332,6 +368,8 @@ class LevelSearch {
     search_.meeting.reset();
     search_.windowEdgeRepeats = 0;
     search_.levelParts = 0;
+    search_.partsKept = 0;
+    search_.partsTakenUp = 0;
     search_.offloadedFiles = 0;
     search_.offloadedBytes = 0;
     search_.offloadWaitMs = 0;
@@ -400,8 +438,9 @@ class LevelSearch {
     // to carry on: when paused, when it filled its disk budget or the disk
     // (it stops with room left to save itself, so the user can raise the
     // budget or free space and carry on), and when a file could not be
-    // written. By then the files of the level it was making are gone, so
-    // there is room again for what a save writes: it is saved as it stands,
+    // written. By then the files of the level it was making are gone (but
+    // for the parts of passes a pause kept, below), so there is room again
+    // for what a save writes: it is saved as it stands,
     // at its last whole level. Failing that, the files its last save while
     // it ran named are all still there (pinned_), and it is left as that
     // save has it. An abort throws the search away: it is not written
@@ -416,13 +455,32 @@ class LevelSearch {
       // more room on the disk is what helps, not a larger budget
       search_.diskHeldToFree = true;
     }
+    // The passes done of a level a pause cut short in a later pass (step;
+    // or taken up, a stop coming before the level went on) are kept by a
+    // pause's save alone. They take room that the save may need: where the
+    // save cannot be written with them, it is written without them, as it
+    // was before they were kept (the state first, the level's work last).
+    if (partsKept_ && !(stopped && !aborted())) {
+      partsKept_.reset();
+    }
     folder_.keep = false;
     bool asLastSaved = false;
-    if (save && saveState(stopped ? search_.stopProgress : nullptr)) {
+    bool savedNow = save && saveState(stopped ? search_.stopProgress : nullptr);
+    if (!savedNow && save && partsKept_) {
+      tellLog(LogLevel::Debug, "The search could not be saved with the passes done of the level "
+                               "it was making: it is saved without them.");
+      partsKept_.reset();
+      savedNow = saveState(stopped ? search_.stopProgress : nullptr);
+    }
+    if (savedNow) {
       search_.saved = true;
       search_.savedAsStopped = true;
       folder_.keep = true;
       offloadUnlink();
+      // and beside it what the passes kept made (or they go)
+      if (partsKept_ && !saveParts(*partsKept_)) {
+        partsKept_.reset();
+      }
       // the files stay: the sets must not delete them as they go
       forEachLiveSet([](SetPtr<Key>& set) {
         if (set) {
@@ -431,6 +489,8 @@ class LevelSearch {
       });
       pinned_.clear();
     } else if (save && !pinned_.empty()) {
+      // (as that save has it: no passes kept beside it)
+      partsKept_.reset();
       search_.saved = true;
       asLastSaved = true;
       folder_.keep = true;
@@ -503,6 +563,26 @@ class LevelSearch {
   // (Guard: the first level of an end carried on found an arrangement in
   // its guard level; the level is not kept)
   enum class StepEnd : std::uint8_t { Next, Hit, Stopped, Failed, Guard };
+
+  // The passes done of a level made in parts that a pause cut short in a
+  // later pass (partsKept_).
+  struct PartsKept {
+    bool goalEnd = false;
+    // the end's depth: the level expanded is its newest
+    unsigned int depth = 0;
+    unsigned int passes = 0;
+    unsigned int nextPass = 0;
+    std::vector<Key> cuts;
+    std::vector<SetPtr<Key>> parts;
+    std::vector<std::uint64_t> passSizes;
+    // the first pass's arrangements, which loop counts out at the stop and
+    // in again as the level goes on
+    std::uint64_t counted = 0;
+    std::uint64_t oneWayReached = 0;
+    std::uint64_t oneWayNew = 0;
+    std::uint64_t edgeRepeats = 0;
+    std::optional<Key> first;
+  };
 
   // What the first level made at an end carried on as the relaxed puzzle's
   // is looked up in besides its newest two levels (wallLook).
@@ -813,6 +893,14 @@ class LevelSearch {
       }
       if (resumed == Resumed::Yes) {
         search_.resumed = true;
+        // The passes a pause kept are held from here on, the sidecar named
+        // them gone: a sidecar on the disk is only ever beside the state of
+        // a search that is not running (a kill from here on leaves their
+        // files for leftovers, and the level is made again).
+        if (partsKept_) {
+          std::error_code ec;
+          std::filesystem::remove(folder_.dir / kPartsFile, ec);
+        }
         tellCarried();
         takeUpSource(false);
         // how long it took, and how much of that the visited sets (read
@@ -973,10 +1061,12 @@ class LevelSearch {
     std::map<std::string, SetPtr<Key>> opened;
     auto fail = [this, &opened](std::string why) {
       resumeWhy_ = std::move(why);
-      // the files stay: the sets must not delete them as they go
+      // the files stay: the sets must not delete them as they go (the
+      // passes a pause kept too, with their sidecar)
       for (auto& [name, set] : opened) {
         set->keepFile();
       }
+      keepPartsFiles();
       return Resumed::No;
     };
     std::error_code stateEc;
@@ -1260,13 +1350,18 @@ class LevelSearch {
     search_.oneWayRepeats = st.oneWayRepeats;
     search_.windowEdgeRepeats = st.windowEdgeRepeats;
     store_.fileNumber = st.fileNumber;
+    // the passes a pause kept of the level it cut short, where they are of
+    // this state's level (beside it, their files and the sidecar)
+    std::set<std::string> partsFiles;
+    takeUpParts(st, opened, partsFiles);
     // files the state does not name are leftovers of the stopped run
     std::error_code ec;
     std::string leftovers;
     unsigned int removed = 0;
     for (const auto& e : std::filesystem::directory_iterator(folder_.dir, ec)) {
       const std::string name = e.path().filename().string();
-      if (name != "state.bin" && opened.find(name) == opened.end()) {
+      if (name != "state.bin" && opened.find(name) == opened.end() &&
+          !partsFiles.contains(name)) {
         if (++removed <= 8) {
           leftovers.append(" ").append(name);
         }
@@ -1327,6 +1422,7 @@ class LevelSearch {
       for (auto& [name, set] : opened) {
         set->keepFile();
       }
+      keepPartsFiles();
       return Resumed::Stopped;
     }
     if (restored == VisitedEnd::Failed) {
@@ -1588,6 +1684,11 @@ class LevelSearch {
         f(set);
       }
     }
+    if (partsKept_) {
+      for (SetPtr<Key>& set : partsKept_->parts) {
+        f(set);
+      }
+    }
   }
 
   // Writes the search's state to its folder, every set a file; false when
@@ -1709,6 +1810,188 @@ class LevelSearch {
       doneWith(st);
     }
     return true;
+  }
+
+  // The passes kept, `k` (partsKept_), written beside the state the stop's save
+  // just wrote (kPartsFile), their parts files by then (saveState writes
+  // every live set): false when it cannot be written, nothing of it then
+  // left behind. What the next run takes up (takeUpParts).
+  bool saveParts(const PartsKept& k) {
+    const Side& side = k.goalEnd ? bwd_ : fwd_;
+    SavedParts p;
+    p.problemKey = problemKey_;
+    p.searchKey = searchKey_;
+    p.keyWords = kKeyWords<Key>;
+    p.end = k.goalEnd ? 1 : 0;
+    p.depth = k.depth;
+    p.passes = k.passes;
+    p.nextPass = k.nextPass;
+    for (const Key& cut : k.cuts) {
+      appendKeyWords(cut, p.cuts);
+    }
+    std::uint64_t bytes = 0;
+    for (const SetPtr<Key>& part : k.parts) {
+      if (part->inMemory()) {
+        return false;
+      }
+      p.parts.emplace_back(part->path().filename().string(), part->size());
+      bytes += part->bytes();
+    }
+    p.passSizes = k.passSizes;
+    p.counted = k.counted;
+    p.oneWayReached = k.oneWayReached;
+    p.oneWayNew = k.oneWayNew;
+    p.edgeRepeats = k.edgeRepeats;
+    if (k.first) {
+      appendKeyWords(*k.first, p.met);
+    }
+    std::error_code ec;
+    if (!side.cur || side.cur->inMemory() || store_.away(*side.cur)) {
+      return false;
+    }
+    p.cur = side.cur->path().filename().string();
+    p.curBytes = std::filesystem::file_size(side.cur->path(), ec);
+    p.curKeys = side.cur->size();
+    if (ec || !writeSavedParts(folder_.dir, p)) {
+      std::filesystem::remove(folder_.dir / kPartsFile, ec);
+      tellLog(LogLevel::Debug, "The passes done of the level the search was making could not be "
+                               "kept beside its state: the level is made again from its first "
+                               "pass when the search is carried on.");
+      return false;
+    }
+    search_.partsKept = k.nextPass;
+    tellLog(LogLevel::Info,
+            "The " + std::string(k.goalEnd ? "goal" : "start") + " end's level " +
+                std::to_string(k.depth + 1) + ", made in " + std::to_string(k.passes) +
+                " parts, is kept as far as its first " + std::to_string(k.nextPass) +
+                (k.nextPass == 1 ? " pass" : " passes") + " went (" +
+                std::to_string(k.parts.size()) + (k.parts.size() == 1 ? " file, " : " files, ") +
+                bytesText(bytes) + "): carried on, the search goes on with its pass " +
+                std::to_string(k.nextPass + 1) + ".");
+    return true;
+  }
+
+  // The passes taken up (takeUpParts) let go of, their files left where
+  // they are with their sidecar: a saved search that is not carried on in
+  // this run is kept as it was found.
+  void keepPartsFiles() {
+    if (partsKept_) {
+      for (SetPtr<Key>& set : partsKept_->parts) {
+        set->keepFile();
+      }
+      partsKept_.reset();
+    }
+  }
+
+  // The passes done of the level a pause cut short (kPartsFile), taken up
+  // into partsKept_ where they are of the level the state `st` names for
+  // its end, as it is (its file, bytes and arrangements), in this search's
+  // keys, and every part is whole; their files and the sidecar are then
+  // named in `keep`, for the leftover sweep to leave. Anything else is
+  // dropped, told, and swept as a leftover: the level is made again from
+  // its first pass. Called once the state's sets are open (`opened`) and
+  // the file numbers are the state's: a part numbered at or after them
+  // (a sidecar beside a state older than the stop's) moves them on.
+  void takeUpParts(const SavedSearch& st, const std::map<std::string, SetPtr<Key>>& opened,
+                   std::set<std::string>& keep) {
+    std::error_code ec;
+    if (!std::filesystem::exists(folder_.dir / kPartsFile, ec)) {
+      return;
+    }
+    SavedParts p;
+    const auto drop = [&](const std::string& why) {
+      tellLog(LogLevel::Info, "The passes done of a level made in parts, which a pause kept in " +
+                                  std::string(kPartsFile) + ", are not taken up (" + why +
+                                  "): the level is made again from its first pass.");
+    };
+    if (!readSavedParts(folder_.dir, p)) {
+      drop("the file could not be read, or is not this version's");
+      return;
+    }
+    if (p.problemKey != problemKey_ || p.searchKey != searchKey_ || p.keyWords != kKeyWords<Key>) {
+      drop("they are another search's");
+      return;
+    }
+    // (an earlier version's files are written again first: convertOlder)
+    if (std::ranges::any_of(opened, [](const auto& e) { return e.second->older(); })) {
+      drop("the saved search's files are an earlier version's, written again first");
+      return;
+    }
+    if (p.end == 1 && !st.bidirectional) {
+      drop("the search goes from the start alone");
+      return;
+    }
+    const Side& side = p.end == 0 ? fwd_ : bwd_;
+    const SavedSide& saved = st.side[p.end];
+    const std::uintmax_t curBytes = std::filesystem::file_size(folder_.dir / p.cur, ec);
+    if (p.depth != saved.depth || p.cur != saved.cur || saved.curAt != 0 || !side.cur ||
+        side.cur->size() != p.curKeys || ec || curBytes != p.curBytes || atCut(side)) {
+      drop("they are not of the level the saved state names");
+      return;
+    }
+    std::vector<Key> cuts;
+    for (std::size_t at = 0; at < p.cuts.size(); at += kKeyWords<Key>) {
+      cuts.push_back(keyFromWords<Key>(&p.cuts[at]));
+      if (cuts.size() > 1 && !(cuts[cuts.size() - 2] < cuts.back())) {
+        drop("the keys its passes were cut at do not rise");
+        return;
+      }
+    }
+    // (a set opened owns its file: one let go, the parts dropped, deletes
+    // it, as the sweep would)
+    std::vector<SetPtr<Key>> parts;
+    std::set<std::string> names;
+    unsigned int numbers = store_.fileNumber;
+    for (const auto& [name, keys] : p.parts) {
+      // (a name the store gives: NNNNNN.keys, numbered as it was made)
+      const std::filesystem::path file(name);
+      const std::string stem = file.stem().string();
+      unsigned int number = 0;
+      const auto [end, err] = std::from_chars(stem.data(), stem.data() + stem.size(), number);
+      if (err != std::errc() || end != stem.data() + stem.size() || stem.empty() ||
+          file.filename() != file || file.extension() != ".keys" || opened.contains(name) ||
+          !names.insert(name).second) {
+        drop(name + " is not a part's file");
+        return;
+      }
+      auto set = std::make_shared<Set>();
+      if (!set->open(folder_.dir / file) || set->size() != keys) {
+        drop(name + " is not whole");
+        return;
+      }
+      numbers = std::max(numbers, number + 1);
+      parts.push_back(std::move(set));
+    }
+    for (const SetPtr<Key>& set : parts) {
+      store_.adopt(set);
+    }
+    store_.fileNumber = numbers;
+    keep.insert(names.begin(), names.end());
+    keep.insert(std::string(kPartsFile));
+    PartsKept kept{.goalEnd = p.end == 1,
+                   .depth = p.depth,
+                   .passes = p.passes,
+                   .nextPass = p.nextPass,
+                   .cuts = std::move(cuts),
+                   .parts = std::move(parts),
+                   .passSizes = std::move(p.passSizes),
+                   .counted = p.counted,
+                   .oneWayReached = p.oneWayReached,
+                   .oneWayNew = p.oneWayNew,
+                   .edgeRepeats = p.edgeRepeats};
+    if (!p.met.empty()) {
+      kept.first = keyFromWords<Key>(p.met.data());
+    }
+    search_.partsTakenUp = p.nextPass;
+    tellLog(LogLevel::Info,
+            "The " + std::string(p.end == 1 ? "goal" : "start") + " end's level " +
+                std::to_string(p.depth + 1) + ", made in " + std::to_string(p.passes) +
+                " parts, goes on with its pass " + std::to_string(p.nextPass + 1) +
+                ": the parts its first " + std::to_string(p.nextPass) +
+                (p.nextPass == 1 ? " pass" : " passes") + " made before the pause are kept (" +
+                std::to_string(kept.parts.size()) +
+                (kept.parts.size() == 1 ? " file)." : " files)."));
+    partsKept_ = std::move(kept);
   }
 
   // The key the search keeps the arrangement of a saved meeting by (the
@@ -2346,12 +2629,17 @@ class LevelSearch {
   // merges everything, so the runs and the stages of a merge are one
   // range's. The ranges go in rising order: the parts their merges write
   // are the level's, in order, joined at the end as the parts of one merge
-  // are. A stop heard while a pass expands cuts the whole level short, the
-  // passes done with it (a level cut short is made again from its first
-  // pass when the search is carried on), but for a pause heard once every
-  // block of the last pass is taken (expand). The arrangements expanded are
-  // counted once, in the first pass, which also checks every move for the
-  // goal; `extra` runs beside the first.
+  // are. A stop heard while a pass expands cuts the whole level short, but
+  // for a pause heard once every block of the last pass is taken (expand).
+  // A pause heard in a later pass, of a level that is no end's first after
+  // a carry (`wall`), keeps the passes done (partsKept_): the stop's save
+  // writes their parts beside the state (kPartsFile), and the search
+  // carried on takes them up (resume) and goes on from the next pass with
+  // the same cuts, partsKept_ then this step's start, `parts` ignored; any
+  // other stop throws them away, and the level is made again from its first
+  // pass. The arrangements expanded are counted once, in the first pass,
+  // which also checks every move for the goal; `extra` runs beside the
+  // first pass the step expands (of a level taken up so, its next).
   //
   // With `wall` (the first level of an end carried on as the relaxed
   // puzzle's: wallLook) every arrangement of the level is looked up in
@@ -2367,31 +2655,46 @@ class LevelSearch {
                const WallLook* wall = nullptr, SlideWallRepeats* found = nullptr) {
     SL_ASSERT(wall == nullptr || (found != nullptr && found->levels.size() == wall->every.size()));
     std::vector<Key> cuts;
-    if (!partCuts(*side.cur, parts, cuts)) {
+    // the level's parts, in key order, the first arrangement met, and what
+    // each pass came to
+    std::vector<SetPtr<Key>> level;
+    std::optional<Key> first;
+    std::vector<std::uint64_t> passSizes;
+    oneWayReached = 0;
+    oneWayNew = 0;
+    edgeRepeats = 0;
+    unsigned int firstPass = 0;
+    if (partsKept_) {
+      // a level a pause cut short in a later pass, taken up (resume): what
+      // its passes done came to, and from the next
+      PartsKept kept = std::move(*partsKept_);
+      partsKept_.reset();
+      SL_ASSERT(wall == nullptr && kept.depth == side.depth);
+      cuts = std::move(kept.cuts);
+      level = std::move(kept.parts);
+      first = kept.first;
+      passSizes = std::move(kept.passSizes);
+      oneWayReached = kept.oneWayReached;
+      oneWayNew = kept.oneWayNew;
+      edgeRepeats = kept.edgeRepeats;
+      firstPass = kept.nextPass;
+    } else if (!partCuts(*side.cur, parts, cuts)) {
       return StepEnd::Failed;
     }
     const auto passes = static_cast<unsigned int>(cuts.size()) + 1;
     if (madeIn != nullptr) {
       *madeIn = passes;
     }
-    oneWayReached = 0;
-    oneWayNew = 0;
-    edgeRepeats = 0;
     // With a window of levels: its levels before the newest two, the oldest
     // first, each looked in as it is.
     std::vector<SetPtr<Key>> older;
     if (window_ != 0) {
-      for (const auto& [level, set] : side.stored) {
-        older.push_back(set);
+      for (const auto& stored : side.stored) {
+        older.push_back(stored.second);
       }
     }
-    // the level's parts, in key order, the first arrangement met, and what
-    // each pass came to
-    std::vector<SetPtr<Key>> level;
-    std::optional<Key> first;
-    std::string passSizes;
     SlidePhaseProgress* tell = search_.phase;
-    for (unsigned int pass = 0; pass < passes; pass++) {
+    for (unsigned int pass = firstPass; pass < passes; pass++) {
       KeyRange<Key> range;
       if (pass > 0) {
         range.hasLo = true;
@@ -2412,9 +2715,10 @@ class LevelSearch {
       if (pass > 0 && tell != nullptr) {
         tell->begin(SlidePhase::Merging, side.cur->size());
       }
-      Expanded<Key> e =
-          expand(*side.cur, checkGoal, mayStop, pass == 0 ? extra : std::function<VisitedEnd()>(),
-                 &side == &bwd_ && s_.nested, passes > 1 ? &range : nullptr, pass == 0, tell);
+      Expanded<Key> e = expand(*side.cur, checkGoal, mayStop,
+                               pass == firstPass ? extra : std::function<VisitedEnd()>(),
+                               &side == &bwd_ && s_.nested, passes > 1 ? &range : nullptr,
+                               pass == 0, tell);
       if (e.failed) {
         return StepEnd::Failed;
       }
@@ -2422,6 +2726,22 @@ class LevelSearch {
         return StepEnd::Hit;
       }
       if (e.halted) {
+        // A pause in a later pass: the passes done are kept for the stop's
+        // save (run), which writes them beside the state, or drops them.
+        // (loop counts the first pass's arrangements in: `counted`.)
+        if (pass > 0 && wall == nullptr && !aborted()) {
+          partsKept_ = PartsKept{.goalEnd = &side == &bwd_,
+                                 .depth = side.depth,
+                                 .passes = passes,
+                                 .nextPass = pass,
+                                 .cuts = std::move(cuts),
+                                 .parts = std::move(level),
+                                 .passSizes = std::move(passSizes),
+                                 .oneWayReached = oneWayReached,
+                                 .oneWayNew = oneWayNew,
+                                 .edgeRepeats = edgeRepeats,
+                                 .first = first};
+        }
         return StepEnd::Stopped;
       }
       std::vector<SetPtr<Key>> runs = std::move(e.runs);
@@ -2526,9 +2846,7 @@ class LevelSearch {
       for (SetPtr<Key>& p : m.parts) {
         level.push_back(std::move(p));
       }
-      if (passes > 1) {
-        passSizes += (pass == 0 ? "" : ", ") + std::to_string(m.produced);
-      }
+      passSizes.push_back(m.produced);
       if (move_ != nullptr) {
         move_->passDone();
       }
@@ -2537,9 +2855,16 @@ class LevelSearch {
     // how evenly the cuts fell: a pass's share of the level is its share of
     // the runs, which is what the passes are for
     if (passes > 1) {
+      std::string sizes;
+      for (const std::uint64_t size : passSizes) {
+        sizes += (sizes.empty() ? "" : ", ") + std::to_string(size);
+      }
       tellLog(LogLevel::Debug, "The level was made in " + std::to_string(passes) +
                                    " parts, its keys cut where a sample of the level before "
-                                   "says: " + passSizes + " arrangements.");
+                                   "says: " + sizes + " arrangements" +
+                                   (firstPass > 0 ? " (the first " + std::to_string(firstPass) +
+                                                        " before a pause)."
+                                                  : "."));
     }
     if (level.empty()) {
       next = store_.make(0);
@@ -3908,7 +4233,18 @@ class LevelSearch {
       // (partsFor), and what the merge into the visited sets beside it may
       // take (visitedMergeBytes): both of the levels still waiting to go in.
       const std::uint64_t merging = visitedMergeBytes();
-      const unsigned int parts = partsFor(side);
+      // A level a pause cut short in a later pass, taken up (resume): its
+      // passes as they were cut, the disk not asked again, from the next
+      // (step). The state names the level it expands, so it is this end's;
+      // a first level after a carry is never kept (step).
+      if (partsKept_ && (partsKept_->goalEnd != (&side == &bwd_) ||
+                         partsKept_->depth != side.depth || first)) {
+        tellLog(LogLevel::Warning, "The passes kept of a level made in parts are not of the "
+                                   "level the search makes next: it is made from its first pass.");
+        partsKept_.reset();
+      }
+      const bool goesOn = partsKept_.has_value();
+      const unsigned int parts = goesOn ? partsKept_->passes : partsFor(side);
       tellParts(side, parts);
       // the levels that left the two newest, either end's, into its
       // visited sets while this level is expanded; of a search taken up,
@@ -3951,7 +4287,15 @@ class LevelSearch {
       std::uint64_t oneWayNew = 0;
       std::uint64_t edgeRepeats = 0;
       // a level cut short is expanded again when the search is carried on
+      // (but for the passes a pause in a later one keeps: their count goes
+      // with them, and comes back with them)
       const std::uint64_t visitedBefore = visited_.load();
+      if (goesOn) {
+        visited_.fetch_add(partsKept_->counted);
+        if (search_.progress != nullptr) {
+          search_.progress->fetch_add(partsKept_->counted, std::memory_order_relaxed);
+        }
+      }
       const auto levelBegan = std::chrono::steady_clock::now();
       // what the files take before the level, and at their most from here
       (void)store_.takePeakDisk();
@@ -4003,6 +4347,9 @@ class LevelSearch {
         return guardRefused(look, found);
       }
       if (end == StepEnd::Stopped) {
+        if (partsKept_) {
+          partsKept_->counted = visited_.load() - visitedBefore;
+        }
         uncount(visitedBefore);
         search_.levelCut = true;
         return SlideOutcome::Stopped;
@@ -4159,7 +4506,9 @@ class LevelSearch {
         setDiskBudget();
       }
       const std::uint64_t work = peak > diskBefore ? peak - diskBefore : 0;
-      if (!next->inMemory()) {
+      // (not of a level taken up after its first passes: what this run
+      // made of it is no level's work)
+      if (!next->inMemory() && !goesOn) {
         noteWork(next->bytes(), work, madeIn, merging);
       }
       // What the level to come may take: made in the parts asked for; left
@@ -4877,6 +5226,13 @@ class LevelSearch {
   // parts, ended before its last part (what was found is no full count).
   bool guardRefused_ = false;
   bool guardPartial_ = false;
+  // The passes done of a level made in parts that a pause cut short in a
+  // later pass (step): from that step to the stop's save (run), which
+  // writes them beside the state (kPartsFile, SavedParts) or drops them;
+  // or taken up from there (resume) until the step that goes on with them.
+  // Their parts stand among the live sets (forEachLiveSet), so a save
+  // writes them to files and numbers its files after theirs.
+  std::optional<PartsKept> partsKept_;
   unsigned int interval_ = 1;
   std::atomic<std::uint64_t> visited_{0};
   // Of a search carried on as the relaxed puzzle's: what the saved search it
@@ -6240,6 +6596,13 @@ bool windowFromSaved(const NamedSpace<Key>& named, std::uint64_t fullKey, SlideS
   // and the search made must know it came from a cut search, for its guard
   // to go on as the board's own window in a later run: sourceCut)
   const bool freeFull = !search.keepSaved || freed.cut;
+  // The passes done of a level a pause cut short in the saved search
+  // (kPartsFile) are its own and nothing the switch reads: where the search
+  // made will delete it, they go now, their disk the switch's (a cut took
+  // them already). Kept, it keeps them, to go on with as it was.
+  if (freeFull) {
+    dropSavedParts(full);
+  }
   const Result<WindowConversion> made =
       convertToWindow(full, windowFolder.place(), window, named.problemKey, fullKey, named.name,
                       search.copySavedLevels, recode, wallLevels, freeFull, fromWindow);

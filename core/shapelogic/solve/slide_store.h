@@ -1195,6 +1195,68 @@ bool readState(const std::filesystem::path& dir, SavedSearch& st, bool whole);
 bool readStateFile(const std::filesystem::path& file, const std::filesystem::path& dir,
                    SavedSearch& st, bool whole);
 
+// The file beside state.bin that keeps the finished passes of a level made
+// in parts (SlideSettings::parts) when a pause cuts it short in a later
+// pass (SavedParts; docs/PLAN_REVIEW/SLIDE-PAUSE-KEEP-WORK-PLAN.md, group
+// C). state.bin stays what it is, the search at its last whole level: a
+// build without this file takes it, and the parts it names, for leftovers
+// of the stopped run, deletes them and makes the level again from its first
+// pass, losing that level's work and nothing else.
+inline constexpr std::string_view kPartsFile = "partial.bin";
+
+// What kPartsFile holds: the level cut short (whose search, which end, how
+// deep, the identity of the level it expands, `cur`), the passes it is made
+// in with the keys they are cut at, the next pass, the parts the finished
+// ones made, and the counts those passes came to. Keys are their 64-bit
+// words, the least significant first, `keyWords` to a key (1 to 8: keys of
+// 64 to 512 bits).
+struct SavedParts {
+  std::uint64_t problemKey = 0;
+  std::uint64_t searchKey = 0;
+  unsigned int keyWords = 1;
+  // the end whose newest level is expanded (0 the start's), as deep as it was
+  unsigned int end = 0;
+  unsigned int depth = 0;
+  // the passes (at least 2) and the next one, from 0 (at least 1: a pass
+  // is done, and below `passes`)
+  unsigned int passes = 0;
+  unsigned int nextPass = 0;
+  // passes - 1 keys, rising, keyWords words each
+  std::vector<std::uint64_t> cuts;
+  // the finished passes' parts in key order: each file's name in the
+  // search's folder and its arrangements
+  std::vector<std::pair<std::string, std::uint64_t>> parts;
+  // what each finished pass came to (nextPass of them), for the log
+  std::vector<std::uint64_t> passSizes;
+  // the arrangements the first pass expanded (only it counts them), and
+  // the one-way counts of the finished passes (LevelSearch::step)
+  std::uint64_t counted = 0;
+  std::uint64_t oneWayReached = 0;
+  std::uint64_t oneWayNew = 0;
+  std::uint64_t edgeRepeats = 0;
+  // the first arrangement of the other end's newest level the finished
+  // passes met (the lowest: the ranges rise), keyWords words; empty for none
+  std::vector<std::uint64_t> met;
+  // the level expanded: its file's name, bytes and arrangements
+  std::string cur;
+  std::uint64_t curBytes = 0;
+  std::uint64_t curKeys = 0;
+};
+
+// Writes kPartsFile in `dir` through a temporary file, synced, as state.bin
+// is (writeState): after the parts it names and the state are on the disk.
+bool writeSavedParts(const std::filesystem::path& dir, const SavedParts& p);
+
+// Reads kPartsFile in `dir`; false when there is none, or it is not whole or
+// not this version's (the level search then makes the level again).
+bool readSavedParts(const std::filesystem::path& dir, SavedParts& p);
+
+// Deletes kPartsFile in `dir`, then the parts it names that state.bin does
+// not (a part may be the level a later save names, where the file was left
+// behind): a switch that does not carry the saved search on as it is
+// (windowFromSaved) frees their disk. Nothing else is touched.
+void dropSavedParts(const std::filesystem::path& dir);
+
 // What freeSavedSource did.
 enum class SourceEnd : std::uint8_t {
   // The saved search was the one recorded, and is deleted, with its folders

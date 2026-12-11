@@ -129,6 +129,10 @@ struct SavedView {
   std::map<std::pair<int, unsigned int>, std::string> levels;
   std::array<std::vector<std::string>, 2> visited;
   std::set<std::string> unnamed;
+  // the passes a pause kept of a move made in parts cut short in a later
+  // pass (SLIDE-PAUSE-KEEP-WORK-PLAN, group C): the sidecar and the parts
+  // it names, none of them in `unnamed`
+  std::set<std::string> partsKept;
 };
 
 SavedView savedView(const std::filesystem::path& dir) {
@@ -169,8 +173,16 @@ SavedView savedView(const std::filesystem::path& dir) {
       v.visited[static_cast<std::size_t>(end)].push_back(bytesOf(name));
     }
   }
+  sliding::detail::SavedParts parts;
+  if (sliding::detail::readSavedParts(place, parts)) {
+    v.partsKept.insert(std::string(sliding::detail::kPartsFile));
+    for (const auto& part : parts.parts) {
+      v.partsKept.insert(part.first);
+      CHECK(files.contains(part.first));
+    }
+  }
   for (const auto& [name, bytes] : files) {
-    if (!named.contains(name)) {
+    if (!named.contains(name) && !v.partsKept.contains(name)) {
       v.unnamed.insert(name);
     }
   }
@@ -331,8 +343,14 @@ void checkSaved(const std::filesystem::path& dir, std::uint64_t kept, unsigned i
   const Between& b = ref.between(kept, parts);
   // the folder holds the levels of the search stopped there, byte for
   // byte, and nothing the state does not name: nothing of a move cut short
-  // (its runs, its parts) is left
+  // (its runs, its parts) is left, but for the passes done of a move made
+  // in parts cut short in a later pass, beside the state
   const SavedView saved = savedView(dir);
+  // (parts are kept only by a pause in a later pass, its merge beside the
+  // first part whole; the cases that pause there check they are)
+  if (!saved.partsKept.empty()) {
+    CHECK((visited == VisitedLeft::Whole && parts > 1));
+  }
   CHECK(saved.depth == b.saved.depth);
   // (which levels differ, when any does: the end, the level, the bytes)
   std::string differing;
@@ -895,7 +913,7 @@ TEST_CASE("sliding pause: a pause in the last merge of a move made at once keeps
 // A move made in parts: each part expands the level again and merges what
 // falls in its range of keys. A pause in an earlier part's merge lets that
 // merge finish, and the next part's expansion hears it: the move is cut
-// short, every part with it. A pause in the last part's merge finishes the
+// short, the parts done kept beside the state (group C). A pause in the last part's merge finishes the
 // move, as in a move made at once. (Landed as in the last merge of a move
 // made at once, pauseInMerge, with onPart saying which part is under way.)
 TEST_CASE("sliding pause: a pause in a part's merge cuts the move unless the part is the last",
@@ -920,6 +938,8 @@ TEST_CASE("sliding pause: a pause in a part's merge cuts the move unless the par
       checkPaused(run.search, run.levels.lines, run.progress.load(), dir,
                   part == 2 ? *run.depth + 1 : *run.depth, 3,
                   part == 2 ? VisitedLeft::AsStopped : VisitedLeft::Whole);
+      // (an earlier part's merge finished, the part kept beside the state)
+      CHECK(savedView(dir).partsKept.empty() == (part == 2));
       checkCarriedOn(dir, run.levels.lines, run.progress.load());
     }
     CHECK(landed);
@@ -927,7 +947,8 @@ TEST_CASE("sliding pause: a pause in a part's merge cuts the move unless the par
 }
 
 // A move made in parts paused as its last part begins (onPart): the last
-// part's expansion hears it and the move is cut short, though the phase the
+// part's expansion hears it and the move is cut short (the parts done kept
+// beside the state, group C), though the phase the
 // engine tells while a later part expands is Merging.
 TEST_CASE("sliding pause: a pause as the last part begins cuts the move",
           "[solve][sliding][pause][parallel][slow]") {
@@ -966,6 +987,8 @@ TEST_CASE("sliding pause: a pause as the last part begins cuts the move",
   CHECK(told.done == 0);
   checkTold(told, first, depth, 3, 3);
   checkPaused(first, levels.lines, progress.load(), dir, depth, 3, VisitedLeft::Whole);
+  // (the two parts done kept beside the state, with the sidecar)
+  CHECK(savedView(dir).partsKept.size() == 3);
   checkCarriedOn(dir, levels.lines, progress.load());
 }
 

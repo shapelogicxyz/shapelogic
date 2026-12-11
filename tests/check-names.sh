@@ -81,6 +81,7 @@ allow=(
   '*  BTSLSV08'      # and of a search carried on as the relaxed puzzle's from one that keeps every level
   '*  BTSLSV09'      # and of such a search whose two ends met
   '*  BTSLSV10'      # and of one that keeps every level, cut for the switch to a window (Free Disk and Continue)
+  '*  BTSLPT01'      # a slide search's partial.bin: the passes a pause kept of a level made in parts
   # signatures the readers must refuse
   'tests/unit/*  BTSOLVE1'
   'tests/unit/*  BTSLKEY4'

@@ -245,7 +245,7 @@ nothing overall).
 
 ## Status
 
-Every group chosen (2026-12-11); A.2 dropped. Built: 0b, M, A (A.3), F (F.1, F.2), Audit A and its fixes, P.
+Every group chosen (2026-12-11); A.2 dropped. Built: 0b, M, A (A.3), F (F.1, F.2), Audit A and its fixes, P, C.
 
 - [x] Stage 0: this plan (draft, 2026-12-08; the user's answers, 2026-12-11)
 - [x] Stage 0b: the worktree — Opus 5.5, low. Done 2026-12-11: `/Users/colin/git/shapelogic/feature_slide-pause-keep-work` on `feature/slide-pause-keep-work` from main at 47f6484; `just build`, `just build release`, `just app-install` and Electron's install script, 3 min
@@ -254,7 +254,7 @@ Every group chosen (2026-12-11); A.2 dropped. Built: 0b, M, A (A.3), F (F.1, F.2
 - [x] Group F: the running search in the Cache and Autosave Files window (F.1, F.2; asked 2026-12-11) — Opus 5.5, high (F.1), xhigh (F.2). Done 2026-12-11: `solve.searchFolders` says which folders a run holds (F.1); the window lists a running search from Solve on as Solving now, updated every 5 s, Abort and Delete aborting it in whichever window runs it (F.2)
 - [x] Audit A: groups A and F — Opus 5.5, a fresh agent, high. Done 2026-12-11: go with fixes (4 should-fix, 8 minor, 1 older gap); every one fixed in two commits (engine: Opus 5.5 high; window: Opus 5.5 xhigh)
 - [x] Group P: picking up beside the first expansion — Fable 5.2, high. Done 2026-12-11: `restoreVisited` hands the level that waited back as the end's `pending`, merged beside the first move; a Continue of Board 1 at 130 moves to the end of move 131 took 37.9 s where it took 45.2 s (the pickup 0.1 s, was 7.8 s)
-- [ ] Group C: a checkpoint per part — Opus 5.5, high
+- [x] Group C: a checkpoint per part — Opus 5.5, high. Done 2026-12-11: a pause in pass k > 0 of a move made in parts keeps the passes done beside `state.bin` (the parts and `partial.bin`, signature `BTSLPT01`), and Continue goes on from pass k in the saved cuts; a sidecar that does not fit is dropped and the move made again; a move in 3 parts to 94 moves of Board 1 took 55.8 s before and after
 - [ ] Group D: a checkpoint inside the expansion (D.1 to D.8) — Fable 5.2 xhigh/high (D.2 to D.5), Opus 5.5 (D.1, D.6 to D.8)
 - [ ] Audit D: groups C and D — Fable 5.2, a fresh agent, xhigh
 - [ ] Stage E: decision record, docs, guide — Opus 5.5, medium
@@ -972,6 +972,73 @@ extended to compare the levels with a move made at once
 
 What it saves: up to (P − 1)/P of a move made in parts, which happens only
 when the disk is short (`partsFor` gives 1 when there is room).
+
+**Done (2026-12-11).** *What was built.* At a pause in pass k > 0 of a
+move made in parts, `LevelSearch::step` hands the passes done to the
+stop's save (`partsKept_`, `PartsKept`): the cuts, the next pass, the
+parts in key order, the passes' counts, the count of pass 0 (taken back
+off at the stop as before, put in again at Continue), the one-way
+counters and `first`. Not kept for an end's first level after a carry
+(`wall`), an abort, a disk stop or a write failure. `run()` writes the
+state first, then the parts (live sets, so numbered before the state's
+file number) and `partial.bin` (`writeSavedParts`, slide_saved.cpp;
+signature `BTSLPT01`, in `tests/check-names.sh`): the problem and search
+keys, the key's words, the end, its depth, `cur`'s file name, bytes and
+arrangements, the passes and the next one, the counts, the meeting (in
+the key's words), the cuts, the passes' sizes and each part's file name
+and count; the reader checks every bound and the file's end. A save that
+fails with the parts is written again without them. `state.bin` is
+unchanged. `resume()` takes the sidecar up (`takeUpParts`) where it fits
+the state (the same keys and width, end, depth, `cur` at its start with
+the same bytes and count, rising cuts, every part whole and unnamed by
+the state, no earlier version's files to convert, not at a carry's cut):
+the parts are adopted (`store_.adopt`, so in the disk budget), kept from
+the leftover sweep, and the sidecar is deleted once the search is
+running. The loop checks them against the step it is about to take (the
+end its sizes pick, the depth, the level) and the step's pass loop
+starts at pass k with the saved cuts, `partsFor` not asked; `extra` (the
+level that waited for the visited sets, group P) runs beside the first
+pass it runs, so a resumed later pass is that first expansion. A sidecar
+that does not fit is dropped (Warning in the log) and swept as a
+leftover, as an older build sweeps it: the move is made again from its
+first pass. `SlideSearch::partsKept`/`partsTakenUp` tell the tests.
+*Switches.* `windowFromSaved` drops the sidecar and its parts
+(`dropSavedParts`) before `convertToWindow` deletes the full search;
+`cutForSwitch` (Free Disk) deletes every file the state does not name,
+the sidecar with them; a `keepSaved` switch leaves the full search's
+sidecar beside it, valid for that search. *Tests* (`[keepwork]`, five
+cases in `test_sliding_saved.cpp`): the parts case extended (the sidecar
+only after pass 0, taken up, the move going on from the pass); a pause in
+every later pass of a 3-part move against the move made at once (levels,
+visited sets, counts set for set, carried on to the same path), every
+level kept and in a window; `[slow]` the same in keys of 64, 128, 192,
+256 and 512 bits, one end, every level a file, loose stops and ranked
+keys (6 s); the passes kept going on beside the merge of the level that
+waited; the sidecar dropped (cut short, a later version, a part gone or
+cut short, another level's, none) and a save that fits only without the
+parts, and at a window switch. The `[pause]` cases' folder check knows
+the sidecar and checks it is there after a pause in a later pass.
+*Speed.* Board 1 of "1 to 8 Heart" to 94 moves in 3 parts (`--slide-parts 3`, release CLI, one solve at a time, the 1-min load under 4 before each): 5dda134 56.5, 55.7 and 55.8 s, this build 55.7, 56.1 and 55.8 s, the output the same. *Notes for group D.* D.3: the format is `BTSLPT01`, its first
+version; D.3's fields (watermark, runs, visited merge) come after
+the parts, as version 02, which the reader of 01 refuses (the move then
+made again). The sidecar is deleted as the search is taken up, so a kill
+in the resumed move loses the parts; D.3 may keep it until the move
+ends. D.5: the switches' room checks (`freeDiskFirst`, `carryRoomFor`)
+run before `dropSavedParts`, so they do not count the parts as freed;
+`convertOlder` and a carry's cut refuse the sidecar at take-up (no test
+of their own yet); a search carried on with other options than the parts' count
+keeps them (the cuts are the move's, whatever `slideParts` says now).
+D.6: no disk check before the passes left at resume (the parts are in
+the budget through `adopt` before `setDiskBudget`); the stop's save tries
+with the parts, then without. D.8: `slideMove`'s `cut` and the log's
+"lost" still speak of the whole move, and `tellParts` says the disk is
+tight for a resumed move as for any made in parts. *Where the plan was
+off.* Its line numbers (S:, T:, the test file's) were stale; "a level cut
+short is made again from its first pass" (ARCHITECTURE.md's parts rule)
+was amended, not kept; the `[pause]` cases asserted that a pause left no
+file the state does not name; and the state saved at a later pass's
+pause is not that of a search stopped between the moves: its visited
+sets already hold the level that waited (merged beside pass 0).
 
 **Commit message.** `Sliding search: a pause keeps the finished parts of a move made in parts`
 

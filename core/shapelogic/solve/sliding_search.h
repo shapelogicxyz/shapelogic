@@ -1414,7 +1414,8 @@ struct SlideSearch : SlideSettings {
   /// (in its expansion, in the merge into the visited sets beside it, or
   /// while the goal's first move was looked for): what was done of the
   /// level is thrown away, and it is made again from its start when the
-  /// search is carried on. Off for a stop that cut nothing: between two
+  /// search is carried on (but for the passes a pause kept of a level made
+  /// in parts: partsKept). Off for a stop that cut nothing: between two
   /// levels (a save point; a pause heard in a level's last merge, which
   /// finishes the level first) and while a saved search was taken up. Of a
   /// search whose two ends had met: whether the search of the half under
@@ -1439,6 +1440,15 @@ struct SlideSearch : SlideSettings {
   /// made in (SlideSettings::parts): 1 when every level was made at once,
   /// 0 when no level was made.
   unsigned int levelParts = 0;
+  /// Out, for the level search: of a level made in parts that a pause cut
+  /// short in a later pass, the passes done that its save kept beside the
+  /// state (kPartsFile), which a search carried on goes on from; 0 when
+  /// none was kept (the level is made again from its first pass).
+  unsigned int partsKept = 0;
+  /// Out, for the level search: of a saved search carried on, the passes
+  /// done it took up of the level a pause cut short (partsKept), the level
+  /// going on with the next; 0 when it took up none.
+  unsigned int partsTakenUp = 0;
   /// Out, for the level search: the stops inside a grid cell were searched
   /// as one (see grid). Then `visited` counts arrangements that may each
   /// stand for several.
