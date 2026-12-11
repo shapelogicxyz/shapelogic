@@ -434,6 +434,8 @@ Result<void> SolveSession::launch(Mode mode) {
   if (lockSearches(searchLock_) == FileLock::Outcome::Busy) {
     return fail(Errc::IoError, std::string(kSolvedElsewhere));
   }
+  // (read with the state: the run's own lock, before its thread starts)
+  searchesLocked_.store(searchLock_.held(), std::memory_order_release);
   struct LetGo {
     FileLock& lock;
     bool armed = true;
@@ -1654,6 +1656,13 @@ std::optional<sliding::SlideDiskStop> SolveSession::slideDiskStop() const {
   }
   const std::lock_guard<std::mutex> lock(failureMutex_);
   return slideDiskStop_;
+}
+
+std::optional<sliding::SlideFolderUse::Folders> SolveSession::foldersInUse() const {
+  if (!isActive(state_.load()) || !searchesLocked_.load(std::memory_order_acquire)) {
+    return std::nullopt;
+  }
+  return slide_.folders.folders();
 }
 
 FileLock::Outcome SolveSession::lockSearches(FileLock& lock) const {

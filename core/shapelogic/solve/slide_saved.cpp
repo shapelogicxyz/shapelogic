@@ -1651,17 +1651,11 @@ SwitchCut cutForSwitch(const std::filesystem::path& full, const WindowPlan& plan
   return out;
 }
 
-namespace {
-
-// The folder a search with a window of levels is made in before it is put
-// in place as `windowed` (convertToWindow).
 std::filesystem::path makingFolderOf(const std::filesystem::path& windowed) {
   std::filesystem::path making = windowed;
   making += ".making";
   return making;
 }
-
-}  // namespace
 
 std::uint64_t leftoverMakingBytes(const std::filesystem::path& windowed) {
   const std::filesystem::path making = makingFolderOf(windowed);

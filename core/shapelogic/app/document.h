@@ -234,6 +234,24 @@ struct SavedSearchInfo {
   std::uint64_t levelBytes = 0;
 };
 
+/// A folder of the cache folder that holds a problem's search, or that the
+/// problem's run under way uses (Document::searchFolderUse;
+/// solve.searchFolders).
+struct SearchFolderUse {
+  /// Its full path: a search's folder in the slide or Panex folder, or the
+  /// folder a sliding switch is made in (`<search>.making`).
+  std::string folder;
+  /// The problem's run under way (or that of another problem of the same
+  /// saved searches) holds the problem's search folders (decision 0035)
+  /// and may read, write or delete this one before it ends; it may not be
+  /// made yet.
+  bool inUse = false;
+  /// The search's folders in offload folders (decision 0050), sorted:
+  /// those its state names and, in use, those the run told; deleted with
+  /// it.
+  std::vector<std::string> offloaded;
+};
+
 /// The other programs' files File ▸ Import reads (shapelogic/io/imports.h).
 enum class ImportFormat : std::uint8_t {
   PuzzleSolver3D,  ///< a PuzzleSolver3D file (.puz)
@@ -925,10 +943,20 @@ class Document {
   /// on the sliding grid one in slideDir for each start whose search was
   /// saved, on the stacking grid its search's folder in panexDir when it is
   /// there; none on the other grids. What the app's cache manager names
-  /// after the puzzle.
+  /// after the puzzle. While the problem's run holds its search folders,
+  /// the run's folders too (searchFolderUse's folders).
   [[nodiscard]] Result<std::vector<std::string>> searchFolders(Id problem,
                                                                const std::string& slideDir,
                                                                const std::string& panexDir) const;
+  /// searchFolders with what each is (SearchFolderUse), sorted by folder:
+  /// while a run that holds the problem's search folders is active (its
+  /// own, or another problem's of the same saved searches: a copy), also
+  /// the folders that run told it uses (SolveSession::foldersInUse), made
+  /// yet or not, and every folder named is in use. The answer changes as
+  /// the run goes on: a sliding run's folder for a start is named once
+  /// the search of that start begins, a switch's once it begins.
+  [[nodiscard]] Result<std::vector<SearchFolderUse>> searchFolderUse(
+      Id problem, const std::string& slideDir, const std::string& panexDir) const;
 
   /// Whether Continue would carry a sliding problem's paused search on from
   /// the start alone where Solve would search from both ends

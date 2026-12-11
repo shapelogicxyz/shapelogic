@@ -5,16 +5,22 @@
 #include "engine.h"
 #include "output.h"
 #include "rpc.h"
+#include "../app/document_test_access.h"
+#include "../app/run_hold.h"
 #include "../scratch_dir.h"
+#include "../solve/solve_session_test_access.h"
 
 #include "shapelogic/app/tray_edits.h"
 #include "shapelogic/base/assert.h"
 #include "shapelogic/model/solution.h"
 #include "shapelogic/model/problem.h"
+#include "shapelogic/solve/panex_search.h"
+#include "shapelogic/solve/sliding_search.h"
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
@@ -33,6 +39,8 @@
 
 using namespace sl;
 using namespace sl::engine;
+using sl::test::DepthWatch;
+using sl::test::Hold;
 using sl::test::ScratchDir;
 
 namespace {
@@ -2125,4 +2133,304 @@ TEST_CASE("engine: merge.* in process, the side document dropped with the docume
     CHECK(h.errc("merge.plan") == "invalid_state");
     CHECK(h.errc("merge.apply", {{"choices", Json::array()}}) == "invalid_state");
   }
+}
+
+// ---- solve.searchFolders while a run goes on (docs/PLAN_REVIEW/SLIDE-PAUSE-KEEP-WORK-PLAN.md, F.1)
+
+namespace {
+
+// What solve.searchFolders says of a problem.
+Json searchFoldersOf(Harness& h, const std::string& p) {
+  return h.result("solve.searchFolders", {{"problem", p}});
+}
+
+// One of its searches, as solve.searchFolders gives it.
+Json searchEntry(const std::string& folder, bool inUse, const std::vector<std::string>& offloaded) {
+  return Json{{"folder", folder}, {"inUse", inUse}, {"offloaded", offloaded}};
+}
+
+// Its folders, the `folders` of the answer: those of its searches, in order.
+void checkFoldersMatch(const Json& answer) {
+  REQUIRE(answer["folders"].size() == answer["searches"].size());
+  for (std::size_t i = 0; i < answer["folders"].size(); i++) {
+    CHECK(answer["folders"][i] == answer["searches"][i]["folder"]);
+  }
+}
+
+// At the end of a case, whatever failed first, the holds let go and the run
+// paused and ended: a failed check while a search is held would leave its
+// thread waiting, and the engine's end waiting for it. Made after the holds
+// (it goes before them).
+struct LetGo {
+  std::vector<Hold*> holds;
+  app::Document& d;
+  app::Id id;
+  LetGo(std::vector<Hold*> h, app::Document& doc, app::Id problem)
+      : holds(std::move(h)), d(doc), id(problem) {}
+  LetGo(const LetGo&) = delete;
+  LetGo& operator=(const LetGo&) = delete;
+  LetGo(LetGo&&) = delete;
+  LetGo& operator=(LetGo&&) = delete;
+  ~LetGo() {
+    for (Hold* h : holds) {
+      h->release();
+    }
+    // (refused when nothing runs)
+    (void)d.solvePause(id);
+    (void)d.solveWait(id);
+  }
+};
+
+// The run of a problem ended (its thread joined), and its events polled.
+void settled(Harness& h, app::Id id) {
+  REQUIRE(h.engine.state().document().solveWait(id).has_value());
+  h.out.str("");
+  h.engine.poll();
+}
+
+}  // namespace
+
+// A sliding run's folder is named from the moment its search of a start
+// begins, before the search has saved anything or even made the folder
+// (its levels in memory, its first save a minute away), and is in use;
+// paused, the same folder holds the saved search and is no longer in use.
+TEST_CASE("engine: solve.searchFolders names a running sliding search before it saves",
+          "[engine][keepwork][parallel]") {
+  const ScratchDir scratch("engine_folders_running");
+  const std::filesystem::path work = scratch.path() / "slide";
+  Harness h;
+  h.result("settings.set", {{"slideFolder", work.string()}});
+  const Json snap = h.result(
+      "document.open", {{"path", "tests/data/puzzles/sliding/slide_swapped_fifteen.xmpuzzle"}});
+  const std::string p = snap["problems"][0]["id"];
+  const app::Id id = *parseId(IdKind::Problem, p);
+  app::Document& d = h.engine.state().document();
+  // nothing saved, nothing running: none
+  CHECK(searchFoldersOf(h, p) ==
+        Json{{"folders", Json::array()}, {"searches", Json::array()}});
+
+  SolveSession& s = app::DocumentTestAccess::session(d, id, SolveOptions{});
+  Hold hold;
+  std::atomic<bool> armed{true};
+  const DepthWatch watch(s, [&](std::uint64_t depth) {
+    if (depth >= 2 && armed.exchange(false)) {
+      hold.arrive();
+    }
+  });
+  const LetGo letGo({&hold}, d, id);
+  h.result("solve.start", {{"problem", p}, {"options", {{"disassemble", true}, {"threads", 2}}}});
+  REQUIRE(hold.awaitArrival(d, id));
+  const Json running = searchFoldersOf(h, p);
+  INFO(running.dump());
+  checkFoldersMatch(running);
+  REQUIRE(running["searches"].size() == 1);
+  const std::string folder = running["searches"][0]["folder"];
+  CHECK(running["searches"][0] == searchEntry(folder, true, {}));
+  CHECK(std::filesystem::path(folder).parent_path() == work.lexically_normal());
+  CHECK(std::filesystem::path(folder).filename().string().starts_with("slide-"));
+  CHECK_FALSE(std::filesystem::exists(std::filesystem::path(folder) / "state.bin"));
+
+  // paused: the move under way dropped, the rest saved there
+  h.result("solve.pause", {{"problem", p}});
+  hold.release();
+  settled(h, id);
+  REQUIRE(h.result("solve.status", {{"problem", p}})["state"] == "paused");
+  const Json paused = searchFoldersOf(h, p);
+  INFO(paused.dump());
+  checkFoldersMatch(paused);
+  CHECK(paused["searches"] == Json::array({searchEntry(folder, false, {})}));
+  CHECK(std::filesystem::exists(std::filesystem::path(folder) / "state.bin"));
+
+  // aborted: nothing left
+  h.result("solve.abort", {{"problem", p}});
+  CHECK(searchFoldersOf(h, p)["searches"].empty());
+  CHECK_FALSE(h.engine.busy());
+}
+
+// A full search paused, then carried on in Efficiency mode (the switch at
+// Continue, windowFromSaved): while the run goes on, the saved search it
+// was made from (which the run reads, and deletes once it no longer needs
+// it) is named in use beside the search the switch made; the folder the
+// switch was made in is gone and not named.
+TEST_CASE("engine: solve.searchFolders names a switch's source in use while it runs",
+          "[engine][keepwork][parallel]") {
+  const ScratchDir scratch("engine_folders_switch");
+  const std::filesystem::path work = scratch.path() / "slide";
+  Harness h;
+  h.result("settings.set", {{"slideFolder", work.string()}});
+  const Json snap = h.result(
+      "document.open", {{"path", "tests/data/puzzles/sliding/slide_carried_cells.xmpuzzle"}});
+  const std::string p = snap["problems"][0]["id"];
+  const app::Id id = *parseId(IdKind::Problem, p);
+  app::Document& d = h.engine.state().document();
+  const Json full = {{"disassemble", true},
+                     {"threads", 1},
+                     {"sliding", {{"nestedSlides", true}, {"optimizedPaths", true}}}};
+  Json carried = full;
+  carried["sliding"]["efficiency"] = true;
+  carried["sliding"]["windowFromSaved"] = true;
+
+  SolveSession& s = app::DocumentTestAccess::session(d, id, SolveOptions{});
+  DepthWatch watch(s, [&](std::uint64_t depth) {
+    if (depth == 3) {
+      s.pause();
+    }
+  });
+  h.result("solve.start", {{"problem", p}, {"options", full}});
+  settled(h, id);
+  REQUIRE(h.result("solve.status", {{"problem", p}})["state"] == "paused");
+  const Json paused = searchFoldersOf(h, p);
+  INFO(paused.dump());
+  checkFoldersMatch(paused);
+  REQUIRE(paused["searches"].size() == 1);
+  const std::string source = paused["searches"][0]["folder"];
+  CHECK(paused["searches"][0] == searchEntry(source, false, {}));
+
+  // carried on: held at its first move while the source is still there
+  Hold hold;
+  std::atomic<bool> armed{true};
+  watch.at = [&](std::uint64_t) {
+    if (std::filesystem::exists(source) && armed.exchange(false)) {
+      hold.arrive();
+    }
+  };
+  const LetGo letGo({&hold}, d, id);
+  h.result("solve.continue", {{"problem", p}, {"options", carried}});
+  REQUIRE(hold.awaitArrival(d, id));
+  const Json running = searchFoldersOf(h, p);
+  INFO(running.dump());
+  checkFoldersMatch(running);
+  CHECK(running["searches"].size() == 2);
+  bool named = false;
+  for (const Json& e : running["searches"]) {
+    CHECK(e["inUse"] == true);
+    CHECK_FALSE(e["folder"].get<std::string>().ends_with(".making"));
+    named = named || e["folder"] == source;
+  }
+  CHECK(named);
+  hold.release();
+  settled(h, id);
+
+  // ended: nothing in use
+  for (const Json& e : searchFoldersOf(h, p)["searches"]) {
+    CHECK(e["inUse"] == false);
+  }
+  CHECK_FALSE(h.engine.busy());
+}
+
+// A search that keeps every level and moves its old levels to the offload
+// folder (decision 0050; on the disk of the slide folder here, which the
+// tests allow): its folder there is named with its search, in use, from
+// the moment the search begins, before any level has gone there; paused,
+// the state names it, and it is named still, no longer in use.
+TEST_CASE("engine: solve.searchFolders names a running search's offload folder",
+          "[engine][keepwork][offload][parallel]") {
+  const ScratchDir scratch("engine_folders_offload");
+  const std::filesystem::path work = scratch.path() / "slide";
+  const std::filesystem::path off = scratch.path() / "off";
+  std::filesystem::create_directories(off);
+  Harness h;
+  h.result("settings.set", {{"slideFolder", work.string()}, {"slideOffloadFolder", off.string()}});
+  const Json snap = h.result(
+      "document.open", {{"path", "tests/data/puzzles/sliding/slide_swapped_fifteen.xmpuzzle"}});
+  const std::string p = snap["problems"][0]["id"];
+  const app::Id id = *parseId(IdKind::Problem, p);
+  app::Document& d = h.engine.state().document();
+
+  SolveSession& s = app::DocumentTestAccess::session(d, id, SolveOptions{});
+  Hold first;
+  Hold deep;
+  std::atomic<bool> firstArmed{true};
+  std::atomic<bool> deepArmed{true};
+  SolveSessionTestAccess::onSearch(s, [&](sliding::SlideSearch& search) {
+    // every level in a file, each level's copies made before the next
+    search.memoryLevelBytes = 1;
+    search.offload.sameDiskOk = true;
+    search.offload.pace = sliding::OffloadPace::EachLevel;
+    search.onDepth = [&, told = search.onDepth](std::uint64_t depth) {
+      told(depth);
+      if (depth >= 1 && firstArmed.exchange(false)) {
+        first.arrive();
+      } else if (depth >= 12 && deepArmed.exchange(false)) {
+        deep.arrive();
+      }
+    };
+  });
+  const LetGo letGo({&first, &deep}, d, id);
+  h.result("solve.start", {{"problem", p}, {"options", {{"disassemble", true}, {"threads", 2}}}});
+  REQUIRE(first.awaitArrival(d, id));
+  const Json running = searchFoldersOf(h, p);
+  INFO(running.dump());
+  checkFoldersMatch(running);
+  REQUIRE(running["searches"].size() == 1);
+  const std::string folder = running["searches"][0]["folder"];
+  const std::string away = (off.lexically_normal() / std::filesystem::path(folder).filename()).string();
+  CHECK(running["searches"][0] == searchEntry(folder, true, {away}));
+  CHECK_FALSE(std::filesystem::exists(away));
+  first.release();
+
+  // deeper, levels have gone there; paused there, the state names them
+  REQUIRE(deep.awaitArrival(d, id));
+  CHECK(std::filesystem::is_directory(away));
+  h.result("solve.pause", {{"problem", p}});
+  deep.release();
+  settled(h, id);
+  REQUIRE(h.result("solve.status", {{"problem", p}})["state"] == "paused");
+  const Json paused = searchFoldersOf(h, p);
+  INFO(paused.dump());
+  CHECK(paused["searches"] == Json::array({searchEntry(folder, false, {away})}));
+  h.result("solve.abort", {{"problem", p}});
+  CHECK_FALSE(h.engine.busy());
+}
+
+// A stacking run's one folder is named from its start, made yet or not,
+// and is in use; paused, its saved search is named, no longer in use.
+TEST_CASE("engine: solve.searchFolders names a running stacking search",
+          "[engine][keepwork][stacking][parallel]") {
+  const ScratchDir scratch("engine_folders_panex");
+  const std::filesystem::path work = scratch.path() / "panex";
+  Harness h;
+  h.result("settings.set", {{"panexFolder", work.string()}});
+  const Json snap = h.result(
+      "document.open", {{"path", "tests/data/puzzles/stacking/stack_panex_swap_4.xmpuzzle"}});
+  const std::string p = snap["problems"][0]["id"];
+  const app::Id id = *parseId(IdKind::Problem, p);
+  app::Document& d = h.engine.state().document();
+  CHECK(searchFoldersOf(h, p)["searches"].empty());
+  const std::string folder = std::filesystem::path(panex::searchFolder(
+                                                       d.puzzle(), d.puzzle().getProblem(0),
+                                                       work.string()))
+                                 .lexically_normal()
+                                 .string();
+
+  // held at a level (the whole search takes about 10 ms in the release build)
+  SolveSession& s = app::DocumentTestAccess::session(d, id, SolveOptions{});
+  Hold hold;
+  std::atomic<unsigned int> levels{0};
+  SolveSessionTestAccess::onPanexSearch(s, [&](panex::PanexSearch& search) {
+    search.onLevel = [&](const std::string&) {
+      if (++levels == 10) {
+        hold.arrive();
+      }
+    };
+  });
+  const LetGo letGo({&hold}, d, id);
+  h.result("solve.start", {{"problem", p}, {"options", {{"disassemble", true}, {"threads", 1}}}});
+  REQUIRE(hold.awaitArrival(d, id));
+  const Json running = searchFoldersOf(h, p);
+  INFO(running.dump());
+  checkFoldersMatch(running);
+  CHECK(running["searches"] == Json::array({searchEntry(folder, true, {})}));
+
+  h.result("solve.pause", {{"problem", p}});
+  hold.release();
+  settled(h, id);
+  REQUIRE(h.result("solve.status", {{"problem", p}})["state"] == "paused");
+  const Json paused = searchFoldersOf(h, p);
+  INFO(paused.dump());
+  CHECK(paused["searches"] == Json::array({searchEntry(folder, false, {})}));
+  CHECK(std::filesystem::is_directory(folder));
+  h.result("solve.abort", {{"problem", p}});
+  CHECK(searchFoldersOf(h, p)["searches"].empty());
+  CHECK_FALSE(h.engine.busy());
 }

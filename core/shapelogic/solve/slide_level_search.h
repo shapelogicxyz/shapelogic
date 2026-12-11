@@ -259,6 +259,11 @@ class LevelSearch {
                                    space.nested ? levels::kLookupChunkBytes : levels::kChunkBytes,
                                    nullptr}) {
     store_.failWritesAt(search.failWriteAt, search.failWriteOnce);
+    // the folder is the run's from now on, made yet or not (solve.searchFolders)
+    if (search.folderUse != nullptr && folder_.hasBase()) {
+      heldPlace_ = folder_.place();
+      search.folderUse->hold(heldPlace_);
+    }
   }
   LevelSearch(const LevelSearch&) = delete;
   LevelSearch& operator=(const LevelSearch&) = delete;
@@ -283,6 +288,16 @@ class LevelSearch {
       }
     } else if (offloadMade_) {
       std::filesystem::remove(offloadPlace_, ec);
+    }
+    // (named from here on while they are there: one not kept goes with
+    // folder_, after this)
+    if (search_.folderUse != nullptr) {
+      if (!heldPlace_.empty()) {
+        search_.folderUse->release(heldPlace_);
+      }
+      if (offloadHeld_) {
+        search_.folderUse->release(offloadPlace_);
+      }
     }
   }
 
@@ -1018,6 +1033,7 @@ class LevelSearch {
       bwd_.carriedFrom = st.side[1].carriedFrom;
       carriedVisited_ = st.carriedVisited;
       source_ = st.source;
+      useSource();
       bidirectional_ = true;
       visited_ = st.visited;
       search_.oneWayRepeats = st.oneWayRepeats;
@@ -1209,6 +1225,7 @@ class LevelSearch {
     visited_ = st.visited;
     carriedVisited_ = st.carriedVisited;
     source_ = st.source;
+    useSource();
     search_.oneWayRepeats = st.oneWayRepeats;
     search_.windowEdgeRepeats = st.windowEdgeRepeats;
     store_.fileNumber = st.fileNumber;
@@ -1232,6 +1249,9 @@ class LevelSearch {
     for (const std::string& d : st.offloadDirs) {
       offloadDirs.insert(d);
       offloadSeen_.emplace_back(d);
+      if (search_.folderUse != nullptr) {
+        search_.folderUse->see(d, true);
+      }
     }
     if (offloadOn_) {
       offloadDirs.insert(offloadPlace_);
@@ -2804,6 +2824,15 @@ class LevelSearch {
     return bytes;
   }
 
+  // The saved search this one was made from, which it deletes once it no
+  // longer needs it (SavedSource::toFree), is the run's too: told
+  // (solve.searchFolders).
+  void useSource() {
+    if (search_.folderUse != nullptr && source_.toFree && folder_.hasBase()) {
+      search_.folderUse->see(SearchFolder(search_.workDir, source_.searchKey).place());
+    }
+  }
+
   // ---- The offload folder (SlideSettings::offload; decision 0050) ----
 
   // The search's folder in the offload folder, when its levels may go
@@ -2861,6 +2890,11 @@ class LevelSearch {
                           : std::max<std::uint64_t>(2000000000ULL, free.value_or(0) / 20);
     offloadFreeAtStart_ = free;
     offloadOn_ = true;
+    // the run's from now on, made yet or not (solve.searchFolders)
+    if (search_.folderUse != nullptr && !offloadHeld_) {
+      search_.folderUse->hold(offloadPlace_, true);
+      offloadHeld_ = true;
+    }
     tellLog(LogLevel::Debug,
             (window_ != 0
                  ? "When the search's disk has no room for the next level, the window's older "
@@ -4800,6 +4834,11 @@ class LevelSearch {
   // they leave.
   std::filesystem::path offloadPlace_;
   bool offloadOn_ = false;
+  // offloadPlace_ is held in SlideSearch::folderUse (offloadSetup).
+  bool offloadHeld_ = false;
+  // folder_'s place, held in SlideSearch::folderUse while this lives (none
+  // without a work folder): kept, so that the destructor makes no path.
+  std::filesystem::path heldPlace_;
   bool offloadMade_ = false;
   bool offloadFullTold_ = false;
   std::uint64_t offloadCap_ = 0;
@@ -6045,6 +6084,29 @@ inline FreedFirst freeDiskFirst(const std::filesystem::path& full, const std::fi
   return out;
 }
 
+// A folder held in SlideSearch::folderUse while it lives (solve.searchFolders).
+class FolderHold {
+ public:
+  FolderHold(SlideFolderUse* use, std::filesystem::path dir) : use_(use), dir_(std::move(dir)) {
+    if (use_ != nullptr) {
+      use_->hold(dir_);
+    }
+  }
+  ~FolderHold() {
+    if (use_ != nullptr) {
+      use_->release(dir_);
+    }
+  }
+  FolderHold(const FolderHold&) = delete;
+  FolderHold& operator=(const FolderHold&) = delete;
+  FolderHold(FolderHold&&) = delete;
+  FolderHold& operator=(FolderHold&&) = delete;
+
+ private:
+  SlideFolderUse* use_;
+  std::filesystem::path dir_;
+};
+
 // The search with a window of levels made from the saved search that keeps
 // every level of the name `fullKey` (FromSaved::Full; convertToWindow), in
 // its own folder, for the level search to carry on: its levels linked or
@@ -6065,6 +6127,15 @@ bool windowFromSaved(const NamedSpace<Key>& named, std::uint64_t fullKey, SlideS
   const SearchFolder fullFolder(search.workDir, fullKey);
   const SearchFolder windowFolder(search.workDir, named.name);
   const std::filesystem::path full = fullFolder.place();
+  // The run's from now on: the saved search the switch reads (and Free Disk
+  // and Continue cuts), the search it makes, and the folder it is made in
+  // while it is made (solve.searchFolders)
+  std::optional<FolderHold> making;
+  if (search.folderUse != nullptr && fullFolder.hasBase()) {
+    search.folderUse->see(full);
+    search.folderUse->see(windowFolder.place());
+    making.emplace(search.folderUse, makingFolderOf(windowFolder.place()));
+  }
   const unsigned int window = windowOf(named.space, search);
   if (window == 0) {
     // a search of these tables goes from the start alone, as the saved one

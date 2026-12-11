@@ -18,6 +18,7 @@
 #include "../solve/solve_test_helpers.h"
 #include "app_test_helpers.h"
 #include "document_test_access.h"
+#include "run_hold.h"
 
 #include "shapelogic/app/document.h"
 #include "shapelogic/app/unsaved_changes.h"
@@ -54,6 +55,8 @@
 
 using namespace sl;
 using namespace sl::app;
+using sl::test::DepthWatch;
+using sl::test::Hold;
 using sl::test::ScratchDir;
 
 namespace {
@@ -162,60 +165,6 @@ Answer carriedOn(Document& e, const SolveOptions& o) {
   }
   return answerOf(e, 0);
 }
-
-// A run held at a point of its search: the search's thread waits there
-// until the case lets it go, so that the case saves beside a run that is
-// active, where it says.
-class Hold {
- public:
-  // On the search's thread: tells the case, and waits to be let go.
-  void arrive() {
-    std::unique_lock<std::mutex> lock(mutex_);
-    arrived_ = true;
-    changed_.notify_all();
-    changed_.wait(lock, [this] { return released_; });
-  }
-  // Waits until the run has arrived, or has ended without arriving.
-  bool awaitArrival(const Document& d, Id p) {
-    std::unique_lock<std::mutex> lock(mutex_);
-    for (int i = 0; i < 60000 && !arrived_; i++) {
-      changed_.wait_for(lock, std::chrono::milliseconds(1));
-      if (!arrived_ && !isActive(d.solveState(p))) {
-        break;
-      }
-    }
-    return arrived_;
-  }
-  void release() {
-    const std::lock_guard<std::mutex> lock(mutex_);
-    released_ = true;
-    changed_.notify_all();
-  }
-
- private:
-  std::mutex mutex_;
-  std::condition_variable changed_;
-  bool arrived_ = false;
-  bool released_ = false;
-};
-
-// A session's slide searches watched (SolveSessionTestAccess::onSearch):
-// `at(depth)` is called on the search's thread after the session was told
-// that the search is `depth` moves deep. Made while no run is active, and
-// kept for as long as the session runs.
-struct DepthWatch {
-  DepthWatch(SolveSession& s, std::function<void(std::uint64_t)> f) : at(std::move(f)) {
-    SolveSessionTestAccess::onSearch(s, [this](sliding::SlideSearch& search) {
-      search.onDepth = [this, told = search.onDepth](std::uint64_t depth) {
-        if (told) {
-          told(depth);
-        }
-        at(depth);
-      };
-    });
-  }
-  std::function<void(std::uint64_t)> at;
-};
 
 // The entry of a problem's search in a list; null when it has none.
 const UnsavedChange* searchIn(const UnsavedChanges& list, Id problem) {

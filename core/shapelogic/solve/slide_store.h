@@ -1531,6 +1531,10 @@ Result<WindowConversion> convertToWindow(const std::filesystem::path& full,
                                          unsigned int wallLevels = 0, bool freeFull = false,
                                          bool fromWindow = false);
 
+// The folder a search with a window of levels is made in before it is put
+// in place as `windowed` (convertToWindow): `windowed`.making.
+std::filesystem::path makingFolderOf(const std::filesystem::path& windowed);
+
 // The bytes of the files in `dir` that have another name as well (a hard
 // link to a file of another folder, convertToWindow): deleting them frees
 // nothing on the disk.

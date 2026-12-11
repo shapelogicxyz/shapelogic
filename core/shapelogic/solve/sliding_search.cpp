@@ -1819,6 +1819,64 @@ void SlideWindowEdgeProgress::clear() {
   repeats.store(0, std::memory_order_relaxed);
 }
 
+void SlideFolderUse::see(const std::filesystem::path& dir, bool offload) {
+  if (dir.empty()) {
+    return;
+  }
+  const std::filesystem::path d = dir.lexically_normal();
+  const std::lock_guard<std::mutex> lock(mutex_);
+  if (std::ranges::find(told_, d, &Told::dir) == told_.end()) {
+    told_.push_back(Told{d, offload, 0});
+  }
+}
+
+void SlideFolderUse::hold(const std::filesystem::path& dir, bool offload) {
+  if (dir.empty()) {
+    return;
+  }
+  const std::filesystem::path d = dir.lexically_normal();
+  const std::lock_guard<std::mutex> lock(mutex_);
+  const auto it = std::ranges::find(told_, d, &Told::dir);
+  if (it == told_.end()) {
+    told_.push_back(Told{d, offload, 1});
+  } else {
+    it->held++;
+  }
+}
+
+void SlideFolderUse::release(const std::filesystem::path& dir) {
+  const std::filesystem::path d = dir.lexically_normal();
+  const std::lock_guard<std::mutex> lock(mutex_);
+  if (const auto it = std::ranges::find(told_, d, &Told::dir); it != told_.end() && it->held > 0) {
+    it->held--;
+  }
+}
+
+SlideFolderUse::Folders SlideFolderUse::folders() const {
+  std::vector<Told> told;
+  {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    told = told_;
+  }
+  Folders out;
+  for (const Told& t : told) {
+    std::error_code ec;
+    // (a folder that went, a narrower key's given up or one found whole, is
+    // no longer the run's; one held is, made yet or not)
+    if (t.held > 0 || std::filesystem::is_directory(t.dir, ec)) {
+      (t.offload ? out.offload : out.work).push_back(t.dir.string());
+    }
+  }
+  std::ranges::sort(out.work);
+  std::ranges::sort(out.offload);
+  return out;
+}
+
+void SlideFolderUse::clear() {
+  const std::lock_guard<std::mutex> lock(mutex_);
+  told_.clear();
+}
+
 void SlideCarryProgress::clear() {
   wroteAll();
   for (std::atomic<unsigned int>& cut : from) {
@@ -1911,6 +1969,19 @@ std::vector<std::string> savedFolders(const Puzzle& puzzle, const Problem& probl
     return {};
   }
   return foldersOfKey(problemKeyOf(puzzle, problem), workDir);
+}
+
+std::vector<std::string> savedFoldersNamed(std::uint64_t name, const std::string& workDir) {
+  // (0 is the name of a problem without a result: it has no saved search)
+  return name == 0 ? std::vector<std::string>{} : foldersOfKey(name, workDir);
+}
+
+std::vector<std::string> savedOffloadFolders(const std::string& folder) {
+  std::vector<std::string> out;
+  for (const std::filesystem::path& d : offloadFoldersOf(folder)) {
+    out.push_back(d.string());
+  }
+  return out;
 }
 
 std::string savedCutFolder(const Puzzle& puzzle, const Problem& problem,

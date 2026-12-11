@@ -124,7 +124,10 @@ function host(
       return Promise.resolve(typeof resume === 'function' ? resume(params.options ?? {}) : resume);
     }
     if (method === 'solve.searchFolders') {
-      return Promise.resolve({ folders });
+      return Promise.resolve({
+        folders,
+        searches: folders.map((folder) => ({ folder, inUse: false, offloaded: [] })),
+      });
     }
     return Promise.reject(new Error(`unexpected ${method}`));
   };

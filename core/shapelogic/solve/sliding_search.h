@@ -41,6 +41,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <mutex>
 #include <optional>
@@ -383,6 +384,47 @@ struct SlideWindowEdgeProgress {
   void tell(unsigned int levels, std::uint64_t count);
   /// Nothing told.
   void clear();
+};
+
+/// The folders a solve's slide searches use as its run goes on
+/// (SlideSearch::folderUse; solve.searchFolders), so that the app can list
+/// a running search and know which folders not to delete under it. Told on
+/// the searches' threads, read on others. A folder is told when a search
+/// begins to work in it, read it or may delete it: a search's own folder
+/// (held while its level search lives, so that it is named before it is
+/// made), the folder a switch is made in (`<into>.making`, held while the
+/// switch runs), the saved search a switch or a search made by one carries
+/// on from (its source), and the search's folders in offload folders
+/// (decision 0050). What a run told stays told until the next run begins
+/// (clear): a folder is named while it is held, or while it is there.
+class SlideFolderUse {
+ public:
+  /// The folders told, sorted: those in the work folder, and apart those in
+  /// offload folders (each named as its search's folder in the work folder).
+  struct Folders {
+    std::vector<std::string> work;
+    std::vector<std::string> offload;
+  };
+
+  /// `dir` is used from now on: named while it is there.
+  void see(const std::filesystem::path& dir, bool offload = false);
+  /// `dir` is used and named, there or not, until release(dir) (as often
+  /// as it was held), then while it is there.
+  void hold(const std::filesystem::path& dir, bool offload = false);
+  void release(const std::filesystem::path& dir);
+  /// The folders named now. Looks at the disk (outside the lock).
+  [[nodiscard]] Folders folders() const;
+  /// Nothing told (a run begins).
+  void clear();
+
+ private:
+  struct Told {
+    std::filesystem::path dir;
+    bool offload = false;
+    unsigned int held = 0;
+  };
+  mutable std::mutex mutex_;
+  std::vector<Told> told_;
 };
 
 /// How the level search keeps the copies of a piece in its keys
@@ -1161,6 +1203,9 @@ struct SlideSearch : SlideSettings {
   /// after every level; any other search, and a half of its path, tells
   /// nothing.
   SlideWindowEdgeProgress* windowEdgeTell = nullptr;
+  /// When set, the search tells here the folders it works in, reads or may
+  /// delete (SlideFolderUse); the halves of its path tell theirs too.
+  SlideFolderUse* folderUse = nullptr;
   /// When set, counts the levels searched out while the path is traced back
   /// across thinned levels.
   std::atomic<std::uint64_t>* traced = nullptr;
@@ -2511,6 +2556,17 @@ struct SlideSearchName {
 /// (a folder each): what discardSaved deletes. Empty without a work folder.
 [[nodiscard]] std::vector<std::string> savedFolders(const Puzzle& puzzle, const Problem& problem,
                                                     const std::string& workDir);
+
+/// savedFolders of the problems whose saved searches go by the name `name`
+/// (savedSearchesKey); none for the name 0.
+[[nodiscard]] std::vector<std::string> savedFoldersNamed(std::uint64_t name,
+                                                         const std::string& workDir);
+
+/// The folders in offload folders (decision 0050) that the saved search in
+/// `folder` names in its state, or names still as its deletion goes on
+/// (removeSearchFolder): what deleting that search deletes with it. None
+/// when no state is read there. Nothing is changed.
+[[nodiscard]] std::vector<std::string> savedOffloadFolders(const std::string& folder);
 
 /// Of savedFolders, the first that holds a saved search cut for Free Disk
 /// and Continue (SlideSettings::freeDisk), which only a switch carries on

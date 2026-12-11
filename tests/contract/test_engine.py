@@ -3535,6 +3535,14 @@ def stacking_solve_pause_saved_search_continue(e):
                             x["progress"]["searched"] > 0, start=start, timeout=600)["progress"]
         check(prog["stage"] == "search" and prog["panexSearch"] and prog["searchDepth"] > 0,
               f"the Panex search's progress {prog}")
+        # the running search's folder, in use (the pause below lands while it
+        # runs, so it ran when this was asked)
+        running = e.call("solve.searchFolders", {"problem": p})
+        check(len(running["searches"]) == 1 and running["searches"][0]["inUse"] is True
+              and running["searches"][0]["offloaded"] == []
+              and running["folders"] == [running["searches"][0]["folder"]]
+              and pathlib.Path(running["folders"][0]).parent == pathlib.Path(work),
+              f"the running search's folder {running}")
         e.fails("solve.savePoint", {"problem": p}, "unsupported")
         e.fails("solve.prepare", {"problem": p}, "invalid_state")
         e.call("solve.pause", {"problem": p})
@@ -3547,6 +3555,9 @@ def stacking_solve_pause_saved_search_continue(e):
         folders = e.call("solve.searchFolders", {"problem": p})["folders"]
         check(len(folders) == 1 and pathlib.Path(folders[0]).parent == pathlib.Path(work)
               and (pathlib.Path(folders[0]) / "state.bin").is_file(), f"the search's folder {folders}")
+        searches = e.call("solve.searchFolders", {"problem": p})["searches"]
+        check(searches == [{"folder": folders[0], "inUse": False, "offloaded": []}]
+              and folders == running["folders"], f"the paused search's folder, not in use {searches}")
         detail = e.call("problem.get", {"problem": p})
         check(detail["state"] == "solved" and detail["saved"] == 0, f"the problem as the original wrote it {detail}")
 

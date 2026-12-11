@@ -288,6 +288,7 @@ void SolveSession::resetSlideRun(Mode mode) {
   slide_.stopUnsaved = false;
   slide_.carry.clear();
   slide_.edge.clear();
+  slide_.folders.clear();
   slide_.edgeRepeats = 0;
   slide_.edgeWindow = 0;
   slide_.abortKept.store(false, std::memory_order_relaxed);
@@ -685,6 +686,7 @@ bool SolveSession::onSlidingAssembly(Assembly assembly) {
       search.partsTell = &slide_.parts;
       search.moveTell = &slide_.move;
       search.windowEdgeTell = &slide_.edge;
+      search.folderUse = &slide_.folders;
       search.sample = &sample_;
       search.pool = slide_.pool.get();
       search.memoryShare = o.memoryShare.get();

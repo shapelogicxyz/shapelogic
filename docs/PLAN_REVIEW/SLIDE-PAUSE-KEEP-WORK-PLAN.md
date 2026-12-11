@@ -532,6 +532,29 @@ source a switch carries it on from, and its folders in an offload folder.
 Its schema, a contract call, `python3 api/gen_api_md.py`, `just app-gen`,
 the recordings.
 
+**Done (2026-12-11).** `solve.searchFolders` keeps `folders` (the same
+paths; the saved searches alone while nothing runs) and adds `searches`:
+`[{folder, inUse, offloaded}]`, in the order of `folders`. While a run
+holds the problem's search folders (decision 0035's lock: its own run, or
+a copy's of the same saved-search name) every folder named is `inUse`:
+the problem's saved searches (any the run may still carry on) and each
+folder the run's searches told (`SlideFolderUse`, `SlideSearch::folderUse`):
+a level search's own folder from the moment it begins, made yet or not;
+a switch's `<into>.making` while it is made, its source and the search it
+makes; the source a made search deletes; a stacking run's one folder from
+its start. `offloaded` is per search folder (matched by name, as
+cache-files.ts groups them): the offload folders its state names and, in
+use, the one the run moves levels to (held from offloadSetup, before it
+is made). Decisions: in use means "the run holds the problem's lock", so
+all of a problem's folders are in use while it runs, not only the start
+under search; folders that went (a narrower key given up) drop out; the
+answer grows as the run goes (a fresh Solve names nothing until its first
+start's search begins, moments on a sliding board): F.2 asks again while
+a run goes on and shows a "Starting" line from the window's own run
+state until then. A copy of the problem in another window has its own
+engine: the main process combines the windows' answers. No recordings
+changed (none holds solve.searchFolders).
+
 **F.2 The window (Opus 5.5, xhigh).**
 - **At Solve.** The window links the problem's folders at once when its
   run starts (not a minute later), and tells the main process which of

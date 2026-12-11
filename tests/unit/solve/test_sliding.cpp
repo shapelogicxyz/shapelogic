@@ -4010,3 +4010,37 @@ TEST_CASE("sliding: a level made in parts is the level made at once, more search
   CHECK(t.inFiles > 20);
   CHECK(t.searches > 50);
 }
+
+// The folders a run's slide searches tell they use (SlideFolderUse;
+// solve.searchFolders): one held is named before it is made and as often
+// as it is held; once let go, or only seen, while it is there; those in
+// offload folders apart; a new run's clear forgets them all.
+TEST_CASE("sliding: the folders a run uses, held and seen", "[sliding][keepwork]") {
+  const ScratchDir scratch("slidefolderuse");
+  const std::filesystem::path own = scratch.path() / "slide-a";
+  const std::filesystem::path source = scratch.path() / "slide-b";
+  const std::filesystem::path away = scratch.path() / "off" / "slide-a";
+  const auto work = [](const SlideFolderUse& use) { return use.folders().work; };
+  SlideFolderUse use;
+  use.hold(own);
+  use.see(source);
+  use.hold(away, true);
+  CHECK(work(use) == std::vector<std::string>{own.string()});
+  CHECK(use.folders().offload == std::vector<std::string>{away.string()});
+  std::filesystem::create_directories(source);
+  CHECK(work(use) == std::vector<std::string>{own.string(), source.string()});
+  // (held twice: named until let go twice)
+  use.hold(own);
+  use.release(own);
+  CHECK(work(use) == std::vector<std::string>{own.string(), source.string()});
+  use.release(own);
+  CHECK(work(use) == std::vector<std::string>{source.string()});
+  std::filesystem::create_directories(own);
+  CHECK(work(use) == std::vector<std::string>{own.string(), source.string()});
+  std::filesystem::remove_all(source);
+  use.release(away);
+  CHECK(work(use) == std::vector<std::string>{own.string()});
+  CHECK(use.folders().offload.empty());
+  use.clear();
+  CHECK(work(use).empty());
+}

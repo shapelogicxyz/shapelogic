@@ -6453,18 +6453,49 @@ export interface Methods {
     errors: 'not_found';
   };
   /**
-   * The folders of the cache folder that hold this problem's saved searches: on the sliding grid
-   * one in slideFolder for each start whose search was saved there (paused, or saved as it ran),
-   * on the stacking grid its search's folder in panexFolder when it is there; none on the other
-   * grids, and none for a search that saved nothing yet. The app names these folders after the
-   * puzzle in its cache manager (View ▸ Manage Cache and Autosave Files).
+   * The folders of the cache folder that hold this problem's searches: on the sliding grid one in
+   * slideFolder for each start whose search was saved there (paused, or saved as it ran), on the
+   * stacking grid its search's folder in panexFolder when it is there; none on the other grids.
+   * While a run that holds the problem's search folders is active (its own, or that of another
+   * problem whose searches go by the same name: a copy of it; decision 0035), also the folders
+   * that run uses, saved or not and made yet or not: a sliding run's search of each start from the
+   * moment that search begins (a Solve names none until its first start is found, moments on a
+   * sliding board), the folder a switch to newest moves only or to the relaxed puzzle is made in
+   * (`<search>.making`) while it is made, and the saved search a switch or the search made by one
+   * carries on from and may delete; a stacking run's one folder from the start. The answer changes
+   * as the run goes on (a start's search begins, a switch, a narrower key given up): ask again
+   * while it runs. The app names these folders after the puzzle in its cache manager (View ▸
+   * Manage Cache and Autosave Files), and does not delete those in use without aborting the run.
    * (solve.json)
    */
   'solve.searchFolders': {
     params: SolveProblemParam;
     result: {
-      /** Full paths, sorted. */
+      /**
+       * Full paths, sorted: the folder of each of `searches` (kept for the callers of before, to
+       * whom it named the saved searches alone: so it still does while no run holds the problem's
+       * folders).
+       */
       folders: string[];
+      /** Each of `folders`, in the same order, with what the run under way does with it. */
+      searches: ({
+        /** Its full path. */
+        folder: string;
+        /**
+         * The run under way holds it and may read, write or delete it before it ends; it may not
+         * be made yet (a search held in memory so far, a switch's folder before its first file).
+         * Every folder named is in use while such a run is active, a saved search of the problem
+         * the run has not come to yet too (one solve of a problem at a time in its folders:
+         * decision 0035); none once it has ended.
+         */
+        inUse: boolean;
+        /**
+         * The search's folders in offload folders (decision 0050), full paths, sorted, each named
+         * as the search's own folder: those its state names and, while in use, those the run under
+         * way moves its levels to; deleted with it.
+         */
+        offloaded: string[];
+      })[];
     };
     errors: 'not_found';
   };

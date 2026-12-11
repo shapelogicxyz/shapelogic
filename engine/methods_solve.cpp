@@ -172,9 +172,16 @@ Reply solvePreview(State& s, Params& p) {
 Reply solveSearchFolders(State& s, Params& p) {
   const app::Id problem = p.id("problem", IdKind::Problem);
   SLE_CHECK(p.finish());
-  SLE_TRY(const std::vector<std::string> folders,
-          s.document().searchFolders(problem, s.settings.slideFolder, s.settings.panexFolder));
-  return Json{{"folders", folders}};
+  SLE_TRY(const std::vector<app::SearchFolderUse> use,
+          s.document().searchFolderUse(problem, s.settings.slideFolder, s.settings.panexFolder));
+  Json folders = Json::array();
+  Json searches = Json::array();
+  for (const app::SearchFolderUse& u : use) {
+    folders.push_back(u.folder);
+    searches.push_back(
+        Json{{"folder", u.folder}, {"inUse", u.inUse}, {"offloaded", u.offloaded}});
+  }
+  return Json{{"folders", std::move(folders)}, {"searches", std::move(searches)}};
 }
 
 Reply solveExportPaused(State& s, Params& p) {

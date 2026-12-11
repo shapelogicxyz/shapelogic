@@ -548,6 +548,16 @@ class SolveSession {
   /// thread.
   [[nodiscard]] std::optional<FolderFailure> folderFailure() const;
 
+  /// The folders the run under way uses (solve.searchFolders): engaged
+  /// while a run is active that holds the lock of the problem's search
+  /// folders (decision 0035: then every saved search of the problem is the
+  /// run's too), with what its slide searches told so far
+  /// (SlideFolderUse; none yet for a stacking run, whose folder is the
+  /// problem's one). The answer grows as the run goes on: a sliding run
+  /// names a start's folder once its search of that start begins. Any
+  /// thread.
+  [[nodiscard]] std::optional<sliding::SlideFolderUse::Folders> foldersInUse() const;
+
   /// Why the last run of a sliding solve paused on a start whose search
   /// stopped, saved, before a level that would not fit its disk: the sizes,
   /// and whether the offload folder would let it go on (decision 0054:
@@ -1049,6 +1059,9 @@ class SolveSession {
     /// The edge count of the run's slide search with a window of 4 levels
     /// or more (SlideSearch::windowEdgeTell). Cleared as a run begins.
     sliding::SlideWindowEdgeProgress edge;
+    /// The folders the run's slide searches told they use
+    /// (SlideSearch::folderUse; foldersInUse()). Cleared as a run begins.
+    sliding::SlideFolderUse folders;
     /// Of the run's searches with such a window: the most one-way repeats
     /// any found at its edge over the whole search, and its window, for the
     /// note at the run's end (0: none above 0). Cleared as a run begins.
@@ -1232,6 +1245,10 @@ class SolveSession {
   /// carried on as the board's own window (SlideSearch::boardWindowWhy);
   /// empty for a run that did neither. Under failureMutex_.
   std::string slideCutNote_;
+  /// The run under way took the lock of the problem's search folders
+  /// (lockSearches found a lock to take): written by launch() before the
+  /// run's thread starts; foldersInUse() reads it with the state.
+  std::atomic<bool> searchesLocked_{false};
   /// The lock of the problem's search folders while a run is under way
   /// (lockSearches): taken by launch() under controlMutex_ with no run
   /// active, let go by the run's thread as it ends (leave()).

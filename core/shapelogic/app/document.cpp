@@ -2271,21 +2271,110 @@ Result<bool> Document::continueStartsOver(Id problem, const std::string& slideDi
 
 Result<std::vector<std::string>> Document::searchFolders(Id problem, const std::string& slideDir,
                                                          const std::string& panexDir) const {
+  Result<std::vector<SearchFolderUse>> use = searchFolderUse(problem, slideDir, panexDir);
+  if (!use) {
+    return std::unexpected(use.error());
+  }
+  std::vector<std::string> out;
+  out.reserve(use->size());
+  for (SearchFolderUse& u : *use) {
+    out.push_back(std::move(u.folder));
+  }
+  return out;
+}
+
+Result<std::vector<SearchFolderUse>> Document::searchFolderUse(Id problem,
+                                                               const std::string& slideDir,
+                                                               const std::string& panexDir) const {
   const Result<unsigned int> p = problemIndex(problem);
   if (!p) {
     return std::unexpected(p.error());
   }
-  const Problem& pr = puzzle_->getProblem(*p);
-  if (sliding::isSliding(*puzzle_)) {
-    return sliding::savedFolders(*puzzle_, pr, slideDir);
+  const bool slide = sliding::isSliding(*puzzle_);
+  if (!slide && !stacking::isStacking(*puzzle_)) {
+    return std::vector<SearchFolderUse>{};
   }
-  std::vector<std::string> out;
-  if (stacking::isStacking(*puzzle_)) {
-    const std::string dir = panex::searchFolder(*puzzle_, pr, panexDir);
-    std::error_code ec;
-    if (!dir.empty() && std::filesystem::is_directory(dir, ec)) {
-      out.push_back(dir);
+  // What names a problem's searches: on the sliding grid the key their
+  // states carry, on the stacking grid its one folder; empty for none. Read
+  // while no run writes the problem (the definition no run changes).
+  const auto nameOf = [&](unsigned int index) {
+    return readProblem(index, [&](const Problem& pr) -> std::string {
+      if (slide) {
+        const std::uint64_t key = sliding::savedSearchesKey(*puzzle_, pr);
+        return key == 0 ? std::string() : std::to_string(key);
+      }
+      const std::string f = panex::searchFolder(*puzzle_, pr, panexDir);
+      return f.empty() ? std::string() : std::filesystem::path(f).lexically_normal().string();
+    });
+  };
+  const std::string name = nameOf(*p);
+  if (name.empty()) {
+    return std::vector<SearchFolderUse>{};
+  }
+  // The run that holds the problem's search folders (decision 0035): its
+  // own, or that of another problem whose searches go by the same name (a
+  // copy of it, or on the stacking grid two problems paused before uids)
+  std::optional<sliding::SlideFolderUse::Folders> run;
+  for (const auto& [id, session] : sessions_) {
+    std::optional<sliding::SlideFolderUse::Folders> used = session->foldersInUse();
+    if (!used) {
+      continue;
     }
+    if (id != problem) {
+      const Result<unsigned int> other = problemIndex(id);
+      if (!other || nameOf(*other) != name) {
+        continue;
+      }
+    }
+    run = std::move(used);
+    break;
+  }
+  std::vector<SearchFolderUse> out;
+  const auto add = [&out](const std::string& folder) {
+    const std::string f = std::filesystem::path(folder).lexically_normal().string();
+    if (std::ranges::find(out, f, &SearchFolderUse::folder) == out.end()) {
+      out.push_back(SearchFolderUse{f, false, {}});
+    }
+  };
+  if (slide) {
+    for (const std::string& f : sliding::savedFoldersNamed(std::stoull(name), slideDir)) {
+      add(f);
+    }
+    if (run) {
+      for (const std::string& f : run->work) {
+        add(f);
+      }
+    }
+  } else {
+    // (a run's folder is named before its search has made it)
+    std::error_code ec;
+    if (run || std::filesystem::is_directory(name, ec)) {
+      add(name);
+    }
+  }
+  std::ranges::sort(out, {}, &SearchFolderUse::folder);
+  for (SearchFolderUse& u : out) {
+    u.inUse = run.has_value();
+    if (!slide) {
+      continue;
+    }
+    // its folders in offload folders: what its state names, and what the
+    // run told of its own (named as the search's folder there)
+    u.offloaded = sliding::savedOffloadFolders(u.folder);
+    if (run) {
+      const std::filesystem::path own = std::filesystem::path(u.folder).filename();
+      for (const std::string& d : run->offload) {
+        if (std::filesystem::path(d).filename() == own) {
+          u.offloaded.push_back(d);
+        }
+      }
+    }
+    for (std::string& d : u.offloaded) {
+      d = std::filesystem::path(d).lexically_normal().string();
+    }
+    std::ranges::sort(u.offloaded);
+    const auto [first, last] = std::ranges::unique(u.offloaded);
+    u.offloaded.erase(first, last);
   }
   return out;
 }
