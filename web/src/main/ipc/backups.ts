@@ -12,8 +12,11 @@
 // engine's words. A backup that is not kept is told to the window (its
 // save goes on) and logged. Reading a backup grants its file, and the file
 // it is of, to the window's engine: Restore opens the one to stand for the
-// other (document.open's `path` and `as`). Backups and files are deleted by
-// the ids their list gave.
+// other (document.open's `path` and `as`); reading its record for the
+// details grants nothing. Open as Copy opens a new window that is handed
+// the backup's file alone (the main process names it, from the id, as Open
+// Recent hands a file). Backups and files are deleted by the ids their
+// list gave.
 
 import type { WebContents } from 'electron';
 
@@ -35,6 +38,11 @@ export interface BackupsIpc {
   owners: Pick<PathOwners<number>, 'mayWrite'>;
   /** The app's log: a backup not kept. */
   log: Pick<AppLog, 'warn'>;
+  /**
+   * Opens a new window whose first command opens `file` (a backup's) as an
+   * untitled copy (`openCopy`), the window granted that file.
+   */
+  openCopyWindow(file: string, name: string, time: number | null): void;
 }
 
 /** Why a deleted backup or file was not found. */
@@ -108,6 +116,19 @@ export function installBackupsIpc(r: Registrar, h: BackupsIpc): void {
       }
     }
     return copy;
+  });
+
+  r.handle('sl:backup-record', null, async (_e, _win, id) =>
+    typeof id === 'string' ? ((await h.backups.read(id))?.record ?? null) : null,
+  );
+
+  r.handle('sl:backup-open-copy', false, async (_e, _win, id) => {
+    const copy = typeof id === 'string' ? await h.backups.read(id) : null;
+    if (copy === null) {
+      return false;
+    }
+    h.openCopyWindow(copy.file, copy.name, copy.record?.time ?? null);
+    return true;
   });
 
   r.handle('sl:backup-delete', null, async (_e, _win, id) => {

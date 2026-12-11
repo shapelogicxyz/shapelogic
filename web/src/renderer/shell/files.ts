@@ -67,6 +67,7 @@ import './files.css';
 import { baseName, puzzleStem } from './paths.ts';
 import type { SlApp } from '../../engine/app-bridge.ts';
 import { newOrder } from './files-order.ts';
+import { copyName, restoredText } from './save-files-text.ts';
 import { newGridBody, newGridInfoHtml } from './new-grids.ts';
 import type { NewKind } from './new-grids.ts';
 import { NEW_TRAY, trayPicture } from '../state/tilted.ts';
@@ -1351,6 +1352,55 @@ export class Files {
         }
       });
     });
+  }
+
+  /**
+   * View ▸ Manage Save Files' Restore: a save backup (`file`, granted by
+   * readSaveBackup) opened in this window as the file it is of (`path`),
+   * with unsaved changes (document.open's `as` and `dirty`, as the rescue
+   * copy's Reopen); the window's own document asked about first, as Open
+   * asks. Nothing is written until a save, which writes it over the file
+   * and backs up what the file was. `when` names the backup in the flash.
+   * True when it was opened.
+   */
+  async restoreBackup(file: string, path: string, when: string): Promise<boolean> {
+    if (!this.ready() || !(await this.confirmDiscard('restore the backup'))) {
+      return false;
+    }
+    const name = baseName(path);
+    try {
+      await this.store.openRescue(file, path, name);
+    } catch (e) {
+      reportError(e, `Could not restore the backup of ${name}`);
+      return false;
+    }
+    // held by this window: read-only when another window owns the file
+    this.app.claimPath(path).catch(() => false);
+    this.app.addRecent(path);
+    flash(restoredText(name, when), 6000);
+    return true;
+  }
+
+  /**
+   * An `openCopy` command (Open as Copy of View ▸ Manage Save Files, in the
+   * window it opened): the backup's file as a new, untitled document named
+   * after its file and time, with nothing unsaved; asked about first as
+   * any open is.
+   */
+  async openCopy(file: string, name: string, time: number | null): Promise<void> {
+    if (!this.ready() || !(await this.confirmDiscard('open another puzzle'))) {
+      return;
+    }
+    const shown = copyName(name, time);
+    try {
+      await this.store.openUntitledCopy(file, shown);
+      flash(
+        `Opened a copy of a save backup of ${name === '' ? 'a file' : name}: Save As keeps it`,
+        6000,
+      );
+    } catch (e) {
+      reportError(e, 'Could not open the copy of the backup');
+    }
   }
 
   private async openDropped(f: File): Promise<void> {

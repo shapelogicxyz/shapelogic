@@ -1,6 +1,6 @@
 ---
 title: Data Storage Options
-description: "Where the solver keeps its data on disk: the cache folder, an offload folder on another disk, how sliding and stacking searches keep their disk use down, and the window that manages the cache and autosave files."
+description: "Where the solver keeps its data on disk: the cache folder, an offload folder on another disk, how sliding and stacking searches keep their disk use down, the window that manages the cache and autosave files, and the backups of your puzzle files."
 ---
 
 Most puzzles need no disk at all: a brick solve keeps everything in memory,
@@ -12,7 +12,9 @@ to disk, and on a long search the disk is what decides how far it gets.
 
 This page covers where that data goes (the **cache folder**, and an
 **offload folder** on another disk), how the searches keep the disk they
-use down, and how to see and delete what they have left behind. How much
+use down, and how to see and delete what they have left behind. It ends
+with the [backups of your puzzle files](#save-backups) that ShapeLogic
+keeps each time it saves one. How much
 memory and disk a search may take is set in **Settings ▸ Solver**: see
 [Memory and disk space](/docs/solver-tab/#memory-and-disk-space).
 
@@ -166,4 +168,41 @@ copy, which it offers to reopen first), it lists them with their sizes.
 **Manage Files…** opens this window, **Delete All…** deletes them all after
 asking, and **Ignore** leaves them as they are; they are listed again at the
 next start.
+
+## Save backups
+
+Each time ShapeLogic writes a puzzle file (**Save**, **Save As**, or a
+file it fixed and saved as it opened), it keeps a copy of what it wrote in
+its application data folder, with a note of what changed at that save.
+Before it first saves over a file it has no copy of (a BurrTools file, say,
+or one changed by another program), it keeps the file as it was, too.
+Backups are deleted 90 days after they were made.
+
+**View ▸ Manage Save Files…** lists them: each puzzle file, the one saved
+last first, with its backups below it, the newest first. Each backup says
+when and why it was kept, the version of ShapeLogic that wrote it, its size
+and the first line of what changed. The total disk space they take is above
+the list.
+
+![The Save files window: two puzzle files with their backups, the newest first, one file no longer there with its path in gray; below the list the selected backup's details, what changed at that save, and its buttons.](../../../assets/screens/guide/save-files-dialog.png)
+
+Select a backup to see below the list why it was kept, the full path of its
+puzzle file, and everything that changed at that save. Then:
+
+- **Restore** opens the backup in this window as the puzzle file, with the
+  unsaved mark (●) beside its name. If this window has unsaved changes,
+  ShapeLogic asks about them first, as **Open** does. Nothing is written
+  until you save: **Save** then writes the backup over the file, and keeps
+  a backup of what the file was, so a restore can be undone the same way.
+- **Open as Copy** opens the backup in a new window as an untitled puzzle,
+  named after the file and the time of the backup. Use **Save As** to keep
+  it under a name of its own.
+- **Delete…** deletes the backup after asking, and **Delete All Backups of
+  This File…** deletes all of the file's backups. The puzzle file itself is
+  never touched.
+- **Refresh** lists the backups again.
+
+A puzzle file that has been moved, renamed or deleted keeps its backups:
+its path shows in gray, and its backups can be opened as a copy but not
+restored.
 

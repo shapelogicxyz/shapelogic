@@ -34,6 +34,7 @@ import { Files } from './files.ts';
 import { Imports } from './imports.ts';
 import { Merger } from './merge.ts';
 import { openCacheFiles } from './cache-files.ts';
+import { openSaveFiles } from './save-files.ts';
 import { noticeCacheAtStart } from './cache-notice.ts';
 import { openLogFiles } from './log-files.ts';
 import { openCliTool } from './cli-tool.ts';
@@ -312,6 +313,9 @@ export function startApp(saved: StoredState = {}): {
       openPath: (c) => {
         void files.openPath(c.path);
       },
+      openCopy: (c) => {
+        void files.openCopy(c.path, c.name, c.time);
+      },
       close: (c) => {
         void files.close(c.quit === true);
       },
@@ -349,6 +353,9 @@ export function startApp(saved: StoredState = {}): {
       },
       cacheFiles: () => {
         void openCacheFiles(app);
+      },
+      saveFiles: () => {
+        void openSaveFiles(app, files);
       },
       logFiles: () => {
         void openLogFiles(app);

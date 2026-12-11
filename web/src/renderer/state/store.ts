@@ -370,6 +370,16 @@ export class Store {
     this.replaced(snap, path === null ? name : null, revision);
   }
 
+  /**
+   * Opens a puzzle file as a new, untitled document shown as `name`, with no
+   * unsaved changes (document.open's `as` null): a save backup opened as a
+   * copy (View ▸ Manage Save Files), which Save As saves under a name.
+   */
+  async openUntitledCopy(file: string, name: string): Promise<void> {
+    const snap = await this.engine.call('document.open', { path: file, as: null });
+    this.replaced(snap, name);
+  }
+
   /** Opens a paused solve (.slsolve) as a new, untitled document; its problem. */
   async importPaused(path: string): Promise<string> {
     const r = await this.engine.call('solve.importPaused', { path });

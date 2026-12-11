@@ -473,8 +473,9 @@ const query: Record<string, string> = {
 
 function send(w: WindowState, command: AppCommand): void {
   if (!w.win.isDestroyed() && !w.win.webContents.isDestroyed()) {
-    if (command.cmd === 'openPath') {
-      // a file the menus or the system opened with the app
+    if (command.cmd === 'openPath' || command.cmd === 'openCopy') {
+      // a file the menus or the system opened with the app, or a save
+      // backup opened as a copy (named here, never by a renderer)
       paths.grant(w.win.webContents, command.path);
     }
     post(w.win.webContents, 'sl:command', command);
@@ -1461,6 +1462,10 @@ void app.whenReady().then(async () => {
     },
     newWindow: () => {
       createWindow();
+    },
+    openCopyWindow: (file, name, time) => {
+      // its first command, once loaded, is handed the file (send)
+      createWindow({ cmd: 'openCopy', path: file, name, time });
     },
     others: (sender) =>
       [...windows.values()]

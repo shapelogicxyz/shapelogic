@@ -598,7 +598,7 @@ Files in `web/src/main/`:
 - `gpu-check.ts`: WebGL2 at start-up on Linux.
 - `health.ts`: the "App Health" block logged at every start.
 - `index.ts`: Electron's main process: windows, hosts, IPC, menus, files the system opens, the app's scheme, the OS shutdown (powerMonitor's `shutdown`, Windows' `session-end`).
-- `ipc/backups.ts`: the save backups around a write of the puzzle file (only of a path the window may save to: handed it, and `PathOwners.mayWrite`), listed, read (its file and the file it is of granted for Restore) and deleted by id.
+- `ipc/backups.ts`: the save backups around a write of the puzzle file (only of a path the window may save to: handed it, and `PathOwners.mayWrite`), listed, read (its file and the file it is of granted for Restore; a record for the details, granting nothing), opened as a copy in a new window (`openCopy`, the file named by main from the id) and deleted by id.
 - `ipc/cache.ts`: the cache folder's choice and its disk's use; the offload folder's choice; the cache manager's items (the offload folders' with their searches), deletes and links.
 - `ipc/cli.ts`: the command line tool's info, install and uninstall.
 - `ipc/engine.ts`: the window's engine: `sl:call`, the first document, Try Again, held commands, Copy and Save Diagnostics.
@@ -696,7 +696,7 @@ Files in `web/src/renderer/shell/`:
 - `engine-failure.ts`: the dialog when the engine cannot start.
 - `escape.ts`: Esc's step-back order.
 - `files-order.ts`: the order File ▸ New lists the grids in.
-- `files.{ts,css}`: `Files`: New, Open, Save, Save As (with solves running too, none paused: `savedForGood`, a solve running on behind the file no change to save again; each backed up, a backup not kept said once: `write`'s `why`), the cleanup save on open (`fixOnOpen`: a file opened by its path with the engine's `saveOnOpen`, not where it is held read-only; a failure keeps the repairs unsaved), the Unsaved changes question (its list, `changes-list.ts`) and the same list from the unsaved mark, the window's close (at the end of the move: the pauses at the moves' ends asked before the Unsaved changes question, `askSolves`, then `waitForMoveEnds`, the banner, the kept answer carried out after; a close's Save that fails gives the close up, `giveUp`, the solves it paused carried on and the error saying so; Audit B's findings 1 and 4), recent files, drops, paused solves, read-only files.
+- `files.{ts,css}`: `Files`: New, Open, Save, Save As (with solves running too, none paused: `savedForGood`, a solve running on behind the file no change to save again; each backed up, a backup not kept said once: `write`'s `why`), the cleanup save on open (`fixOnOpen`: a file opened by its path with the engine's `saveOnOpen`, not where it is held read-only; a failure keeps the repairs unsaved), the Unsaved changes question (its list, `changes-list.ts`) and the same list from the unsaved mark, the window's close (at the end of the move: the pauses at the moves' ends asked before the Unsaved changes question, `askSolves`, then `waitForMoveEnds`, the banner, the kept answer carried out after; a close's Save that fails gives the close up, `giveUp`, the solves it paused carried on and the error saying so; Audit B's findings 1 and 4), recent files, drops, paused solves, read-only files, a save backup restored (`restoreBackup`) or opened as an untitled copy (`openCopy`).
 - `help.{ts,css}`: the F1 dialog over the one table, About, the Notes dialog.
 - `history.ts`: undo and redo, named by `edit.history` (the step is `Store.undoRedo`'s: a merge's step sends the Play tab's games before it and reloads them after); `undoStep`, the undo key's undo for a dialog's Undo.
 - `html.ts`: `esc`, for modules the unit tests run without a DOM.
@@ -724,6 +724,8 @@ Files in `web/src/renderer/shell/`:
 - `questions.{ts,css}`: `askQuestions`, several questions or notices one action raised as one dialog: numbered tabs naming each from the start, one shown at a time with its own buttons, an answer moving to the next (`closesRest` closing the rest), ← / → between them.
 - `release-notes.ts`: a release's notes as HTML for the update dialog.
 - `rescue.ts`: `Rescue`: the rescue copy written while `Store.unsaved` (the Play tab's games flushed first, written again when one was answered during the write: `#stage[data-rescued-play]`) and offered.
+- `save-files.{ts,css}`: View ▸ Manage Save Files: the backups by file, a backup's details, Restore (`Files.restoreBackup`: `document.open` with `as` and `dirty`), Open as Copy (a new window, `Files.openCopy`), Delete and Delete All, Refresh.
+- `save-files-text.ts`: that dialog's words (DOM-free): the reasons, the rows, the total, what changed at a save, the copy's name.
 - `settings.{ts,css}`: the settings dialog (the cache and offload folders' rows with what their searches take of their disks; `chooseOffloadFolder`, `useOffloadWhenFull` for the Solver's offer).
 - `status.ts`: the status bar, flashes, `reportError` (its words alone, `errorText`, and their telling, `tellError`, for an error followed by more words).
 - `theme.ts`: theme, density, font size, card widths.

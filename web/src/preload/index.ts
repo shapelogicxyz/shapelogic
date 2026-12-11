@@ -286,6 +286,12 @@ const slApp: SlApp = {
   async deleteFileBackups(file) {
     return (await invoke('sl:backup-delete-file', file)) ?? { ok: false, error: NOT_OURS };
   },
+  saveBackupRecord(id) {
+    return invoke('sl:backup-record', id);
+  },
+  openBackupCopy(id) {
+    return invoke('sl:backup-open-copy', id);
+  },
   logPage(query) {
     return invoke('sl:log-page', query);
   },

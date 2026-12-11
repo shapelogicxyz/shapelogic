@@ -111,6 +111,8 @@ export function demoApp(version: string): DemoApp {
     readSaveBackup: () => Promise.resolve(null),
     deleteSaveBackup: () => Promise.resolve({ ok: false, error: NOT_HERE }),
     deleteFileBackups: () => Promise.resolve({ ok: false, error: NOT_HERE }),
+    saveBackupRecord: () => Promise.resolve(null),
+    openBackupCopy: () => Promise.resolve(false),
     // the demo keeps no log
     logPage: () => Promise.resolve(null),
     clearLog: () => Promise.resolve(),

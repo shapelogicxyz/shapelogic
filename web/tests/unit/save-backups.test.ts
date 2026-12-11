@@ -10,7 +10,9 @@
 // reaching outside the folder, and no call writing into it; and the IPC
 // group (src/main/ipc/backups.ts): a path the window may not save to is
 // refused (not handed it, another window's, its own read-only), what
-// changed is kept as far as it is well formed, a failure is logged.
+// changed is kept as far as it is well formed, a failure is logged; a
+// backup's record for the details grants nothing, and Open as Copy has main
+// open a window with the backup's file named by main from the id.
 
 import { createHash } from 'node:crypto';
 import {
@@ -28,7 +30,12 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import type { BackupChanges, BackupKept, ChannelOf } from '../../src/engine/app-bridge.ts';
+import type {
+  BackupChanges,
+  BackupKept,
+  BackupRecord,
+  ChannelOf,
+} from '../../src/engine/app-bridge.ts';
 import { backupChangesOf } from '../../src/engine/app-bridge.ts';
 import { installBackupsIpc } from '../../src/main/ipc/backups.ts';
 import type { Registrar } from '../../src/main/ipc/register.ts';
@@ -412,6 +419,7 @@ function ipc(store: SaveBackups): {
   paths: PathGrants<object>;
   owners: PathOwners<number>;
   logged: string[];
+  opened: { file: string; name: string; time: number | null }[];
 } {
   const handlers = new Map<string, (...a: unknown[]) => unknown>();
   const r = {
@@ -424,6 +432,7 @@ function ipc(store: SaveBackups): {
   const paths = new PathGrants<object>();
   const owners = new PathOwners<number>(() => undefined);
   const logged: string[] = [];
+  const opened: { file: string; name: string; time: number | null }[] = [];
   installBackupsIpc(r, {
     backups: store,
     // (a window's web contents is any key here)
@@ -433,6 +442,9 @@ function ipc(store: SaveBackups): {
       warn: (_source: string, event: string, text: string) => {
         logged.push(`${event}: ${text}`);
       },
+    },
+    openCopyWindow: (file, name, time) => {
+      opened.push({ file, name, time });
     },
   });
   return {
@@ -446,6 +458,7 @@ function ipc(store: SaveBackups): {
     paths,
     owners,
     logged,
+    opened,
   };
 }
 
@@ -559,5 +572,33 @@ describe('the save backups’ IPC', () => {
       files: [],
     });
     expect(await invoke('sl:backup-delete-file', one, null)).toMatchObject({ ok: false });
+  });
+
+  it('give a backup’s record for the details without a grant, and open a copy in a new window by id', async () => {
+    const store = new SaveBackups(data, '2.4.0');
+    const { invoke, paths, opened } = ipc(store);
+    const one = { id: 1 };
+    const p = puzzle('C.xmpuzzle', 'c');
+    const id = (await store.keep(p, 'save', CHANGES, T0)) ?? '';
+    const record = (await invoke('sl:backup-record', one, id)) as BackupRecord | null;
+    expect(record?.reason).toBe('save');
+    expect(record?.time).toBe(T0);
+    expect(record?.entries).toEqual(CHANGES.entries);
+    // the details grant nothing: neither the backup nor its file
+    expect(paths.allows(one, p)).toBe(false);
+    expect(await invoke('sl:backup-record', one, 7)).toBeNull();
+    expect(await invoke('sl:backup-record', one, `${store.folderOf(p)}/nothing`)).toBeNull();
+    // Open as Copy: the new window is named the backup's file by main, from the id
+    expect(await invoke('sl:backup-open-copy', one, id)).toBe(true);
+    expect(opened).toHaveLength(1);
+    expect(opened[0]?.file.startsWith(store.root)).toBe(true);
+    expect(opened[0]?.file.endsWith('.xmpuzzle')).toBe(true);
+    expect(opened[0]?.name).toBe('C.xmpuzzle');
+    expect(opened[0]?.time).toBe(T0);
+    // the asking window is granted nothing
+    expect(paths.allows(one, opened[0]?.file ?? '')).toBe(false);
+    expect(await invoke('sl:backup-open-copy', one, '../x')).toBe(false);
+    expect(await invoke('sl:backup-open-copy', one, null)).toBe(false);
+    expect(opened).toHaveLength(1);
   });
 });

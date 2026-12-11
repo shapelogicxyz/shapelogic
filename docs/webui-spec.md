@@ -76,6 +76,29 @@ original GUI decides (section 7).
   early ShapeLogic). Saving writes it in ShapeLogic's format; …"
   (`#burrSave`: Save the default, Save As…, Cancel). Asked once per
   document, by Save and a close's Save (before any wait), never by Save As.
+- **View ▸ Manage Save Files…** (stage H; under Manage Cache and Autosave
+  Files, no key, not in the demo): the dialog `#saveFiles` ("Save files",
+  wide) over the save backups (main/save-backups.ts): the total above the
+  list ("2 files, 5 backups, 4.7 KB in all"); the list (`.sf-list`, a
+  listbox, Up, Down, Home, End) by file, the file saved last first, each
+  under its heading (name, path, "3 backups · 2.7 KB", "the file is not
+  there any more" and the path in gray when it is gone), its backups the
+  newest first: "Dec 10, 2026, 7:01 PM · Saved" (Saved As, Fixed as it
+  opened, The file before a save, Record not readable) over "Version 2.4.0 ·
+  827 bytes · Notes: changed, and 1 more". Below it the selected backup's
+  details: Restore (the default look; off for a file gone), Open as Copy,
+  Delete…, Delete All Backups of This File…; Why, Version, Size, File (the
+  path), What changed (the record's repairs and entries, "… and N more",
+  read for the details and granting nothing). **Restore** asks about the
+  window's unsaved changes as Open does (`#discard`), then opens the backup
+  as the file with the unsaved mark (`document.open {path, as, dirty}`),
+  the dialog closed and "Restored Bob.xmpuzzle from its backup of …: Save
+  writes it over the file, and backs up what the file is now first";
+  **Open as Copy** has the main process open a new window that opens it
+  untitled and clean ("Bob (backup 2026-12-10 14.05).xmpuzzle", what Save
+  As proposes); **Delete…** (`#saveFilesDelete`) and **Delete All Backups
+  of This File…** (`#saveFilesDeleteAll`) ask, Cancel the default;
+  **Refresh** and **Close** in the bar.
 - **The close and quit question** (decision 0059): closing the window,
   quitting, and closing the puzzle for another (New, Open, Open Recent, a
   drop, Import) ask first whenever a solve runs, before the Unsaved changes

@@ -36,6 +36,13 @@ export type AppCommand =
   | { cmd: 'open' }
   /** A file to open: Open Recent, a file the system opened with the app. */
   | { cmd: 'openPath'; path: string }
+  /**
+   * A save backup opened as a new, untitled document (View ▸ Manage Save
+   * Files: Open as Copy, sent to the new window it opens): its file, granted
+   * by the main process, and the file's name and the backup's time, for the
+   * name the copy goes by (time null: not known).
+   */
+  | { cmd: 'openCopy'; path: string; name: string; time: number | null }
   | { cmd: 'save' }
   | { cmd: 'saveAs' }
   /** File ▸ Merge 2 Puzzle Files…: another puzzle file merged into this one (shell/merge.ts). */
@@ -67,6 +74,8 @@ export type AppCommand =
   | { cmd: 'statusWindow' }
   /** View ▸ Manage Cache and Autosave Files…: the dialog listing what solves, pauses, the journal and crashes left. */
   | { cmd: 'cacheFiles' }
+  /** View ▸ Manage Save Files…: the save backups of each puzzle file, Restore, Open as Copy, Delete. */
+  | { cmd: 'saveFiles' }
   /** View ▸ Log File Manager…: the app's log, newest first, with its filters, Export and Clear. */
   | { cmd: 'logFiles' }
   | { cmd: 'colorView'; on: boolean }
@@ -902,6 +911,8 @@ export interface AppChannels {
     args: [file: string];
     result: BackupDeleteResult | null;
   };
+  'sl:backup-record': { kind: 'invoke'; args: [id: string]; result: BackupRecord | null };
+  'sl:backup-open-copy': { kind: 'invoke'; args: [id: string]; result: boolean };
   // the log manager and the diagnostics
   'sl:log-page': { kind: 'invoke'; args: [query: LogQuery]; result: LogPage | null };
   'sl:log-clear': { kind: 'invoke'; args: []; result: null };
@@ -986,6 +997,8 @@ export const APP_CHANNELS = {
   'sl:backup-read': 'invoke',
   'sl:backup-delete': 'invoke',
   'sl:backup-delete-file': 'invoke',
+  'sl:backup-record': 'invoke',
+  'sl:backup-open-copy': 'invoke',
   'sl:log-page': 'invoke',
   'sl:log-clear': 'invoke',
   'sl:log-closed': 'invoke',
@@ -1150,6 +1163,18 @@ export interface SlApp {
   deleteSaveBackup(id: string): Promise<BackupDeleteResult>;
   /** Deletes every backup of a file (its id: BackupFile.id). */
   deleteFileBackups(file: string): Promise<BackupDeleteResult>;
+  /**
+   * One backup's record (what changed at its save), for the details: grants
+   * nothing (readSaveBackup does, for Restore); null when it is not there or
+   * cannot be read.
+   */
+  saveBackupRecord(id: string): Promise<BackupRecord | null>;
+  /**
+   * Open as Copy: the main process opens a new window with the backup as an
+   * untitled document (the window is granted its file). False when it is
+   * not there, or where there are no backups (the demo).
+   */
+  openBackupCopy(id: string): Promise<boolean>;
   /** A page of the app's log, newest first; null where there is none (the demo). */
   logPage(query: LogQuery): Promise<LogPage | null>;
   /** Deletes the app's log (the current file and the compressed one). */
@@ -1208,6 +1233,7 @@ const COMMANDS = {
   newWindow: true,
   open: true,
   openPath: true,
+  openCopy: true,
   save: true,
   saveAs: true,
   mergePuzzle: true,
@@ -1229,6 +1255,7 @@ const COMMANDS = {
   settings: true,
   statusWindow: true,
   cacheFiles: true,
+  saveFiles: true,
   logFiles: true,
   colorView: true,
   style: true,
@@ -1267,6 +1294,13 @@ export function isAppCommand(v: unknown): v is AppCommand {
   switch (c.cmd) {
     case 'openPath':
       return typeof c.path === 'string' && c.path !== '';
+    case 'openCopy':
+      return (
+        typeof c.path === 'string' &&
+        c.path !== '' &&
+        typeof c.name === 'string' &&
+        (c.time === null || Number.isFinite(c.time))
+      );
     case 'colorView':
       return typeof c.on === 'boolean';
     case 'close':

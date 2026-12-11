@@ -963,7 +963,7 @@ describe('the menus', () => {
     expect(sent).toContainEqual({ cmd: 'colorView', on: true });
   });
 
-  it('has Manage Cache and Autosave Files under Reload in development, at the foot of View in a release', () => {
+  it('has Manage Cache and Autosave Files and Manage Save Files under Reload in development, at the foot of View in a release', () => {
     const viewOf = (dev: boolean): MenuItemConstructorOptions[] => {
       const template = menuTemplate(state, {
         platform: 'darwin',
@@ -980,9 +980,20 @@ describe('the menus', () => {
       return template.find((m) => m.id === 'view')?.submenu as MenuItemConstructorOptions[];
     };
     const names = (items: MenuItemConstructorOptions[]): string[] =>
-      items.slice(-4).map((i) => i.role ?? i.id ?? i.type ?? '');
-    expect(names(viewOf(true))).toEqual(['reload', 'cacheFiles', 'logFiles', 'toggleDevTools']);
-    expect(names(viewOf(false)).slice(-3)).toEqual(['separator', 'cacheFiles', 'logFiles']);
+      items.slice(-5).map((i) => i.role ?? i.id ?? i.type ?? '');
+    expect(names(viewOf(true))).toEqual([
+      'reload',
+      'cacheFiles',
+      'saveFiles',
+      'logFiles',
+      'toggleDevTools',
+    ]);
+    expect(names(viewOf(false)).slice(-4)).toEqual([
+      'separator',
+      'cacheFiles',
+      'saveFiles',
+      'logFiles',
+    ]);
     const { template, sent } = build(NO_STATE, 'win32');
     const item = commandItems(template).get('cacheFiles');
     expect(item?.label).toBe('Manage Cache and Autosave Files…');
@@ -991,13 +1002,27 @@ describe('the menus', () => {
     (item?.click as () => void)();
     expect(sent).toEqual([{ cmd: 'cacheFiles' }]);
     expect(isAppCommand({ cmd: 'cacheFiles' })).toBe(true);
-    // the Log File Manager below it, also without a document
+    // Manage Save Files under it, without a key, also without a document
+    const saves = commandItems(template).get('saveFiles');
+    expect(saves?.label).toBe('Manage Save Files…');
+    expect(saves?.enabled).toBe(true);
+    expect(saves?.accelerator).toBeUndefined();
+    (saves?.click as () => void)();
+    expect(isAppCommand({ cmd: 'saveFiles' })).toBe(true);
+    // the Log File Manager below them, also without a document
     const log = commandItems(template).get('logFiles');
     expect(log?.label).toBe('Log File Manager…');
     expect(log?.enabled).toBe(true);
     (log?.click as () => void)();
-    expect(sent).toEqual([{ cmd: 'cacheFiles' }, { cmd: 'logFiles' }]);
+    expect(sent).toEqual([{ cmd: 'cacheFiles' }, { cmd: 'saveFiles' }, { cmd: 'logFiles' }]);
     expect(isAppCommand({ cmd: 'logFiles' })).toBe(true);
+    // a backup opened as a copy: its file, its name and its time (or none)
+    expect(isAppCommand({ cmd: 'openCopy', path: '/b/1.xmpuzzle', name: 'A', time: 5 })).toBe(true);
+    expect(isAppCommand({ cmd: 'openCopy', path: '/b/1.xmpuzzle', name: 'A', time: null })).toBe(
+      true,
+    );
+    expect(isAppCommand({ cmd: 'openCopy', path: '', name: 'A', time: null })).toBe(false);
+    expect(isAppCommand({ cmd: 'openCopy', path: '/b/1.xmpuzzle', time: 5 })).toBe(false);
   });
 
   it('lists the recent files by name and folder, or says there are none', () => {

@@ -751,6 +751,38 @@ reopened asks).
   manager's) and its screenshot (`just docs-screenshots` for that page);
   `docs/webui-spec.md`.
 
+**Done 2026-12-10:** View ▸ Manage Save Files… (`saveFiles`, no key)
+under Manage Cache and Autosave Files; the dialog `shell/save-files.{ts,css}`
+(`#saveFiles`) with its words in `save-files-text.ts` (DOM-free): the
+files as a listbox of groups, each backup a row, the total above the list.
+The details read a backup's record through a new `sl:backup-record`
+(`saveBackupRecord`), which grants nothing: `readSaveBackup` also grants
+the file it is of (write access, for Restore), so only Restore calls it.
+Restore is `Files.restoreBackup` (`confirmDiscard('restore the backup')`,
+then `Store.openRescue(file, path, name)`: `document.open {path, as,
+dirty}`; `claimPath` and Open Recent as an open; the dialog closes); off
+for a file gone (open it as a copy). Open as Copy: `sl:backup-open-copy`
+(`openBackupCopy(id)`): main reads the backup by id and opens a window
+whose first command is the new `openCopy {path, name, time}` (granted by
+`send`, as `openPath`; a document command, so held for the first
+document), which opens it untitled and clean (`Store.openUntitledCopy`,
+`as` null) as "Bob (backup 2026-12-10 14.05).xmpuzzle". Delete and Delete
+All ask (`#saveFilesDelete`, `#saveFilesDeleteAll`). Beyond the plan:
+files.css's `.chg` rules (the Unsaved changes list, ec1c171) were
+unscoped and drew a box around the Solver's Search Options "1 changed"
+(run-card's own `.chg`): scoped to `.cfm`. The screenshots' "other tilts"
+case answers the dropped-results notice (`continueDropped`) after
+`tray.set`; its PNG is as before. The dialog's shot is
+`guide/save-files-dialog.png`, taken by `guide-pages.docs.ts` beside the
+merge dialog's (the temp folder's path shown as `/Users/me/Puzzles`).
+Guide: data-storage.md "Save backups"; webui-spec section 1. Tests:
+`save-files.e2e.ts` (new: two saves and their changes, Restore asking
+first then with the dot and the file untouched, Save a third; Delete asks,
+a file gone in gray with no Restore, Open as Copy a new untitled window,
+Delete All), `save-files-text.test.ts` (new), `save-backups.test.ts` (the
+record grants nothing, the copy's window by id), `app.test.ts` (the menu
+item, `openCopy`'s check).
+
 ### Stage I: audit and finish
 
 **Agents:** the audit, Fable 5.2, xhigh, a fresh agent (Opus 5.5, xhigh
@@ -780,7 +812,7 @@ where Fable is not available); the rest, Opus 5.5, medium.
 | E | backup store | Opus 5.5, xhigh | done 2026-12-10 |
 | F | cleanup save on open | Opus 5.5, xhigh | done 2026-12-10 |
 | G | newer and BurrTools files | Opus 5.5, medium | done 2026-12-10 |
-| H | Manage Save Files | Opus 5.5, high | not started |
+| H | Manage Save Files | Opus 5.5, high | done 2026-12-10 |
 | I | audit and finish | Fable 5.2, xhigh (audit); Opus 5.5, medium (finish) | not started |
 
 D is independent of the rest and can be built first. F needs B, C and E

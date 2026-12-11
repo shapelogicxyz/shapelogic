@@ -19,6 +19,7 @@ export const DOCUMENT_COMMANDS: ReadonlySet<AppCommandName> = new Set([
   'new',
   'open',
   'openPath',
+  'openCopy',
   'importPaused',
   'importPs3d',
   'importScad',

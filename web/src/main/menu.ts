@@ -299,6 +299,7 @@ export function menuTemplate(s: MenuState, h: MenuHost): MenuItemConstructorOpti
       // the engine and its solves go on, and the new page takes them up
       ...(h.dev ? [{ role: 'reload' as const, label: 'Reload UI and Reattach to Solver' }] : []),
       item('cacheFiles', 'Manage Cache and Autosave Files…', { cmd: 'cacheFiles' }),
+      item('saveFiles', 'Manage Save Files…', { cmd: 'saveFiles' }),
       item('logFiles', 'Log File Manager…', { cmd: 'logFiles' }),
       ...(h.dev ? [{ role: 'toggleDevTools' as const }] : []),
     ],
