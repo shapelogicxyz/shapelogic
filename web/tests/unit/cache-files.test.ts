@@ -509,8 +509,10 @@ describe('the walks kept between updates', () => {
     const a = search(f.slide, S1, 10);
     const b = search(f.slide, S2, 10);
     const links = new CacheLinks(dir);
-    // (nothing walked again for its recent change: the next case's)
-    const cache = new WalkCache(0);
+    // (nothing walked again for its recent change: the next case's; the
+    // clock runs a minute ahead, or a file written in the walk's own
+    // millisecond, its mtime past the walk's whole one, counts as recent)
+    const cache = new WalkCache(0, () => Date.now() + 60_000);
     const list = async (fresh: boolean, used: string[]): Promise<number> => {
       const w = cache.walks(fresh, new Set(used));
       const items = await listItems(f, rescue, links, [], w);
