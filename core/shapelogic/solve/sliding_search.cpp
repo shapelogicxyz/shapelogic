@@ -721,6 +721,7 @@ SlideSearch halfSearch(const SlideSearch& whole, HalfMode mode, const std::strin
   half.stopAtGrab = {};
   half.proveBlocksKept = false;
   half.onBlocksKept = nullptr;
+  half.onKeptSave = nullptr;
   half.depthProgress = nullptr;
   // the whole's halves are told, not a half's; nor is a half carried on
   half.halves = nullptr;

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Ported from src/lib/sliding.cpp's solver state, with the saved search
 // that is new: the names of a problem's saved searches and their folders,
-// state.bin, the passes a pause kept of a level made in parts beside it
+// state.bin, what a pause kept of the level it cut short beside it
 // (partial.bin), the log's texts of what is saved (cleanup item 21.1 moved them
 // here from sliding_search.cpp), and a saved search that keeps every level
 // made into one with a window of levels (convertToWindow).
@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -29,7 +30,9 @@
 #include <optional>
 #include <ostream>
 #include <set>
+#include <sstream>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -127,17 +130,26 @@ constexpr std::array<char, 8> kStateMagicCarriedMet = {'B', 'T', 'S', 'L', 'S', 
 // state for none of its own rather than carry it on as a search that keeps
 // every level, whose levels and visited sets are gone.
 constexpr std::array<char, 8> kStateMagicCut = {'B', 'T', 'S', 'L', 'S', 'V', '1', '0'};
-// kPartsFile, the finished passes of a level made in parts that a pause cut
-// short (SavedParts), in the family of the folder's other files. Version 1:
-// the passes, their parts and counts. The checkpoint inside a pass's
-// expansion (SLIDE-PAUSE-KEEP-WORK-PLAN, D.3) extends it with the pass's
-// watermark and run files under a new version (02); a build that reads
-// only this one takes that for none of its own, and makes the level again.
-constexpr std::array<char, 8> kPartsMagic = {'B', 'T', 'S', 'L', 'P', 'T', '0', '1'};
-// The most parts a sidecar names, and the longest name: more is a damaged
-// file (a pass's merge writes a part a thread).
+// kPartsFile, what a pause kept of the level it cut short (SavedParts), in
+// the family of the folder's other files. Version 1 (group C of
+// SLIDE-PAUSE-KEEP-WORK-PLAN): the passes done of a level made in parts,
+// their parts and counts. Version 2 (group D), the one written: the same
+// fields in the same order, of a level made at once too, then the other
+// end's depth, the blocks expanded of the pass the pause halted (the first
+// arrangement not expanded, the runs' files), and a checksum of every byte
+// before it (FNV-1a: the arrangement the expansion goes on from is checked
+// by nothing else). A build that reads only version 1 takes version 2 for
+// none of its own, and makes the level again.
+constexpr std::array<char, 8> kPartsMagic1 = {'B', 'T', 'S', 'L', 'P', 'T', '0', '1'};
+constexpr std::array<char, 8> kPartsMagic = {'B', 'T', 'S', 'L', 'P', 'T', '0', '2'};
+// The most parts a sidecar names, and runs of a kind, and the longest name:
+// more is a damaged file (a pass's merge writes a part a thread; a thread's
+// builder a run each time it fills).
 constexpr std::uint32_t kMaxSavedParts = 1U << 20;
 constexpr std::uint32_t kMaxPartName = 64;
+// The most bytes a sidecar is read from: more is no sidecar (three lists of
+// kMaxSavedParts names stay below it).
+constexpr std::uint64_t kMaxPartsBytes = std::uint64_t{1} << 28;
 // The most levels a wall is taken to have: more is a damaged file.
 constexpr std::uint32_t kMaxWallLevels = 4096;
 // The longest offload folder's path a state holds: more is a damaged file.
@@ -892,53 +904,56 @@ bool readStateFile(const std::filesystem::path& file, const std::filesystem::pat
          (window || cut || bothNested == (st.nested && st.bidirectional));
 }
 
-bool writeSavedParts(const std::filesystem::path& dir, const SavedParts& p) {
-  const Result<void> written = io::writeFileStreamed(dir / kPartsFile, [&](std::ostream& out) {
-    out.write(kPartsMagic.data(), kPartsMagic.size());
-    put(out, p.problemKey);
-    put(out, p.searchKey);
-    put(out, static_cast<std::uint32_t>(p.keyWords));
-    put(out, static_cast<std::uint32_t>(p.end));
-    put(out, static_cast<std::uint32_t>(p.depth));
-    put(out, static_cast<std::uint32_t>(p.passes));
-    put(out, static_cast<std::uint32_t>(p.nextPass));
-    putString(out, p.cur);
-    put(out, p.curBytes);
-    put(out, p.curKeys);
-    put(out, p.counted);
-    put(out, p.oneWayReached);
-    put(out, p.oneWayNew);
-    put(out, p.edgeRepeats);
-    put(out, static_cast<std::uint8_t>(p.met.empty() ? 0 : 1));
-    for (const std::uint64_t w : p.met) {
-      put(out, w);
-    }
-    for (const std::uint64_t w : p.cuts) {
-      put(out, w);
-    }
-    for (const std::uint64_t size : p.passSizes) {
-      put(out, size);
-    }
-    put(out, static_cast<std::uint32_t>(p.parts.size()));
-    for (const auto& [name, keys] : p.parts) {
-      putString(out, name);
-      put(out, keys);
-    }
-    return static_cast<bool>(out);
-  });
-  return written.has_value();
+namespace {
+
+// A list of files with their arrangements, as kPartsFile holds one.
+using NamedSets = std::vector<std::pair<std::string, std::uint64_t>>;
+
+void putNamedSets(std::ostream& out, const NamedSets& sets) {
+  put(out, static_cast<std::uint32_t>(sets.size()));
+  for (const auto& [name, keys] : sets) {
+    putString(out, name);
+    put(out, keys);
+  }
 }
 
-// Version 1 (kPartsMagic) only. D.3 extends the file with the watermark and
-// the run files of a pass's expansion under version 2, read here once it is
-// built; until then this reader refuses it as it refuses a damaged file.
-bool readSavedParts(const std::filesystem::path& dir, SavedParts& p) {
-  std::ifstream in(dir / kPartsFile, std::ios::binary);
-  std::array<char, kPartsMagic.size()> magic{};
-  in.read(magic.data(), magic.size());
-  if (!in || magic != kPartsMagic) {
+bool getNamedSets(std::istream& in, NamedSets& sets) {
+  std::uint32_t count = 0;
+  get(in, count);
+  if (!in || count > kMaxSavedParts) {
     return false;
   }
+  sets.assign(count, {});
+  for (auto& [name, keys] : sets) {
+    if (!getString(in, name, kMaxPartName)) {
+      return false;
+    }
+    get(in, keys);
+  }
+  return static_cast<bool>(in);
+}
+
+// Whether a list is one a reader takes (getNamedSets).
+bool namedSetsFit(const NamedSets& sets) {
+  return sets.size() <= kMaxSavedParts && std::ranges::all_of(sets, [](const auto& set) {
+    return set.first.size() <= kMaxPartName;
+  });
+}
+
+// The checksum a sidecar of version 2 ends in: FNV-1a of the bytes before it.
+std::uint64_t partsSum(std::string_view bytes) {
+  Fnv1a f;
+  for (const char c : bytes) {
+    f.u8(static_cast<std::uint8_t>(c));
+  }
+  return f.value();
+}
+
+// The fields of a sidecar after its signature, of version `version` (1 or
+// 2), from `in`, which holds them and nothing else (of version 2, without
+// its checksum): each held to what a sidecar can say. What the search
+// makes of them (whether they are of its state) is takeUpKept's.
+bool getSavedParts(std::istream& in, unsigned int version, SavedParts& p) {
   std::uint32_t keyWords = 0;
   std::uint32_t end = 0;
   std::uint32_t depth = 0;
@@ -951,8 +966,9 @@ bool readSavedParts(const std::filesystem::path& dir, SavedParts& p) {
   get(in, depth);
   get(in, passes);
   get(in, nextPass);
-  if (!in || keyWords == 0 || keyWords > 8 || end > 1 || passes < 2 || passes > kSlideMaxParts ||
-      nextPass == 0 || nextPass >= passes) {
+  // (the first version: a level made in parts, a pass of it done)
+  if (!in || keyWords == 0 || keyWords > 8 || end > 1 || passes == 0 || passes > kSlideMaxParts ||
+      nextPass >= passes || (version == 1 && (passes < 2 || nextPass == 0))) {
     return false;
   }
   p.keyWords = keyWords;
@@ -986,20 +1002,156 @@ bool readSavedParts(const std::filesystem::path& dir, SavedParts& p) {
   for (std::uint64_t& size : p.passSizes) {
     get(in, size);
   }
-  std::uint32_t parts = 0;
-  get(in, parts);
-  if (!in || parts > kMaxSavedParts) {
+  if (!getNamedSets(in, p.parts)) {
     return false;
   }
-  p.parts.assign(parts, {});
-  for (auto& [name, keys] : p.parts) {
-    if (!getString(in, name, kMaxPartName)) {
+  p.otherDepth.reset();
+  p.blocks.reset();
+  if (version >= 2) {
+    std::uint32_t otherDepth = 0;
+    std::uint8_t blocks = 0;
+    get(in, otherDepth);
+    get(in, blocks);
+    // (no pass done: nothing but the blocks of the first is kept)
+    if (!in || blocks > 1 || (nextPass == 0 && (blocks == 0 || !p.parts.empty()))) {
       return false;
     }
-    get(in, keys);
+    p.otherDepth = otherDepth;
+    if (blocks != 0) {
+      SavedBlocks b;
+      std::uint8_t next = 0;
+      get(in, b.done);
+      get(in, b.of);
+      get(in, b.keys);
+      get(in, next);
+      if (!in || next > 1 || b.done > b.of) {
+        return false;
+      }
+      b.next.assign(next != 0 ? keyWords : 0, 0);
+      for (std::uint64_t& w : b.next) {
+        get(in, w);
+      }
+      if (!getNamedSets(in, b.runs) || !getNamedSets(in, b.oneWay)) {
+        return false;
+      }
+      get(in, b.flushBytes);
+      p.blocks = std::move(b);
+    }
   }
   // (all of it, and nothing after)
   return static_cast<bool>(in) && in.peek() == std::char_traits<char>::eof();
+}
+
+}  // namespace
+
+bool writeSavedParts(const std::filesystem::path& dir, const SavedParts& p) {
+  // (what no reader takes is not written: the sizes the fields say, a list
+  // too long, a level with no pass done and no blocks)
+  const std::size_t words = p.keyWords;
+  if (p.keyWords == 0 || p.keyWords > 8 || p.end > 1 || p.passes == 0 ||
+      p.passes > kSlideMaxParts || p.nextPass >= p.passes ||
+      p.cuts.size() != std::size_t{p.passes - 1} * words || p.passSizes.size() != p.nextPass ||
+      (!p.met.empty() && p.met.size() != words) || p.cur.size() > kMaxPartName ||
+      !namedSetsFit(p.parts) || (p.nextPass == 0 && (!p.blocks || !p.parts.empty()))) {
+    return false;
+  }
+  if (p.blocks && ((!p.blocks->next.empty() && p.blocks->next.size() != words) ||
+                   p.blocks->done > p.blocks->of || !namedSetsFit(p.blocks->runs) ||
+                   !namedSetsFit(p.blocks->oneWay))) {
+    return false;
+  }
+  std::ostringstream body;
+  body.write(kPartsMagic.data(), kPartsMagic.size());
+  put(body, p.problemKey);
+  put(body, p.searchKey);
+  put(body, static_cast<std::uint32_t>(p.keyWords));
+  put(body, static_cast<std::uint32_t>(p.end));
+  put(body, static_cast<std::uint32_t>(p.depth));
+  put(body, static_cast<std::uint32_t>(p.passes));
+  put(body, static_cast<std::uint32_t>(p.nextPass));
+  putString(body, p.cur);
+  put(body, p.curBytes);
+  put(body, p.curKeys);
+  put(body, p.counted);
+  put(body, p.oneWayReached);
+  put(body, p.oneWayNew);
+  put(body, p.edgeRepeats);
+  put(body, static_cast<std::uint8_t>(p.met.empty() ? 0 : 1));
+  for (const std::uint64_t w : p.met) {
+    put(body, w);
+  }
+  for (const std::uint64_t w : p.cuts) {
+    put(body, w);
+  }
+  for (const std::uint64_t size : p.passSizes) {
+    put(body, size);
+  }
+  putNamedSets(body, p.parts);
+  // (version 2's own, from here)
+  put(body, static_cast<std::uint32_t>(p.otherDepth.value_or(0)));
+  put(body, static_cast<std::uint8_t>(p.blocks ? 1 : 0));
+  if (p.blocks) {
+    const SavedBlocks& b = *p.blocks;
+    put(body, b.done);
+    put(body, b.of);
+    put(body, b.keys);
+    put(body, static_cast<std::uint8_t>(b.next.empty() ? 0 : 1));
+    for (const std::uint64_t w : b.next) {
+      put(body, w);
+    }
+    putNamedSets(body, b.runs);
+    putNamedSets(body, b.oneWay);
+    put(body, b.flushBytes);
+  }
+  const std::string bytes = std::move(body).str();
+  const std::uint64_t sum = partsSum(bytes);
+  const Result<void> written = io::writeFileStreamed(dir / kPartsFile, [&](std::ostream& out) {
+    out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    put(out, sum);
+    return static_cast<bool>(out);
+  });
+  return written.has_value();
+}
+
+bool readSavedParts(const std::filesystem::path& dir, SavedParts& p) {
+  const std::filesystem::path file = dir / kPartsFile;
+  std::error_code ec;
+  const std::uintmax_t size = std::filesystem::file_size(file, ec);
+  if (ec || size < kPartsMagic.size() || size > kMaxPartsBytes) {
+    return false;
+  }
+  std::string bytes(static_cast<std::size_t>(size), '\0');
+  {
+    std::ifstream in(file, std::ios::binary);
+    in.read(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    if (!in) {
+      return false;
+    }
+  }
+  const std::string_view all(bytes);
+  const std::string_view magic = all.substr(0, kPartsMagic.size());
+  unsigned int version = 0;
+  std::string_view fields = all.substr(kPartsMagic.size());
+  if (magic == std::string_view(kPartsMagic1.data(), kPartsMagic1.size())) {
+    version = 1;
+  } else if (magic == std::string_view(kPartsMagic.data(), kPartsMagic.size())) {
+    // the bytes are whole: the checksum they end in is theirs
+    version = 2;
+    std::uint64_t sum = 0;
+    if (fields.size() < sizeof(sum)) {
+      return false;
+    }
+    fields.remove_suffix(sizeof(sum));
+    std::memcpy(&sum, all.data() + all.size() - sizeof(sum), sizeof(sum));
+    if (sum != partsSum(all.substr(0, all.size() - sizeof(sum)))) {
+      return false;
+    }
+  } else {
+    // (not a sidecar, or a later version's)
+    return false;
+  }
+  std::istringstream in{std::string(fields)};
+  return getSavedParts(in, version, p);
 }
 
 void dropSavedParts(const std::filesystem::path& dir) {
@@ -1027,11 +1179,18 @@ void dropSavedParts(const std::filesystem::path& dir) {
   }
   named.insert(st.visitedSets.begin(), st.visitedSets.end());
   named.insert(st.goalVisitedSets.begin(), st.goalVisitedSets.end());
-  for (const auto& [name, keys] : p.parts) {
-    const std::filesystem::path file(name);
-    if (!name.empty() && file.filename() == file && file.extension() == ".keys" &&
-        !named.contains(name)) {
-      std::filesystem::remove(dir / file, ec);
+  std::vector<const NamedSets*> lists = {&p.parts};
+  if (p.blocks) {
+    lists.push_back(&p.blocks->runs);
+    lists.push_back(&p.blocks->oneWay);
+  }
+  for (const NamedSets* list : lists) {
+    for (const auto& [name, keys] : *list) {
+      const std::filesystem::path file(name);
+      if (!name.empty() && file.filename() == file && file.extension() == ".keys" &&
+          !named.contains(name)) {
+        std::filesystem::remove(dir / file, ec);
+      }
     }
   }
 }

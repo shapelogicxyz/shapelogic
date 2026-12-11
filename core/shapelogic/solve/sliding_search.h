@@ -1211,6 +1211,28 @@ struct SlideBlocksKept {
   /// wrote as the last runs, and how long that took.
   std::uint64_t flushBytes = 0;
   std::uint64_t flushMs = 0;
+  /// Whether the stop's save named them in the sidecar beside its state
+  /// (partial.bin), their runs left in the search's folder. Not yet while
+  /// onBlocksKept is told (the sidecar is written after); never where no
+  /// arrangement was expanded and no pass was done (nothing to keep), or
+  /// where the sidecar could not be written (the runs go then).
+  bool saved = false;
+};
+
+/// For the tests: a step of a pause's save that holds work of the level it
+/// cut short (SlideSearch::onKeptSave; SLIDE-PAUSE-KEEP-WORK-PLAN, D.3), in
+/// the order of its writes: the files, the state, the sidecar.
+enum class SlideKeptStep : std::uint8_t {
+  /// The halt's flush is over and the save has written nothing yet: the
+  /// folder holds the state of before, if any.
+  Flushed,
+  /// Every set of the search is a file; the state is written next.
+  Filed,
+  /// The state is written; the sidecar that names what is kept is next.
+  StateWritten,
+  /// The sidecar is written (not told where there was nothing to keep, or
+  /// it could not be written).
+  Written,
 };
 
 /// For the tests (SlideSearch::proveBlocksKept): what the level search
@@ -1487,8 +1509,14 @@ struct SlideSearch : SlideSettings {
   std::optional<SlideBlocksProof> blocksProof;
   /// For the tests: told by the stop's save, on the search's thread, what
   /// it holds of the pass a pause halted (blocksKept), once every run is a
-  /// file and before the save lets go of them. Empty for none.
+  /// file and the state is written, before the sidecar names them. Empty
+  /// for none.
   std::function<void(const SlideBlocksKept&)> onBlocksKept;
+  /// For the tests: told at each step of a pause's save that holds work of
+  /// the level it cut short (passes done, blocks done), on the search's
+  /// thread: the tests copy the search's folder there, which is what a run
+  /// killed at that moment leaves. Empty for none.
+  std::function<void(SlideKeptStep)> onKeptSave;
   /// For the tests: told as the search of one half of a split search is set
   /// up (findSlidePath), with the half's settings, which it may change, and
   /// whether that search keeps a window of levels (a half searched on the
@@ -1573,7 +1601,8 @@ struct SlideSearch : SlideSettings {
   /// Out, for the level search: of a level made in parts that a pause cut
   /// short in a later pass, the passes done that its save kept beside the
   /// state (kPartsFile), which a search carried on goes on from; 0 when
-  /// none was kept (the level is made again from its first pass).
+  /// none was kept (the level is made again from its first pass; the
+  /// blocks done of that pass may be kept all the same: blocksKept).
   unsigned int partsKept = 0;
   /// Out, for the level search: of a saved search carried on, the passes
   /// done it took up of the level a pause cut short (partsKept), the level
@@ -1591,10 +1620,11 @@ struct SlideSearch : SlideSettings {
   /// that is no pause, one outside an expansion, a search with no folder, a
   /// later pass of an end's first level after a carry, a flush an abort
   /// ended or that could not be written, a save that fits only without
-  /// them. Until the sidecar names them (D.3) and a search carried on takes
-  /// them up (D.4) the save lets go of the runs once it has them: the
-  /// folder is left as a search without them leaves it, and the move is
-  /// made again.
+  /// them. The save names them in the sidecar beside the state
+  /// (kPartsFile; SlideBlocksKept::saved says whether it did) and leaves
+  /// the runs in the folder. Until a search carried on takes them up (D.4)
+  /// the next run reads and checks the sidecar, deletes the runs and
+  /// makes the pass again.
   std::optional<SlideBlocksKept> blocksKept;
   /// Out, for the level search: the stops inside a grid cell were searched
   /// as one (see grid). Then `visited` counts arrangements that may each

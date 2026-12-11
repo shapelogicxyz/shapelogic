@@ -3901,9 +3901,18 @@ TEST_CASE("sliding: a stop while a saved search is taken up leaves it as it was 
       CHECK(log.says(" What waited to go into them goes in beside the first move (the "));
       CHECK_FALSE(log.says("What waited to go into the visited sets of the saved search went in"));
       // the saved search's files are all as they were, but for its state,
-      // written again: the level is in the list, a set of its own
+      // written again: the level is in the list, a set of its own; and
+      // beside them what the pause kept of the move it cut (group D: the
+      // sidecar and the runs it names), nothing else
       const std::map<std::string, std::string> now = folderFiles(dir);
-      CHECK(now.size() == saved.size());
+      sliding::detail::SavedParts keptNow;
+      std::size_t kept = 0;
+      if (sliding::detail::readSavedParts(folder, keptNow)) {
+        REQUIRE(keptNow.blocks.has_value());
+        kept = 1 + keptNow.blocks->runs.size() + keptNow.blocks->oneWay.size();
+      }
+      CHECK(now.size() == saved.size() + kept);
+      CHECK(unnamedFiles(folder).empty());
       for (const auto& [name, bytes] : saved) {
         INFO(name);
         REQUIRE(now.contains(name));
@@ -15449,10 +15458,11 @@ TEST_CASE("sliding: the passes kept of a move go on beside the merge of the leve
 
 // What a pause kept is dropped, and the level made again from its first
 // pass, to the same levels, where it cannot be taken up: a sidecar cut
-// short, of a later version (D.3's), naming a part that is gone or not
-// whole, or of a level the state does not name (another stop's); and what
-// it names, and the sidecar, are deleted as the leftovers of the stopped
-// run, as a build without it deletes them. A switch that makes another
+// short, of a later version, naming a part that is gone or not whole, or
+// of a level the state does not name (another stop's); and what it names,
+// and the sidecar, are deleted as the leftovers of the stopped run, as a
+// build without it deletes them. (The runs of a pass halted, which the
+// sidecar names too since D.3: test_sliding_keepwork.cpp.) A switch that makes another
 // search of the saved one (a window of levels) drops them too, the saved
 // search's state and levels left as they were.
 TEST_CASE("sliding: the passes a pause kept are dropped where they cannot be taken up",
@@ -15462,10 +15472,15 @@ TEST_CASE("sliding: the passes a pause kept are dropped where they cannot be tak
   const unsigned int passes = 3;
   const unsigned int depth = 6;
   const SavedSets atOnce = stoppedAt(kind, depth + 1);
-  // the parts' files a sidecar names
+  // the parts' files a sidecar names (it names no run of the pass halted:
+  // these pauses come as a pass begins, before its first block)
   const auto partsOf = [](const std::filesystem::path& folder) {
     sliding::detail::SavedParts p;
     REQUIRE(sliding::detail::readSavedParts(folder, p));
+    REQUIRE(p.blocks.has_value());
+    CHECK(p.blocks->keys == 0);
+    CHECK(p.blocks->runs.empty());
+    CHECK(p.blocks->oneWay.empty());
     std::vector<std::filesystem::path> files;
     for (const auto& part : p.parts) {
       files.push_back(folder / part.first);
@@ -15489,7 +15504,7 @@ TEST_CASE("sliding: the passes a pause kept are dropped where they cannot be tak
            [](const std::filesystem::path& folder) {
              std::fstream f(folder / kPartsName, std::ios::in | std::ios::out | std::ios::binary);
              f.seekp(7);
-             f.put('2');
+             f.put('3');
            }},
           {"a part gone",
            [&](const std::filesystem::path& folder) {

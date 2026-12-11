@@ -127,7 +127,8 @@ std::map<std::string, std::string> folderFiles(const std::filesystem::path& dir)
 // A saved search as its state.bin names it: each end's depth, the bytes of
 // each of its levels (by end and level: the newest two and those stored),
 // the bytes of each end's visited sets, and the files of its folder that the
-// state does not name (none: nothing of a move cut short is left).
+// state does not name (none: nothing of a move cut short is left but what
+// the sidecar beside the state names).
 struct SavedView {
   std::array<unsigned int, 2> depth{};
   std::map<std::pair<int, unsigned int>, std::string> levels;
@@ -135,8 +136,12 @@ struct SavedView {
   std::set<std::string> unnamed;
   // the passes a pause kept of a move made in parts cut short in a later
   // pass (SLIDE-PAUSE-KEEP-WORK-PLAN, group C): the sidecar and the parts
-  // it names, none of them in `unnamed`
+  // it names, none of them in `unnamed`; empty where it names no pass done
   std::set<std::string> partsKept;
+  // the runs the sidecar names of the pass a pause halted (group D), none
+  // of them in `unnamed`, and whether there is a sidecar at all
+  std::set<std::string> runsKept;
+  bool sidecar = false;
 };
 
 SavedView savedView(const std::filesystem::path& dir) {
@@ -179,14 +184,26 @@ SavedView savedView(const std::filesystem::path& dir) {
   }
   sliding::detail::SavedParts parts;
   if (sliding::detail::readSavedParts(place, parts)) {
-    v.partsKept.insert(std::string(sliding::detail::kPartsFile));
+    v.sidecar = true;
+    named.insert(std::string(sliding::detail::kPartsFile));
+    if (parts.nextPass != 0) {
+      v.partsKept.insert(std::string(sliding::detail::kPartsFile));
+    }
     for (const auto& part : parts.parts) {
       v.partsKept.insert(part.first);
       CHECK(files.contains(part.first));
     }
+    if (parts.blocks) {
+      for (const auto* runs : {&parts.blocks->runs, &parts.blocks->oneWay}) {
+        for (const auto& run : *runs) {
+          v.runsKept.insert(run.first);
+          CHECK(files.contains(run.first));
+        }
+      }
+    }
   }
   for (const auto& [name, bytes] : files) {
-    if (!named.contains(name) && !v.partsKept.contains(name)) {
+    if (!named.contains(name) && !v.partsKept.contains(name) && !v.runsKept.contains(name)) {
       v.unnamed.insert(name);
     }
   }
@@ -347,6 +364,15 @@ void checkPaused(const SlideSearch& paused, const std::vector<std::string>& told
     CHECK_THAT(paused.blocksProof->wrong, Catch::Matchers::IsEmpty());
   }
   checkSaved(dir, kept, parts, visited);
+  // and what it kept is named by the sidecar beside the state, the runs
+  // left in the folder (D.3): where an arrangement was expanded or a pass
+  // done, else there is none
+  const SavedView saved = savedView(dir);
+  const bool named = paused.blocksKept && paused.blocksKept->saved;
+  CHECK(named == (paused.blocksKept && (paused.blocksKept->keys != 0 || paused.partsKept != 0)));
+  CHECK(saved.sidecar == (named || paused.partsKept != 0));
+  CHECK(saved.runsKept.size() ==
+        (named ? paused.blocksKept->runs + paused.blocksKept->oneWayRuns : 0));
 }
 
 // The folder of a search stopped `kept` moves deep, however it was stopped:

@@ -1303,21 +1303,54 @@ bool readState(const std::filesystem::path& dir, SavedSearch& st, bool whole);
 bool readStateFile(const std::filesystem::path& file, const std::filesystem::path& dir,
                    SavedSearch& st, bool whole);
 
-// The file beside state.bin that keeps the finished passes of a level made
-// in parts (SlideSettings::parts) when a pause cuts it short in a later
-// pass (SavedParts; docs/PLAN_REVIEW/SLIDE-PAUSE-KEEP-WORK-PLAN.md, group
-// C). state.bin stays what it is, the search at its last whole level: a
-// build without this file takes it, and the parts it names, for leftovers
-// of the stopped run, deletes them and makes the level again from its first
-// pass, losing that level's work and nothing else.
+// The file beside state.bin that keeps what a pause held on to of the level
+// it cut short (SavedParts; docs/PLAN_REVIEW/SLIDE-PAUSE-KEEP-WORK-PLAN.md,
+// groups C and D): the finished passes of a level made in parts
+// (SlideSettings::parts), and of the pass it halted the work of the blocks
+// expanded. state.bin stays what it is, the search at its last whole level:
+// a build without this file, or with an earlier version of it, takes it and
+// the files it names for leftovers of the stopped run, deletes them and
+// makes the level again from its first pass, losing that level's work and
+// nothing else.
 inline constexpr std::string_view kPartsFile = "partial.bin";
+
+// Of the pass a pause halted, as kPartsFile holds it (SavedParts::blocks):
+// the arrangements of the level expanded before the halt, in order, as far
+// as `next`, and the runs of what they reached.
+struct SavedBlocks {
+  // The blocks expanded, of how many the level had as it was cut into
+  // blocks while it was expanded. Told only (the log, the tests): the level
+  // is taken up at `next`, never at a block's number, a level written from
+  // memory being cut into other blocks by the save.
+  std::uint64_t done = 0;
+  std::uint64_t of = 0;
+  // the arrangements expanded: those of the level before `next`
+  std::uint64_t keys = 0;
+  // the first arrangement not expanded, keyWords words; empty where every
+  // one was
+  std::vector<std::uint64_t> next;
+  // the runs of what they reached by moves that can be made backwards and
+  // by those that cannot: each file's name in the search's folder and its
+  // arrangements
+  std::vector<std::pair<std::string, std::uint64_t>> runs;
+  std::vector<std::pair<std::string, std::uint64_t>> oneWay;
+  // the bytes of keys the halt's flush wrote as the last of the runs
+  std::uint64_t flushBytes = 0;
+  bool operator==(const SavedBlocks&) const = default;
+};
 
 // What kPartsFile holds: the level cut short (whose search, which end, how
 // deep, the identity of the level it expands, `cur`), the passes it is made
-// in with the keys they are cut at, the next pass, the parts the finished
-// ones made, and the counts those passes came to. Keys are their 64-bit
-// words, the least significant first, `keyWords` to a key (1 to 8: keys of
-// 64 to 512 bits).
+// in with the keys they are cut at, the pass the pause came in, the parts
+// the finished ones made, the counts those passes came to, and what the
+// pass halted had expanded (`blocks`). Keys are their 64-bit words, the
+// least significant first, `keyWords` to a key (1 to 8: keys of 64 to 512
+// bits).
+//
+// Two versions are read. The first (group C's) holds finished passes only:
+// at least two passes, at least one done, no `blocks`, no `otherDepth`. The
+// second, the one written, holds a level made at once too (one pass, no
+// cuts, no parts), with `blocks` wherever nothing else is kept.
 struct SavedParts {
   std::uint64_t problemKey = 0;
   std::uint64_t searchKey = 0;
@@ -1325,8 +1358,8 @@ struct SavedParts {
   // the end whose newest level is expanded (0 the start's), as deep as it was
   unsigned int end = 0;
   unsigned int depth = 0;
-  // the passes (at least 2) and the next one, from 0 (at least 1: a pass
-  // is done, and below `passes`)
+  // the passes (at least 1) and the one the pause came in, from 0: the
+  // passes before it are done
   unsigned int passes = 0;
   unsigned int nextPass = 0;
   // passes - 1 keys, rising, keyWords words each
@@ -1336,8 +1369,9 @@ struct SavedParts {
   std::vector<std::pair<std::string, std::uint64_t>> parts;
   // what each finished pass came to (nextPass of them), for the log
   std::vector<std::uint64_t> passSizes;
-  // the arrangements the first pass expanded (only it counts them), and
-  // the one-way counts of the finished passes (LevelSearch::step)
+  // the arrangements the first pass expanded (only it counts them; as far
+  // as it went, where it is the pass halted), and the one-way counts of the
+  // finished passes (LevelSearch::step)
   std::uint64_t counted = 0;
   std::uint64_t oneWayReached = 0;
   std::uint64_t oneWayNew = 0;
@@ -1349,20 +1383,31 @@ struct SavedParts {
   std::string cur;
   std::uint64_t curBytes = 0;
   std::uint64_t curKeys = 0;
+  // the other end's depth in the state the file was written beside (what
+  // `met` was looked for in); none in a file of the first version
+  std::optional<unsigned int> otherDepth;
+  // the blocks expanded of pass `nextPass`; none where the pause kept only
+  // passes done (and in a file of the first version)
+  std::optional<SavedBlocks> blocks;
+  bool operator==(const SavedParts&) const = default;
 };
 
 // Writes kPartsFile in `dir` through a temporary file, synced, as state.bin
-// is (writeState): after the parts it names and the state are on the disk.
+// is (writeState): after the files it names and the state are on the disk
+// (each set's file is synced as it is finished, and this file's sync, a
+// full one, covers them). False when it cannot be written, or holds more
+// than a reader takes (the old file, if any, is left).
 bool writeSavedParts(const std::filesystem::path& dir, const SavedParts& p);
 
-// Reads kPartsFile in `dir`; false when there is none, or it is not whole or
-// not this version's (the level search then makes the level again).
+// Reads kPartsFile in `dir`; false when there is none, or it is not whole
+// (cut short, damaged: the second version ends in a checksum of its bytes)
+// or not a version read here (the level search then makes the level again).
 bool readSavedParts(const std::filesystem::path& dir, SavedParts& p);
 
-// Deletes kPartsFile in `dir`, then the parts it names that state.bin does
-// not (a part may be the level a later save names, where the file was left
-// behind): a switch that does not carry the saved search on as it is
-// (windowFromSaved) frees their disk. Nothing else is touched.
+// Deletes kPartsFile in `dir`, then the parts and runs it names that
+// state.bin does not (a part may be the level a later save names, where the
+// file was left behind): a switch that does not carry the saved search on
+// as it is (windowFromSaved) frees their disk. Nothing else is touched.
 void dropSavedParts(const std::filesystem::path& dir);
 
 // What freeSavedSource did.
