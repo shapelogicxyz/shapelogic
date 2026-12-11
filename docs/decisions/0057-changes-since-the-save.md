@@ -209,7 +209,7 @@ a game not answered in time counts as unsaved.
 
 ## Amendment (2026-12-10): what opening the file dropped is a change
 
-Built by stage C of `docs/PLAN_REVIEW/FILE-REPAIRS-AND-BACKUPS-PLAN.md`
+Built by stage C of `docs/PLAN_FINISHED/FILE-REPAIRS-AND-BACKUPS-PLAN.md`
 (the open report is its stage B's: `io::LoadReport`, `Document::openReport`).
 
 A file opened with a tray a shape does not fit, with results at other

@@ -709,10 +709,10 @@ describe('a save’s backups', () => {
     const store = new Store(f.link);
     store.backups = b;
     await running(f);
-    const opened = store.openPath('/p/bt.xmpuzzle');
+    const opened = store.openPath('/p/burr.xmpuzzle');
     f.answer('document.open', {
       ...snapshot(5, ['s1']),
-      path: '/p/bt.xmpuzzle',
+      path: '/p/burr.xmpuzzle',
       dirty: true,
       firstSave: 'burrTools',
     });
@@ -727,7 +727,7 @@ describe('a save’s backups', () => {
       moreLost: 0,
     } as const;
     // Save, and Save As onto the file itself: refused, nothing written
-    for (const path of [undefined, '/p/bt.xmpuzzle']) {
+    for (const path of [undefined, '/p/burr.xmpuzzle']) {
       const refused = store.save(path);
       await tick();
       f.answer('document.changes', changes);
@@ -752,10 +752,10 @@ describe('a save’s backups', () => {
     f.answer('document.changes', changes);
     b.calls.at(-1)?.answer({ ok: false, error: 'ENOTDIR: not a directory.' });
     await tick();
-    f.answer('document.save', { revision: 6, path: '/p/bt.xmpuzzle', solving: [] });
+    f.answer('document.save', { revision: 6, path: '/p/burr.xmpuzzle', solving: [] });
     await tick();
     b.calls.at(-1)?.answer({ ok: false, error: 'ENOTDIR: not a directory.' });
-    f.answer('document.get', { ...snapshot(6, ['s1']), path: '/p/bt.xmpuzzle', firstSave: null });
+    f.answer('document.get', { ...snapshot(6, ['s1']), path: '/p/burr.xmpuzzle', firstSave: null });
     expect((await anyway).backup).toBe(
       'No backup was kept of this save: ENOTDIR: not a directory. No backup was kept of the file as it was before: ENOTDIR: not a directory.',
     );

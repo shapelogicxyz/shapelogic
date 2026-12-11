@@ -1,7 +1,7 @@
 # 0062: The version in the file
 
 **Status:** accepted (2026-12-10); built by stage A of
-`docs/PLAN_REVIEW/FILE-REPAIRS-AND-BACKUPS-PLAN.md` (the user's item 5).
+`docs/PLAN_FINISHED/FILE-REPAIRS-AND-BACKUPS-PLAN.md` (the user's item 5).
 Builds on 0006 (compatibility is one way: a file ShapeLogic writes need not
 open in BurrTools) and 0008 (what a newer version wrote is kept).
 `core/shapelogic/io/puzzle_file.{h,cpp}` (`Release`, `parseRelease`,

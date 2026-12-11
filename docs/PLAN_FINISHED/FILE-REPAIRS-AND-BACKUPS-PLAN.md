@@ -234,9 +234,15 @@ changed with the same words as the dot's list did.
    from step 1 and the reason.
 
 A backup that fails never stops the save: it is logged and the status line
-says so once. The main process copies only paths the window owns
+says so at each save (as built; "once" at first). Two writes wait for their
+`before` copy (as built, the audit's finding 4): the cleanup save on open
+(else not made) and the first save over a BurrTools or newer file (else
+"Save without a backup?", Save Anyway or Cancel). A file in `save-backups/`
+is never a document's own file (finding 2): opened by its path it is an
+untitled copy. The main process copies only paths the window owns
 (`path-owners.ts`), never a path the renderer names alone. A write whose
-bytes equal the newest backup's makes no new backup.
+bytes equal the newest backup's (its own bytes, as built) makes no new
+backup.
 
 **The 90 days.** At each start, the main process deletes the backups made
 more than 90 days ago (by the time in their record, or the file's when the
@@ -924,6 +930,40 @@ where Fable is not available); the rest, Opus 5.5, medium.
   stages touched, each alone. Then this plan moves to
   `docs/PLAN_FINISHED/`.
 
+**Audit (stage I), 2026-12-10:** Fable 5.2, xhigh, a fresh agent, on
+7503157; verdict go with fixes (`tmp/file-repairs-audit/stage-I-audit.md`,
+git-ignored). Each finding fixed by Opus 5.5:
+1. Cleanups that removed what the file holds were saved on open: such a
+   repair is now a loss (the dot, the list, never saved on open). f8ce173.
+2. A save backup opened by its own path was written over: a backup is never
+   a document's own file (an untitled copy; no backup of a backup). 15f03ea.
+3. A save could write the document opened after it began: `document.save`
+   takes the revision and refuses, writing nothing. f8ce173.
+4. The BurrTools note said the original was kept when it might not be: the
+   first save keeps it first, or asks "Save without a backup?". 15f03ea.
+5. A rescue copy's first-save question hung on an engine sentence: the
+   engine holds it (`Document::firstSave`, the snapshot's `firstSave`). f8ce173.
+6. After Convert grid a newer or BurrTools file was saved with no question:
+   `firstSave` is kept by Convert grid. f8ce173.
+7. A hexagonal or cairo file was taken for BurrTools': those grids are a
+   ShapeLogic mark (since 1.7). f8ce173.
+8. Minor: `fixturePath` refuses paths in `tests/data` and `site/public`;
+   `tools/dist.ts` refuses to pack 0.0.0. 15f03ea.
+
+**Done 2026-12-10 (finish):** ARCHITECTURE.md's rules (app: the opened
+losses' mark and `firstSave_`; web: the backups), decision 0063 (save
+backups), this plan's design text where the build differs, and this plan
+moved to `docs/PLAN_FINISHED/`. A test path in `store.test.ts` named
+`bt.xmpuzzle` (15f03ea) failed `just check-names`: now `burr.xmpuzzle`.
+Checks: `just test-all` (one sliding pause sweep failed under load, passed
+alone four times; not this plan's code), `just regress-text --tier all`,
+`just check` on the changed C++ files, `just app-check`, `just app-test`
+(1404), the 16 e2e specs the stages touched, each alone: all pass. `just
+docs-screenshots`: 13 of 15; "the Play tab" (a klotski drag finds no piece)
+and "the Play tab on a stacking puzzle" (the played game's Unsaved changes
+question stops the next open, since main's 5f230f6) fail, alone too; their
+PNGs are as before. `just site-build`: only the stale demo's test.
+
 ## Status
 
 | Stage | What | Agent | State |
@@ -937,7 +977,8 @@ where Fable is not available); the rest, Opus 5.5, medium.
 | F | cleanup save on open | Opus 5.5, xhigh | done 2026-12-10 |
 | G | newer and BurrTools files | Opus 5.5, medium | done 2026-12-10 |
 | H | Manage Save Files | Opus 5.5, high | done 2026-12-10 |
-| I | audit and finish | Fable 5.2, xhigh (audit); Opus 5.5, medium (finish) | not started |
+| I (audit) | audit of A to H | Fable 5.2, xhigh (audit); Opus 5.5 (fixes) | done 2026-12-10 |
+| I (finish) | docs, checks, plan moved | Opus 5.5, medium | done 2026-12-10 |
 
 D is independent of the rest and can be built first. F needs B, C and E
 (a file is written on open only once a backup is kept). G needs A and B.
