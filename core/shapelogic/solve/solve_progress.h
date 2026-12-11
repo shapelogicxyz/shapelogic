@@ -140,7 +140,9 @@ struct SolveProgress {
   std::uint64_t slideLevelRunningMs = 0;
   /// A sliding solve: the slide search of this run is taking up its saved
   /// search (SlideSearch::pickingUpSince) and searches no move yet, and
-  /// for how long it has.
+  /// for how long it has. The level that waited to go into the visited
+  /// sets goes in beside the first move, told as that move's (slideMove:
+  /// a pause there cuts the move, and lostMs counts the merge with it).
   bool slidePickingUp = false;
   std::uint64_t slidePickingUpMs = 0;
   /// A sliding solve: the part of the move under way that visits no

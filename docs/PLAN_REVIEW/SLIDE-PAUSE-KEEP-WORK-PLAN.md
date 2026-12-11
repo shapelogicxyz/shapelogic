@@ -245,7 +245,7 @@ nothing overall).
 
 ## Status
 
-Every group chosen (2026-12-11); A.2 dropped. Built: 0b, M, A (A.3), F (F.1, F.2), Audit A and its fixes.
+Every group chosen (2026-12-11); A.2 dropped. Built: 0b, M, A (A.3), F (F.1, F.2), Audit A and its fixes, P.
 
 - [x] Stage 0: this plan (draft, 2026-12-08; the user's answers, 2026-12-11)
 - [x] Stage 0b: the worktree — Opus 5.5, low. Done 2026-12-11: `/Users/colin/git/shapelogic/feature_slide-pause-keep-work` on `feature/slide-pause-keep-work` from main at 47f6484; `just build`, `just build release`, `just app-install` and Electron's install script, 3 min
@@ -253,7 +253,7 @@ Every group chosen (2026-12-11); A.2 dropped. Built: 0b, M, A (A.3), F (F.1, F.2
 - [x] Group A: A.3 only (A.1 moved to SLIDE-RESUME-PAUSE-PLAN step 1.5; A.2 dropped) — Opus 5.5, medium. Done 2026-12-11: a cut move's time kept on the problem (`slideCutMs`, `slideCutMove`) and added once to the move's time when a later run makes it
 - [x] Group F: the running search in the Cache and Autosave Files window (F.1, F.2; asked 2026-12-11) — Opus 5.5, high (F.1), xhigh (F.2). Done 2026-12-11: `solve.searchFolders` says which folders a run holds (F.1); the window lists a running search from Solve on as Solving now, updated every 5 s, Abort and Delete aborting it in whichever window runs it (F.2)
 - [x] Audit A: groups A and F — Opus 5.5, a fresh agent, high. Done 2026-12-11: go with fixes (4 should-fix, 8 minor, 1 older gap); every one fixed in two commits (engine: Opus 5.5 high; window: Opus 5.5 xhigh)
-- [ ] Group P: picking up beside the first expansion — Fable 5.2, high
+- [x] Group P: picking up beside the first expansion — Fable 5.2, high. Done 2026-12-11: `restoreVisited` hands the level that waited back as the end's `pending`, merged beside the first move; a Continue of Board 1 at 130 moves to the end of move 131 took 37.9 s where it took 45.2 s (the pickup 0.1 s, was 7.8 s)
 - [ ] Group C: a checkpoint per part — Opus 5.5, high
 - [ ] Group D: a checkpoint inside the expansion (D.1 to D.8) — Fable 5.2 xhigh/high (D.2 to D.5), Opus 5.5 (D.1, D.6 to D.8)
 - [ ] Audit D: groups C and D — Fable 5.2, a fresh agent, xhigh
@@ -831,6 +831,123 @@ group A, not after it). What it saves: the picking up of decision 0043
 SLIDE-RESUME-PAUSE-PLAN's stage 4 comes only after a user's pause. Tests:
 `test_sliding_saved.cpp:3635` ("a stop while a saved search is taken
 up…") and `:2917` (earlier versions' searches), the set comparison, TSan.
+
+**Done (2026-12-11).** *What was built.* `LevelSearch::restoreVisited`
+(`slide_level_search.h`) no longer merges the level an end's saved state
+left out of its visited sets: it hands it back as that end's
+`Side::pending`, and the loop's `extra` merges it beside the first move's
+expansion, as it does every level while a search runs (`insertVisited`,
+unchanged). The sets are the same set for set, since each end's levels go
+in in the same order and the move's merges read the sets only after the
+expansion's threads are joined, the merge among them. Where a save left
+several levels out of an end's sets (a search saved by an earlier version,
+whose state names no visited sets) the older ones go in at the pickup,
+serially and stoppable as before, and the newest beside the move.
+`SlideSearch::takeUpSerially` (for the tests, never set by the app or the
+CLI) keeps the old serial path, so the tests compare the two.
+
+*A pause in the first move* is any move's pause: nothing new was needed.
+`insertVisited` hears the stop as before; cut, the level is the sets' last
+set, whole, or (cut before it began) still out of them, and the next
+`restoreVisited` finds which by the level's first key: no half-merged set
+is taken for whole. The move is told as cut and made again.
+
+*What the log and the progress say.* The "Carried on the saved search …
+Taken up in X, of which Y for the visited sets." line keeps its words (Y
+is now the reading back, and an earlier version's older levels) and, when
+a level waits, goes on: "What waited to go into them goes in beside the
+first move (the start end's level N, K arrangements; the goal end's …)."
+Once that merge is whole the first move's end logs "What waited to go
+into the visited sets of the saved search went in beside move N, in Z."
+`slidePickingUp` ends before the first move, as it did, and now covers
+seconds only; the merge is the move's work: `slideMove` runs from the
+move's start, `cut` until the last block is taken and the merge whole, so
+`lostMs` counts the merge with no change to the forecast code (a test
+holds the merge and reads it), and `slidePhase` visited tells the wait
+when the expansion ends first. The API's `slidePickingUp` description,
+the app's note beside "Picking up the saved search…" (now only "This
+usually takes only a few seconds.") and `webui-spec.md` say so. **For
+stage E:** the guide's paragraph (`solver-tab.md`, "After **Continue**,
+and each time the search is saved for crash recovery, … 2 to 10 minutes
+or more") is not changed here and is out of date in both halves.
+
+*Where it does not apply.* A search with a window of levels (the relaxed
+puzzle's carried-on search, newest moves only, every switch) keeps no
+visited sets: `restoreVisited` returns at once, as before. A search
+without nested slides likewise. Offloaded levels were in the sets before
+they went (0050) and are skipped, as before. Full searches in every key
+width, optimized paths, parts, offload, ranked keys and one end go
+through the new path, each with a test.
+
+*Speed* (release builds, the commit before against this one, one run at a
+time, the 1-minute load under 3.5 before each; Board 1 of "1 to 8 Heart"
+as in stage M, `--nested-slides --optimized-paths --high-memory`, ten
+threads; searched to 130 moves (7.5 min) and stopped there with the goal end's
+level 63 waiting, 47.3 M arrangements whose merge runs on through the
+sets' larger ones (about 0.4 G keys by its time); a fresh copy of that
+folder carried on to `--slide-max-depth 131`, the whole process timed,
+its stop's save with it):
+
+| | Whole run (3 runs) | Taken up | The merge | Move 131 |
+|---|---|---|---|---|
+| Before | 45.2, 45.9, 44.6 s | 7.8 s (7.7 s the visited sets) | in the pickup | 29.9, 30.4, 29.3 s |
+| Now | 37.9, 37.5, 37.9 s | 0.1 s | 10.0, 10.1, 10.1 s beside the move | 30.4, 30.0, 30.4 s |
+
+So the pickup's merge is saved whole (7.3 s of 7.7 s here; by stage M's
+measure 45 s at 154 moves and about 25 min at the user's depth), the
+merge itself takes a third longer beside the expansion than alone (as
+stage M's table has it, still well under the expansion), and the move is
+0.4 s (1%) slower, within the runs' spread. `tests/bench/bench.py
+--session --old-bin`: no row slower beyond noise (it runs no sliding
+search).
+
+*For groups C and D.*
+- `side.pending` after `resume()` is now a state the loop must honor:
+  `loop()` swaps both ends' pending levels into `extra` before the step,
+  and `step` gives `extra` to pass 0's expansion only
+  (`pass == 0 ? extra : …`). A resume that starts a move at pass k > 0
+  (C.2) or at a watermark (D.4) must still run `extra` beside the first
+  expansion it runs (or the level never reaches the sets and the move's
+  merges read sets that lack it).
+- D.3's "of the visited merge whether it ended (if not, `restoreVisited`
+  redoes it)" needs no field: `restoreVisited` finds by the level's first
+  key whether it is in, and hands it back as pending when it is not, so it
+  goes in beside the rest of the checkpointed expansion.
+- A stop in the first move after a Continue writes `state.bin` again,
+  as any move's stop does, with the sets as they stand (the level in
+  them, or still out). Without autosave, a kill with no save after that
+  merge ended finds `state.bin` naming sets that were merged away and are
+  gone: the window every running move has, and the one the serial pickup
+  had once it ended (with autosave they are pinned until the next save).
+  D.6's order of writes should keep it in mind.
+- `takenUpWaits_` and the loop's `waitedMs` are only for the log line.
+- The tests' helpers for D.1's harness: `test_sliding_saved.cpp`'s
+  `savedSets`, `levelsInSets`, `stepped` and `checkTakenUpBeside` read a
+  saved search's levels and visited sets by key, in every key width
+  (byte comparisons hold only to `kSameBytesDepth` on the pause board).
+
+*Where the plan was wrong.* Its line numbers are stale (the serial merge
+was at `restoreVisited`, now about line 1528). `lostMs` needed no change.
+Two more tests rested on the serial pickup and were rewritten:
+`test_sliding_pause.cpp`'s "a pause while a saved search is picked up
+keeps it as it was saved" (now "a pause in the first move after a
+Continue, wherever the merge that waited stands") and the picked-up
+section of "a pause asked for the end of the move keeps the move, in
+every phase" (the merge is no longer a moment at which a pause at the
+move's end is refused; a new section asks in the merge beside the first
+move and is taken). `just regress --tier sliding --threads 1` takes
+249 s, not the 54 s of all threads.
+
+*Found on the way, not fixed here.* Group F's
+`web/tests/unit/cache-files.test.ts` ("walks again only the folders a
+running solve writes…") fails now and then, at f4d6f9d too (six runs in a
+row, then none): `WalkCache` with `recentMs` 0 takes a folder for
+recently changed when its files' `mtimeMs` (with fractions of a
+millisecond) is past the `Date.now()` taken in the same millisecond, so
+the folder not in use is walked again. Only the test's 0 shows it. And a
+search from the start alone counts its last level as far as its threads
+got, so two runs' `visited` differ there (seen under TSan): the new set
+comparison leaves that one count out for such a search.
 
 **Commit message.** `Sliding search: a saved search is taken up beside its first move`
 

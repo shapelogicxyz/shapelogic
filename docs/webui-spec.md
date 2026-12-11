@@ -826,15 +826,14 @@ where the problem's counts are.
   with that move's time and the time until it. From `solve.progress`'s
   `slideForecast` (a paused problem's from `problem.get`); it scrolls when
   taller than the card, and goes when the solve is through. While a run
-  takes its saved search up after a Continue (`slidePickingUp`: mostly a
-  few seconds, in the later moves of a deep search now and then many
-  minutes, before the move's clock starts and before any picture of the
-  search comes), the row of the move under way, the empty card and the
+  takes its saved search up after a Continue (`slidePickingUp`: a few
+  seconds, before the move's clock starts and before any picture of the
+  search comes; the level that waited to go into the arrangements
+  already seen goes in beside the first move), the row of the move under way, the empty card and the
   view say "Picking up the saved search… 47 s": how long it has taken so
   far (`slidePickingUpMs`), counted on each second so that the program is
   seen to be at work; the view and the card add "This usually takes only
-  a few seconds. In the later moves of a big solve it can occasionally
-  take 2 to 10 minutes or more." Between moves, while the search visits
+  a few seconds." Between moves, while the search visits
   no arrangement (`slidePhase`: the move's arrangements all expanded, it
   waits for the earlier moves to go into the arrangements already seen,
   merges what it reached into the next level, writes levels to disk to

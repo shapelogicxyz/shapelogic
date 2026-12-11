@@ -111,9 +111,7 @@ describe('the Performance Analysis', () => {
     // counted in seconds, however long it takes
     expect(pickingUpText(0)).toBe('Picking up the saved search… 0 s');
     expect(pickingUpText(806_200)).toBe('Picking up the saved search… 13 min 26 s');
-    expect(PICKING_UP_NOTE).toBe(
-      'This usually takes only a few seconds. In the later moves of a big solve it can occasionally take 2 to 10 minutes or more.',
-    );
+    expect(PICKING_UP_NOTE).toBe('This usually takes only a few seconds.');
     // before there are estimates: said in the text
     const early = performanceHtml(
       forecast({ depth: 3, levelMs: [0, 1, 4], growth: null, estimates: [] }),

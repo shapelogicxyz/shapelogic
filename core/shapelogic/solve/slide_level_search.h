@@ -482,7 +482,10 @@ class LevelSearch {
     unsigned int depth = 0;
     std::vector<std::pair<unsigned int, SetPtr<Key>>> stored;
     // With nested slides: the older levels merged into a few sets, largest
-    // first, to look in; and the level to merge in next.
+    // first, to look in; and the level to merge in next, beside the next
+    // move's expansion (the level that left the newest two: ageOut; of a
+    // search taken up, the level its saved state left waiting:
+    // restoreVisited).
     std::vector<SetPtr<Key>> visited;
     SetPtr<Key> pending;
     // Of a search carried on as the relaxed puzzle's from one that keeps
@@ -538,6 +541,17 @@ class LevelSearch {
   // any).
   [[nodiscard]] static bool atCut(const Side& side) {
     return side.carriedFrom != 0 && side.depth == side.carriedFrom;
+  }
+
+  // Which level of `side` waits to go into its visited sets (Side::pending,
+  // which is set, and one of the levels the end keeps), for the log.
+  [[nodiscard]] static unsigned int pendingLevel(const Side& side) {
+    for (const auto& [level, set] : side.stored) {
+      if (set == side.pending) {
+        return level;
+      }
+    }
+    return 0;
   }
 
   // What the first level made at `side`, an end at its cut d (atCut), is
@@ -801,16 +815,32 @@ class LevelSearch {
         search_.resumed = true;
         tellCarried();
         takeUpSource(false);
-        // how long it took, and how much of that the visited sets: what a
-        // save point followed by a continue costs a deep search (the level
-        // that waited would have gone into them in the run that stopped)
+        // how long it took, and how much of that the visited sets (read
+        // back, and looked in for the levels that are to be there): what a
+        // save point followed by a continue costs a deep search. The level
+        // that waited to go into them is no part of it: it goes in beside
+        // the first move, as it would have in the run that stopped, and is
+        // told here, then again once it is in (loop).
+        std::string waited;
+        for (const Side* side : {&fwd_, &bwd_}) {
+          if (side->pending) {
+            waited += std::string(waited.empty() ? "" : "; ") + "the " +
+                      (side == &fwd_ ? "start" : "goal") + " end's level " +
+                      std::to_string(pendingLevel(*side)) + ", " +
+                      std::to_string(side->pending->size()) + " arrangements";
+          }
+        }
+        takenUpWaits_ = !waited.empty();
         tellLog(LogLevel::Info,
                 "Carried on the saved search in " + folder_.dir.string() + ": the start end " +
                     std::to_string(fwd_.depth) + " moves deep" +
                     (bidirectional_ ? ", the goal end " + std::to_string(bwd_.depth) : "") +
                     ", " + visitedText() + ". Taken up in " +
                     secondsText(std::chrono::steady_clock::now() - began) + ", of which " +
-                    secondsText(restoreVisitedTime_) + " for the visited sets.");
+                    secondsText(restoreVisitedTime_) + " for the visited sets." +
+                    (waited.empty() ? std::string()
+                                    : " What waited to go into them goes in beside the first "
+                                      "move (" + waited + ")."));
         return true;
       }
       if (resumed == Resumed::Met) {
@@ -861,8 +891,9 @@ class LevelSearch {
       search_.windowEdgeRepeats = 0;
       store_.fileNumber = fileNumber;
       if (resumed == Resumed::Stopped) {
-        // Stopped while a level that waited went into the visited sets
-        // (restoreVisited; cleanup item 18.4). Nothing was searched and
+        // Stopped while a level went into the visited sets before anything
+        // was searched (restoreVisited: an older level of a search saved by
+        // an earlier version; cleanup item 18.4). Nothing was searched and
         // nothing is written: state.bin and every file it names are as
         // they were found, so the next run takes the same saved search up
         // (what was merged meanwhile is in files the state does not name,
@@ -1288,6 +1319,8 @@ class LevelSearch {
     }
     restoreVisitedTime_ = std::chrono::steady_clock::now() - visitedFrom;
     if (restored == VisitedEnd::Stopped) {
+      // (in a merge here: an older level of a search an earlier version
+      // saved, or the tests' takeUpSerially)
       // The saved search stays as it is: every file state.bin names is
       // kept, the ones a merge here took out of the visited sets too
       // (`opened` holds them all); the merged sets are not among them.
@@ -1297,7 +1330,7 @@ class LevelSearch {
       return Resumed::Stopped;
     }
     if (restored == VisitedEnd::Failed) {
-      // a level that waited to go into them is written there
+      // a level that goes into them here is written there
       return fail(store_.failure == SlideOutcome::Disk
                       ? "its visited sets could not be written (the disk may be full)"
                       : "its visited sets could not be read back");
@@ -1311,6 +1344,7 @@ class LevelSearch {
     if (search_.autosave) {
       pin();
       // and the sets restoreVisited merged away, which the state names too
+      // (those the merge beside the first move takes are pinned already)
       for (const auto& [name, set] : opened) {
         if (std::ranges::find(pinned_, set) == pinned_.end()) {
           pinned_.push_back(set);
@@ -1470,11 +1504,25 @@ class LevelSearch {
   // than the two newest (ageOut), but a search saved between two levels
   // had one still waiting to go in, which the state does not name, and the
   // searches saved before the start went in lack that. A level is in whole
-  // or not at all, so each kept level is looked for by its first
-  // arrangement and goes in when it is not there: without it the one-way
-  // moves that lead into it would be searched all over again.
+  // or not at all, and no two levels share an arrangement, so each kept
+  // level is looked for by its first arrangement and is to go in when it is
+  // not there: without it the one-way moves that lead into it would be
+  // searched all over again.
   //
-  // The merges are insertVisited's and hear the stop token as they do
+  // The newest of an end's levels not there is handed back as the end's
+  // level to merge in next (Side::pending): it goes in beside the first
+  // move's expansion, as it would have in the run that stopped, and as
+  // every level does while the search runs (loop), so that taking a saved
+  // search up does not wait for that merge, minutes deep in a search. A
+  // pause in that move cuts it as it cuts any other, and the level waits
+  // again. The sets are read only once the expansion is whole (step's
+  // merges), by which time the merge beside it is. Where more levels are
+  // not there (a search saved by an earlier version, whose start never
+  // went in) the older ones go in here, one after another, before anything
+  // is searched, in the order they would have gone in, so the sets come to
+  // be the same. SlideSearch::takeUpSerially puts the newest in here too.
+  //
+  // The merges here are insertVisited's and hear the stop token as they do
   // while the search runs: Stopped leaves the sets valid, with the levels
   // put back so far, and the caller leaves the saved search as it is.
   VisitedEnd restoreVisited(Side& side) {
@@ -1483,6 +1531,9 @@ class LevelSearch {
     if (!s_.nested || window_ != 0) {
       return VisitedEnd::Whole;
     }
+    // the last level found missing so far: it goes in once a newer one is
+    // found missing too, else beside the first move
+    SetPtr<Key> waiting;
     for (const auto& [level, set] : side.stored) {
       // (a level moved to the offload folder was in the visited sets before
       // it went: decision 0050)
@@ -1501,15 +1552,23 @@ class LevelSearch {
         }
       }
       if (found == 0) {
-        if (const VisitedEnd end = insertVisited(set, side.visited); end != VisitedEnd::Whole) {
-          return end;
+        if (waiting) {
+          if (const VisitedEnd end = insertVisited(waiting, side.visited);
+              end != VisitedEnd::Whole) {
+            return end;
+          }
         }
+        waiting = set;
       } else if (set.use_count() == 1) {
         // only kept for tracing the path back: no index till then
         set->release();
         store_.refresh(set);
       }
     }
+    if (waiting && search_.takeUpSerially) {
+      return insertVisited(waiting, side.visited);
+    }
+    side.pending = std::move(waiting);
     return VisitedEnd::Whole;
   }
 
@@ -3852,8 +3911,12 @@ class LevelSearch {
       const unsigned int parts = partsFor(side);
       tellParts(side, parts);
       // the levels that left the two newest, either end's, into its
-      // visited sets while this level is expanded
+      // visited sets while this level is expanded; of a search taken up,
+      // beside its first move, the levels its saved state left waiting
+      // (restoreVisited), and how long that took, for the log
       std::function<VisitedEnd()> extra;
+      const bool waited = std::exchange(takenUpWaits_, false);
+      std::atomic<std::int64_t> waitedMs{-1};
       if (fwd_.pending || bwd_.pending) {
         SetPtr<Key> ours;
         SetPtr<Key> theirs;
@@ -3869,10 +3932,15 @@ class LevelSearch {
         // stopped in the first, the second does not go in either: both
         // are levels kept (every level is, with nested slides), which
         // restoreVisited looks for when the search is carried on
-        extra = [this, ours, theirs]() {
+        extra = [this, ours, theirs, waited, &waitedMs]() {
+          const std::int64_t from = waited ? slideClockMs() : 0;
           VisitedEnd end = ours ? insertVisited(ours, fwd_.visited) : VisitedEnd::Whole;
           if (end == VisitedEnd::Whole && theirs) {
             end = insertVisited(theirs, bwd_.visited);
+          }
+          if (waited && end == VisitedEnd::Whole) {
+            waitedMs.store(std::max<std::int64_t>(slideClockMs() - from, 0),
+                           std::memory_order_relaxed);
           }
           return end;
         };
@@ -3903,6 +3971,14 @@ class LevelSearch {
       move_ = nullptr;
       if (search_.partsTell != nullptr) {
         search_.partsTell->end();
+      }
+      // what taking the saved search up left to this move is in: told with
+      // its time, which the line of the taking up could not have (start)
+      if (const std::int64_t ms = waitedMs.load(std::memory_order_relaxed); ms >= 0) {
+        tellLog(LogLevel::Info,
+                "What waited to go into the visited sets of the saved search went in beside "
+                "move " + std::to_string(depthNow() + 1) + ", in " +
+                    secondsText(std::chrono::milliseconds(ms)) + ".");
       }
       // (a move that did not come whole is under way no longer; one that
       // reached the goal goes on with the pass for it)
@@ -4770,6 +4846,9 @@ class LevelSearch {
   std::uint64_t searchKey_;
   /// How long resume() took over the visited sets (restoreVisited), for the log.
   std::chrono::steady_clock::duration restoreVisitedTime_{};
+  /// A search taken up whose first move is still to come, with a level that
+  /// waits to go into the visited sets beside it (restoreVisited; start).
+  bool takenUpWaits_ = false;
   SearchFolder folder_;
   SetStore<Key> store_;
   std::unique_ptr<ThreadPool> ownPool_;

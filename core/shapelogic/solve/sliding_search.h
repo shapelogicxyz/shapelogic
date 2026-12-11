@@ -1173,11 +1173,15 @@ struct SlideSearch : SlideSettings {
   /// searched to (both ends together).
   std::atomic<std::uint64_t>* depthProgress = nullptr;
   /// When set, tells while the level search takes up its saved search (its
-  /// state read, its level files opened, the visited sets read back and the
-  /// level that waited to go into them put there) and searches no move
-  /// yet, which a deep search does for seconds or for many minutes: the
+  /// state read, its level files opened, the visited sets read back) and
+  /// searches no move yet, which a deep search does for seconds: the
   /// steady clock's milliseconds (slideClockMs) when that began, 0 while
-  /// it does not.
+  /// it does not. The level that waited to go into the visited sets is no
+  /// part of it: that merge, minutes deep in a search, runs beside the
+  /// first move and is told as the move's (SlideMoveTell, SlidePhaseProgress).
+  /// Longer only for a search an earlier version saved (its files written
+  /// again, levels its visited sets lack put there first) and while a
+  /// switch writes a saved search's levels again.
   std::atomic<std::int64_t>* pickingUpSince = nullptr;
   /// When set, the level search tells here which part of a move it is in
   /// when it is not expanding one, and how far that part has got.
@@ -1335,6 +1339,12 @@ struct SlideSearch : SlideSettings {
   /// Not told at a level's end where the search ends by itself (the goal
   /// found, nothing left, the ends met, the disk full). Empty for none.
   std::function<void()> onLevelEnd;
+  /// For the tests: a search taken up puts the level that waited to go
+  /// into its visited sets there before it searches anything, one merge
+  /// after another on one thread, as every version up to 2.3 did, instead
+  /// of beside its first move (LevelSearch::restoreVisited). The tests
+  /// compare the visited sets the two ways come to.
+  bool takeUpSerially = false;
   /// The level search, with nested slides: told the arrangements a merge
   /// into the visited sets has taken so far, at each one, on the thread
   /// that merges, before that merge looks at `stop` (which it then does at

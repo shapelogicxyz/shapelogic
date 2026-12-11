@@ -8,9 +8,8 @@
 // past the estimate) and how long the moves to come will take, every fifth
 // move past it (58 moves deep: 60 to 110; 59 deep: 65 to 110, move 60 being
 // the one under way; while the search takes its saved search up after a
-// Continue, for a few seconds or, deep in a big solve, for many minutes
-// before the move's clock starts, the row says so instead, with how long
-// it has; the engine's SlideForecast: solve.progress while the
+// Continue, for a few seconds before the move's clock starts, the row
+// says so instead, with how long it has; the engine's SlideForecast: solve.progress while the
 // run is on, the problem's detail once it is paused; it is worked out again
 // as each move ends). Between moves, while the search visits no
 // arrangement (SolveProgress.slidePhase: the merges that make the next
@@ -126,8 +125,7 @@ export function liveCells(f: SlideForecast, elapsedMs: number): [string, string]
 export const PICKING_UP = 'Picking up the saved search…';
 
 /** What is said beside it: how long that may take. */
-export const PICKING_UP_NOTE =
-  'This usually takes only a few seconds. In the later moves of a big solve it can occasionally take 2 to 10 minutes or more.';
+export const PICKING_UP_NOTE = 'This usually takes only a few seconds.';
 
 /** The level a switch to newest moves only writes again from a search that keeps every level (SolveProgress.slideRewrite). */
 export type SlideRewrite = NonNullable<SolveProgress['slideRewrite']>;

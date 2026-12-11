@@ -25,6 +25,7 @@
 #include "shapelogic/model/solution.h"
 #include "shapelogic/solve/assembler.h"
 #include "shapelogic/solve/disasm_to_moves.h"
+#include "shapelogic/solve/slide_key.h"
 #include "shapelogic/solve/slide_levels.h"
 #include "shapelogic/solve/slide_store.h"
 #include "shapelogic/solve/sliding_search.h"
@@ -2363,9 +2364,13 @@ TEST_CASE("sliding: a search from both ends with nested slides is carried on pas
         REQUIRE_FALSE(told.empty());
         CHECK(told.front().level == LogLevel::Info);
         CHECK(told.front().text.starts_with("Carried on the saved search in "));
-        // and what taking it up cost
+        // and what taking it up cost; a level that waited to go into the
+        // visited sets is no part of that: it goes in beside the first move
         CHECK(told.front().text.find(" Taken up in ") != std::string::npos);
-        CHECK(told.front().text.ends_with(" s for the visited sets."));
+        CHECK(told.front().text.find(" s for the visited sets.") != std::string::npos);
+        CHECK((told.front().text.ends_with(" s for the visited sets.") ||
+               told.front().text.find(" What waited to go into them goes in beside the first "
+                                      "move (the ") != std::string::npos));
       }
       CHECK(picking.load() == 0);
       // both ends together never deeper than the path
@@ -2894,6 +2899,121 @@ std::size_t asOlderVersion(const std::filesystem::path& dir, unsigned int keyWid
   return files;
 }
 
+// The saved search in `folder` as a version from before an end's first
+// level went into its visited sets left one (LevelSearch::restoreVisited):
+// each end's sets without the arrangement of that level, the files as the
+// versions up to 1.9 wrote theirs. The arrangements taken out, the start
+// end's first.
+template <class Key>
+std::array<Key, 2> withoutFirstLevels(const std::filesystem::path& folder) {
+  const auto keysOf = [](const std::filesystem::path& p) {
+    std::vector<Key> keys;
+    levels::KeySet<Key> set;
+    const bool read = set.open(p) && set.load(keys);
+    set.keepFile();
+    REQUIRE(read);
+    return keys;
+  };
+  sliding::detail::SavedSearch st;
+  REQUIRE(sliding::detail::readState(folder, st, true));
+  std::array<Key, 2> firsts{};
+  bool named = false;
+  for (std::size_t i = 0; i < 2; i++) {
+    std::string level0;
+    for (const auto& [level, name] : st.side[i].stored) {
+      if (level == 0) {
+        level0 = name;
+      }
+    }
+    REQUIRE_FALSE(level0.empty());
+    const std::vector<Key> first = keysOf(folder / level0);
+    REQUIRE(first.size() == 1);
+    firsts.at(i) = first.front();
+    std::vector<std::string>& sets = i == 0 ? st.visitedSets : st.goalVisitedSets;
+    bool gone = false;
+    for (auto it = sets.begin(); it != sets.end();) {
+      if (*it == level0) {
+        // (a set of its own, as a merge cut short leaves a level)
+        it = sets.erase(it);
+        named = true;
+        gone = true;
+        continue;
+      }
+      std::vector<Key> keys = keysOf(folder / *it);
+      if (const auto at = std::find(keys.begin(), keys.end(), first.front()); at != keys.end()) {
+        keys.erase(at);
+        REQUIRE_FALSE(keys.empty());
+        writeOlderSet(folder / *it, keys);
+        gone = true;
+      }
+      ++it;
+    }
+    REQUIRE(gone);
+  }
+  if (named) {
+    REQUIRE(sliding::detail::writeState(folder, st));
+  }
+  return firsts;
+}
+
+// Whether the visited sets of end `side` of the saved search in `folder`
+// hold `key`.
+template <class Key>
+bool visitedHolds(const std::filesystem::path& folder, std::size_t side, Key key) {
+  sliding::detail::SavedSearch st;
+  REQUIRE(sliding::detail::readState(folder, st, true));
+  for (const std::string& name : side == 0 ? st.visitedSets : st.goalVisitedSets) {
+    std::vector<Key> keys;
+    levels::KeySet<Key> set;
+    const bool read = set.open(folder / name) && set.load(keys);
+    set.keepFile();
+    REQUIRE(read);
+    if (std::binary_search(keys.begin(), keys.end(), key)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// The saved search in `folder` (keys of `keyWidth` bits), saved before the
+// first levels went into the visited sets (withoutFirstLevels), is taken up
+// by `second` and stopped at once, at its depth limit, and saved again:
+// the level each end lacks is put back where it is the older of two the
+// end lacks (the end that made the last move, whose level before that
+// waits too), as the search is taken up; the others are told as waiting
+// for the first move, and are not in yet.
+template <class Key>
+void checkFirstLevelsBack(const std::filesystem::path& folder, SlideSearch& second,
+                          const std::function<std::optional<Separation>(SlideSearch&)>& run) {
+  const std::array<Key, 2> firsts = withoutFirstLevels<Key>(folder);
+  CHECK_FALSE(visitedHolds<Key>(folder, 0, firsts[0]));
+  CHECK_FALSE(visitedHolds<Key>(folder, 1, firsts[1]));
+  std::string carried;
+  second.onLog = [&carried](LogLevel, const std::string& text) {
+    if (text.starts_with("Carried on the saved search in ")) {
+      carried = text;
+    }
+  };
+  CHECK_FALSE(run(second).has_value());
+  REQUIRE(second.outcome == SlideOutcome::Stopped);
+  REQUIRE(second.saved);
+  CHECK(second.resumed);
+  INFO(carried);
+  // both ends have a level that waits for the first move, one of them its
+  // first level; the other end's first level went in before
+  const std::size_t waits = carried.find(" What waited to go into them goes in beside the first "
+                                         "move (the start end's level ");
+  REQUIRE(waits != std::string::npos);
+  CHECK(carried.find("; the goal end's level ", waits) != std::string::npos);
+  const bool startWaits = carried.find("the start end's level 0, 1 arrangements", waits) !=
+                          std::string::npos;
+  const bool goalWaits = carried.find("the goal end's level 0, 1 arrangements", waits) !=
+                         std::string::npos;
+  CHECK(startWaits != goalWaits);
+  CHECK(visitedHolds<Key>(folder, 0, firsts[0]) == !startWaits);
+  CHECK(visitedHolds<Key>(folder, 1, firsts[1]) == !goalWaits);
+}
+
 // The endings of the level files of the saved searches in `dir`.
 std::map<std::string, std::string> levelEndings(const std::filesystem::path& dir) {
   std::map<std::string, std::string> endings;
@@ -2967,6 +3087,8 @@ TEST_CASE("sliding: a search saved by an earlier version is carried on, its file
     REQUIRE(std::filesystem::is_empty(dir));
     // stopped part of the way, saved; then its files as an earlier
     // version wrote them
+    unsigned int keyWidth = 0;
+    unsigned int savedDepth = 0;
     auto savedByOlder = [&] {
       StopSource stop;
       SlideSearch first = kind.make();
@@ -2979,6 +3101,8 @@ TEST_CASE("sliding: a search saved by an earlier version is carried on, its file
       CHECK_FALSE(kind.run(first).has_value());
       REQUIRE(first.outcome == SlideOutcome::Stopped);
       REQUIRE(first.saved);
+      keyWidth = first.keyWidth;
+      savedDepth = static_cast<unsigned int>(first.depth);
       const std::size_t files = asOlderVersion(dir, first.keyWidth);
       for (const auto& [name, ending] : levelEndings(dir)) {
         REQUIRE(ending == older);
@@ -3035,6 +3159,48 @@ TEST_CASE("sliding: a search saved by an earlier version is carried on, its file
       CHECK(std::filesystem::is_empty(dir));
     }
 
+    // With nested slides, saved by a version from before an end's first
+    // level went into its visited sets: the sets lack those and the level
+    // that waited. An end that lacks two gets the older as the search is
+    // taken up, before anything is searched; the newest of each end goes
+    // in beside the first move (SLIDE-PAUSE-KEEP-WORK-PLAN, group P), and
+    // the search goes on to the path and the count of one never stopped.
+    if (kind.make().nested) {
+      const std::size_t files = savedByOlder();
+      std::vector<std::filesystem::path> folders;
+      for (const auto& e : std::filesystem::directory_iterator(dir)) {
+        folders.push_back(e.path());
+      }
+      REQUIRE(folders.size() == 1);
+      SlideSearch second = kind.make();
+      second.maxDepth = savedDepth;
+      if (keyWidth == 64) {
+        checkFirstLevelsBack<std::uint64_t>(folders.front(), second, kind.run);
+      } else {
+        REQUIRE(keyWidth == 128);
+        checkFirstLevelsBack<Wide>(folders.front(), second, kind.run);
+      }
+      CHECK(second.convertedFiles == files);
+      SlideSearch on = kind.make();
+      std::vector<std::string> said;
+      std::mutex saidMutex;
+      on.onLog = [&](LogLevel, const std::string& text) {
+        const std::lock_guard<std::mutex> lock(saidMutex);
+        said.push_back(text);
+      };
+      const std::optional<Separation> path = kind.run(on);
+      REQUIRE(path.has_value());
+      CHECK(on.resumed);
+      CHECK(placesAlong(*path) == placesAlong(*whole));
+      CHECK(on.visited == visited);
+      // what waited went in beside the first move, and was told
+      CHECK(std::ranges::any_of(said, [&](const std::string& text) {
+        return text.starts_with("What waited to go into the visited sets of the saved search "
+                                "went in beside move " + std::to_string(savedDepth + 1) + ", in ");
+      }));
+      CHECK(std::filesystem::is_empty(dir));
+    }
+
     // carried on for one level and saved again: every file in the folder
     // is this version's, under the names the state had
     {
@@ -3066,8 +3232,9 @@ TEST_CASE("sliding: a search saved by an earlier version is carried on, its file
 
     // stopped before the files are written again: they stay as they
     // were, the search is saved as it was, and the next carry-on writes
-    // them (with nested slides a level that waited to go into the visited
-    // sets has gone in: a new file, this version's, for some of the old)
+    // them (with nested slides the level that waited to go into the
+    // visited sets waits still: it goes in beside a first move, and the
+    // stop came before one)
     {
       const std::size_t files = savedByOlder();
       const std::map<std::string, std::string> before = levelEndings(dir);
@@ -3113,10 +3280,11 @@ TEST_CASE("sliding: a search saved by an earlier version is carried on, its file
       };
       CHECK_FALSE(kind.run(second).has_value());
       CHECK(second.outcome == SlideOutcome::Disk);
-      // carried on and stopped at its first write; or, with nested slides,
-      // not carried on at all (a level waits to be written into the
-      // visited sets) and kept
+      // carried on and stopped at its first write (with nested slides the
+      // merge of the level that waited, beside the first move, or a run of
+      // that move); never left unread
       CHECK(second.resumed != second.savedUnread);
+      CHECK(second.resumed);
       CHECK(second.convertedFiles == 0);
       if (second.resumed) {
         CHECK(second.unconvertedFiles == files);
@@ -3628,12 +3796,21 @@ TEST_CASE("sliding: a stop ends a merge into the visited sets and the search is 
 }
 
 // A search saved between two levels has a level still waiting to go into
-// the visited sets, which goes in when the search is taken up again
-// (restoreVisited): the same merge, as long, before anything is searched.
-// A stop there leaves the saved search exactly as it was, every file of
-// it, to be taken up by the next run; an abort throws it away.
+// the visited sets. Taken up again, that level goes in beside the first
+// move, as it would have in the run that stopped (restoreVisited hands it
+// back; SLIDE-PAUSE-KEEP-WORK-PLAN, group P): nothing is merged while the
+// saved search is taken up, and a stop in that merge cuts the first move as
+// a stop cuts any move, the search saved again where it stood.
+//
+// Only a search whose visited sets lack more than one level of an end
+// merges as it is taken up (one saved by a version from before the start
+// went in; here, a state that names no visited sets): the older levels, one
+// after another, before anything is searched. A stop there leaves the saved
+// search exactly as it was, every file of it, to be taken up by the next
+// run; an abort throws it away. So does a stop in the merge of
+// SlideSearch::takeUpSerially, the way every version up to 2.3 took.
 TEST_CASE("sliding: a stop while a saved search is taken up leaves it as it was saved",
-          "[sliding][resume][parallel]") {
+          "[sliding][resume][keepwork][parallel]") {
   const ScratchDir scratch("slidetakeupstop");
   const std::filesystem::path dir = scratch.path() / "work";
   const GridBoard g = settledBoard(37);
@@ -3647,6 +3824,8 @@ TEST_CASE("sliding: a stop while a saved search is taken up leaves it as it was 
   const std::optional<Separation> whole = searched(g, straight, fromGoal);
   REQUIRE(whole.has_value());
   const unsigned int moves = whole->getMoves();
+  REQUIRE(moves >= 12);
+  const std::filesystem::path folder = dir / searchName(g.puz, g.pr(), *g.start, gridSearch()).folder;
 
   // stopped `depth` moves deep, between two levels, and saved
   auto savedAt = [&](std::uint64_t depth) {
@@ -3663,15 +3842,115 @@ TEST_CASE("sliding: a stop while a saved search is taken up leaves it as it was 
     REQUIRE(first.outcome == SlideOutcome::Stopped);
     REQUIRE(first.saved);
   };
+  // the next run takes it up, to the path of a search never stopped
+  auto carriedOn = [&] {
+    SlideSearch third = gridSearch();
+    third.threads = 3;
+    third.workDir = dir.string();
+    const std::optional<Separation> rest = searched(g, third, fromGoal);
+    REQUIRE(rest.has_value());
+    CHECK(third.resumed);
+    CHECK(rest->getMoves() == moves);
+    CHECK(placesAlong(*rest) == placesAlong(*whole));
+    checkGridPath(g, *rest);
+    CHECK(third.visited == straight.visited);
+    CHECK(std::filesystem::is_empty(dir));
+  };
 
-  int inTakeUp = 0;
+  // The level that waited: stopped at the first arrangement a merge takes,
+  // which is never the taking up's.
+  int inFirstMove = 0;
   for (const std::uint64_t depth : {4U, 6U, 9U, moves - 2U}) {
     INFO("saved " << depth << " moves deep");
     savedAt(depth);
     const std::map<std::string, std::string> saved = folderFiles(dir);
     REQUIRE(saved.size() >= 3);
 
-    // taken up and stopped at the first arrangement a merge takes
+    const StopSource stop;
+    SlideSearch second = gridSearch();
+    second.workDir = dir.string();
+    second.stop = stop.token();
+    std::uint64_t seen = 0;
+    unsigned int told = 0;
+    unsigned int toldAtStop = 0;
+    second.onVisitedMerge = [&](std::uint64_t) {
+      if (++seen == 1) {
+        toldAtStop = told;
+      }
+      stop.request(StopKind::Pause);
+    };
+    second.onDepth = [&](std::uint64_t) { told++; };
+    SlideLog log;
+    log.watch(second);
+    CHECK_FALSE(findSlidePath(g.puz, g.pr(), *g.start, second).has_value());
+    REQUIRE(second.outcome == SlideOutcome::Stopped);
+    CHECK(second.saved);
+    CHECK(seen == 1);
+    // the search was carried on and making its levels: a move cut short
+    CHECK(second.resumed);
+    CHECK(toldAtStop >= 1);
+    CHECK(second.levelCut);
+    CHECK_FALSE(log.says("was taken up: it is kept as it was saved"));
+    CHECK(log.says("A merge into the visited sets was stopped"));
+    if (toldAtStop == 1) {
+      // in its first move: the merge of the level that waited, which the
+      // taking up said was to come and which never came whole
+      inFirstMove++;
+      CHECK(second.depth == depth);
+      CHECK(log.says(" What waited to go into them goes in beside the first move (the "));
+      CHECK_FALSE(log.says("What waited to go into the visited sets of the saved search went in"));
+      // the saved search's files are all as they were, but for its state,
+      // written again: the level is in the list, a set of its own
+      const std::map<std::string, std::string> now = folderFiles(dir);
+      CHECK(now.size() == saved.size());
+      for (const auto& [name, bytes] : saved) {
+        INFO(name);
+        REQUIRE(now.contains(name));
+        if (!name.ends_with("state.bin")) {
+          CHECK(now.at(name) == bytes);
+        }
+      }
+    }
+    carriedOn();
+  }
+  // most of them had a level waiting that the first move merged (where it
+  // went in without a merge, the stop came in a later move's)
+  CHECK(inFirstMove >= 2);
+
+  // The saved search as one whose state names no visited sets: every level
+  // older than an end's newest two is to go into them again.
+  auto withoutSets = [&] {
+    sliding::detail::SavedSearch st;
+    REQUIRE(sliding::detail::readState(folder, st, true));
+    std::set<std::string> levels;
+    for (const sliding::detail::SavedSide& side : st.side) {
+      levels.insert(side.prev);
+      levels.insert(side.cur);
+      for (const auto& [level, name] : side.stored) {
+        levels.insert(name);
+      }
+    }
+    for (const std::vector<std::string>* sets : {&st.visitedSets, &st.goalVisitedSets}) {
+      for (const std::string& name : *sets) {
+        if (!levels.contains(name)) {
+          std::filesystem::remove(folder / name);
+        }
+      }
+    }
+    st.visitedSets.clear();
+    st.goalVisitedSets.clear();
+    REQUIRE(sliding::detail::writeState(folder, st));
+  };
+
+  // Its older levels go in as it is taken up: stopped at the first
+  // arrangement a merge takes there, it is left as it was.
+  int inTakeUp = 0;
+  for (const std::uint64_t depth : {8U, 10U, moves - 2U}) {
+    INFO("saved " << depth << " moves deep, its state naming no visited sets");
+    savedAt(depth);
+    withoutSets();
+    const std::map<std::string, std::string> saved = folderFiles(dir);
+
     const StopSource stop;
     SlideSearch second = gridSearch();
     second.workDir = dir.string();
@@ -3693,28 +3972,50 @@ TEST_CASE("sliding: a stop while a saved search is taken up leaves it as it was 
       // the merge was the taking up's: nothing was searched, nothing written
       inTakeUp++;
       CHECK_FALSE(second.resumed);
+      CHECK_FALSE(second.levelCut);
       CHECK(log.says("was taken up: it is kept as it was saved"));
       CHECK(folderFiles(dir) == saved);
     }
-
-    // and the next run takes it up, to the path of a search never stopped
-    SlideSearch third = gridSearch();
-    third.threads = 3;
-    third.workDir = dir.string();
-    const std::optional<Separation> rest = searched(g, third, fromGoal);
-    REQUIRE(rest.has_value());
-    CHECK(third.resumed);
-    CHECK(rest->getMoves() == moves);
-    CHECK(placesAlong(*rest) == placesAlong(*whole));
-    checkGridPath(g, *rest);
-    CHECK(std::filesystem::is_empty(dir));
+    carriedOn();
   }
-  // most of them had a level waiting that the taking up merged (where it
-  // went in without a merge, the stop came in the search's next one)
   CHECK(inTakeUp >= 2);
 
-  // an abort there: the saved search goes, as when a running search is aborted
-  savedAt(6);
+  // The way every version up to 2.3 took (SlideSearch::takeUpSerially): the
+  // level that waited merged as the search is taken up, and a stop there
+  // leaves it as it was saved.
+  int serially = 0;
+  for (const std::uint64_t depth : {4U, 6U, 9U, moves - 2U}) {
+    INFO("saved " << depth << " moves deep, taken up with the level merged first");
+    savedAt(depth);
+    const std::map<std::string, std::string> saved = folderFiles(dir);
+    const StopSource stop;
+    SlideSearch second = gridSearch();
+    second.takeUpSerially = true;
+    second.workDir = dir.string();
+    second.stop = stop.token();
+    bool searching = false;
+    second.onVisitedMerge = [&](std::uint64_t) { stop.request(StopKind::Pause); };
+    second.onDepth = [&](std::uint64_t) { searching = true; };
+    SlideLog log;
+    log.watch(second);
+    CHECK_FALSE(findSlidePath(g.puz, g.pr(), *g.start, second).has_value());
+    REQUIRE(second.outcome == SlideOutcome::Stopped);
+    CHECK(second.saved);
+    if (!searching) {
+      serially++;
+      CHECK_FALSE(second.resumed);
+      CHECK(log.says("was taken up: it is kept as it was saved"));
+      CHECK_FALSE(log.says("goes in beside the first move"));
+      CHECK(folderFiles(dir) == saved);
+    }
+    carriedOn();
+  }
+  CHECK(serially >= 2);
+
+  // an abort while the older levels go in: the saved search goes, as when a
+  // running search is aborted
+  savedAt(10);
+  withoutSets();
   const StopSource stop;
   SlideSearch gone = gridSearch();
   gone.workDir = dir.string();
@@ -3729,6 +4030,21 @@ TEST_CASE("sliding: a stop while a saved search is taken up leaves it as it was 
   CHECK_FALSE(gone.saved);
   CHECK_FALSE(searching);
   CHECK(log.says("aborted while its saved search was taken up"));
+  CHECK(std::filesystem::is_empty(dir));
+
+  // and an abort in the merge beside the first move, as in any move's
+  savedAt(9);
+  const StopSource stopMove;
+  SlideSearch cut = gridSearch();
+  cut.workDir = dir.string();
+  cut.stop = stopMove.token();
+  bool moving = false;
+  cut.onVisitedMerge = [&](std::uint64_t) { stopMove.request(StopKind::Abort); };
+  cut.onDepth = [&](std::uint64_t) { moving = true; };
+  CHECK_FALSE(findSlidePath(g.puz, g.pr(), *g.start, cut).has_value());
+  CHECK(cut.outcome == SlideOutcome::Stopped);
+  CHECK_FALSE(cut.saved);
+  CHECK(moving);
   CHECK(std::filesystem::is_empty(dir));
   std::filesystem::remove_all(dir);
 }
@@ -3762,6 +4078,451 @@ GridBoard deepCellBoard(unsigned int least) {
 }
 
 }  // namespace
+
+namespace {
+
+// The arrangements of a key set's file, in order, as the bytes of its keys.
+template <class Key>
+std::string keyBytesOf(const std::filesystem::path& file) {
+  levels::KeySet<Key> set;
+  std::vector<Key> keys;
+  const bool read = set.open(file) && set.load(keys);
+  set.keepFile();
+  INFO(file.string());
+  REQUIRE(read);
+  return {reinterpret_cast<const char*>(keys.data()), keys.size() * sizeof(Key)};
+}
+
+// The same of a search that ran in keys of `keyWidth` bits.
+std::string keyBytesOf(const std::filesystem::path& file, unsigned int keyWidth) {
+  switch (keyWidth) {
+    case 64:
+      return keyBytesOf<std::uint64_t>(file);
+    case 128:
+#ifdef __SIZEOF_INT128__
+      return keyBytesOf<Wide>(file);
+#else
+      return keyBytesOf<BigKey<2>>(file);
+#endif
+    case 192:
+      return keyBytesOf<BigKey<3>>(file);
+    case 256:
+      return keyBytesOf<BigKey<4>>(file);
+    case 512:
+      return keyBytesOf<BigKey<8>>(file);
+    default:
+      FAIL("no key of " << keyWidth << " bits");
+      return {};
+  }
+}
+
+// A saved search by its arrangements: each end's depth, its levels by level
+// (the newest two and those it keeps, wherever their files are), and its
+// visited sets, set for set in the state's order; with the counts the state
+// keeps.
+struct SavedSets {
+  std::array<unsigned int, 2> depth{};
+  std::uint64_t visited = 0;
+  std::uint64_t oneWayRepeats = 0;
+  std::array<std::map<unsigned int, std::string>, 2> levels;
+  std::array<std::vector<std::string>, 2> sets;
+  bool operator==(const SavedSets&) const = default;
+};
+
+SavedSets savedSets(const std::filesystem::path& folder, unsigned int keyWidth) {
+  using sliding::detail::SavedLevel;
+  sliding::detail::SavedSearch st;
+  REQUIRE(sliding::detail::readState(folder, st, true));
+  SavedSets s;
+  s.visited = st.visited;
+  s.oneWayRepeats = st.oneWayRepeats;
+  for (int i = 0; i < 2; i++) {
+    const sliding::detail::SavedSide& side = st.side[i];
+    const auto end = static_cast<std::size_t>(i);
+    s.depth.at(end) = side.depth;
+    if (!side.cur.empty()) {
+      s.levels.at(end)[side.depth] =
+          keyBytesOf(sliding::detail::levelPath(folder, st, i, SavedLevel::Cur), keyWidth);
+    }
+    if (!side.prev.empty()) {
+      s.levels.at(end)[side.depth - 1] =
+          keyBytesOf(sliding::detail::levelPath(folder, st, i, SavedLevel::Prev), keyWidth);
+    }
+    for (std::size_t k = 0; k < side.stored.size(); k++) {
+      s.levels.at(end)[side.stored[k].first] =
+          keyBytesOf(sliding::detail::storedPath(folder, st, i, k), keyWidth);
+    }
+    for (const std::string& name : i == 0 ? st.visitedSets : st.goalVisitedSets) {
+      s.sets.at(end).push_back(keyBytesOf(folder / name, keyWidth));
+    }
+  }
+  return s;
+}
+
+// The levels each end's visited sets hold. Every set holds whole levels of
+// its end older than the newest two and nothing else, no level twice: a
+// level is in whole or not at all (what restoreVisited goes by when it
+// looks a level up by its first arrangement), and no merge cut short is
+// ever taken for a set.
+std::array<std::set<unsigned int>, 2> levelsInSets(const SavedSets& s, unsigned int keyWidth) {
+  const std::size_t width = keyWidth / 8;
+  std::array<std::set<unsigned int>, 2> in;
+  for (std::size_t end = 0; end < 2; end++) {
+    INFO((end == 0 ? "the start end" : "the goal end"));
+    // each arrangement of the levels that may be in, and its level
+    std::map<std::string, unsigned int> levelOf;
+    std::map<unsigned int, std::size_t> sizes;
+    for (const auto& [level, keys] : s.levels.at(end)) {
+      if (level + 2 > s.depth.at(end)) {
+        continue;
+      }
+      REQUIRE(keys.size() % width == 0);
+      sizes[level] = keys.size() / width;
+      for (std::size_t at = 0; at < keys.size(); at += width) {
+        // (no two levels share an arrangement)
+        REQUIRE(levelOf.emplace(keys.substr(at, width), level).second);
+      }
+    }
+    std::map<unsigned int, std::size_t> held;
+    std::set<std::string> seen;
+    for (const std::string& set : s.sets.at(end)) {
+      REQUIRE(set.size() % width == 0);
+      // (never an empty set: a merge cut short leaves none behind)
+      CHECK_FALSE(set.empty());
+      for (std::size_t at = 0; at < set.size(); at += width) {
+        const std::string key = set.substr(at, width);
+        const auto it = levelOf.find(key);
+        REQUIRE(it != levelOf.end());
+        REQUIRE(seen.insert(key).second);
+        held[it->second]++;
+      }
+    }
+    for (const auto& [level, count] : held) {
+      INFO("level " << level);
+      CHECK(count == sizes.at(level));
+      in.at(end).insert(level);
+    }
+  }
+  return in;
+}
+
+// A board and a search of it that keeps every level, with nested slides
+// (so with visited sets), for the cases of a saved search taken up: `make`
+// gives the search in a work folder (and an offload folder beside it, for
+// the search that has one).
+struct TakeUpKind {
+  std::string name;
+  const GridBoard* board;
+  std::function<SlideSearch(const std::filesystem::path& work)> make;
+};
+
+// How a search stopped between two moves gets one move further.
+enum class OneMore : std::uint8_t {
+  // Taken up, the level that waited going into the visited sets beside
+  // that move.
+  Beside,
+  // Taken up as every version up to 2.3 took one up: the level merged
+  // first (SlideSearch::takeUpSerially).
+  Serially,
+};
+
+// What the merges into the visited sets took of a run, by when: before the
+// search told its depth (as a saved search is taken up), in its first move,
+// and after.
+struct MergeCount {
+  std::uint64_t takingUp = 0;
+  std::uint64_t firstMove = 0;
+  std::uint64_t later = 0;
+  unsigned int told = 0;
+  void watch(SlideSearch& s) {
+    s.onDepth = [this](std::uint64_t) { told++; };
+    s.onVisitedMerge = [this](std::uint64_t) {
+      (told == 0 ? takingUp : told == 1 ? firstMove : later)++;
+    };
+  }
+};
+
+// The search of `kind` stopped at each depth from `from` to `to` moves, one
+// move a run: stopped `from` deep by a depth limit, then taken up, a move
+// made, and stopped again, each time `how`. What it was saved as after each
+// run, by depth; the last run goes on to the end and gives the path.
+struct Stepped {
+  std::map<unsigned int, SavedSets> saved;
+  std::optional<Separation> path;
+  std::uint64_t visited = 0;
+  std::uint64_t oneWayRepeats = 0;
+  unsigned int keyWidth = 0;
+  // the arrangements the merges took as searches were taken up, and in
+  // their first moves; the runs that had a level waiting
+  std::uint64_t takingUp = 0;
+  std::uint64_t firstMoves = 0;
+  unsigned int waited = 0;
+};
+
+Stepped stepped(const TakeUpKind& kind, unsigned int from, unsigned int to, OneMore how) {
+  const ScratchDir scratch("slidetakeupsets");
+  const std::filesystem::path dir = scratch.path() / "work";
+  const GridBoard& g = *kind.board;
+  Stepped out;
+  std::filesystem::path folder;
+  for (unsigned int depth = from; depth <= to + 1; depth++) {
+    INFO(kind.name << ", " << (how == OneMore::Beside ? "beside" : "serially") << ", to "
+                   << depth << " moves");
+    SlideSearch s = kind.make(dir);
+    s.takeUpSerially = how == OneMore::Serially;
+    // (the last run to the end)
+    s.maxDepth = depth <= to ? depth : 0;
+    MergeCount merges;
+    merges.watch(s);
+    SlideLog log;
+    log.watch(s);
+    std::optional<Separation> path = findSlidePath(g.puz, g.pr(), *g.start, s);
+    CHECK(s.resumed == (depth != from));
+    const bool waits = log.says(" What waited to go into them goes in beside the first move (the ");
+    if (how == OneMore::Beside) {
+      // nothing is merged as the search is taken up, and what waited is
+      // told as it is taken up and again once it is in
+      CHECK(merges.takingUp == 0);
+      CHECK(waits ==
+            log.says("What waited to go into the visited sets of the saved search went in "
+                     "beside move " + std::to_string(depth) + ", in "));
+      out.waited += waits ? 1 : 0;
+    } else {
+      // the level merged before the first move, which has none beside it
+      CHECK(merges.firstMove == 0);
+      CHECK_FALSE(waits);
+    }
+    if (depth != from) {
+      out.takingUp += merges.takingUp;
+      out.firstMoves += merges.firstMove;
+    }
+    if (depth > to) {
+      REQUIRE(path.has_value());
+      out.path = std::move(path);
+      out.visited = s.visited;
+      out.oneWayRepeats = s.oneWayRepeats;
+      out.keyWidth = s.keyWidth;
+      CHECK(std::filesystem::is_empty(dir));
+      break;
+    }
+    REQUIRE_FALSE(path.has_value());
+    REQUIRE(s.outcome == SlideOutcome::Stopped);
+    REQUIRE(s.saved);
+    REQUIRE(s.depth == depth);
+    if (folder.empty()) {
+      folder = dir / searchName(g.puz, g.pr(), *g.start, s).folder;
+    }
+    out.saved.emplace(depth, savedSets(folder, s.keyWidth));
+  }
+  return out;
+}
+
+// The same search stopped `depth` moves deep in one run from its start.
+SavedSets stoppedAt(const TakeUpKind& kind, unsigned int depth) {
+  const ScratchDir scratch("slidetakeupone");
+  const std::filesystem::path dir = scratch.path() / "work";
+  const GridBoard& g = *kind.board;
+  SlideSearch s = kind.make(dir);
+  s.maxDepth = depth;
+  REQUIRE_FALSE(findSlidePath(g.puz, g.pr(), *g.start, s).has_value());
+  REQUIRE(s.outcome == SlideOutcome::Stopped);
+  REQUIRE(s.saved);
+  REQUIRE(s.depth == depth);
+  return savedSets(dir / searchName(g.puz, g.pr(), *g.start, s).folder, s.keyWidth);
+}
+
+// A saved search taken up puts the level that waited into its visited sets
+// beside its first move: after that move the sets are, set for set, those
+// of the search that merged it first (as every version up to 2.3 did) and
+// those of a search never stopped, at every depth from `from` on, one move a
+// run (each `every`th depth against the search never stopped); and the
+// search goes on to the path, the count and the one-way repeats of a search
+// never stopped.
+void checkTakenUpBeside(const TakeUpKind& kind, unsigned int from, unsigned int every) {
+  INFO(kind.name);
+  const GridBoard& g = *kind.board;
+  const ScratchDir scratch("slidetakeupwhole");
+  SlideSearch straight = kind.make(scratch.path() / "work");
+  bool fromGoal = false;
+  const std::optional<Separation> whole = searched(g, straight, fromGoal);
+  REQUIRE(whole.has_value());
+  const unsigned int moves = whole->getMoves();
+  REQUIRE(moves >= from + 4);
+  const unsigned int to = moves - 2;
+
+  const Stepped beside = stepped(kind, from, to, OneMore::Beside);
+  const Stepped serially = stepped(kind, from, to, OneMore::Serially);
+  REQUIRE(beside.saved.size() == to - from + 1);
+  REQUIRE(serially.saved.size() == beside.saved.size());
+  // the same merges, at another time
+  CHECK(beside.takingUp == 0);
+  CHECK(serially.firstMoves == 0);
+  CHECK(beside.firstMoves == serially.takingUp);
+  CHECK(beside.firstMoves > 0);
+  CHECK(beside.waited >= (to - from) / 2);
+  unsigned int inSets = 0;
+  for (unsigned int depth = from; depth <= to; depth++) {
+    INFO("stopped " << depth << " moves deep");
+    const SavedSets& now = beside.saved.at(depth);
+    const SavedSets& was = serially.saved.at(depth);
+    CHECK(now.depth == was.depth);
+    CHECK(now.visited == was.visited);
+    CHECK(now.oneWayRepeats == was.oneWayRepeats);
+    CHECK(now.levels == was.levels);
+    for (std::size_t end = 0; end < 2; end++) {
+      INFO((end == 0 ? "the start end's visited sets" : "the goal end's visited sets"));
+      REQUIRE(now.sets.at(end).size() == was.sets.at(end).size());
+      for (std::size_t k = 0; k < now.sets.at(end).size(); k++) {
+        INFO("set " << k);
+        CHECK((now.sets.at(end)[k] == was.sets.at(end)[k]));
+      }
+    }
+    // every level older than an end's newest two is in, but the one that
+    // waits (the level the last move pushed out of the newest two)
+    const std::array<std::set<unsigned int>, 2> in = levelsInSets(now, beside.keyWidth);
+    for (std::size_t end = 0; end < 2; end++) {
+      for (const auto& [level, keys] : now.levels.at(end)) {
+        if (level + 3 <= now.depth.at(end)) {
+          INFO((end == 0 ? "start" : "goal") << " level " << level);
+          CHECK(in.at(end).contains(level));
+        }
+      }
+      inSets += static_cast<unsigned int>(in.at(end).size());
+    }
+    if ((depth - from) % every == 0 || depth == to) {
+      INFO("against the search stopped there in one run");
+      CHECK((now == stoppedAt(kind, depth)));
+    }
+  }
+  CHECK(inSets > 0);
+  REQUIRE(beside.path.has_value());
+  REQUIRE(serially.path.has_value());
+  CHECK(beside.path->getMoves() == moves);
+  CHECK(placesAlong(*beside.path) == placesAlong(*whole));
+  CHECK(placesAlong(*serially.path) == placesAlong(*whole));
+  checkGridPath(g, *beside.path);
+  if (fromGoal) {
+    // (a search from the start alone ends in the level a thread meets the
+    // goal in, counted as far as its threads got: no two runs' counts of
+    // that last level need agree, whichever way the search was taken up;
+    // its levels and sets up to there are compared above)
+    CHECK(beside.oneWayRepeats == straight.oneWayRepeats);
+    CHECK(beside.visited == serially.visited);
+    CHECK(beside.visited == straight.visited);
+  }
+}
+
+// A grid board searched from both ends with nested slides, in a key of
+// `bits` bits or wider, its copies kept as `packing` says.
+TakeUpKind keyedKind(const GridBoard& g, unsigned int bits, SlidePacking packing) {
+  return {"the grid board in keys of " + std::to_string(bits) + " bits or wider", &g,
+          [bits, packing](const std::filesystem::path& work) {
+            SlideSearch s = nestedSearch(3);
+            s.threads = 2;
+            s.minKeyBits = bits;
+            s.packing = packing;
+            s.workDir = work.string();
+            return s;
+          }};
+}
+
+}  // namespace
+
+// The level that waited to go into the visited sets as a search was saved
+// goes in beside the first move of the run that takes it up
+// (SLIDE-PAUSE-KEEP-WORK-PLAN, group P): the sets it leaves are those of the
+// merge made first, set for set. From both ends with nested slides, in the
+// narrowest key.
+TEST_CASE("sliding: a search taken up merges the level that waited beside its first move, to the "
+          "same visited sets",
+          "[sliding][resume][keepwork][parallel]") {
+  const GridBoard g = settledBoard(37);
+  checkTakenUpBeside(keyedKind(g, 0, SlidePacking::Auto), 2, 6);
+}
+
+// The same in keys of every width, against the search never stopped at
+// every depth.
+TEST_CASE("sliding: a search taken up merges the level that waited beside its first move, in keys "
+          "of every width",
+          "[sliding][resume][keepwork][parallel][slow]") {
+  const GridBoard g = settledBoard(37);
+  const std::array<std::pair<unsigned int, SlidePacking>, 5> keys = {{
+      {0, SlidePacking::Auto},
+      {128, SlidePacking::Always},
+      {192, SlidePacking::Never},
+      {256, SlidePacking::Auto},
+      {512, SlidePacking::Never},
+  }};
+  for (const std::pair<unsigned int, SlidePacking>& key : keys) {
+    checkTakenUpBeside(keyedKind(g, key.first, key.second), 2, 1);
+  }
+}
+
+// The same on boards whose one-way moves come back to arrangements searched
+// before (which only the visited sets find again): with every level a file
+// and the search saving itself as it runs, with levels made in parts, with
+// its old levels in an offload folder, from the start alone, and in ranked
+// keys.
+TEST_CASE("sliding: a search taken up merges the level that waited beside its first move, with "
+          "parts, an offload folder and ranked keys",
+          "[sliding][resume][keepwork][parts][offload][cells][parallel][slow]") {
+  const GridBoard heart = settledHeartBoard(284);
+  const auto heartSearch = [](const std::filesystem::path& work) {
+    SlideSearch s = nestedSearch(3);
+    s.threads = 2;
+    s.workDir = work.string();
+    return s;
+  };
+  const std::vector<TakeUpKind> kinds = {
+      {"the heart board", &heart, heartSearch},
+      {"the heart board, every level a file, saved as it runs", &heart,
+       [&](const std::filesystem::path& work) {
+         SlideSearch s = heartSearch(work);
+         s.memoryLevelBytes = 1;
+         s.autosaveFloorSeconds = 0;
+         s.autosaveEveryLevel = true;
+         return s;
+       }},
+      {"the heart board, its levels made in three parts", &heart,
+       [&](const std::filesystem::path& work) {
+         SlideSearch s = heartSearch(work);
+         s.parts = 3;
+         return s;
+       }},
+      {"the heart board, its old levels in an offload folder", &heart,
+       [&](const std::filesystem::path& work) {
+         SlideSearch s = heartSearch(work);
+         s.memoryLevelBytes = 1;
+         s.autosaveFloorSeconds = 0;
+         s.autosaveEveryLevel = true;
+         const std::filesystem::path off = work.parent_path() / "off";
+         std::filesystem::create_directories(off);
+         s.offload.dir = off.string();
+         s.offload.sameDiskOk = true;
+         s.offload.pace = OffloadPace::EachLevel;
+         return s;
+       }},
+      {"the heart board from the start alone", &heart,
+       [&](const std::filesystem::path& work) {
+         SlideSearch s = heartSearch(work);
+         s.oneEnd = true;
+         return s;
+       }},
+  };
+  for (const TakeUpKind& kind : kinds) {
+    checkTakenUpBeside(kind, 2, 4);
+  }
+  const GridBoard cells = deepCellBoard(10);
+  const TakeUpKind ranked{"a cell board in ranked keys", &cells,
+                          [](const std::filesystem::path& work) {
+                            SlideSearch s = nestedSearch(3);
+                            s.ranked = true;
+                            s.threads = 2;
+                            s.workDir = work.string();
+                            return s;
+                          }};
+  checkTakenUpBeside(ranked, 2, 3);
+}
 
 // Ranked keys (SlideSettings::ranked) name a search of their own: stopped
 // and carried on, it goes on where it stopped; a search without them never

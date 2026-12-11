@@ -3010,10 +3010,11 @@ export interface SolveProgress {
   slideForecast: SlideForecast | null;
   /**
    * A sliding solve's run is taking up the search it saved (after solve.continue: its level files
-   * opened, the arrangements visited read back, the level that waited to go among them put there)
-   * and searches no move yet, so the forecast's move has not begun to run and no solve.preview
-   * comes. Mostly a few seconds; in the later moves of a deep search now and then many minutes.
-   * False otherwise.
+   * opened, the arrangements visited read back) and searches no move yet, so the forecast's move
+   * has not begun to run and no solve.preview comes. A few seconds: the level that waited to go
+   * among the arrangements visited is put there beside the first move, as that move's work
+   * (slideMove, slidePhase). Longer only for a search an earlier version saved without them, and
+   * for one switched to another search (slideRewrite). False otherwise.
    */
   slidePickingUp: boolean;
   /**
