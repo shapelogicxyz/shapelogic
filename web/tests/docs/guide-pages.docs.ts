@@ -522,7 +522,7 @@ test('the merge dialog', async () => {
 
 test('the save files dialog', async () => {
   // two puzzles saved a few times in a folder of the test's own, one of
-  // them deleted since: its backups list with its path in gray
+  // them deleted since: its name in gray, its backups folded away
   const dir = mkdtempSync(join(tmpdir(), 'sl-docs-saves-'));
   const cube = join(dir, 'CubeInCage.xmpuzzle');
   const bermuda = join(dir, 'Bermuda.xmpuzzle');
@@ -557,13 +557,14 @@ test('the save files dialog', async () => {
     await menu(page, 'saveFiles');
     const dlg = page.locator('#saveFiles');
     await expect(dlg.locator('.sf-row')).toHaveCount(5);
-    await expect(dlg.locator('.sf-fhead .sf-path.gone')).toHaveCount(1);
+    await expect(dlg.locator('.sf-fhead .sf-ft.gone')).toHaveCount(1);
     await expect(dlg.locator('.sf-detail .sf-changes li')).toHaveCount(2);
+    await dlg.locator('.sf-file:has(.sf-ft.gone) .sf-fold').click();
+    await expect(dlg.locator('.sf-fsum')).toHaveText(/^2 backups · /);
     // the test's temporary folder shown as a folder of puzzles would be
     await dlg.evaluate((root, temp) => {
-      for (const el of root.querySelectorAll<HTMLElement>('.sf-path, .sf-dl code')) {
+      for (const el of root.querySelectorAll<HTMLElement>('.sf-dl code')) {
         el.textContent = el.textContent.replace(temp, '/Users/me/Puzzles');
-        el.removeAttribute('title');
       }
     }, dir);
     await page.mouse.move(0, 0);

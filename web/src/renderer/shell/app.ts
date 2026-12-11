@@ -231,6 +231,9 @@ export function startApp(saved: StoredState = {}): {
         setTab('solver');
         solver.selectProblem(problem);
       },
+      showSolver: () => {
+        setTab('solver');
+      },
       runsUnderWay,
       saveFile: (path, why) => solver.autosave.saveFile(path, why),
       goesOn: (problem) => solver.autosave.goesOn(problem),
@@ -352,7 +355,7 @@ export function startApp(saved: StoredState = {}): {
         status.open();
       },
       cacheFiles: () => {
-        void openCacheFiles(app);
+        void openCacheFiles(app, files);
       },
       saveFiles: () => {
         void openSaveFiles(app, files);
@@ -486,7 +489,7 @@ export function startApp(saved: StoredState = {}): {
   // what else the cache folder holds, once the rescue copy's offer is answered
   void rescue.startLooked.then(() =>
     noticeCacheAtStart(app, () => {
-      void openCacheFiles(app);
+      void openCacheFiles(app, files);
     }),
   );
   return { store, view, entities, puzzle, solver, play };

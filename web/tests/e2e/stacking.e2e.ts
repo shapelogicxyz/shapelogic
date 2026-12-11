@@ -11,7 +11,16 @@
 // was saved (Solve's question: Continue); the rod sets' commands and the
 // rules' dependencies; reference screenshots.
 
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join, relative, resolve } from 'node:path';
 import { gunzipSync } from 'node:zlib';
@@ -20,6 +29,7 @@ import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 
 import {
+  answerDialogs,
   attr,
   BUILT,
   command,
@@ -575,6 +585,114 @@ test('a paused Panex search is named after its puzzle in Manage Cache and Autosa
     // while a solve runs once its first save is due (a slow, busy machine)
     const left = await dlg.locator('.cf-row').allInnerTexts();
     expect(left.filter((t) => !t.startsWith('Crash recovery copy'))).toEqual([]);
+    await dlg.locator('[data-x="close"]').click();
+  } finally {
+    await a.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Manage Cache and Autosave Files opens a paused search’s puzzle at the Solver; one moved asks, follows its new place, or deletes the search', async () => {
+  test.setTimeout(120_000);
+  const dir = tmpDir();
+  const file = join(dir, 'swap7.xmpuzzle');
+  const moved = join(dir, 'moved', 'swap7 moved.xmpuzzle');
+  writeFileSync(file, panexSwap(7));
+  const userData = join(dir, 'data');
+  const a = await launch({ userData });
+  try {
+    const { page } = a;
+    await engineCall(page, 'settings.set', { threads: 1 });
+    await openPath(page, file);
+    await toSolver(page);
+    await runButton(page, 'start');
+    await expect(page.locator('#slvDetails')).toContainText(/^Scanned .+ states\. Search depth: /, {
+      timeout: 20_000,
+    });
+    await runButton(page, 'pause');
+    await runEnded(page, 'paused');
+    await page.click('#notice [data-x="ok"]');
+    const problem = await engineCall<{ name: string; label: string }>(page, 'problem.get', {
+      problem: await shownProblem(page),
+    });
+    const problemName = problem.name !== '' ? problem.name : problem.label;
+    await expect
+      .poll(() => existsSync(join(userData, 'cache-links.json')), { timeout: 10_000 })
+      .toBe(true);
+    const dlg = page.locator('#cacheFiles');
+    const detail = dlg.locator('.cf-detail');
+    const title = (name: string): string => `Paused stacking solve of ${name}, ${problemName}`;
+    /** The manager shown at the search's item, named after this file. */
+    const showItem = async (name: string): Promise<void> => {
+      await menu(page, 'cacheFiles');
+      await dlg.locator('.cf-row', { hasText: title(name) }).click();
+      await expect(detail.locator('h4')).toHaveText(title(name));
+      await expect(detail.locator('[data-act="open"]')).toBeEnabled();
+    };
+    /** The Solver shows the search's problem. */
+    const atSearch = async (): Promise<void> => {
+      await expect(page.locator('#stage')).toHaveAttribute('data-tab', 'solver');
+      const shown = await engineCall<{ name: string; label: string }>(page, 'problem.get', {
+        problem: await shownProblem(page),
+      });
+      expect(shown.name !== '' ? shown.name : shown.label).toBe(problemName);
+    };
+
+    // the file moved: Open says where it was; Cancel leaves all as it was
+    mkdirSync(join(dir, 'moved'));
+    renameSync(file, moved);
+    await page.click('.rbtn[data-tab="entities"]');
+    await showItem('swap7.xmpuzzle');
+    await detail.locator('[data-act="open"]').click();
+    const missing = page.locator('#cacheFilesMissing');
+    await expect(missing).toContainText('is no longer found. It was here:');
+    await expect(missing).toContainText(file);
+    await expect(missing.locator('[data-x]')).toHaveText([
+      'Cancel',
+      'Update File Location…',
+      'Delete Search',
+    ]);
+    await missing.locator('[data-x="cancel"]').click();
+    await expect(dlg).toBeVisible();
+    // Update File Location: the file chosen where it is now opens at the Solver
+    // at the search's problem, and the search is its from now on
+    await detail.locator('[data-act="open"]').click();
+    const dirty = (await attr(page, '#stage', 'data-dirty')) === '1';
+    await answerDialogs(page, { open: moved });
+    await missing.locator('[data-x="locate"]').click();
+    if (dirty) {
+      await page.click('#discard [data-x="drop"]');
+    }
+    await expect(dlg).toHaveCount(0);
+    await expect(page.locator('#fname')).toHaveText('swap7 moved.xmpuzzle');
+    await atSearch();
+    // the file there: Open opens it straight away (here, the window's own: shown again)
+    await page.click('.rbtn[data-tab="entities"]');
+    await expect
+      .poll(async () => {
+        await menu(page, 'cacheFiles');
+        // (the search's row is there either way: counted once the list is drawn)
+        await expect(dlg.locator('.cf-row').first()).toBeVisible();
+        const found = await dlg
+          .locator('.cf-row', { hasText: title('swap7 moved.xmpuzzle') })
+          .count();
+        await dlg.locator('[data-x="close"]').click();
+        return found;
+      })
+      .toBe(1);
+    await showItem('swap7 moved.xmpuzzle');
+    await expect(detail).toContainText(moved);
+    await detail.locator('[data-act="open"]').click();
+    await expect(dlg).toHaveCount(0);
+    await atSearch();
+
+    // gone again: Delete Search deletes it, asked no more
+    rmSync(moved);
+    await showItem('swap7 moved.xmpuzzle');
+    await detail.locator('[data-act="open"]').click();
+    await missing.locator('[data-x="delete"]').click();
+    await expect(dlg.locator('.cf-row', { hasText: title('swap7 moved.xmpuzzle') })).toHaveCount(0);
+    expect(readdirSync(join(userData, 'panex'))).toEqual([]);
     await dlg.locator('[data-x="close"]').click();
   } finally {
     await a.close();

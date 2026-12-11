@@ -180,6 +180,7 @@ export class RunCard {
                     : ws.pausePending(q.id)
                       ? 'wait'
                       : null,
+            shown && ws.continueStartsOver,
           );
           return `<div class="row" role="option" aria-selected="false" data-id="${q.id}" title="Solve this problem"><span class="chip" style="${problemChipStyle(n)}">${esc(q.label)}</span><span class="lbl">${esc(q.name) || 'Problem'}</span>${note.kind === 'none' ? '' : `<span class="st ${note.kind}">${esc(note.text)}</span>`}</div>`;
         })
@@ -513,7 +514,7 @@ export class RunCard {
             why !== null
               ? esc(fix)
               : startsOver
-                ? 'The paused search’s saved files are gone, so it starts again from the beginning: run the search from the start, removing old results'
+                ? 'The previous search progress was deleted, so the search starts again from the beginning: run the search from the start, removing old results'
                 : 'Run the search from the start, removing old results',
             true,
           );

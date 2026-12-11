@@ -255,6 +255,8 @@ export interface CacheItem {
   bytes: number;
   /** The puzzle file it belongs to; null when it has none or it is not known. */
   puzzle: string | null;
+  /** Whether that file is there now (false when it is not known): Open opens it, or asks where it went. */
+  puzzleThere: boolean;
   /** The puzzle's name when it has no file (a puzzle never saved); null when not known. */
   puzzleName: string | null;
   /** The problem it was solving; null when not known or not a solve's. */
@@ -266,6 +268,8 @@ export interface CacheItem {
   files: string[];
   /** The files beyond those listed. */
   moreFiles: number;
+  /** Its folders, full paths (a search's as solve.searchFolders names them): which problem it is. */
+  folders: string[];
 }
 
 /** What a window tells of the search folders its problem saved (solve.searchFolders). */
@@ -377,6 +381,8 @@ export interface BackupFile {
   name: string;
   /** Whether a file is at that path now (a gone file's backups list, and open as a copy). */
   present: boolean;
+  /** Whether that file's bytes are its newest backup's: the newest is the current version. */
+  current: boolean;
   /** The bytes of all its backups. */
   bytes: number;
   /** Its backups, the newest first. */

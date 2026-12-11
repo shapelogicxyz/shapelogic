@@ -136,6 +136,8 @@ export interface FilesSolver {
   readonly current: string | null;
   /** Shows a problem in the Solver. */
   showProblem(problem: string): void;
+  /** Shows the Solver tab, at the problem it shows. */
+  showSolver(): void;
   /** Whether a solve's run is under way in the document (not only an analysis). */
   runsUnderWay(): boolean;
   /**
@@ -213,6 +215,13 @@ interface Waiting {
 
 /** Where a close's Save writes: the puzzle's own file (undefined), or the Save As path chosen. */
 type SaveTarget = string | undefined;
+
+/** A folder's last name ("slide-<key>"): a search's folder by the problem's contents, wherever its folder is. */
+const folderName = (path: string): string =>
+  path
+    .split(/[\\/]/)
+    .filter((x) => x !== '')
+    .pop() ?? '';
 
 export class Files {
   private readonly store: Store;
@@ -367,7 +376,7 @@ export class Files {
    * the wait closes in the puzzle's place (`takeover`): false then, whatever
    * was asked is dropped.
    */
-  async confirmDiscard(action: string): Promise<boolean> {
+  async confirmDiscard(action: string, opts: { saveAs?: boolean } = {}): Promise<boolean> {
     // a cleanup save on open ends first (it writes the engine's document of the moment)
     await this.fixing;
     const w = this.waiting;
@@ -384,13 +393,21 @@ export class Files {
     // the Play tab's last moves reach the engine first: its answer says
     // whether they are saved; one not answered in time may be unsaved
     if (!(await this.flushPlay()) || this.store.unsaved) {
-      k = await this.askSave('discard', action);
-      if (k !== 'save' && k !== 'drop') {
+      k = await this.askSave('discard', action, opts.saveAs === true);
+      if (k !== 'save' && k !== 'saveAs' && k !== 'drop') {
         void ending.wait?.giveUp();
         return false;
       }
     }
-    const target = k === 'save' ? await this.closeSaveTarget() : undefined;
+    const target =
+      k === 'saveAs'
+        ? await this.saveAsTarget()
+        : k === 'save'
+          ? await this.closeSaveTarget()
+          : undefined;
+    if (k === 'saveAs') {
+      k = 'save';
+    }
     if (target === null) {
       void ending.wait?.giveUp();
       return false;
@@ -579,6 +596,11 @@ export class Files {
         return (await this.keepOriginal(undefined)) ? undefined : null;
       }
     }
+    return this.saveAsTarget();
+  }
+
+  /** Save As's path for a save before something, chosen; null when it is canceled. */
+  private async saveAsTarget(): Promise<SaveTarget | null> {
     const path = await this.chooseSavePath();
     return path !== null && (await this.keepOriginal(path)) ? path : null;
   }
@@ -792,16 +814,28 @@ export class Files {
 
   /**
    * The question about unsaved changes before something: Save, Don't Save
-   * or Cancel (null). Under its text the list of what changed
-   * (changes-list.ts), which never holds it up; the engine not running:
-   * the text alone.
+   * or Cancel (null). With `saveAs` (what comes next replaces the document
+   * with another state of its own file: Restore), Save As… in Save's place,
+   * so the changes are kept as a new file and the file is not written.
+   * Under its text the list of what changed (changes-list.ts), which never
+   * holds it up; the engine not running: the text alone.
    */
-  private askSave(id: string, before: string): Promise<string | null> {
-    const text = `The puzzle “${this.name}” has unsaved changes.\nSave before you ${before}?`;
+  private askSave(id: string, before: string, saveAs = false): Promise<string | null> {
+    const text = saveAs
+      ? `The puzzle “${this.name}” has unsaved changes.\nSave current changes as a new file before you ${before}?`
+      : `The puzzle “${this.name}” has unsaved changes.\nSave before you ${before}?`;
     const buttons: DialogButton[] = [
       { key: 'cancel', label: 'Cancel' },
       { key: 'drop', label: 'Don’t Save', kind: 'danger', tip: dropTip(null) },
-      { key: 'save', label: 'Save', kind: 'pri', default: true, tip: 'Save the puzzle first' },
+      saveAs
+        ? {
+            key: 'saveAs',
+            label: 'Save As…',
+            kind: 'pri',
+            default: true,
+            tip: 'Save the changes as another file first; this file is left as it is',
+          }
+        : { key: 'save', label: 'Save', kind: 'pri', default: true, tip: 'Save the puzzle first' },
     ];
     if (!this.store.running) {
       return askChoice(id, 'Unsaved changes', text, buttons);
@@ -1426,16 +1460,71 @@ export class Files {
   }
 
   /**
+   * View ▸ Manage Cache and Autosave Files' Open: a paused search's puzzle
+   * file opened in this window (its unsaved changes asked about first, as
+   * Open Recent; not opened again when the window shows it already), then
+   * the Solver shown at the problem whose search it is: the one the engine
+   * names one of `folders` for (solve.searchFolders, by folder name, which
+   * is the problem's contents). A file with no such problem (changed since
+   * the pause, or another file chosen) opens at the Solver, and says so.
+   * True when the file is open.
+   */
+  async openSearch(path: string, folders: readonly string[]): Promise<boolean> {
+    if (!this.ready()) {
+      return false;
+    }
+    if (this.store.snapshot?.path !== path) {
+      if (!(await this.confirmDiscard('open another puzzle'))) {
+        return false;
+      }
+      // (a failure is said by load, which leaves the window as it was)
+      await this.load(path, true);
+    }
+    const snap = this.store.snapshot;
+    if (snap?.path !== path) {
+      return false;
+    }
+    const generation = this.store.generation;
+    const names = new Set(folders.map(folderName));
+    for (const p of snap.problems) {
+      let found: string[];
+      try {
+        ({ folders: found } = await this.store.engine.call('solve.searchFolders', {
+          problem: p.id,
+        }));
+      } catch {
+        continue;
+      }
+      if (this.store.generation !== generation) {
+        return true;
+      }
+      if (found.some((f) => names.has(folderName(f)))) {
+        this.solver.showProblem(p.id);
+        return true;
+      }
+    }
+    this.solver.showSolver();
+    flash(
+      `No problem of ${baseName(path)} is the paused search's: the puzzle may have changed since it was paused`,
+      8000,
+    );
+    return true;
+  }
+
+  /**
    * View ▸ Manage Save Files' Restore: a save backup (`file`, granted by
    * readSaveBackup) opened in this window as the file it is of (`path`),
    * with unsaved changes (document.open's `as` and `dirty`, as the rescue
    * copy's Reopen); the window's own document asked about first, as Open
-   * asks. Nothing is written until a save, which writes it over the file
-   * and backs up what the file was. `when` names the backup in the flash.
-   * True when it was opened.
+   * asks, but when it is that same file with unsaved changes, with Save As…
+   * in Save's place: a Save would write the changes over the file the
+   * backup is to replace. Nothing is written until a save, which writes it
+   * over the file and backs up what the file was. `when` names the backup
+   * in the flash. True when it was opened.
    */
   async restoreBackup(file: string, path: string, when: string): Promise<boolean> {
-    if (!this.ready() || !(await this.confirmDiscard('restore the backup'))) {
+    const saveAs = this.store.snapshot?.path === path;
+    if (!this.ready() || !(await this.confirmDiscard('restore the backup', { saveAs }))) {
       return false;
     }
     const name = baseName(path);

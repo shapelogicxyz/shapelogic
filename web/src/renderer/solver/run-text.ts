@@ -374,7 +374,9 @@ export function activity(v: RunView): string {
     case 'solved':
       return 'Search finished';
     case 'solving':
-      return v.continueStartsOver ? 'Search paused, its saved search gone' : 'Search paused';
+      return v.continueStartsOver
+        ? 'Search aborted. Previous search progress was deleted.'
+        : 'Search paused';
     default: {
       // what Solve's tooltip says when it is grayed (run-card.ts)
       if (!v.readyToSolve) {

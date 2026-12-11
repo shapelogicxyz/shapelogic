@@ -5,12 +5,16 @@
 .cfm .sf-list{height:calc(6 * (40px + 2 * var(--fs)) + 6px);flex:none;overflow:auto;border:1px solid var(--line2);border-radius:8px;background:var(--panel2);padding:2px}
 .cfm .sf-list:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 .sf-file+.sf-file{margin-top:4px;border-top:1px solid var(--line);padding-top:2px}
-.sf-fhead{display:flex;align-items:baseline;gap:10px;padding:5px 10px 3px;user-select:none}
-.sf-fhead .sf-ft{font-size:calc(13px + var(--fs));font-weight:700;white-space:nowrap}
-.sf-fhead .sf-path{flex:1;min-width:0;font:calc(11.5px + var(--fs)) ui-monospace,Menlo,monospace;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sf-fhead{display:flex;align-items:center;gap:6px;padding:5px 10px 3px 6px;user-select:none;cursor:pointer}
+.sf-fold{display:grid;place-items:center;flex:none;width:20px;height:20px;padding:0;border:0;border-radius:4px;background:transparent;color:var(--text);cursor:pointer;transition:transform .15s}
+.sf-fold:hover{background:var(--accentSoft)}
+.sf-file.folded .sf-fold{transform:rotate(-90deg)}
+.sf-fhead .sf-ft{flex:1;min-width:0;font-size:calc(13px + var(--fs));font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sf-fhead .sf-fm{font-size:calc(11.5px + var(--fs));color:var(--muted);white-space:nowrap}
-.sf-path.gone,.sf-dl code.gone{color:var(--muted);opacity:.7}
-.sf-row{display:flex;flex-direction:column;justify-content:center;gap:1px;min-height:calc(40px + 2 * var(--fs));box-sizing:border-box;padding:3px 10px 3px 22px;border-radius:6px;cursor:pointer;user-select:none}
+/* folded: the count and size below the name, its size but not bold, indented as the backups are */
+.sf-fsum{padding:0 10px 5px 44px;font-size:calc(13px + var(--fs));font-weight:400;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sf-ft.gone,.sf-dl code.gone{color:var(--muted);opacity:.7}
+.sf-row{display:flex;flex-direction:column;justify-content:center;gap:1px;min-height:calc(40px + 2 * var(--fs));box-sizing:border-box;padding:3px 10px 3px 44px;border-radius:6px;cursor:pointer;user-select:none}
 .sf-row:hover{background:var(--accentSoft)}
 .sf-row[aria-selected="true"]{background:var(--accent);color:#fff}
 .sf-row .sf-t{font-size:calc(13px + var(--fs));font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

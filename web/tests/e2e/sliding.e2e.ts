@@ -1687,7 +1687,13 @@ test('a paused search whose saved search is deleted: Continue becomes Solve', as
       await expect(run.locator('[data-r="continue"]')).toHaveCount(0);
       // the paused state is still the solve's: Abort throws it away
       await expect(run.locator('[data-r="abort"]')).toBeEnabled();
-      await expect(page.locator('#slvActivity')).toHaveText('Search paused, its saved search gone');
+      await expect(page.locator('#slvActivity')).toHaveText(
+        'Search aborted. Previous search progress was deleted.',
+      );
+      // paused no more in the problems list
+      await expect(
+        page.locator(`#slvProbs .row[data-id="${await shownProblem(page)}"] .st`),
+      ).toHaveCount(0);
     };
 
     // the saved search there: Continue carries it on
@@ -1695,6 +1701,7 @@ test('a paused search whose saved search is deleted: Continue becomes Solve', as
     await expect(run.locator('[data-r="continue"]')).toHaveText('Continue');
     await expect(run.locator('[data-r="start"]')).toHaveCount(0);
     await expect(page.locator('#slvActivity')).toHaveText('Search paused');
+    await expect(page.locator(`#slvProbs .row[data-id="${p}"] .st`)).toHaveText('paused');
 
     // deleted (as the cache's Delete does, which tells the window): Solve
     rmSync(saved, { recursive: true, force: true });

@@ -5,8 +5,11 @@
 // Files (cache-files.ts): the save backups the main process keeps at each
 // write of a puzzle file (main/save-backups.ts), listed by file, the file
 // saved last first, each file's backups below it, the newest first (when,
-// why, the version, the size, the first line of what changed); a file that
-// is gone keeps its backups, its path in gray. Below the list the selected
+// why, the version, the size, the first line of what changed; the newest
+// ends "(Current Version)" when its bytes are the file on the disk now); a
+// file's arrow folds its backups away to their count and size, below its
+// name (the folds kept while the dialog is open); a file's path is its
+// name's tip, and a file that is gone keeps its backups, its name in gray. Below the list the selected
 // backup's details: why it was kept, its file's path, the full list of what
 // changed (its record, read for the details alone: nothing is granted), and
 // its actions. Restore opens it in this window as its file, with unsaved
@@ -21,6 +24,7 @@ import type { BackupEntry, BackupFile, BackupRecord, SlApp } from '../../engine/
 import { sizeText, when } from './cache-text.ts';
 import { askChoice, closeDialog, openDialog } from './dialog.ts';
 import { esc } from './dom.ts';
+import { ic } from './icons.ts';
 import {
   backupMeta,
   changesListHtml,
@@ -49,32 +53,46 @@ interface Found {
   backup: BackupEntry;
 }
 
-function rowHtml(b: BackupEntry, selected: boolean): string {
+function rowHtml(b: BackupEntry, selected: boolean, current: boolean): string {
   return (
     `<div class="sf-row" role="option" id="${esc(rowId(b.id))}" data-id="${esc(b.id)}" aria-selected="${String(selected)}">` +
-    `<span class="sf-t">${esc(when(b.time))} · ${esc(reasonText(b.reason))}</span>` +
+    `<span class="sf-t">${esc(when(b.time))} · ${esc(reasonText(b.reason))}${current ? ' (Current Version)' : ''}</span>` +
     `<span class="sf-m">${esc(backupMeta(b))}</span></div>`
   );
 }
 
-function fileHtml(f: BackupFile, selected: string | null): string {
-  const path =
+/** A file's heading (its arrow, its name, the path its tip) and its backups, or their count when folded. */
+function fileHtml(f: BackupFile, selected: string | null, folded: boolean): string {
+  const tip =
     f.path === null
-      ? `<span class="sf-path mute">Its path is not known</span>`
-      : `<span class="sf-path${f.present ? '' : ' gone'}" title="${esc(f.present ? f.path : `${f.path} (not there any more)`)}">${esc(f.path)}</span>`;
+      ? 'Its path is not known'
+      : f.present
+        ? f.path
+        : `${f.path} (not there any more)`;
+  const title = fileTitle(f);
   return (
-    `<div class="sf-file" role="group" aria-labelledby="sf-f-${esc(f.id)}" data-file="${esc(f.id)}">` +
-    `<div class="sf-fhead" id="sf-f-${esc(f.id)}"><span class="sf-ft">${esc(fileTitle(f))}</span>${path}<span class="sf-fm">${esc(fileMeta(f))}</span></div>` +
-    f.backups.map((b) => rowHtml(b, b.id === selected)).join('') +
+    `<div class="sf-file${folded ? ' folded' : ''}" role="group" aria-labelledby="sf-f-${esc(f.id)}" data-file="${esc(f.id)}">` +
+    `<div class="sf-fhead" data-fold="${esc(f.id)}" title="${esc(tip)}">` +
+    `<button class="sf-fold" type="button" aria-expanded="${String(!folded)}" aria-label="${folded ? 'Show' : 'Hide'} the backups of ${esc(title)}">${ic('chevD', 14)}</button>` +
+    `<span class="sf-ft${f.present ? '' : ' gone'}" id="sf-f-${esc(f.id)}">${esc(title)}</span>` +
+    (folded ? '' : `<span class="sf-fm">${esc(fileMeta(f))}</span>`) +
+    `</div>` +
+    (folded
+      ? `<div class="sf-fsum">${esc(fileMeta(f))}</div>`
+      : f.backups.map((b, i) => rowHtml(b, b.id === selected, f.current && i === 0)).join('')) +
     `</div>`
   );
 }
 
-function listHtml(files: readonly BackupFile[], selected: string | null): string {
+function listHtml(
+  files: readonly BackupFile[],
+  selected: string | null,
+  folded: ReadonlySet<string>,
+): string {
   if (files.length === 0) {
     return `<div class="sf-empty">No backups yet: one is kept each time a puzzle file is saved.</div>`;
   }
-  return files.map((f) => fileHtml(f, selected)).join('');
+  return files.map((f) => fileHtml(f, selected, folded.has(f.id))).join('');
 }
 
 function detailHtml(found: Found | undefined): string {
@@ -115,6 +133,8 @@ class SaveFilesView {
   private readonly el: HTMLElement;
   private files: BackupFile[] = [];
   private selected: string | null = null;
+  /** The files whose backups are folded away, by id (kept while the dialog is open). */
+  private readonly folded = new Set<string>();
   /** The records read for the details, by backup id (null: not readable). */
   private readonly records = new Map<string, BackupRecord | null>();
   private busy = false;
@@ -125,7 +145,13 @@ class SaveFilesView {
     this.el = el;
     const list = this.part('.sf-list');
     list.addEventListener('click', (e) => {
-      const row = (e.target as Element).closest<HTMLElement>('.sf-row');
+      const target = e.target as Element;
+      const head = target.closest<HTMLElement>('.sf-fhead');
+      if (head?.dataset.fold !== undefined) {
+        this.fold(head.dataset.fold);
+        return;
+      }
+      const row = target.closest<HTMLElement>('.sf-row');
       if (row?.dataset.id !== undefined) {
         this.select(row.dataset.id);
       }
@@ -171,9 +197,18 @@ class SaveFilesView {
     e.hidden = text === null;
   }
 
-  /** Every backup in the list's order. */
+  /** Every backup the list shows (none of a folded file's), in its order. */
   private backups(): BackupEntry[] {
-    return this.files.flatMap((f) => f.backups);
+    return this.files.flatMap((f) => (this.folded.has(f.id) ? [] : f.backups));
+  }
+
+  /** Folds a file's backups away, or shows them again; the selection stays. */
+  private fold(file: string): void {
+    if (!this.folded.delete(file)) {
+      this.folded.add(file);
+    }
+    this.drawList();
+    this.part(`.sf-fhead[data-fold="${file}"] .sf-fold`).focus();
   }
 
   private find(id: string | null): Found | undefined {
@@ -202,15 +237,23 @@ class SaveFilesView {
     if (this.find(this.selected) === undefined) {
       this.selected = files[0]?.backups[0]?.id ?? null;
     }
+    this.drawList();
+    this.part('.sf-total').textContent = totalText(files);
+    this.showDetail();
+  }
+
+  /** Draws the list, where it was scrolled to. */
+  private drawList(): void {
     const list = this.part('.sf-list');
-    list.innerHTML = listHtml(files, this.selected);
-    if (this.selected === null) {
+    const top = list.scrollTop;
+    list.innerHTML = listHtml(this.files, this.selected, this.folded);
+    list.scrollTop = top;
+    // (a folded file's backup stays selected, its row not drawn)
+    if (this.selected === null || this.el.querySelector(`#${rowId(this.selected)}`) === null) {
       list.removeAttribute('aria-activedescendant');
     } else {
       list.setAttribute('aria-activedescendant', rowId(this.selected));
     }
-    this.part('.sf-total').textContent = totalText(files);
-    this.showDetail();
   }
 
   private select(id: string): void {

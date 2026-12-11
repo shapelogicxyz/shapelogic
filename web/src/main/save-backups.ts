@@ -46,7 +46,9 @@
 // refused before the engine sees it (`writeRefusal`); such a file opened as
 // a file (File ▸ Open, the system, a drop, Open Recent, the command line)
 // opens as an untitled copy (`copyOf`, the name and time of that copy), and
-// is never backed up itself. The operations run one after another. Free of
+// is never backed up itself. A file whose newest backup's bytes are what
+// is on the disk now is `current`: the list marks that backup as the
+// current version. The operations run one after another. Free of
 // Electron (the folder is given), so the unit tests run it in a temporary
 // directory.
 
@@ -212,6 +214,12 @@ async function bytesIfThere(path: string): Promise<Uint8Array | null> {
     }
     throw e;
   }
+}
+
+/** Whether two files hold the same bytes (false when either cannot be read). */
+async function sameBytes(a: string, b: string): Promise<boolean> {
+  const [x, y] = await Promise.all([bytesIfThere(a), bytesIfThere(b)]).catch(() => [null, null]);
+  return x !== null && y !== null && Buffer.from(x).equals(y);
 }
 
 /** The first line of what changed at a backup's save, and how many lines there are. */
@@ -547,11 +555,19 @@ export class SaveBackups {
       return null;
     }
     const info = await fileRecordAt(dir);
+    const disk = info === null ? null : await fileStat(info.path);
+    const newest = backups[0];
+    // the sizes first, so a file changed since is told without reading it
+    const current =
+      info !== null &&
+      disk?.size === newest?.size &&
+      (await sameBytes(info.path, join(this.root, `${newest?.id ?? ''}.xmpuzzle`)));
     return {
       id: folder,
       path: info?.path ?? null,
       name: info?.name ?? '',
-      present: info !== null && (await fileStat(info.path)) !== null,
+      present: disk !== null,
+      current,
       bytes: backups.reduce((sum, b) => sum + b.size, 0),
       backups,
     };

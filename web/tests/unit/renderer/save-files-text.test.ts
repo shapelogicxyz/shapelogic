@@ -54,10 +54,10 @@ const record = (over: Partial<BackupRecord> = {}): BackupRecord => ({
 
 describe('the save files’ words', () => {
   it('say why a backup was kept, and a broken record', () => {
-    expect(reasonText('save')).toBe('Saved');
+    expect(reasonText('save')).toBe('User saved');
     expect(reasonText('saveAs')).toBe('Saved As');
-    expect(reasonText('fixOnOpen')).toBe('Fixed as it opened');
-    expect(reasonText('before')).toBe('The file before a save');
+    expect(reasonText('fixOnOpen')).toBe('Clean/Fix file structure on open');
+    expect(reasonText('before')).toBe('Original file before edits');
     expect(reasonText(null)).toBe('Record not readable');
   });
 
@@ -79,6 +79,7 @@ describe('the save files’ words', () => {
       path: '/p/Bob.xmpuzzle',
       name: 'Bob.xmpuzzle',
       present: true,
+      current: true,
       bytes: 41_000,
       backups: [backup(), backup()],
     };

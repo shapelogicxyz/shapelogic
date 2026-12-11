@@ -46,12 +46,14 @@ const item = (kind: CacheItem['kind'], title: string, bytes: number): CacheItem 
   about: '',
   bytes,
   puzzle: null,
+  puzzleThere: false,
   puzzleName: null,
   problem: null,
   created: 0,
   modified: 0,
   files: [],
   moreFiles: 0,
+  folders: [],
 });
 
 describe('the notice of the cache files at the start', () => {

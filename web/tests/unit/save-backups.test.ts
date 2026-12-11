@@ -147,6 +147,7 @@ describe('the save backups', () => {
     writeFileSync(p, 'third save');
     await store.keep(p, 'save', CHANGES, T0 + 5000);
     const [file] = await store.list();
+    expect(file?.current).toBe(true);
     expect(file?.backups.map((b) => [b.reason, b.time])).toEqual([
       ['save', T0 + 5000],
       ['before', T0 + 4000],
@@ -161,6 +162,13 @@ describe('the save backups', () => {
     expect(kept?.record?.entries).toBeNull();
     // nothing there (a Save As to a new file): nothing kept
     expect(await store.keepBefore(join(puzzles, 'New.xmpuzzle'), T0)).toBeNull();
+    // changed outside since the last save: its newest backup is no longer the current version
+    writeFileSync(p, 'third sav!');
+    expect((await store.list())[0]?.current).toBe(false);
+    writeFileSync(p, 'longer than the third save');
+    expect((await store.list())[0]?.current).toBe(false);
+    writeFileSync(p, 'third save');
+    expect((await store.list())[0]?.current).toBe(true);
   });
 
   it('make no backup of a write whose bytes are the newest backup’s', async () => {
@@ -241,10 +249,10 @@ describe('the save backups', () => {
     );
     rmSync(b);
     const files = await store.list();
-    expect(files.map((f) => [f.name, f.present, f.backups.length, f.bytes])).toEqual([
-      ['A.xmpuzzle', true, 2, 4],
-      // a file gone still lists
-      ['B.xmpuzzle', false, 1, 2],
+    expect(files.map((f) => [f.name, f.present, f.current, f.backups.length, f.bytes])).toEqual([
+      ['A.xmpuzzle', true, true, 2, 4],
+      // a file gone still lists, and is never the current version
+      ['B.xmpuzzle', false, false, 1, 2],
     ]);
     expect(files[0]?.path).toBe(a);
     expect(files[0]?.backups.map((x) => [x.reason, x.first, x.lines, x.size])).toEqual([

@@ -27,10 +27,10 @@ const n = (x: number): string => x.toLocaleString('en-US');
 
 /** Why a backup was kept, as its row and details say it. */
 const REASON: Readonly<Record<BackupReason, string>> = {
-  save: 'Saved',
+  save: 'User saved',
   saveAs: 'Saved As',
-  fixOnOpen: 'Fixed as it opened',
-  before: 'The file before a save',
+  fixOnOpen: 'Clean/Fix file structure on open',
+  before: 'Original file before edits',
 };
 
 /** What each reason means, for the details. */
@@ -43,7 +43,7 @@ const REASON_ABOUT: Readonly<Record<BackupReason, string>> = {
     'The file as it was before ShapeLogic saved over it: a BurrTools file, one changed outside ShapeLogic, or one it had not backed up before.',
 };
 
-/** Why a backup was kept ("Saved"); a broken record says so. */
+/** Why a backup was kept ("User saved"); a broken record says so. */
 export function reasonText(reason: BackupReason | null): string {
   return reason === null ? 'Record not readable' : REASON[reason];
 }

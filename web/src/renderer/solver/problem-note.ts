@@ -54,7 +54,9 @@ export interface ProblemNote {
  * save meanwhile too), or `save`: paused by a save that carries it on (the
  * crash recovery copy), or `wait`: a pause waits for the end of the sliding
  * move under way (solve.pauseAtLevelEnd), or `switch`: the long search's
- * switch waits for it (long-search.ts).
+ * switch waits for it (long-search.ts). `startsOver`: the paused solve's
+ * search progress is gone (solve.status's continueStartsOver), so it is
+ * paused no more.
  */
 export function problemNote(
   state: SolveState,
@@ -64,6 +66,7 @@ export function problemNote(
   found: FinishedSolve | null,
   pausedSearch = false,
   stop: 'pause' | 'abort' | 'save' | 'wait' | 'switch' | null = null,
+  startsOver = false,
 ): ProblemNote {
   if ((stop === 'save' || stop === 'abort') && (isActive(state) || state === 'paused')) {
     return { kind: 'solving', text: stop === 'save' ? 'saving' : 'aborting' };
@@ -81,12 +84,14 @@ export function problemNote(
               : 'solving';
     return { kind: 'solving', text };
   }
-  // paused in memory, or a started solve kept in the file
+  // paused in memory, or a started solve kept in the file, unless its
+  // search progress is gone (deleted from the cache): no longer paused, Solve
+  // starts over
   if (
     state === 'paused' ||
     (state === 'idle' && (pausedSearch || (family !== 'stacking' && p.state === 'solving')))
   ) {
-    return { kind: 'paused', text: 'paused' };
+    return startsOver ? { kind: 'none', text: '' } : { kind: 'paused', text: 'paused' };
   }
   if (p.state !== 'solved' || found === null || state === 'error') {
     return { kind: 'none', text: '' };
