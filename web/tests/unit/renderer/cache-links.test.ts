@@ -4,16 +4,18 @@
 // (solver/cache-links.ts; docs/PLAN_REVIEW/SLIDE-PAUSE-KEEP-WORK-PLAN.md,
 // F.2), over a scripted store, solves and engine: a run told at once when
 // it is launched, before its search names a folder; its folders asked for
-// again every few seconds while it runs (those in use, their offloaded
-// ones too), linked to the puzzle when new; what it does told with its
-// progress; and the run gone at its end or with the document. An assembly
+// every half second until its search names some, then every few seconds
+// while it runs (those in use, their offloaded ones too), linked to the
+// puzzle when new; what it does told with its progress; each run told with
+// a time no other run of the window has (`sinceOf`, which names it to an
+// abort); and the run gone at its end or with the document. An assembly
 // puzzle's runs are not told.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { CacheLink, CacheRun, SlApp } from '../../../src/engine/app-bridge.ts';
 import type { SolveProgress } from '../../../src/engine/api.generated.ts';
-import { CacheLinker } from '../../../src/renderer/solver/cache-links.ts';
+import { CacheLinker, FIRST_FOLDERS_MS } from '../../../src/renderer/solver/cache-links.ts';
 import type { Solves, SolvesChange } from '../../../src/renderer/state/solves.ts';
 import type { Store } from '../../../src/renderer/state/store.ts';
 
@@ -29,6 +31,7 @@ let records: Map<string, Rec>;
 let emit: (c: SolvesChange) => void;
 let searches: { folder: string; inUse: boolean; offloaded: string[] }[];
 let grid: string;
+let asks: number;
 
 function linker(): CacheLinker {
   const store = {
@@ -44,6 +47,7 @@ function linker(): CacheLinker {
     engine: {
       call: (method: string) => {
         expect(method).toBe('solve.searchFolders');
+        asks++;
         return Promise.resolve({ folders: searches.map((s) => s.folder), searches });
       },
     },
@@ -79,6 +83,7 @@ beforeEach(() => {
   records = new Map();
   searches = [];
   grid = 'sliding';
+  asks = 0;
   vi.useFakeTimers();
   vi.setSystemTime(1_000_000);
 });
@@ -149,6 +154,53 @@ describe('a window’s running searches', () => {
     expect(told.at(-1)?.map((r) => r.problem)).toEqual(['p1']);
     emit({ problem: null, kind: 'cleared' });
     expect(told.at(-1)).toEqual([]);
+  });
+
+  it('asks every half second for a run’s first folders, until its search names some', async () => {
+    linker();
+    records.set('p1', { phase: 'active', launched: true, progress: null });
+    emit({ problem: 'p1', kind: 'launch' });
+    await settle();
+    const first = asks;
+    // no folder named yet: asked again on its own, without progress
+    await vi.advanceTimersByTimeAsync(FIRST_FOLDERS_MS);
+    expect(asks).toBe(first + 1);
+    await vi.advanceTimersByTimeAsync(FIRST_FOLDERS_MS);
+    expect(asks).toBe(first + 2);
+    expect(told.at(-1)?.[0]?.folders).toEqual([]);
+    // its search began: told at once, and no longer asked so often
+    searches = [{ folder: '/c/slide-a', inUse: true, offloaded: [] }];
+    await vi.advanceTimersByTimeAsync(FIRST_FOLDERS_MS);
+    expect(told.at(-1)?.[0]?.folders).toEqual(['/c/slide-a']);
+    const named = asks;
+    await vi.advanceTimersByTimeAsync(10 * FIRST_FOLDERS_MS);
+    expect(asks).toBe(named);
+    // its end stops the asking of a run with none
+    searches = [];
+    records.set('p2', { phase: 'active', launched: true, progress: null });
+    emit({ problem: 'p2', kind: 'launch' });
+    records.set('p2', { phase: 'none', launched: false, progress: null });
+    emit({ problem: 'p2', kind: 'ended' });
+    await settle();
+    const ended = asks;
+    await vi.advanceTimersByTimeAsync(10 * FIRST_FOLDERS_MS);
+    expect(asks).toBe(ended);
+  });
+
+  it('tells each run with a time no run of the window had before, which names it to an abort', () => {
+    const l = linker();
+    records.set('p1', { phase: 'active', launched: true, progress: null });
+    emit({ problem: 'p1', kind: 'launch' });
+    const since = l.sinceOf('p1');
+    expect(since).toBe(1_000_000);
+    // it ends, and another of the same problem begins in the same millisecond
+    records.set('p1', { phase: 'none', launched: false, progress: null });
+    emit({ problem: 'p1', kind: 'ended' });
+    expect(l.sinceOf('p1')).toBeUndefined();
+    records.set('p1', { phase: 'active', launched: true, progress: null });
+    emit({ problem: 'p1', kind: 'launch' });
+    expect(l.sinceOf('p1')).toBe(1_000_001);
+    expect(told.at(-1)?.[0]?.since).toBe(1_000_001);
   });
 
   it('tells nothing of an assembly puzzle’s runs', () => {

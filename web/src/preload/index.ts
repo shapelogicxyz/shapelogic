@@ -285,8 +285,8 @@ const slApp: SlApp = {
       }
     });
   },
-  cacheAborted(token, ended) {
-    send('sl:cache-aborted', token, ended);
+  cacheAborted(token, outcome) {
+    send('sl:cache-aborted', token, outcome);
   },
   async keepBeforeSave(path) {
     return (await invoke('sl:backup-before', path)) ?? { ok: false, error: NOT_OURS };

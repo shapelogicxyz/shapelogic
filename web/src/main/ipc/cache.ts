@@ -9,25 +9,35 @@
 // window's links of its search folders name only folders in the cache
 // folder in use, and a puzzle file only one the window was handed. Each
 // window tells its runs under way (cache-runs.ts), which mark the items
-// they use for every window's list; the update a cache manager asks for
-// while it is open walks again only what they write (cache-files.ts's
-// WalkCache). An item a running solve uses is deleted by Abort and Delete:
-// its window asked to abort the solve, its end waited for within the
-// engine's grace; and before any search's files go, the engines are asked
-// what their runs use (`inUse`).
+// they use for every window's list, and every listing asks the engines
+// too (after the folders were read), so a folder a running solve uses is
+// never listed as idle; a change of the runs told has every window's open
+// cache manager list again at once (`sl:cache-request` `changed`). The
+// update a cache manager asks for while it is open walks again only what
+// they write (cache-files.ts's WalkCache). An item a running solve uses is
+// deleted by Abort and Delete: its window asked to abort that very run,
+// its end waited for within the engine's grace; and before any search's
+// files go, the engines are asked again what their runs use.
+
+import { resolve } from 'node:path';
 
 import { app, dialog } from 'electron';
 import type { WebContents } from 'electron';
 
-import { isCacheAction, isCacheLink, isCacheRuns } from '../../engine/app-bridge.ts';
+import {
+  isCacheAbortOutcome,
+  isCacheAction,
+  isCacheLink,
+  isCacheRuns,
+} from '../../engine/app-bridge.ts';
 import type { CacheDeleteResult, CacheItem } from '../../engine/app-bridge.ts';
 import type { CacheFolderManager } from '../cache-folder.ts';
 import type { OffloadFolderManager } from '../offload-folder.ts';
 import { diskUse } from '../offload-folder.ts';
 import { deleteItem, listItems, WalkCache } from '../cache-files.ts';
-import type { CacheLinks, InUse } from '../cache-files.ts';
-import { abortAndDelete, withRuns } from '../cache-runs.ts';
-import type { CacheRuns } from '../cache-runs.ts';
+import type { CacheLinks } from '../cache-files.ts';
+import { abortAndDelete, inUseOf, withRuns } from '../cache-runs.ts';
+import type { CacheRuns, RunUse } from '../cache-runs.ts';
 import { STOP_GRACE_MS } from '../engine-host.ts';
 import type { PathGrants } from '../path-grants.ts';
 import type { RescueSlots } from '../rescue.ts';
@@ -48,8 +58,8 @@ export interface CacheIpc {
   paths: Pick<PathGrants<WebContents>, 'allows'>;
   /** The runs each window told under way, and the aborts asked of them (cache-runs.ts). */
   cacheRuns: CacheRuns;
-  /** What the windows' running solves use now, asked of their engines: a delete's last check. */
-  foldersInUse(): Promise<InUse>;
+  /** What the windows' running solves use now, asked of their engines (cache-runs.ts's askEngines): each listing's, and a delete's last check. */
+  engineUse(): Promise<RunUse>;
   /** A window's renderer by its id (its web contents' id), or null when it is gone. */
   contents(window: number): Pick<WebContents, 'send'> | null;
   /** Show Solve: a window brought forward (not in the tests' background mode). */
@@ -114,10 +124,25 @@ export function installCacheIpc(r: Registrar, h: CacheIpc): void {
 
   // the cache manager: the renderer names an item by its id, never a path
   const walks = new WalkCache();
-  /** The items as a window sees them (its runs here, the others' elsewhere); `fresh`: every folder walked again. */
+  /** The folders the engines named in use at the last listing: walked again at the next. */
+  let named = new Set<string>();
+  const hot = (): Set<string> => new Set([...h.cacheRuns.folders(), ...named]);
+  const remember = (use: RunUse): void => {
+    named = new Set(
+      'refused' in use ? [] : use.runs.flatMap((e) => e.folders.map((f) => resolve(f))),
+    );
+  };
+  /** The items marked with the runs, as a window sees them (its runs here, the others' elsewhere). */
+  const shown = (items: readonly CacheItem[], asker: number, use: RunUse): CacheItem[] =>
+    withRuns(items, h.cacheRuns.all(), asker, use, h.cacheRuns.ending());
+  /**
+   * The items as a window sees them; `fresh`: every folder walked again.
+   * The engines are asked once the folders were read, so a folder a run
+   * made before then is named by its engine.
+   */
   const listFor = async (asker: number, fresh: boolean): Promise<CacheItem[]> => {
     await h.cache.start();
-    const w = walks.walks(fresh, h.cacheRuns.folders());
+    const w = walks.walks(fresh, hot());
     const items = await listItems(
       h.cache.folders,
       h.rescue.all(),
@@ -126,20 +151,30 @@ export function installCacheIpc(r: Registrar, h: CacheIpc): void {
       w,
     );
     w.done();
-    return withRuns(items, h.cacheRuns.all(), asker);
+    const use = await h.engineUse();
+    remember(use);
+    return shown(items, asker, use);
   };
-  /** Deletes an item no running solve uses, the engines asked just before. */
+  /** Deletes an item no running solve uses, the engines asked just before (the list after it marked by that answer). */
   const removeFor = async (asker: number, id: string): Promise<CacheDeleteResult> => {
     await h.cache.start();
+    const asked: { use?: RunUse } = {};
     const r = await deleteItem(
       id,
       h.cache.folders,
       h.rescue.all(),
       h.cacheLinks,
-      () => h.foldersInUse(),
+      async () => {
+        asked.use = await h.engineUse();
+        return inUseOf(asked.use);
+      },
       h.offload.folders,
     );
-    return r.ok ? { ok: true, items: withRuns(r.items, h.cacheRuns.all(), asker) } : r;
+    if (!r.ok) {
+      return r;
+    }
+    // (the rescue copy's delete asks no engine: they are asked for the list)
+    return { ok: true, items: shown(r.items, asker, asked.use ?? (await h.engineUse())) };
   };
   let startListed = false;
   r.handle('sl:cache-items', null, (e) => listFor(e.sender.id, true));
@@ -171,7 +206,12 @@ export function installCacheIpc(r: Registrar, h: CacheIpc): void {
             if (c === null) {
               return false;
             }
-            post(c, 'sl:cache-request', { kind: 'abort', token, problem: run.problem });
+            post(c, 'sl:cache-request', {
+              kind: 'abort',
+              token,
+              problem: run.problem,
+              since: run.since,
+            });
             return true;
           },
           STOP_GRACE_MS,
@@ -193,9 +233,9 @@ export function installCacheIpc(r: Registrar, h: CacheIpc): void {
       })),
     );
   });
-  r.on('sl:cache-aborted', (e, _win, token, ended) => {
-    if (typeof token === 'number' && typeof ended === 'boolean') {
-      h.cacheRuns.answer(e.sender.id, token, ended);
+  r.on('sl:cache-aborted', (e, _win, token, outcome) => {
+    if (typeof token === 'number' && isCacheAbortOutcome(outcome)) {
+      h.cacheRuns.answer(e.sender.id, token, outcome);
     }
   });
   // Show Solve: only a run its window told

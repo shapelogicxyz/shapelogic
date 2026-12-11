@@ -14,10 +14,17 @@
 // running search's Solving now badge, in the accent color with an activity
 // mark, its size growing and its last write "now" or "5 s ago", stands
 // apart from the paused and unsaved ones. While the window is open the
-// list is updated every few seconds (only what running solves write is
-// walked again), the selection, the list's scroll and the details shown
-// kept: only the parts of the details that changed are drawn again. A run
-// that ends is said in the window's status line.
+// list is updated every few seconds, and at once when the runs the windows
+// told change (a solve began or ended, its search named its folders: the
+// main process's word, cache-events.ts), only what running solves write
+// walked again; the rows are changed in place (keyed by their item's id,
+// so a click is never lost to an update), and the selection, the list's
+// scroll, the focus and the details shown kept: only the parts of the
+// details that changed are drawn again. A run that ends is said in the
+// window's status line. The saved search a running switch was made from
+// (Kept) is its own row, held by that run: its Delete… is off while the
+// run goes on, and the run's Abort and Delete keeps it, the solve paused
+// on it, as the Solver's Abort does.
 //
 // A paused search's Open, left of Delete, opens its puzzle file in this
 // window at the Solver tab, its problem shown (Files.openSearch); a file no
@@ -31,7 +38,7 @@
 
 import './cache-files.css';
 import type { SlApp, CacheItem } from '../../engine/app-bridge.ts';
-import { cacheDeleted } from './cache-events.ts';
+import { CACHE_RUNS_CHANGED, cacheDeleted } from './cache-events.ts';
 import {
   deleteQuestion,
   detailHtml,
@@ -39,12 +46,15 @@ import {
   detailTitle,
   endedNote,
   followSelection,
+  heldOf,
   listHtml,
+  rowHtml,
+  rowParts,
   runKey,
   sizeText,
   totalHtml,
 } from './cache-text.ts';
-import type { Growth, Shown } from './cache-text.ts';
+import type { Growth, RowParts, Shown } from './cache-text.ts';
 import { askChoice, closeDialog, openDialog } from './dialog.ts';
 import { flash, reportError } from './status.ts';
 import { listKeys } from './widgets.ts';
@@ -53,6 +63,34 @@ const ID = 'cacheFiles';
 
 /** How often the list is updated while the window is open (ms). */
 export const UPDATE_MS = 5000;
+
+/**
+ * A row changed in place to these parts: its class and attributes, its
+ * title and second line as text, its badge only when its state changed.
+ */
+function patchRow(el: HTMLElement, p: RowParts): void {
+  const restate = el.getAttribute('data-state') !== p.attrs['data-state'];
+  if (el.className !== p.cls) {
+    el.className = p.cls;
+  }
+  for (const [k, v] of Object.entries(p.attrs)) {
+    if (el.getAttribute(k) !== v) {
+      el.setAttribute(k, v);
+    }
+  }
+  const title = el.querySelector('.cf-t');
+  if (title !== null && title.textContent !== p.title) {
+    title.textContent = p.title;
+  }
+  const badge = el.querySelector('.cf-b');
+  if (badge !== null && restate) {
+    badge.innerHTML = p.badge;
+  }
+  const meta = el.querySelector('.cf-mt');
+  if (meta !== null && meta.textContent !== p.meta) {
+    meta.textContent = p.meta;
+  }
+}
 
 /** What the dialog needs of the window: Open (files.ts) and Show Solve (the Solver). */
 export interface CacheFilesHost {
@@ -70,7 +108,12 @@ class CacheFilesView {
   private selected: string | null = null;
   private busy = false;
   private updating = false;
+  /** An update was asked for while one ran: another follows it. */
+  private again = false;
   private timer: number | null = null;
+  private readonly changed = (): void => {
+    void this.update();
+  };
   /** Each run's bytes at the last listing, and how they changed then, by its key (runKey). */
   private bytes = new Map<string, number>();
   private growth = new Map<string, Growth>();
@@ -142,17 +185,22 @@ class CacheFilesView {
     return { now: Date.now(), growth: this.growth };
   }
 
-  /** The updates every few seconds, from now until the dialog closes (`stop`). */
+  /** The updates every few seconds and when the runs change, from now until the dialog closes (`stop`). */
   start(): void {
-    this.timer ??= window.setInterval(() => {
+    if (this.timer !== null) {
+      return;
+    }
+    this.timer = window.setInterval(() => {
       void this.update();
     }, UPDATE_MS);
+    window.addEventListener(CACHE_RUNS_CHANGED, this.changed);
   }
 
   stop(): void {
     if (this.timer !== null) {
       window.clearInterval(this.timer);
       this.timer = null;
+      window.removeEventListener(CACHE_RUNS_CHANGED, this.changed);
     }
   }
 
@@ -166,22 +214,34 @@ class CacheFilesView {
     }
   }
 
-  /** The update: listed again, only what running solves write walked again; none while a delete is under way. */
+  /**
+   * The update: listed again, only what running solves write walked again;
+   * none while a delete is under way, and one more after it when asked for
+   * while one runs (the runs changed meanwhile).
+   */
   async update(): Promise<void> {
-    if (this.busy || this.updating) {
+    if (this.busy) {
+      return;
+    }
+    if (this.updating) {
+      this.again = true;
       return;
     }
     this.updating = true;
     try {
       const items = await this.app.cacheItemsUpdate();
-      // a delete begun meanwhile shows its own list
-      if (items !== null && this.idle()) {
+      // a delete begun meanwhile shows its own list; a closed dialog none
+      if (items !== null && this.idle() && this.timer !== null) {
         this.show(items);
       }
     } catch {
       // the next update tries again; Refresh says why
     } finally {
       this.updating = false;
+    }
+    if (this.again) {
+      this.again = false;
+      void this.update();
     }
   }
 
@@ -244,7 +304,7 @@ class CacheFilesView {
     const shown = this.shown();
     const list = this.part('.cf-list');
     const top = list.scrollTop;
-    list.innerHTML = listHtml(items, this.selected, shown);
+    this.drawList(list, items, shown);
     list.scrollTop = top;
     if (this.selected === null) {
       list.removeAttribute('aria-activedescendant');
@@ -253,6 +313,50 @@ class CacheFilesView {
     }
     this.part('.cf-total').innerHTML = totalHtml(items);
     this.detail(false);
+  }
+
+  /**
+   * The list's rows as these items: each item's row changed in place (by
+   * its id), new ones made, gone ones removed, the order the items'; the
+   * empty list's words when there are none.
+   */
+  private drawList(list: HTMLElement, items: readonly CacheItem[], shown: Shown): void {
+    if (items.length === 0) {
+      list.innerHTML = listHtml(items, this.selected, shown);
+      return;
+    }
+    list.querySelector('.cf-empty')?.remove();
+    const rows = new Map<string, HTMLElement>();
+    for (const el of list.querySelectorAll<HTMLElement>('.cf-row')) {
+      if (el.dataset.id !== undefined) {
+        rows.set(el.dataset.id, el);
+      }
+    }
+    let next: Element | null = list.firstElementChild;
+    for (const item of items) {
+      const selected = item.id === this.selected;
+      let el = rows.get(item.id);
+      if (el === undefined) {
+        const tpl = document.createElement('template');
+        tpl.innerHTML = rowHtml(item, selected, shown);
+        const made = tpl.content.firstElementChild;
+        if (!(made instanceof HTMLElement)) {
+          continue;
+        }
+        el = made;
+      } else {
+        rows.delete(item.id);
+        patchRow(el, rowParts(item, selected, shown));
+      }
+      if (el === next) {
+        next = el.nextElementSibling;
+      } else {
+        list.insertBefore(el, next);
+      }
+    }
+    for (const el of rows.values()) {
+      el.remove();
+    }
   }
 
   /**
@@ -317,9 +421,10 @@ class CacheFilesView {
     this.detail(true);
   }
 
-  /** Show Solve: the solve's window brought forward at its Solver (this one: the dialog closes first). */
+  /** Show Solve: the solve's window brought forward at its Solver (this one: the dialog closes first); of a held search, the solve that holds it. */
   private showSolve(): void {
-    const run = this.items.find((i) => i.id === this.selected)?.run ?? null;
+    const item = this.items.find((i) => i.id === this.selected);
+    const run = item?.run ?? item?.heldBy ?? null;
     if (run === null) {
       return;
     }
@@ -391,7 +496,7 @@ class CacheFilesView {
     if (item === undefined || this.busy) {
       return;
     }
-    const q = deleteQuestion(item);
+    const q = deleteQuestion(item, this.items);
     const answer = await askChoice(q.id, q.title, q.text, [
       { key: 'cancel', label: 'Cancel', default: true },
       { key: 'delete', label: q.confirm, kind: 'danger' },
@@ -418,6 +523,7 @@ class CacheFilesView {
     });
     const run = item.run;
     const key = runKey(item);
+    const kept = heldOf(item, this.items);
     try {
       if (run !== null) {
         this.note(`Aborting the solve of ${run.puzzle}, ${run.problemName}…`);
@@ -435,6 +541,11 @@ class CacheFilesView {
         const freed = run?.starting === true ? '' : ` (${sizeText(item.bytes)} freed)`;
         if (run === null) {
           flash(`Deleted: ${item.title}${freed}`, 5000);
+        } else if (kept.length > 0) {
+          this.note(
+            `The solve of ${run.puzzle}, ${run.problemName} was aborted and the search its switch made deleted${freed}. The search it was carried on from is kept, and the solve is paused on it: Continue carries it on.`,
+          );
+          flash(`Aborted and deleted: ${detailTitle(item)}${freed}`, 5000);
         } else {
           this.note(
             `The solve of ${run.puzzle}, ${run.problemName} was aborted and its search deleted${freed}.`,

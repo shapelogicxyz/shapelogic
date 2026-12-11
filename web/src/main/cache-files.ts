@@ -43,23 +43,41 @@
 // An item is deleted by its id, which the renderer has from the list:
 // the folders are listed again and the item found by it, so a path the
 // renderer names is never deleted. An item a running solve uses is refused
-// (its search writes the folders), asked of the engines just before its
-// files go (`InUse`); the others are deleted while solves run. At each
-// start the files that are no search ShapeLogic can carry on, not changed
-// in a week, are deleted, unasked (`sweepOther`); the lock files are left.
-// The walks of the folders are kept between listings (`WalkCache`), so the
-// update the cache manager asks for while it is open walks again only what
-// running solves write. Free of Electron (the folders are given), so the
-// unit tests run it in a temporary directory.
+// (its search writes the folders, or may read or delete them), asked of
+// the engines just before its files go (`InUse`); the others are deleted
+// while solves run. A search's folders are renamed first, each to a name
+// no search takes up (search-folders.ts's `deletingName`), then deleted:
+// a solve started meanwhile never reads a half-deleted search, and a
+// deletion cut short leaves folders so named, listed as being deleted and
+// finished by the next start's sweep. The words of an item never say that
+// nothing uses it: cache-runs.ts adds that once every engine was asked. At
+// each start the files that are no search ShapeLogic can carry on, not
+// changed in a week, are deleted, unasked (`sweepOther`); the lock files
+// are left. The walks of the folders are kept between listings
+// (`WalkCache`), so the update the cache manager asks for while it is open
+// walks again only what running solves write and what changed lately.
+// Free of Electron (the folders are given), so the unit tests run it in a
+// temporary directory.
 
-import { lstat, readdir, readFile, rm } from 'node:fs/promises';
+import { randomBytes } from 'node:crypto';
+import { lstat, readdir, readFile, rename, rm } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 
 import { rescueInfoOf } from '../engine/app-bridge.ts';
 import type { CacheItem, CacheItemKind, CacheItemState, CacheLink } from '../engine/app-bridge.ts';
 import type { CacheFolders } from './cache-folder.ts';
 import { isTempOf, replaceFile } from './replace-file.ts';
-import { IN_USE, isLockFile, joinWalks, SEARCH_NAME, walk } from './search-folders.ts';
+import {
+  deletingName,
+  deletingOf,
+  errorCode,
+  IN_USE,
+  isLockFile,
+  joinWalks,
+  KEPT_IN_USE,
+  SEARCH_NAME,
+  walk,
+} from './search-folders.ts';
 import type { Walked } from './search-folders.ts';
 
 /** The most files an item lists. */
@@ -297,9 +315,12 @@ interface Group {
   link: LinkRecord | null;
   /**
    * A search's leftover ShapeLogic knows: an older version's search, an
-   * import cut short, a switch to newest moves only cut short.
+   * import cut short, a switch to newest moves only cut short, moved levels
+   * whose search is gone, a deletion by the search carried on from it cut
+   * short (`deleting`), and a deletion here cut short (`removing`: folders
+   * renamed by `deletingName`).
    */
-  leftover?: 'older' | 'import' | 'making' | 'offloaded' | 'deleting';
+  leftover?: 'older' | 'import' | 'making' | 'offloaded' | 'deleting' | 'removing';
   /** Its folders in offload folders (decision 0050): deleted with it, listed by name in its id. */
   offloaded?: string[];
   /**
@@ -342,35 +363,42 @@ function named(g: Group): { title: string; about: string } {
     return {
       title: 'Unfinished sliding search from version 1.5 or earlier',
       about:
-        'The files a sliding search of ShapeLogic 1.5 or earlier wrote while it ran, left when the app or the computer stopped during the solve. Those versions never saved a sliding search, so it cannot be carried on. Nothing uses it; deleting it is safe, and ShapeLogic deletes it by itself at a start once nothing has changed it for a week.',
+        'The files a sliding search of ShapeLogic 1.5 or earlier wrote while it ran, left when the app or the computer stopped during the solve. Those versions never saved a sliding search, so it cannot be carried on. ShapeLogic deletes it by itself at a start once nothing has changed it for a week.',
     };
   }
   if (g.leftover === 'offloaded') {
     return {
       title: `Moved levels of a sliding search${of}${problem} that is no longer saved`,
       about:
-        'Older moves a sliding search moved to the offload folder (Settings ▸ General ▸ Offload folder) to keep room on the cache folder’s disk, whose search is no longer in the cache folder (deleted there, or the cache folder was changed with Delete and Start Clean). Nothing uses them; deleting them is safe.',
+        'Older moves a sliding search moved to the offload folder (Settings ▸ General ▸ Offload folder) to keep room on the cache folder’s disk, whose search is no longer in the cache folder (deleted there, or the cache folder was changed with Delete and Start Clean).',
     };
   }
   if (g.leftover === 'deleting') {
     return {
       title: `Sliding search${of}${problem} being deleted`,
       about:
-        'A paused sliding search that the search a switch carried on from it was deleting by itself, no longer needing it, when that stopped part way (the app or the computer stopped). It is no saved search any more: nothing can carry it on. ShapeLogic finishes deleting it when that search is next carried on, or when the solve ends; deleting it now is safe.',
+        'A paused sliding search that the search a switch carried on from it was deleting by itself, no longer needing it, when that stopped part way (the app or the computer stopped). It is no saved search any more: nothing can carry it on. ShapeLogic finishes deleting it when that search is next carried on, or when the solve ends.',
+    };
+  }
+  if (g.leftover === 'removing') {
+    const kind = g.kind === 'stacking' ? 'stacking' : 'sliding';
+    return {
+      title: `${kind === 'stacking' ? 'Stacking' : 'Sliding'} search${of}${problem} being deleted`,
+      about: `What is left of a ${kind} search whose deletion here (Manage Cache and Autosave Files) stopped part way: the app or the computer stopped. Its folders were renamed before anything was deleted, so no search takes them up and nothing can carry it on. ShapeLogic finishes deleting it by itself at its next start.`,
     };
   }
   if (g.leftover === 'making') {
     return {
       title: `Unfinished switch to newest moves only of a paused sliding solve${of}${problem}`,
       about:
-        'A paused sliding search that kept every level was being switched to keeping only its newest moves (Continue): its newest moves are put here first, and the folder takes the new search’s name once they are all in; this one was left when that stopped part way (the app or the computer stopped). The saved search it was made from is as it was. Nothing uses it; deleting it is safe, and ShapeLogic deletes it by itself at a start once nothing has changed it for a week.',
+        'A paused sliding search that kept every level was being switched to keeping only its newest moves (Continue): its newest moves are put here first, and the folder takes the new search’s name once they are all in; this one was left when that stopped part way (the app or the computer stopped). The saved search it was made from is as it was. ShapeLogic deletes it by itself at a start once nothing has changed it for a week.',
     };
   }
   if (g.leftover === 'import') {
     const kind = g.kind === 'stacking' ? 'stacking' : 'sliding';
     return {
       title: `Unfinished import of a paused ${kind} solve${of}${problem}`,
-      about: `A paused solve being imported (File ▸ Import ▸ Paused Solver State) is unpacked here first and put in place once the whole file is read; this one was left when the import stopped part way (the app or the computer stopped). The saved search it was to replace, if any, is as it was. Nothing uses it; deleting it is safe, and ShapeLogic deletes it by itself at a start once nothing has changed it for a week.`,
+      about: `A paused solve being imported (File ▸ Import ▸ Paused Solver State) is unpacked here first and put in place once the whole file is read; this one was left when the import stopped part way (the app or the computer stopped). The saved search it was to replace, if any, is as it was. ShapeLogic deletes it by itself at a start once nothing has changed it for a week.`,
     };
   }
   switch (g.kind) {
@@ -385,7 +413,7 @@ function named(g: Group): { title: string; about: string } {
       return {
         title: `Other files in the ${where === 'panex' ? 'stacking' : 'sliding'} search folder`,
         about:
-          'Files that are not a search ShapeLogic can carry on, and that no version of ShapeLogic writes there: put there by hand or by another program. Nothing uses them; deleting them is safe, and ShapeLogic deletes them by itself at a start once nothing has changed them for a week.',
+          'Files that are not a search ShapeLogic can carry on, and that no version of ShapeLogic writes there: put there by hand or by another program. ShapeLogic deletes them by itself at a start once nothing has changed them for a week.',
       };
     }
     default: {
@@ -426,7 +454,7 @@ function named(g: Group): { title: string; about: string } {
       }
       return {
         title: `Unfinished ${g.kind} search${of}${problem}`,
-        about: `The files a ${kind} search wrote while it ran, never saved: its solve stopped without saving (the app or the computer crashed). It cannot be carried on, and no running solve uses it: deleting it is safe.`,
+        about: `The files a ${kind} search wrote while it ran, never saved: its solve stopped without saving (the app or the computer crashed). It cannot be carried on.`,
       };
     }
   }
@@ -436,6 +464,7 @@ function named(g: Group): { title: string; about: string } {
 function groupState(g: Group): CacheItemState {
   switch (g.leftover) {
     case 'deleting':
+    case 'removing':
       return 'deleting';
     case 'import':
     case 'making':
@@ -470,6 +499,66 @@ async function isSearch(p: string, kind: 'sliding' | 'stacking'): Promise<boolea
   return s?.isDirectory() === true && SEARCH_NAME[kind].test(basename(p));
 }
 
+/**
+ * The search's name a folder renamed by a deletion here had (its own, or
+ * that of the search its `.making` or `.import` folder became), or null.
+ */
+function searchOfRemoved(name: string, kind: 'sliding' | 'stacking'): string | null {
+  if (SEARCH_NAME[kind].test(name)) {
+    return name;
+  }
+  return (
+    (kind === 'sliding' ? MAKING_NAME.exec(name)?.[1] : undefined) ??
+    IMPORT_NAME[kind].exec(name)?.[1] ??
+    null
+  );
+}
+
+/**
+ * A folder renamed by a deletion here that was cut short (`deletingName`):
+ * with the others of the same deletion (its token), named after the search
+ * it was, whose link is kept.
+ */
+async function removedGroup(
+  p: string,
+  del: { name: string; token: string },
+  kind: 'sliding' | 'stacking',
+  links: CacheLinks,
+  present: Set<string>,
+  groups: Group[],
+  offloaded: boolean,
+): Promise<void> {
+  const was = searchOfRemoved(del.name, kind);
+  if (was !== null) {
+    present.add(`${kind}/${was}`);
+  }
+  const link = was === null ? null : ((await links.get(kind, was)) ?? null);
+  const same = groups.find(
+    (g) =>
+      g.leftover === 'removing' &&
+      [...g.roots, ...(g.offloaded ?? [])].some(
+        (r) => deletingOf(baseName(r))?.token === del.token,
+      ),
+  );
+  if (same !== undefined) {
+    if (offloaded) {
+      (same.offloaded ??= []).push(p);
+    } else {
+      same.roots.push(p);
+    }
+    same.link ??= link;
+    return;
+  }
+  groups.push({
+    kind,
+    roots: offloaded ? [] : [p],
+    saved: false,
+    link,
+    leftover: 'removing',
+    ...(offloaded ? { offloaded: [p] } : {}),
+  });
+}
+
 /** The groups of one search folder: the saved searches by their link, the rest one each. */
 async function searchGroups(
   dir: string,
@@ -487,6 +576,11 @@ async function searchGroups(
   for (const name of names) {
     const p = join(dir, name);
     if (unlisted(name)) {
+      continue;
+    }
+    const del = deletingOf(name);
+    if (del !== null) {
+      await removedGroup(p, del, kind, links, present, groups, false);
       continue;
     }
     if (!(await isSearch(p, kind))) {
@@ -594,9 +688,11 @@ async function stateOf(
  * that keeps every level is otherwise the search of a half of a path such a
  * search makes once its two ends met, which begins after the meeting is
  * written and is part of it; a search cut by Free Disk and Continue is the
- * problem's search, being switched (`cut`), never kept beside. `toDelete`:
- * those kept that a search keeping the newest moves names as still to be
- * deleted (sourceNamed), which go by themselves.
+ * problem's search, being switched (`cut`), never kept beside. A search
+ * with a window that another names as still to be deleted (the later
+ * relaxed switch's source) is kept beside it too. `toDelete`: those kept
+ * that a search keeping the newest moves names as still to be deleted
+ * (sourceNamed), which go by themselves.
  */
 async function keptBesideNewest(
   roots: readonly string[],
@@ -609,20 +705,28 @@ async function keptBesideNewest(
   const meetings = states
     .filter((st) => st !== null && MEETING_STATES.has(st.sig))
     .map((st) => st?.time ?? 0);
-  const kept = roots.filter((_, i) => {
-    const st = states[i];
-    return (
-      st !== null &&
-      st !== undefined &&
-      !WINDOW_STATES.has(st.sig) &&
-      st.sig !== CUT_STATE &&
-      !meetings.some((met) => met <= st.time)
-    );
-  });
-  const names = kept.map((r) => basename(r));
-  const named = states.flatMap((st) =>
-    st !== null && SOURCE_STATES.has(st.sig) ? [sourceNamed(st.bytes, names)] : [],
+  // the searches a state names as still to be deleted (never itself)
+  const names = roots.map((r) => basename(r));
+  const named = states.flatMap((st, i) =>
+    st !== null && SOURCE_STATES.has(st.sig)
+      ? [
+          sourceNamed(
+            st.bytes,
+            names.filter((_, j) => j !== i),
+          ),
+        ]
+      : [],
   );
+  const kept = roots.filter((r, i) => {
+    const st = states[i];
+    if (st === null || st === undefined || st.sig === CUT_STATE) {
+      return false;
+    }
+    if (WINDOW_STATES.has(st.sig)) {
+      return named.includes(basename(r));
+    }
+    return !meetings.some((met) => met <= st.time);
+  });
   return { kept, toDelete: kept.filter((r) => named.includes(basename(r))), cut };
 }
 
@@ -700,6 +804,11 @@ async function offloadGroups(
   for (const dir of offload) {
     for (const name of (await readdir(dir).catch(() => [])).sort()) {
       const p = join(dir, name);
+      const del = deletingOf(name);
+      if (del !== null) {
+        await removedGroup(p, del, 'sliding', links, present, groups, true);
+        continue;
+      }
       if (!(await isSearch(p, 'sliding'))) {
         continue;
       }
@@ -741,18 +850,30 @@ export interface Walks {
 /** Every folder walked afresh. */
 const FRESH: Walks = { walk: (root) => walk([root]) };
 
+/** How lately a folder must have changed, when it was last walked, to be walked again at an update (ms). */
+export const RECENT_MS = 60_000;
+
 /**
  * The walks of the items' folders, kept from one listing to the next. The
  * cache manager's update (every few seconds while it is open) walks again
  * only the folders running solves use, those they used at the update
- * before (a run that ended meanwhile: its last writes) and those not
- * walked yet; the others' files and sizes are as they were. A full listing
- * (the manager opened, Refresh) walks everything again.
+ * before (a run that ended meanwhile: its last writes), those that had
+ * changed within `recentMs` when last walked (what a closed window's
+ * engine writes as it pauses its solves, or a solve of the command line)
+ * and those not walked yet; the others' files and sizes are as they were.
+ * A full listing (the manager opened, Refresh) walks everything again.
  */
 export class WalkCache {
-  private walked = new Map<string, Walked>();
+  private walked = new Map<string, { w: Walked; at: number }>();
   /** The folders in use at the last listing. */
   private hot = new Set<string>();
+  private readonly recentMs: number;
+  private readonly now: () => number;
+
+  constructor(recentMs = RECENT_MS, now: () => number = Date.now) {
+    this.recentMs = recentMs;
+    this.now = now;
+  }
 
   /**
    * A listing's walks: every folder afresh (`fresh`), or only those
@@ -771,11 +892,13 @@ export class WalkCache {
           hot.add(key);
         }
         const kept = this.walked.get(key);
-        if (!fresh && !used && !this.hot.has(key) && kept !== undefined) {
-          return kept;
+        const recent = kept !== undefined && kept.at - kept.w.modified < this.recentMs;
+        if (!fresh && !used && !this.hot.has(key) && kept !== undefined && !recent) {
+          return kept.w;
         }
+        const at = this.now();
         const w = await walk([root]);
-        this.walked.set(key, w);
+        this.walked.set(key, { w, at });
         return w;
       },
       done: () => {
@@ -876,10 +999,53 @@ export function usesAny(paths: readonly string[], folders: readonly string[]): b
 }
 
 /**
+ * A search's folders renamed to names no search takes up (`deletingName`,
+ * one token for them all), the first ones first (the cache folder's, then
+ * those in offload folders): the paths to delete. A folder already gone is
+ * skipped, one already so named is deleted as it is. When the first that is
+ * there cannot be renamed (on Windows, a file in it held open) nothing has
+ * changed and the error says why; a later one is deleted where it is (its
+ * search, renamed, no longer names it).
+ */
+async function renameAway(
+  roots: readonly string[],
+): Promise<{ ok: true; paths: string[] } | { ok: false; error: string }> {
+  const token = randomBytes(4).toString('hex');
+  const paths: string[] = [];
+  for (const p of roots) {
+    const name = basename(p);
+    if (deletingOf(name) !== null) {
+      paths.push(p);
+      continue;
+    }
+    const to = join(dirname(p), deletingName(name, token));
+    try {
+      await rename(p, to);
+      paths.push(to);
+    } catch (e) {
+      if (errorCode(e) === 'ENOENT') {
+        continue;
+      }
+      if (paths.length === 0) {
+        return {
+          ok: false,
+          error: `It could not be deleted: ${e instanceof Error ? e.message : String(e)}`,
+        };
+      }
+      paths.push(p);
+    }
+  }
+  return { ok: true, paths };
+}
+
+/**
  * Deletes the item of this id, found by listing again: the items left, or
  * why not. `inUse` is asked just before the files go: an item a running
  * solve uses is refused (Abort and Delete aborts that solve first:
- * cache-runs.ts), and so is every one but the rescue copy while it refuses.
+ * cache-runs.ts; the saved search a running switch was made from is never
+ * deleted under it, KEPT_IN_USE), and so is every one but the rescue copy
+ * while it refuses. A search's folders are renamed first (`renameAway`),
+ * so that a solve started meanwhile never reads part of it.
  */
 export async function deleteItem(
   id: string,
@@ -899,11 +1065,20 @@ export async function deleteItem(
       return { ok: false, error: used.refused };
     }
     if (usesAny(found.roots, used.folders)) {
-      return { ok: false, error: IN_USE };
+      const kept = found.item.state === 'kept' || found.item.state === 'goes';
+      return { ok: false, error: kept ? KEPT_IN_USE : IN_USE };
     }
   }
+  let paths = found.roots;
+  if (found.item.kind === 'sliding' || found.item.kind === 'stacking') {
+    const moved = await renameAway(found.roots);
+    if (!moved.ok) {
+      return moved;
+    }
+    paths = moved.paths;
+  }
   try {
-    for (const p of found.roots) {
+    for (const p of paths) {
       await rm(p, { recursive: true, force: true });
     }
   } catch (e) {
@@ -922,16 +1097,26 @@ export const OTHER_MAX_AGE = 7 * 24 * 60 * 60 * 1000;
  * Deletes what the search folders hold that is no search ShapeLogic can
  * carry on (an older version's search, an import cut short, other files)
  * and that nothing changed for `maxAge`: each file or folder by the newest
- * change under it. The lock files are left: a solve of the command line
- * may hold one, and only the system knows (a solve removes those nobody
- * holds). Run at the start, before any solve; nothing is told, and what
- * cannot be deleted is left for the next start.
+ * change under it; and at once what a deletion here cut short left, there
+ * and in the offload folders (`offload`: folders renamed by `deletingName`,
+ * which no search takes up). The lock files are left: a solve of the
+ * command line may hold one, and only the system knows (a solve removes
+ * those nobody holds). Run at the start, before any solve; nothing is
+ * told, and what cannot be deleted is left for the next start.
  */
 export async function sweepOther(
   f: CacheFolders,
   now = Date.now(),
   maxAge = OTHER_MAX_AGE,
+  offload: readonly string[] = [],
 ): Promise<void> {
+  for (const dir of offload) {
+    for (const name of await readdir(dir).catch(() => [])) {
+      if (deletingOf(name) !== null) {
+        await rm(join(dir, name), { recursive: true, force: true }).catch(() => undefined);
+      }
+    }
+  }
   for (const [dir, kind] of [
     [f.slide, 'sliding'],
     [f.panex, 'stacking'],
@@ -942,6 +1127,10 @@ export async function sweepOther(
     for (const name of await readdir(dir).catch(() => [])) {
       const p = join(dir, name);
       if (unlisted(name) || (await isSearch(p, kind))) {
+        continue;
+      }
+      if (deletingOf(name) !== null) {
+        await rm(p, { recursive: true, force: true }).catch(() => undefined);
         continue;
       }
       const w = await walk([p]);

@@ -245,14 +245,14 @@ nothing overall).
 
 ## Status
 
-Every group chosen (2026-12-11); A.2 dropped. Built: 0b, M, A (A.3), F (F.1, F.2).
+Every group chosen (2026-12-11); A.2 dropped. Built: 0b, M, A (A.3), F (F.1, F.2), Audit A and its fixes.
 
 - [x] Stage 0: this plan (draft, 2026-12-08; the user's answers, 2026-12-11)
 - [x] Stage 0b: the worktree — Opus 5.5, low. Done 2026-12-11: `/Users/colin/git/shapelogic/feature_slide-pause-keep-work` on `feature/slide-pause-keep-work` from main at 47f6484; `just build`, `just build release`, `just app-install` and Electron's install script, 3 min
 - [x] Stage M: the visited merge measured — Opus 5.5, medium. Done 2026-12-11 on Board 1 to move 155. The visited wait was 0 on every move (the merge beside the expansion is at most 0.45 of it). The pickup was 45 s for the largest merge (about 25 min at the user's depth). The flush at a halt is up to the whole memory budget: 2 s at 2 GB, 18 to 22 s at the app's 17.2 GB.
 - [x] Group A: A.3 only (A.1 moved to SLIDE-RESUME-PAUSE-PLAN step 1.5; A.2 dropped) — Opus 5.5, medium. Done 2026-12-11: a cut move's time kept on the problem (`slideCutMs`, `slideCutMove`) and added once to the move's time when a later run makes it
 - [x] Group F: the running search in the Cache and Autosave Files window (F.1, F.2; asked 2026-12-11) — Opus 5.5, high (F.1), xhigh (F.2). Done 2026-12-11: `solve.searchFolders` says which folders a run holds (F.1); the window lists a running search from Solve on as Solving now, updated every 5 s, Abort and Delete aborting it in whichever window runs it (F.2)
-- [ ] Audit A: groups A and F — Opus 5.5, a fresh agent, high
+- [x] Audit A: groups A and F — Opus 5.5, a fresh agent, high. Done 2026-12-11: go with fixes (4 should-fix, 8 minor, 1 older gap); every one fixed in two commits (engine: Opus 5.5 high; window: Opus 5.5 xhigh)
 - [ ] Group P: picking up beside the first expansion — Fable 5.2, high
 - [ ] Group C: a checkpoint per part — Opus 5.5, high
 - [ ] Group D: a checkpoint inside the expansion (D.1 to D.8) — Fable 5.2 xhigh/high (D.2 to D.5), Opus 5.5 (D.1, D.6 to D.8)
@@ -514,6 +514,22 @@ abort another solve than the one asked, to leave a solve running whose
 search is gone, and to make the list jump or lose the selection as it
 refreshes. Go, no-go, or go with fixes.
 
+
+**Done (2026-12-11).** Verdict go with fixes; the report was kept outside
+the repo (the coordinator's scratchpad). No attempt got a running search's
+files deleted (the engine's last check stopped each). Fixed: a running
+search's folder listed as "Not saved, safe to delete" for its first
+seconds; Abort and Delete aimed at a run by window and problem id only
+(ids restart per document), now by the run's start as well; Abort and
+Delete deleting a switch's Kept full search, now kept as the Solver's
+Abort keeps it (the coordinator's decision, matching that Abort); a run
+whose lock could not be taken naming no folder in use; the final check
+before a delete failing open; a reloaded page's runs not forgotten; a
+closed window's last writes not followed; the list redrawn whole every
+5 s; a misleading timeout message; a stale cut time carried by an older
+version (`slideCutSolveMs`); two tests that passed with the code they
+test removed. The older gap it found (a delete without a rename first) is
+fixed too: a deleted folder is renamed `deleting-…` before it goes.
 ## Group F: the running search in the Cache and Autosave Files window
 
 The user's request (2026-12-11): "as soon as 'solve' is pressed we should
@@ -685,7 +701,7 @@ another start would otherwise show as several Solving now lines with the
 same title; Abort and Delete then deletes all the run's folders, and
 `abortForCache` aborts a second time when the abort kept a switch's source
 paused (abortKeepsPaused), so the window keeps no paused solve whose files
-are gone. The spinner is the window's own (the run card has none). A run
+are gone (Audit A changed this: the source is kept, below). The spinner is the window's own (the run card has none). A run
 without files says "Starting" until its window tells what it does, then
 "No files yet" (a search held in memory, which on the fifteen at the
 default memory writes nothing for over 20 s). The update runs while the
@@ -700,6 +716,103 @@ app.test.ts; e2e tests/e2e/cache-running.e2e.ts (3 tests, 16 s;
 line (the details have room: a row part); the question's move count is
 the last listing's (up to 5 s old); the site demo (`just site-demo`) is
 stale for web/src.
+
+Audit A (the window's side, 2026-12-11; no engine change). *Never shown
+as idle (finding 1).* Main asks every engine which folders its running
+solves use at each listing, after the walk, so a folder made before the
+read is named (`askEngines`, `RunUse`); the folders an engine names merge
+into its run's item, so a run's own folder, a later start's and a
+switch's `.making` folder (F.1 names them before they are made) are never
+a line apart; a run an engine names that its window has not told yet is
+a Solving now line of its own (`inuse:<window>/<problem>`, its Delete…
+off until its window tells it). A window asks a new run's first folders every
+500 ms (up to 30 s, `FIRST_FOLDERS_MS`), and a tell that changes the runs
+or their folders makes main tell every window (`sl:cache-request`
+`changed`), whose open manager lists again at once, not at its 5 s
+update. cache-files.ts no longer says "nothing uses it" or "deleting it
+is safe" of any item: `withRuns` adds that only after every engine was
+asked for that very list, and otherwise says it could not be asked and
+that Delete asks again. The refusal says a running solve in a ShapeLogic
+window uses it, and to pause that solve or use its Solving now line's
+Abort and Delete. *The exact run (2).* A run's id carries when its window
+first saw it, `run:<window>/<problem>@<since>`, `since` rising strictly
+in each window; Abort and Delete of an id no longer listed is refused
+("That solve is no longer running as it was listed…: nothing was aborted
+or deleted"), and the abort asked of the window names `since`, which the
+window checks against its own run of that problem (`sinceOf`) before it
+aborts, answering `gone` otherwise (outcomes: ended, gone, running, lost,
+or none within the grace). *A switch's source (3).* Decided from the
+state.bin signatures cache-files.ts already reads: a search that keeps
+every level beside one with a window, Kept, or Deleted soon where the
+window's state names it as its source (`BTSLSV08`/`09`, flags 1 and 2 a
+full source, 3 and 4 a window source, the later relaxed switch's, which
+`keptBesideNewest` now lists the same way), and a paused search beside a
+`.making` folder the run uses (the switch under way), are held by the
+run: a line of their own right after it ("held by the solve running in
+this window"), Kept while the switch is made, their Delete… off; every
+other item the run uses (its window search, a cut search being switched,
+`BTSLSV10`, which the engine's abort deletes too, not saved, cut short)
+is part of its line. Abort and Delete asks one abort, as the Solver's
+Abort (`abortForCache` no longer aborts again, nor a paused problem), then
+deletes only the items holding the run's folders that are no saved search
+(not paused, being switched, kept or deleted soon): what the engine's
+abort keeps stays, so the source stays and the solve stays paused on it;
+the question says so ("The search its switch made so far is lost. … The
+search it was carried on from (900 MB) stays, and the solve stays paused
+on it, as Abort in the Solver leaves it: Continue carries it on.") and so
+does the note after it. A plain Delete of a held search while its run
+goes on is refused (`KEPT_IN_USE`): the run's Abort goes back to it and
+its new search deletes it by itself once it has made its first moves, so
+deleting it under the run would leave an Abort with nothing to go back
+to, or race the engine's own deletion; pause or abort the solve first.
+*Fail closed (5).* The check before a delete counts as in use any engine
+whose window is closing (before and after the awaits), any window asked
+that is gone after them, and any engine that cannot answer (`UNANSWERED`).
+*A reload (6)* forgets the window's runs (`did-start-navigation`, the
+main frame), answering a waiting abort `lost`. *A closed window (7).* Its
+runs are kept as ending, their lines Being paused (`pausing`, Delete…
+off) and their folders walked at each update until its engine has ended,
+then listed once more (`EngineStops.stop`'s `ended`); `WalkCache` also
+walks again any folder that changed in the last minute (`RECENT_MS`).
+*Rows in place (8).* The list is updated by id (`drawList`, `patchRow`):
+a row's text and attributes change, its badge only with its state, so
+selection, scroll and focus stay. *The timeout (9)* says the abort is
+under way and the files are kept for now: the abort deletes the search
+as it ends, and what it leaves is listed then. *The e2e (12).* The first
+test proves main's own delete: an offload folder used before (turned off,
+so the engine no longer knows it) holds a folder of the running search's
+name, part of its line, which only main can delete, and which goes with
+no `deleting-` folder left; a window open before Solve shows the line
+within 2.5 s and every row Solving now from then until the search has
+written its folder and 7 s more, never "safe", the row never replaced
+and the focus kept; Abort and Delete of the line listed before a pause
+and Continue is refused and the solve runs on; and Use Less Disk from a
+full search shows the source held (Delete… off, a Delete refused),
+whose Abort and Delete deletes only the search made, with one
+`solve.abort`, the solve paused on the source. The source's folder is
+made read-only as soon as it is saved, so the new search leaves its
+deletion for later: on the fifteen each end makes a move within a second
+and the source would go before the window opens, where a long search's
+first moves take minutes. *Deleting (the older gap).* `deleteItem`
+renames each folder of a sliding or stacking item, and its offload
+folders, to `deleting-<name>-<token>` (one random token per delete) before
+it removes them: the engine takes up only `slide-` names, so nothing
+carries a half-deleted search on. A first rename that fails deletes
+nothing and says why; a later one deletes that folder in place. A delete
+cut short is listed as one item, "Sliding search of *puzzle*, *problem*
+being deleted" (Being deleted), its folders gathered by token across the
+cache and offload folders, and the next start's sweep deletes them.
+*Tests.* Unit: cache-runs.test.ts (23), cache-files.test.ts (33: the
+rename, a rename refused, a delete cut short listed and swept, the
+later relaxed switch's source, the recent walk), renderer/cache-text.test.ts
+(11), renderer/cache-links.test.ts (5: the quick first asks, `since`),
+app.test.ts (the requests' and answers' validators); e2e
+cache-running.e2e.ts (6 tests, 20 s; `--repeat-each 5` 30 of 30 in 67 s;
+cache.e2e.ts, stacking.e2e.ts, sliding.e2e.ts and slide-pause.e2e.ts pass).
+*Left.* The window's own `since` check is covered by its unit
+(`sinceOf`) and main's by the e2e, not the two together: main refuses a
+stale id first, so the window's check guards only the race of a run
+ending as the request is posted.
 
 **Commit messages.** `Engine: solve.searchFolders names a running solve's folders` (F.1), `Cache and Autosave Files: the running search from Solve on, its size kept current; Delete aborts it` (F.2).
 

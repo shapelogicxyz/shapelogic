@@ -90,6 +90,10 @@ export const STATE_WORDS: Readonly<Record<CacheItemState, { label: string; tip: 
     label: 'Solving now',
     tip: 'A solve is running on this search now: its files are being written as it goes',
   },
+  pausing: {
+    label: 'Being paused',
+    tip: 'Its window closed while its solve ran: the solve is being paused and its search saved',
+  },
   paused: { label: 'Paused', tip: 'Continue in the Solver carries this search on where it was' },
   switching: {
     label: 'Being switched',
@@ -122,9 +126,27 @@ export const STATE_WORDS: Readonly<Record<CacheItemState, { label: string; tip: 
   },
 };
 
-/** The key a running item keeps across updates (its folders may be grouped anew): its window and problem. */
+/**
+ * The key a running item keeps across updates (its folders may be grouped
+ * anew): its window, problem and since (a later run of the problem, or of
+ * another document's problem by the same id, is another).
+ */
 export const runKey = (item: CacheItem): string | null =>
-  item.run === null ? null : `${String(item.run.window)}/${item.run.problem}`;
+  item.run === null
+    ? null
+    : `${String(item.run.window)}/${item.run.problem}@${String(item.run.since)}`;
+
+/** The key of the run that holds an item (`heldBy`), as runKey says it; null for none. */
+const heldKey = (item: CacheItem): string | null =>
+  item.heldBy === undefined
+    ? null
+    : `${String(item.heldBy.window)}/${item.heldBy.problem}@${String(item.heldBy.since)}`;
+
+/** The items a running item's run holds (a switch's source: Kept), of these. */
+export function heldOf(item: CacheItem, items: readonly CacheItem[]): CacheItem[] {
+  const key = runKey(item);
+  return key === null ? [] : items.filter((i) => heldKey(i) === key);
+}
 
 /** How a running search's size changed since the update before. */
 export type Growth = 'growing' | 'shrinking' | null;
@@ -185,12 +207,16 @@ export function badgeHtml(item: CacheItem): string {
 /**
  * A row's second line after its badge: a running search's window, size and
  * last write ("in another window · Sliding solve · 1.2 GB, growing ·
- * written 5 s ago"), else its kind, size and last change.
+ * written 5 s ago"), else its kind, size and last change, and for a search
+ * a running solve holds, that solve's.
  */
 export function rowMeta(item: CacheItem, shown: Shown): string {
   const run = item.run;
   if (run === null) {
-    return itemMeta(item);
+    const by = item.heldBy;
+    return by === undefined
+      ? itemMeta(item)
+      : `${itemMeta(item)} · held by the solve running ${by.here ? 'in this window' : 'in another window'}`;
   }
   const where = run.here ? '' : 'in another window · ';
   if (run.starting) {
@@ -199,9 +225,44 @@ export function rowMeta(item: CacheItem, shown: Shown): string {
   return `${where}${KIND[item.kind]} · ${runSizeText(item, shown)} · written ${writtenText(item.modified, shown.now)}`;
 }
 
-/** A row of the list: its title, then its state's badge and the rest (`data-bytes`: its size, for the tests). */
+/**
+ * A row as its parts, so that an update changes a row in place (the
+ * window's list keeps its elements: a click is never lost to a redraw):
+ * its class, the attributes it carries (`data-bytes`: its size, for the
+ * tests), its title, its state's badge and the rest of its second line.
+ */
+export interface RowParts {
+  id: string;
+  cls: string;
+  attrs: Readonly<Record<string, string>>;
+  title: string;
+  badge: string;
+  meta: string;
+}
+
+/** A row's parts. */
+export function rowParts(item: CacheItem, selected: boolean, shown: Shown): RowParts {
+  return {
+    id: item.id,
+    cls: `cf-row${item.state === 'solving' ? ' run' : ''}`,
+    attrs: {
+      'data-state': item.state,
+      'data-bytes': String(item.bytes),
+      'aria-selected': String(selected),
+    },
+    title: item.title,
+    badge: badgeHtml(item),
+    meta: rowMeta(item, shown),
+  };
+}
+
+/** A row of the list: its title, then its state's badge and the rest. */
 export function rowHtml(item: CacheItem, selected: boolean, shown: Shown): string {
-  return `<div class="cf-row${item.state === 'solving' ? ' run' : ''}" role="option" id="cf-${esc(item.id)}" data-id="${esc(item.id)}" data-state="${item.state}" data-bytes="${String(item.bytes)}" aria-selected="${String(selected)}"><span class="cf-t">${esc(item.title)}</span><span class="cf-m">${badgeHtml(item)} ${esc(rowMeta(item, shown))}</span></div>`;
+  const p = rowParts(item, selected, shown);
+  const attrs = Object.entries(p.attrs)
+    .map(([k, v]) => ` ${k}="${esc(v)}"`)
+    .join('');
+  return `<div class="${p.cls}" role="option" id="cf-${esc(p.id)}" data-id="${esc(p.id)}"${attrs}><span class="cf-t">${esc(p.title)}</span><span class="cf-m"><span class="cf-b">${p.badge}</span> <span class="cf-mt">${esc(p.meta)}</span></span></div>`;
 }
 
 /** The list, or what it says when there is nothing. */
@@ -235,10 +296,45 @@ export interface DetailButton {
 
 /**
  * The details' buttons: a running search's Show Solve and Abort and
- * Delete…, so neither reads as a paused search's; a search's Open (its
- * puzzle file opened at the Solver) and Delete…; Delete… alone otherwise.
+ * Delete…, so neither reads as a paused search's; a search a running solve
+ * holds (a switch's source), Show Solve of that solve and Delete… off; a
+ * search in use whose run is not told yet, or whose closed window's engine
+ * pauses it, Delete… off; a search's Open (its puzzle file opened at the
+ * Solver) and Delete…; Delete… alone otherwise.
  */
 export function detailButtons(item: CacheItem): DetailButton[] {
+  const by = item.heldBy;
+  if (by !== undefined) {
+    return [
+      {
+        act: 'show',
+        label: 'Show Solve',
+        tip: by.here
+          ? 'Show the solve that holds this search in the Solver'
+          : 'Bring the window running the solve that holds this search forward, at its Solver',
+        disabled: false,
+      },
+      {
+        act: 'delete',
+        label: 'Delete…',
+        tip: 'Its solve is running: pause or abort it first',
+        disabled: true,
+      },
+    ];
+  }
+  if (item.run === null && (item.state === 'solving' || item.state === 'pausing')) {
+    return [
+      {
+        act: 'delete',
+        label: 'Delete…',
+        tip:
+          item.state === 'solving'
+            ? 'A running solve writes these files: it can be aborted from here at the next update'
+            : 'Its solve is being paused: it can be deleted once that is done',
+        disabled: true,
+      },
+    ];
+  }
   if (item.run !== null) {
     return [
       {
@@ -428,9 +524,11 @@ export interface DeleteQuestion {
 /**
  * The question Delete… asks: of a running search, that deleting it aborts
  * that solve (in this window or another) and what is lost (Abort and
- * Delete, Cancel the default); else what is deleted.
+ * Delete, Cancel the default), and of the searches it holds (`held`: a
+ * switch's source), that they stay, the solve paused on them, as the
+ * Solver's Abort leaves it; else what is deleted.
  */
-export function deleteQuestion(item: CacheItem): DeleteQuestion {
+export function deleteQuestion(item: CacheItem, held: readonly CacheItem[] = []): DeleteQuestion {
   const run = item.run;
   if (run === null) {
     const n = item.files.length + item.moreFiles;
@@ -442,20 +540,27 @@ export function deleteQuestion(item: CacheItem): DeleteQuestion {
     };
   }
   const where = run.here ? 'in this window' : 'in another window';
+  const kept = heldOf(item, held);
   const work = run.usedMs > 0 ? `, ${durationText(run.usedMs)} of work,` : '';
   const lost =
-    item.kind === 'stacking'
-      ? `Its search so far${work} is lost.`
-      : run.moves > 0
-        ? `Its ${String(run.moves)} moves so far${work} are lost.`
-        : `Its moves so far${work} are lost.`;
+    kept.length > 0
+      ? 'The search its switch made so far is lost.'
+      : item.kind === 'stacking'
+        ? `Its search so far${work} is lost.`
+        : run.moves > 0
+          ? `Its ${String(run.moves)} moves so far${work} are lost.`
+          : `Its moves so far${work} are lost.`;
   const files = run.starting
     ? 'It has no files yet.'
     : `Its files (${sizeText(item.bytes)}) are deleted once the solve has stopped.`;
+  const keeps =
+    kept.length === 0
+      ? ''
+      : ` The search it was carried on from (${sizeText(kept.reduce((n, i) => n + i.bytes, 0))}) stays, and the solve stays paused on it, as Abort in the Solver leaves it: Continue carries it on.`;
   return {
     id: 'cacheFilesAbort',
     title: 'Abort the solve and delete its search?',
-    text: `Deleting this search aborts the solve of ${run.puzzle}, ${run.problemName} running ${where}. ${lost} ${files} This cannot be undone.`,
+    text: `Deleting this search aborts the solve of ${run.puzzle}, ${run.problemName} running ${where}. ${lost} ${files}${keeps} This cannot be undone.`,
     confirm: 'Abort and Delete',
   };
 }

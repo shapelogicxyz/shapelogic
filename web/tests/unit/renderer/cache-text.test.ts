@@ -5,8 +5,11 @@
 // in words, a running search's row and details apart from a paused one's
 // (Solving now with its activity mark, its size growing, its last write
 // "now" or "5 s ago", the move under way), its buttons Show Solve and
-// Abort and Delete…, the question before it, which item stays selected as
-// the list is updated, and what is said when a run ends.
+// Abort and Delete…, the question before it (the search a switch carried
+// it on from kept), a search a running solve holds or uses unannounced
+// with Delete… off, the row's parts an update changes in place, which
+// item stays selected as the list is updated, and what is said when a run
+// ends.
 
 import { describe, expect, it } from 'vitest';
 
@@ -20,10 +23,13 @@ import {
   detailParts,
   endedNote,
   followSelection,
+  heldOf,
   listHtml,
   rowHtml,
   rowMeta,
+  rowParts,
   runDoing,
+  runKey,
   writtenText,
 } from '../../../src/renderer/shell/cache-text.ts';
 import type { Growth, Shown } from '../../../src/renderer/shell/cache-text.ts';
@@ -80,6 +86,7 @@ describe('every item’s state', () => {
   it('has words and a tip for every state, the running one apart', () => {
     const states: CacheItemState[] = [
       'solving',
+      'pausing',
       'paused',
       'switching',
       'kept',
@@ -110,7 +117,8 @@ describe('every item’s state', () => {
 describe('a running search’s row and details', () => {
   it('says Solving now, its size growing and its last write, apart from a paused one', () => {
     const r = running();
-    const g = shown([['1/p1', 'growing']]);
+    const g = shown([[`1/p1@${String(NOW - 7_200_000)}`, 'growing']]);
+    expect(runKey(r)).toBe(`1/p1@${String(NOW - 7_200_000)}`);
     expect(rowMeta(r, g)).toBe('Sliding solve · 1.2 GB, growing · written 5 s ago');
     expect(rowMeta({ ...r, run: runOf({ here: false }) }, g)).toBe(
       'in another window · Sliding solve · 1.2 GB, growing · written 5 s ago',
@@ -129,7 +137,7 @@ describe('a running search’s row and details', () => {
   });
 
   it('titles its details Solving now and says the move under way', () => {
-    const parts = detailParts(running(), shown([['1/p1', 'growing']]));
+    const parts = detailParts(running(), shown([[runKey(running()) ?? '', 'growing']]));
     expect(parts.map((p) => p.key)).toEqual([
       'head',
       'about',
@@ -190,6 +198,37 @@ describe('a running search’s row and details', () => {
     expect(detailButtons(item('a', { puzzle: null }))[0]?.disabled).toBe(true);
   });
 
+  it('offers a search a running solve holds Show Solve of that solve, its Delete… off', () => {
+    const kept = item('sliding:slide-k', { state: 'kept', heldBy: runOf({ here: false }) });
+    expect(detailButtons(kept).map((b) => [b.label, b.disabled])).toEqual([
+      ['Show Solve', false],
+      ['Delete…', true],
+    ]);
+    expect(rowMeta(kept, shown())).toContain('· held by the solve running in another window');
+    // a run its window has not told yet, a closed window's being paused: Delete… off alone
+    for (const state of ['solving', 'pausing'] as const) {
+      expect(detailButtons(item('x', { state })).map((b) => [b.label, b.disabled])).toEqual([
+        ['Delete…', true],
+      ]);
+    }
+    expect(heldOf(running(), [kept, item('a')])).toEqual([kept]);
+    expect(heldOf(running({ since: 1 }), [kept])).toEqual([]);
+  });
+
+  it('gives a row as parts, for an update to change it in place', () => {
+    const p = rowParts(running(), true, shown());
+    expect(p).toMatchObject({
+      id: 'run:1/p1',
+      cls: 'cf-row run',
+      attrs: { 'data-state': 'solving', 'data-bytes': '1200000000', 'aria-selected': 'true' },
+      title: 'Sliding solve of Fifteen.xmpuzzle, Main',
+      meta: 'Sliding solve · 1.2 GB · written 5 s ago',
+    });
+    expect(rowHtml(running(), true, shown())).toContain(
+      `<span class="cf-b">${p.badge}</span> <span class="cf-mt">Sliding solve · 1.2 GB · written 5 s ago</span>`,
+    );
+  });
+
   it('asks before Abort and Delete what is lost, and in which window it runs', () => {
     const q = deleteQuestion(running());
     expect(q).toMatchObject({
@@ -203,6 +242,11 @@ describe('a running search’s row and details', () => {
     expect(deleteQuestion(running({ here: false })).text).toContain('running in another window.');
     expect(deleteQuestion(running({ starting: true, moves: 0, usedMs: 0 })).text).toContain(
       'Its moves so far are lost. It has no files yet.',
+    );
+    // a run a switch carried on from a saved search: that search stays, paused
+    const kept = item('sliding:slide-k', { state: 'kept', bytes: 900_000_000, heldBy: runOf() });
+    expect(deleteQuestion(running(), [kept]).text).toBe(
+      'Deleting this search aborts the solve of Fifteen.xmpuzzle, Main running in this window. The search its switch made so far is lost. Its files (1.2 GB) are deleted once the solve has stopped. The search it was carried on from (900 MB) stays, and the solve stays paused on it, as Abort in the Solver leaves it: Continue carries it on. This cannot be undone.',
     );
     expect(deleteQuestion(item('a'))).toMatchObject({
       id: 'cacheFilesDelete',

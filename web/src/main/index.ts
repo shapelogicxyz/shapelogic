@@ -132,9 +132,8 @@ import {
 import { appDataDir, CacheFolderManager, systemCacheDir } from './cache-folder.ts';
 import { OffloadFolderManager } from './offload-folder.ts';
 import { CacheLinks, sweepOther } from './cache-files.ts';
-import type { InUse } from './cache-files.ts';
-import { CacheRuns } from './cache-runs.ts';
-import { CLOSING } from './search-folders.ts';
+import { askEngines, CacheRuns } from './cache-runs.ts';
+import type { EngineAsk, RunUse } from './cache-runs.ts';
 import { cliLink, findCli } from './cli-tool.ts';
 import {
   DIAGNOSTICS_LOG_LINES,
@@ -243,42 +242,46 @@ const hosts = new Map<number, EngineHost>();
 const engineStops = new EngineStops(() => {
   app.quit();
 });
-/** The sliding and stacking runs each window told under way (the cache manager's running searches). */
-const cacheRuns = new CacheRuns();
+/**
+ * The sliding and stacking runs each window told under way (the cache
+ * manager's running searches); a change of them has every window's open
+ * cache manager list again at once.
+ */
+const cacheRuns = new CacheRuns(() => {
+  for (const w of windows.values()) {
+    if (!w.win.isDestroyed()) {
+      post(w.win.webContents, 'sl:cache-request', { kind: 'changed' });
+    }
+  }
+});
 
 /**
- * What the windows' running solves use now, asked of their engines (the
- * last check before a search's files are deleted: a run the window has
- * not told yet counts too): each problem's searches in use
- * (solve.searchFolders) and their folders in offload folders, of every
- * engine with a solve active. While the engine of a window that closed is
- * still ending, its solves pause and write their folders, which no window
- * tells any more: nothing of a search is deleted then.
+ * What the windows' running solves use now, asked of their engines (each
+ * listing of the cache manager, and the last check before a search's files
+ * are deleted: a run the window has not told yet counts too): each
+ * problem's searches in use (solve.searchFolders) and their folders in
+ * offload folders, of every engine with a solve active. It fails closed
+ * (cache-runs.ts's askEngines): while the engine of a window that closed
+ * is still ending (its solves pause and write their folders, which no
+ * window tells any more), when a window closes meanwhile, or when an
+ * engine does not answer, nothing of a search is deleted.
  */
-async function foldersInUse(): Promise<InUse> {
-  if (engineStops.size > 0) {
-    return { refused: CLOSING };
-  }
-  const each = await Promise.all(
-    [...hosts.values()]
-      .filter((h) => h.status.state === 'running')
-      .map(async (h) => {
-        const doc = await h.call('document.get').catch(() => null);
-        if (doc?.solving !== true) {
-          return [];
-        }
-        const found = await Promise.all(
-          doc.problems.map((p) =>
-            h.call('solve.searchFolders', { problem: p.id }).catch(() => null),
-          ),
-        );
-        return found.flatMap(
-          (r) =>
-            r?.searches.filter((x) => x.inUse).flatMap((x) => [x.folder, ...x.offloaded]) ?? [],
-        );
-      }),
+function engineUse(): Promise<RunUse> {
+  return askEngines(
+    () =>
+      new Map(
+        [...hosts].map(([window, h]): [number, EngineAsk] => [
+          window,
+          {
+            running: h.status.state === 'running',
+            document: () => h.call('document.get'),
+            searchFolders: async (problem) =>
+              (await h.call('solve.searchFolders', { problem })).searches,
+          },
+        ]),
+      ),
+    () => engineStops.size,
   );
-  return { folders: each.flat() };
 }
 let store: StateStore;
 /** The app's log (app-log.ts), made at the start. */
@@ -1005,6 +1008,8 @@ function createWindow(first?: AppCommand): void {
       // a reload ends a close waiting for the end of a move (the engine
       // keeps the pauses it asked; the new page shows them)
       closes.navigated(id);
+      // the runs the page told are told again by the new page, as it sees them
+      cacheRuns.forget(id);
     }
   });
   // the page never leaves itself: a file dropped outside its drop zone, a link
@@ -1082,13 +1087,16 @@ function createWindow(first?: AppCommand): void {
     servers.delete(id);
     hosts.delete(id);
     owners.release(id);
-    // its runs are its engine's, which pauses them as it ends (engineStops)
-    cacheRuns.forget(id);
+    // its runs are its engine's, which pauses them as it ends (engineStops):
+    // the cache manager says so until that engine has ended
+    cacheRuns.close(id);
     // a copy the window left (not answered, or not saved) stays for the next window
     rescue.release(id);
     void cache.forget(contents);
     // its solves pause first: a quit waits for it (before-quit)
-    engineStops.stop(host);
+    engineStops.stop(host, () => {
+      cacheRuns.ended(id);
+    });
     updateMenu();
     // a quit goes on with the next window however this one closed (its own
     // close, while the quit waited on another's answer, does not end it)
@@ -1450,7 +1458,7 @@ void app.whenReady().then(async () => {
           `the log may grow to ${mb(LOG_DEBUG_MAX_BYTES)} before it is compressed. ${machineText([cache.folders.slide, cache.folders.panex])}`,
         );
       }
-      return sweepOther(cache.folders);
+      return sweepOther(cache.folders, undefined, undefined, offload.folders);
     })
     .catch(() => undefined);
   // the save backups 90 days old go, unasked (a save meanwhile waits for it)
@@ -1498,7 +1506,7 @@ void app.whenReady().then(async () => {
     offload,
     cacheLinks: new CacheLinks(app.getPath('userData')),
     cacheRuns,
-    foldersInUse,
+    engineUse,
     contents: (window) => {
       const c = windows.get(window)?.win.webContents;
       return c === undefined || c.isDestroyed() ? null : c;

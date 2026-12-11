@@ -244,10 +244,13 @@ export type CacheItemKind = 'sliding' | 'stacking' | 'rescue' | 'other';
  * switch was made from (`kept`, or `goes` while the new search names it as
  * to be deleted by itself), a search never saved (`notSaved`), an import or
  * a switch cut short (`cutShort`), a deletion cut short (`deleting`), what
- * nothing uses (`leftover`), the rescue copy (`recovery`).
+ * nothing uses (`leftover`), the rescue copy (`recovery`), and a search
+ * whose window closed while its solve ran, that solve being paused by its
+ * engine as it ends (`pausing`).
  */
 export type CacheItemState =
   | 'solving'
+  | 'pausing'
   | 'paused'
   | 'switching'
   | 'kept'
@@ -280,7 +283,11 @@ export interface CacheRun {
    * search names its folder as it begins).
    */
   folders: string[];
-  /** When the window first saw it running (ms since 1970). */
+  /**
+   * When the window first saw it running (ms since 1970), never the same
+   * for two runs of one window: with the window and problem it names the
+   * run (an abort asks for that run only).
+   */
   since: number;
   /** The problem's time used, its earlier runs' included (ms). */
   usedMs: number;
@@ -341,6 +348,7 @@ export interface CacheItemRun {
   problemName: string;
   /** Its search has no file on the disk yet (starting, or held in memory so far): the item is the run alone. */
   starting: boolean;
+  /** When its window first saw it running (CacheRun.since): with the window and problem, which run it is. */
   since: number;
   usedMs: number;
   moves: number;
@@ -349,10 +357,17 @@ export interface CacheItemRun {
 
 /** What the main process asks of a window for the cache manager (`sl:cache-request`). */
 export type CacheRequest =
-  /** Abort and Delete: abort this problem's run without asking, answer `cacheAborted` once it has ended. */
-  | { kind: 'abort'; token: number; problem: string }
+  /**
+   * Abort and Delete: abort this problem's run without asking, answer
+   * `cacheAborted` once it has ended; only the run the window told with
+   * this `since` (a later run of the problem, or of another document's
+   * problem by the same id, is not this one: answered `gone`).
+   */
+  | { kind: 'abort'; token: number; problem: string; since: number }
   /** Show Solve: show this problem in the Solver tab. */
-  | { kind: 'show'; problem: string };
+  | { kind: 'show'; problem: string }
+  /** The runs a window told changed (a run began or ended, its folders): an open cache manager lists again. */
+  | { kind: 'changed' };
 
 /** Whether a message from the main process is a cache request. */
 export function isCacheRequest(v: unknown): v is CacheRequest {
@@ -360,10 +375,31 @@ export function isCacheRequest(v: unknown): v is CacheRequest {
     return false;
   }
   const r = v as Record<string, unknown>;
+  if (r.kind === 'changed') {
+    return true;
+  }
   if (typeof r.problem !== 'string' || r.problem === '') {
     return false;
   }
-  return r.kind === 'show' || (r.kind === 'abort' && Number.isInteger(r.token));
+  return (
+    r.kind === 'show' ||
+    (r.kind === 'abort' &&
+      Number.isInteger(r.token) &&
+      typeof r.since === 'number' &&
+      Number.isFinite(r.since))
+  );
+}
+
+/**
+ * A window's answer to an abort request: the run asked for has ended
+ * (`ended`), the window runs no such run (`gone`: it ended before, or the
+ * problem's run is a later one), or it is still under way (`running`).
+ */
+export type CacheAbortOutcome = 'ended' | 'gone' | 'running';
+
+/** Whether a value is an answer to an abort request (the main process checks what the renderer sends). */
+export function isCacheAbortOutcome(v: unknown): v is CacheAbortOutcome {
+  return v === 'ended' || v === 'gone' || v === 'running';
 }
 
 /**
@@ -404,6 +440,13 @@ export interface CacheItem {
   state: CacheItemState;
   /** The running solve that uses it; null when none does. */
   run: CacheItemRun | null;
+  /**
+   * The running solve that holds it without writing it: the saved search a
+   * switch carries the solve on from (Kept), which that solve's Abort goes
+   * back to and its new search may delete. It is not deleted while that
+   * solve runs, nor by its Abort and Delete.
+   */
+  heldBy?: CacheItemRun;
 }
 
 /** What a window tells of the search folders its problem saved (solve.searchFolders). */
@@ -1062,7 +1105,7 @@ export interface AppChannels {
   };
   'sl:cache-show': { kind: 'send'; args: [window: number, problem: string] };
   'sl:cache-request': { kind: 'event'; args: [request: CacheRequest] };
-  'sl:cache-aborted': { kind: 'send'; args: [token: number, ended: boolean] };
+  'sl:cache-aborted': { kind: 'send'; args: [token: number, outcome: CacheAbortOutcome] };
   // the offload folder (decision 0050), and what the cache folder takes of its disk
   'sl:offload-folder': { kind: 'invoke'; args: []; result: OffloadFolderInfo | null };
   'sl:offload-choose': { kind: 'invoke'; args: [off: boolean]; result: OffloadChoice | null };
@@ -1336,8 +1379,8 @@ export interface SlApp {
   showCacheSolve(window: number, problem: string): void;
   /** Listens to what the main process asks of the window for the cache manager; returns the unsubscribe. */
   onCacheRequest(handler: (request: CacheRequest) => void): () => void;
-  /** The answer to an abort request: whether the problem's run has ended. */
-  cacheAborted(token: number, ended: boolean): void;
+  /** The answer to an abort request: the run asked for has ended, was not there, or goes on. */
+  cacheAborted(token: number, outcome: CacheAbortOutcome): void;
   /**
    * Before a write of the puzzle file at `path` (the window's own, or a
    * Save As's): the file as it is now kept as a `before` backup when it

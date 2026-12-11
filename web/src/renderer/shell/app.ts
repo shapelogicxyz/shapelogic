@@ -33,6 +33,7 @@ import { installChangeNotices } from './dropped-notice.ts';
 import { Files } from './files.ts';
 import { Imports } from './imports.ts';
 import { Merger } from './merge.ts';
+import { cacheRunsChanged } from './cache-events.ts';
 import { openCacheFiles } from './cache-files.ts';
 import type { CacheFilesHost } from './cache-files.ts';
 import { openSaveFiles } from './save-files.ts';
@@ -265,19 +266,29 @@ export function startApp(saved: StoredState = {}): {
     },
   };
   // the cache window's Abort and Delete of a run of this window (asked
-  // there, in this window or another), and its Show Solve from another one
+  // there, in this window or another: only the run it listed, by the time
+  // this window first saw it), its Show Solve from another one, and a
+  // change of the runs the windows told (an open cache window lists again)
   app.onCacheRequest((r) => {
+    if (r.kind === 'changed') {
+      cacheRunsChanged();
+      return;
+    }
     if (r.kind === 'show') {
       cacheHost.showSolve(r.problem);
+      return;
+    }
+    if (linker.sinceOf(r.problem) !== r.since) {
+      app.cacheAborted(r.token, 'gone');
       return;
     }
     void solver.abortForCache(r.problem).then(
       (ended) => {
         linker.tell();
-        app.cacheAborted(r.token, ended);
+        app.cacheAborted(r.token, ended ? 'ended' : 'running');
       },
       () => {
-        app.cacheAborted(r.token, false);
+        app.cacheAborted(r.token, 'running');
       },
     );
   });

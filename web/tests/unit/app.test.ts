@@ -36,6 +36,7 @@ import {
   isExportKind,
   isFileKind,
   isMenuState,
+  isCacheAbortOutcome,
   isCacheLink,
   isCacheRequest,
   isCacheRuns,
@@ -1170,10 +1171,17 @@ describe('the bridge’s checks', () => {
     expect(isCacheRuns([{ ...r, usedMs: Number.NaN }])).toBe(false);
     expect(isCacheRuns([{ ...r, doing: 3 }])).toBe(false);
     expect(isCacheRuns(Array.from({ length: 101 }, () => r))).toBe(false);
-    expect(isCacheRequest({ kind: 'abort', token: 3, problem: 'P1' })).toBe(true);
+    expect(isCacheRequest({ kind: 'abort', token: 3, problem: 'P1', since: 5 })).toBe(true);
     expect(isCacheRequest({ kind: 'show', problem: 'P1' })).toBe(true);
-    expect(isCacheRequest({ kind: 'abort', problem: 'P1' })).toBe(false);
-    expect(isCacheRequest({ kind: 'abort', token: 1.5, problem: 'P1' })).toBe(false);
+    expect(isCacheRequest({ kind: 'changed' })).toBe(true);
+    expect(isCacheRequest({ kind: 'abort', problem: 'P1', since: 5 })).toBe(false);
+    expect(isCacheRequest({ kind: 'abort', token: 3, problem: 'P1' })).toBe(false);
+    expect(isCacheRequest({ kind: 'abort', token: 1.5, problem: 'P1', since: 5 })).toBe(false);
+    expect(isCacheRequest({ kind: 'abort', token: 3, problem: 'P1', since: Infinity })).toBe(false);
+    expect(isCacheAbortOutcome('ended')).toBe(true);
+    expect(isCacheAbortOutcome('gone')).toBe(true);
+    expect(isCacheAbortOutcome('running')).toBe(true);
+    expect(isCacheAbortOutcome(true)).toBe(false);
     expect(isCacheRequest({ kind: 'show', problem: '' })).toBe(false);
     expect(isCacheRequest({ kind: 'delete', problem: 'P1' })).toBe(false);
     expect(isCacheRequest(null)).toBe(false);

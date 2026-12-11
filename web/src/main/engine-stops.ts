@@ -38,13 +38,18 @@ export class EngineStops {
     return this.pending.size;
   }
 
-  /** Ends a host's engine and keeps it until it has ended (a stop that fails has ended too). */
-  stop(host: Stoppable): void {
+  /**
+   * Ends a host's engine and keeps it until it has ended (a stop that fails
+   * has ended too); `ended` is called then.
+   */
+  stop(host: Stoppable, ended?: () => void): void {
     const done: Promise<void> = host
       .stop()
       .catch(() => undefined)
       .then(() => {
+        // (gone from the engines still ending first: what `ended` lists sees it so)
         this.pending.delete(done);
+        ended?.();
         if (this.pending.size === 0) {
           this.release();
         }

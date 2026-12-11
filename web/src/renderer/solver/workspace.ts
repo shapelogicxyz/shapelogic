@@ -2954,21 +2954,18 @@ export class SolverWorkspace {
 
   /**
    * The cache window's Abort and Delete (shell/cache-files.ts, asked there):
-   * a problem's solve aborted without a question, running or paused in
-   * memory, and its end waited for; a switch's source the abort kept paused
-   * is aborted too, since the files it would carry on are deleted next.
-   * True once no run of it is under way.
+   * a problem's run aborted without a question, as the Solver's Abort does
+   * it, and its end waited for (an abort under way already is waited for).
+   * The run's search goes with it; a run a switch carried on from a saved
+   * search leaves that search, the solve paused on it, as Abort does, and
+   * the cache window keeps it (main/cache-runs.ts). True once no run of it
+   * is under way.
    */
   async abortForCache(problem: string): Promise<boolean> {
-    for (let i = 0; i < 2; i++) {
-      const r = this.solves.peek(problem);
-      const state = this.stateOf(problem);
-      const under = r !== undefined && (r.phase !== 'none' || r.launched);
-      if (this.aborting === problem || !(under || isActive(state) || state === 'paused')) {
-        break;
-      }
+    const r = this.solves.peek(problem);
+    const under = r !== undefined && (r.phase !== 'none' || r.launched);
+    if (this.aborting !== problem && (under || isActive(this.stateOf(problem)))) {
       await this.abortSolve(problem);
-      await this.solves.whenEnded(problem);
     }
     await this.solves.whenEnded(problem);
     const after = this.solves.peek(problem);

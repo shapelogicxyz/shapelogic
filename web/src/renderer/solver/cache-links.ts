@@ -16,9 +16,13 @@
 // docs/PLAN_REVIEW/SLIDE-PAUSE-KEEP-WORK-PLAN.md, F.2), so the cache window
 // shows a running search's line from Solve on: at once when a run is
 // launched or seen (no folder named yet: the line says Starting), its
-// folders asked again every few seconds while it runs (a fresh solve names
-// its search's folder only once its search began), what it does now with
-// its progress, and the run gone when it ends or the document goes.
+// folders asked every half second until its search names one (a fresh
+// solve names its search's folder only once its search began), then again
+// every few seconds while it runs, what it does now with its progress, and
+// the run gone when it ends or the document goes. Each run is told with
+// the time this window first saw it (`since`, never the same for two runs
+// here), which names it: the cache window's Abort and Delete aborts only
+// the run of that time (`sinceOf`).
 
 import type { CacheRun, SlApp } from '../../engine/app-bridge.ts';
 import { runDoing } from '../shell/cache-text.ts';
@@ -32,12 +36,18 @@ const WHILE_RUNNING_MS = 60_000;
 const RUN_FOLDERS_MS = 5000;
 const RUN_TELL_MS = 2000;
 
+/** How often a run's folders are asked for while its search has named none, and for how long at most (ms). */
+export const FIRST_FOLDERS_MS = 500;
+const FIRST_FOLDERS_FOR_MS = 30_000;
+
 /** A run of this window as the linker keeps it: the folders its search uses, since when it runs. */
 interface Running {
   folders: string[];
   since: number;
   /** When its folders were last asked for. */
   asked: number;
+  /** The timer asking for its first folders, while it has none. */
+  first: ReturnType<typeof setTimeout> | null;
 }
 
 export class CacheLinker {
@@ -51,6 +61,8 @@ export class CacheLinker {
   private readonly runs = new Map<string, Running>();
   /** When the runs were last told (progress tells at most so often). */
   private told = 0;
+  /** The last run's `since`: the next is later. */
+  private lastSince = 0;
 
   /** `name`: the name the top bar shows the puzzle by. */
   constructor(store: Store, solves: Solves, app: SlApp, name: () => string) {
@@ -66,7 +78,7 @@ export class CacheLinker {
       generation = store.generation;
       this.last.clear();
       if (this.runs.size > 0) {
-        this.runs.clear();
+        this.clear();
         this.tell();
       }
       if (this.searching()) {
@@ -78,7 +90,7 @@ export class CacheLinker {
     solves.subscribe((c) => {
       if (c.kind === 'cleared') {
         if (this.runs.size > 0) {
-          this.runs.clear();
+          this.clear();
           this.tell();
         }
         return;
@@ -89,7 +101,7 @@ export class CacheLinker {
       if (c.kind === 'launch' || c.kind === 'state') {
         this.follow(c.problem);
       } else if (c.kind === 'ended') {
-        if (this.runs.delete(c.problem)) {
+        if (this.drop(c.problem)) {
           this.tell();
         }
         void this.link(c.problem);
@@ -111,14 +123,54 @@ export class CacheLinker {
     return r !== undefined && (r.launched || r.phase === 'active');
   }
 
-  /** A run launched or told: kept and told at once, its folders asked for. */
+  /**
+   * When this window first saw the problem's run under way (what it told
+   * main), or undefined when none runs here: the cache window's abort names
+   * the run by it.
+   */
+  sinceOf(problem: string): number | undefined {
+    return this.runs.get(problem)?.since;
+  }
+
+  /** A run gone from the list (its first folders no longer asked for); whether it was there. */
+  private drop(problem: string): boolean {
+    const run = this.runs.get(problem);
+    if (run?.first != null) {
+      clearTimeout(run.first);
+    }
+    return this.runs.delete(problem);
+  }
+
+  private clear(): void {
+    for (const problem of [...this.runs.keys()]) {
+      this.drop(problem);
+    }
+  }
+
+  /** A run launched or told: kept and told at once, its folders asked for until its search names some. */
   private follow(problem: string): void {
     if (this.runs.has(problem) || !this.isRunning(problem)) {
       return;
     }
-    this.runs.set(problem, { folders: [], since: Date.now(), asked: 0 });
+    // (later than any run before, in the same millisecond too)
+    this.lastSince = Math.max(Date.now(), this.lastSince + 1);
+    const run: Running = { folders: [], since: this.lastSince, asked: 0, first: null };
+    this.runs.set(problem, run);
     this.tell();
     void this.ask(problem);
+    const until = Date.now() + FIRST_FOLDERS_FOR_MS;
+    const again = (): void => {
+      run.first = null;
+      if (this.runs.get(problem) !== run || run.folders.length > 0 || Date.now() >= until) {
+        return;
+      }
+      void this.ask(problem).finally(() => {
+        if (this.runs.get(problem) === run && run.folders.length === 0) {
+          run.first = setTimeout(again, FIRST_FOLDERS_MS);
+        }
+      });
+    };
+    run.first = setTimeout(again, FIRST_FOLDERS_MS);
   }
 
   /** A run's progress: told now and then, its folders asked for again every few seconds. */

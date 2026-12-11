@@ -5,16 +5,21 @@
 // the saved searches of one problem's starts as one item, unfinished
 // searches, what earlier versions and a cut-short import leave, and stray
 // files apart, no lock file listed, every item's state, deleting by id
-// (refused for a search a running solve uses, and for every search while a
-// closed window's solves still end), the listing's walks kept between
-// updates for the folders no solve writes, the links kept by folder name,
-// and the start's sweep of stray files a week old, in a temporary
-// directory.
+// (refused for a search a running solve uses, in words of its own for the
+// search a running switch was made from, and for every search while a
+// closed window's solves still end; a search's folders renamed to names
+// no search takes up first, a deletion cut short listed as such and
+// finished by the start's sweep), the listing's walks kept between updates
+// for the folders no solve writes and that did not change lately, the
+// links kept by folder name, and the start's sweep of stray files a week
+// old, in a temporary directory.
 
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   utimesSync,
@@ -38,7 +43,7 @@ import {
 } from '../../src/main/cache-files.ts';
 import type { InUse, RescueFiles } from '../../src/main/cache-files.ts';
 import type { CacheFolders } from '../../src/main/cache-folder.ts';
-import { CLOSING, IN_USE } from '../../src/main/search-folders.ts';
+import { CLOSING, IN_USE, KEPT_IN_USE } from '../../src/main/search-folders.ts';
 import { STATE_WORDS } from '../../src/renderer/shell/cache-text.ts';
 
 let dir: string;
@@ -348,6 +353,32 @@ describe('the cache items', () => {
     );
   });
 
+  it('lists the later relaxed switch’s source, a search with a window its new search names, as deleted by itself', async () => {
+    const source = search(f.slide, S1, 10);
+    const made = search(f.slide, S2, 20);
+    writeFileSync(join(source, 'state.bin'), 'BTSLSV07');
+    const record = Buffer.alloc(29);
+    record[0] = 3;
+    record.writeBigUInt64LE(BigInt(`0x${S1.slice('slide-'.length)}`), 1);
+    writeFileSync(
+      join(made, 'state.bin'),
+      Buffer.concat([Buffer.from('BTSLSV08', 'latin1'), Buffer.alloc(40, 7), record]),
+    );
+    const links = new CacheLinks(dir);
+    await links.record(
+      { folders: [source, made], path: '/p/Heart.xmpuzzle', name: 'Heart', problem: 'B1' },
+      f,
+    );
+    const items = await listItems(f, rescue, links);
+    expect(items.map((i) => [i.state, i.folders]).sort()).toEqual([
+      ['goes', [source]],
+      ['paused', [made]],
+    ]);
+    // named by none: one item, as before
+    writeFileSync(join(made, 'state.bin'), 'BTSLSV08');
+    expect((await listItems(f, rescue, links)).map((i) => i.folders)).toEqual([[source, made]]);
+  });
+
   it('reads the later relaxed switch’s source, a search with a window (markers 3 and 4)', () => {
     // a byte of 3 (or 4 once begun), the key, the ends' depths, the count,
     // the window, and once begun the bytes freed
@@ -478,7 +509,8 @@ describe('the walks kept between updates', () => {
     const a = search(f.slide, S1, 10);
     const b = search(f.slide, S2, 10);
     const links = new CacheLinks(dir);
-    const cache = new WalkCache();
+    // (nothing walked again for its recent change: the next case's)
+    const cache = new WalkCache(0);
     const list = async (fresh: boolean, used: string[]): Promise<number> => {
       const w = cache.walks(fresh, new Set(used));
       const items = await listItems(f, rescue, links, [], w);
@@ -499,6 +531,29 @@ describe('the walks kept between updates', () => {
     search(f.slide, S3, 1);
     expect(await list(false, [])).toBe(3 * 8 + 10 + 10 + 1 + 1100);
     expect(await list(true, [])).toBe(3 * 8 + 10 + 10 + 1 + 1205);
+  });
+
+  it('walks again what had changed lately when it was walked (a closed window’s engine pausing, a solve of the command line)', async () => {
+    const a = search(f.slide, S1, 10);
+    const links = new CacheLinks(dir);
+    let now = Date.now();
+    const cache = new WalkCache(60_000, () => now);
+    const list = async (fresh: boolean): Promise<number> => {
+      const w = cache.walks(fresh, new Set());
+      const items = await listItems(f, rescue, links, [], w);
+      w.done();
+      return items.reduce((n, i) => n + i.bytes, 0);
+    };
+    expect(await list(true)).toBe(18);
+    // written within the minute before its walk: walked again, no solve told
+    writeFileSync(join(a, 'f2.lvl'), 'x'.repeat(100));
+    expect(await list(false)).toBe(118);
+    writeFileSync(join(a, 'f3.lvl'), 'x'.repeat(1000));
+    now += 120_000;
+    expect(await list(false)).toBe(1118);
+    // walked two minutes after its last change: kept from then on
+    writeFileSync(join(a, 'f4.lvl'), 'x'.repeat(5));
+    expect(await list(false)).toBe(1118);
   });
 });
 
@@ -556,6 +611,44 @@ describe('deleting an item', () => {
     expect(existsSync(a)).toBe(false);
   });
 
+  it('refuses the search a running switch was made from in words of its own', async () => {
+    const kept = search(f.slide, S1, 10);
+    const win = search(f.slide, S2, 20);
+    writeFileSync(join(kept, 'state.bin'), 'BTSLSV02');
+    writeFileSync(join(win, 'state.bin'), 'BTSLSV07');
+    const links = new CacheLinks(dir);
+    await links.record({ folders: [kept, win], path: null, name: 'H', problem: 'B1' }, f);
+    const items = await listItems(f, rescue, links);
+    const k = items.find((i) => i.state === 'kept');
+    const using = (): Promise<InUse> => Promise.resolve({ folders: [kept, win] });
+    expect(await deleteItem(k?.id ?? '', f, rescue, links, using)).toEqual({
+      ok: false,
+      error: KEPT_IN_USE,
+    });
+    expect(existsSync(kept)).toBe(true);
+  });
+
+  it('renames a search’s folders before deleting them, and changes nothing when it cannot', async () => {
+    const a = search(f.slide, S1, 10);
+    const links = new CacheLinks(dir);
+    const [item] = await listItems(f, rescue, links);
+    // a folder that cannot be renamed (its folder read-only here; on
+    // Windows, a file in it held open): nothing deleted, nothing renamed
+    chmodSync(f.slide, 0o555);
+    try {
+      const r = await deleteItem(item?.id ?? '', f, rescue, links, noneInUse);
+      expect(r).toMatchObject({ ok: false });
+      expect(!r.ok && r.error).toContain('It could not be deleted');
+      expect(readdirSync(f.slide)).toEqual([S1]);
+      expect(existsSync(join(a, 'state.bin'))).toBe(true);
+    } finally {
+      chmodSync(f.slide, 0o755);
+    }
+    const r = await deleteItem(item?.id ?? '', f, rescue, links, noneInUse);
+    expect(r.ok).toBe(true);
+    expect(readdirSync(f.slide)).toEqual([]);
+  });
+
   it('compares folders in use by their resolved paths', () => {
     expect(usesAny(['/a/b'], ['/a/b/'])).toBe(true);
     expect(usesAny(['/a/b'], ['/a/c/../b'])).toBe(true);
@@ -593,7 +686,7 @@ describe('the offload folders (decision 0050)', () => {
     expect(mine?.files).toContain(join(moved, '000007.keys.partial'));
     const gone = items.find((i) => i.title.startsWith('Moved levels of a sliding search'));
     expect(gone?.bytes).toBe(500);
-    expect(gone?.about).toContain('Nothing uses them');
+    expect(gone?.about).toContain('whose search is no longer in the cache folder');
     // without the offload folders, as before
     expect((await listItems(f, rescue, links)).map((i) => i.bytes)).toEqual([108]);
 
@@ -638,6 +731,46 @@ describe('the offload folders (decision 0050)', () => {
     search(f.slide, S1, 10);
     const items = await listItems(f, rescue, new CacheLinks(dir), [join(dir, 'unplugged')]);
     expect(items.map((i) => i.bytes)).toEqual([18]);
+  });
+});
+
+describe('a deletion cut short', () => {
+  it('is listed under its search’s name as being deleted, its folders everywhere one item, and deleted', async () => {
+    const off = join(dir, 'off', 'sliding');
+    const a = search(f.slide, S1, 10);
+    const links = new CacheLinks(dir);
+    await links.record(
+      { folders: [a], path: '/p/Heart.xmpuzzle', name: 'Heart', problem: 'B1' },
+      f,
+    );
+    // what a deletion here left when the app stopped: its folders renamed
+    rmSync(a, { recursive: true });
+    const left = search(f.slide, `deleting-${S1}-0123abcd`, 10);
+    const away = search(off, `deleting-${S1}-0123abcd`, 30, false);
+    const items = await listItems(f, rescue, links, [off]);
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({
+      title: 'Sliding search of Heart.xmpuzzle, B1 being deleted',
+      state: 'deleting',
+      folders: [left, away],
+      bytes: 10 + 8 + 30,
+    });
+    expect(items[0]?.about).toContain('no search takes them up');
+    // its link kept while it is there
+    expect((await listItems(f, rescue, links, [off]))[0]?.problem).toBe('B1');
+    const r = await deleteItem(items[0]?.id ?? '', f, rescue, links, noneInUse, [off]);
+    expect(r).toEqual({ ok: true, items: [] });
+    expect(existsSync(left) || existsSync(away)).toBe(false);
+  });
+
+  it('is finished by the start’s sweep, however new, there and in the offload folders', async () => {
+    const off = join(dir, 'off', 'sliding');
+    const left = search(f.slide, `deleting-${S1}-0123abcd`, 10);
+    const away = search(off, `deleting-${S1}-0123abcd`, 30, false);
+    const kept = search(off, S2, 30, false);
+    await sweepOther(f, Date.now(), OTHER_MAX_AGE, [off]);
+    expect(existsSync(left) || existsSync(away)).toBe(false);
+    expect(existsSync(kept)).toBe(true);
   });
 });
 
